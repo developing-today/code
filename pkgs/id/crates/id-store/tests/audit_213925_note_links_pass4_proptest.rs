@@ -21,8 +21,9 @@ use id_store::note_links::{
     AppliedLink, LINK_KIND, MAX_SURFACE_BYTES, NoteLinkError, NoteLinkOp, check_note_link_op,
     is_note_link_kind, project_links,
 };
-use id_store::notes::{AppliedNote, AuthorKey, NoteOp, fold_notes};
-use iroh_blobs::Hash;
+use id_core::waiting::AuthorKey;
+use id_store::notes::{AppliedNote, NoteOp, fold_notes};
+use p2panda_core::Hash;
 use proptest::prelude::*;
 
 fn hash_u32(n: u32) -> Hash {

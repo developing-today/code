@@ -13,6 +13,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_store::event_types::{Block, BlockKind, Chain, StoreError, be_u64, hash_of, seq_num};
+use p2panda_core::SeqNum;
 use p2panda_core::Hash;
 use proptest::prelude::*;
 
@@ -32,7 +33,9 @@ proptest! {
     /// states and fail with `StoreError::Corrupt` on length or flag corruption.
     #[test]
     fn prop_chain_row_encode_decode_and_corruption_guards(
-        next_seq in any::<u64>(),
+        // Chain::next_seq is a p2panda SeqNum (fits u32) since the event_types
+        // rework; generate in range so seq_num() accepts every case.
+        next_seq in 0u64..=u64::from(u32::MAX),
         head_bytes in any::<[u8; 32]>(),
         frozen in any::<bool>(),
         bad_flag in 2u8..=u8::MAX,
@@ -43,7 +46,7 @@ proptest! {
             Some(Hash::from_bytes(head_bytes))
         };
         let chain = Chain {
-            next_seq,
+            next_seq: SeqNum::try_from(next_seq).unwrap(),
             head,
             frozen,
         };
@@ -143,7 +146,14 @@ proptest! {
     ) {
         let b8 = n.to_be_bytes();
         assert_eq!(be_u64(&b8).unwrap(), n);
-        assert_eq!(seq_num(n).unwrap(), n);
+        // seq_num returns a SeqNum newtype now; compare through u64::from
+        // (the in-range half is covered by the Chain round-trip above;
+        // out-of-range inputs are rejected, which is also asserted).
+        if let Ok(seq) = seq_num(n) {
+            assert_eq!(u64::from(seq), n);
+        } else {
+            assert!(n > u64::from(u32::MAX));
+        }
         assert!(matches!(be_u64(&b8[..7]), Err(StoreError::Corrupt(_))));
 
         assert_eq!(hash_of(&raw_hash).unwrap(), Hash::from_bytes(raw_hash));

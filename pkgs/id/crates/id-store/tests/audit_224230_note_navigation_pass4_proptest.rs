@@ -20,8 +20,9 @@ use id_store::note_links::{AppliedLink, NoteLinkOp, project_links};
 use id_store::note_navigation::{
     NoteGraphError, TalkPostRef, project_navigation_subgraph, project_note_subgraph,
 };
-use id_store::notes::{AppliedNote, AuthorKey, NoteOp, fold_notes};
-use iroh_blobs::Hash;
+use id_core::waiting::AuthorKey;
+use id_store::notes::{AppliedNote, NoteOp, fold_notes};
+use p2panda_core::Hash;
 use proptest::prelude::*;
 
 fn hash_u8(b: u8) -> Hash {
@@ -190,6 +191,6 @@ proptest! {
 
         let expected_roots = if include_orphan { 2 } else { 1 };
         assert_eq!(threads.items.len(), expected_roots);
-        assert!(threads.items.iter().all(|s| s.node.kind == NodeKind::Post));
+        assert!(threads.items.iter().all(|s| s.kind == NodeKind::Post));
     }
 }

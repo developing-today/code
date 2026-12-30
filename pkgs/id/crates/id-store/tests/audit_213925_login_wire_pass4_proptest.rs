@@ -63,7 +63,12 @@ proptest! {
             let (route, encoded) = encode_request(&req).unwrap();
             assert!(encoded.len() <= MAX_BODY_BYTES);
             let decoded = decode_request(route, &encoded).unwrap();
-            assert_eq!(decoded, req);
+            // LoginRequest has no PartialEq (login_authorizer.rs:184 derives
+            // Debug, Clone only); canonical round-trip equality is equality
+            // of the re-encoded wire form — the same property, checked the
+            // way the production codec pins it.
+            let (route2, encoded2) = encode_request(&decoded).unwrap();
+            assert_eq!((route2, encoded2), (route, encoded));
 
             // Truncated body must fail closed.
             if !encoded.is_empty() {

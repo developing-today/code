@@ -297,7 +297,7 @@ proptest! {
         let noisy_latest = rebuild(&noisy, NAMESPACE, TENANT, None, &dispatch).unwrap();
         prop_assert_eq!(noisy_latest.rows, clean_latest.rows);
         prop_assert_eq!(noisy_latest.projection, clean_latest.projection);
-        prop_assert_eq!(noisy_latest.cursor, clean_latest.cursor);
+        prop_assert_eq!(&noisy_latest.cursor, &clean_latest.cursor);
         prop_assert_eq!(noisy_latest.chain.len(), clean_latest.chain.len());
         prop_assert_eq!(
             noisy_latest.head().map(|m| m.body.epoch),
@@ -339,7 +339,7 @@ proptest! {
 
         prop_assert_eq!(via_none.rows, via_pinned.rows);
         prop_assert_eq!(via_none.projection, via_pinned.projection);
-        prop_assert_eq!(via_none.cursor, via_pinned.cursor);
+        prop_assert_eq!(&via_none.cursor, &via_pinned.cursor);
         prop_assert_eq!(via_none.chain.len(), 2);
         prop_assert_eq!(via_none.head().map(|m| m.body.epoch), Some(latest_epoch));
         prop_assert_eq!(via_pinned.head().map(|m| m.body.epoch), Some(latest_epoch));
@@ -501,7 +501,7 @@ proptest! {
             prop_assert!(err.source().is_none());
             let cloned = err.clone();
             prop_assert_eq!(&cloned, &err);
-            prop_assert!(!format!("{err:?}").is_empty());
+            prop_assert!(!format!("{:?}", err).is_empty());
         }
     }
 }

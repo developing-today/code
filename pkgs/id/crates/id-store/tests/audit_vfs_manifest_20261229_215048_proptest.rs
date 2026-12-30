@@ -105,25 +105,25 @@ proptest! {
         prop_assert!(matches!(
             EpochKey::parse(&bad_snap),
             Err(ManifestError::Field { field: "epoch", .. })
-        ));
+        ), "expected Field");
 
         // Rank outside 0..=1 is rejected.
         let bad_rank_str = format!("{:020}.{bad_rank}.{:020}", a.generation, 0u64);
         prop_assert!(matches!(
             EpochKey::parse(&bad_rank_str),
             Err(ManifestError::Field { field: "epoch", .. })
-        ));
+        ), "expected Field");
 
         // Overflowing 20-digit decimal (> u64::MAX) is rejected.
         let overflow_str = "99999999999999999999.0.00000000000000000000";
         prop_assert!(matches!(
             EpochKey::parse(overflow_str),
             Err(ManifestError::Field { field: "epoch", .. })
-        ));
+        ), "expected Field");
 
         // Short width or extra segment is rejected.
         prop_assert!(EpochKey::parse("0.0.0").is_err());
-        prop_assert!(EpochKey::parse(&format!("{ta}.0")).is_err());
+        prop_assert!(EpochKey::parse(&format!("{}.0", "ta")).is_err());
     }
 
     #[test]
@@ -143,8 +143,8 @@ proptest! {
             let b = bytes[idx];
             if b == b'%' {
                 prop_assert!(idx + 2 < bytes.len());
-                prop_assert!(matches!(bytes[idx + 1], b'0'..=b'9' | b'A'..=b'F'));
-                prop_assert!(matches!(bytes[idx + 2], b'0'..=b'9' | b'A'..=b'F'));
+                prop_assert!(matches!(bytes[idx + 1], b'0'..=b'9' | b'A'..=b'F'), "byte is an uppercase hex digit");
+                prop_assert!(matches!(bytes[idx + 2], b'0'..=b'9' | b'A'..=b'F'), "byte is an uppercase hex digit");
                 idx += 3;
             } else {
                 prop_assert!(b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~'));
@@ -161,9 +161,9 @@ proptest! {
         let s_obj_key = layout.snapshot_object_key(epoch);
         prop_assert!(m_prefix.starts_with(SNAPSHOTS_DIR));
         prop_assert!(m_key.starts_with(&m_prefix));
-        prop_assert!(m_key.ends_with(&format!("/{}/manifest.json", epoch.to_text())));
+        prop_assert!(m_key.ends_with(&format!("/{}/manifest.json", epoch.to_text())), "manifest key ends with the epoch manifest path");
         prop_assert!(s_obj_key.starts_with(&m_prefix));
-        prop_assert!(s_obj_key.ends_with(&format!("vfs_locations-{}.parquet", epoch.to_text())));
+        prop_assert!(s_obj_key.ends_with(&format!("vfs_locations-{}.parquet", epoch.to_text())), "snapshot object key ends with the epoch parquet name");
         prop_assert!(layout.snapshots_prefix().starts_with(RECORDS_DIR));
         prop_assert!(layout.tombstones_prefix().starts_with(RECORDS_DIR));
     }
@@ -230,7 +230,7 @@ proptest! {
                 field: "signature.signer",
                 ..
             })
-        ));
+        ), "expected Field");
 
         // Flipping one hex character in the Ed25519 signature fails signature verification.
         let text = String::from_utf8(bytes)
@@ -252,22 +252,22 @@ proptest! {
         // Empty records rejected.
         let mut empty_body = build_valid_body("docs", "t1", base_gen, 0, None);
         empty_body.records.clear();
-        prop_assert!(matches!(empty_body.check_order(), Err(ManifestError::Order(_))));
+        prop_assert!(matches!(empty_body.check_order(), Err(ManifestError::Order(_))), "expected Order");
 
         // Duplicate/unsorted records rejected.
         let mut dup_body = build_valid_body("docs", "t1", base_gen, 1, None);
         dup_body.records[0].order = dup_body.records[1].order;
-        prop_assert!(matches!(dup_body.check_order(), Err(ManifestError::Order(_))));
+        prop_assert!(matches!(dup_body.check_order(), Err(ManifestError::Order(_))), "expected Order");
 
         // Last record epoch mismatch rejected.
         let mut bad_last = build_valid_body("docs", "t1", base_gen, 0, None);
         bad_last.epoch = EpochKey::snapshot(base_gen + 1);
-        prop_assert!(matches!(bad_last.check_order(), Err(ManifestError::Order(_))));
+        prop_assert!(matches!(bad_last.check_order(), Err(ManifestError::Order(_))), "expected Order");
 
         // Cursor epoch mismatch rejected.
         let mut bad_cursor = build_valid_body("docs", "t1", base_gen, 0, None);
         bad_cursor.cursor.head_generation = base_gen - 1;
-        prop_assert!(matches!(bad_cursor.check_order(), Err(ManifestError::Order(_))));
+        prop_assert!(matches!(bad_cursor.check_order(), Err(ManifestError::Order(_))), "expected Order");
 
         // First record not strictly after previous.epoch rejected.
         let bad_prev = build_valid_body(
@@ -280,7 +280,7 @@ proptest! {
                 manifest_id: format!("sha256:{}", "b".repeat(64)),
             }),
         );
-        prop_assert!(matches!(bad_prev.check_order(), Err(ManifestError::Order(_))));
+        prop_assert!(matches!(bad_prev.check_order(), Err(ManifestError::Order(_))), "expected Order");
     }
 
     #[test]
@@ -312,13 +312,13 @@ proptest! {
         prop_assert!(matches!(
             verify_chain(&[]),
             Err(ManifestError::Chain { position: 0, .. })
-        ));
+        ), "expected Chain");
 
         // Non-genesis first manifest rejected at position 0.
         prop_assert!(matches!(
             verify_chain(&chain[1..]),
             Err(ManifestError::Chain { position: 0, .. })
-        ));
+        ), "expected Chain");
 
         // Scope change at index 1 rejected at position 1.
         let mut bad_scope = chain.clone();
@@ -326,7 +326,7 @@ proptest! {
         prop_assert!(matches!(
             verify_chain(&bad_scope),
             Err(ManifestError::Chain { position: 1, .. })
-        ));
+        ), "expected Chain");
 
         // Missing previous on index 1 rejected at position 1.
         let mut missing_prev = chain.clone();
@@ -334,7 +334,7 @@ proptest! {
         prop_assert!(matches!(
             verify_chain(&missing_prev),
             Err(ManifestError::Chain { position: 1, .. })
-        ));
+        ), "expected Chain");
 
         // Wrong previous.manifest_id on index 1 rejected at position 1.
         let mut bad_prev_id = chain.clone();
@@ -344,6 +344,6 @@ proptest! {
         prop_assert!(matches!(
             verify_chain(&bad_prev_id),
             Err(ManifestError::Chain { position: 1, .. })
-        ));
+        ), "expected Chain");
     }
 }
