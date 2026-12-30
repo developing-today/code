@@ -511,7 +511,7 @@ proptest! {
                 },
                 t0.saturating_add(2),
             )
-            .is_ok());
+            .is_ok(), "expected the revalidation to apply");
 
         let summary = reg.summary_at(probe);
         prop_assert_eq!(summary.total_revocations, reg.revocations().len());
