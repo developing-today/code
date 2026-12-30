@@ -11,6 +11,7 @@ use id_sync::announcement::{
     MAX_TAG_CHARS, MAX_TAGS, Occupancy, SignedAnnouncement, Subject, Visibility,
 };
 use proptest::prelude::*;
+use proptest::strategy::ValueTree; // for Tree::current() below
 
 fn arb_occupancy() -> impl Strategy<Value = Occupancy> {
     prop_oneof![

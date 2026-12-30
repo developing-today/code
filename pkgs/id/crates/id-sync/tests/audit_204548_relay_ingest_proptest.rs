@@ -27,10 +27,10 @@ struct AllowBoundary;
 
 impl RelayBoundaryGate for AllowBoundary {
     fn check_relay(&self, _subject: &str) -> FrameworkOutcome {
-        FrameworkOutcome::Allow {
-            placement: Vec::new(),
-            assurance: Vec::new(),
-        }
+        // FrameworkOutcome::Allow is a unit variant (id-core
+        // boundary_surfaces.rs:123); placement/assurance fields belong
+        // to Warn/StepUp/Quarantine, not Allow.
+        FrameworkOutcome::Allow
     }
 }
 

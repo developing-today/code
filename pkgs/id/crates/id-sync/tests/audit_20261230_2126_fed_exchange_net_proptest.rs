@@ -23,10 +23,10 @@ fn arb_sig64() -> impl Strategy<Value = [u8; 64]> {
 
 fn arb_envelope() -> impl Strategy<Value = Envelope> {
     (
-        "[a-z0-9_\-]{0,24}",
+        "[a-z0-9_-]{0,24}",
         any::<[u8; 32]>(),
         prop::option::of(arb_sig64()),
-        "[a-z0-9:/_\-]{0,24}",
+        "[a-z0-9:/_-]{0,24}",
         prop::collection::vec(any::<u8>(), 0..=64),
         any::<[u8; 32]>(),
         any::<[u8; 32]>(),
@@ -170,26 +170,30 @@ proptest! {
         fill in any::<u8>(),
     ) {
         let bad_sig = vec![fill; sig_len];
+        // WireEnvelope fields verifying_key/payload_digest/event_id are [u8; 32]
+        // (federation/exchange_net.rs:76,85,87); json! cannot take [0u8; 32]
+        // repeat syntax, so hoist a Vec<u8> of the same 32 zero bytes.
+        let zero32 = vec![0u8; 32];
         let bad_json = serde_json::json!({
             "signer": "alice",
-            "verifying_key": [0u8; 32],
+            "verifying_key": zero32.clone(),
             "signature": bad_sig,
             "scope": "world/main",
             "payload": [],
-            "payload_digest": [0u8; 32],
-            "event_id": [0u8; 32],
+            "payload_digest": zero32.clone(),
+            "event_id": zero32.clone(),
             "issued_at": 42u64,
         });
         prop_assert!(serde_json::from_value::<WireEnvelope>(bad_json).is_err());
 
         let unknown_field_json = serde_json::json!({
             "signer": "alice",
-            "verifying_key": [0u8; 32],
+            "verifying_key": zero32.clone(),
             "signature": serde_json::Value::Null,
             "scope": "world/main",
             "payload": [],
-            "payload_digest": [0u8; 32],
-            "event_id": [0u8; 32],
+            "payload_digest": zero32.clone(),
+            "event_id": zero32.clone(),
             "issued_at": 42u64,
             "unexpected": true,
         });
