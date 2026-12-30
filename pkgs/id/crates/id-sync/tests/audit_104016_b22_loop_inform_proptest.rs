@@ -83,7 +83,7 @@ proptest! {
             kind: NoticeKind::Loop,
             ..n_direct
         };
-        prop_assert_ne!(n_loop.preimage(), &pre_direct);
+        prop_assert_ne!(n_loop.preimage(), pre_direct);
     }
 
     #[test]

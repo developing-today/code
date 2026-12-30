@@ -180,7 +180,7 @@ proptest! {
             prop_assert_eq!(recorded.sequence, idx as u64);
             prop_assert_eq!(recorded.visibility, Visibility::LocalOnly);
             prop_assert_eq!(recorded.policy_digest, gate.policy_digest());
-            prop_assert_eq!(recorded.key_status, KeyStatus::Unbound);
+            prop_assert_eq!(&recorded.key_status, &KeyStatus::Unbound);
             prop_assert!(REASON_CLASSES.contains(&reason_class(&recorded.reason)));
             prop_assert_eq!(recorded.class(), reason_class(&recorded.reason));
         }
