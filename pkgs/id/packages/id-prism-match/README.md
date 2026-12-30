@@ -72,6 +72,7 @@ board, returning `BadFormat` or `BadBoard` on invalid input.
 Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-prism-match/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-prism-match/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-prism-match/tests/package.roc
 ```

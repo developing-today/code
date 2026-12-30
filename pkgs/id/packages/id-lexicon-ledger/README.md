@@ -65,6 +65,12 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-lexicon-ledger/test
 - [`tests/Consumer.roc`](tests/Consumer.roc) exercises the `Ledger` API with `34` `expect` assertions.
 - Companion consumers: [lexicon-ledger-stdio](../../examples/lexicon-ledger-stdio/README.md) and [lexicon-ledger](../../apps/lexicon-ledger/README.md).
 
+## Host ABI & Platform Contract
+
+`id-lexicon-ledger` is a pure Roc library package declared in [`package.roc`](./package.roc) with exported modules `[Ledger]` and an empty dependency map (`{}`). It imports no host platform, declares no runtime capabilities or `wants` manifest entries, and performs no direct host I/O.
+
+Any guest application that depends on this package remains responsible for its own `app.toml` capability declarations and host ABI wiring as specified in [`ABI.md`](../../examples/roc-world/ABI.md) and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+
 ## Scheduled CI & Fleet Registry
 
 Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
