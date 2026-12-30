@@ -310,7 +310,7 @@ proptest! {
         prop_assert!(matches!(
             adm.admit(&stale, now, |_| false),
             Err(AdmissionError::StaleNonce { .. })
-        ));
+        ), "expected StaleNonce");
     }
 
     #[test]

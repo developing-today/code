@@ -105,7 +105,7 @@ proptest! {
             journal: [other_byte; 32],
             ids: vec![[1_u8; 32]],
         };
-        let Ok(report) = peer.handle(&mut log, &msg, |_| true) else {
+        let Ok(report) = peer.handle(&mut log, msg, &mut |_| true) else {
             return Err(TestCaseError::fail("handle unfollowed failed"));
         };
         prop_assert!(report.ignored);
@@ -126,10 +126,10 @@ proptest! {
         let mut log_b = GossipLog::new(GossipLimits::default());
 
         for seq in &seqs_a {
-            let _ = log_a.admit(make_fence(j_byte, *seq));
+            let _ = log_a.admit(&make_fence(j_byte, *seq).encode().expect("fence record encodes"), |_| true);
         }
         for seq in &seqs_b {
-            let _ = log_b.admit(make_fence(j_byte, *seq));
+            let _ = log_b.admit(&make_fence(j_byte, *seq).encode().expect("fence record encodes"), |_| true);
         }
 
         // Drive message exchange between peer_a and peer_b until quiescent.
@@ -141,14 +141,14 @@ proptest! {
             }
             let batch_b = std::mem::take(&mut queue_to_b);
             for msg in batch_b {
-                let Ok(rep) = peer_b.handle(&mut log_b, &msg, |_| true) else {
+                let Ok(rep) = peer_b.handle(&mut log_b, msg, &mut |_| true) else {
                     return Err(TestCaseError::fail("peer_b handle failed"));
                 };
                 queue_to_a.extend(rep.replies);
             }
             let batch_a = std::mem::take(&mut queue_to_a);
             for msg in batch_a {
-                let Ok(rep) = peer_a.handle(&mut log_a, &msg, |_| true) else {
+                let Ok(rep) = peer_a.handle(&mut log_a, msg, &mut |_| true) else {
                     return Err(TestCaseError::fail("peer_a handle failed"));
                 };
                 queue_to_b.extend(rep.replies);
@@ -160,7 +160,7 @@ proptest! {
         let open_b = peer_b.open(&log_b);
         prop_assert_eq!(&open_a, &open_b);
 
-        let Ok(rep) = peer_b.handle(&mut log_b, &open_a, |_| true) else {
+        let Ok(rep) = peer_b.handle(&mut log_b, open_a, &mut |_| true) else {
             return Err(TestCaseError::fail("quiet-round handle failed"));
         };
         prop_assert!(rep.replies.is_empty());
@@ -189,7 +189,7 @@ fn oversize_message_and_item_caps_are_enforced() {
         MAX_JOURNALS_PER_MESSAGE + 1
     ]);
     assert_eq!(
-        peer.handle(&mut log, &too_many_summaries, |_| true),
+        peer.handle(&mut log, too_many_summaries, &mut |_| true),
         Err(ExchangeError::TooMany {
             count: MAX_JOURNALS_PER_MESSAGE + 1,
             limit: MAX_JOURNALS_PER_MESSAGE,
@@ -201,7 +201,7 @@ fn oversize_message_and_item_caps_are_enforced() {
         ids: vec![[2_u8; 32]; MAX_IDS_PER_MESSAGE + 1],
     };
     assert_eq!(
-        peer.handle(&mut log, &too_many_ids, |_| true),
+        peer.handle(&mut log, too_many_ids, &mut |_| true),
         Err(ExchangeError::TooMany {
             count: MAX_IDS_PER_MESSAGE + 1,
             limit: MAX_IDS_PER_MESSAGE,
