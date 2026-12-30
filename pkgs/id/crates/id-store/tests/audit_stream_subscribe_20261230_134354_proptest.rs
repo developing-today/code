@@ -140,14 +140,14 @@ proptest! {
         // Unauthorized subscribe is denied.
         let err_unauth =
             StreamSubscription::subscribe(&lifecycle, &[], 0, ctx.clone(), false).unwrap_err();
-        prop_assert_eq!(err_unauth, SubscribeError::Unauthorized);
+        prop_assert_eq!(&err_unauth, &SubscribeError::Unauthorized);
         prop_assert_eq!(err_unauth.class(), "unauthorized");
 
         // Retention floor past head is rejected as CursorExpired.
         let err_floor =
             StreamSubscription::subscribe(&lifecycle, &[], ahead_seq, ctx.clone(), true)
                 .unwrap_err();
-        prop_assert_eq!(err_floor, SubscribeError::CursorExpired { retained_from: 0 });
+        prop_assert_eq!(&err_floor, &SubscribeError::CursorExpired { retained_from: 0 });
         prop_assert_eq!(err_floor.class(), "cursor_expired");
 
         // Mismatched namespace is rejected as ScopeMismatch.
@@ -156,7 +156,7 @@ proptest! {
                 SubscriberContext::new(tenant_scope, NamespaceId::new(other_ns_bytes)).unwrap();
             let err_scope =
                 StreamSubscription::subscribe(&lifecycle, &[], 0, wrong_ctx, true).unwrap_err();
-            prop_assert_eq!(err_scope, SubscribeError::ScopeMismatch);
+            prop_assert_eq!(&err_scope, &SubscribeError::ScopeMismatch);
             prop_assert_eq!(err_scope.class(), "scope_mismatch");
         }
 
@@ -165,7 +165,7 @@ proptest! {
         let err_ahead =
             StreamSubscription::resume(&lifecycle, &[], 0, ctx.clone(), true, ahead_cursor)
                 .unwrap_err();
-        prop_assert_eq!(err_ahead, SubscribeError::CursorAhead { head: 0 });
+        prop_assert_eq!(&err_ahead, &SubscribeError::CursorAhead { head: 0 });
         prop_assert_eq!(err_ahead.class(), "cursor_ahead");
 
         // Authorized subscribe at genesis succeeds.
@@ -183,7 +183,7 @@ proptest! {
 
         // Zero max_items is rejected as InvalidMaxItems.
         let err_zero = sub.poll(0, true).unwrap_err();
-        prop_assert_eq!(err_zero, SubscribeError::InvalidMaxItems);
+        prop_assert_eq!(&err_zero, &SubscribeError::InvalidMaxItems);
         prop_assert_eq!(err_zero.class(), "invalid_max_items");
 
         // Unauthorized poll and resolve_target are denied.
@@ -223,7 +223,7 @@ proptest! {
         prop_assert!(sub.is_terminal_delivered());
 
         let err_after_term = sub.poll(max_items, true).unwrap_err();
-        prop_assert_eq!(err_after_term, SubscribeError::AlreadyTerminal);
+        prop_assert_eq!(&err_after_term, &SubscribeError::AlreadyTerminal);
         prop_assert_eq!(err_after_term.class(), "already_terminal");
     }
 
@@ -245,7 +245,7 @@ proptest! {
         ];
         for (err, expected_class) in cases {
             prop_assert_eq!(err.class(), expected_class);
-            prop_assert!(!format!("{err}").is_empty());
+            { let err_text = format!("{err}"); prop_assert!(!err_text.is_empty()); }
         }
     }
 }
