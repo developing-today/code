@@ -201,6 +201,18 @@ export async function handleSecretsLookup(req: Request, _ctx: CallerContext, dep
   return json({ name, found: true, route: SECRETS_ROUTE_NAME, value });
 }
 
+/** GET /v1/secrets/list — metadata-only listing of stored secret
+ * names. Returns names and count only; never reads or returns any
+ * secret value. */
+export async function handleSecretsList(_req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
+  const store = requireStore(deps);
+  const names = await store.listNames();
+  return new Response(JSON.stringify({ route: SECRETS_ROUTE_NAME, names, count: names.length }), {
+    status: 200,
+    headers: { "content-type": "application/json", "cache-control": "no-store", pragma: "no-cache" },
+  });
+}
+
 const ACTIONS_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
 const ACTIONS_OIDC_AUDIENCE = "fleet-secrets-turso-admin";
 const ACTIONS_REPOSITORY = "developing-today/code";

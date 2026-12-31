@@ -110,5 +110,28 @@ test("actual PM worker respects session state, explicit enable flag, and the pin
   const good = await handlePmServiceFetch(request("valid"), env);
   expect(good.status).toBe(200);
   expect(good.headers.get("set-cookie")).toContain("HttpOnly");
-  expect(await good.text()).toContain("Every kind of MCPX client in one place");
+  const body = await good.text();
+  expect(body).toContain("Every kind of MCPX client in one place");
+  // Oracle: user request for selectable scopes, custom scopes, tool builder, and client review/update.
+  for (const id of [
+    'id="policy-scope-list"',
+    'id="policy-custom-scope"',
+    'id="policy-add-scope"',
+    'id="tool-builder"',
+    'id="policy-review"',
+    'id="advanced-policy"',
+    'id="client-review"',
+    'id="edit-banner"',
+    'id="boot-scope-list"',
+    'id="boot-custom-scope"',
+    'id="boot-add-scope"',
+    'id="boot-presets"',
+  ]) {
+    expect(body).toContain(id);
+  }
+  expect(body).toContain("Inspect");
+  for (const preset of ["admin_full", "cloudflare", "turso", "atlas", "git_replica", "id_launchpad"]) {
+    expect(body).toContain(`value="${preset}"`);
+  }
+  expect(body).toContain("id_graph_id");
 });
