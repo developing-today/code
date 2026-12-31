@@ -73,7 +73,7 @@ right. Undoing a hint or a mistake does not refund either.
 (`wasm_bundle = "web/killer-sudoku-web.wasm"`), `roc-stdio`, `roc-html`,
 `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with
 `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and
-`permissions = []`. `game/Game.roc:888` returns `wants = |_model| "{}"`.
+`permissions = []`. `game/Game.roc:914-915` returns `wants = |_model| "{}"`.
 
 `snapshot` emits JSON `{"version":1,"seed":...,"level":...,"givens":[...],"history":[...],"cells":[...],"mistakes":...,"hints":...,"won":...}` (hint moves replay from `history` as `hint <row> <col> <digit>`; `hints` is optional on restore, so snapshots written before hints existed still restore; the ephemeral notice line is not stored)
 (with `givens` and `cells` as 9-row strings of digits and `.`). `restore`
@@ -108,7 +108,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/killer-sudoku/stdio/build.sh
 node pkgs/id/apps/killer-sudoku/test-web.mjs
 ```
 
-All game rules live in `game/Game.roc` (which includes 35 inline `expect`
+All game rules live in `game/Game.roc` (which includes 37 inline `expect`
 tests); the three entrypoints only expose it. The build scripts emit
 `program/killer-sudoku.wasm`, `web/killer-sudoku-web.wasm`, and
 `stdio/killer-sudoku-stdio`.

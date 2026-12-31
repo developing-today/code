@@ -125,3 +125,11 @@ id world join HOST_NODE --capability TOKEN       # then: /input 33  (drops in co
   [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
   matching [`app.toml`](app.toml) (`app.toml:22-23`, `purity = "pure"`, `permissions = []`; `Game.program` at
   `game/Game.roc:72-82`, 103 inline `expect` checks).
+
+## Manifest Drift Audit
+
+Verified line-by-line against [`app.toml`](app.toml) (`app.toml:1-23`) and Roc sources at commit `5e8aba6169de`:
+
+- **Identity & routing:** `id = "connect-four"`, `name = "Connect Four"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/connect-four"`, `wasm_bundle = "web/connect-four-web.wasm"`.
+- **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
+- **Purity, wants & tests:** `purity = "pure"`, `permissions = []` (`app.toml:22-23`) match `wants = |_model| "{}"` (`game/Game.roc:987-988`) with zero host capability requests, `103` inline `expect` assertions in `game/Game.roc:1501-1894`, and `7` inline `expect` assertions in `stdio/main.roc:88-119` (`110` total); `program/main.roc:13`, `web/main.roc:13`, and `stdio/main.roc:19` bind `Game.program` with zero code-level manifest drift.
