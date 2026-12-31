@@ -8,13 +8,15 @@
  * Declared options:
  *   --capture-baseline   Capture deterministic golden state & timings and write
  *                        pkgs/id-explorer/platforms/fixtures/<sys>/js-baseline.json
- *   --compare            Compare current adapters against saved js-baseline.json
+ *                        (or retro-baseline.json / gb/retro-baseline-gbc.json for retro consoles)
+ *   --compare            Compare current adapters against saved baselines
  *                        (checks golden parity & reports speedup; exits 1 on parity failure)
  *   --json               Emit machine-readable JSON output to stdout
  *   --system <id>        Restrict to a specific system (repeatable); valid values:
  *                        uxn, vircon32, zmachine, glulx, zzt, makecode-arcade,
  *                        lowres-nx, tic80, pico8, liko12, pyxel, chip8,
- *                        superchip, xochip, wasm4, microw8
+ *                        superchip, xochip, wasm4, microw8, nes, gb, gbc, gba,
+ *                        dos, snes, genesis, psx, n64
  *                        (also accepts --system=<id>)
  *   --help, -h           Show usage and exit 0
  *
@@ -45,6 +47,14 @@ import { createPyxelAdapter } from "../adapters/pyxel.mjs";
 import { createChip8Adapter } from "../adapters/chip8.mjs";
 import { createWasm4Adapter } from "../adapters/wasm4.mjs";
 import { createMicrow8Adapter } from "../adapters/microw8.mjs";
+import { createNesAdapter } from "../adapters/nes.mjs";
+import { createGbAdapter, createGbcAdapter } from "../adapters/gb.mjs";
+import { createGbaAdapter } from "../adapters/gba.mjs";
+import { createDosAdapter } from "../adapters/dos.mjs";
+import { createSnesAdapter } from "../adapters/snes.mjs";
+import { createGenesisAdapter } from "../adapters/genesis.mjs";
+import { createPsxAdapter } from "../adapters/psx.mjs";
+import { createN64Adapter } from "../adapters/n64.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PLATFORMS_DIR = path.resolve(HERE, "..");
@@ -60,10 +70,22 @@ export const BASELINE_SYSTEMS = Object.freeze([
 ]);
 export const CHIP8_SYSTEMS = Object.freeze(["chip8", "superchip", "xochip"]);
 export const NATIVE_GUEST_WASM_SYSTEMS = Object.freeze(["wasm4", "microw8"]);
+export const RETRO_CONSOLE_SYSTEMS = Object.freeze([
+  "nes",
+  "gb",
+  "gbc",
+  "gba",
+  "dos",
+  "snes",
+  "genesis",
+  "psx",
+  "n64",
+]);
 export const SUPPORTED_SYSTEMS = Object.freeze([
   ...BASELINE_SYSTEMS,
   ...CHIP8_SYSTEMS,
   ...NATIVE_GUEST_WASM_SYSTEMS,
+  ...RETRO_CONSOLE_SYSTEMS,
 ]);
 
 export const NATIVE_GUEST_WASM_RATIONALE =
@@ -139,7 +161,9 @@ export function parseArgs(argv) {
   }
 
   if (opts.systems.length === 0) {
-    opts.systems = opts.captureBaseline ? [...BASELINE_SYSTEMS] : [...SUPPORTED_SYSTEMS];
+    opts.systems = opts.captureBaseline
+      ? [...BASELINE_SYSTEMS, ...RETRO_CONSOLE_SYSTEMS]
+      : [...SUPPORTED_SYSTEMS];
   }
 
   return { ok: true, opts };
@@ -1467,6 +1491,149 @@ function benchNativeGuestWasm(systemId, createFn, fixtureName) {
   };
 }
 
+const RETRO_BENCH_CONFIG = Object.freeze({
+  nes: Object.freeze({
+    fixtureDir: "nes",
+    coreSlug: "nes",
+    fixture: "homebrew.nes",
+    createAdapter: (coreWasmBytes) => createNesAdapter({ coreWasmBytes }),
+  }),
+  gb: Object.freeze({
+    fixtureDir: "gb",
+    coreSlug: "gb",
+    fixture: "homebrew.gb",
+    createAdapter: (coreWasmBytes) => createGbAdapter({ coreWasmBytes }),
+  }),
+  gbc: Object.freeze({
+    fixtureDir: "gb",
+    coreSlug: "gb",
+    fixture: "homebrew.gbc",
+    createAdapter: (coreWasmBytes) => createGbcAdapter({ coreWasmBytes }),
+  }),
+  gba: Object.freeze({
+    fixtureDir: "gba",
+    coreSlug: "gba",
+    fixture: "homebrew.gba",
+    createAdapter: (coreWasmBytes) => createGbaAdapter({ coreWasmBytes }),
+  }),
+  dos: Object.freeze({
+    fixtureDir: "dos",
+    coreSlug: "dos",
+    fixture: "homebrew.com",
+    createAdapter: (coreWasmBytes) => createDosAdapter({ coreWasmBytes }),
+  }),
+  snes: Object.freeze({
+    fixtureDir: "snes",
+    coreSlug: "snes",
+    fixture: "homebrew.sfc",
+    createAdapter: (coreWasmBytes) => createSnesAdapter({ coreWasmBytes }),
+  }),
+  genesis: Object.freeze({
+    fixtureDir: "genesis",
+    coreSlug: "genesis",
+    fixture: "homebrew.md",
+    createAdapter: (coreWasmBytes) => createGenesisAdapter({ coreWasmBytes }),
+  }),
+  psx: Object.freeze({
+    fixtureDir: "psx",
+    coreSlug: "psx",
+    fixture: "homebrew.exe",
+    createAdapter: (coreWasmBytes) => createPsxAdapter({ coreWasmBytes }),
+  }),
+  n64: Object.freeze({
+    fixtureDir: "n64",
+    coreSlug: "n64",
+    fixture: "homebrew.z64",
+    createAdapter: (coreWasmBytes) => createN64Adapter({ coreWasmBytes }),
+  }),
+});
+
+function benchRetroConsole(systemId) {
+  const cfg = RETRO_BENCH_CONFIG[systemId];
+  if (!cfg) throw new Error(`Unsupported retro console system: ${systemId}`);
+  const coreWasmBytes = maybeReadCoreWasm(cfg.coreSlug);
+  if (!coreWasmBytes) {
+    throw new Error(`missing ${cfg.coreSlug}_core.wasm for ${systemId}`);
+  }
+  const romBytes = readFixtureBytes(cfg.fixtureDir, cfg.fixture);
+
+  // 1. Golden capture: 10 deterministic frames on positive homebrew fixture
+  const goldenFrames = 10;
+  const goldenAdapter = cfg.createAdapter(coreWasmBytes);
+  const loadStart = performance.now();
+  const loadRes = goldenAdapter.load(romBytes, { cartId: `${systemId}/homebrew` });
+  const singleLoadMs = performance.now() - loadStart;
+  if (!loadRes.ok) throw new Error(`${systemId} load failed: ${JSON.stringify(loadRes)}`);
+
+  for (let f = 1; f <= goldenFrames; f += 1) {
+    const r = goldenAdapter.runFrame();
+    if (!r.ok) throw new Error(`${systemId} golden frame ${f} failed: ${JSON.stringify(r)}`);
+  }
+
+  const frame = goldenAdapter.getFrame();
+  const diag = goldenAdapter.getDiagnostics();
+  const dbg = goldenAdapter.getDebugState();
+  const pcm = typeof goldenAdapter.getAudioPcm === "function" ? goldenAdapter.getAudioPcm() : null;
+  const audioPcmSamples = pcm && pcm.samples ? pcm.samples.length : 0;
+  goldenAdapter.eject?.();
+
+  // 2. Load timing: 5 loads total
+  const loadSamples = [singleLoadMs];
+  for (let i = 0; i < 4; i += 1) {
+    const a = cfg.createAdapter(coreWasmBytes);
+    const t0 = performance.now();
+    const res = a.load(romBytes, { cartId: `${systemId}/homebrew` });
+    loadSamples.push(performance.now() - t0);
+    if (!res.ok) throw new Error(`${systemId} load bench failed: ${JSON.stringify(res)}`);
+    a.eject?.();
+  }
+
+  // 3. Frame timing: 5 warmup frames + 30 measured frames
+  const benchAdapter = cfg.createAdapter(coreWasmBytes);
+  const benchLoad = benchAdapter.load(romBytes, { cartId: `${systemId}/homebrew` });
+  if (!benchLoad.ok) throw new Error(`${systemId} bench load failed: ${JSON.stringify(benchLoad)}`);
+  const warmupFrames = 5;
+  const measuredFrames = 30;
+  for (let i = 0; i < warmupFrames; i += 1) {
+    const r = benchAdapter.runFrame();
+    if (!r.ok) throw new Error(`${systemId} warmup frame ${i + 1} failed: ${JSON.stringify(r)}`);
+  }
+  const frameSamples = [];
+  for (let i = 0; i < measuredFrames; i += 1) {
+    const t0 = performance.now();
+    const r = benchAdapter.runFrame();
+    frameSamples.push(performance.now() - t0);
+    if (!r.ok) throw new Error(`${systemId} bench frame ${i + 1} failed: ${JSON.stringify(r)}`);
+  }
+  benchAdapter.eject?.();
+
+  return {
+    systemId,
+    executionTier: diag.executionTier,
+    backend: "wasm",
+    fixture: cfg.fixture,
+    fixtureSha256: sha256Hex(romBytes),
+    golden: {
+      framesRun: goldenFrames,
+      frameWidth: frame.width,
+      frameHeight: frame.height,
+      frameFormat: frame.format || "rgba8888",
+      rgbaSha256: sha256Hex(frame.rgba),
+      diagnosticsKeys: Object.keys(diag).sort(),
+      diagnosticsSubset: extractDiagnosticsSubset(diag),
+      debugStateShape: extractDebugStateShape(dbg),
+      audioPcmSamples,
+    },
+    timing: {
+      workload: `${cfg.fixture} (${warmupFrames} warmup + ${measuredFrames} measured frames)`,
+      warmupRuns: warmupFrames,
+      measuredRuns: measuredFrames,
+      loadMs: computeStats(loadSamples, { unit: "loads/sec" }).medianMs,
+      ...computeStats(frameSamples, { unit: "frames/sec" }),
+    },
+  };
+}
+
 export function runSystemBenchmark(systemId) {
   switch (systemId) {
     case "uxn":
@@ -1499,12 +1666,28 @@ export function runSystemBenchmark(systemId) {
       return benchNativeGuestWasm("wasm4", createWasm4Adapter, "beacon.wasm");
     case "microw8":
       return benchNativeGuestWasm("microw8", createMicrow8Adapter, "beacon.wasm");
+    case "nes":
+    case "gb":
+    case "gbc":
+    case "gba":
+    case "dos":
+    case "snes":
+    case "genesis":
+    case "psx":
+    case "n64":
+      return benchRetroConsole(systemId);
     default:
       throw new Error(`Unsupported system: ${systemId}`);
   }
 }
 
 export function baselinePathFor(systemId) {
+  if (RETRO_CONSOLE_SYSTEMS.includes(systemId)) {
+    if (systemId === "gbc") {
+      return path.join(FIXTURES_DIR, "gb", "retro-baseline-gbc.json");
+    }
+    return path.join(FIXTURES_DIR, systemId, "retro-baseline.json");
+  }
   return path.join(FIXTURES_DIR, systemId, "js-baseline.json");
 }
 
@@ -1554,6 +1737,9 @@ export function compareWithBaseline(current, baseline) {
   }
   if ("traceEntries" in bg && JSON.stringify(cg.traceEntries) !== JSON.stringify(bg.traceEntries)) {
     diffs.push(`traceEntries mismatch`);
+  }
+  if ("audioPcmSamples" in bg && cg.audioPcmSamples !== bg.audioPcmSamples) {
+    diffs.push(`audioPcmSamples mismatch: got ${cg.audioPcmSamples}, expected ${bg.audioPcmSamples}`);
   }
 
   const speedup =
@@ -1606,7 +1792,7 @@ function main() {
       if (baseline) {
         comparison = compareWithBaseline(res, baseline);
         if (!comparison.ok) anyCompareFail = true;
-      } else if (BASELINE_SYSTEMS.includes(sys)) {
+      } else if (BASELINE_SYSTEMS.includes(sys) || RETRO_CONSOLE_SYSTEMS.includes(sys)) {
         comparison = { ok: false, diffs: [`missing baseline file: ${baselinePathFor(sys)}`] };
         anyCompareFail = true;
       }

@@ -58,11 +58,12 @@ function loadMod(relPath) {
 test("Contract #1 registry integrity: all built-in patterns & descriptors validate, resolve uniquely, and obey workerd portability (oracle: vm-watch.mjs)", () => {
   const patterns = listWatchPatterns();
   const descriptors = listWatchDescriptors();
-  assert.equal(patterns.length, 9);
-  assert.ok(descriptors.length >= 45, `expected >= 45 verified descriptors, got ${descriptors.length}`);
+  assert.equal(patterns.length, 14);
+  assert.ok(descriptors.length >= 300, `expected >= 300 verified descriptors, got ${descriptors.length}`);
 
   const seenIds = new Set();
   const seenSystemSha = new Set();
+  const seenSystemCartId = new Set();
   for (const p of BUILTIN_WATCH_PATTERNS) {
     assert.equal(validateWatchDescriptor(p).ok, true, `pattern ${p.descriptorId} invalid`);
     const resolved = resolveWatchDescriptor(p);
@@ -81,13 +82,20 @@ test("Contract #1 registry integrity: all built-in patterns & descriptors valida
       assert.equal(seenSystemSha.has(pair), false, `duplicate (systemId, sha256) ${pair}`);
       seenSystemSha.add(pair);
     }
+    if (resolved.cartridgeId) {
+      const cidPair = `${resolved.systemId}:${resolved.cartridgeId}`;
+      assert.equal(seenSystemCartId.has(cidPair), false, `duplicate (systemId, cartridgeId) ${cidPair}`);
+      seenSystemCartId.add(cidPair);
+    }
   }
 
   // Lookup precedence: exact SHA > cartId > autoMatchSystem > null
   const zztAuto = findWatchDescriptor({ systemId: "zzt", cartridgeSha256: "f".repeat(64) });
   assert.equal(zztAuto?.descriptorId, "pattern:zzt-world-standard");
+  assert.equal(zztAuto?.matchTier, "system-convention");
   const mkcdAuto = findWatchDescriptor({ systemId: "makecode-arcade", cartridgeSha256: "f".repeat(64) });
   assert.equal(mkcdAuto?.descriptorId, "pattern:makecode-info-score");
+  assert.equal(mkcdAuto?.matchTier, "system-convention");
   const nesMiss = findWatchDescriptor({ systemId: "nes", cartridgeSha256: "f".repeat(64) });
   assert.equal(nesMiss, null);
 
@@ -100,6 +108,7 @@ test("Contract #1 registry integrity: all built-in patterns & descriptors valida
     path.join(PLATFORMS_DIR, "ram-watch/patterns.mjs"),
     path.join(PLATFORMS_DIR, "ram-watch/descriptors-fixtures.mjs"),
     path.join(PLATFORMS_DIR, "ram-watch/descriptors-vendored.mjs"),
+    path.join(PLATFORMS_DIR, "ram-watch/descriptors-vendored-generated.mjs"),
   ];
   for (const fp of portableFiles) {
     const src = fs.readFileSync(fp, "utf8");
@@ -979,11 +988,13 @@ test("F3 Iter3 hardening: validateWatchDescriptor & substituteParams fail closed
     }),
   );
 
-  // All 9 built-in patterns + all 60 built-in descriptors continue to resolve cleanly
+  // All built-in patterns + all 300+ built-in descriptors continue to resolve cleanly
   const patterns = listWatchPatterns();
   const descriptors = listWatchDescriptors();
-  assert.equal(patterns.length, 9);
-  assert.equal(descriptors.length, 60);
+  assert.equal(patterns.length, BUILTIN_WATCH_PATTERNS.length);
+  assert.ok(patterns.length >= 14);
+  assert.equal(descriptors.length, BUILTIN_WATCH_DESCRIPTORS.length);
+  assert.ok(descriptors.length >= 300);
   for (const p of patterns) {
     assert.ok(resolveWatchDescriptor(p.descriptorId).descriptorSha256);
   }
@@ -1966,10 +1977,10 @@ test("F3 Iter10 hardening: metadata smuggling, exportState.lastCombat deep-clone
     }),
   );
 
-  // All 9 built-in patterns + 54 built-in descriptors still resolve cleanly
-  assert.equal(listWatchPatterns().length, 9);
+  // All built-in patterns + 300+ built-in descriptors still resolve cleanly
+  assert.equal(listWatchPatterns().length, BUILTIN_WATCH_PATTERNS.length);
   assert.equal(listWatchDescriptors().length, BUILTIN_WATCH_DESCRIPTORS.length);
-  assert.ok(BUILTIN_WATCH_DESCRIPTORS.length >= 54);
+  assert.ok(BUILTIN_WATCH_DESCRIPTORS.length >= 300);
 
   // 2. exportState().lastCombat deep-clone + strict 7-field combat validation in importState()
   const combatDesc = resolveWatchDescriptor({
@@ -2389,9 +2400,9 @@ test("F3 Iter11 hardening: finite/safe-int overflow guards, seekToFrame HUD pres
   const resolvedNoSchema = resolveWatchDescriptor(noSchemaDesc);
   assert.equal(resolvedNoSchema.schema, VM_WATCH_SCHEMA);
 
-  // All 9 built-in patterns and 54+ built-in descriptors still resolve cleanly
-  assert.equal(listWatchPatterns().length, 9);
-  assert.ok(listWatchDescriptors().length >= 54);
+  // All built-in patterns and 300+ built-in descriptors still resolve cleanly
+  assert.equal(listWatchPatterns().length, BUILTIN_WATCH_PATTERNS.length);
+  assert.ok(listWatchDescriptors().length >= 300);
   for (const pat of BUILTIN_WATCH_PATTERNS) {
     assert.equal(validateWatchDescriptor(pat, { allowParams: true }).ok, true, `pattern ${pat.descriptorId} valid`);
   }
@@ -2435,6 +2446,146 @@ test("F3 Iter12 hardening: validateWatchDescriptor deeply validates params via c
   };
   assert.deepEqual(validateWatchDescriptor(goodDesc), { ok: true, errors: [] });
   assert.equal(resolveWatchDescriptor(goodDesc).descriptorId, "test/iter12-params");
+});
+
+test("R8 RAM-Watch Scale: matchTier annotation, strict precedence, autoMatchSystem safety, and live generated starter descriptors (oracle: Finding #8)", () => {
+  assert.ok(
+    BUILTIN_WATCH_DESCRIPTORS.length >= 300,
+    `expected >= 300 built-in watch descriptors, got ${BUILTIN_WATCH_DESCRIPTORS.length}`,
+  );
+
+  // 1. Strict precedence: (systemId, sha256) > (systemId, cartridgeId) > autoMatchSystem
+  const zztDemoSha = "b54610b5a52b125fa3083f38f6beec1cf2178655575fc0d60e999e2659253831";
+  const exact = findWatchDescriptor({
+    systemId: "zzt",
+    cartridgeSha256: zztDemoSha,
+    cartridgeId: "zzt/basic",
+  });
+  assert.equal(exact?.descriptorId, "zzt/demo");
+  assert.equal(exact?.matchTier, "exact-sha");
+  // descriptorSha256 must remain invariant to matchTier annotation
+  assert.equal(exact.descriptorSha256, resolveWatchDescriptor("zzt/demo").descriptorSha256);
+
+  const byCartId = findWatchDescriptor({ systemId: "zzt", cartridgeId: "zzt/demo" });
+  assert.equal(byCartId?.descriptorId, "zzt/demo");
+  assert.equal(byCartId?.matchTier, "cartridge-id");
+  assert.equal(byCartId.descriptorSha256, exact.descriptorSha256);
+
+  // Mismatched SHA on pinned cartridgeId fails closed (returns null)
+  assert.equal(
+    findWatchDescriptor({ systemId: "zmachine", cartridgeSha256: "b".repeat(64), cartridgeId: "zmachine/zork1" }),
+    null,
+  );
+
+  // 2. Engine-convention autoMatchSystem patterns annotate matchTier === "system-convention"
+  const autoSystems = [
+    ["zzt", "pattern:zzt-world-standard"],
+    ["makecode-arcade", "pattern:makecode-info-score"],
+    ["zmachine", "pattern:zmachine-v3-standard"],
+    ["glulx", "pattern:glulx-score-hud"],
+    ["tic80", "pattern:tic80-var-hud"],
+    ["liko12", "pattern:liko12-var-hud"],
+    ["pyxel", "pattern:pyxel-var-hud"],
+    ["lowres-nx", "pattern:lowres-nx-var-hud"],
+  ];
+  for (const [sysId, expectedId] of autoSystems) {
+    const match = findWatchDescriptor({ systemId: sysId, cartridgeSha256: "e".repeat(64) });
+    assert.equal(match?.descriptorId, expectedId, `${sysId} should auto-match ${expectedId}`);
+    assert.equal(match?.matchTier, "system-convention");
+  }
+
+  // 3. Unconfigured classic consoles & telemetry/unwatched-tested VMs must remain null on unknown SHA
+  const noAutoSystems = [
+    "nes",
+    "gb",
+    "gbc",
+    "gba",
+    "snes",
+    "genesis",
+    "dos",
+    "psx",
+    "n64",
+    "uxn",
+    "vircon32",
+    "microw8",
+    "chip8",
+    "superchip",
+    "xochip",
+    "pico8",
+    "wasm4",
+  ];
+  for (const sysId of noAutoSystems) {
+    assert.equal(
+      findWatchDescriptor({ systemId: sysId, cartridgeSha256: "e".repeat(64) }),
+      null,
+      `${sysId} must not auto-match unknown ROMs`,
+    );
+  }
+
+  // 4. Live verification of generated first-party MicroW8 starter descriptor (tunnel-racer)
+  const startersDir = path.join(PLATFORMS_DIR, "starter-cartridges");
+  const tunnelBytes = fs.readFileSync(path.join(startersDir, "microw8/tunnel-racer.uw8"));
+  const tunnelSha = sha256Hex(tunnelBytes);
+  const tunnelDesc = findWatchDescriptor({ systemId: "microw8", cartridgeSha256: tunnelSha });
+  assert.equal(tunnelDesc?.descriptorId, "microw8/tunnel-racer");
+  assert.equal(tunnelDesc?.matchTier, "exact-sha");
+  const mw8 = createMicrow8Adapter(defaultRegistry.get("microw8"));
+  assert.equal(mw8.load(tunnelBytes).ok, true);
+  const mw8Ev = createWatchEvaluator(tunnelDesc, mw8);
+  mw8Ev.sample(0);
+  for (let i = 1; i <= 10; i++) {
+    mw8.runFrame();
+    mw8Ev.sample(i);
+  }
+  const mw8Fin = mw8Ev.finalize();
+  assert.equal(mw8Fin.valid, true);
+  assert.ok(mw8Fin.boards[0].value > 0, `expected tunnel-racer live distance > 0, got ${mw8Fin.boards[0].value}`);
+});
+
+test("R8 M4 hardening: findWatchDescriptor returns null on null/non-object params and fails closed on non-string cartridgeSha256 (oracle: fail-closed SHA validation)", () => {
+  // Null / primitive params must return null rather than throwing TypeError
+  assert.equal(findWatchDescriptor(null), null);
+  assert.equal(findWatchDescriptor(undefined), null);
+  assert.equal(findWatchDescriptor(42), null);
+  assert.equal(findWatchDescriptor("zzt"), null);
+  assert.equal(findWatchDescriptor(true), null);
+
+  const zztDemoSha = "b54610b5a52b125fa3083f38f6beec1cf2178655575fc0d60e999e2659253831";
+  const nonStringShas = [12345, 0, {}, ["abc"], [zztDemoSha], true, false, Number.NaN];
+
+  for (const badSha of nonStringShas) {
+    // Must fail closed instead of falling through to pinned cartridge-id
+    assert.equal(
+      findWatchDescriptor({ systemId: "zzt", cartridgeSha256: badSha, cartridgeId: "zzt/demo" }),
+      null,
+      `expected non-string cartridgeSha256=${JSON.stringify(badSha)} to fail closed (not match cartridge-id)`,
+    );
+    // Must fail closed instead of falling through to autoMatchSystem
+    assert.equal(
+      findWatchDescriptor({ systemId: "zzt", cartridgeSha256: badSha }),
+      null,
+      `expected non-string cartridgeSha256=${JSON.stringify(badSha)} to fail closed (not match autoMatchSystem)`,
+    );
+    assert.equal(
+      findWatchDescriptor({ systemId: "zmachine", cartridgeSha256: badSha, cartridgeId: "zmachine/zork1" }),
+      null,
+      `expected non-string cartridgeSha256=${JSON.stringify(badSha)} on zmachine to fail closed`,
+    );
+  }
+
+  // Omitted / null cartridgeSha256 still preserves normal cartridgeId & autoMatchSystem resolution
+  assert.equal(
+    findWatchDescriptor({ systemId: "zzt", cartridgeSha256: null, cartridgeId: "zzt/demo" })?.descriptorId,
+    "zzt/demo",
+  );
+  assert.equal(
+    findWatchDescriptor({ systemId: "zzt", cartridgeSha256: undefined, cartridgeId: "zzt/demo" })?.descriptorId,
+    "zzt/demo",
+  );
+  assert.equal(
+    findWatchDescriptor({ systemId: "zzt", cartridgeSha256: null })?.descriptorId,
+    "pattern:zzt-world-standard",
+  );
 });
 
 

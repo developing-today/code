@@ -85,8 +85,10 @@ export const MICROW8_SYSTEM_DESCRIPTOR = deepFreeze({
   },
   license: {
     spdx: "MIT",
-    upstreamUrl: "https://exoticorn.github.io/microw8/docs/",
-    revision: "clean-room-spec-v1",
+    upstreamUrl: "https://github.com/exoticorn/microw8/tree/b3dbc026f30349f89e088e2fafcc012f792d887c",
+    revision: "b3dbc026f30349f89e088e2fafcc012f792d887c",
+    vendorUrl: "https://github.com/developing-today-vendored/microw8/tree/b3dbc026f30349f89e088e2fafcc012f792d887c",
+    licenseUrl: "https://github.com/exoticorn/microw8/blob/b3dbc026f30349f89e088e2fafcc012f792d887c/UNLICENSE",
     noticesPath: "pkgs/id-explorer/platforms/notices/microw8.json",
   },
   cabinetRoute: "/try/system/microw8/",

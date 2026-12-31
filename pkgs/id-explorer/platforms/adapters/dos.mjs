@@ -83,8 +83,10 @@ export const DOS_SYSTEM_DESCRIPTOR = deepFreeze({
   },
   license: {
     spdx: "MIT",
-    upstreamUrl: "https://github.com/copy/v86",
-    revision: "02983caf881d0f6b45552d112bf71487185ec33f",
+    upstreamUrl: "https://github.com/copy/v86/tree/d7a5364d4c760cd9f758a3b5fe6654180f3c1e80",
+    revision: "d7a5364d4c760cd9f758a3b5fe6654180f3c1e80",
+    vendorUrl: "https://github.com/developing-today-vendored/v86/tree/d7a5364d4c760cd9f758a3b5fe6654180f3c1e80",
+    licenseUrl: "https://github.com/copy/v86/blob/d7a5364d4c760cd9f758a3b5fe6654180f3c1e80/LICENSE",
     noticesPath: "pkgs/id-explorer/platforms/notices/dos.json",
   },
   cabinetRoute: "/try/system/dos/",

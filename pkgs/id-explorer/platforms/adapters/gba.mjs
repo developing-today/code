@@ -84,8 +84,10 @@ export const GBA_SYSTEM_DESCRIPTOR = deepFreeze({
   },
   license: {
     spdx: "MIT",
-    upstreamUrl: "https://github.com/mgba-emu/mgba",
-    revision: "85da8d5b88a2dbb3dc8b49f6c4011942e7d8427b",
+    upstreamUrl: "https://github.com/skylersaleh/SkyEmu/tree/c40cef7797143a37ae57dc771cd32899e02191f9",
+    revision: "c40cef7797143a37ae57dc771cd32899e02191f9",
+    vendorUrl: "https://github.com/developing-today-vendored/SkyEmu/tree/c40cef7797143a37ae57dc771cd32899e02191f9",
+    licenseUrl: "https://github.com/skylersaleh/SkyEmu/blob/c40cef7797143a37ae57dc771cd32899e02191f9/LICENSE",
     noticesPath: "pkgs/id-explorer/platforms/notices/gba.json",
   },
   cabinetRoute: "/try/system/gba/",

@@ -2,8 +2,8 @@
  * Reusable Option 1 (`id.vm-watch/v1`) pattern families.
  * Pure portable static ESM (Node, Browser, Cloudflare Workers `workerd` — zero `node:*`).
  *
- * Includes all 9 canonical reusable pattern families:
- *  1. `pattern:zmachine-v3-standard`
+ * Includes canonical reusable pattern families (plus engine-convention `autoMatchSystem` patterns):
+ *  1. `pattern:zmachine-v3-standard` (auto-matches Z-Machine stories)
  *  2. `pattern:zzt-world-standard` (auto-matches all ZZT worlds)
  *  3. `pattern:makecode-info-score` (auto-matches all MakeCode Arcade bundles)
  *  4. `pattern:persistent-slot-counter`
@@ -12,6 +12,11 @@
  *  7. `pattern:classic-console-ram`
  *  8. `pattern:racing-time-trial`
  *  9. `pattern:platformer-kda-combat`
+ * 10. `pattern:glulx-score-hud` (auto-matches Glulx IF stories via text output)
+ * 11. `pattern:tic80-var-hud` (auto-matches TIC-80 carts via multi-alias variables)
+ * 12. `pattern:liko12-var-hud` (auto-matches LIKO-12 carts via multi-alias variables)
+ * 13. `pattern:pyxel-var-hud` (auto-matches Pyxel carts via multi-alias variables)
+ * 14. `pattern:lowres-nx-var-hud` (auto-matches LowRes NX carts via BASIC variables)
  */
 
 export const BUILTIN_WATCH_PATTERNS = Object.freeze([
@@ -21,6 +26,7 @@ export const BUILTIN_WATCH_PATTERNS = Object.freeze([
     descriptorId: "pattern:zmachine-v3-standard",
     label: "Z-Machine v3 Standard Score & Moves",
     systemId: "zmachine",
+    autoMatchSystem: true,
     params: {
       maxScore: 350,
       maxScoreDelta: 100,
@@ -576,5 +582,354 @@ export const BUILTIN_WATCH_PATTERNS = Object.freeze([
     invariants: [
       { kind: "deltaMax", ref: "score", maxDelta: { param: "maxScoreDelta", default: 5000 } },
     ],
+  }),
+
+  // 10. Glulx standard Inform text HUD (auto-matches Glulx stories without explicit SHA pin)
+  Object.freeze({
+    schema: "id.vm-watch/v1",
+    descriptorId: "pattern:glulx-score-hud",
+    label: "Glulx Inform Score & Moves HUD",
+    systemId: "glulx",
+    autoMatchSystem: true,
+    fields: {
+      score: {
+        domain: "text",
+        source: "output",
+        regex: "(?:Score|Points):\\s*([0-9]{1,7})",
+        flags: "i",
+        lastMatch: true,
+        group: 1,
+        parse: "int",
+        default: 0,
+      },
+      moves: {
+        domain: "text",
+        source: "output",
+        regex: "(?:Moves|Turns):\\s*([0-9]{1,7})",
+        flags: "i",
+        lastMatch: true,
+        group: 1,
+        parse: "int",
+        default: 0,
+        optional: true,
+      },
+      halted: {
+        domain: "register",
+        name: "halted",
+      },
+    },
+    boards: [
+      {
+        boardId: "main",
+        label: "High Score",
+        kind: "score",
+        metric: "points",
+        sort: "desc",
+        value: { ref: "score", default: 0 },
+        tieBreakers: [{ metric: "moves", sort: "asc", value: { ref: "moves", default: 0 } }],
+        metrics: {
+          score: { ref: "score", default: 0 },
+          moves: { ref: "moves", default: 0 },
+        },
+      },
+    ],
+    lifecycle: {
+      terminalWhen: { flag: "halted", eq: true },
+    },
+    invariants: [
+      { kind: "deltaMax", ref: "score", maxDelta: 10000 },
+    ],
+  }),
+
+  // 11. TIC-80 multi-alias variable HUD (auto-matches TIC-80 carts)
+  Object.freeze({
+    schema: "id.vm-watch/v1",
+    descriptorId: "pattern:tic80-var-hud",
+    label: "TIC-80 Standard Variable HUD",
+    systemId: "tic80",
+    autoMatchSystem: true,
+    fields: {
+      scoreVar: { domain: "variable", name: "score", optional: true },
+      ptsVar: { domain: "variable", name: "pts", optional: true },
+      pointsVar: { domain: "variable", name: "points", optional: true },
+      levelVar: { domain: "variable", name: "level", optional: true },
+      stageVar: { domain: "variable", name: "stage", optional: true },
+      livesVar: { domain: "variable", name: "lives", optional: true },
+      hpVar: { domain: "variable", name: "hp", optional: true },
+      score: {
+        expr: {
+          op: "if",
+          cond: { op: "exists", ref: "scoreVar" },
+          then: { ref: "scoreVar" },
+          else: {
+            op: "if",
+            cond: { op: "exists", ref: "ptsVar" },
+            then: { ref: "ptsVar" },
+            else: {
+              op: "if",
+              cond: { op: "exists", ref: "pointsVar" },
+              then: { ref: "pointsVar" },
+              else: 0,
+            },
+          },
+        },
+      },
+      level: {
+        expr: {
+          op: "if",
+          cond: { op: "exists", ref: "levelVar" },
+          then: { ref: "levelVar" },
+          else: { ref: "stageVar" },
+        },
+      },
+      lives: {
+        expr: {
+          op: "if",
+          cond: { op: "exists", ref: "livesVar" },
+          then: { ref: "livesVar" },
+          else: { ref: "hpVar" },
+        },
+      },
+    },
+    boards: [
+      {
+        boardId: "main",
+        label: "High Score",
+        kind: "score",
+        metric: "points",
+        sort: "desc",
+        value: { ref: "score", default: 0 },
+        metrics: {
+          level: { ref: "level" },
+          lives: { ref: "lives" },
+          timeMs: { op: "frameTimeMs" },
+        },
+      },
+    ],
+    lifecycle: {
+      levelKey: { ref: "level" },
+    },
+  }),
+
+  // 12. LIKO-12 multi-alias variable HUD (auto-matches LIKO-12 carts)
+  Object.freeze({
+    schema: "id.vm-watch/v1",
+    descriptorId: "pattern:liko12-var-hud",
+    label: "LIKO-12 Standard Variable HUD",
+    systemId: "liko12",
+    autoMatchSystem: true,
+    fields: {
+      scoreVar: { domain: "variable", name: "score", optional: true },
+      ptsVar: { domain: "variable", name: "pts", optional: true },
+      pointsVar: { domain: "variable", name: "points", optional: true },
+      levelVar: { domain: "variable", name: "level", optional: true },
+      stageVar: { domain: "variable", name: "stage", optional: true },
+      livesVar: { domain: "variable", name: "lives", optional: true },
+      hpVar: { domain: "variable", name: "hp", optional: true },
+      score: {
+        expr: {
+          op: "if",
+          cond: { op: "exists", ref: "scoreVar" },
+          then: { ref: "scoreVar" },
+          else: {
+            op: "if",
+            cond: { op: "exists", ref: "ptsVar" },
+            then: { ref: "ptsVar" },
+            else: {
+              op: "if",
+              cond: { op: "exists", ref: "pointsVar" },
+              then: { ref: "pointsVar" },
+              else: 0,
+            },
+          },
+        },
+      },
+      level: {
+        expr: {
+          op: "if",
+          cond: { op: "exists", ref: "levelVar" },
+          then: { ref: "levelVar" },
+          else: { ref: "stageVar" },
+        },
+      },
+      lives: {
+        expr: {
+          op: "if",
+          cond: { op: "exists", ref: "livesVar" },
+          then: { ref: "livesVar" },
+          else: { ref: "hpVar" },
+        },
+      },
+    },
+    boards: [
+      {
+        boardId: "main",
+        label: "High Score",
+        kind: "score",
+        metric: "points",
+        sort: "desc",
+        value: { ref: "score", default: 0 },
+        metrics: {
+          level: { ref: "level" },
+          lives: { ref: "lives" },
+          timeMs: { op: "frameTimeMs" },
+        },
+      },
+    ],
+    lifecycle: {
+      levelKey: { ref: "level" },
+    },
+  }),
+
+  // 13. Pyxel multi-alias variable HUD (auto-matches Pyxel carts)
+  Object.freeze({
+    schema: "id.vm-watch/v1",
+    descriptorId: "pattern:pyxel-var-hud",
+    label: "Pyxel Standard Variable HUD",
+    systemId: "pyxel",
+    autoMatchSystem: true,
+    fields: {
+      selfScoreVar: { domain: "variable", name: "self.score", optional: true },
+      scoreVar: { domain: "variable", name: "score", optional: true },
+      ptsVar: { domain: "variable", name: "pts", optional: true },
+      selfLevelVar: { domain: "variable", name: "self.level", optional: true },
+      levelVar: { domain: "variable", name: "level", optional: true },
+      stageVar: { domain: "variable", name: "stage", optional: true },
+      selfLivesVar: { domain: "variable", name: "self.lives", optional: true },
+      livesVar: { domain: "variable", name: "lives", optional: true },
+      hpVar: { domain: "variable", name: "hp", optional: true },
+      score: {
+        expr: {
+          op: "if",
+          cond: { op: "exists", ref: "selfScoreVar" },
+          then: { ref: "selfScoreVar" },
+          else: {
+            op: "if",
+            cond: { op: "exists", ref: "scoreVar" },
+            then: { ref: "scoreVar" },
+            else: {
+              op: "if",
+              cond: { op: "exists", ref: "ptsVar" },
+              then: { ref: "ptsVar" },
+              else: 0,
+            },
+          },
+        },
+      },
+      level: {
+        expr: {
+          op: "if",
+          cond: { op: "exists", ref: "selfLevelVar" },
+          then: { ref: "selfLevelVar" },
+          else: {
+            op: "if",
+            cond: { op: "exists", ref: "levelVar" },
+            then: { ref: "levelVar" },
+            else: { ref: "stageVar" },
+          },
+        },
+      },
+      lives: {
+        expr: {
+          op: "if",
+          cond: { op: "exists", ref: "selfLivesVar" },
+          then: { ref: "selfLivesVar" },
+          else: {
+            op: "if",
+            cond: { op: "exists", ref: "livesVar" },
+            then: { ref: "livesVar" },
+            else: { ref: "hpVar" },
+          },
+        },
+      },
+    },
+    boards: [
+      {
+        boardId: "main",
+        label: "High Score",
+        kind: "score",
+        metric: "points",
+        sort: "desc",
+        value: { ref: "score", default: 0 },
+        metrics: {
+          level: { ref: "level" },
+          lives: { ref: "lives" },
+          timeMs: { op: "frameTimeMs" },
+        },
+      },
+    ],
+    lifecycle: {
+      levelKey: { ref: "level" },
+    },
+  }),
+
+  // 14. LowRes NX BASIC multi-alias variable HUD (auto-matches LowRes NX carts)
+  Object.freeze({
+    schema: "id.vm-watch/v1",
+    descriptorId: "pattern:lowres-nx-var-hud",
+    label: "LowRes NX Standard Variable HUD",
+    systemId: "lowres-nx",
+    autoMatchSystem: true,
+    fields: {
+      scoreVar: { domain: "variable", name: "SCORE", optional: true },
+      ptsVar: { domain: "variable", name: "PTS", optional: true },
+      pointsVar: { domain: "variable", name: "POINTS", optional: true },
+      levelVar: { domain: "variable", name: "LEVEL", optional: true },
+      stageVar: { domain: "variable", name: "STAGE", optional: true },
+      livesVar: { domain: "variable", name: "LIVES", optional: true },
+      hpVar: { domain: "variable", name: "HP", optional: true },
+      score: {
+        expr: {
+          op: "if",
+          cond: { op: "exists", ref: "scoreVar" },
+          then: { ref: "scoreVar" },
+          else: {
+            op: "if",
+            cond: { op: "exists", ref: "ptsVar" },
+            then: { ref: "ptsVar" },
+            else: {
+              op: "if",
+              cond: { op: "exists", ref: "pointsVar" },
+              then: { ref: "pointsVar" },
+              else: 0,
+            },
+          },
+        },
+      },
+      level: {
+        expr: {
+          op: "if",
+          cond: { op: "exists", ref: "levelVar" },
+          then: { ref: "levelVar" },
+          else: { ref: "stageVar" },
+        },
+      },
+      lives: {
+        expr: {
+          op: "if",
+          cond: { op: "exists", ref: "livesVar" },
+          then: { ref: "livesVar" },
+          else: { ref: "hpVar" },
+        },
+      },
+    },
+    boards: [
+      {
+        boardId: "main",
+        label: "High Score",
+        kind: "score",
+        metric: "points",
+        sort: "desc",
+        value: { ref: "score", default: 0 },
+        metrics: {
+          level: { ref: "level" },
+          lives: { ref: "lives" },
+          timeMs: { op: "frameTimeMs" },
+        },
+      },
+    ],
+    lifecycle: {
+      levelKey: { ref: "level" },
+    },
   }),
 ]);

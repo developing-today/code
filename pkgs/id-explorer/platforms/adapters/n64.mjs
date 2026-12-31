@@ -53,7 +53,7 @@ export const N64_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Nintendo 64 big-endian homebrew ROM (.z64)",
     scope:
-      "Clean-room Zig WASM MIPS R4300i big-endian firmware-free HLE homebrew subset (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, AI RDRAM stereo PCM DMA, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes, RSP/RDP omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM MIPS R4300i big-endian + CP0/TLB + COP1 FPU + RSP + RDP + PI DMA firmware-free HLE core (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, AI RDRAM stereo PCM DMA, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/n64.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/n64.mjs",
@@ -78,8 +78,10 @@ export const N64_SYSTEM_DESCRIPTOR = deepFreeze({
   },
   license: {
     spdx: "MIT",
-    upstreamUrl: "https://github.com/ares-emulator/ares",
-    revision: "620acad1fa87ad7e04abc1994621e21932693064",
+    upstreamUrl: "https://github.com/ares-emulator/ares/tree/6925524f48444ff7bb637d6c4ce92a09e349de05",
+    revision: "6925524f48444ff7bb637d6c4ce92a09e349de05",
+    vendorUrl: "https://github.com/developing-today-vendored/ares/tree/6925524f48444ff7bb637d6c4ce92a09e349de05",
+    licenseUrl: "https://github.com/ares-emulator/ares/blob/6925524f48444ff7bb637d6c4ce92a09e349de05/LICENSE",
     noticesPath: "pkgs/id-explorer/platforms/notices/n64.json",
   },
   cabinetRoute: "/try/system/n64/",
