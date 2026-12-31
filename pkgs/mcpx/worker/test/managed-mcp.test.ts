@@ -256,4 +256,123 @@ describe("private PM-managed gateway (all admin-approved namespaces)", () => {
     expect(badRes.status).toBe(403);
     expect(fleetCall).toHaveBeenCalledTimes(2);
   });
+
+  it("enforces lifted M2 caps, expands namespace wildcards, dispatches git.replica.*, and passes bridge args", async () => {
+    const {
+      MAX_MANAGED_SCOPES,
+      MAX_MANAGED_TOOLS,
+      MAX_TOOL_BODY,
+      handleManagedMcp,
+    } = await import("../src/managed-mcp");
+    const { resolveBridgeSelector } = await import("../src/index");
+    const { isForbiddenFleetTool } = await import("../src/fleet-mcp");
+    expect(MAX_TOOL_BODY).toBe(262144);
+    expect(MAX_MANAGED_SCOPES).toBe(64);
+    expect(MAX_MANAGED_TOOLS).toBe(256);
+
+    // Bridge selector honors caller-configured ns restriction when provided.
+    expect(resolveBridgeSelector(undefined).mode).toBe("full");
+    expect(resolveBridgeSelector({ ns: "codedb,fff" })).toEqual({
+      raw: "codedb,fff",
+      profile: "codedb,fff",
+      mode: "selected",
+      namespaces: ["codedb", "fff"],
+    });
+    expect(resolveBridgeSelector({ ns: ["git", "docs"] })).toEqual({
+      raw: "git,docs",
+      profile: "git,docs",
+      mode: "selected",
+      namespaces: ["git", "docs"],
+    });
+
+    // Metadata-only fleet.secrets.{list,exists,sync_status} allowed; raw secret/exec blocked.
+    expect(isForbiddenFleetTool("fleet.secrets.list")).toBe(false);
+    expect(isForbiddenFleetTool("fleet.secrets.exists")).toBe(false);
+    expect(isForbiddenFleetTool("fleet.secrets.sync_status")).toBe(false);
+    expect(isForbiddenFleetTool("fleet.secrets.export")).toBe(true);
+    expect(isForbiddenFleetTool("fleet.secrets.get")).toBe(true);
+    expect(isForbiddenFleetTool("fleet.shell.exec")).toBe(true);
+
+    const { authority, env } = setup();
+    const gitReplicaCall = vi.fn(async () => ({ ok: true as const, data: { stale: false } }));
+    const proxyBridge = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+
+    authority.discover.mockResolvedValueOnce({
+      ok: true,
+      aliases: ["replica_all"],
+      tools: [{ alias: "replica_all", tool: "git.replica.*", params: [] }],
+    });
+    const listRes = await handleManagedMcp(
+      new Request(issuer + "/mcp", {
+        method: "POST",
+        headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+      }),
+      token,
+      authority,
+      env,
+      { gitReplicaCall },
+    );
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as { result: { tools: { name: string }[] } };
+    expect(listJson.result.tools.map((t) => t.name)).toContain("git.replica.status");
+    expect(listJson.result.tools.map((t) => t.name)).toContain("git.replica.repos.list");
+
+    authority.authorize.mockResolvedValueOnce({
+      ok: true,
+      alias: "replica_status",
+      tool: "git.replica.status",
+      args: { repo: "developing-today/code" },
+    });
+    const repRes = await handleManagedMcp(
+      new Request(issuer + "/mcp", {
+        method: "POST",
+        headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "replica_status", arguments: { repo: "developing-today/code" } },
+        }),
+      }),
+      token,
+      authority,
+      env,
+      { gitReplicaCall },
+    );
+    expect(repRes.status).toBe(200);
+    expect(gitReplicaCall).toHaveBeenCalledTimes(1);
+
+    // Bridge fallback passes bridgeGrant.args (including ns restriction) to proxyBridge.
+    authority.authorize.mockResolvedValueOnce({ ok: false, reason: "not_allowed" });
+    authority.discover.mockResolvedValueOnce({
+      ok: true,
+      aliases: ["bridge_ro"],
+      tools: [{ alias: "bridge_ro", tool: "mcpx.bridge", params: ["ns"] }],
+    });
+    authority.authorize.mockResolvedValueOnce({
+      ok: true,
+      alias: "bridge_ro",
+      tool: "mcpx.bridge",
+      args: { ns: "codedb" },
+    });
+    const bridgeRes = await handleManagedMcp(
+      new Request(issuer + "/mcp", {
+        method: "POST",
+        headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: { name: "mcpx_namespaces", arguments: {} },
+        }),
+      }),
+      token,
+      authority,
+      env,
+      { proxyBridge },
+    );
+    expect(bridgeRes.status).toBe(200);
+    expect(proxyBridge).toHaveBeenCalledWith(expect.any(Request), env, expect.any(String), { ns: "codedb" });
+  });
 });
