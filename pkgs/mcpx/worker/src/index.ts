@@ -83,6 +83,7 @@ import {
   type FleetHostedEnv,
   type McpToolSchema,
 } from "./fleet-mcp";
+import { handleGitHttpRequest, isGitHttpPath } from "./git-http";
 import {
   GIT_REPLICA_SCOPES,
   GIT_REPLICA_TOOL_DEFINITIONS,
@@ -565,6 +566,9 @@ export default {
     if (path === "/admin/enroll") {
       if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
       return adminEnrollEndpoint(request, env);
+    }
+    if (isGitHttpPath(path)) {
+      return handleGitHttpRequest(request, env);
     }
 
     // Bare-path equivalence: / is the same door as /mcp.
