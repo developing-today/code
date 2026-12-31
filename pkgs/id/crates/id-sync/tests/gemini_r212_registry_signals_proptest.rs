@@ -317,7 +317,11 @@ proptest! {
         let cont_reg = sl_reg.continuity(&world_id);
         prop_assert_eq!(cont_reg.regressions, vec![seq2]);
 
-        // 3. Same world seq with divergent payloads across registries -> contested.
+        // 3. Same world seq with divergent payloads across registries is a
+        // continuity conflict, not `contested`: production defines
+        // `contested` as one registry's newest snapshot delisting the world
+        // while another includes it now (registry_signals.rs:197-199,
+        // 379-381). Both registries list the world here, so it is uncontested.
         let mut rb_conf = make_registry(reg_b_seed, "b")?;
         let conflict_ann = make_announcement(world_seed, seq1, t1, t2 + 3_600, &desc_b, "gamma")?;
         rb_conf
@@ -326,11 +330,26 @@ proptest! {
         let lb_conf = rb_conf
             .publish(t1 + 6)
             .map_err(|err| TestCaseError::fail(format!("rb_conf publish failed: {err}")))?;
-        let conf_lists = [la, lb_conf];
+        let conf_lists = [la.clone(), lb_conf];
         let sl_conf = SignalLists::verified(&conf_lists)
             .map_err(|err| TestCaseError::fail(format!("verified conf failed: {err}")))?;
         let sig_conf = sl_conf.signals(&world_id, t1 + 10);
         prop_assert_eq!(sig_conf.continuity.conflicting_seqs, vec![seq1]);
-        prop_assert!(sig_conf.contested);
+        prop_assert!(!sig_conf.contested);
+
+        // 4. True contested case: registry B's newest snapshot delists the
+        // world while registry A still includes it.
+        rb_conf
+            .delist(world_id, "disputed", t1 + 7)
+            .map_err(|err| TestCaseError::fail(format!("rb_conf delist failed: {err}")))?;
+        let lb_delisted = rb_conf
+            .publish(t1 + 8)
+            .map_err(|err| TestCaseError::fail(format!("rb_conf delist publish failed: {err}")))?;
+        let contested_lists = [la, lb_delisted];
+        let sl_contested = SignalLists::verified(&contested_lists)
+            .map_err(|err| TestCaseError::fail(format!("verified contested failed: {err}")))?;
+        let sig_contested = sl_contested.signals(&world_id, t1 + 10);
+        prop_assert_eq!(sig_contested.curators.len(), 1);
+        prop_assert!(sig_contested.contested);
     }
 }

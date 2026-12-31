@@ -168,7 +168,12 @@ fn gate_refuses_duplicate_message_and_re_admits_after_fifo_eviction() -> Result<
 
     // msg1 was evicted when msg3 entered, so it can now be forwarded again.
     assert!(gate.decide(&msg1, 104).is_forward());
-    assert_eq!(gate.forwarded(), 4);
+    // `forwarded()` is the number of IDs currently retained in the bounded
+    // dedupe set, not a cumulative forward total (relay_gate.rs:306-310),
+    // so at capacity 2 it stays 2 however many messages were forwarded;
+    // the two evictions are counted separately.
+    assert_eq!(gate.forwarded(), 2);
+    assert_eq!(gate.dedupe_len(), 2);
     assert_eq!(gate.evicted_count(), 2);
     Ok(())
 }
