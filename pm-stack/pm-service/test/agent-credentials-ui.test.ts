@@ -80,7 +80,7 @@ describe("agent credentials issuance UI (#18169, H4 slice of #14262)", () => {
     // Mint form fields the API body is built from.
     expect(html).toContain('name="tenantId"');
     expect(html).toContain('name="audience"');
-    expect(html).toContain('name="ttlSec"');
+    expect(html).toContain('name="ttlDays"');
     // Revoke form field.
     expect(html).toContain('name="jti"');
     // Same-origin calls to the existing surface C routes only.
@@ -95,6 +95,11 @@ describe("agent credentials issuance UI (#18169, H4 slice of #14262)", () => {
     expect(html).toContain('<meta name="viewport" content="width=device-width,initial-scale=1">');
     expect(html).toContain('href="/console/#more"');
     expect(html).toContain('href="/settings/mcpx-clients"');
+    // User-facing copy stays plain: no internal design references.
+    expect(html).not.toContain("(H4");
+    expect(html).not.toContain("#14262");
+    expect(html).not.toContain("orchestrator");
+    expect(html).not.toContain("re-issuance");
     // The page must never persist the secret client-side.
     expect(html).not.toContain("localStorage");
     expect(html).not.toContain("sessionStorage");
@@ -107,7 +112,7 @@ describe("agent credentials issuance UI (#18169, H4 slice of #14262)", () => {
     expect(page!.status).toBe(200);
     expect(page!.headers.get("content-type")).toContain("text/html");
     expect(page!.headers.get("cache-control")).toBe("no-store");
-    expect(await page!.text()).toContain("Agent credentials");
+    expect(await page!.text()).toContain("Give an agent a login");
     expect(handler(new Request("https://pm.example.test/"))).toBeNull();
     expect(handler(new Request(`https://pm.example.test${AGENT_CREDENTIALS_UI_PATH}`, { method: "POST" }))).toBeNull();
   });
@@ -149,6 +154,6 @@ describe("agent credentials issuance UI (#18169, H4 slice of #14262)", () => {
       env,
     );
     expect(response.status).toBe(200);
-    expect(await response.text()).toContain("Revoke a credential");
+    expect(await response.text()).toContain("Revoke a login");
   });
 });

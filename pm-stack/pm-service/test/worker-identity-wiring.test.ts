@@ -182,8 +182,8 @@ describe("pm-service identity wiring (#12832 slice 7a)", () => {
   test("a principal with no binding is denied before any store is reached", async () => {
     const { env, d1, tenancy, boardDo } = await seededEnv({ ...PRINCIPAL, bindingId: "" });
     const response = await handlePmServiceFetch(authed("/api/projects.json"), env);
-    expect(response.status).toBe(403);
-    expect(await response.json()).toEqual({ error: "forbidden" });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "unauthenticated" });
     expect(d1.prepares).toBe(0);
     expect(tenancy.prepares).toBe(0);
     expect(boardDo.fetches).toBe(0);
