@@ -48,7 +48,7 @@ proptest! {
             issued_at: now,
         };
         let err_null = guard.admit(null_evt, now).unwrap_err();
-        prop_assert_eq!(err_null, ReplayError::MalformedEnvelope { event_id: [0u8; 32] });
+        prop_assert_eq!(&err_null, &ReplayError::MalformedEnvelope { event_id: [0u8; 32] });
         prop_assert_eq!(err_null.as_str(), "malformed_envelope");
         prop_assert!(!err_null.is_capacity_or_clock_fault());
         prop_assert_eq!(guard.highest_now(), None);
@@ -62,8 +62,8 @@ proptest! {
         };
         let err_future = guard.admit(too_future, now).unwrap_err();
         prop_assert_eq!(
-            err_future,
-            ReplayError::NotYetValid {
+            &err_future,
+            &ReplayError::NotYetValid {
                 issued_at: now + max_future_skew + 1,
                 now,
                 max_future_skew,
@@ -88,8 +88,8 @@ proptest! {
         };
         let err_old = guard.admit(too_old, now).unwrap_err();
         prop_assert_eq!(
-            err_old,
-            ReplayError::Expired {
+            &err_old,
+            &ReplayError::Expired {
                 issued_at: now - max_age - 1,
                 now,
                 max_age,
@@ -146,8 +146,8 @@ proptest! {
         // Identical re-presentation yields Replay.
         let err_replay = guard.admit(evt_a, now).unwrap_err();
         prop_assert_eq!(
-            err_replay,
-            ReplayError::Replay {
+            &err_replay,
+            &ReplayError::Replay {
                 event_id: id_a,
                 first_seen_at: now,
             }
@@ -163,8 +163,8 @@ proptest! {
         };
         let err_conflict = guard.admit(conflicting, now).unwrap_err();
         prop_assert_eq!(
-            err_conflict,
-            ReplayError::BindingConflict {
+            &err_conflict,
+            &ReplayError::BindingConflict {
                 event_id: id_a,
                 first_seen_at: now,
             }
@@ -226,7 +226,7 @@ proptest! {
 
         // Saturated guard refuses new events rather than evicting live entries.
         let err_sat = guard.admit(e3, now).unwrap_err();
-        prop_assert_eq!(err_sat, ReplayError::LedgerSaturated { capacity: 2 });
+        prop_assert_eq!(&err_sat, &ReplayError::LedgerSaturated { capacity: 2 });
         prop_assert_eq!(err_sat.as_str(), "ledger_saturated");
         prop_assert!(err_sat.is_capacity_or_clock_fault());
         prop_assert!(guard.contains(&id_1));
@@ -236,7 +236,8 @@ proptest! {
         // while late re-presentation of e1 is rejected as Expired (never re-admitted).
         let after_expiry = now + max_age + 1;
         let err_late = guard.admit(e1, after_expiry).unwrap_err();
-        prop_assert!(matches!(err_late, ReplayError::Expired { .. }));
+        let late_is_expired = matches!(err_late, ReplayError::Expired { .. });
+        prop_assert!(late_is_expired);
         prop_assert_eq!(guard.ledger_len(), 0);
         prop_assert!(!guard.is_saturated());
 
@@ -282,8 +283,8 @@ proptest! {
         };
         let err = guard.admit(e2, regressed).unwrap_err();
         prop_assert_eq!(
-            err,
-            ReplayError::ClockRegressed {
+            &err,
+            &ReplayError::ClockRegressed {
                 highest_now: now,
                 now: regressed,
             }

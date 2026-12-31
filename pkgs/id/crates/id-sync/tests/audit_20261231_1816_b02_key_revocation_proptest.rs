@@ -189,8 +189,8 @@ proptest! {
 
         let rec_early = reg.find_record("r-early").unwrap();
         prop_assert_eq!(
-            rec_early.status,
-            RecordStatus::Flagged {
+            &rec_early.status,
+            &RecordStatus::Flagged {
                 flagged_at: t_late + 5,
                 cause: AffectCause::AdmittedBeforeRevocation,
             }
@@ -201,8 +201,8 @@ proptest! {
 
         let rec_mid = reg.find_record("r-mid").unwrap();
         prop_assert_eq!(
-            rec_mid.status,
-            RecordStatus::Quarantined {
+            &rec_mid.status,
+            &RecordStatus::Quarantined {
                 quarantined_at: t_late + 5,
                 cause: AffectCause::AdmittedUnderRevocation,
             }
@@ -211,8 +211,14 @@ proptest! {
         prop_assert_eq!(rec_mid.status.historical_validity(), HistoricalValidity::Indeterminate);
         prop_assert_eq!(&rec_mid.signed_bytes, &bytes_mid);
 
-        prop_assert_eq!(reg.find_record("r-late").unwrap().status, RecordStatus::Accepted);
-        prop_assert_eq!(reg.find_record("r-other").unwrap().status, RecordStatus::Accepted);
+        prop_assert_eq!(
+            &reg.find_record("r-late").unwrap().status,
+            &RecordStatus::Accepted
+        );
+        prop_assert_eq!(
+            &reg.find_record("r-other").unwrap().status,
+            &RecordStatus::Accepted
+        );
 
         // Earlier revocation covering t_early escalates Flagged r-early -> Quarantined.
         let escalated = reg
@@ -227,8 +233,8 @@ proptest! {
             .unwrap();
         prop_assert_eq!(escalated, vec!["r-early".to_owned()]);
         prop_assert_eq!(
-            reg.find_record("r-early").unwrap().status,
-            RecordStatus::Quarantined {
+            &reg.find_record("r-early").unwrap().status,
+            &RecordStatus::Quarantined {
                 quarantined_at: t_late + 10,
                 cause: AffectCause::AdmittedUnderRevocation,
             }
@@ -356,7 +362,16 @@ proptest! {
         let mut reg = RevocationRegistry::new();
         for (idx, &t) in times.iter().enumerate() {
             let k = if idx % 2 == 0 { key } else { other_key };
-            reg.admit(format!("rec-{idx}"), k, "p".to_owned(), t, 1, None, vec![idx as u8]).unwrap();
+            reg.admit(
+                format!("rec-{idx}"),
+                k,
+                "p".to_owned(),
+                t,
+                1,
+                None,
+                vec![u8::try_from(idx).unwrap()],
+            )
+            .unwrap();
         }
         reg.apply_revocation(RevocationRecord {
             record_id: "rev-cut".to_owned(),
