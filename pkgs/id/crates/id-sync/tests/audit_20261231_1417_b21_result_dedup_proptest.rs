@@ -83,7 +83,7 @@ proptest! {
         let expires_at = now + ttl;
 
         let first = coord.observe(req, resv, expires_at, now);
-        prop_assert_eq!(first, ShortCircuit::NewWork { reservation: resv });
+        prop_assert_eq!(&first, &ShortCircuit::NewWork { reservation: resv });
         prop_assert!(first.requires_execution());
         prop_assert!(!first.is_short_circuited());
         prop_assert_eq!(coord.in_flight_count(), 1);
@@ -91,8 +91,8 @@ proptest! {
         // Second sight attaches to original reservation, ignoring other_resv.
         let second = coord.observe(req, other_resv, expires_at, now + 1);
         prop_assert_eq!(
-            second,
-            ShortCircuit::Attached {
+            &second,
+            &ShortCircuit::Attached {
                 reservation: resv,
                 attachments: 1,
             }

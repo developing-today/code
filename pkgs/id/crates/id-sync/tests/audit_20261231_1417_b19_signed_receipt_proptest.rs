@@ -304,14 +304,14 @@ proptest! {
         prop_assert!(Holding::Receipt(Box::new(v_acc.clone())).admits_content());
         prop_assert!(!Holding::Receipt(Box::new(v_ret.clone())).admits_content());
         prop_assert!(!Holding::Receipt(Box::new(v_pres.clone())).admits_content());
-        prop_assert!(
-            !Holding::StoredUnverified(InventoryObservation {
-                payload_digest: payload_digest(&content),
-                observed_at: t0,
-                location: "disk-0".to_owned(),
-            })
-            .admits_content()
-        );
+        // Hoisted out of prop_assert!: the macro stringifies its expression
+        // into a format string, so struct-literal braces break compilation.
+        let stored_unverified = Holding::StoredUnverified(InventoryObservation {
+            payload_digest: payload_digest(&content),
+            observed_at: t0,
+            location: "disk-0".to_owned(),
+        });
+        prop_assert!(!stored_unverified.admits_content());
 
         let mut ledger = ReceiptLedger::new();
         prop_assert_eq!(ledger.record(v_acc.clone()), Ok(()));
