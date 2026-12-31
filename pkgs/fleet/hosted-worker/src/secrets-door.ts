@@ -216,6 +216,15 @@ const FLEET_HOSTED_MCP_TOKEN_NAME = "fleet.hosted-mcp-service-token";
 const FLEET_HOSTED_SECRETS_TOKEN_NAME = "fleet.hosted-secrets-token";
 const ID_NAV_SERVICE_TOKEN_NAME = "mcpx.id-nav-service-token";
 const GH_CLI_HOSTS_YML_NAME = "github-cli.hosts-yml";
+/** The shared Android signing entries the ID Launchpad release signs
+ * with (pkgs/id/android/launchpad/RELEASE.md). The keystore travels
+ * base64-encoded, exactly as the vault stores it. */
+const ANDROID_SIGNING_NAMES = [
+  "android-signing.key-alias",
+  "android-signing.keystore-base64",
+  "android-signing.keystore-password",
+  "android-signing.key-password",
+];
 
 /** One Actions grant: a workflow in this repository, running on
  * refs/heads/main under one of the listed events, may read the
@@ -261,7 +270,18 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     names: [CF_DEPLOY_TOKEN],
   },
   { workflow: "github-ci-worker-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
-  { workflow: "id-explorer-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  {
+    workflow: "id-explorer-deploy.yml",
+    events: ["push", "workflow_dispatch"],
+    // The Android signing entries let the workflow's publish job sign
+    // and release the Launchpad APK in Actions instead of waiting on
+    // the laptop signing host. Fetched per run over OIDC, held only
+    // in runner memory/temp, never staged as GitHub secrets. The
+    // release event is deliberately absent: its ref is the version
+    // tag, which the main-ref pin below refuses, so a manually
+    // created numbered release still falls back to the laptop signer.
+    names: [CF_DEPLOY_TOKEN, ...ANDROID_SIGNING_NAMES],
+  },
   { workflow: "id-hosted-worker-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "lab-ops-hub-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "message-bridge-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
