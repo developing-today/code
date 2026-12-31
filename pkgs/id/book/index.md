@@ -28,9 +28,9 @@ application platform built on the Iroh networking stack.
   lookup.
 - **Worlds with Roc guests.** A world is a multiplayer program written in
   Roc, compiled to an import-free Wasm module, and run by a host under the
-  Plaza ABI v1. Guests have no direct access to the filesystem, the
+  [Plaza ABI v1](../examples/roc-world/ABI.md). Guests have no direct access to the filesystem, the
   network, the clock, or randomness; every effect goes through the
-  capability protocol.
+  [capability protocol](../crates/id-caps/WANTS_PROTOCOL.md).
 - **Capabilities.** World access is granted as capabilities: an invite
   minted by a host's admin, a per-world ceiling that bounds what any
   program in the world may request, and provider grants enforced on the
@@ -42,8 +42,8 @@ application platform built on the Iroh networking stack.
   Cloudflare Worker (`pkgs/id/hosted-worker`) with one `UserDO` Durable
   Object per bound user (plus `TenantOpsDO`, `PublicPlaneDO`, and `BlobHolderDO`), backed
   by D1 (`TENANCY_DB`) and US/EU R2 buckets under jurisdiction rules. It
-  deploys declaratively via `wrangler.deploy.toml` and
-  `.github/workflows/id-hosted-worker-deploy.yml` (#27686); local
+  deploys declaratively via [`wrangler.deploy.toml`](../hosted-worker/wrangler.deploy.toml) and
+  [`.github/workflows/id-hosted-worker-deploy.yml`](../../../.github/workflows/id-hosted-worker-deploy.yml) (#27686); local
   `wrangler.toml` dev runs still fail closed on jurisdiction.
 
 The code lives in the Cargo workspace at `pkgs/id/` in `developing-today/code`.
@@ -173,3 +173,10 @@ explains how the pieces fit together.
 - **Chapters are self-contained.** Each chapter defines its terms where
   it first uses them and cross-links instead of assuming you have read
   the chapters before it.
+
+## Canonical living specifications and CI
+
+- Capability negotiation and wants protocol: [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../crates/id-caps/WANTS_PROTOCOL.md)
+- Roc world host/guest ABI contract: [`pkgs/id/examples/roc-world/ABI.md`](../examples/roc-world/ABI.md)
+- Scheduled workflow registry: [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md)
+- ID CI gate (`41 8 * * *` UTC daily + `workflow_dispatch`): [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml)
