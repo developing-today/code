@@ -104,7 +104,7 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("serialize config failed: {err}")))?;
         let decoded: AdmissionConfig = serde_json::from_str(&json)
             .map_err(|err| TestCaseError::fail(format!("deserialize config failed: {err}")))?;
-        prop_assert_eq!(decoded, config);
+        prop_assert_eq!(&decoded, &config);
 
         let mut value = serde_json::to_value(&decoded)
             .map_err(|err| TestCaseError::fail(format!("to_value failed: {err}")))?;

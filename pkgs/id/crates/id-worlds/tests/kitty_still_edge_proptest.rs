@@ -1,7 +1,7 @@
 //! Property-based edge tests for `id_worlds::kitty_still` (Refs #20785).
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 use image::{ExtendedColorType, ImageEncoder as _};
 use proptest::prelude::*;
@@ -12,7 +12,7 @@ use id_worlds::kitty_still::{
     StillLookupError, StillPrepError, StillSource, lookup_still, prepare_still,
 };
 
-struct MapSource(BTreeMap<blake3::Hash, Vec<u8>>);
+struct MapSource(HashMap<blake3::Hash, Vec<u8>>);
 
 impl StillSource for MapSource {
     fn still_asset(&self, content: &blake3::Hash) -> Option<Cow<'_, [u8]>> {
@@ -229,7 +229,7 @@ proptest! {
         let other_hash = blake3::hash(&other_payload);
         let missing_hash = blake3::hash(b"definitely-not-stored-in-map-source");
 
-        let mut map = BTreeMap::new();
+        let mut map = HashMap::new();
         map.insert(valid_hash, payload.clone());
         let source = MapSource(map);
 
@@ -245,7 +245,7 @@ proptest! {
         }
 
         if other_hash != valid_hash {
-            let mut tampered = BTreeMap::new();
+            let mut tampered = HashMap::new();
             tampered.insert(valid_hash, other_payload);
             let bad_source = MapSource(tampered);
             prop_assert_eq!(
@@ -264,7 +264,7 @@ fn lookup_still_refuses_asset_over_max_bytes() {
     let oversized_len = MAX_ASSET_BYTES.saturating_add(1);
     let oversized = vec![0u8; oversized_len];
     let key = blake3::hash(b"oversized-entry");
-    let mut map = BTreeMap::new();
+    let mut map = HashMap::new();
     map.insert(key, oversized);
     let source = MapSource(map);
     assert_eq!(
