@@ -2,7 +2,7 @@
 
 Source: `pkgs/id/crates/id-cli/src/cli/gallery.rs`, `pkgs/id/crates/id-cli/src/cli/registry.rs`, `pkgs/id/crates/id-cli/src/cli/match_audit.rs`, `pkgs/id/crates/id-cli/src/cli/walk.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/cli/gallery.rs — provenance only; this chapter is complete without following it.
 
-Four command groups share this chapter. `id gallery` administers the program gallery directory that `id serve --gallery-dir` serves. `id registry` browses, searches and inspects worlds from local signed registry lists. `id match-audit` exports and verifies tic-tac-toe match logs. `id walk` is the walking skeleton: stored nodes, signed records at `id://` addresses, sync between two nodes, and conflict reports.
+Four command groups share this chapter. `id gallery` ([`cli/gallery.rs`](../../crates/id-cli/src/cli/gallery.rs), 12 `GalleryCommand` variants) administers the program gallery directory that `id serve --gallery-dir` serves. `id registry` ([`cli/registry.rs`](../../crates/id-cli/src/cli/registry.rs)) browses, searches and inspects worlds from local signed registry lists. `id match-audit` ([`cli/match_audit.rs`](../../crates/id-cli/src/cli/match_audit.rs)) exports and verifies tic-tac-toe match logs. `id walk` ([`cli/walk.rs`](../../crates/id-cli/src/cli/walk.rs), 6 `WalkCommand` variants) is the walking skeleton: stored nodes, signed records at `id://` addresses, sync between two nodes, and conflict reports.
 
 Exit behaviour, all commands in this chapter unless a command states otherwise: success exits `0`; a handler error prints `Error: <message>` to stderr and exits `1`; a clap parse error (unknown subcommand or flag, missing required argument, conflicting flags, bad value) prints the error and usage to stderr and exits `2`.
 
@@ -493,3 +493,10 @@ id registry --list <PATH>... detail <WORLD>
 | `<WORLD>` | hex ID or hex prefix | required positional | The `world_id` in hex, or a unique prefix identifying it. |
 
 Failures: if `<WORLD>` matches zero worlds or multiple worlds ambiguously, `detail` prints an error to stderr and exits `1`.
+## Canonical living specifications and CI
+
+- **Gallery, registry, match-audit & walk sources:** [`cli/gallery.rs`](../../crates/id-cli/src/cli/gallery.rs) (12 `GalleryCommand` variants), [`cli/registry.rs`](../../crates/id-cli/src/cli/registry.rs), [`cli/match_audit.rs`](../../crates/id-cli/src/cli/match_audit.rs), and [`cli/walk.rs`](../../crates/id-cli/src/cli/walk.rs) (6 `WalkCommand` variants).
+- **Wants and capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) specifies guest capability `wants` declarations, ceilings, and provider side-contracts for gallery-distributed programs.
+- **Host ABI:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary audited by `id match-audit` and served from gallery bundles.
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC, plus `workflow_dispatch`) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `17 7 * * *` UTC, plus `workflow_dispatch`).
+- **Patch-series exchange:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs how doc and code patch series are produced, audited, and exchanged.
