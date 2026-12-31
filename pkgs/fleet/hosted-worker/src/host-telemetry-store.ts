@@ -302,6 +302,21 @@ export class SupabasePostgrestTelemetryStore implements HostTelemetryStore {
 // 3. Turso / libSQL Hrana HTTP backend (/v2/pipeline, zero dependencies)
 // ---------------------------------------------------------------------------
 
+export const TELEMETRY_RETENTION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+export const TELEMETRY_RETENTION_MAX_SAMPLES_PER_HOST = 1000;
+export const DEFAULT_TELEMETRY_PRUNE_EVERY = 10;
+
+export interface TursoTelemetryRetentionOptions {
+  /** Maximum sample age in milliseconds before pruning (default: 7 days). */
+  maxAgeMs?: number;
+  /** Maximum samples retained per host_id (default: 1000). */
+  maxSamplesPerHost?: number;
+  /** Run retention DELETE on first ingest in the isolate and every N ingests thereafter (default: 10). */
+  pruneEvery?: number;
+  /** Clock provider for deterministic testing (default: Date.now). */
+  now?: () => number;
+}
+
 const TURSO_DDL_LATEST = `CREATE TABLE IF NOT EXISTS host_telemetry_latest (
   host_id TEXT PRIMARY KEY,
   captured_at TEXT NOT NULL,
@@ -316,6 +331,8 @@ const TURSO_DDL_SAMPLES = `CREATE TABLE IF NOT EXISTS host_telemetry_samples (
   hostname TEXT NOT NULL,
   snapshot_json TEXT NOT NULL
 )`;
+
+const TURSO_DDL_SAMPLES_IDX = `CREATE INDEX IF NOT EXISTS idx_host_telemetry_samples_host_time ON host_telemetry_samples(host_id, captured_at DESC)`;
 
 interface HranaResult {
   results?: Array<{
@@ -334,15 +351,36 @@ interface HranaResult {
 export class TursoHranaTelemetryStore implements HostTelemetryStore {
   readonly backend: TelemetryBackendKind = "turso_hrana";
   private readonly pipelineUrl: string;
+  private readonly maxAgeMs: number;
+  private readonly maxSamplesPerHost: number;
+  private readonly pruneEvery: number;
+  private readonly nowFn: () => number;
   private schemaReady: Promise<void> | null = null;
+  private ingestCount = 0;
 
   constructor(
     url: string,
     private readonly token: string,
     private readonly fetchFn: typeof fetch = globalThis.fetch,
+    options: TursoTelemetryRetentionOptions = {},
   ) {
     const clean = url.replace(/^libsql:\/\//, "https://").replace(/\/+$/, "");
     this.pipelineUrl = clean.endsWith("/v2/pipeline") ? clean : `${clean}/v2/pipeline`;
+    this.maxAgeMs =
+      typeof options.maxAgeMs === "number" && Number.isFinite(options.maxAgeMs) && options.maxAgeMs > 0
+        ? options.maxAgeMs
+        : TELEMETRY_RETENTION_MAX_AGE_MS;
+    this.maxSamplesPerHost =
+      typeof options.maxSamplesPerHost === "number" &&
+      Number.isFinite(options.maxSamplesPerHost) &&
+      options.maxSamplesPerHost >= 1
+        ? Math.trunc(options.maxSamplesPerHost)
+        : TELEMETRY_RETENTION_MAX_SAMPLES_PER_HOST;
+    this.pruneEvery =
+      typeof options.pruneEvery === "number" && Number.isFinite(options.pruneEvery) && options.pruneEvery >= 1
+        ? Math.trunc(options.pruneEvery)
+        : DEFAULT_TELEMETRY_PRUNE_EVERY;
+    this.nowFn = options.now ?? (() => Date.now());
   }
 
   private async exec(
@@ -385,7 +423,18 @@ export class TursoHranaTelemetryStore implements HostTelemetryStore {
   }
 
   private ready(): Promise<void> {
-    this.schemaReady ??= this.exec([{ sql: TURSO_DDL_LATEST }, { sql: TURSO_DDL_SAMPLES }]).then(() => undefined);
+    if (!this.schemaReady) {
+      this.schemaReady = this.exec([
+        { sql: TURSO_DDL_LATEST },
+        { sql: TURSO_DDL_SAMPLES },
+        { sql: TURSO_DDL_SAMPLES_IDX },
+      ])
+        .then(() => undefined)
+        .catch((err) => {
+          this.schemaReady = null;
+          throw err;
+        });
+    }
     return this.schemaReady;
   }
 
@@ -393,7 +442,8 @@ export class TursoHranaTelemetryStore implements HostTelemetryStore {
     await this.ready();
     const clean = normalizeTelemetrySnapshot(snapshot);
     const json = JSON.stringify(clean);
-    await this.exec([
+    const shouldPrune = this.ingestCount % this.pruneEvery === 0;
+    const statements: Array<{ sql: string; args?: Array<string | number | null> }> = [
       {
         sql: `INSERT INTO host_telemetry_latest (host_id, captured_at, hostname, snapshot_json)
               VALUES (?, ?, ?, ?)
@@ -408,7 +458,27 @@ export class TursoHranaTelemetryStore implements HostTelemetryStore {
               VALUES (?, ?, ?, ?)`,
         args: [clean.host_id, clean.captured_at, clean.hostname, json],
       },
-    ]);
+    ];
+    if (shouldPrune) {
+      const cutoffIso = new Date(this.nowFn() - this.maxAgeMs).toISOString();
+      statements.push({
+        sql: `DELETE FROM host_telemetry_samples
+              WHERE host_id = ?
+                AND (
+                  captured_at < ?
+                  OR id NOT IN (
+                    SELECT id
+                    FROM host_telemetry_samples
+                    WHERE host_id = ?
+                    ORDER BY captured_at DESC, id DESC
+                    LIMIT ?
+                  )
+                )`,
+        args: [clean.host_id, cutoffIso, clean.host_id, this.maxSamplesPerHost],
+      });
+    }
+    await this.exec(statements);
+    this.ingestCount += 1;
   }
 
   async latest(hostId: string): Promise<HostTelemetrySnapshot | null> {
@@ -572,6 +642,34 @@ export class NeonHttpTelemetryStore implements HostTelemetryStore {
 }
 
 const defaultMemoryTelemetry = new MemoryHostTelemetryStore();
+const TURSO_STORE_CACHE_MAX = 16;
+const tursoStoresByFetch = new WeakMap<
+  typeof fetch,
+  Map<string, { token: string; store: TursoHranaTelemetryStore }>
+>();
+
+function getOrCreateTursoStore(
+  tursoUrl: string,
+  tursoToken: string,
+  fetchFn: typeof fetch,
+): TursoHranaTelemetryStore {
+  let byUrl = tursoStoresByFetch.get(fetchFn);
+  if (!byUrl) {
+    byUrl = new Map();
+    tursoStoresByFetch.set(fetchFn, byUrl);
+  }
+  const existing = byUrl.get(tursoUrl);
+  if (existing && existing.token === tursoToken) {
+    return existing.store;
+  }
+  if (byUrl.size >= TURSO_STORE_CACHE_MAX) {
+    const oldest = byUrl.keys().next().value;
+    if (oldest !== undefined) byUrl.delete(oldest);
+  }
+  const store = new TursoHranaTelemetryStore(tursoUrl, tursoToken, fetchFn);
+  byUrl.set(tursoUrl, { token: tursoToken, store });
+  return store;
+}
 
 /**
  * Select the telemetry backend from env vars. Never falls back to D1 or R2.
@@ -588,7 +686,7 @@ export function resolveHostTelemetryStore(
   const tursoUrl = env.TELEMETRY_TURSO_URL?.trim();
   const tursoToken = env.TELEMETRY_TURSO_TOKEN?.trim();
   if (tursoUrl && tursoToken) {
-    return new TursoHranaTelemetryStore(tursoUrl, tursoToken, fetchFn);
+    return getOrCreateTursoStore(tursoUrl, tursoToken, fetchFn);
   }
   const neonUrl = env.TELEMETRY_NEON_HTTP_URL?.trim();
   const neonAuth = env.TELEMETRY_NEON_AUTH?.trim();
