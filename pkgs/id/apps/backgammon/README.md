@@ -184,3 +184,9 @@ Recurring CI checks for `pkgs/id` apps are cataloged in the [fleet schedule regi
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
 - [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`60` min).
+## `app.toml` Manifest Drift Audit
+
+- **Audit timestamp:** `2026-12-31T07:03:16Z` / `2026-12-31T01:03:16-06:00` (base commit `add19d45c13c16ecfbf74714e78abe1a17db550d`; model: `Gemini` generic runtime name)
+- **Manifest fields verified (`tomllib.load`):** `id = "backgammon"`, `name = "Backgammon"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"`, `route = "/backgammon"`, 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/backgammon-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Source parity (`game/Game.roc`, 1,500 lines; 93 inline `expect` checks at `L1271-1496`):** `program` (`L116`), `wants = |_model| "{}"` (`L983-984`), `records` (`L990-991`), `web/build.sh` emits `backgammon-web.wasm`, and `program/main.roc`, `web/main.roc`, and `stdio/main.roc` (`Inspect.stdio_resettable`) match declared entrypoints.
+- **Discrepancies:** None (0 code-level drift).

@@ -130,4 +130,8 @@ test("actual PM worker respects session state, explicit enable flag, and the pin
     expect(body).toContain(id);
   }
   expect(body).toContain("Inspect");
+  for (const preset of ["admin_full", "cloudflare", "turso", "atlas", "git_replica", "id_launchpad"]) {
+    expect(body).toContain(`value="${preset}"`);
+  }
+  expect(body).toContain("id_graph_id");
 });
