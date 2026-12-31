@@ -239,7 +239,7 @@ test("oracle: PRIVATE_SCOPES matches MCPX_CANONICAL_SCOPES and worker.ts has zer
   expect(workerSource).not.toContain("cloudflare:workers");
 });
 
-test("oracle: H-4 deriveBootstrapCapabilities maps hosts/pools/agents/pm scopes to host.*/pool.*/agent.*/pm.*", async () => {
+test("oracle: H-4 & B-1 deriveBootstrapCapabilities maps hosts/pools/agents/pm and preserves launchpad/id grant pairs across all BOOT_PRESETS and PRIVATE_SCOPES", async () => {
   const response = renderMcpxClientPage(request(), principal, { canManage: () => true }, origin);
   expect(response.status).toBe(200);
   const html = await response.text();
@@ -253,6 +253,17 @@ test("oracle: H-4 deriveBootstrapCapabilities maps hosts/pools/agents/pm scopes 
     scopeList: string[],
   ) => string[];
 
+  const scopesMatch = /const PRIVATE_SCOPES = (\[.*\]);/.exec(js);
+  expect(scopesMatch).not.toBeNull();
+  const privateScopes = JSON.parse(scopesMatch![1]) as Array<{ id: string; desc: string }>;
+
+  const bootPresetsMatch = /const BOOT_PRESETS = (\{[\s\S]*?\n\});/.exec(js);
+  expect(bootPresetsMatch).not.toBeNull();
+  const bootPresets = new Function("PRIVATE_SCOPES", `return ${bootPresetsMatch![1]};`)(privateScopes) as Record<
+    string,
+    string[]
+  >;
+
   expect(deriveBootstrapCapabilities(["hosts:read"])).toEqual(["host.*"]);
   expect(deriveBootstrapCapabilities(["hosts:write", "hosts:exec", "hosts:admin"])).toEqual(["host.*"]);
   expect(deriveBootstrapCapabilities(["pools:read"])).toEqual(["pool.*"]);
@@ -264,6 +275,46 @@ test("oracle: H-4 deriveBootstrapCapabilities maps hosts/pools/agents/pm scopes 
     deriveBootstrapCapabilities(["fleet:read", "mcpx", "hosts:read", "pools:write", "agents:run", "pm:read"]),
   ).toEqual(["fleet.*", "mcpx:bridge:*", "host.*", "pool.*", "agent.*", "pm.*"]);
   expect(deriveBootstrapCapabilities([])).toEqual([]);
+
+  // Oracle: pkgs/mcpx/worker/src/oauth.ts hasMismatchedLaunchpadGrant & hasMismatchedIdGrant
+  // Single-scope checks:
+  expect(deriveBootstrapCapabilities(["launchpad:catalog:read"])).toEqual(["launchpad.catalog.search"]);
+  expect(deriveBootstrapCapabilities(["launchpad:read"])).toEqual(["launchpad.*"]);
+  expect(deriveBootstrapCapabilities(["launchpad:catalog:read", "launchpad:read"])).toEqual([
+    "launchpad.*",
+    "launchpad.catalog.search",
+  ]);
+  expect(deriveBootstrapCapabilities(["id:nav:read"])).toEqual(["id.nav"]);
+  expect(deriveBootstrapCapabilities(["id:read"])).toEqual(["id.*"]);
+  expect(deriveBootstrapCapabilities(["id:nav:read", "id:read"])).toEqual(["id.*", "id.nav"]);
+
+  // All 5 BOOT_PRESETS must satisfy both launchpad and id grant-pair invariants:
+  expect(Object.keys(bootPresets).sort()).toEqual(["all", "bridge", "pr", "read", "standard"]);
+  for (const [presetName, scopes] of Object.entries(bootPresets)) {
+    const caps = deriveBootstrapCapabilities(scopes);
+    expect(
+      scopes.includes("launchpad:catalog:read") === caps.includes("launchpad.catalog.search"),
+      `BOOT_PRESETS.${presetName} launchpad grant pair mismatch: scopes=${scopes.join(",")} caps=${caps.join(",")}`,
+    ).toBe(true);
+    expect(
+      scopes.includes("id:nav:read") === caps.includes("id.nav"),
+      `BOOT_PRESETS.${presetName} id grant pair mismatch: scopes=${scopes.join(",")} caps=${caps.join(",")}`,
+    ).toBe(true);
+  }
+
+  // Every individual scope in PRIVATE_SCOPES must satisfy both grant-pair invariants:
+  for (const { id } of privateScopes) {
+    const scopes = [id];
+    const caps = deriveBootstrapCapabilities(scopes);
+    expect(
+      scopes.includes("launchpad:catalog:read") === caps.includes("launchpad.catalog.search"),
+      `single scope ${id} launchpad grant pair mismatch`,
+    ).toBe(true);
+    expect(
+      scopes.includes("id:nav:read") === caps.includes("id.nav"),
+      `single scope ${id} id grant pair mismatch`,
+    ).toBe(true);
+  }
 });
 
 test("oracle: M5A-2 mcpx-client-ui enforces hostConfig controls, linked hosts/warnings, camera CSP, zero inline style=/on*=, and same-origin QR scan guard", async () => {
@@ -329,6 +380,8 @@ test("oracle: M5A-2 mcpx-client-ui enforces hostConfig controls, linked hosts/wa
   );
   expect(resolveSafeQrNavigation("https://pm.security.cab/e/amd-6")).toBe("/e/amd-6");
   expect(resolveSafeQrNavigation("/e/lab-host")).toBe("/e/lab-host");
+  expect(resolveSafeQrNavigation("https://pm.security.cab/e/ab")).toBe("/e/ab");
+  expect(resolveSafeQrNavigation("https://pm.security.cab/e/" + "a".repeat(48))).toBe("/e/" + "a".repeat(48));
 
   for (const untrusted of [
     "https://evil.example/settings/enroll?user_code=ABCD-EFGH",
@@ -338,11 +391,18 @@ test("oracle: M5A-2 mcpx-client-ui enforces hostConfig controls, linked hosts/wa
     "data:text/html,<script>alert(1)</script>",
     "https://pm.security.cab/admin",
     "https://pm.security.cab/e/",
+    "https://pm.security.cab/e/a",
+    "https://pm.security.cab/e/" + "a".repeat(49),
     "https://pm.security.cab/e//evil",
     "https://pm.security.cab/e/%2e%2e/admin",
     "https://pm.security.cab/e/a/b",
+    "\u0000/settings/enroll",
+    "https://pm.security.cab/e/slug\n01",
+    "\t/settings/enroll",
+    "\r\nABCD-EFGH",
+    "https://pm.security.cab/e/slug\u007f01",
     "",
   ]) {
-    expect(resolveSafeQrNavigation(untrusted), `expected blocked: ${untrusted}`).toBeNull();
+    expect(resolveSafeQrNavigation(untrusted), `expected blocked: ${JSON.stringify(untrusted)}`).toBeNull();
   }
 });

@@ -798,7 +798,11 @@ test("oracle: M5A-2 ALL 4 PM UI pages enforce strict nonce CSP, compilable inlin
       /\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/,
     );
     expect(js, `${name} forbidden storage`).not.toMatch(/\b(localStorage|sessionStorage|indexedDB)\b/);
+    expect(js, `${name} zero JS style injection`).not.toMatch(/\.style\b|setAttribute\s*\(\s*["']style["']/);
     expect(js, `${name} pagehide listener`).toContain('window.addEventListener("pagehide"');
+
+    // [hidden] must beat display:block / display:grid rules on every UI page
+    expect(html, `${name} [hidden] CSS rule`).toContain("[hidden]{display:none!important}");
 
     // Navigation includes all PM settings pages
     for (const href of ["/console/#more", "/settings/hosts", "/settings/pools", "/settings/enroll", "/settings/mcpx-clients", "/agent-credentials"]) {
@@ -922,10 +926,21 @@ test("oracle: P1-7 hosts-ui renders full telemetry schema, 8 canonical purposes,
     "/settings/enroll?user_code=ABCD-EFGH",
   );
   expect(resolveSafeQrNavigation("https://pm.security.cab/e/amd-6")).toBe("/e/amd-6");
-  expect(resolveSafeQrNavigation("https://evil.example/e/amd-6")).toBeNull();
-  expect(resolveSafeQrNavigation("//evil.example/e/amd-6")).toBeNull();
-  expect(resolveSafeQrNavigation("javascript:alert(1)")).toBeNull();
-  expect(resolveSafeQrNavigation("https://pm.security.cab/other")).toBeNull();
+  expect(resolveSafeQrNavigation("https://pm.security.cab/e/ab")).toBe("/e/ab");
+  for (const blocked of [
+    "https://evil.example/e/amd-6",
+    "//evil.example/e/amd-6",
+    "javascript:alert(1)",
+    "https://pm.security.cab/other",
+    "https://pm.security.cab/e/a",
+    "https://pm.security.cab/e/" + "a".repeat(49),
+    "\u0000/settings/enroll",
+    "https://pm.security.cab/e/slug\n01",
+    "\t/settings/enroll",
+    "\r\nABCD-EFGH",
+  ]) {
+    expect(resolveSafeQrNavigation(blocked), `hosts-ui QR expected blocked: ${JSON.stringify(blocked)}`).toBeNull();
+  }
 });
 
 test("oracle: P1-7 pools-ui fetches /api/hosts alongside /api/pools and exposes create/edit/member add/drain/remove controls", async () => {
@@ -957,6 +972,9 @@ test("oracle: P1-7 pools-ui fetches /api/hosts alongside /api/pools and exposes 
   expect(js).toContain('"/select-preview"');
   expect(js).toContain("Add Host");
   expect(js).toContain("Undrain");
+  // CSS specificity: .compact-input & .weight-input must beat input:not([type=checkbox])
+  expect(html).toContain("input:not([type=checkbox]).compact-input,select.compact-input{width:auto;min-width:6.5rem;max-width:14rem}");
+  expect(html).toContain("input:not([type=checkbox]).weight-input{width:5.5rem}");
 });
 
 test("oracle: P1-7 & P1-1 enroll-ui exposes 5 device approval overrides, full shortlink fields, real createElementNS QR SVG rendering, and same-origin QR scan validation", async () => {
@@ -1062,6 +1080,7 @@ test("oracle: P1-7 & P1-1 enroll-ui exposes 5 device approval overrides, full sh
     origin,
   }) as (raw: string) => { kind: string; code?: string; url?: string; error?: string };
 
+  expect(html).toContain("input:not([type=checkbox]).compact-input{width:auto;min-width:12rem}");
   expect(resolveScannedQrAction("ABCD-EFGH")).toEqual({ kind: "code", code: "ABCD-EFGH" });
   expect(resolveScannedQrAction("https://pm.security.cab/settings/enroll?user_code=wxyz-1234")).toEqual({
     kind: "code",
@@ -1075,6 +1094,10 @@ test("oracle: P1-7 & P1-1 enroll-ui exposes 5 device approval overrides, full sh
     kind: "navigate",
     url: "/e/lab-box",
   });
+  expect(resolveScannedQrAction("https://pm.security.cab/e/ab")).toEqual({
+    kind: "navigate",
+    url: "/e/ab",
+  });
   for (const untrusted of [
     "https://evil.example/settings/enroll?user_code=ABCD-EFGH",
     "https://evil.example/e/lab-box",
@@ -1083,11 +1106,235 @@ test("oracle: P1-7 & P1-1 enroll-ui exposes 5 device approval overrides, full sh
     "data:text/html,<script>alert(1)</script>",
     "https://pm.security.cab/api/hosts",
     "https://pm.security.cab/e/",
+    "https://pm.security.cab/e/a",
+    "https://pm.security.cab/e/" + "a".repeat(49),
     "https://pm.security.cab/e//evil",
     "https://pm.security.cab/e/%2e%2e/admin",
     "https://pm.security.cab/e/a/b",
+    "\u0000/settings/enroll",
+    "https://pm.security.cab/e/slug\n01",
+    "\t/settings/enroll",
+    "\r\nABCD-EFGH",
+    "https://pm.security.cab/settings/enroll?user_code=ABCD%0AEFGH",
     "",
   ]) {
-    expect(resolveScannedQrAction(untrusted).kind, `expected reject: ${untrusted}`).toBe("reject");
+    expect(resolveScannedQrAction(untrusted).kind, `expected reject: ${JSON.stringify(untrusted)}`).toBe("reject");
   }
+});
+
+test("oracle: DeviceRecord.token_ttl_s pre-populates #approve-ttl in enroll-ui lookupCode and decide omits disallow_extra_capabilities for plain client records", async () => {
+  // Oracle: pkgs/mcpx/worker/src/device-auth.ts DeviceRecord uses `token_ttl_s` (not `ttl_seconds`).
+  const origin = "https://pm.security.cab";
+  const html = await renderEnrollPage(new Request(`${origin}/settings/enroll`), OWNER, CAN_MANAGE, origin).text();
+  const js = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(html)![1]!;
+
+  const blockMatch = /function clearDeviceForm\(\)\{[\s\S]*?\n  function stopCamera\(\)\{/.exec(js);
+  expect(blockMatch).not.toBeNull();
+  const snippet = blockMatch![0].replace(/\n  function stopCamera\(\)\{$/, "");
+
+  const statusEl = { textContent: "" };
+  const codeInput = { value: "ABCD-EFGH" };
+  const deviceCard = { hidden: true };
+  const deviceInfo = { textContent: "" };
+  const approveScopeEl = { value: "" };
+  const approveTtlEl = { value: "" };
+  const approveCapsEl = { value: "" };
+  const approveDisallowEl = { checked: false };
+  const approvePoolsEl = { value: "" };
+  const postedBodies: Array<Record<string, unknown>> = [];
+  let nextLookupRecord: Record<string, unknown> = {
+    user_code: "ABCD-EFGH",
+    scope: "mcpx hosts:read",
+    token_ttl_s: 7200,
+  };
+
+  const apiStub = async (path: string, opts?: { method?: string; body?: string }) => {
+    if (opts?.method === "POST") {
+      postedBodies.push(JSON.parse(opts.body ?? "{}") as Record<string, unknown>);
+      return { status: "approved" };
+    }
+    expect(path).toContain("/api/mcpx/enroll/device?user_code=");
+    return { ok: true, record: nextLookupRecord };
+  };
+
+  const harness = new Function(
+    "statusEl",
+    "codeInput",
+    "deviceCard",
+    "deviceInfo",
+    "approveScopeEl",
+    "approveTtlEl",
+    "approveCapsEl",
+    "approveDisallowEl",
+    "approvePoolsEl",
+    "api",
+    "csv",
+    `let lastDeviceRecord = null;\n${snippet}\nreturn { lookupCode, decide };`,
+  )(
+    statusEl,
+    codeInput,
+    deviceCard,
+    deviceInfo,
+    approveScopeEl,
+    approveTtlEl,
+    approveCapsEl,
+    approveDisallowEl,
+    approvePoolsEl,
+    apiStub,
+    (raw: string) =>
+      String(raw || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+  ) as { lookupCode: (code: string) => Promise<void>; decide: (decision: string) => Promise<void> };
+
+  // 1. Real DeviceRecord with token_ttl_s: 7200 pre-populates #approve-ttl = "7200"
+  await harness.lookupCode("ABCD-EFGH");
+  expect(deviceCard.hidden).toBe(false);
+  expect(approveScopeEl.value).toBe("mcpx hosts:read");
+  expect(approveTtlEl.value).toBe("7200");
+  expect(approveDisallowEl.checked).toBe(false);
+
+  // 2. Approving a plain client record (disallow_extra_capabilities undefined, checkbox unchecked)
+  // sends ttl_seconds: 7200 and omits disallow_extra_capabilities
+  await harness.decide("approve");
+  expect(postedBodies).toHaveLength(1);
+  expect(postedBodies[0]).toEqual({
+    user_code: "ABCD-EFGH",
+    decision: "approve",
+    scope: "mcpx hosts:read",
+    ttl_seconds: 7200,
+  });
+  expect("disallow_extra_capabilities" in postedBodies[0]!).toBe(false);
+
+  // 3. Fallback to legacy rec.ttl_seconds and explicit host boolean disallow_extra_capabilities
+  nextLookupRecord = {
+    user_code: "WXYZ-1234",
+    scope: "mcpx hosts:write",
+    ttl_seconds: 1800,
+    expected_capabilities: ["shell"],
+    disallow_extra_capabilities: true,
+    auto_pools: ["builders"],
+  };
+  codeInput.value = "WXYZ-1234";
+  await harness.lookupCode("WXYZ-1234");
+  expect(approveTtlEl.value).toBe("1800");
+  expect(approveDisallowEl.checked).toBe(true);
+  approveDisallowEl.checked = false;
+  await harness.decide("approve");
+  expect(postedBodies[1]).toEqual({
+    user_code: "WXYZ-1234",
+    decision: "approve",
+    scope: "mcpx hosts:write",
+    ttl_seconds: 1800,
+    expected_capabilities: ["shell"],
+    disallow_extra_capabilities: false,
+    auto_pools: ["builders"],
+  });
+});
+
+test("oracle: hosts-ui loadHosts(preserveStatus) preserves mutation status banners and clears on manual/initial refresh", async () => {
+  // Oracle: Reviewer #3 finding — mutation callers pass preserveStatus=true so Self-Test All & PATCH feedback survive reload.
+  const origin = "https://pm.security.cab";
+  const html = await renderHostsPage(new Request(`${origin}/settings/hosts`), OWNER, CAN_MANAGE, origin).text();
+  const js = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(html)![1]!;
+
+  // All mutation handlers pass loadHosts(true); manual Refresh & initial load pass loadHosts(false)
+  const trueCalls = js.match(/loadHosts\(true\)/g) ?? [];
+  const falseCalls = js.match(/loadHosts\(false\)/g) ?? [];
+  const bareCalls = js.match(/loadHosts\(\)/g) ?? [];
+  expect(trueCalls.length).toBeGreaterThanOrEqual(7);
+  expect(falseCalls.length).toBe(2);
+  expect(bareCalls.length).toBe(0);
+
+  const loadFnMatch = /async function loadHosts\(preserveStatus\)\{[\s\S]*?\n  \}\n\n  async function loadSessions/.exec(
+    js,
+  );
+  expect(loadFnMatch).not.toBeNull();
+  const loadFnSrc = loadFnMatch![0].replace(/\n\n  async function loadSessions$/, "");
+
+  const statusHistory: string[] = [];
+  const statusEl = {
+    _text: "",
+    get textContent() {
+      return this._text;
+    },
+    set textContent(v: string) {
+      this._text = v;
+      statusHistory.push(v);
+    },
+  };
+  const badgeEl = { textContent: "" };
+  const listEl = {
+    children: [] as unknown[],
+    replaceChildren() {
+      this.children = [];
+    },
+    appendChild(n: unknown) {
+      this.children.push(n);
+    },
+  };
+  const ephemeralOutputs = new Set();
+  const elStub = (tag: string, props?: Record<string, unknown>, children?: unknown[]) => ({
+    tag,
+    props,
+    children: children ?? [],
+    appendChild(c: unknown) {
+      this.children.push(c);
+    },
+  });
+  let hostsPayload: { telemetry_backend: string; hosts: unknown[] } = { telemetry_backend: "turso", hosts: [] };
+
+  const loadHosts = new Function(
+    "statusEl",
+    "badgeEl",
+    "listEl",
+    "ephemeralOutputs",
+    "el",
+    "api",
+    "HOST_PURPOSES",
+    "renderTelemetryContent",
+    "buildCapabilitiesSection",
+    "buildHostConfigDrawer",
+    "buildTransportsEditor",
+    "buildConfigureDrawer",
+    `${loadFnSrc}\nreturn loadHosts;`,
+  )(
+    statusEl,
+    badgeEl,
+    listEl,
+    ephemeralOutputs,
+    elStub,
+    async () => hostsPayload,
+    ["shell"],
+    () => {},
+    () => ({ tag: "div" }),
+    () => ({ tag: "div" }),
+    () => ({ tag: "div" }),
+    () => ({ tag: "div" }),
+  ) as (preserveStatus?: boolean) => Promise<void>;
+
+  // Mutation reload (empty hosts): preserves statusEl without overwriting or clearing
+  statusEl.textContent = "Self-test done: 2/2 passed.";
+  statusHistory.length = 0;
+  await loadHosts(true);
+  expect(statusEl.textContent).toBe("Self-test done: 2/2 passed.");
+  expect(statusHistory).toEqual([]);
+
+  // Mutation reload (non-empty hosts): preserves statusEl without overwriting or clearing
+  hostsPayload = {
+    telemetry_backend: "turso",
+    hosts: [{ host_id: "h1", hostname: "box1", status: "online", enabled: true, purposes: { shell: true } }],
+  };
+  statusEl.textContent = "Purpose shell set to disabled on h1.";
+  statusHistory.length = 0;
+  await loadHosts(true);
+  expect(statusEl.textContent).toBe("Purpose shell set to disabled on h1.");
+  expect(statusHistory).toEqual([]);
+
+  // Manual/initial refresh: writes "Refreshing hosts…" then clears to ""
+  statusHistory.length = 0;
+  await loadHosts(false);
+  expect(statusHistory).toEqual(["Refreshing hosts…", ""]);
+  expect(statusEl.textContent).toBe("");
 });

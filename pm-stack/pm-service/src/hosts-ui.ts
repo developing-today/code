@@ -36,6 +36,7 @@ export function renderHostsPage(
 <title>PM Stack · Hosts &amp; capabilities</title>
 <style nonce="${nonce}">
 :root{color-scheme:light dark;--bg:canvas;--fg:canvastext;--card:#8881;--line:#8884;--accent:#2563eb;--accent-fg:#fff;--ok:#15803d;--warn:#b45309;--bad:#b91c1c;--pill:#8882}
+[hidden]{display:none!important}
 body{font:1rem system-ui,-apple-system,sans-serif;margin:1.25rem auto;max-width:78rem;padding:0 1rem;line-height:1.45;background:var(--bg);color:var(--fg)}
 h1,h2,h3,h4{margin-top:0;line-height:1.25}
 nav{display:flex;gap:.6rem;flex-wrap:wrap;margin-bottom:1rem;padding-bottom:.75rem;border-bottom:1px solid var(--line)}
@@ -187,7 +188,9 @@ th,td{text-align:left;padding:.4rem .45rem;border-bottom:1px solid var(--line);v
   }
 
   function resolveSafeQrNavigation(raw){
-    const text = String(raw || "").trim();
+    const rawStr = String(raw || "");
+    if(/[\\u0000-\\u001f\\u007f]/.test(rawStr)) return null;
+    const text = rawStr.trim();
     if(!text) return null;
     let parsed;
     try{
@@ -198,7 +201,7 @@ th,td{text-align:left;padding:.4rem .45rem;border-bottom:1px solid var(--line);v
     if(
       parsed.origin === location.origin &&
       (parsed.pathname === "/settings/enroll" ||
-        (parsed.pathname.startsWith("/e/") && /^\\/e\\/[A-Za-z0-9][A-Za-z0-9-]{0,47}$/.test(parsed.pathname)))
+        (parsed.pathname.startsWith("/e/") && /^\\/e\\/[A-Za-z0-9][A-Za-z0-9-]{1,47}$/.test(parsed.pathname)))
     ){
       return parsed.pathname + parsed.search;
     }
@@ -569,7 +572,7 @@ th,td{text-align:left;padding:.4rem .45rem;border-bottom:1px solid var(--line);v
           body:JSON.stringify({transports: nextList}),
         });
         statusEl.textContent = msg;
-        await loadHosts();
+        await loadHosts(true);
       }catch(e){
         statusEl.textContent = "Transport update failed: " + e.message;
       }
@@ -731,7 +734,7 @@ th,td{text-align:left;padding:.4rem .45rem;border-bottom:1px solid var(--line);v
           }),
         });
         statusEl.textContent = "Saved host configuration for " + h.host_id + ".";
-        await loadHosts();
+        await loadHosts(true);
       }catch(e){
         statusEl.textContent = "Save host config failed: " + e.message;
       }
@@ -833,7 +836,7 @@ th,td{text-align:left;padding:.4rem .45rem;border-bottom:1px solid var(--line);v
                     body:JSON.stringify({capabilities: capPatch}),
                   });
                   statusEl.textContent = "Updated capability " + capName + " on " + h.host_id + ".";
-                  await loadHosts();
+                  await loadHosts(true);
                 }catch(e){
                   statusEl.textContent = "Capability update failed: " + e.message;
                 }
@@ -894,7 +897,7 @@ th,td{text-align:left;padding:.4rem .45rem;border-bottom:1px solid var(--line);v
             body:JSON.stringify({capabilities: capPatch}),
           });
           statusEl.textContent = "Saved capability " + cname + " on " + h.host_id + ".";
-          await loadHosts();
+          await loadHosts(true);
         }catch(e){
           statusEl.textContent = "Add capability failed: " + e.message;
         }
@@ -915,8 +918,8 @@ th,td{text-align:left;padding:.4rem .45rem;border-bottom:1px solid var(--line);v
     return wrap;
   }
 
-  async function loadHosts(){
-    statusEl.textContent = "Refreshing hosts…";
+  async function loadHosts(preserveStatus){
+    if(!preserveStatus) statusEl.textContent = "Refreshing hosts…";
     try{
       const data = await api("/api/hosts");
       badgeEl.textContent = "Telemetry store: " + (data.telemetry_backend || "unknown") + " (zero D1/R2 writes)";
@@ -925,7 +928,7 @@ th,td{text-align:left;padding:.4rem .45rem;border-bottom:1px solid var(--line);v
       const hosts = data.hosts || [];
       if(!hosts.length){
         listEl.appendChild(el("p", {class:"muted", text:"No hosts registered yet. Use Enroll host to register a machine."}));
-        statusEl.textContent = "";
+        if(!preserveStatus) statusEl.textContent = "";
         return;
       }
       for(const h of hosts){
@@ -965,7 +968,8 @@ th,td{text-align:left;padding:.4rem .45rem;border-bottom:1px solid var(--line);v
             el("button", {type:"button", class:"ghost", text: h.enabled ? "Disable host" : "Enable host", events:{click: async()=>{
               try{
                 await api("/api/hosts/" + encodeURIComponent(h.host_id), {method:"PATCH", body:JSON.stringify({enabled: !h.enabled})});
-                await loadHosts();
+                statusEl.textContent = (h.enabled ? "Disabled" : "Enabled") + " host " + h.host_id + ".";
+                await loadHosts(true);
               }catch(e){ statusEl.textContent = "Update failed: " + e.message; }
             }}}),
             el("button", {type:"button", text:"Self-Test All", events:{click: async()=>{
@@ -973,7 +977,7 @@ th,td{text-align:left;padding:.4rem .45rem;border-bottom:1px solid var(--line);v
               try{
                 const r = await api("/api/hosts/" + encodeURIComponent(h.host_id) + "/selftest", {method:"POST", body:"{}"});
                 statusEl.textContent = "Self-test done: " + (r.results || []).filter(x=>x.ok).length + "/" + (r.results || []).length + " passed.";
-                await loadHosts();
+                await loadHosts(true);
               }catch(e){ statusEl.textContent = "Self-test failed: " + e.message; }
             }}}),
           ]),
@@ -1011,7 +1015,7 @@ th,td{text-align:left;padding:.4rem .45rem;border-bottom:1px solid var(--line);v
                   body:JSON.stringify({purposes: patch}),
                 });
                 statusEl.textContent = "Purpose " + pKey + " set to " + (!on ? "enabled" : "disabled") + " on " + h.host_id + ".";
-                await loadHosts();
+                await loadHosts(true);
               }catch(e){ statusEl.textContent = "Purpose toggle failed: " + e.message; }
             }},
           }));
@@ -1026,7 +1030,7 @@ th,td{text-align:left;padding:.4rem .45rem;border-bottom:1px solid var(--line);v
 
         listEl.appendChild(card);
       }
-      statusEl.textContent = "";
+      if(!preserveStatus) statusEl.textContent = "";
     }catch(e){
       statusEl.textContent = "Failed to load hosts: " + e.message;
     }
@@ -1114,7 +1118,7 @@ th,td{text-align:left;padding:.4rem .45rem;border-bottom:1px solid var(--line);v
   });
   stopQrBtn.addEventListener("click", stopCamera);
 
-  document.getElementById("refresh-btn").addEventListener("click", ()=>{ loadHosts(); loadSessions(); });
+  document.getElementById("refresh-btn").addEventListener("click", ()=>{ loadHosts(false); loadSessions(); });
   document.getElementById("refresh-sessions-btn").addEventListener("click", ()=>{ loadSessions(); });
   window.addEventListener("pagehide", ()=>{
     stopCamera();
@@ -1126,7 +1130,7 @@ th,td{text-align:left;padding:.4rem .45rem;border-bottom:1px solid var(--line);v
       else node.replaceChildren();
     }
   });
-  loadHosts();
+  loadHosts(false);
   loadSessions();
 })();
 </script>

@@ -114,6 +114,7 @@ const html = (nonce: string): string => `<!doctype html>
 <title>PM Stack · MCPX clients</title>
 <style nonce="${nonce}">
 :root{color-scheme:light dark;--bg:canvas;--fg:canvastext;--card:#8881;--line:#8884;--accent:#2563eb;--accent-fg:#fff;--ok:#15803d;--warn:#b45309;--bad:#b91c1c;--pill:#8882}
+[hidden]{display:none!important}
 body{font:1rem system-ui,-apple-system,sans-serif;margin:1.5rem auto;max-width:72rem;padding:0 1rem;line-height:1.45;background:var(--bg);color:var(--fg)}
 h1,h2,h3{line-height:1.2;margin-top:0}
 nav{display:flex;gap:.6rem;flex-wrap:wrap;margin-bottom:1rem;padding-bottom:.75rem;border-bottom:1px solid var(--line)}
@@ -592,7 +593,9 @@ function stopQrCamera() {
   if (qs) qs.textContent = "";
 }
 function resolveSafeQrNavigation(raw) {
-  const text = String(raw || "").trim();
+  const rawStr = String(raw || "");
+  if (/[\\u0000-\\u001f\\u007f]/.test(rawStr)) return null;
+  const text = rawStr.trim();
   if (!text) return null;
   let parsed;
   try {
@@ -603,7 +606,7 @@ function resolveSafeQrNavigation(raw) {
   if (
     parsed.origin === location.origin &&
     (parsed.pathname === "/settings/enroll" ||
-      (parsed.pathname.startsWith("/e/") && /^\\/e\\/[A-Za-z0-9][A-Za-z0-9-]{0,47}$/.test(parsed.pathname)))
+      (parsed.pathname.startsWith("/e/") && /^\\/e\\/[A-Za-z0-9][A-Za-z0-9-]{1,47}$/.test(parsed.pathname)))
   ) {
     return parsed.pathname + parsed.search;
   }
@@ -616,10 +619,10 @@ function deriveBootstrapCapabilities(scopeList) {
   if (scopeList.some(s => s.startsWith("atlas:"))) caps.push("atlas.*");
   if (scopeList.some(s => s.startsWith("cf:"))) caps.push("cf.*");
   if (scopeList.some(s => s.startsWith("turso:"))) caps.push("turso.*");
-  if (scopeList.some(s => s.startsWith("launchpad:"))) caps.push("launchpad.*");
-  else if (scopeList.includes("launchpad:catalog:read")) caps.push("launchpad.catalog.search");
-  if (scopeList.some(s => s.startsWith("id:"))) caps.push("id.*");
-  else if (scopeList.includes("id:nav:read")) caps.push("id.nav");
+  if (scopeList.some(s => s.startsWith("launchpad:") && s !== "launchpad:catalog:read")) caps.push("launchpad.*");
+  if (scopeList.includes("launchpad:catalog:read")) caps.push("launchpad.catalog.search");
+  if (scopeList.some(s => s.startsWith("id:") && s !== "id:nav:read")) caps.push("id.*");
+  if (scopeList.includes("id:nav:read")) caps.push("id.nav");
   if (scopeList.includes("mcpx")) caps.push("mcpx:bridge:*");
   if (scopeList.some(s => s.startsWith("hosts:"))) caps.push("host.*");
   if (scopeList.some(s => s.startsWith("pools:"))) caps.push("pool.*");

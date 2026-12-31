@@ -36,6 +36,7 @@ export function renderPoolsPage(
 <title>PM Stack · Host pools</title>
 <style nonce="${nonce}">
 :root{color-scheme:light dark;--bg:canvas;--fg:canvastext;--card:#8881;--line:#8884;--accent:#2563eb;--accent-fg:#fff;--ok:#15803d;--warn:#b45309;--bad:#b91c1c;--pill:#8882}
+[hidden]{display:none!important}
 body{font:1rem system-ui,-apple-system,sans-serif;margin:1.25rem auto;max-width:76rem;padding:0 1rem;line-height:1.45;background:var(--bg);color:var(--fg)}
 h1,h2,h3{margin-top:0;line-height:1.25}
 nav{display:flex;gap:.6rem;flex-wrap:wrap;margin-bottom:1rem;padding-bottom:.75rem;border-bottom:1px solid var(--line)}
@@ -52,8 +53,8 @@ nav a{padding:.28rem .6rem;border:1px solid var(--line);border-radius:999px;colo
 .my-xs{margin:.35rem 0}
 input:not([type=checkbox]),select{padding:.42rem .58rem;border:1px solid var(--line);border-radius:.45rem;font:inherit;background:var(--bg);color:var(--fg);box-sizing:border-box;width:100%}
 input[type=checkbox]{width:1.05rem;height:1.05rem;accent-color:var(--accent);cursor:pointer}
-.compact-input{width:auto;min-width:6.5rem;max-width:14rem}
-.weight-input{width:5.5rem}
+input:not([type=checkbox]).compact-input,select.compact-input{width:auto;min-width:6.5rem;max-width:14rem}
+input:not([type=checkbox]).weight-input{width:5.5rem}
 label.check-inline{display:inline-flex;gap:.4rem;align-items:center;cursor:pointer;font-size:.92rem}
 .field-label{display:block;font-size:.82rem;opacity:.82;margin-bottom:.2rem}
 button{background:var(--accent);color:var(--accent-fg);border:0;border-radius:.45rem;padding:.42rem .78rem;font:inherit;cursor:pointer;min-height:2.2rem}

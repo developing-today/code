@@ -41,6 +41,7 @@ export function renderEnrollPage(
 <title>PM Stack · Enroll host or client</title>
 <style nonce="${nonce}">
 :root{color-scheme:light dark;--bg:canvas;--fg:canvastext;--card:#8881;--line:#8884;--accent:#2563eb;--accent-fg:#fff;--ok:#15803d;--warn:#b45309;--bad:#b91c1c;--pill:#8882}
+[hidden]{display:none!important}
 body{font:1rem system-ui,-apple-system,sans-serif;margin:1.25rem auto;max-width:74rem;padding:0 1rem;line-height:1.45;background:var(--bg);color:var(--fg)}
 h1,h2,h3{margin-top:0;line-height:1.25}
 nav{display:flex;gap:.6rem;flex-wrap:wrap;margin-bottom:1rem;padding-bottom:.75rem;border-bottom:1px solid var(--line)}
@@ -58,7 +59,7 @@ nav a{padding:.28rem .6rem;border:1px solid var(--line);border-radius:999px;colo
 .my-xs{margin:.35rem 0}
 input:not([type=checkbox]),select{padding:.42rem .58rem;border:1px solid var(--line);border-radius:.45rem;font:inherit;background:var(--bg);color:var(--fg);box-sizing:border-box;width:100%}
 input[type=checkbox]{width:1.05rem;height:1.05rem;accent-color:var(--accent);cursor:pointer}
-.compact-input{width:auto;min-width:12rem}
+input:not([type=checkbox]).compact-input{width:auto;min-width:12rem}
 label.check-inline{display:inline-flex;gap:.45rem;align-items:center;cursor:pointer;font-size:.92rem}
 .field-label{display:block;font-size:.82rem;opacity:.82;margin-bottom:.2rem}
 fieldset{border:1px solid var(--line);border-radius:.55rem;padding:.65rem .75rem;margin-top:.65rem}
@@ -308,7 +309,11 @@ pre{overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:.6rem}
   }
 
   function resolveScannedQrAction(raw){
-    const text = String(raw || "").trim();
+    const rawStr = String(raw || "");
+    if(/[\\u0000-\\u001f\\u007f]/.test(rawStr)){
+      return { kind: "reject", error: "Blocked malformed QR payload." };
+    }
+    const text = rawStr.trim();
     if(!text) return { kind: "reject", error: "Scanned QR code was empty." };
     if(/^[A-Za-z0-9]{4}-[A-Za-z0-9]{4}$/.test(text)){
       return { kind: "code", code: text.toUpperCase() };
@@ -322,11 +327,14 @@ pre{overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:.6rem}
     if(
       parsed.origin === location.origin &&
       (parsed.pathname === "/settings/enroll" ||
-        (parsed.pathname.startsWith("/e/") && /^\\/e\\/[A-Za-z0-9][A-Za-z0-9-]{0,47}$/.test(parsed.pathname)))
+        (parsed.pathname.startsWith("/e/") && /^\\/e\\/[A-Za-z0-9][A-Za-z0-9-]{1,47}$/.test(parsed.pathname)))
     ){
       if(parsed.pathname === "/settings/enroll"){
         const uc = (parsed.searchParams.get("user_code") || "").trim();
-        if(uc) return { kind: "code", code: uc.toUpperCase() };
+        if(uc){
+          if(/[\\u0000-\\u001f\\u007f]/.test(uc)) return { kind: "reject", error: "Blocked malformed QR payload." };
+          return { kind: "code", code: uc.toUpperCase() };
+        }
       }
       return { kind: "navigate", url: parsed.pathname + parsed.search };
     }
@@ -366,7 +374,8 @@ pre{overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:.6rem}
       deviceCard.hidden = false;
       deviceInfo.textContent = JSON.stringify(rec, null, 2);
       approveScopeEl.value = typeof rec.scope === "string" ? rec.scope : "";
-      approveTtlEl.value = typeof rec.ttl_seconds === "number" ? String(rec.ttl_seconds) : "";
+      const recTtl = typeof rec.token_ttl_s === "number" ? rec.token_ttl_s : (typeof rec.ttl_seconds === "number" ? rec.ttl_seconds : null);
+      approveTtlEl.value = recTtl !== null ? String(recTtl) : "";
       approveCapsEl.value = Array.isArray(rec.expected_capabilities) ? rec.expected_capabilities.join(", ") : "";
       approveDisallowEl.checked = Boolean(rec.disallow_extra_capabilities);
       approvePoolsEl.value = Array.isArray(rec.auto_pools) ? rec.auto_pools.join(", ") : "";
@@ -397,7 +406,9 @@ pre{overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:.6rem}
         const expectedCaps = csv(approveCapsEl.value);
         const hadCaps = Boolean(lastDeviceRecord && Array.isArray(lastDeviceRecord.expected_capabilities) && lastDeviceRecord.expected_capabilities.length);
         if(expectedCaps.length || hadCaps) body.expected_capabilities = expectedCaps;
-        body.disallow_extra_capabilities = approveDisallowEl.checked;
+        if(approveDisallowEl.checked || (lastDeviceRecord && typeof lastDeviceRecord.disallow_extra_capabilities === "boolean")){
+          body.disallow_extra_capabilities = approveDisallowEl.checked;
+        }
         const autoPools = csv(approvePoolsEl.value);
         const hadPools = Boolean(lastDeviceRecord && Array.isArray(lastDeviceRecord.auto_pools) && lastDeviceRecord.auto_pools.length);
         if(autoPools.length || hadPools) body.auto_pools = autoPools;
