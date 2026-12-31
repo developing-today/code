@@ -43,3 +43,11 @@ This app targets the three canonical Roc platform bindings documented in [`roc-w
 - **Web WASM adapter (`web/main.roc`)**: exports `Game.program` for `roc-web-wasm` (`route = "/gilded-draw"`, `mode = "adapter"`, `wasm_bundle = "web/gilded-draw-web.wasm"`).
 - **Stdio host (`stdio/main.roc`)**: exports `Inspect.stdio(Game.program)` via `midway.Inspect` (`id-midway-kit`) for [`roc-stdio`](../../examples/roc-stdio/README.md) line-mode terminals (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` share the same text surface).
 - **Capabilities & purity**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc` (lines 424–425: `wants = |_m| "{}"` under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); no host capability requests).
+
+## Manifest Drift Audit
+
+Verified line-by-line against [`app.toml`](app.toml) (`app.toml:1-23`) and Roc sources at commit `077336ac6d31`:
+
+- **Identity & routing:** `id = "gilded-draw"`, `name = "Gilded Draw"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/gilded-draw"`, `wasm_bundle = "web/gilded-draw-web.wasm"`.
+- **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
+- **Purity, wants & tests:** `purity = "pure"`, `permissions = []` (`app.toml:22-23`) match `wants = |_m| "{}"` (`game/Game.roc:424-425`) with zero host capability requests and `34` inline `expect` assertions (`game/Game.roc:520-672`); `program/main.roc:10`, `web/main.roc:10`, and `stdio/main.roc:12` bind `Game.program` (`game/Game.roc:31`) with zero code-level manifest drift.

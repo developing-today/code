@@ -30,3 +30,11 @@ If an APK has already shipped, fix forward with a higher code and version. Andro
 If only Android failed on the original main push, merge the Android fix first. In **id-explorer deploy**, select main and enter the original numeric run ID under **recover_android_run** before its browser artifact expires. Leave that field empty for a normal deployment.
 
 The retry checks that the same web revision is still live, the browser artifact belongs to that run and matches its digest, and the fixed revision descends from it. It records the two revisions in the run summary. It runs the usual Android tests, byte comparisons, version check and signing handoff. It cannot change the live Workers. If the site has already advanced or the artifact expired, use the normal build.
+## Host ABI & Platform Contract
+
+The browser catalog packaged into both Launchpad web deployments and Android release tarballs runs Roc guests against the living host ABI contracts:
+
+- **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](../../examples/roc-world/ABI.md), [`host.zig`](../../examples/roc-world/host/src/host.zig), and [`sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../../examples/roc-web-wasm/ABI.md) and [`host.zig`](../../examples/roc-web-wasm/host/src/host.zig).
+- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
