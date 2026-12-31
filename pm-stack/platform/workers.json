@@ -40,7 +40,7 @@
       "workflow": "pm-search-door-deploy.yml",
       "address": "https://pm-search-door.developing-today.workers.dev",
       "next": "The PM Console Android app calls this door. Worker source changes use pm-search-door-deploy.yml and the shared staged versions gate; the Android APK release is handled separately by pm-search-release.yml.",
-      "lastDeployedCommit": "af78af53d5fcce0334b496806768a689a818e67a"
+      "lastDeployedCommit": "ce8c2d8a898c834bf1619ac690942fadce93ac98"
     },
     {
       "name": "pm-dispatch-hosted",
@@ -92,7 +92,7 @@
       "workflow": "pm-notify-deploy.yml",
       "address": "https://pm-notify.developing-today.workers.dev",
       "next": "Actions deploy uses staged versions; /version must match the merge SHA and /status must be healthy before recording. Heartbeat/mirror are live (GET /status, snapshotSeq advancing). Still needs a real push subscription and the dead-man's-switch drill (#14950).",
-      "lastDeployedCommit": "0b9c48cdbf909676279867a8206eb13061c8c15d"
+      "lastDeployedCommit": "ce8c2d8a898c834bf1619ac690942fadce93ac98"
     },
     {
       "name": "mcpx",
@@ -105,7 +105,7 @@
       "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
       "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "e8735d9c970a97dd7881b2816e3869555513c53c"
+      "lastDeployedCommit": "dd8dee0c0386522b07cef5f261ea167a31e1c77c"
     },
     {
       "name": "github-ci",
@@ -170,7 +170,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "e8735d9c970a97dd7881b2816e3869555513c53c"
+      "lastDeployedCommit": "dd8dee0c0386522b07cef5f261ea167a31e1c77c"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -183,7 +183,7 @@
       "workflow": "fleet-conductor-hosted-deploy.yml",
       "address": "https://fleet-conductor-hosted.developing-today.workers.dev",
       "next": "Main pushes touching pkgs/fleet/conductor-hosted use the CF-1 versions build, health gate, and promotion path; manual version-id rollback remains available. Caller provisioning (CALLER_TOKEN_SHA256) is installed at deploy time by #14866; until then the authenticated door answers 503 by design. Added by #17664.",
-      "lastDeployedCommit": "40a7b686b50d7a57a7167c4649083bc604fdc2a3"
+      "lastDeployedCommit": "ce8c2d8a898c834bf1619ac690942fadce93ac98"
     },
     {
       "name": "agent-inbox",
@@ -248,7 +248,7 @@
       "workflow": "drive-door-deploy.yml",
       "address": "https://drive-door.developing-today.workers.dev",
       "next": "Main pushes touching pkgs/fleet/drive-door use the CF-1 versions build, health gate, and promotion path; manual workflow_dispatch remains the rollback surface. Caller provisioning installs the CALLER_TOKEN_SHA256 table; Drive routes answer 503 until the Google service-account key lands from the vault.",
-      "lastDeployedCommit": "7b35ad55ced35949364342de0d2df3f3d473bca6"
+      "lastDeployedCommit": "ce8c2d8a898c834bf1619ac690942fadce93ac98"
     },
     {
       "name": "atlas-search",
@@ -351,8 +351,8 @@
       "deploy": "actions",
       "workflow": "id-nav-auto-release.yml",
       "address": "https://id-nav.developing-today.workers.dev",
-      "next": "Main pushes under pkgs/id/nav-worker/ run typecheck/tests, upload the merge SHA with the ID_NAV_SERVICE_TOKEN fetched from the Fleet Secrets Door, verify the secret and SNAPSHOTS bindings at 0%, promote only after /version matches, and record the deployed commit. The first deploy is the workflow's confirmed bootstrap operation; manual deploy/rollback is through id-nav-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "0b9c48cdbf909676279867a8206eb13061c8c15d"
+      "next": "Main pushes under pkgs/id/nav-worker/ run typecheck/tests, upload the merge SHA with ID_NAV_SERVICE_TOKEN from Fleet Secrets Door, verify secret and SNAPSHOTS bindings at 0%, promote after /version matches, and record the deployed commit. First deploy bootstraps via workflow; manual deploy/rollback uses id-nav-auto-release.yml with explicit confirmation.",
+      "lastDeployedCommit": "abd34587008308f47d2bbc47a8de16799c35de3c"
     },
     {
       "name": "id-mail",

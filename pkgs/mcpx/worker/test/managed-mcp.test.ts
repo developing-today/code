@@ -219,6 +219,7 @@ describe("private PM-managed gateway (all admin-approved namespaces)", () => {
       alias: "pr_create",
       tool: "fleet.pr.create",
       args: { repo: "developing-today/code", title: "t", body: "b", head: "h", base: "main" },
+      repos: ["developing-today/code"],
     });
     const prRes = await call("pr_create", { title: "t", body: "b", head: "h", base: "main" });
     expect(prRes.status).toBe(200);
@@ -230,6 +231,7 @@ describe("private PM-managed gateway (all admin-approved namespaces)", () => {
       },
     });
 
+    // When grant.repos is omitted, args.repo MUST NOT be copied into synthetic TokenRecord.repos.
     authority.authorize.mockResolvedValueOnce({
       ok: true,
       alias: "issue_create",
@@ -242,7 +244,7 @@ describe("private PM-managed gateway (all admin-approved namespaces)", () => {
       result: {
         scope: "fleet:issue:write",
         capabilities: ["fleet.issue.create"],
-        repos: ["developing-today/code"],
+        repos: [],
       },
     });
 
@@ -255,6 +257,98 @@ describe("private PM-managed gateway (all admin-approved namespaces)", () => {
     const badRes = await call("bad", { cmd: "id" });
     expect(badRes.status).toBe(403);
     expect(fleetCall).toHaveBeenCalledTimes(2);
+  });
+
+  it("enforces authoritative grant.repos via real authorizeFleetToolCall (oracle: fail-closed repo allowlist)", async () => {
+    const { handleManagedMcp } = await import("../src/managed-mcp");
+    const { authorizeFleetToolCall } = await import("../src/fleet-mcp");
+    const { authority, env } = setup();
+
+    const realAuthzFleetCall = async (
+      msg: { id?: unknown; params?: { name?: string; arguments?: Record<string, unknown> } },
+      _req: Request,
+      _env: unknown,
+      tok: Parameters<typeof authorizeFleetToolCall>[0],
+    ) => {
+      const toolName = msg.params?.name ?? "";
+      const toolArgs = msg.params?.arguments ?? {};
+      const authz = authorizeFleetToolCall(tok, toolName, toolArgs);
+      if (!authz.ok) {
+        return {
+          status: authz.status,
+          extraHeaders: { "cache-control": "no-store" },
+          message: {
+            jsonrpc: "2.0" as const,
+            id: msg.id ?? 1,
+            error: { code: -32004, message: authz.message, data: { error: authz.error } },
+          },
+        };
+      }
+      return {
+        status: 200,
+        extraHeaders: { "cache-control": "no-store" },
+        message: {
+          jsonrpc: "2.0" as const,
+          id: msg.id ?? 1,
+          result: { allowed: true, repo: authz.repo, repos: tok.repos, scope: tok.scope },
+        },
+      };
+    };
+
+    const call = (name: string, args: Record<string, unknown>) =>
+      handleManagedMcp(
+        new Request(issuer + "/mcp", {
+          method: "POST",
+          headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+        }),
+        token,
+        authority,
+        env,
+        { fleetCall: realAuthzFleetCall },
+      );
+
+    // Authorized when grant.repos includes requested repo.
+    authority.authorize.mockResolvedValueOnce({
+      ok: true,
+      alias: "pr_create",
+      tool: "fleet.pr.create",
+      args: { repo: "developing-today/code", title: "t", body: "b", head: "h", base: "main" },
+      repos: ["developing-today/code"],
+    });
+    const allowRes = await call("pr_create", { repo: "developing-today/code", title: "t" });
+    expect(allowRes.status).toBe(200);
+    expect((await allowRes.json()) as { result: unknown }).toMatchObject({
+      result: { allowed: true, repo: "developing-today/code", repos: ["developing-today/code"], scope: "fleet:pr:write" },
+    });
+
+    // Denied fail-closed when grant.repos is [].
+    authority.authorize.mockResolvedValueOnce({
+      ok: true,
+      alias: "pr_create",
+      tool: "fleet.pr.create",
+      args: { repo: "developing-today/code", title: "t", body: "b", head: "h", base: "main" },
+      repos: [],
+    });
+    const emptyReposRes = await call("pr_create", { repo: "developing-today/code", title: "t" });
+    expect(emptyReposRes.status).toBe(403);
+    expect((await emptyReposRes.json()) as { error: unknown }).toMatchObject({
+      error: { data: { error: "forbidden_capability" } },
+    });
+
+    // Denied fail-closed when grant.repos omits the requested repo.
+    authority.authorize.mockResolvedValueOnce({
+      ok: true,
+      alias: "pr_create",
+      tool: "fleet.pr.create",
+      args: { repo: "developing-today/code", title: "t", body: "b", head: "h", base: "main" },
+      repos: ["developing-today/other"],
+    });
+    const wrongRepoRes = await call("pr_create", { repo: "developing-today/code", title: "t" });
+    expect(wrongRepoRes.status).toBe(403);
+    expect((await wrongRepoRes.json()) as { error: unknown }).toMatchObject({
+      error: { data: { error: "forbidden_capability" } },
+    });
   });
 
   it("enforces lifted M2 caps, expands namespace wildcards, dispatches git.replica.*, and passes bridge args", async () => {
@@ -285,10 +379,11 @@ describe("private PM-managed gateway (all admin-approved namespaces)", () => {
       namespaces: ["git", "docs"],
     });
 
-    // Metadata-only fleet.secrets.{list,exists,sync_status} allowed; raw secret/exec blocked.
+    // Metadata-only fleet.secrets.{list,exists,sync_status} and write-only fleet.secrets.sync allowed; raw secret/exec blocked.
     expect(isForbiddenFleetTool("fleet.secrets.list")).toBe(false);
     expect(isForbiddenFleetTool("fleet.secrets.exists")).toBe(false);
     expect(isForbiddenFleetTool("fleet.secrets.sync_status")).toBe(false);
+    expect(isForbiddenFleetTool("fleet.secrets.sync")).toBe(false);
     expect(isForbiddenFleetTool("fleet.secrets.export")).toBe(true);
     expect(isForbiddenFleetTool("fleet.secrets.get")).toBe(true);
     expect(isForbiddenFleetTool("fleet.shell.exec")).toBe(true);

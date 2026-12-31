@@ -532,3 +532,374 @@ test("Actions OIDC write: pm-service-deploy.yml on main writes only granted name
   assert.equal(del.status, 403);
   assert.equal(((await del.json()) as { error: string }).error, "secret_delete_denied");
 });
+
+test("dynamic OIDC grants: org wildcard, workflow, ref, read/write modes, and reserved key hidden from listNames", async () => {
+  const {
+    DYNAMIC_OIDC_GRANTS_KEY,
+    deleteDynamicOidcGrant,
+    loadDynamicOidcGrants,
+    matchesDynamicOidcGrant,
+    upsertDynamicOidcGrant,
+  } = await import("../src/secrets-door.ts");
+  const store = new FixtureSecretsStore();
+  await store.put("cloudflare.api-token-account-wide", "cf-secret");
+  const grant = await upsertDynamicOidcGrant(store, {
+    id: "devtoday-org-read",
+    repo: "developing-today/*",
+    workflow: "*",
+    ref: "refs/heads/main",
+    events: ["push", "workflow_dispatch"],
+    mode: "read",
+    names: ["cloudflare.api-token-account-wide"],
+    tools: ["fleet.secrets.list", "fleet.workflow.dispatch"],
+    description: "Org-wide CI read grant",
+  });
+  assert.equal(grant.id, "devtoday-org-read");
+  assert.deepEqual(await store.listNames(), ["cloudflare.api-token-account-wide"]);
+  assert.equal((await store.listNames()).includes(DYNAMIC_OIDC_GRANTS_KEY), false);
+  assert.equal(
+    matchesDynamicOidcGrant(
+      grant,
+      {
+        repository: "developing-today/new-repo",
+        workflow_ref: "developing-today/new-repo/.github/workflows/deploy.yml@refs/heads/main",
+        ref: "refs/heads/main",
+        event_name: "push",
+      },
+      "read",
+    ),
+    true,
+  );
+  assert.equal(
+    matchesDynamicOidcGrant(
+      grant,
+      {
+        repository: "other-org/new-repo",
+        workflow_ref: "other-org/new-repo/.github/workflows/deploy.yml@refs/heads/main",
+        ref: "refs/heads/main",
+        event_name: "push",
+      },
+      "read",
+    ),
+    false,
+  );
+  assert.equal(
+    matchesDynamicOidcGrant(
+      grant,
+      {
+        repository: "developing-today/new-repo",
+        workflow_ref: "developing-today/new-repo/.github/workflows/deploy.yml@refs/heads/main",
+        ref: "refs/heads/main",
+        event_name: "push",
+      },
+      "write",
+    ),
+    false,
+  );
+  assert.equal(await deleteDynamicOidcGrant(store, "devtoday-org-read"), true);
+  assert.deepEqual(await loadDynamicOidcGrants(store), []);
+});
+
+test("OIDC MCP grant oracle: mode=mcp allows empty names with tools/scopes, derives scopes, and matches workflow claims", async () => {
+  const { deriveScopesFromTools, matchesDynamicOidcGrantForMcp, parseDynamicOidcGrant } = await import(
+    "../src/secrets-door.ts"
+  );
+  const grant = parseDynamicOidcGrant({
+    id: "devtoday-ci-mcp",
+    repo: "developing-today/*",
+    workflow: "ci.yml",
+    ref: "refs/heads/*",
+    events: ["push", "workflow_dispatch"],
+    mode: "mcp",
+    tools: ["fleet.repo.git.push", "fleet.repo.patch.apply", "cf.zones.list"],
+  });
+  assert.equal(grant.mode, "mcp");
+  assert.deepEqual(grant.names, []);
+  const derived = deriveScopesFromTools(grant.tools ?? []);
+  assert.equal(derived.includes("fleet:pr:write"), true);
+  assert.equal(derived.includes("cf:read"), true);
+
+  assert.equal(
+    matchesDynamicOidcGrantForMcp(grant, {
+      repository: "developing-today/code",
+      workflow_ref: "developing-today/code/.github/workflows/ci.yml@refs/heads/feat/x",
+      ref: "refs/heads/feat/x",
+      event_name: "push",
+    }),
+    true,
+  );
+  assert.equal(
+    matchesDynamicOidcGrantForMcp(grant, {
+      repository: "other-org/code",
+      workflow_ref: "other-org/code/.github/workflows/ci.yml@refs/heads/main",
+      ref: "refs/heads/main",
+      event_name: "push",
+    }),
+    false,
+  );
+  assert.throws(
+    () =>
+      parseDynamicOidcGrant({
+        id: "empty-mcp",
+        repo: "developing-today/code",
+        workflow: "ci.yml",
+        ref: "refs/heads/main",
+        events: ["push"],
+        mode: "mcp",
+      }),
+    /mcp grants require at least one tool or scope/,
+  );
+});
+
+test("canonical authz parity oracle: FLEET_SCOPES matches FLEET_CANONICAL_SCOPES and deriveScopesFromTools covers all 29 MCPX scopes", async () => {
+  const { FLEET_CANONICAL_SCOPES, MCPX_CANONICAL_SCOPES } = await import(
+    "../../../hosted-primitives/src/authz.ts"
+  );
+  const { FLEET_SCOPES } = await import("../src/mcp-tools.ts");
+  const { deriveScopesFromTools } = await import("../src/secrets-door.ts");
+
+  assert.deepEqual([...FLEET_SCOPES], [...FLEET_CANONICAL_SCOPES]);
+
+  const allDerived = new Set(deriveScopesFromTools(["*"]));
+  for (const scope of MCPX_CANONICAL_SCOPES) {
+    assert.equal(allDerived.has(scope), true, `deriveScopesFromTools(['*']) missing ${scope}`);
+  }
+  assert.equal(allDerived.size, MCPX_CANONICAL_SCOPES.length);
+
+  const fleetDerived = new Set(deriveScopesFromTools(["fleet.*"]));
+  assert.deepEqual(fleetDerived, new Set(FLEET_SCOPES));
+
+  // Regression checks for the 12 scopes previously omitted by deriveScopesFromTools.
+  assert.equal(deriveScopesFromTools(["fleet.queue.cancel"]).includes("fleet:queue:admin"), true);
+  assert.equal(deriveScopesFromTools(["fleet.secrets.list"]).includes("fleet:secrets:meta"), true);
+  assert.equal(deriveScopesFromTools(["fleet.bridge.send"]).includes("fleet:bridge"), true);
+  assert.equal(deriveScopesFromTools(["fleet.kv.pipeline"]).includes("fleet:kv"), true);
+  assert.equal(deriveScopesFromTools(["fleet.decisions.feed"]).includes("fleet:decisions"), true);
+  assert.equal(deriveScopesFromTools(["fleet.feed.get"]).includes("fleet:feed"), true);
+  assert.equal(deriveScopesFromTools(["fleet.repo.milestones.create"]).includes("fleet:github:admin"), true);
+  assert.equal(deriveScopesFromTools(["launchpad.catalog.search"]).includes("launchpad:catalog:read"), true);
+  assert.equal(deriveScopesFromTools(["launchpad.app.publish"]).includes("launchpad:write"), true);
+  assert.equal(deriveScopesFromTools(["id.nav"]).includes("id:nav:read"), true);
+  assert.equal(deriveScopesFromTools(["id.record.write"]).includes("id:write"), true);
+  assert.equal(deriveScopesFromTools(["atlas.admin.reindex"]).includes("atlas:admin"), true);
+});
+
+test("OIDC verify oracle: preserves all verified GitHub claims in oidc_claims and enforces strict grant intersection", async () => {
+  const { handleOidcVerifyForMcp, upsertDynamicOidcGrant, MCPX_OIDC_AUDIENCE } =
+    await import("../src/secrets-door.ts");
+  const ACTIONS_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
+
+  const keyPair = await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const pubJwk = {
+    ...(await crypto.subtle.exportKey("jwk", keyPair.publicKey)),
+    kid: "oidc-test-kid",
+    kty: "RSA",
+    alg: "RS256",
+    use: "sig",
+  };
+  const b64u = (obj: unknown) =>
+    btoa(JSON.stringify(obj)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  const nowSec = Math.floor(Date.now() / 1000);
+  const fullClaims = {
+    iss: ACTIONS_OIDC_ISSUER,
+    aud: MCPX_OIDC_AUDIENCE,
+    sub: "repo:developing-today/code:ref:refs/heads/feat/oidc",
+    jti: "jti-abc-123",
+    ref: "refs/heads/feat/oidc",
+    head_ref: "feat/oidc",
+    base_ref: "main",
+    ref_type: "branch",
+    sha: "deadbeef1234",
+    repository: "developing-today/code",
+    repository_owner: "developing-today",
+    repository_owner_id: "123",
+    repository_id: "456",
+    repository_visibility: "private",
+    run_id: "7890",
+    run_number: "42",
+    run_attempt: "2",
+    actor: "octocat",
+    actor_id: "99",
+    workflow: "CI",
+    workflow_ref: "developing-today/code/.github/workflows/ci.yml@refs/heads/feat/oidc",
+    job_workflow_ref: "developing-today/code/.github/workflows/ci.yml@refs/heads/feat/oidc",
+    event_name: "push",
+    environment: "production",
+    runner_environment: "github-hosted",
+    custom_extra_claim: "keep-me",
+    iat: nowSec - 10,
+    exp: nowSec + 300,
+  };
+  const header = b64u({ alg: "RS256", kid: "oidc-test-kid", typ: "JWT" });
+  const payload = b64u(fullClaims);
+  const sigBuf = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    keyPair.privateKey,
+    new TextEncoder().encode(`${header}.${payload}`),
+  );
+  let sigBin = "";
+  for (const b of new Uint8Array(sigBuf)) sigBin += String.fromCharCode(b);
+  const sig = btoa(sigBin).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  const jwt = `${header}.${payload}.${sig}`;
+
+  const kv = new Map<string, string>();
+  const store = {
+    get: async (k: string) => kv.get(k) ?? null,
+    put: async (k: string, v: string) => {
+      kv.set(k, v);
+    },
+    delete: async (k: string) => {
+      kv.delete(k);
+    },
+    list: async () => [...kv.keys()],
+  };
+  await upsertDynamicOidcGrant(store, {
+    id: "g-full-claims",
+    repo: "developing-today/code",
+    workflow: "ci.yml",
+    ref: "refs/heads/*",
+    events: ["push"],
+    mode: "mcp",
+    scopes: ["fleet:read"],
+    tools: ["fleet.repo.branches.list"],
+  });
+
+  const deps: any = {
+    secretsStore: store,
+    jwksFetcher: async () => ({ keys: [pubJwk] }),
+    now: () => nowSec * 1000,
+  };
+
+  const res = await handleOidcVerifyForMcp(
+    new Request("https://fleet-hosted.internal/v1/oidc/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ oidc_jwt: jwt, requested_scopes: ["fleet:read", "fleet:pr:merge"] }),
+    }),
+    { kind: "service", bindingId: "b1", roles: [], serviceLabel: "mcpx" } as any,
+    deps,
+  );
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as any;
+  assert.equal(body.ok, true);
+  assert.equal(body.issuer, ACTIONS_OIDC_ISSUER);
+  // Scope intersection cannot widen beyond grant
+  assert.deepEqual(body.scopes, ["fleet:read"]);
+  // Every standard + custom claim preserved in oidc_claims
+  assert.equal(body.oidc_claims.jti, "jti-abc-123");
+  assert.equal(body.oidc_claims.run_attempt, "2");
+  assert.equal(body.oidc_claims.sha, "deadbeef1234");
+  assert.equal(body.oidc_claims.runner_environment, "github-hosted");
+  assert.equal(body.oidc_claims.custom_extra_claim, "keep-me");
+});
+
+test("actions secrets lookup oracle: accepts both repeated name= and CSV names= and rejects unknown keys or disallowed names", async () => {
+  const { handleActionsSecretsLookup, upsertDynamicOidcGrant } =
+    await import("../src/secrets-door.ts");
+  const ACTIONS_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
+  const ACTIONS_OIDC_AUDIENCE = "fleet-secrets-turso-admin";
+
+  const keyPair = await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const pubJwk = {
+    ...(await crypto.subtle.exportKey("jwk", keyPair.publicKey)),
+    kid: "lookup-kid",
+    kty: "RSA",
+    alg: "RS256",
+    use: "sig",
+  };
+  const b64u = (obj: unknown) =>
+    btoa(JSON.stringify(obj)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  const nowSec = Math.floor(Date.now() / 1000);
+  const header = b64u({ alg: "RS256", kid: "lookup-kid", typ: "JWT" });
+  const payload = b64u({
+    iss: ACTIONS_OIDC_ISSUER,
+    aud: ACTIONS_OIDC_AUDIENCE,
+    sub: "repo:developing-today/code:ref:refs/heads/main",
+    repository: "developing-today/code",
+    workflow_ref: "developing-today/code/.github/workflows/ci.yml@refs/heads/main",
+    ref: "refs/heads/main",
+    event_name: "push",
+    iat: nowSec - 10,
+    exp: nowSec + 300,
+  });
+  const sigBuf = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    keyPair.privateKey,
+    new TextEncoder().encode(`${header}.${payload}`),
+  );
+  let sigBin = "";
+  for (const b of new Uint8Array(sigBuf)) sigBin += String.fromCharCode(b);
+  const jwt = `${header}.${payload}.${btoa(sigBin).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")}`;
+
+  const kv = new Map<string, string>([
+    ["secret.one", "val-one"],
+    ["secret.two", "val-two"],
+  ]);
+  const store = {
+    get: async (k: string) => kv.get(k) ?? null,
+    put: async (k: string, v: string) => {
+      kv.set(k, v);
+    },
+    delete: async (k: string) => {
+      kv.delete(k);
+    },
+    list: async () => [...kv.keys()],
+  };
+  await upsertDynamicOidcGrant(store, {
+    id: "g-lookup",
+    repo: "developing-today/code",
+    workflow: "ci.yml",
+    ref: "refs/heads/main",
+    events: ["push"],
+    mode: "read",
+    names: ["secret.one", "secret.two"],
+  });
+
+  const deps: any = {
+    secretsStore: store,
+    jwksFetcher: async () => ({ keys: [pubJwk] }),
+    now: () => nowSec * 1000,
+  };
+
+  // Repeated name=
+  const r1 = await handleActionsSecretsLookup(
+    new Request("https://fleet-hosted.internal/v1/secrets/actions/lookup?name=secret.one&name=secret.two", {
+      headers: { authorization: `Bearer ${jwt}` },
+    }),
+    deps,
+  );
+  assert.equal(r1.status, 200);
+  const b1 = (await r1.json()) as any;
+  assert.equal(b1.entries.length, 2);
+
+  // CSV names=
+  const r2 = await handleActionsSecretsLookup(
+    new Request("https://fleet-hosted.internal/v1/secrets/actions/lookup?names=secret.one,secret.two", {
+      headers: { authorization: `Bearer ${jwt}` },
+    }),
+    deps,
+  );
+  assert.equal(r2.status, 200);
+  const b2 = (await r2.json()) as any;
+  assert.equal(b2.entries.length, 2);
+
+  // Unknown query param still rejected
+  await assert.rejects(
+    () =>
+      handleActionsSecretsLookup(
+        new Request("https://fleet-hosted.internal/v1/secrets/actions/lookup?name=secret.one&extra=1", {
+          headers: { authorization: `Bearer ${jwt}` },
+        }),
+        deps,
+      ),
+    (err: any) => err?.status === 403 && err?.code === "secret_name_denied",
+  );
+});

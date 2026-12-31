@@ -76,8 +76,7 @@ fn spec_table_paged_walk_matches_unbounded_traverse() {
         let mut page_count = 0usize;
 
         loop {
-            let page =
-                traverse_page(&objects, &oid(0), &paged_profile, allow_all, cursor).unwrap();
+            let page = traverse_page(&objects, &oid(0), &paged_profile, allow_all, cursor).unwrap();
             page_count += 1;
             assert!(page.missing.is_empty());
             assert!(page.entries.len() <= page_limit);
@@ -169,11 +168,23 @@ fn spec_table_cursor_mismatch_and_revoked_pending_child() {
         max_bytes: 10_000,
     };
     assert_eq!(
-        traverse_page(&star, &oid(0), &wrong_profile, allow_all, Some(cursor.clone())),
+        traverse_page(
+            &star,
+            &oid(0),
+            &wrong_profile,
+            allow_all,
+            Some(cursor.clone())
+        ),
         Err(PagingError::CursorMismatch)
     );
     assert_eq!(
-        traverse_page(&star, &oid(1), &profile_one, allow_all, Some(cursor.clone())),
+        traverse_page(
+            &star,
+            &oid(1),
+            &profile_one,
+            allow_all,
+            Some(cursor.clone())
+        ),
         Err(PagingError::CursorMismatch)
     );
 

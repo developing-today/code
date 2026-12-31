@@ -82,7 +82,10 @@ fn scoped_ledger_enforces_multi_scope_atomic_reservation_and_validation() {
         1_000,
         100,
     );
-    assert_eq!(no_lim, Err(BudgetError::NoLimit(Scope::Node, Dimension::Hops)));
+    assert_eq!(
+        no_lim,
+        Err(BudgetError::NoLimit(Scope::Node, Dimension::Hops))
+    );
 
     // Already-expired request is refused.
     let exp = ledger.reserve(
@@ -111,7 +114,10 @@ fn scoped_ledger_enforces_multi_scope_atomic_reservation_and_validation() {
     );
     assert_eq!(
         over,
-        Err(BudgetError::OverCap(Scope::Query(req_id(1)), Dimension::PeerSlots))
+        Err(BudgetError::OverCap(
+            Scope::Query(req_id(1)),
+            Dimension::PeerSlots
+        ))
     );
     assert_eq!(ledger.held(&Scope::Node, Dimension::PeerSlots), 0);
 
@@ -126,7 +132,10 @@ fn scoped_ledger_enforces_multi_scope_atomic_reservation_and_validation() {
     assert!(ledger.is_open(&res_id(10)));
     assert_eq!(ledger.open_reservation_count(), 1);
     assert_eq!(ledger.held(&Scope::Node, Dimension::PeerSlots), 10);
-    assert_eq!(ledger.available(&Scope::Node, Dimension::PeerSlots), Some(90));
+    assert_eq!(
+        ledger.available(&Scope::Node, Dimension::PeerSlots),
+        Some(90)
+    );
     assert_eq!(
         ledger.available(&Scope::Query(req_id(1)), Dimension::PeerSlots),
         Some(30)
@@ -155,7 +164,11 @@ fn scoped_ledger_use_close_expiry_reclaim_and_tombstone_pruning() {
     let scopes = vec![Scope::Node, Scope::Query(req_id(1))];
     let id_a = res_id(20);
     let want = vec_of(&[(Dimension::PeerSlots, 30), (Dimension::Work, 200)]);
-    assert!(ledger.reserve(id_a, want.clone(), scopes.clone(), 500, 100).is_ok());
+    assert!(
+        ledger
+            .reserve(id_a, want.clone(), scopes.clone(), 500, 100)
+            .is_ok()
+    );
 
     // Recording use outside reserved dimensions or above reserved cap fails cleanly.
     assert_eq!(
@@ -189,14 +202,20 @@ fn scoped_ledger_use_close_expiry_reclaim_and_tombstone_pruning() {
     let refund = ledger.close(&id_a);
     assert_eq!(
         refund,
-        Ok(vec_of(&[(Dimension::PeerSlots, 18), (Dimension::Work, 120)]))
+        Ok(vec_of(&[
+            (Dimension::PeerSlots, 18),
+            (Dimension::Work, 120)
+        ]))
     );
     assert!(!ledger.is_open(&id_a));
     assert_eq!(ledger.open_reservation_count(), 0);
     assert_eq!(ledger.tombstone_count(), 1);
     assert_eq!(ledger.held(&Scope::Node, Dimension::PeerSlots), 0);
     assert_eq!(ledger.spent(&Scope::Node, Dimension::PeerSlots), 12);
-    assert_eq!(ledger.available(&Scope::Node, Dimension::PeerSlots), Some(88));
+    assert_eq!(
+        ledger.available(&Scope::Node, Dimension::PeerSlots),
+        Some(88)
+    );
 
     // Double close refunds empty vector; reusing closed reservation id is refused.
     assert_eq!(ledger.close(&id_a), Ok(Vector::new()));
@@ -220,12 +239,24 @@ fn scoped_ledger_use_close_expiry_reclaim_and_tombstone_pruning() {
     let q2_scopes = vec![Scope::Node, Scope::Query(req_id(2))];
     assert!(
         ledger
-            .reserve(res_id(21), vec_of(&[(Dimension::PeerSlots, 35)]), q2_scopes.clone(), 600, 550)
+            .reserve(
+                res_id(21),
+                vec_of(&[(Dimension::PeerSlots, 35)]),
+                q2_scopes.clone(),
+                600,
+                550
+            )
             .is_ok()
     );
     assert!(
         ledger
-            .reserve(res_id(22), vec_of(&[(Dimension::PeerSlots, 30)]), q2_scopes, 900, 600)
+            .reserve(
+                res_id(22),
+                vec_of(&[(Dimension::PeerSlots, 30)]),
+                q2_scopes,
+                900,
+                600
+            )
             .is_ok()
     );
     assert!(!ledger.is_open(&res_id(21)));
@@ -263,7 +294,10 @@ fn child_allocator_partitions_breadth_depth_local_use_and_deadlines() {
         Err(AllocError::Expired)
     );
     assert_eq!(
-        alloc.consume(&vec_of(&[(Dimension::Work, 20), (Dimension::Bytes, 200)]), 500),
+        alloc.consume(
+            &vec_of(&[(Dimension::Work, 20), (Dimension::Bytes, 200)]),
+            500
+        ),
         Ok(())
     );
 

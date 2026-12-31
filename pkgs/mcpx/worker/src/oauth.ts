@@ -21,7 +21,7 @@ import { DEVICE_GRANT_TYPE, deviceTokenExchange } from "./device-auth";
 // tokens and refresh tokens are stored under the SHA-256 of the
 // presented value, never in the clear.
 
-import { ALL_CANONICAL_SCOPES, isValidCanonicalCapability } from "./upstream-registry";
+import { ALL_CANONICAL_SCOPES, isValidCanonicalCapability, isValidCanonicalScopeOrTenant } from "./upstream-registry";
 import { exchangeManagedClient, readManagedEnabledTokenForm, type PmManagedAuthorityBinding } from "./managed-mcp";
 
 export interface OAuthEnv {
@@ -97,7 +97,7 @@ interface CodeRecord {
   exp: number;
 }
 
-export type EnrollmentMethod = "oauth-code" | "bootstrap" | "hosted-approval" | "admin-programmatic";
+export type EnrollmentMethod = "oauth-code" | "bootstrap" | "hosted-approval" | "admin-programmatic" | "gha-oidc";
 
 export interface EnrollmentAuditRecord {
   agent_id: string;
@@ -137,6 +137,10 @@ export interface TokenRecord {
   expires_at: number;
   revoked_at?: number;
   token_ttl_s?: number;
+  /** Full verified OIDC JWT claims (immutable, never caller-supplied). */
+  oidc_claims?: Readonly<Record<string, unknown>>;
+  /** Verified OIDC issuer URL (e.g. https://token.actions.githubusercontent.com). */
+  oidc_issuer?: string;
   // Legacy pre-M4 field compatibility.
   exp?: number;
 }
@@ -304,7 +308,7 @@ export function validateScopes(
   const scopes: string[] = [];
   for (const part of raw.trim().split(/\s+/)) {
     if (!part) continue;
-    if (!SUPPORTED_SCOPE_SET.has(part)) {
+    if (!isValidCanonicalScopeOrTenant(part)) {
       return { ok: false, error: `unsupported scope "${part}"` };
     }
     if (!seen.has(part)) {

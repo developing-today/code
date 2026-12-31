@@ -3057,11 +3057,11 @@
   },
   "codenames": {
     "cabinetIcon": "/try/store/cabinet-icons/codenames.svg",
-    "category": "utility",
-    "era": "utility",
+    "category": "game",
+    "era": "classic-tabletop",
     "genres": [
-      "calculator",
-      "everyday-tool"
+      "word",
+      "deduction"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -3079,21 +3079,23 @@
     ],
     "id": "codenames",
     "mechanics": [
-      "exact-math",
-      "presets",
-      "export"
+      "word-clues",
+      "deduction",
+      "team-play"
     ],
-    "playStyle": "tool",
-    "players": "1",
-    "primaryGenre": "calculator",
+    "playStyle": "pvp",
+    "players": "2+",
+    "primaryGenre": "word",
     "qualityScore": 82,
-    "qualityTier": "utility",
+    "qualityTier": "warehouse",
     "tags": [
-      "calculator",
-      "everyday-tool",
+      "deduction",
+      "game",
+      "pvp",
       "reference",
       "seeded",
-      "tabletop"
+      "tabletop",
+      "word"
     ],
     "title": "Codenames",
     "topics": [
@@ -4525,11 +4527,11 @@
   },
   "diff-patch-view": {
     "cabinetIcon": "/try/store/cabinet-icons/diff-patch-view.svg",
-    "category": "simulation",
-    "era": "1990s-pc",
+    "category": "tool",
+    "era": "utility",
     "genres": [
-      "simulation",
-      "sandbox"
+      "dev-tool",
+      "productivity"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -4547,18 +4549,19 @@
     ],
     "id": "diff-patch-view",
     "mechanics": [
-      "emergent-simulation",
-      "tick-clock"
+      "offline-first",
+      "export"
     ],
-    "playStyle": "sandbox",
+    "playStyle": "tool",
     "players": "1",
-    "primaryGenre": "simulation",
+    "primaryGenre": "dev-tool",
     "qualityScore": 70,
-    "qualityTier": "warehouse",
+    "qualityTier": "utility",
     "tags": [
       "dev",
-      "sandbox",
-      "simulation",
+      "dev-tool",
+      "offline-first",
+      "productivity",
       "text"
     ],
     "title": "Diff & Patch Hunk Viewer",
@@ -6936,6 +6939,54 @@
       "dev"
     ]
   },
+  "gravity-flip": {
+    "cabinetIcon": "/try/store/cabinet-icons/gravity-flip.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "platformer",
+      "precision",
+      "gravity",
+      "replay-overlay"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": true,
+    "hosts": [
+      "cli",
+      "gemini",
+      "gopher",
+      "html",
+      "ssh",
+      "telnet",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "id": "gravity-flip",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "platformer",
+    "qualityScore": 70,
+    "qualityTier": "arcade",
+    "tags": [
+      "arcade",
+      "game",
+      "gravity",
+      "platformer",
+      "precision",
+      "replay-overlay",
+      "solo"
+    ],
+    "title": "Gravity Flip",
+    "topics": [
+      "arcade"
+    ]
+  },
   "gravity-slalom": {
     "cabinetIcon": "/try/store/cabinet-icons/gravity-slalom.svg",
     "category": "game",
@@ -7226,8 +7277,8 @@
     "category": "game",
     "era": "classic-tabletop",
     "genres": [
-      "card",
-      "tabletop"
+      "puzzle",
+      "logic"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -7245,23 +7296,25 @@
     ],
     "id": "hashi-bridges",
     "mechanics": [
-      "seeded-deal",
-      "trick-taking"
+      "deduction",
+      "bridge-building",
+      "undo"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "card",
+    "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
-      "card",
       "game",
-      "solo",
-      "tabletop"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "title": "Hashi Bridges",
     "topics": [
-      "tabletop"
+      "puzzles"
     ]
   },
   "hearts": {
@@ -7405,6 +7458,57 @@
     "title": "Hex Minesweeper",
     "topics": [
       "puzzles"
+    ]
+  },
+  "hex-pulse": {
+    "cabinetIcon": "/try/store/cabinet-icons/hex-pulse.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "arcade",
+      "rhythm",
+      "action",
+      "survival",
+      "replay-overlay"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": true,
+    "hosts": [
+      "cli",
+      "gemini",
+      "gopher",
+      "html",
+      "ssh",
+      "telnet",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "id": "hex-pulse",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "arcade",
+    "tags": [
+      "action",
+      "arcade",
+      "game",
+      "replay-overlay",
+      "rhythm",
+      "solo",
+      "strategy",
+      "survival"
+    ],
+    "title": "Hex Pulse",
+    "topics": [
+      "arcade",
+      "strategy"
     ]
   },
   "hex-tactics": {
@@ -10140,6 +10244,54 @@
       "solo"
     ],
     "title": "Mirror Market",
+    "topics": [
+      "puzzles"
+    ]
+  },
+  "mirror-vault": {
+    "cabinetIcon": "/try/store/cabinet-icons/mirror-vault.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "puzzle",
+      "logic",
+      "optics",
+      "replay-overlay"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": true,
+    "hosts": [
+      "cli",
+      "gemini",
+      "gopher",
+      "html",
+      "ssh",
+      "telnet",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "id": "mirror-vault",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "puzzle",
+    "qualityScore": 70,
+    "qualityTier": "arcade",
+    "tags": [
+      "game",
+      "logic",
+      "optics",
+      "puzzle",
+      "puzzles",
+      "replay-overlay",
+      "solo"
+    ],
+    "title": "Mirror Vault",
     "topics": [
       "puzzles"
     ]
@@ -14002,6 +14154,58 @@
       "puzzles"
     ]
   },
+  "signal-circuit": {
+    "cabinetIcon": "/try/store/cabinet-icons/signal-circuit.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "puzzle",
+      "simulation",
+      "logic",
+      "circuits",
+      "replay-overlay"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": true,
+    "hosts": [
+      "cli",
+      "gemini",
+      "gopher",
+      "html",
+      "ssh",
+      "telnet",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "id": "signal-circuit",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "puzzle",
+    "qualityScore": 70,
+    "qualityTier": "arcade",
+    "tags": [
+      "circuits",
+      "game",
+      "logic",
+      "puzzle",
+      "puzzles",
+      "replay-overlay",
+      "simulation",
+      "simulations",
+      "solo"
+    ],
+    "title": "Signal Circuit",
+    "topics": [
+      "puzzles",
+      "simulations"
+    ]
+  },
   "skat": {
     "cabinetIcon": "/try/store/cabinet-icons/skat.svg",
     "category": "game",
@@ -16991,6 +17195,56 @@
     "title": "Wallpaper Rolls",
     "topics": [
       "home-diy"
+    ]
+  },
+  "well-plunge": {
+    "cabinetIcon": "/try/store/cabinet-icons/well-plunge.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "roguelike",
+      "action",
+      "arcade",
+      "replay-overlay"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": true,
+    "hosts": [
+      "cli",
+      "gemini",
+      "gopher",
+      "html",
+      "ssh",
+      "telnet",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "id": "well-plunge",
+    "mechanics": [
+      "procedural-generation",
+      "resource-management",
+      "permadeath"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "roguelike",
+    "qualityScore": 70,
+    "qualityTier": "arcade",
+    "tags": [
+      "action",
+      "arcade",
+      "game",
+      "replay-overlay",
+      "roguelike",
+      "solo",
+      "strategy"
+    ],
+    "title": "Well Plunge",
+    "topics": [
+      "arcade",
+      "strategy"
     ]
   },
   "whiteboard": {

@@ -11,11 +11,10 @@ use id_caps::cap_class::{
 use id_caps::declaration::ProviderIdentity;
 use id_caps::platform_declaration::{SignedPlatformDeclaration, gemini_platform_declaration};
 use id_caps::platform_performance::{
-    InsufficientPerformanceSampling, PERFORMANCE_EVIDENCE_FORMAT_VERSION,
-    PerformanceBudgetStatus, PerformanceEvidenceRefusal, PerformanceEvidenceStatus,
-    PerformanceSamplingFloor, PlatformPerformanceEvidence, SignedPlatformPerformanceEvidence,
-    assess_fixture_update_budget, assess_sampled_fixture_update_budget, assess_update_budget,
-    classify_performance_evidence,
+    InsufficientPerformanceSampling, PERFORMANCE_EVIDENCE_FORMAT_VERSION, PerformanceBudgetStatus,
+    PerformanceEvidenceRefusal, PerformanceEvidenceStatus, PerformanceSamplingFloor,
+    PlatformPerformanceEvidence, SignedPlatformPerformanceEvidence, assess_fixture_update_budget,
+    assess_sampled_fixture_update_budget, assess_update_budget, classify_performance_evidence,
 };
 use proptest::prelude::*;
 

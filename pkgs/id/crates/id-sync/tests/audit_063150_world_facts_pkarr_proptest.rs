@@ -21,11 +21,7 @@ use id_sync::world_facts_pkarr::{
 };
 use proptest::prelude::*;
 
-fn make_announcement(
-    world_key: &SigningKey,
-    node_key: &SigningKey,
-    name: &str,
-) -> Announcement {
+fn make_announcement(world_key: &SigningKey, node_key: &SigningKey, name: &str) -> Announcement {
     Announcement {
         world_id: world_key.verifying_key().to_bytes(),
         name: name.to_owned(),

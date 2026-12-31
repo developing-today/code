@@ -104,8 +104,14 @@ fn dedup_window_and_zero_window_capability_advertisement() -> Result<(), Box<dyn
             .optional_capabilities
             .contains(&CapabilityId::IDEMPOTENT_APPEND)
     );
-    assert_eq!(no_dedup.append(&env("a", Some("same")), b"x")?, StreamOffset(1));
-    assert_eq!(no_dedup.append(&env("b", Some("same")), b"x")?, StreamOffset(2));
+    assert_eq!(
+        no_dedup.append(&env("a", Some("same")), b"x")?,
+        StreamOffset(1)
+    );
+    assert_eq!(
+        no_dedup.append(&env("b", Some("same")), b"x")?,
+        StreamOffset(2)
+    );
     Ok(())
 }
 

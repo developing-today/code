@@ -178,7 +178,10 @@ fn routing_state_supports_dynamic_and_static_rollback_modes_and_validation_due()
     assert!(dyn_topo.links.is_empty());
     assert_eq!(dyn_topo.unobserved, set(&["peer-a", "peer-b", "peer-c"]));
     assert!(dyn_topo.has_gaps());
-    assert_eq!(state.validation_due(100), set(&["peer-a", "peer-b", "peer-c"]));
+    assert_eq!(
+        state.validation_due(100),
+        set(&["peer-a", "peer-b", "peer-c"])
+    );
 
     // Switching to Static rollback uses explicit static_links and validates nothing.
     state.set_mode(RoutingMode::Static);

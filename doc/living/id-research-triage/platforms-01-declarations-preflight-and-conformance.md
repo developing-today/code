@@ -65,3 +65,8 @@
 - **Sources**: `pkgs/id/book/research/research-reflection-memo.md`, `pkgs/id/crates/id-caps/src/specialization.rs`
 - **Acceptance criteria**:
   1. Implement epoch-to-epoch comparison of pinned `SpecializationManifest` digests and `SpecializationPreflight` parity cards, surfacing explicit warnings on capability loss or behavior drift.
+
+## 3. Fleet Schedule & Drift-Governance Cross-References
+
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Fields contract L54–L65 per `#4988`; Surface 4 GitHub Actions schedules L732–L840 verified 94/94 against `.github/workflows/*.yml`).
+- **Scheduled drift & docs verification workflows**: [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`), [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`, cron `41 8 * * *`, `workflow_dispatch`), [`.github/workflows/id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, cron `17 7 * * *`, `workflow_dispatch`).

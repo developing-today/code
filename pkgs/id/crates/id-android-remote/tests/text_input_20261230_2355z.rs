@@ -67,7 +67,10 @@ fn resize_frame_and_grid_for_surface_enforce_contract_bounds() -> Result<()> {
     assert!(resize_frame(80, MAX_GRID_ROWS + 1).is_err());
 
     // Normal surface floors pixel ratios cleanly.
-    assert_eq!(grid_for_surface(1080.0, 2400.0, 12.0, 24.0), Some((90, 100)));
+    assert_eq!(
+        grid_for_surface(1080.0, 2400.0, 12.0, 24.0),
+        Some((90, 100))
+    );
     // Sub-cell surface clamps up to 1x1.
     assert_eq!(grid_for_surface(5.0, 5.0, 12.0, 24.0), Some((1, 1)));
     // Huge surface clamps down to contract maxima.

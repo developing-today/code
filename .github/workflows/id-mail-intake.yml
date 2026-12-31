@@ -1,0 +1,155 @@
+name: ID private mail intake
+# No automatic deployment. The check job has no account credentials.
+on:
+  # The PM release can only request credential-free verification.
+  workflow_call:
+    inputs:
+      revision:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Private mail operation. Start with the credential-free check."
+        required: true
+        type: choice
+        options: [check, plan, bootstrap, provision-empty, activate, pause, suspend-readers, forward-today, forward-com]
+        default: check
+      revision:
+        description: "Exact commit SHA for the private mail checks"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    outputs:
+      lock_digest: ${{ steps.mail.outputs.lock_digest }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Match the requested revision
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: test "$GITHUB_SHA" = "$REVISION" && test "$(git rev-parse HEAD)" = "$REVISION"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Check PM, ID, both shells and both private Worker modes
+        id: mail
+        run: bash pkgs/id-explorer/mail-private/check.sh
+
+      - name: Verify the public MXroute pairs and the isolated relay
+        if: github.event_name == 'push'
+        working-directory: pkgs/id-explorer/mail-private
+        run: |
+          node --input-type=module <<'JS'
+          import { resolveMx } from "node:dns/promises";
+          import { checkMX } from "./infrastructure.mjs";
+          await checkMX(resolveMx);
+          console.log("Both MXroute pairs and the isolated relay match the reviewed inventory.");
+          JS
+
+  infrastructure:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'developing-today/code' &&
+      github.ref == 'refs/heads/main' && inputs.operation != '' && inputs.operation != 'check'
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: ${{ inputs.operation == 'plan' && 'id-mail-plan' || 'id-mail-production' }}
+    concurrency:
+      group: id-mail-infrastructure
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: pkgs/id-explorer/mail-private
+    env:
+      ID_MAIL_MODE: ${{ (inputs.operation == 'activate' || startsWith(inputs.operation, 'forward-')) && 'read-only-v1' || 'off' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Prepare the same configuration without credentials
+        if: inputs.operation != 'plan' && inputs.operation != 'suspend-readers'
+        env:
+          LOCK_DIGEST: ${{ needs.check.outputs.lock_digest }}
+        run: |
+          bash prepare.sh
+          test "$(sha256sum ../package-lock.json | cut -d' ' -f1)" = "$LOCK_DIGEST"
+          ../node_modules/.bin/cf build
+          ../node_modules/.bin/cf workers versions create --worker id-mail-intake --prebuilt --dry-run
+          ../node_modules/.bin/cf workers triggers deploy --worker id-mail-intake --prebuilt --dry-run
+      - name: Verify the checked revision and refuse superseded writes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPERATION: ${{ inputs.operation }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          test "$GITHUB_SHA" = "$REVISION"
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          if [[ "$OPERATION" != plan ]]; then
+            main_tip() {
+              gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha
+            }
+            tip=$(main_tip)
+            if [[ "$tip" != "$REVISION" ]]; then
+              test "$OPERATION" = provision-empty
+              [[ "$tip" =~ ^[a-f0-9]{40}$ ]]
+              set -o pipefail
+              gh api "repos/$GITHUB_REPOSITORY/compare/$REVISION...$tip" |
+                env -u GH_TOKEN node install-revision.mjs "$tip"
+              test "$(main_tip)" = "$tip"
+            fi
+          fi
+      # Only a plan can use the existing census credential. No install,
+      # build, upload or write operation runs with this fallback.
+      - name: Inventory the mail deployment without changes
+        if: inputs.operation == 'plan'
+        env:
+          REVISION: ${{ inputs.revision }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.ID_MAIL_CLOUDFLARE_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+          MXROUTE_SERVER: ${{ secrets.MXROUTE_SERVER }}
+          MXROUTE_USERNAME: ${{ secrets.MXROUTE_USERNAME }}
+          MXROUTE_API_KEY: ${{ secrets.MXROUTE_API_KEY }}
+        run: node release.mjs plan
+      # Explicit first install only. This is never an automatic fallback
+      # for an absent mail credential. No mailbox or reader secrets here.
+      - name: Provision empty archives and an inactive Worker
+        if: inputs.operation == 'provision-empty'
+        env:
+          REVISION: ${{ inputs.revision }}
+          ID_MAIL_FIRST_INSTALL: "true"
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node release.mjs bootstrap
+      - name: Apply the reviewed operation with the dedicated mail credential
+        if: inputs.operation != 'plan' && inputs.operation != 'provision-empty'
+        env:
+          REVISION: ${{ inputs.revision }}
+          OPERATION: ${{ inputs.operation }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.ID_MAIL_CLOUDFLARE_TOKEN }}
+          MAIL_POLICY: ${{ (inputs.operation == 'activate' || startsWith(inputs.operation, 'forward-')) && secrets.MAIL_POLICY || '' }}
+          MXROUTE_SERVER: ${{ secrets.MXROUTE_SERVER }}
+          MXROUTE_USERNAME: ${{ secrets.MXROUTE_USERNAME }}
+          MXROUTE_API_KEY: ${{ startsWith(inputs.operation, 'forward-') && secrets.MXROUTE_API_KEY || '' }}
+          MAIL_TODAY: ${{ inputs.operation == 'activate' && secrets.MAIL_TODAY || '' }}
+          MAIL_COM: ${{ inputs.operation == 'activate' && secrets.MAIL_COM || '' }}
+          MAIL_REVIEW_ACTORS: ${{ inputs.operation == 'activate' && secrets.MAIL_REVIEW_ACTORS || '' }}
+          MAIL_RECEIPT_TOKEN: ${{ inputs.operation == 'activate' && secrets.MAIL_RECEIPT_TOKEN || '' }}
+          MAIL_NOTIFICATION_GRANTS: ${{ inputs.operation == 'activate' && secrets.MAIL_NOTIFICATION_GRANTS || '' }}
+          MAIL_PM_READER_TOKEN: ${{ inputs.operation == 'activate' && secrets.MAIL_PM_READER_TOKEN || '' }}
+        run: node release.mjs "$OPERATION"

@@ -140,12 +140,36 @@ fn parse_wants_subscription_canonicalization_dedup_and_unknown_fallback() -> Res
 
     assert!(wants.subscribe.contains(&Subscription::Players));
     assert!(wants.subscribe.contains(&Subscription::Tick(500)));
-    assert!(wants.subscribe.contains(&Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS)));
-    assert!(wants.subscribe.contains(&Subscription::Unknown(String::from("time.tick:0"))));
-    assert!(wants.subscribe.contains(&Subscription::Unknown(String::from("time.tick:abc"))));
-    assert!(wants.subscribe.contains(&Subscription::Unknown(String::from("loc.watch:4999"))));
-    assert!(wants.subscribe.contains(&Subscription::Unknown(String::from("loc.watch:bad"))));
-    assert!(wants.subscribe.contains(&Subscription::Unknown(String::from("custom.event"))));
+    assert!(
+        wants
+            .subscribe
+            .contains(&Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS))
+    );
+    assert!(
+        wants
+            .subscribe
+            .contains(&Subscription::Unknown(String::from("time.tick:0")))
+    );
+    assert!(
+        wants
+            .subscribe
+            .contains(&Subscription::Unknown(String::from("time.tick:abc")))
+    );
+    assert!(
+        wants
+            .subscribe
+            .contains(&Subscription::Unknown(String::from("loc.watch:4999")))
+    );
+    assert!(
+        wants
+            .subscribe
+            .contains(&Subscription::Unknown(String::from("loc.watch:bad")))
+    );
+    assert!(
+        wants
+            .subscribe
+            .contains(&Subscription::Unknown(String::from("custom.event")))
+    );
     // 12 raw entries deduplicate into 8 distinct Subscription values.
     assert_eq!(wants.subscribe.len(), 8);
 

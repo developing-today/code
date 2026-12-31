@@ -47,7 +47,10 @@ fn entry(peer_id: &str, priority: u32) -> RemoteEntry {
 fn plan_filters_all_skip_reasons_orders_deterministically_and_applies_routing_advice() {
     assert_eq!(SkipReason::NoPolicy.as_str(), "no_policy");
     assert_eq!(SkipReason::PolicyNotInForce.as_str(), "policy_not_in_force");
-    assert_eq!(SkipReason::ClassForbidsQuery.as_str(), "class_forbids_query");
+    assert_eq!(
+        SkipReason::ClassForbidsQuery.as_str(),
+        "class_forbids_query"
+    );
     assert_eq!(SkipReason::Disabled.as_str(), "disabled");
     assert_eq!(SkipReason::DuplicateEntry.as_str(), "duplicate_entry");
 
@@ -58,7 +61,12 @@ fn plan_filters_all_skip_reasons_orders_deterministically_and_applies_routing_ad
     );
     policies.insert(
         "p-high-a".to_owned(),
-        policy("p-high-a", PeerClass::AcceptSignedFrom, Some(100), Some(500)),
+        policy(
+            "p-high-a",
+            PeerClass::AcceptSignedFrom,
+            Some(100),
+            Some(500),
+        ),
     );
     policies.insert(
         "p-top".to_owned(),
@@ -107,7 +115,11 @@ fn plan_filters_all_skip_reasons_orders_deterministically_and_applies_routing_ad
     // Ascending priority, tie-broken by list position (p-high-b before p-high-a).
     assert_eq!(
         without_advice.order,
-        vec!["p-top".to_owned(), "p-high-b".to_owned(), "p-high-a".to_owned()]
+        vec![
+            "p-top".to_owned(),
+            "p-high-b".to_owned(),
+            "p-high-a".to_owned()
+        ]
     );
     assert_eq!(
         without_advice.skipped,
@@ -125,12 +137,25 @@ fn plan_filters_all_skip_reasons_orders_deterministically_and_applies_routing_ad
     // RoutingAdvice demotes down peers after healthy peers, never removes them,
     // and never makes ineligible peers eligible.
     let advice = RoutingAdvice {
-        down: ["p-top".to_owned(), "p-disabled".to_owned()].into_iter().collect(),
+        down: ["p-top".to_owned(), "p-disabled".to_owned()]
+            .into_iter()
+            .collect(),
     };
-    let with_advice = plan(req_id(1), &remotes, &policies, &disabled, Some(&advice), 200);
+    let with_advice = plan(
+        req_id(1),
+        &remotes,
+        &policies,
+        &disabled,
+        Some(&advice),
+        200,
+    );
     assert_eq!(
         with_advice.order,
-        vec!["p-high-b".to_owned(), "p-high-a".to_owned(), "p-top".to_owned()]
+        vec![
+            "p-high-b".to_owned(),
+            "p-high-a".to_owned(),
+            "p-top".to_owned()
+        ]
     );
     assert_eq!(with_advice.skipped, without_advice.skipped);
 }
@@ -162,7 +187,10 @@ fn search_enforces_local_first_dedup_limit_and_per_peer_absence_semantics() {
     // Local store returns 1 result; second record_local is refused.
     let r1 = res(1);
     let r2 = res(2);
-    assert_eq!(search.record_local(Answer::Found([r1].into_iter().collect())), Ok(()));
+    assert_eq!(
+        search.record_local(Answer::Found([r1].into_iter().collect())),
+        Ok(())
+    );
     assert_eq!(
         search.record_local(Answer::NotFound),
         Err(SearchError::LocalAlreadyAnswered)
@@ -202,7 +230,11 @@ fn search_enforces_local_first_dedup_limit_and_per_peer_absence_semantics() {
     assert_eq!(out.not_asked, vec!["p3".to_owned()]);
     assert_eq!(
         out.results.get(&r1),
-        Some(&[Source::Local, Source::Remote("p1".to_owned())].into_iter().collect())
+        Some(
+            &[Source::Local, Source::Remote("p1".to_owned())]
+                .into_iter()
+                .collect()
+        )
     );
     assert_eq!(
         out.results.get(&r2),

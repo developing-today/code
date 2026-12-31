@@ -3,8 +3,8 @@
 use id_android_remote::file_read::{
     CLIENT_FILE_READ, FileReadAsk, FileReadProvider, FileReadStep, MAX_FILE_READ_BYTES,
     MAX_PATH_NAMES, REFUSAL_BUSY, REFUSAL_EXPIRED, REFUSAL_INVALID_PATH, REFUSAL_IO,
-    REFUSAL_MALFORMED, REFUSAL_NOT_A_FILE, REFUSAL_NOT_FOUND, REFUSAL_NOT_GRANTED,
-    REFUSAL_REVOKED, REFUSAL_TOO_LARGE, path_names,
+    REFUSAL_MALFORMED, REFUSAL_NOT_A_FILE, REFUSAL_NOT_FOUND, REFUSAL_NOT_GRANTED, REFUSAL_REVOKED,
+    REFUSAL_TOO_LARGE, path_names,
 };
 use serde_json::{Value, json};
 
@@ -43,7 +43,10 @@ fn path_names_normalizes_valid_paths_and_rejects_escapes() {
     }
 
     let exact_depth = vec!["dir"; MAX_PATH_NAMES].join("/");
-    assert_eq!(path_names(&exact_depth).map(|v| v.len()), Ok(MAX_PATH_NAMES));
+    assert_eq!(
+        path_names(&exact_depth).map(|v| v.len()),
+        Ok(MAX_PATH_NAMES)
+    );
 
     let too_deep = vec!["dir"; MAX_PATH_NAMES + 1].join("/");
     assert_eq!(path_names(&too_deep), Err(REFUSAL_INVALID_PATH));

@@ -18,8 +18,8 @@ fn req_doc(caps: &[&str]) -> CapRequirementsDoc {
 }
 
 #[test]
-fn tag_names_use_injective_hex_prefixes_for_known_providers() -> Result<(), Box<dyn std::error::Error>>
-{
+fn tag_names_use_injective_hex_prefixes_for_known_providers()
+-> Result<(), Box<dyn std::error::Error>> {
     let time_now = CapName::parse("time.now")?;
     let random_u64 = CapName::parse("random.u64")?;
     let http_fetch = CapName::parse("http.fetch")?;

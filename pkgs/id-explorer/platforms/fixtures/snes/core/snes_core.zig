@@ -20,10 +20,15 @@ const SRAM_LEN: usize = 32_768; // 32 KiB cartridge SRAM
 const CYCLES_PER_FRAME: u32 = 59_659; // 3.58 MHz / 60 Hz
 const MAX_ALLOWED_FUEL: u32 = 2_000_000;
 
+const AUDIO_SAMPLE_RATE: u32 = 44_100;
+const AUDIO_FRAMES_PER_FRAME: usize = 735;
+const ARAM_LEN: usize = 65_536; // 64 KiB SPC700 ARAM
+const APU_STATE_LEN: usize = 1024;
+
 const STATE_MAGIC: u32 = 0x534E4531; // "SNE1"
 const STATE_VERSION: u32 = 1;
 const STATE_HEADER_LEN: usize = 256;
-const STATE_LEN: usize = STATE_HEADER_LEN + WRAM_LEN + VRAM_LEN + CGRAM_LEN + OAM_LEN + SRAM_LEN;
+const STATE_LEN: usize = STATE_HEADER_LEN + WRAM_LEN + VRAM_LEN + CGRAM_LEN + OAM_LEN + SRAM_LEN + ARAM_LEN + APU_STATE_LEN;
 
 // Error codes (returned negated from load_rom / step / run_frame / load_state)
 const ERR_NONE: u32 = 0;
@@ -55,6 +60,9 @@ var vram: [VRAM_LEN]u8 align(4) = undefined;
 var cgram: [CGRAM_LEN]u8 align(4) = undefined;
 var oam: [OAM_LEN]u8 align(4) = undefined;
 var sram: [SRAM_LEN]u8 align(4) = undefined;
+var aram: [ARAM_LEN]u8 align(4) = undefined;
+var audio_pcm: [AUDIO_FRAMES_PER_FRAME * 2]i16 align(4) = [_]i16{0} ** (AUDIO_FRAMES_PER_FRAME * 2);
+var audio_frames_ready: u32 = 0;
 var fb_rgba: [FB_LEN]u8 align(4) = undefined;
 var state_buf: [STATE_LEN]u8 align(4) = undefined;
 
@@ -104,6 +112,50 @@ var last_error: u32 = ERR_NONE;
 var fuel_used: u32 = 0;
 var budget_misses: u32 = 0;
 var frame_dirty: bool = false;
+
+// SNES APU (SPC700 IPL + S-DSP 8-Voice BRR ADPCM) State
+const DspVoice = struct {
+    brr_addr: u16 = 0,
+    pitch_counter: u32 = 0,
+    sample_idx: u8 = 16,
+    old1: i32 = 0,
+    old2: i32 = 0,
+    env: i32 = 0, // 0..2047 (11-bit S-DSP envelope)
+    env_mode: u8 = 0, // 0=off, 1=attack, 2=decay, 3=sustain, 4=release, 5=gain
+    env_cnt: u16 = 0,
+    active: bool = false,
+    out_sample: i16 = 0,
+    decoded: [16]i16 = [_]i16{0} ** 16,
+};
+
+var apu_in: [4]u8 = [_]u8{ 0, 0, 0, 0 }; // CPU -> SPC ($2140..$2143)
+var apu_out: [4]u8 = [_]u8{ 0xAA, 0xBB, 0, 0 }; // SPC -> CPU ($2140..$2143)
+var apu_ipl_state: u8 = 0; // 0=ready, 1=transfer, 2=running
+var apu_ipl_addr: u16 = 0;
+var apu_ipl_counter: u8 = 0;
+var spc_pc: u16 = 0;
+var spc_a: u8 = 0;
+var spc_x: u8 = 0;
+var spc_y: u8 = 0;
+var spc_dsp_addr: u8 = 0;
+
+var dsp_regs: [128]u8 = [_]u8{0} ** 128;
+var dsp_voices: [8]DspVoice = [_]DspVoice{.{}} ** 8;
+var dsp_noise_lfsr: i16 = 0x4000;
+var dsp_noise_cnt: u16 = 0;
+var dsp_resample_phase: u32 = 0; // 16.16 FP: 32000 / 44100 = 47552 / 65536
+var dsp_prev_l: i16 = 0;
+var dsp_prev_r: i16 = 0;
+var dsp_cur_l: i16 = 0;
+var dsp_cur_r: i16 = 0;
+
+const DSP_RATE_TABLE: [32]u16 = .{
+    0,    2048, 1536, 1280, 1024, 768, 640, 512,
+    384,  320,  256,  192,  160,  128, 96,  80,
+    64,   48,   40,   32,   24,   20,  16,  12,
+    10,   8,    6,    5,    4,    3,   2,   1,
+};
+const DSP_RESAMPLE_STEP_FP: u32 = 47_552; // (32_000 << 16) / 44_100
 
 inline fn isM8() bool {
     return emu_mode or ((reg_p & FLAG_M) != 0);
@@ -227,6 +279,9 @@ fn readBus(bank: u8, addr: u16) u8 {
                 else => 0,
             };
         }
+        if (addr >= 0x2140 and addr <= 0x217F) {
+            return apu_out[addr & 3];
+        }
         if (addr >= 0x4200 and addr <= 0x421F) {
             return switch (addr) {
                 0x4210 => blk: {
@@ -328,6 +383,10 @@ fn writeBus(bank: u8, addr: u16, val: u8) void {
                 0x212C => ppu_tm = val,
                 else => {},
             }
+            return;
+        }
+        if (addr >= 0x2140 and addr <= 0x217F) {
+            apuWritePort(@truncate(addr & 3), val);
             return;
         }
         if (addr >= 0x4200 and addr <= 0x421F) {
@@ -1566,6 +1625,490 @@ fn renderFrame() void {
     frame_dirty = true;
 }
 
+// ---------- SNES APU (SPC700 IPL + S-DSP 8-Voice BRR ADPCM) ----------
+
+fn apuReset() void {
+    @memset(&aram, 0);
+    @memset(&audio_pcm, 0);
+    audio_frames_ready = 0;
+    apu_in = [_]u8{ 0, 0, 0, 0 };
+    apu_out = [_]u8{ 0xAA, 0xBB, 0, 0 };
+    apu_ipl_state = 0;
+    apu_ipl_addr = 0;
+    apu_ipl_counter = 0;
+    spc_pc = 0;
+    spc_a = 0;
+    spc_x = 0;
+    spc_y = 0;
+    spc_dsp_addr = 0;
+    @memset(&dsp_regs, 0);
+    dsp_regs[0x6C] = 0xE0; // Soft reset + mute on power-up
+    for (&dsp_voices) |*v| {
+        v.* = .{};
+    }
+    dsp_noise_lfsr = 0x4000;
+    dsp_noise_cnt = 0;
+    dsp_resample_phase = 0;
+    dsp_prev_l = 0;
+    dsp_prev_r = 0;
+    dsp_cur_l = 0;
+    dsp_cur_r = 0;
+}
+
+fn dspDecodeBrrBlock(v: *DspVoice, vi: usize) void {
+    const base: usize = v.brr_addr;
+    const header = aram[base];
+    const shift: u5 = @truncate((header >> 4) & 0x0F);
+    const filter: u8 = (header >> 2) & 0x03;
+    const loop_flag = (header & 0x02) != 0;
+    const end_flag = (header & 0x01) != 0;
+
+    var i: usize = 0;
+    while (i < 8) : (i += 1) {
+        const b = aram[(base + 1 + i) & 0xFFFF];
+        var nib_i: usize = 0;
+        while (nib_i < 2) : (nib_i += 1) {
+            // SNES BRR is big-endian nibble order (high nibble first)
+            const raw4: u4 = if (nib_i == 0) @truncate(b >> 4) else @truncate(b & 0x0F);
+            const signed4: i32 = @as(i4, @bitCast(raw4));
+            var s: i32 = if (shift <= 12)
+                (signed4 << shift) >> 1
+            else if (signed4 < 0)
+                -2048
+            else
+                0;
+
+            const o1 = v.old1;
+            const o2 = v.old2;
+            switch (filter) {
+                0 => {},
+                1 => s += o1 + ((-o1) >> 4),
+                2 => s += (o1 << 1) + ((-(o1 * 3)) >> 5) - o2 + (o2 >> 4),
+                else => s += (o1 << 1) + ((-(o1 * 13)) >> 6) - o2 + ((o2 * 3) >> 4),
+            }
+            s = @max(-32768, @min(32767, s));
+            // Clamp to 15-bit signed precision per S-DSP hardware
+            const s16: i16 = @intCast(s);
+            const wrapped: i32 = @as(i16, @bitCast(@as(u16, @bitCast(s16)) << 1)) >> 1;
+            v.old2 = v.old1;
+            v.old1 = wrapped;
+            v.decoded[i * 2 + nib_i] = @intCast(wrapped);
+        }
+    }
+
+    if (end_flag) {
+        dsp_regs[0x7C] |= (@as(u8, 1) << @as(u3, @intCast(vi)));
+        if (loop_flag) {
+            const dir_base: usize = @as(usize, dsp_regs[0x5D]) << 8;
+            const srcn: usize = dsp_regs[vi * 0x10 + 0x04];
+            const entry = (dir_base + srcn * 4) & 0xFFFF;
+            v.brr_addr = @as(u16, aram[(entry + 2) & 0xFFFF]) | (@as(u16, aram[(entry + 3) & 0xFFFF]) << 8);
+        } else {
+            v.active = false;
+            v.env = 0;
+            v.env_mode = 0;
+        }
+    } else {
+        v.brr_addr +%= 9;
+    }
+}
+
+fn dspWrite(reg: u8, val: u8) void {
+    const r = reg & 0x7F;
+    dsp_regs[r] = val;
+
+    if (r == 0x4C) {
+        // KON: key on voices
+        var vi: usize = 0;
+        while (vi < 8) : (vi += 1) {
+            if ((val & (@as(u8, 1) << @as(u3, @intCast(vi)))) != 0) {
+                var v = &dsp_voices[vi];
+                const dir_base: usize = @as(usize, dsp_regs[0x5D]) << 8;
+                const srcn: usize = dsp_regs[vi * 0x10 + 0x04];
+                const entry = (dir_base + srcn * 4) & 0xFFFF;
+                v.brr_addr = @as(u16, aram[entry]) | (@as(u16, aram[(entry + 1) & 0xFFFF]) << 8);
+                v.pitch_counter = 0;
+                v.sample_idx = 0;
+                v.old1 = 0;
+                v.old2 = 0;
+                v.env_cnt = 0;
+                v.active = true;
+                dsp_regs[0x7C] &= ~(@as(u8, 1) << @as(u3, @intCast(vi)));
+                const adsr1 = dsp_regs[vi * 0x10 + 0x05];
+                if ((adsr1 & 0x80) != 0) {
+                    v.env = 0;
+                    v.env_mode = 1; // Attack
+                } else {
+                    const gain = dsp_regs[vi * 0x10 + 0x07];
+                    v.env_mode = 5; // GAIN
+                    v.env = if ((gain & 0x80) == 0) (@as(i32, gain & 0x7F) << 4) else 0;
+                }
+                dspDecodeBrrBlock(v, vi);
+            }
+        }
+    } else if (r == 0x5C) {
+        // KOFF: key off voices
+        var vi: usize = 0;
+        while (vi < 8) : (vi += 1) {
+            if ((val & (@as(u8, 1) << @as(u3, @intCast(vi)))) != 0) {
+                var v = &dsp_voices[vi];
+                if (v.active) {
+                    v.env_mode = 4; // Release
+                }
+            }
+        }
+    } else if (r == 0x6C) {
+        if ((val & 0x80) != 0) {
+            // Soft reset
+            for (&dsp_voices) |*v| {
+                v.active = false;
+                v.env = 0;
+                v.env_mode = 0;
+            }
+        }
+    } else if (r == 0x7C) {
+        dsp_regs[0x7C] = 0;
+    }
+}
+
+fn spcWriteDirect(addr: u16, val: u8) void {
+    switch (addr) {
+        0x00F2 => spc_dsp_addr = val,
+        0x00F3 => dspWrite(spc_dsp_addr, val),
+        0x00F4 => apu_out[0] = val,
+        0x00F5 => apu_out[1] = val,
+        0x00F6 => apu_out[2] = val,
+        0x00F7 => apu_out[3] = val,
+        else => aram[addr] = val,
+    }
+}
+
+fn spcReadDirect(addr: u16) u8 {
+    return switch (addr) {
+        0x00F2 => spc_dsp_addr,
+        0x00F3 => dsp_regs[spc_dsp_addr & 0x7F],
+        0x00F4 => apu_in[0],
+        0x00F5 => apu_in[1],
+        0x00F6 => apu_in[2],
+        0x00F7 => apu_in[3],
+        else => aram[addr],
+    };
+}
+
+fn spcRunMini(max_steps: u32) void {
+    // Clean-room SPC700 mini-interpreter for uploaded DSP-init & sound routines
+    var steps: u32 = 0;
+    while (steps < max_steps) : (steps += 1) {
+        const op = aram[spc_pc];
+        spc_pc +%= 1;
+        switch (op) {
+            0x00 => {}, // NOP
+            0xE8 => { // MOV A, #imm
+                spc_a = aram[spc_pc];
+                spc_pc +%= 1;
+            },
+            0xCD => { // MOV X, #imm
+                spc_x = aram[spc_pc];
+                spc_pc +%= 1;
+            },
+            0x8D => { // MOV Y, #imm
+                spc_y = aram[spc_pc];
+                spc_pc +%= 1;
+            },
+            0x8F => { // MOV dp, #imm (imm first, then dp)
+                const imm = aram[spc_pc];
+                const dp = aram[spc_pc +% 1];
+                spc_pc +%= 2;
+                spcWriteDirect(dp, imm);
+            },
+            0xC4 => { // MOV dp, A
+                const dp = aram[spc_pc];
+                spc_pc +%= 1;
+                spcWriteDirect(dp, spc_a);
+            },
+            0xD8 => { // MOV dp, X
+                const dp = aram[spc_pc];
+                spc_pc +%= 1;
+                spcWriteDirect(dp, spc_x);
+            },
+            0xCB => { // MOV dp, Y
+                const dp = aram[spc_pc];
+                spc_pc +%= 1;
+                spcWriteDirect(dp, spc_y);
+            },
+            0xC5 => { // MOV !abs, A
+                const lo = aram[spc_pc];
+                const hi = aram[spc_pc +% 1];
+                spc_pc +%= 2;
+                spcWriteDirect((@as(u16, hi) << 8) | lo, spc_a);
+            },
+            0xE4 => { // MOV A, dp
+                const dp = aram[spc_pc];
+                spc_pc +%= 1;
+                spc_a = spcReadDirect(dp);
+            },
+            0xDA => { // MOVW dp, YA
+                const dp = aram[spc_pc];
+                spc_pc +%= 1;
+                spcWriteDirect(dp, spc_a);
+                spcWriteDirect(dp +% 1, spc_y);
+            },
+            0x2F => { // BRA rel
+                const rel: i8 = @bitCast(aram[spc_pc]);
+                spc_pc +%= 1;
+                const next: i32 = @as(i32, spc_pc) + @as(i32, rel);
+                spc_pc = @truncate(@as(u32, @bitCast(next)));
+                if (rel == -2) break; // Tight idle loop
+            },
+            0x5F => { // JMP !abs
+                const lo = aram[spc_pc];
+                const hi = aram[spc_pc +% 1];
+                const target = (@as(u16, hi) << 8) | lo;
+                if (target == spc_pc -% 1) break;
+                spc_pc = target;
+            },
+            0xEF, 0xFF => break, // SLEEP / STOP
+            else => break,
+        }
+    }
+}
+
+fn apuWritePort(port: u2, val: u8) void {
+    apu_in[port] = val;
+    if (port != 0) return;
+
+    // Direct clean-room S-DSP register command:
+    // $2141 = 0x00, $2142 = dsp_reg (0x00..0x7F), $2143 = dsp_val, $2140 = 0xDD or 0xDE
+    if (apu_ipl_state != 1 and apu_in[1] == 0x00 and (val == 0xDD or val == 0xDE)) {
+        dspWrite(apu_in[2] & 0x7F, apu_in[3]);
+        apu_out[0] = val;
+        return;
+    }
+
+    switch (apu_ipl_state) {
+        0 => { // Ready ($AA/$BB handshake)
+            if (val == 0xCC) {
+                if (apu_in[1] != 0) {
+                    apu_ipl_addr = (@as(u16, apu_in[3]) << 8) | @as(u16, apu_in[2]);
+                    apu_ipl_counter = 0;
+                    apu_ipl_state = 1;
+                    apu_out[0] = val;
+                } else {
+                    spc_pc = (@as(u16, apu_in[3]) << 8) | @as(u16, apu_in[2]);
+                    apu_ipl_state = 2;
+                    apu_out[0] = val;
+                    spcRunMini(2048);
+                }
+            }
+        },
+        1 => { // Transferring bytes into ARAM
+            if (val == apu_ipl_counter) {
+                aram[apu_ipl_addr] = apu_in[1];
+                apu_ipl_addr +%= 1;
+                apu_out[0] = val;
+                apu_ipl_counter +%= 1;
+            } else {
+                // End of block (val != counter, typically counter + 2 or non-sequential)
+                const diff = val -% apu_ipl_counter;
+                if (diff != 0xFF) {
+                    if (apu_in[1] != 0) {
+                        // Start next block
+                        apu_ipl_addr = (@as(u16, apu_in[3]) << 8) | @as(u16, apu_in[2]);
+                        apu_ipl_counter = 0;
+                        apu_out[0] = val;
+                    } else {
+                        // Execute uploaded SPC700 routine
+                        spc_pc = (@as(u16, apu_in[3]) << 8) | @as(u16, apu_in[2]);
+                        apu_ipl_state = 2;
+                        apu_out[0] = val;
+                        spcRunMini(2048);
+                    }
+                }
+            }
+        },
+        else => { // Running
+            // Allow re-entering IPL upload if $2141 != 0 and $2140 == $CC
+            if (val == 0xCC and apu_in[1] != 0) {
+                apu_ipl_addr = (@as(u16, apu_in[3]) << 8) | @as(u16, apu_in[2]);
+                apu_ipl_counter = 0;
+                apu_ipl_state = 1;
+                apu_out[0] = val;
+            }
+        },
+    }
+}
+
+fn dspStepVoiceEnv(v: *DspVoice, vi: usize) void {
+    const base = vi * 0x10;
+    const adsr1 = dsp_regs[base + 0x05];
+    const adsr2 = dsp_regs[base + 0x06];
+    const gain = dsp_regs[base + 0x07];
+
+    switch (v.env_mode) {
+        1 => { // Attack
+            const ar: usize = adsr1 & 0x0F;
+            const rate_idx: usize = ar * 2 + 1;
+            const period = DSP_RATE_TABLE[rate_idx];
+            v.env_cnt +%= 1;
+            if (period > 0 and v.env_cnt >= period) {
+                v.env_cnt = 0;
+                v.env += if (ar == 15) 1024 else 32;
+                if (v.env >= 0x7FF) {
+                    v.env = 0x7FF;
+                    v.env_mode = 2; // Decay
+                }
+            }
+        },
+        2 => { // Decay
+            const dr: usize = (adsr1 >> 4) & 0x07;
+            const sl: i32 = (@as(i32, (adsr2 >> 5) & 0x07) + 1) * 0x100;
+            const period = DSP_RATE_TABLE[dr * 2 + 16];
+            v.env_cnt +%= 1;
+            if (period > 0 and v.env_cnt >= period) {
+                v.env_cnt = 0;
+                v.env -= ((v.env - 1) >> 8) + 1;
+                if (v.env <= sl) {
+                    v.env = @max(0, sl);
+                    v.env_mode = 3; // Sustain
+                }
+            }
+        },
+        3 => { // Sustain
+            const sr: usize = adsr2 & 0x1F;
+            if (sr == 0) return; // Infinite sustain
+            const period = DSP_RATE_TABLE[sr];
+            v.env_cnt +%= 1;
+            if (period > 0 and v.env_cnt >= period) {
+                v.env_cnt = 0;
+                v.env -= ((v.env - 1) >> 8) + 1;
+                if (v.env < 0) v.env = 0;
+            }
+        },
+        4 => { // Release
+            v.env -= 8;
+            if (v.env <= 0) {
+                v.env = 0;
+                v.env_mode = 0;
+                v.active = false;
+            }
+        },
+        5 => { // GAIN
+            if ((gain & 0x80) == 0) {
+                v.env = @as(i32, gain & 0x7F) << 4;
+            } else {
+                const mode = (gain >> 5) & 0x03;
+                const rate_idx: usize = gain & 0x1F;
+                const period = DSP_RATE_TABLE[rate_idx];
+                if (period == 0) return;
+                v.env_cnt +%= 1;
+                if (v.env_cnt >= period) {
+                    v.env_cnt = 0;
+                    switch (mode) {
+                        0 => v.env = @max(0, v.env - 32), // Linear decrease
+                        1 => v.env = @max(0, v.env - (((v.env - 1) >> 8) + 1)), // Exp decrease
+                        2 => v.env = @min(0x7FF, v.env + 32), // Linear increase
+                        else => v.env = @min(0x7FF, v.env + (if (v.env < 0x600) @as(i32, 32) else @as(i32, 8))), // Bent increase
+                    }
+                }
+            }
+        },
+        else => {},
+    }
+    dsp_regs[base + 0x08] = @truncate(@as(u32, @intCast(@max(0, v.env))) >> 4);
+}
+
+fn dspStep32k(out_l: *i16, out_r: *i16) void {
+    // FLG bit 7 = soft reset, bit 6 = mute
+    const flg = dsp_regs[0x6C];
+    if ((flg & 0xC0) != 0) {
+        out_l.* = 0;
+        out_r.* = 0;
+        return;
+    }
+
+    // Step noise generator
+    const nrate = DSP_RATE_TABLE[flg & 0x1F];
+    if (nrate > 0) {
+        dsp_noise_cnt +%= 1;
+        if (dsp_noise_cnt >= nrate) {
+            dsp_noise_cnt = 0;
+            const fb: i16 = ((dsp_noise_lfsr & 1) ^ ((dsp_noise_lfsr >> 1) & 1));
+            dsp_noise_lfsr = (dsp_noise_lfsr >> 1) | (fb << 14);
+        }
+    }
+
+    var mix_l: i32 = 0;
+    var mix_r: i32 = 0;
+    const non = dsp_regs[0x3D];
+
+    var vi: usize = 0;
+    while (vi < 8) : (vi += 1) {
+        var v = &dsp_voices[vi];
+        if (!v.active) continue;
+
+        dspStepVoiceEnv(v, vi);
+        if (!v.active) continue;
+
+        const base = vi * 0x10;
+        const use_noise = (non & (@as(u8, 1) << @as(u3, @intCast(vi)))) != 0;
+        const raw: i32 = if (use_noise)
+            @as(i32, dsp_noise_lfsr) << 1
+        else
+            @as(i32, v.decoded[@min(v.sample_idx, 15)]);
+
+        const env_s: i32 = (raw * v.env) >> 11;
+        v.out_sample = @intCast(@max(-32768, @min(32767, env_s)));
+        dsp_regs[base + 0x09] = @truncate(@as(u32, @bitCast(env_s >> 8)));
+
+        const vl: i32 = @as(i8, @bitCast(dsp_regs[base + 0x00]));
+        const vr: i32 = @as(i8, @bitCast(dsp_regs[base + 0x01]));
+        mix_l += (env_s * vl) >> 7;
+        mix_r += (env_s * vr) >> 7;
+
+        // Advance 14-bit pitch counter (4096 = 1.0x at 32 kHz)
+        const pitch: u32 = (@as(u32, dsp_regs[base + 0x02]) | (@as(u32, dsp_regs[base + 0x03] & 0x3F) << 8));
+        v.pitch_counter += pitch;
+        const adv: u32 = v.pitch_counter >> 12;
+        v.pitch_counter &= 0x0FFF;
+        var s_idx: u32 = @as(u32, v.sample_idx) + adv;
+        while (s_idx >= 16 and v.active) {
+            s_idx -= 16;
+            dspDecodeBrrBlock(v, vi);
+        }
+        v.sample_idx = @truncate(@min(s_idx, 15));
+    }
+
+    const ml: i32 = @as(i8, @bitCast(dsp_regs[0x0C]));
+    const mr: i32 = @as(i8, @bitCast(dsp_regs[0x1C]));
+    const final_l = (mix_l * ml) >> 7;
+    const final_r = (mix_r * mr) >> 7;
+    out_l.* = @intCast(@max(-32768, @min(32767, final_l)));
+    out_r.* = @intCast(@max(-32768, @min(32767, final_r)));
+}
+
+fn synthesizeAudioFrame() void {
+    audio_frames_ready = @intCast(AUDIO_FRAMES_PER_FRAME);
+
+    var i: usize = 0;
+    while (i < AUDIO_FRAMES_PER_FRAME) : (i += 1) {
+        const frac: i32 = @intCast(dsp_resample_phase & 0xFFFF);
+        const dl: i32 = @as(i32, dsp_cur_l) - @as(i32, dsp_prev_l);
+        const dr: i32 = @as(i32, dsp_cur_r) - @as(i32, dsp_prev_r);
+        const out_l: i32 = @as(i32, dsp_prev_l) + ((dl * frac) >> 16);
+        const out_r: i32 = @as(i32, dsp_prev_r) + ((dr * frac) >> 16);
+        audio_pcm[i * 2] = @intCast(@max(-32768, @min(32767, out_l)));
+        audio_pcm[i * 2 + 1] = @intCast(@max(-32768, @min(32767, out_r)));
+
+        dsp_resample_phase +%= DSP_RESAMPLE_STEP_FP;
+        while (dsp_resample_phase >= 0x10000) {
+            dsp_resample_phase -= 0x10000;
+            dsp_prev_l = dsp_cur_l;
+            dsp_prev_r = dsp_cur_r;
+            dspStep32k(&dsp_cur_l, &dsp_cur_r);
+        }
+    }
+}
+
 fn resetInternal() void {
     @memset(&wram, 0);
     @memset(&vram, 0);
@@ -1618,6 +2161,7 @@ fn resetInternal() void {
     } else {
         reg_pc = 0x8000;
     }
+    apuReset();
     renderFrame();
 }
 
@@ -1775,11 +2319,13 @@ export fn snes_run_frame(max_fuel_in: u32) i32 {
             budget_misses += 1;
             last_error = ERR_FUEL_EXHAUSTED;
             renderFrame();
+            synthesizeAudioFrame();
             frame_count += 1;
             return 0;
         }
         if (cpu_halted) {
             renderFrame();
+            synthesizeAudioFrame();
             frame_count += 1;
             return 0;
         }
@@ -1793,6 +2339,7 @@ export fn snes_run_frame(max_fuel_in: u32) i32 {
         const c = stepOneCpu();
         if (c < 0) {
             renderFrame();
+            synthesizeAudioFrame();
             return c;
         }
         fuel_used += 1;
@@ -1810,6 +2357,7 @@ export fn snes_run_frame(max_fuel_in: u32) i32 {
             const c = stepOneCpu();
             if (c < 0) {
                 renderFrame();
+                synthesizeAudioFrame();
                 return c;
             }
             fuel_used += 1;
@@ -1818,6 +2366,7 @@ export fn snes_run_frame(max_fuel_in: u32) i32 {
     }
 
     renderFrame();
+    synthesizeAudioFrame();
     frame_count += 1;
     return 1;
 }
@@ -1875,6 +2424,66 @@ export fn snes_save_state() u32 {
     @memcpy(state_buf[off .. off + OAM_LEN], &oam);
     off += OAM_LEN;
     @memcpy(state_buf[off .. off + SRAM_LEN], &sram);
+    off += SRAM_LEN;
+    @memcpy(state_buf[off .. off + ARAM_LEN], &aram);
+    off += ARAM_LEN;
+
+    @memset(state_buf[off .. off + APU_STATE_LEN], 0);
+    var aoff = off;
+    @memcpy(state_buf[aoff .. aoff + 4], &apu_in);
+    aoff += 4;
+    @memcpy(state_buf[aoff .. aoff + 4], &apu_out);
+    aoff += 4;
+    state_buf[aoff] = apu_ipl_state;
+    state_buf[aoff + 1] = apu_ipl_counter;
+    writeU16LE(&state_buf, aoff + 2, apu_ipl_addr);
+    aoff += 4;
+    writeU16LE(&state_buf, aoff, spc_pc);
+    state_buf[aoff + 2] = spc_a;
+    state_buf[aoff + 3] = spc_x;
+    aoff += 4;
+    state_buf[aoff] = spc_y;
+    state_buf[aoff + 1] = spc_dsp_addr;
+    writeU16LE(&state_buf, aoff + 2, @bitCast(dsp_noise_lfsr));
+    aoff += 4;
+    writeU16LE(&state_buf, aoff, dsp_noise_cnt);
+    aoff += 4;
+    writeU32LE(&state_buf, aoff, dsp_resample_phase);
+    aoff += 4;
+    writeU16LE(&state_buf, aoff, @bitCast(dsp_prev_l));
+    writeU16LE(&state_buf, aoff + 2, @bitCast(dsp_prev_r));
+    aoff += 4;
+    writeU16LE(&state_buf, aoff, @bitCast(dsp_cur_l));
+    writeU16LE(&state_buf, aoff + 2, @bitCast(dsp_cur_r));
+    aoff += 4;
+    @memcpy(state_buf[aoff .. aoff + 128], &dsp_regs);
+    aoff += 128;
+
+    for (0..8) |vi| {
+        const v = &dsp_voices[vi];
+        writeU16LE(&state_buf, aoff, v.brr_addr);
+        state_buf[aoff + 2] = v.sample_idx;
+        state_buf[aoff + 3] = v.env_mode;
+        aoff += 4;
+        writeU32LE(&state_buf, aoff, v.pitch_counter);
+        aoff += 4;
+        writeU32LE(&state_buf, aoff, @bitCast(v.old1));
+        aoff += 4;
+        writeU32LE(&state_buf, aoff, @bitCast(v.old2));
+        aoff += 4;
+        writeU32LE(&state_buf, aoff, @bitCast(v.env));
+        aoff += 4;
+        writeU16LE(&state_buf, aoff, v.env_cnt);
+        state_buf[aoff + 2] = if (v.active) 1 else 0;
+        aoff += 4;
+        writeU16LE(&state_buf, aoff, @bitCast(v.out_sample));
+        aoff += 4;
+        for (0..16) |si| {
+            writeU16LE(&state_buf, aoff, @bitCast(v.decoded[si]));
+            aoff += 2;
+        }
+    }
+
     return @intCast(STATE_LEN);
 }
 
@@ -1951,6 +2560,66 @@ export fn snes_load_state(len: u32) i32 {
     @memcpy(&oam, state_buf[off .. off + OAM_LEN]);
     off += OAM_LEN;
     @memcpy(&sram, state_buf[off .. off + SRAM_LEN]);
+    off += SRAM_LEN;
+    @memcpy(&aram, state_buf[off .. off + ARAM_LEN]);
+    off += ARAM_LEN;
+
+    var aoff = off;
+    @memcpy(&apu_in, state_buf[aoff .. aoff + 4]);
+    aoff += 4;
+    @memcpy(&apu_out, state_buf[aoff .. aoff + 4]);
+    aoff += 4;
+    apu_ipl_state = @min(state_buf[aoff], 2);
+    apu_ipl_counter = state_buf[aoff + 1];
+    apu_ipl_addr = readU16LE(&state_buf, aoff + 2);
+    aoff += 4;
+    spc_pc = readU16LE(&state_buf, aoff);
+    spc_a = state_buf[aoff + 2];
+    spc_x = state_buf[aoff + 3];
+    aoff += 4;
+    spc_y = state_buf[aoff];
+    spc_dsp_addr = state_buf[aoff + 1];
+    dsp_noise_lfsr = @bitCast(readU16LE(&state_buf, aoff + 2));
+    aoff += 4;
+    dsp_noise_cnt = readU16LE(&state_buf, aoff);
+    aoff += 4;
+    dsp_resample_phase = readU32LE(&state_buf, aoff);
+    aoff += 4;
+    dsp_prev_l = @bitCast(readU16LE(&state_buf, aoff));
+    dsp_prev_r = @bitCast(readU16LE(&state_buf, aoff + 2));
+    aoff += 4;
+    dsp_cur_l = @bitCast(readU16LE(&state_buf, aoff));
+    dsp_cur_r = @bitCast(readU16LE(&state_buf, aoff + 2));
+    aoff += 4;
+    @memcpy(&dsp_regs, state_buf[aoff .. aoff + 128]);
+    aoff += 128;
+
+    for (0..8) |vi| {
+        var v = &dsp_voices[vi];
+        v.brr_addr = readU16LE(&state_buf, aoff);
+        v.sample_idx = @min(state_buf[aoff + 2], 16);
+        v.env_mode = @min(state_buf[aoff + 3], 5);
+        aoff += 4;
+        v.pitch_counter = readU32LE(&state_buf, aoff) & 0x0FFF;
+        aoff += 4;
+        v.old1 = @bitCast(readU32LE(&state_buf, aoff));
+        aoff += 4;
+        v.old2 = @bitCast(readU32LE(&state_buf, aoff));
+        aoff += 4;
+        v.env = @max(0, @min(0x7FF, @as(i32, @bitCast(readU32LE(&state_buf, aoff)))));
+        aoff += 4;
+        v.env_cnt = readU16LE(&state_buf, aoff);
+        v.active = state_buf[aoff + 2] != 0;
+        aoff += 4;
+        v.out_sample = @bitCast(readU16LE(&state_buf, aoff));
+        aoff += 4;
+        for (0..16) |si| {
+            v.decoded[si] = @bitCast(readU16LE(&state_buf, aoff));
+            aoff += 2;
+        }
+    }
+    @memset(&audio_pcm, 0);
+    audio_frames_ready = 0;
 
     enforceModeInvariants();
     renderFrame();
@@ -2024,4 +2693,16 @@ export fn snes_get_budget_misses() u32 {
 
 export fn snes_get_frame_dirty() u32 {
     return if (frame_dirty) 1 else 0;
+}
+
+export fn snes_get_audio_ptr() u32 {
+    return @intFromPtr(&audio_pcm);
+}
+
+export fn snes_get_audio_len() u32 {
+    return audio_frames_ready;
+}
+
+export fn snes_get_audio_sample_rate() u32 {
+    return AUDIO_SAMPLE_RATE;
 }

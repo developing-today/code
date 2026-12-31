@@ -1,0 +1,112 @@
+name: MCPX Tool Call
+description: Call any granted MCP tool on mcpx.security.cab/mcp using an existing MCPX token or automatic GitHub Actions OIDC exchange.
+inputs:
+  tool:
+    description: Exact MCP tool name (e.g. fleet.queue.enqueue, cf.zones.list, fleet.repo.commits.push).
+    required: true
+  arguments:
+    description: JSON object string of tool arguments. Missing repo, ref, workflow, and actor default server-side from the verified OIDC claim (do not inject oidc_claims or _oidc; the gateway rejects spoofed claim fields).
+    required: false
+    default: "{}"
+  idempotency-key:
+    description: Optional idempotency key for mutating tools.
+    required: false
+    default: ""
+  token:
+    description: Optional pre-minted MCPX token. If omitted, exchanges a GitHub Actions OIDC JWT automatically.
+    required: false
+    default: ""
+  mcpx-url:
+    description: Base URL of the MCPX gateway.
+    required: false
+    default: https://mcpx.security.cab
+  audience:
+    description: OIDC audience when exchanging automatically.
+    required: false
+    default: https://mcpx.security.cab
+outputs:
+  result:
+    description: JSON string of the MCP tool result.
+    value: ${{ steps.call.outputs.result }}
+runs:
+  using: composite
+  steps:
+    - id: call
+      shell: bash
+      env:
+        INPUT_TOOL: ${{ inputs.tool }}
+        INPUT_ARGS: ${{ inputs.arguments }}
+        INPUT_IDEM: ${{ inputs.idempotency-key }}
+        INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_MCPX_URL: ${{ inputs.mcpx-url }}
+        INPUT_AUDIENCE: ${{ inputs.audience }}
+      run: |
+        set -euo pipefail
+        BASE="${INPUT_MCPX_URL%/}"
+        TOKEN="${INPUT_TOKEN}"
+        if [ -z "${TOKEN}" ]; then
+          if [ -n "${MCPX_TOKEN:-}" ]; then
+            TOKEN="${MCPX_TOKEN}"
+          else
+            if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+              echo "::error::No token provided and OIDC unavailable. Grant 'permissions: id-token: write' or pass token."
+              exit 1
+            fi
+            AUD_ENC="$(jq -rn --arg v "${INPUT_AUDIENCE}" '$v|@uri')"
+            OIDC_JWT="$(curl -fsSL \
+              -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUD_ENC}" \
+              | jq -r '.value // empty')"
+            echo "::add-mask::${OIDC_JWT}"
+            TOKEN="$(curl -fsSL \
+              -X POST "${BASE}/oidc/exchange" \
+              -H "Authorization: Bearer ${OIDC_JWT}" \
+              -H "Content-Type: application/json" \
+              -d "$(jq -nc --arg t "${INPUT_TOOL}" '{tools: [$t]}')" \
+              | jq -r '.access_token // empty')"
+            if [ -z "${TOKEN}" ]; then
+              echo "::error::Failed to exchange OIDC JWT for MCPX token."
+              exit 1
+            fi
+            echo "::add-mask::${TOKEN}"
+          fi
+        fi
+
+        IDEM="${INPUT_IDEM}"
+        if [ -z "${IDEM}" ]; then
+          IDEM="${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-1}-${GITHUB_JOB:-job}-${INPUT_TOOL}"
+        fi
+
+        PAYLOAD="$(jq -nc \
+          --arg tool "${INPUT_TOOL}" \
+          --argjson args "${INPUT_ARGS}" \
+          '{jsonrpc: "2.0", id: 1, method: "tools/call", params: {name: $tool, arguments: $args}}')"
+
+        TMP_RESP="$(mktemp)"
+        trap 'rm -f "${TMP_RESP}"' EXIT
+        HTTP_CODE="$(curl -sS -o "${TMP_RESP}" -w "%{http_code}" \
+          -X POST "${BASE}/mcp" \
+          -H "Authorization: Bearer ${TOKEN}" \
+          -H "Content-Type: application/json" \
+          -H "Idempotency-Key: ${IDEM}" \
+          -d "${PAYLOAD}")"
+        if [ "${HTTP_CODE}" -lt 200 ] || [ "${HTTP_CODE}" -ge 300 ]; then
+          echo "::error::MCP tool call ${INPUT_TOOL} failed (HTTP ${HTTP_CODE}): $(cat "${TMP_RESP}")"
+          exit 1
+        fi
+
+        if jq -e '.error != null' "${TMP_RESP}" >/dev/null 2>&1; then
+          echo "::error::MCP tool call ${INPUT_TOOL} returned JSON-RPC error: $(jq -c '.error' "${TMP_RESP}")"
+          exit 1
+        fi
+        if jq -e '.result.isError == true' "${TMP_RESP}" >/dev/null 2>&1; then
+          echo "::error::MCP tool call ${INPUT_TOOL} returned isError=true: $(jq -c '.result' "${TMP_RESP}")"
+          exit 1
+        fi
+
+        RESULT="$(jq -c '.result // {}' "${TMP_RESP}")"
+        {
+          echo "result<<__MCPX_RESULT_EOF__"
+          echo "${RESULT}"
+          echo "__MCPX_RESULT_EOF__"
+        } >> "${GITHUB_OUTPUT}"

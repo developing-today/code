@@ -16,8 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ed25519_dalek::SigningKey;
 use id_sync::federation::slices::b23_routing_state::{
-    LinkStatus, OBSERVATION_DOMAIN, PartialTopology, PeerId, Refusal, RouteObservation, RoutingMode,
-    RoutingPolicy, RoutingState, changes,
+    LinkStatus, OBSERVATION_DOMAIN, PartialTopology, PeerId, Refusal, RouteObservation,
+    RoutingMode, RoutingPolicy, RoutingState, changes,
 };
 use id_sync::federation::slices::b32_ingest_gate::{
     FreshnessWindow, IngestGate, IngressPath, SignerAuthorization, sign_envelope,

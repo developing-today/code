@@ -27,11 +27,7 @@ const ALL_PURITY_LEVELS: [PurityLevel; 7] = [
     PurityLevel::UnscopedImpure,
 ];
 
-fn make_manifest(
-    name: &str,
-    hash: &str,
-    requirements: &[(&str, Option<u32>)],
-) -> LibraryManifest {
+fn make_manifest(name: &str, hash: &str, requirements: &[(&str, Option<u32>)]) -> LibraryManifest {
     LibraryManifest {
         name: name.to_owned(),
         version: "1.0.0".to_owned(),

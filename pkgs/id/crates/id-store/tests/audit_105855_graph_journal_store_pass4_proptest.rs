@@ -15,9 +15,7 @@ use id_core::graph::journal::{
     OpenedJournalGenesis, WriterSetSpec,
 };
 use id_core::signed_envelope::LogicalGraphId;
-use id_store::graph_journal_store::{
-    GraphJournalStore, GraphJournalStoreError, IngestOutcome,
-};
+use id_store::graph_journal_store::{GraphJournalStore, GraphJournalStoreError, IngestOutcome};
 use proptest::prelude::*;
 use tempfile::tempdir;
 

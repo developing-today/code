@@ -4,6 +4,14 @@
 //! Verifies uniform enforcement across all 5 `IngressPath` variants, canonical
 //! preimage field binding, `FreshnessWindow` saturating boundary semantics,
 //! strict 6-stage rejection precedence, and all-or-nothing gate state on refusal.
+//!
+//! ABI drift-audit scope (Run 223, 2026-12-31T12:06:40Z):
+//! Pure Rust property-based test suite exercising `id_sync::federation::slices::b32_ingest_gate`
+//! ingress enforcement and rejection precedence; defines no `extern "C"` FFI exports,
+//! host shims, or Roc platform bindings. Audited against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and `pkgs/id/examples/roc-stdio/platform.roc`:
+//! zero ABI drift observed.
 
 use std::collections::BTreeSet;
 

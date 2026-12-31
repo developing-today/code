@@ -153,7 +153,11 @@ fn catalog_purity_level_and_registry_lookup_parity() {
             entry.purity().is_pure()
         );
         assert_eq!(
-            entry.min_purity_level().to_legacy_class().impurity_kind().is_some(),
+            entry
+                .min_purity_level()
+                .to_legacy_class()
+                .impurity_kind()
+                .is_some(),
             entry.purity().impurity_kind().is_some()
         );
     }

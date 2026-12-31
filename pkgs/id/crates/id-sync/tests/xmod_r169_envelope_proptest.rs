@@ -19,9 +19,7 @@ use id_store::admission::{
     AdmissionPipeline, LifecycleRejection, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
     Reauthorizer,
 };
-use id_sync::envelope::{
-    Envelope, EnvelopeKind, FRIEND_ENVELOPE_DOMAIN, FriendEnvelopeAdmission,
-};
+use id_sync::envelope::{Envelope, EnvelopeKind, FRIEND_ENVELOPE_DOMAIN, FriendEnvelopeAdmission};
 use proptest::prelude::*;
 
 #[derive(Debug)]

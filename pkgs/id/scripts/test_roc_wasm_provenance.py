@@ -280,6 +280,79 @@ class Provenance(unittest.TestCase):
             self.assertEqual(raised.exception.code, 2)
             exe.assert_not_called()
 
+    def test_schema3_bind_post_process_preserves_raw_and_checks_shipped(self):
+        # Oracle: upgrading a schema-2 bundle via bind_post_process records the
+        # pre-opt raw_artifact digest alongside the post-opt shipped artifact
+        # digest, and check() verifies compiler, source, and shipped Wasm.
+        with self.mock():
+            s2 = tool.build(self.compiler, PIN, self.source, self.bundle)
+            shipped = self.root / "optimized.wasm"
+            shipped.write_bytes(WASM + b"\x01\x02")
+            s3 = tool.bind_post_process(
+                self.bundle, shipped, "wasm-opt", "version 119", flags=["-Os", "--all-features"]
+            )
+            self.assertEqual(s3["schema"], 3)
+            self.assertEqual(s3["raw_artifact"], s2["artifact"])
+            self.assertEqual(s3["artifact"]["sha256"], tool.digest(shipped))
+            self.assertEqual(s3["post_process"]["tool"], "wasm-opt")
+            self.assertEqual(s3["post_process"]["flags"], ["-Os", "--all-features"])
+            checked = tool.check(self.compiler, PIN, self.bundle, source=self.source)
+            self.assertEqual(checked, s3)
+
+    def test_schema3_rejects_malformed_raw_artifact_and_post_process(self):
+        # Oracle: schema-3 receipts with invalid raw_artifact or post_process fail closed.
+        with self.mock():
+            tool.build(self.compiler, PIN, self.source, self.bundle)
+            shipped = self.root / "optimized.wasm"
+            shipped.write_bytes(WASM + b"\x03")
+            tool.bind_post_process(self.bundle, shipped, "wasm-tools", "1.220.0", flags=["strip"])
+            receipt_path = self.bundle / tool.RECEIPT
+            raw = receipt_path.read_text(encoding="utf-8")
+            for mutate, expected in (
+                (lambda d: d["raw_artifact"].update(sha256="bad"), "invalid raw_artifact"),
+                (lambda d: d["raw_artifact"].update(name="../x.wasm"), "invalid raw_artifact"),
+                (lambda d: d["post_process"].update(tool=""), "invalid post_process"),
+                (lambda d: d["post_process"].update(flags=[123]), "invalid post_process"),
+            ):
+                with self.subTest(expected=expected):
+                    data = json.loads(raw)
+                    mutate(data)
+                    receipt_path.write_text(json.dumps(data), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, expected):
+                        tool.check(self.compiler, PIN, self.bundle)
+
+    def test_emit_sbom_outputs_valid_cyclonedx_15_with_raw_and_packages(self):
+        # Oracle: emit_sbom generates pure-stdlib CycloneDX 1.5 JSON listing compiler,
+        # shipped artifact, source entry, optional packages/*.roc, and schema-3 properties.
+        with self.mock():
+            tool.build(self.compiler, PIN, self.source, self.bundle)
+            shipped = self.root / "optimized.wasm"
+            shipped.write_bytes(WASM + b"\x04")
+            s3 = tool.bind_post_process(self.bundle, shipped, "wasm-opt", "119", flags=["-Os"])
+            pkg_dir = self.root / "packages"
+            pkg_dir.mkdir()
+            (pkg_dir / "helper.roc").write_text("module [x]\nx = 1\n", encoding="utf-8")
+            out = self.root / "sboms" / "app.cdx.json"
+            sbom = tool.emit_sbom(
+                self.bundle, out, app_name="demo-app", app_version="1.2.3",
+                platform="roc-web-wasm", packages_dir=pkg_dir,
+            )
+            disk = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(sbom, disk)
+            self.assertEqual(disk["bomFormat"], "CycloneDX")
+            self.assertEqual(disk["specVersion"], "1.5")
+            self.assertEqual(disk["metadata"]["component"]["name"], "demo-app")
+            self.assertEqual(disk["metadata"]["component"]["version"], "1.2.3")
+            props = {p["name"]: p["value"] for p in disk["metadata"]["component"]["properties"]}
+            self.assertEqual(props["roc:raw_artifact:sha256"], s3["raw_artifact"]["sha256"])
+            self.assertEqual(props["roc:post_process:tool"], "wasm-opt")
+            self.assertEqual(props["roc:platform"], "roc-web-wasm")
+            refs = {c["bom-ref"] for c in disk["components"]}
+            self.assertIn(f"compiler:roc@{PIN}", refs)
+            self.assertIn(f"artifact:{tool.ARTIFACT}", refs)
+            self.assertIn("source:main.roc", refs)
+            self.assertIn("roc-pkg:helper.roc", refs)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -56,7 +56,7 @@ export const DOS_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "DOS 8086 flat .COM executable (.com)",
     scope:
-      "Clean-room Zig WASM Intel 8086 Real-Mode .COM homebrew subset (320x200 VGA Mode 13h 256-color DAC, INT 10h/16h/21h HLE, zero SeaBIOS/FreeDOS, audio omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM Intel 8086 Real-Mode .COM homebrew subset (320x200 VGA Mode 13h 256-color DAC, INT 10h/16h/21h HLE, zero SeaBIOS/FreeDOS, PIT 8253 PC Speaker + OPL2 YM3812 FM 44.1 kHz stereo PCM). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/dos.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/dos.mjs",
@@ -75,7 +75,7 @@ export const DOS_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "rgba8888",
     input: ["gamepad-8", "keyboard"],
     stepMode: "instruction",
-    audio: "none",
+    audio: "pcm",
     save: true,
     resetSameRom: true,
   },
@@ -1229,7 +1229,18 @@ export function createDosAdapter(arg = DOS_SYSTEM_DESCRIPTOR) {
       if (!loaded || !core) {
         return { ok: false, code: "not_loaded", reason: "no DOS .COM loaded" };
       }
-      const snap = snapshotPlainValueOnce(envelope, 0, new Set(), { nodes: 0 });
+      const rawEnvelope =
+        envelope !== null &&
+        typeof envelope === "object" &&
+        !Array.isArray(envelope) &&
+        envelope.ok === true &&
+        envelope.envelope !== null &&
+        typeof envelope.envelope === "object" &&
+        !Object.prototype.hasOwnProperty.call(envelope, "schema") &&
+        Object.keys(envelope).length === 2
+          ? envelope.envelope
+          : envelope;
+      const snap = snapshotPlainValueOnce(rawEnvelope, 0, new Set(), { nodes: 0 });
       if (!snap.ok) return snap;
       const cleanEnv = snap.value;
 
@@ -1458,6 +1469,32 @@ export function createDosAdapter(arg = DOS_SYSTEM_DESCRIPTOR) {
         height: DOS_HEIGHT,
         pixels: vramView ? new Uint8Array(vramView) : new Uint8Array(0),
         palette,
+      };
+    },
+
+    getAudioPcm() {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return null;
+      }
+      const ex = core.exports;
+      if (
+        typeof ex.dos_get_audio_len !== "function" ||
+        typeof ex.dos_get_audio_ptr !== "function" ||
+        typeof ex.dos_get_audio_sample_rate !== "function"
+      ) {
+        return null;
+      }
+      const len = ex.dos_get_audio_len() >>> 0;
+      if (len === 0) return null;
+      const ptr = ex.dos_get_audio_ptr() >>> 0;
+      const sampleRate = ex.dos_get_audio_sample_rate() >>> 0;
+      const byteLen = len * 4;
+      const memBuf = core.memory.buffer;
+      if (ptr + byteLen > memBuf.byteLength || (ptr & 1) !== 0) return null;
+      return {
+        sampleRate,
+        channels: 2,
+        samples: new Int16Array(memBuf, ptr, len * 2).slice(),
       };
     },
   });

@@ -169,7 +169,6 @@ fn blob_missing_message_classifier_matches_canonical_substrings() {
     assert!(!is_blob_missing_message("permission denied"));
 }
 
-
 // ---- fix-forward r11 content-compare union (published/id-sync-r60-fileops-pio-proptest-v2) ----
 // Assertions unique to this generation, composed onto the generation
 // already on main; main's items above are untouched. Provenance:
@@ -177,7 +176,9 @@ fn blob_missing_message_classifier_matches_canonical_substrings() {
 
 #[test]
 fn blob_missing_message_classifier_matches_canonical_substrings_cc11() {
-    assert!(is_blob_missing_message("blob abc is not present in the store"));
+    assert!(is_blob_missing_message(
+        "blob abc is not present in the store"
+    ));
     assert!(is_blob_missing_message("rpc error: blob not found"));
     assert!(!is_blob_missing_message("permission denied"));
 }

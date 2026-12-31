@@ -63,12 +63,14 @@ fn tab_and_backtab_cycle_focus_and_set_focus_clamps_without_form() -> Result<(),
 
     // BackTab reverses the cycle: Chat -> Document -> Selector -> Chat.
     assert_eq!(
-        keys.handle(Key::BackTab).map_err(|err| format!("{err:?}"))?,
+        keys.handle(Key::BackTab)
+            .map_err(|err| format!("{err:?}"))?,
         Action::Redraw
     );
     assert_eq!(keys.focus(), Focus::Document);
     assert_eq!(
-        keys.handle(Key::BackTab).map_err(|err| format!("{err:?}"))?,
+        keys.handle(Key::BackTab)
+            .map_err(|err| format!("{err:?}"))?,
         Action::Redraw
     );
     assert_eq!(keys.focus(), Focus::Selector);
@@ -80,14 +82,16 @@ fn tab_and_backtab_cycle_focus_and_set_focus_clamps_without_form() -> Result<(),
 }
 
 #[test]
-fn chat_focus_normalizes_pasted_lines_supports_backspace_and_emits_chat_frame()
--> Result<(), String> {
+fn chat_focus_normalizes_pasted_lines_supports_backspace_and_emits_chat_frame() -> Result<(), String>
+{
     let mut keys = Keys::new("cap-1835z");
     keys.set_focus(Focus::Chat);
     assert!(!keys.has_draft_text());
 
     // Whitespace-only Enter does not send a frame.
-    let _ = keys.handle(Key::Char(' ')).map_err(|err| format!("{err:?}"))?;
+    let _ = keys
+        .handle(Key::Char(' '))
+        .map_err(|err| format!("{err:?}"))?;
     assert!(!keys.has_draft_text());
     assert_eq!(
         keys.handle(Key::Enter).map_err(|err| format!("{err:?}"))?,
@@ -103,7 +107,9 @@ fn chat_focus_normalizes_pasted_lines_supports_backspace_and_emits_chat_frame()
     assert_eq!(keys.prompt.text, "hello world !");
 
     // Backspace removes the trailing grapheme cleanly.
-    let _ = keys.handle(Key::Backspace).map_err(|err| format!("{err:?}"))?;
+    let _ = keys
+        .handle(Key::Backspace)
+        .map_err(|err| format!("{err:?}"))?;
     assert_eq!(keys.prompt.text, "hello world ");
 
     // Enter sends trimmed chat frame and clears the draft buffer.

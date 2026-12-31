@@ -3,9 +3,7 @@
 //!
 //! Refs #22349.
 
-use id_store::use_count_bounds::{
-    CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision,
-};
+use id_store::use_count_bounds::{CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision};
 
 #[test]
 fn protocol_grant_serialization_omits_use_count_and_rejects_unknown_fields() {

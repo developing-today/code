@@ -58,7 +58,10 @@ fn make_identity(name: &str, version: u64) -> ProgramIdentity {
         author: TEST_AUTHOR.to_owned(),
         name: name.to_owned(),
         version,
-        content_hash: format!("{:064x}", version.saturating_mul(37).saturating_add(name_len)),
+        content_hash: format!(
+            "{:064x}",
+            version.saturating_mul(37).saturating_add(name_len)
+        ),
     }
 }
 
@@ -88,7 +91,11 @@ fn build_synthetic_index(
 ) -> AuthorIndex {
     let mut worlds = Vec::with_capacity(world_count);
     for idx in 0..world_count {
-        worlds.push(make_world(&format!("world-{idx}"), u64::try_from(idx).unwrap_or(0), idx % 2 == 1));
+        worlds.push(make_world(
+            &format!("world-{idx}"),
+            u64::try_from(idx).unwrap_or(0),
+            idx % 2 == 1,
+        ));
     }
 
     let tag_vocab = ["arcade", "puzzle", "social", "story", "utility"];
@@ -109,7 +116,9 @@ fn build_synthetic_index(
                 tags.push(label.to_owned());
             }
         }
-        programs.push(make_program(&wid, &name, version, state, tags, installed, active));
+        programs.push(make_program(
+            &wid, &name, version, state, tags, installed, active,
+        ));
     }
 
     AuthorIndex {

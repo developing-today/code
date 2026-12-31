@@ -1,0 +1,92 @@
+name: Fleet OIDC Secrets
+description: Fetch and mask authorized secrets from fleet-hosted Secrets Door using GitHub Actions OIDC and export them to GITHUB_ENV.
+inputs:
+  names:
+    description: Comma-separated Fleet Secrets Door names to fetch.
+    required: true
+  audience:
+    description: OIDC audience for fleet-hosted Secrets Door.
+    required: false
+    default: fleet-secrets-turso-admin
+  fleet-url:
+    description: Base URL of fleet-hosted Worker.
+    required: false
+    default: https://fleet-hosted.developing-today.workers.dev
+  env-map:
+    description: Optional JSON object mapping door secret name to target env var name.
+    required: false
+    default: "{}"
+runs:
+  using: composite
+  steps:
+    - id: secrets
+      shell: bash
+      env:
+        INPUT_NAMES: ${{ inputs.names }}
+        INPUT_AUDIENCE: ${{ inputs.audience }}
+        INPUT_FLEET_URL: ${{ inputs.fleet-url }}
+        INPUT_ENV_MAP: ${{ inputs.env-map }}
+      run: |
+        set -euo pipefail
+        if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+          echo "::error::Missing ACTIONS_ID_TOKEN_REQUEST_URL/TOKEN. Grant 'permissions: id-token: write' to this job."
+          exit 1
+        fi
+        AUD_ENC="$(jq -rn --arg v "${INPUT_AUDIENCE}" '$v|@uri')"
+        OIDC_JWT="$(curl -fsSL \
+          -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+          "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUD_ENC}" \
+          | jq -r '.value // empty')"
+        if [ -z "${OIDC_JWT}" ]; then
+          echo "::error::Failed to obtain GitHub Actions OIDC JWT."
+          exit 1
+        fi
+        echo "::add-mask::${OIDC_JWT}"
+
+        BASE="${INPUT_FLEET_URL%/}"
+        QUERY=""
+        while IFS= read -r RAW_NAME; do
+          SNAME="$(echo "${RAW_NAME}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          if [ -z "${SNAME}" ]; then
+            continue
+          fi
+          SNAME_ENC="$(jq -rn --arg v "${SNAME}" '$v|@uri')"
+          if [ -z "${QUERY}" ]; then
+            QUERY="name=${SNAME_ENC}"
+          else
+            QUERY="${QUERY}&name=${SNAME_ENC}"
+          fi
+        done < <(echo "${INPUT_NAMES}" | tr ',' '\n')
+        if [ -z "${QUERY}" ]; then
+          echo "::error::No secret names provided in inputs.names."
+          exit 1
+        fi
+
+        TMP_RESP="$(mktemp)"
+        trap 'rm -f "${TMP_RESP}"' EXIT
+        HTTP_CODE="$(curl -sS -o "${TMP_RESP}" -w "%{http_code}" \
+          -H "Authorization: Bearer ${OIDC_JWT}" \
+          "${BASE}/v1/secrets/actions/lookup?${QUERY}")"
+        if [ "${HTTP_CODE}" -lt 200 ] || [ "${HTTP_CODE}" -ge 300 ]; then
+          echo "::error::Fleet Secrets lookup failed (HTTP ${HTTP_CODE}): $(cat "${TMP_RESP}")"
+          exit 1
+        fi
+
+        # Normalize single-entry and multi-entry responses.
+        jq -c 'if .entries then .entries[] else {name: .name, value: .value} end' "${TMP_RESP}" | while IFS= read -r entry; do
+          SNAME="$(echo "${entry}" | jq -r '.name // empty')"
+          SVAL="$(echo "${entry}" | jq -r '.value // empty')"
+          if [ -z "${SNAME}" ] || [ -z "${SVAL}" ]; then
+            continue
+          fi
+          echo "::add-mask::${SVAL}"
+          ENV_KEY="$(echo "${INPUT_ENV_MAP}" | jq -r --arg n "${SNAME}" '.[$n] // empty')"
+          if [ -z "${ENV_KEY}" ]; then
+            ENV_KEY="$(echo "${SNAME}" | tr '[:lower:]' '[:upper:]' | sed 's/[^A-Z0-9]/_/g')"
+          fi
+          {
+            echo "${ENV_KEY}<<__FLEET_SECRET_EOF__"
+            echo "${SVAL}"
+            echo "__FLEET_SECRET_EOF__"
+          } >> "${GITHUB_ENV}"
+        done

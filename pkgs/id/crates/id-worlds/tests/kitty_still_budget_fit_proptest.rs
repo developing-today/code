@@ -6,8 +6,8 @@ use std::borrow::Cow;
 
 use id_worlds::kitty_graphics::{GraphicsGate, PayloadClass, StillPayload};
 use id_worlds::kitty_still::{
-    CellBudget, FALLBACK_CELL_HEIGHT_PX, FALLBACK_CELL_WIDTH_PX, MAX_ASSET_BYTES,
-    StillLookupError, StillPrepError, StillSource, lookup_still, prepare_still,
+    CellBudget, FALLBACK_CELL_HEIGHT_PX, FALLBACK_CELL_WIDTH_PX, MAX_ASSET_BYTES, StillLookupError,
+    StillPrepError, StillSource, lookup_still, prepare_still,
 };
 use image::{ExtendedColorType, ImageEncoder as _};
 use proptest::prelude::*;

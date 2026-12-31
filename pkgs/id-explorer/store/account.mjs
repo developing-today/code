@@ -85,7 +85,23 @@ async function signedIn(id,ticket) {
   else location.reload();
 }
 
-async function auth(command) {
+// Tell same-page readers when a request can replace the session. Do
+// not include a command, credential, identity or result in the event.
+async function auth(command, changesSession = ["switch","logout","android-finish"].includes(command.op)) {
+  if (!changesSession) return requestAuth(command);
+  const notify = name => globalThis.window?.dispatchEvent?.(new Event(name));
+  notify("id-session-pending");
+  let changed = false;
+  try {
+    const result = await requestAuth(command);
+    // Android polls can succeed before a browser has approved sign-in.
+    changed = command.op !== "android-finish" || !!result.id;
+    return result;
+  } finally {
+    notify(changed ? "id-account-changed" : "id-session-recheck");
+  }
+}
+async function requestAuth(command) {
   const res = await fetch("/try/store/auth",{method:"POST",referrerPolicy:"same-origin",
     headers:{"content-type":"application/json"},body:JSON.stringify(command)});
   const value = await res.json();
@@ -162,7 +178,8 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
     finally { pending=false; button.disabled=keepDisabled || (button.id==="android-begin" && !pairingStartGate.canStart()); }
   };
   async function finish(ticket,response) {
-    const result = await auth({op:"finish",ticket,response});
+    // Proofs for linking or verification do not replace the active account.
+    const result = await auth({op:"finish",ticket,response}, !verified && !step);
     if (verified) await verified(result.approval);
     else if (step==="verify") proof("second",owner,result.approval);
     else if (step==="second") review(owner,result);

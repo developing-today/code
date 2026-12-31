@@ -426,7 +426,17 @@ export const CABINET_REGISTRY = Object.freeze([
   "photo-feed",
   "snippet-share",
   "vault",
-  "workspace-pages"
+  "workspace-pages",
+  "dos",
+  "genesis",
+  "n64",
+  "psx",
+  "snes",
+  "gravity-flip",
+  "hex-pulse",
+  "mirror-vault",
+  "signal-circuit",
+  "well-plunge"
 ]);
 export const CABINET_INDEX = Object.freeze(
   Object.fromEntries(CABINET_REGISTRY.map((id, index) => [id, index]))

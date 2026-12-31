@@ -30,25 +30,19 @@ on:
       - ".github/scripts/check-fleet-smoke.test.sh"
       - ".github/scripts/check-fleet-lock.sh"
       - ".github/scripts/check-fleet-lock.test.sh"
+      - "!pkgs/fleet/book/**"
+      - "!pkgs/fleet/**/*.md"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  # All runs share one per-ref group and a new run supersedes the
-  # one still going (#17004). This replaces the earlier per-run_id
-  # keying for push events ("every merged tree gets its own completed
-  # run"): a full run takes ~2h (the last success on main was
-  # 2026-11-26, at 125–143 min wall), so under a busy merge day the
-  # per-run keying stacked 17 concurrent multi-hour builds that
-  # throttled the shared Actions cache and made every build slower —
-  # a self-reinforcing pile-up with the smoke signal dark. The
-  # newest tree's run covers the cumulative state of main; superseded
-  # trees lose their individual runs. (Main-only CI policy: no PR
-  # runs exist.)
+  # Keep one build running per ref, including manual dispatches (#17004).
+  # New pushes replace only the pending run so busy main cannot starve
+  # a two-hour build (#35894). A pass covers the tested SHA, not later pushes.
   group: fleet-smoke-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   fleet-smoke:

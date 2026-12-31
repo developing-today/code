@@ -452,6 +452,8 @@ fn offline_replay_json_roundtrip_preserves_canonical_id_and_verification() {
     let decoded: RelayedMessage = serde_json::from_str(&wire).expect("deserialize relayed");
     assert_eq!(decoded, relayed);
     assert_eq!(decoded.message_id().expect("decoded id"), expected_id);
-    decoded.verify_envelope().expect("decoded envelope verifies");
+    decoded
+        .verify_envelope()
+        .expect("decoded envelope verifies");
     decoded.check_hops().expect("decoded hop chain verifies");
 }

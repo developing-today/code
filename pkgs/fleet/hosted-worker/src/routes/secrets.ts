@@ -10,6 +10,10 @@ import { FailClosed } from "../errors.ts";
 import {
   handleActionsSecretsLookup,
   handleActionsSecretsSync,
+  handleOidcGrantsDelete,
+  handleOidcGrantsList,
+  handleOidcGrantsUpsert,
+  handleOidcVerifyForMcp,
   handleSecretsList,
   handleSecretsLookup,
   handleSecretsSync,
@@ -55,5 +59,29 @@ export const routes: RouteDef[] = [
     path: "/v1/secrets/sync",
     door: "secrets",
     handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) => handleSecretsSync(req, caller(ctx), deps),
+  },
+  {
+    method: "GET",
+    path: "/v1/oidc/grants",
+    door: "secrets",
+    handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) => handleOidcGrantsList(req, caller(ctx), deps),
+  },
+  {
+    method: "PUT",
+    path: "/v1/oidc/grants",
+    door: "secrets",
+    handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) => handleOidcGrantsUpsert(req, caller(ctx), deps),
+  },
+  {
+    method: "DELETE",
+    path: "/v1/oidc/grants",
+    door: "secrets",
+    handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) => handleOidcGrantsDelete(req, caller(ctx), deps),
+  },
+  {
+    method: "POST",
+    path: "/v1/oidc/verify",
+    door: "mcp-tools",
+    handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) => handleOidcVerifyForMcp(req, caller(ctx), deps),
   },
 ];

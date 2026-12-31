@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 
 use id_worlds::kitty_graphics::GraphicsGate;
 use id_worlds::kitty_still::{
-    CellBudget, FALLBACK_CELL_HEIGHT_PX, FALLBACK_CELL_WIDTH_PX, MAX_ASSET_BYTES,
-    StillLookupError, StillSource, lookup_still, prepare_still,
+    CellBudget, FALLBACK_CELL_HEIGHT_PX, FALLBACK_CELL_WIDTH_PX, MAX_ASSET_BYTES, StillLookupError,
+    StillSource, lookup_still, prepare_still,
 };
 use proptest::prelude::*;
 

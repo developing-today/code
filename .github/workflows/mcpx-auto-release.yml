@@ -139,28 +139,31 @@ jobs:
           [[ $ACCESS_CLIENT_ID_VALUE =~ ^[!-~]+$ ]]
           [[ $ACCESS_CLIENT_SECRET_VALUE =~ ^[!-~]+$ ]]
           [[ $MACHINE_BEARER_VALUE =~ ^[!-~]+$ ]]
-          # Fetch optional MCPX service tokens from Fleet Secrets Door via OIDC
-          # when not staged as GitHub secrets (never writes GitHub secrets).
-          if [[ ( -z "$FLEET_HOSTED_SERVICE_TOKEN_VALUE" || -z "$ID_NAV_SERVICE_TOKEN_VALUE" || -z "$FLEET_SECRETS_DOOR_TOKEN_VALUE" ) && -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" && -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
+          # Fetch MCPX service tokens and unified admin adapter secrets from
+          # Fleet Secrets Door via OIDC (never writes GitHub secrets).
+          if [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" && -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
             oidc_response="$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
               "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin" || true)"
             oidc_token="$(jq -er '.value | strings | select(length > 0)' <<< "$oidc_response" 2>/dev/null || true)"
             if [[ -n "$oidc_token" ]]; then
-              lookup_json="$(curl -fsS -H "Authorization: Bearer ${oidc_token}" \
-                "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=fleet.hosted-mcp-service-token&name=mcpx.id-nav-service-token" || true)"
-              if [[ -z "$FLEET_HOSTED_SERVICE_TOKEN_VALUE" ]]; then
-                val="$(jq -r '.entries[]? | select(.name == "fleet.hosted-mcp-service-token" and .found == true) | .value // empty' <<< "$lookup_json" 2>/dev/null || true)"
-                if [[ -n "$val" ]]; then
-                  echo "::add-mask::${val}"
-                  FLEET_HOSTED_SERVICE_TOKEN_VALUE="$val"
+              if [[ -z "$FLEET_HOSTED_SERVICE_TOKEN_VALUE" || -z "$ID_NAV_SERVICE_TOKEN_VALUE" ]]; then
+                lookup_json="$(curl -fsS -H "Authorization: Bearer ${oidc_token}" \
+                  "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=fleet.hosted-mcp-service-token&name=mcpx.id-nav-service-token" || true)"
+                if [[ -z "$FLEET_HOSTED_SERVICE_TOKEN_VALUE" ]]; then
+                  val="$(jq -r '.entries[]? | select(.name == "fleet.hosted-mcp-service-token" and .found == true) | .value // empty' <<< "$lookup_json" 2>/dev/null || true)"
+                  if [[ -n "$val" ]]; then
+                    echo "::add-mask::${val}"
+                    FLEET_HOSTED_SERVICE_TOKEN_VALUE="$val"
+                  fi
                 fi
-              fi
-              if [[ -z "$ID_NAV_SERVICE_TOKEN_VALUE" ]]; then
-                val="$(jq -r '.entries[]? | select(.name == "mcpx.id-nav-service-token" and .found == true) | .value // empty' <<< "$lookup_json" 2>/dev/null || true)"
-                if [[ -n "$val" ]]; then
-                  echo "::add-mask::${val}"
-                  ID_NAV_SERVICE_TOKEN_VALUE="$val"
+                if [[ -z "$ID_NAV_SERVICE_TOKEN_VALUE" ]]; then
+                  val="$(jq -r '.entries[]? | select(.name == "mcpx.id-nav-service-token" and .found == true) | .value // empty' <<< "$lookup_json" 2>/dev/null || true)"
+                  if [[ -n "$val" ]]; then
+                    echo "::add-mask::${val}"
+                    ID_NAV_SERVICE_TOKEN_VALUE="$val"
+                  fi
                 fi
+                unset lookup_json
               fi
               if [[ -z "$FLEET_SECRETS_DOOR_TOKEN_VALUE" ]]; then
                 door_json="$(curl -fsS -H "Authorization: Bearer ${oidc_token}" \
@@ -176,24 +179,30 @@ jobs:
               # via Fleet OIDC without storing any GitHub secrets.
               adapter_json="$(curl -fsS -H "Authorization: Bearer ${oidc_token}" \
                 "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=cloudflare.api-token-account-wide&name=atlas.search-worker-gate-token&name=atlas.search-openchamber-client-token&name=turso.platform-api-token-atlas-search&name=turso.fleet-queue-rw-token&name=turso.atlas-rw-token&name=mcpx.id-key-vault-kek" || true)"
+              fetched_adapter_names=()
               fetch_adapter() {
-                local sname="$1"
+                local var_name="$1"
+                local sname="$2"
                 local v
                 v="$(jq -r --arg n "$sname" '.entries[]? | select(.name == $n and .found == true) | .value // empty' <<< "$adapter_json" 2>/dev/null || true)"
                 if [[ -n "$v" ]]; then
                   echo "::add-mask::${v}"
-                  printf '%s' "$v"
+                  printf -v "$var_name" '%s' "$v"
+                  fetched_adapter_names+=("$sname")
+                else
+                  printf -v "$var_name" '%s' ""
                 fi
               }
-              CF_API_TOKEN_VALUE="$(fetch_adapter 'cloudflare.api-token-account-wide')"
-              ATLAS_SEARCH_TOKEN_VALUE="$(fetch_adapter 'atlas.search-worker-gate-token')"
-              ATLAS_AGENT_TOKEN_VALUE="$(fetch_adapter 'atlas.search-openchamber-client-token')"
-              TURSO_PLATFORM_API_TOKEN_VALUE="$(fetch_adapter 'turso.platform-api-token-atlas-search')"
-              TURSO_FLEET_QUEUE_TOKEN_VALUE="$(fetch_adapter 'turso.fleet-queue-rw-token')"
-              TURSO_ATLAS_RO_TOKEN_VALUE="$(fetch_adapter 'turso.atlas-rw-token')"
-              ID_KEY_VAULT_KEK_VALUE="$(fetch_adapter 'mcpx.id-key-vault-kek')"
-              unset adapter_json
-              unset oidc_response oidc_token lookup_json val
+              fetch_adapter CF_API_TOKEN_VALUE 'cloudflare.api-token-account-wide'
+              fetch_adapter ATLAS_SEARCH_TOKEN_VALUE 'atlas.search-worker-gate-token'
+              fetch_adapter ATLAS_AGENT_TOKEN_VALUE 'atlas.search-openchamber-client-token'
+              fetch_adapter TURSO_PLATFORM_API_TOKEN_VALUE 'turso.platform-api-token-atlas-search'
+              fetch_adapter TURSO_FLEET_QUEUE_TOKEN_VALUE 'turso.fleet-queue-rw-token'
+              fetch_adapter TURSO_ATLAS_RO_TOKEN_VALUE 'turso.atlas-rw-token'
+              fetch_adapter ID_KEY_VAULT_KEK_VALUE 'mcpx.id-key-vault-kek'
+              echo "OIDC adapter secrets fetched: ${#fetched_adapter_names[@]}/7 (${fetched_adapter_names[*]:-none})"
+              unset adapter_json fetched_adapter_names
+              unset oidc_response oidc_token val
             fi
           fi
           export CF_API_TOKEN_VALUE="${CF_API_TOKEN_VALUE:-}"

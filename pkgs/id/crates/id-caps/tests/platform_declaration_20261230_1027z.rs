@@ -104,7 +104,10 @@ fn forward_only_epoch_and_structural_refusal_codes_fail_closed() {
         validate_platform_declaration(&bad_format, None),
         Err(PlatformRefusal::UnsupportedFormat(99))
     );
-    assert_eq!(PlatformRefusal::UnsupportedFormat(99).code(), "unsupported_format");
+    assert_eq!(
+        PlatformRefusal::UnsupportedFormat(99).code(),
+        "unsupported_format"
+    );
 
     let mut blank_name = base.clone();
     blank_name.platform = "   ".to_owned();
@@ -112,7 +115,10 @@ fn forward_only_epoch_and_structural_refusal_codes_fail_closed() {
         validate_platform_declaration(&blank_name, None),
         Err(PlatformRefusal::EmptyField("platform"))
     );
-    assert_eq!(PlatformRefusal::EmptyField("platform").code(), "empty_field");
+    assert_eq!(
+        PlatformRefusal::EmptyField("platform").code(),
+        "empty_field"
+    );
 
     let mut no_components = base.clone();
     no_components.components.clear();
@@ -120,7 +126,10 @@ fn forward_only_epoch_and_structural_refusal_codes_fail_closed() {
         validate_platform_declaration(&no_components, None),
         Err(PlatformRefusal::EmptyList("components"))
     );
-    assert_eq!(PlatformRefusal::EmptyList("components").code(), "empty_list");
+    assert_eq!(
+        PlatformRefusal::EmptyList("components").code(),
+        "empty_list"
+    );
 
     let mut dup_cap = base.clone();
     dup_cap.offered_capabilities.push("time.now".to_owned());

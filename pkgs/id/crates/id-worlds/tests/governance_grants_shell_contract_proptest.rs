@@ -1,6 +1,8 @@
 //! Property-based tests for `shell_contract` and `GovernanceScopes`
 //! (`world/core/governance_grants`, `id-worlds` audit wave 46, Refs #20785).
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use id_caps::governance::GovernanceScopes;
 use id_worlds::shell_contract::{
     Conformance, Phase, SHELL_CONTRACT_JSON, SHELL_CONTRACT_VERSION, ShellContract,

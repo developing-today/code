@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use anyhow::Result;
 use ed25519_dalek::SigningKey;
 use futures_lite::future::block_on;
+use id_core::hex::hex_encode;
 use id_sync::bridge::BridgeLimits;
 use id_sync::bridge_export::{
     EXPORT_RESTARTS, ExportBlobWire, ExportObjectWire, MAX_EXPORT_PAGE, export_page_limit,
@@ -20,7 +21,6 @@ use id_sync::bridge_export::{
 use id_sync::bridge_http::{
     BridgeHttp, BridgeHttpClient, DEFAULT_MAX_RESPONSE_BYTES, HttpRequest, HttpResponse,
 };
-use id_core::hex::hex_encode;
 use proptest::prelude::*;
 use sha2::{Digest, Sha256};
 
@@ -128,7 +128,9 @@ impl BridgeHttp for MockExportServer {
 
         if self.remaining_shifts > 0
             && self.pages_served > 0
-            && self.pages_served.is_multiple_of(self.shift_every_pages.max(1))
+            && self
+                .pages_served
+                .is_multiple_of(self.shift_every_pages.max(1))
         {
             let shift_seq = u64::try_from(self.objects.len() + 100).unwrap();
             self.objects.push(make_object(0xfe, shift_seq, Vec::new()));
@@ -155,7 +157,10 @@ impl BridgeHttp for MockExportServer {
             first.bytes.push(0x55);
         }
         let next = (rest.len() > page_objs.len())
-            .then(|| rest.get(page_objs.len() - 1).map(|(a, s, _)| format!("{a}:{s}")))
+            .then(|| {
+                rest.get(page_objs.len() - 1)
+                    .map(|(a, s, _)| format!("{a}:{s}"))
+            })
             .flatten();
         Ok(Self::json(
             200,

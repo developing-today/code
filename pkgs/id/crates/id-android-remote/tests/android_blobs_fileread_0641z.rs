@@ -114,8 +114,8 @@ fn file_read_path_names_normalizes_clean_paths_and_rejects_escapes() -> Result<(
     assert_eq!(normalized, vec!["docs", "nested", "notes.md"]);
 
     let max_depth = vec!["dir"; MAX_PATH_NAMES].join("/");
-    let ok_deep = path_names(&max_depth)
-        .map_err(|code| anyhow::anyhow!("max depth should pass: {code}"))?;
+    let ok_deep =
+        path_names(&max_depth).map_err(|code| anyhow::anyhow!("max depth should pass: {code}"))?;
     assert_eq!(ok_deep.len(), MAX_PATH_NAMES);
 
     let too_deep = vec!["dir"; MAX_PATH_NAMES + 1].join("/");
@@ -169,8 +169,7 @@ fn file_read_provider_grant_revoke_cancel_and_regrant_lifecycle() -> Result<()> 
     assert_eq!(cancelled["error"], REFUSAL_REVOKED);
     assert!(provider.cancel_open().is_none());
 
-    let FileReadStep::Read(_) =
-        provider.request(&file_read_request("n3", "a.txt", 2_000), 200)
+    let FileReadStep::Read(_) = provider.request(&file_read_request("n3", "a.txt", 2_000), 200)
     else {
         bail!("expected read n3 to open");
     };
@@ -224,8 +223,7 @@ fn file_read_provider_enforces_single_inflight_size_expiry_and_error_codes() -> 
     else {
         bail!("expected r1 to open");
     };
-    let FileReadStep::Reply(busy) =
-        provider.request(&file_read_request("r2", "b.bin", 1_000), 20)
+    let FileReadStep::Reply(busy) = provider.request(&file_read_request("r2", "b.bin", 1_000), 20)
     else {
         bail!("expected busy refusal while r1 is open");
     };
@@ -242,8 +240,7 @@ fn file_read_provider_enforces_single_inflight_size_expiry_and_error_codes() -> 
     else {
         bail!("expected r3 to open");
     };
-    let Some(too_large) =
-        provider.complete("r3", Ok(vec![0_u8; MAX_FILE_READ_BYTES + 1]), 60)
+    let Some(too_large) = provider.complete("r3", Ok(vec![0_u8; MAX_FILE_READ_BYTES + 1]), 60)
     else {
         bail!("expected too_large refusal");
     };

@@ -7,10 +7,10 @@
 use id_caps::cap_class;
 use id_caps::world_caps::{
     ArgumentSchema, ArgumentType, CATALOG, CATALOG_ENTRIES, CLIENT_CATALOG_ENTRIES,
-    CLIENT_FILE_READ_MANIFEST, CLIENT_FILE_READ_NAME, CLIENT_NOTIFY_MANIFEST,
-    CLIENT_NOTIFY_NAME, CLIENT_PROVIDER_NAMESPACE, DefaultCeiling, MAX_ARGS_BYTES,
-    MAX_CLIENT_FILE_READ_BYTES, MAX_CLIENT_NOTIFY_RESPONSE_BYTES, PRODUCTION_CATALOG_ENTRIES,
-    ProviderBound, ProviderKind, ProviderSide, RequiredScope, is_sensor_cap,
+    CLIENT_FILE_READ_MANIFEST, CLIENT_FILE_READ_NAME, CLIENT_NOTIFY_MANIFEST, CLIENT_NOTIFY_NAME,
+    CLIENT_PROVIDER_NAMESPACE, DefaultCeiling, MAX_ARGS_BYTES, MAX_CLIENT_FILE_READ_BYTES,
+    MAX_CLIENT_NOTIFY_RESPONSE_BYTES, PRODUCTION_CATALOG_ENTRIES, ProviderBound, ProviderKind,
+    ProviderSide, RequiredScope, is_sensor_cap,
 };
 
 #[test]
@@ -78,7 +78,10 @@ fn production_catalog_counts_kinds_ceilings_and_platform_module_slice() {
         let entry = &PRODUCTION_CATALOG_ENTRIES[28 + offset];
         assert_eq!(entry.name, *expected_name);
         assert!(matches!(entry.kind, ProviderKind::PlatformModule));
-        assert!(matches!(entry.argument_schema, ArgumentSchema::NotApplicable));
+        assert!(matches!(
+            entry.argument_schema,
+            ArgumentSchema::NotApplicable
+        ));
         assert_eq!(
             matches!(entry.default_ceiling, DefaultCeiling::Included),
             *expected_included
@@ -200,7 +203,10 @@ fn client_catalog_manifests_namespace_bounds_schemas_and_assembly() {
     assert!(matches!(file_read.kind, ProviderKind::Request));
     assert!(matches!(file_read.side, ProviderSide::Client));
     assert!(matches!(file_read.required_scope, RequiredScope::Join));
-    assert!(matches!(file_read.default_ceiling, DefaultCeiling::Excluded));
+    assert!(matches!(
+        file_read.default_ceiling,
+        DefaultCeiling::Excluded
+    ));
     assert_eq!(file_read.class, cap_class::CLASS_FS_READ_SELECTED);
     assert!(file_read.side_contract_violation().is_none());
     match file_read.argument_schema {
@@ -273,6 +279,9 @@ fn client_catalog_manifests_namespace_bounds_schemas_and_assembly() {
     #[cfg(feature = "test-provider")]
     {
         assert_eq!(CATALOG_ENTRIES.len(), 93);
-        assert_eq!(CATALOG_ENTRIES[103].name, id_caps::world_caps::TEST_PROVIDER_NAME);
+        assert_eq!(
+            CATALOG_ENTRIES[103].name,
+            id_caps::world_caps::TEST_PROVIDER_NAME
+        );
     }
 }

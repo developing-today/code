@@ -3,16 +3,26 @@
 // Keeping these paths on https://<PUBLIC_HOST> preserves __Host-pm_session
 // cookies, Origin checks, and full-screen Android TWA navigation.
 
-const FORWARDED_REQUEST_HEADERS = ["content-type", "origin", "x-pm-mcpx-admin", "accept", "user-agent"] as const;
+const FORWARDED_REQUEST_HEADERS = [
+  "content-type",
+  "origin",
+  "x-pm-mcpx-admin",
+  "sec-fetch-site",
+  "accept",
+  "user-agent",
+] as const;
 
-const BODY_METHODS = new Set(["POST", "PATCH", "DELETE"]);
+const BODY_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 function allowedMethodsForPath(path: string): readonly string[] | null {
   if (path === "/settings/mcpx-clients" || path === "/agent-credentials") {
     return ["GET", "HEAD"];
   }
   if (path === "/api/mcpx/clients" || path.startsWith("/api/mcpx/clients/")) {
-    return ["GET", "POST", "PATCH", "DELETE"];
+    return ["GET", "POST", "PUT", "PATCH", "DELETE"];
+  }
+  if (path === "/api/mcpx/oidc/grants") {
+    return ["GET", "PUT", "DELETE"];
   }
   if (path === "/api/mcpx/bootstrap/mint") {
     return ["POST"];

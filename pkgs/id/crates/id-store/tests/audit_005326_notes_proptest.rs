@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use id_core::waiting::AuthorKey;
 use id_store::documents::DocumentRef;
 use id_store::notes::{
-    AppliedNote, CREATE_KIND, MAX_PARENTS, NoteAccess, NoteError, NoteFoldError, NoteGrant,
-    NoteOp, NotePrincipal, NoteRole, REVISE_KIND, SET_ACCESS_KIND, check_note_op, fold_notes,
+    AppliedNote, CREATE_KIND, MAX_PARENTS, NoteAccess, NoteError, NoteFoldError, NoteGrant, NoteOp,
+    NotePrincipal, NoteRole, REVISE_KIND, SET_ACCESS_KIND, check_note_op, fold_notes,
     mint_policy_event_id,
 };
 use p2panda_core::Hash;

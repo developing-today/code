@@ -129,6 +129,7 @@ The label census and source archive were read independently. Latest issue-commen
 [media]: https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/crates/id-store/src/media.rs
 [blob]: https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/crates/id-worlds/src/blob_gate.rs
 [attach]: https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/doc/knowledge-layer-attachments-media-5844.md
+
 ## Current-main status and living-spec pointers
 
 The survey above preserves the November 23, 2026 baseline at `4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a`. Against current `main`:
@@ -136,3 +137,12 @@ The survey above preserves the November 23, 2026 baseline at `4cfceaa8afc08cf2ce
 - **Media bounds and streaming ceiling**: [`pkgs/id/crates/id-store/src/media.rs`](../../crates/id-store/src/media.rs) enforces `MAX_MEDIA_BYTES` (`256 * 1024 * 1024`, 256 MiB), `GC_GRACE_MS` (30 days in milliseconds), `MAX_STREAM_FRAME_BYTES` (`64 * 1024`, 64 KiB), and a cumulative stream `ceiling` defaulting to `MAX_MEDIA_BYTES` (with `.with_ceiling(...)` clamping so callers can only tighten it).
 - **Verified in-tree lifecycle modules**: [`keyset.rs`](../../crates/id-directory/src/keyset.rs), [`backup.rs`](../../src/backup.rs), [`recovery.rs`](../../crates/id-directory/src/recovery.rs), [`directory_auth.rs`](../../crates/id-directory/src/directory_auth.rs), [`blob_gate.rs`](../../crates/id-worlds/src/blob_gate.rs), and [`scripts/diagnostic_envelope.py`](../../../../scripts/diagnostic_envelope.py) remain at their referenced paths.
 - **Canonical living specifications**: Verify capability grants against [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), guest ABI contracts against [`ABI.md`](../../examples/roc-world/ABI.md), schedule ownership in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md), and nightly CI coverage in [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml).
+
+## Host ABI & Capability Boundary
+
+Guest apps participating in the identity, permission, update, and content lifecycles above target three living Roc host ABI contracts:
+
+- **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](../../examples/roc-world/ABI.md), [`host.zig`](../../examples/roc-world/host/src/host.zig), and [`sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../../examples/roc-web-wasm/ABI.md) and [`host.zig`](../../examples/roc-web-wasm/host/src/host.zig).
+- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
