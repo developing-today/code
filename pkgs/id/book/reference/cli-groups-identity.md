@@ -1586,7 +1586,7 @@ id petname list --file <PATH> --owner <ACCOUNT> [--json]
 
 ## `moderation`
 
-Signs, inspects and resolves `id.label/1` moderation labels from local files (#21550). A label is a labeler's signed, advisory statement about one `id://` object, such as `spam` or `!hide`. Each user decides which labelers to follow and what each value means to them. These commands read and write only the files they are given: nothing is published, sent to peers, hidden or deleted.
+Signs, inspects and resolves `id.label/1` moderation labels from local files ([`cli/moderation.rs`](../../crates/id-cli/src/cli/moderation.rs), #21550). A label is a labeler's signed, advisory statement about one `id://` object, such as `spam` or `!hide`. Each user decides which labelers to follow and what each value means to them. These commands read and write only the files they are given: nothing is published, sent to peers, hidden or deleted.
 
 ```
 id moderation sign --key <PATH> --target <URI> --value <VALUE> --out <PATH> [--hash <HEX>] [--retract] [--reason <CATEGORY>] [--created <SECS>] [--expires <SECS>]
@@ -1606,3 +1606,10 @@ The subscriptions file is JSON. Each action is one of `allow`, `warn`, `collapse
   }
 }
 ```
+## Canonical living specifications and CI
+
+- **Groups & identity CLI sources:** [`cli/groups.rs`](../../crates/id-cli/src/cli/groups.rs) (7 `GroupCommand` variants), [`cli/claim.rs`](../../crates/id-cli/src/cli/claim.rs) (6 `ClaimCommand` variants), [`cli/doc.rs`](../../crates/id-cli/src/cli/doc.rs) (5 `DocCommand` variants), [`cli/talk.rs`](../../crates/id-cli/src/cli/talk.rs), [`cli/writer_sets.rs`](../../crates/id-cli/src/cli/writer_sets.rs), [`cli/hosted.rs`](../../crates/id-cli/src/cli/hosted.rs), [`cli/login.rs`](../../crates/id-cli/src/cli/login.rs), [`cli/setup.rs`](../../crates/id-cli/src/cli/setup.rs), [`cli/petname.rs`](../../crates/id-cli/src/cli/petname.rs), and [`cli/moderation.rs`](../../crates/id-cli/src/cli/moderation.rs).
+- **Wants and capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) specifies guest capability `wants` declarations, ceilings, and provider side-contracts paired with identity and group delegation.
+- **Host ABI:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary for worlds consuming group memberships, claims, and signed identity envelopes.
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC, plus `workflow_dispatch`) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `17 7 * * *` UTC, plus `workflow_dispatch`).
+- **Patch-series exchange:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs how doc and code patch series are produced, audited, and exchanged.
