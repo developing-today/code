@@ -8027,22 +8027,22 @@
       "ext": ".gblorb"
     },
     {
-      "cartridgeId": "glulx/the-archive-public",
+      "cartridgeId": "glulx/the-archive-inform-source",
       "systemId": "glulx",
-      "title": "the archive public",
+      "title": "Source",
       "author": "statico",
       "spdx": "MIT",
       "licenseFile": "LICENSE",
       "licenseState": "declared",
       "upstreamRevision": "1767861234bdc6fa029863777017fbc337c227b8",
-      "upstreamUrl": "https://github.com/statico/the-archive-public/blob/1767861234bdc6fa029863777017fbc337c227b8/output.ulx",
+      "upstreamUrl": "https://github.com/statico/the-archive-public/blob/1767861234bdc6fa029863777017fbc337c227b8/the-archive.inform/Source/story.ni",
       "vendorRevision": "1767861234bdc6fa029863777017fbc337c227b8",
-      "vendorUrl": "https://github.com/developing-today-vendored/the-archive-public/blob/1767861234bdc6fa029863777017fbc337c227b8/output.ulx",
+      "vendorUrl": "https://github.com/developing-today-vendored/the-archive-public/blob/1767861234bdc6fa029863777017fbc337c227b8/the-archive.inform/Source/story.ni",
       "mirrored": false,
       "sourceId": "glulx-the-archive",
-      "sha256": "f0b943a148b409b27a1836d7c8d88383afee484c3d95030ed8527334934ac362",
-      "relPath": "output.ulx",
-      "ext": ".ulx"
+      "sha256": "b963204b5fcb25477ee107024287171dca3207a41a8a16dcd18c6bedf355cbeb",
+      "relPath": "the-archive.inform/Source/story.ni",
+      "ext": ".ni"
     },
     {
       "cartridgeId": "glulx/zifmia-sampler",
