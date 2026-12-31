@@ -30,7 +30,14 @@ export interface FleetHostedEnv {
   FLEET_HOSTED?: Fetcher;
 }
 
-export const FLEET_SCOPES = ["fleet:read", "fleet:queue", "fleet:test", "fleet:pr:write", "fleet:pr:merge"] as const;
+export const FLEET_SCOPES = [
+  "fleet:read",
+  "fleet:queue",
+  "fleet:test",
+  "fleet:issue:write",
+  "fleet:pr:write",
+  "fleet:pr:merge",
+] as const;
 
 export type FleetScope = (typeof FLEET_SCOPES)[number];
 
@@ -42,16 +49,31 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "fleet.repo.pulls.list": "fleet:read",
   "fleet.repo.pulls.get": "fleet:read",
   "fleet.repo.pulls.diff": "fleet:read",
+  "fleet.repo.pulls.comments.list": "fleet:read",
+  "fleet.repo.pulls.reviews.list": "fleet:read",
+  "fleet.repo.checks.list": "fleet:read",
   "fleet.repo.issues.get": "fleet:read",
   "fleet.repo.issues.list": "fleet:read",
+  "fleet.repo.issues.comments.list": "fleet:read",
+  "fleet.repo.issues.graph": "fleet:read",
+  "fleet.repo.commits.list": "fleet:read",
+  "fleet.repo.commits.get": "fleet:read",
+  "fleet.repo.file.get": "fleet:read",
   "fleet.queue.enqueue": "fleet:queue",
+  "fleet.queue.claim": "fleet:queue",
+  "fleet.queue.status": "fleet:queue",
   "fleet.queue.readback": "fleet:queue",
   "fleet.test.dispatch": "fleet:test",
   "fleet.test.status": "fleet:test",
   "fleet.test.logs": "fleet:test",
+  "fleet.test.artifacts.list": "fleet:test",
+  "fleet.issue.create": "fleet:issue:write",
+  "fleet.issue.update": "fleet:issue:write",
+  "fleet.issue.comment": "fleet:issue:write",
   "fleet.pr.create": "fleet:pr:write",
   "fleet.pr.update": "fleet:pr:write",
   "fleet.pr.comment": "fleet:pr:write",
+  "fleet.pr.review": "fleet:pr:write",
   "fleet.pr.merge": "fleet:pr:merge",
 };
 

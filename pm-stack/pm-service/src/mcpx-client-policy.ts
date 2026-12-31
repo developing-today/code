@@ -4,6 +4,7 @@
  * OAuth clients nor stored policy can invent upstream tools or parameters.
  */
 export type Scalar = null | boolean | number | string;
+export type JsonValue = Scalar | JsonValue[] | { [key: string]: JsonValue };
 export interface CatalogTool {
   scopes: readonly string[];
   params: readonly string[];
@@ -26,7 +27,7 @@ export interface Policy {
   aliases: ReadonlyMap<string, Alias>;
 }
 export type Routed =
-  | { ok: true; tool: string; alias: string; args: Record<string, Scalar> }
+  | { ok: true; tool: string; alias: string; args: Record<string, JsonValue> }
   | { ok: false; reason: "not_allowed" | "invalid_arguments" };
 
 const id = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/;
@@ -37,6 +38,19 @@ const scalar = (v: unknown): v is Scalar =>
   typeof v === "boolean" ||
   (typeof v === "number" && Number.isFinite(v)) ||
   (typeof v === "string" && v.length <= 2048);
+function isBoundedJsonValue(v: unknown, depth = 0): v is JsonValue {
+  if (scalar(v)) return true;
+  if (depth >= 4) return false;
+  if (Array.isArray(v)) {
+    if (v.length > 32) return false;
+    return v.every((item) => isBoundedJsonValue(item, depth + 1));
+  }
+  const obj = record(v);
+  if (!obj) return false;
+  const keys = Object.keys(obj);
+  if (keys.length > 32) return false;
+  return keys.every((key) => !unsafe.has(key) && isBoundedJsonValue(obj[key], depth + 1));
+}
 function record(v: unknown): Record<string, unknown> | null {
   if (!v || typeof v !== "object" || Array.isArray(v)) return null;
   const prototype = Object.getPrototypeOf(v);
@@ -153,11 +167,15 @@ export function routeMcpxAlias(
   const invalid = { ok: false, reason: "invalid_arguments" } as const;
   const input = args === undefined ? {} : record(args);
   if (!input || Object.keys(input).length > 24) return invalid;
-  const result: Record<string, Scalar> = Object.create(null);
+  const result: Record<string, JsonValue> = Object.create(null);
   for (const [key, value] of Object.entries(input)) {
     const rule = alias.rules.get(key);
-    if (!rule || rule.kind === "fixed" || !scalar(value) || (rule.kind === "one_of" && !rule.values.includes(value)))
+    if (!rule || rule.kind === "fixed") return invalid;
+    if (rule.kind === "forward") {
+      if (!isBoundedJsonValue(value)) return invalid;
+    } else if (!scalar(value) || (rule.kind === "one_of" && !rule.values.includes(value))) {
       return invalid;
+    }
     result[key] = value;
   }
   for (const [key, rule] of alias.rules) {

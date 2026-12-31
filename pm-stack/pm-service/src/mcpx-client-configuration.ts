@@ -14,10 +14,13 @@ export interface McpxPmConfiguration {
   PM_MCPX_OWNER_BINDING?: string;
   PM_MCPX_OWNER_SUB?: string;
 }
-// Start with a small read-only catalogue. Managed token dispatch must re-check
-// the canonical tool schema and underlying Fleet repo authorization separately.
+// Server-owned catalogue of all hosted tools across Launchpad, ID, and Fleet.
+// Managed token dispatch re-checks the canonical tool schema and underlying
+// provider authorization separately; callers can only use owner-approved aliases.
 export const MCPX_ADMIN_CATALOG: Catalog = new Map([
   ["launchpad.catalog.search", { scopes: ["launchpad:catalog:read"], params: ["query", "limit"], required: [] }],
+  ["id.nav", { scopes: ["id:nav:read"], params: ["op", "id", "target", "limit", "max_depth"], required: ["op", "id"] }],
+  ["fleet.enrollment.status", { scopes: ["fleet:read"], params: ["repo"], required: [] }],
   [
     "fleet.repo.branches.list",
     { scopes: ["fleet:read"], params: ["repo", "page", "per_page", "limit"], required: ["repo"] },
@@ -25,6 +28,135 @@ export const MCPX_ADMIN_CATALOG: Catalog = new Map([
   [
     "fleet.repo.pulls.list",
     { scopes: ["fleet:read"], params: ["repo", "state", "page", "per_page", "limit"], required: ["repo"] },
+  ],
+  ["fleet.repo.pulls.get", { scopes: ["fleet:read"], params: ["repo", "number"], required: ["repo", "number"] }],
+  ["fleet.repo.pulls.diff", { scopes: ["fleet:read"], params: ["repo", "number"], required: ["repo", "number"] }],
+  [
+    "fleet.repo.pulls.comments.list",
+    { scopes: ["fleet:read"], params: ["repo", "number", "page", "per_page", "limit"], required: ["repo", "number"] },
+  ],
+  [
+    "fleet.repo.pulls.reviews.list",
+    { scopes: ["fleet:read"], params: ["repo", "number", "page", "per_page", "limit"], required: ["repo", "number"] },
+  ],
+  [
+    "fleet.repo.checks.list",
+    { scopes: ["fleet:read"], params: ["repo", "ref", "page", "per_page", "limit"], required: ["repo", "ref"] },
+  ],
+  [
+    "fleet.repo.issues.list",
+    { scopes: ["fleet:read"], params: ["repo", "state", "page", "per_page", "limit"], required: ["repo"] },
+  ],
+  ["fleet.repo.issues.get", { scopes: ["fleet:read"], params: ["repo", "number"], required: ["repo", "number"] }],
+  [
+    "fleet.repo.issues.comments.list",
+    { scopes: ["fleet:read"], params: ["repo", "number", "page", "per_page", "limit"], required: ["repo", "number"] },
+  ],
+  ["fleet.repo.issues.graph", { scopes: ["fleet:read"], params: ["repo", "number"], required: ["repo", "number"] }],
+  [
+    "fleet.repo.commits.list",
+    { scopes: ["fleet:read"], params: ["repo", "sha", "path", "page", "per_page", "limit"], required: ["repo"] },
+  ],
+  ["fleet.repo.commits.get", { scopes: ["fleet:read"], params: ["repo", "ref"], required: ["repo", "ref"] }],
+  [
+    "fleet.repo.file.get",
+    { scopes: ["fleet:read"], params: ["repo", "path", "ref", "max_bytes"], required: ["repo", "path"] },
+  ],
+  [
+    "fleet.queue.enqueue",
+    {
+      scopes: ["fleet:queue"],
+      params: ["repo", "queue", "packet", "dry_run", "platform", "metadata"],
+      required: ["repo", "queue", "packet"],
+    },
+  ],
+  [
+    "fleet.queue.claim",
+    {
+      scopes: ["fleet:queue"],
+      params: ["repo", "worker", "lane", "queue", "task_id", "filter", "lease_seconds", "count"],
+      required: ["repo"],
+    },
+  ],
+  ["fleet.queue.status", { scopes: ["fleet:queue"], params: ["repo", "queue", "task_id"], required: [] }],
+  ["fleet.queue.readback", { scopes: ["fleet:queue"], params: ["repo", "task_id", "queue", "state"], required: [] }],
+  [
+    "fleet.test.dispatch",
+    {
+      scopes: ["fleet:test"],
+      params: ["repo", "profile", "workflow_id", "ref", "inputs", "poll_for_run_ms", "poll_interval_ms"],
+      required: ["repo", "ref"],
+    },
+  ],
+  ["fleet.test.status", { scopes: ["fleet:test"], params: ["repo", "run_id"], required: ["repo", "run_id"] }],
+  ["fleet.test.logs", { scopes: ["fleet:test"], params: ["repo", "run_id"], required: ["repo", "run_id"] }],
+  [
+    "fleet.test.artifacts.list",
+    { scopes: ["fleet:test"], params: ["repo", "run_id", "page", "per_page", "limit"], required: ["repo", "run_id"] },
+  ],
+  [
+    "fleet.issue.create",
+    {
+      scopes: ["fleet:issue:write"],
+      params: ["repo", "title", "body", "labels", "idempotency_key"],
+      required: ["repo", "title"],
+    },
+  ],
+  [
+    "fleet.issue.update",
+    {
+      scopes: ["fleet:issue:write"],
+      params: ["repo", "number", "title", "body", "state", "state_reason", "labels", "expected_state", "idempotency_key"],
+      required: ["repo", "number"],
+    },
+  ],
+  [
+    "fleet.issue.comment",
+    {
+      scopes: ["fleet:issue:write"],
+      params: ["repo", "number", "body", "idempotency_key"],
+      required: ["repo", "number", "body"],
+    },
+  ],
+  [
+    "fleet.pr.create",
+    {
+      scopes: ["fleet:pr:write"],
+      params: ["repo", "title", "body", "head", "base", "draft", "idempotency_key"],
+      required: ["repo", "title", "body", "head", "base"],
+    },
+  ],
+  [
+    "fleet.pr.update",
+    {
+      scopes: ["fleet:pr:write"],
+      params: ["repo", "number", "title", "body", "state", "idempotency_key"],
+      required: ["repo", "number"],
+    },
+  ],
+  [
+    "fleet.pr.comment",
+    {
+      scopes: ["fleet:pr:write"],
+      params: ["repo", "number", "body", "idempotency_key"],
+      required: ["repo", "number", "body"],
+    },
+  ],
+  [
+    "fleet.pr.review",
+    {
+      scopes: ["fleet:pr:write"],
+      params: ["repo", "number", "expected_head_sha", "event", "body", "idempotency_key"],
+      required: ["repo", "number", "expected_head_sha", "event"],
+    },
+  ],
+  [
+    "fleet.pr.merge",
+    {
+      scopes: ["fleet:pr:merge"],
+      params: ["repo", "number", "expected_head_sha", "merge_method", "commit_title", "idempotency_key"],
+      required: ["repo", "number", "expected_head_sha"],
+    },
   ],
 ]);
 export const PM_MCPX_ORIGIN = "https://pm.security.cab";

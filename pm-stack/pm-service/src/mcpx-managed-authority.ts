@@ -5,7 +5,7 @@
 import { digestSecret } from "./agent-credentials.ts";
 import type { BrowserOAuthD1Database, BrowserOAuthD1Statement } from "./browser-oauth-storage.ts";
 import { MCPX_RESOURCE, type ManagedGrant, type McpxClientRegistry } from "./mcpx-client-registry.ts";
-import { routeMcpxAlias, visibleMcpxAliases, type Catalog, type Scalar } from "./mcpx-client-policy.ts";
+import { routeMcpxAlias, visibleMcpxAliases, type Catalog, type JsonValue } from "./mcpx-client-policy.ts";
 
 const CLIENT = /^mcpx_[a-f0-9]{32}$/;
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
@@ -166,7 +166,7 @@ export class McpxManagedAuthority {
     resource: unknown,
     name: unknown,
     args: unknown,
-  ): Promise<Deny | { ok: true; alias: string; tool: string; args: Record<string, Scalar> }> {
+  ): Promise<Deny | { ok: true; alias: string; tool: string; args: Record<string, JsonValue> }> {
     try {
       const authorized = await this.resolveToken(raw, resource);
       if (!authorized) return { ok: false, reason: "invalid_token" };
