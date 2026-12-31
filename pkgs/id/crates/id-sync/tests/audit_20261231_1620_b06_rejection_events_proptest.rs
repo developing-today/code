@@ -86,8 +86,8 @@ proptest! {
 
         prop_assert_eq!(gate.log().len(), 4);
         prop_assert_eq!(gate.log().verify_chain(), Ok(()));
-        prop_assert_eq!(gate.log().events()[0].key_status, KeyStatus::BoundTo("alice".to_owned()));
-        prop_assert_eq!(gate.log().events()[2].key_status, KeyStatus::Unbound);
+        prop_assert_eq!(&gate.log().events()[0].key_status, &KeyStatus::BoundTo("alice".to_owned()));
+        prop_assert_eq!(&gate.log().events()[2].key_status, &KeyStatus::Unbound);
         for ev in gate.log().events() {
             prop_assert_eq!(ev.visibility, Visibility::LocalOnly);
             prop_assert_eq!(ev.policy_digest, gate.policy_digest());
@@ -214,7 +214,8 @@ proptest! {
 
         // Both recorded locally; only seq 0 was exported.
         prop_assert_eq!(gate.log().len(), 2);
-        prop_assert_eq!(exported.lock().unwrap().as_slice(), &[0u64]);
+        let exported_guard = exported.lock().unwrap();
+        prop_assert_eq!(exported_guard.as_slice(), &[0u64]);
     }
 
     /// `RejectionLog::snapshot`, `counts_by_path`, `counts_by_scope`, `events_since`,
@@ -269,10 +270,12 @@ proptest! {
         prop_assert_eq!(snap.first_observed_at, Some(now));
         prop_assert_eq!(snap.last_observed_at, Some(now + 5));
         prop_assert_eq!(snap.counts_by_class.len(), REASON_CLASSES.len());
-        prop_assert_eq!(gate.log().counts_by_path().get("local"), Some(&1));
-        prop_assert_eq!(gate.log().counts_by_path().get("hosted"), Some(&1));
-        prop_assert_eq!(gate.log().counts_by_scope().get("scope-a"), Some(&1));
-        prop_assert_eq!(gate.log().counts_by_scope().get("scope-b"), Some(&1));
+        let counts_by_path = gate.log().counts_by_path();
+        let counts_by_scope = gate.log().counts_by_scope();
+        prop_assert_eq!(counts_by_path.get("local"), Some(&1));
+        prop_assert_eq!(counts_by_path.get("hosted"), Some(&1));
+        prop_assert_eq!(counts_by_scope.get("scope-a"), Some(&1));
+        prop_assert_eq!(counts_by_scope.get("scope-b"), Some(&1));
         prop_assert_eq!(gate.log().events_since(0).len(), 2);
         prop_assert_eq!(gate.log().events_since(1).len(), 1);
         prop_assert!(gate.log().events_since(2).is_empty());

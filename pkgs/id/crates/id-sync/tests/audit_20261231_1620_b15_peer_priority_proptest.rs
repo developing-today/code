@@ -202,7 +202,7 @@ proptest! {
 
         let outcome = search.outcome();
         prop_assert_eq!(outcome.stopped, Some(StopReason::LimitReached));
-        prop_assert_eq!(outcome.not_asked, vec!["peer-2".to_owned()]);
+        prop_assert_eq!(&outcome.not_asked, &vec!["peer-2".to_owned()]);
         prop_assert!(outcome.has_gaps());
         prop_assert_eq!(
             outcome.results.get(&r1),
@@ -241,15 +241,15 @@ proptest! {
             prop_assert_eq!(search.next(deadline), Ok(Next::Stop(StopReason::Deadline)));
             let outcome = search.outcome();
             prop_assert!(outcome.local_not_found);
-            prop_assert_eq!(outcome.absent_at, vec!["peer-1".to_owned()]);
-            prop_assert_eq!(outcome.failed_at, vec!["peer-2".to_owned()]);
+            prop_assert_eq!(&outcome.absent_at, &vec!["peer-1".to_owned()]);
+            prop_assert_eq!(&outcome.failed_at, &vec!["peer-2".to_owned()]);
             prop_assert!(outcome.pending.is_none());
             prop_assert!(outcome.has_gaps());
         } else {
             prop_assert_eq!(search.record_remote("peer-2", Answer::NotFound), Ok(()));
             prop_assert_eq!(search.next(now + 2), Ok(Next::Stop(StopReason::Exhausted)));
             let outcome = search.outcome();
-            prop_assert_eq!(outcome.absent_at, vec!["peer-1".to_owned(), "peer-2".to_owned()]);
+            prop_assert_eq!(&outcome.absent_at, &vec!["peer-1".to_owned(), "peer-2".to_owned()]);
             prop_assert!(outcome.failed_at.is_empty());
             prop_assert!(outcome.not_asked.is_empty());
             prop_assert!(!outcome.has_gaps());
