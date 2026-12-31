@@ -129,7 +129,8 @@ proptest! {
             .collect();
         prop_assert_eq!(&view.worlds, &expected_worlds);
 
-        let expected_ids: Vec<String> = expected_worlds.iter().map(|w| w.world_id.clone()).collect();
+        let expected_ids: Vec<String> =
+            expected_worlds.iter().map(|w| w.world_id.clone()).collect();
         prop_assert_eq!(served_world_ids(&dashboard, &opted_out), expected_ids);
 
         let mut exp_ji = 0_u64;
@@ -218,8 +219,16 @@ proptest! {
         let res = serve(&dashboard, Some(&caller), &opted_out);
         let world_res = serve_world(&dashboard, Some(&caller), &opted_out, "w-one");
         if role != EndpointRole::Author {
-            prop_assert!(matches!(res, Err(EndpointError::WrongRole { role: r }) if r == role));
-            prop_assert!(matches!(world_res, Err(EndpointError::WrongRole { role: r }) if r == role));
+            // Explicit messages: prop_assert! stringifies a bare condition into
+            // a format string, where the struct-variant braces do not parse.
+            prop_assert!(
+                matches!(res, Err(EndpointError::WrongRole { role: r }) if r == role),
+                "expected WrongRole carrying the presented role"
+            );
+            prop_assert!(
+                matches!(world_res, Err(EndpointError::WrongRole { role: r }) if r == role),
+                "expected WrongRole carrying the presented role"
+            );
         } else if other != owner {
             prop_assert!(matches!(res, Err(EndpointError::NotAuthor)));
             prop_assert!(matches!(world_res, Err(EndpointError::NotAuthor)));
@@ -347,8 +356,7 @@ fn boundary_all_worlds_opted_out_yields_zero_totals_and_empty_served_ids() {
         ],
     );
     let Ok(mut opted_out) = OptOutList::new(&author) else {
-        assert_eq!("valid OptOutList", "failed");
-        return;
+        unreachable!("valid author key must construct OptOutList");
     };
     opted_out.opt_out("w-a");
     opted_out.opt_out("w-b");
@@ -358,8 +366,7 @@ fn boundary_all_worlds_opted_out_yields_zero_totals_and_empty_served_ids() {
         role: EndpointRole::Author,
     };
     let Ok(view) = serve(&dashboard, Some(&caller), &opted_out) else {
-        assert_eq!("serve ok", "err");
-        return;
+        unreachable!("authorized author serve must succeed");
     };
     assert!(view.worlds.is_empty());
     assert_eq!(view.totals, DashboardTotals::default());
@@ -385,8 +392,7 @@ fn boundary_uppercase_hex_author_rejected_and_role_snake_case_serde() {
     let lower = "ab".repeat(32);
     let dashboard = make_dashboard(lower.clone(), 1, Vec::new());
     let Ok(opted_out) = OptOutList::new(&lower) else {
-        assert_eq!("valid OptOutList", "failed");
-        return;
+        unreachable!("valid author key must construct OptOutList");
     };
     let upper_caller = CallerAuth {
         author: upper,

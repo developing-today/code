@@ -9,7 +9,7 @@ use id_worlds::world_blob_authorization::{
 };
 use id_worlds::world_caller_context::{VerifiedWorldCaller, WorldCallerJurisdiction};
 use id_worlds::world_hub::{HubLimits, OpenFuture, WorldHub, WorldOpener};
-use id_worlds::world_session::WorldService;
+use id_worlds::world_session::{WorldService, encode_hex};
 use proptest::prelude::*;
 
 struct TestOpener {
@@ -56,6 +56,7 @@ fn jurisdiction_strategy() -> impl Strategy<Value = WorldCallerJurisdiction> {
 
 fn slug_strategy() -> impl Strategy<Value = String> {
     proptest::string::string_regex("[a-z][a-z0-9_-]{1,14}")
+        .map(|strategy| strategy.boxed())
         .unwrap_or_else(|_| Just("world-a".to_owned()).boxed())
 }
 
@@ -82,7 +83,7 @@ fn make_fixture(
     Ok((hub, opener, world))
 }
 
-fn run_async<F: std::future::Future<Output = Result<(), TestCaseError>>>(
+fn run_async<F: Future<Output = Result<(), TestCaseError>>>(
     fut: F,
 ) -> Result<(), TestCaseError> {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -105,8 +106,9 @@ proptest! {
         run_async(async {
             let (hub_assigned, opener_assigned, _w1) =
                 make_fixture(Some(jurisdiction.as_str()), &world_id, &alias)?;
-            let cap = JoinCapability::from_bytes(cap_raw);
-            let res_missing = resolve_world_blob_authorization(&hub_assigned, None, &alias, cap).await;
+            let cap = JoinCapability::from_wire(encode_hex(&cap_raw));
+            let res_missing =
+                resolve_world_blob_authorization(&hub_assigned, None, &alias, cap.clone()).await;
             prop_assert_eq!(res_missing, Err(WorldBlobAccessDenied));
             prop_assert_eq!(opener_assigned.creates.load(Ordering::SeqCst), 0);
 
@@ -145,7 +147,7 @@ proptest! {
                 &hub,
                 Some(&caller),
                 &alias,
-                issued.capability,
+                issued.1,
             )
             .await;
             prop_assert_eq!(res, Err(WorldBlobAccessDenied));
@@ -177,14 +179,14 @@ proptest! {
                 &hub,
                 Some(&caller),
                 &alias,
-                issued.capability,
+                issued.1,
             )
             .await
             .map_err(|err| TestCaseError::fail(format!("expected Ok, got {err}")))?;
 
             prop_assert_eq!(auth.world_id(), world_id.as_str());
             prop_assert_eq!(auth.jurisdiction(), jurisdiction);
-            prop_assert_eq!(auth.participant_id(), issued.participant_id);
+            prop_assert_eq!(auth.participant_id(), issued.0.id);
             prop_assert_eq!(opener.creates.load(Ordering::SeqCst), 0);
             Ok(())
         })?;
@@ -213,7 +215,7 @@ proptest! {
                 &hub,
                 Some(&caller),
                 &missing_name,
-                issued.capability,
+                issued.1,
             )
             .await;
             prop_assert_eq!(res, Err(WorldBlobAccessDenied));
