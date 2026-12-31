@@ -51,6 +51,7 @@ label.check-card:hover{border-color:var(--accent)}
 .tool-card{border:1px solid var(--line);border-radius:8px;padding:.7rem .8rem;background:var(--bg);margin-bottom:.55rem}
 .tool-fields{margin-top:.55rem;padding-top:.55rem;border-top:1px dashed var(--line)}
 .banner{padding:.65rem .85rem;border-radius:8px;border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);margin-bottom:.85rem}
+.warn-banner{padding:.5rem .7rem;border-radius:8px;border:1px solid var(--warn);background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn);margin:.35rem 0 0;font-size:.86rem}
 .review-box{border:1px solid var(--line);border-radius:8px;padding:.8rem;background:var(--bg);margin:.75rem 0}
 .custom-row{display:flex;gap:.45rem;align-items:center;max-width:28rem;margin:.4rem 0}
 .custom-row input{margin:0}
@@ -127,6 +128,7 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
           <option value="pr_write">Issues &amp; PRs (create, comment, review, merge)</option>
           <option value="queue_test">Fleet queue &amp; tests (enqueue, status, dispatch)</option>
           <option value="id_nav">ID graph navigation (read-only)</option>
+          <option value="bridge">Laptop Bridge &amp; Desktop Commander</option>
         </select>
       </div>
     </div>
@@ -140,8 +142,8 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
     </div>
     <div id="policy-custom-pills" class="badges"></div>
 
-    <h3 style="margin-top:1rem">2. Select allowed tools &amp; parameter rules</h3>
-    <p class="quiet">Enable only the tools this client should call. Selecting a tool automatically adds its required scope.</p>
+    <h3 style="margin-top:1rem">2. Review or customize allowed tools</h3>
+    <p class="quiet">Checking a scope in Step 1 automatically enables its tools here — expand or uncheck any tool below to narrow access.</p>
     <div id="tool-builder"></div>
 
     <div class="review-box" aria-live="polite">
@@ -160,8 +162,9 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
 
     <div class="grid" style="margin-top:.75rem;align-items:end">
       <div>
-        <label for="expiry" id="expiry-label"><strong>Expires in days (1–30)</strong></label>
-        <input id="expiry" type="number" min="1" max="30" value="7" required>
+        <label for="expiry" id="expiry-label"><strong>Expires in days (1–365)</strong></label>
+        <input id="expiry" type="number" min="1" max="365" value="7" required>
+        <p id="expiry-warn" class="warn-banner" role="alert" hidden>Warning: lifetimes over 30 days increase exposure if a secret leaks. You can keep a shorter lifetime and use Renew later without updating existing connections.</p>
       </div>
       <div class="row" style="padding-bottom:.6rem">
         <button type="submit" id="save" class="primary">Create client</button>
@@ -268,6 +271,7 @@ const PRIVATE_SCOPES = [
   { id: "fleet:pr:merge", desc: "Merge authorized pull requests with expected_head_sha guard" },
   { id: "launchpad:catalog:read", desc: "Search the Launchpad app catalog" },
   { id: "id:nav:read", desc: "Read ID graph navigation endpoints" },
+  { id: "mcpx", desc: "Access the laptop MCPX bridge & connected Desktop Commander targets" },
 ];
 const ALL_MCPX_SCOPES = [
   { id: "fleet:read", desc: "Read repos, branches, PRs, issues, commits, files, checks" },
@@ -313,6 +317,12 @@ const CATALOG_TOOLS = [
   { tool: "fleet.repo.commits.list", label: "List commits", scope: "fleet:read", defaultAlias: "commits_list", kind: "generic", params: ["repo", "sha", "path", "page", "per_page", "limit"], hasRepo: true },
   { tool: "fleet.repo.commits.get", label: "Get commit", scope: "fleet:read", defaultAlias: "commit_get", kind: "generic", params: ["repo", "ref"], hasRepo: true },
   { tool: "fleet.repo.file.get", label: "Read repository file", scope: "fleet:read", defaultAlias: "file_get", kind: "generic", params: ["repo", "path", "ref", "max_bytes"], hasRepo: true },
+  { tool: "fleet.repo.branch.create", label: "Create feature branch", scope: "fleet:pr:write", defaultAlias: "branch_create", kind: "generic", params: ["repo", "branch", "from_sha", "idempotency_key"], hasRepo: true },
+  { tool: "fleet.repo.file.put", label: "Push file to feature branch", scope: "fleet:pr:write", defaultAlias: "file_put", kind: "generic", params: ["repo", "path", "branch", "message", "content", "sha", "idempotency_key"], hasRepo: true },
+  { tool: "fleet.repo.commit.create", label: "Push multi-file commit to branch", scope: "fleet:pr:write", defaultAlias: "commit_create", kind: "generic", params: ["repo", "branch", "message", "files", "expected_head_sha", "idempotency_key"], hasRepo: true },
+  { tool: "fleet.repo.branch.delete", label: "Delete feature branch", scope: "fleet:pr:write", defaultAlias: "branch_delete", kind: "generic", params: ["repo", "branch", "idempotency_key"], hasRepo: true },
+  { tool: "fleet.workflow.dispatch", label: "Run GitHub workflow", scope: "fleet:test", defaultAlias: "workflow_dispatch", kind: "generic", params: ["repo", "workflow_id", "ref", "inputs", "poll_for_run_ms", "poll_interval_ms", "idempotency_key"], hasRepo: true },
+  { tool: "mcpx.bridge", label: "Laptop Bridge & Desktop Commander targets", scope: "mcpx", defaultAlias: "mcpx_bridge", kind: "generic", params: ["ns"], hasRepo: false },
   { tool: "fleet.queue.enqueue", label: "Enqueue Fleet task", scope: "fleet:queue", defaultAlias: "queue_enqueue", kind: "generic", params: ["repo", "queue", "packet", "dry_run", "platform", "metadata"], hasRepo: true },
   { tool: "fleet.queue.claim", label: "Claim Fleet task", scope: "fleet:queue", defaultAlias: "queue_claim", kind: "generic", params: ["repo", "worker", "lane", "queue", "task_id", "filter", "lease_seconds", "count"], hasRepo: true },
   { tool: "fleet.queue.status", label: "Fleet queue status", scope: "fleet:queue", defaultAlias: "queue_status", kind: "generic", params: ["repo", "queue", "task_id"], hasRepo: false },
@@ -335,6 +345,7 @@ const CATALOG_TOOLS = [
 const presets = {
   catalog: { scopes: ["launchpad:catalog:read"], tools: { "launchpad.catalog.search": { enabled: true, alias: "catalog_search", limit: 5 } } },
   id_nav: { scopes: ["id:nav:read"], tools: { "id.nav": { enabled: true, alias: "id_nav" } } },
+  bridge: { scopes: ["mcpx"], tools: { "mcpx.bridge": { enabled: true, alias: "mcpx_bridge" } } },
   branches: { scopes: ["fleet:read"], tools: { "fleet.repo.branches.list": { enabled: true, alias: "code_branches", repo: "developing-today/code", limit: 20 } } },
   pulls: { scopes: ["fleet:read"], tools: { "fleet.repo.pulls.list": { enabled: true, alias: "code_pulls", repo: "developing-today/code", states: ["open", "closed"], limit: 20 } } },
   repo_read: {
@@ -350,6 +361,8 @@ const presets = {
     scopes: ["fleet:read", "fleet:issue:write", "fleet:pr:write", "fleet:pr:merge"],
     tools: {
       "fleet.repo.pulls.get": { enabled: true, alias: "pr_get", repo: "developing-today/code" },
+      "fleet.repo.branch.create": { enabled: true, alias: "branch_create", repo: "developing-today/code" },
+      "fleet.repo.file.put": { enabled: true, alias: "file_put", repo: "developing-today/code" },
       "fleet.issue.create": { enabled: true, alias: "issue_create", repo: "developing-today/code" },
       "fleet.issue.comment": { enabled: true, alias: "issue_comment", repo: "developing-today/code" },
       "fleet.pr.create": { enabled: true, alias: "pr_create", repo: "developing-today/code" },
@@ -661,6 +674,21 @@ function applyBuilderFromAliases(aliases) {
   return hasCustom;
 }
 
+async function renewClient(client) {
+  const raw = prompt("Extend expiry from now by how many days (1–365)? Existing credentials keep working without changes.", "30");
+  if (raw === null) return;
+  const days = Number(raw.trim());
+  if (!Number.isInteger(days) || days < 1 || days > 365) {
+    notice("Enter a whole number of days from 1 to 365.");
+    return;
+  }
+  if (days > 30 && !confirm("Warning: renewing for " + days + " days (>30 days) increases exposure if a secret leaks. Continue without rotating the secret?")) return;
+  const renewed = await request("/" + client.clientId + "/renew", "POST", { revision: client.revision, ttlSeconds: days * 86400 });
+  el("client-review").hidden = true;
+  await clients();
+  notice("Client renewed until " + date(renewed.client.expiresAt) + ". Existing connections keep working.");
+}
+
 function showReview(client) {
   const box = el("review-body");
   box.replaceChildren();
@@ -683,8 +711,11 @@ function showReview(client) {
   const curl = "curl -sS -X POST https://mcpx.security.cab/token \\\\\\n  -H \\"Content-Type: application/x-www-form-urlencoded\\" \\\\\\n  -d \\"grant_type=client_credentials&client_id=" + client.clientId + "&client_secret=<CLIENT_SECRET>&resource=https://mcpx.security.cab/mcp\\"";
   box.append(make("p", "Token exchange command:", "quiet"), make("pre", curl));
   const acts = make("div", null, "row");
+  if (client.revokedAt === null) {
+    acts.append(button("Renew (keep secret)", () => renewClient(client), "primary"));
+  }
   if (client.revokedAt === null && client.expiresAt > now) {
-    acts.append(button("Edit this client", async () => { edit(client); el("client-editor").scrollIntoView({ behavior: "smooth" }); el("name").focus(); }, "primary"));
+    acts.append(button("Edit this client", async () => { edit(client); el("client-editor").scrollIntoView({ behavior: "smooth" }); el("name").focus(); }));
     acts.append(button("Rotate secret", async () => {
       if (!confirm("Rotate this client? Its existing secret and grants stop working.")) return;
       hideSecret();
@@ -731,6 +762,7 @@ function edit(client) {
   updatePolicyReview();
   el("expiry").hidden = el("expiry-label").hidden = !!client;
   el("expiry").disabled = !!client;
+  el("expiry-warn").hidden = !!client || Number(el("expiry").value) <= 30;
   el("preset").value = "";
 }
 
@@ -769,6 +801,9 @@ async function clients(next = false) {
     const acts = cell(row);
     acts.append(button("Inspect", async () => { showReview(c); }));
     acts.append(button("Activity", async () => { auditId = c.clientId; await audit(); }));
+    if (c.revokedAt === null) {
+      acts.append(button("Renew", () => renewClient(c)));
+    }
     if (c.revokedAt === null && c.expiresAt > now) {
       acts.append(button("Edit", async () => { edit(c); el("client-editor").scrollIntoView({ behavior: "smooth" }); el("name").focus(); }));
       acts.append(button("Rotate", async () => {
@@ -804,7 +839,28 @@ async function audit(next = false) {
   auditBefore = data.next; el("more-audit").hidden = !auditBefore;
 }
 
-buildScopeCards("policy-scope-list", PRIVATE_SCOPES, "ps", () => syncPolicyFromBuilder());
+buildScopeCards("policy-scope-list", PRIVATE_SCOPES, "ps", (event) => {
+  const cb = event && event.target;
+  if (cb && typeof cb.value === "string") {
+    const matching = CATALOG_TOOLS.filter(t => t.scope === cb.value);
+    if (cb.checked) {
+      const anyChecked = matching.some(t => toolControls[t.tool] && toolControls[t.tool].cb.checked);
+      if (!anyChecked) {
+        for (const t of matching) {
+          const ctrl = toolControls[t.tool];
+          if (ctrl) { ctrl.cb.checked = true; ctrl.fields.hidden = false; }
+        }
+      }
+    } else {
+      for (const t of matching) {
+        const ctrl = toolControls[t.tool];
+        if (ctrl) { ctrl.cb.checked = false; ctrl.fields.hidden = true; }
+      }
+    }
+    rawDirty = false;
+  }
+  syncPolicyFromBuilder();
+});
 buildScopeCards("boot-scope-list", ALL_MCPX_SCOPES, "bs", () => syncBootstrapFromBuilder());
 buildToolCards();
 
@@ -901,6 +957,7 @@ el("bootstrap-form").addEventListener("submit", event => {
       if (scopeList.some(s => s.startsWith("fleet:"))) caps.push("fleet.*");
       if (scopeList.includes("launchpad:catalog:read")) caps.push("launchpad.catalog.search");
       if (scopeList.includes("id:nav:read")) caps.push("id.nav");
+      if (scopeList.includes("mcpx")) caps.push("mcpx:bridge:*");
       if (caps.length) payload.capabilities = caps;
     }
     const repos = el("boot-repos").value.split(",").map(x => x.trim()).filter(Boolean);
@@ -909,6 +966,9 @@ el("bootstrap-form").addEventListener("submit", event => {
     showBootstrapSecret(minted);
     notice("Bootstrap code minted.");
   });
+});
+el("expiry").addEventListener("input", () => {
+  el("expiry-warn").hidden = Number(el("expiry").value) <= 30;
 });
 el("policy-form").addEventListener("submit", event => {
   event.preventDefault();
@@ -920,7 +980,9 @@ el("policy-form").addEventListener("submit", event => {
       await request("/" + editing.clientId,"PATCH",{revision:editing.revision,policy});
       notice("Policy updated. Previous grants no longer match.");
     } else {
-      const created = await request("","POST",{policy,ttlSeconds:Number(el("expiry").value)*86400});
+      const days = Number(el("expiry").value);
+      if (days > 30 && !confirm("Warning: creating a client with a " + days + "-day lifetime (>30 days) increases exposure if the secret leaks. Continue?")) return;
+      const created = await request("","POST",{policy,ttlSeconds:days*86400});
       showSecret(created);
     }
     edit(null); await clients();

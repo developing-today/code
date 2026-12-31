@@ -300,6 +300,117 @@ const FLEET_TOOLS: readonly FleetToolDef[] = [
     },
   },
   {
+    name: "fleet.repo.branch.create",
+    description:
+      "Create a feature branch from an existing commit SHA through the hosted GitHub App pool (refuses main/master; idempotency_key required).",
+    scope: "fleet:pr:write",
+    mutating: true,
+    requiresRepo: true,
+    inputSchema: {
+      type: "object",
+      required: ["repo", "branch", "from_sha"],
+      properties: {
+        repo: { type: "string" },
+        branch: { type: "string" },
+        from_sha: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.repo.file.put",
+    description:
+      "Create or update a file on a feature branch through the hosted GitHub App pool (refuses main/master; idempotency_key required).",
+    scope: "fleet:pr:write",
+    mutating: true,
+    requiresRepo: true,
+    inputSchema: {
+      type: "object",
+      required: ["repo", "path", "branch", "message", "content"],
+      properties: {
+        repo: { type: "string" },
+        path: { type: "string" },
+        branch: { type: "string" },
+        message: { type: "string" },
+        content: { type: "string" },
+        sha: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.repo.commit.create",
+    description:
+      "Create a multi-file commit on a feature branch via the Git Data API using the hosted GitHub App pool (refuses main/master; idempotency_key required).",
+    scope: "fleet:pr:write",
+    mutating: true,
+    requiresRepo: true,
+    inputSchema: {
+      type: "object",
+      required: ["repo", "branch", "message", "files"],
+      properties: {
+        repo: { type: "string" },
+        branch: { type: "string" },
+        message: { type: "string" },
+        expected_head_sha: { type: "string" },
+        files: {
+          type: "array",
+          minItems: 1,
+          maxItems: 25,
+          items: {
+            type: "object",
+            required: ["path"],
+            properties: {
+              path: { type: "string" },
+              content: { type: "string" },
+              delete: { type: "boolean" },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.repo.branch.delete",
+    description:
+      "Delete a feature branch through the hosted GitHub App pool (refuses main/master; idempotency_key required).",
+    scope: "fleet:pr:write",
+    mutating: true,
+    requiresRepo: true,
+    inputSchema: {
+      type: "object",
+      required: ["repo", "branch"],
+      properties: {
+        repo: { type: "string" },
+        branch: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.workflow.dispatch",
+    description:
+      "Dispatch any repository GitHub Actions workflow by filename through the hosted GitHub App pool (idempotency_key required).",
+    scope: "fleet:test",
+    mutating: true,
+    requiresRepo: true,
+    inputSchema: {
+      type: "object",
+      required: ["repo", "workflow_id", "ref"],
+      properties: {
+        repo: { type: "string" },
+        workflow_id: { type: "string" },
+        ref: { type: "string" },
+        inputs: { type: "object", additionalProperties: { type: "string" } },
+        poll_for_run_ms: { type: "integer", minimum: 0, maximum: 15000 },
+        poll_interval_ms: { type: "integer", minimum: 50, maximum: 5000 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "fleet.repo.pulls.comments.list",
     description: "List pull request review comments (paginated, read-only mirror fallback on GitHub outage).",
     scope: "fleet:read",
@@ -2570,6 +2681,166 @@ async function executeTool(
         readOnlyMode: false,
         identity: identityFromGitHub(res.identity),
         data: res,
+      });
+    }
+
+    case "fleet.repo.branch.create": {
+      const gh = requireGitHubMcp(deps);
+      const branch = requireNonEmptyString(args, "branch").replace(/^refs\/heads\//, "");
+      if (branch === "main" || branch === "master" || branch.includes("..") || branch.startsWith("/")) {
+        throw new FailClosed(400, "invalid_args", "branch must be a valid non-default branch name");
+      }
+      const fromSha = requireNonEmptyString(args, "from_sha");
+      const created = await gh.createBranch(repo!, { branch, fromSha });
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "github_live",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: identityFromGitHub(),
+        headSha: created.sha,
+        data: created,
+      });
+    }
+
+    case "fleet.repo.file.put": {
+      const gh = requireGitHubMcp(deps);
+      const path = requireNonEmptyString(args, "path").replace(/^\/+/, "");
+      const branch = requireNonEmptyString(args, "branch").replace(/^refs\/heads\//, "");
+      if (branch === "main" || branch === "master" || branch.includes("..") || branch.startsWith("/")) {
+        throw new FailClosed(400, "invalid_args", "branch must be a valid non-default branch name");
+      }
+      const message = requireNonEmptyString(args, "message");
+      if (typeof args["content"] !== "string") {
+        throw new FailClosed(400, "invalid_args", "args.content must be a string");
+      }
+      const sha = typeof args["sha"] === "string" && args["sha"].trim() ? args["sha"].trim() : undefined;
+      const updated = await gh.putFile(repo!, { path, branch, message, content: args["content"], sha });
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "github_live",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: identityFromGitHub(),
+        headSha: updated.commitSha,
+        data: updated,
+      });
+    }
+
+    case "fleet.repo.commit.create": {
+      const gh = requireGitHubMcp(deps);
+      const branch = requireNonEmptyString(args, "branch").replace(/^refs\/heads\//, "");
+      if (branch === "main" || branch === "master" || branch.includes("..") || branch.startsWith("/")) {
+        throw new FailClosed(400, "invalid_args", "branch must be a valid non-default branch name");
+      }
+      const message = requireNonEmptyString(args, "message");
+      const rawFiles = args["files"];
+      if (!Array.isArray(rawFiles) || rawFiles.length === 0 || rawFiles.length > 25) {
+        throw new FailClosed(400, "invalid_args", "args.files must be an array of 1 to 25 file entries");
+      }
+      const files: Array<{ path: string; content?: string; delete?: boolean }> = [];
+      for (const entry of rawFiles) {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+          throw new FailClosed(400, "invalid_args", "each entry in args.files must be an object");
+        }
+        const rec = entry as Record<string, unknown>;
+        const filePath = typeof rec["path"] === "string" ? rec["path"].trim().replace(/^\/+/, "") : "";
+        if (!filePath || filePath.includes("..")) {
+          throw new FailClosed(400, "invalid_args", "each file entry must have a valid relative path");
+        }
+        const del = rec["delete"] === true;
+        if (!del && typeof rec["content"] !== "string") {
+          throw new FailClosed(400, "invalid_args", `file ${filePath} requires string content unless delete: true`);
+        }
+        files.push(del ? { path: filePath, delete: true } : { path: filePath, content: rec["content"] as string });
+      }
+      const expectedHeadSha =
+        typeof args["expected_head_sha"] === "string" && args["expected_head_sha"].trim()
+          ? args["expected_head_sha"].trim()
+          : undefined;
+      const created = await gh.createCommit(repo!, { branch, message, files, expectedHeadSha });
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "github_live",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: identityFromGitHub(),
+        headSha: created.commitSha,
+        data: created,
+      });
+    }
+
+    case "fleet.repo.branch.delete": {
+      const gh = requireGitHubMcp(deps);
+      const branch = requireNonEmptyString(args, "branch").replace(/^refs\/heads\//, "");
+      if (branch === "main" || branch === "master" || branch.includes("..") || branch.startsWith("/")) {
+        throw new FailClosed(400, "invalid_args", "branch must be a valid non-default branch name");
+      }
+      const deleted = await gh.deleteBranch(repo!, branch);
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "github_live",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: identityFromGitHub(),
+        data: deleted,
+      });
+    }
+
+    case "fleet.workflow.dispatch": {
+      const gh = requireGitHubMcp(deps);
+      const workflowId = requireNonEmptyString(args, "workflow_id");
+      const ref = requireNonEmptyString(args, "ref");
+      const rawInputs = args["inputs"];
+      let inputs: Record<string, string> | undefined;
+      if (rawInputs !== undefined) {
+        if (!rawInputs || typeof rawInputs !== "object" || Array.isArray(rawInputs)) {
+          throw new FailClosed(400, "invalid_args", "args.inputs must be a flat string object");
+        }
+        inputs = {};
+        for (const [k, v] of Object.entries(rawInputs as Record<string, unknown>)) {
+          if (typeof v !== "string") {
+            throw new FailClosed(400, "invalid_args", `args.inputs.${k} must be a string`);
+          }
+          inputs[k] = v;
+        }
+      }
+      const pollForRunMs =
+        typeof args["poll_for_run_ms"] === "number" && Number.isFinite(args["poll_for_run_ms"])
+          ? Math.max(0, Math.min(15000, Math.floor(args["poll_for_run_ms"])))
+          : undefined;
+      const pollIntervalMs =
+        typeof args["poll_interval_ms"] === "number" && Number.isFinite(args["poll_interval_ms"])
+          ? Math.max(50, Math.min(5000, Math.floor(args["poll_interval_ms"])))
+          : undefined;
+      const dispatched = await gh.dispatchWorkflow(
+        repo!,
+        { workflowId, ref, inputs, pollForRunMs, pollIntervalMs },
+        { allowAnyWorkflow: true },
+      );
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "github_live",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: identityFromGitHub(dispatched.identity),
+        headSha: dispatched.headSha ?? undefined,
+        data: dispatched,
       });
     }
 
