@@ -269,6 +269,13 @@ proptest! {
         timeout in 10_u64..=100_u64,
         ttl in 50_u64..=500_u64,
     ) {
+        // Scenario premise: peer-b's evidence must still be fresh at the
+        // check instant. It is received at t=103 (expires 103 + ttl) and
+        // checked at req_c.expires_at = 100 + timeout; production filters
+        // evidence with a strict `now < expires_at`, so the premise holds
+        // exactly when 100 + timeout < 103 + ttl, i.e. timeout <= ttl + 2.
+        // Outside it, evidence("peer-b", ..) is None by production's rule.
+        prop_assume!(timeout <= ttl + 2);
         let prober_sk = SigningKey::from_bytes(&prober_seed);
         let peer_b_sk = SigningKey::from_bytes(&peer_b_seed);
         let peer_c_sk = SigningKey::from_bytes(&peer_c_seed);
