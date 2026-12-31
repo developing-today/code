@@ -5,6 +5,8 @@
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
+> **Status update (`590a9d300b`, 2026-12-31 UTC):** Re-audited statically against `590a9d300b7e0bda1cc2e72360ba8bed124df4a0` (`compiled_by_producer: false`). `RS3-04` drift persists: `pkgs/id/book/research/research-apps.md:9` still states `pkgs/id/apps/` holds "roughly forty" apps while `git ls-tree` confirms **382** immediate-child `pkgs/id/apps/*/app.toml` manifests. Live tallies remain **4 holds | 1 drifted | 1 unverifiable**.
+
 > **Status update (`bf04838c05`, 2026-12-28 UTC):** Re-audited statically against `bf04838c05d9d2403a3ef2c133e297e4e6daa739` (`compiled_by_producer: false`). `RS3-04` has been reconciled in the matrix and Notes below: `pkgs/id/apps/` holds **382** app subdirectories on disk (all `382` containing `app.toml`), while `pkgs/id/book/research/research-apps.md:9` still says "roughly forty". `RS3-01` (6/6 cited files), `RS3-02` (`flake.nix:49,1607`), `RS3-03` (`pub mod didit;` at `pkgs/id/src/lib.rs:295`), and `RS3-05` (`research-apps.md:95-97`, 3/3 example directories) hold; `RS3-06` remains unverifiable.
 
 ## Coverage Statement
@@ -35,3 +37,10 @@ test -f pkgs/id/crates/id-directory/src/keyset.rs && test -f pkgs/id/src/backup.
 ## Notes
 
 - `research/research-apps.md:9` states `pkgs/id/apps/` holds roughly forty apps; at `bf04838c05`, the directory holds `382` packaged app subdirectories (all `382` with `app.toml`).
+
+## Related Living Specifications
+
+- [`research-apps.md`](../../../pkgs/id/book/research/research-apps.md)
+- [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
+- [`roc-world/ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md)
+- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)

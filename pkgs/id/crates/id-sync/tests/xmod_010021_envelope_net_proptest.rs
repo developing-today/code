@@ -9,15 +9,15 @@ use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
 use id_core::boundary_surfaces::FrameworkOutcome;
+use id_sync::artifact::{SignedArtifact, Stored};
 use id_sync::canonical_envelope::{
     Admitted, AudienceV1, BodyKindV1, CanonicalEnvelopeV1, CapabilityChainV1, ENV_VERSION,
     EnvelopeFieldsV1, IngressConsumer, JournalLinkV1, PayloadV1, ReplyRouteV1, TransportIngress,
 };
+use id_sync::envelope::Envelope;
 use id_sync::envelope_net::{
     ENVELOPE_ALPN, EnvelopeBoundaryGate, EnvelopeProtocol, Reply, reply_for_id_env_ingress,
 };
-use id_sync::artifact::{SignedArtifact, Stored};
-use id_sync::envelope::Envelope;
 use id_sync::host::{Availability, EnvelopeReceived, SessionHost};
 use id_sync::wire_frame::FrameV1;
 use id_sync::wire_frame::carrier;
@@ -206,8 +206,8 @@ fn wrap_for_carrier(envelope: &CanonicalEnvelopeV1, carrier_name: &str) -> Resul
     let frame_bytes = envelope
         .to_frame(sample_frame(), Some(&route))
         .map_err(|e| format!("to_frame failed: {e}"))?;
-    let class = carrier::class_of(carrier_name)
-        .ok_or_else(|| format!("unknown carrier {carrier_name}"))?;
+    let class =
+        carrier::class_of(carrier_name).ok_or_else(|| format!("unknown carrier {carrier_name}"))?;
     carrier::wrap(class, &frame_bytes).map_err(|e| format!("carrier wrap failed: {e}"))
 }
 

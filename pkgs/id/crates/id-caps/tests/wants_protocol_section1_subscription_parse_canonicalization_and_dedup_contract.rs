@@ -29,7 +29,12 @@ fn subscription_parse_cap_and_spec_canonicalize_known_and_unknown_specs() {
         assert_eq!(sub.spec(), "time.tick:500");
     }
 
-    for raw in ["loc.watch", "loc.watch:5000", "loc.watch:05000", "loc.watch:+5000"] {
+    for raw in [
+        "loc.watch",
+        "loc.watch:5000",
+        "loc.watch:05000",
+        "loc.watch:+5000",
+    ] {
         let sub = Subscription::parse(raw);
         assert_eq!(sub, Subscription::LocWatch(5000));
         assert_eq!(sub.cap(), "loc.watch");
@@ -73,7 +78,15 @@ fn parse_wants_deduplicates_canonical_ticks_and_loc_watches_before_counting() ->
     assert!(wants.subscribe.contains(&Subscription::Players));
     assert!(wants.subscribe.contains(&Subscription::Tick(500)));
     assert!(wants.subscribe.contains(&Subscription::LocWatch(5000)));
-    assert!(wants.subscribe.contains(&Subscription::Unknown("time.tick:0".to_owned())));
-    assert!(wants.subscribe.contains(&Subscription::Unknown("loc.watch:4999".to_owned())));
+    assert!(
+        wants
+            .subscribe
+            .contains(&Subscription::Unknown("time.tick:0".to_owned()))
+    );
+    assert!(
+        wants
+            .subscribe
+            .contains(&Subscription::Unknown("loc.watch:4999".to_owned()))
+    );
     Ok(())
 }

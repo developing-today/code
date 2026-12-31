@@ -56,7 +56,12 @@ fn probe_strat() -> impl Strategy<Value = AdmissionFacts> {
     })
 }
 
-fn public_rule(host: &str, prefixes: Vec<String>, max_bytes: u64, ttl: Option<u64>) -> FetchAllowRule {
+fn public_rule(
+    host: &str,
+    prefixes: Vec<String>,
+    max_bytes: u64,
+    ttl: Option<u64>,
+) -> FetchAllowRule {
     FetchAllowRule {
         host: host.to_owned(),
         schemes: BTreeSet::from(["https".to_owned()]),
@@ -272,7 +277,11 @@ fn fetch_policy_segments_redirects_and_manifest_parsing() {
     assert!(policy.is_ok());
     if let Ok(policy) = policy {
         assert!(policy.admit("GET", "https://api.example.com/v1").is_ok());
-        assert!(policy.admit("GET", "https://api.example.com/v1/items").is_ok());
+        assert!(
+            policy
+                .admit("GET", "https://api.example.com/v1/items")
+                .is_ok()
+        );
         assert!(matches!(
             policy.admit("GET", "https://api.example.com/v10"),
             Err(FetchRefusal::NotAllowed { .. })

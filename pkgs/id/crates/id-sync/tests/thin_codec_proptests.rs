@@ -274,7 +274,10 @@ fn arb_thin_message() -> impl Strategy<Value = ThinMessage> {
     prop_oneof![
         (
             arb_room_id(),
-            prop::option::of(prop::collection::vec(any::<u8>(), 0..=THIN_MAX_RESUME_TOKEN_BYTES)),
+            prop::option::of(prop::collection::vec(
+                any::<u8>(),
+                0..=THIN_MAX_RESUME_TOKEN_BYTES
+            )),
         )
             .prop_map(|(room_id, resume_token)| ThinMessage::SubscribeRoom {
                 room_id,
@@ -339,21 +342,32 @@ fn arb_thin_message() -> impl Strategy<Value = ThinMessage> {
             1_u16..=16,
             1_u16..=12,
         )
-            .prop_flat_map(|(room_id, frame_id, strip_count, y_offset, width, height)| {
-                let byte_len = usize::from(width) * usize::from(height) * 2;
-                (
-                    Just(room_id),
-                    Just(frame_id),
-                    0_u16..strip_count,
-                    Just(strip_count),
-                    Just(y_offset),
-                    Just(width),
-                    Just(height),
-                    prop::collection::vec(any::<u8>(), byte_len..=byte_len),
-                )
-            })
+            .prop_flat_map(
+                |(room_id, frame_id, strip_count, y_offset, width, height)| {
+                    let byte_len = usize::from(width) * usize::from(height) * 2;
+                    (
+                        Just(room_id),
+                        Just(frame_id),
+                        0_u16..strip_count,
+                        Just(strip_count),
+                        Just(y_offset),
+                        Just(width),
+                        Just(height),
+                        prop::collection::vec(any::<u8>(), byte_len..=byte_len),
+                    )
+                }
+            )
             .prop_map(
-                |(room_id, frame_id, strip_index, strip_count, y_offset, width, height, rgb565_bytes)| {
+                |(
+                    room_id,
+                    frame_id,
+                    strip_index,
+                    strip_count,
+                    y_offset,
+                    width,
+                    height,
+                    rgb565_bytes,
+                )| {
                     ThinMessage::DisplayStrip {
                         room_id,
                         frame_id,

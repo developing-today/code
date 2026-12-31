@@ -94,7 +94,8 @@ fn apply_issued(state: &mut FeedState, issued: &Issued) -> Applied {
 
 #[test]
 fn offline_replay_duplicate_issued_updates_are_idempotent_across_delta_heartbeat_and_snapshot() {
-    let mut publisher = CadencedPublisher::new(signing_key(11), test_params("replay-idem"), 3).unwrap();
+    let mut publisher =
+        CadencedPublisher::new(signing_key(11), test_params("replay-idem"), 3).unwrap();
     let entry_a = make_entry("alpha.replay.example", Action::Block);
     let entry_b = make_entry("beta.replay.example", Action::Flag);
     let entry_a_id = entry_a.id().unwrap();
@@ -143,7 +144,8 @@ fn offline_replay_duplicate_issued_updates_are_idempotent_across_delta_heartbeat
 
 #[test]
 fn offline_replay_two_subscribers_converge_to_identical_set_hash_and_clean_reports() {
-    let mut publisher = CadencedPublisher::new(signing_key(12), test_params("converge"), 2).unwrap();
+    let mut publisher =
+        CadencedPublisher::new(signing_key(12), test_params("converge"), 2).unwrap();
     let e1 = make_entry("one.converge.example", Action::Block);
     let e2 = make_entry("two.converge.example", Action::Flag);
     let e1_id = e1.id().unwrap();
@@ -185,7 +187,8 @@ fn offline_replay_two_subscribers_converge_to_identical_set_hash_and_clean_repor
 
 #[test]
 fn offline_replay_continuous_queued_changes_delay_snapshot_until_idle_tick() {
-    let mut publisher = CadencedPublisher::new(signing_key(13), test_params("starve-snap"), 2).unwrap();
+    let mut publisher =
+        CadencedPublisher::new(signing_key(13), test_params("starve-snap"), 2).unwrap();
     let mut state = make_state(publisher.publisher(), 13);
 
     // Queued changes take priority over snapshot emission in `CadencedPublisher::tick`,
@@ -195,7 +198,10 @@ fn offline_replay_continuous_queued_changes_delay_snapshot_until_idle_tick() {
         publisher.queue_add(make_entry(&domain, Action::Block));
         let issued = publisher.tick(T0 + idx).unwrap().unwrap();
         assert!(matches!(issued, Issued::Delta(..)));
-        assert_eq!(apply_issued(&mut state, &issued), Applied::Advanced(idx + 1));
+        assert_eq!(
+            apply_issued(&mut state, &issued),
+            Applied::Advanced(idx + 1)
+        );
     }
 
     assert!(!publisher.has_pending());
@@ -209,16 +215,21 @@ fn offline_replay_continuous_queued_changes_delay_snapshot_until_idle_tick() {
     let mut min_pub = CadencedPublisher::new(signing_key(14), test_params("min-snap"), 0).unwrap();
     min_pub.queue_add(make_entry("min.example", Action::Flag));
     assert!(matches!(min_pub.tick(T0).unwrap(), Some(Issued::Delta(..))));
-    assert!(matches!(min_pub.tick(T0 + 1).unwrap(), Some(Issued::Snapshot(..))));
+    assert!(matches!(
+        min_pub.tick(T0 + 1).unwrap(),
+        Some(Issued::Snapshot(..))
+    ));
 
-    let max_pub = CadencedPublisher::new(signing_key(15), test_params("max-snap"), usize::MAX).unwrap();
+    let max_pub =
+        CadencedPublisher::new(signing_key(15), test_params("max-snap"), usize::MAX).unwrap();
     assert_eq!(max_pub.publisher().seq(), 0);
     assert!(MAX_UNDO >= 1);
 }
 
 #[test]
 fn offline_replay_refused_duplicate_delta_preserves_queue_without_advancing_seq() {
-    let mut publisher = CadencedPublisher::new(signing_key(16), test_params("refused-dup"), 4).unwrap();
+    let mut publisher =
+        CadencedPublisher::new(signing_key(16), test_params("refused-dup"), 4).unwrap();
     let dup = make_entry("dup.replay.example", Action::Block);
     publisher.queue_add(dup.clone());
     publisher.queue_add(dup);
@@ -231,7 +242,8 @@ fn offline_replay_refused_duplicate_delta_preserves_queue_without_advancing_seq(
 
 #[test]
 fn offline_replay_cadence_staleness_retirement_and_local_modes_toggle_enforcement() {
-    let mut publisher = CadencedPublisher::new(signing_key(17), test_params("liveness"), 8).unwrap();
+    let mut publisher =
+        CadencedPublisher::new(signing_key(17), test_params("liveness"), 8).unwrap();
     let mut state = make_state(publisher.publisher(), 17);
     let issued = publisher.tick(T0).unwrap().unwrap();
     apply_issued(&mut state, &issued);
@@ -274,7 +286,10 @@ fn offline_replay_revocation_halts_enforcement_and_surfaces_revoked_concern() {
     assert!(before.concerns.is_empty());
 
     let revoke = publisher.publisher().revoke().unwrap();
-    assert_eq!(state.apply(Update::Revoke(&revoke)).unwrap(), Applied::Revoked);
+    assert_eq!(
+        state.apply(Update::Revoke(&revoke)).unwrap(),
+        Applied::Revoked
+    );
 
     let after = feed_report(&sub, &state, T0 + 10);
     assert!(after.concerns.contains(&Concern::Revoked));
@@ -293,7 +308,10 @@ fn offline_replay_moderator_report_ranks_concerns_first_then_descending_rank() {
     let mut stale_state = make_state(stale.publisher(), 20);
     let unborn_state = make_state(unborn_pub.publisher(), 21);
 
-    apply_issued(&mut healthy_state, &healthy.tick(T0 + 4 * HOUR).unwrap().unwrap());
+    apply_issued(
+        &mut healthy_state,
+        &healthy.tick(T0 + 4 * HOUR).unwrap().unwrap(),
+    );
     apply_issued(&mut stale_state, &stale.tick(T0).unwrap().unwrap());
 
     let healthy_sub = make_subscription(healthy.publisher(), 19, 100, Mode::Enforce, false);
@@ -361,19 +379,43 @@ fn offline_replay_conflicts_preserves_order_and_isolates_disagreeing_subjects() 
     let decisions = vec![
         (
             alpha.clone(),
-            decide(&alpha, T0, &LocalLists::default(), &feeds, LocalAction::Allow),
+            decide(
+                &alpha,
+                T0,
+                &LocalLists::default(),
+                &feeds,
+                LocalAction::Allow,
+            ),
         ),
         (
             agree.clone(),
-            decide(&agree, T0, &LocalLists::default(), &feeds, LocalAction::Allow),
+            decide(
+                &agree,
+                T0,
+                &LocalLists::default(),
+                &feeds,
+                LocalAction::Allow,
+            ),
         ),
         (
             beta.clone(),
-            decide(&beta, T0, &LocalLists::default(), &feeds, LocalAction::Allow),
+            decide(
+                &beta,
+                T0,
+                &LocalLists::default(),
+                &feeds,
+                LocalAction::Allow,
+            ),
         ),
         (
             quiet.clone(),
-            decide(&quiet, T0, &LocalLists::default(), &feeds, LocalAction::Allow),
+            decide(
+                &quiet,
+                T0,
+                &LocalLists::default(),
+                &feeds,
+                LocalAction::Allow,
+            ),
         ),
     ];
 

@@ -23,8 +23,14 @@ fn make_limits(
     let mut limits = BTreeMap::new();
     limits.insert((Scope::Node, Dimension::Work), node_work);
     limits.insert((Scope::Node, Dimension::Bytes), node_bytes);
-    limits.insert((Scope::Tenant(tenant.to_owned()), Dimension::Work), tenant_work);
-    limits.insert((Scope::Tenant(tenant.to_owned()), Dimension::Bytes), tenant_bytes);
+    limits.insert(
+        (Scope::Tenant(tenant.to_owned()), Dimension::Work),
+        tenant_work,
+    );
+    limits.insert(
+        (Scope::Tenant(tenant.to_owned()), Dimension::Bytes),
+        tenant_bytes,
+    );
     limits
 }
 

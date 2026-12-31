@@ -29,10 +29,8 @@ fn peer_class_strategy() -> impl Strategy<Value = PeerClass> {
 }
 
 fn remote_entry_strategy() -> impl Strategy<Value = RemoteEntry> {
-    (peer_id_strategy(), 0u32..16u32).prop_map(|(peer_id, priority)| RemoteEntry {
-        peer_id,
-        priority,
-    })
+    (peer_id_strategy(), 0u32..16u32)
+        .prop_map(|(peer_id, priority)| RemoteEntry { peer_id, priority })
 }
 
 fn policy_strategy(peer_id: PeerId) -> impl Strategy<Value = PeerPolicy> {
@@ -55,7 +53,8 @@ fn policy_strategy(peer_id: PeerId) -> impl Strategy<Value = PeerPolicy> {
 
 fn policies_strategy() -> impl Strategy<Value = BTreeMap<PeerId, PeerPolicy>> {
     prop::collection::vec(
-        peer_id_strategy().prop_flat_map(|pid| policy_strategy(pid.clone()).prop_map(move |p| (pid.clone(), p))),
+        peer_id_strategy()
+            .prop_flat_map(|pid| policy_strategy(pid.clone()).prop_map(move |p| (pid.clone(), p))),
         0..8,
     )
     .prop_map(|pairs| pairs.into_iter().collect())

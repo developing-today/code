@@ -35,8 +35,8 @@ fn base_adapter(id: &str, max_payload_bytes: u64) -> AdapterCapabilities {
 }
 
 #[test]
-fn adapter_set_sorts_deterministically_and_fails_closed_on_mismatches()
--> Result<(), Box<dyn Error>> {
+fn adapter_set_sorts_deterministically_and_fails_closed_on_mismatches() -> Result<(), Box<dyn Error>>
+{
     let set = AdapterSet::new(vec![
         base_adapter("z-nats", 2_097_152),
         base_adapter("a-iroh", 2_097_152),

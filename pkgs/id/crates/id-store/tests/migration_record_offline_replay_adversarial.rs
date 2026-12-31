@@ -43,7 +43,10 @@ fn sample_properties() -> Vec<PropertyRecord> {
 
 fn sample_source(authorized: bool) -> SourceReference {
     let mut private_fields = BTreeMap::new();
-    private_fields.insert("custody_note".to_owned(), "restricted-offline-note".to_owned());
+    private_fields.insert(
+        "custody_note".to_owned(),
+        "restricted-offline-note".to_owned(),
+    );
     private_fields.insert("author_hint".to_owned(), "alice-private".to_owned());
     SourceReference {
         source_id: "src-artefact-101".to_owned(),
@@ -179,7 +182,8 @@ fn offline_replay_rejects_unknown_fields_across_all_wire_structs() {
         .insert("extra_wire_field".to_owned(), serde_json::json!(1));
     assert!(serde_json::from_value::<MigrationRecord>(record_val).is_err());
 
-    let mut prop_val = serde_json::to_value(&record.properties[0]).expect("serialize PropertyRecord");
+    let mut prop_val =
+        serde_json::to_value(&record.properties[0]).expect("serialize PropertyRecord");
     prop_val
         .as_object_mut()
         .expect("object")
@@ -248,8 +252,14 @@ fn offline_replay_denied_source_reader_view_redacts_title_and_private_fields() {
 }
 
 #[test]
-fn offline_replay_compare_normalized_is_order_independent_symmetric_and_never_claims_pixel_identity() {
-    let host_a = build_record(b"host-a-orig-bytes", b"host-a-dest-bytes", 1_700_000_010, true);
+fn offline_replay_compare_normalized_is_order_independent_symmetric_and_never_claims_pixel_identity()
+ {
+    let host_a = build_record(
+        b"host-a-orig-bytes",
+        b"host-a-dest-bytes",
+        1_700_000_010,
+        true,
+    );
     let mut reversed_props = sample_properties();
     reversed_props.reverse();
     let host_b = MigrationRecord::new(
@@ -333,7 +343,11 @@ fn offline_replay_compare_normalized_detects_profile_divergence_and_asymmetric_p
     assert!(!cmp.equivalent);
     assert!(cmp.profiles_match);
     assert!(!cmp.claims_pixel_identity);
-    let names: Vec<&str> = cmp.differences.iter().map(|d| d.property.as_str()).collect();
+    let names: Vec<&str> = cmp
+        .differences
+        .iter()
+        .map(|d| d.property.as_str())
+        .collect();
     assert_eq!(names, vec!["alpha_extra", "cell_order", "embedded_ref"]);
     assert_eq!(cmp.differences[0].left, None);
     assert_eq!(cmp.differences[0].right, Some(PropertyOutcome::Unknown));
@@ -365,13 +379,15 @@ fn offline_replay_serde_round_trip_preserves_canonical_validation_and_negative_u
     assert_eq!(skewed.validate(), Ok(()));
 
     let encoded = serde_json::to_vec(&skewed).expect("encode skewed record");
-    let decoded: MigrationRecord =
-        serde_json::from_slice(&encoded).expect("decode skewed record");
+    let decoded: MigrationRecord = serde_json::from_slice(&encoded).expect("decode skewed record");
     assert_eq!(decoded, skewed);
     assert_eq!(decoded.validate(), Ok(()));
     assert_eq!(decoded.converted_at_unix, -86_400);
 
     // Property sorting established by MigrationRecord::new survives serde round-trip.
     let prop_names: Vec<&str> = decoded.properties.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(prop_names, vec!["cell_order", "date_timezone", "embedded_ref"]);
+    assert_eq!(
+        prop_names,
+        vec!["cell_order", "date_timezone", "embedded_ref"]
+    );
 }

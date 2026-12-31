@@ -79,7 +79,8 @@ fn lock_depth_and_node_count_enforce_exact_maximums() {
 fn parse_lock_doc_enforces_byte_limit_schema_and_canonical_json_encoding() -> Result<()> {
     assert_eq!(MAX_LOCK_DOC_BYTES, 16_384);
 
-    let base_doc = "[lock.speak]\nall-of = [{ role = \"member\" }, { not = { tag = \"muted\" } }]\n";
+    let base_doc =
+        "[lock.speak]\nall-of = [{ role = \"member\" }, { not = { tag = \"muted\" } }]\n";
     let pad_len = MAX_LOCK_DOC_BYTES - base_doc.len();
     let exact_doc = format!("{base_doc}{}", " ".repeat(pad_len));
     assert_eq!(exact_doc.len(), MAX_LOCK_DOC_BYTES);

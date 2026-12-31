@@ -8,9 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use id_caps::library_gate::{
     GateInputs, GateOutcome, GateSubreason, IMPORT_REQUIREMENT_UNMET, check_import,
 };
-use id_caps::library_manifest::{
-    BuildMode, LibraryKind, LibraryManifest, PlatformRequirement,
-};
+use id_caps::library_manifest::{BuildMode, LibraryKind, LibraryManifest, PlatformRequirement};
 use id_caps::library_resolution::{
     CheckedSurface, ImportRequest, ImportSource, ManifestRegistry, RegistryEntry,
     ResolutionRefusal, resolve_import,
@@ -24,8 +22,7 @@ struct MapRegistry {
 
 impl MapRegistry {
     fn insert(&mut self, manifest: LibraryManifest, deps: Vec<String>) {
-        self.entries
-            .insert(manifest.hash.clone(), (manifest, deps));
+        self.entries.insert(manifest.hash.clone(), (manifest, deps));
     }
 }
 

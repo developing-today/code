@@ -11,7 +11,7 @@ use std::fs::OpenOptions;
 use std::io::Write;
 
 use id_sync::envelope::{Envelope, EnvelopeKind};
-use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outcome, Outbox, Payload, check_target};
+use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outbox, Outcome, Payload, check_target};
 use proptest::prelude::*;
 
 fn make_target(seed: [u8; 32]) -> String {

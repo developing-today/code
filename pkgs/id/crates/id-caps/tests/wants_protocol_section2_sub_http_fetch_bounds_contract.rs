@@ -20,7 +20,10 @@ fn section_2_2_validate_http_fetch_url_and_entry_enforce_exact_2048_byte_limit()
 
     // Exact MAX_HTTP_FETCH_URL_BYTES URL succeeds and returns normalized host.
     let prefix = "https://Example.COM/";
-    let exact_url = format!("{prefix}{}", "a".repeat(MAX_HTTP_FETCH_URL_BYTES - prefix.len()));
+    let exact_url = format!(
+        "{prefix}{}",
+        "a".repeat(MAX_HTTP_FETCH_URL_BYTES - prefix.len())
+    );
     assert_eq!(exact_url.len(), MAX_HTTP_FETCH_URL_BYTES);
     let host = validate_http_fetch_url(&exact_url).map_err(|err| err.to_string())?;
     assert_eq!(host, "example.com");
@@ -44,7 +47,10 @@ fn section_2_2_validate_http_fetch_url_and_entry_enforce_exact_2048_byte_limit()
         Ok(_) => return Err("expected ftp scheme to fail".to_owned()),
         Err(err) => err.to_string(),
     };
-    assert!(ftp_err.contains("http or https"), "unexpected error: {ftp_err}");
+    assert!(
+        ftp_err.contains("http or https"),
+        "unexpected error: {ftp_err}"
+    );
 
     let cred_err = match validate_http_fetch_url("https://user:pass@example.com/") {
         Ok(_) => return Err("expected credentials url to fail".to_owned()),
@@ -91,7 +97,10 @@ fn section_2_1_subscription_parse_normalizes_loc_watch_floor_and_deduplicates_bo
 
     // Below-floor loc.watch and zero-interval time.tick fall back to Unknown.
     let below_floor = Subscription::parse("loc.watch:4999");
-    assert_eq!(below_floor, Subscription::Unknown("loc.watch:4999".to_owned()));
+    assert_eq!(
+        below_floor,
+        Subscription::Unknown("loc.watch:4999".to_owned())
+    );
     assert_eq!(below_floor.cap(), "loc.watch:4999");
     assert_eq!(below_floor.spec(), "loc.watch:4999");
 

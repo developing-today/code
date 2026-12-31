@@ -6,9 +6,9 @@
 use std::collections::BTreeMap;
 
 use id_caps::admission_lock::{
-    AdmissionFacts, LockError, LockExpr, LockRef, LockResolver, MAX_INDIRECT_HOPS,
-    MAX_LOCK_DEPTH, MAX_LOCK_DOC_BYTES, MAX_LOCK_NODES, MAX_NAME_BYTES, NoLocks, Verb, evaluate,
-    parse_lock_doc, scope_by_name, validate_lock, validate_references, validate_stored_lock,
+    AdmissionFacts, LockError, LockExpr, LockRef, LockResolver, MAX_INDIRECT_HOPS, MAX_LOCK_DEPTH,
+    MAX_LOCK_DOC_BYTES, MAX_LOCK_NODES, MAX_NAME_BYTES, NoLocks, Verb, evaluate, parse_lock_doc,
+    scope_by_name, validate_lock, validate_references, validate_stored_lock,
 };
 use id_caps::world_scopes::WorldScopes;
 
@@ -40,13 +40,22 @@ fn all_eleven_lock_error_codes_and_section5_constants_match_spec() {
     let cases = [
         (LockError::Parse(String::from("bad")), "lock.parse"),
         (LockError::TooLarge, "lock.too_large"),
-        (LockError::UnknownVerb(String::from("fly")), "lock.unknown_verb"),
+        (
+            LockError::UnknownVerb(String::from("fly")),
+            "lock.unknown_verb",
+        ),
         (LockError::TooDeep, "lock.too_deep"),
         (LockError::TooManyNodes, "lock.too_many_nodes"),
         (LockError::BadName, "lock.bad_name"),
         (LockError::BadKey(String::from("abc")), "lock.bad_key"),
-        (LockError::UnknownScope(String::from("root")), "lock.unknown_scope"),
-        (LockError::NegatedPresentedFact, "lock.negated_presented_fact"),
+        (
+            LockError::UnknownScope(String::from("root")),
+            "lock.unknown_scope",
+        ),
+        (
+            LockError::NegatedPresentedFact,
+            "lock.negated_presented_fact",
+        ),
         (LockError::Cycle(lref("world", Verb::Enter)), "lock.cycle"),
         (LockError::TooManyHops, "lock.too_many_hops"),
     ];
@@ -115,9 +124,7 @@ fn validate_lock_boundaries_negation_ban_and_stored_name_compat() {
     assert_eq!(nodes128.node_count(), MAX_LOCK_NODES);
     assert_eq!(validate_lock(&nodes128), Ok(()));
 
-    let kids_128: Vec<LockExpr> = (0..MAX_LOCK_NODES)
-        .map(|_| LockExpr::Const(true))
-        .collect();
+    let kids_128: Vec<LockExpr> = (0..MAX_LOCK_NODES).map(|_| LockExpr::Const(true)).collect();
     let nodes129 = LockExpr::AllOf(kids_128);
     assert_eq!(nodes129.node_count(), MAX_LOCK_NODES + 1);
     assert_eq!(validate_lock(&nodes129), Err(LockError::TooManyNodes));
@@ -138,7 +145,10 @@ fn validate_lock_boundaries_negation_ban_and_stored_name_compat() {
 
     // Key/member hex validation (64 hex chars, case-insensitive).
     let valid_hex = "aAbBcCdDeEfF01234567890123456789aAbBcCdDeEfF01234567890123456789";
-    assert_eq!(validate_lock(&LockExpr::Key(String::from(valid_hex))), Ok(()));
+    assert_eq!(
+        validate_lock(&LockExpr::Key(String::from(valid_hex))),
+        Ok(())
+    );
     assert_eq!(
         validate_lock(&LockExpr::Member(String::from(valid_hex))),
         Ok(())
@@ -178,7 +188,10 @@ fn validate_lock_boundaries_negation_ban_and_stored_name_compat() {
 
     let too_long_role = LockExpr::Role("r".repeat(MAX_NAME_BYTES + 1));
     assert_eq!(validate_lock(&too_long_role), Err(LockError::BadName));
-    assert_eq!(validate_stored_lock(&too_long_role), Err(LockError::BadName));
+    assert_eq!(
+        validate_stored_lock(&too_long_role),
+        Err(LockError::BadName)
+    );
 }
 
 #[test]

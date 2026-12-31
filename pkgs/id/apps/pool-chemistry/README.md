@@ -23,17 +23,17 @@ Rounds derive deterministically from the program seed, level and round number, a
 
 Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), platform entrypoints, and build scripts:
 
-| Field | Declared value | Verified source |
-| --- | --- | --- |
-| `[app].id` / `name` / `version` | `pool-chemistry` / `Pool Chemistry Calculator` / `0.1.0` | `app.toml:2-4`, [`core/App.roc`](core/App.roc) |
-| `[app].description` | Chlorine dosing amounts to reach a target free-chlorine level for a given pool volume, with safety ordering notes. | `app.toml:5` |
-| `[app].primary_genre` / `genres` | `calculator` / `["calculator", "everyday-tool"]` | `app.toml:6-7` |
-| `[program].kind` / `source` | `roc-world` / `program/` | `app.toml:10-11`, [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) (`pool-chemistry.wasm`) |
-| `[interfaces.web].mode` / `route` | `adapter` / `/pool-chemistry` | `app.toml:14-15`, [`web/main.roc`](web/main.roc) |
-| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `app.toml:18` (8 platforms) |
-| `[platforms].default_surface` / `line_mode` | `semantic` / `true` | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc), [`stdio/build.sh`](stdio/build.sh) (`pool-chemistry-stdio`) |
-| `[platforms].wasm_bundle` | `web/pool-chemistry-web.wasm` | `app.toml:21`, [`web/build.sh`](web/build.sh) (`--output=pool-chemistry-web.wasm`) |
-| `[platforms].purity` / `permissions` | `pure` / `[]` | `app.toml:22-23`, `wants = |_model| "{}"` at `core/App.roc:35-36` (`58` inline `expect` checks) |
+| Field                                       | Declared value                                                                                                     | Verified source                                                                                                          |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `[app].id` / `name` / `version`             | `pool-chemistry` / `Pool Chemistry Calculator` / `0.1.0`                                                           | `app.toml:2-4`, [`core/App.roc`](core/App.roc)                                                                           |
+| `[app].description`                         | Chlorine dosing amounts to reach a target free-chlorine level for a given pool volume, with safety ordering notes. | `app.toml:5`                                                                                                             |
+| `[app].primary_genre` / `genres`            | `calculator` / `["calculator", "everyday-tool"]`                                                                   | `app.toml:6-7`                                                                                                           |
+| `[program].kind` / `source`                 | `roc-world` / `program/`                                                                                           | `app.toml:10-11`, [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) (`pool-chemistry.wasm`) |
+| `[interfaces.web].mode` / `route`           | `adapter` / `/pool-chemistry`                                                                                      | `app.toml:14-15`, [`web/main.roc`](web/main.roc)                                                                         |
+| `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`          | `app.toml:18` (8 platforms)                                                                                              |
+| `[platforms].default_surface` / `line_mode` | `semantic` / `true`                                                                                                | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc), [`stdio/build.sh`](stdio/build.sh) (`pool-chemistry-stdio`)        |
+| `[platforms].wasm_bundle`                   | `web/pool-chemistry-web.wasm`                                                                                      | `app.toml:21`, [`web/build.sh`](web/build.sh) (`--output=pool-chemistry-web.wasm`)                                       |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                      | `app.toml:22-23`, `wants =                                                                                               | _model | "{}"`at`core/App.roc:35-36` (`58`inline`expect` checks) |
 
 ## Host ABI & Platform Contracts
 

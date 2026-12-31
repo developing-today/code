@@ -20,7 +20,12 @@ fn verifying_key(seed_byte: u8) -> VerifyingKey {
     SigningKey::from_bytes(&[seed_byte; 32]).verifying_key()
 }
 
-fn make_header(purpose: &str, started_ms: u64, owner: VerifyingKey, peer: VerifyingKey) -> SessionHeader {
+fn make_header(
+    purpose: &str,
+    started_ms: u64,
+    owner: VerifyingKey,
+    peer: VerifyingKey,
+) -> SessionHeader {
     SessionHeader {
         session_id: Hash::digest(format!("sess-{purpose}-{started_ms}").as_bytes()),
         purpose: purpose.to_owned(),

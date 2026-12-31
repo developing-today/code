@@ -128,6 +128,7 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app orb-merge
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
   matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (lines 22–23).
+
 ## Fleet Schedule & CI References
 
 Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:

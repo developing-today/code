@@ -95,8 +95,17 @@ fn make_receipt(
         valid_from,
         valid_until,
     };
-    let sig = signing_key(signer_seed).sign(&body.canonical_bytes()).to_bytes();
-    match verify_receipt(reg, &SignedReceipt { body, signature: sig }, valid_from) {
+    let sig = signing_key(signer_seed)
+        .sign(&body.canonical_bytes())
+        .to_bytes();
+    match verify_receipt(
+        reg,
+        &SignedReceipt {
+            body,
+            signature: sig,
+        },
+        valid_from,
+    ) {
         Ok(verified) => Ok(verified),
         Err(_) => Err(TestCaseError::fail("receipt verification failed")),
     }

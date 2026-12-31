@@ -119,7 +119,10 @@ fn runtime_providers_partition_into_24_included_and_53_excluded_default_ceilings
     }
 
     assert_eq!(included_runtime.len(), 24);
-    assert_eq!(excluded_runtime.as_slice(), &EXPECTED_EXCLUDED_RUNTIME_PROVIDERS);
+    assert_eq!(
+        excluded_runtime.as_slice(),
+        &EXPECTED_EXCLUDED_RUNTIME_PROVIDERS
+    );
     assert_eq!(included_runtime.len() + excluded_runtime.len(), 77);
     // 24 included runtime providers + 12 included PlatformModules = 36 total default ceiling entries.
     assert_eq!(default_ceiling.len(), 36);

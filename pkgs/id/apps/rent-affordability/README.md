@@ -55,6 +55,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/rent-affordability/stdio/build
   exports `program` (`L22`), `stdio_program` (`L29`), `layout` (`L121-122`),
   `records` (`L127-128`), `snapshot` (`L502-503`), and `restore` (`L526-527`).
 - **Manifest Census (`app.toml:22-23`)**: audited against [`../../scripts/roc_app_census.py`](../../scripts/roc_app_census.py) (`purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:87` and 47 inline `expect` checks); run `python3 pkgs/id/scripts/roc_app_census.py` from the repository root to re-verify.
+
 ## `app.toml` Manifest Drift Audit
 
 - **Audit timestamp:** `2026-12-31T08:08:00Z` / `2026-12-31T02:08:00-06:00` (base commit `8e0c3a05e225ea5a866f67e709eb91af882052bb`; model: `Gemini` generic runtime name)

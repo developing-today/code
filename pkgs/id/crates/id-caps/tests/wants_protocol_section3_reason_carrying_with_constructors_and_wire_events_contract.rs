@@ -15,15 +15,31 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 #[test]
 fn all_six_with_constructors_emit_exact_five_key_wire_events() -> TestResult {
     let cases = [
-        (CapError::unknown_with("unknown cap detail"), "unknown_cap", "unknown cap detail"),
-        (CapError::bad_args_with("missing path"), "bad_args", "missing path"),
-        (CapError::denied_with("not granted"), "cap_denied", "not granted"),
+        (
+            CapError::unknown_with("unknown cap detail"),
+            "unknown_cap",
+            "unknown cap detail",
+        ),
+        (
+            CapError::bad_args_with("missing path"),
+            "bad_args",
+            "missing path",
+        ),
+        (
+            CapError::denied_with("not granted"),
+            "cap_denied",
+            "not granted",
+        ),
         (
             CapError::outside_ceiling_with("blocked by world ceiling"),
             "outside_ceiling",
             "blocked by world ceiling",
         ),
-        (CapError::failed_with("provider timeout"), "failed", "provider timeout"),
+        (
+            CapError::failed_with("provider timeout"),
+            "failed",
+            "provider timeout",
+        ),
         (
             CapError::actor_denied_with("needs CHAT scope"),
             "actor_denied",

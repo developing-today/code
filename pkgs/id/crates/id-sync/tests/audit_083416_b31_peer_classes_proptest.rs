@@ -66,16 +66,18 @@ fn in_force_policy_strategy(
         any::<bool>(),
         1u64..=100u64,
     )
-        .prop_map(|(class, operations, relay_granted, policy_version)| PeerPolicy {
-            peer_id: "peer-1".to_owned(),
-            class,
-            operations,
-            relay_granted,
-            scope: "scope-main".to_owned(),
-            policy_version,
-            valid_from: Some(100),
-            expires_at: Some(1_000),
-        })
+        .prop_map(
+            |(class, operations, relay_granted, policy_version)| PeerPolicy {
+                peer_id: "peer-1".to_owned(),
+                class,
+                operations,
+                relay_granted,
+                scope: "scope-main".to_owned(),
+                policy_version,
+                valid_from: Some(100),
+                expires_at: Some(1_000),
+            },
+        )
 }
 
 fn opposite_direction(dir: Direction) -> Direction {

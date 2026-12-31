@@ -28,18 +28,22 @@ fn non_empty_token() -> impl Strategy<Value = String> {
 }
 
 fn unique_properties_strategy() -> impl Strategy<Value = Vec<PropertyRecord>> {
-    proptest::collection::btree_map(non_empty_token(), (outcome_strategy(), non_empty_token()), 1..=8)
-        .prop_map(|map| {
-            map.into_iter()
-                .map(|(name, (outcome, evidence))| PropertyRecord {
-                    name,
-                    outcome,
-                    evidence,
-                    source_value_digest: None,
-                    result_value_digest: None,
-                })
-                .collect()
-        })
+    proptest::collection::btree_map(
+        non_empty_token(),
+        (outcome_strategy(), non_empty_token()),
+        1..=8,
+    )
+    .prop_map(|map| {
+        map.into_iter()
+            .map(|(name, (outcome, evidence))| PropertyRecord {
+                name,
+                outcome,
+                evidence,
+                source_value_digest: None,
+                result_value_digest: None,
+            })
+            .collect()
+    })
 }
 
 fn build_record(

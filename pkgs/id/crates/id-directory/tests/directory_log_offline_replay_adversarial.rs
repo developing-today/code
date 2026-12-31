@@ -12,9 +12,7 @@ use ed25519_dalek::SigningKey;
 use id_core::hex::hex_encode;
 use id_core::test_forgeries::{IDENTITY_KEY, identity_forgery, with_non_canonical_s};
 use id_directory::directory::{Directory, DirectoryEntry};
-use id_directory::directory_log::{
-    Log, LogRecord, SkipReason, apply, load, merge, to_jsonl,
-};
+use id_directory::directory_log::{Log, LogRecord, SkipReason, apply, load, merge, to_jsonl};
 
 fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
@@ -187,7 +185,10 @@ fn offline_replay_load_classifies_truncated_malformed_unverified_and_unknown_fie
     assert!(matches!(loaded.skipped[1].reason, SkipReason::Malformed(_)));
 
     assert_eq!(loaded.skipped[2].line, 4);
-    assert!(matches!(loaded.skipped[2].reason, SkipReason::Unverified(_)));
+    assert!(matches!(
+        loaded.skipped[2].reason,
+        SkipReason::Unverified(_)
+    ));
 
     assert_eq!(loaded.skipped[3].line, 6);
     assert_eq!(loaded.skipped[3].reason, SkipReason::Truncated);
@@ -214,7 +215,10 @@ fn offline_replay_merge_is_commutative_associative_and_idempotent_under_duplicat
 
     let mut a = Log::default();
     assert!(a.insert(r1.clone()).expect("first insert r1"));
-    assert!(!a.insert(r1.clone()).expect("duplicate replay r1 is idempotent"));
+    assert!(
+        !a.insert(r1.clone())
+            .expect("duplicate replay r1 is idempotent")
+    );
     assert!(a.insert(r2.clone()).expect("first insert r2"));
 
     let mut b = Log::default();

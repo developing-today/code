@@ -65,8 +65,8 @@ fn signed_ack_wire_roundtrip_presence_and_validity_boundaries() -> Result<(), Bo
 }
 
 #[test]
-fn malformed_wire_wrong_assertion_and_tampered_signature_fail_closed()
--> Result<(), Box<dyn Error>> {
+fn malformed_wire_wrong_assertion_and_tampered_signature_fail_closed() -> Result<(), Box<dyn Error>>
+{
     let responder = mk_responder(2);
     let content = b"payload-v2";
     let ack = responder.answer_challenge(content, [0x33; 32], "tenant:beta", mk_context(10, 50))?;

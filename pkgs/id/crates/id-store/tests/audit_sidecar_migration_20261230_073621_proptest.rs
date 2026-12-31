@@ -42,8 +42,7 @@ fn arb_audit_tag(subject: String) -> impl Strategy<Value = LegacyMetaTag> {
         prop_oneof![
             Just((0u64, 0u64)),
             Just((u64::MAX, u64::MAX)),
-            (0u64..10_000_000u64, 0u64..10_000_000u64)
-                .prop_map(|(c, d)| (c, c.saturating_add(d))),
+            (0u64..10_000_000u64, 0u64..10_000_000u64).prop_map(|(c, d)| (c, c.saturating_add(d))),
         ],
     )
         .prop_map(

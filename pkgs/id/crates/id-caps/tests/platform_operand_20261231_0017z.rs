@@ -59,7 +59,11 @@ fn embed_keeps_parent_pure_while_integrate_unifies_backed_specialization()
 -> Result<(), Box<dyn Error>> {
     let parent = profile(&["layout.self"], &[]);
     let child = profile(&["Screen"], &[]);
-    let desk = platform("desktop", &["accelerator", "canvas"], &["gpu.compute", "canvas.draw"]);
+    let desk = platform(
+        "desktop",
+        &["accelerator", "canvas"],
+        &["gpu.compute", "canvas.draw"],
+    );
     let specs = [
         accelerator(Fallback::Unspecialized),
         canvas(Fallback::Unspecialized),
@@ -82,8 +86,20 @@ fn embed_keeps_parent_pure_while_integrate_unifies_backed_specialization()
     assert_eq!(embedded.outcome.unified, None);
     assert!(!embedded.outcome.allow_direct_ipc);
     assert!(embedded.outcome.parent_effective.impure.is_empty());
-    assert!(embedded.outcome.child_effective.impure.contains("gpu.compute"));
-    assert!(embedded.outcome.child_effective.pure.contains("canvas.draw"));
+    assert!(
+        embedded
+            .outcome
+            .child_effective
+            .impure
+            .contains("gpu.compute")
+    );
+    assert!(
+        embedded
+            .outcome
+            .child_effective
+            .pure
+            .contains("canvas.draw")
+    );
 
     // Under Integrate, backed specializations join the unified profile.
     let integrated = evaluate_on_platform(
@@ -155,10 +171,7 @@ fn refuse_fallback_collects_all_missing_required_specializations_and_formats_dis
     let parent = profile(&["layout.self"], &[]);
     let child = profile(&["Screen"], &[]);
     let minimal = platform("minimal-cli", &["accelerator"], &[]);
-    let specs = [
-        accelerator(Fallback::Refuse),
-        canvas(Fallback::Refuse),
-    ];
+    let specs = [accelerator(Fallback::Refuse), canvas(Fallback::Refuse)];
 
     let err = evaluate_on_platform(
         CompositionMode::Embed,

@@ -56,9 +56,9 @@ fn all_metadata_fields_escape_html_metacharacters() {
     let head = meta.render_head();
     assert!(head.is_ok());
     if let Ok(html) = head {
-        assert!(html.contains(
-            "<title>A &amp; B &lt;&#39;quoted&#39;&gt; &quot;Title&quot;</title>"
-        ));
+        assert!(
+            html.contains("<title>A &amp; B &lt;&#39;quoted&#39;&gt; &quot;Title&quot;</title>")
+        );
         assert!(html.contains("desc &lt;script&gt;&amp;&#39;&quot;&lt;/script&gt;"));
         assert!(html.contains("href=\"https://example.org/?a=1&amp;b=2\""));
         assert!(html.contains("content=\"article&quot; onload=&quot;x\""));
