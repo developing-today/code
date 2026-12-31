@@ -533,3 +533,30 @@ class FetchSigningSecretsTests(unittest.TestCase):
                 path = out / name
                 self.assertEqual(path.read_text(), value)
                 self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+
+
+class FetchSigningSecretsTransportTests(unittest.TestCase):
+    def test_get_json_sends_explicit_user_agent_and_surfaces_door_error(self):
+        # Oracle: run 52898386829's bare edge 403 must not recur, and a
+        # door denial must name its error code without leaking values.
+        import io
+        import urllib.error
+        import fetch_signing_secrets as fetch
+        seen = {}
+
+        def ok(request, timeout):
+            seen["ua"] = request.get_header("User-agent")
+            return io.BytesIO(b'{"value": "token"}')
+
+        with patch.object(fetch.urllib.request, "urlopen", ok):
+            self.assertEqual(fetch.get_json("https://example.invalid", "t"), {"value": "token"})
+        self.assertIn("id-launchpad-publish", seen["ua"])
+
+        def denied(request, timeout):
+            raise urllib.error.HTTPError(
+                request.full_url, 403, "Forbidden", {},
+                io.BytesIO(b'{"error": "secret_name_denied"}'))
+
+        with patch.object(fetch.urllib.request, "urlopen", denied):
+            with self.assertRaisesRegex(ValueError, "HTTP 403: secret_name_denied"):
+                fetch.get_json("https://example.invalid", "t")
