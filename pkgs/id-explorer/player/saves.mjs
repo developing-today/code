@@ -105,6 +105,20 @@ export async function stageCopy(snapshot, instantiate) {
   return candidate;
 }
 
+// Before #21857 Checklist wrote CHK1 without the display locale. Compare
+// against the guest's canonical bytes so dropped operations, normalized
+// counters, unknown fields and even duplicate keys still fail closed.
+export async function stageChecklistActivity(snapshot, instantiate) {
+  const candidate = await instantiate();
+  candidate.restore(snapshot);
+  const next = candidate.snapshot();
+  const legacy = next.startsWith('{"v":"CHK1",') && !next.includes(',"challenge":') &&
+    next.replace(',"locale":"en-US","steps":', ',"steps":') === snapshot;
+  if ((next !== snapshot && !legacy) || !candidate.view())
+    throw new SaveError("The app could not reopen this exact copy.");
+  return candidate;
+}
+
 // CHIP-8 v1 predates cartridge metadata. The guest already restores v1,
 // but writes v2 afterwards. Project only the exact defaults it adds back
 // out, retaining every historic byte (including 64-bit numeric tokens).

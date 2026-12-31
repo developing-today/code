@@ -37,6 +37,17 @@ import {
   type GitHubRateLimit,
 } from "./github.ts";
 import { MemoryMcpAuditStore, type McpAuditStore } from "./mcp-audit-store.ts";
+import { backfillDepsFrom, backfillRunStoreFrom, runDivergenceReport, runMetadataBackfill } from "./backfill.ts";
+import {
+  handleDecisionsGetDraft,
+  handleDecisionsImport,
+  handleDecisionsPutDraft,
+  handleDecisionsRetire,
+  handleDecisionsSubmit,
+} from "./decisions-door.ts";
+import { handleFeedPublish } from "./feed-door.ts";
+import { ingestionDepsFrom, runIngestionSweep } from "./ingestion.ts";
+import { handleMembershipMutation, handleNamespaceOwnershipMutation } from "./membership-door.ts";
 import { parseQueryFilter, runMetadataQuery } from "./query.ts";
 import { executeQueueVerb, QUEUE_VERBS, type QueueEnv, type QueueVerb } from "./queue.ts";
 import type { Json, JsonObject } from "./queue-validate.ts";
@@ -45,14 +56,30 @@ import { UnavailableRehostClient, type RehostClient } from "./rehost-client.ts";
 import {
   checkedSecretName,
   deleteDynamicOidcGrant,
+  DYNAMIC_OIDC_GRANTS_KEY,
   listAllOidcGrantsPayload,
   loadDynamicOidcGrants,
   MAX_SECRET_VALUE_BYTES,
+  SECRETS_ROUTE_NAME,
   upsertDynamicOidcGrant,
 } from "./secrets-door.ts";
-import { checkedSessionId, getOwnedSession, sessionRecordJson } from "./sessions.ts";
+import {
+  checkedSessionId,
+  getOwnedSession,
+  mintSessionId,
+  requireOpenSession,
+  sessionRecordJson,
+  type SessionRecord,
+} from "./sessions.ts";
 import { importStampVerifyKeys } from "./stamp-sig.ts";
-import { flowSyncDepsFrom, parseFlowSyncRequest, runFlowSync } from "./sync.ts";
+import {
+  flowSyncDepsFrom,
+  parseFlowSyncRequest,
+  parseProjectSyncRequest,
+  projectSyncDepsFrom,
+  runFlowSync,
+  runProjectSync,
+} from "./sync.ts";
 import {
   FLEET_CANONICAL_SCOPES,
   applyOidcArgDefaults,
@@ -146,7 +173,7 @@ const MIRRORED_GIT_READS = new Set([
   "fleet.repo.checks.list",
 ]);
 
-const FLEET_TOOLS: readonly FleetToolDef[] = [
+export const FLEET_TOOLS: readonly FleetToolDef[] = [
   {
     name: "fleet.enrollment.status",
     description:
@@ -1026,6 +1053,15 @@ const FLEET_TOOLS: readonly FleetToolDef[] = [
     },
   },
   {
+    name: "fleet.secrets.sync_status",
+    description:
+      "Inspect Fleet Secrets Door configuration and stored secret metadata (names/count only; never returns values).",
+    scope: "fleet:secrets:meta",
+    mutating: false,
+    requiresRepo: false,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
     name: "fleet.oidc.grants.list",
     description: "List all static and dynamic GitHub Actions OIDC grants managed by the Fleet Secrets Door.",
     scope: "fleet:oidc:admin",
@@ -1627,6 +1663,226 @@ const FLEET_TOOLS: readonly FleetToolDef[] = [
       additionalProperties: false,
     },
   },
+  // --- Full HTTP API parity: decisions, feed, sessions, sync, kv, ingestion ---
+  {
+    name: "fleet.decisions.sets.create",
+    description: "Create or refresh a decision set via the Fleet Decisions Door (mirrors POST /v1/decisions/sets).",
+    scope: "fleet:decisions",
+    mutating: true,
+    requiresRepo: false,
+    inputSchema: {
+      type: "object",
+      required: ["payload"],
+      properties: { payload: { type: "object" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.decisions.import",
+    description: "Import a decision set record or chunked part via the Fleet Decisions Door (mirrors POST /v1/decisions/import).",
+    scope: "fleet:decisions",
+    mutating: true,
+    requiresRepo: false,
+    inputSchema: {
+      type: "object",
+      required: ["payload"],
+      properties: { payload: { type: "object" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.decisions.draft.get",
+    description: "Fetch a decision set draft by set_id (mirrors GET /v1/decisions/sets/:setId/draft).",
+    scope: "fleet:decisions",
+    mutating: false,
+    requiresRepo: false,
+    inputSchema: {
+      type: "object",
+      required: ["set_id"],
+      properties: { set_id: { type: "string" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.decisions.draft.put",
+    description: "Save a decision set draft by set_id (mirrors PUT /v1/decisions/sets/:setId/draft).",
+    scope: "fleet:decisions",
+    mutating: true,
+    requiresRepo: false,
+    inputSchema: {
+      type: "object",
+      required: ["set_id", "draft"],
+      properties: {
+        set_id: { type: "string" },
+        draft: { type: "object" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.decisions.sets.retire",
+    description: "Retire a decision set by set_id (mirrors POST /v1/decisions/sets/:setId/retire).",
+    scope: "fleet:decisions",
+    mutating: true,
+    requiresRepo: false,
+    inputSchema: {
+      type: "object",
+      required: ["set_id"],
+      properties: { set_id: { type: "string" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.feed.publish",
+    description: "Publish a hosted Fleet feed snapshot (mirrors POST /v1/feed).",
+    scope: "fleet:feed",
+    mutating: true,
+    requiresRepo: false,
+    inputSchema: {
+      type: "object",
+      required: ["payload"],
+      properties: { payload: { type: "object" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.sessions.open",
+    description: "Open a hosted Fleet session record owned by the authenticated caller (mirrors POST /v1/sessions).",
+    scope: "fleet:queue",
+    mutating: true,
+    requiresRepo: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        lane: { type: "string" },
+        model: { type: "string" },
+        lane_start_issues: { type: "array", items: { type: "string" } },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.sessions.resume",
+    description: "Resume an open hosted Fleet session owned by the authenticated caller (mirrors POST /v1/sessions/resume).",
+    scope: "fleet:read",
+    mutating: false,
+    requiresRepo: false,
+    inputSchema: {
+      type: "object",
+      required: ["session_id"],
+      properties: { session_id: { type: "string" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.sessions.close",
+    description: "Close an open hosted Fleet session owned by the authenticated caller (mirrors POST /v1/sessions/close).",
+    scope: "fleet:queue",
+    mutating: true,
+    requiresRepo: false,
+    inputSchema: {
+      type: "object",
+      required: ["session_id"],
+      properties: { session_id: { type: "string" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.sync.project",
+    description: "Run a hosted Fleet project-reconcile sync (mirrors POST /v1/sync/project).",
+    scope: "fleet:queue:admin",
+    mutating: true,
+    requiresRepo: false,
+    inputSchema: {
+      type: "object",
+      required: ["payload"],
+      properties: { payload: { type: "object" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.kv.memberships",
+    description: "Append a KV tenancy membership mutation (mirrors POST /v1/kv/memberships).",
+    scope: "fleet:kv",
+    mutating: true,
+    requiresRepo: false,
+    inputSchema: {
+      type: "object",
+      required: ["operation", "mutation_id", "binding_id", "group_id", "expected_revision"],
+      properties: {
+        operation: { type: "string", enum: ["add", "remove"] },
+        mutation_id: { type: "string" },
+        binding_id: { type: "string" },
+        group_id: { type: "string" },
+        expected_revision: { type: "integer", minimum: 0 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.kv.namespace_owners",
+    description: "Append a KV namespace ownership mutation (mirrors POST /v1/kv/namespace-owners).",
+    scope: "fleet:kv",
+    mutating: true,
+    requiresRepo: false,
+    inputSchema: {
+      type: "object",
+      required: ["operation", "mutation_id", "registry", "namespace", "owner_binding_id", "expected_revision"],
+      properties: {
+        operation: { type: "string", enum: ["assign", "revoke"] },
+        mutation_id: { type: "string" },
+        registry: { type: "string" },
+        namespace: { type: "string" },
+        owner_binding_id: { type: "string" },
+        expected_revision: { type: "integer", minimum: 0 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.ingestion.sweep",
+    description: "Run an ingestion sweep across configured or requested repositories (mirrors POST /v1/ingestion/sweep).",
+    scope: "fleet:queue:admin",
+    mutating: true,
+    requiresRepo: false,
+    inputSchema: {
+      type: "object",
+      properties: { repos: { type: "array", items: { type: "string" } } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.ingestion.backfill",
+    description: "Run a metadata backfill across configured or requested repositories (mirrors POST /v1/ingestion/backfill).",
+    scope: "fleet:queue:admin",
+    mutating: true,
+    requiresRepo: false,
+    inputSchema: {
+      type: "object",
+      properties: { repos: { type: "array", items: { type: "string" } } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.ingestion.backfill.runs",
+    description: "List recorded metadata backfill runs (mirrors GET /v1/ingestion/backfill/runs).",
+    scope: "fleet:read",
+    mutating: false,
+    requiresRepo: false,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "fleet.ingestion.divergence",
+    description: "Run a metadata divergence report across configured or requested repositories (mirrors POST /v1/ingestion/divergence).",
+    scope: "fleet:read",
+    mutating: false,
+    requiresRepo: false,
+    inputSchema: {
+      type: "object",
+      properties: { repos: { type: "array", items: { type: "string" } } },
+      additionalProperties: false,
+    },
+  },
   // --- M1: GitHub / Git gaps ---
   {
     name: "fleet.repo.metadata",
@@ -1904,7 +2160,12 @@ const UNTRUSTED_CALLER_HEADERS = [
   "x-mcp-capabilities",
 ] as const;
 
-const SECRET_META_TOOL_ALLOWLIST = new Set(["fleet.secrets.list", "fleet.secrets.exists", "fleet.secrets.sync"]);
+const SECRET_META_TOOL_ALLOWLIST = new Set([
+  "fleet.secrets.list",
+  "fleet.secrets.exists",
+  "fleet.secrets.sync_status",
+  "fleet.secrets.sync",
+]);
 const LABEL_WRITE_TOOL_ALLOWLIST = new Set(["fleet.issue.labels.update"]);
 
 const FORBIDDEN_TOOL_PATTERNS: readonly RegExp[] = [
@@ -2778,6 +3039,74 @@ function validateStringArray(raw: unknown, key: string): string[] | undefined {
     throw new FailClosed(400, "invalid_args", `args.${key} must be an array of non-empty strings`);
   }
   return (raw as string[]).map((x) => x.trim());
+}
+
+async function decodeDoorResponse(res: Response): Promise<unknown> {
+  const text = await res.text();
+  let parsed: unknown = null;
+  if (text.length > 0) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new FailClosed(502, "malformed_response", "delegated door handler returned non-JSON body");
+    }
+  }
+  if (!res.ok) {
+    const rec = isRecord(parsed) ? parsed : {};
+    const code = typeof rec["error"] === "string" ? rec["error"] : `http_${res.status}`;
+    const msg =
+      typeof rec["message"] === "string"
+        ? rec["message"]
+        : typeof rec["detail"] === "string"
+          ? rec["detail"]
+          : `door returned HTTP ${res.status}`;
+    throw new FailClosed(res.status, code, msg);
+  }
+  return parsed;
+}
+
+function syntheticAdminCaller(caller: EffectiveMcpCaller): CallerContext {
+  return {
+    kind: "service",
+    bindingId: caller.bindingId,
+    roles: ["kv-admin"],
+    serviceRoutes: ["kv", "kv-admin", "decisions", "feed"],
+  };
+}
+
+function resolveIngestionScope(
+  deps: AuthDeps,
+  caller: EffectiveMcpCaller,
+  args: Record<string, unknown>,
+): string[] {
+  const rawRepos = args["repos"];
+  let repos: string[] | undefined;
+  if (rawRepos !== undefined) {
+    if (!Array.isArray(rawRepos) || !rawRepos.every((r) => typeof r === "string")) {
+      throw new FailClosed(400, "invalid_args", "args.repos must be an array of owner/name strings");
+    }
+    repos = rawRepos.map((r) => {
+      const trimmed = r.trim();
+      validateRepoName(trimmed);
+      return trimmed;
+    });
+  }
+  const scope = repos ?? deps.config.ingestionRepos;
+  if (scope.length === 0) {
+    throw new FailClosed(
+      503,
+      "ingestion_not_configured",
+      "no repo scope: the request names no repos and this deployment configures none (INGESTION_REPOS); failing closed",
+    );
+  }
+  if (caller.repos.length > 0) {
+    for (const r of scope) {
+      if (!caller.repos.includes(r)) {
+        throw new FailClosed(403, "forbidden_capability", `repo ${r} is outside caller allowlist`);
+      }
+    }
+  }
+  return scope;
 }
 
 async function executeTool(
@@ -4692,6 +5021,37 @@ async function executeTool(
       });
     }
 
+    case "fleet.secrets.sync_status": {
+      if (!deps.secretsStore) {
+        throw new FailClosed(
+          503,
+          "secrets_store_not_configured",
+          "this deployment has no secrets store wired; failing closed",
+        );
+      }
+      const allNames = await deps.secretsStore.listNames();
+      const dynamicOidcGrantsPresent = (await deps.secretsStore.get(DYNAMIC_OIDC_GRANTS_KEY)) !== null;
+      const names = allNames.filter((n) => n !== DYNAMIC_OIDC_GRANTS_KEY).sort();
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "secrets_meta",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: true,
+        identity: serviceIdentity(caller),
+        data: {
+          route: SECRETS_ROUTE_NAME,
+          configured: true,
+          secret_count: names.length,
+          names,
+          dynamic_oidc_grants_present: dynamicOidcGrantsPresent,
+          checked_at: nowIso,
+        },
+      });
+    }
+
     case "fleet.oidc.grants.list": {
       if (!deps.secretsStore) {
         throw new FailClosed(
@@ -5234,7 +5594,7 @@ async function executeTool(
         throw new FailClosed(503, "session_registry_not_configured", "session registry is not configured");
       }
       const sessionId = checkedSessionId(args["session_id"]);
-      const rec = await getOwnedSession(deps.sessions, sessionId, caller.bindingId);
+      const rec = await requireOpenSession(deps.sessions, caller.bindingId, sessionId);
       return buildEnvelope({
         ok: true,
         tool,
@@ -5342,6 +5702,340 @@ async function executeTool(
         stale: false,
         generatedAt: nowIso,
         readOnlyMode: false,
+        identity: serviceIdentity(caller),
+        data,
+      });
+    }
+
+    // --- Full HTTP API parity: decisions, feed, sessions, sync, kv, ingestion ---
+    case "fleet.decisions.sets.create": {
+      if (!isRecord(args["payload"])) {
+        throw new FailClosed(400, "invalid_args", "args.payload must be a JSON object");
+      }
+      const req = new Request("https://fleet-hosted.internal/v1/decisions/sets", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(args["payload"]),
+      });
+      const data = await decodeDoorResponse(await handleDecisionsSubmit(req, syntheticAdminCaller(caller), deps));
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "decisions",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: serviceIdentity(caller),
+        data,
+      });
+    }
+    case "fleet.decisions.import": {
+      if (!isRecord(args["payload"])) {
+        throw new FailClosed(400, "invalid_args", "args.payload must be a JSON object");
+      }
+      const req = new Request("https://fleet-hosted.internal/v1/decisions/import", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(args["payload"]),
+      });
+      const data = await decodeDoorResponse(await handleDecisionsImport(req, syntheticAdminCaller(caller), deps));
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "decisions",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: serviceIdentity(caller),
+        data,
+      });
+    }
+    case "fleet.decisions.draft.get": {
+      const setId = requireNonEmptyString(args, "set_id");
+      const req = new Request(`https://fleet-hosted.internal/v1/decisions/sets/${encodeURIComponent(setId)}/draft`, {
+        method: "GET",
+      });
+      const data = await decodeDoorResponse(await handleDecisionsGetDraft(req, syntheticAdminCaller(caller), deps));
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "decisions",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: true,
+        identity: serviceIdentity(caller),
+        data,
+      });
+    }
+    case "fleet.decisions.draft.put": {
+      const setId = requireNonEmptyString(args, "set_id");
+      if (!isRecord(args["draft"])) {
+        throw new FailClosed(400, "invalid_args", "args.draft must be a JSON object");
+      }
+      const req = new Request(`https://fleet-hosted.internal/v1/decisions/sets/${encodeURIComponent(setId)}/draft`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(args["draft"]),
+      });
+      const data = await decodeDoorResponse(await handleDecisionsPutDraft(req, syntheticAdminCaller(caller), deps));
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "decisions",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: serviceIdentity(caller),
+        data,
+      });
+    }
+    case "fleet.decisions.sets.retire": {
+      const setId = requireNonEmptyString(args, "set_id");
+      const req = new Request(`https://fleet-hosted.internal/v1/decisions/sets/${encodeURIComponent(setId)}/retire`, {
+        method: "POST",
+      });
+      const data = await decodeDoorResponse(await handleDecisionsRetire(req, syntheticAdminCaller(caller), deps));
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "decisions",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: serviceIdentity(caller),
+        data,
+      });
+    }
+    case "fleet.feed.publish": {
+      if (!isRecord(args["payload"])) {
+        throw new FailClosed(400, "invalid_args", "args.payload must be a JSON object");
+      }
+      const req = new Request("https://fleet-hosted.internal/v1/feed", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(args["payload"]),
+      });
+      const data = await decodeDoorResponse(await handleFeedPublish(req, syntheticAdminCaller(caller), deps));
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "feed",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: serviceIdentity(caller),
+        data,
+      });
+    }
+    case "fleet.sessions.open": {
+      if (!deps.sessions) {
+        throw new FailClosed(503, "session_registry_not_configured", "session registry is not configured");
+      }
+      const lane = typeof args["lane"] === "string" && args["lane"].trim() ? args["lane"].trim() : null;
+      const model = typeof args["model"] === "string" && args["model"].trim() ? args["model"].trim() : null;
+      const laneStartIssues = validateStringArray(args["lane_start_issues"], "lane_start_issues") ?? [];
+      let sessionId = mintSessionId();
+      while ((await deps.sessions.get(sessionId)) !== null) {
+        sessionId = mintSessionId();
+      }
+      const record: SessionRecord = {
+        sessionId,
+        bindingId: caller.bindingId,
+        lane,
+        model,
+        openedAt: nowIso,
+        closedAt: null,
+        laneStartIssues,
+      };
+      await deps.sessions.insert(record);
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "metadata",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: serviceIdentity(caller),
+        data: sessionRecordJson(record),
+      });
+    }
+    case "fleet.sessions.resume": {
+      if (!deps.sessions) {
+        throw new FailClosed(503, "session_registry_not_configured", "session registry is not configured");
+      }
+      const sessionId = checkedSessionId(args["session_id"]);
+      const rec = await requireOpenSession(deps.sessions, caller.bindingId, sessionId);
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "metadata",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: true,
+        identity: serviceIdentity(caller),
+        data: sessionRecordJson(rec),
+      });
+    }
+    case "fleet.sessions.close": {
+      if (!deps.sessions) {
+        throw new FailClosed(503, "session_registry_not_configured", "session registry is not configured");
+      }
+      const sessionId = checkedSessionId(args["session_id"]);
+      const rec = await getOwnedSession(deps.sessions, caller.bindingId, sessionId);
+      if (rec.closedAt !== null) {
+        throw new FailClosed(409, "session_closed", `session ${sessionId} is already closed`);
+      }
+      const closed = await deps.sessions.markClosed(sessionId, nowIso);
+      if (!closed) {
+        throw new FailClosed(404, "session_unknown", "session id was not minted by this service for this account");
+      }
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "metadata",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: serviceIdentity(caller),
+        data: sessionRecordJson(closed),
+      });
+    }
+    case "fleet.sync.project": {
+      const engine = projectSyncDepsFrom(deps);
+      if (!isRecord(args["payload"])) {
+        throw new FailClosed(400, "invalid_args", "args.payload must be a JSON object");
+      }
+      const request = parseProjectSyncRequest(args["payload"]);
+      const data = await runProjectSync(engine, caller.bindingId, request);
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "github_live",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: serviceIdentity(caller),
+        data,
+      });
+    }
+    case "fleet.kv.memberships": {
+      const req = new Request("https://fleet-hosted.internal/v1/kv/memberships", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          operation: args["operation"],
+          mutation_id: args["mutation_id"],
+          binding_id: args["binding_id"],
+          group_id: args["group_id"],
+          expected_revision: args["expected_revision"],
+        }),
+      });
+      const data = await decodeDoorResponse(await handleMembershipMutation(req, syntheticAdminCaller(caller), deps));
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "kv",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: serviceIdentity(caller),
+        data,
+      });
+    }
+    case "fleet.kv.namespace_owners": {
+      const req = new Request("https://fleet-hosted.internal/v1/kv/namespace-owners", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          operation: args["operation"],
+          mutation_id: args["mutation_id"],
+          registry: args["registry"],
+          namespace: args["namespace"],
+          owner_binding_id: args["owner_binding_id"],
+          expected_revision: args["expected_revision"],
+        }),
+      });
+      const data = await decodeDoorResponse(
+        await handleNamespaceOwnershipMutation(req, syntheticAdminCaller(caller), deps),
+      );
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "kv",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: serviceIdentity(caller),
+        data,
+      });
+    }
+    case "fleet.ingestion.sweep": {
+      const scope = resolveIngestionScope(deps, caller, args);
+      const data = await runIngestionSweep(ingestionDepsFrom(deps), scope);
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "metadata",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: serviceIdentity(caller),
+        data,
+      });
+    }
+    case "fleet.ingestion.backfill": {
+      const scope = resolveIngestionScope(deps, caller, args);
+      const data = await runMetadataBackfill(backfillDepsFrom(deps), scope);
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "metadata",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: serviceIdentity(caller),
+        data,
+      });
+    }
+    case "fleet.ingestion.backfill.runs": {
+      const runs = await backfillRunStoreFrom(deps).list();
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "metadata",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: true,
+        identity: serviceIdentity(caller),
+        data: { runs, count: runs.length },
+      });
+    }
+    case "fleet.ingestion.divergence": {
+      const scope = resolveIngestionScope(deps, caller, args);
+      const data = await runDivergenceReport(ingestionDepsFrom(deps), scope);
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "metadata",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: true,
         identity: serviceIdentity(caller),
         data,
       });

@@ -93,3 +93,56 @@ export function wireCalculator(surface,draft) {
     result.classList.remove("wire-error");
   },{once:true});
 }
+
+// Keep edits local to their address. Only the guest can confirm a stored expression.
+export function sheetsEditor() {
+  let selected = "A1";
+  const drafts = new Map();
+  return (surface, records) => {
+    const form = surface.querySelector('form[data-form-id="set_cell"]');
+    if (!form) return;
+    const address = form.elements.namedItem("cell");
+    const expr = form.elements.namedItem("expr");
+    const status = document.createElement("span");
+    status.setAttribute("role", "status");
+    form.append(status);
+    const cells = new Map(records.cells.map(cell => [cell.id, cell]));
+    const buttons = new Map();
+    for (const row of surface.querySelectorAll(".sem-table tr")) {
+      const label = row.cells[0];
+      const id = label?.textContent.trim();
+      if (!cells.has(id)) continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = id;
+      button.addEventListener("click", () => {
+        address.value = id;
+        select();
+        expr.focus();
+      });
+      label.replaceChildren(button);
+      buttons.set(id, button);
+    }
+    function describe() {
+      const cell = cells.get(selected);
+      const draft = drafts.has(selected) ? " · Unsaved draft" : "";
+      status.textContent = cell ? "Value: " + cell.value + draft : "Empty cell" + draft;
+    }
+    function select() {
+      selected = address.value.trim().toUpperCase();
+      const stored = cells.get(selected)?.expr ?? "";
+      if (drafts.get(selected) === stored) drafts.delete(selected);
+      expr.value = drafts.get(selected) ?? stored;
+      for (const [id, button] of buttons) button.setAttribute("aria-pressed", String(id === selected));
+      describe();
+    }
+    address.value = selected;
+    address.addEventListener("input", select);
+    expr.addEventListener("input", () => {
+      if (expr.value === (cells.get(selected)?.expr ?? "")) drafts.delete(selected);
+      else drafts.set(selected, expr.value);
+      describe();
+    });
+    select();
+  };
+}

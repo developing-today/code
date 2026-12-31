@@ -14,8 +14,17 @@ const FORWARDED_REQUEST_HEADERS = [
 
 const BODY_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+const ENROLL_LINK_PATH_RE = /^\/e\/[a-z0-9][a-z0-9-]{1,47}$/;
+
 function allowedMethodsForPath(path: string): readonly string[] | null {
-  if (path === "/settings/mcpx-clients" || path === "/agent-credentials") {
+  if (
+    path === "/settings/mcpx-clients" ||
+    path === "/settings/hosts" ||
+    path === "/settings/pools" ||
+    path === "/settings/enroll" ||
+    path === "/agent-credentials" ||
+    ENROLL_LINK_PATH_RE.test(path)
+  ) {
     return ["GET", "HEAD"];
   }
   if (path === "/api/mcpx/clients" || path.startsWith("/api/mcpx/clients/")) {
@@ -26,6 +35,19 @@ function allowedMethodsForPath(path: string): readonly string[] | null {
   }
   if (path === "/api/mcpx/bootstrap/mint") {
     return ["POST"];
+  }
+  if (path === "/api/mcpx/enroll/device") {
+    return ["GET", "POST"];
+  }
+  if (
+    path === "/api/hosts" ||
+    path.startsWith("/api/hosts/") ||
+    path === "/api/pools" ||
+    path.startsWith("/api/pools/") ||
+    path === "/api/enroll-links" ||
+    path.startsWith("/api/enroll-links/")
+  ) {
+    return ["GET", "POST", "PUT", "PATCH", "DELETE"];
   }
   if (path === "/api/agent-credentials" || path.startsWith("/api/agent-credentials/")) {
     return ["GET", "POST", "DELETE"];

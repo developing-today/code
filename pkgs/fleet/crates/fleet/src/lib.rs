@@ -25,8 +25,10 @@
 //! ungated — it compiles into every variant's library unchanged.
 
 pub mod deploy_host;
+pub mod enroll;
 #[cfg(feature = "generate")]
 pub mod generate;
+pub mod host_telemetry;
 #[cfg(feature = "id")]
 pub mod id_key;
 #[cfg(feature = "id")]
@@ -39,6 +41,7 @@ pub mod id_serve;
 pub mod iroh_identity;
 #[cfg(feature = "mcp-serve")]
 pub mod mcp;
+pub mod qr;
 #[cfg(feature = "mcp-http")]
 pub mod rehost_census;
 pub mod version_core;
