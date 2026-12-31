@@ -114,3 +114,11 @@ completion both ways, as do typed commands.
 - **Scheduled `pkgs/id` workflows:**
   - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
   - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)
+
+## Manifest Drift Audit
+
+Verified line-by-line against [`app.toml`](app.toml) (`app.toml:1-23`) and Roc sources at commit `1108a4e57a6f`:
+
+- **Identity & routing:** `id = "http-request-craft"`, `name = "HTTP Request Craft"`, `version = "0.1.0"`, `primary_genre = "dev-tool"`, `genres = ["dev-tool", "productivity"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/http-request-craft"`, `wasm_bundle = "web/http-request-craft-web.wasm"`.
+- **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
+- **Purity, wants & tests:** `purity = "pure"`, `permissions = []` (`app.toml:22-23`) match `wants = |_model| "{}"` (`core/App.roc:109-110`) with zero host capability requests and `56` inline `expect` assertions (`core/App.roc:1413-2197`); `program/main.roc:10`, `web/main.roc:10`, and `stdio/main.roc:10` bind `App.program` / `App.stdio_program` (`core/App.roc:21`, `core/App.roc:28`) with zero code-level manifest drift.

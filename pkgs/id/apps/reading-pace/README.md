@@ -64,3 +64,10 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/reading-pace/stdio/build.sh   
 - **Capability protocol (`core/App.roc:35`)**: returns `wants = |_model| "{}"`
   per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching
   [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`).
+
+## Manifest Drift Audit
+
+- **Audit Anchor:** `86ef04cf553c` (`origin/main`)
+- **Manifest (`app.toml`):** `id = "reading-pace"`, `name = "Reading Pace"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres` = [`calculator`, `everyday-tool`], `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/reading-pace"`), `[platforms]` (all 8 standard targets, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/reading-pace-web.wasm"`, `purity = "pure"`, `permissions = []`).
+- **Source Verification:** `core/App.roc` (846 lines) exports `program` (`L21`) and `stdio_program` (`L28`), declares `wants = |_model| "{}"` (`L35-36`), and defines 27 inline `expect` assertions (`L499-828`). Entrypoints `program/main.roc:L10` (`App.program`), `web/main.roc:L10` (`App.program`), and `stdio/main.roc:L10` (`App.stdio_program`) match the manifest.
+- **Drift Status:** No code-level manifest drift detected (static producer audit; `compiled_by_producer: false`).
