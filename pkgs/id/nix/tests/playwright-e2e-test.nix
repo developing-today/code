@@ -221,7 +221,7 @@ in
 
           # Chromium needs resources for rendering
           virtualisation.memorySize = 4096;
-          virtualisation.cores = 2;
+          virtualisation.cores = if browser == "all" then 2 else 4;
         };
     } else { })
     // (if includeFirefox then {
@@ -278,7 +278,7 @@ in
 
           # Firefox needs resources for rendering
           virtualisation.memorySize = 4096;
-          virtualisation.cores = 2;
+          virtualisation.cores = if browser == "all" then 2 else 4;
         };
     } else { });
 

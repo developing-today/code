@@ -179,3 +179,21 @@ For significant changes, **document first, then implement**. See [`doc/DOCUMENTA
 - **Cargo workspace (`Cargo.toml`)**: [`Cargo.toml`](Cargo.toml) declares **38** workspace members (root `.`, 33 `crates/*`, and 4 non-default `examples/flock-*` crates), with **26** in `default-members`.
 - **Scheduled CI workflows**: Recurring UTC cron workflows (plus `workflow_dispatch`) are tracked in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md), including [`.github/workflows/id-check.yml`](../../.github/workflows/id-check.yml) (`41 8 * * *` / daily `08:41 UTC`) and [`.github/workflows/id-roc-game.yml`](../../.github/workflows/id-roc-game.yml) (`17 7 * * *` / daily `07:17 UTC`).
 - **Patch-series exchange**: Flat `r3` patch-series handoff follows [`doc/living/patch-series-exchange.md`](../../doc/living/patch-series-exchange.md).
+
+## Shared Cargo check artifacts
+
+The id workflow warms `packages.<system>.check-cargo-artifacts` before the
+matrix. Crane builds locked all-feature dependencies with dev/test profiles,
+incremental compilation disabled and line-table debug info. Keep those settings
+aligned with consumers so Cargo can reuse the extracted dependencies.
+Standalone `mkCheckWith` checks with `useSharedCargoArtifacts` set inherit
+`target.tar.zst` into Cargo’s target directory during postPatch. Supply the
+Crane hook, zstd executable and GNU tar together in that conditional native
+input list. Keep release and other opt-outs independent of this cache.
+
+From pkgs/id run `python3 scripts/test_shared_cargo_artifacts.py` for the
+wiring guard. On a sandboxed Linux builder with sources prefetched, run
+`nix build --offline -L .#check-cargo-artifacts` then
+`nix build --offline -L .#checks.x86_64-linux.test-unit` on x86_64.
+Check the consumer log for extraction from the producer and verbose Cargo
+output for fresh dependencies before claiming reuse.
