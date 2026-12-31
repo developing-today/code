@@ -222,7 +222,7 @@ jobs:
           baseline_sha=""
           plan_json=""
 
-          if [ -n "${INPUT_ONLY_CHECKS// /}" ]; then
+          if [ -n "${INPUT_ONLY_CHECKS//[[:space:]]/}" ]; then
             plan_json="$(python3 "$classifier" \
               --all-checks-file "$checks_file" \
               --only-checks "$INPUT_ONLY_CHECKS" \
@@ -245,13 +245,13 @@ jobs:
           ')"
           else
             fail_closed_reason=""
-            if [ -n "${INPUT_BASE_REF// /}" ]; then
+            if [ -n "${INPUT_BASE_REF//[[:space:]]/}" ]; then
               baseline_sha="$INPUT_BASE_REF"
             elif [ "$GITHUB_REF_FULL" != "refs/heads/main" ]; then
               baseline_sha="main"
             else
               runs_json="$RUNNER_TEMP/id-check-runs.json"
-              if gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/id-check.yml/runs?branch=main&status=success&per_page=1" > "$runs_json" 2>/dev/null; then
+              if gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/id-check.yml/runs?branch=main&event=schedule&status=success&per_page=1" > "$runs_json" 2>/dev/null; then
                 read -r baseline_sha stale_reason < <(
                   RUNS_JSON="$runs_json" python3 - <<'PY'
           import datetime
@@ -316,7 +316,8 @@ jobs:
                 plan_json="$(PLAN_JSON="$plan_json" BASE="$baseline_sha" python3 -c '
           import json, os
           d = json.loads(os.environ["PLAN_JSON"])
-          d["reason"] = f"gh api compare {os.environ[\"BASE\"]}...HEAD failed (fail-closed to full)"
+          base = os.environ["BASE"]
+          d["reason"] = f"gh api compare {base}...HEAD failed (fail-closed to full)"
           print(json.dumps(d, separators=(",", ":")))
           ')"
               fi
@@ -344,9 +345,10 @@ jobs:
           print(f"run_firmware_host={b(d['run_firmware_host'])}")
           print(f"run_atlas_notes_hosts={b(d['run_atlas_notes_hosts'])}")
           print(f"run_app_browsers={b(d['run_app_browsers'])}")
+          baseline_sha = os.environ.get("BASELINE_SHA", "").replace("\n", " ").replace("\r", " ")
           print(f"filter_mode={d['mode']}")
           print(f"filter_reason={reason}")
-          print(f"baseline_sha={os.environ.get('BASELINE_SHA', '')}")
+          print(f"baseline_sha={baseline_sha}")
           PY
 
   # Replay the same checked-in WASM session natively on ARM64. This is a

@@ -64,6 +64,11 @@ assert_usage_err "boolean flag with value" --json=true
 assert_usage_err "boolean flag --files-stdin with value" --files-stdin=1
 assert_usage_err "mutually exclusive inputs" --files-stdin --files-file "$scratch/x"
 assert_usage_err "unknown check in --only-checks" --all-checks-file "$all_checks_file" --only-checks nope-check
+assert_usage_err "flag swallowed as value for --only-checks (id-check)" --only-checks --json
+assert_usage_err "flag swallowed as value for --only-checks (id-e2e-nightly)" --mode id-e2e-nightly --only-checks --json
+assert_usage_err "empty --only-checks=" --only-checks=
+assert_usage_err "whitespace-only --only-checks (id-check)" --only-checks "   "
+assert_usage_err "whitespace-only --only-checks (id-e2e-nightly)" --mode id-e2e-nightly --only-checks "   "
 
 # Help exits 0
 python3 "$classifier" --help >/dev/null
@@ -163,7 +168,7 @@ and d["run_no_world"] is False
 and d["run_app_browsers"] is False
 '
 
-# 8. E2E-only triggers lint-and-static + app-browsers, skips matrix/warmup
+# 8. E2E-only triggers lint-and-static + app-browsers + atlas-notes-hosts, skips matrix/warmup
 out="$(printf 'pkgs/id/e2e/tests/basic.spec.ts\n' | run_json --files-stdin)"
 assert_py "e2e-only" "$out" '
 d["mode"] == "filtered"
@@ -172,6 +177,7 @@ and d["run_matrix"] is False
 and d["run_warmup"] is False
 and d["run_lint_and_static"] is True
 and d["run_app_browsers"] is True
+and d["run_atlas_notes_hosts"] is True
 '
 
 # 9. id-explorer web modules trigger lint-and-static only
@@ -221,7 +227,7 @@ and d["run_no_world"] is False
 out="$(printf 'pkgs/id/examples/rust-counter/src/lib.rs\n' | run_json --files-stdin)"
 assert_py "leaf-rust-counter" "$out" '
 d["mode"] == "filtered"
-and d["matrix_checks"] == ["rust-counter-wasm"]
+and set(d["matrix_checks"]) == {"rust-counter-wasm", "test-rust-examples"}
 and d["run_no_world"] is False
 '
 
@@ -368,5 +374,105 @@ assert_py "e2e-nightly-fail-closed-diverged" "$out" 'd["mode"] == "full" and d["
 
 out="$(python3 "$classifier" --mode id-e2e-nightly --json --scope full)"
 assert_py "e2e-nightly-scope-full" "$out" 'd["mode"] == "full" and d["run_e2e"] is True'
+
+# 20. Finding 3: unrecognized workspace crate fails closed to full; known core crate stays filtered
+out="$(printf 'pkgs/id/crates/brand-new-crate/src/lib.rs\n' | run_json --files-stdin)"
+assert_py "unknown-workspace-crate-fail-closed" "$out" '
+d["mode"] == "full"
+and len(d["matrix_checks"]) == 23
+and "unrecognized workspace crate" in d["reason"]
+'
+
+out="$(printf 'pkgs/id/crates/id-bridge-irc/src/lib.rs\n' | run_json --files-stdin)"
+assert_py "known-non-leaf-core-crate-filtered" "$out" '
+d["mode"] == "filtered"
+and "test-unit" in d["matrix_checks"]
+and "roc-test" not in d["matrix_checks"]
+and d["run_firmware_host"] is False
+and d["run_atlas_notes_hosts"] is False
+'
+
+# 21. Finding 5b: Roc example apps (tic-tac-toe, space-invaders, checkers, loomdeep) trigger roc-examples
+for app in tic-tac-toe space-invaders checkers loomdeep; do
+  out="$(printf 'pkgs/id/apps/%s/program/main.roc\n' "$app" | run_json --files-stdin)"
+  assert_py "roc-example-app-$app" "$out" '
+d["mode"] == "filtered"
+and set(d["matrix_checks"]) == {"roc-test", "roc-examples"}
+and d["run_warmup"] is True
+'
+done
+
+# 22. Finding 5c: pkgs/id/contract/ triggers test-native-shell, test-tui-shell, test-hw-shell
+out="$(printf 'pkgs/id/contract/shell-contract.v1.json\n' | run_json --files-stdin)"
+assert_py "contract-triggers-shells" "$out" '
+d["mode"] == "filtered"
+and "test-native-shell" in d["matrix_checks"]
+and "test-tui-shell" in d["matrix_checks"]
+and "test-hw-shell" in d["matrix_checks"]
+and d["run_no_world"] is True
+'
+
+# 23. Finding 5d: transitive id deps trigger downstream shells and firmware-host
+for crate in id-cli id-currency-registry id-render id-platform-html id-platform-gopher id-platform-gemini id-web id-store-postgres id-store id-events id-sync id-groups id-worlds id-directory id-grants; do
+  out="$(printf 'pkgs/id/crates/%s/src/lib.rs\n' "$crate" | run_json --files-stdin)"
+  assert_py "transitive-id-dep-$crate" "$out" '
+d["mode"] == "filtered"
+and "test-native-shell" in d["matrix_checks"]
+and "test-tui-shell" in d["matrix_checks"]
+and "test-hw-shell" in d["matrix_checks"]
+and "test-android-remote" in d["matrix_checks"]
+and d["run_firmware_host"] is True
+'
+done
+
+# 24. Finding 5e: atlas-notes-hosts triggers on id-core, id-directory (and transitive deps), and pkgs/atlas-search/
+for crate in id-core id-directory id-caps id-events id-grants id-sync id-store id-wire; do
+  out="$(printf 'pkgs/id/crates/%s/src/lib.rs\n' "$crate" | run_json --files-stdin)"
+  assert_py "atlas-notes-dep-$crate" "$out" '
+d["mode"] == "filtered"
+and d["run_atlas_notes_hosts"] is True
+'
+done
+
+out="$(printf 'pkgs/atlas-search/src/main.rs\n' | run_json --files-stdin)"
+assert_py "atlas-search-triggers-atlas-notes-hosts" "$out" '
+d["mode"] == "filtered"
+and d["matrix_checks"] == []
+and d["run_matrix"] is False
+and d["run_warmup"] is False
+and d["run_atlas_notes_hosts"] is True
+and d["run_lint_and_static"] is False
+'
+
+# 25. Finding 6: non-UTF-8 bytes in --compare-json or --files-file fail closed cleanly (exit 0, mode=full)
+printf '\xff\xfe\x00\x01' >"$scratch/non-utf8.bin"
+
+out="$(run_json --compare-json "$scratch/non-utf8.bin")"
+assert_py "compare-json-non-utf8-fail-closed" "$out" '
+d["mode"] == "full"
+and len(d["matrix_checks"]) == 23
+and "unreadable" in d["reason"]
+'
+
+out="$(run_json --files-file "$scratch/non-utf8.bin")"
+assert_py "files-file-non-utf8-fail-closed" "$out" '
+d["mode"] == "full"
+and len(d["matrix_checks"]) == 23
+and "unreadable" in d["reason"]
+'
+
+out="$(python3 "$classifier" --mode id-e2e-nightly --json --compare-json "$scratch/non-utf8.bin")"
+assert_py "e2e-compare-json-non-utf8-fail-closed" "$out" '
+d["mode"] == "full"
+and d["run_e2e"] is True
+and "unreadable" in d["reason"]
+'
+
+out="$(python3 "$classifier" --mode id-e2e-nightly --json --files-file "$scratch/non-utf8.bin")"
+assert_py "e2e-files-file-non-utf8-fail-closed" "$out" '
+d["mode"] == "full"
+and d["run_e2e"] is True
+and "unreadable" in d["reason"]
+'
 
 echo "id-changed-checks.test.sh: all cases passed"

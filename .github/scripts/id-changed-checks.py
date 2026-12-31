@@ -153,21 +153,65 @@ LEAF_CRATES: dict[str, tuple[str, ...]] = {
     "id-hw-shell": ("test-hw-shell",),
 }
 
-# Crates that transitively feed the non-default shell/firmware/native-format targets.
-DOWNSTREAM_SHELL_TRIGGERS: frozenset[str] = frozenset(
+# Known non-leaf workspace crates under pkgs/id/crates/ (verified against ls pkgs/id/crates).
+# Any crate under pkgs/id/crates/<crate>/ not in LEAF_CRATES | KNOWN_CORE_CRATES fails closed to full.
+KNOWN_CORE_CRATES: frozenset[str] = frozenset(
+    {
+        "id-bridge-irc",
+        "id-caps",
+        "id-cli",
+        "id-client",
+        "id-config",
+        "id-core",
+        "id-currency-registry",
+        "id-directory",
+        "id-events",
+        "id-grants",
+        "id-groups",
+        "id-import-atproto",
+        "id-import-local",
+        "id-import-notion",
+        "id-pcap",
+        "id-pg",
+        "id-platform-gemini",
+        "id-platform-gopher",
+        "id-platform-html",
+        "id-render",
+        "id-store",
+        "id-store-postgres",
+        "id-sync",
+        "id-transport-nats",
+        "id-web",
+        "id-wire",
+        "id-worlds",
+    }
+)
+
+# Crates that transitively feed the root `id` crate (and thus downstream shells & firmware).
+ID_TRANSITIVE_CRATES: frozenset[str] = frozenset(
     {
         "id-core",
         "id-worlds",
         "id-caps",
         "id-sync",
         "id-store",
+        "id-store-postgres",
         "id-events",
         "id-groups",
         "id-directory",
         "id-grants",
         "id-wire",
+        "id-cli",
+        "id-currency-registry",
+        "id-render",
+        "id-platform-html",
+        "id-platform-gopher",
+        "id-platform-gemini",
+        "id-web",
     }
 )
+
+DOWNSTREAM_SHELL_TRIGGERS: frozenset[str] = ID_TRANSITIVE_CRATES
 
 BEVY_PRESENTER_DEP_TRIGGERS: frozenset[str] = frozenset({"id-caps", "id-core"})
 NATIVE_FORMATS_DEP_TRIGGERS: frozenset[str] = frozenset(
@@ -183,7 +227,29 @@ NATIVE_FORMATS_DEP_TRIGGERS: frozenset[str] = frozenset(
         "id-grants",
     }
 )
-FIRMWARE_DEP_TRIGGERS: frozenset[str] = frozenset({"id-caps", "id-wire", "id-core"})
+FIRMWARE_DEP_TRIGGERS: frozenset[str] = ID_TRANSITIVE_CRATES
+
+# Crates built by pkgs/id/apps/atlas-notes/verify_hosts.sh (id-core, id-directory, and transitive deps).
+ATLAS_NOTES_DEP_TRIGGERS: frozenset[str] = frozenset(
+    {
+        "id-core",
+        "id-directory",
+        "id-caps",
+        "id-events",
+        "id-grants",
+        "id-sync",
+        "id-store",
+        "id-wire",
+    }
+)
+
+# Roc apps rebuilt by pkgs/id/scripts/rebuild-roc-examples.sh (invoked by roc-examples).
+ROC_EXAMPLE_APPS: tuple[str, ...] = (
+    "pkgs/id/apps/tic-tac-toe/",
+    "pkgs/id/apps/space-invaders/",
+    "pkgs/id/apps/checkers/",
+    "pkgs/id/apps/loomdeep/",
+)
 
 CORE_RUST_DIRS: tuple[str, ...] = (
     "pkgs/id/src/",
@@ -271,14 +337,12 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
             i += 1
 
         # Reject present-but-valueless options (empty value or swallowed flag).
-        # --only-checks "" is explicitly allowed to mean "no filter".
-        if opt != "--only-checks":
-            if val == "":
-                raise UsageError(f"option {opt} requires a non-empty value")
-            if not has_inline_val and val.startswith("-"):
-                raise UsageError(
-                    f"option {opt} requires a value, got flag-like argument {val!r}"
-                )
+        if val == "":
+            raise UsageError(f"option {opt} requires a non-empty value")
+        if not has_inline_val and val.startswith("-"):
+            raise UsageError(
+                f"option {opt} requires a value, got flag-like argument {val!r}"
+            )
 
         if opt == "--all-checks-file":
             parsed["all_checks_file"] = val
@@ -287,6 +351,8 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
                 raise UsageError(f"invalid --scope value {val!r} (expected 'auto' or 'full')")
             parsed["scope"] = val
         elif opt == "--only-checks":
+            if not val.strip():
+                raise UsageError("option --only-checks requires a non-empty value")
             parsed["only_checks"] = val
         elif opt == "--files-file":
             parsed["files_file"] = val
@@ -326,7 +392,7 @@ def default_all_checks_path() -> Path:
 def load_all_checks(path: Path) -> list[str]:
     try:
         raw = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise UsageError(f"cannot read --all-checks-file {str(path)!r}: {exc}") from exc
     checks: list[str] = []
     for line in raw.splitlines():
@@ -365,7 +431,7 @@ def load_changed_files_from_compare_json(path: Path) -> tuple[list[str] | None, 
     """Parse GitHub /compare JSON. Returns (paths, None) or (None, fail_closed_reason)."""
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return None, f"compare JSON unreadable ({exc}); fail-closed to full"
 
     try:
@@ -553,6 +619,12 @@ def classify_id_check(
             run_lint_and_static = True
             continue
 
+        # 2b. Sibling atlas-search crate built by atlas-notes-hosts (verify_hosts.sh).
+        if path.startswith("pkgs/atlas-search/"):
+            categories.add("atlas-search")
+            run_atlas_notes_hosts = True
+            continue
+
         # 3. Files completely outside pkgs/id/ are unrelated.
         if not path.startswith("pkgs/id/"):
             continue
@@ -575,6 +647,7 @@ def classify_id_check(
             categories.add("e2e")
             run_lint_and_static = True
             run_app_browsers = True
+            run_atlas_notes_hosts = True
             continue
 
         if path in ("pkgs/id/biome.json", "pkgs/id/.prettierignore"):
@@ -606,6 +679,8 @@ def classify_id_check(
             run_lint_and_static = True
             run_source_contracts = True
             selected_matrix.add("roc-test")
+            if path.startswith(ROC_EXAMPLE_APPS):
+                selected_matrix.add("roc-examples")
             if path.startswith("pkgs/id/apps/atlas-notes/"):
                 run_atlas_notes_hosts = True
             if path.startswith(("pkgs/id/apps/meeting-planner/", "pkgs/id/apps/study/")):
@@ -622,7 +697,7 @@ def classify_id_check(
         if path.startswith("pkgs/id/examples/rust-counter/"):
             categories.add("rust-counter")
             run_lint_and_static = True
-            selected_matrix.add("rust-counter-wasm")
+            selected_matrix.update(("rust-counter-wasm", "test-rust-examples"))
             continue
 
         if path.startswith("pkgs/id/examples/flock-"):
@@ -659,6 +734,13 @@ def classify_id_check(
                 selected_matrix.update(LEAF_CRATES[crate_dir])
                 continue
 
+            if crate_dir not in KNOWN_CORE_CRATES:
+                return full_id_check_result(
+                    canonical_matrix,
+                    f"unrecognized workspace crate: {crate_dir} (fail-closed)",
+                    len(paths),
+                )
+
             # Core / shared workspace crate.
             categories.add(f"crate:{crate_dir}")
             run_lint_and_static = True
@@ -680,6 +762,8 @@ def classify_id_check(
                 run_native_formats = True
             if crate_dir in FIRMWARE_DEP_TRIGGERS:
                 run_firmware_host = True
+            if crate_dir in ATLAS_NOTES_DEP_TRIGGERS:
+                run_atlas_notes_hosts = True
             continue
 
         # 9. Core root Rust sources, tests, contracts, fixtures.
@@ -700,6 +784,14 @@ def classify_id_check(
                 )
                 run_firmware_host = True
                 run_native_formats = True
+            if path.startswith("pkgs/id/contract/"):
+                selected_matrix.update(
+                    (
+                        "test-native-shell",
+                        "test-tui-shell",
+                        "test-hw-shell",
+                    )
+                )
             continue
 
         # 10. Fail-closed on ANY unrecognized path under pkgs/id/.
@@ -826,7 +918,7 @@ def main(argv: list[str]) -> int:
             elif opts["files_file"] is not None:
                 try:
                     lines = Path(opts["files_file"]).read_text(encoding="utf-8").splitlines()
-                except OSError as exc:
+                except (OSError, UnicodeDecodeError) as exc:
                     fail_reason = f"files-file unreadable ({exc}); fail-closed to full"
                 else:
                     paths = load_changed_files_from_lines(lines)
@@ -863,7 +955,7 @@ def main(argv: list[str]) -> int:
             elif opts["files_file"] is not None:
                 try:
                     lines = Path(opts["files_file"]).read_text(encoding="utf-8").splitlines()
-                except OSError as exc:
+                except (OSError, UnicodeDecodeError) as exc:
                     fail_reason = f"files-file unreadable ({exc}); fail-closed to full"
                 else:
                     paths = load_changed_files_from_lines(lines)

@@ -65,7 +65,7 @@ jobs:
           ONLY_CHECKS: ${{ inputs.only_checks || '' }}
         run: |
           set -euo pipefail
-          if [ -z "${ONLY_CHECKS// /}" ]; then
+          if [ -z "${ONLY_CHECKS//[[:space:]]/}" ]; then
             checks='["test-e2e","planted-bug-check","nixos-serve","nixos-world-host","nixos-e2e","nixos-playwright-e2e-chromium","nixos-playwright-e2e-firefox","nixos-integration"]'
           else
             checks="$(
@@ -89,7 +89,7 @@ jobs:
           filter_mode="full"
           filter_reason="manual workflow_dispatch"
 
-          if [ "$EVENT_NAME" = "schedule" ] && [ -z "${ONLY_CHECKS// /}" ]; then
+          if [ "$EVENT_NAME" = "schedule" ] && [ -z "${ONLY_CHECKS//[[:space:]]/}" ]; then
             if [ "$(date -u +%u)" = "7" ]; then
               run_e2e="true"
               filter_mode="full"
@@ -98,7 +98,7 @@ jobs:
               runs_json="$RUNNER_TEMP/id-e2e-runs.json"
               baseline_sha=""
               fail_reason=""
-              if gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/id-e2e-nightly.yml/runs?branch=main&status=success&per_page=1" > "$runs_json" 2>/dev/null; then
+              if gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/id-e2e-nightly.yml/runs?branch=main&event=schedule&status=success&per_page=1" > "$runs_json" 2>/dev/null; then
                 read -r baseline_sha stale_reason < <(
                   RUNS_JSON="$runs_json" python3 - <<'PY'
           import datetime
