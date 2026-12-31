@@ -36,15 +36,21 @@ proptest! {
         prop_assert_eq!(archive_tag_timestamp(&dir_form), Some(ts));
 
         // Non-digit suffixes and empty stem/tail must not match.
-        prop_assert_eq!(archive_tag_timestamp(&format!("{stem}.archive.{non_digit}")), None);
-        prop_assert_eq!(archive_tag_timestamp(&format!(".archive.{ts}")), None);
-        prop_assert_eq!(archive_tag_timestamp(&format!(".archive/{ts}/")), None);
-        prop_assert_eq!(archive_tag_timestamp(&format!(".archive//{tail}")), None);
+        let non_digit_form = format!("{stem}.archive.{non_digit}");
+        prop_assert_eq!(archive_tag_timestamp(&non_digit_form), None);
+        let empty_stem_form = format!(".archive.{ts}");
+        prop_assert_eq!(archive_tag_timestamp(&empty_stem_form), None);
+        let empty_tail_form = format!(".archive/{ts}/");
+        prop_assert_eq!(archive_tag_timestamp(&empty_tail_form), None);
+        let empty_ts_form = format!(".archive//{tail}");
+        prop_assert_eq!(archive_tag_timestamp(&empty_ts_form), None);
 
         // Overflowing u64 digit strings (> u64::MAX) must return None (#13291).
         let overflow = format!("18446744073709551616{extra_digits}");
-        prop_assert_eq!(archive_tag_timestamp(&format!("{stem}.archive.{overflow}")), None);
-        prop_assert_eq!(archive_tag_timestamp(&format!(".archive/{overflow}/{tail}")), None);
+        let overflow_suffix_form = format!("{stem}.archive.{overflow}");
+        prop_assert_eq!(archive_tag_timestamp(&overflow_suffix_form), None);
+        let overflow_dir_form = format!(".archive/{overflow}/{tail}");
+        prop_assert_eq!(archive_tag_timestamp(&overflow_dir_form), None);
     }
 
     #[test]
@@ -115,12 +121,10 @@ proptest! {
         let hash = Hash::from_bytes(hash_bytes);
         let err_msg = FileOpError::BlobMissing(hash).to_string();
         prop_assert!(is_blob_missing_message(&err_msg));
-        prop_assert!(is_blob_missing_message(&format!(
-            "{prefix}is not present in the store{suffix}"
-        )));
-        prop_assert!(is_blob_missing_message(&format!(
-            "{prefix}blob not found{suffix}"
-        )));
+        let present_msg = format!("{prefix}is not present in the store{suffix}");
+        prop_assert!(is_blob_missing_message(&present_msg));
+        let not_found_msg = format!("{prefix}blob not found{suffix}");
+        prop_assert!(is_blob_missing_message(&not_found_msg));
         prop_assert!(!is_blob_missing_message(&unrelated));
     }
 
@@ -151,7 +155,8 @@ proptest! {
 
         for (offset, tag) in claimed.iter().enumerate() {
             let expected_ts = base_ts + offset as u64;
-            prop_assert_eq!(tag, &format!("{name}.archive.{expected_ts}"));
+            let expected_tag = format!("{name}.archive.{expected_ts}");
+            prop_assert_eq!(tag, &expected_tag);
             prop_assert_eq!(archive_tag_timestamp(tag), Some(expected_ts));
             prop_assert!(matches!(
                 FileOps::validate_name(tag),

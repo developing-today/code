@@ -318,8 +318,8 @@ proptest! {
         prop_assert_eq!(answer.provenance.len(), 2);
         let remote = &answer.provenance[1];
         prop_assert_eq!(remote.status, HopStatus::Timeout);
-        prop_assert_eq!(remote.responder_signature, None);
-        prop_assert_eq!(remote.receipt_digest, None);
+        prop_assert_eq!(&remote.responder_signature, &None);
+        prop_assert_eq!(&remote.receipt_digest, &None);
         prop_assert_eq!(remote.generated_at, deadline);
     }
 }

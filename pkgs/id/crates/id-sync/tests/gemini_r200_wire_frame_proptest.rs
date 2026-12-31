@@ -118,7 +118,7 @@ proptest! {
         let Err(err) = FrameV1::decode(&encoded) else {
             return Err(TestCaseError::fail("unsupported major must fail decode"));
         };
-        prop_assert_eq!(err, FrameError::UnsupportedMajor(major));
+        prop_assert_eq!(&err, &FrameError::UnsupportedMajor(major));
         prop_assert_eq!(err.code(), ErrorCode::UnsupportedVersion);
     }
 
@@ -137,7 +137,7 @@ proptest! {
         let Err(trailing_err) = FrameV1::decode(&with_trailing) else {
             return Err(TestCaseError::fail("trailing bytes must be rejected"));
         };
-        prop_assert_eq!(trailing_err, FrameError::Trailing(trailing.len()));
+        prop_assert_eq!(&trailing_err, &FrameError::Trailing(trailing.len()));
         prop_assert_eq!(trailing_err.code(), ErrorCode::TruncatedFrame);
 
         let cut = (encoded.len() * usize::from(cut_ratio)) / 100;
@@ -177,7 +177,7 @@ proptest! {
                 let Err(err) = decoded.endpoint_kind() else {
                     return Err(TestCaseError::fail("unassigned kind must fail endpoint_kind"));
                 };
-                prop_assert_eq!(err, FrameError::UnknownKind(raw_kind));
+                prop_assert_eq!(&err, &FrameError::UnknownKind(raw_kind));
                 prop_assert_eq!(err.code(), ErrorCode::UnknownType);
             }
         }
@@ -282,7 +282,7 @@ proptest! {
         let Err(decode_err) = FrameV1::decode(&oversized) else {
             return Err(TestCaseError::fail("oversized decode must fail"));
         };
-        prop_assert_eq!(decode_err, FrameError::Oversized(oversized.len()));
+        prop_assert_eq!(&decode_err, &FrameError::Oversized(oversized.len()));
         prop_assert_eq!(decode_err.code(), ErrorCode::OversizedFrame);
 
         for class in [
