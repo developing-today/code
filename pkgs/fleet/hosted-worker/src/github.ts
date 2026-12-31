@@ -899,6 +899,54 @@ export interface GitHubMcpSurface {
   ): Promise<GitHubDispatchWorkflowResult>;
   getWorkflowRun(repo: string, runId: number): Promise<GitHubWorkflowRun | null>;
   getWorkflowRunLogs(repo: string, runId: number): Promise<GitHubWorkflowRunLogsSummary | null>;
+  // M1 GitHub / Git gap methods (optional so existing test doubles stay compatible).
+  getRepoMetadata?(repo: string): Promise<GitHubReadResult<Record<string, unknown> | null>>;
+  listLabels?(repo: string, opts?: GitHubListOpts): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
+  editIssueLabelsMcp?(
+    repo: string,
+    number: number,
+    add: string[],
+    remove: string[],
+  ): Promise<{ number: number; add: string[]; remove: string[]; labels: string[] }>;
+  listMilestones?(
+    repo: string,
+    opts?: GitHubListOpts & { state?: "open" | "closed" | "all" },
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
+  createMilestone?(
+    repo: string,
+    input: { title: string; description?: string; state?: "open" | "closed"; dueOn?: string },
+  ): Promise<Record<string, unknown>>;
+  listAssignees?(repo: string, opts?: GitHubListOpts): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
+  setIssueAssignees?(
+    repo: string,
+    number: number,
+    assignees: string[],
+  ): Promise<{ number: number; assignees: string[] }>;
+  listReleases?(repo: string, opts?: GitHubListOpts): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
+  listTags?(repo: string, opts?: GitHubListOpts): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
+  compareCommits?(
+    repo: string,
+    base: string,
+    head: string,
+  ): Promise<GitHubReadResult<Record<string, unknown> | null>>;
+  getTree?(
+    repo: string,
+    ref: string,
+    opts?: { recursive?: boolean },
+  ): Promise<GitHubReadResult<Record<string, unknown> | null>>;
+  searchGitHub?(
+    kind: "issues" | "code",
+    query: string,
+    opts?: GitHubListOpts,
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
+  listWorkflows?(repo: string, opts?: GitHubListOpts): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
+  listWorkflowRuns?(
+    repo: string,
+    opts?: GitHubListOpts & { workflowId?: string; branch?: string; status?: string },
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
+  rerunWorkflowRun?(repo: string, runId: number): Promise<{ runId: number; rerunRequested: true }>;
+  cancelWorkflowRun?(repo: string, runId: number): Promise<{ runId: number; cancelRequested: true }>;
+  getRateLimitFull?(): Promise<Record<string, unknown>>;
 }
 
 export function parseRateLimitHeaders(headers: Headers): GitHubRateLimit | null {
@@ -1711,10 +1759,10 @@ export class FixtureGitHubWriter
       throw new FailClosed(400, "invalid_args", "from_sha must be a 40-char hex SHA");
     }
     const ref = `refs/heads/${input.branch}`;
-    const list = this.branchesByRepo.get(repo) ?? [];
+    const list = this.branches.get(repo) ?? [];
     if (!list.some((b) => b.name === input.branch)) {
-      list.push({ name: input.branch, commitSha: input.fromSha, protected: false });
-      this.branchesByRepo.set(repo, list);
+      list.push({ name: input.branch, sha: input.fromSha, protected: false });
+      this.branches.set(repo, list);
     }
     return {
       ref,
@@ -1749,18 +1797,18 @@ export class FixtureGitHubWriter
     },
   ): Promise<{ branch: string; commitSha: string; treeSha: string; parentSha: string; htmlUrl: string }> {
     validateRepoName(repo);
-    const list = this.branchesByRepo.get(repo) ?? [];
+    const list = this.branches.get(repo) ?? [];
     const existing = list.find((b) => b.name === input.branch);
-    const parentSha = existing?.commitSha ?? "0".repeat(40);
+    const parentSha = existing?.sha ?? "0".repeat(40);
     if (input.expectedHeadSha && input.expectedHeadSha.toLowerCase() !== parentSha.toLowerCase()) {
       throw new FailClosed(409, "head_sha_mismatch", `expected ${input.expectedHeadSha}, actual ${parentSha}`);
     }
     const commitSha = "3".repeat(40);
     const treeSha = "4".repeat(40);
-    if (existing) existing.commitSha = commitSha;
+    if (existing) existing.sha = commitSha;
     else {
-      list.push({ name: input.branch, commitSha, protected: false });
-      this.branchesByRepo.set(repo, list);
+      list.push({ name: input.branch, sha: commitSha, protected: false });
+      this.branches.set(repo, list);
     }
     return {
       branch: input.branch,
@@ -1773,11 +1821,11 @@ export class FixtureGitHubWriter
 
   async deleteBranch(repo: string, branch: string): Promise<{ ref: string; deleted: true }> {
     validateRepoName(repo);
-    const list = this.branchesByRepo.get(repo) ?? [];
+    const list = this.branches.get(repo) ?? [];
     const idx = list.findIndex((b) => b.name === branch);
     if (idx < 0) throw new FailClosed(404, "branch_not_found", `branch ${branch} not found in ${repo}`);
     list.splice(idx, 1);
-    this.branchesByRepo.set(repo, list);
+    this.branches.set(repo, list);
     return { ref: `refs/heads/${branch}`, deleted: true };
   }
 
@@ -4598,6 +4646,320 @@ export class AppRotationGitHubWriter
       logSource: "jobs_summary",
     };
   }
+
+  private async getPaginatedRecords(
+    url: string,
+    page: number,
+    perPage: number,
+    itemsKey?: string,
+    bypassCache?: boolean,
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+    const res = await this.getCachedThroughRotation(url, { bypassCache });
+    if (res.status === 404) {
+      return { items: [], page, perPage, hasNext: false, meta: res.meta };
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub returned invalid JSON");
+    }
+    const rawList = itemsKey
+      ? isRecord(parsed) && Array.isArray(parsed[itemsKey])
+        ? parsed[itemsKey]
+        : []
+      : Array.isArray(parsed)
+        ? parsed
+        : [];
+    const items = rawList.filter((item): item is Record<string, unknown> => isRecord(item));
+    return { items, page, perPage, hasNext: nextLinkUrl(res.linkHeader) !== null, meta: res.meta };
+  }
+
+  async getRepoMetadata(repo: string): Promise<GitHubReadResult<Record<string, unknown> | null>> {
+    validateRepoName(repo);
+    const res = await this.getCachedThroughRotation(`${GITHUB_API}/repos/${repo}`);
+    if (res.status === 404) return { data: null, meta: res.meta };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub repo metadata returned invalid JSON");
+    }
+    return { data: isRecord(parsed) ? parsed : null, meta: res.meta };
+  }
+
+  async listLabels(repo: string, opts: GitHubListOpts = {}): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 50)));
+    return this.getPaginatedRecords(
+      `${GITHUB_API}/repos/${repo}/labels?per_page=${perPage}&page=${page}`,
+      page,
+      perPage,
+      undefined,
+      opts.bypassCache,
+    );
+  }
+
+  async editIssueLabelsMcp(
+    repo: string,
+    number: number,
+    add: string[],
+    remove: string[],
+  ): Promise<{ number: number; add: string[]; remove: string[]; labels: string[] }> {
+    validateRepoName(repo);
+    await this.editIssueLabels(repo, number, add, remove);
+    const current = await this.getCachedThroughRotation(`${GITHUB_API}/repos/${repo}/issues/${number}/labels`, {
+      bypassCache: true,
+      allowStaleFallback: false,
+    });
+    const labels: string[] = [];
+    try {
+      const parsed: unknown = JSON.parse(current.bodyText);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (isRecord(item) && typeof item["name"] === "string") labels.push(item["name"]);
+        }
+      }
+    } catch {
+      // Best-effort readback; keep mutation result.
+    }
+    return { number, add, remove, labels };
+  }
+
+  async listMilestones(
+    repo: string,
+    opts: GitHubListOpts & { state?: "open" | "closed" | "all" } = {},
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const state = opts.state ?? "open";
+    return this.getPaginatedRecords(
+      `${GITHUB_API}/repos/${repo}/milestones?state=${encodeURIComponent(state)}&per_page=${perPage}&page=${page}`,
+      page,
+      perPage,
+      undefined,
+      opts.bypassCache,
+    );
+  }
+
+  async createMilestone(
+    repo: string,
+    input: { title: string; description?: string; state?: "open" | "closed"; dueOn?: string },
+  ): Promise<Record<string, unknown>> {
+    validateRepoName(repo);
+    const payload: Record<string, unknown> = { title: input.title };
+    if (input.description !== undefined) payload["description"] = input.description;
+    if (input.state !== undefined) payload["state"] = input.state;
+    if (input.dueOn !== undefined) payload["due_on"] = input.dueOn;
+    const { res } = await this.mutateMcpThroughRotation(
+      "POST",
+      `${GITHUB_API}/repos/${repo}/milestones`,
+      payload,
+      "github_milestone_create_failed",
+    );
+    const parsed: unknown = await res.json();
+    return isRecord(parsed) ? parsed : { title: input.title };
+  }
+
+  async listAssignees(
+    repo: string,
+    opts: GitHubListOpts = {},
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    return this.getPaginatedRecords(
+      `${GITHUB_API}/repos/${repo}/assignees?per_page=${perPage}&page=${page}`,
+      page,
+      perPage,
+      undefined,
+      opts.bypassCache,
+    );
+  }
+
+  async setIssueAssignees(
+    repo: string,
+    number: number,
+    assignees: string[],
+  ): Promise<{ number: number; assignees: string[] }> {
+    validateRepoName(repo);
+    const { res } = await this.mutateMcpThroughRotation(
+      "PATCH",
+      `${GITHUB_API}/repos/${repo}/issues/${number}`,
+      { assignees },
+      "github_assignees_update_failed",
+    );
+    const parsed: unknown = await res.json();
+    const actual: string[] = [];
+    if (isRecord(parsed) && Array.isArray(parsed["assignees"])) {
+      for (const a of parsed["assignees"]) {
+        if (isRecord(a) && typeof a["login"] === "string") actual.push(a["login"]);
+      }
+    }
+    return { number, assignees: actual.length > 0 || assignees.length === 0 ? actual : assignees };
+  }
+
+  async listReleases(
+    repo: string,
+    opts: GitHubListOpts = {},
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    return this.getPaginatedRecords(
+      `${GITHUB_API}/repos/${repo}/releases?per_page=${perPage}&page=${page}`,
+      page,
+      perPage,
+      undefined,
+      opts.bypassCache,
+    );
+  }
+
+  async listTags(repo: string, opts: GitHubListOpts = {}): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    return this.getPaginatedRecords(
+      `${GITHUB_API}/repos/${repo}/tags?per_page=${perPage}&page=${page}`,
+      page,
+      perPage,
+      undefined,
+      opts.bypassCache,
+    );
+  }
+
+  async compareCommits(
+    repo: string,
+    base: string,
+    head: string,
+  ): Promise<GitHubReadResult<Record<string, unknown> | null>> {
+    validateRepoName(repo);
+    validateGitRef(base);
+    validateGitRef(head);
+    const res = await this.getCachedThroughRotation(
+      `${GITHUB_API}/repos/${repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`,
+    );
+    if (res.status === 404) return { data: null, meta: res.meta };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub compare returned invalid JSON");
+    }
+    return { data: isRecord(parsed) ? parsed : null, meta: res.meta };
+  }
+
+  async getTree(
+    repo: string,
+    ref: string,
+    opts: { recursive?: boolean } = {},
+  ): Promise<GitHubReadResult<Record<string, unknown> | null>> {
+    validateRepoName(repo);
+    validateGitRef(ref);
+    const qs = opts.recursive ? "?recursive=1" : "";
+    const res = await this.getCachedThroughRotation(
+      `${GITHUB_API}/repos/${repo}/git/trees/${encodeURIComponent(ref)}${qs}`,
+    );
+    if (res.status === 404) return { data: null, meta: res.meta };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub tree returned invalid JSON");
+    }
+    return { data: isRecord(parsed) ? parsed : null, meta: res.meta };
+  }
+
+  async searchGitHub(
+    kind: "issues" | "code",
+    query: string,
+    opts: GitHubListOpts = {},
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 20)));
+    const endpoint = kind === "code" ? "code" : "issues";
+    return this.getPaginatedRecords(
+      `${GITHUB_API}/search/${endpoint}?q=${encodeURIComponent(query)}&per_page=${perPage}&page=${page}`,
+      page,
+      perPage,
+      "items",
+      opts.bypassCache,
+    );
+  }
+
+  async listWorkflows(
+    repo: string,
+    opts: GitHubListOpts = {},
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    return this.getPaginatedRecords(
+      `${GITHUB_API}/repos/${repo}/actions/workflows?per_page=${perPage}&page=${page}`,
+      page,
+      perPage,
+      "workflows",
+      opts.bypassCache,
+    );
+  }
+
+  async listWorkflowRuns(
+    repo: string,
+    opts: GitHubListOpts & { workflowId?: string; branch?: string; status?: string } = {},
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const params = new URLSearchParams({ per_page: String(perPage), page: String(page) });
+    if (opts.branch) params.set("branch", opts.branch);
+    if (opts.status) params.set("status", opts.status);
+    const base = opts.workflowId
+      ? `${GITHUB_API}/repos/${repo}/actions/workflows/${encodeURIComponent(opts.workflowId)}/runs`
+      : `${GITHUB_API}/repos/${repo}/actions/runs`;
+    return this.getPaginatedRecords(`${base}?${params.toString()}`, page, perPage, "workflow_runs", opts.bypassCache);
+  }
+
+  async rerunWorkflowRun(repo: string, runId: number): Promise<{ runId: number; rerunRequested: true }> {
+    validateRepoName(repo);
+    await this.mutateMcpThroughRotation(
+      "POST",
+      `${GITHUB_API}/repos/${repo}/actions/runs/${runId}/rerun`,
+      {},
+      "github_workflow_rerun_failed",
+    );
+    return { runId, rerunRequested: true };
+  }
+
+  async cancelWorkflowRun(repo: string, runId: number): Promise<{ runId: number; cancelRequested: true }> {
+    validateRepoName(repo);
+    await this.mutateMcpThroughRotation(
+      "POST",
+      `${GITHUB_API}/repos/${repo}/actions/runs/${runId}/cancel`,
+      {},
+      "github_workflow_cancel_failed",
+    );
+    return { runId, cancelRequested: true };
+  }
+
+  async getRateLimitFull(): Promise<Record<string, unknown>> {
+    const res = await this.getCachedThroughRotation(`${GITHUB_API}/rate_limit`, {
+      bypassCache: true,
+      allowStaleFallback: false,
+    });
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub rate_limit returned invalid JSON");
+    }
+    return isRecord(parsed) ? parsed : {};
+  }
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 /** Page cap for the fallback scan (100 items/page): a bound, stated

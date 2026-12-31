@@ -6,6 +6,9 @@ import type { BrowserOAuthD1Database } from "../src/browser-oauth-storage.ts";
 import type { Catalog } from "../src/mcpx-client-policy.ts";
 
 const migration = await Bun.file(new URL("../migrations/0002_mcpx_clients.sql", import.meta.url)).text();
+const identityMigration = await Bun.file(
+  new URL("../migrations/0004_mcpx_client_identity.sql", import.meta.url),
+).text();
 const owner = {
   accountId: "owner-account",
   bindingId: "owner-binding",
@@ -153,4 +156,37 @@ test("renew extends expires_at without rotating secret or bumping revision, and 
   });
   await registry.revoke(principal, id, 1);
   expect(await registry.renew(principal, id, 2, 30 * 86400)).toBeNull();
+});
+
+test("setIdentity binds and clears public ID Launchpad metadata only, and reads tolerate missing table (oracle: pm_mcpx_client_identity)", async () => {
+  const { db, registry } = setup();
+  const issued = (await registry.create(principal, policy))!;
+  const id = issued.client.clientId;
+  // Before 0004 migration is applied, list/get gracefully omit identity metadata.
+  expect((await registry.get(principal, id))?.identity).toBeUndefined();
+  expect((await registry.list(principal))?.[0]?.identity).toBeUndefined();
+
+  db.exec(identityMigration);
+  const metadata = {
+    id_graph_id: "u-" + "c".repeat(64),
+    id_public_key: "c".repeat(64),
+    id_key_ref: "id_key:" + id,
+    identity_created_at: "2026-12-31T08:00:00Z",
+  };
+  expect(
+    await registry.setIdentity({ ...principal, roles: ["orchestrator"] }, id, metadata),
+  ).toBeNull();
+  expect(
+    await registry.setIdentity({ ...principal, accountId: "other-account" }, id, metadata),
+  ).toBeNull();
+  expect(await registry.setIdentity(principal, id, { ...metadata, id_graph_id: "bad id with spaces" })).toBeNull();
+
+  const updated = await registry.setIdentity(principal, id, metadata);
+  expect(updated?.identity).toEqual(metadata);
+  expect((await registry.get(principal, id))?.identity).toEqual(metadata);
+  expect((await registry.list(principal))?.[0]?.identity).toEqual(metadata);
+
+  const cleared = await registry.setIdentity(principal, id, null);
+  expect(cleared?.identity).toBeUndefined();
+  expect((await registry.get(principal, id))?.identity).toBeUndefined();
 });

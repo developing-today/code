@@ -118,7 +118,7 @@ export async function handleMcpxBootstrapMint(
   if (url.search || !mutationAllowed(req, expectedOrigin)) {
     return response({ error: "invalid_origin_or_media_type" }, 403);
   }
-  const body = await loadBody(req);
+  const body = await loadBody(req, 40 * 1024);
   if (!body) return response({ error: "invalid_body" }, 400);
   const input = parseBootstrapMintInput(body);
   if (!input) return response({ error: "invalid_body" }, 400);

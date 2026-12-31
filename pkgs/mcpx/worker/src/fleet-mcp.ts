@@ -33,15 +33,28 @@ export interface FleetHostedEnv {
 export const FLEET_SCOPES = [
   "fleet:read",
   "fleet:queue",
+  "fleet:queue:admin",
   "fleet:test",
   "fleet:issue:write",
   "fleet:pr:write",
   "fleet:pr:merge",
+  "fleet:secrets:meta",
+  "fleet:bridge",
+  "fleet:kv",
+  "fleet:decisions",
+  "fleet:feed",
+  "fleet:github:admin",
 ] as const;
 
 export type FleetScope = (typeof FLEET_SCOPES)[number];
 
 const FLEET_SCOPE_SET = new Set<string>(FLEET_SCOPES);
+
+const FLEET_SECRETS_META_TOOLS = new Set<string>([
+  "fleet.secrets.list",
+  "fleet.secrets.exists",
+  "fleet.secrets.sync_status",
+]);
 
 export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = {
   "fleet.enrollment.status": "fleet:read",
@@ -68,6 +81,9 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "fleet.queue.claim": "fleet:queue",
   "fleet.queue.status": "fleet:queue",
   "fleet.queue.readback": "fleet:queue",
+  "fleet.secrets.list": "fleet:secrets:meta",
+  "fleet.secrets.exists": "fleet:secrets:meta",
+  "fleet.secrets.sync_status": "fleet:secrets:meta",
   "fleet.test.dispatch": "fleet:test",
   "fleet.test.status": "fleet:test",
   "fleet.test.logs": "fleet:test",
@@ -188,6 +204,7 @@ export function normalizeToolName(toolName: string): string {
 export function isForbiddenFleetTool(toolName: string): boolean {
   const normalized = normalizeToolName(toolName);
   if (!normalized) return true;
+  if (FLEET_SECRETS_META_TOOLS.has(normalized)) return false;
   return FORBIDDEN_TOOL_PATTERNS.some((re) => re.test(normalized));
 }
 
