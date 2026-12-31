@@ -3,6 +3,8 @@
 //! Covers `search_local_exact`, `unavailable_response`, `open_exact_revision`,
 //! and `hosted_model_context` fail-closed grant and budget enforcement.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use id_core::discovery_search::{

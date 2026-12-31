@@ -1,5 +1,7 @@
 //! Property-based tests for `id_store::thread_resolution` (audit run 213036).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id_core::waiting::AuthorKey;
 use id_store::chat::{ChatLink, ChatLinkKind};
 use id_store::chat_anchor::ObjectRef;
