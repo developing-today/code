@@ -59,7 +59,7 @@ proptest! {
         prop_assert_eq!(decoded.object_id, object_id);
         prop_assert_eq!(decoded.resolves, resolves);
         prop_assert_eq!(decoded.parents, canonical_parents);
-        prop_assert_eq!(decoded.body, body);
+        prop_assert_eq!(&decoded.body, &body);
 
         // The body is the unprefixed tail: truncating it shortens the body,
         // while truncating an empty-body header cuts a fixed field/parent.
@@ -68,7 +68,7 @@ proptest! {
             prop_assert!(truncated.is_none());
         } else {
             let truncated = truncated.expect("truncated body still decodes");
-            prop_assert_eq!(truncated.body, body[..body.len() - 1].to_vec());
+            prop_assert_eq!(truncated.body.as_slice(), &body[..body.len() - 1]);
         }
     }
 
