@@ -41,7 +41,10 @@ proptest! {
         // Reverse insertion order yields identical canonical digest.
         let mut set_b = ResultSet::new();
         prop_assert_eq!(set_b.register(r2, body2, p1, proof1.clone()), Registration::New);
-        prop_assert_eq!(set_b.register(r1, body1, p2, proof2), Registration::Merged);
+        // First sight of r1 in set_b (only r2 seen so far): New, not Merged —
+        // register keys solely on result_id; Merged requires the ID already
+        // present with the same body digest.
+        prop_assert_eq!(set_b.register(r1, body1, p2, proof2), Registration::New);
         prop_assert_eq!(set_b.register(r1, body1, p1, proof1), Registration::Merged);
 
         prop_assert_eq!(set_a.len(), 2);
