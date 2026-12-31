@@ -38,13 +38,14 @@ proptest! {
         }
 
         let doc = DocumentRef::for_bytes(&media_type, &payload).map_err(err_case)?;
-        prop_assert_eq!(doc.media_type, media_type);
+        prop_assert_eq!(&doc.media_type, &media_type);
         prop_assert_eq!(doc.size, u64::try_from(payload.len()).map_err(err_case)?);
         doc.check().map_err(err_case)?;
         doc.verify_content(&payload).map_err(err_case)?;
 
         // Blob hash bytes must mirror p2panda BLAKE3 hash bytes identically.
-        prop_assert_eq!(doc.blob_hash().as_bytes(), doc.content.as_bytes());
+        let blob_hash = doc.blob_hash();
+        prop_assert_eq!(blob_hash.as_bytes(), doc.content.as_bytes());
     }
 
     #[test]
@@ -98,10 +99,11 @@ proptest! {
         ));
 
         // Decomposed NFD fails; composed NFC passes.
-        prop_assert!(matches!(
+        let nfd_rejected = matches!(
             DocumentRef::for_bytes("text/cafe\u{0301}", &payload),
             Err(DocumentError::MediaType(_))
-        ));
+        );
+        prop_assert!(nfd_rejected);
         DocumentRef::for_bytes("text/caf\u{00e9}", &payload).map_err(err_case)?;
     }
 

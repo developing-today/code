@@ -166,10 +166,11 @@ proptest! {
 
         // Projection mismatch when manifest expects empty rows.
         let empty_manifest = make_manifest(ns, tenant, epoch, &[]);
-        prop_assert!(matches!(
+        let projection_mismatch = matches!(
             export_snapshot(&layout, &empty_manifest, std::slice::from_ref(&good)),
             Err(SnapshotError::ProjectionMismatch { .. })
-        ));
+        );
+        prop_assert!(projection_mismatch);
 
         // Scope mismatch when row belongs to another tenant.
         let foreign = make_row(
@@ -183,10 +184,11 @@ proptest! {
             generation,
         );
         let foreign_manifest = make_manifest(ns, tenant, epoch, std::slice::from_ref(&foreign));
-        prop_assert!(matches!(
+        let scope_mismatch = matches!(
             export_snapshot(&layout, &foreign_manifest, &[foreign]),
             Err(SnapshotError::ScopeMismatch { .. })
-        ));
+        );
+        prop_assert!(scope_mismatch);
 
         // observed_at > i64::MAX must fail cleanly with Column { column: "observed_at" }.
         let huge_obs = (i64::MAX as u64).saturating_add(overflow_delta);
@@ -201,10 +203,11 @@ proptest! {
             generation,
         );
         let obs_manifest = make_manifest(ns, tenant, epoch, std::slice::from_ref(&bad_obs_row));
-        prop_assert!(matches!(
+        let column_mismatch = matches!(
             export_snapshot(&layout, &obs_manifest, &[bad_obs_row]),
             Err(SnapshotError::Column { column: "observed_at", .. })
-        ));
+        );
+        prop_assert!(column_mismatch);
     }
 
     #[test]
@@ -240,10 +243,11 @@ proptest! {
         let mut tampered = exported.bytes.clone();
         let idx = flip_pos % tampered.len();
         tampered[idx] ^= 0xff;
-        prop_assert!(matches!(
+        let digest_mismatch = matches!(
             verify_snapshot(&tampered, &manifest),
             Err(SnapshotError::DigestMismatch { .. })
-        ));
+        );
+        prop_assert!(digest_mismatch);
 
         // Wrong object key fails with ObjectMismatch.
         let mut bad_obj = Map::new();
@@ -251,10 +255,11 @@ proptest! {
         bad_obj.insert("rows".to_owned(), Json::from(exported.rows));
         bad_obj.insert("digest".to_owned(), Json::from(exported.digest.clone()));
         manifest.offline = Some(Json::Object(bad_obj));
-        prop_assert!(matches!(
+        let object_mismatch = matches!(
             verify_snapshot(&exported.bytes, &manifest),
             Err(SnapshotError::ObjectMismatch { .. })
-        ));
+        );
+        prop_assert!(object_mismatch);
 
         // Wrong offline.rows fails with RowCountMismatch.
         let mut bad_rows = Map::new();
@@ -262,10 +267,11 @@ proptest! {
         bad_rows.insert("rows".to_owned(), Json::from(exported.rows + 1));
         bad_rows.insert("digest".to_owned(), Json::from(exported.digest));
         manifest.offline = Some(Json::Object(bad_rows));
-        prop_assert!(matches!(
+        let row_count_mismatch = matches!(
             verify_snapshot(&exported.bytes, &manifest),
             Err(SnapshotError::RowCountMismatch { what: "offline.rows", .. })
-        ));
+        );
+        prop_assert!(row_count_mismatch);
     }
 
     #[test]
