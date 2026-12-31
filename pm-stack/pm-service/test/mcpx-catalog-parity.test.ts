@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { FLEET_SCOPES, listToolsForCaller } from "../../../pkgs/fleet/hosted-worker/src/mcp-tools.ts";
+import { EXTENDED_HOST_POOL_AGENT_TOOLS } from "../../../pkgs/fleet/hosted-worker/src/extended-mcp-tools.ts";
 import { ATLAS_TOOL_DEFINITIONS, ATLAS_TOOL_REQUIRED_SCOPES } from "../../../pkgs/mcpx/worker/src/atlas-mcp.ts";
 import { CF_TOOL_DEFINITIONS, CF_TOOL_REQUIRED_SCOPES } from "../../../pkgs/mcpx/worker/src/cf-mcp.ts";
 import {
@@ -54,6 +55,10 @@ test("MCPX_ADMIN_CATALOG has exact tool-name and scope parity with backend adapt
     const scope = t.required_scope ?? t.scope;
     expect(scope, `fleet tool ${t.name} scope`).toBeTruthy();
     expected.set(t.name, { scope: scope!, required: [...(t.inputSchema?.required ?? [])] });
+  }
+  for (const tool of EXTENDED_HOST_POOL_AGENT_TOOLS) {
+    const req = Array.isArray(tool.inputSchema?.required) ? (tool.inputSchema.required as string[]) : [];
+    expected.set(tool.name, { scope: tool.requiredScope, required: req });
   }
 
   const addAdapter = (
