@@ -53,6 +53,19 @@ export const FLEET_SCOPES = [
   "fleet:decisions",
   "fleet:feed",
   "fleet:github:admin",
+  "fleet:dispatch",
+  "fleet:orgs",
+  "fleet:deploy",
+  "fleet:cert",
+  "fleet:remote",
+  "hosts:read",
+  "hosts:write",
+  "hosts:exec",
+  "hosts:admin",
+  "pools:read",
+  "pools:write",
+  "agents:read",
+  "agents:run",
 ] as const;
 
 export type FleetScope = (typeof FLEET_SCOPES)[number];
@@ -207,6 +220,51 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "fleet.kv.pipeline": "fleet:kv",
   "fleet.kv.memberships": "fleet:kv",
   "fleet.kv.namespace_owners": "fleet:kv",
+  // Extended multi-host, pool, agent, and fleet parity tools
+  "host.list": "hosts:read",
+  "host.get": "hosts:read",
+  "host.create": "hosts:write",
+  "host.checkin": "hosts:write",
+  "host.update": "hosts:write",
+  "host.purpose.set": "hosts:write",
+  "host.capability.set": "hosts:write",
+  "host.delete": "hosts:admin",
+  "host.selftest": "hosts:exec",
+  "host.configure": "hosts:admin",
+  "host.telemetry.get": "hosts:read",
+  "host.telemetry.history": "hosts:read",
+  "host.telemetry.ingest": "hosts:write",
+  "host.exec": "hosts:exec",
+  "host.commander.call": "hosts:exec",
+  "host.session.list": "hosts:read",
+  "host.session.history": "hosts:read",
+  "host.session.close": "hosts:write",
+  "pool.list": "pools:read",
+  "pool.get": "pools:read",
+  "pool.create": "pools:write",
+  "pool.delete": "pools:write",
+  "pool.member.add": "pools:write",
+  "pool.member.remove": "pools:write",
+  "pool.select_preview": "pools:read",
+  "agent.models": "agents:read",
+  "agent.run": "agents:run",
+  "agent.session.list": "agents:read",
+  "agent.session.get": "agents:read",
+  "agent.session.messages": "agents:read",
+  "agent.session.prompt": "agents:run",
+  "agent.session.interrupt": "agents:run",
+  "fleet.remote.list": "fleet:remote",
+  "fleet.remote.show": "fleet:remote",
+  "fleet.remote.stats": "fleet:remote",
+  "fleet.orgs.list": "fleet:orgs",
+  "fleet.deploy.registry": "fleet:deploy",
+  "fleet.deploy.plan": "fleet:deploy",
+  "fleet.cert.algorithms": "fleet:cert",
+  "fleet.cert.profile": "fleet:cert",
+  "fleet.agent.kinds": "fleet:read",
+  "fleet.agent.doctor": "fleet:read",
+  "fleet.dispatch.status": "fleet:dispatch",
+  "fleet.dispatch_test.status": "fleet:dispatch",
 };
 
 /**
@@ -381,12 +439,28 @@ export function isForbiddenFleetTool(toolName: string): boolean {
 }
 
 export function isFleetToolName(toolName: unknown): toolName is string {
-  return typeof toolName === "string" && normalizeToolName(toolName).startsWith("fleet.");
+  if (typeof toolName !== "string") return false;
+  const n = normalizeToolName(toolName);
+  return n.startsWith("fleet.") || n.startsWith("host.") || n.startsWith("pool.") || n.startsWith("agent.");
 }
+
+const HOST_POOL_AGENT_SCOPES = [
+  "hosts:read",
+  "hosts:write",
+  "hosts:exec",
+  "hosts:admin",
+  "pools:read",
+  "pools:write",
+  "agents:read",
+  "agents:run",
+] as const;
 
 export function hasAnyFleetScope(token: TokenRecord): boolean {
   const scopes = parseScopeSet(token.scope);
-  return FLEET_SCOPES.some((scope) => scopes.has(scope));
+  return (
+    FLEET_SCOPES.some((scope) => scopes.has(scope)) ||
+    HOST_POOL_AGENT_SCOPES.some((scope) => scopes.has(scope))
+  );
 }
 
 export function hasBridgeScope(token: TokenRecord): boolean {
