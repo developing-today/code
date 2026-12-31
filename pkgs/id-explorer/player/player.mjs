@@ -1238,7 +1238,7 @@ const examples = {
   "notebook":"add_md intro My notebook", "core-graph":"object project Summer plans",
   "mind-map":"add trip R Plan a trip", "sticky-didit":"note home Water the plants",
   "cal-personal":"add 2026-12-15 09:00 30 Planning", "cal-shared":"add team 2026-12-15 09:00 30 Stand-up",
-  "sketch":"rect box 20 30", "file-explorer":"open readme.md", "jira":"create Plan a trip",
+  "sketch":"rect box 20 30", "file-explorer":"select readme.md", "jira":"create Plan a trip",
   "notes-wall":"add Pick up a library book", "sheets":"set A2 40", "irc":"/join #general", "launchpad":"next", "light-trails":"players 3",
 };
 const hints = {
