@@ -69,7 +69,8 @@ proptest! {
         let path_ref = PathRef::new(&raw)
             .map_err(|err| TestCaseError::fail(format!("valid PathRef::new({raw:?}) failed: {err}")))?;
         prop_assert_eq!(path_ref.as_str(), raw.as_str());
-        prop_assert_eq!(format!("{path_ref}"), raw);
+        let displayed = format!("{path_ref}");
+        prop_assert_eq!(displayed.as_str(), raw.as_str());
         prop_assert!(path_ref.same_target(&path_ref, PathComparison::Exact));
         prop_assert!(path_ref.same_target(&path_ref, PathComparison::Nfc));
 
@@ -145,7 +146,8 @@ proptest! {
             Value::Text(bad_kind.clone()),
         )]);
         let err = LinkTarget::from_value(&bad_target);
-        prop_assert_eq!(&err, Err(LinkError::UnsupportedTargetKind { kind: bad_kind }));
+        let expected_err = Err(LinkError::UnsupportedTargetKind { kind: bad_kind });
+        prop_assert_eq!(&err, &expected_err);
         if let Err(e) = err {
             prop_assert_eq!(e.class(), "unsupported_target_kind");
         }

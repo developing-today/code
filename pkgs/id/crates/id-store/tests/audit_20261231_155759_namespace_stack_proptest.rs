@@ -337,8 +337,18 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("inspect_channel_updates failed: {err}")))?;
         prop_assert_eq!(reports.len(), 1);
         match mode {
-            0 => prop_assert_eq!(&reports[0].channel_update, ChannelUpdateStatus::NoChannelBinding),
-            1 => prop_assert_eq!(&reports[0].channel_update, ChannelUpdateStatus::UpToDate),
+            0 => {
+                let is_no_channel_binding = matches!(
+                    reports[0].channel_update,
+                    ChannelUpdateStatus::NoChannelBinding
+                );
+                prop_assert!(is_no_channel_binding);
+            }
+            1 => {
+                let is_up_to_date =
+                    matches!(reports[0].channel_update, ChannelUpdateStatus::UpToDate);
+                prop_assert!(is_up_to_date);
+            }
             _ => {
                 let is_update_available = matches!(
                     reports[0].channel_update,
