@@ -2,10 +2,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import { PM_READ_API_ROUTES, buildPmReadApiUrl, executePmReadApiRpc } from "../src/pm-mcp-rpc.ts";
 import { createAsyncReadApiHandler } from "../src/read-api/async-api.ts";
-import { d1AsyncDb } from "../src/tenant-store/d1.ts";
-import type { D1Like, D1ResultLike } from "../src/d1-like.ts";
+import { d1AsyncDb, type D1DatabaseLike } from "../src/tenant-store/d1.ts";
 
-function fakeD1(rowsByPattern: Record<string, Record<string, unknown>[]>): D1Like {
+function fakeD1(rowsByPattern: Record<string, Record<string, unknown>[]>): D1DatabaseLike {
   const mkStmt = (sql: string) => ({
     bind() {
       return this;
@@ -16,21 +15,18 @@ function fakeD1(rowsByPattern: Record<string, Record<string, unknown>[]>): D1Lik
       }
       return null;
     },
-    async all<T = Record<string, unknown>>(): Promise<D1ResultLike<T>> {
+    async all<T = Record<string, unknown>>() {
       for (const [pat, rows] of Object.entries(rowsByPattern)) {
-        if (sql.includes(pat)) return { success: true, results: rows as T[] };
+        if (sql.includes(pat)) return { success: true as const, results: rows as T[] };
       }
-      return { success: true, results: [] };
+      return { success: true as const, results: [] as T[] };
     },
-    async run(): Promise<D1ResultLike<Record<string, unknown>>> {
-      return { success: true, results: [], meta: { changes: 0 } };
+    async run() {
+      return { success: true as const, results: [] };
     },
   });
   return {
     prepare: mkStmt,
-    async batch() {
-      return [];
-    },
   };
 }
 

@@ -10,15 +10,14 @@
  * - Never widens tenant access across jurisdictions or bindings.
  */
 import { createAsyncReadApiHandler } from "./read-api/async-api.ts";
-import { d1AsyncDb } from "./tenant-store/d1.ts";
+import { d1AsyncDb, type D1DatabaseLike } from "./tenant-store/d1.ts";
 import { createD1TenantJurisdictionResolver, routeTenantStore, type TenantStoreRoute } from "./tenant-routing.ts";
-import type { D1Like } from "./d1-like.ts";
 
 export interface PmReadApiRpcEnv {
-  TENANCY_DB?: D1Like;
-  PM_TENANT_US_D1?: D1Like;
-  PM_TENANT_EU_D1?: D1Like;
-  PM_TENANT_FEDRAMP_D1?: D1Like;
+  TENANCY_DB?: D1DatabaseLike;
+  PM_TENANT_US_D1?: D1DatabaseLike;
+  PM_TENANT_EU_D1?: D1DatabaseLike;
+  PM_TENANT_FEDRAMP_D1?: D1DatabaseLike;
   PM_BROWSER_BINDING_ID?: string;
   PM_BROWSER_DATABASE_ID?: string;
   PM_BROWSER_JURISDICTION?: string;
