@@ -226,10 +226,10 @@ parse_tile = |text| {
 }
 
 sort_tiles : List(U64) -> List(U64)
-sort_tiles = |tiles| List.keep_if(all_tiles, |t| List.contains(tiles, t))
+sort_tiles = |hand| List.keep_if(all_tiles, |t| List.contains(hand, t))
 
 hand_pips : List(U64) -> U64
-hand_pips = |tiles| List.fold(tiles, 0.U64, |acc, t| acc + pips(t))
+hand_pips = |hand| List.fold(hand, 0.U64, |acc, t| acc + pips(t))
 
 ## Does `tile` match a train that ends in `end`?
 fits : U64, U64 -> Bool
@@ -923,9 +923,9 @@ scores_text = |scores| Str.join_with(List.map_with_index(scores, |s, i| "${seat_
 ## A train as it stands, its last eight tiles at most.
 train_line : Model, U64 -> Str
 train_line = |model, idx| {
-    tiles = train_at(model.trains, idx)
-    n = List.len(tiles)
-    shown = if n > 8 { List.drop_first(tiles, n - 8) } else { tiles }
+    train_tiles = train_at(model.trains, idx)
+    n = List.len(train_tiles)
+    shown = if n > 8 { List.drop_first(train_tiles, n - 8) } else { train_tiles }
     start = if n > 8 { "... ${U64.to_str(n - 8)} more" } else { U64.to_str(centre_pip(model.round)) }
     open_mark = if idx < model.players and bool_at(model.open, idx) { ["open"] } else { [] }
     double_mark = if model.pending == idx { ["double to cover"] } else { [] }

@@ -325,8 +325,8 @@ give_hint = |m|
     if m.outcome != 0 or m.a.choice != 0 or m.b.choice != 0 or hints_left(m) == 0 {
         err(m, 8)
     } else {
-        hinted = { ..m, hints_used: m.hints_used + 1, hint_debt: cap_u64(m.hint_debt + 1, debt_cap), note_code: 1 }
-        { ..hinted, note: hint_text(hinted) }
+        with_hint = { ..m, hints_used: m.hints_used + 1, hint_debt: cap_u64(m.hint_debt + 1, debt_cap), note_code: 1 }
+        { ..with_hint, note: hint_text(with_hint) }
     }
 
 # Notes are coded so a snapshot can restore the exact hint/ERROR text

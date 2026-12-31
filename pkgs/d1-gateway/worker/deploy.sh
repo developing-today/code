@@ -59,6 +59,12 @@ trap 'rm -rf "$stage"' EXIT
 cp -r "$pkg"/. "$stage"/
 chmod -R u+w "$stage"
 cd "$stage"
+# cloudflare.config.ts imports cf/config. Node resolves it from the staged
+# project, independently of the cf executable on PATH.
+if [[ -n ${D1_GATEWAY_CF_MODULE:-} ]]; then
+  mkdir -p node_modules
+  ln -s "$D1_GATEWAY_CF_MODULE" node_modules/cf
+fi
 cf_bin="$(command -v cf)"
 curl_bin="$(command -v curl)"
 output_file="${GITHUB_OUTPUT:-$stage/github-output}"

@@ -301,8 +301,8 @@ apply_command = |model, command| {
                 accept({ ..cleared, coh: value })
             }
         }
-        Adjust(which, delta) => {
-            value = weight_of(model, which) + delta
+        Adjust(which, adjustment) => {
+            value = weight_of(model, which) + adjustment
             if value < 0 or value > 10 {
                 reject(model, "Rejected: ${weight_word(which)} is already ${weight_of(model, which).to_str()}")
             } else if which == 0 {
@@ -494,7 +494,7 @@ canonical = |command| match command {
     TypedTick => "step 1"
     Running(on) => if on { "run" } else { "pause" }
     Weight(which, value) => "${weight_word(which)} ${value.to_str()}"
-    Adjust(which, delta) => "${weight_word(which)}${if delta > 0 { "+" } else { "-" }}"
+    Adjust(which, adjustment) => "${weight_word(which)}${if adjustment > 0 { "+" } else { "-" }}"
     Boids(n) => "boids ${n.to_str()}"
     Predator(on) => if on { "predator on" } else { "predator off" }
     AddObstacle(o) => "obstacle ${o.x.to_str()} ${o.y.to_str()} ${o.r.to_str()}"
