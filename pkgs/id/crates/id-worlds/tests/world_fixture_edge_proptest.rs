@@ -212,8 +212,8 @@ proptest! {
         };
         prop_assert_eq!(div.sequence, 2);
         prop_assert_eq!(div.key.as_str(), "a_key");
-        prop_assert_eq!(div.first, Some(json!(base_a)));
-        prop_assert_eq!(div.second, Some(json!(base_a.saturating_add(delta))));
+        prop_assert_eq!(&div.first, &Some(json!(base_a)));
+        prop_assert_eq!(&div.second, &Some(json!(base_a.saturating_add(delta))));
         let rendered = div.to_string();
         prop_assert!(rendered.contains("sequence 2"));
         prop_assert!(rendered.contains("a_key"));

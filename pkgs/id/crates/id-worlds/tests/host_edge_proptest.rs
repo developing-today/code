@@ -192,15 +192,19 @@ proptest! {
         let t_new = t_mid.saturating_add(t_step2);
 
         let mut file = HostFile::empty(std::path::Path::new("/tmp/proptest-host-empty"));
-        let make_rec = |state: LifecycleState, pinned: bool, at_secs: u64| WorldRecord {
-            state,
-            pinned,
-            history: vec![StateChange {
+        // `jurisdiction`/`regions` are private (host.rs), so struct-update
+        // syntax is unavailable outside the crate; mutate a default record's
+        // public fields instead, leaving the private bindings unassigned.
+        let make_rec = |state: LifecycleState, pinned: bool, at_secs: u64| {
+            let mut record = WorldRecord::default();
+            record.state = state;
+            record.pinned = pinned;
+            record.history = vec![StateChange {
                 at_secs,
                 actor: "operator".to_owned(),
                 prior: LifecycleState::Asleep,
-            }],
-            ..WorldRecord::default()
+            }];
+            record
         };
         file.worlds.insert("w-old".to_owned(), make_rec(LifecycleState::Asleep, false, t_old));
         file.worlds.insert("w-mid".to_owned(), make_rec(LifecycleState::Asleep, false, t_mid));

@@ -15,6 +15,15 @@ fn hex32_strategy() -> impl Strategy<Value = String> {
     any::<[u8; 32]>().prop_map(|bytes| encode_hex(&bytes))
 }
 
+/// A valid author key: pointer encode/decode run `check_identity`
+/// (program_bundle.rs), which requires the author to parse as an Ed25519
+/// verifying key, which arbitrary 32-byte hex usually is not, so derive
+/// it from a signing-key seed.
+fn author_key_strategy() -> impl Strategy<Value = String> {
+    any::<[u8; 32]>()
+        .prop_map(|seed| encode_hex(SigningKey::from_bytes(&seed).verifying_key().as_bytes()))
+}
+
 fn safe_program_name_strategy() -> impl Strategy<Value = String> {
     "[a-z0-9][a-z0-9_-]{0,30}"
 }
@@ -33,7 +42,7 @@ fn valid_pointer_for_author(author: String) -> impl Strategy<Value = GalleryPkar
 proptest! {
     #[test]
     fn pointer_encode_decode_roundtrip_and_separator_rejection(
-        author in hex32_strategy(),
+        author in author_key_strategy(),
         name in safe_program_name_strategy(),
         version in any::<u64>(),
         content_hash in hex32_strategy(),
@@ -189,7 +198,7 @@ proptest! {
         author in hex32_strategy(),
         extra_key in "[a-z]{3,8}",
         extra_val in "[a-z0-9]{1,8}",
-        pointer in hex32_strategy().prop_flat_map(valid_pointer_for_author),
+        pointer in author_key_strategy().prop_flat_map(valid_pointer_for_author),
     ) {
         let encoded = match pointer.encode() {
             Ok(val) => val,

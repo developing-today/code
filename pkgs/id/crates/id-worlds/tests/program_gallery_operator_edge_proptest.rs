@@ -21,6 +21,14 @@ fn hex32_strategy() -> impl Strategy<Value = String> {
     any::<[u8; 32]>().prop_map(|bytes| encode_hex(&bytes))
 }
 
+/// A valid author key: `check_identity` (program_bundle.rs) requires the
+/// author to parse as an Ed25519 verifying key, which arbitrary 32-byte
+/// hex usually is not, so derive it from a signing-key seed.
+fn author_key_strategy() -> impl Strategy<Value = String> {
+    any::<[u8; 32]>()
+        .prop_map(|seed| encode_hex(SigningKey::from_bytes(&seed).verifying_key().as_bytes()))
+}
+
 fn portable_name_strategy() -> impl Strategy<Value = String> {
     "[a-z0-9][a-z0-9-]{0,20}"
 }
@@ -31,7 +39,7 @@ fn safe_title_strategy() -> impl Strategy<Value = String> {
 
 fn program_identity_strategy() -> impl Strategy<Value = ProgramIdentity> {
     (
-        hex32_strategy(),
+        author_key_strategy(),
         portable_name_strategy(),
         any::<u64>(),
         hex32_strategy(),
