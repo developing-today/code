@@ -1180,6 +1180,34 @@
         }
       ]
     },
+    "dos-food-invaders": {
+      "id": "dos-food-invaders",
+      "kind": "cartridge",
+      "systemId": "dos",
+      "upstreamUrl": "https://github.com/Patt-00/Food-Invaders/tree/d2ac3d55128432b21dc4d5845afdaafa8d2c3381",
+      "upstreamRevision": "d2ac3d55128432b21dc4d5845afdaafa8d2c3381",
+      "vendorUrl": "https://github.com/developing-today-vendored/dos-food-invaders/tree/d2ac3d55128432b21dc4d5845afdaafa8d2c3381",
+      "vendorRevision": "d2ac3d55128432b21dc4d5845afdaafa8d2c3381",
+      "mirrored": false,
+      "declaredSpdx": "MIT",
+      "detectedSpdx": "MIT",
+      "licenseState": "declared",
+      "copyleftFamily": "none",
+      "cartridgeCount": 1,
+      "cartridges": [
+        {
+          "cartridgeId": "dos/food-invaders",
+          "path": "src/main.asm",
+          "title": "food invaders",
+          "author": "Patt-00",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "9c28f0e45b1fa901f619714d9b1e3f47a87989707c5e6d82b31a70372a82b824",
+          "upstreamUrl": "https://github.com/Patt-00/Food-Invaders/blob/d2ac3d55128432b21dc4d5845afdaafa8d2c3381/src/main.asm",
+          "vendorUrl": "https://github.com/developing-today-vendored/dos-food-invaders/blob/d2ac3d55128432b21dc4d5845afdaafa8d2c3381/src/main.asm"
+        }
+      ]
+    },
     "dos-game-suite": {
       "id": "dos-game-suite",
       "kind": "cartridge",
@@ -1292,6 +1320,34 @@
         }
       ]
     },
+    "dos-python-com": {
+      "id": "dos-python-com",
+      "kind": "cartridge",
+      "systemId": "dos",
+      "upstreamUrl": "https://github.com/C0000374/Python/tree/01947188b252676b83978743c1b1070a14edb332",
+      "upstreamRevision": "01947188b252676b83978743c1b1070a14edb332",
+      "vendorUrl": "https://github.com/developing-today-vendored/dos-python-com/tree/01947188b252676b83978743c1b1070a14edb332",
+      "vendorRevision": "01947188b252676b83978743c1b1070a14edb332",
+      "mirrored": false,
+      "declaredSpdx": "MIT",
+      "detectedSpdx": "MIT",
+      "licenseState": "declared",
+      "copyleftFamily": "none",
+      "cartridgeCount": 1,
+      "cartridges": [
+        {
+          "cartridgeId": "dos/python",
+          "path": "PYTHON.COM",
+          "title": "PYTHON",
+          "author": "C0000374",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "ce7463f0b48d684d29605c1f227770024a1ca294a8419475c7772d5de3ba4405",
+          "upstreamUrl": "https://github.com/C0000374/Python/blob/01947188b252676b83978743c1b1070a14edb332/PYTHON.COM",
+          "vendorUrl": "https://github.com/developing-today-vendored/dos-python-com/blob/01947188b252676b83978743c1b1070a14edb332/PYTHON.COM"
+        }
+      ]
+    },
     "dos-retro2048": {
       "id": "dos-retro2048",
       "kind": "cartridge",
@@ -1345,6 +1401,34 @@
           "sha256": "325ed5dec2c50838d509f6053d4d229a0eff3d722c59eea2b400a5af89580b7c",
           "upstreamUrl": "https://github.com/donno2048/snake/blob/45b21177a811d62f7300f327cb58a44c52236d29/demo/snake.com",
           "vendorUrl": "https://github.com/developing-today-vendored/dos-snake/blob/45b21177a811d62f7300f327cb58a44c52236d29/demo/snake.com"
+        }
+      ]
+    },
+    "dos-thetris": {
+      "id": "dos-thetris",
+      "kind": "cartridge",
+      "systemId": "dos",
+      "upstreamUrl": "https://github.com/timohaa/thetris/tree/9cd0ebbe86dae0d149efbbb92d87090c7da8488e",
+      "upstreamRevision": "9cd0ebbe86dae0d149efbbb92d87090c7da8488e",
+      "vendorUrl": "https://github.com/developing-today-vendored/dos-thetris/tree/9cd0ebbe86dae0d149efbbb92d87090c7da8488e",
+      "vendorRevision": "9cd0ebbe86dae0d149efbbb92d87090c7da8488e",
+      "mirrored": false,
+      "declaredSpdx": "MIT",
+      "detectedSpdx": "MIT",
+      "licenseState": "declared",
+      "copyleftFamily": "none",
+      "cartridgeCount": 1,
+      "cartridges": [
+        {
+          "cartridgeId": "dos/thetris",
+          "path": "src/MAIN.ASM",
+          "title": "thetris",
+          "author": "timohaa",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "d19575f02dfee80425ca1abe8b6529e6c4f03456b9f78e3177fbe65fd57ce525",
+          "upstreamUrl": "https://github.com/timohaa/thetris/blob/9cd0ebbe86dae0d149efbbb92d87090c7da8488e/src/MAIN.ASM",
+          "vendorUrl": "https://github.com/developing-today-vendored/dos-thetris/blob/9cd0ebbe86dae0d149efbbb92d87090c7da8488e/src/MAIN.ASM"
         }
       ]
     },
@@ -5802,6 +5886,34 @@
         }
       ]
     },
+    "glulx-trfv": {
+      "id": "glulx-trfv",
+      "kind": "cartridge",
+      "systemId": "glulx",
+      "upstreamUrl": "https://github.com/dhakajack/trfv/tree/dbe33ae4f0cf563540fcf432825bd1512b9781a2",
+      "upstreamRevision": "dbe33ae4f0cf563540fcf432825bd1512b9781a2",
+      "vendorUrl": "https://github.com/developing-today-vendored/glulx-trfv/tree/dbe33ae4f0cf563540fcf432825bd1512b9781a2",
+      "vendorRevision": "dbe33ae4f0cf563540fcf432825bd1512b9781a2",
+      "mirrored": false,
+      "declaredSpdx": "MIT",
+      "detectedSpdx": "MIT",
+      "licenseState": "declared",
+      "copyleftFamily": "none",
+      "cartridgeCount": 1,
+      "cartridges": [
+        {
+          "cartridgeId": "glulx/trfv-inform-source",
+          "path": "trfv.inform/Source/story.ni",
+          "title": "Source",
+          "author": "dhakajack",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "2c4f637211ca42c6dce2760f9cf65ce35bca72afebd35ff92df3f02c4339f3c5",
+          "upstreamUrl": "https://github.com/dhakajack/trfv/blob/dbe33ae4f0cf563540fcf432825bd1512b9781a2/trfv.inform/Source/story.ni",
+          "vendorUrl": "https://github.com/developing-today-vendored/glulx-trfv/blob/dbe33ae4f0cf563540fcf432825bd1512b9781a2/trfv.inform/Source/story.ni"
+        }
+      ]
+    },
     "libdragon": {
       "id": "libdragon",
       "kind": "cartridge",
@@ -7438,6 +7550,272 @@
           "sha256": "b3a16c35f6a8c17f20d285315ae68a69621fe7ecc9ccc68def6c2baa263b40a2",
           "upstreamUrl": "https://github.com/MakerClassCZ/picogame-makecode/blob/22d0024bfa208329701c873c942a8c4570fa6ce6/tests/fixtures/space-destroyer/pxt.json",
           "vendorUrl": "https://github.com/developing-today-vendored/makecode-picogame/blob/22d0024bfa208329701c873c942a8c4570fa6ce6/tests/fixtures/space-destroyer/pxt.json"
+        }
+      ]
+    },
+    "makecode-pxt-arcade-examples": {
+      "id": "makecode-pxt-arcade-examples",
+      "kind": "cartridge",
+      "systemId": "makecode-arcade",
+      "upstreamUrl": "https://github.com/microsoft/pxt-arcade/tree/29da381f035c6e5278de0ee89469629e3543e1f7",
+      "upstreamRevision": "29da381f035c6e5278de0ee89469629e3543e1f7",
+      "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-arcade/tree/29da381f035c6e5278de0ee89469629e3543e1f7",
+      "vendorRevision": "29da381f035c6e5278de0ee89469629e3543e1f7",
+      "mirrored": false,
+      "declaredSpdx": "MIT",
+      "detectedSpdx": "MIT",
+      "licenseState": "declared",
+      "copyleftFamily": "none",
+      "cartridgeCount": 15,
+      "cartridges": [
+        {
+          "cartridgeId": "makecode-arcade/asset-packs",
+          "path": "docs/examples/asset-packs.md",
+          "title": "asset packs",
+          "author": "microsoft",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "8ea4e88a453b5eab2306893bc3c4f9aeb4db9a39462ec830cea11dcbb063ed71",
+          "upstreamUrl": "https://github.com/microsoft/pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/asset-packs.md",
+          "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/asset-packs.md"
+        },
+        {
+          "cartridgeId": "makecode-arcade/asteroids",
+          "path": "docs/examples/asteroids.md",
+          "title": "asteroids",
+          "author": "microsoft",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "a5e51ef8695ad67d5d73c5c026f0338c2764005da111e0c06953dde37643b19a",
+          "upstreamUrl": "https://github.com/microsoft/pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/asteroids.md",
+          "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/asteroids.md"
+        },
+        {
+          "cartridgeId": "makecode-arcade/car-race",
+          "path": "docs/examples/car-race.md",
+          "title": "car race",
+          "author": "microsoft",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "02befd15ea723244b7e710177ebd9df100b2f8d929962a794804103b6a6d77dc",
+          "upstreamUrl": "https://github.com/microsoft/pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/car-race.md",
+          "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/car-race.md"
+        },
+        {
+          "cartridgeId": "makecode-arcade/collisions",
+          "path": "docs/examples/collisions.md",
+          "title": "collisions",
+          "author": "microsoft",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "8459de8fd172b8f504acfd677cc11e065dc340a6c9e8b66752a2d282eb4670b6",
+          "upstreamUrl": "https://github.com/microsoft/pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/collisions.md",
+          "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/collisions.md"
+        },
+        {
+          "cartridgeId": "makecode-arcade/coordinate-walker",
+          "path": "docs/examples/coordinate-walker.md",
+          "title": "coordinate walker",
+          "author": "microsoft",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "c3ec22a854b3ce03ee54f83f1b5b5251893dd097c3412315f1d78a91e6c74695",
+          "upstreamUrl": "https://github.com/microsoft/pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/coordinate-walker.md",
+          "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/coordinate-walker.md"
+        },
+        {
+          "cartridgeId": "makecode-arcade/food-machine",
+          "path": "docs/examples/food-machine.md",
+          "title": "food machine",
+          "author": "microsoft",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "7f37dd247a6d37505142d850de85b945704a8cc50a8eb106a04cf49fc2706611",
+          "upstreamUrl": "https://github.com/microsoft/pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/food-machine.md",
+          "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/food-machine.md"
+        },
+        {
+          "cartridgeId": "makecode-arcade/jewels",
+          "path": "docs/examples/jewels.md",
+          "title": "jewels",
+          "author": "microsoft",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "961961b69b10f414765395ba50d417c2f8548e01f158327063395714065a6bee",
+          "upstreamUrl": "https://github.com/microsoft/pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/jewels.md",
+          "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/jewels.md"
+        },
+        {
+          "cartridgeId": "makecode-arcade/jumper",
+          "path": "docs/examples/jumper.md",
+          "title": "jumper",
+          "author": "microsoft",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "8f638b3b620683b76754d596fe945f2ae81bdafcbe27d6c6af0663293cb0517f",
+          "upstreamUrl": "https://github.com/microsoft/pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/jumper.md",
+          "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/jumper.md"
+        },
+        {
+          "cartridgeId": "makecode-arcade/mega-bounce",
+          "path": "docs/examples/mega-bounce.md",
+          "title": "mega bounce",
+          "author": "microsoft",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "c1a0eca728897e0f6b6e5f672fbd0d1dba0401c9dc7edbd89bc50ef571b075f6",
+          "upstreamUrl": "https://github.com/microsoft/pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/mega-bounce.md",
+          "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/mega-bounce.md"
+        },
+        {
+          "cartridgeId": "makecode-arcade/palette",
+          "path": "docs/examples/palette.md",
+          "title": "palette",
+          "author": "microsoft",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "1c313c02f4cae56e5bf31df134b530299673c1508406db563ae727f44ce6e914",
+          "upstreamUrl": "https://github.com/microsoft/pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/palette.md",
+          "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/palette.md"
+        },
+        {
+          "cartridgeId": "makecode-arcade/runner",
+          "path": "docs/examples/runner.md",
+          "title": "runner",
+          "author": "microsoft",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "67cb38a5f72e42aeab2fef41183bacd506c7d9ac02ae4c5625a750201d1059da",
+          "upstreamUrl": "https://github.com/microsoft/pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/runner.md",
+          "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/runner.md"
+        },
+        {
+          "cartridgeId": "makecode-arcade/seven-segment",
+          "path": "docs/examples/seven-segment.md",
+          "title": "seven segment",
+          "author": "microsoft",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "75685b258c08048ef0e0866453aac410f2d896dc8a3e4aca003cb3ccae6ad817",
+          "upstreamUrl": "https://github.com/microsoft/pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/seven-segment.md",
+          "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/seven-segment.md"
+        },
+        {
+          "cartridgeId": "makecode-arcade/snake",
+          "path": "docs/examples/snake.md",
+          "title": "snake",
+          "author": "microsoft",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "f33f5aa4768152413aa001a06008fd2fee7f952e3f52ab2f63f7198d89045619",
+          "upstreamUrl": "https://github.com/microsoft/pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/snake.md",
+          "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/snake.md"
+        },
+        {
+          "cartridgeId": "makecode-arcade/sorting",
+          "path": "docs/examples/sorting.md",
+          "title": "sorting",
+          "author": "microsoft",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "6aaa545c7d4f612dc94c4e80fdbfac79989e801337bce0a0f32754ae0894334d",
+          "upstreamUrl": "https://github.com/microsoft/pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/sorting.md",
+          "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/sorting.md"
+        },
+        {
+          "cartridgeId": "makecode-arcade/treasure-hunt",
+          "path": "docs/examples/treasure-hunt.md",
+          "title": "treasure hunt",
+          "author": "microsoft",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "887216b75802686b2d8777af859c24280408b3afdbbeda161629e35b86dd3fd9",
+          "upstreamUrl": "https://github.com/microsoft/pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/treasure-hunt.md",
+          "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-arcade/blob/29da381f035c6e5278de0ee89469629e3543e1f7/docs/examples/treasure-hunt.md"
+        }
+      ]
+    },
+    "makecode-pxt-arcade-war": {
+      "id": "makecode-pxt-arcade-war",
+      "kind": "cartridge",
+      "systemId": "makecode-arcade",
+      "upstreamUrl": "https://github.com/robo-technical-group/pxt-arcade-war/tree/c0c117f31f6ce7058b32e31ec070423eaf64dddd",
+      "upstreamRevision": "c0c117f31f6ce7058b32e31ec070423eaf64dddd",
+      "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-arcade-war/tree/c0c117f31f6ce7058b32e31ec070423eaf64dddd",
+      "vendorRevision": "c0c117f31f6ce7058b32e31ec070423eaf64dddd",
+      "mirrored": false,
+      "declaredSpdx": "MIT",
+      "detectedSpdx": "MIT",
+      "licenseState": "declared",
+      "copyleftFamily": "none",
+      "cartridgeCount": 1,
+      "cartridges": [
+        {
+          "cartridgeId": "makecode-arcade/pxt-arcade-war",
+          "path": "pxt.json",
+          "title": "War!",
+          "author": "robo-technical-group",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "743c625c68cb0644ca7f06b3ead60fb7df4890532b66d9143c78cea8f126d398",
+          "upstreamUrl": "https://github.com/robo-technical-group/pxt-arcade-war/blob/c0c117f31f6ce7058b32e31ec070423eaf64dddd/pxt.json",
+          "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-arcade-war/blob/c0c117f31f6ce7058b32e31ec070423eaf64dddd/pxt.json"
+        }
+      ]
+    },
+    "makecode-pxt-kickoff": {
+      "id": "makecode-pxt-kickoff",
+      "kind": "cartridge",
+      "systemId": "makecode-arcade",
+      "upstreamUrl": "https://github.com/microsoft/pxt-kickoff/tree/c2c7f8193af1dafaebda3a7cda235df4c42b87ae",
+      "upstreamRevision": "c2c7f8193af1dafaebda3a7cda235df4c42b87ae",
+      "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-kickoff/tree/c2c7f8193af1dafaebda3a7cda235df4c42b87ae",
+      "vendorRevision": "c2c7f8193af1dafaebda3a7cda235df4c42b87ae",
+      "mirrored": false,
+      "declaredSpdx": "MIT",
+      "detectedSpdx": "MIT",
+      "licenseState": "declared",
+      "copyleftFamily": "none",
+      "cartridgeCount": 1,
+      "cartridges": [
+        {
+          "cartridgeId": "makecode-arcade/pxt-kickoff",
+          "path": "pxt.json",
+          "title": "pxt-kickoff",
+          "author": "microsoft",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "b87d1cf7b44f738f41020b05cfd518d016baf97f257c3a0aceabbaeae2ee98a7",
+          "upstreamUrl": "https://github.com/microsoft/pxt-kickoff/blob/c2c7f8193af1dafaebda3a7cda235df4c42b87ae/pxt.json",
+          "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-kickoff/blob/c2c7f8193af1dafaebda3a7cda235df4c42b87ae/pxt.json"
+        }
+      ]
+    },
+    "makecode-pxt-raycasting": {
+      "id": "makecode-pxt-raycasting",
+      "kind": "cartridge",
+      "systemId": "makecode-arcade",
+      "upstreamUrl": "https://github.com/AqeeAqee/pxt-raycasting/tree/bd658396502922354638ab5dafbcc6245aeee877",
+      "upstreamRevision": "bd658396502922354638ab5dafbcc6245aeee877",
+      "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-raycasting/tree/bd658396502922354638ab5dafbcc6245aeee877",
+      "vendorRevision": "bd658396502922354638ab5dafbcc6245aeee877",
+      "mirrored": false,
+      "declaredSpdx": "MIT",
+      "detectedSpdx": "MIT",
+      "licenseState": "declared",
+      "copyleftFamily": "none",
+      "cartridgeCount": 1,
+      "cartridges": [
+        {
+          "cartridgeId": "makecode-arcade/pxt-raycasting",
+          "path": "pxt.json",
+          "title": "pxt-raycasting",
+          "author": "AqeeAqee",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "c2098be6255281f3aadc5d47b7fb98bd6dd4dce0eaad8c01036eafc31fd72a8d",
+          "upstreamUrl": "https://github.com/AqeeAqee/pxt-raycasting/blob/bd658396502922354638ab5dafbcc6245aeee877/pxt.json",
+          "vendorUrl": "https://github.com/developing-today-vendored/makecode-pxt-raycasting/blob/bd658396502922354638ab5dafbcc6245aeee877/pxt.json"
         }
       ]
     },
@@ -11197,6 +11575,210 @@
         }
       ]
     },
+    "psx-nugget": {
+      "id": "psx-nugget",
+      "kind": "cartridge",
+      "systemId": "psx",
+      "upstreamUrl": "https://github.com/pcsx-redux/nugget/tree/93e03949615287fdd3298b42eb06d60e4caafab9",
+      "upstreamRevision": "93e03949615287fdd3298b42eb06d60e4caafab9",
+      "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/tree/93e03949615287fdd3298b42eb06d60e4caafab9",
+      "vendorRevision": "93e03949615287fdd3298b42eb06d60e4caafab9",
+      "mirrored": false,
+      "declaredSpdx": "MIT",
+      "detectedSpdx": "MIT",
+      "licenseState": "declared",
+      "copyleftFamily": "none",
+      "cartridgeCount": 17,
+      "cartridges": [
+        {
+          "cartridgeId": "psx/crc32",
+          "path": "crc32/Makefile",
+          "title": "crc32",
+          "author": "pcsx-redux",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "a214dbd002ca8bc22399e42b0da82f9e61fd81e1db9ba11b0995e99f62257fad",
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/crc32/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/crc32/Makefile"
+        },
+        {
+          "cartridgeId": "psx/cube",
+          "path": "examples/cube/Makefile",
+          "title": "cube",
+          "author": "pcsx-redux",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "203c82cca4868a3ff94c7fff71f84b2259b5944865a9de8729ee6fbd58ceec2e",
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/examples/cube/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/examples/cube/Makefile"
+        },
+        {
+          "cartridgeId": "psx/cxxhello",
+          "path": "examples/cxxhello/Makefile",
+          "title": "cxxhello",
+          "author": "pcsx-redux",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "cfcf039e93b62dd3285ad2556b3e80ba7cf7f4d5760d2c7c76146dad6211210c",
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/examples/cxxhello/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/examples/cxxhello/Makefile"
+        },
+        {
+          "cartridgeId": "psx/helloworld",
+          "path": "examples/helloworld/Makefile",
+          "title": "helloworld",
+          "author": "pcsx-redux",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "e167a073818a8e659dde43df1bb952bf84af2ee3a7b4a6d1b219d720fa0feb6f",
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/examples/helloworld/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/examples/helloworld/Makefile"
+        },
+        {
+          "cartridgeId": "psx/keynote",
+          "path": "examples/keynote/Makefile",
+          "title": "keynote",
+          "author": "pcsx-redux",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "4587eb9aba82289317346fc4424f42d682009f2807ca9bb4a394edd0f934696a",
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/examples/keynote/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/examples/keynote/Makefile"
+        },
+        {
+          "cartridgeId": "psx/modplayer",
+          "path": "modplayer/Makefile",
+          "title": "modplayer",
+          "author": "pcsx-redux",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "af924afa9e5a3698cd9e57020eef398f7430be44fd175a8fcacdd005c8be5413",
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/modplayer/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/modplayer/Makefile"
+        },
+        {
+          "cartridgeId": "psx/monitor-tests-chainreset",
+          "path": "monitor/tests/chainreset/Makefile",
+          "title": "chainreset",
+          "author": "pcsx-redux",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "cf75676e7789422048bde65f64a453fa05788340a9481120ed042da6140e5432",
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/chainreset/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/chainreset/Makefile"
+        },
+        {
+          "cartridgeId": "psx/monitor-tests-cksum",
+          "path": "monitor/tests/cksum/Makefile",
+          "title": "cksum",
+          "author": "pcsx-redux",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "c5d114676a529996908392d8f852a6b0fbed8567b6e0a11851f33f2fd4946d06",
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/cksum/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/cksum/Makefile"
+        },
+        {
+          "cartridgeId": "psx/monitor-tests-farmjob",
+          "path": "monitor/tests/farmjob/Makefile",
+          "title": "farmjob",
+          "author": "pcsx-redux",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "95e6524a33eb588b3b69d4b865f87667ba44b706d46badccef5e92a6f50bc182",
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/farmjob/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/farmjob/Makefile"
+        },
+        {
+          "cartridgeId": "psx/monitor-tests-linkrate",
+          "path": "monitor/tests/linkrate/Makefile",
+          "title": "linkrate",
+          "author": "pcsx-redux",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "8231bdbd26ef3d26533e15718b24c591fb0d762cc266b99521ee5b9e3127821d",
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/linkrate/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/linkrate/Makefile"
+        },
+        {
+          "cartridgeId": "psx/monitor-tests-loadjob",
+          "path": "monitor/tests/loadjob/Makefile",
+          "title": "loadjob",
+          "author": "pcsx-redux",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "bd9afc6ce6650e868b0e3b2ba98012a92f4dd6f253abd0657c7c462fdb8560a9",
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/loadjob/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/loadjob/Makefile"
+        },
+        {
+          "cartridgeId": "psx/monitor-tests-lz4bench",
+          "path": "monitor/tests/lz4bench/Makefile",
+          "title": "lz4bench",
+          "author": "pcsx-redux",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "8d51274147441028ac43dbc56ecb94ca5b3902347947ba1ea58cbb130d95c535",
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/lz4bench/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/lz4bench/Makefile"
+        },
+        {
+          "cartridgeId": "psx/monitor-tests-pipe",
+          "path": "monitor/tests/pipe/Makefile",
+          "title": "pipe",
+          "author": "pcsx-redux",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "8da868c6841d61b6b948e5c1297f919ff73188b99498e31459916b0060f93129",
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/pipe/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/pipe/Makefile"
+        },
+        {
+          "cartridgeId": "psx/monitor-tests-siolines",
+          "path": "monitor/tests/siolines/Makefile",
+          "title": "siolines",
+          "author": "pcsx-redux",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "981a2fecc9de62f2865059cadd8c49b72162810adbd15f17b64c806144c69c6f",
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/siolines/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/siolines/Makefile"
+        },
+        {
+          "cartridgeId": "psx/monitor-tests-spinirq",
+          "path": "monitor/tests/spinirq/Makefile",
+          "title": "spinirq",
+          "author": "pcsx-redux",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "39d683336eb93a581a2b2321d52fff571f9743e864965c6be8df05c070cce8c9",
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/spinirq/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/spinirq/Makefile"
+        },
+        {
+          "cartridgeId": "psx/monitor-tests-ttystall",
+          "path": "monitor/tests/ttystall/Makefile",
+          "title": "ttystall",
+          "author": "pcsx-redux",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "9a21b598be767f75261b7010805aad43819ac5c2f3207853be2894b977a47edc",
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/ttystall/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/monitor/tests/ttystall/Makefile"
+        },
+        {
+          "cartridgeId": "psx/scratchstack",
+          "path": "examples/scratchstack/Makefile",
+          "title": "scratchstack",
+          "author": "pcsx-redux",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "2d14de877b8c4ad0082ccbaeac205088d73f3dbd925e38533ebb188faef20d6e",
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/examples/scratchstack/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/93e03949615287fdd3298b42eb06d60e4caafab9/examples/scratchstack/Makefile"
+        }
+      ]
+    },
     "psx-psxgame": {
       "id": "psx-psxgame",
       "kind": "cartridge",
@@ -11222,6 +11804,34 @@
           "sha256": "18babf23cc34116880ba28ff0b33bdfc57508447e547324f8e41b18645e31841",
           "upstreamUrl": "https://github.com/luksamuk/psxgame/blob/4db7808ed087051974782fcb4d283e70a53abfa7/CMakeLists.txt",
           "vendorUrl": "https://github.com/developing-today-vendored/psx-psxgame/blob/4db7808ed087051974782fcb4d283e70a53abfa7/CMakeLists.txt"
+        }
+      ]
+    },
+    "psx-psxsplash": {
+      "id": "psx-psxsplash",
+      "kind": "cartridge",
+      "systemId": "psx",
+      "upstreamUrl": "https://github.com/psxsplash/psxsplash/tree/5efe5eb1e34418b90ac26691c65f9f07a4472b08",
+      "upstreamRevision": "5efe5eb1e34418b90ac26691c65f9f07a4472b08",
+      "vendorUrl": "https://github.com/developing-today-vendored/psx-psxsplash/tree/5efe5eb1e34418b90ac26691c65f9f07a4472b08",
+      "vendorRevision": "5efe5eb1e34418b90ac26691c65f9f07a4472b08",
+      "mirrored": false,
+      "declaredSpdx": "MIT",
+      "detectedSpdx": "MIT",
+      "licenseState": "declared",
+      "copyleftFamily": "none",
+      "cartridgeCount": 1,
+      "cartridges": [
+        {
+          "cartridgeId": "psx/psxsplash",
+          "path": "Makefile",
+          "title": "psxsplash",
+          "author": "psxsplash",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "3a0940a6bc0066d6786daa1221d30f73c79e3c75e6edd89a3db61fb8a50b105d",
+          "upstreamUrl": "https://github.com/psxsplash/psxsplash/blob/5efe5eb1e34418b90ac26691c65f9f07a4472b08/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-psxsplash/blob/5efe5eb1e34418b90ac26691c65f9f07a4472b08/Makefile"
         }
       ]
     },
@@ -11490,6 +12100,34 @@
         }
       ]
     },
+    "pyxel-bansoko": {
+      "id": "pyxel-bansoko",
+      "kind": "cartridge",
+      "systemId": "pyxel",
+      "upstreamUrl": "https://github.com/kfurtak1024/bansoko/tree/968aa120b9459b96da0cfde21b5273bf8be0cb40",
+      "upstreamRevision": "968aa120b9459b96da0cfde21b5273bf8be0cb40",
+      "vendorUrl": "https://github.com/developing-today-vendored/pyxel-bansoko/tree/968aa120b9459b96da0cfde21b5273bf8be0cb40",
+      "vendorRevision": "968aa120b9459b96da0cfde21b5273bf8be0cb40",
+      "mirrored": false,
+      "declaredSpdx": "MIT",
+      "detectedSpdx": "MIT",
+      "licenseState": "declared",
+      "copyleftFamily": "none",
+      "cartridgeCount": 1,
+      "cartridges": [
+        {
+          "cartridgeId": "pyxel/main",
+          "path": "bansoko/__main__.py",
+          "title": "main",
+          "author": "kfurtak1024",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "121ae0835b44d9a2584ee6e9a394e8f480122ecb82ff58a9ce8740a258773ea4",
+          "upstreamUrl": "https://github.com/kfurtak1024/bansoko/blob/968aa120b9459b96da0cfde21b5273bf8be0cb40/bansoko/__main__.py",
+          "vendorUrl": "https://github.com/developing-today-vendored/pyxel-bansoko/blob/968aa120b9459b96da0cfde21b5273bf8be0cb40/bansoko/__main__.py"
+        }
+      ]
+    },
     "pyxel-bullet-dragon": {
       "id": "pyxel-bullet-dragon",
       "kind": "cartridge",
@@ -11690,6 +12328,34 @@
         }
       ]
     },
+    "pyxel-pynasour": {
+      "id": "pyxel-pynasour",
+      "kind": "cartridge",
+      "systemId": "pyxel",
+      "upstreamUrl": "https://github.com/dannyso16/pynasour/tree/205e27a3ef21cf47314e05992b21e67ecb51be89",
+      "upstreamRevision": "205e27a3ef21cf47314e05992b21e67ecb51be89",
+      "vendorUrl": "https://github.com/developing-today-vendored/pyxel-pynasour/tree/205e27a3ef21cf47314e05992b21e67ecb51be89",
+      "vendorRevision": "205e27a3ef21cf47314e05992b21e67ecb51be89",
+      "mirrored": false,
+      "declaredSpdx": "MIT",
+      "detectedSpdx": "MIT",
+      "licenseState": "declared",
+      "copyleftFamily": "none",
+      "cartridgeCount": 1,
+      "cartridges": [
+        {
+          "cartridgeId": "pyxel/pynasour",
+          "path": "pynasour/main.py",
+          "title": "pynasour",
+          "author": "dannyso16",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "729c0e9c68f98eb1564b5cd25b27ea1f73701d977a75b2add8ec1cd0bc6450ce",
+          "upstreamUrl": "https://github.com/dannyso16/pynasour/blob/205e27a3ef21cf47314e05992b21e67ecb51be89/pynasour/main.py",
+          "vendorUrl": "https://github.com/developing-today-vendored/pyxel-pynasour/blob/205e27a3ef21cf47314e05992b21e67ecb51be89/pynasour/main.py"
+        }
+      ]
+    },
     "pyxel-qiita-advent": {
       "id": "pyxel-qiita-advent",
       "kind": "cartridge",
@@ -11854,6 +12520,34 @@
           "sha256": "cfe67f51be12be2e1cad92509c8f3b592097bffc685b488cfa147b714ccbf891",
           "upstreamUrl": "https://github.com/timfi/pyxel_games/blob/3df9d7e1f3d5436d2051db3f5783bdeab916c054/src/tic-tac-toe.py",
           "vendorUrl": "https://github.com/developing-today-vendored/pyxel-timfi-games/blob/3df9d7e1f3d5436d2051db3f5783bdeab916c054/src/tic-tac-toe.py"
+        }
+      ]
+    },
+    "pyxel-vortexion": {
+      "id": "pyxel-vortexion",
+      "kind": "cartridge",
+      "systemId": "pyxel",
+      "upstreamUrl": "https://github.com/helpcomputer/vortexion/tree/b4c316f2981cce6facac8ce3e4934ce7c7d1840e",
+      "upstreamRevision": "b4c316f2981cce6facac8ce3e4934ce7c7d1840e",
+      "vendorUrl": "https://github.com/developing-today-vendored/pyxel-vortexion/tree/b4c316f2981cce6facac8ce3e4934ce7c7d1840e",
+      "vendorRevision": "b4c316f2981cce6facac8ce3e4934ce7c7d1840e",
+      "mirrored": false,
+      "declaredSpdx": "MIT",
+      "detectedSpdx": "MIT",
+      "licenseState": "declared",
+      "copyleftFamily": "none",
+      "cartridgeCount": 1,
+      "cartridges": [
+        {
+          "cartridgeId": "pyxel/vortexion",
+          "path": "src/game.py",
+          "title": "vortexion",
+          "author": "helpcomputer",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "aa54f286c8a58d71f5999e143cd9d31a8c4f2c49689747c447d915b93d2fad82",
+          "upstreamUrl": "https://github.com/helpcomputer/vortexion/blob/b4c316f2981cce6facac8ce3e4934ce7c7d1840e/src/game.py",
+          "vendorUrl": "https://github.com/developing-today-vendored/pyxel-vortexion/blob/b4c316f2981cce6facac8ce3e4934ce7c7d1840e/src/game.py"
         }
       ]
     },
@@ -13984,6 +14678,178 @@
         }
       ]
     },
+    "superchip-emu8-roms": {
+      "id": "superchip-emu8-roms",
+      "kind": "cartridge",
+      "systemId": "superchip",
+      "upstreamUrl": "https://github.com/StaiLee/Emu8/tree/244f71a4d849346a2487d12c03743e91855d70ea",
+      "upstreamRevision": "244f71a4d849346a2487d12c03743e91855d70ea",
+      "vendorUrl": "https://github.com/developing-today-vendored/superchip-emu8-roms/tree/244f71a4d849346a2487d12c03743e91855d70ea",
+      "vendorRevision": "244f71a4d849346a2487d12c03743e91855d70ea",
+      "mirrored": false,
+      "declaredSpdx": "MIT",
+      "detectedSpdx": "MIT",
+      "licenseState": "declared",
+      "copyleftFamily": "none",
+      "cartridgeCount": 5,
+      "cartridges": [
+        {
+          "cartridgeId": "superchip/c8-test",
+          "path": "roms8/c8_test.ch8",
+          "title": "c8 test",
+          "author": "StaiLee",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "94a9f831d3131a60b95653e955640942883d7f9cccf054d2a1b8962eff09a651",
+          "upstreamUrl": "https://github.com/StaiLee/Emu8/blob/244f71a4d849346a2487d12c03743e91855d70ea/roms8/c8_test.ch8",
+          "vendorUrl": "https://github.com/developing-today-vendored/superchip-emu8-roms/blob/244f71a4d849346a2487d12c03743e91855d70ea/roms8/c8_test.ch8"
+        },
+        {
+          "cartridgeId": "superchip/chip8-logo",
+          "path": "roms8/chip8-logo.ch8",
+          "title": "chip8 logo",
+          "author": "StaiLee",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "0bccd4a7856bece7c7f2b5d928d1625c733d79389babba09b23b5e34b1ef0519",
+          "upstreamUrl": "https://github.com/StaiLee/Emu8/blob/244f71a4d849346a2487d12c03743e91855d70ea/roms8/chip8-logo.ch8",
+          "vendorUrl": "https://github.com/developing-today-vendored/superchip-emu8-roms/blob/244f71a4d849346a2487d12c03743e91855d70ea/roms8/chip8-logo.ch8"
+        },
+        {
+          "cartridgeId": "superchip/filter",
+          "path": "roms8/filter.ch8",
+          "title": "filter",
+          "author": "StaiLee",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "0abfe7a948e55207172e1d8f79603b0a8c575b6330a83a9bbea27c0e84605bce",
+          "upstreamUrl": "https://github.com/StaiLee/Emu8/blob/244f71a4d849346a2487d12c03743e91855d70ea/roms8/filter.ch8",
+          "vendorUrl": "https://github.com/developing-today-vendored/superchip-emu8-roms/blob/244f71a4d849346a2487d12c03743e91855d70ea/roms8/filter.ch8"
+        },
+        {
+          "cartridgeId": "superchip/octojam1title",
+          "path": "roms8/octojam1title.ch8",
+          "title": "octojam1title",
+          "author": "StaiLee",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "5684741266aae9d8eb812142377ce951b42ee9a49746e8e9260a2df677d1b1bb",
+          "upstreamUrl": "https://github.com/StaiLee/Emu8/blob/244f71a4d849346a2487d12c03743e91855d70ea/roms8/octojam1title.ch8",
+          "vendorUrl": "https://github.com/developing-today-vendored/superchip-emu8-roms/blob/244f71a4d849346a2487d12c03743e91855d70ea/roms8/octojam1title.ch8"
+        },
+        {
+          "cartridgeId": "superchip/particle",
+          "path": "roms8/Particle.ch8",
+          "title": "Particle",
+          "author": "StaiLee",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "da0407c205190e637d81766790cfcea9fd432fcaf5dbeeddb347a00f8fa412ad",
+          "upstreamUrl": "https://github.com/StaiLee/Emu8/blob/244f71a4d849346a2487d12c03743e91855d70ea/roms8/Particle.ch8",
+          "vendorUrl": "https://github.com/developing-today-vendored/superchip-emu8-roms/blob/244f71a4d849346a2487d12c03743e91855d70ea/roms8/Particle.ch8"
+        }
+      ]
+    },
+    "superchip-megachip8": {
+      "id": "superchip-megachip8",
+      "kind": "cartridge",
+      "systemId": "superchip",
+      "upstreamUrl": "https://github.com/NinjaWeedle/MegaChip8/tree/846c7408875e0c329bea2d3d4931647ddfed18b1",
+      "upstreamRevision": "846c7408875e0c329bea2d3d4931647ddfed18b1",
+      "vendorUrl": "https://github.com/developing-today-vendored/superchip-megachip8/tree/846c7408875e0c329bea2d3d4931647ddfed18b1",
+      "vendorRevision": "846c7408875e0c329bea2d3d4931647ddfed18b1",
+      "mirrored": false,
+      "declaredSpdx": "MIT",
+      "detectedSpdx": "MIT",
+      "licenseState": "declared",
+      "copyleftFamily": "none",
+      "cartridgeCount": 4,
+      "cartridges": [
+        {
+          "cartridgeId": "superchip/mega-chip-font-wrapping-test-oxiti8-2022",
+          "path": "roms/MegaChip Font & Wrapping Test(oxiti8)(2022).ch8",
+          "title": "Mega Chip Font & Wrapping Test(oxiti8)(2022)",
+          "author": "NinjaWeedle",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "ffd3c6910148a2c2c85ecc0813547268ddfd90e234af17b702f816cbebe71684",
+          "upstreamUrl": "https://github.com/NinjaWeedle/MegaChip8/blob/846c7408875e0c329bea2d3d4931647ddfed18b1/roms/MegaChip%20Font%20%26%20Wrapping%20Test%28oxiti8%29%282022%29.ch8",
+          "vendorUrl": "https://github.com/developing-today-vendored/superchip-megachip8/blob/846c7408875e0c329bea2d3d4931647ddfed18b1/roms/MegaChip%20Font%20%26%20Wrapping%20Test%28oxiti8%29%282022%29.ch8"
+        },
+        {
+          "cartridgeId": "superchip/megachip-enable-disable-test-oxiti8-2022",
+          "path": "roms/Megachip enable disable test(oxiti8)(2022).ch8",
+          "title": "Megachip enable disable test(oxiti8)(2022)",
+          "author": "NinjaWeedle",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "46107c84875446dde31af5be4d9b2c13ebe51464afd639d8211edb434d9e89b8",
+          "upstreamUrl": "https://github.com/NinjaWeedle/MegaChip8/blob/846c7408875e0c329bea2d3d4931647ddfed18b1/roms/Megachip%20enable%20disable%20test%28oxiti8%29%282022%29.ch8",
+          "vendorUrl": "https://github.com/developing-today-vendored/superchip-megachip8/blob/846c7408875e0c329bea2d3d4931647ddfed18b1/roms/Megachip%20enable%20disable%20test%28oxiti8%29%282022%29.ch8"
+        },
+        {
+          "cartridgeId": "superchip/megachip-fx0-a-screen-update-test-oxiti8-2022-ch8",
+          "path": "roms/Megachip FX0A screen update test(oxiti8)(2022)ch8.ch8",
+          "title": "Megachip FX0 A screen update test(oxiti8)(2022)ch8",
+          "author": "NinjaWeedle",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "6ba167aa28bacdbcee07e34272dcf135a48c221cc54965111e12b12a302f0f51",
+          "upstreamUrl": "https://github.com/NinjaWeedle/MegaChip8/blob/846c7408875e0c329bea2d3d4931647ddfed18b1/roms/Megachip%20FX0A%20screen%20update%20test%28oxiti8%29%282022%29ch8.ch8",
+          "vendorUrl": "https://github.com/developing-today-vendored/superchip-megachip8/blob/846c7408875e0c329bea2d3d4931647ddfed18b1/roms/Megachip%20FX0A%20screen%20update%20test%28oxiti8%29%282022%29ch8.ch8"
+        },
+        {
+          "cartridgeId": "superchip/megachip-scroll-screen-update-quirk-test-2022-oxiti8",
+          "path": "roms/Megachip Scroll screen update quirk test(2022)(oxiti8).ch8",
+          "title": "Megachip Scroll screen update quirk test(2022)(oxiti8)",
+          "author": "NinjaWeedle",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "97dc302ed834fc87e1b34c03f9c34ac4845c6aaea55836626ff615461a490176",
+          "upstreamUrl": "https://github.com/NinjaWeedle/MegaChip8/blob/846c7408875e0c329bea2d3d4931647ddfed18b1/roms/Megachip%20Scroll%20screen%20update%20quirk%20test%282022%29%28oxiti8%29.ch8",
+          "vendorUrl": "https://github.com/developing-today-vendored/superchip-megachip8/blob/846c7408875e0c329bea2d3d4931647ddfed18b1/roms/Megachip%20Scroll%20screen%20update%20quirk%20test%282022%29%28oxiti8%29.ch8"
+        }
+      ]
+    },
+    "superchip-test-rom": {
+      "id": "superchip-test-rom",
+      "kind": "cartridge",
+      "systemId": "superchip",
+      "upstreamUrl": "https://github.com/metteo/chip8-test-rom/tree/8ff9e2af97a143b773a571312d705106943c689f",
+      "upstreamRevision": "8ff9e2af97a143b773a571312d705106943c689f",
+      "vendorUrl": "https://github.com/developing-today-vendored/superchip-test-rom/tree/8ff9e2af97a143b773a571312d705106943c689f",
+      "vendorRevision": "8ff9e2af97a143b773a571312d705106943c689f",
+      "mirrored": false,
+      "declaredSpdx": "Apache-2.0",
+      "detectedSpdx": "Apache-2.0",
+      "licenseState": "declared",
+      "copyleftFamily": "none",
+      "cartridgeCount": 2,
+      "cartridges": [
+        {
+          "cartridgeId": "superchip/chip8-test-rom",
+          "path": "chip8-test-rom.ch8",
+          "title": "chip8 test rom",
+          "author": "metteo",
+          "spdx": "Apache-2.0",
+          "licenseState": "declared",
+          "sha256": "06de9b7b910d17dc1ba091234b3c385115e89bd884012cdb18c07226ef9bb4b7",
+          "upstreamUrl": "https://github.com/metteo/chip8-test-rom/blob/8ff9e2af97a143b773a571312d705106943c689f/chip8-test-rom.ch8",
+          "vendorUrl": "https://github.com/developing-today-vendored/superchip-test-rom/blob/8ff9e2af97a143b773a571312d705106943c689f/chip8-test-rom.ch8"
+        },
+        {
+          "cartridgeId": "superchip/sctest",
+          "path": "SCTEST.CH8",
+          "title": "SCTEST",
+          "author": "metteo",
+          "spdx": "Apache-2.0",
+          "licenseState": "declared",
+          "sha256": "fdd75fb94ddbca3e97d133a766e76e9799aff17ab7877dd520cd2fbad12c7eba",
+          "upstreamUrl": "https://github.com/metteo/chip8-test-rom/blob/8ff9e2af97a143b773a571312d705106943c689f/SCTEST.CH8",
+          "vendorUrl": "https://github.com/developing-today-vendored/superchip-test-rom/blob/8ff9e2af97a143b773a571312d705106943c689f/SCTEST.CH8"
+        }
+      ]
+    },
     "tic80": {
       "id": "tic80",
       "kind": "cartridge",
@@ -14302,6 +15168,34 @@
           "sha256": "d90a3ccba29ad4dc3f81e2f59a60e60ac6490a8ff89d35596e85586b0be4aa85",
           "upstreamUrl": "https://github.com/cxong/GrowQuickly/blob/ef2a370ece6d58339a8acd934eaa17dbcf209555/grow.lua",
           "vendorUrl": "https://github.com/developing-today-vendored/tic80-growquickly/blob/ef2a370ece6d58339a8acd934eaa17dbcf209555/grow.lua"
+        }
+      ]
+    },
+    "tic80-helper-of-humanity": {
+      "id": "tic80-helper-of-humanity",
+      "kind": "cartridge",
+      "systemId": "tic80",
+      "upstreamUrl": "https://github.com/ronynn/helper-of-humanity/tree/ad1aa73f700d557f9eb0bbd2ec6bd41e3706cd8b",
+      "upstreamRevision": "ad1aa73f700d557f9eb0bbd2ec6bd41e3706cd8b",
+      "vendorUrl": "https://github.com/developing-today-vendored/tic80-helper-of-humanity/tree/ad1aa73f700d557f9eb0bbd2ec6bd41e3706cd8b",
+      "vendorRevision": "ad1aa73f700d557f9eb0bbd2ec6bd41e3706cd8b",
+      "mirrored": false,
+      "declaredSpdx": "MIT",
+      "detectedSpdx": "MIT",
+      "licenseState": "declared",
+      "copyleftFamily": "none",
+      "cartridgeCount": 1,
+      "cartridges": [
+        {
+          "cartridgeId": "tic80/humanity-helper",
+          "path": "humanity-helper.lua",
+          "title": "Humanity's Helper: Global Mission Begins At Home.",
+          "author": "ronynn",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "41aa6be8fa7a961c7c3a98656bb2e055bf895018e134adba4f56aee664f11042",
+          "upstreamUrl": "https://github.com/ronynn/helper-of-humanity/blob/ad1aa73f700d557f9eb0bbd2ec6bd41e3706cd8b/humanity-helper.lua",
+          "vendorUrl": "https://github.com/developing-today-vendored/tic80-helper-of-humanity/blob/ad1aa73f700d557f9eb0bbd2ec6bd41e3706cd8b/humanity-helper.lua"
         }
       ]
     },
@@ -15752,6 +16646,34 @@
       "copyleftFamily": "none",
       "cartridgeCount": 0,
       "cartridges": []
+    },
+    "wasm4-2048": {
+      "id": "wasm4-2048",
+      "kind": "cartridge",
+      "systemId": "wasm4",
+      "upstreamUrl": "https://github.com/peterhellberg/w4-2048/tree/b640b36bb111b57e8337e9b86b89a761b6b43df9",
+      "upstreamRevision": "b640b36bb111b57e8337e9b86b89a761b6b43df9",
+      "vendorUrl": "https://github.com/developing-today-vendored/wasm4-2048/tree/b640b36bb111b57e8337e9b86b89a761b6b43df9",
+      "vendorRevision": "b640b36bb111b57e8337e9b86b89a761b6b43df9",
+      "mirrored": false,
+      "declaredSpdx": "MIT",
+      "detectedSpdx": "MIT",
+      "licenseState": "declared",
+      "copyleftFamily": "none",
+      "cartridgeCount": 1,
+      "cartridges": [
+        {
+          "cartridgeId": "wasm4/w4-2048",
+          "path": "Makefile",
+          "title": "w4 2048",
+          "author": "peterhellberg",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "64dfc6a36d09a3fb0b086876b050eda64862eb8993b5f35a350feb72b7094430",
+          "upstreamUrl": "https://github.com/peterhellberg/w4-2048/blob/b640b36bb111b57e8337e9b86b89a761b6b43df9/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/wasm4-2048/blob/b640b36bb111b57e8337e9b86b89a761b6b43df9/Makefile"
+        }
+      ]
     },
     "wasm4-gr0": {
       "id": "wasm4-gr0",
@@ -17418,6 +18340,34 @@
           "sha256": "c7cea35da7e629043cb1554370cf54dfeffb408854476b37bf57f1e78581f973",
           "upstreamUrl": "https://github.com/kirinokirino/space-delivery/blob/5c40059a77683d7a8cb0c777bc5e0784accfcfbf/space_delivery.wasm",
           "vendorUrl": "https://github.com/developing-today-vendored/wasm4-space-delivery/blob/5c40059a77683d7a8cb0c777bc5e0784accfcfbf/space_delivery.wasm"
+        }
+      ]
+    },
+    "wasm4-untangle-rs": {
+      "id": "wasm4-untangle-rs",
+      "kind": "cartridge",
+      "systemId": "wasm4",
+      "upstreamUrl": "https://github.com/Mota-Link/untangle-rs/tree/b5da008a2796bdb5c6e7b3834fcaa3bb9f32a388",
+      "upstreamRevision": "b5da008a2796bdb5c6e7b3834fcaa3bb9f32a388",
+      "vendorUrl": "https://github.com/developing-today-vendored/wasm4-untangle-rs/tree/b5da008a2796bdb5c6e7b3834fcaa3bb9f32a388",
+      "vendorRevision": "b5da008a2796bdb5c6e7b3834fcaa3bb9f32a388",
+      "mirrored": false,
+      "declaredSpdx": "MIT",
+      "detectedSpdx": "MIT",
+      "licenseState": "declared",
+      "copyleftFamily": "none",
+      "cartridgeCount": 1,
+      "cartridges": [
+        {
+          "cartridgeId": "wasm4/untangle-rs-untangle",
+          "path": "site/untangle.wasm",
+          "title": "untangle",
+          "author": "Mota-Link",
+          "spdx": "MIT",
+          "licenseState": "declared",
+          "sha256": "f2923336ede479ca4b47cb3fae75d4e252439908ab680d6dcb82a4f0ac0bfb62",
+          "upstreamUrl": "https://github.com/Mota-Link/untangle-rs/blob/b5da008a2796bdb5c6e7b3834fcaa3bb9f32a388/site/untangle.wasm",
+          "vendorUrl": "https://github.com/developing-today-vendored/wasm4-untangle-rs/blob/b5da008a2796bdb5c6e7b3834fcaa3bb9f32a388/site/untangle.wasm"
         }
       ]
     },

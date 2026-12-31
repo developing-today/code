@@ -19,10 +19,15 @@ const CYCLES_PER_FRAME: u32 = 79_545; // 4.7727 MHz / 60 Hz
 const VRETRACE_START_CYCLE: u32 = 75_000;
 const MAX_ALLOWED_FUEL: u32 = 2_000_000;
 
+const AUDIO_SAMPLE_RATE: u32 = 44100;
+const AUDIO_FRAMES_PER_FRAME: usize = 735;
+const PIT_CLOCK_HZ: u64 = 1_193_182;
+
 const STATE_MAGIC: u32 = 0x444F5331; // "DOS1"
 const STATE_VERSION: u32 = 1;
 const STATE_HEADER_LEN: u32 = 128;
-const STATE_LEN: u32 = STATE_HEADER_LEN + RAM_LEN + DAC_LEN;
+const APU_STATE_LEN: u32 = @sizeOf(DosApuState);
+const STATE_LEN: u32 = STATE_HEADER_LEN + RAM_LEN + DAC_LEN + APU_STATE_LEN;
 
 // Error codes (returned negated by dos_load_rom / dos_load_state)
 const ERR_NONE: u32 = 0;
@@ -78,6 +83,256 @@ var ram: [RAM_LEN]u8 align(4) = [_]u8{0} ** RAM_LEN;
 var dac: [DAC_LEN]u8 align(4) = [_]u8{0} ** DAC_LEN;
 var fb_rgba: [FB_LEN]u8 align(4) = [_]u8{0} ** FB_LEN;
 var state_buf: [STATE_LEN]u8 align(4) = [_]u8{0} ** STATE_LEN;
+var audio_pcm: [AUDIO_FRAMES_PER_FRAME * 2]i16 align(4) = [_]i16{0} ** (AUDIO_FRAMES_PER_FRAME * 2);
+var audio_len: u32 = 0;
+var audio_write_idx: usize = 0;
+
+// --- Clean-room PIT 8253/8254 Ch2 PC Speaker + AdLib / OPL2 YM3812 ---
+const OPL_MOD_OFF: [9]u8 = .{ 0x00, 0x01, 0x02, 0x08, 0x09, 0x0A, 0x10, 0x11, 0x12 };
+const OPL_CAR_OFF: [9]u8 = .{ 0x03, 0x04, 0x05, 0x0B, 0x0C, 0x0D, 0x13, 0x14, 0x15 };
+const OPL_MULT_X2: [16]u8 = .{ 1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 20, 24, 24, 30, 30 };
+
+const OPL_SIN_LUT: [1024]f32 = blk: {
+    @setEvalBranchQuota(20000);
+    var tbl: [1024]f32 = undefined;
+    var i: usize = 0;
+    while (i < 1024) : (i += 1) {
+        const angle: f64 = (@as(f64, @floatFromInt(i)) / 1024.0) * 6.28318530717958647692;
+        tbl[i] = @floatCast(@sin(angle));
+    }
+    break :blk tbl;
+};
+
+const OPL_TL_LUT: [64]f32 = blk: {
+    @setEvalBranchQuota(10000);
+    var tbl: [64]f32 = undefined;
+    var i: usize = 0;
+    while (i < 64) : (i += 1) {
+        // 0.75 dB per step => 2^(-i * 0.75 / 6.0) = 2^(-i / 8.0)
+        tbl[i] = @floatCast(@exp2(-@as(f64, @floatFromInt(i)) / 8.0));
+    }
+    break :blk tbl;
+};
+
+const OplOpState = extern struct {
+    phase: f32 = 0.0,
+    env: f32 = 0.0,
+    prev_out: f32 = 0.0,
+    env_state: u8 = 0, // 0=off, 1=attack, 2=decay, 3=sustain, 4=release
+    _pad: [3]u8 = .{ 0, 0, 0 },
+};
+
+const DosApuState = extern struct {
+    // PIT Ch2 & PC Speaker
+    speaker_port_61: u8 = 0,
+    pit_access: u8 = 3,
+    pit_latch_lo: u8 = 0,
+    pit_latch_hi: u8 = 0,
+    pit_divisor: u16 = 0,
+    _pad0: u16 = 0,
+    spk_phase: u32 = 0,
+    sample_acc: u32 = 0,
+    // OPL2 YM3812
+    opl_index: u8 = 0,
+    opl_status: u8 = 0,
+    _pad1: u16 = 0,
+    opl_regs: [256]u8 = [_]u8{0} ** 256,
+    opl_key_on: [9]u8 = [_]u8{0} ** 9,
+    _pad2: [3]u8 = .{ 0, 0, 0 },
+    opl_mod: [9]OplOpState = [_]OplOpState{.{}} ** 9,
+    opl_car: [9]OplOpState = [_]OplOpState{.{}} ** 9,
+};
+
+var apu: DosApuState = .{};
+
+fn apuReset() void {
+    apu = .{};
+    audio_pcm = [_]i16{0} ** (AUDIO_FRAMES_PER_FRAME * 2);
+    audio_len = 0;
+    audio_write_idx = 0;
+}
+
+fn oplWaveform(phase: f32, ws: u8) f32 {
+    const frac = phase - @floor(phase);
+    const idx: usize = @intFromFloat(frac * 1024.0);
+    const i = idx & 1023;
+    return switch (ws & 3) {
+        0 => OPL_SIN_LUT[i], // full sine
+        1 => if (i < 512) OPL_SIN_LUT[i] else 0.0, // half sine
+        2 => @abs(OPL_SIN_LUT[i]), // abs sine
+        3 => if (i < 256 or (i >= 512 and i < 768)) @abs(OPL_SIN_LUT[i]) else 0.0, // quarter sine
+        else => 0.0,
+    };
+}
+
+fn oplRateStep(rate_nibble: u8, is_attack: bool) f32 {
+    if (rate_nibble == 0) return 0.0;
+    if (rate_nibble >= 15) return 1.0;
+    const base: f32 = if (is_attack) 0.00018 else 0.00004;
+    const shift: u5 = @intCast(rate_nibble);
+    const mul: f32 = @floatFromInt(@as(u32, 1) << (shift >> 1));
+    return base * mul * (if ((rate_nibble & 1) != 0) @as(f32, 1.414) else @as(f32, 1.0));
+}
+
+fn oplStepEnv(op: *OplOpState, reg_off: u8) f32 {
+    const ad = apu.opl_regs[0x60 + reg_off];
+    const sr = apu.opl_regs[0x80 + reg_off];
+    const ar = (ad >> 4) & 0x0F;
+    const dr = ad & 0x0F;
+    const sl = (sr >> 4) & 0x0F;
+    const rr = sr & 0x0F;
+    const sustain_lvl: f32 = if (sl == 15) 0.0 else (1.0 - @as(f32, @floatFromInt(sl)) / 15.0);
+
+    switch (op.env_state) {
+        0 => op.env = 0.0,
+        1 => { // Attack
+            op.env += oplRateStep(ar, true);
+            if (op.env >= 1.0) {
+                op.env = 1.0;
+                op.env_state = 2;
+            }
+        },
+        2 => { // Decay
+            op.env -= oplRateStep(dr, false);
+            if (op.env <= sustain_lvl) {
+                op.env = sustain_lvl;
+                op.env_state = 3;
+            }
+        },
+        3 => { // Sustain
+            const egt = (apu.opl_regs[0x20 + reg_off] & 0x20) != 0;
+            if (!egt) {
+                op.env -= oplRateStep(rr, false);
+                if (op.env <= 0.0001) {
+                    op.env = 0.0;
+                    op.env_state = 0;
+                }
+            }
+        },
+        4 => { // Release
+            op.env -= oplRateStep(rr, false);
+            if (op.env <= 0.0001) {
+                op.env = 0.0;
+                op.env_state = 0;
+            }
+        },
+        else => op.env_state = 0,
+    }
+    return op.env;
+}
+
+fn oplWriteData(val: u8) void {
+    const reg = apu.opl_index;
+    apu.opl_regs[reg] = val;
+    if (reg == 0x04) {
+        if ((val & 0x80) != 0) {
+            apu.opl_status = 0x00;
+        } else if ((val & 0x01) != 0) {
+            apu.opl_status |= 0xC0; // Timer 1 expired flag for AdLib detection
+        } else if ((val & 0x02) != 0) {
+            apu.opl_status |= 0xA0; // Timer 2 expired flag
+        }
+    } else if (reg >= 0xB0 and reg <= 0xB8) {
+        const ch = reg - 0xB0;
+        const now_on: u8 = if ((val & 0x20) != 0) 1 else 0;
+        const was_on = apu.opl_key_on[ch];
+        apu.opl_key_on[ch] = now_on;
+        if (was_on == 0 and now_on != 0) {
+            apu.opl_mod[ch].phase = 0.0;
+            apu.opl_mod[ch].env_state = 1;
+            apu.opl_car[ch].phase = 0.0;
+            apu.opl_car[ch].env_state = 1;
+        } else if (was_on != 0 and now_on == 0) {
+            if (apu.opl_mod[ch].env_state != 0) apu.opl_mod[ch].env_state = 4;
+            if (apu.opl_car[ch].env_state != 0) apu.opl_car[ch].env_state = 4;
+        }
+    }
+}
+
+fn dosEmitSample() void {
+    if (audio_write_idx >= AUDIO_FRAMES_PER_FRAME) return;
+
+    var mix: f32 = 0.0;
+    var any_active = false;
+
+    // 1. PC Speaker (PIT Ch2)
+    if ((apu.speaker_port_61 & 0x03) == 0x03 and apu.pit_divisor > 0) {
+        any_active = true;
+        const denom: u64 = @as(u64, apu.pit_divisor) * @as(u64, AUDIO_SAMPLE_RATE);
+        const inc: u32 = @truncate((PIT_CLOCK_HZ << 32) / denom);
+        const sq: f32 = if ((apu.spk_phase >> 31) != 0) 6000.0 else -6000.0;
+        apu.spk_phase +%= inc;
+        mix += sq;
+    }
+
+    // 2. AdLib / OPL2 9-channel 2-operator FM
+    const ws_en = (apu.opl_regs[0x01] & 0x20) != 0;
+    var ch: usize = 0;
+    while (ch < 9) : (ch += 1) {
+        if (apu.opl_car[ch].env_state == 0 and apu.opl_mod[ch].env_state == 0) continue;
+        any_active = true;
+
+        const mod_off = OPL_MOD_OFF[ch];
+        const car_off = OPL_CAR_OFF[ch];
+        const f_lo: u32 = apu.opl_regs[0xA0 + ch];
+        const b0 = apu.opl_regs[0xB0 + ch];
+        const f_num: u32 = f_lo | (@as(u32, b0 & 0x03) << 8);
+        const block: u5 = @intCast((b0 >> 2) & 0x07);
+        const base_freq: f32 = (@as(f32, @floatFromInt(f_num)) * 49716.0) / @as(f32, @floatFromInt(@as(u32, 1) << (20 - block)));
+        const base_inc: f32 = base_freq / @as(f32, @floatFromInt(AUDIO_SAMPLE_RATE));
+
+        const mod_mult = @as(f32, @floatFromInt(OPL_MULT_X2[apu.opl_regs[0x20 + mod_off] & 0x0F])) * 0.5;
+        const car_mult = @as(f32, @floatFromInt(OPL_MULT_X2[apu.opl_regs[0x20 + car_off] & 0x0F])) * 0.5;
+
+        const mod_tl = OPL_TL_LUT[apu.opl_regs[0x40 + mod_off] & 0x3F];
+        const car_tl = OPL_TL_LUT[apu.opl_regs[0x40 + car_off] & 0x3F];
+        const mod_ws: u8 = if (ws_en) (apu.opl_regs[0xE0 + mod_off] & 3) else 0;
+        const car_ws: u8 = if (ws_en) (apu.opl_regs[0xE0 + car_off] & 3) else 0;
+
+        const c0 = apu.opl_regs[0xC0 + ch];
+        const fb_bits = (c0 >> 1) & 7;
+        const additive = (c0 & 1) != 0;
+
+        const mod_env = oplStepEnv(&apu.opl_mod[ch], mod_off);
+        const car_env = oplStepEnv(&apu.opl_car[ch], car_off);
+
+        const fb_mod: f32 = if (fb_bits == 0) 0.0 else apu.opl_mod[ch].prev_out * @as(f32, @floatFromInt(fb_bits)) * 0.15;
+        const mod_out: f32 = oplWaveform(apu.opl_mod[ch].phase + fb_mod, mod_ws) * mod_env * mod_tl;
+        apu.opl_mod[ch].prev_out = mod_out;
+        apu.opl_mod[ch].phase += base_inc * mod_mult;
+        if (apu.opl_mod[ch].phase >= 1.0) apu.opl_mod[ch].phase -= @floor(apu.opl_mod[ch].phase);
+
+        const car_in_phase = if (additive) apu.opl_car[ch].phase else (apu.opl_car[ch].phase + mod_out * 1.5);
+        const car_out: f32 = oplWaveform(car_in_phase, car_ws) * car_env * car_tl;
+        apu.opl_car[ch].phase += base_inc * car_mult;
+        if (apu.opl_car[ch].phase >= 1.0) apu.opl_car[ch].phase -= @floor(apu.opl_car[ch].phase);
+
+        const ch_out: f32 = if (additive) (mod_out + car_out) * 0.5 else car_out;
+        mix += ch_out * 3600.0;
+    }
+
+    var sample: i16 = 0;
+    if (any_active) {
+        if (mix >= 32767.0) {
+            sample = 32767;
+        } else if (mix <= -32767.0) {
+            sample = -32767;
+        } else {
+            sample = @intFromFloat(mix);
+        }
+    }
+    audio_pcm[audio_write_idx * 2] = sample;
+    audio_pcm[audio_write_idx * 2 + 1] = sample;
+    audio_write_idx += 1;
+}
+
+fn tickDosAudio(cyc: u32) void {
+    apu.sample_acc += cyc * @as(u32, AUDIO_FRAMES_PER_FRAME);
+    while (apu.sample_acc >= CYCLES_PER_FRAME) {
+        apu.sample_acc -= CYCLES_PER_FRAME;
+        dosEmitSample();
+    }
+}
 
 // CPU & machine state
 var regs: [8]u16 = [_]u16{0} ** 8;
@@ -604,7 +859,8 @@ fn popKey() u16 {
 fn portIn8(port: u16) u8 {
     return switch (port) {
         0x60 => @truncate(peekKey() >> 8), // PC XT scancode
-        0x61 => @truncate(input_mask), // Active-high button mask
+        0x61 => @truncate(input_mask), // Active-high button mask (preserved for existing DOS fixtures)
+        0x388 => apu.opl_status, // AdLib / OPL2 status register
         0x3DA => vga_status, // VGA Input Status 1 (bit 3 = VRetrace)
         else => 0,
     };
@@ -612,6 +868,37 @@ fn portIn8(port: u16) u8 {
 
 fn portOut8(port: u16, val: u8) void {
     switch (port) {
+        0x42 => { // PIT 8253/8254 Channel 2 divisor
+            if (apu.pit_access == 1) {
+                apu.pit_divisor = @as(u16, val);
+            } else if (apu.pit_access == 2) {
+                apu.pit_divisor = @as(u16, val) << 8;
+            } else {
+                if (apu.pit_latch_hi == 0) {
+                    apu.pit_latch_lo = val;
+                    apu.pit_latch_hi = 1;
+                } else {
+                    apu.pit_divisor = @as(u16, apu.pit_latch_lo) | (@as(u16, val) << 8);
+                    apu.pit_latch_hi = 0;
+                }
+            }
+        },
+        0x43 => { // PIT 8253/8254 mode/command
+            if ((val >> 6) == 2) {
+                const access = (val >> 4) & 3;
+                if (access != 0) apu.pit_access = access;
+                apu.pit_latch_hi = 0;
+            }
+        },
+        0x61 => { // PC Speaker gate & enable (bits 0..1)
+            apu.speaker_port_61 = val;
+        },
+        0x388 => { // AdLib / OPL2 register index
+            apu.opl_index = val;
+        },
+        0x389 => { // AdLib / OPL2 register data
+            oplWriteData(val);
+        },
         0x3C8 => {
             dac_write_idx = val;
             dac_write_comp = 0;
@@ -1394,6 +1681,7 @@ fn resetCpuAndMemory() void {
         const com_base = linAddr(COM_SEG, COM_IP);
         @memcpy(ram[com_base .. com_base + loaded_rom_len], rom_buf[0..loaded_rom_len]);
     }
+    apuReset();
     renderVgaMode13h();
 }
 
@@ -1446,6 +1734,7 @@ export fn dos_run_frame(max_fuel_in: u32) i32 {
     const max_fuel = @min(@max(max_fuel_in, 1), MAX_ALLOWED_FUEL);
     fuel_used = 0;
     vga_status = 0x00; // Start of active display
+    audio_write_idx = 0;
 
     var frame_cycles: u32 = 0;
     while (frame_cycles < CYCLES_PER_FRAME) {
@@ -1453,6 +1742,10 @@ export fn dos_run_frame(max_fuel_in: u32) i32 {
         if (fuel_used >= max_fuel) {
             budget_misses +%= 1;
             last_error = ERR_FUEL_EXHAUSTED;
+            while (audio_write_idx < AUDIO_FRAMES_PER_FRAME) {
+                dosEmitSample();
+            }
+            audio_len = AUDIO_FRAMES_PER_FRAME;
             renderVgaMode13h();
             frame_count +%= 1;
             return 0;
@@ -1465,9 +1758,15 @@ export fn dos_run_frame(max_fuel_in: u32) i32 {
             renderVgaMode13h();
             return rc;
         }
-        frame_cycles +%= @intCast(rc);
+        const step_cyc: u32 = @intCast(rc);
+        frame_cycles +%= step_cyc;
+        tickDosAudio(step_cyc);
     }
 
+    while (audio_write_idx < AUDIO_FRAMES_PER_FRAME) {
+        dosEmitSample();
+    }
+    audio_len = AUDIO_FRAMES_PER_FRAME;
     renderVgaMode13h();
     frame_count +%= 1;
     return 1;
@@ -1520,7 +1819,10 @@ export fn dos_save_state() u32 {
     }
 
     @memcpy(state_buf[STATE_HEADER_LEN .. STATE_HEADER_LEN + RAM_LEN], &ram);
-    @memcpy(state_buf[STATE_HEADER_LEN + RAM_LEN .. STATE_LEN], &dac);
+    @memcpy(state_buf[STATE_HEADER_LEN + RAM_LEN .. STATE_HEADER_LEN + RAM_LEN + DAC_LEN], &dac);
+    const apu_off = STATE_HEADER_LEN + RAM_LEN + DAC_LEN;
+    const apu_bytes: *const [APU_STATE_LEN]u8 = @ptrCast(&apu);
+    @memcpy(state_buf[apu_off .. apu_off + APU_STATE_LEN], apu_bytes);
     return STATE_LEN;
 }
 
@@ -1577,7 +1879,12 @@ export fn dos_load_state(len: u32) i32 {
     }
 
     @memcpy(&ram, state_buf[STATE_HEADER_LEN .. STATE_HEADER_LEN + RAM_LEN]);
-    @memcpy(&dac, state_buf[STATE_HEADER_LEN + RAM_LEN .. STATE_LEN]);
+    @memcpy(&dac, state_buf[STATE_HEADER_LEN + RAM_LEN .. STATE_HEADER_LEN + RAM_LEN + DAC_LEN]);
+    const apu_off = STATE_HEADER_LEN + RAM_LEN + DAC_LEN;
+    const apu_dst: *[APU_STATE_LEN]u8 = @ptrCast(&apu);
+    @memcpy(apu_dst, state_buf[apu_off .. apu_off + APU_STATE_LEN]);
+    audio_len = 0;
+    audio_write_idx = 0;
     renderVgaMode13h();
     return 0;
 }
@@ -1688,4 +1995,16 @@ export fn dos_get_budget_misses() u32 {
 
 export fn dos_get_frame_dirty() u32 {
     return @as(u32, frame_dirty);
+}
+
+export fn dos_get_audio_ptr() u32 {
+    return @intCast(@intFromPtr(&audio_pcm[0]));
+}
+
+export fn dos_get_audio_len() u32 {
+    return audio_len;
+}
+
+export fn dos_get_audio_sample_rate() u32 {
+    return AUDIO_SAMPLE_RATE;
 }

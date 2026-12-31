@@ -127,7 +127,7 @@ const SHARED_CAPABILITIES = Object.freeze({
   displayFormat: "rgba8888",
   input: Object.freeze(["gamepad-8"]),
   stepMode: "instruction",
-  audio: "none",
+  audio: "pcm",
   save: true,
   resetSameRom: true,
 });
@@ -144,7 +144,7 @@ export const GB_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Game Boy DMG homebrew ROM (.gb)",
     scope:
-      "Clean-room Zig WASM Sharp SM83 firmware-free DMG homebrew subset (160x144, mappers ROM-only/MBC1/MBC3/MBC5, rejects CGB-only ROMs, no Nintendo boot ROM, audio omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM Sharp SM83 firmware-free DMG homebrew subset (160x144, mappers ROM-only/MBC1/MBC3/MBC5, rejects CGB-only ROMs, no Nintendo boot ROM, 4-channel stereo APU 44.1 kHz PCM). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/gb.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/gb.mjs",
@@ -168,7 +168,7 @@ export const GBC_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Game Boy Color / DMG-compat homebrew ROM (.gbc, .gb)",
     scope:
-      "Clean-room Zig WASM Sharp SM83 firmware-free CGB homebrew subset (160x144 RGB555, mappers ROM-only/MBC1/MBC3/MBC5, accepts DMG-compat ROMs, no Nintendo boot ROM, audio omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM Sharp SM83 firmware-free CGB homebrew subset (160x144 RGB555, mappers ROM-only/MBC1/MBC3/MBC5, accepts DMG-compat ROMs, no Nintendo boot ROM, 4-channel stereo APU 44.1 kHz PCM). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/gbc.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/gb.mjs",
@@ -1364,6 +1364,53 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
       };
     },
 
+    stepFrame() {
+      if (!loaded || !exports) {
+        lastErrorCode = "not_loaded";
+        return { ok: false, code: "not_loaded", frameCount, frameDirty: false, cycles: 0 };
+      }
+      const stepBudget = Math.max(descriptor.limits.maxFuelPerFrame, GBC_MAX_FUEL_PER_FRAME);
+      const t0 = nowMs();
+      const completed = exports.gb_run_frame(stepBudget) >>> 0;
+      const t1 = nowMs();
+
+      guestMs = Math.max(0, t1 - t0);
+      frameMs = guestMs;
+      abiMs = 0;
+      renderMs = 0;
+      fuelUsed = exports.gb_get_fuel_used() >>> 0;
+      frameCount = exports.gb_get_frame_count() >>> 0;
+      frameDirty = (exports.gb_get_frame_dirty() >>> 0) !== 0;
+
+      if (completed === 0) {
+        const errCode = exports.gb_get_last_error() >>> 0;
+        lastErrorCode = ERROR_CODE_NAMES[errCode] || "fuel_exhausted";
+        return {
+          ok: true,
+          completed: false,
+          paused,
+          error: lastErrorCode,
+          frameCount,
+          fuelUsed,
+          cycles: fuelUsed,
+          frameDirty,
+          halted: (exports.gb_get_halted() >>> 0) !== 0,
+        };
+      }
+
+      lastErrorCode = null;
+      return {
+        ok: true,
+        completed: true,
+        paused,
+        frameCount,
+        fuelUsed,
+        cycles: fuelUsed,
+        frameDirty,
+        halted: (exports.gb_get_halted() >>> 0) !== 0,
+      };
+    },
+
     step() {
       if (!loaded || !exports) {
         lastErrorCode = "not_loaded";
@@ -1558,7 +1605,18 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
 
       let check;
       try {
-        const sanitized = sanitizeUntrustedEnvelope(envelope);
+        const rawEnvelope =
+          envelope !== null &&
+          typeof envelope === "object" &&
+          !Array.isArray(envelope) &&
+          envelope.ok === true &&
+          envelope.envelope !== null &&
+          typeof envelope.envelope === "object" &&
+          !Object.prototype.hasOwnProperty.call(envelope, "schema") &&
+          Object.keys(envelope).length === 2
+            ? envelope.envelope
+            : envelope;
+        const sanitized = sanitizeUntrustedEnvelope(rawEnvelope);
         if (!sanitized.ok) {
           lastErrorCode = sanitized.code;
           return sanitized;
@@ -1898,6 +1956,31 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
       } catch {
         return { width: GB_WIDTH, height: GB_HEIGHT, pixels: new Uint8Array(0) };
       }
+    },
+
+    getAudioPcm() {
+      if (!loaded || !exports || !exports.memory || !exports.memory.buffer || exports.memory.buffer.detached) {
+        return null;
+      }
+      if (
+        typeof exports.gb_get_audio_len !== "function" ||
+        typeof exports.gb_get_audio_ptr !== "function" ||
+        typeof exports.gb_get_audio_sample_rate !== "function"
+      ) {
+        return null;
+      }
+      const len = exports.gb_get_audio_len() >>> 0;
+      if (len === 0) return null;
+      const ptr = exports.gb_get_audio_ptr() >>> 0;
+      const sampleRate = exports.gb_get_audio_sample_rate() >>> 0;
+      const byteLen = len * 4;
+      const memBuf = exports.memory.buffer;
+      if (!checkMemBounds(exports.memory, ptr, byteLen) || (ptr & 1) !== 0) return null;
+      return {
+        sampleRate,
+        channels: 2,
+        samples: new Int16Array(memBuf, ptr, len * 2).slice(),
+      };
     },
   });
 }
