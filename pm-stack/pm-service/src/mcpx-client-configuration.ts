@@ -78,6 +78,30 @@ export const MCPX_ADMIN_CATALOG: Catalog = new Map([
       required: ["repo", "path", "branch", "message", "content"],
     },
   ],
+  [
+    "fleet.repo.commit.create",
+    {
+      scopes: ["fleet:pr:write"],
+      params: ["repo", "branch", "message", "files", "expected_head_sha", "idempotency_key"],
+      required: ["repo", "branch", "message", "files"],
+    },
+  ],
+  [
+    "fleet.repo.branch.delete",
+    {
+      scopes: ["fleet:pr:write"],
+      params: ["repo", "branch", "idempotency_key"],
+      required: ["repo", "branch"],
+    },
+  ],
+  [
+    "fleet.workflow.dispatch",
+    {
+      scopes: ["fleet:test"],
+      params: ["repo", "workflow_id", "ref", "inputs", "poll_for_run_ms", "poll_interval_ms", "idempotency_key"],
+      required: ["repo", "workflow_id", "ref"],
+    },
+  ],
   ["mcpx.bridge", { scopes: ["mcpx"], params: ["ns"], required: [] }],
   [
     "fleet.queue.enqueue",

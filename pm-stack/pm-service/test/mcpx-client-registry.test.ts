@@ -61,7 +61,8 @@ test("the exact verified owner can issue and see metadata; others and wrong reso
     expect(await registry.list(other as ResolvedPrincipal)).toBeNull();
   }
   expect(await registry.create(principal, { ...policy, scopes: ["fleet:*"] })).toBeNull();
-  expect(await registry.create(principal, policy, 30 * 86400 + 1)).toBeNull();
+  expect(await registry.create(principal, policy, 365 * 86400 + 1)).toBeNull();
+  expect((await registry.create(principal, policy, 90 * 86400))!.client.expiresAt).toBe(1800000000 + 90 * 86400);
   const issued = (await registry.create(principal, policy))!;
   const id = issued.client.clientId;
   expect(issued.secret.length).toBe(43);
@@ -131,4 +132,25 @@ test("audit failure rolls back issuance instead of returning an untracked creden
   db.exec("DROP TABLE pm_mcpx_client_audit");
   await expect(registry.create(principal, policy)).rejects.toThrow();
   expect(await registry.list(principal)).toEqual([]);
+});
+
+test("renew extends expires_at without rotating secret or bumping revision, and rejects stale/revoked clients (oracle: zero-downtime renewal)", async () => {
+  const { registry, advance } = setup();
+  const issued = (await registry.create(principal, policy, 7 * 86400))!;
+  const id = issued.client.clientId;
+  advance(8 * 86400);
+  expect(await registry.authenticate(id, issued.secret, MCPX_RESOURCE)).toBeNull();
+  expect(await registry.renew(principal, id, 2, 30 * 86400)).toBeNull();
+  expect(await registry.renew(principal, id, 1, 366 * 86400)).toBeNull();
+  const renewed = await registry.renew(principal, id, 1, 90 * 86400);
+  expect(renewed).not.toBeNull();
+  expect(renewed!.client.revision).toBe(1);
+  expect(renewed!.client.expiresAt).toBe(1800000000 + (8 + 90) * 86400);
+  expect(await registry.authenticate(id, issued.secret, MCPX_RESOURCE)).toMatchObject({
+    clientId: id,
+    revision: 1,
+    resource: MCPX_RESOURCE,
+  });
+  await registry.revoke(principal, id, 1);
+  expect(await registry.renew(principal, id, 2, 30 * 86400)).toBeNull();
 });

@@ -3,11 +3,11 @@ import type { McpxClientRegistry } from "./mcpx-client-registry.ts";
 
 export const MCPX_CLIENT_ADMIN_PATH = "/api/mcpx/clients";
 const MAX_BODY = 40 * 1024;
-const CLIENT_PATH = /^\/api\/mcpx\/clients\/(mcpx_[a-f0-9]{32})(?:\/(audit|rotate))?$/;
+const CLIENT_PATH = /^\/api\/mcpx\/clients\/(mcpx_[a-f0-9]{32})(?:\/(audit|rotate|renew))?$/;
 type Obj = Record<string, unknown>;
 type AdminRegistry = Pick<
   McpxClientRegistry,
-  "canManage" | "create" | "list" | "audit" | "rotate" | "revoke" | "replacePolicy"
+  "canManage" | "create" | "list" | "audit" | "rotate" | "renew" | "revoke" | "replacePolicy"
 >;
 export const response = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -102,7 +102,7 @@ export async function handleMcpxClientAdmin(
     }
     if (
       !(base && req.method === "POST") &&
-      !(action === "rotate" && req.method === "POST") &&
+      !((action === "rotate" || action === "renew") && req.method === "POST") &&
       !(!base && !action && ["PATCH", "DELETE"].includes(req.method))
     ) {
       return response({ error: "method_not_allowed" }, 405);
@@ -116,6 +116,12 @@ export async function handleMcpxClientAdmin(
         return response({ error: "invalid_body" }, 400);
       const created = await registry.create(principal, body.policy, body.ttlSeconds as number | undefined);
       return created ? response(created, 201) : response({ error: "invalid_policy_or_ttl" }, 400);
+    }
+    if (action === "renew") {
+      if (!only(body, ["revision", "ttlSeconds"]) || !validRevision(body.revision) || !validRevision(body.ttlSeconds))
+        return response({ error: "invalid_body" }, 400);
+      const renewed = await registry.renew(principal, id, body.revision, body.ttlSeconds);
+      return renewed ? response(renewed) : response({ error: "stale_or_invalid_client" }, 409);
     }
     const replacement = req.method === "PATCH";
     if (!validRevision(body.revision) || !only(body, replacement ? ["revision", "policy"] : ["revision"]))
