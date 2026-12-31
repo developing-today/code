@@ -34,7 +34,7 @@ The hashes come from the pure Roc package [id-hash](../../packages/id-hash/READM
 Run these commands in the pinned ID build environment, starting in this app's directory:
 
 ```sh
-roc test core/main.roc        # 44 expect checks in core/App.roc
+roc test core/main.roc        # 45 expect checks in core/App.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
@@ -57,7 +57,7 @@ node test-web.mjs
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities & `wants` protocol (`core/App.roc:122-123`)**: defines
+- **Capabilities & `wants` protocol (`core/App.roc:134-135`)**: defines
   `wants = |_model| "{}"` under
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   (no host subscriptions or capability requests), matching `purity = "pure"`
