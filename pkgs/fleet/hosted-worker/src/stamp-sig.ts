@@ -211,12 +211,12 @@ export async function signStamp(provenance: Provenance, signer: StampSigner): Pr
 
 // --- Verify.
 
-interface ParsedStampSig {
+export interface ParsedStampSig {
   keyId: string;
   signature: Uint8Array;
 }
 
-function parseStampSig(value: unknown): ParsedStampSig | StampVerification {
+export function parseStampSig(value: unknown): ParsedStampSig | StampVerification {
   if (typeof value !== "string") {
     return { status: "diverged", reason: "malformed_stamp_sig" };
   }

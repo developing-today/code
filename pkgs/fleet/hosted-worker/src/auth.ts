@@ -56,6 +56,7 @@ import type { McpAuditStore } from "./mcp-audit-store.ts";
 import type { KvTenancyAuthority } from "./membership.ts";
 import type { HostsStore } from "./hosts.ts";
 import type { HostTelemetryStore } from "./host-telemetry-store.ts";
+import type { FleetParityStore } from "./fleet-parity-store.ts";
 import type { QueueDepProbe, QueueStore } from "./queue-store.ts";
 import type { RehostClient } from "./rehost-client.ts";
 import type { SecretsStore } from "./secrets-door.ts";
@@ -212,6 +213,8 @@ export interface AuthDeps {
   hostTelemetryStore?: HostTelemetryStore;
   /** PM-service private authority RPC binding for host-client authentication (P1-4). */
   pmManagedAuthority?: PmManagedAuthorityBinding;
+  /** Low-write D1/in-memory store for orgs cache & agent shortlist parity (P1-5). */
+  fleetParityStore?: FleetParityStore;
 }
 
 export async function sha256Hex(text: string): Promise<string> {
