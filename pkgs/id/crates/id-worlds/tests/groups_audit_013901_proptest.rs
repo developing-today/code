@@ -88,7 +88,7 @@ impl WorldLedger {
 
     fn add(&mut self, world: &str, by: u8, who: u8, role: Role) {
         let group = self.groups.get(world).copied();
-        let _ = self.push(
+        self.push(
             world,
             by,
             group,
@@ -101,7 +101,7 @@ impl WorldLedger {
 
     fn remove(&mut self, world: &str, by: u8, who: u8) {
         let group = self.groups.get(world).copied();
-        let _ = self.push(
+        self.push(
             world,
             by,
             group,
@@ -114,7 +114,7 @@ impl WorldLedger {
 
     fn cross(&mut self, world: &str, by: u8, to: u8, scope: Role, target_world: &str) {
         let group = self.groups.get(world).copied();
-        let _ = self.push(
+        self.push(
             world,
             by,
             group,
@@ -146,7 +146,7 @@ proptest! {
             return Err(TestCaseError::fail("Isolation must serialize to JSON"));
         };
         let expected_json = format!("\"{expected_word}\"");
-        prop_assert_eq!(json, expected_json);
+        prop_assert_eq!(&json, &expected_json);
 
         let Ok(decoded) = serde_json::from_str::<Isolation>(&json) else {
             return Err(TestCaseError::fail("Isolation must deserialize from JSON"));
