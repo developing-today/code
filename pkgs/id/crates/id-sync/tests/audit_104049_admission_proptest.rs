@@ -138,7 +138,8 @@ proptest! {
 
             prop_assert_eq!(dur.binding_id(), mem.binding_id());
             prop_assert_eq!(dur.allows_topic(&topic), mem.allows_topic(&topic));
-            prop_assert!(!format!("{dur:?}").is_empty());
+            let dur_dbg = format!("{:?}", dur);
+            prop_assert!(!dur_dbg.is_empty());
         }
     }
 }
