@@ -1,0 +1,155 @@
+// Usage: node release.mjs plan|bootstrap|activate|pause
+// GitHub Actions only. Read-only plan, private storage bootstrap, checked
+// release, or disable collection. No extra flags, URLs, refs or resource names.
+import { resolveMx } from "node:dns/promises";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { account, zone, worker, guard, archiveState, checkMX, reconcileRules } from "./infrastructure.mjs";
+
+const [mode, ...extra] = process.argv.slice(2);
+if (extra.length || !["plan","bootstrap","activate","pause"].includes(mode)) {
+  console.error("usage: node release.mjs plan|bootstrap|activate|pause");
+  process.exit(2);
+}
+const env = process.env;
+const root = "/accounts/" + account + "/workers/scripts/";
+const active = mode === "activate";
+const tag = "mail-" + env.GITHUB_RUN_ID + "-" + env.GITHUB_RUN_ATTEMPT;
+let stage = "release environment";
+
+async function api(path, method = "GET", body, optional = false) {
+  guard(mode !== "plan" || method === "GET");
+  const response = await fetch("https://api.cloudflare.com/client/v4" + path, {
+    method, redirect:"error", signal:AbortSignal.timeout(20000),
+    headers:{ "content-type":"application/json", authorization:"Bearer " + env.CLOUDFLARE_API_TOKEN },
+    body:body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await response.json();
+  if (optional && response.status === 404 && data.success === false) return null;
+  guard(response.ok && data.success === true);
+  return data;
+}
+
+async function head() {
+  const data = (await api(root + worker + "/deployments")).result;
+  const list = data.deployments ?? data;
+  guard(Array.isArray(list) && list.length > 0);
+  const [last] = list; // API returns the serving deployment first.
+  guard(last.versions.length === 1 && last.versions[0].percentage === 100);
+  const id = last.versions[0].version_id;
+  guard(/^[a-f0-9-]{36}$/.test(id));
+  return id;
+}
+
+async function patch(name, names) {
+  const secrets = Object.fromEntries(names.map(key => [key,{name:key,type:"secret_text",text:env[key]}]));
+  await api(root + name + "/secrets-bulk", "PATCH", {secrets});
+  const live = (await api(root + name + "/secrets")).result;
+  guard(names.every(key => live.some(s => s.name === key && s.type === "secret_text")));
+}
+
+function cf(...args) {
+  // The command sees the account and a short-lived secrets file, never
+  // the operator map or any other Actions secret in its environment.
+  execFileSync("../node_modules/.bin/cf", args, {stdio:"ignore", timeout:120000, env:{
+    HOME:env.HOME, PATH:env.PATH, CI:"true", CLOUDFLARE_ACCOUNT_ID:account,
+    CLOUDFLARE_API_TOKEN:env.CLOUDFLARE_API_TOKEN,
+    ID_MAIL_MODE:active ? "read-only-v1" : "off",
+  }});
+}
+
+async function checkSchedule() {
+  const result = (await api(root + worker + "/schedules")).result;
+  const rows = result.schedules ?? result;
+  guard(Array.isArray(rows) && (active ? rows.length === 1 && rows[0].cron === "*/2 * * * *" : rows.length === 0));
+}
+
+async function promote(secrets) {
+  const previous = mode === "bootstrap" ? null : await head();
+  const dir = mkdtempSync(env.RUNNER_TEMP + "/id-mail-");
+  try {
+    const file = dir + "/bindings.json";
+    writeFileSync(file, JSON.stringify(secrets), {flag:"wx",mode:0o600});
+    const args = ["--prebuilt","--secrets-file",file,"--tag",tag,"--message",env.GITHUB_SHA];
+    if (!previous) {
+      // First install creates the SQLite class. It must have no triggers
+      // or real credentials. Refuse to replace a running Worker.
+      guard(!active && !await api(root + worker + "/settings","GET",undefined,true));
+      cf("deploy",...args);
+    } else cf("workers","versions","create","--worker",worker,...args);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+
+  stage = "version verification";
+  const { items } = (await api(root + worker + "/versions")).result;
+  const found = items.filter(v => v.annotations?.["workers/tag"] === tag &&
+    v.annotations?.["workers/message"] === env.GITHUB_SHA);
+  guard(found.length === 1 && /^[a-f0-9-]{36}$/.test(found[0].id));
+  const id = found[0].id;
+  if (previous) {
+    guard(await head() === previous);
+    cf("workers","deployments","create","--worker",worker,"--strategy","percentage",
+      "--versions",JSON.stringify([{version_id:id,percentage:100}]));
+  }
+  guard(await head() === id);
+  stage = "schedule";
+  cf("workers","triggers","deploy","--worker",worker,"--prebuilt");
+  await checkSchedule();
+  console.log("Verified private Worker version", id, "with scheduled collection", active ? "enabled" : "disabled");
+}
+
+async function main() {
+  guard(env.GITHUB_ACTIONS === "true" && env.GITHUB_EVENT_NAME === "workflow_dispatch" &&
+    env.GITHUB_REPOSITORY === "developing-today/code" && env.GITHUB_REF === "refs/heads/main" &&
+    /^[a-f0-9]{40}$/.test(env.GITHUB_SHA) && env.GITHUB_SHA === env.REVISION &&
+    env.CLOUDFLARE_ACCOUNT_ID === account && env.CLOUDFLARE_API_TOKEN?.trim() &&
+    env.ID_MAIL_MODE === (active ? "read-only-v1" : "off"));
+  const disabled = {MAIL_REVIEW_ACTORS:"[]", MAIL_POLICY:"{}", MAIL_TODAY:"disabled",
+    MAIL_COM:"disabled", MAIL_RECEIPT_TOKEN:"disabled"};
+  if (mode === "pause") return promote(disabled);
+
+  stage = "unchanged public MX and isolated relay";
+  await checkMX(resolveMx);
+  const target = (await api("/zones/" + zone)).result;
+  guard(target.name === "security.cab" && target.account.id === account);
+  const missingRules = await reconcileRules(api);
+  stage = "private archive protection";
+  const missingStores = await archiveState(api, mode === "bootstrap");
+  console.log("Missing before run:",missingStores,"archives and",missingRules,"literal rules");
+  if (mode === "plan") return;
+  if (mode === "bootstrap") {
+    guard(await archiveState(api) === 0);
+    return promote(disabled);
+  }
+  guard(missingStores === 0);
+  stage = "operator and provider review";
+  const {policy} = await import("../src/mail/feed.mjs");
+  const reviewed = policy({...env,MAIL_ENABLED:env.ID_MAIL_MODE, ORIGINALS:{}, RECOVERY:{}}, Date.now);
+  guard(reviewed.sources.every(s => s.retainLocalCopy === true && s.forwarderReviewed === true));
+  const keys = [env.MAIL_TODAY,env.MAIL_COM,env.MAIL_RECEIPT_TOKEN,env.MAIL_PM_READER_TOKEN];
+  guard(keys.every(v => v?.trim()) && new Set(keys).size === keys.length &&
+    keys.slice(2).every(v => /^[!-~]{32,512}$/.test(v)));
+  const grants = JSON.parse(env.MAIL_NOTIFICATION_GRANTS);
+  const actors = JSON.parse(env.MAIL_REVIEW_ACTORS);
+  guard(Array.isArray(actors) && Array.isArray(grants) && grants.length > 0 && grants.length <= 128 &&
+    grants.every(g => actors.includes(g.actor) && g.issuer && g.subject && Number.isSafeInteger(g.expiresAt) &&
+      g.expiresAt > Date.now()));
+  stage = "PM and ID bindings";
+  await head();
+  const edge = (await api(root + "pm-console-edge/settings")).result;
+  guard(edge.bindings.some(b => b.name === "ID_LAUNCHPAD" && b.type === "service" && b.service === "id-launchpad"));
+  await patch("id-launchpad", ["MAIL_RECEIPT_TOKEN","MAIL_PM_READER_TOKEN","MAIL_NOTIFICATION_GRANTS"]);
+  await patch("pm-console-edge", ["MAIL_PM_READER_TOKEN"]);
+  stage = "private Worker upload";
+  await promote(Object.fromEntries(Object.keys(disabled).map(k => [k,env[k]])));
+  stage = "literal relay rules";
+  await checkMX(resolveMx);
+  await reconcileRules(api,true);
+  await checkMX(resolveMx);
+  console.log("Both literal Worker rules verified. MXroute forwarders and actual delivery require independent verification.");
+}
+
+try { await main(); } catch {
+  // Never relay raw provider errors, message contents or credentials.
+  console.error("Private mail release stopped during " + stage + ".");
+  process.exitCode = 1;
+}

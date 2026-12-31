@@ -46,6 +46,8 @@ on:
     branches: [main]
     paths:
       - "pm-stack/console/**"
+      - "pkgs/id-explorer/src/mail/panel.mjs"
+      - "pkgs/id-explorer/src/bounded-body.mjs"
       - "!pm-stack/console/android/**"
       - "pm-stack/aggregator/src/assets/icons/**"
       - ".github/workflows/pm-console-edge-deploy.yml"

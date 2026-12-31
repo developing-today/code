@@ -1,8 +1,14 @@
 name: ID private mail intake
-# No push or PR triggers. This job never needs an account credential.
+# No automatic deployment. The check job has no account credentials.
 on:
   workflow_dispatch:
     inputs:
+      operation:
+        description: "Private mail operation. Start with the credential-free check."
+        required: true
+        type: choice
+        options: [check, plan, bootstrap, activate, pause]
+        default: check
       revision:
         description: "Exact commit SHA for the private mail checks"
         required: true
@@ -42,4 +48,61 @@ jobs:
           CHROME_BIN="$(command -v google-chrome)" node --experimental-transform-types --test test/mail-panel-browser.mjs
       - name: Dry run the private Cloudflare Worker
         working-directory: pkgs/id-explorer/mail-private
-        run: ../node_modules/.bin/cf workers versions create --worker id-mail-intake --dry-run
+        run: |
+          node --check release.mjs
+          for mode in off read-only-v1; do
+            ID_MAIL_MODE="$mode" ../node_modules/.bin/cf workers versions create --worker id-mail-intake --dry-run
+            ID_MAIL_MODE="$mode" ../node_modules/.bin/cf workers triggers deploy --worker id-mail-intake --dry-run
+          done
+
+  infrastructure:
+    if: github.repository == 'developing-today/code' && github.ref == 'refs/heads/main' && inputs.operation != 'check'
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: ${{ inputs.operation == 'plan' && 'id-mail-plan' || 'id-mail-production' }}
+    concurrency:
+      group: id-mail-infrastructure
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: pkgs/id-explorer/mail-private
+    env:
+      ID_MAIL_MODE: ${{ inputs.operation == 'activate' && 'read-only-v1' || 'off' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Prepare the same configuration without credentials
+        if: inputs.operation != 'plan'
+        run: |
+          (cd .. && npm install --ignore-scripts --no-audit --no-fund)
+          ../node_modules/.bin/cf build
+          ../node_modules/.bin/cf workers versions create --worker id-mail-intake --prebuilt --dry-run
+          ../node_modules/.bin/cf workers triggers deploy --worker id-mail-intake --prebuilt --dry-run
+      - name: Refuse a superseded release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          test "$GITHUB_SHA" = "$REVISION"
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$REVISION"
+      - name: Compare remote state or apply the reviewed operation
+        env:
+          REVISION: ${{ inputs.revision }}
+          OPERATION: ${{ inputs.operation }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.ID_MAIL_CLOUDFLARE_TOKEN }}
+          MAIL_POLICY: ${{ inputs.operation == 'activate' && secrets.MAIL_POLICY || '' }}
+          MAIL_TODAY: ${{ inputs.operation == 'activate' && secrets.MAIL_TODAY || '' }}
+          MAIL_COM: ${{ inputs.operation == 'activate' && secrets.MAIL_COM || '' }}
+          MAIL_REVIEW_ACTORS: ${{ inputs.operation == 'activate' && secrets.MAIL_REVIEW_ACTORS || '' }}
+          MAIL_RECEIPT_TOKEN: ${{ inputs.operation == 'activate' && secrets.MAIL_RECEIPT_TOKEN || '' }}
+          MAIL_NOTIFICATION_GRANTS: ${{ inputs.operation == 'activate' && secrets.MAIL_NOTIFICATION_GRANTS || '' }}
+          MAIL_PM_READER_TOKEN: ${{ inputs.operation == 'activate' && secrets.MAIL_PM_READER_TOKEN || '' }}
+        run: node release.mjs "$OPERATION"
