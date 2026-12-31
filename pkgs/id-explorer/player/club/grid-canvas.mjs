@@ -1493,7 +1493,7 @@ export function puzzleCells(id,r,snapshot="",alternate=false) {
       text=ch==="."?r.notes?.[i]||"":ch;
       tone=r.conflicts?.includes(i)?"danger":fixed?"wall":ch==="."&&text?"notes":"";
       if (!fixed)command="select "+spot;
-      label=(fixed?"Given ":"")+(text||"Empty");
+      label=fixed?"Given "+ch:ch!=="."?"Placed "+ch:text?"Empty; notes "+[...text].join(", "):"Empty";
     } else if(id==="hitori"){
       const mark=r.marks?.[y]?.[x];
       text=r.digits?.[y]?.[x];
@@ -1513,7 +1513,17 @@ export function puzzleCells(id,r,snapshot="",alternate=false) {
   return {n,cells};
 }
 
+// Notes is a presenter preference, separate from guest moves and score.
+const sudokuNotesKey="id.sudoku.notes.v1";
 function drawPuzzle(pre,id,r,send,state,snapshot) {
+  if(id==="sudoku"){
+    const deal=r.seed+":"+r.level;
+    if(state.deal!==deal){
+      state.deal=deal;
+      state.alternate=false;
+      try { state.alternate=localStorage.getItem(sudokuNotesKey)===deal; } catch {}
+    }
+  }
   const board=puzzleCells(id,r,snapshot,state.alternate);
   if (!board)return false;
   const {n,cells}=board,root=pre.closest("#surface");
@@ -1569,6 +1579,12 @@ function drawPuzzle(pre,id,r,send,state,snapshot) {
     toggle.setAttribute("aria-pressed",String(!!state.alternate));
     toggle.onclick=()=>{
       state.alternate=!state.alternate;
+      if(id==="sudoku"){
+        try {
+          if(state.alternate)localStorage.setItem(sudokuNotesKey,state.deal);
+          else localStorage.removeItem(sudokuNotesKey);
+        } catch {}
+      }
       drawPuzzle(stage,id,r,send,state,snapshot);
       root.querySelector(".puzzle-actions button")?.focus({preventScroll:true});
     };

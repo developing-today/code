@@ -36,3 +36,9 @@ ls -1 pkgs/id/apps | wc -l
 
 - Provider lifecycle states, signing domains, config ceiling invariants, and MCP bridge/policy paths all match live code at `bab1fd6e3c`.
 - `design/first-apps.md:35,82` states the generated roster contains `379` packaged apps; `pkgs/id/apps/` now holds `382` subdirectories (all `382` with `app.toml`).
+## Current-main verification and living-spec pointers
+
+Verified at `ca0b9e32f4ec75919bbdecf3b97982027bc5e447` (2026-12-31 UTC):
+
+- **`DCM-06` drift persists**: [`pkgs/id/book/design/first-apps.md`](../../../pkgs/id/book/design/first-apps.md) lines `35` and `82` still cite **379** packaged apps, while `pkgs/id/apps/` contains **382** `app.toml` manifests on `main`.
+- **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).
