@@ -160,14 +160,18 @@ proptest! {
 
         // First cancel succeeds; second cancel fails with NotScheduled.
         prop_assert!(log.cancel(&id, BASE_NOW_MS + 1, None).is_ok());
-        prop_assert!(matches!(
-            log.get(&id).map(|e| &e.state),
+        let cancelled_state = log.get(&id).map(|e| &e.state);
+        let is_cancelled = matches!(
+            cancelled_state,
             Some(AnnouncementState::Cancelled { at_ms }) if *at_ms == BASE_NOW_MS + 1
-        ));
-        prop_assert!(matches!(
-            log.cancel(&id, BASE_NOW_MS + 2, None),
+        );
+        prop_assert!(is_cancelled);
+        let second_cancel = log.cancel(&id, BASE_NOW_MS + 2, None);
+        let is_not_scheduled = matches!(
+            second_cancel,
             Err(AnnouncementError::NotScheduled { state: "cancelled", .. })
-        ));
+        );
+        prop_assert!(is_not_scheduled);
     }
 
     #[test]
@@ -207,10 +211,12 @@ proptest! {
                 Err(err) => return Err(TestCaseError::fail(format!("skip eval: {err}"))),
             };
             prop_assert_eq!(skipped, vec![EvaluationOutcome::Skipped { id: id.clone() }]);
-            prop_assert!(matches!(
-                log.get(&id).map(|e| &e.state),
+            let skipped_state = log.get(&id).map(|e| &e.state);
+            let is_skipped = matches!(
+                skipped_state,
                 Some(AnnouncementState::Skipped { at_ms, .. }) if *at_ms == eval_at
-            ));
+            );
+            prop_assert!(is_skipped);
         } else {
             // Fire with NoDelivery -> FiredDeliveryPending with exact late_by_ms.
             let first = match log.evaluate(eval_at, &worlds, &mut no_delivery, None) {
