@@ -59,7 +59,7 @@ When an entire physical ENNI fails, withdrawing thousands of individual Ethernet
 
 ## Fleet Schedule Registry & CI Cross-Reference
 
-Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (verified at `f29848bfdd5e`: `Verification` L66–L297 5/5 cited in-repo paths present and `Surface 4` GitHub Actions schedules 95/95 exact match).
+Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (verified at `15a61b64e1b3`: `Verification` L66–L297 5/5 cited in-repo paths present and `Surface 4` GitHub Actions schedules 95/96 matched across 190 workflows; `.github/workflows/id-mark-assets.yml` pending registry addition).
 
 Relevant scheduled workflows:
 

@@ -50,6 +50,21 @@ service = "message-bridge"
 binding = "DECISION_EVENTS"
 service = "decision-events"
 
+# PM-service private authority RPC binding (P1-4): authenticates host
+# client credentials (client_id + client_secret) and returns authoritative
+# hostConfig (allowAsHost, expectedCapabilities, disallowExtraCapabilities,
+# autoPools) over a private service binding without public HTTP exposure.
+[[services]]
+binding = "PM_MANAGED_AUTHORITY"
+service = "pm-service"
+entrypoint = "McpxPrivateAuthority"
+
+# MCPX Worker bootstrap RPC binding.
+[[services]]
+binding = "MCPX"
+service = "mcpx"
+entrypoint = "McpxBootstrapEntrypoint"
+
 # The fleet-queue D1 database (#14866): the queue door's
 # Cloudflare-first home — when this binding is present, buildDeps
 # runs the queue verbs against D1QueueStore over the shared

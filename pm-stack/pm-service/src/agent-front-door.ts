@@ -6,7 +6,7 @@
  * this module adds the H4 policy (§4.5) for surface C agent tokens —
  * `role=agent` exactly, one tenant (`scope === binding_id`, never
  * `'*'`), audience-bound, 15-minute token lifetime, live
- * credential-metadata match with a 30-day maximum, revocation by
+ * credential-metadata match with a 365-day maximum, revocation by
  * `jti` read live every request (active → revoked denies the very
  * next request), and an audit event carrying `jti` plus the owning
  * `account_id`/`binding_id` on every accepted request (§4.8).
@@ -17,6 +17,8 @@ import {
   isValidTenantId,
   isWildcardTenantScope,
 } from "../../../pkgs/hosted-primitives/src/authz.ts";
+import { AGENT_CREDENTIAL_MAX_TTL_SEC } from "./agent-credentials.ts";
+import { authorizeSurfaceCAgent } from "./authz-gate.ts";
 import { resolveFrontDoor, type FrontDoorDeps, type FrontDoorResult } from "./front-door.ts";
 
 export interface AgentCredentialMetadata {
@@ -114,10 +116,25 @@ export async function resolveAgentFrontDoor(
       metadata.issuedAt > tokenIssuedAt ||
       metadata.expiresAt < tokenExpiresAt ||
       metadata.expiresAt <= metadata.issuedAt ||
-      metadata.expiresAt - metadata.issuedAt > 30 * 86400 ||
+      metadata.expiresAt - metadata.issuedAt > AGENT_CREDENTIAL_MAX_TTL_SEC ||
       metadata.revokedAt !== null
     )
       return { ok: false, reason: "invalid_agent_credential" };
+
+    const canonicalScopes = new Set(expandRoleScopes("agent", formatTenantScope(principal.bindingId)));
+    const authz = authorizeSurfaceCAgent(
+      {
+        bindingId: principal.bindingId,
+        accountId: principal.accountId,
+        tokenId: principal.tokenId,
+        scopes: canonicalScopes,
+      },
+      "pm:read",
+      tenantId,
+    );
+    if (!authz.allowed) {
+      return { ok: false, reason: "invalid_agent_credential" };
+    }
 
     // Await attribution before returning authority; audit outage fails closed.
     await deps.audit({
@@ -126,8 +143,10 @@ export async function resolveAgentFrontDoor(
       bindingId: principal.bindingId,
       tenantId,
     });
-    const canonicalScopes = new Set(expandRoleScopes("agent", formatTenantScope(principal.bindingId)));
-    return { ok: true, principal: { ...principal, roles: ["agent"], scopes: canonicalScopes } };
+    return {
+      ok: true,
+      principal: { ...principal, roles: ["agent"], scopes: canonicalScopes, authMethod: "surface-c" },
+    };
   } catch {
     return { ok: false, reason: "invalid_agent_credential" };
   }

@@ -52,10 +52,12 @@
   // }
   //
   // M3 Unified Search — Workers AI semantic embeddings (#32231) enabled for
-  // /try/store/api/semantic. Atlas Door secrets remain optional until pm-search
-  // door is provisioned on the public worker (endpoint fails closed with 503):
-  "ai": { "binding": "AI" }
-  // Required vars/secrets (set via `wrangler secret put` / `--var`):
-  //   - ATLAS_DOOR_URL (https://<pm-search-door-host>, launchpad:search scope)
+  // /try/store/api/semantic, plus Cloudflare Service Binding to pm-search-door
+  // (`LaunchpadSearch` entrypoint) for /try/store/api/atlas:
+  "ai": { "binding": "AI" },
+  "services": [
+    { "binding": "PM_SEARCH_DOOR_SVC", "service": "pm-search-door", "entrypoint": "LaunchpadSearch" }
+  ]
+  // Required secret (set via `wrangler secret put`):
   //   - ATLAS_DOOR_TOKEN (Bearer token scoped strictly to launchpad:search)
 }

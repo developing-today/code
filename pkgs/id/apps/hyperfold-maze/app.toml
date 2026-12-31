@@ -1,0 +1,25 @@
+[app]
+id = "hyperfold-maze"
+name = "Hyperfold Maze"
+version = "0.1.0"
+description = "Four-dimensional non-Euclidean spatial puzzle across 5 chambers with 4 parallel W-slices, phase-locked walls, coordinate-mirroring fold portals, harmonic cross-slice switches, undo history, and par targets."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic", "spatial", "maze"]
+topics = ["puzzle", "sci-fi"]
+tags = ["4d", "non-euclidean", "portals", "spatial-puzzle", "par-moves", "undo", "deterministic"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/hyperfold-maze"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/hyperfold-maze-web.wasm"
+purity = "pure"
+permissions = []

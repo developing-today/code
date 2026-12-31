@@ -271,10 +271,14 @@ button = |m, raw| {
 }
 
 records : Model -> Str
-records = |m| Record.completion({
-    app_id: "orbit-sweep", title: "Orbit Sweep", phase: m.phase, level: level(m), difficulty: m.difficulty, score: score(m),
-    fields: [{ name: "turns", value: m.turns }],
-})
+records = |m| {
+    ar_lvl = level(m)
+    ar_pts = score(m).to_str()
+    ar_elig_json = if m.hints == 0 and m.pilots == 0 and m.debt == 0 { "true" } else { "false" }
+    ar_summary = "Orbit Sweep ${m.phase} on ${ar_lvl}, ${ar_pts} points"
+    ar_result = "{\"app_id\":\"orbit-sweep\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${ar_pts},\"outcome\":\"${m.phase}\",\"leaderboard_eligible\":${ar_elig_json},\"level\":\"${ar_lvl}\",\"difficulty\":${m.difficulty.to_str()},\"turns\":${m.turns.to_str()},\"stars\":${m.stars.to_str()},\"hints\":${m.hints.to_str()},\"debt\":${m.debt.to_str()},\"summary\":\"${ar_summary}\"}"
+    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${ar_pts},\"p1\":${ar_pts},\"turns\":${m.turns.to_str()},\"app_result\":${ar_result}}"
+}
 
 play : Model, Str -> Model
 play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
@@ -683,3 +687,16 @@ expect restore("OS2002940000") == init(0) and restore("OS2002000010aaaaaaaaaaaaa
 expect restore("OS201200103") == init(0)
 
 expect update(init(0), 1, " ") == play(init(0), "w")
+
+expect {
+    ar_init_rec = records(init(0))
+    ar_won_rec = records(finish)
+    ar_pilot_rec = records(update(init(0), 1, "pilot"))
+    Str.contains(ar_init_rec, "\"app_result\"")
+    and Str.contains(ar_init_rec, "\"app_id\":\"orbit-sweep\"")
+    and Str.contains(ar_init_rec, "\"result_kind\":\"completion\"")
+    and Str.contains(ar_init_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_init_rec, "\"leaderboard_eligible\":true")
+    and Str.contains(ar_won_rec, "\"outcome\":\"won\"")
+    and Str.contains(ar_pilot_rec, "\"leaderboard_eligible\":false")
+}

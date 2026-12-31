@@ -135,6 +135,9 @@ describe("mcpx/worker cross-repo API <-> MCP parity", () => {
       if (mcpxScope !== tool.scope) {
         scopeMismatches.push({ tool: tool.name, hosted: tool.scope, mcpx: mcpxScope });
       }
+      if (isForbiddenFleetTool(tool.name)) {
+        forbidden.push(tool.name);
+      }
     }
 
     expect(scopeMismatches).toEqual([]);

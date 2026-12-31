@@ -28,7 +28,6 @@
 # a clean record. Winning deals the next seed one level harder via Next.
 #
 # Stall values are the ware times two plus the facing: 0 for < and 1 for >.
-import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocText
@@ -506,10 +505,15 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Record.completion({
-    app_id: "mirror-market", title: "Mirror Market", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: points(m),
-    fields: [{ name: "trades", value: trades(m) }, { name: "par", value: m.par }, { name: "limit", value: trade_limit(m) }, { name: "stalls", value: stalls(m) }, { name: "hints", value: m.hints }, { name: "resets", value: m.resets }, { name: "matching", value: matching(m) }],
-})
+records = |m| {
+    ar_lvl = level_name(m)
+    ar_pts = points(m).to_str()
+    ar_trades = trades(m)
+    ar_elig_json = if m.hints == 0 { "true" } else { "false" }
+    ar_summary = "Mirror Market ${m.phase} on ${ar_lvl}, ${ar_pts} points"
+    ar_result = "{\"app_id\":\"mirror-market\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${ar_pts},\"outcome\":\"${m.phase}\",\"leaderboard_eligible\":${ar_elig_json},\"level\":\"${ar_lvl}\",\"difficulty\":${m.difficulty.to_str()},\"moves\":${ar_trades.to_str()},\"hints\":${m.hints.to_str()},\"summary\":\"${ar_summary}\"}"
+    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${ar_pts},\"p1\":${ar_pts},\"trades\":${ar_trades.to_str()},\"par\":${m.par.to_str()},\"limit\":${trade_limit(m).to_str()},\"stalls\":${stalls(m).to_str()},\"hints\":${m.hints.to_str()},\"resets\":${m.resets.to_str()},\"matching\":${matching(m).to_str()},\"app_result\":${ar_result}}"
+}
 
 ## ---- snapshot ---------------------------------------------------------------------
 
@@ -747,4 +751,17 @@ expect play(init(0), "!").hints == 0 and play(init(0), "!").path == "q" and play
 expect {
     lost = commands(init(0), ["Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade", "Trade"])
     lost.phase == "lost" and trades(lost) == 8 and grade(lost) == "F" and Str.contains(view(lost), "Buttons: [Reset] [Help]") and restore(snapshot(lost)) == lost
+}
+
+expect {
+    ar_init_rec = records(init(0))
+    ar_won_rec = records(play(init(0), route_zero))
+    ar_hint_rec = records(play(init(0), "h"))
+    Str.contains(ar_init_rec, "\"app_result\"")
+    and Str.contains(ar_init_rec, "\"app_id\":\"mirror-market\"")
+    and Str.contains(ar_init_rec, "\"result_kind\":\"completion\"")
+    and Str.contains(ar_init_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_init_rec, "\"leaderboard_eligible\":true")
+    and Str.contains(ar_won_rec, "\"outcome\":\"won\"")
+    and Str.contains(ar_hint_rec, "\"leaderboard_eligible\":false")
 }

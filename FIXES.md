@@ -7,6 +7,40 @@ Root cause: test oracle error, not production. `ResultSet::register` in `pkgs/id
 
 In the reverse-order set (`set_b`), only `r2` had been registered when `r1` was first offered, so `New` is the production truth; the following `r1`/`p1` offer is the actual merge. Fixed line 44 oracle `Merged` → `New` with an explanatory comment in `pkgs/id/crates/id-sync/tests/audit_20261231_1417_b21_result_dedup_proptest.rs`. No assertions weakened: exact verdicts for all six registrations, len/provenance counts, cross-order digest equality, and conflicting-body no-mutation checks all retained.
 
+## Round 33 fix-forward lane B — set fix12b33-id-store-2 (PR #35992)
+
+Verify-1 run 53022743984: `TEST_RC_id-store_audit_graph_index_20261231_165109_proptest=101`,
+`CLIPPY_RC_id-store=101` (clippy errors only on baseline `id-core/*` / `id-grants/*`
+paths; no own test path reached).
+
+Root cause (3 compile errors, all in
+`pkgs/id/crates/id-store/tests/audit_graph_index_20261231_165109_proptest.rs`):
+`prop_assert!` stringifies its condition into a format string, so the struct-pattern
+braces in `prop_assert!(matches!(res, Err(IndexError::Corrupt { table: "willow_3d", .. })))`
+fail with "invalid format string: expected `}`, found `t`/`f`" (lines 133, 427, 505).
+Fix is test-side only: bind each `matches!` result to a named bool first, then
+`prop_assert!(bool)`. Assertions unchanged in strength.
+
+Oracle alignment (production citations):
+- Short willow value → `Corrupt { table: "willow_3d", .. }`:
+  `pkgs/id/crates/id-store/src/graph_index/codec.rs:320-324` (`decode_willow_3d`
+  rejects non-72-byte values via `corrupt("willow_3d", ...)`); variant shape at
+  `pkgs/id/crates/id-store/src/graph_index/types.rs:469-474`.
+- Oversized `type_tag` → `ValueTooLarge { field: "type_tag", .. }`:
+  `types.rs:565-572` (`validate_type_time`), invoked by `append_type_time` at
+  `pkgs/id/crates/id-store/src/graph_index/secondary.rs:124-130`.
+- Oversized willow path → `ValueTooLarge { field: "willow_path", .. }`:
+  `types.rs:590-597` (`validate_willow`), invoked by `append_willow_3d` at
+  `secondary.rs:158-164`.
+- Author-seq window is `[lo, hi)`: `secondary.rs:1080-1096` (Included lower /
+  Excluded upper bound), matching the test's `t >= lo && t < hi` oracle.
+
+Clippy hardening (own path, since clippy never reached the test target):
+added the sibling audit-proptest crate-level
+`#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]`
+(cf. `tests/audit_004808_chain_proptest.rs:5`) and made `id_from` a `const fn`
+(pedantic `missing_const_for_fn`). No production changes, no API widening.
+No local cargo run per lane rules; re-verify via dispatch.
 ## Round 33 fix-forward lane B — set fix12b33-id-sync-3 (PR #35994)
 
 Verify-1 run 53022750522: all three applied suites red (`TEST_RC=101` each), `CLIPPY_RC_id-sync=101` on the id-grants baseline (#35382, 6 errors) before clippy reached id-sync test targets. Test-side fixes only; no production code, no public API change, no local cargo (rustfmt `--check` on the three files: clean).
@@ -82,3 +116,141 @@ public API widened. Remaining risk: clippy own-paths for this file are still
 unobserved until a verify run gets past the id-grants baseline; test oracles
 were re-checked by reading production (apply_replica :300-377, register_asset
 :413-445, should_interpolate_step :451-453) but not executed locally per lane rules.
+
+## Round 34 fix-forward lane B — set fix12b34-id-store-2 (PR #36011)
+
+Verify-1 run 53031155844: `TEST_RC_id-store_sidecar_migration_offline_replay_tests=101`
+(compile, 4× E0609), `CLIPPY_RC_id-store=101` on the id-grants baseline
+(#35382: `redundant_feature_names`, `missing_const_for_fn` persist.rs:57,63,
+`nonminimal_bool` lib.rs:540,623) before clippy reached the id-store test
+target — no own-path clippy diagnostic in the log; own path audited by hand.
+
+Root cause (test-side only, in
+`pkgs/id/crates/id-store/tests/sidecar_migration_offline_replay_tests.rs`):
+the test used field names that do not exist in production.
+
+- `previous_snapshot_id` (lines 256, 316, 325) → `parent_snapshot_id`:
+  `SidecarBodyV1.parent_snapshot_id: Option<SnapshotId>` at
+  `pkgs/id/crates/id-store/src/sidecar_snapshot.rs:434` ("absent at genesis",
+  :433), set to `None` at genesis and `Some(head.snapshot_id)` on advance by
+  `migrate` at `pkgs/id/crates/id-store/src/sidecar_migration.rs:519-531`
+  (genesis, `None` at :524) and `:498-510` (successor, `Some(head.snapshot_id)` at :503) — exactly the asserted oracles.
+- `bad_payload.payload` (line 402) → `bad_payload.raw_payload_bytes`:
+  `SidecarEnvelopeV1` fields are `body` / `raw_payload_bytes` / `signature`
+  at `sidecar_snapshot.rs:611-618`; `verify` checks the payload digest over
+  `raw_payload_bytes` at `sidecar_snapshot.rs:741` and the signature at
+  `:743-750`, and `migrate` verifies the current snapshot before any
+  AlreadyMigrated/Advanced decision (`sidecar_migration.rs:478`), so both
+  tamper cases must error. Also strengthened the payload tamper: the
+  `if let Some(first)` silently no-opped on an empty payload; it now errors
+  the test if the genesis payload is empty, so the tamper always happens.
+
+No production changes, no assertion weakened. No local cargo run per lane
+rules (CI-first); re-verify via dispatch. Residual risk: runtime oracles
+were never exercised (compile failed first) and own-path clippy was not
+reached in verify-1, so both are proven only by the next verify run.
+## Round 34 fix-forward lane B — set fix12b34-id-sync-2 (PR #36010)
+
+Verify-1 run 53031098316: both stems `TEST_RC=101` (compile errors, tests never
+ran), `CLIPPY_RC_id-sync=101` on the id-grants baseline (#35382, 6 errors:
+`redundant_feature_names`, `missing_const_for_fn` persist.rs:57,63,
+`nonminimal_bool` lib.rs:540,623) — clippy stopped in the dependency and never
+reached the two id-sync test files, so there are no own-path clippy diagnostics
+in the job log; own-path clippy was audited by hand. Test-side fixes only; no
+production code, no public API change, no assertion weakened or dropped, no
+local cargo run (CI-first).
+
+- **b02** (`audit_20261231_1816_b02_key_revocation_proptest.rs`): 5× E0507
+  cannot-move-out-of-shared-reference (test :192, :204, :214, :215, :230).
+  `RecordStatus` derives only `Debug, Clone, PartialEq, Eq` — not `Copy`
+  (`pkgs/id/crates/id-sync/src/federation/slices/b02_key_revocation.rs:176-177`)
+  — and `find_record` returns `Option<&AcceptedRecord>` (:399-401), so
+  `prop_assert_eq!(rec.status, …)` tried to move the status out of a borrow.
+  Fixed by comparing references on both sides
+  (`prop_assert_eq!(&rec_early.status, &RecordStatus::Flagged { … })`, likewise
+  quarantined / accepted / escalated), leaving the records live for the
+  following `is_releasable` / `historical_validity` / `signed_bytes` checks.
+  Clippy hardening: `idx as u8` (pedantic `cast_possible_truncation`) →
+  `u8::try_from(idx).unwrap()` in the summary test (idx < 8 by generator).
+- **b03** (`audit_20261231_1816_b03_replay_guard_proptest.rs`): 6× E0382
+  borrow-of-moved-value (`err_null` :52, `err_future` :72, `err_old` :98,
+  `err_replay` :155, `err_conflict` :172, `err` :291) plus 1× invalid format
+  string at :239. `ReplayError` derives only `Debug, Clone, PartialEq, Eq` —
+  not `Copy` (`pkgs/id/crates/id-sync/src/federation/slices/b03_replay_guard.rs:99-100`)
+  — so the moving `prop_assert_eq!(err, …)` invalidated the following
+  `as_str()` (:202-210) / `is_capacity_or_clock_fault()` (:217) borrows.
+  Fixed by comparing references (`prop_assert_eq!(&err_null,
+  &ReplayError::MalformedEnvelope { … })`, etc., the sibling
+  `audit_034740_b03_replay_guard_proptest.rs` form). Also fixed the latent
+  seventh instance, `err_sat`, whose E0382 was masked because the format-string
+  error was in the same test function. The format error itself:
+  `prop_assert!` stringifies its condition, so the struct-pattern braces in
+  `matches!(err_late, ReplayError::Expired { .. })` (variant at
+  b03_replay_guard.rs:119) broke the format string; hoisted the `matches!`
+  into `let late_is_expired = …;` and asserted the bool.
+
+Residual risk: neither suite has executed yet (compile blocked verify-1), and
+own-path clippy remains unobserved until a verify run gets past the id-grants
+baseline; oracles were left exactly as authored apart from the reference
+compares above.
+## Round 34 fix-forward lane B — set fix12b34-id-worlds-1 (PR #36012)
+
+Verify-1 run 53031212361: both stems `TEST_RC=101` (compile failures, no test
+ran); `CLIPPY_RC_id-worlds=101` stopped in dependency `id-grants` (lib) on the
+pre-existing baseline (#35382: redundant `test-support` feature name,
+`missing_const_for_fn` persist.rs:57,63, `nonminimal_bool` lib.rs:540,623) —
+not fixed here per lane scope, and clippy never reached either test file, so
+own-path clippy was audited by hand. Test-side fixes only; no production or
+API change, no assertion weakened, no local cargo run.
+
+### creator_endpoint_audit_124138_proptest.rs (2 errors)
+
+- `prop_assert!(matches!(res, Err(EndpointError::WrongRole { role: r }) if r == role))`
+  (and the `serve_world` twin): `prop_assert!` stringifies a bare condition
+  into its failure format string, so the struct-variant braces fail with
+  "invalid format string: expected `}`, found `r`". Added explicit messages,
+  the same form production's own tests use
+  (`pkgs/id/crates/id-worlds/src/creator_endpoint.rs:927,1115`). Oracle
+  unchanged and aligned: `WrongRole { role }` is a struct variant
+  (creator_endpoint.rs:105-108) and `authorize` returns it with the presented
+  role after the malformed-key check and before the author-equality check
+  (creator_endpoint.rs:247-262), matching the test's precedence order.
+- Clippy hardening (own path, unreached by clippy): three
+  `assert_eq!("valid OptOutList", "failed")`-style constant assertions in the
+  boundary tests replaced with `unreachable!(...)` (same fail-the-test
+  semantics; cf. landed `creator_index_audit_115123_proptest.rs:423`), and one
+  >100-col line rewrapped.
+
+### world_blob_authorization_edge_proptest.rs (6 errors + 1 warning)
+
+- E0308 `slug_strategy`: `string_regex` yields `RegexGeneratorStrategy<String>`,
+  so the `BoxedStrategy<String>` fallback mismatched. Added
+  `.map(|strategy| strategy.boxed())` before `unwrap_or_else` (same pattern as
+  the landed round-33 id-worlds fixes).
+- E0599 `JoinCapability::from_bytes([u8; 32])` does not exist; the only
+  constructor is `JoinCapability::from_wire(token: String)`
+  (`pkgs/id/crates/id-worlds/src/world/mod.rs:297-303`). Now builds the
+  arbitrary capability as `from_wire(encode_hex(&cap_raw))`
+  (`world_session::encode_hex`, `src/world_session/hex.rs:26`), and clones it
+  for the first resolution since `resolve_world_blob_authorization` consumes
+  the capability by value (`src/world_blob_authorization.rs:56-61`) and the
+  test resolves twice — a masked borrow-of-moved error behind the E0599.
+- E0609 ×4: `WorldHandle::issue` returns `(Participant, JoinCapability)`
+  (`src/world/handle.rs:1577-1585`), not a struct with named fields.
+  `issued.capability` → `issued.1` (×3) and `issued.participant_id` →
+  `issued.0.id` (`Participant { id, display_name }`, world/mod.rs:314-319) —
+  the same tuple access production's own tests use
+  (`src/world_blob_authorization.rs` tests: `issued.1`, `issued.0.id`).
+  Oracles unchanged: uniform `WorldBlobAccessDenied` for missing caller /
+  unassigned partition / cross-jurisdiction / unknown name
+  (world_blob_authorization.rs:62-72 denial order), and the resolved
+  `world_id`/`jurisdiction`/`participant_id` on the matching-jurisdiction path
+  (world_blob_authorization.rs:73-86).
+- Warning (would be `-D warnings` clippy): `std::future::Future` →
+  `Future` (`unused_qualifications`, crates/id-worlds/Cargo.toml `[lints.rust]`).
+  One >100-col line rewrapped.
+
+Residual risk: clippy own-paths for both files remain unobserved until a
+verify run gets past the id-grants baseline; the hand audit covered the known
+patterns (constant assertions, redundant clones, qualifications, format
+strings, line length). Compile/runtime proof is the parent's verify dispatch.

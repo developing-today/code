@@ -84,6 +84,7 @@ var vdp_addr: u16 = 0;
 var vdp_code: u8 = 0;
 var vdp_cmd_hi: u16 = 0;
 var vdp_cmd_pending: bool = false;
+var vdp_dma_fill_pending: bool = false;
 var vblank_flag: bool = false;
 var vint_pending: bool = false;
 
@@ -95,6 +96,45 @@ var io_data1: u8 = 0x40; // TH high by default
 var io_ctrl1: u8 = 0x40;
 var z80_busreq: u8 = 0;
 var z80_reset_reg: u8 = 0;
+
+// Clean-room Zilog Z80 Co-Processor State
+const Z80_FLAG_C: u8 = 0x01;
+const Z80_FLAG_N: u8 = 0x02;
+const Z80_FLAG_PV: u8 = 0x04;
+const Z80_FLAG_H: u8 = 0x10;
+const Z80_FLAG_Z: u8 = 0x40;
+const Z80_FLAG_S: u8 = 0x80;
+
+var z80_a: u8 = 0;
+var z80_f: u8 = 0;
+var z80_b: u8 = 0;
+var z80_c: u8 = 0;
+var z80_d: u8 = 0;
+var z80_e: u8 = 0;
+var z80_h: u8 = 0;
+var z80_l: u8 = 0;
+var z80_a2: u8 = 0;
+var z80_f2: u8 = 0;
+var z80_b2: u8 = 0;
+var z80_c2: u8 = 0;
+var z80_d2: u8 = 0;
+var z80_e2: u8 = 0;
+var z80_h2: u8 = 0;
+var z80_l2: u8 = 0;
+var z80_ix: u16 = 0;
+var z80_iy: u16 = 0;
+var z80_sp: u16 = 0x2000;
+var z80_pc: u16 = 0;
+var z80_i: u8 = 0;
+var z80_r: u8 = 0;
+var z80_im: u8 = 0;
+var z80_iff1: bool = false;
+var z80_iff2: bool = false;
+var z80_halted: bool = false;
+var z80_ei_delay: bool = false;
+var z80_irq_pending: bool = false;
+var z80_bank: u16 = 0;
+var z80_cyc_accum: i32 = 0;
 
 // SN76489 PSG State
 const PSG_VOL_TABLE: [16]i32 = .{
@@ -226,35 +266,23 @@ fn vdpReadStatus() u16 {
     return st;
 }
 
-fn vdpWriteControl16(val: u16) void {
-    if (!vdp_cmd_pending and (val & 0xC000) == 0x8000) {
-        const reg_idx: usize = @intCast((val >> 8) & 0x1F);
-        if (reg_idx < 24) {
-            vdp_regs[reg_idx] = @truncate(val & 0xFF);
-        }
-        vdp_code = 0;
-        return;
-    }
-    if (!vdp_cmd_pending) {
-        vdp_cmd_hi = val;
-        vdp_cmd_pending = true;
-        vdp_addr = (vdp_addr & 0xC000) | (val & 0x3FFF);
-        vdp_code = (vdp_code & 0x3C) | @as(u8, @truncate((val >> 14) & 0x03));
-    } else {
-        vdp_cmd_pending = false;
-        vdp_addr = (vdp_addr & 0x3FFF) | ((val & 0x0003) << 14);
-        vdp_code = (vdp_code & 0x03) | @as(u8, @truncate(((val >> 4) & 0x0F) << 2));
-    }
+fn vdpDmaLength() u32 {
+    const raw: u32 = @as(u32, vdp_regs[19]) | (@as(u32, vdp_regs[20]) << 8);
+    return if (raw == 0) 65536 else raw;
 }
 
-fn vdpWriteData16(val: u16) void {
-    vdp_cmd_pending = false;
+fn vdpWriteTargetWord(val: u16) void {
     const mode = vdp_code & 0x0F;
     switch (mode) {
         1 => { // VRAM write
             const a: usize = @intCast(vdp_addr & 0xFFFE);
-            vram[a] = @truncate((val >> 8) & 0xFF);
-            vram[a + 1] = @truncate(val & 0xFF);
+            if ((vdp_addr & 1) != 0) {
+                vram[a] = @truncate(val & 0xFF);
+                vram[a + 1] = @truncate((val >> 8) & 0xFF);
+            } else {
+                vram[a] = @truncate((val >> 8) & 0xFF);
+                vram[a + 1] = @truncate(val & 0xFF);
+            }
         },
         3 => { // CRAM write
             const a: usize = @intCast(vdp_addr & 0x007E);
@@ -270,6 +298,100 @@ fn vdpWriteData16(val: u16) void {
         },
         else => {},
     }
+}
+
+fn vdpRunDma68k() void {
+    var len = vdpDmaLength();
+    const inc: u16 = @as(u16, vdp_regs[15]);
+    const src_hi: u32 = (@as(u32, vdp_regs[23] & 0x7F)) << 17;
+    var src_lo: u32 = ((@as(u32, vdp_regs[22]) << 9) | (@as(u32, vdp_regs[21]) << 1)) & 0x1FFFF;
+
+    while (len > 0) : (len -= 1) {
+        const w = readBus16(src_hi | src_lo);
+        vdpWriteTargetWord(w);
+        vdp_addr = vdp_addr +% inc;
+        src_lo = (src_lo + 2) & 0x1FFFF;
+    }
+
+    vdp_regs[19] = 0;
+    vdp_regs[20] = 0;
+    vdp_regs[21] = @truncate((src_lo >> 1) & 0xFF);
+    vdp_regs[22] = @truncate((src_lo >> 9) & 0xFF);
+}
+
+fn vdpRunDmaCopy() void {
+    var len = vdpDmaLength();
+    const inc: u16 = @as(u16, vdp_regs[15]);
+    var src: u16 = (@as(u16, vdp_regs[22]) << 8) | @as(u16, vdp_regs[21]);
+
+    while (len > 0) : (len -= 1) {
+        vram[vdp_addr] = vram[src];
+        src +%= 1;
+        vdp_addr = vdp_addr +% inc;
+    }
+
+    vdp_regs[19] = 0;
+    vdp_regs[20] = 0;
+    vdp_regs[21] = @truncate(src & 0xFF);
+    vdp_regs[22] = @truncate((src >> 8) & 0xFF);
+}
+
+fn vdpRunDmaFill(val: u16) void {
+    var len = vdpDmaLength();
+    const inc: u16 = @as(u16, vdp_regs[15]);
+    const lo: u8 = @truncate(val & 0xFF);
+    const hi: u8 = @truncate((val >> 8) & 0xFF);
+
+    // Authentic Genesis VRAM Fill (big-endian VRAM byte mapping):
+    // initial write places low byte at odd/low partner, then fills len bytes with high byte
+    vram[vdp_addr ^ 1] = lo;
+    while (len > 0) : (len -= 1) {
+        vram[vdp_addr] = hi;
+        vdp_addr = vdp_addr +% inc;
+    }
+
+    vdp_regs[19] = 0;
+    vdp_regs[20] = 0;
+}
+
+fn vdpWriteControl16(val: u16) void {
+    if (!vdp_cmd_pending and (val & 0xC000) == 0x8000) {
+        const reg_idx: usize = @intCast((val >> 8) & 0x1F);
+        if (reg_idx < 24) {
+            vdp_regs[reg_idx] = @truncate(val & 0xFF);
+        }
+        vdp_code = 0;
+        vdp_dma_fill_pending = false;
+        return;
+    }
+    if (!vdp_cmd_pending) {
+        vdp_cmd_hi = val;
+        vdp_cmd_pending = true;
+        vdp_addr = (vdp_addr & 0xC000) | (val & 0x3FFF);
+        vdp_code = (vdp_code & 0x3C) | @as(u8, @truncate((val >> 14) & 0x03));
+    } else {
+        vdp_cmd_pending = false;
+        vdp_addr = (vdp_addr & 0x3FFF) | ((val & 0x0003) << 14);
+        vdp_code = (vdp_code & 0x03) | @as(u8, @truncate(((val >> 4) & 0x0F) << 2));
+        if ((vdp_regs[1] & 0x10) != 0 and (vdp_code & 0x20) != 0) {
+            const dma_mode: u2 = @truncate(vdp_regs[23] >> 6);
+            switch (dma_mode) {
+                0, 1 => vdpRunDma68k(),
+                2 => vdp_dma_fill_pending = true,
+                3 => vdpRunDmaCopy(),
+            }
+        }
+    }
+}
+
+fn vdpWriteData16(val: u16) void {
+    vdp_cmd_pending = false;
+    if (vdp_dma_fill_pending) {
+        vdp_dma_fill_pending = false;
+        vdpRunDmaFill(val);
+        return;
+    }
+    vdpWriteTargetWord(val);
     const inc: u16 = @as(u16, vdp_regs[15]);
     vdp_addr = vdp_addr +% inc;
 }
@@ -322,7 +444,37 @@ fn planeDimTiles(bits: u8) u32 {
     };
 }
 
-fn renderPlane(plane_base: usize, is_plane_a: bool, want_high_prio: bool) void {
+inline fn samplePatternPixel(tile_idx: usize, ty: u32, tx: u32) usize {
+    const pat_addr = (tile_idx * 32 + @as(usize, ty) * 4 + @as(usize, tx >> 1)) & 0xFFFF;
+    const byte_val = vram[pat_addr];
+    return if ((tx & 1) == 0)
+        @intCast((byte_val >> 4) & 0x0F)
+    else
+        @intCast(byte_val & 0x0F);
+}
+
+inline fn isInWindow(x: u32, y: u32) bool {
+    const r17 = vdp_regs[17];
+    const r18 = vdp_regs[18];
+    const whp: u32 = @as(u32, r17 & 0x1F) * 16;
+    const wvp: u32 = @as(u32, r18 & 0x1F) * 8;
+    const in_h = if ((r17 & 0x80) != 0) (x >= whp) else (x < whp);
+    const in_v = if ((r18 & 0x80) != 0) (y >= wvp) else (y < wvp);
+    return in_h or in_v;
+}
+
+fn renderScanlinePlanes(
+    y: u32,
+    active_w: u32,
+    is_h40: bool,
+    line_cram: *[WIDTH]u8,
+    line_prio: *[WIDTH]u8,
+) void {
+    const plane_a_base: usize = (@as(usize, vdp_regs[2] & 0x38)) << 10;
+    const plane_b_base: usize = (@as(usize, vdp_regs[4] & 0x07)) << 13;
+    const win_base: usize = (@as(usize, vdp_regs[3] & (if (is_h40) @as(u8, 0x3C) else @as(u8, 0x3E)))) << 10;
+    const win_stride: usize = if (is_h40) 64 else 32;
+
     const map_w = planeDimTiles(vdp_regs[16] & 0x03);
     const map_h = planeDimTiles((vdp_regs[16] >> 4) & 0x03);
     const map_w_px = map_w * 8;
@@ -330,81 +482,218 @@ fn renderPlane(plane_base: usize, is_plane_a: bool, want_high_prio: bool) void {
 
     const hscroll_base: usize = (@as(usize, vdp_regs[13] & 0x3F)) << 10;
     const hscroll_mode: u8 = vdp_regs[11] & 0x03;
+    const vscroll_2cell = (vdp_regs[11] & 0x04) != 0;
 
-    const vscroll_off: usize = if (is_plane_a) 0 else 2;
-    const vscroll: u32 = @as(u32, readBe16Slice(&vsram, vscroll_off) & 0x03FF);
+    const hs_base_off: usize = switch (hscroll_mode) {
+        0 => hscroll_base,
+        2 => hscroll_base + (@as(usize, y >> 3) * 32),
+        3 => hscroll_base + (@as(usize, y) * 4),
+        else => hscroll_base,
+    };
+    const hscroll_a: u32 = @as(u32, readBe16Slice(&vram, hs_base_off & 0xFFFE) & 0x03FF);
+    const hscroll_b: u32 = @as(u32, readBe16Slice(&vram, (hs_base_off + 2) & 0xFFFE) & 0x03FF);
 
-    var y: u32 = 0;
-    while (y < HEIGHT) : (y += 1) {
-        const hs_entry_off: usize = switch (hscroll_mode) {
-            0 => hscroll_base + (if (is_plane_a) @as(usize, 0) else @as(usize, 2)),
-            2 => hscroll_base + (@as(usize, y >> 3) * 32) + (if (is_plane_a) @as(usize, 0) else @as(usize, 2)),
-            3 => hscroll_base + (@as(usize, y) * 4) + (if (is_plane_a) @as(usize, 0) else @as(usize, 2)),
-            else => hscroll_base + (if (is_plane_a) @as(usize, 0) else @as(usize, 2)),
-        };
-        const hscroll_raw: u32 = @as(u32, readBe16Slice(&vram, hs_entry_off & 0xFFFE) & 0x03FF);
+    const full_vs_a: u32 = @as(u32, readBe16Slice(&vsram, 0) & 0x03FF);
+    const full_vs_b: u32 = @as(u32, readBe16Slice(&vsram, 2) & 0x03FF);
 
-        const world_y = (y +% vscroll) % map_h_px;
-        const tile_y = world_y >> 3;
-        const fine_y_base = world_y & 7;
+    // Priority ranks: Backdrop=0, Low B=1, Low A/W=2, Low Spr=3, High B=4, High A/W=5, High Spr=6
+    var x: u32 = 0;
+    while (x < active_w) : (x += 1) {
+        const col: usize = @intCast(x >> 4);
 
-        var x: u32 = 0;
-        while (x < WIDTH) : (x += 1) {
-            const world_x = (x +% (map_w_px -% (hscroll_raw % map_w_px))) % map_w_px;
-            const tile_x = world_x >> 3;
-            const fine_x_base = world_x & 7;
+        // Plane B
+        const vs_b: u32 = if (vscroll_2cell) blk: {
+            const vo = col * 4 + 2;
+            break :blk if (vo + 1 < VSRAM_LEN) @as(u32, readBe16Slice(&vsram, vo) & 0x03FF) else 0;
+        } else full_vs_b;
+        const wy_b = (y +% vs_b) % map_h_px;
+        const wx_b = (x +% (map_w_px -% (hscroll_b % map_w_px))) % map_w_px;
+        const nt_b = (plane_b_base + (((wy_b >> 3) * map_w + (wx_b >> 3)) * 2)) & 0xFFFE;
+        const entry_b = readBe16Slice(&vram, nt_b);
+        {
+            const rank_b: u8 = if ((entry_b & 0x8000) != 0) 4 else 1;
+            const pal_b: u8 = @truncate((entry_b >> 13) & 0x03);
+            const vflip_b = (entry_b & 0x1000) != 0;
+            const hflip_b = (entry_b & 0x0800) != 0;
+            const tile_b: usize = @intCast(entry_b & 0x07FF);
+            const ty_b = if (vflip_b) (7 - (wy_b & 7)) else (wy_b & 7);
+            const tx_b = if (hflip_b) (7 - (wx_b & 7)) else (wx_b & 7);
+            const col_b = samplePatternPixel(tile_b, ty_b, tx_b);
+            if (col_b != 0 and rank_b > line_prio[x]) {
+                line_cram[x] = pal_b * 16 + @as(u8, @truncate(col_b));
+                line_prio[x] = rank_b;
+            }
+        }
 
-            const nt_addr = (plane_base + ((tile_y * map_w + tile_x) * 2)) & 0xFFFE;
-            const entry = readBe16Slice(&vram, nt_addr);
-            const high_prio = (entry & 0x8000) != 0;
-            if (high_prio != want_high_prio) continue;
+        // Plane A or Window Plane (Window replaces Plane A wherever active)
+        if (isInWindow(x, y)) {
+            const nt_w = (win_base + ((@as(usize, y >> 3) * win_stride + @as(usize, x >> 3)) * 2)) & 0xFFFE;
+            const entry_w = readBe16Slice(&vram, nt_w);
+            const rank_w: u8 = if ((entry_w & 0x8000) != 0) 5 else 2;
+            if (rank_w > line_prio[x]) {
+                const pal_w: u8 = @truncate((entry_w >> 13) & 0x03);
+                const vflip_w = (entry_w & 0x1000) != 0;
+                const hflip_w = (entry_w & 0x0800) != 0;
+                const tile_w: usize = @intCast(entry_w & 0x07FF);
+                const ty_w = if (vflip_w) (7 - (y & 7)) else (y & 7);
+                const tx_w = if (hflip_w) (7 - (x & 7)) else (x & 7);
+                const col_w = samplePatternPixel(tile_w, ty_w, tx_w);
+                if (col_w != 0) {
+                    line_cram[x] = pal_w * 16 + @as(u8, @truncate(col_w));
+                    line_prio[x] = rank_w;
+                }
+            }
+        } else {
+            const vs_a: u32 = if (vscroll_2cell) blk: {
+                const vo = col * 4;
+                break :blk if (vo + 1 < VSRAM_LEN) @as(u32, readBe16Slice(&vsram, vo) & 0x03FF) else 0;
+            } else full_vs_a;
+            const wy_a = (y +% vs_a) % map_h_px;
+            const wx_a = (x +% (map_w_px -% (hscroll_a % map_w_px))) % map_w_px;
+            const nt_a = (plane_a_base + (((wy_a >> 3) * map_w + (wx_a >> 3)) * 2)) & 0xFFFE;
+            const entry_a = readBe16Slice(&vram, nt_a);
+            const rank_a: u8 = if ((entry_a & 0x8000) != 0) 5 else 2;
+            if (rank_a > line_prio[x]) {
+                const pal_a: u8 = @truncate((entry_a >> 13) & 0x03);
+                const vflip_a = (entry_a & 0x1000) != 0;
+                const hflip_a = (entry_a & 0x0800) != 0;
+                const tile_a: usize = @intCast(entry_a & 0x07FF);
+                const ty_a = if (vflip_a) (7 - (wy_a & 7)) else (wy_a & 7);
+                const tx_a = if (hflip_a) (7 - (wx_a & 7)) else (wx_a & 7);
+                const col_a = samplePatternPixel(tile_a, ty_a, tx_a);
+                if (col_a != 0) {
+                    line_cram[x] = pal_a * 16 + @as(u8, @truncate(col_a));
+                    line_prio[x] = rank_a;
+                }
+            }
+        }
+    }
+}
 
-            const pal_line: usize = @intCast((entry >> 13) & 0x03);
-            const vflip = (entry & 0x1000) != 0;
-            const hflip = (entry & 0x0800) != 0;
-            const tile_idx: usize = @intCast(entry & 0x07FF);
+fn renderScanlineSprites(
+    y: u32,
+    active_w: u32,
+    is_h40: bool,
+    line_cram: *[WIDTH]u8,
+    line_prio: *[WIDTH]u8,
+) void {
+    const sat_base: usize = (@as(usize, vdp_regs[5] & (if (is_h40) @as(u8, 0x7E) else @as(u8, 0x7F)))) << 9;
+    const max_sprites: usize = if (is_h40) 80 else 64;
+    const max_per_line: usize = if (is_h40) 20 else 16;
 
-            const ty = if (vflip) (7 - fine_y_base) else fine_y_base;
-            const tx = if (hflip) (7 - fine_x_base) else fine_x_base;
+    var spr_drawn: [WIDTH]bool = [_]bool{false} ** WIDTH;
+    var spr_cram: [WIDTH]u8 = [_]u8{0} ** WIDTH;
+    var spr_rank: [WIDTH]u8 = [_]u8{0} ** WIDTH;
 
-            const pat_addr = (tile_idx * 32 + ty * 4 + (tx >> 1)) & 0xFFFF;
-            const byte_val = vram[pat_addr];
-            const color_idx: usize = if ((tx & 1) == 0)
-                @intCast((byte_val >> 4) & 0x0F)
-            else
-                @intCast(byte_val & 0x0F);
+    var visited: [80]bool = [_]bool{false} ** 80;
+    var idx: usize = 0;
+    var steps: usize = 0;
+    var line_sprites: usize = 0;
+    var seen_nonzero_x: bool = false;
+    var pixels_used: u32 = 0;
 
-            if (color_idx == 0) continue;
+    while (steps < max_sprites and idx < max_sprites and !visited[idx]) : (steps += 1) {
+        visited[idx] = true;
+        const off = (sat_base + idx * 8) & 0xFFF8;
+        const w0 = readBe16Slice(&vram, off);
+        const w1 = readBe16Slice(&vram, off + 2);
+        const w2 = readBe16Slice(&vram, off + 4);
+        const w3 = readBe16Slice(&vram, off + 6);
 
-            const rgba = getCramRgba(pal_line * 16 + color_idx);
-            const fb_off = (@as(usize, y) * WIDTH + @as(usize, x)) * 4;
-            fb_rgba[fb_off] = rgba[0];
-            fb_rgba[fb_off + 1] = rgba[1];
-            fb_rgba[fb_off + 2] = rgba[2];
-            fb_rgba[fb_off + 3] = 255;
+        const link: usize = @intCast(w1 & 0x7F);
+        const w_tiles: u32 = @as(u32, (w1 >> 10) & 3) + 1;
+        const h_tiles: u32 = @as(u32, (w1 >> 8) & 3) + 1;
+        const w_px: u32 = w_tiles * 8;
+        const h_px: u32 = h_tiles * 8;
+
+        const y_pos: i32 = @as(i32, @intCast(w0 & 0x03FF)) - 128;
+        const y_i: i32 = @intCast(y);
+        if (y_i >= y_pos and y_i < y_pos + @as(i32, @intCast(h_px))) {
+            if (line_sprites >= max_per_line) break;
+            line_sprites += 1;
+
+            const x_raw: u32 = w3 & 0x01FF;
+            if (x_raw == 0) {
+                if (seen_nonzero_x) break; // Hardware sprite masking!
+            } else {
+                seen_nonzero_x = true;
+                const x_pos: i32 = @as(i32, @intCast(x_raw)) - 128;
+                const high_prio = (w2 & 0x8000) != 0;
+                const pal: u8 = @truncate((w2 >> 13) & 0x03);
+                const vflip = (w2 & 0x1000) != 0;
+                const hflip = (w2 & 0x0800) != 0;
+                const base_tile: usize = @intCast(w2 & 0x07FF);
+                const dy: u32 = @intCast(y_i - y_pos);
+                const sy: u32 = if (vflip) (h_px - 1 - dy) else dy;
+                const tile_row: usize = @intCast(sy >> 3);
+                const py: u32 = sy & 7;
+                const rank: u8 = if (high_prio) 6 else 3;
+
+                var dx: u32 = 0;
+                while (dx < w_px) : (dx += 1) {
+                    if (pixels_used >= active_w) break;
+                    pixels_used += 1;
+                    const screen_x_i = x_pos + @as(i32, @intCast(dx));
+                    if (screen_x_i < 0 or screen_x_i >= @as(i32, @intCast(active_w))) continue;
+                    const screen_x: usize = @intCast(screen_x_i);
+                    if (spr_drawn[screen_x]) continue;
+
+                    const sx: u32 = if (hflip) (w_px - 1 - dx) else dx;
+                    const tile_col: usize = @intCast(sx >> 3);
+                    // Genesis sprites use column-major tile ordering
+                    const tile_idx = (base_tile + tile_col * @as(usize, h_tiles) + tile_row) & 0x07FF;
+                    const col_idx = samplePatternPixel(tile_idx, py, sx & 7);
+                    if (col_idx != 0) {
+                        spr_drawn[screen_x] = true;
+                        spr_cram[screen_x] = pal * 16 + @as(u8, @truncate(col_idx));
+                        spr_rank[screen_x] = rank;
+                    }
+                }
+            }
+        }
+
+        if (link == 0) break;
+        idx = link;
+    }
+
+    var x: usize = 0;
+    while (x < active_w) : (x += 1) {
+        if (spr_drawn[x] and spr_rank[x] > line_prio[x]) {
+            line_cram[x] = spr_cram[x];
+            line_prio[x] = spr_rank[x];
         }
     }
 }
 
 fn renderFrame() void {
-    const bg_idx: usize = @intCast(vdp_regs[7] & 0x3F);
-    const bg = getCramRgba(bg_idx);
-    var i: usize = 0;
-    while (i < FB_LEN) : (i += 4) {
-        fb_rgba[i] = bg[0];
-        fb_rgba[i + 1] = bg[1];
-        fb_rgba[i + 2] = bg[2];
-        fb_rgba[i + 3] = 255;
-    }
+    const bg_idx: u8 = vdp_regs[7] & 0x3F;
+    const display_on = (vdp_regs[1] & 0x40) != 0;
+    const is_h40 = (vdp_regs[12] & 0x01) != 0;
+    const active_w: u32 = if (is_h40) WIDTH else 256;
 
-    // If display enable bit (R1 bit 6) is set, render Plane B and Plane A
-    if ((vdp_regs[1] & 0x40) != 0) {
-        const plane_a_base: usize = (@as(usize, vdp_regs[2] & 0x38)) << 10;
-        const plane_b_base: usize = (@as(usize, vdp_regs[4] & 0x07)) << 13;
-        renderPlane(plane_b_base, false, false);
-        renderPlane(plane_a_base, true, false);
-        renderPlane(plane_b_base, false, true);
-        renderPlane(plane_a_base, true, true);
+    var line_cram: [WIDTH]u8 = undefined;
+    var line_prio: [WIDTH]u8 = undefined;
+
+    var y: u32 = 0;
+    while (y < HEIGHT) : (y += 1) {
+        @memset(&line_cram, bg_idx);
+        @memset(&line_prio, 0);
+
+        if (display_on) {
+            renderScanlinePlanes(y, active_w, is_h40, &line_cram, &line_prio);
+            renderScanlineSprites(y, active_w, is_h40, &line_cram, &line_prio);
+        }
+
+        const row_off = @as(usize, y) * WIDTH * 4;
+        var x: usize = 0;
+        while (x < WIDTH) : (x += 1) {
+            const rgba = getCramRgba(line_cram[x]);
+            const off = row_off + x * 4;
+            fb_rgba[off] = rgba[0];
+            fb_rgba[off + 1] = rgba[1];
+            fb_rgba[off + 2] = rgba[2];
+            fb_rgba[off + 3] = 255;
+        }
     }
     frame_dirty = true;
 }
@@ -781,6 +1070,935 @@ fn synthesizeAudioFrame() void {
     }
 }
 
+// ---------- Clean-Room Zilog Z80 Co-Processor ----------
+
+fn z80ResetCpu() void {
+    z80_a = 0;
+    z80_f = 0;
+    z80_b = 0;
+    z80_c = 0;
+    z80_d = 0;
+    z80_e = 0;
+    z80_h = 0;
+    z80_l = 0;
+    z80_a2 = 0;
+    z80_f2 = 0;
+    z80_b2 = 0;
+    z80_c2 = 0;
+    z80_d2 = 0;
+    z80_e2 = 0;
+    z80_h2 = 0;
+    z80_l2 = 0;
+    z80_ix = 0;
+    z80_iy = 0;
+    z80_sp = 0x2000;
+    z80_pc = 0;
+    z80_i = 0;
+    z80_r = 0;
+    z80_im = 0;
+    z80_iff1 = false;
+    z80_iff2 = false;
+    z80_halted = false;
+    z80_ei_delay = false;
+    z80_irq_pending = false;
+    z80_bank = 0;
+    z80_cyc_accum = 0;
+}
+
+inline fn z80Parity(v: u8) bool {
+    return (@popCount(v) & 1) == 0;
+}
+
+inline fn z80GetBC() u16 {
+    return (@as(u16, z80_b) << 8) | @as(u16, z80_c);
+}
+inline fn z80SetBC(v: u16) void {
+    z80_b = @truncate(v >> 8);
+    z80_c = @truncate(v);
+}
+inline fn z80GetDE() u16 {
+    return (@as(u16, z80_d) << 8) | @as(u16, z80_e);
+}
+inline fn z80SetDE(v: u16) void {
+    z80_d = @truncate(v >> 8);
+    z80_e = @truncate(v);
+}
+inline fn z80GetHL() u16 {
+    return (@as(u16, z80_h) << 8) | @as(u16, z80_l);
+}
+inline fn z80SetHL(v: u16) void {
+    z80_h = @truncate(v >> 8);
+    z80_l = @truncate(v);
+}
+
+fn z80Read(addr: u16) u8 {
+    if (addr < 0x4000) {
+        return z80_ram[addr & 0x1FFF];
+    }
+    if (addr < 0x6000) {
+        return 0x00; // YM2612 status: ready
+    }
+    if (addr >= 0x8000) {
+        const m68k_addr: u32 = (@as(u32, z80_bank & 0x1FF) << 15) | @as(u32, addr & 0x7FFF);
+        if (m68k_addr >= 0xA00000 and m68k_addr < 0xA10000) return 0xFF;
+        return readBus8(m68k_addr);
+    }
+    return 0xFF;
+}
+
+fn z80Write(addr: u16, val: u8) void {
+    if (addr < 0x4000) {
+        z80_ram[addr & 0x1FFF] = val;
+        return;
+    }
+    if (addr < 0x6000) {
+        switch (addr & 3) {
+            0 => ym_addr[0] = val,
+            1 => ymWriteReg(0, ym_addr[0], val),
+            2 => ym_addr[1] = val,
+            else => ymWriteReg(1, ym_addr[1], val),
+        }
+        return;
+    }
+    if (addr < 0x6100) {
+        // 9-bit serial shift bank register
+        z80_bank = ((z80_bank >> 1) | (@as(u16, val & 1) << 8)) & 0x1FF;
+        return;
+    }
+    if (addr >= 0x7F00 and addr < 0x8000) {
+        if ((addr & 0x19) == 0x11) {
+            psgWrite(val);
+        }
+        return;
+    }
+    if (addr >= 0x8000) {
+        const m68k_addr: u32 = (@as(u32, z80_bank & 0x1FF) << 15) | @as(u32, addr & 0x7FFF);
+        if (m68k_addr >= 0xA00000 and m68k_addr < 0xA10000) return;
+        writeBus8(m68k_addr, val);
+    }
+}
+
+inline fn z80Fetch8() u8 {
+    const v = z80Read(z80_pc);
+    z80_pc +%= 1;
+    return v;
+}
+
+inline fn z80Fetch16() u16 {
+    const lo = z80Fetch8();
+    const hi = z80Fetch8();
+    return (@as(u16, hi) << 8) | @as(u16, lo);
+}
+
+inline fn z80Read16(addr: u16) u16 {
+    const lo = z80Read(addr);
+    const hi = z80Read(addr +% 1);
+    return (@as(u16, hi) << 8) | @as(u16, lo);
+}
+
+inline fn z80Write16(addr: u16, val: u16) void {
+    z80Write(addr, @truncate(val));
+    z80Write(addr +% 1, @truncate(val >> 8));
+}
+
+inline fn z80Push16(val: u16) void {
+    z80_sp -%= 1;
+    z80Write(z80_sp, @truncate(val >> 8));
+    z80_sp -%= 1;
+    z80Write(z80_sp, @truncate(val));
+}
+
+inline fn z80Pop16() u16 {
+    const lo = z80Read(z80_sp);
+    z80_sp +%= 1;
+    const hi = z80Read(z80_sp);
+    z80_sp +%= 1;
+    return (@as(u16, hi) << 8) | @as(u16, lo);
+}
+
+inline fn z80GetReg8(r: u3) u8 {
+    return switch (r) {
+        0 => z80_b,
+        1 => z80_c,
+        2 => z80_d,
+        3 => z80_e,
+        4 => z80_h,
+        5 => z80_l,
+        6 => z80Read(z80GetHL()),
+        7 => z80_a,
+    };
+}
+
+inline fn z80SetReg8(r: u3, val: u8) void {
+    switch (r) {
+        0 => z80_b = val,
+        1 => z80_c = val,
+        2 => z80_d = val,
+        3 => z80_e = val,
+        4 => z80_h = val,
+        5 => z80_l = val,
+        6 => z80Write(z80GetHL(), val),
+        7 => z80_a = val,
+    }
+}
+
+inline fn z80GetRP(p: u2) u16 {
+    return switch (p) {
+        0 => z80GetBC(),
+        1 => z80GetDE(),
+        2 => z80GetHL(),
+        3 => z80_sp,
+    };
+}
+
+inline fn z80SetRP(p: u2, val: u16) void {
+    switch (p) {
+        0 => z80SetBC(val),
+        1 => z80SetDE(val),
+        2 => z80SetHL(val),
+        3 => z80_sp = val,
+    }
+}
+
+inline fn z80Cond(cc: u3) bool {
+    return switch (cc) {
+        0 => (z80_f & Z80_FLAG_Z) == 0, // NZ
+        1 => (z80_f & Z80_FLAG_Z) != 0, // Z
+        2 => (z80_f & Z80_FLAG_C) == 0, // NC
+        3 => (z80_f & Z80_FLAG_C) != 0, // C
+        4 => (z80_f & Z80_FLAG_PV) == 0, // PO
+        5 => (z80_f & Z80_FLAG_PV) != 0, // PE
+        6 => (z80_f & Z80_FLAG_S) == 0, // P
+        7 => (z80_f & Z80_FLAG_S) != 0, // M
+    };
+}
+
+inline fn z80Inc8(v: u8) u8 {
+    const r = v +% 1;
+    var f: u8 = z80_f & Z80_FLAG_C;
+    if (r == 0) f |= Z80_FLAG_Z;
+    if ((r & 0x80) != 0) f |= Z80_FLAG_S;
+    if ((v & 0x0F) == 0x0F) f |= Z80_FLAG_H;
+    if (v == 0x7F) f |= Z80_FLAG_PV;
+    z80_f = f;
+    return r;
+}
+
+inline fn z80Dec8(v: u8) u8 {
+    const r = v -% 1;
+    var f: u8 = (z80_f & Z80_FLAG_C) | Z80_FLAG_N;
+    if (r == 0) f |= Z80_FLAG_Z;
+    if ((r & 0x80) != 0) f |= Z80_FLAG_S;
+    if ((v & 0x0F) == 0) f |= Z80_FLAG_H;
+    if (v == 0x80) f |= Z80_FLAG_PV;
+    z80_f = f;
+    return r;
+}
+
+fn z80Alu8(op_idx: u3, val: u8) void {
+    switch (op_idx) {
+        0, 1 => { // ADD, ADC
+            const cin: u16 = if (op_idx == 1 and (z80_f & Z80_FLAG_C) != 0) 1 else 0;
+            const sum: u16 = @as(u16, z80_a) + @as(u16, val) + cin;
+            const r: u8 = @truncate(sum);
+            var f: u8 = 0;
+            if (r == 0) f |= Z80_FLAG_Z;
+            if ((r & 0x80) != 0) f |= Z80_FLAG_S;
+            if (sum > 0xFF) f |= Z80_FLAG_C;
+            if (((z80_a & 0x0F) + (val & 0x0F) + @as(u8, @truncate(cin))) > 0x0F) f |= Z80_FLAG_H;
+            if (((~(z80_a ^ val) & (z80_a ^ r)) & 0x80) != 0) f |= Z80_FLAG_PV;
+            z80_a = r;
+            z80_f = f;
+        },
+        2, 3, 7 => { // SUB, SBC, CP
+            const cin: u16 = if (op_idx == 3 and (z80_f & Z80_FLAG_C) != 0) 1 else 0;
+            const a16: u16 = z80_a;
+            const b16: u16 = val;
+            const diff: u16 = a16 -% b16 -% cin;
+            const r: u8 = @truncate(diff);
+            var f: u8 = Z80_FLAG_N;
+            if (r == 0) f |= Z80_FLAG_Z;
+            if ((r & 0x80) != 0) f |= Z80_FLAG_S;
+            if (a16 < b16 + cin) f |= Z80_FLAG_C;
+            if ((z80_a & 0x0F) < (val & 0x0F) + @as(u8, @truncate(cin))) f |= Z80_FLAG_H;
+            if ((((z80_a ^ val) & (z80_a ^ r)) & 0x80) != 0) f |= Z80_FLAG_PV;
+            if (op_idx != 7) z80_a = r;
+            z80_f = f;
+        },
+        4 => { // AND
+            z80_a &= val;
+            var f: u8 = Z80_FLAG_H;
+            if (z80_a == 0) f |= Z80_FLAG_Z;
+            if ((z80_a & 0x80) != 0) f |= Z80_FLAG_S;
+            if (z80Parity(z80_a)) f |= Z80_FLAG_PV;
+            z80_f = f;
+        },
+        5 => { // XOR
+            z80_a ^= val;
+            var f: u8 = 0;
+            if (z80_a == 0) f |= Z80_FLAG_Z;
+            if ((z80_a & 0x80) != 0) f |= Z80_FLAG_S;
+            if (z80Parity(z80_a)) f |= Z80_FLAG_PV;
+            z80_f = f;
+        },
+        6 => { // OR
+            z80_a |= val;
+            var f: u8 = 0;
+            if (z80_a == 0) f |= Z80_FLAG_Z;
+            if ((z80_a & 0x80) != 0) f |= Z80_FLAG_S;
+            if (z80Parity(z80_a)) f |= Z80_FLAG_PV;
+            z80_f = f;
+        },
+    }
+}
+
+fn z80Add16(lhs: u16, rhs: u16) u16 {
+    const sum: u32 = @as(u32, lhs) + @as(u32, rhs);
+    var f: u8 = z80_f & (Z80_FLAG_S | Z80_FLAG_Z | Z80_FLAG_PV);
+    if (sum > 0xFFFF) f |= Z80_FLAG_C;
+    if (((lhs & 0x0FFF) + (rhs & 0x0FFF)) > 0x0FFF) f |= Z80_FLAG_H;
+    z80_f = f;
+    return @truncate(sum);
+}
+
+fn z80CbShift(op_idx: u3, v: u8) u8 {
+    var r: u8 = 0;
+    var carry: bool = false;
+    switch (op_idx) {
+        0 => { // RLC
+            carry = (v & 0x80) != 0;
+            r = (v << 1) | @as(u8, @intFromBool(carry));
+        },
+        1 => { // RRC
+            carry = (v & 0x01) != 0;
+            r = (v >> 1) | (if (carry) @as(u8, 0x80) else 0);
+        },
+        2 => { // RL
+            carry = (v & 0x80) != 0;
+            r = (v << 1) | @as(u8, @intFromBool((z80_f & Z80_FLAG_C) != 0));
+        },
+        3 => { // RR
+            carry = (v & 0x01) != 0;
+            r = (v >> 1) | (if ((z80_f & Z80_FLAG_C) != 0) @as(u8, 0x80) else 0);
+        },
+        4 => { // SLA
+            carry = (v & 0x80) != 0;
+            r = v << 1;
+        },
+        5 => { // SRA
+            carry = (v & 0x01) != 0;
+            r = (v >> 1) | (v & 0x80);
+        },
+        6 => { // SLL (undoc)
+            carry = (v & 0x80) != 0;
+            r = (v << 1) | 1;
+        },
+        7 => { // SRL
+            carry = (v & 0x01) != 0;
+            r = v >> 1;
+        },
+    }
+    var f: u8 = if (carry) Z80_FLAG_C else 0;
+    if (r == 0) f |= Z80_FLAG_Z;
+    if ((r & 0x80) != 0) f |= Z80_FLAG_S;
+    if (z80Parity(r)) f |= Z80_FLAG_PV;
+    z80_f = f;
+    return r;
+}
+
+fn z80StepCb() u32 {
+    const op = z80Fetch8();
+    const grp: u2 = @truncate(op >> 6);
+    const bit: u3 = @truncate((op >> 3) & 7);
+    const reg: u3 = @truncate(op & 7);
+    const v = z80GetReg8(reg);
+    switch (grp) {
+        0 => z80SetReg8(reg, z80CbShift(bit, v)),
+        1 => { // BIT b, r
+            const zero = (v & (@as(u8, 1) << bit)) == 0;
+            var f: u8 = (z80_f & Z80_FLAG_C) | Z80_FLAG_H;
+            if (zero) f |= (Z80_FLAG_Z | Z80_FLAG_PV);
+            if (!zero and bit == 7) f |= Z80_FLAG_S;
+            z80_f = f;
+        },
+        2 => z80SetReg8(reg, v & ~(@as(u8, 1) << bit)), // RES
+        3 => z80SetReg8(reg, v | (@as(u8, 1) << bit)), // SET
+    }
+    return if (reg == 6) (if (grp == 1) @as(u32, 12) else 15) else 8;
+}
+
+fn z80StepEd() u32 {
+    const op = z80Fetch8();
+    switch (op) {
+        // ADC HL, rr / SBC HL, rr
+        0x4A, 0x5A, 0x6A, 0x7A => {
+            const rhs = z80GetRP(@truncate((op >> 4) & 3));
+            const lhs = z80GetHL();
+            const cin: u32 = if ((z80_f & Z80_FLAG_C) != 0) 1 else 0;
+            const sum: u32 = @as(u32, lhs) + @as(u32, rhs) + cin;
+            const res: u16 = @truncate(sum);
+            var f: u8 = 0;
+            if (res == 0) f |= Z80_FLAG_Z;
+            if ((res & 0x8000) != 0) f |= Z80_FLAG_S;
+            if (sum > 0xFFFF) f |= Z80_FLAG_C;
+            if (((lhs & 0x0FFF) + (rhs & 0x0FFF) + @as(u16, @truncate(cin))) > 0x0FFF) f |= Z80_FLAG_H;
+            if (((~(lhs ^ rhs) & (lhs ^ res)) & 0x8000) != 0) f |= Z80_FLAG_PV;
+            z80SetHL(res);
+            z80_f = f;
+            return 15;
+        },
+        0x42, 0x52, 0x62, 0x72 => {
+            const rhs = z80GetRP(@truncate((op >> 4) & 3));
+            const lhs = z80GetHL();
+            const cin: u32 = if ((z80_f & Z80_FLAG_C) != 0) 1 else 0;
+            const diff: u32 = @as(u32, lhs) -% @as(u32, rhs) -% cin;
+            const res: u16 = @truncate(diff);
+            var f: u8 = Z80_FLAG_N;
+            if (res == 0) f |= Z80_FLAG_Z;
+            if ((res & 0x8000) != 0) f |= Z80_FLAG_S;
+            if (@as(u32, lhs) < @as(u32, rhs) + cin) f |= Z80_FLAG_C;
+            if ((lhs & 0x0FFF) < (rhs & 0x0FFF) + @as(u16, @truncate(cin))) f |= Z80_FLAG_H;
+            if ((((lhs ^ rhs) & (lhs ^ res)) & 0x8000) != 0) f |= Z80_FLAG_PV;
+            z80SetHL(res);
+            z80_f = f;
+            return 15;
+        },
+        // LD (nn), rr / LD rr, (nn)
+        0x43, 0x53, 0x63, 0x73 => {
+            const addr = z80Fetch16();
+            z80Write16(addr, z80GetRP(@truncate((op >> 4) & 3)));
+            return 20;
+        },
+        0x4B, 0x5B, 0x6B, 0x7B => {
+            const addr = z80Fetch16();
+            z80SetRP(@truncate((op >> 4) & 3), z80Read16(addr));
+            return 20;
+        },
+        // NEG
+        0x44, 0x4C, 0x54, 0x5C, 0x64, 0x6C, 0x74, 0x7C => {
+            const old = z80_a;
+            z80_a = 0;
+            z80Alu8(2, old);
+            return 8;
+        },
+        // RETN / RETI
+        0x45, 0x55, 0x5D, 0x65, 0x6D, 0x75, 0x7D => {
+            z80_iff1 = z80_iff2;
+            z80_pc = z80Pop16();
+            return 14;
+        },
+        0x4D => {
+            z80_iff1 = z80_iff2;
+            z80_pc = z80Pop16();
+            return 14;
+        },
+        // IM 0 / 1 / 2
+        0x46, 0x4E, 0x66, 0x6E => { z80_im = 0; return 8; },
+        0x56, 0x76 => { z80_im = 1; return 8; },
+        0x5E, 0x7E => { z80_im = 2; return 8; },
+        // LD I/R, A & LD A, I/R
+        0x47 => { z80_i = z80_a; return 9; },
+        0x4F => { z80_r = z80_a; return 9; },
+        0x57, 0x5F => {
+            z80_a = if (op == 0x57) z80_i else z80_r;
+            var f: u8 = z80_f & Z80_FLAG_C;
+            if (z80_a == 0) f |= Z80_FLAG_Z;
+            if ((z80_a & 0x80) != 0) f |= Z80_FLAG_S;
+            if (z80_iff2) f |= Z80_FLAG_PV;
+            z80_f = f;
+            return 9;
+        },
+        // RRD / RLD
+        0x67 => {
+            const hl = z80GetHL();
+            const m = z80Read(hl);
+            const a_lo = z80_a & 0x0F;
+            z80_a = (z80_a & 0xF0) | (m & 0x0F);
+            z80Write(hl, (a_lo << 4) | (m >> 4));
+            var f: u8 = z80_f & Z80_FLAG_C;
+            if (z80_a == 0) f |= Z80_FLAG_Z;
+            if ((z80_a & 0x80) != 0) f |= Z80_FLAG_S;
+            if (z80Parity(z80_a)) f |= Z80_FLAG_PV;
+            z80_f = f;
+            return 18;
+        },
+        0x6F => {
+            const hl = z80GetHL();
+            const m = z80Read(hl);
+            const a_lo = z80_a & 0x0F;
+            z80_a = (z80_a & 0xF0) | (m >> 4);
+            z80Write(hl, (m << 4) | a_lo);
+            var f: u8 = z80_f & Z80_FLAG_C;
+            if (z80_a == 0) f |= Z80_FLAG_Z;
+            if ((z80_a & 0x80) != 0) f |= Z80_FLAG_S;
+            if (z80Parity(z80_a)) f |= Z80_FLAG_PV;
+            z80_f = f;
+            return 18;
+        },
+        // Block transfers: LDI, LDD, LDIR, LDDR
+        0xA0, 0xA8, 0xB0, 0xB8 => {
+            const hl = z80GetHL();
+            const de = z80GetDE();
+            z80Write(de, z80Read(hl));
+            const dec = (op & 0x08) != 0;
+            z80SetHL(if (dec) hl -% 1 else hl +% 1);
+            z80SetDE(if (dec) de -% 1 else de +% 1);
+            const bc = z80GetBC() -% 1;
+            z80SetBC(bc);
+            var f: u8 = z80_f & (Z80_FLAG_S | Z80_FLAG_Z | Z80_FLAG_C);
+            if (bc != 0) f |= Z80_FLAG_PV;
+            z80_f = f;
+            if ((op & 0x10) != 0 and bc != 0) {
+                z80_pc -%= 2;
+                return 21;
+            }
+            return 16;
+        },
+        // Block compares: CPI, CPD, CPIR, CPDR
+        0xA1, 0xA9, 0xB1, 0xB9 => {
+            const hl = z80GetHL();
+            const m = z80Read(hl);
+            const r = z80_a -% m;
+            const dec = (op & 0x08) != 0;
+            z80SetHL(if (dec) hl -% 1 else hl +% 1);
+            const bc = z80GetBC() -% 1;
+            z80SetBC(bc);
+            var f: u8 = (z80_f & Z80_FLAG_C) | Z80_FLAG_N;
+            if (r == 0) f |= Z80_FLAG_Z;
+            if ((r & 0x80) != 0) f |= Z80_FLAG_S;
+            if ((z80_a & 0x0F) < (m & 0x0F)) f |= Z80_FLAG_H;
+            if (bc != 0) f |= Z80_FLAG_PV;
+            z80_f = f;
+            if ((op & 0x10) != 0 and bc != 0 and r != 0) {
+                z80_pc -%= 2;
+                return 21;
+            }
+            return 16;
+        },
+        else => return 8,
+    }
+}
+
+fn z80StepIndexed(idx: *u16) u32 {
+    const op = z80Fetch8();
+    const calcAddr = struct {
+        fn call(base: u16) u16 {
+            const d: i8 = @bitCast(z80Fetch8());
+            const sum: i32 = @as(i32, base) + @as(i32, d);
+            return @truncate(@as(u32, @bitCast(sum)));
+        }
+    }.call;
+
+    switch (op) {
+        0x09 => { idx.* = z80Add16(idx.*, z80GetBC()); return 15; },
+        0x19 => { idx.* = z80Add16(idx.*, z80GetDE()); return 15; },
+        0x29 => { idx.* = z80Add16(idx.*, idx.*); return 15; },
+        0x39 => { idx.* = z80Add16(idx.*, z80_sp); return 15; },
+        0x21 => { idx.* = z80Fetch16(); return 14; },
+        0x22 => { z80Write16(z80Fetch16(), idx.*); return 20; },
+        0x23 => { idx.* +%= 1; return 10; },
+        0x24 => {
+            const hi = z80Inc8(@truncate(idx.* >> 8));
+            idx.* = (@as(u16, hi) << 8) | (idx.* & 0xFF);
+            return 8;
+        },
+        0x25 => {
+            const hi = z80Dec8(@truncate(idx.* >> 8));
+            idx.* = (@as(u16, hi) << 8) | (idx.* & 0xFF);
+            return 8;
+        },
+        0x26 => {
+            const hi = z80Fetch8();
+            idx.* = (@as(u16, hi) << 8) | (idx.* & 0xFF);
+            return 11;
+        },
+        0x2A => { idx.* = z80Read16(z80Fetch16()); return 20; },
+        0x2B => { idx.* -%= 1; return 10; },
+        0x2C => {
+            const lo = z80Inc8(@truncate(idx.*));
+            idx.* = (idx.* & 0xFF00) | @as(u16, lo);
+            return 8;
+        },
+        0x2D => {
+            const lo = z80Dec8(@truncate(idx.*));
+            idx.* = (idx.* & 0xFF00) | @as(u16, lo);
+            return 8;
+        },
+        0x2E => {
+            const lo = z80Fetch8();
+            idx.* = (idx.* & 0xFF00) | @as(u16, lo);
+            return 11;
+        },
+        0x34 => {
+            const a = calcAddr(idx.*);
+            z80Write(a, z80Inc8(z80Read(a)));
+            return 23;
+        },
+        0x35 => {
+            const a = calcAddr(idx.*);
+            z80Write(a, z80Dec8(z80Read(a)));
+            return 23;
+        },
+        0x36 => {
+            const a = calcAddr(idx.*);
+            const imm = z80Fetch8();
+            z80Write(a, imm);
+            return 19;
+        },
+        0x46, 0x4E, 0x56, 0x5E, 0x66, 0x6E, 0x7E => {
+            const dst: u3 = @truncate((op >> 3) & 7);
+            z80SetReg8(dst, z80Read(calcAddr(idx.*)));
+            return 19;
+        },
+        0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x77 => {
+            const src: u3 = @truncate(op & 7);
+            z80Write(calcAddr(idx.*), z80GetReg8(src));
+            return 19;
+        },
+        0x86, 0x8E, 0x96, 0x9E, 0xA6, 0xAE, 0xB6, 0xBE => {
+            z80Alu8(@truncate((op >> 3) & 7), z80Read(calcAddr(idx.*)));
+            return 19;
+        },
+        0xCB => {
+            // DDCB/FDCB: displacement comes BEFORE opcode!
+            const a = calcAddr(idx.*);
+            const cb_op = z80Fetch8();
+            const grp: u2 = @truncate(cb_op >> 6);
+            const bit: u3 = @truncate((cb_op >> 3) & 7);
+            const dst: u3 = @truncate(cb_op & 7);
+            const v = z80Read(a);
+            switch (grp) {
+                0 => {
+                    const r = z80CbShift(bit, v);
+                    z80Write(a, r);
+                    if (dst != 6) z80SetReg8(dst, r);
+                    return 23;
+                },
+                1 => {
+                    const zero = (v & (@as(u8, 1) << bit)) == 0;
+                    var f: u8 = (z80_f & Z80_FLAG_C) | Z80_FLAG_H;
+                    if (zero) f |= (Z80_FLAG_Z | Z80_FLAG_PV);
+                    if (!zero and bit == 7) f |= Z80_FLAG_S;
+                    z80_f = f;
+                    return 20;
+                },
+                2 => {
+                    const r = v & ~(@as(u8, 1) << bit);
+                    z80Write(a, r);
+                    if (dst != 6) z80SetReg8(dst, r);
+                    return 23;
+                },
+                3 => {
+                    const r = v | (@as(u8, 1) << bit);
+                    z80Write(a, r);
+                    if (dst != 6) z80SetReg8(dst, r);
+                    return 23;
+                },
+            }
+        },
+        0xE1 => { idx.* = z80Pop16(); return 14; },
+        0xE3 => {
+            const top = z80Read16(z80_sp);
+            z80Write16(z80_sp, idx.*);
+            idx.* = top;
+            return 23;
+        },
+        0xE5 => { z80Push16(idx.*); return 15; },
+        0xE9 => { z80_pc = idx.*; return 8; },
+        0xF9 => { z80_sp = idx.*; return 10; },
+        else => return 8,
+    }
+}
+
+fn z80StepOne() u32 {
+    if (z80_ei_delay) {
+        z80_ei_delay = false;
+    } else if (z80_irq_pending and z80_iff1) {
+        z80_halted = false;
+        z80_iff1 = false;
+        z80_iff2 = false;
+        z80_irq_pending = false;
+        z80Push16(z80_pc);
+        if (z80_im == 2) {
+            const vec_addr = (@as(u16, z80_i) << 8) | 0xFF;
+            z80_pc = z80Read16(vec_addr);
+        } else {
+            z80_pc = 0x0038;
+        }
+        return 13;
+    }
+
+    if (z80_halted) {
+        return 4;
+    }
+
+    z80_r = (z80_r & 0x80) | ((z80_r +% 1) & 0x7F);
+    const op = z80Fetch8();
+
+    // 0x40..0x7F: LD r, r' and HALT
+    if (op >= 0x40 and op <= 0x7F) {
+        if (op == 0x76) {
+            z80_halted = true;
+            return 4;
+        }
+        const dst: u3 = @truncate((op >> 3) & 7);
+        const src: u3 = @truncate(op & 7);
+        z80SetReg8(dst, z80GetReg8(src));
+        return if (dst == 6 or src == 6) 7 else 4;
+    }
+
+    // 0x80..0xBF: ALU A, r
+    if (op >= 0x80 and op <= 0xBF) {
+        const alu: u3 = @truncate((op >> 3) & 7);
+        const src: u3 = @truncate(op & 7);
+        z80Alu8(alu, z80GetReg8(src));
+        return if (src == 6) 7 else 4;
+    }
+
+    switch (op) {
+        0x00 => return 4, // NOP
+        0x01, 0x11, 0x21, 0x31 => { // LD rr, nn
+            z80SetRP(@truncate((op >> 4) & 3), z80Fetch16());
+            return 10;
+        },
+        0x02 => { z80Write(z80GetBC(), z80_a); return 7; },
+        0x12 => { z80Write(z80GetDE(), z80_a); return 7; },
+        0x22 => { z80Write16(z80Fetch16(), z80GetHL()); return 16; },
+        0x32 => { z80Write(z80Fetch16(), z80_a); return 13; },
+        0x0A => { z80_a = z80Read(z80GetBC()); return 7; },
+        0x1A => { z80_a = z80Read(z80GetDE()); return 7; },
+        0x2A => { z80SetHL(z80Read16(z80Fetch16())); return 16; },
+        0x3A => { z80_a = z80Read(z80Fetch16()); return 13; },
+        0x03, 0x13, 0x23, 0x33 => { // INC rr
+            const p: u2 = @truncate((op >> 4) & 3);
+            z80SetRP(p, z80GetRP(p) +% 1);
+            return 6;
+        },
+        0x0B, 0x1B, 0x2B, 0x3B => { // DEC rr
+            const p: u2 = @truncate((op >> 4) & 3);
+            z80SetRP(p, z80GetRP(p) -% 1);
+            return 6;
+        },
+        0x09, 0x19, 0x29, 0x39 => { // ADD HL, rr
+            const p: u2 = @truncate((op >> 4) & 3);
+            z80SetHL(z80Add16(z80GetHL(), z80GetRP(p)));
+            return 11;
+        },
+        0x04, 0x0C, 0x14, 0x1C, 0x24, 0x2C, 0x34, 0x3C => { // INC r
+            const r: u3 = @truncate((op >> 3) & 7);
+            z80SetReg8(r, z80Inc8(z80GetReg8(r)));
+            return if (r == 6) 11 else 4;
+        },
+        0x05, 0x0D, 0x15, 0x1D, 0x25, 0x2D, 0x35, 0x3D => { // DEC r
+            const r: u3 = @truncate((op >> 3) & 7);
+            z80SetReg8(r, z80Dec8(z80GetReg8(r)));
+            return if (r == 6) 11 else 4;
+        },
+        0x06, 0x0E, 0x16, 0x1E, 0x26, 0x2E, 0x36, 0x3E => { // LD r, n
+            const r: u3 = @truncate((op >> 3) & 7);
+            z80SetReg8(r, z80Fetch8());
+            return if (r == 6) 10 else 7;
+        },
+        0x07 => { // RLCA
+            const c = (z80_a & 0x80) != 0;
+            z80_a = (z80_a << 1) | @as(u8, @intFromBool(c));
+            z80_f = (z80_f & (Z80_FLAG_S | Z80_FLAG_Z | Z80_FLAG_PV)) | @as(u8, @intFromBool(c));
+            return 4;
+        },
+        0x0F => { // RRCA
+            const c = (z80_a & 0x01) != 0;
+            z80_a = (z80_a >> 1) | (if (c) @as(u8, 0x80) else 0);
+            z80_f = (z80_f & (Z80_FLAG_S | Z80_FLAG_Z | Z80_FLAG_PV)) | @as(u8, @intFromBool(c));
+            return 4;
+        },
+        0x17 => { // RLA
+            const c = (z80_a & 0x80) != 0;
+            z80_a = (z80_a << 1) | (z80_f & Z80_FLAG_C);
+            z80_f = (z80_f & (Z80_FLAG_S | Z80_FLAG_Z | Z80_FLAG_PV)) | @as(u8, @intFromBool(c));
+            return 4;
+        },
+        0x1F => { // RRA
+            const c = (z80_a & 0x01) != 0;
+            z80_a = (z80_a >> 1) | (if ((z80_f & Z80_FLAG_C) != 0) @as(u8, 0x80) else 0);
+            z80_f = (z80_f & (Z80_FLAG_S | Z80_FLAG_Z | Z80_FLAG_PV)) | @as(u8, @intFromBool(c));
+            return 4;
+        },
+        0x08 => { // EX AF, AF'
+            const ta = z80_a;
+            const tf = z80_f;
+            z80_a = z80_a2;
+            z80_f = z80_f2;
+            z80_a2 = ta;
+            z80_f2 = tf;
+            return 4;
+        },
+        0x10 => { // DJNZ e
+            const rel: i8 = @bitCast(z80Fetch8());
+            z80_b -%= 1;
+            if (z80_b != 0) {
+                const next: i32 = @as(i32, z80_pc) + @as(i32, rel);
+                z80_pc = @truncate(@as(u32, @bitCast(next)));
+                return 13;
+            }
+            return 8;
+        },
+        0x18 => { // JR e
+            const rel: i8 = @bitCast(z80Fetch8());
+            const next: i32 = @as(i32, z80_pc) + @as(i32, rel);
+            z80_pc = @truncate(@as(u32, @bitCast(next)));
+            return 12;
+        },
+        0x20, 0x28, 0x30, 0x38 => { // JR cc, e
+            const rel: i8 = @bitCast(z80Fetch8());
+            if (z80Cond(@truncate((op >> 3) & 3))) {
+                const next: i32 = @as(i32, z80_pc) + @as(i32, rel);
+                z80_pc = @truncate(@as(u32, @bitCast(next)));
+                return 12;
+            }
+            return 7;
+        },
+        0x27 => { // DAA
+            var corr: u8 = 0;
+            var new_c = (z80_f & Z80_FLAG_C) != 0;
+            if ((z80_f & Z80_FLAG_H) != 0 or (z80_a & 0x0F) > 9) corr |= 0x06;
+            if (new_c or z80_a > 0x99) {
+                corr |= 0x60;
+                new_c = true;
+            }
+            if ((z80_f & Z80_FLAG_N) != 0) {
+                z80_a -%= corr;
+            } else {
+                z80_a +%= corr;
+            }
+            var f: u8 = (z80_f & Z80_FLAG_N) | @as(u8, @intFromBool(new_c));
+            if (z80_a == 0) f |= Z80_FLAG_Z;
+            if ((z80_a & 0x80) != 0) f |= Z80_FLAG_S;
+            if (z80Parity(z80_a)) f |= Z80_FLAG_PV;
+            z80_f = f;
+            return 4;
+        },
+        0x2F => { // CPL
+            z80_a = ~z80_a;
+            z80_f |= (Z80_FLAG_H | Z80_FLAG_N);
+            return 4;
+        },
+        0x37 => { // SCF
+            z80_f = (z80_f & (Z80_FLAG_S | Z80_FLAG_Z | Z80_FLAG_PV)) | Z80_FLAG_C;
+            return 4;
+        },
+        0x3F => { // CCF
+            const old_c = (z80_f & Z80_FLAG_C) != 0;
+            z80_f = (z80_f & (Z80_FLAG_S | Z80_FLAG_Z | Z80_FLAG_PV)) |
+                (if (old_c) Z80_FLAG_H else Z80_FLAG_C);
+            return 4;
+        },
+        // Conditional RET
+        0xC0, 0xC8, 0xD0, 0xD8, 0xE0, 0xE8, 0xF0, 0xF8 => {
+            if (z80Cond(@truncate((op >> 3) & 7))) {
+                z80_pc = z80Pop16();
+                return 11;
+            }
+            return 5;
+        },
+        // POP qq
+        0xC1 => { z80SetBC(z80Pop16()); return 10; },
+        0xD1 => { z80SetDE(z80Pop16()); return 10; },
+        0xE1 => { z80SetHL(z80Pop16()); return 10; },
+        0xF1 => {
+            const af = z80Pop16();
+            z80_a = @truncate(af >> 8);
+            z80_f = @truncate(af);
+            return 10;
+        },
+        // PUSH qq
+        0xC5 => { z80Push16(z80GetBC()); return 11; },
+        0xD5 => { z80Push16(z80GetDE()); return 11; },
+        0xE5 => { z80Push16(z80GetHL()); return 11; },
+        0xF5 => { z80Push16((@as(u16, z80_a) << 8) | @as(u16, z80_f)); return 11; },
+        // Conditional JP
+        0xC2, 0xCA, 0xD2, 0xDA, 0xE2, 0xEA, 0xF2, 0xFA => {
+            const target = z80Fetch16();
+            if (z80Cond(@truncate((op >> 3) & 7))) {
+                z80_pc = target;
+            }
+            return 10;
+        },
+        0xC3 => { z80_pc = z80Fetch16(); return 10; }, // JP nn
+        // Conditional CALL
+        0xC4, 0xCC, 0xD4, 0xDC, 0xE4, 0xEC, 0xF4, 0xFC => {
+            const target = z80Fetch16();
+            if (z80Cond(@truncate((op >> 3) & 7))) {
+                z80Push16(z80_pc);
+                z80_pc = target;
+                return 17;
+            }
+            return 10;
+        },
+        0xCD => { // CALL nn
+            const target = z80Fetch16();
+            z80Push16(z80_pc);
+            z80_pc = target;
+            return 17;
+        },
+        // ALU A, n
+        0xC6, 0xCE, 0xD6, 0xDE, 0xE6, 0xEE, 0xF6, 0xFE => {
+            z80Alu8(@truncate((op >> 3) & 7), z80Fetch8());
+            return 7;
+        },
+        // RST p
+        0xC7, 0xCF, 0xD7, 0xDF, 0xE7, 0xEF, 0xF7, 0xFF => {
+            z80Push16(z80_pc);
+            z80_pc = @as(u16, op & 0x38);
+            return 11;
+        },
+        0xC9 => { z80_pc = z80Pop16(); return 10; }, // RET
+        0xCB => return z80StepCb(),
+        0xD3 => { _ = z80Fetch8(); return 11; }, // OUT (n), A (unused on Genesis)
+        0xDB => { _ = z80Fetch8(); z80_a = 0xFF; return 11; }, // IN A, (n)
+        0xD9 => { // EXX
+            var t = z80_b; z80_b = z80_b2; z80_b2 = t;
+            t = z80_c; z80_c = z80_c2; z80_c2 = t;
+            t = z80_d; z80_d = z80_d2; z80_d2 = t;
+            t = z80_e; z80_e = z80_e2; z80_e2 = t;
+            t = z80_h; z80_h = z80_h2; z80_h2 = t;
+            t = z80_l; z80_l = z80_l2; z80_l2 = t;
+            return 4;
+        },
+        0xDD => return z80StepIndexed(&z80_ix),
+        0xE3 => { // EX (SP), HL
+            const top = z80Read16(z80_sp);
+            z80Write16(z80_sp, z80GetHL());
+            z80SetHL(top);
+            return 19;
+        },
+        0xE9 => { z80_pc = z80GetHL(); return 4; }, // JP (HL)
+        0xEB => { // EX DE, HL
+            const de = z80GetDE();
+            z80SetDE(z80GetHL());
+            z80SetHL(de);
+            return 4;
+        },
+        0xED => return z80StepEd(),
+        0xF3 => { z80_iff1 = false; z80_iff2 = false; return 4; }, // DI
+        0xF9 => { z80_sp = z80GetHL(); return 6; }, // LD SP, HL
+        0xFB => { z80_iff1 = true; z80_iff2 = true; z80_ei_delay = true; return 4; }, // EI
+        0xFD => return z80StepIndexed(&z80_iy),
+        else => return 4,
+    }
+}
+
+fn z80StepForM68kCycles(m68k_cyc: u32) void {
+    // Z80 executes only when bus is NOT requested by 68K and reset is released
+    if (z80_busreq != 0 or z80_reset_reg == 0) return;
+    // Clock ratio: ~3.58 MHz Z80 vs ~7.67 MHz 68K -> 7 / 15 (~228 Z80 cyc / 488 68K cyc scanline)
+    z80_cyc_accum += @as(i32, @intCast(m68k_cyc)) * 7;
+    var guard: u32 = 0;
+    while (z80_cyc_accum >= 15 and guard < 4096) : (guard += 1) {
+        const zc = z80StepOne();
+        z80_cyc_accum -= @as(i32, @intCast(zc)) * 15;
+    }
+}
+
 // ---------- Joypad 1 Read ----------
 
 fn readJoypad1() u8 {
@@ -827,7 +2045,7 @@ fn readBus8(raw_addr: u32) u8 {
     if (addr >= 0xE00000) {
         return ram[@intCast(addr & 0xFFFF)];
     }
-    if (addr >= 0xA00000 and addr < 0xA02000) {
+    if (addr >= 0xA00000 and addr < 0xA04000) {
         return z80_ram[@intCast(addr & 0x1FFF)];
     }
     if (addr >= 0xA04000 and addr < 0xA06000) {
@@ -843,8 +2061,15 @@ fn readBus8(raw_addr: u32) u8 {
             else => 0x00,
         };
     }
-    if (addr >= 0xA11100 and addr < 0xA11300) {
-        return 0x00; // Z80 bus granted
+    if (addr >= 0xA11100 and addr < 0xA11200) {
+        if ((addr & 1) == 0) {
+            // Bit 0 == 0 when 68K owns Z80 bus (busreq asserted & reset released)
+            return if (z80_busreq != 0 and z80_reset_reg != 0) 0x00 else 0x01;
+        }
+        return 0x00;
+    }
+    if (addr >= 0xA11200 and addr < 0xA11300) {
+        return if ((addr & 1) == 0) (z80_reset_reg & 1) else 0x00;
     }
     if (addr >= 0xC00000 and addr < 0xC00100) {
         const port = addr & 0x1F;
@@ -901,7 +2126,7 @@ fn writeBus8(raw_addr: u32, val: u8) void {
         ram[@intCast(addr & 0xFFFF)] = val;
         return;
     }
-    if (addr >= 0xA00000 and addr < 0xA02000) {
+    if (addr >= 0xA00000 and addr < 0xA04000) {
         z80_ram[@intCast(addr & 0x1FFF)] = val;
         return;
     }
@@ -924,11 +2149,19 @@ fn writeBus8(raw_addr: u32, val: u8) void {
         return;
     }
     if (addr >= 0xA11100 and addr < 0xA11200) {
-        z80_busreq = val & 1;
+        if ((addr & 1) == 0) {
+            z80_busreq = val & 1;
+        }
         return;
     }
     if (addr >= 0xA11200 and addr < 0xA11300) {
-        z80_reset_reg = val & 1;
+        if ((addr & 1) == 0) {
+            const next = val & 1;
+            if (next == 0) {
+                z80ResetCpu();
+            }
+            z80_reset_reg = next;
+        }
         return;
     }
     if (addr >= 0xC00000 and addr < 0xC00100) {
@@ -1266,9 +2499,11 @@ fn advanceCycles(c: u32) void {
         if (prev_line < ACTIVE_LINES and scanline >= ACTIVE_LINES) {
             vblank_flag = true;
             vint_pending = true;
+            z80_irq_pending = true;
             checkVBlankIrq();
         }
     }
+    z80StepForM68kCycles(c);
 }
 
 // ---------- 68000 Instruction Execution ----------
@@ -1955,12 +3190,14 @@ fn resetInternal() void {
     @memset(&cram, 0);
     @memset(&vsram, 0);
     @memset(&vdp_regs, 0);
+    vdp_regs[12] = 0x81; // Default H40 320px active display mode
     vdp_regs[15] = 2; // Default auto-increment = 2 bytes
 
     vdp_addr = 0;
     vdp_code = 0;
     vdp_cmd_hi = 0;
     vdp_cmd_pending = false;
+    vdp_dma_fill_pending = false;
     vblank_flag = false;
     vint_pending = false;
 
@@ -1985,6 +3222,7 @@ fn resetInternal() void {
         halted = true;
     }
     audioReset();
+    z80ResetCpu();
     renderFrame();
 }
 
@@ -2124,7 +3362,7 @@ export fn genesis_save_state() u32 {
     off += 4;
     writeLe32(&state_buf, off, @as(u32, sr));
     off += 4;
-    writeLe32(&state_buf, off, @as(u32, @intFromBool(stopped)) | (@as(u32, @intFromBool(halted)) << 1) | (@as(u32, @intFromBool(vdp_cmd_pending)) << 2) | (@as(u32, @intFromBool(vblank_flag)) << 3) | (@as(u32, @intFromBool(vint_pending)) << 4));
+    writeLe32(&state_buf, off, @as(u32, @intFromBool(stopped)) | (@as(u32, @intFromBool(halted)) << 1) | (@as(u32, @intFromBool(vdp_cmd_pending)) << 2) | (@as(u32, @intFromBool(vblank_flag)) << 3) | (@as(u32, @intFromBool(vint_pending)) << 4) | (@as(u32, @intFromBool(vdp_dma_fill_pending)) << 5));
     off += 4;
     writeLe32(&state_buf, off, last_error);
     off += 4;
@@ -2209,6 +3447,30 @@ export fn genesis_save_state() u32 {
         }
     }
 
+    // Extended Z80 Co-Processor State (36 bytes within AUDIO_STATE_LEN)
+    writeLe32(&state_buf, aoff, @as(u32, z80_a) | (@as(u32, z80_f) << 8) | (@as(u32, z80_b) << 16) | (@as(u32, z80_c) << 24));
+    aoff += 4;
+    writeLe32(&state_buf, aoff, @as(u32, z80_d) | (@as(u32, z80_e) << 8) | (@as(u32, z80_h) << 16) | (@as(u32, z80_l) << 24));
+    aoff += 4;
+    writeLe32(&state_buf, aoff, @as(u32, z80_a2) | (@as(u32, z80_f2) << 8) | (@as(u32, z80_b2) << 16) | (@as(u32, z80_c2) << 24));
+    aoff += 4;
+    writeLe32(&state_buf, aoff, @as(u32, z80_d2) | (@as(u32, z80_e2) << 8) | (@as(u32, z80_h2) << 16) | (@as(u32, z80_l2) << 24));
+    aoff += 4;
+    writeLe32(&state_buf, aoff, @as(u32, z80_ix) | (@as(u32, z80_iy) << 16));
+    aoff += 4;
+    writeLe32(&state_buf, aoff, @as(u32, z80_sp) | (@as(u32, z80_pc) << 16));
+    aoff += 4;
+    writeLe32(&state_buf, aoff, @as(u32, z80_i) | (@as(u32, z80_r) << 8) | (@as(u32, z80_im) << 16) | (@as(u32, z80_reset_reg) << 24));
+    aoff += 4;
+    const z80_flags: u32 = @as(u32, @intFromBool(z80_iff1)) |
+        (@as(u32, @intFromBool(z80_iff2)) << 1) |
+        (@as(u32, @intFromBool(z80_halted)) << 2) |
+        (@as(u32, @intFromBool(z80_ei_delay)) << 3) |
+        (@as(u32, @intFromBool(z80_irq_pending)) << 4);
+    writeLe32(&state_buf, aoff, z80_flags | (@as(u32, z80_bank & 0x1FF) << 16));
+    aoff += 4;
+    writeLe32(&state_buf, aoff, @bitCast(z80_cyc_accum));
+
     return @intCast(STATE_LEN);
 }
 
@@ -2256,6 +3518,7 @@ export fn genesis_load_state(len: u32) i32 {
     vdp_cmd_pending = (flags_word & 4) != 0;
     vblank_flag = (flags_word & 8) != 0;
     vint_pending = (flags_word & 16) != 0;
+    vdp_dma_fill_pending = (flags_word & 32) != 0;
     off += 4;
     last_error = readLe32(&state_buf, off);
     off += 4;
@@ -2384,6 +3647,56 @@ export fn genesis_load_state(len: u32) i32 {
             aoff += 4;
         }
     }
+
+    // Restore Extended Z80 Co-Processor State
+    const z0 = readLe32(&state_buf, aoff);
+    aoff += 4;
+    z80_a = @truncate(z0);
+    z80_f = @truncate(z0 >> 8);
+    z80_b = @truncate(z0 >> 16);
+    z80_c = @truncate(z0 >> 24);
+    const z1 = readLe32(&state_buf, aoff);
+    aoff += 4;
+    z80_d = @truncate(z1);
+    z80_e = @truncate(z1 >> 8);
+    z80_h = @truncate(z1 >> 16);
+    z80_l = @truncate(z1 >> 24);
+    const z2 = readLe32(&state_buf, aoff);
+    aoff += 4;
+    z80_a2 = @truncate(z2);
+    z80_f2 = @truncate(z2 >> 8);
+    z80_b2 = @truncate(z2 >> 16);
+    z80_c2 = @truncate(z2 >> 24);
+    const z3 = readLe32(&state_buf, aoff);
+    aoff += 4;
+    z80_d2 = @truncate(z3);
+    z80_e2 = @truncate(z3 >> 8);
+    z80_h2 = @truncate(z3 >> 16);
+    z80_l2 = @truncate(z3 >> 24);
+    const z4 = readLe32(&state_buf, aoff);
+    aoff += 4;
+    z80_ix = @truncate(z4);
+    z80_iy = @truncate(z4 >> 16);
+    const z5 = readLe32(&state_buf, aoff);
+    aoff += 4;
+    z80_sp = @truncate(z5);
+    z80_pc = @truncate(z5 >> 16);
+    const z6 = readLe32(&state_buf, aoff);
+    aoff += 4;
+    z80_i = @truncate(z6);
+    z80_r = @truncate(z6 >> 8);
+    z80_im = @min(@as(u8, @truncate(z6 >> 16)), 2);
+    z80_reset_reg = @truncate((z6 >> 24) & 1);
+    const z7 = readLe32(&state_buf, aoff);
+    aoff += 4;
+    z80_iff1 = (z7 & 1) != 0;
+    z80_iff2 = (z7 & 2) != 0;
+    z80_halted = (z7 & 4) != 0;
+    z80_ei_delay = (z7 & 8) != 0;
+    z80_irq_pending = (z7 & 16) != 0;
+    z80_bank = @truncate((z7 >> 16) & 0x1FF);
+    z80_cyc_accum = @bitCast(readLe32(&state_buf, aoff));
+
     @memset(&audio_pcm, 0);
     audio_frames_ready = 0;
 
