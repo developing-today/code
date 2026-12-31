@@ -79,7 +79,7 @@ fn interest_scope_canonical_roundtrip_and_thin_bounds() -> TestResult {
     trailing.push(0x00);
     assert!(matches!(
         InterestScope::decode_canonical(&trailing),
-        Err(NegotiationError::TrailingBytes)
+        Err(NegotiationError::TrailingBytes(_))
     ));
 
     let rooms = InterestScope::Rooms(vec!["alpha".to_owned(), "beta".to_owned()]);

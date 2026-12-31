@@ -86,7 +86,7 @@ fn answers_and_policy_exclusions_preserve_complete_claim() -> TestResult {
 
     let answer = collector.finish();
     assert!(!answer.is_local_only());
-    assert_eq!(answer.completeness, Completeness::Complete);
+    assert_eq!(answer.completeness, Some(Completeness::Complete));
     assert!(answer.is_complete());
     assert!(!answer.is_partial());
     assert_eq!(answer.unanswered_count(), 0);
@@ -137,7 +137,7 @@ fn late_answers_and_unrecorded_peers_mark_partial_with_timeout() -> TestResult {
     )?;
 
     let answer = collector.finish();
-    assert_eq!(answer.completeness, Completeness::Partial);
+    assert_eq!(answer.completeness, Some(Completeness::Partial));
     assert!(answer.is_partial());
     assert_eq!(answer.results, vec!["ok".to_owned()]);
     assert_eq!(answer.unanswered_count(), 2);

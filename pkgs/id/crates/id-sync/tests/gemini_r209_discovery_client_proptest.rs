@@ -28,7 +28,7 @@ proptest! {
         other in any::<[u8; 32]>(),
     ) {
         let self_host = ClientDiscoveryConfig::fresh_self_host();
-        prop_assert_eq!(self_host, ClientDiscoveryConfig::default());
+        prop_assert_eq!(&self_host, &ClientDiscoveryConfig::default());
         prop_assert!(self_host.is_invite_only());
         prop_assert_eq!(self_host.subscription_count(), 0);
         prop_assert!(!self_host.relay_required);
