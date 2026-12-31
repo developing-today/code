@@ -118,6 +118,7 @@ test("alias/preset constraints are checked and only accepted metadata or a redac
   });
   expect(await authority.authorize(b, MCPX_RESOURCE, "code_pulls", {})).toEqual({
     ok: true,
+    clientId: id,
     alias: "code_pulls",
     tool: "fleet.repo.pulls.list",
     args: { repo: "developing-today/code", limit: 10 },

@@ -326,7 +326,18 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
   {
     workflow: "mcpx-auto-release.yml",
     events: ["push", "workflow_dispatch"],
-    names: [FLEET_HOSTED_MCP_TOKEN_NAME, ID_NAV_SERVICE_TOKEN_NAME, FLEET_HOSTED_SECRETS_TOKEN_NAME],
+    names: [
+      FLEET_HOSTED_MCP_TOKEN_NAME,
+      ID_NAV_SERVICE_TOKEN_NAME,
+      FLEET_HOSTED_SECRETS_TOKEN_NAME,
+      CF_DEPLOY_TOKEN,
+      "atlas.search-worker-gate-token",
+      "atlas.search-openchamber-client-token",
+      "turso.platform-api-token-atlas-search",
+      "turso.fleet-queue-rw-token",
+      "turso.atlas-rw-token",
+      "mcpx.id-key-vault-kek",
+    ],
   },
   {
     workflow: "id-nav-auto-release.yml",
