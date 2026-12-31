@@ -191,14 +191,20 @@ async function detectRelayChainCycle(
   budget: { visits: number; edges: number },
 ): Promise<RelayGraphCheckResult> {
   const enabledRelays = host.transports
-    .filter((t) => t.enabled && (t.kind === "tailscale_relay" || t.kind === "ssh_relay") && t.relay_host_id?.trim())
+    .filter(
+      (t) =>
+        t.enabled &&
+        (t.kind === "tailscale_relay" || t.kind === "ssh_relay") &&
+        typeof t.relay_host_id === "string" &&
+        t.relay_host_id.trim().length > 0,
+    )
     .sort((a, b) => a.priority - b.priority);
 
   const seenTargets = new Set<string>();
   const seenResolvedIds = new Set<string>();
 
   for (const rel of enabledRelays) {
-    const rawTarget = rel.relay_host_id!.trim();
+    const rawTarget = (typeof rel.relay_host_id === "string" ? rel.relay_host_id.trim() : "");
     const targetKey = rawTarget.toLowerCase();
     if (seenTargets.has(targetKey)) continue;
     seenTargets.add(targetKey);

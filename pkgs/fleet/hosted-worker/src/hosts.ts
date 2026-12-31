@@ -357,8 +357,9 @@ function normalizeIncomingCapabilities(
   return out;
 }
 
-function collidesWithHost(h: HostRecord, candidateSlug: string): boolean {
-  const lower = candidateSlug.toLowerCase();
+export function collidesWithHost(h: HostRecord, candidateSlug: string): boolean {
+  const lower = candidateSlug.trim().toLowerCase();
+  if (!lower) return false;
   return (
     h.host_id.toLowerCase() === lower ||
     sanitizeSlug(h.hostname, "") === lower ||
@@ -368,7 +369,8 @@ function collidesWithHost(h: HostRecord, candidateSlug: string): boolean {
 
 /**
  * Deterministic host lookup matching exact host_id first (case-insensitive),
- * then hostname preferring door-managed hosts (client_id == null) and earliest
+ * then hostname preferring door-managed hosts (client_id == null), then the
+ * canonical slug owner (host_id === sanitizeSlug(name)), then earliest
  * created_at so newly registered client hosts can never shadow existing hosts.
  */
 export function selectBestHostMatch(hosts: readonly HostRecord[], name: string): HostRecord | null {
@@ -378,10 +380,14 @@ export function selectBestHostMatch(hosts: readonly HostRecord[], name: string):
   if (exactId) return exactId;
   const byHostname = hosts.filter((h) => h.hostname.trim().toLowerCase() === lower);
   if (byHostname.length === 0) return null;
+  const nameSlug = sanitizeSlug(name, "");
   byHostname.sort((a, b) => {
     const aDoor = a.client_id == null ? 0 : 1;
     const bDoor = b.client_id == null ? 0 : 1;
     if (aDoor !== bDoor) return aDoor - bDoor;
+    const aCanon = nameSlug !== "" && a.host_id.toLowerCase() === nameSlug ? 0 : 1;
+    const bCanon = nameSlug !== "" && b.host_id.toLowerCase() === nameSlug ? 0 : 1;
+    if (aCanon !== bCanon) return aCanon - bCanon;
     return a.created_at.localeCompare(b.created_at) || a.host_id.localeCompare(b.host_id);
   });
   return byHostname[0] ?? null;

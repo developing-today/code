@@ -22,6 +22,7 @@ import type { WatchSpec } from "../host-sessions.ts";
 import {
   DEFAULT_MAX_SESSION_AGE_SEC,
   HOST_PURPOSES,
+  collidesWithHost,
   registerOrCheckinHost,
   sanitizeSlug,
   selectHostFromPool,
@@ -94,8 +95,9 @@ function parseStrictBasicCredentials(authHeader: string): { clientId: string; cl
 }
 
 const SECRET_TRANSPORT_KEY_RE = /(?:^|_)secret(?:_|$)/i;
+const UNSAFE_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
-function sanitizeHostClientTransports(raw: unknown): HostTransport[] | undefined {
+export function sanitizeHostClientTransports(raw: unknown): HostTransport[] | undefined {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw)) {
     throw new FailClosed(400, "invalid_body", "transports must be an array");
@@ -106,6 +108,7 @@ function sanitizeHostClientTransports(raw: unknown): HostTransport[] | undefined
     const cleaned: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(item as Record<string, unknown>)) {
       if (
+        UNSAFE_PROTO_KEYS.has(key) ||
         key === "bearer_secret" ||
         key === "access_client_id_secret" ||
         key === "access_client_secret_secret" ||
@@ -115,22 +118,32 @@ function sanitizeHostClientTransports(raw: unknown): HostTransport[] | undefined
       ) {
         continue;
       }
-      cleaned[key] = value;
+      Object.defineProperty(cleaned, key, {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
     }
     sanitized.push(cleaned as unknown as HostTransport);
   }
   return sanitized;
 }
 
-function stripClientSecretDeep(value: unknown, depth = 0): unknown {
+export function stripClientSecretDeep(value: unknown, depth = 0): unknown {
   if (depth > 16 || value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) {
     return value.map((item) => stripClientSecretDeep(item, depth + 1));
   }
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (k.toLowerCase() === "client_secret") continue;
-    out[k] = stripClientSecretDeep(v, depth + 1);
+    if (UNSAFE_PROTO_KEYS.has(k) || k.toLowerCase() === "client_secret") continue;
+    Object.defineProperty(out, k, {
+      value: stripClientSecretDeep(v, depth + 1),
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
   }
   return out;
 }
@@ -598,27 +611,6 @@ export const routes: RouteDef[] = [
 
       if (auth.mode === "host_client") {
         const explicitTarget = id !== "auto" ? id : bodyHostId || undefined;
-        if (explicitTarget) {
-          const targetSlug = sanitizeSlug(explicitTarget, "host");
-          const allHosts = await store.listHosts();
-          const conflicting = allHosts.find(
-            (h) =>
-              h.client_id !== auth.clientId &&
-              (h.host_id === explicitTarget ||
-                h.host_id === targetSlug ||
-                h.host_id.toLowerCase() === explicitTarget.toLowerCase() ||
-                h.hostname.trim().toLowerCase() === explicitTarget.toLowerCase() ||
-                sanitizeSlug(h.hostname, "") === targetSlug),
-          );
-          if (conflicting) {
-            throw new FailClosed(
-              403,
-              "host_client_mismatch",
-              `host '${explicitTarget}' is owned by a different client`,
-            );
-          }
-        }
-
         const hostname =
           typeof cleanBody.hostname === "string" && cleanBody.hostname.trim()
             ? cleanBody.hostname.trim()
@@ -627,6 +619,73 @@ export const routes: RouteDef[] = [
               : "";
         if (!hostname) {
           throw new FailClosed(400, "invalid_body", "hostname is required for auto checkin");
+        }
+        const rawInstanceId =
+          typeof cleanBody.instance_id === "string" ? cleanBody.instance_id.trim() : "";
+
+        const cleanHostname = sanitizeSlug(hostname, "host");
+        const hostnameLower = hostname.toLowerCase();
+        const hostnameSlug = sanitizeSlug(hostname, "");
+        const allHosts = await store.listHosts();
+
+        let existingByExplicit: HostRecord | undefined;
+        if (explicitTarget) {
+          const targetSlug = sanitizeSlug(explicitTarget, cleanHostname);
+          const targetLower = explicitTarget.toLowerCase();
+          existingByExplicit = allHosts.find(
+            (h) => h.client_id === auth.clientId && h.host_id === targetSlug,
+          );
+          const conflictingTarget = allHosts.find(
+            (h) =>
+              h.client_id !== auth.clientId &&
+              (h.host_id === explicitTarget ||
+                h.host_id === targetSlug ||
+                h.host_id.toLowerCase() === targetLower ||
+                (!existingByExplicit &&
+                  (h.hostname.trim().toLowerCase() === targetLower ||
+                    (targetSlug !== "" && collidesWithHost(h, targetSlug))))),
+          );
+          if (conflictingTarget) {
+            throw new FailClosed(
+              403,
+              "host_client_mismatch",
+              `host '${explicitTarget}' is owned by a different client`,
+            );
+          }
+        }
+
+        const existingByInstance =
+          !explicitTarget && rawInstanceId
+            ? allHosts.find((h) => h.instance_id === rawInstanceId && h.client_id === auth.clientId)
+            : undefined;
+        const existingByAutoId =
+          !explicitTarget && !rawInstanceId
+            ? allHosts.find(
+                (h) => h.host_id === cleanHostname && h.client_id === auth.clientId && !h.instance_id,
+              )
+            : undefined;
+        const existingOwned = existingByExplicit ?? existingByInstance ?? existingByAutoId;
+
+        const foreignHostnameCollision = allHosts.find(
+          (h) =>
+            h.client_id !== auth.clientId &&
+            (h.host_id.toLowerCase() === hostnameLower ||
+              h.hostname.trim().toLowerCase() === hostnameLower ||
+              (hostnameSlug !== "" && collidesWithHost(h, hostnameSlug))),
+        );
+        if (foreignHostnameCollision) {
+          const isRenamingExisting =
+            existingOwned !== undefined &&
+            existingOwned.hostname.trim().toLowerCase() !== hostnameLower;
+          const isNewExplicitWithCollidingHostname =
+            explicitTarget !== undefined && existingOwned === undefined;
+          if (isRenamingExisting || isNewExplicitWithCollidingHostname) {
+            throw new FailClosed(
+              403,
+              "host_client_mismatch",
+              "hostname collides with a host owned by another client or administrator",
+            );
+          }
         }
 
         // NEVER allow host_client callers to bind SECRETS_KV secret references in transports.

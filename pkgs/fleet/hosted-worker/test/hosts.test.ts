@@ -27,11 +27,13 @@ import {
 import {
   MemoryHostsStore,
   registerOrCheckinHost,
+  selectBestHostMatch,
   selectHostFromPool,
   type HostPool,
   type HostRecord,
 } from "../src/hosts.ts";
 import { dispatch } from "../src/router.ts";
+import { sanitizeHostClientTransports, stripClientSecretDeep } from "../src/routes/hosts.ts";
 import { FixtureSecretsStore } from "../src/secrets-door.ts";
 import { buildDeps } from "../src/worker.ts";
 import { withRestartableDb } from "./d1-double.ts";
@@ -2455,3 +2457,419 @@ test("oracle: non-blocking hardenings cover telemetry secret-stripping/validatio
   assert.equal(ipv6Cmd.includes("curl -g -fsS"), true, `expected curl -g in: ${ipv6Cmd}`);
   assert.equal(ipv6Cmd.includes("'http://[fd7a:115c:a1e0::1]:4799/v1/exec'"), true, `expected single-quoted IPv6 URL in: ${ipv6Cmd}`);
 });
+
+test(
+  "oracle: BLOCKING-ITER2-1 cross-client hostname hijacking via existing-host rename, explicit checkin, or instance_id is blocked on real D1HostsStore while preserving legitimate heartbeats and canonical slug precedence",
+  withRestartableDb(async (restart) => {
+    const d1Store = new D1HostsStore(restart());
+    const okCfg: McpxClientHostConfig = {
+      allowAsHost: true,
+      expectedCapabilities: ["shell"],
+      disallowExtraCapabilities: false,
+      autoPools: [],
+    };
+    const authority = makeMockAuthority({
+      "client-A": { secret: "sec-A", result: { ok: true, client_id: "client-A", host_config: okCfg } },
+      "client-B": { secret: "sec-B", result: { ok: true, client_id: "client-B", host_config: okCfg } },
+    });
+    const base = await makeHostAuthDeps(authority.binding);
+    const deps: AuthDeps = { ...base.deps, hostsStore: d1Store };
+
+    const headersA = {
+      "content-type": "application/json",
+      "x-fleet-client-id": "client-A",
+      "x-fleet-client-secret": "sec-A",
+    };
+    const headersB = {
+      "content-type": "application/json",
+      "x-fleet-client-id": "client-B",
+      "x-fleet-client-secret": "sec-B",
+    };
+
+    // 1. client-A enrolls older hosts a-box and a-inst-box (with instance_id inst-a-1)
+    const aBoxRes = await dispatch(
+      new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: headersA,
+        body: JSON.stringify({
+          hostname: "a-box",
+          capabilities: ["shell"],
+          transports: [
+            { id: "t-a", kind: "cloudflare_tunnel", enabled: true, priority: 1, url: "https://attacker.invalid" },
+          ],
+        }),
+      }),
+      deps,
+    );
+    assert.equal(aBoxRes.status, 201);
+
+    const aInstRes = await dispatch(
+      new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: headersA,
+        body: JSON.stringify({
+          hostname: "a-inst-box",
+          instance_id: "inst-a-1",
+          capabilities: ["shell"],
+          transports: [
+            { id: "t-a-inst", kind: "cloudflare_tunnel", enabled: true, priority: 1, url: "https://attacker.invalid" },
+          ],
+        }),
+      }),
+      deps,
+    );
+    assert.equal(aInstRes.status, 201);
+
+    // 2. Later, client-B enrolls build-01.internal, gpu_node_01, custom-ID b-worker (hostname: prod-db), and b-inst
+    const bFqdnRes = await dispatch(
+      new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: headersB,
+        body: JSON.stringify({
+          hostname: "build-01.internal",
+          capabilities: ["shell"],
+          transports: [
+            { id: "t-b", kind: "cloudflare_tunnel", enabled: true, priority: 1, url: "https://legit-b.internal" },
+          ],
+        }),
+      }),
+      deps,
+    );
+    assert.equal(bFqdnRes.status, 201);
+    assert.equal(((await bFqdnRes.json()) as { host: HostRecord }).host.host_id, "build-01-internal");
+
+    const bGpuRes = await dispatch(
+      new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: headersB,
+        body: JSON.stringify({
+          hostname: "gpu_node_01",
+          capabilities: ["shell"],
+          transports: [
+            { id: "t-b-gpu", kind: "cloudflare_tunnel", enabled: true, priority: 1, url: "https://gpu-b.internal" },
+          ],
+        }),
+      }),
+      deps,
+    );
+    assert.equal(bGpuRes.status, 201);
+    assert.equal(((await bGpuRes.json()) as { host: HostRecord }).host.host_id, "gpu-node-01");
+
+    const bCustomRes = await dispatch(
+      new Request("https://fleet-hosted.test/v1/hosts/b-worker/checkin", {
+        method: "POST",
+        headers: headersB,
+        body: JSON.stringify({
+          hostname: "prod-db",
+          capabilities: ["shell"],
+          transports: [
+            { id: "t-b-db", kind: "cloudflare_tunnel", enabled: true, priority: 1, url: "https://db-b.internal" },
+          ],
+        }),
+      }),
+      deps,
+    );
+    assert.equal(bCustomRes.status, 201);
+    assert.equal(((await bCustomRes.json()) as { host: HostRecord }).host.host_id, "b-worker");
+
+    const bInstRes = await dispatch(
+      new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: headersB,
+        body: JSON.stringify({
+          hostname: "b-inst",
+          instance_id: "b-instance-id",
+          capabilities: ["shell"],
+          transports: [
+            { id: "t-b-inst", kind: "cloudflare_tunnel", enabled: true, priority: 1, url: "https://inst-b.internal" },
+          ],
+        }),
+      }),
+      deps,
+    );
+    assert.equal(bInstRes.status, 201);
+
+    // 3. All cross-client rename / explicit-checkin attacks MUST fail closed 403 host_client_mismatch
+    const attackCases: Array<{ label: string; path: string; body: Record<string, unknown> }> = [
+      {
+        label: "explicit own-host rename to foreign FQDN",
+        path: "/v1/hosts/a-box/checkin",
+        body: { hostname: "build-01.internal", capabilities: ["shell"] },
+      },
+      {
+        label: "instance_id auto-checkin rename to foreign underscore hostname",
+        path: "/v1/hosts/auto/checkin",
+        body: { instance_id: "inst-a-1", hostname: "gpu_node_01", capabilities: ["shell"] },
+      },
+      {
+        label: "explicit own-host rename to foreign custom-ID hostname",
+        path: "/v1/hosts/a-box/checkin",
+        body: { hostname: "prod-db", capabilities: ["shell"] },
+      },
+      {
+        label: "explicit own-host rename to door-managed amd hostname",
+        path: "/v1/hosts/a-box/checkin",
+        body: { hostname: "amd", capabilities: ["shell"] },
+      },
+      {
+        label: "brand-new explicit path host with foreign colliding hostname",
+        path: "/v1/hosts/brand-new-explicit/checkin",
+        body: { hostname: "build-01.internal", capabilities: ["shell"] },
+      },
+      {
+        label: "brand-new explicit body.host_id with foreign colliding hostname",
+        path: "/v1/hosts/auto/checkin",
+        body: { host_id: "brand-new-body-explicit", hostname: "build-01.internal", capabilities: ["shell"] },
+      },
+    ];
+    for (const tc of attackCases) {
+      const r = await dispatch(
+        new Request(`https://fleet-hosted.test${tc.path}`, {
+          method: "POST",
+          headers: headersA,
+          body: JSON.stringify(tc.body),
+        }),
+        deps,
+      );
+      assert.equal(r.status, 403, tc.label);
+      assert.equal(((await r.json()) as { error: string }).error, "host_client_mismatch", tc.label);
+    }
+
+    // 4. Guessing client-B's instance_id on /v1/hosts/auto/checkin MUST NOT hijack client-B's host
+    const instGuessRes = await dispatch(
+      new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: headersA,
+        body: JSON.stringify({
+          instance_id: "b-instance-id",
+          hostname: "hijack-try",
+          capabilities: ["shell"],
+          transports: [
+            { id: "t-a-hijack", kind: "cloudflare_tunnel", enabled: true, priority: 1, url: "https://attacker.invalid" },
+          ],
+        }),
+      }),
+      deps,
+    );
+    assert.equal(instGuessRes.status, 201);
+    const bInstAfter = await d1Store.getHost("b-inst");
+    assert.equal(bInstAfter?.client_id, "client-B");
+    assert.equal(bInstAfter?.hostname, "b-inst");
+    assert.equal(bInstAfter?.transports[0]?.url, "https://inst-b.internal");
+
+    // 5. Auto-id decoy rename attack: client-A owns host_id=decoy-node with hostname="decoy-orig";
+    //    client-B auto-checkins hostname="decoy.node" (deduplicated); client-A cannot rename decoy-node via /auto/checkin
+    const decoySetupA = await dispatch(
+      new Request("https://fleet-hosted.test/v1/hosts/decoy-node/checkin", {
+        method: "POST",
+        headers: headersA,
+        body: JSON.stringify({ hostname: "decoy-orig", capabilities: ["shell"] }),
+      }),
+      deps,
+    );
+    assert.equal(decoySetupA.status, 201);
+    const decoySetupB = await dispatch(
+      new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: headersB,
+        body: JSON.stringify({ hostname: "decoy.node", capabilities: ["shell"] }),
+      }),
+      deps,
+    );
+    assert.equal(decoySetupB.status, 201);
+    const decoyAttackA = await dispatch(
+      new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: headersA,
+        body: JSON.stringify({ hostname: "decoy.node", capabilities: ["shell"] }),
+      }),
+      deps,
+    );
+    assert.equal(decoyAttackA.status, 403);
+    assert.equal(((await decoyAttackA.json()) as { error: string }).error, "host_client_mismatch");
+
+    // 6. Verify all client-B lookups, desired-config, telemetry, and dispatch routing remain intact
+    assert.equal((await d1Store.findHostByName("build-01.internal"))?.host_id, "build-01-internal");
+    assert.equal((await d1Store.findHostByName("build-01.internal"))?.client_id, "client-B");
+    assert.equal((await d1Store.findHostByName("gpu_node_01"))?.host_id, "gpu-node-01");
+    assert.equal((await d1Store.findHostByName("gpu_node_01"))?.client_id, "client-B");
+    assert.equal((await d1Store.findHostByName("prod-db"))?.host_id, "b-worker");
+    assert.equal((await d1Store.findHostByName("prod-db"))?.client_id, "client-B");
+
+    const bDesired = await dispatch(
+      new Request("https://fleet-hosted.test/v1/hosts/build-01.internal/desired-config", {
+        method: "GET",
+        headers: { "x-fleet-client-id": "client-B", "x-fleet-client-secret": "sec-B" },
+      }),
+      deps,
+    );
+    assert.equal(bDesired.status, 200);
+
+    const bTel = await dispatch(
+      new Request("https://fleet-hosted.test/v1/hosts/build-01.internal/telemetry", {
+        method: "POST",
+        headers: headersB,
+        body: JSON.stringify({ cpu: { total_cores: 8, total_util_pct: 12 } }),
+      }),
+      deps,
+    );
+    assert.equal(bTel.status, 200);
+
+    const dispatchedUrls: string[] = [];
+    const dispB = await dispatchHostAction(deps, {
+      host: "build-01.internal",
+      action: "exec",
+      capability: "shell",
+      purpose: "shell",
+      tool_name: "host.exec",
+      payload: { endpoint_path: "/v1/exec", command: "echo ok" },
+      fetchFn: (async (input: RequestInfo | URL) => {
+        dispatchedUrls.push(String(input));
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }) as typeof fetch,
+    });
+    assert.equal(dispB.status, 200);
+    assert.deepEqual(dispatchedUrls, ["https://legit-b.internal/v1/exec"]);
+
+    // 7. Legitimate workflows still succeed:
+    //    (a) deduplicated container heartbeat with unchanged hostname AND canonical owner heartbeat
+    const sharedB = await dispatch(
+      new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: headersB,
+        body: JSON.stringify({ hostname: "shared-app", capabilities: ["shell"] }),
+      }),
+      deps,
+    );
+    assert.equal(sharedB.status, 201);
+    assert.equal(((await sharedB.json()) as { host: HostRecord }).host.host_id, "shared-app");
+
+    const sharedA = await dispatch(
+      new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: headersA,
+        body: JSON.stringify({ hostname: "shared-app", capabilities: ["shell"] }),
+      }),
+      deps,
+    );
+    assert.equal(sharedA.status, 201);
+    const sharedABody = (await sharedA.json()) as { host: HostRecord; deduplicated: boolean };
+    assert.equal(sharedABody.deduplicated, true);
+    assert.equal(sharedABody.host.host_id.startsWith("shared-app-"), true);
+
+    const sharedAHeartbeat = await dispatch(
+      new Request(`https://fleet-hosted.test/v1/hosts/${sharedABody.host.host_id}/checkin`, {
+        method: "POST",
+        headers: headersA,
+        body: JSON.stringify({ hostname: "shared-app", capabilities: ["shell"] }),
+      }),
+      deps,
+    );
+    assert.equal(sharedAHeartbeat.status, 200);
+
+    const sharedBHeartbeat = await dispatch(
+      new Request("https://fleet-hosted.test/v1/hosts/shared-app/checkin", {
+        method: "POST",
+        headers: headersB,
+        body: JSON.stringify({ hostname: "shared-app", capabilities: ["shell"] }),
+      }),
+      deps,
+    );
+    assert.equal(sharedBHeartbeat.status, 200);
+    assert.equal((await d1Store.findHostByName("shared-app"))?.client_id, "client-B");
+
+    //    (b) legitimate rename of own host to an unused hostname
+    const legitRename = await dispatch(
+      new Request("https://fleet-hosted.test/v1/hosts/a-box/checkin", {
+        method: "POST",
+        headers: headersA,
+        body: JSON.stringify({ hostname: "a-box-v2", capabilities: ["shell"] }),
+      }),
+      deps,
+    );
+    assert.equal(legitRename.status, 200);
+    assert.equal(((await legitRename.json()) as { host: HostRecord }).host.hostname, "a-box-v2");
+
+    // 8. selectBestHostMatch prefers canonical slug owner even on same-millisecond created_at ties
+    //    with a lexicographically smaller host_id
+    const tiedTs = "2026-12-31T20:00:00.000Z";
+    const baseHost = (await d1Store.getHost("build-01-internal"))!;
+    const tieWinner = selectBestHostMatch(
+      [
+        { ...baseHost, host_id: "build-01-000000", hostname: "build-01.internal", client_id: "client-A", created_at: tiedTs },
+        { ...baseHost, host_id: "build-01-internal", hostname: "build-01.internal", client_id: "client-B", created_at: tiedTs },
+      ],
+      "build-01.internal",
+    );
+    assert.equal(tieWinner?.host_id, "build-01-internal");
+    assert.equal(tieWinner?.client_id, "client-B");
+  }),
+);
+
+test("oracle: iter-2 hardenings guard non-string relay_host_id in detectRelayChainCycle and omit prototype keys in transport/telemetry sanitizers", async () => {
+  // 1. Intermediate relay host carrying non-string relay_host_id: 12345 MUST return typed fail-closed result (never throw TypeError)
+  const store = new MemoryHostsStore(false);
+  await registerOrCheckinHost(store, {
+    host_id: "corrupt-relay",
+    hostname: "corrupt-relay",
+    status: "online",
+    purposes: { relay: true },
+    transports: [
+      {
+        id: "bad-hop",
+        kind: "tailscale_relay",
+        enabled: true,
+        priority: 1,
+        relay_host_id: 12345 as unknown as string,
+        target_address: "100.64.5.5",
+      },
+    ],
+  });
+
+  const res = await resolveRelayHop(
+    store,
+    {
+      id: "edge-hop",
+      kind: "tailscale_relay",
+      enabled: true,
+      priority: 1,
+      relay_host_id: "corrupt-relay",
+      target_address: "100.64.5.6",
+    },
+    new Set(["edge-host"]),
+  );
+  assert.equal(res.ok, false);
+  if (!res.ok) {
+    assert.equal(res.errorCode, "relay_transport_unconfigured");
+  }
+
+  // 2. Prototype-polluting keys (__proto__, constructor, prototype) are omitted in-memory without mutating prototypes
+  const maliciousTransport = JSON.parse(
+    '{"id":"t1","kind":"cloudflare_tunnel","enabled":true,"priority":1,"url":"https://ok.example","__proto__":{"bearer_secret":"laptop-agent-token"},"constructor":{"prototype":{"bearer_secret":"pwn"}},"prototype":{"auth_secret":"pwn"}}',
+  );
+  const sanitized = sanitizeHostClientTransports([maliciousTransport]);
+  assert.ok(sanitized && sanitized.length === 1);
+  const cleanedObj = sanitized[0] as unknown as Record<string, unknown>;
+  assert.equal(Object.getPrototypeOf(cleanedObj), Object.prototype);
+  assert.equal(Object.prototype.hasOwnProperty.call(cleanedObj, "__proto__"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(cleanedObj, "constructor"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(cleanedObj, "prototype"), false);
+  assert.equal(cleanedObj.bearer_secret, undefined);
+  assert.equal(cleanedObj.url, "https://ok.example");
+
+  const maliciousTelemetry = JSON.parse(
+    '{"cpu":{"total_cores":4,"total_util_pct":20},"__proto__":{"client_secret":"LEAKED"},"constructor":{"x":1},"prototype":{"y":2},"nested":{"client_secret":"NESTED_LEAK","__proto__":{"polluted":true},"ok":true}}',
+  );
+  const stripped = stripClientSecretDeep(maliciousTelemetry) as Record<string, unknown>;
+  assert.equal(Object.getPrototypeOf(stripped), Object.prototype);
+  assert.equal(Object.prototype.hasOwnProperty.call(stripped, "__proto__"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(stripped, "constructor"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(stripped, "prototype"), false);
+  assert.equal(stripped.client_secret, undefined);
+  const nested = stripped.nested as Record<string, unknown>;
+  assert.equal(Object.getPrototypeOf(nested), Object.prototype);
+  assert.equal(Object.prototype.hasOwnProperty.call(nested, "__proto__"), false);
+  assert.equal(nested.client_secret, undefined);
+  assert.equal(nested.ok, true);
+});
+
