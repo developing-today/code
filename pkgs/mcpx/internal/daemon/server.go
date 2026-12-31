@@ -1464,6 +1464,21 @@ func callContext(r *http.Request, body config.CallContext, session string) confi
 	return cc
 }
 
+// buildCallContext attaches client capabilities, fleet context, per-call
+// settings, consumer policy, and run id so /v1/call and /v1/call/{server}/{tool}
+// enforce identical context-dependent behavior (#35075 audit addendum).
+func (s *Server) buildCallContext(r *http.Request) context.Context {
+	callSet := s.callSettings(r)
+	callPolicy := defaultConsumerPolicy()
+	if callSet != nil {
+		callPolicy = consumerPolicyFrom(callSet)
+	}
+	return withRun(withPolicy(
+		withCallSettings(withFleetCtx(withClientCaps(r.Context(), r), r), callSet),
+		callPolicy,
+	), r.Header.Get("X-Mcpx-Run"))
+}
+
 func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 	var req callReq
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, s.bodyBytes("http.callBodyLimit", defaults.HTTPCallBodyLimit))).Decode(&req); err != nil {
@@ -1524,15 +1539,7 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	callSet := s.callSettings(r)
-	callPolicy := defaultConsumerPolicy()
-	if callSet != nil {
-		callPolicy = consumerPolicyFrom(callSet)
-	}
-	ctx := withRun(withPolicy(
-		withCallSettings(withFleetCtx(withClientCaps(r.Context(), r), r), callSet),
-		callPolicy,
-	), r.Header.Get("X-Mcpx-Run"))
+	ctx := s.buildCallContext(r)
 	reply := writeJSON
 	if req.Relay != nil {
 		rw := &relayWriter{w: w}
