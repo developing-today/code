@@ -5790,15 +5790,15 @@
       "cartridgeCount": 1,
       "cartridges": [
         {
-          "cartridgeId": "glulx/the-archive-public",
-          "path": "output.ulx",
-          "title": "the archive public",
+          "cartridgeId": "glulx/the-archive-inform-source",
+          "path": "the-archive.inform/Source/story.ni",
+          "title": "Source",
           "author": "statico",
           "spdx": "MIT",
           "licenseState": "declared",
-          "sha256": "f0b943a148b409b27a1836d7c8d88383afee484c3d95030ed8527334934ac362",
-          "upstreamUrl": "https://github.com/statico/the-archive-public/blob/1767861234bdc6fa029863777017fbc337c227b8/output.ulx",
-          "vendorUrl": "https://github.com/developing-today-vendored/the-archive-public/blob/1767861234bdc6fa029863777017fbc337c227b8/output.ulx"
+          "sha256": "b963204b5fcb25477ee107024287171dca3207a41a8a16dcd18c6bedf355cbeb",
+          "upstreamUrl": "https://github.com/statico/the-archive-public/blob/1767861234bdc6fa029863777017fbc337c227b8/the-archive.inform/Source/story.ni",
+          "vendorUrl": "https://github.com/developing-today-vendored/the-archive-public/blob/1767861234bdc6fa029863777017fbc337c227b8/the-archive.inform/Source/story.ni"
         }
       ]
     },

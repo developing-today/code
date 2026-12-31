@@ -37,3 +37,9 @@ grep -n 'LENGTH_LIMIT' pkgs/id/crates/id-events/src/idset.rs
 ## Notes
 
 - All 6 checkable shipped-status claims across the five hosting/residency/archive/scale design chapters match live code cleanly at `bf04838c05`.
+## Current-main verification and living-spec pointers
+
+Verified at `ca0b9e32f4ec75919bbdecf3b97982027bc5e447` (2026-12-31 UTC):
+
+- **Holding caps**: `WorldLimits::default()` still sets `participants: 256` in [`pkgs/id/crates/id-worlds/src/world/mod.rs`](../../../pkgs/id/crates/id-worlds/src/world/mod.rs) (lines `258`, `261`) and `LENGTH_LIMIT = 8192` holds in [`pkgs/id/crates/id-events/src/idset.rs`](../../../pkgs/id/crates/id-events/src/idset.rs) (line `115`).
+- **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).
