@@ -34,7 +34,8 @@ proptest! {
         };
         let cloned = proto.clone();
         let dbg = format!("{cloned:?}");
-        prop_assert!(dbg.contains(&format!("accept_publish: {accept_publish}")));
+        let needle = format!("accept_publish: {accept_publish}");
+        prop_assert!(dbg.contains(&needle));
     }
 
     #[test]

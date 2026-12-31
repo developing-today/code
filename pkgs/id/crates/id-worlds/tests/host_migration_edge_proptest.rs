@@ -26,7 +26,7 @@ fn lifecycle_state_strategy() -> impl Strategy<Value = LifecycleState> {
 
 fn wake_mode_strategy() -> impl Strategy<Value = WakeMode> {
     prop_oneof![
-        Just(WakeMode::OnConnect),
+        Just(WakeMode::Connect),
         Just(WakeMode::Operator),
     ]
 }
@@ -276,7 +276,7 @@ proptest! {
             export_nonce: "22".repeat(16),
             export_path: tmp_a.path().join("alpha.idexport"),
             source_prior_state: LifecycleState::Asleep,
-            source_prior_wake: WakeMode::OnConnect,
+            source_prior_wake: WakeMode::Connect,
             created_at_secs: 1,
         };
         let mut record = MigrationRecord {
