@@ -101,7 +101,7 @@ machines:
       last_seen: '2026-12-24T12:54:22Z'
       status: unreachable
       checks:
-        reported_at: '2026-12-31T18:54:17Z'
+        reported_at: '2026-12-31T19:27:47Z'
         reachable:
           state: failed
           ssh: true
