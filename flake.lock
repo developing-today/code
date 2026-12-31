@@ -561,11 +561,11 @@
         "nixpkgs": "nixpkgs_16"
       },
       "locked": {
-        "lastModified": 1795030057,
-        "narHash": "sha256-tlIV1m85uC1LBFV8L1/QDwyP2aM8oTm6uaTlVjlItEo=",
+        "lastModified": 1798706210,
+        "narHash": "sha256-+fcvFLptOmQEtp59pTROoOFs9vPbTN5oeqqRTdW+xD0=",
         "owner": "dezren39",
         "repo": "fleet",
-        "rev": "a3c335a7416b3df2f5ebde0c98b6d9480193b1ea",
+        "rev": "6e0ea542ef7296597d0155ce11291b0231d0507d",
         "type": "github"
       },
       "original": {
@@ -1726,11 +1726,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798707775,
-        "narHash": "sha256-P4xC57sXgr/58as7KBxXZLQ0h4tTAOd+zPtwJ/K/YIQ=",
+        "lastModified": 1798733660,
+        "narHash": "sha256-eTgZchJYH3FxSAbDJJREhBJGQZ5sC1MvzDT61tWRGug=",
         "owner": "developing-today-forks",
         "repo": "openchamber",
-        "rev": "84a231dbd2da27efb8915fb60dbf1c1a15a43f22",
+        "rev": "8755d738a2d843b3fa9d53d27091f642397cf606",
         "type": "github"
       },
       "original": {
