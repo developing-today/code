@@ -21,6 +21,7 @@ import { DEVICE_GRANT_TYPE, deviceTokenExchange } from "./device-auth";
 // tokens and refresh tokens are stored under the SHA-256 of the
 // presented value, never in the clear.
 
+import { ALL_CANONICAL_SCOPES, isValidCanonicalCapability } from "./upstream-registry";
 import { exchangeManagedClient, readManagedEnabledTokenForm, type PmManagedAuthorityBinding } from "./managed-mcp";
 
 export interface OAuthEnv {
@@ -37,16 +38,7 @@ export const ISSUER = "https://mcpx.security.cab";
 export const RESOURCE = "https://mcpx.security.cab/mcp";
 export const ALLOWED_RESOURCES = [RESOURCE] as const;
 export const SCOPE = "mcpx";
-export const SCOPES_SUPPORTED = [
-  "mcpx",
-  "fleet:read",
-  "fleet:queue",
-  "fleet:test",
-  "fleet:pr:write",
-  "fleet:pr:merge",
-  LAUNCHPAD_CATALOG_SCOPE,
-  ID_NAV_SCOPE,
-] as const;
+export const SCOPES_SUPPORTED = ALL_CANONICAL_SCOPES;
 export const OWNER_EMAIL = "drewrypope@gmail.com";
 
 export const CODE_TTL_S = 600;
@@ -88,6 +80,8 @@ interface CodeRecord {
   launchpad_owner_grant?: true;
   /** Set only by an Access-verified, explicitly approved id.nav grant. */
   id_owner_grant?: true;
+  /** Unified namespace grants (backwards-compatible with legacy *_owner_grant flags). */
+  namespace_grants?: string[];
   client_id: string;
   redirect_uri: string;
   code_challenge: string;
@@ -127,6 +121,8 @@ export interface TokenRecord {
   launchpad_owner_grant?: true;
   /** Set only by an Access-verified, explicitly approved id.nav grant. */
   id_owner_grant?: true;
+  /** Unified namespace grants (backwards-compatible with legacy *_owner_grant flags). */
+  namespace_grants?: string[];
   enrollment_method?: EnrollmentMethod;
   client_id: string;
   agent_id: string;
@@ -159,6 +155,7 @@ export interface AgentRecord {
   family_id: string;
   created_at: number;
   revoked_at?: number;
+  namespace_grants?: string[];
 }
 
 interface BootstrapRecord {
@@ -166,6 +163,8 @@ interface BootstrapRecord {
   launchpad_owner_grant?: true;
   /** Set only by an Access-verified, explicitly approved id.nav grant. */
   id_owner_grant?: true;
+  /** Unified namespace grants (backwards-compatible with legacy *_owner_grant flags). */
+  namespace_grants?: string[];
   client_id: string;
   agent_id: string;
   seat: string;
@@ -374,12 +373,7 @@ export function validateInstallations(
 }
 
 function isValidCapability(cap: string): boolean {
-  if (cap === "*" || cap === "ns:*" || cap.includes("..")) return false;
-  if (cap === LAUNCHPAD_CATALOG_TOOL || cap === ID_NAV_TOOL || cap === "mcpx:discovery" || cap === "mcpx:bridge:*")
-    return true;
-  if (CAPABILITY_NS_PATTERN.test(cap)) return true;
-  if (CAPABILITY_FLEET_PATTERN.test(cap) && cap !== "fleet") return true;
-  return false;
+  return isValidCanonicalCapability(cap);
 }
 
 export function hasLaunchpadGrantPair(scope: string, capabilities: readonly string[]): boolean {

@@ -133,15 +133,31 @@ jobs:
           use-flakehub: false
           use-gha-cache: true
 
-      - name: Warm shared id-web-unchecked & signed-world-e2e-fixture into magic-nix-cache
+      - name: Warm shared id-web-unchecked & signed-world-e2e-fixture into local Nix cache
         if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
         timeout-minutes: 35
         continue-on-error: true
-        run: >-
-          nix build
-          "./pkgs/id#packages.x86_64-linux.id-web-unchecked"
-          "./pkgs/id#packages.x86_64-linux.signed-world-e2e-fixture"
-          --no-link -L
+        run: |
+          set -euo pipefail
+          mapfile -t out_paths < <(
+            nix build \
+              "./pkgs/id#packages.x86_64-linux.id-web-unchecked" \
+              "./pkgs/id#packages.x86_64-linux.signed-world-e2e-fixture" \
+              --no-link --print-out-paths -L
+          )
+          rm -rf "$RUNNER_TEMP/nightly-nix-cache"
+          mkdir -p "$RUNNER_TEMP/nightly-nix-cache"
+          nix copy --to "file://$RUNNER_TEMP/nightly-nix-cache" "${out_paths[@]}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
+        continue-on-error: true
+        with:
+          name: id-nightly-nix-cache
+          path: ${{ runner.temp }}/nightly-nix-cache
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: ignore
 
   check:
     name: "heavy: ${{ matrix.check }}"
@@ -239,6 +255,13 @@ jobs:
           nproc
           df -h / /nix/store
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: startsWith(matrix.check, 'nixos-') || matrix.check == 'test-e2e'
+        continue-on-error: true
+        with:
+          name: id-nightly-nix-cache
+          path: ${{ runner.temp }}/nightly-nix-cache
+
       # Watchdog + log capture (#1372, see header): heartbeat every
       # 5 minutes naming the phase, output tee'd to flake-check.log
       # (uploaded below even when the job is cancelled), step timeout
@@ -274,7 +297,11 @@ jobs:
           }
           trap cleanup EXIT
 
-          nix build "./pkgs/id#checks.x86_64-linux.${CHECK_NAME}" --no-link -L 2>&1 | tee flake-check.log
+          extra_args=()
+          if [ -d "$RUNNER_TEMP/nightly-nix-cache" ] && [ -f "$RUNNER_TEMP/nightly-nix-cache/nix-cache-info" ]; then
+            extra_args+=(--extra-substituters "file://$RUNNER_TEMP/nightly-nix-cache?trusted=1")
+          fi
+          nix build "${extra_args[@]}" "./pkgs/id#checks.x86_64-linux.${CHECK_NAME}" --no-link -L 2>&1 | tee flake-check.log
           exit "${PIPESTATUS[0]}"
 
       - name: Disk space after check

@@ -1292,6 +1292,8 @@ hint_line = |m|
         "HINT: free in sandbox - type hint."
     } else if m.phase != "in_progress" {
         "HINT: free now - type hint for what next does."
+    } else if m.hints > 0 and !Str.starts_with(m.notice, "HINT (-3") {
+        "Purchased tip: ${hint_text_for(m)}\nHINT: same tip costs 3 budget each time, ${U64.to_str(m.hints)} used. Hints lower your grade."
     } else {
         "HINT: type hint for a contract tip (costs 3 budget, ${U64.to_str(m.hints)} used; hints lower your grade)."
     }
@@ -2845,8 +2847,15 @@ expect {
 expect {
     m0 = init(0)
     h1 = update(m0, 1, "hint")
+    h2 = update(h1, 1, "hint")
+    free = update(blank_sandbox, 1, "hint")
+    done = update({ ..m0, phase: "lost" }, 1, "hint")
     broke = update({ ..m0, budget_left: 2 }, 1, "hint")
     h1.budget_left == m0.budget_left - 3 and h1.hints == 1 and Str.contains(h1.notice, "furnace")
+        and h2.budget_left == m0.budget_left - 6 and h2.hints == 2 and Str.contains(h2.notice, hint_text_for(m0))
+        and free.hints == 0 and free.budget_left == blank_sandbox.budget_left and Str.contains(free.notice, "lava+sand")
+        and done.hints == 0 and done.budget_left == m0.budget_left and Str.contains(done.notice, "retry")
+        and Str.contains(view(restore(snapshot(h1))), hint_text_for(m0))
         and broke.budget_left == 2 and broke.hints == 0 and Str.contains(broke.notice, "Hint costs 3")
         and !Str.contains(view(m0), "heat a furnace")
         and restore(snapshot(h1)).hints == 1 and snapshot(restore(snapshot(h1))) == snapshot(h1)

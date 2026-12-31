@@ -1,5 +1,13 @@
 //! Property-based tests for `bridge`, `bridge_export`, and `announcement_relay`
 //! (`id-sync` crate audit, Refs #4406, Refs #25105).
+//!
+//! ABI.md Boundary Note (2026-12-31, Run 217):
+//! - Audited against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//!   `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+//!   and `pkgs/id/examples/roc-stdio/platform.roc`.
+//! - Pure Rust `id-sync` property-test suite; declares no FFI exports,
+//!   host shims, or Roc platform bindings (zero ABI drift).
+//! - Refs #20792, Refs #20785.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

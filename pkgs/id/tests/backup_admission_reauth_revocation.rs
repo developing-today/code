@@ -1,4 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! ABI.md Boundary Note (2026-12-31, Run 217):
+//! - Audited against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//!   `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+//!   and `pkgs/id/examples/roc-stdio/platform.roc`.
+//! - Pure Rust backup admission/reauth integration test; declares no FFI exports,
+//!   host shims, or Roc platform bindings (zero ABI drift).
+//! - Refs #20792, Refs #20785.
 
 use std::sync::Arc;
 

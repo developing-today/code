@@ -30,11 +30,31 @@ export interface FleetHostedEnv {
   FLEET_HOSTED?: Fetcher;
 }
 
-export const FLEET_SCOPES = ["fleet:read", "fleet:queue", "fleet:test", "fleet:pr:write", "fleet:pr:merge"] as const;
+export const FLEET_SCOPES = [
+  "fleet:read",
+  "fleet:queue",
+  "fleet:queue:admin",
+  "fleet:test",
+  "fleet:issue:write",
+  "fleet:pr:write",
+  "fleet:pr:merge",
+  "fleet:secrets:meta",
+  "fleet:bridge",
+  "fleet:kv",
+  "fleet:decisions",
+  "fleet:feed",
+  "fleet:github:admin",
+] as const;
 
 export type FleetScope = (typeof FLEET_SCOPES)[number];
 
 const FLEET_SCOPE_SET = new Set<string>(FLEET_SCOPES);
+
+const FLEET_SECRETS_META_TOOLS = new Set<string>([
+  "fleet.secrets.list",
+  "fleet.secrets.exists",
+  "fleet.secrets.sync_status",
+]);
 
 export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = {
   "fleet.enrollment.status": "fleet:read",
@@ -42,16 +62,39 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "fleet.repo.pulls.list": "fleet:read",
   "fleet.repo.pulls.get": "fleet:read",
   "fleet.repo.pulls.diff": "fleet:read",
+  "fleet.repo.pulls.comments.list": "fleet:read",
+  "fleet.repo.pulls.reviews.list": "fleet:read",
+  "fleet.repo.checks.list": "fleet:read",
   "fleet.repo.issues.get": "fleet:read",
   "fleet.repo.issues.list": "fleet:read",
+  "fleet.repo.issues.comments.list": "fleet:read",
+  "fleet.repo.issues.graph": "fleet:read",
+  "fleet.repo.commits.list": "fleet:read",
+  "fleet.repo.commits.get": "fleet:read",
+  "fleet.repo.file.get": "fleet:read",
+  "fleet.repo.branch.create": "fleet:pr:write",
+  "fleet.repo.file.put": "fleet:pr:write",
+  "fleet.repo.commit.create": "fleet:pr:write",
+  "fleet.repo.branch.delete": "fleet:pr:write",
+  "fleet.workflow.dispatch": "fleet:test",
   "fleet.queue.enqueue": "fleet:queue",
+  "fleet.queue.claim": "fleet:queue",
+  "fleet.queue.status": "fleet:queue",
   "fleet.queue.readback": "fleet:queue",
+  "fleet.secrets.list": "fleet:secrets:meta",
+  "fleet.secrets.exists": "fleet:secrets:meta",
+  "fleet.secrets.sync_status": "fleet:secrets:meta",
   "fleet.test.dispatch": "fleet:test",
   "fleet.test.status": "fleet:test",
   "fleet.test.logs": "fleet:test",
+  "fleet.test.artifacts.list": "fleet:test",
+  "fleet.issue.create": "fleet:issue:write",
+  "fleet.issue.update": "fleet:issue:write",
+  "fleet.issue.comment": "fleet:issue:write",
   "fleet.pr.create": "fleet:pr:write",
   "fleet.pr.update": "fleet:pr:write",
   "fleet.pr.comment": "fleet:pr:write",
+  "fleet.pr.review": "fleet:pr:write",
   "fleet.pr.merge": "fleet:pr:merge",
 };
 
@@ -161,6 +204,7 @@ export function normalizeToolName(toolName: string): string {
 export function isForbiddenFleetTool(toolName: string): boolean {
   const normalized = normalizeToolName(toolName);
   if (!normalized) return true;
+  if (FLEET_SECRETS_META_TOOLS.has(normalized)) return false;
   return FORBIDDEN_TOOL_PATTERNS.some((re) => re.test(normalized));
 }
 
