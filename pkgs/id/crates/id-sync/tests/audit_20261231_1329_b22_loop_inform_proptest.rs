@@ -56,7 +56,7 @@ proptest! {
         let mut informer = LoopInformer::new(peer_key, 16, 30);
 
         let first = informer.arrive(&query, &[], true, now);
-        prop_assert_eq!(first, Arrival::Run);
+        prop_assert_eq!(&first, &Arrival::Run);
         prop_assert!(first.should_run());
         prop_assert!(first.notice().is_none());
 

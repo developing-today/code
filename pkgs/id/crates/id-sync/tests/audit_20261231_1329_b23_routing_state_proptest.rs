@@ -154,7 +154,15 @@ proptest! {
         prop_assert_eq!(state.ingest(path, &malformed, observed_at), Err(Refusal::Malformed));
 
         // 3. Observer mismatch (signed by peer-a, observation claims peer-b).
-        let wrong_obs = RouteObservation { observer: "peer-b".to_owned(), ..valid_obs.clone() };
+        // Links must not name peer-b: a self-link fails canonical decode and
+        // ingest refuses Malformed before ever reaching the observer check.
+        let mut wrong_links = BTreeMap::new();
+        wrong_links.insert("peer-c".to_owned(), LinkStatus::Reachable);
+        let wrong_obs = RouteObservation {
+            observer: "peer-b".to_owned(),
+            links: wrong_links,
+            ..valid_obs.clone()
+        };
         let env_wrong_obs = sign_envelope(&key_a, "peer-a", scope, &wrong_obs.encode(), [3u8; 32], observed_at);
         prop_assert_eq!(state.ingest(path, &env_wrong_obs, observed_at), Err(Refusal::ObserverMismatch));
 
@@ -185,8 +193,12 @@ proptest! {
         prop_assert_eq!(state.ingest(path, &env_ok, observed_at), Ok(()));
         prop_assert_eq!(state.held_observation_count(), 1);
 
-        // 9. Same observed_at with fresh event_id is a Conflict.
-        let env_conflict = sign_envelope(&key_a, "peer-a", scope, &valid_obs.encode(), [9u8; 32], observed_at);
+        // 9. A different observation at the same observed_at (fresh event_id)
+        // is a Conflict; resubmitting the identical observation is Superseded.
+        let mut conflict_links = BTreeMap::new();
+        conflict_links.insert("peer-b".to_owned(), LinkStatus::Unreachable);
+        let conflict_obs = RouteObservation { links: conflict_links, ..valid_obs.clone() };
+        let env_conflict = sign_envelope(&key_a, "peer-a", scope, &conflict_obs.encode(), [9u8; 32], observed_at);
         prop_assert_eq!(state.ingest(path, &env_conflict, observed_at), Err(Refusal::Conflict));
 
         // 10. Older observed_at with fresh event_id is Superseded.
