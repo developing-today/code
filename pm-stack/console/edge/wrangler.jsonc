@@ -76,6 +76,7 @@
     { "binding": "ID_MAIL", "service": "mail" },
     { "binding": "ID_EXPLORER", "service": "id-explorer" },
     { "binding": "ID_LAUNCHPAD", "service": "id-launchpad" },
+    { "binding": "ID_NAV", "service": "id-nav" },
     { "binding": "ATLAS_SEARCH", "service": "atlas-search" },
     { "binding": "D1_GATEWAY", "service": "d1-gateway" },
     { "binding": "COLD_STORE_REHYDRATOR", "service": "cold-store-rehydrator" },
