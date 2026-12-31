@@ -156,7 +156,8 @@ async fn residency_preflight_denies_expired_peer_evidence_before_dialing() {
     .await
     .expect_err("expired peer residency evidence must fail preflight");
     assert!(
-        err.to_string().contains("residency gate refused sync session"),
+        err.to_string()
+            .contains("residency gate refused sync session"),
         "unexpected error: {err:#}"
     );
     assert!(
@@ -205,7 +206,8 @@ async fn residency_preflight_denies_revoked_local_evidence_before_dialing() {
     .await
     .expect_err("revoked local residency evidence must fail preflight");
     assert!(
-        err.to_string().contains("residency gate refused sync session"),
+        err.to_string()
+            .contains("residency gate refused sync session"),
         "unexpected error: {err:#}"
     );
     assert!(
@@ -325,11 +327,7 @@ async fn residency_unscoped_allows_bidirectional_offline_replay_convergence() {
     let router = Router::builder(server.clone())
         .accept(
             ALPN,
-            EventSyncProtocol::with_residency(
-                Arc::clone(&b),
-                open_gate(),
-                Arc::clone(&residency),
-            ),
+            EventSyncProtocol::with_residency(Arc::clone(&b), open_gate(), Arc::clone(&residency)),
         )
         .spawn();
     let client = loopback_endpoint().await;
@@ -358,7 +356,10 @@ async fn residency_unscoped_allows_bidirectional_offline_replay_convergence() {
     .await
     .unwrap();
     assert_eq!(repeat.sent, 0, "repeat unscoped sync must not re-send");
-    assert_eq!(repeat.received, 0, "repeat unscoped sync must not re-receive");
+    assert_eq!(
+        repeat.received, 0,
+        "repeat unscoped sync must not re-receive"
+    );
 
     router.shutdown().await.unwrap();
     client.close().await;
@@ -391,11 +392,7 @@ async fn residency_scoped_valid_evidence_admits_offline_replay_and_repeat_is_ide
     let router = Router::builder(server.clone())
         .accept(
             ALPN,
-            EventSyncProtocol::with_residency(
-                Arc::clone(&b),
-                open_gate(),
-                Arc::clone(&residency),
-            ),
+            EventSyncProtocol::with_residency(Arc::clone(&b), open_gate(), Arc::clone(&residency)),
         )
         .spawn();
     let client = loopback_endpoint().await;

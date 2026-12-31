@@ -74,7 +74,12 @@ fn make_grant(
 
 fn make_session(grant: RoleGrant, key_byte: u8) -> Option<PolicySession> {
     let bridge = BridgeSession::start(&v1_tool_definitions()).ok()?;
-    Some(PolicySession::new(grant, bridge, host_key(key_byte), TEST_NOW))
+    Some(PolicySession::new(
+        grant,
+        bridge,
+        host_key(key_byte),
+        TEST_NOW,
+    ))
 }
 
 proptest! {

@@ -37,7 +37,8 @@ fn section1_tick_and_loc_watch_limits_apply_after_dedup_while_entry_limit_is_pre
         assert_eq!(loc_count, MAX_LOC_WATCHES);
     }
 
-    let five_ticks = r#"{"subscribe":["time.tick:1","time.tick:2","time.tick:3","time.tick:4","time.tick:5"]}"#;
+    let five_ticks =
+        r#"{"subscribe":["time.tick:1","time.tick:2","time.tick:3","time.tick:4","time.tick:5"]}"#;
     assert!(parse_wants(five_ticks).is_err());
 
     let five_locs = r#"{"subscribe":["loc.watch:5000","loc.watch:5001","loc.watch:5002","loc.watch:5003","loc.watch:5004"]}"#;
@@ -71,7 +72,8 @@ fn section1_requests_preserve_input_order_and_enforce_name_byte_bounds() {
     );
     assert!(parse_wants(&ok_doc).is_ok());
 
-    let bad_id_doc = format!("{{\"requests\":[{{\"id\":\"{too_long_name}\",\"cap\":\"time.now\"}}]}}");
+    let bad_id_doc =
+        format!("{{\"requests\":[{{\"id\":\"{too_long_name}\",\"cap\":\"time.now\"}}]}}");
     assert!(parse_wants(&bad_id_doc).is_err());
 
     let bad_cap_doc = format!("{{\"requests\":[{{\"id\":\"r0\",\"cap\":\"{too_long_name}\"}}]}}");

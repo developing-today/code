@@ -167,6 +167,7 @@ JS
   [`../../examples/roc-html/platform.roc`](../../examples/roc-html/platform.roc)
   (`App.program`, `core/App.roc:9-19`) for the `roc-html` semantic document adapter.
 - **Capabilities (`wants`)**: `core/App.roc:171-172` unconditionally returns `wants = |_m| "{}"` (zero host subscriptions or outbound requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)), matching `purity = "pure"` and `permissions = []` in `app.toml:22-23` (39 inline `expect` checks).
+
 ## `app.toml` Manifest Drift Audit
 
 - **Audit timestamp:** `2026-12-31T08:08:00Z` / `2026-12-31T02:08:00-06:00` (base commit `8e0c3a05e225ea5a866f67e709eb91af882052bb`; model: `Gemini` generic runtime name)

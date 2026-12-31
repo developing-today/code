@@ -11,8 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use id_sync::federation::slices::b07_conflict_report::{Digest32, ObjectId};
 use id_sync::federation::slices::b09_anti_entropy::{
-    Exchange, INVENTORY_DOMAIN, Inventory, ObjectDivergence, Offer, Transfer, divergence,
-    diverged_objects, object_digest,
+    Exchange, INVENTORY_DOMAIN, Inventory, ObjectDivergence, Offer, Transfer, diverged_objects,
+    divergence, object_digest,
 };
 use id_sync::federation::slices::b32_ingest_gate::EventId;
 use proptest::prelude::*;

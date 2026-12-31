@@ -26,7 +26,10 @@ fn documents_frame_trims_valid_bounds_and_rejects_oversized_or_control_inputs() 
     // Blank prefix/after are omitted from the frame.
     match documents_frame("cap.docs", Some("   "), Some("\t ")) {
         Ok(frame) => {
-            assert_eq!(frame, json!({"type": "documents", "capability": "cap.docs"}));
+            assert_eq!(
+                frame,
+                json!({"type": "documents", "capability": "cap.docs"})
+            );
         }
         Err(err) => assert!(false, "blank optional fields should succeed: {err}"),
     }

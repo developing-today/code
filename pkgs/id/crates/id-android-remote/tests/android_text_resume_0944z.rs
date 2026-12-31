@@ -5,9 +5,7 @@
 use std::error::Error;
 use std::time::Duration;
 
-use id_android_remote::resume::{
-    RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop,
-};
+use id_android_remote::resume::{RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop};
 use id_android_remote::text_input::{
     MAX_GRID_COLUMNS, MAX_GRID_ROWS, MAX_TEXT_BYTES, RemoteKey, grid_for_surface, key_frame,
     resize_frame, text_frame,

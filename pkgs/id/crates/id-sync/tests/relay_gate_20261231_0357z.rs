@@ -39,8 +39,14 @@ fn allowlist_frontier_tracks_groups_members_and_prunes_on_revoke() {
 #[test]
 fn gate_refusal_codes_conversions_and_relay_gate_observability() {
     let cases = [
-        (GateRefusal::InvalidEnvelope("bad".to_owned()), "invalid_envelope"),
-        (GateRefusal::InvalidChain("broken".to_owned()), "invalid_chain"),
+        (
+            GateRefusal::InvalidEnvelope("bad".to_owned()),
+            "invalid_envelope",
+        ),
+        (
+            GateRefusal::InvalidChain("broken".to_owned()),
+            "invalid_chain",
+        ),
         (
             GateRefusal::NotAuthorized {
                 origin: "o1".to_owned(),
@@ -49,7 +55,10 @@ fn gate_refusal_codes_conversions_and_relay_gate_observability() {
             "not_authorized",
         ),
         (GateRefusal::Duplicate, "duplicate"),
-        (GateRefusal::from(RelayRefusal::AlreadyInChain), "already_in_chain"),
+        (
+            GateRefusal::from(RelayRefusal::AlreadyInChain),
+            "already_in_chain",
+        ),
         (GateRefusal::from(RelayRefusal::CapReached), "cap_reached"),
     ];
     for (refusal, expected_code) in cases {
@@ -62,8 +71,8 @@ fn gate_refusal_codes_conversions_and_relay_gate_observability() {
 
     // RelayGate debug output redacts secret key bytes and exposes bounded dedupe headroom.
     let key = SigningKey::from_bytes(&[0x42u8; 32]);
-    let mut gate = RelayGate::with_dedupe_capacity(&key, AllowlistFrontier::new(), 16)
-        .with_dedupe_limit(8);
+    let mut gate =
+        RelayGate::with_dedupe_capacity(&key, AllowlistFrontier::new(), 16).with_dedupe_limit(8);
     assert_eq!(gate.relay_id().len(), 64);
     assert_eq!(gate.forwarded(), 0);
     assert_eq!(gate.dedupe_len(), 0);

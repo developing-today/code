@@ -115,7 +115,8 @@ fn offline_replay_active_module_hash_type_confusion_and_orphan_provenance_reject
         let err = verify_module_info(&frame).unwrap_err();
         assert!(err.is_reply_error());
         assert!(
-            format!("{err}").contains("active_module_provenance present without active_module_hash"),
+            format!("{err}")
+                .contains("active_module_provenance present without active_module_hash"),
             "{err}"
         );
     }
@@ -176,7 +177,10 @@ fn offline_replay_missing_malformed_and_non_bundle_provenance_rejected_as_unveri
 fn offline_replay_untrusted_and_incomplete_bundle_provenance_fail_closed() {
     // Missing publisher_trust is rejected.
     let mut no_trust = sample_bundle_build();
-    no_trust.as_object_mut().expect("object").remove("publisher_trust");
+    no_trust
+        .as_object_mut()
+        .expect("object")
+        .remove("publisher_trust");
     let err = verify_module_info(&sample_module_info(no_trust)).unwrap_err();
     assert!(err.is_unverified());
 
@@ -203,7 +207,8 @@ fn offline_replay_untrusted_and_incomplete_bundle_provenance_fail_closed() {
 }
 
 #[test]
-fn offline_replay_verified_release_matches_ticket_enforces_exact_triple_and_rejects_missing_identity() {
+fn offline_replay_verified_release_matches_ticket_enforces_exact_triple_and_rejects_missing_identity()
+ {
     let ticket = TicketRelease {
         module_hash: "aa11".to_owned(),
         release_identity: "bb22".to_owned(),

@@ -22,9 +22,7 @@ fn make_signed_world(
         world_id: key.verifying_key().to_bytes(),
         name: name.to_owned(),
         description: "registry proptest world".to_owned(),
-        subject: Subject::Program {
-            content_hash: seed,
-        },
+        subject: Subject::Program { content_hash: seed },
         occupancy: Occupancy::HasRoom,
         tags: vec!["audit".to_owned()],
         visibility,
@@ -222,23 +220,71 @@ fn import_partitions_every_category_and_never_applies_source_tombstones() {
     let mut source = Registry::new(SigningKey::from_bytes(&[1_u8; 32]), "source").unwrap();
     let mut mirror = Registry::new(SigningKey::from_bytes(&[2_u8; 32]), "mirror").unwrap();
 
-    let w_accept = make_signed_world([10_u8; 32], "accept-me", Visibility::Listed, now, now + 3_600, 1);
-    let w_decline = make_signed_world([11_u8; 32], "decline-me", Visibility::Listed, now, now + 3_600, 1);
-    let w_delisted = make_signed_world([12_u8; 32], "delisted-here", Visibility::Listed, now, now + 3_600, 1);
-    let w_kept_src = make_signed_world([13_u8; 32], "older", Visibility::Listed, now, now + 3_600, 2);
-    let w_kept_own = make_signed_world([13_u8; 32], "newer", Visibility::Listed, now, now + 3_600, 5);
-    let w_expired = make_signed_world([14_u8; 32], "soon-expired", Visibility::Listed, now, now + 100, 1);
-    let src_tombstone_id = SigningKey::from_bytes(&[15_u8; 32]).verifying_key().to_bytes();
+    let w_accept = make_signed_world(
+        [10_u8; 32],
+        "accept-me",
+        Visibility::Listed,
+        now,
+        now + 3_600,
+        1,
+    );
+    let w_decline = make_signed_world(
+        [11_u8; 32],
+        "decline-me",
+        Visibility::Listed,
+        now,
+        now + 3_600,
+        1,
+    );
+    let w_delisted = make_signed_world(
+        [12_u8; 32],
+        "delisted-here",
+        Visibility::Listed,
+        now,
+        now + 3_600,
+        1,
+    );
+    let w_kept_src = make_signed_world(
+        [13_u8; 32],
+        "older",
+        Visibility::Listed,
+        now,
+        now + 3_600,
+        2,
+    );
+    let w_kept_own = make_signed_world(
+        [13_u8; 32],
+        "newer",
+        Visibility::Listed,
+        now,
+        now + 3_600,
+        5,
+    );
+    let w_expired = make_signed_world(
+        [14_u8; 32],
+        "soon-expired",
+        Visibility::Listed,
+        now,
+        now + 100,
+        1,
+    );
+    let src_tombstone_id = SigningKey::from_bytes(&[15_u8; 32])
+        .verifying_key()
+        .to_bytes();
 
     source.include(w_accept.clone(), now).unwrap();
     source.include(w_decline.clone(), now).unwrap();
     source.include(w_delisted.clone(), now).unwrap();
     source.include(w_kept_src, now).unwrap();
     source.include(w_expired.clone(), now).unwrap();
-    source.delist(src_tombstone_id, "source opinion", now).unwrap();
+    source
+        .delist(src_tombstone_id, "source opinion", now)
+        .unwrap();
     let src_list = source.publish(now).unwrap();
 
-    mirror.delist(w_delisted.announcement.world_id, "local block", now).unwrap();
+    mirror
+        .delist(w_delisted.announcement.world_id, "local block", now)
+        .unwrap();
     mirror.include(w_kept_own, now).unwrap();
 
     let import_time = now + 200; // w_expired is now expired
@@ -254,14 +300,26 @@ fn import_partitions_every_category_and_never_applies_source_tombstones() {
     assert_eq!(report.included, vec![w_accept.announcement.world_id]);
     assert_eq!(report.declined, vec![w_decline.announcement.world_id]);
     assert_eq!(report.delisted_here, vec![w_delisted.announcement.world_id]);
-    assert_eq!(report.kept_own, vec![SigningKey::from_bytes(&[13_u8; 32]).verifying_key().to_bytes()]);
+    assert_eq!(
+        report.kept_own,
+        vec![
+            SigningKey::from_bytes(&[13_u8; 32])
+                .verifying_key()
+                .to_bytes()
+        ]
+    );
     assert_eq!(report.expired, vec![w_expired.announcement.world_id]);
     assert_eq!(report.source_tombstones, vec![src_tombstone_id]);
 
     // Mirror must NOT adopt the source's tombstone
     let mirror_list = mirror.publish(import_time).unwrap();
     assert!(mirror_list.list.tombstone(&src_tombstone_id).is_none());
-    assert!(mirror_list.list.entry(&w_accept.announcement.world_id).is_some());
+    assert!(
+        mirror_list
+            .list
+            .entry(&w_accept.announcement.world_id)
+            .is_some()
+    );
 }
 
 #[test]
@@ -272,8 +330,14 @@ fn policy_reason_caps_and_unlisted_rejection() {
 
     let mut reg = Registry::new(key, "ok").unwrap();
     let wid = [4_u8; 32];
-    assert!(reg.delist(wid, &"r".repeat(MAX_REASON_CHARS), 1_000).is_ok());
-    assert!(reg.delist(wid, &"r".repeat(MAX_REASON_CHARS + 1), 1_000).is_err());
+    assert!(
+        reg.delist(wid, &"r".repeat(MAX_REASON_CHARS), 1_000)
+            .is_ok()
+    );
+    assert!(
+        reg.delist(wid, &"r".repeat(MAX_REASON_CHARS + 1), 1_000)
+            .is_err()
+    );
 
     let unlisted = make_signed_world([5_u8; 32], "hidden", Visibility::Unlisted, 1_000, 2_000, 1);
     assert!(reg.include(unlisted, 1_000).is_err());

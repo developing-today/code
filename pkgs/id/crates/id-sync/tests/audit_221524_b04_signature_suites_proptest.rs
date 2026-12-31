@@ -84,12 +84,7 @@ fn make_body_entries(
     if !parent_ids.is_empty() {
         entries.push((
             Value::Text(String::from("parent_ids")),
-            Value::Array(
-                parent_ids
-                    .iter()
-                    .map(|p| Value::Bytes(p.clone()))
-                    .collect(),
-            ),
+            Value::Array(parent_ids.iter().map(|p| Value::Bytes(p.clone())).collect()),
         ));
     }
     entries

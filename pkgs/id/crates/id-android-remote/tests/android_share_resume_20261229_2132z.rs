@@ -52,7 +52,15 @@ fn share_frame_validates_name_bounds_hours_and_expiry_overflow() -> Result<()> {
     // Reject blank, control-char, overlong, out-of-range hours, and u64 overflow.
     assert!(share_frame(ShareKind::Watch, "   ", 2, 1_000).is_err());
     assert!(share_frame(ShareKind::Watch, "line1\tline2", 2, 1_000).is_err());
-    assert!(share_frame(ShareKind::Watch, &"z".repeat(MAX_FRIEND_NAME_CHARS + 1), 2, 1_000).is_err());
+    assert!(
+        share_frame(
+            ShareKind::Watch,
+            &"z".repeat(MAX_FRIEND_NAME_CHARS + 1),
+            2,
+            1_000
+        )
+        .is_err()
+    );
     assert!(share_frame(ShareKind::Play, "Ada", 0, 1_000).is_err());
     assert!(share_frame(ShareKind::Play, "Ada", MAX_SHARE_HOURS + 1, 1_000).is_err());
     assert!(share_frame(ShareKind::Play, "Ada", 1, u64::MAX).is_err());
@@ -75,8 +83,14 @@ fn shared_capability_parses_invite_and_rejects_malformed_replies() -> Result<()>
         }
     );
 
-    assert!(shared_capability(&json!({"type": "error", "capability": "x", "display_name": "Ada"})).is_err());
-    assert!(shared_capability(&json!({"type": "invite", "capability": "", "display_name": "Ada"})).is_err());
+    assert!(
+        shared_capability(&json!({"type": "error", "capability": "x", "display_name": "Ada"}))
+            .is_err()
+    );
+    assert!(
+        shared_capability(&json!({"type": "invite", "capability": "", "display_name": "Ada"}))
+            .is_err()
+    );
     assert!(shared_capability(&json!({"type": "invite", "capability": "x"})).is_err());
     Ok(())
 }
@@ -85,9 +99,15 @@ fn shared_capability_parses_invite_and_rejects_malformed_replies() -> Result<()>
 fn session_dropped_variants_display_and_discriminate_from_refusals() {
     let variants = [
         (SessionDropped::Receive, "receive world-session frame"),
-        (SessionDropped::Closed, "world host closed before sending an update"),
+        (
+            SessionDropped::Closed,
+            "world host closed before sending an update",
+        ),
         (SessionDropped::Send, "send pointer frame to world host"),
-        (SessionDropped::Patch, "screen patch did not apply to the held screen"),
+        (
+            SessionDropped::Patch,
+            "screen patch did not apply to the held screen",
+        ),
     ];
     for (variant, expected_msg) in variants {
         let err = Err::<(), anyhow::Error>(anyhow!("transport io"))
@@ -140,12 +160,7 @@ async fn resume_with_backoff_recovers_exhausts_and_handles_empty_budget() {
         })
     );
 
-    let empty = resume_with_backoff::<(), _, _>(
-        &[],
-        |_| {},
-        |_| async { Ok(()) },
-    )
-    .await;
+    let empty = resume_with_backoff::<(), _, _>(&[], |_| {}, |_| async { Ok(()) }).await;
     assert_eq!(
         empty,
         Err(ResumeExhausted {

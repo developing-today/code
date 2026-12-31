@@ -38,10 +38,7 @@ fn arb_expr() -> impl Strategy<Value = String> {
 }
 
 fn arb_ident() -> impl Strategy<Value = String> {
-    prop_oneof![
-        Just(String::new()),
-        "[a-z0-9/_-]{1,20}",
-    ]
+    prop_oneof![Just(String::new()), "[a-z0-9/_-]{1,20}",]
 }
 
 fn arb_detection() -> impl Strategy<Value = OwnedDetection> {
@@ -59,7 +56,10 @@ fn arb_non_not_run_detection() -> impl Strategy<Value = OwnedDetection> {
     ]
 }
 
-fn expected_status(declared: Option<&str>, detected: LicenseDetection<'_>) -> LicenseEvidenceStatus {
+fn expected_status(
+    declared: Option<&str>,
+    detected: LicenseDetection<'_>,
+) -> LicenseEvidenceStatus {
     match (declared, detected) {
         (None, LicenseDetection::NotRun) => LicenseEvidenceStatus::Unobserved,
         (Some(_), LicenseDetection::NotRun) => LicenseEvidenceStatus::DeclaredOnly,

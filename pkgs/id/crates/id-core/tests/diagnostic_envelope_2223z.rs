@@ -138,7 +138,8 @@ fn from_record_rejects_missing_invalid_and_token_like_values() {
 
 #[test]
 fn aggregate_suppresses_cells_below_small_cell_floor() -> Result<()> {
-    let ok_env = DiagnosticEnvelope::from_record(&base_record(), DiagnosticCounts::default())?.envelope;
+    let ok_env =
+        DiagnosticEnvelope::from_record(&base_record(), DiagnosticCounts::default())?.envelope;
     let mut timeout_rec = base_record();
     timeout_rec.insert(String::from("outcome"), String::from("timeout"));
     let timeout_env =
@@ -153,7 +154,10 @@ fn aggregate_suppresses_cells_below_small_cell_floor() -> Result<()> {
     }
 
     let summary = aggregate(&batch, SMALL_CELL_FLOOR);
-    assert_eq!(summary.get(&(Category::Sync, Outcome::Ok)), Some(&SMALL_CELL_FLOOR));
+    assert_eq!(
+        summary.get(&(Category::Sync, Outcome::Ok)),
+        Some(&SMALL_CELL_FLOOR)
+    );
     assert!(!summary.contains_key(&(Category::Sync, Outcome::Timeout)));
     Ok(())
 }

@@ -450,7 +450,10 @@ fn register_owner_in_jurisdiction_none_error_variant_audit_pin() {
             // validate_destination_jurisdiction and returns WorldJurisdictionUnassigned
             // rather than OwnerJurisdictionUnassigned (unlike recover_for_world).
             let err = coord.register_owner_in_jurisdiction("e-1", "eu-west", 1, None);
-            assert!(matches!(err, Err(CoordinatorError::WorldJurisdictionUnassigned)));
+            assert!(matches!(
+                err,
+                Err(CoordinatorError::WorldJurisdictionUnassigned)
+            ));
         }
     }
 }

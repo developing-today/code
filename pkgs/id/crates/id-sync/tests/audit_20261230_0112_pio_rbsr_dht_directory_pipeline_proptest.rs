@@ -18,10 +18,8 @@ fn arb_bytes32() -> impl Strategy<Value = [u8; 32]> {
 }
 
 fn arb_interest() -> impl Strategy<Value = Interest> {
-    ("[a-z0-9_-]{0,16}", "[a-z0-9_-]{0,16}").prop_map(|(namespace, topic)| Interest {
-        namespace,
-        topic,
-    })
+    ("[a-z0-9_-]{0,16}", "[a-z0-9_-]{0,16}")
+        .prop_map(|(namespace, topic)| Interest { namespace, topic })
 }
 
 fn arb_valid_kind() -> impl Strategy<Value = &'static str> {

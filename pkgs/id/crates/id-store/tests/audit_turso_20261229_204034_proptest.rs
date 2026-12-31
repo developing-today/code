@@ -83,7 +83,10 @@ fn ok_execute_json(cols: &[&str], rows: Vec<Vec<Json>>, affected_rows: u64) -> J
     })
 }
 
-fn pipeline_response_bytes(baton: Option<&str>, results: Vec<Json>) -> Result<Vec<u8>, TestCaseError> {
+fn pipeline_response_bytes(
+    baton: Option<&str>,
+    results: Vec<Json>,
+) -> Result<Vec<u8>, TestCaseError> {
     let payload = match baton {
         Some(token) => json!({"baton": token, "results": results}),
         None => json!({"baton": null, "results": results}),
@@ -99,7 +102,9 @@ fn blob_json(bytes: &[u8]) -> Json {
     })
 }
 
-fn open_store_responses(format_bytes: Option<&[u8]>) -> Result<Vec<Result<Vec<u8>, String>>, TestCaseError> {
+fn open_store_responses(
+    format_bytes: Option<&[u8]>,
+) -> Result<Vec<Result<Vec<u8>, String>>, TestCaseError> {
     let ddl_resp = pipeline_response_bytes(
         Some("baton-open-1"),
         vec![
@@ -118,10 +123,8 @@ fn open_store_responses(format_bytes: Option<&[u8]>) -> Result<Vec<Result<Vec<u8
     )?;
     let mut responses = vec![Ok(ddl_resp), Ok(meta_get_resp)];
     if format_bytes.is_none() {
-        let meta_put_resp = pipeline_response_bytes(
-            Some("baton-open-3"),
-            vec![ok_execute_json(&[], vec![], 1)],
-        )?;
+        let meta_put_resp =
+            pipeline_response_bytes(Some("baton-open-3"), vec![ok_execute_json(&[], vec![], 1)])?;
         responses.push(Ok(meta_put_resp));
     }
     Ok(responses)

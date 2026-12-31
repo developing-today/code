@@ -97,5 +97,11 @@ fn records_page_caps_rows_at_max_record_rows_and_rejects_malformed_replies() {
     }
 
     assert!(records_page(&json!({"type": "records", "records": {}}), None).is_err());
-    assert!(records_page(&json!({"type": "records", "sequence": 1, "records": []}), None).is_err());
+    assert!(
+        records_page(
+            &json!({"type": "records", "sequence": 1, "records": []}),
+            None
+        )
+        .is_err()
+    );
 }

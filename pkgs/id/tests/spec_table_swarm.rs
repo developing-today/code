@@ -185,7 +185,10 @@ fn rarest_first_tail_range_and_uncovered_reporting() {
     let mut sched = Scheduler::new(
         blob_size,
         vec![
-            ("h0".to_owned(), HeldRanges::Ranges(vec![(0, g), (3 * g, blob_size)])),
+            (
+                "h0".to_owned(),
+                HeldRanges::Ranges(vec![(0, g), (3 * g, blob_size)]),
+            ),
             ("h1".to_owned(), HeldRanges::Ranges(vec![(0, 2 * g)])),
         ],
     );

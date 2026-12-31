@@ -273,12 +273,17 @@ fn oversized_terminated_and_unterminated_lines_fail_closed_without_mutating_buil
     };
 
     let valid_journal = header_line("keep-world", 1);
-    assert!(builder
-        .add_world("keep-world", Cursor::new(valid_journal.as_bytes()))
-        .is_ok());
+    assert!(
+        builder
+            .add_world("keep-world", Cursor::new(valid_journal.as_bytes()))
+            .is_ok()
+    );
 
     let mut terminated = header_line("big-term", 1).into_bytes();
-    terminated.resize(terminated.len().saturating_add(MAX_JOURNAL_LINE_BYTES), b'a');
+    terminated.resize(
+        terminated.len().saturating_add(MAX_JOURNAL_LINE_BYTES),
+        b'a',
+    );
     terminated.push(b'\n');
     assert!(matches!(
         builder.add_world("big-term", Cursor::new(terminated.as_slice())),

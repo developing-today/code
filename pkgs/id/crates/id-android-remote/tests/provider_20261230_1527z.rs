@@ -118,7 +118,12 @@ fn notify_provider_rate_limits_per_minute_and_resets_after_window() {
         let req = notify_request(&format!("r-{i}"), json!({"head": u64::from(i)}), 5_000);
         let (reply, hint) = provider.answer(&req, start + u64::from(i));
         assert_eq!(reply["ok"], true);
-        assert_eq!(hint, Some(NotifyHint { head: Some(u64::from(i)) }));
+        assert_eq!(
+            hint,
+            Some(NotifyHint {
+                head: Some(u64::from(i))
+            })
+        );
     }
 
     // Next hint inside the 60s window is rate-limited.

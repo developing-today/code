@@ -18,11 +18,11 @@ use ed25519_dalek::SigningKey;
 use id_core::jini_lease::{
     LEASE_CANCEL_DIGEST_DOMAIN, LEASE_CANCEL_SIGNING_DOMAIN, LEASE_DELEGATE_DIGEST_DOMAIN,
     LEASE_DELEGATE_SIGNING_DOMAIN, LEASE_TOKEN_DIGEST_DOMAIN, LEASE_TOKEN_SIGNING_DOMAIN,
-    LEASE_WIRE_VERSION, LeaseCancelled, LeaseCancelledRecord, LeaseDomain, LeaseError, LeaseFence, LeaseGrant,
-    LeaseId, LeaseNegotiationPolicy, LeaseRequest, LeaseToken, LocalLeaseWindow,
+    LEASE_WIRE_VERSION, LeaseCancelled, LeaseCancelledRecord, LeaseDomain, LeaseError, LeaseFence,
+    LeaseGrant, LeaseId, LeaseNegotiationPolicy, LeaseRequest, LeaseToken, LocalLeaseWindow,
     MAX_CANCEL_REASON_BYTES, MAX_DELEGATES_PER_LEASE, MAX_LEASE_TTL_MS, MAX_RENEW_BATCH_SIZE,
-    MAX_RENEWAL_DELEGATION_DEPTH, MAX_RESOURCE_ID_BYTES, MAX_SCOPE_ID_BYTES, negotiate_lease, negotiate_lease_at_epoch,
-    scope_digest_for, verify_ed25519_strict, verify_lease_public_key,
+    MAX_RENEWAL_DELEGATION_DEPTH, MAX_RESOURCE_ID_BYTES, MAX_SCOPE_ID_BYTES, negotiate_lease,
+    negotiate_lease_at_epoch, scope_digest_for, verify_ed25519_strict, verify_lease_public_key,
 };
 
 fn signing_key(seed: u8) -> SigningKey {
@@ -211,13 +211,13 @@ use ed25519_dalek::Signer;
 fn key_from_seed(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
-fn sample_request(issuer_pk: &[u8; 32], holder_pk: [u8; 32], requested_ttl_ms: u64) -> LeaseRequest {
-    let lease_id = LeaseId::derive_deterministic(
-        issuer_pk,
-        LeaseDomain::Capability,
-        "res/alpha",
-        1,
-    );
+fn sample_request(
+    issuer_pk: &[u8; 32],
+    holder_pk: [u8; 32],
+    requested_ttl_ms: u64,
+) -> LeaseRequest {
+    let lease_id =
+        LeaseId::derive_deterministic(issuer_pk, LeaseDomain::Capability, "res/alpha", 1);
     let scope_digest = scope_digest_for(
         LeaseDomain::Capability,
         "res/alpha",
@@ -315,10 +315,11 @@ fn lease_id_validation_and_deterministic_derivation() {
     assert!(id_1.validate().is_ok());
     assert_eq!(id_1.as_bytes().len(), 16);
     assert_eq!(id_1.to_hex().len(), 32);
-    assert!(id_1
-        .to_hex()
-        .bytes()
-        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+    assert!(
+        id_1.to_hex()
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    );
 
     for other in [id_nonce, id_domain, id_res, id_issuer] {
         assert_ne!(id_1, other);
@@ -349,7 +350,10 @@ fn scope_digest_is_deterministic_and_input_sensitive() {
 }
 #[test]
 fn local_lease_window_boundary_and_renewal_table() {
-    assert!(matches!(LocalLeaseWindow::new(1_000, 0), Err(LeaseError::ZeroTtl)));
+    assert!(matches!(
+        LocalLeaseWindow::new(1_000, 0),
+        Err(LeaseError::ZeroTtl)
+    ));
 
     let win = LocalLeaseWindow::new(1_000, 5_000).unwrap();
     assert!(win.validate().is_ok());
@@ -400,7 +404,10 @@ fn lease_fence_monotonic_progression_and_checks() {
     assert_eq!(fence.active_epoch(), 1);
     assert_eq!(fence.peek_next_epoch().unwrap(), 2);
 
-    assert!(matches!(fence.check_epoch(0), Err(LeaseError::InvalidEpoch)));
+    assert!(matches!(
+        fence.check_epoch(0),
+        Err(LeaseError::InvalidEpoch)
+    ));
     assert!(fence.check_epoch(1).is_ok());
     assert!(fence.check_epoch(5).is_ok());
     assert!(fence.check_exact(1).is_ok());
@@ -465,7 +472,10 @@ fn negotiation_policy_clamping_rtt_margin_and_grant_cbor_round_trip() {
 
     assert!(LeaseNegotiationPolicy::simple(60_000).validate().is_ok());
     let zero_policy = LeaseNegotiationPolicy::simple(0);
-    assert!(matches!(zero_policy.validate(), Err(LeaseError::ZeroMaxTtl)));
+    assert!(matches!(
+        zero_policy.validate(),
+        Err(LeaseError::ZeroMaxTtl)
+    ));
     let huge_policy = LeaseNegotiationPolicy::simple(MAX_LEASE_TTL_MS + 1);
     assert!(matches!(
         huge_policy.validate(),

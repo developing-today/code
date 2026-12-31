@@ -24,13 +24,13 @@ The ID programme has been designing in public across dated design records, book 
 
 The [current issue map](current-issue-map.md) carries the operational pickup order and gates. Foundational research rank below measures dependency leverage. The inventory now covers **680 ideas and 565 directed edges** (re-verified at `f77e491672`).
 
-| Snapshot                                    | Tier 1 | Tier 2 | Tier 3 | Tier 4 | Recorded | Open-issue | Partially landed | Inferred | Set aside | Landed |
-| ------------------------------------------- | -----: | -----: | -----: | -----: | -------: | ---------: | ---------------: | -------: | --------: | -----: |
-| December 10 pickup census                   |     39 |    128 |    484 |      9 |      446 |        179 |               17 |        9 |         9 |      0 |
-| App acceptance update                       |     39 |    128 |    484 |      9 |      446 |        178 |               18 |        9 |         9 |      0 |
-| December 11 MCP presence removal (#22376)   |     39 |    128 |    484 |      9 |      435 |        183 |               18 |        9 |         9 |      6 |
-| December 11 app and platform reconciliation |     39 |    128 |    499 |      9 |      160 |        460 |               28 |        9 |         9 |      9 |
-| Phase 4 Pass 4 merge-up (2026-12-18)        |     39 |    131 |    501 |      9 |      157 |        415 |               58 |        8 |        10 |     32 |
+| Snapshot                                     | Tier 1 | Tier 2 | Tier 3 | Tier 4 | Recorded | Open-issue | Partially landed | Inferred | Set aside | Landed |
+| -------------------------------------------- | -----: | -----: | -----: | -----: | -------: | ---------: | ---------------: | -------: | --------: | -----: |
+| December 10 pickup census                    |     39 |    128 |    484 |      9 |      446 |        179 |               17 |        9 |         9 |      0 |
+| App acceptance update                        |     39 |    128 |    484 |      9 |      446 |        178 |               18 |        9 |         9 |      0 |
+| December 11 MCP presence removal (#22376)    |     39 |    128 |    484 |      9 |      435 |        183 |               18 |        9 |         9 |      6 |
+| December 11 app and platform reconciliation  |     39 |    128 |    499 |      9 |      160 |        460 |               28 |        9 |         9 |      9 |
+| Phase 4 Pass 4 merge-up (2026-12-18)         |     39 |    131 |    501 |      9 |      157 |        415 |               58 |        8 |        10 |     32 |
 | Inventory recount (2026-12-31, `f77e491672`) |     39 |    131 |    501 |      9 |      122 |        342 |              101 |        8 |        11 |     96 |
 
 IDEA-0318 is landed by [PR #22454](https://github.com/developing-today/code/pull/22454):

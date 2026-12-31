@@ -5,9 +5,7 @@
 //! directory handling, single-line / Unicode length filtering (`64` chars),
 //! `MAX_LISTED_WORLDS` capping, `more` flag accuracy, and JSON serialization.
 
-use id_android_remote::directory::{
-    HostDirectory, ListedWorld, MAX_LISTED_WORLDS, host_directory,
-};
+use id_android_remote::directory::{HostDirectory, ListedWorld, MAX_LISTED_WORLDS, host_directory};
 use serde_json::json;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;

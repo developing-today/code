@@ -75,7 +75,9 @@ fn object_capped_paging_resumes_in_order_and_handles_past_end_cursor() -> TestRe
     let mut pages = 0usize;
 
     loop {
-        let page = serving.serve_page(&ctx, &snapshot, cursor).map_err(|err| format!("{err:?}"))?;
+        let page = serving
+            .serve_page(&ctx, &snapshot, cursor)
+            .map_err(|err| format!("{err:?}"))?;
         pages += 1;
         collected.extend(page.objects.iter().cloned());
         if page.is_complete() {
@@ -95,7 +97,9 @@ fn object_capped_paging_resumes_in_order_and_handles_past_end_cursor() -> TestRe
     assert_eq!(pages, 3);
     assert_eq!(collected, snapshot);
 
-    let past_end = serving.serve_page(&ctx, &snapshot, 99).map_err(|err| format!("{err:?}"))?;
+    let past_end = serving
+        .serve_page(&ctx, &snapshot, 99)
+        .map_err(|err| format!("{err:?}"))?;
     assert!(past_end.is_empty());
     assert_eq!(past_end.len(), 0);
     assert!(past_end.is_complete());
@@ -116,14 +120,18 @@ fn byte_cap_serves_whole_objects_and_resumes_cleanly() -> TestResult {
         now_ms: 2_000,
     };
 
-    let first = serving.serve_page(&ctx, &snapshot, 0).map_err(|err| format!("{err:?}"))?;
+    let first = serving
+        .serve_page(&ctx, &snapshot, 0)
+        .map_err(|err| format!("{err:?}"))?;
     assert_eq!(first.len(), 2);
     assert!(first.is_capped());
     assert_eq!(first.fetch.capped_by, Some(FetchCap::Bytes));
     assert_eq!(first.resume_from(), Some(2));
     assert_eq!(first.objects, &snapshot[0..2]);
 
-    let second = serving.serve_page(&ctx, &snapshot, 2).map_err(|err| format!("{err:?}"))?;
+    let second = serving
+        .serve_page(&ctx, &snapshot, 2)
+        .map_err(|err| format!("{err:?}"))?;
     assert_eq!(second.len(), 2);
     assert!(second.is_complete());
     assert!(!second.is_capped());
@@ -138,7 +146,9 @@ fn concurrency_slots_rate_limits_and_prune_govern_admission() -> TestResult {
     let mut serving = SnapshotServing::new(owner_limits(1_000, 1_000_000, 1), ceilings);
     let snapshot = vec![vec![9u8; 8]];
 
-    serving.begin_owner_fetch("owner-d").map_err(|err| format!("{err:?}"))?;
+    serving
+        .begin_owner_fetch("owner-d")
+        .map_err(|err| format!("{err:?}"))?;
     let ctx_t0 = SnapshotReadContext {
         owner: "owner-d",
         share: "share-4",
@@ -155,7 +165,9 @@ fn concurrency_slots_rate_limits_and_prune_govern_admission() -> TestResult {
     // Extra end_owner_fetch is a safe no-op.
     serving.end_owner_fetch("owner-d");
 
-    let first = serving.serve_page(&ctx_t0, &snapshot, 0).map_err(|err| format!("{err:?}"))?;
+    let first = serving
+        .serve_page(&ctx_t0, &snapshot, 0)
+        .map_err(|err| format!("{err:?}"))?;
     assert_eq!(first.len(), 1);
 
     // Second request in the same minute is rate-limited.
@@ -171,7 +183,9 @@ fn concurrency_slots_rate_limits_and_prune_govern_admission() -> TestResult {
         now_ms: later,
         ..ctx_t0
     };
-    let resumed = serving.serve_page(&ctx_later, &snapshot, 0).map_err(|err| format!("{err:?}"))?;
+    let resumed = serving
+        .serve_page(&ctx_later, &snapshot, 0)
+        .map_err(|err| format!("{err:?}"))?;
     assert_eq!(resumed.len(), 1);
     Ok(())
 }

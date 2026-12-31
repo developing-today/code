@@ -8,11 +8,11 @@
 
 use std::collections::BTreeSet;
 
+use id_caps::composition_purity::CapabilityProfile;
 use id_caps::embed_coupling::{
     CouplingDirection, EmbedChannel, EmbedDisclosure, EmbedKind, EmbedRefusal, evaluate_embed,
     unannotated_names,
 };
-use id_caps::composition_purity::CapabilityProfile;
 use id_caps::world_caps::{PROVIDER_REGISTRY, PurityLevel};
 use id_caps::world_scopes::WorldScopes;
 use proptest::prelude::*;

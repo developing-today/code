@@ -67,7 +67,11 @@ fn site_metadata_validates_title_and_urls_and_escapes_head_markup() {
     if let Ok(head) = rendered {
         assert!(head.contains("<title>A &amp; B &lt;Live&gt;</title>"));
         assert!(head.contains("content=\"Quote &quot;safe&quot; &amp; clean\""));
-        assert!(head.contains("<link rel=\"canonical\" href=\"https://example.test/docs?a=1&amp;b=2\">"));
+        assert!(
+            head.contains(
+                "<link rel=\"canonical\" href=\"https://example.test/docs?a=1&amp;b=2\">"
+            )
+        );
         assert!(head.contains("<meta property=\"og:type\" content=\"website\">"));
         assert!(head.contains("<meta property=\"og:image\" content=\"/assets/og.png\">"));
         assert!(head.contains("type=\"application/atom+xml\""));
@@ -86,18 +90,22 @@ fn anonymous_access_defaults_closed_and_enforces_spectator_read_ceiling() {
     );
     assert_eq!(AnonymousError::NotEnabled.class(), "not_enabled");
     assert_eq!(AnonymousError::ExceedsCeiling.class(), "exceeds_ceiling");
-    assert_eq!(AnonymousError::RouteNotDeclared.class(), "route_not_declared");
+    assert_eq!(
+        AnonymousError::RouteNotDeclared.class(),
+        "route_not_declared"
+    );
 
-    let spectator = AnonymousAccess::spectator([
-        "/native/weather".to_owned(),
-        "/native/status".to_owned(),
-    ]);
+    let spectator =
+        AnonymousAccess::spectator(["/native/weather".to_owned(), "/native/status".to_owned()]);
     assert!(spectator.is_enabled());
     assert_eq!(spectator.route_count(), 2);
     assert!(spectator.allows_read_route("/native/weather"));
     assert!(!spectator.allows_read_route("/native/admin"));
 
-    assert_eq!(spectator.authorize("/native/weather", GuestAction::Read), Ok(()));
+    assert_eq!(
+        spectator.authorize("/native/weather", GuestAction::Read),
+        Ok(())
+    );
     assert_eq!(
         spectator.authorize("/native/weather", GuestAction::Write),
         Err(AnonymousError::ExceedsCeiling)

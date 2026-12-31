@@ -37,7 +37,16 @@ fn path_names_normalizes_relative_segments_and_rejects_traversal() {
     let too_deep = vec!["dir"; MAX_PATH_NAMES + 1].join("/");
     assert_eq!(path_names(&too_deep), Err(REFUSAL_INVALID_PATH));
 
-    for invalid in ["", ".", "./.", "/abs/path", "../up", "a/../b", "a\\b", "a\0b"] {
+    for invalid in [
+        "",
+        ".",
+        "./.",
+        "/abs/path",
+        "../up",
+        "a/../b",
+        "a\\b",
+        "a\0b",
+    ] {
         assert_eq!(path_names(invalid), Err(REFUSAL_INVALID_PATH));
     }
 }
@@ -150,7 +159,12 @@ fn provider_maps_malformed_oversized_expired_and_app_refusal_codes() {
     );
 
     // Known app refusal codes pass through; unknown app errors map to REFUSAL_IO.
-    for code in [REFUSAL_NOT_FOUND, REFUSAL_NOT_A_FILE, REFUSAL_IO, REFUSAL_TOO_LARGE] {
+    for code in [
+        REFUSAL_NOT_FOUND,
+        REFUSAL_NOT_A_FILE,
+        REFUSAL_IO,
+        REFUSAL_TOO_LARGE,
+    ] {
         let _ = provider.request(&make_request("k1", "f", 1_000), 0);
         assert_eq!(
             provider.complete("k1", Err(code.to_owned()), 10),

@@ -18,8 +18,7 @@ use id_worlds::world_native::graph_reads::{Grant, Limits};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
-const VALID_BUILD_SHA256: &str =
-    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const VALID_BUILD_SHA256: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 struct ScalarGuest {
     request_id: String,

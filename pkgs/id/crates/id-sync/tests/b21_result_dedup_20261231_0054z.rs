@@ -94,12 +94,20 @@ fn coordinator_short_circuits_in_flight_cached_evicted_expired_and_full_ledger()
     assert_eq!(coord.capacity(), 2);
 
     // Already-expired request is refused without inserting into the ledger.
-    assert_eq!(coord.observe(req(9), rsv(9), 100, 100), ShortCircuit::Expired);
+    assert_eq!(
+        coord.observe(req(9), rsv(9), 100, 100),
+        ShortCircuit::Expired
+    );
     assert!(coord.is_empty());
 
     // First observation creates NewWork; in-flight duplicate attaches with original reservation.
     let first = coord.observe(req(1), rsv(10), 500, 100);
-    assert_eq!(first, ShortCircuit::NewWork { reservation: rsv(10) });
+    assert_eq!(
+        first,
+        ShortCircuit::NewWork {
+            reservation: rsv(10)
+        }
+    );
     assert!(first.requires_execution());
     assert!(!first.is_short_circuited());
     assert_eq!(coord.in_flight_count(), 1);
@@ -141,7 +149,9 @@ fn coordinator_short_circuits_in_flight_cached_evicted_expired_and_full_ledger()
     assert!(cached.is_short_circuited());
     assert_eq!(
         cached.clone().reauthorized(|p| *p == key(1)),
-        ShortCircuit::Cached { results: set.clone() }
+        ShortCircuit::Cached {
+            results: set.clone()
+        }
     );
     assert_eq!(
         cached.reauthorized(|_| false),
@@ -154,7 +164,9 @@ fn coordinator_short_circuits_in_flight_cached_evicted_expired_and_full_ledger()
     assert_eq!(coord.evicted_count(), 1);
     assert_eq!(
         coord.observe(req(1), rsv(77), 500, 300),
-        ShortCircuit::ResultEvicted { reservation: rsv(10) }
+        ShortCircuit::ResultEvicted {
+            reservation: rsv(10)
+        }
     );
     assert_eq!(
         coord.complete(req(1), rsv(10), set),
@@ -164,7 +176,9 @@ fn coordinator_short_circuits_in_flight_cached_evicted_expired_and_full_ledger()
     // Fill capacity with a second live request; a third returns LedgerFull until expiry prunes.
     assert_eq!(
         coord.observe(req(2), rsv(20), 600, 300),
-        ShortCircuit::NewWork { reservation: rsv(20) }
+        ShortCircuit::NewWork {
+            reservation: rsv(20)
+        }
     );
     assert_eq!(coord.len(), 2);
     assert_eq!(
@@ -173,10 +187,15 @@ fn coordinator_short_circuits_in_flight_cached_evicted_expired_and_full_ledger()
     );
 
     // At now=500, req(1) is expired so observe(req(3)) prunes req(1) and admits req(3).
-    assert_eq!(coord.observe(req(1), rsv(10), 500, 500), ShortCircuit::Expired);
+    assert_eq!(
+        coord.observe(req(1), rsv(10), 500, 500),
+        ShortCircuit::Expired
+    );
     assert_eq!(
         coord.observe(req(3), rsv(30), 700, 500),
-        ShortCircuit::NewWork { reservation: rsv(30) }
+        ShortCircuit::NewWork {
+            reservation: rsv(30)
+        }
     );
     assert_eq!(coord.prune(700), 2);
     assert!(coord.is_empty());

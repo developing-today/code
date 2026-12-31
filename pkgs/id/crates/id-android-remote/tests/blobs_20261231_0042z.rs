@@ -15,7 +15,10 @@ fn blob_hash_is_deterministic_lowercase_hex_and_sensitive_to_content() {
     assert_eq!(h1, h2);
     assert_ne!(h1, h3);
     assert_eq!(h1.len(), 64);
-    assert!(h1.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+    assert!(
+        h1.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    );
 }
 
 #[test]
@@ -36,10 +39,17 @@ fn blob_put_frame_enforces_size_bounds_and_encodes_hash_and_base64() -> Result<(
     let max_payload = vec![0xab_u8; MAX_BLOB_BYTES];
     let max_frame = blob_put_frame(&max_payload)?;
     assert_eq!(max_frame["type"], "blob_put");
-    assert_eq!(max_frame["hash"].as_str(), Some(blob_hash(&max_payload).as_str()));
+    assert_eq!(
+        max_frame["hash"].as_str(),
+        Some(blob_hash(&max_payload).as_str())
+    );
     assert_eq!(
         max_frame["data_base64"].as_str(),
-        Some(base64::engine::general_purpose::STANDARD.encode(&max_payload).as_str())
+        Some(
+            base64::engine::general_purpose::STANDARD
+                .encode(&max_payload)
+                .as_str()
+        )
     );
 
     let too_large = vec![0xab_u8; MAX_BLOB_BYTES + 1];

@@ -56,7 +56,10 @@ fn wire_labels_directions_and_gate_evidence_counters_match_contract() {
     assert_eq!(DenyReason::NotConfigured.as_str(), "not_configured");
     assert_eq!(DenyReason::ClassForbids.as_str(), "class_forbids");
     assert_eq!(DenyReason::GateNotPassed.as_str(), "gate_not_passed");
-    assert_eq!(DenyReason::NotGrantedByClass.as_str(), "not_granted_by_class");
+    assert_eq!(
+        DenyReason::NotGrantedByClass.as_str(),
+        "not_granted_by_class"
+    );
     assert_eq!(DenyReason::WrongDirection.as_str(), "wrong_direction");
 
     let all = GateEvidence::all_pass();
@@ -109,15 +112,33 @@ fn wrong_direction_and_unknown_or_expired_policies_fail_closed() {
     assert!(!policy.in_force_at(200));
 
     assert_eq!(
-        decide(Some(&policy), Operation::SendData, Direction::Outbound, &pass, 99),
+        decide(
+            Some(&policy),
+            Operation::SendData,
+            Direction::Outbound,
+            &pass,
+            99
+        ),
         Decision::Deny(DenyReason::UnknownPeer)
     );
     assert_eq!(
-        decide(Some(&policy), Operation::SendData, Direction::Outbound, &pass, 100),
+        decide(
+            Some(&policy),
+            Operation::SendData,
+            Direction::Outbound,
+            &pass,
+            100
+        ),
         Decision::Allow
     );
     assert_eq!(
-        decide(Some(&policy), Operation::SendData, Direction::Outbound, &pass, 200),
+        decide(
+            Some(&policy),
+            Operation::SendData,
+            Direction::Outbound,
+            &pass,
+            200
+        ),
         Decision::Deny(DenyReason::UnknownPeer)
     );
 
@@ -210,7 +231,13 @@ fn fully_trusted_never_bypasses_gate_or_unconfigured_operations() {
     }
 
     // Unconfigured operation is denied even for FullyTrusted.
-    let send_only_ops = policy_for(PeerClass::FullyTrusted, &[Operation::SendData], false, None, None);
+    let send_only_ops = policy_for(
+        PeerClass::FullyTrusted,
+        &[Operation::SendData],
+        false,
+        None,
+        None,
+    );
     assert_eq!(
         decide(
             Some(&send_only_ops),
@@ -237,15 +264,33 @@ fn directional_classes_relay_grant_and_never_granted_operations() {
         None,
     );
     assert_eq!(
-        decide(Some(&send_only), Operation::SendData, Direction::Outbound, &fail, 10),
+        decide(
+            Some(&send_only),
+            Operation::SendData,
+            Direction::Outbound,
+            &fail,
+            10
+        ),
         Decision::Allow
     );
     assert_eq!(
-        decide(Some(&send_only), Operation::AcceptData, Direction::Inbound, &pass, 10),
+        decide(
+            Some(&send_only),
+            Operation::AcceptData,
+            Direction::Inbound,
+            &pass,
+            10
+        ),
         Decision::Deny(DenyReason::ClassForbids)
     );
     assert_eq!(
-        decide(Some(&send_only), Operation::QueryRelay, Direction::Outbound, &fail, 10),
+        decide(
+            Some(&send_only),
+            Operation::QueryRelay,
+            Direction::Outbound,
+            &fail,
+            10
+        ),
         Decision::Allow
     );
 
@@ -258,32 +303,66 @@ fn directional_classes_relay_grant_and_never_granted_operations() {
         None,
     );
     assert_eq!(
-        decide(Some(&accept_only), Operation::AcceptData, Direction::Inbound, &pass, 10),
+        decide(
+            Some(&accept_only),
+            Operation::AcceptData,
+            Direction::Inbound,
+            &pass,
+            10
+        ),
         Decision::Allow
     );
     assert_eq!(
-        decide(Some(&accept_only), Operation::AcceptData, Direction::Inbound, &fail, 10),
+        decide(
+            Some(&accept_only),
+            Operation::AcceptData,
+            Direction::Inbound,
+            &fail,
+            10
+        ),
         Decision::Deny(DenyReason::GateNotPassed)
     );
     assert_eq!(
-        decide(Some(&accept_only), Operation::SendData, Direction::Outbound, &pass, 10),
+        decide(
+            Some(&accept_only),
+            Operation::SendData,
+            Direction::Outbound,
+            &pass,
+            10
+        ),
         Decision::Deny(DenyReason::ClassForbids)
     );
     assert_eq!(
-        decide(Some(&accept_only), Operation::QueryRelay, Direction::Outbound, &pass, 10),
+        decide(
+            Some(&accept_only),
+            Operation::QueryRelay,
+            Direction::Outbound,
+            &pass,
+            10
+        ),
         Decision::Deny(DenyReason::ClassForbids)
     );
 
     // QueryRelay without explicit relay_granted is NotGrantedByClass even for FullyTrusted.
     let ft_no_relay = policy_for(
         PeerClass::FullyTrusted,
-        &[Operation::AcceptData, Operation::SendData, Operation::QueryRelay],
+        &[
+            Operation::AcceptData,
+            Operation::SendData,
+            Operation::QueryRelay,
+        ],
         false,
         None,
         None,
     );
     assert_eq!(
-        decide(Some(&ft_no_relay), Operation::QueryRelay, Direction::Outbound, &pass, 10),
+        decide(
+            Some(&ft_no_relay),
+            Operation::QueryRelay,
+            Direction::Outbound,
+            &pass,
+            10
+        ),
         Decision::Deny(DenyReason::NotGrantedByClass)
     );
 
