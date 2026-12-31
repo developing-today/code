@@ -29,6 +29,22 @@ test("pmServiceProxyRoute matches all allowed routes and methods", async () => {
     ["POST", "/api/agent-credentials"],
     ["DELETE", "/api/agent-credentials/cred-1"],
     ["GET", "/api/agent-credentials/cred-1"],
+    ["GET", "/settings/hosts"],
+    ["HEAD", "/settings/hosts"],
+    ["GET", "/settings/pools"],
+    ["GET", "/settings/enroll"],
+    ["GET", "/e/my-host"],
+    ["GET", "/api/hosts"],
+    ["PATCH", "/api/hosts/amd-6"],
+    ["POST", "/api/hosts/amd-6/selftest"],
+    ["GET", "/api/pools"],
+    ["POST", "/api/pools"],
+    ["DELETE", "/api/pools/builders"],
+    ["GET", "/api/enroll-links"],
+    ["POST", "/api/enroll-links"],
+    ["DELETE", "/api/enroll-links/my-host"],
+    ["GET", "/api/mcpx/enroll/device"],
+    ["POST", "/api/mcpx/enroll/device"],
   ];
 
   for (const [method, path] of allowedCases) {
@@ -222,6 +238,10 @@ test("pmServiceProxyRoute preserves redirect responses and query strings", async
 // Oracle: front-door manifest and Console More view include both routes.
 test("route-manifest and viewMore() expose /settings/mcpx-clients and /agent-credentials", () => {
   expect(isKnownPagePath("/settings/mcpx-clients")).toBe(true);
+  expect(isKnownPagePath("/settings/hosts")).toBe(true);
+  expect(isKnownPagePath("/settings/pools")).toBe(true);
+  expect(isKnownPagePath("/settings/enroll")).toBe(true);
+  expect(isKnownPagePath("/e/my-host")).toBe(true);
   expect(isKnownPagePath("/agent-credentials")).toBe(true);
 
   const appJs = readFileSync(join(import.meta.dir, "../public/app.js"), "utf8");
@@ -231,6 +251,9 @@ test("route-manifest and viewMore() expose /settings/mcpx-clients and /agent-cre
   expect(end).toBeGreaterThan(start);
   const viewMoreSrc = appJs.slice(start, end);
   expect(viewMoreSrc).toContain('href: "/settings/mcpx-clients"');
+  expect(viewMoreSrc).toContain('href: "/settings/hosts"');
+  expect(viewMoreSrc).toContain('href: "/settings/pools"');
+  expect(viewMoreSrc).toContain('href: "/settings/enroll"');
   expect(viewMoreSrc).toContain("MCPX clients");
   expect(viewMoreSrc).toContain("dynamic GitHub OIDC grants");
   expect(viewMoreSrc).toContain('href: "/agent-credentials"');
