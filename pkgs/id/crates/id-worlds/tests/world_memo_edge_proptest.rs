@@ -39,6 +39,7 @@ impl Drop for ScratchDir {
 
 fn token_strategy() -> impl Strategy<Value = String> {
     proptest::string::string_regex("[a-z0-9_.:-]{1,24}")
+        .map(|s| s.boxed())
         .unwrap_or_else(|_| Just("tok".to_owned()).boxed())
 }
 

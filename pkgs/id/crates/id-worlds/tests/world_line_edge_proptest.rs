@@ -5,11 +5,13 @@ use proptest::prelude::*;
 
 fn token_strategy() -> impl Strategy<Value = String> {
     proptest::string::string_regex("[A-Za-z0-9._:/-]{1,24}")
+        .map(|s| s.boxed())
         .unwrap_or_else(|_| Just("tok".to_owned()).boxed())
 }
 
 fn plain_chat_strategy() -> impl Strategy<Value = String> {
     proptest::string::string_regex("[A-Za-z0-9][A-Za-z0-9 _.,!?-]{0,40}")
+        .map(|s| s.boxed())
         .unwrap_or_else(|_| Just("hello".to_owned()).boxed())
 }
 
