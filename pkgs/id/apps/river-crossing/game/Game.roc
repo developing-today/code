@@ -440,10 +440,14 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Record.completion({
-    app_id: "river-crossing", title: "River Crossing", phase: m.phase, level: level(m), difficulty: m.difficulty, score: net(m),
-    fields: [{ name: "homes", value: List.len(m.filled) }, { name: "lives", value: m.lives }, { name: "beats", value: m.beat }],
-})
+records = |m| {
+    ar_lvl = level(m)
+    ar_pts = net(m).to_str()
+    ar_elig_json = if m.hints == 0 { "true" } else { "false" }
+    ar_summary = "River Crossing ${m.phase} on ${ar_lvl}, ${ar_pts} points"
+    ar_result = "{\"app_id\":\"river-crossing\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${ar_pts},\"outcome\":\"${m.phase}\",\"leaderboard_eligible\":${ar_elig_json},\"level\":\"${ar_lvl}\",\"difficulty\":${m.difficulty.to_str()},\"ticks\":${m.beat.to_str()},\"lives\":${m.lives.to_str()},\"hints\":${m.hints.to_str()},\"summary\":\"${ar_summary}\"}"
+    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${ar_pts},\"p1\":${ar_pts},\"homes\":${List.len(m.filled).to_str()},\"lives\":${m.lives.to_str()},\"beats\":${m.beat.to_str()},\"app_result\":${ar_result}}"
+}
 
 ## ---- snapshot ------------------------------------------------------------------
 
@@ -643,3 +647,16 @@ expect restore("RC1102w|c3").hints == 1 and restore("RC1102w|c3").floor == 1
 ## Button-only win and lose, using exactly the declared Buttons labels.
 expect List.fold(["[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Left]", "[Wait]", "[Right]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Right]", "[Wait]", "[Right]", "[Wait]", "[Right]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Right]", "[Wait]", "[Right]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Left]", "[Wait]", "[Left]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Wait]", "[Up]"], init(0), |m, b| update(m, 1, b)).phase == "won"
 expect List.fold(List.repeat("[Wait]", 120), update(init(0), 1, "[Left]"), |m, b| update(m, 1, b)).phase == "lost"
+
+expect {
+    ar_init_rec = records(init(0))
+    ar_won_rec = records(play(init(0), route_zero))
+    ar_hint_rec = records({ ..init(0), hints: 1 })
+    Str.contains(ar_init_rec, "\"app_result\"")
+    and Str.contains(ar_init_rec, "\"app_id\":\"river-crossing\"")
+    and Str.contains(ar_init_rec, "\"result_kind\":\"completion\"")
+    and Str.contains(ar_init_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_init_rec, "\"leaderboard_eligible\":true")
+    and Str.contains(ar_won_rec, "\"outcome\":\"won\"")
+    and Str.contains(ar_hint_rec, "\"leaderboard_eligible\":false")
+}

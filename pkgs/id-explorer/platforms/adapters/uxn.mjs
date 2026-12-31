@@ -59,7 +59,7 @@ export const UXN_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "Uxn bytecode ROM (.rom)",
     scope:
-      "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) compiled to import-free wasm32-freestanding with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, muted Audio0..3 metadata; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform.",
+      "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) compiled to import-free wasm32-freestanding with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, event-driven WebAudio Audio0..3 tone synthesis; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/uxn.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/uxn.mjs",
@@ -84,8 +84,10 @@ export const UXN_SYSTEM_DESCRIPTOR = deepFreeze({
   },
   license: {
     spdx: "MIT",
-    upstreamUrl: "https://wiki.xxiivv.com/site/uxn.html",
-    revision: "clean-room-spec-v1",
+    upstreamUrl: "https://github.com/asiekierka/uxnds/tree/1f543bca0e6f9884b51556d3bbff57a33405cd63",
+    revision: "1f543bca0e6f9884b51556d3bbff57a33405cd63",
+    vendorUrl: "https://github.com/developing-today-vendored/uxnds/tree/1f543bca0e6f9884b51556d3bbff57a33405cd63",
+    licenseUrl: "https://github.com/asiekierka/uxnds/blob/1f543bca0e6f9884b51556d3bbff57a33405cd63/LICENSE",
     noticesPath: "pkgs/id-explorer/platforms/notices/uxn.json",
   },
   cabinetRoute: "/try/system/uxn/",

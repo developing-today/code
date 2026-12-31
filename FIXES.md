@@ -161,3 +161,64 @@ Residual risk: neither suite has executed yet (compile blocked verify-1), and
 own-path clippy remains unobserved until a verify run gets past the id-grants
 baseline; oracles were left exactly as authored apart from the reference
 compares above.
+## Round 34 fix-forward lane B — set fix12b34-id-worlds-1 (PR #36012)
+
+Verify-1 run 53031212361: both stems `TEST_RC=101` (compile failures, no test
+ran); `CLIPPY_RC_id-worlds=101` stopped in dependency `id-grants` (lib) on the
+pre-existing baseline (#35382: redundant `test-support` feature name,
+`missing_const_for_fn` persist.rs:57,63, `nonminimal_bool` lib.rs:540,623) —
+not fixed here per lane scope, and clippy never reached either test file, so
+own-path clippy was audited by hand. Test-side fixes only; no production or
+API change, no assertion weakened, no local cargo run.
+
+### creator_endpoint_audit_124138_proptest.rs (2 errors)
+
+- `prop_assert!(matches!(res, Err(EndpointError::WrongRole { role: r }) if r == role))`
+  (and the `serve_world` twin): `prop_assert!` stringifies a bare condition
+  into its failure format string, so the struct-variant braces fail with
+  "invalid format string: expected `}`, found `r`". Added explicit messages,
+  the same form production's own tests use
+  (`pkgs/id/crates/id-worlds/src/creator_endpoint.rs:927,1115`). Oracle
+  unchanged and aligned: `WrongRole { role }` is a struct variant
+  (creator_endpoint.rs:105-108) and `authorize` returns it with the presented
+  role after the malformed-key check and before the author-equality check
+  (creator_endpoint.rs:247-262), matching the test's precedence order.
+- Clippy hardening (own path, unreached by clippy): three
+  `assert_eq!("valid OptOutList", "failed")`-style constant assertions in the
+  boundary tests replaced with `unreachable!(...)` (same fail-the-test
+  semantics; cf. landed `creator_index_audit_115123_proptest.rs:423`), and one
+  >100-col line rewrapped.
+
+### world_blob_authorization_edge_proptest.rs (6 errors + 1 warning)
+
+- E0308 `slug_strategy`: `string_regex` yields `RegexGeneratorStrategy<String>`,
+  so the `BoxedStrategy<String>` fallback mismatched. Added
+  `.map(|strategy| strategy.boxed())` before `unwrap_or_else` (same pattern as
+  the landed round-33 id-worlds fixes).
+- E0599 `JoinCapability::from_bytes([u8; 32])` does not exist; the only
+  constructor is `JoinCapability::from_wire(token: String)`
+  (`pkgs/id/crates/id-worlds/src/world/mod.rs:297-303`). Now builds the
+  arbitrary capability as `from_wire(encode_hex(&cap_raw))`
+  (`world_session::encode_hex`, `src/world_session/hex.rs:26`), and clones it
+  for the first resolution since `resolve_world_blob_authorization` consumes
+  the capability by value (`src/world_blob_authorization.rs:56-61`) and the
+  test resolves twice — a masked borrow-of-moved error behind the E0599.
+- E0609 ×4: `WorldHandle::issue` returns `(Participant, JoinCapability)`
+  (`src/world/handle.rs:1577-1585`), not a struct with named fields.
+  `issued.capability` → `issued.1` (×3) and `issued.participant_id` →
+  `issued.0.id` (`Participant { id, display_name }`, world/mod.rs:314-319) —
+  the same tuple access production's own tests use
+  (`src/world_blob_authorization.rs` tests: `issued.1`, `issued.0.id`).
+  Oracles unchanged: uniform `WorldBlobAccessDenied` for missing caller /
+  unassigned partition / cross-jurisdiction / unknown name
+  (world_blob_authorization.rs:62-72 denial order), and the resolved
+  `world_id`/`jurisdiction`/`participant_id` on the matching-jurisdiction path
+  (world_blob_authorization.rs:73-86).
+- Warning (would be `-D warnings` clippy): `std::future::Future` →
+  `Future` (`unused_qualifications`, crates/id-worlds/Cargo.toml `[lints.rust]`).
+  One >100-col line rewrapped.
+
+Residual risk: clippy own-paths for both files remain unobserved until a
+verify run gets past the id-grants baseline; the hand audit covered the known
+patterns (constant assertions, redundant clones, qualifications, format
+strings, line length). Compile/runtime proof is the parent's verify dispatch.

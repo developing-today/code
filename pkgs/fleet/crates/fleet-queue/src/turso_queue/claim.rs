@@ -404,11 +404,14 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
         }
         Ok((row, predecessor, None, None))
     })();
-    if let Err(e) = tx.end_stream(work.is_ok()) {
-        return terr(e);
-    }
     match work {
-        Ok((row, predecessor, collision, dedupe_match)) if !row.is_null() => {
+        Ok((row, predecessor, collision, dedupe_match)) => {
+            if let Err(e) = tx.end_stream(true) {
+                return terr(e);
+            }
+            if row.is_null() {
+                return fail(5, "enqueue_repo_task_turso returned no row");
+            }
             let mut envelope = json!({
                 "row": row, "rpc": "enqueue_repo_task_turso", "warnings": warnings
             });
@@ -426,8 +429,10 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
             }
             ok(envelope)
         }
-        Ok(_) => fail(5, "enqueue_repo_task_turso returned no row"),
-        Err(e) => terr(e),
+        Err(work_err) => {
+            let _ = tx.end_stream(false);
+            terr(work_err)
+        }
     }
 }
 
