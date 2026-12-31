@@ -28,7 +28,7 @@ proptest! {
 
     #[test]
     fn expect_ok_turns_meta_error_into_err_preserving_message(
-        message in "[a-zA-Z0-9 _:/.,\-]{0,128}",
+        message in "[a-zA-Z0-9 _:/.,-]{0,128}",
     ) {
         let resp = MetaResponse::Error {
             message: message.clone(),

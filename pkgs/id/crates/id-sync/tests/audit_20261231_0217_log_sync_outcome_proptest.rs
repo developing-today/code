@@ -75,7 +75,7 @@ proptest! {
     #[test]
     fn sync_error_display_is_non_empty_and_preserves_details(
         secs in 1u64..3_600,
-        detail in "[a-zA-Z0-9 _:/\-]{1,48}",
+        detail in "[a-zA-Z0-9 _:/-]{1,48}",
     ) {
         let errors = [
             SyncError::Timeout(Duration::from_secs(secs)),
