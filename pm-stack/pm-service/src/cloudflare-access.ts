@@ -8,7 +8,7 @@
  * explicit lowercase owner email allowlist, then resolves the pinned owner principal
  * against live D1 tenancy tables. Fails closed (returns null) on any error.
  */
-import type { ResolvedPrincipal } from "./front-door.ts";
+import { derivePrincipalScopes, type ResolvedPrincipal } from "./front-door.ts";
 import { createD1LivePrincipalResolver } from "./tenancy-principal.ts";
 import type { BrowserTenantPin } from "./tenant-routing.ts";
 import type { D1DatabaseLike } from "./tenant-store/d1.ts";
@@ -290,6 +290,7 @@ export async function authenticateCloudflareAccess(
         accountId: ownerAccount,
         bindingId: ownerBinding,
         roles,
+        scopes: derivePrincipalScopes(roles, ownerBinding),
         providerSub: cfSub,
         linkedGoogleSub: ownerSub,
         tokenId,
@@ -324,6 +325,7 @@ export async function authenticateCloudflareAccess(
       accountId,
       bindingId: tenantPin.bindingId,
       roles,
+      scopes: derivePrincipalScopes(roles, tenantPin.bindingId),
       providerSub,
       tokenId,
       issuer: expectedIssuer,

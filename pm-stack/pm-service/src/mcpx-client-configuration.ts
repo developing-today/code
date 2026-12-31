@@ -15,6 +15,8 @@ export interface McpxPmConfiguration {
   PM_MCPX_OWNER_SUB?: string;
   FLEET_HOSTED_BASE?: string;
   FLEET_SECRETS_DOOR_TOKEN?: string;
+  FLEET_HOSTS_TOKEN?: string;
+  FLEET_HOSTED?: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> };
 }
 // Server-owned catalogue of all hosted tools across Launchpad, ID, and Fleet.
 // Managed token dispatch re-checks the canonical tool schema and underlying
