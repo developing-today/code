@@ -13,6 +13,8 @@ export interface McpxPmConfiguration {
   PM_MCPX_OWNER_ACCOUNT?: string;
   PM_MCPX_OWNER_BINDING?: string;
   PM_MCPX_OWNER_SUB?: string;
+  FLEET_HOSTED_BASE?: string;
+  FLEET_SECRETS_DOOR_TOKEN?: string;
 }
 // Server-owned catalogue of all hosted tools across Launchpad, ID, and Fleet.
 // Managed token dispatch re-checks the canonical tool schema and underlying
@@ -212,6 +214,17 @@ export const MCPX_ADMIN_CATALOG: Catalog = new Map([
   // Fleet secrets metadata only (never raw values)
   ["fleet.secrets.list", { scopes: ["fleet:secrets:meta"], params: ["prefix", "limit"], required: [] }],
   ["fleet.secrets.exists", { scopes: ["fleet:secrets:meta"], params: ["name"], required: ["name"] }],
+  ["fleet.secrets.sync", { scopes: ["fleet:secrets:write"], params: ["entries"], required: ["entries"] }],
+  ["fleet.oidc.grants.list", { scopes: ["fleet:oidc:admin"], params: [], required: [] }],
+  [
+    "fleet.oidc.grants.upsert",
+    {
+      scopes: ["fleet:oidc:admin"],
+      params: ["id", "repo", "workflow", "ref", "events", "mode", "names", "tools", "description"],
+      required: ["id", "repo", "workflow", "events", "mode", "names"],
+    },
+  ],
+  ["fleet.oidc.grants.delete", { scopes: ["fleet:oidc:admin"], params: ["id"], required: ["id"] }],
   ["fleet.secrets.sync_status", { scopes: ["fleet:secrets:meta"], params: ["name"], required: [] }],
   // Fleet bridge, KV, decisions, feed/sessions/stamps
   ["fleet.bridge.status", { scopes: ["fleet:bridge"], params: ["target"], required: [] }],
