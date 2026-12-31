@@ -6,6 +6,8 @@
 - **Audited crate:** `pkgs/id/crates/id-android-remote/` (`Cargo.toml`, `src/lib.rs`, `src/*.rs`)
 - **Summary:** 8 claims checked -- 7 holds, 1 drifted, 0 unverifiable.
 
+> **Status update (`beb49b1125`, 2026-12-31 UTC):** Re-audited statically against `beb49b1125bfac7c19fe5da7da2274d85c49d776` (`compiled_by_producer: false`). Claim `#1` drift persists: `pkgs/id/crates/id-android-remote/src/lib.rs` exports `13` `pub mod` submodules while its crate-level `//!` header still omits `records`, `documents`, `provider`, `blobs`, `directory`, `share`, and `file_read`. Live tallies remain **7 holds | 1 drifted | 0 unverifiable**.
+
 ## Claim Table
 
 | #   | Source doc                                | Claimed behavior / surface                                                                                                                                                                                               | Code / artifact evidence at base SHA                                                                                                                                                 | Verdict |
@@ -22,3 +24,18 @@
 ## Drifts to Follow Up
 
 1. **`pkgs/id/crates/id-android-remote/src/lib.rs` stale `Exported submodules:` doc list (6 listed vs 13 exported):** Add `records`, `documents`, `provider`, `blobs`, `directory`, `share`, and `file_read` to the crate-level `//! Exported submodules:` bullet list so rustdoc matches the 13 `pub mod` declarations in `src/lib.rs`.
+
+## Re-runnable Verification Method
+
+```bash
+grep -cE '^pub mod [a-zA-Z0-9_]+;' pkgs/id/crates/id-android-remote/src/lib.rs
+sed -n '1,35p' pkgs/id/crates/id-android-remote/src/lib.rs
+cargo test -p id-android-remote
+python3 scripts/docs-check/check_books.py --book id --strict-no-baseline
+```
+
+## Related Living Specifications
+
+- [`id-android-remote/src/lib.rs`](../../../pkgs/id/crates/id-android-remote/src/lib.rs) and [`id-android-remote/Cargo.toml`](../../../pkgs/id/crates/id-android-remote/Cargo.toml)
+- [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
+- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
