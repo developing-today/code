@@ -24,6 +24,10 @@ permissions:
   contents: write
   id-token: write
 
+concurrency:
+  group: fleet-hosted-deploy
+  cancel-in-progress: false
+
 jobs:
   release:
     uses: ./.github/workflows/cf-worker-versions-release.yml
@@ -90,7 +94,7 @@ jobs:
 
           # Step 1: Mint GitHub Actions OIDC JWT for Fleet Secrets Door.
           printf '%s' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            | jq -Rs '"header = " + ("Authorization: bearer " + . | @json)' > "$work_dir/gha-oidc.cfg"
+            | jq -Rrs '"header = " + ("Authorization: bearer " + . | @json)' > "$work_dir/gha-oidc.cfg"
           chmod 600 "$work_dir/gha-oidc.cfg"
           oidc_json="$work_dir/oidc.json"
           curl -fsS -K "$work_dir/gha-oidc.cfg" \
@@ -99,7 +103,7 @@ jobs:
           oidc_token="$(jq -er '.value | strings | select(length > 0)' "$oidc_json")"
           echo "::add-mask::${oidc_token}"
           printf '%s' "$oidc_token" \
-            | jq -Rs '"header = " + ("Authorization: Bearer " + . | @json)' > "$work_dir/door-oidc.cfg"
+            | jq -Rrs '"header = " + ("Authorization: Bearer " + . | @json)' > "$work_dir/door-oidc.cfg"
           chmod 600 "$work_dir/door-oidc.cfg"
 
           # Step 2: Batch lookup required secrets from Fleet Secrets Door.
@@ -185,7 +189,7 @@ jobs:
               exit 1
             fi
             printf '%s' "$turso_platform_token" \
-              | jq -Rs '"header = " + ("Authorization: Bearer " + . | @json)' > "$work_dir/turso-platform.cfg"
+              | jq -Rrs '"header = " + ("Authorization: Bearer " + . | @json)' > "$work_dir/turso-platform.cfg"
             chmod 600 "$work_dir/turso-platform.cfg"
 
             db_json="$work_dir/turso-db.json"
@@ -193,7 +197,7 @@ jobs:
               -w '%{http_code}' -o "$db_json" \
               "https://api.turso.tech/v1/organizations/dezren39/databases/fleet-host-telemetry")"
             if [ "$db_code" = "200" ]; then
-              turso_hostname="$(jq -er '(.database.Hostname // .database.hostname) | strings | select(length > 0)' "$db_json")"
+              turso_hostname="$(jq -er '[.database.Hostname, .database.hostname] | map(strings | select(length > 0)) | .[0] // empty' "$db_json")"
             elif [ "$db_code" = "404" ]; then
               groups_json="$work_dir/turso-groups.json"
               curl -fsS -K "$work_dir/turso-platform.cfg" \
@@ -215,20 +219,20 @@ jobs:
                 -X POST --data-binary "@$work_dir/turso-db-create.json" \
                 "https://api.turso.tech/v1/organizations/dezren39/databases" \
                 -o "$db_json"
-              turso_hostname="$(jq -er '(.database.Hostname // .database.hostname) | strings | select(length > 0)' "$db_json")"
+              turso_hostname="$(jq -er '[.database.Hostname, .database.hostname] | map(strings | select(length > 0)) | .[0] // empty' "$db_json")"
               turso_state="created"
             else
               echo "Turso database lookup failed with HTTP ${db_code}." >&2
               exit 1
             fi
 
-            if [ -z "$telemetry_turso_url" ]; then
+            if [ -z "$telemetry_turso_url" ] || { [ "$turso_state" = "created" ] && [ "$telemetry_turso_url" != "https://${turso_hostname}" ]; }; then
               telemetry_turso_url="https://${turso_hostname}"
               echo "::add-mask::${telemetry_turso_url}"
               turso_url_created=true
             fi
 
-            if [ -z "$telemetry_turso_token" ]; then
+            if [ -z "$telemetry_turso_token" ] || [ "$turso_state" = "created" ]; then
               turso_tok_json="$work_dir/turso-token.json"
               curl -fsS -K "$work_dir/turso-platform.cfg" \
                 -X POST \
@@ -312,7 +316,7 @@ jobs:
             fi
 
             hosts_code="$(printf '%s' "$hosts_token" \
-              | jq -Rs '"header = " + ("Authorization: Bearer " + . | @json)' \
+              | jq -Rrs '"header = " + ("Authorization: Bearer " + . | @json)' \
               | curl -sS -K - -w '%{http_code}' -o "$hosts_json" \
                 "https://fleet-hosted.developing-today.workers.dev/v1/hosts" || true)"
             hosts_code="${hosts_code:-000}"
@@ -324,7 +328,7 @@ jobs:
             fi
 
             pools_code="$(printf '%s' "$hosts_token" \
-              | jq -Rs '"header = " + ("Authorization: Bearer " + . | @json)' \
+              | jq -Rrs '"header = " + ("Authorization: Bearer " + . | @json)' \
               | curl -sS -K - -w '%{http_code}' -o "$pools_json" \
                 "https://fleet-hosted.developing-today.workers.dev/v1/pools" || true)"
             pools_code="${pools_code:-000}"

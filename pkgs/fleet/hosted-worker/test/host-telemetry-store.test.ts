@@ -13,6 +13,7 @@ import {
   TELEMETRY_RETENTION_MAX_AGE_MS,
   TELEMETRY_RETENTION_MAX_SAMPLES_PER_HOST,
   TursoHranaTelemetryStore,
+  normalizeTelemetrySnapshot,
   resolveHostTelemetryStore,
   type HostTelemetrySnapshot,
 } from "../src/host-telemetry-store.ts";
@@ -380,6 +381,171 @@ test("oracle (P3-1 zero D1/R2 writes): resolveHostTelemetryStore selects turso_h
     assert.equal(getBody.ok, true);
     assert.equal(getBody.telemetry_backend, "turso_hrana");
     assert.equal(getBody.telemetry?.cpu?.total_util_pct, 33);
+  } finally {
+    hrana.db.close();
+  }
+});
+
+test("oracle (per-host prune counter fairness): alternating 2-host ingests with pruneEvery=10 prune BOTH hosts to <= maxSamplesPerHost", async () => {
+  const hrana = makeSqliteHranaDouble();
+  try {
+    const baseMs = Date.parse("2026-12-31T12:00:00.000Z");
+    const store = new TursoHranaTelemetryStore(
+      "https://fleet-host-telemetry-dezren39.turso.io",
+      "turso-test-jwt",
+      hrana.fetchFn,
+      {
+        maxAgeMs: TELEMETRY_RETENTION_MAX_AGE_MS,
+        maxSamplesPerHost: 5,
+        pruneEvery: 10,
+        now: () => baseMs,
+      },
+    );
+
+    const ts = (step: number) => new Date(baseMs - (50 - step) * 60_000).toISOString();
+
+    // Alternate 21 ingests per host (42 total). With an isolate-global counter % 10,
+    // host-b would only land on odd indices and never prune; with per-host counters,
+    // both hosts prune on their 1st, 11th, and 21st ingests (3 DELETEs each).
+    for (let i = 1; i <= 21; i += 1) {
+      await store.ingest(makeSnapshot("host-a", ts(i), i));
+      await store.ingest(makeSnapshot("host-b", ts(i), 50 + i));
+    }
+
+    const deleteStatements = hrana.executedSql.filter((sql) => /^\s*DELETE FROM host_telemetry_samples/i.test(sql));
+    assert.equal(deleteStatements.length, 6);
+
+    for (const hostId of ["host-a", "host-b"]) {
+      const rows = hrana.db
+        .prepare(
+          `SELECT captured_at FROM host_telemetry_samples WHERE host_id = ? ORDER BY captured_at DESC, id DESC`,
+        )
+        .all(hostId) as Array<{ captured_at: string }>;
+      assert.ok(rows.length <= 5, `${hostId} should be pruned to <= 5 samples, got ${rows.length}`);
+      assert.equal(rows.length, 5);
+      assert.deepEqual(
+        rows.map((r) => r.captured_at),
+        [ts(21), ts(20), ts(19), ts(18), ts(17)],
+      );
+    }
+  } finally {
+    hrana.db.close();
+  }
+});
+
+test("oracle (canonical UTC captured_at normalization): malformed captured_at is normalized to valid UTC ISO-8601 and cannot poison history ordering or evade pruning", async () => {
+  const hrana = makeSqliteHranaDouble();
+  try {
+    const baseMs = Date.parse("2026-12-31T12:00:00.000Z");
+    const isoRegex = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+    // Direct normalization oracle across malformed, blank, and offset timestamps.
+    const fromGarbage = normalizeTelemetrySnapshot(makeSnapshot("h-norm", "not-a-date", 1), baseMs);
+    assert.equal(fromGarbage.captured_at, new Date(baseMs).toISOString());
+    assert.match(fromGarbage.captured_at, isoRegex);
+
+    const fromBlank = normalizeTelemetrySnapshot(makeSnapshot("h-norm", "   ", 1), baseMs);
+    assert.equal(fromBlank.captured_at, new Date(baseMs).toISOString());
+
+    const fromOffset = normalizeTelemetrySnapshot(
+      makeSnapshot("h-norm", "2026-12-31T14:05:00+02:00", 1),
+      baseMs,
+    );
+    assert.equal(fromOffset.captured_at, "2026-12-31T12:05:00.000Z");
+
+    const store = new TursoHranaTelemetryStore(
+      "https://fleet-host-telemetry-dezren39.turso.io",
+      "turso-test-jwt",
+      hrana.fetchFn,
+      {
+        maxAgeMs: TELEMETRY_RETENTION_MAX_AGE_MS,
+        maxSamplesPerHost: 3,
+        pruneEvery: 1,
+        now: () => baseMs,
+      },
+    );
+
+    // Ingest malformed timestamp first (normalized to baseMs = 12:00:00.000Z),
+    // then 4 strictly newer valid samples; the normalized sample must be pruned.
+    await store.ingest(makeSnapshot("h-mal", "not-a-date", 10));
+    const newer = [1, 2, 3, 4].map((min) => new Date(baseMs + min * 60_000).toISOString());
+    for (let i = 0; i < newer.length; i += 1) {
+      await store.ingest(makeSnapshot("h-mal", newer[i]!, 20 + i));
+    }
+
+    const hist = await store.history("h-mal", 10);
+    assert.equal(hist.length, 3);
+    for (const snap of hist) {
+      assert.match(snap.captured_at, isoRegex);
+      assert.notEqual(snap.captured_at, "not-a-date");
+    }
+    assert.deepEqual(
+      hist.map((s) => s.captured_at),
+      [newer[3], newer[2], newer[1]],
+    );
+  } finally {
+    hrana.db.close();
+  }
+});
+
+test("oracle (Turso token rotation cache invalidation): rotating TELEMETRY_TURSO_TOKEN for same URL invalidates cached store, sends new Bearer token, and does not evict unrelated cached URLs", async () => {
+  const hrana = makeSqliteHranaDouble();
+  try {
+    const baseUrl = "libsql://fleet-host-telemetry-rotate-test.turso.io";
+    const storeV1 = resolveHostTelemetryStore(
+      { TELEMETRY_TURSO_URL: baseUrl, TELEMETRY_TURSO_TOKEN: "tok-v1" },
+      hrana.fetchFn,
+    );
+    await storeV1.ingest(makeSnapshot("box-rot", "2026-12-31T12:00:00.000Z", 15));
+    assert.ok(hrana.seenAuthHeaders.length > 0);
+    assert.ok(hrana.seenAuthHeaders.every((h) => h === "Bearer tok-v1"));
+
+    // Fill cache to TURSO_STORE_CACHE_MAX (16 total URLs including baseUrl).
+    const oldestUrl = baseUrl;
+    const fillerStores: Array<{ url: string; store: unknown }> = [];
+    for (let i = 1; i < 16; i += 1) {
+      const url = `libsql://fleet-host-telemetry-filler-${i}.turso.io`;
+      const s = resolveHostTelemetryStore(
+        { TELEMETRY_TURSO_URL: url, TELEMETRY_TURSO_TOKEN: `tok-filler-${i}` },
+        hrana.fetchFn,
+      );
+      fillerStores.push({ url, store: s });
+    }
+
+    // Rotate token on filler-5 while cache is full; must invalidate filler-5 without evicting oldestUrl.
+    const targetUrl = fillerStores[4]!.url;
+    const rotatedFiller = resolveHostTelemetryStore(
+      { TELEMETRY_TURSO_URL: targetUrl, TELEMETRY_TURSO_TOKEN: "tok-filler-5-rotated" },
+      hrana.fetchFn,
+    );
+    assert.notEqual(rotatedFiller, fillerStores[4]!.store);
+
+    // oldestUrl must still be cached (not evicted by token rotation on an existing entry).
+    const oldestStillCached = resolveHostTelemetryStore(
+      { TELEMETRY_TURSO_URL: oldestUrl, TELEMETRY_TURSO_TOKEN: "tok-v1" },
+      hrana.fetchFn,
+    );
+    assert.equal(oldestStillCached, storeV1);
+
+    // Now rotate oldestUrl itself and verify new Bearer token is sent over Hrana.
+    const headerCountBeforeRotation = hrana.seenAuthHeaders.length;
+    const storeV2 = resolveHostTelemetryStore(
+      { TELEMETRY_TURSO_URL: oldestUrl, TELEMETRY_TURSO_TOKEN: "tok-v2" },
+      hrana.fetchFn,
+    );
+    assert.notEqual(storeV2, storeV1);
+    assert.equal(
+      resolveHostTelemetryStore(
+        { TELEMETRY_TURSO_URL: oldestUrl, TELEMETRY_TURSO_TOKEN: "tok-v2" },
+        hrana.fetchFn,
+      ),
+      storeV2,
+    );
+
+    await storeV2.ingest(makeSnapshot("box-rot", "2026-12-31T12:01:00.000Z", 25));
+    const rotatedHeaders = hrana.seenAuthHeaders.slice(headerCountBeforeRotation);
+    assert.ok(rotatedHeaders.length > 0);
+    assert.ok(rotatedHeaders.every((h) => h === "Bearer tok-v2"));
   } finally {
     hrana.db.close();
   }

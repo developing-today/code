@@ -165,8 +165,11 @@ test("capabilities mirrors the native shape with hosted values", async () => {
   // #32235 added the typed fleet.* MCP tools door.
   assert.equal(doorById.get("mcp-tools")?.state, "live");
   // #35795 added the hosts and fleet doors.
+  // Oracle: /capabilities must truthfully report "live" for hosts (all 31 routes mounted in
+  // src/routes/hosts.ts) and "stub" for fleet until PR M4-B2 mounts /v1/fleet/* in router.ts,
+  // while /health lists both "hosts" and "fleet" in doors.
   assert.equal(doorById.get("hosts")?.state, "live");
-  assert.equal(doorById.get("fleet")?.state, "live");
+  assert.equal(doorById.get("fleet")?.state, "stub");
 });
 
 // Health reports metadata durability (#16096). Oracle: buildDeps in

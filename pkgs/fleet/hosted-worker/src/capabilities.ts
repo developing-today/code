@@ -267,7 +267,8 @@ export const HOSTED_DOORS: HostedDoor[] = [
       "GET /v1/fleet/remote",
     ],
     fillingIssue: "#35795",
-    state: "live",
+    // PR M4-B2 flips this to "live" once src/routes/fleet-parity.ts mounts /v1/fleet/*.
+    state: "stub",
   },
 ];
 

@@ -152,12 +152,31 @@ function boundProcesses(list: ProcessTelemetry[] | undefined): ProcessTelemetry[
   return list.slice(0, MAX_PROCESS_LIST);
 }
 
-export function normalizeTelemetrySnapshot(raw: HostTelemetrySnapshot): HostTelemetrySnapshot {
+const MIN_CANONICAL_ISO_MS = Date.parse("0000-01-01T00:00:00.000Z");
+const MAX_CANONICAL_ISO_MS = Date.parse("9999-12-31T23:59:59.999Z");
+
+function normalizeCapturedAt(raw: string | undefined, fallbackNowMs: number): string {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (trimmed.length > 0) {
+      const ms = Date.parse(trimmed);
+      if (Number.isFinite(ms) && ms >= MIN_CANONICAL_ISO_MS && ms <= MAX_CANONICAL_ISO_MS) {
+        return new Date(ms).toISOString();
+      }
+    }
+  }
+  return new Date(fallbackNowMs).toISOString();
+}
+
+export function normalizeTelemetrySnapshot(
+  raw: HostTelemetrySnapshot,
+  fallbackNowMs: number = Date.now(),
+): HostTelemetrySnapshot {
   return {
     ...raw,
     host_id: raw.host_id.trim(),
     hostname: raw.hostname.trim(),
-    captured_at: raw.captured_at || new Date().toISOString(),
+    captured_at: normalizeCapturedAt(raw.captured_at, fallbackNowMs),
     top_cpu: boundProcesses(raw.top_cpu),
     top_memory: boundProcesses(raw.top_memory),
     top_disk: boundProcesses(raw.top_disk),
@@ -305,13 +324,14 @@ export class SupabasePostgrestTelemetryStore implements HostTelemetryStore {
 export const TELEMETRY_RETENTION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export const TELEMETRY_RETENTION_MAX_SAMPLES_PER_HOST = 1000;
 export const DEFAULT_TELEMETRY_PRUNE_EVERY = 10;
+const TURSO_INGEST_COUNTS_MAX = 1024;
 
 export interface TursoTelemetryRetentionOptions {
   /** Maximum sample age in milliseconds before pruning (default: 7 days). */
   maxAgeMs?: number;
   /** Maximum samples retained per host_id (default: 1000). */
   maxSamplesPerHost?: number;
-  /** Run retention DELETE on first ingest in the isolate and every N ingests thereafter (default: 10). */
+  /** Run retention DELETE on first ingest per host in the isolate and every N ingests for that host thereafter (default: 10). */
   pruneEvery?: number;
   /** Clock provider for deterministic testing (default: Date.now). */
   now?: () => number;
@@ -356,7 +376,7 @@ export class TursoHranaTelemetryStore implements HostTelemetryStore {
   private readonly pruneEvery: number;
   private readonly nowFn: () => number;
   private schemaReady: Promise<void> | null = null;
-  private ingestCount = 0;
+  private readonly ingestCounts = new Map<string, number>();
 
   constructor(
     url: string,
@@ -440,9 +460,10 @@ export class TursoHranaTelemetryStore implements HostTelemetryStore {
 
   async ingest(snapshot: HostTelemetrySnapshot): Promise<void> {
     await this.ready();
-    const clean = normalizeTelemetrySnapshot(snapshot);
+    const clean = normalizeTelemetrySnapshot(snapshot, this.nowFn());
     const json = JSON.stringify(clean);
-    const shouldPrune = this.ingestCount % this.pruneEvery === 0;
+    const hostCount = this.ingestCounts.get(clean.host_id) ?? 0;
+    const shouldPrune = hostCount % this.pruneEvery === 0;
     const statements: Array<{ sql: string; args?: Array<string | number | null> }> = [
       {
         sql: `INSERT INTO host_telemetry_latest (host_id, captured_at, hostname, snapshot_json)
@@ -478,7 +499,11 @@ export class TursoHranaTelemetryStore implements HostTelemetryStore {
       });
     }
     await this.exec(statements);
-    this.ingestCount += 1;
+    if (!this.ingestCounts.has(clean.host_id) && this.ingestCounts.size >= TURSO_INGEST_COUNTS_MAX) {
+      const oldestHost = this.ingestCounts.keys().next().value;
+      if (oldestHost !== undefined) this.ingestCounts.delete(oldestHost);
+    }
+    this.ingestCounts.set(clean.host_id, (this.ingestCounts.get(clean.host_id) ?? hostCount) + 1);
   }
 
   async latest(hostId: string): Promise<HostTelemetrySnapshot | null> {
@@ -662,7 +687,7 @@ function getOrCreateTursoStore(
   if (existing && existing.token === tursoToken) {
     return existing.store;
   }
-  if (byUrl.size >= TURSO_STORE_CACHE_MAX) {
+  if (!existing && byUrl.size >= TURSO_STORE_CACHE_MAX) {
     const oldest = byUrl.keys().next().value;
     if (oldest !== undefined) byUrl.delete(oldest);
   }
