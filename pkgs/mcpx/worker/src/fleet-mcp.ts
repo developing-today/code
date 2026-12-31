@@ -59,6 +59,8 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "fleet.repo.commits.list": "fleet:read",
   "fleet.repo.commits.get": "fleet:read",
   "fleet.repo.file.get": "fleet:read",
+  "fleet.repo.branch.create": "fleet:pr:write",
+  "fleet.repo.file.put": "fleet:pr:write",
   "fleet.queue.enqueue": "fleet:queue",
   "fleet.queue.claim": "fleet:queue",
   "fleet.queue.status": "fleet:queue",

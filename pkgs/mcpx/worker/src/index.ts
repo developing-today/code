@@ -368,7 +368,20 @@ export default {
     }
 
     const managed = managedBearer(request);
-    if (managed !== undefined) return handleManagedMcp(request, managed, env.PM_MANAGED_AUTHORITY, env);
+    if (managed !== undefined) {
+      const fullSelector = { raw: "*", profile: "*", mode: "full" as const, namespaces: [] };
+      return handleManagedMcp(request, managed, env.PM_MANAGED_AUTHORITY, env, {
+        listBridgeTools: async (req, _e, msg) => {
+          if (bridgeCredsMissing(env)) return null;
+          const res = await fetchBridgeToolsList(req, env, fullSelector, msg as JsonRpcMessage);
+          return res.ok ? (res.tools as Record<string, unknown>[]) : null;
+        },
+        proxyBridge: async (req, _e, rawBody) => {
+          if (bridgeCredsMissing(env)) return json({ error: "bridge credentials are not configured" }, 503);
+          return proxyMcp(req, env, fullSelector, rawBody, AbortSignal.timeout(BRIDGE_CONTROL_TIMEOUT_MS));
+        },
+      });
+    }
     const auth = await authenticateAccessToken(request, env);
     if (!auth.ok) {
       const headers: Record<string, string> = { "content-type": "application/json" };

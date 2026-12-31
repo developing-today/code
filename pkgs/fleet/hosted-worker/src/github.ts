@@ -868,6 +868,14 @@ export interface GitHubMcpSurface {
     input: GitHubCreatePullRequestReviewInput,
   ): Promise<GitHubPullRequestReviewResult>;
   mergePullRequest(repo: string, number: number, input: GitHubMergePullRequestInput): Promise<GitHubMergeResult>;
+  createBranch(
+    repo: string,
+    input: { branch: string; fromSha: string },
+  ): Promise<{ ref: string; sha: string; url: string }>;
+  putFile(
+    repo: string,
+    input: { path: string; branch: string; message: string; content: string; sha?: string },
+  ): Promise<{ path: string; branch: string; commitSha: string; contentSha: string; htmlUrl: string }>;
   dispatchWorkflow(repo: string, input: GitHubDispatchWorkflowInput): Promise<GitHubDispatchWorkflowResult>;
   getWorkflowRun(repo: string, runId: number): Promise<GitHubWorkflowRun | null>;
   getWorkflowRunLogs(repo: string, runId: number): Promise<GitHubWorkflowRunLogsSummary | null>;
@@ -1672,6 +1680,43 @@ export class FixtureGitHubWriter
     };
     this.pullRequests.set(`${repo}#${created.number}`, detail);
     return { ...detail, labels: [...detail.labels] };
+  }
+
+  async createBranch(
+    repo: string,
+    input: { branch: string; fromSha: string },
+  ): Promise<{ ref: string; sha: string; url: string }> {
+    validateRepoName(repo);
+    if (!SHA_HEX_RE.test(input.fromSha)) {
+      throw new FailClosed(400, "invalid_args", "from_sha must be a 40-char hex SHA");
+    }
+    const ref = `refs/heads/${input.branch}`;
+    const list = this.branchesByRepo.get(repo) ?? [];
+    if (!list.some((b) => b.name === input.branch)) {
+      list.push({ name: input.branch, commitSha: input.fromSha, protected: false });
+      this.branchesByRepo.set(repo, list);
+    }
+    return {
+      ref,
+      sha: input.fromSha,
+      url: `https://api.github.com/repos/${repo}/git/refs/heads/${encodeURIComponent(input.branch)}`,
+    };
+  }
+
+  async putFile(
+    repo: string,
+    input: { path: string; branch: string; message: string; content: string; sha?: string },
+  ): Promise<{ path: string; branch: string; commitSha: string; contentSha: string; htmlUrl: string }> {
+    validateRepoName(repo);
+    const commitSha = "1".repeat(40);
+    const contentSha = "2".repeat(40);
+    return {
+      path: input.path,
+      branch: input.branch,
+      commitSha,
+      contentSha,
+      htmlUrl: `https://github.com/${repo}/blob/${encodeURIComponent(input.branch)}/${input.path}`,
+    };
   }
 
   async updatePullRequest(
@@ -3856,6 +3901,73 @@ export class AppRotationGitHubWriter
       throw new FailClosed(502, "github_pr_create_failed", "GitHub PR create returned a malformed body");
     }
     return detail;
+  }
+
+  async createBranch(
+    repo: string,
+    input: { branch: string; fromSha: string },
+  ): Promise<{ ref: string; sha: string; url: string }> {
+    validateRepoName(repo);
+    if (!SHA_HEX_RE.test(input.fromSha)) {
+      throw new FailClosed(400, "invalid_args", "from_sha must be a 40-char hex SHA");
+    }
+    const { res } = await this.mutateMcpThroughRotation(
+      "POST",
+      `${GITHUB_API}/repos/${repo}/git/refs`,
+      { ref: `refs/heads/${input.branch}`, sha: input.fromSha },
+      "github_branch_create_failed",
+      [],
+    );
+    const raw = (await res.json()) as { ref?: unknown; url?: unknown; object?: { sha?: unknown } };
+    if (typeof raw.ref !== "string" || typeof raw.object?.sha !== "string") {
+      throw new FailClosed(502, "github_branch_create_failed", "GitHub branch create returned a malformed body");
+    }
+    return {
+      ref: raw.ref,
+      sha: raw.object.sha,
+      url: typeof raw.url === "string" ? raw.url : "",
+    };
+  }
+
+  async putFile(
+    repo: string,
+    input: { path: string; branch: string; message: string; content: string; sha?: string },
+  ): Promise<{ path: string; branch: string; commitSha: string; contentSha: string; htmlUrl: string }> {
+    validateRepoName(repo);
+    const encodedPath = input.path
+      .split("/")
+      .map((seg) => encodeURIComponent(seg))
+      .join("/");
+    const bytes = new TextEncoder().encode(input.content);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!);
+    const base64Content = btoa(binary);
+    const { res } = await this.mutateMcpThroughRotation(
+      "PUT",
+      `${GITHUB_API}/repos/${repo}/contents/${encodedPath}`,
+      {
+        message: input.message,
+        branch: input.branch,
+        content: base64Content,
+        ...(input.sha ? { sha: input.sha } : {}),
+      },
+      "github_file_put_failed",
+      [],
+    );
+    const raw = (await res.json()) as {
+      content?: { path?: unknown; sha?: unknown; html_url?: unknown };
+      commit?: { sha?: unknown };
+    };
+    if (typeof raw.commit?.sha !== "string" || typeof raw.content?.sha !== "string") {
+      throw new FailClosed(502, "github_file_put_failed", "GitHub file put returned a malformed body");
+    }
+    return {
+      path: typeof raw.content.path === "string" ? raw.content.path : input.path,
+      branch: input.branch,
+      commitSha: raw.commit.sha,
+      contentSha: raw.content.sha,
+      htmlUrl: typeof raw.content.html_url === "string" ? raw.content.html_url : "",
+    };
   }
 
   async updatePullRequest(
