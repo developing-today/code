@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { archiveState, buckets, checkArchive, checkMX, desired, planRules, reconcileRules, zone }
+import { account, archiveState, buckets, checkArchive, checkMX, desired, planRules, reconcileRules, zone }
   from "../mail-private/infrastructure.mjs";
 import { reconcileCopies } from "../mail-private/mxroute.mjs";
 import { reviewedGrants } from "../src/mail/grants.mjs";
@@ -199,4 +199,111 @@ test("no MXroute write if either mailbox is suspended, has a conflicting route, 
     await assert.rejects(reconcileCopies(proxy,problem === "other" ? "other@developing.today" : "dmca@developing.today"));
     assert.deepEqual(writes,[]);
   }
+});
+
+test("read-only mail inventory continues across denied resources and never prints provider details", () => {
+  // Oracle: each independent service sees only GET, even after a denial.
+  // Make DNS and every provider response local to this fresh CLI process.
+  const fixture = `
+    import dns from "node:dns/promises";
+    import { syncBuiltinESMExports } from "node:module";
+    dns.resolveMx = async () => { throw new Error("private-dns-detail"); };
+    syncBuiltinESMExports();
+    globalThis.fetch = async (url, options) => {
+      console.log("fixture request", options.method);
+      return new Response("private-provider-detail", {status:403});
+    };
+  `;
+  const revision = "f".repeat(40);
+  const release = fileURLToPath(new URL("../mail-private/release.mjs",import.meta.url));
+  const result = spawnSync(process.execPath,[
+    "--import", "data:text/javascript," + encodeURIComponent(fixture), release, "plan",
+  ], {encoding:"utf8", timeout:10000, env:{
+    GITHUB_ACTIONS:"true", GITHUB_EVENT_NAME:"workflow_dispatch",
+    GITHUB_REPOSITORY:"developing-today/code", GITHUB_REF:"refs/heads/main",
+    GITHUB_SHA:revision, REVISION:revision, ID_MAIL_MODE:"off",
+    CLOUDFLARE_ACCOUNT_ID:account, CLOUDFLARE_API_TOKEN:"private-fixture-value",
+  }});
+  assert.equal(result.status,1);
+  const lines = result.stdout.split("\n").filter(line => line.startsWith("fixture request"));
+  assert.deepEqual(lines,Array(4).fill("fixture request GET"));
+  assert.match(result.stderr,/Public MX records verification failed/);
+  assert.equal(result.stderr.match(/HTTP 403/g)?.length,4);
+  assert.match(result.stdout,/MXroute inventory not checked/);
+  assert.doesNotMatch(result.stdout + result.stderr,/private-(dns-detail|provider-detail|fixture-value)/);
+});
+
+test("the census fallback is confined to the fixed plan command", () => {
+  const workflow = readFileSync(new URL("../../../.github/workflows/id-mail-intake.yml",import.meta.url),"utf8");
+  const [plan, remaining] = workflow.split("- name: Provision empty archives");
+  const [install, apply] = remaining.split("- name: Apply the reviewed operation");
+  assert.match(plan,/if: inputs.operation == 'plan'\s+env:[\s\S]*secrets.ID_MAIL_CLOUDFLARE_TOKEN \|\| secrets.CLOUDFLARE_API_TOKEN[\s\S]*run: node release.mjs plan/);
+  assert.match(install,/if: inputs.operation == 'provision-empty'/);
+  assert.match(install,/ID_MAIL_FIRST_INSTALL: "true"/);
+  assert.match(install,/run: node release.mjs bootstrap\s*$/);
+  assert.deepEqual([...install.matchAll(/secrets\.([A-Z_]+)/g)].map(m => m[1]),
+    ["CLOUDFLARE_ACCOUNT_ID","CLOUDFLARE_API_TOKEN"]);
+  assert.match(apply,/if: inputs.operation != 'plan' && inputs.operation != 'provision-empty'/);
+  assert.match(apply,/CLOUDFLARE_API_TOKEN: \$\{\{ secrets.ID_MAIL_CLOUDFLARE_TOKEN \}\}/);
+  assert.doesNotMatch(apply,/secrets\.CLOUDFLARE_API_TOKEN/);
+});
+
+test("first install refuses a live Worker, a different operation, or private credentials before writes", () => {
+  const fixture = `
+    globalThis.fetch = async (url, options) => {
+      console.log(options.method, new URL(url).pathname.split("/").slice(-2).join("/"));
+      return Response.json({success:true, result:{bindings:[]}});
+    };
+  `;
+  const revision = "b".repeat(40);
+  const release = fileURLToPath(new URL("../mail-private/release.mjs",import.meta.url));
+  for (const [mode,extra,expected] of [
+    ["bootstrap", {}, "GET id-mail-intake/settings"],
+    ["bootstrap", {MAIL_TODAY:"unexpected"}, ""],
+    ["bootstrap", {MXROUTE_API_KEY:"unexpected"}, ""],
+    ["suspend-readers", {}, ""],
+    ["activate", {ID_MAIL_MODE:"read-only-v1"}, ""],
+  ]) {
+    const result = spawnSync(process.execPath,[
+      "--import", "data:text/javascript," + encodeURIComponent(fixture), release, mode,
+    ], {encoding:"utf8", timeout:10000, env:{
+      GITHUB_ACTIONS:"true", GITHUB_EVENT_NAME:"workflow_dispatch",
+      GITHUB_REPOSITORY:"developing-today/code", GITHUB_REF:"refs/heads/main",
+      GITHUB_SHA:revision, REVISION:revision, ID_MAIL_MODE:"off", ID_MAIL_FIRST_INSTALL:"true",
+      CLOUDFLARE_ACCOUNT_ID:account, CLOUDFLARE_API_TOKEN:"fixture", ...extra,
+    }});
+    assert.equal(result.status,1);
+    assert.equal(result.stdout.trim(),expected);
+    assert.match(result.stderr,/Private mail release stopped/);
+  }
+});
+
+test("only inactive provisioning can cross a complete, unrelated main advance", () => {
+  const base = "a".repeat(40), tip = "b".repeat(40);
+  const doc = {status:"modified",filename:"pkgs/id/book/operations/troubleshooting.md"};
+  const comparison = {status:"ahead",base_commit:{sha:base},merge_base_commit:{sha:base},
+    ahead_by:1,total_commits:1,commits:[{sha:tip}],files:[doc,
+      {status:"added",filename:"doc/living/spec-gen/track/example.md"},
+      {status:"modified",filename:"pkgs/id-explorer/src/vendored-cartridges.json"}]};
+  const script = fileURLToPath(new URL("../mail-private/install-revision.mjs",import.meta.url));
+  const permit = (change, operation = "provision-empty", revision = base) => {
+    const result = spawnSync(process.execPath,[script,tip],{
+      encoding:"utf8",timeout:10000,input:JSON.stringify({...comparison,...change}),
+      env:{OPERATION:operation,GITHUB_SHA:base,REVISION:revision},
+    });
+    assert.ok([0,1].includes(result.status));
+    return result.status === 0;
+  };
+  assert.equal(permit({},"provision-empty",tip),false);
+  assert.equal(permit({}),true);
+  for (const op of ["activate","forward-com","forward-today","suspend-readers","pause","bootstrap","plan"])
+    assert.equal(permit({},op),false);
+  for (const change of [{status:"diverged"},{merge_base_commit:{sha:tip}},{base_commit:{sha:tip}},
+    {total_commits:2},{ahead_by:2},{commits:[{sha:base}]},{files:[]},{files:Array(300).fill(doc)},
+    {files:[{...doc,status:"renamed"}]},{files:[{...doc,previous_filename:"pkgs/id-explorer/package.json"}]}])
+    assert.equal(permit(change),false);
+  for (const filename of [".github/workflows/id-mail-intake.yml","pkgs/id-explorer/package.json",
+    "pkgs/id-explorer/mail-private/release.mjs","pm-stack/console/edge/index.ts","doc/private.md",
+    "pkgs/id/apps/../private.md","pkgs/id/book/run.sh","pkgs/id-explorer/src/mail/worker.mjs"])
+    assert.equal(permit({files:[doc,{...doc,filename}]}),false);
 });

@@ -560,3 +560,40 @@ class FetchSigningSecretsTransportTests(unittest.TestCase):
         with patch.object(fetch.urllib.request, "urlopen", denied):
             with self.assertRaisesRegex(ValueError, "HTTP 403: secret_name_denied"):
                 fetch.get_json("https://example.invalid", "t")
+
+
+class SbomAndReceiptTests(unittest.TestCase):
+    def test_generate_sbom_fallback_and_receipt_bind_digests(self):
+        # Oracle: without syft on PATH, publish.py emits a valid CycloneDX 1.5
+        # manifest SBOM and a receipt binding signed APK, web bundle, and SBOM SHA-256.
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            signed = work / "ID-Launchpad-0.9.0.apk"
+            web = work / "ID-Launchpad-web-0.9.0.tar.gz"
+            signed.write_bytes(b"signed-apk-fixture")
+            web.write_bytes(b"web-bundle-fixture")
+            with patch("shutil.which", return_value=None):
+                sbom_path = pub.generate_sbom(
+                    signed, web, 9, "0.9.0", SHA, work / "ID-Launchpad-0.9.0.apk.cdx.json"
+                )
+            receipt_path = pub.generate_receipt(
+                signed, web, sbom_path, 9, "0.9.0", SHA, work / "ID-Launchpad-0.9.0.receipt.json"
+            )
+            sbom = json.loads(sbom_path.read_text(encoding="utf-8"))
+            self.assertEqual(sbom["bomFormat"], "CycloneDX")
+            self.assertEqual(sbom["specVersion"], "1.5")
+            self.assertEqual(sbom["metadata"]["component"]["name"], pub.PACKAGE)
+            self.assertEqual(
+                sbom["components"][0]["hashes"][0]["content"],
+                pub.digest(signed),
+            )
+            self.assertEqual(
+                sbom["components"][1]["hashes"][0]["content"],
+                pub.digest(web),
+            )
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            self.assertEqual(receipt["schema"], "id.launchpad.apk.receipt/v1")
+            self.assertEqual(receipt["apk"]["sha256"], pub.digest(signed))
+            self.assertEqual(receipt["web"]["sha256"], pub.digest(web))
+            self.assertEqual(receipt["sbom"]["sha256"], pub.digest(sbom_path))
+

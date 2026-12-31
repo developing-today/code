@@ -136,6 +136,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      attestations: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -181,6 +183,7 @@ jobs:
           ln -sfn "${outs[2]}" generic-python-runtime.tar.gz
 
       - name: Push generic images to GHCR (v1 + commit SHA tags)
+        id: push
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -192,4 +195,33 @@ jobs:
             docker tag "$img:v1" "ghcr.io/developing-today/$img:${{ github.sha }}"
             docker push "ghcr.io/developing-today/$img:v1"
             docker push "ghcr.io/developing-today/$img:${{ github.sha }}"
+            digest="$(docker inspect --format='{{index .RepoDigests 0}}' "ghcr.io/developing-today/$img:${{ github.sha }}" | sed 's/.*@//')"
+            echo "${img}-digest=${digest}" >> "$GITHUB_OUTPUT"
           done
+
+      - name: Attest and generate SBOM for generic-runtime
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-name: ghcr.io/developing-today/generic-runtime
+          subject-digest: ${{ steps.push.outputs.generic-runtime-digest }}
+          sbom-format: spdx-json
+          sbom-output-dir: sboms/generic-runtime
+          push-to-registry: "true"
+
+      - name: Attest and generate SBOM for generic-js-runtime
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-name: ghcr.io/developing-today/generic-js-runtime
+          subject-digest: ${{ steps.push.outputs.generic-js-runtime-digest }}
+          sbom-format: spdx-json
+          sbom-output-dir: sboms/generic-js-runtime
+          push-to-registry: "true"
+
+      - name: Attest and generate SBOM for generic-python-runtime
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-name: ghcr.io/developing-today/generic-python-runtime
+          subject-digest: ${{ steps.push.outputs.generic-python-runtime-digest }}
+          sbom-format: spdx-json
+          sbom-output-dir: sboms/generic-python-runtime
+          push-to-registry: "true"

@@ -53,7 +53,7 @@ export const N64_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Nintendo 64 big-endian homebrew ROM (.z64)",
     scope:
-      "Clean-room Zig WASM MIPS R4300i big-endian firmware-free HLE homebrew subset (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes, RSP/RDP/audio omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM MIPS R4300i big-endian firmware-free HLE homebrew subset (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, AI RDRAM stereo PCM DMA, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes, RSP/RDP omitted). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/n64.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/n64.mjs",
@@ -72,7 +72,7 @@ export const N64_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "rgba8888",
     input: ["gamepad-14"],
     stepMode: "instruction",
-    audio: "none",
+    audio: "pcm",
     save: true,
     resetSameRom: true,
   },
@@ -782,6 +782,11 @@ function instantiateN64Core(wasmSource, maxMemoryBytes) {
     };
   }
 
+  const hasAudio =
+    typeof exports.n64_get_audio_ptr === "function" &&
+    typeof exports.n64_get_audio_len === "function" &&
+    typeof exports.n64_get_audio_sample_rate === "function";
+
   return {
     ok: true,
     instance,
@@ -794,6 +799,7 @@ function instantiateN64Core(wasmSource, maxMemoryBytes) {
     romCap,
     statePtr,
     stateLen,
+    hasAudio,
   };
 }
 
@@ -1169,6 +1175,23 @@ export function createN64Adapter(arg) {
         rgba: new Uint8Array(rgbaOut),
         dirty: lastFrameDirty,
       };
+    },
+
+    getAudioPcm() {
+      if (!loaded || !core || !coreLayout || !coreLayout.hasAudio) return null;
+      const frames = core.exports.n64_get_audio_len() >>> 0;
+      if (frames === 0) return null;
+      const ptr = core.exports.n64_get_audio_ptr() >>> 0;
+      const sampleRate = core.exports.n64_get_audio_sample_rate() >>> 0;
+      const sampleCount = frames * 2;
+      const bytes = sliceWasmBytes(core, ptr, sampleCount * 2);
+      if (!bytes) return null;
+      const samples = new Int16Array(sampleCount);
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let i = 0; i < sampleCount; i += 1) {
+        samples[i] = dv.getInt16(i * 2, true);
+      }
+      return { sampleRate, channels: 2, samples };
     },
 
     pause() {

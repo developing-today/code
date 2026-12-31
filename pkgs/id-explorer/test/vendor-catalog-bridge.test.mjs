@@ -419,13 +419,25 @@ test("src/vendored-cartridges.json matches vendor_lock.json & covers all 25/25 V
     lockCartTotal += (rec.cartridges || []).length;
   }
   assert.equal(vendored.totalCartridges, vendored.cartridges.length);
-  assert.equal(vendored.totalCartridges, lockCartTotal);
+  const duplicateSourcesTotal = vendored.cartridges.reduce(
+    (sum, entry) => sum + (Array.isArray(entry.duplicateSources) ? entry.duplicateSources.length : 0),
+    0,
+  );
+  assert.equal(
+    vendored.cartridges.length + duplicateSourcesTotal,
+    lockCartTotal,
+    `expected unique (${vendored.cartridges.length}) + duplicateSources (${duplicateSourcesTotal}) to equal locked (${lockCartTotal})`,
+  );
   assert.ok(vendored.totalCartridges >= 1300, `expected >= 1300 vendored cartridges, got ${vendored.totalCartridges}`);
 
   const seenIds = new Set();
+  const seenSystemSha = new Set();
   for (const entry of vendored.cartridges) {
     assert.equal(seenIds.has(entry.cartridgeId), false, `duplicate cartridgeId '${entry.cartridgeId}'`);
     seenIds.add(entry.cartridgeId);
+    const sysShaKey = `${entry.systemId}:${entry.sha256}`;
+    assert.equal(seenSystemSha.has(sysShaKey), false, `duplicate (systemId, sha256) '${sysShaKey}'`);
+    seenSystemSha.add(sysShaKey);
 
     assert.ok(typeof entry.title === "string" && entry.title.trim().length > 0, `${entry.cartridgeId} missing title`);
     assert.ok(typeof entry.spdx === "string" && entry.spdx.trim().length > 0, `${entry.cartridgeId} missing spdx`);

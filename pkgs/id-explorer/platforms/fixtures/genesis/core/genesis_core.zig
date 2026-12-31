@@ -33,11 +33,16 @@ pub const ERR_BAD_STATE_HEADER: u32 = 8;
 pub const ERR_FUEL_EXHAUSTED: u32 = 9;
 pub const ERR_ADDRESS_ERROR: u32 = 10;
 
+pub const AUDIO_SAMPLE_RATE: u32 = 44_100;
+pub const AUDIO_FRAMES_PER_FRAME: usize = 735;
+pub const Z80_RAM_LEN: usize = 8192;
+const AUDIO_STATE_LEN: usize = 1024;
+
 // Save state constants
 const STATE_MAGIC: u32 = 0x47454E31; // "GEN1"
 const STATE_VERSION: u32 = 1;
 const STATE_HEADER_LEN: usize = 256;
-pub const STATE_LEN: usize = STATE_HEADER_LEN + RAM_LEN + VRAM_LEN + CRAM_LEN + VSRAM_LEN; // 131,536 bytes
+pub const STATE_LEN: usize = STATE_HEADER_LEN + RAM_LEN + VRAM_LEN + CRAM_LEN + VSRAM_LEN + Z80_RAM_LEN + AUDIO_STATE_LEN;
 
 // Static linear memory buffers (zero allocator)
 var rom_buf: [ROM_CAP]u8 align(4) = [_]u8{0} ** ROM_CAP;
@@ -46,6 +51,9 @@ var ram: [RAM_LEN]u8 align(4) = [_]u8{0} ** RAM_LEN;
 var vram: [VRAM_LEN]u8 align(4) = [_]u8{0} ** VRAM_LEN;
 var cram: [CRAM_LEN]u8 align(4) = [_]u8{0} ** CRAM_LEN;
 var vsram: [VSRAM_LEN]u8 align(4) = [_]u8{0} ** VSRAM_LEN;
+var z80_ram: [Z80_RAM_LEN]u8 align(4) = [_]u8{0} ** Z80_RAM_LEN;
+var audio_pcm: [AUDIO_FRAMES_PER_FRAME * 2]i16 align(4) = [_]i16{0} ** (AUDIO_FRAMES_PER_FRAME * 2);
+var audio_frames_ready: u32 = 0;
 var state_buf: [STATE_LEN]u8 align(4) = [_]u8{0} ** STATE_LEN;
 
 // 68000 CPU State
@@ -85,6 +93,81 @@ var vint_pending: bool = false;
 var input_mask: u32 = 0;
 var io_data1: u8 = 0x40; // TH high by default
 var io_ctrl1: u8 = 0x40;
+var z80_busreq: u8 = 0;
+var z80_reset_reg: u8 = 0;
+
+// SN76489 PSG State
+const PSG_VOL_TABLE: [16]i32 = .{
+    4095, 3253, 2584, 2052, 1630, 1295, 1028, 817,
+    649,  515,  409,  325,  258,  205,  163,  0,
+};
+const PSG_TICKS_PER_SAMPLE_FP: u32 = 332_467; // (3_579_545 << 16) / (16 * 44_100)
+
+var psg_tone: [3]u16 = [_]u16{ 0, 0, 0 };
+var psg_vol: [4]u8 = [_]u8{ 15, 15, 15, 15 };
+var psg_counter: [4]u16 = [_]u16{ 1, 1, 1, 1 };
+var psg_out: [4]u8 = [_]u8{ 1, 1, 1, 1 };
+var psg_noise_ctrl: u8 = 0;
+var psg_lfsr: u16 = 0x8000;
+var psg_latch_ch: u8 = 0;
+var psg_latch_vol: bool = false;
+var psg_tick_accum: u32 = 0;
+
+// YM2612 OPN2 FM + CH6 DAC State
+const YM_SINE_TABLE: [256]i16 = blk: {
+    @setEvalBranchQuota(10000);
+    var tbl: [256]i16 = undefined;
+    for (0..256) |i| {
+        const angle = (@as(f64, @floatFromInt(i)) * 2.0 * 3.14159265358979323846) / 256.0;
+        const s = @sin(angle) * 4095.0;
+        tbl[i] = @intFromFloat(s);
+    }
+    break :blk tbl;
+};
+
+const YM_ATTEN_TABLE: [128]u16 = blk: {
+    @setEvalBranchQuota(10000);
+    var tbl: [128]u16 = undefined;
+    for (0..128) |i| {
+        // Each TL step is 0.75 dB: 2^(-i / 8) approx; 1024 = unity
+        const db = -@as(f64, @floatFromInt(i)) * 0.75;
+        const lin = @exp(db * 0.11512925464970229) * 1024.0;
+        tbl[i] = if (i >= 120) 0 else @intFromFloat(lin);
+    }
+    break :blk tbl;
+};
+
+const YmOp = struct {
+    mul: u8 = 1,
+    dt: u8 = 0,
+    tl: u8 = 127,
+    ar: u8 = 0,
+    d1r: u8 = 0,
+    d2r: u8 = 0,
+    d1l: u8 = 0,
+    rr: u8 = 15,
+    phase: u32 = 0, // 24-bit phase accumulator
+    env: u16 = 1023, // 0 = max level, 1023 = silent (10-bit attenuation)
+    env_state: u8 = 0, // 0=off, 1=attack, 2=decay, 3=sustain, 4=release
+    env_cnt: u16 = 0,
+    out1: i32 = 0,
+    out2: i32 = 0,
+};
+
+const YmChan = struct {
+    fnum: u16 = 0,
+    block: u8 = 0,
+    fnum_hi_latch: u8 = 0,
+    algo: u8 = 0,
+    fb: u8 = 0,
+    pan: u8 = 0xC0, // bit 7 = L, bit 6 = R
+    ops: [4]YmOp = [_]YmOp{.{}} ** 4,
+};
+
+var ym_addr: [2]u8 = [_]u8{ 0, 0 };
+var ym_chans: [6]YmChan = [_]YmChan{.{}} ** 6;
+var ym_dac_data: u8 = 0x80;
+var ym_dac_enable: bool = false;
 
 // Flag bits in SR
 const FLAG_C: u16 = 0x0001;
@@ -326,6 +409,378 @@ fn renderFrame() void {
     frame_dirty = true;
 }
 
+// ---------- SN76489 PSG & YM2612 OPN2 Audio Synthesis ----------
+
+fn audioReset() void {
+    @memset(&z80_ram, 0);
+    @memset(&audio_pcm, 0);
+    audio_frames_ready = 0;
+    z80_busreq = 0;
+    z80_reset_reg = 0;
+
+    psg_tone = [_]u16{ 0, 0, 0 };
+    psg_vol = [_]u8{ 15, 15, 15, 15 };
+    psg_counter = [_]u16{ 1, 1, 1, 1 };
+    psg_out = [_]u8{ 1, 1, 1, 1 };
+    psg_noise_ctrl = 0;
+    psg_lfsr = 0x8000;
+    psg_latch_ch = 0;
+    psg_latch_vol = false;
+    psg_tick_accum = 0;
+
+    ym_addr = [_]u8{ 0, 0 };
+    for (&ym_chans) |*ch| {
+        ch.* = .{};
+    }
+    ym_dac_data = 0x80;
+    ym_dac_enable = false;
+}
+
+fn psgWrite(val: u8) void {
+    if ((val & 0x80) != 0) {
+        psg_latch_ch = (val >> 5) & 0x03;
+        psg_latch_vol = ((val >> 4) & 1) != 0;
+        const data = val & 0x0F;
+        if (psg_latch_vol) {
+            psg_vol[psg_latch_ch] = data;
+        } else if (psg_latch_ch < 3) {
+            psg_tone[psg_latch_ch] = (psg_tone[psg_latch_ch] & 0x3F0) | @as(u16, data);
+        } else {
+            psg_noise_ctrl = data & 0x07;
+            psg_lfsr = 0x8000;
+        }
+    } else {
+        if (psg_latch_vol) {
+            psg_vol[psg_latch_ch] = val & 0x0F;
+        } else if (psg_latch_ch < 3) {
+            psg_tone[psg_latch_ch] = (psg_tone[psg_latch_ch] & 0x00F) | (@as(u16, val & 0x3F) << 4);
+        } else {
+            psg_noise_ctrl = val & 0x07;
+            psg_lfsr = 0x8000;
+        }
+    }
+}
+
+fn psgStepTick() void {
+    var c: usize = 0;
+    while (c < 3) : (c += 1) {
+        if (psg_counter[c] > 0) psg_counter[c] -= 1;
+        if (psg_counter[c] == 0) {
+            const period = psg_tone[c];
+            psg_counter[c] = if (period == 0) 1024 else period;
+            if (period > 1) {
+                psg_out[c] ^= 1;
+            } else {
+                psg_out[c] = 1;
+            }
+        }
+    }
+    // Noise channel 3
+    if (psg_counter[3] > 0) psg_counter[3] -= 1;
+    if (psg_counter[3] == 0) {
+        const shift_rate = psg_noise_ctrl & 0x03;
+        psg_counter[3] = switch (shift_rate) {
+            0 => 16,
+            1 => 32,
+            2 => 64,
+            else => if (psg_tone[2] == 0) 1024 else psg_tone[2],
+        };
+        psg_out[3] ^= 1;
+        if (psg_out[3] != 0) {
+            const white = (psg_noise_ctrl & 0x04) != 0;
+            const fb: u16 = if (white)
+                ((psg_lfsr & 1) ^ ((psg_lfsr >> 3) & 1))
+            else
+                (psg_lfsr & 1);
+            psg_lfsr = (psg_lfsr >> 1) | (fb << 15);
+        }
+    }
+}
+
+fn psgSample() i32 {
+    psg_tick_accum +%= PSG_TICKS_PER_SAMPLE_FP;
+    const ticks = psg_tick_accum >> 16;
+    psg_tick_accum &= 0xFFFF;
+    var t: u32 = 0;
+    while (t < ticks) : (t += 1) {
+        psgStepTick();
+    }
+
+    var sum: i32 = 0;
+    var c: usize = 0;
+    while (c < 3) : (c += 1) {
+        const vol = PSG_VOL_TABLE[psg_vol[c] & 0x0F];
+        if (vol != 0) {
+            sum += if (psg_out[c] != 0) vol else -vol;
+        }
+    }
+    const nvol = PSG_VOL_TABLE[psg_vol[3] & 0x0F];
+    if (nvol != 0) {
+        sum += if ((psg_lfsr & 1) != 0) nvol else -nvol;
+    }
+    return sum;
+}
+
+fn ymWriteReg(part: usize, reg: u8, val: u8) void {
+    if (part == 0) {
+        if (reg == 0x28) {
+            const ch_raw = val & 0x07;
+            const ch_idx: usize = switch (ch_raw) {
+                0, 1, 2 => ch_raw,
+                4, 5, 6 => ch_raw - 1,
+                else => return,
+            };
+            const op_mask = (val >> 4) & 0x0F;
+            var oi: usize = 0;
+            while (oi < 4) : (oi += 1) {
+                var op = &ym_chans[ch_idx].ops[oi];
+                const key_on = (op_mask & (@as(u8, 1) << @as(u3, @intCast(oi)))) != 0;
+                if (key_on) {
+                    if (op.env_state == 0 or op.env_state == 4) {
+                        op.phase = 0;
+                        op.env = 1023;
+                        op.env_state = 1; // Attack
+                        op.env_cnt = 0;
+                        op.out1 = 0;
+                        op.out2 = 0;
+                    }
+                } else {
+                    if (op.env_state != 0) {
+                        op.env_state = 4; // Release
+                        op.env_cnt = 0;
+                    }
+                }
+            }
+            return;
+        }
+        if (reg == 0x2A) {
+            ym_dac_data = val;
+            return;
+        }
+        if (reg == 0x2B) {
+            ym_dac_enable = (val & 0x80) != 0;
+            return;
+        }
+    }
+
+    if (reg >= 0x30 and reg < 0xA0) {
+        const ch_sub = reg & 0x03;
+        if (ch_sub == 3) return;
+        const ch_idx = part * 3 + ch_sub;
+        // YM2612 operator slot order: 0->OP1(0), 1->OP3(2), 2->OP2(1), 3->OP4(3)
+        const slot_raw = (reg >> 2) & 0x03;
+        const op_idx: usize = switch (slot_raw) {
+            0 => 0,
+            1 => 2,
+            2 => 1,
+            else => 3,
+        };
+        var op = &ym_chans[ch_idx].ops[op_idx];
+        switch (reg & 0xF0) {
+            0x30 => {
+                op.mul = val & 0x0F;
+                op.dt = (val >> 4) & 0x07;
+            },
+            0x40 => op.tl = val & 0x7F,
+            0x50 => op.ar = val & 0x1F,
+            0x60 => op.d1r = val & 0x1F,
+            0x70 => op.d2r = val & 0x1F,
+            0x80 => {
+                op.rr = val & 0x0F;
+                op.d1l = (val >> 4) & 0x0F;
+            },
+            else => {},
+        }
+        return;
+    }
+
+    if (reg >= 0xA0 and reg <= 0xB6) {
+        const ch_sub = reg & 0x03;
+        if (ch_sub == 3) return;
+        const ch_idx = part * 3 + ch_sub;
+        var ch = &ym_chans[ch_idx];
+        switch (reg & 0xFC) {
+            0xA0 => {
+                ch.fnum = (@as(u16, ch.fnum_hi_latch & 0x07) << 8) | @as(u16, val);
+                ch.block = (ch.fnum_hi_latch >> 3) & 0x07;
+            },
+            0xA4 => {
+                ch.fnum_hi_latch = val & 0x3F;
+                ch.fnum = (@as(u16, val & 0x07) << 8) | (ch.fnum & 0xFF);
+                ch.block = (val >> 3) & 0x07;
+            },
+            0xB0 => {
+                ch.algo = val & 0x07;
+                ch.fb = (val >> 3) & 0x07;
+            },
+            0xB4 => {
+                ch.pan = val & 0xC0;
+            },
+            else => {},
+        }
+    }
+}
+
+fn ymStepOpEnv(op: *YmOp) void {
+    switch (op.env_state) {
+        1 => { // Attack: env 1023 -> 0
+            if (op.ar == 0) return;
+            if (op.ar >= 31) {
+                op.env = 0;
+                op.env_state = 2;
+                return;
+            }
+            const step: u16 = @intCast(@max(1, (@as(u32, 1) << @as(u5, @intCast(op.ar >> 2)))));
+            if (op.env <= step) {
+                op.env = 0;
+                op.env_state = 2;
+            } else {
+                op.env -= step;
+            }
+        },
+        2 => { // Decay 1: env -> d1l * 32
+            const target: u16 = if (op.d1l == 15) 992 else @as(u16, op.d1l) * 32;
+            if (op.env >= target) {
+                op.env = target;
+                op.env_state = 3;
+                return;
+            }
+            if (op.d1r == 0) return;
+            op.env_cnt +%= 1;
+            const period: u16 = @intCast(@max(1, @as(u32, 32) >> @as(u5, @intCast(@min(op.d1r >> 2, 5)))));
+            if (op.env_cnt >= period) {
+                op.env_cnt = 0;
+                op.env = @min(target, op.env + 1);
+                if (op.env >= target) op.env_state = 3;
+            }
+        },
+        3 => { // Sustain / Decay 2
+            if (op.d2r == 0) return;
+            op.env_cnt +%= 1;
+            const period: u16 = @intCast(@max(1, @as(u32, 64) >> @as(u5, @intCast(@min(op.d2r >> 2, 6)))));
+            if (op.env_cnt >= period) {
+                op.env_cnt = 0;
+                op.env = @min(1023, op.env + 1);
+            }
+        },
+        4 => { // Release: env -> 1023
+            op.env_cnt +%= 1;
+            const rate: u32 = @as(u32, op.rr) * 2 + 1;
+            const step: u16 = @intCast(@max(1, rate >> 2));
+            if (op.env + step >= 1023) {
+                op.env = 1023;
+                op.env_state = 0;
+            } else {
+                op.env += step;
+            }
+        },
+        else => {},
+    }
+}
+
+inline fn ymEvalOp(op: *YmOp, base_inc: u32, mod: i32) i32 {
+    ymStepOpEnv(op);
+    const inc = if (op.mul == 0) (base_inc >> 1) else (base_inc *% @as(u32, op.mul));
+    op.phase = (op.phase +% inc) & 0x00FF_FFFF;
+    if (op.env_state == 0 or op.env >= 1023 or op.tl >= 120) {
+        op.out2 = op.out1;
+        op.out1 = 0;
+        return 0;
+    }
+    const phase_idx: usize = @intCast(((@as(i32, @intCast(op.phase >> 16)) +% (mod >> 5)) & 0xFF));
+    const sine: i32 = YM_SINE_TABLE[phase_idx];
+    const total_atten: usize = @min(127, @as(usize, op.tl) + @as(usize, op.env >> 3));
+    const gain: i32 = YM_ATTEN_TABLE[total_atten];
+    const out = (sine * gain) >> 10;
+    op.out2 = op.out1;
+    op.out1 = out;
+    return out;
+}
+
+fn ymSample(out_l: *i32, out_r: *i32) void {
+    var mix_l: i32 = 0;
+    var mix_r: i32 = 0;
+
+    var ci: usize = 0;
+    while (ci < 6) : (ci += 1) {
+        var ch = &ym_chans[ci];
+        var ch_out: i32 = 0;
+        if (ci == 5 and ym_dac_enable) {
+            ch_out = (@as(i32, ym_dac_data) - 128) * 64;
+        } else {
+            const base_inc: u32 = @truncate(((@as(u64, ch.fnum) << @as(u6, @intCast(ch.block))) * 633_272) >> 16);
+            const fb_mod: i32 = if (ch.fb == 0) 0 else ((ch.ops[0].out1 + ch.ops[0].out2) >> @as(u5, @intCast(9 - ch.fb)));
+            const o1 = ymEvalOp(&ch.ops[0], base_inc, fb_mod);
+            switch (ch.algo) {
+                0 => {
+                    const o2 = ymEvalOp(&ch.ops[1], base_inc, o1);
+                    const o3 = ymEvalOp(&ch.ops[2], base_inc, o2);
+                    ch_out = ymEvalOp(&ch.ops[3], base_inc, o3);
+                },
+                1 => {
+                    const o2 = ymEvalOp(&ch.ops[1], base_inc, 0);
+                    const o3 = ymEvalOp(&ch.ops[2], base_inc, o1 + o2);
+                    ch_out = ymEvalOp(&ch.ops[3], base_inc, o3);
+                },
+                2 => {
+                    const o2 = ymEvalOp(&ch.ops[1], base_inc, 0);
+                    const o3 = ymEvalOp(&ch.ops[2], base_inc, o2);
+                    ch_out = ymEvalOp(&ch.ops[3], base_inc, o1 + o3);
+                },
+                3 => {
+                    const o2 = ymEvalOp(&ch.ops[1], base_inc, o1);
+                    const o3 = ymEvalOp(&ch.ops[2], base_inc, 0);
+                    ch_out = ymEvalOp(&ch.ops[3], base_inc, o2 + o3);
+                },
+                4 => {
+                    const o2 = ymEvalOp(&ch.ops[1], base_inc, o1);
+                    const o3 = ymEvalOp(&ch.ops[2], base_inc, 0);
+                    const o4 = ymEvalOp(&ch.ops[3], base_inc, o3);
+                    ch_out = (o2 + o4) >> 1;
+                },
+                5 => {
+                    const o2 = ymEvalOp(&ch.ops[1], base_inc, o1);
+                    const o3 = ymEvalOp(&ch.ops[2], base_inc, o1);
+                    const o4 = ymEvalOp(&ch.ops[3], base_inc, o1);
+                    ch_out = (o2 + o3 + o4) >> 1;
+                },
+                6 => {
+                    const o2 = ymEvalOp(&ch.ops[1], base_inc, o1);
+                    const o3 = ymEvalOp(&ch.ops[2], base_inc, 0);
+                    const o4 = ymEvalOp(&ch.ops[3], base_inc, 0);
+                    ch_out = (o2 + o3 + o4) >> 1;
+                },
+                else => {
+                    const o2 = ymEvalOp(&ch.ops[1], base_inc, 0);
+                    const o3 = ymEvalOp(&ch.ops[2], base_inc, 0);
+                    const o4 = ymEvalOp(&ch.ops[3], base_inc, 0);
+                    ch_out = (o1 + o2 + o3 + o4) >> 2;
+                },
+            }
+        }
+        if ((ch.pan & 0x80) != 0) mix_l += ch_out;
+        if ((ch.pan & 0x40) != 0) mix_r += ch_out;
+    }
+
+    out_l.* = mix_l;
+    out_r.* = mix_r;
+}
+
+fn synthesizeAudioFrame() void {
+    audio_frames_ready = @intCast(AUDIO_FRAMES_PER_FRAME);
+    var i: usize = 0;
+    while (i < AUDIO_FRAMES_PER_FRAME) : (i += 1) {
+        const psg = psgSample();
+        var fm_l: i32 = 0;
+        var fm_r: i32 = 0;
+        ymSample(&fm_l, &fm_r);
+        const l = psg + fm_l;
+        const r = psg + fm_r;
+        audio_pcm[i * 2] = @intCast(@max(-32768, @min(32767, l)));
+        audio_pcm[i * 2 + 1] = @intCast(@max(-32768, @min(32767, r)));
+    }
+}
+
 // ---------- Joypad 1 Read ----------
 
 fn readJoypad1() u8 {
@@ -371,6 +826,12 @@ fn readBus8(raw_addr: u32) u8 {
     }
     if (addr >= 0xE00000) {
         return ram[@intCast(addr & 0xFFFF)];
+    }
+    if (addr >= 0xA00000 and addr < 0xA02000) {
+        return z80_ram[@intCast(addr & 0x1FFF)];
+    }
+    if (addr >= 0xA04000 and addr < 0xA06000) {
+        return 0x00; // YM2612 status: ready / not busy
     }
     if (addr >= 0xA10000 and addr < 0xA10020) {
         const reg = addr & 0x1F;
@@ -440,6 +901,19 @@ fn writeBus8(raw_addr: u32, val: u8) void {
         ram[@intCast(addr & 0xFFFF)] = val;
         return;
     }
+    if (addr >= 0xA00000 and addr < 0xA02000) {
+        z80_ram[@intCast(addr & 0x1FFF)] = val;
+        return;
+    }
+    if (addr >= 0xA04000 and addr < 0xA06000) {
+        switch (addr & 3) {
+            0 => ym_addr[0] = val,
+            1 => ymWriteReg(0, ym_addr[0], val),
+            2 => ym_addr[1] = val,
+            else => ymWriteReg(1, ym_addr[1], val),
+        }
+        return;
+    }
     if (addr >= 0xA10000 and addr < 0xA10020) {
         const reg = addr & 0x1F;
         if (reg == 0x02 or reg == 0x03) {
@@ -449,7 +923,20 @@ fn writeBus8(raw_addr: u32, val: u8) void {
         }
         return;
     }
+    if (addr >= 0xA11100 and addr < 0xA11200) {
+        z80_busreq = val & 1;
+        return;
+    }
+    if (addr >= 0xA11200 and addr < 0xA11300) {
+        z80_reset_reg = val & 1;
+        return;
+    }
     if (addr >= 0xC00000 and addr < 0xC00100) {
+        const port_byte = addr & 0x1F;
+        if ((port_byte & 0x19) == 0x11) {
+            psgWrite(val);
+            return;
+        }
         const w: u16 = (@as(u16, val) << 8) | @as(u16, val);
         const port = addr & 0x1E;
         if (port == 0x00 or port == 0x02) {
@@ -474,6 +961,8 @@ fn writeBus16(raw_addr: u32, val: u16) void {
             vdpWriteData16(val);
         } else if (port == 0x04 or port == 0x06) {
             vdpWriteControl16(val);
+        } else if ((port & 0x18) == 0x10) {
+            psgWrite(@truncate(val & 0xFF));
         }
         return;
     }
@@ -1495,6 +1984,7 @@ fn resetInternal() void {
     } else {
         halted = true;
     }
+    audioReset();
     renderFrame();
 }
 
@@ -1581,12 +2071,14 @@ export fn genesis_run_frame(max_fuel_in: u32) i32 {
             budget_misses +%= 1;
             last_error = ERR_FUEL_EXHAUSTED;
             renderFrame();
+            synthesizeAudioFrame();
             return 0;
         }
         const rc = execOneInstruction();
         fuel_used +%= 1;
         if (rc < 0) {
             renderFrame();
+            synthesizeAudioFrame();
             return rc;
         }
     }
@@ -1598,6 +2090,7 @@ export fn genesis_run_frame(max_fuel_in: u32) i32 {
     vblank_flag = false;
     frame_count +%= 1;
     renderFrame();
+    synthesizeAudioFrame();
     return 1;
 }
 
@@ -1668,6 +2161,53 @@ export fn genesis_save_state() u32 {
     @memcpy(state_buf[mem_off .. mem_off + CRAM_LEN], &cram);
     mem_off += CRAM_LEN;
     @memcpy(state_buf[mem_off .. mem_off + VSRAM_LEN], &vsram);
+    mem_off += VSRAM_LEN;
+    @memcpy(state_buf[mem_off .. mem_off + Z80_RAM_LEN], &z80_ram);
+    mem_off += Z80_RAM_LEN;
+
+    @memset(state_buf[mem_off .. mem_off + AUDIO_STATE_LEN], 0);
+    var aoff = mem_off;
+    writeLe32(&state_buf, aoff, @as(u32, psg_tone[0]) | (@as(u32, psg_tone[1]) << 16));
+    aoff += 4;
+    writeLe32(&state_buf, aoff, @as(u32, psg_tone[2]) | (@as(u32, psg_lfsr) << 16));
+    aoff += 4;
+    writeLe32(&state_buf, aoff, @as(u32, psg_vol[0]) | (@as(u32, psg_vol[1]) << 8) | (@as(u32, psg_vol[2]) << 16) | (@as(u32, psg_vol[3]) << 24));
+    aoff += 4;
+    writeLe32(&state_buf, aoff, @as(u32, psg_counter[0]) | (@as(u32, psg_counter[1]) << 16));
+    aoff += 4;
+    writeLe32(&state_buf, aoff, @as(u32, psg_counter[2]) | (@as(u32, psg_counter[3]) << 16));
+    aoff += 4;
+    writeLe32(&state_buf, aoff, @as(u32, psg_out[0]) | (@as(u32, psg_out[1]) << 8) | (@as(u32, psg_out[2]) << 16) | (@as(u32, psg_out[3]) << 24));
+    aoff += 4;
+    writeLe32(&state_buf, aoff, @as(u32, psg_noise_ctrl) | (@as(u32, psg_latch_ch) << 8) | (@as(u32, @intFromBool(psg_latch_vol)) << 16) | (@as(u32, z80_busreq) << 24));
+    aoff += 4;
+    writeLe32(&state_buf, aoff, psg_tick_accum);
+    aoff += 4;
+    writeLe32(&state_buf, aoff, @as(u32, ym_addr[0]) | (@as(u32, ym_addr[1]) << 8) | (@as(u32, ym_dac_data) << 16) | (@as(u32, @intFromBool(ym_dac_enable)) << 24));
+    aoff += 4;
+
+    for (0..6) |ci| {
+        const ch = &ym_chans[ci];
+        writeLe32(&state_buf, aoff, @as(u32, ch.fnum) | (@as(u32, ch.block) << 16) | (@as(u32, ch.fnum_hi_latch) << 24));
+        aoff += 4;
+        writeLe32(&state_buf, aoff, @as(u32, ch.algo) | (@as(u32, ch.fb) << 8) | (@as(u32, ch.pan) << 16));
+        aoff += 4;
+        for (0..4) |oi| {
+            const op = &ch.ops[oi];
+            writeLe32(&state_buf, aoff, @as(u32, op.mul) | (@as(u32, op.dt) << 8) | (@as(u32, op.tl) << 16) | (@as(u32, op.ar) << 24));
+            aoff += 4;
+            writeLe32(&state_buf, aoff, @as(u32, op.d1r) | (@as(u32, op.d2r) << 8) | (@as(u32, op.d1l) << 16) | (@as(u32, op.rr) << 24));
+            aoff += 4;
+            writeLe32(&state_buf, aoff, op.phase);
+            aoff += 4;
+            writeLe32(&state_buf, aoff, @as(u32, op.env) | (@as(u32, op.env_state) << 16) | (@as(u32, op.env_cnt & 0xFF) << 24));
+            aoff += 4;
+            writeLe32(&state_buf, aoff, @bitCast(op.out1));
+            aoff += 4;
+            writeLe32(&state_buf, aoff, @bitCast(op.out2));
+            aoff += 4;
+        }
+    }
 
     return @intCast(STATE_LEN);
 }
@@ -1757,6 +2297,95 @@ export fn genesis_load_state(len: u32) i32 {
     @memcpy(&cram, state_buf[mem_off .. mem_off + CRAM_LEN]);
     mem_off += CRAM_LEN;
     @memcpy(&vsram, state_buf[mem_off .. mem_off + VSRAM_LEN]);
+    mem_off += VSRAM_LEN;
+    @memcpy(&z80_ram, state_buf[mem_off .. mem_off + Z80_RAM_LEN]);
+    mem_off += Z80_RAM_LEN;
+
+    var aoff = mem_off;
+    const p0 = readLe32(&state_buf, aoff);
+    aoff += 4;
+    psg_tone[0] = @truncate(p0 & 0x3FF);
+    psg_tone[1] = @truncate((p0 >> 16) & 0x3FF);
+    const p1 = readLe32(&state_buf, aoff);
+    aoff += 4;
+    psg_tone[2] = @truncate(p1 & 0x3FF);
+    psg_lfsr = @truncate(p1 >> 16);
+    const p2 = readLe32(&state_buf, aoff);
+    aoff += 4;
+    psg_vol[0] = @truncate(p2 & 0x0F);
+    psg_vol[1] = @truncate((p2 >> 8) & 0x0F);
+    psg_vol[2] = @truncate((p2 >> 16) & 0x0F);
+    psg_vol[3] = @truncate((p2 >> 24) & 0x0F);
+    const p3 = readLe32(&state_buf, aoff);
+    aoff += 4;
+    psg_counter[0] = @truncate(p3 & 0xFFFF);
+    psg_counter[1] = @truncate(p3 >> 16);
+    const p4 = readLe32(&state_buf, aoff);
+    aoff += 4;
+    psg_counter[2] = @truncate(p4 & 0xFFFF);
+    psg_counter[3] = @truncate(p4 >> 16);
+    const p5 = readLe32(&state_buf, aoff);
+    aoff += 4;
+    psg_out[0] = @truncate(p5 & 1);
+    psg_out[1] = @truncate((p5 >> 8) & 1);
+    psg_out[2] = @truncate((p5 >> 16) & 1);
+    psg_out[3] = @truncate((p5 >> 24) & 1);
+    const p6 = readLe32(&state_buf, aoff);
+    aoff += 4;
+    psg_noise_ctrl = @truncate(p6 & 0x07);
+    psg_latch_ch = @truncate((p6 >> 8) & 0x03);
+    psg_latch_vol = ((p6 >> 16) & 1) != 0;
+    z80_busreq = @truncate((p6 >> 24) & 1);
+    psg_tick_accum = readLe32(&state_buf, aoff);
+    aoff += 4;
+    const y0 = readLe32(&state_buf, aoff);
+    aoff += 4;
+    ym_addr[0] = @truncate(y0 & 0xFF);
+    ym_addr[1] = @truncate((y0 >> 8) & 0xFF);
+    ym_dac_data = @truncate((y0 >> 16) & 0xFF);
+    ym_dac_enable = ((y0 >> 24) & 1) != 0;
+
+    for (0..6) |ci| {
+        var ch = &ym_chans[ci];
+        const c0 = readLe32(&state_buf, aoff);
+        aoff += 4;
+        ch.fnum = @truncate(c0 & 0x7FF);
+        ch.block = @truncate((c0 >> 16) & 0x07);
+        ch.fnum_hi_latch = @truncate((c0 >> 24) & 0x3F);
+        const c1 = readLe32(&state_buf, aoff);
+        aoff += 4;
+        ch.algo = @truncate(c1 & 0x07);
+        ch.fb = @truncate((c1 >> 8) & 0x07);
+        ch.pan = @truncate((c1 >> 16) & 0xC0);
+        for (0..4) |oi| {
+            var op = &ch.ops[oi];
+            const o0 = readLe32(&state_buf, aoff);
+            aoff += 4;
+            op.mul = @truncate(o0 & 0x0F);
+            op.dt = @truncate((o0 >> 8) & 0x07);
+            op.tl = @truncate((o0 >> 16) & 0x7F);
+            op.ar = @truncate((o0 >> 24) & 0x1F);
+            const o1 = readLe32(&state_buf, aoff);
+            aoff += 4;
+            op.d1r = @truncate(o1 & 0x1F);
+            op.d2r = @truncate((o1 >> 8) & 0x1F);
+            op.d1l = @truncate((o1 >> 16) & 0x0F);
+            op.rr = @truncate((o1 >> 24) & 0x0F);
+            op.phase = readLe32(&state_buf, aoff) & 0x00FF_FFFF;
+            aoff += 4;
+            const o3 = readLe32(&state_buf, aoff);
+            aoff += 4;
+            op.env = @min(@as(u16, @truncate(o3 & 0xFFFF)), 1023);
+            op.env_state = @truncate((o3 >> 16) & 0x07);
+            op.env_cnt = @truncate((o3 >> 24) & 0xFF);
+            op.out1 = @bitCast(readLe32(&state_buf, aoff));
+            aoff += 4;
+            op.out2 = @bitCast(readLe32(&state_buf, aoff));
+            aoff += 4;
+        }
+    }
+    @memset(&audio_pcm, 0);
+    audio_frames_ready = 0;
 
     renderFrame();
     return 0;
@@ -1848,4 +2477,13 @@ export fn genesis_get_budget_misses() u32 {
 }
 export fn genesis_get_frame_dirty() u32 {
     return @intFromBool(frame_dirty);
+}
+export fn genesis_get_audio_ptr() u32 {
+    return @intFromPtr(&audio_pcm);
+}
+export fn genesis_get_audio_len() u32 {
+    return audio_frames_ready;
+}
+export fn genesis_get_audio_sample_rate() u32 {
+    return AUDIO_SAMPLE_RATE;
 }
