@@ -39,7 +39,7 @@ Declared in `app.toml` and `game/Game.roc`:
 - **App metadata**: `id = "guildhall-frontier"`, `name = "Guildhall Frontier"`, `version = "0.1.0"`, `primary_genre = "mmorpg"`, `genres = ["mmorpg", "sandbox", "economy"]`
 - **Program & web interface**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/guildhall-frontier"`), `wasm_bundle = "web/guildhall-frontier-web.wasm"`
 - **Supported platforms (3)**: `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`)
-- **Source & WANTS contract**: `purity = "impure"`, `permissions = ["players", "graph", "graph.read", "chat.say"]`; `game/Game.roc` (21 inline `expect` tests) defines `wants = |_m| "{\"v\":1,\"subscribe\":[\"players\",\"chat\"],\"requests\":[]}"` at `game/Game.roc:2556`, conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (per `WANTS_PROTOCOL.md`, `"players"` parses as `Subscription::Players`, while `"chat"` parses as `Subscription::Unknown("chat")`; `"graph"`, `"graph.read"`, and `"chat.say"` are declared in `app.toml` but not currently requested in `wants`).
+- **Source & WANTS contract**: `purity = "impure"`, `permissions = ["players", "graph", "graph.read", "chat.say"]`; `game/Game.roc` (22 inline `expect` tests) defines `wants = |m|` at `game/Game.roc:2568-2574` returning `"{\"v\":1,\"subscribe\":[],\"requests\":[]}"` when `m.local_only` is true and `"{\"v\":1,\"subscribe\":[\"players\",\"chat\"],\"requests\":[]}"` otherwise, conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (per `WANTS_PROTOCOL.md`, `"players"` parses as `Subscription::Players`, while `"chat"` parses as `Subscription::Unknown("chat")`; `"graph"`, `"graph.read"`, and `"chat.say"` are declared in `app.toml` but not currently requested in `wants`).
 - **Host adapters**:
   - `program/main.roc` (`roc-world`): binds `Game.program` (note: no `program/build.sh` script exists)
   - `web/main.roc` (`roc-web-wasm`, bundle `web/guildhall-frontier-web.wasm`): binds `Game.program` (`web/build.sh` delegates to `../../../scripts/build-midway.sh`)
@@ -47,7 +47,7 @@ Declared in `app.toml` and `game/Game.roc`:
 
 ## Verification
 
-From the repository root (remote CI is the supported verification path; `game/Game.roc` defines 21 inline `expect` tests including solo quest-chain progression with the Vanguard companion, alias/arity canonicalisation with exact snapshot replay, score caps, escrow-safe restart, schedule-following NPC talk, and a continuous campaign played to a Tier 1 victory and then to a party wipe):
+From the repository root (remote CI is the supported verification path; `game/Game.roc` defines 22 inline `expect` tests including solo quest-chain progression with the Vanguard companion, alias/arity canonicalisation with exact snapshot replay, score caps, escrow-safe restart, schedule-following NPC talk, and a continuous campaign played to a Tier 1 victory and then to a party wipe):
 
 ```bash
 nix develop ./pkgs/id --command roc test pkgs/id/apps/guildhall-frontier/game/main.roc
