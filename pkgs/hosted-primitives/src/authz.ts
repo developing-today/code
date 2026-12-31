@@ -250,7 +250,221 @@ export function validateNoWildcardsForId(scopes: Iterable<string>): WildcardVali
 }
 
 // ---------------------------------------------------------------------------
-// Single AuthPrincipal & AuthZ Evaluator
+// Standard GitHub Actions OIDC Claims & Unforgeability
+// ---------------------------------------------------------------------------
+
+/**
+ * Standard GitHub Actions OIDC JWT claims documented at:
+ * https://docs.github.com/en/actions/reference/security/oidc
+ * plus `workflow_ref` and `iss`.
+ */
+export const STANDARD_GITHUB_OIDC_CLAIMS = [
+  "jti",
+  "sub",
+  "aud",
+  "iss",
+  "ref",
+  "sha",
+  "repository",
+  "repository_owner",
+  "repository_owner_id",
+  "run_id",
+  "run_number",
+  "run_attempt",
+  "repository_visibility",
+  "repository_id",
+  "actor_id",
+  "actor",
+  "workflow",
+  "workflow_ref",
+  "head_ref",
+  "base_ref",
+  "event_name",
+  "ref_type",
+  "environment",
+  "job_workflow_ref",
+  "runner_environment",
+] as const;
+
+export type StandardGithubOidcClaim = (typeof STANDARD_GITHUB_OIDC_CLAIMS)[number];
+
+/**
+ * Claim keys that callers may never forge or override inside tool arguments.
+ */
+export const UNFORGEABLE_OIDC_CLAIM_KEYS: ReadonlySet<string> = new Set<string>([
+  ...STANDARD_GITHUB_OIDC_CLAIMS,
+  "exp",
+  "iat",
+  "nbf",
+  "workflow_sha",
+  "job_workflow_sha",
+]);
+
+/**
+ * Strictly execution-identity claim keys: if passed directly in tool arguments
+ * with a value differing from the verified OIDC claim, fail closed.
+ * (`repo`/`repository`, `ref`, `head_ref`, `base_ref` are intentionally excluded
+ * so authorized tools can still target other allowed repos/refs.)
+ */
+const STRICT_IDENTITY_ARG_KEYS: ReadonlySet<string> = new Set<string>([
+  "workflow",
+  "workflow_ref",
+  "job_workflow_ref",
+  "run_id",
+  "run_number",
+  "run_attempt",
+  "actor_id",
+  "repository_id",
+  "repository_owner_id",
+  "jti",
+  "sub",
+  "iss",
+  "aud",
+]);
+
+export const RESERVED_OIDC_ARG_KEYS = ["oidc_claims", "_oidc", "caller"] as const;
+
+export type OidcClaims = Readonly<Record<string, unknown>>;
+
+export function freezeOidcClaims(raw: Record<string, unknown> | undefined | null): OidcClaims | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const copy: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+    copy[k] = v;
+  }
+  return Object.freeze(copy);
+}
+
+export type SanitizeOidcArgsResult =
+  | { ok: true; args: Record<string, unknown>; oidcClaims: OidcClaims | undefined; strippedKeys: string[] }
+  | { ok: false; error: "forbidden_claim_override"; key: string; message: string };
+
+/**
+ * Strips reserved caller-supplied claim containers (`oidc_claims`, `_oidc`, `caller`),
+ * rejects spoofed `oidc_claims` / `_oidc` overrides and conflicting unforgeable
+ * execution-identity claim arguments, and returns frozen verified claims.
+ */
+export function sanitizeAndInjectOidcClaims(
+  args: Record<string, unknown>,
+  verifiedClaims: OidcClaims | undefined | null,
+): SanitizeOidcArgsResult {
+  const sanitized: Record<string, unknown> = {};
+  const strippedKeys: string[] = [];
+
+  for (const [key, value] of Object.entries(args)) {
+    if (key === "oidc_claims" || key === "_oidc") {
+      return {
+        ok: false,
+        error: "forbidden_claim_override",
+        key,
+        message: `caller argument "${key}" may not override verified OIDC claims`,
+      };
+    }
+    if (key === "caller") {
+      strippedKeys.push(key);
+      continue;
+    }
+    if (verifiedClaims && STRICT_IDENTITY_ARG_KEYS.has(key) && value !== undefined) {
+      const claimVal = verifiedClaims[key];
+      if (claimVal !== undefined && String(value) !== String(claimVal)) {
+        return {
+          ok: false,
+          error: "forbidden_claim_override",
+          key,
+          message: `caller argument "${key}" conflicts with verified OIDC claim`,
+        };
+      }
+    }
+    sanitized[key] = value;
+  }
+
+  return {
+    ok: true,
+    args: sanitized,
+    oidcClaims: verifiedClaims ? freezeOidcClaims(verifiedClaims) : undefined,
+    strippedKeys,
+  };
+}
+
+export type OidcDefaultableArg =
+  | "repo"
+  | "ref"
+  | "workflow"
+  | "actor"
+  | "sha"
+  | "run_id"
+  | "run_attempt";
+
+function readNonEmptyClaimString(claims: OidcClaims, key: string): string | undefined {
+  const v = claims[key];
+  if (typeof v === "string") {
+    const t = v.trim();
+    return t.length > 0 ? t : undefined;
+  }
+  if (typeof v === "number" && Number.isFinite(v)) {
+    return String(v);
+  }
+  return undefined;
+}
+
+/**
+ * Fill missing/empty caller args from verified OIDC claims without ever
+ * overwriting an explicit caller-supplied value or widening grant scope.
+ */
+export function applyOidcArgDefaults(
+  args: Record<string, unknown>,
+  verifiedClaims: OidcClaims | undefined | null,
+  defaults: readonly OidcDefaultableArg[] = ["repo", "ref", "workflow", "actor"],
+): Record<string, unknown> {
+  if (!verifiedClaims) return { ...args };
+  const out: Record<string, unknown> = { ...args };
+
+  const isMissing = (key: string): boolean => {
+    const v = out[key];
+    return v === undefined || v === null || (typeof v === "string" && v.trim() === "");
+  };
+
+  for (const key of defaults) {
+    if (!isMissing(key)) continue;
+    let fallback: string | undefined;
+    switch (key) {
+      case "repo":
+        fallback = readNonEmptyClaimString(verifiedClaims, "repository");
+        break;
+      case "ref":
+        fallback =
+          readNonEmptyClaimString(verifiedClaims, "head_ref") ??
+          readNonEmptyClaimString(verifiedClaims, "ref");
+        break;
+      case "workflow":
+        fallback =
+          readNonEmptyClaimString(verifiedClaims, "workflow") ??
+          readNonEmptyClaimString(verifiedClaims, "workflow_ref");
+        break;
+      case "actor":
+        fallback = readNonEmptyClaimString(verifiedClaims, "actor");
+        break;
+      case "sha":
+        fallback = readNonEmptyClaimString(verifiedClaims, "sha");
+        break;
+      case "run_id":
+        fallback = readNonEmptyClaimString(verifiedClaims, "run_id");
+        break;
+      case "run_attempt":
+        fallback = readNonEmptyClaimString(verifiedClaims, "run_attempt");
+        break;
+    }
+    if (fallback !== undefined) {
+      out[key] = fallback;
+    }
+  }
+
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Single AuthPrincipal, Extensible Provider Registry & AuthZ Evaluator
 // ---------------------------------------------------------------------------
 
 export type AuthMethod =
@@ -264,6 +478,119 @@ export type AuthMethod =
   | "pm-managed"
   | "gha-oidc"
   | "machine_bearer";
+
+export type AuthProviderKind = "oidc" | "cf-access" | "oauth" | "api-token" | "capability";
+
+export interface AuthProviderDescriptor {
+  id: AuthMethod | string;
+  kind: AuthProviderKind;
+  issuer?: string;
+  label?: string;
+  distinctFrom?: readonly string[];
+}
+
+/**
+ * Canonical provider registry. Cloudflare Access (`cf-access`) and Google Sign-In
+ * (`browser-oauth`) are explicitly modeled as DISTINCT authentication providers
+ * with separate issuers, alongside `gha-oidc` and extensible ID/Launchpad slots.
+ */
+export const AUTH_PROVIDER_REGISTRY: Readonly<Record<string, AuthProviderDescriptor>> = Object.freeze({
+  "cf-access": Object.freeze({
+    id: "cf-access",
+    kind: "cf-access" as const,
+    issuer: "https://<team>.cloudflareaccess.com",
+    label: "Cloudflare Access",
+    distinctFrom: Object.freeze(["browser-oauth"]),
+  }),
+  "browser-oauth": Object.freeze({
+    id: "browser-oauth",
+    kind: "oauth" as const,
+    issuer: "https://accounts.google.com",
+    label: "Google Sign-In",
+    distinctFrom: Object.freeze(["cf-access"]),
+  }),
+  "gha-oidc": Object.freeze({
+    id: "gha-oidc",
+    kind: "oidc" as const,
+    issuer: "https://token.actions.githubusercontent.com",
+    label: "GitHub Actions OIDC",
+  }),
+  "surface-c": Object.freeze({
+    id: "surface-c",
+    kind: "api-token" as const,
+    label: "PM Surface C Agent Credential",
+  }),
+  "oauth-code": Object.freeze({
+    id: "oauth-code",
+    kind: "oauth" as const,
+    label: "MCPX OAuth 2.1 Authorization Code + PKCE",
+  }),
+  "hosted-approval": Object.freeze({
+    id: "hosted-approval",
+    kind: "oauth" as const,
+    label: "MCPX RFC 8628 Device / Hosted Approval",
+  }),
+  bootstrap: Object.freeze({
+    id: "bootstrap",
+    kind: "api-token" as const,
+    label: "MCPX Bootstrap Token",
+  }),
+  "admin-programmatic": Object.freeze({
+    id: "admin-programmatic",
+    kind: "api-token" as const,
+    label: "MCPX Programmatic Admin Enrollment",
+  }),
+  "pm-managed": Object.freeze({
+    id: "pm-managed",
+    kind: "oauth" as const,
+    label: "PM-Managed Client Credentials",
+  }),
+  machine_bearer: Object.freeze({
+    id: "machine_bearer",
+    kind: "api-token" as const,
+    label: "Legacy Machine Bearer",
+  }),
+  "id-graph-capability": Object.freeze({
+    id: "id-graph-capability",
+    kind: "capability" as const,
+    label: "ID Graph Capability Grant",
+  }),
+  "launchpad-oidc": Object.freeze({
+    id: "launchpad-oidc",
+    kind: "oidc" as const,
+    label: "ID Launchpad OIDC",
+  }),
+});
+
+export function extendAuthProviderRegistry(
+  base: Readonly<Record<string, AuthProviderDescriptor>>,
+  descriptor: AuthProviderDescriptor,
+): Readonly<Record<string, AuthProviderDescriptor>> {
+  const id = descriptor.id.trim();
+  if (!id) throw new Error("AuthProviderDescriptor.id must be non-empty");
+  return Object.freeze({
+    ...base,
+    [id]: Object.freeze({
+      ...descriptor,
+      id,
+      ...(descriptor.distinctFrom ? { distinctFrom: Object.freeze([...descriptor.distinctFrom]) } : {}),
+    }),
+  });
+}
+
+export function areAuthProvidersDistinct(
+  a: string,
+  b: string,
+  registry: Readonly<Record<string, AuthProviderDescriptor>> = AUTH_PROVIDER_REGISTRY,
+): boolean {
+  if (a === b) return false;
+  const da = registry[a];
+  const db = registry[b];
+  if (!da || !db) return a !== b;
+  if (da.distinctFrom?.includes(b) || db.distinctFrom?.includes(a)) return true;
+  if (da.issuer && db.issuer) return da.issuer !== db.issuer;
+  return da.kind !== db.kind || da.id !== db.id;
+}
 
 export interface AuthPrincipal {
   principalId: string;
@@ -281,6 +608,9 @@ export interface AuthPrincipal {
   keyRef?: string;
   tokenId?: string;
   expiresAt?: number;
+  issuer?: string;
+  authProvider?: string;
+  verifiedClaims?: OidcClaims;
 }
 
 export interface CreateAuthPrincipalInput {
@@ -297,6 +627,9 @@ export interface CreateAuthPrincipalInput {
   keyRef?: string;
   tokenId?: string;
   expiresAt?: number;
+  issuer?: string;
+  authProvider?: string;
+  verifiedClaims?: OidcClaims;
 }
 
 export function createAuthPrincipal(input: CreateAuthPrincipalInput): AuthPrincipal {
@@ -314,6 +647,10 @@ export function createAuthPrincipal(input: CreateAuthPrincipalInput): AuthPrinci
     throw new Error("Surface C credentials cannot hold wildcard tenant scope 'tenant:*'");
   }
 
+  const verifiedClaims = input.verifiedClaims
+    ? freezeOidcClaims(input.verifiedClaims as Record<string, unknown>)
+    : undefined;
+
   return {
     principalId: input.principalId,
     accountId: input.accountId,
@@ -330,6 +667,9 @@ export function createAuthPrincipal(input: CreateAuthPrincipalInput): AuthPrinci
     keyRef: input.keyRef,
     tokenId: input.tokenId,
     expiresAt: input.expiresAt,
+    issuer: input.issuer,
+    authProvider: input.authProvider ?? input.authMethod,
+    verifiedClaims,
   };
 }
 

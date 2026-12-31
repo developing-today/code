@@ -4,7 +4,7 @@ Questions a new operator asks, answered from the surveys. Each answer names its 
 
 ## Is the notify relay live?
 
-The Worker is deployed and its routes are routed, but the full relay path is not live end-to-end (D5, resolved as to deployment and routing). The `pm-notify` Worker is recorded in `pm-stack/platform/workers.json` as in service, deployed through GitHub Actions (`pm-notify-deploy.yml`, #14950; originally deployed by hand on 2026-11-26) at `https://pm-notify.developing-today.workers.dev`. Its event-mirror route and its edge answer-intake routes are routed in its code — the source header lists them in the closed route list. What remains is the laptop side: with no `PM_AGG_NOTIFY_RELAY_URL` configured, the aggregator posts no heartbeats, and phone answers go to the laptop aggregator. See [Tutorial: trace a push notification from event to answer](../tutorials/trace-a-push.md).
+The Worker is deployed and its routes are routed, but the full relay path is not live end-to-end (D5, resolved as to deployment and routing). The `pm-notify` Worker is recorded in `pm-stack/platform/workers.json` as in service, deployed through GitHub Actions (`pm-notify-deploy.yml`, #14950; originally deployed by hand on 2026-11-26) at `https://pm-notify.developing-today.workers.dev`. Its closed route list in `pm-stack/notify-relay/src/index.ts` routes `POST /mirror/subscriptions`, `POST /heartbeat`, `GET /answers`, `POST /answers/ack`, `POST /notify` (the laptop-independent hosted notify door, #14950), `GET /status`, `POST /mirror/event`, `GET /answer/:ledgerId`, and `POST /api/needs-drew/:ledgerId/answer`. What remains is the laptop side: with no `PM_AGG_NOTIFY_RELAY_URL` configured, the aggregator posts no heartbeats, and phone answers go to the laptop aggregator. See [Tutorial: trace a push notification from event to answer](../tutorials/trace-a-push.md).
 
 ## Is Kaneo our fork?
 
@@ -48,11 +48,11 @@ UNVERIFIED (D2). The README says `gristlabs/grist-oss:v1.7.21`, pinned by digest
 
 ## Which service worker owns my phone's push subscription?
 
-UNVERIFIED from the code surveyed. Two service workers exist: the aggregator PWA's, generated from `aggregator/src/sw-source.ts`, and the console app's, in `console/public/sw.js`. The surveys do not settle which one owns a given phone's subscription in production. Read the subscription row in the alerts store for a concrete phone.
+UNVERIFIED from the code surveyed. Two service workers exist: the aggregator PWA's, generated from `aggregator/src/sw-source.ts`, and the console app's, in `console/public/sw.js`. The surveys do not settle which one owns a given phone's subscription in production. Read the subscription row in the unified push registry (`pm-stack/aggregator/src/push-registry.ts`, #14084 S1, which replaced `alerts.push_subscriptions`; backed by `fleet-platform` Cloudflare D1 via `d1-gateway`, formerly Turso) for a concrete phone.
 
 ## Where does a single-question answer get written?
 
-To the needs-Drew question store, then the ledger (D9). The endpoint, `POST /api/needs-drew/&lt;ledgerId&gt;/answer`, calls `recordAnswer` in `pm-stack/aggregator/src/needs-drew.ts` writes it to the needs-Drew question store, the file at `cfg.needsDrewFile`. That path is `PM_AGG_NEEDS_USER_FILE`, else the legacy `PM_AGG_NEEDS_DREW_FILE`, else `needs-user.json` (or the legacy `needs-drew.json` where only that exists) under `~/.local/state/pm-aggregator/`, resolved by `needs-user-state-path.ts`. Decision sets keep their own store, `decisions.json`.
+To the needs-Drew question store, then the ledger (D9). The endpoint, `POST /api/needs-drew/&lt;ledgerId&gt;/answer`, calls `recordAnswer` in `pm-stack/aggregator/src/needs-drew.ts`, which writes it to the needs-Drew question store, the file at `cfg.needsDrewFile`. That path is `PM_AGG_NEEDS_USER_FILE`, else the legacy `PM_AGG_NEEDS_DREW_FILE`, else `needs-user.json` (or the legacy `needs-drew.json` where only that exists) under `~/.local/state/pm-aggregator/`, resolved by `needs-user-state-path.ts`. Decision sets keep their own store, `decisions.json`.
 
 ## An item looks done. Is it done?
 
