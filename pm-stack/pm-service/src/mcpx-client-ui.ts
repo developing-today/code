@@ -59,6 +59,17 @@ label.check-card:hover{border-color:var(--accent)}
 #client-review{border:2px solid var(--accent);background:color-mix(in srgb,var(--accent) 5%,transparent)}
 #status{min-height:1.4em;font-weight:500}
 details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;margin:.6rem 0;background:var(--bg)}
+.between{justify-content:space-between}
+.align-end{align-items:end}
+.mt-1{margin-top:1rem}
+.mt-085{margin-top:.85rem}
+.mt-075{margin-top:.75rem}
+.mt-065{margin-top:.65rem}
+.mt-05{margin-top:.5rem}
+.mb-035{margin-bottom:.35rem}
+.m-0{margin:0}
+.pb-06{padding-bottom:.6rem}
+.my-boot{margin:.25rem 0 .4rem}
 </style>
 <main>
 <nav aria-label="PM navigation">
@@ -67,6 +78,7 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
   <a href="#clients-section">Private clients</a>
   <a href="#client-editor">Create / edit client</a>
   <a href="#bootstrap-section">One-time connect code</a>
+  <a href="#oidc-section">OIDC grants</a>
   <a href="#agent-section">Tenant logins</a>
 </nav>
 <h1>MCPX clients</h1>
@@ -84,7 +96,7 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
 </section>
 
 <section id="client-review" class="card" hidden aria-labelledby="review-title">
-  <div class="row" style="justify-content:space-between">
+  <div class="row between">
     <h2 id="review-title">Client details</h2>
     <button id="review-close" type="button">Close</button>
   </div>
@@ -92,7 +104,7 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
 </section>
 
 <section id="clients-section" class="card" aria-labelledby="clients-title">
-  <div class="row" style="justify-content:space-between">
+  <div class="row between">
     <div>
       <h2 id="clients-title">Private clients</h2>
       <p class="quiet">Review scopes, allowed tools, revisions, and expiry. Click <strong>Inspect</strong> for connection snippets or <strong>Edit</strong> to update a client's policy.</p>
@@ -148,13 +160,13 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
     </div>
     <div id="policy-custom-pills" class="badges"></div>
 
-    <h3 style="margin-top:1rem">2. Review or customize allowed tools</h3>
+    <h3 class="mt-1">2. Review or customize allowed tools</h3>
     <p class="quiet">Checking a scope in Step 1 automatically enables its tools here — expand or uncheck any tool below to narrow access.</p>
     <div id="tool-builder"></div>
 
     <div class="review-box" aria-live="polite">
-      <h3 style="margin-bottom:.35rem">Live policy review</h3>
-      <p id="policy-review" class="quiet" style="margin:0">Select at least one scope and tool above to preview this client's access.</p>
+      <h3 class="mb-035">Live policy review</h3>
+      <p id="policy-review" class="quiet m-0">Select at least one scope and tool above to preview this client's access.</p>
     </div>
 
     <details id="advanced-policy">
@@ -166,13 +178,13 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
       <p class="quiet"><code>fixed</code> locks a value, <code>default</code> fills a missing value, <code>one_of</code> limits choices, and <code>forward</code> allows the caller to supply it. Omitted arguments are denied.</p>
     </details>
 
-    <div class="grid" style="margin-top:.75rem;align-items:end">
+    <div class="grid mt-075 align-end">
       <div>
         <label for="expiry" id="expiry-label"><strong>Expires in days (1–365)</strong></label>
         <input id="expiry" type="number" min="1" max="365" value="7" required>
         <p id="expiry-warn" class="warn-banner" role="alert" hidden>Warning: lifetimes over 30 days increase exposure if a secret leaks. You can keep a shorter lifetime and use Renew later without updating existing connections.</p>
       </div>
-      <div class="row" style="padding-bottom:.6rem">
+      <div class="row pb-06">
         <button type="submit" id="save" class="primary">Create client</button>
         <button id="reset" type="button">Clear editor</button>
       </div>
@@ -195,7 +207,7 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
       </div>
     </div>
 
-    <div class="row" style="margin:.25rem 0 .4rem" id="boot-presets">
+    <div class="row my-boot" id="boot-presets">
       <span class="quiet"><strong>Role presets:</strong></span>
       <button type="button" class="chip" data-boot-preset="read">Fleet Read-Only</button>
       <button type="button" class="chip" data-boot-preset="standard">Standard Agent (read + queue + test)</button>
@@ -211,7 +223,7 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
     </div>
     <div id="boot-custom-pills" class="badges"></div>
 
-    <div class="grid" style="margin-top:.65rem">
+    <div class="grid mt-065">
       <div>
         <label for="boot-scope"><strong>Selected scopes (space separated)</strong></label>
         <input id="boot-scope" maxlength="1024" autocomplete="off" placeholder="fleet:read fleet:queue">
@@ -254,7 +266,7 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
       <tbody id="oidc-dynamic-rows"></tbody>
     </table>
   </div>
-  <form id="oidc-form" style="margin-top:.85rem">
+  <form id="oidc-form" class="mt-085">
     <h3>Add or update dynamic OIDC grant</h3>
     <div class="grid">
       <div><label for="oidc-id"><strong>Grant ID</strong></label><input id="oidc-id" required autocomplete="off" placeholder="e.g. devtoday-ci-read"></div>
@@ -272,7 +284,7 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
     </div>
     <button type="submit" class="primary">Save dynamic OIDC grant</button>
   </form>
-  <details style="margin-top:.75rem">
+  <details class="mt-075">
     <summary>Built-in static OIDC grants (read-only)</summary>
     <div class="scroll"><table><thead><tr><th>Repo</th><th>Workflow</th><th>Mode</th><th>Events</th><th>Secrets</th></tr></thead><tbody id="oidc-static-rows"></tbody></table></div>
   </details>
@@ -281,10 +293,10 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
 <section id="agent-section" class="card" aria-labelledby="agent-title">
   <details>
     <summary id="agent-title">Agent logins (tenant-scoped credentials)</summary>
-    <p class="quiet" style="margin-top:.5rem">A login lets an agent or bot work inside exactly one tenant — one customer or workspace. As the owner you can see and manage logins for every tenant here. A login's secret is shown exactly once when you create it and is never stored.</p>
+    <p class="quiet mt-05">A login lets an agent or bot work inside exactly one tenant — one customer or workspace. As the owner you can see and manage logins for every tenant here. A login's secret is shown exactly once when you create it and is never stored.</p>
     <button id="agent-reload" type="button">Refresh agent logins</button>
     <div class="scroll"><table><thead><tr><th>Tenant</th><th>Service</th><th>Status</th><th>Created</th><th>Expires</th><th>Owner account</th><th>Actions</th></tr></thead><tbody id="agent-logins"></tbody></table></div>
-    <h3 style="margin-top:1rem">Create an agent login</h3>
+    <h3 class="mt-1">Create an agent login</h3>
     <form id="agent-form">
       <div class="grid">
         <div><label for="agent-tenant">Tenant id</label><input id="agent-tenant" required autocomplete="off"></div>
@@ -293,7 +305,7 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
       </div>
       <button type="submit" class="primary">Create agent login</button>
     </form>
-    <h3 style="margin-top:1rem">Agent login activity</h3>
+    <h3 class="mt-1">Agent login activity</h3>
     <p class="quiet">Who created or revoked each login, most recent first.</p>
     <div class="scroll"><table><thead><tr><th>When</th><th>Event</th><th>Tenant</th><th>Credential id</th><th>Owner account</th></tr></thead><tbody id="agent-audit"></tbody></table></div>
   </details>
@@ -1298,6 +1310,21 @@ async function oidcGrants() {
       cell(tr, (g.names || []).join(", "));
       cell(tr, (g.tools || []).join(", ") || "—");
       const act = cell(tr);
+      act.append(
+        button("Edit", async () => {
+          el("oidc-id").value = g.id || "";
+          el("oidc-repo").value = g.repo || "";
+          el("oidc-workflow").value = g.workflow || "*";
+          el("oidc-ref").value = g.ref || "refs/heads/main";
+          el("oidc-events").value = (g.events || []).join(", ");
+          el("oidc-mode").value = g.mode === "write" ? "write" : "read";
+          el("oidc-names").value = (g.names || []).join(", ");
+          el("oidc-tools").value = (g.tools || []).join(", ");
+          el("oidc-desc").value = g.description || "";
+          statusEl.textContent = "Loaded grant " + g.id + " into the form below.";
+          el("oidc-id").focus();
+        }),
+      );
       act.append(button("Delete", async () => {
         if (!confirm("Delete dynamic OIDC grant " + g.id + "?")) return;
         const dr = await fetch("/api/mcpx/oidc/grants?id=" + encodeURIComponent(g.id), {

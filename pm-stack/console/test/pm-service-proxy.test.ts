@@ -16,8 +16,12 @@ test("pmServiceProxyRoute matches all allowed routes and methods", async () => {
     ["GET", "/api/mcpx/clients"],
     ["POST", "/api/mcpx/clients"],
     ["PATCH", "/api/mcpx/clients/client-1"],
+    ["PUT", "/api/mcpx/clients/client-1/identity"],
     ["DELETE", "/api/mcpx/clients/client-1"],
     ["GET", "/api/mcpx/clients/client-1/audit"],
+    ["GET", "/api/mcpx/oidc/grants"],
+    ["PUT", "/api/mcpx/oidc/grants"],
+    ["DELETE", "/api/mcpx/oidc/grants"],
     ["POST", "/api/mcpx/bootstrap/mint"],
     ["GET", "/agent-credentials"],
     ["HEAD", "/agent-credentials"],
@@ -43,6 +47,7 @@ test("pmServiceProxyRoute matches all allowed routes and methods", async () => {
       headers: {
         origin,
         "x-pm-mcpx-admin": "1",
+        "sec-fetch-site": "same-origin",
         "content-type": "application/json",
         accept: "application/json",
         "user-agent": "PM-Android-TWA/1.0",
@@ -55,7 +60,10 @@ test("pmServiceProxyRoute matches all allowed routes and methods", async () => {
         "x-forwarded-for": "1.2.3.4",
         "x-forwarded-host": "evil.example",
       },
-      body: method === "POST" || method === "PATCH" || method === "DELETE" ? JSON.stringify({ a: 1 }) : undefined,
+      body:
+        method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE"
+          ? JSON.stringify({ a: 1 })
+          : undefined,
     });
 
     const res = await pmServiceProxyRoute(req, host, {
@@ -86,6 +94,7 @@ test("pmServiceProxyRoute matches all allowed routes and methods", async () => {
     expect(forwarded.headers.get("content-type")).toBe("application/json");
     expect(forwarded.headers.get("origin")).toBe(origin);
     expect(forwarded.headers.get("x-pm-mcpx-admin")).toBe("1");
+    expect(forwarded.headers.get("sec-fetch-site")).toBe("same-origin");
     expect(forwarded.headers.get("accept")).toBe("application/json");
     expect(forwarded.headers.get("user-agent")).toBe("PM-Android-TWA/1.0");
     expect(forwarded.headers.get("cf-access-jwt-assertion")).toBe("signed-access-jwt");
@@ -98,7 +107,7 @@ test("pmServiceProxyRoute matches all allowed routes and methods", async () => {
     expect(forwarded.headers.has("x-forwarded-host")).toBe(false);
 
     // Body forwarded for mutating methods
-    if (method === "POST" || method === "PATCH" || method === "DELETE") {
+    if (method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE") {
       expect(await forwarded.text()).toBe(JSON.stringify({ a: 1 }));
     }
   }
@@ -118,6 +127,7 @@ test("pmServiceProxyRoute returns null for non-matching paths", async () => {
     "/settings/other",
     "/settings/mcpx-clients/extra",
     "/api/mcpx/other",
+    "/api/mcpx/oidc/grants/extra",
     "/api/mcpx/bootstrap",
     "/api/mcpx/bootstrap/mint/extra",
     "/agent-credentials/extra",
@@ -164,6 +174,14 @@ test("pmServiceProxyRoute fails closed on host, protocol, method, and binding er
   ).toBe(405);
   expect(
     (await pmServiceProxyRoute(new Request(origin + "/api/mcpx/bootstrap/mint", { method: "GET" }), host, failing))
+      ?.status,
+  ).toBe(405);
+  expect(
+    (await pmServiceProxyRoute(new Request(origin + "/api/mcpx/oidc/grants", { method: "POST" }), host, failing))
+      ?.status,
+  ).toBe(405);
+  expect(
+    (await pmServiceProxyRoute(new Request(origin + "/api/mcpx/oidc/grants", { method: "PATCH" }), host, failing))
       ?.status,
   ).toBe(405);
   expect(
@@ -214,6 +232,7 @@ test("route-manifest and viewMore() expose /settings/mcpx-clients and /agent-cre
   const viewMoreSrc = appJs.slice(start, end);
   expect(viewMoreSrc).toContain('href: "/settings/mcpx-clients"');
   expect(viewMoreSrc).toContain("MCPX clients");
+  expect(viewMoreSrc).toContain("dynamic GitHub OIDC grants");
   expect(viewMoreSrc).toContain('href: "/agent-credentials"');
   expect(viewMoreSrc).toContain("Agent credentials");
 });
