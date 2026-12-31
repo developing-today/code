@@ -3,7 +3,9 @@ import type { BrowserOAuthD1Database, BrowserOAuthD1Statement } from "./browser-
 import type { ResolvedPrincipal } from "./front-door.ts";
 import { compileMcpxPolicy, type Catalog, type Policy } from "./mcpx-client-policy.ts";
 
-const MAX_TTL = 30 * 86400;
+export const WARN_TTL_SECONDS = 30 * 86400;
+export const MAX_TTL_SECONDS = 365 * 86400;
+const MAX_TTL = MAX_TTL_SECONDS;
 const CLIENT_ID = /^mcpx_[0-9a-f]{32}$/;
 const SECRET = /^[a-zA-Z0-9_-]{43}$/;
 const BOUNDED_ALIAS = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/;
@@ -187,6 +189,37 @@ export class McpxClientRegistry {
     const once = secret();
     const client = await this.update(principal, clientId, revision, "secret_digest", await digestSecret(once));
     return client ? { client, secret: once } : null;
+  }
+  /** Extend expires_at without rotating the secret or bumping revision so existing connections keep working. */
+  async renew(
+    principal: ResolvedPrincipal,
+    clientId: string,
+    revision: number,
+    ttlSeconds: number,
+  ): Promise<{ client: McpxClientView } | null> {
+    if (
+      !this.canManage(principal) ||
+      !CLIENT_ID.test(clientId) ||
+      !validRevision(revision) ||
+      !Number.isSafeInteger(ttlSeconds) ||
+      ttlSeconds <= 0 ||
+      ttlSeconds > MAX_TTL
+    )
+      return null;
+    const now = this.now();
+    const [row] = await this.all<StoredClient>(
+      `
+      UPDATE pm_mcpx_client SET expires_at=?, changed_at=?
+      WHERE client_id=? AND owner_account=? AND owner_binding=? AND revision=? AND revoked_at IS NULL
+      RETURNING *`,
+      now + ttlSeconds,
+      now,
+      clientId,
+      this.owner.accountId,
+      this.owner.bindingId,
+      revision,
+    );
+    return row ? { client: view(row) } : null;
   }
   async replacePolicy(principal: ResolvedPrincipal, clientId: string, revision: number, rawPolicy: unknown) {
     if (!this.canManage(principal)) return null;
