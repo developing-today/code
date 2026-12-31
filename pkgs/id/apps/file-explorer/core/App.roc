@@ -10,7 +10,7 @@ import lib.RocText
 ## Features:
 ## - Two-pane layout via `Layout.preset_side_panel` + `Layout.collect_slots`.
 ## - ID store items with 64-hex BLAKE3 digests, tags, MIME types, sizes, and
-##   canonical `open_with` viewer dispatch.
+##   suggested viewers only. Both stores are fixtures.
 ## - Scoped local filesystem disabled by default (`local_granted = false`),
 ##   exposing zero local files and refusing reads with `missing_file_read_grant`
 ##   until `grant client.file.read` is issued.
@@ -928,30 +928,28 @@ layout = |model, width, height| {
     s_items = filter_items(model.store_files, model.tag_filter)
     l_items = filter_items(visible_local(model), model.tag_filter)
 
-    tree_entries = List.concat(
-        List.map(s_items, |it| {
-            mark = if it.name == model.selected { "* " } else { "  " }
-            Ui.item_text("${mark}[store] ${it.name} -> ${open_with_for(it.name)}")
-        }),
-        List.map(l_items, |it| {
-            mark = if it.name == model.selected { "* " } else { "  " }
-            Ui.item_text("${mark}[local] ${it.name} -> ${open_with_for(it.name)}")
-        }),
-    )
-    sidebar_pane = Ui.sidebar("Files", [
+    rows = List.concat(s_items, l_items)
+    tree_entries = List.map(rows, |it| {
+        label = if it.name == model.selected { "Selected" } else { "Preview" }
+        Ui.button("select ${it.name}", "${label} ${it.name}")
+    })
+    filter_label = if model.tag_filter == "" { "All tags" } else { "Tag: ${model.tag_filter}" }
+    sidebar_pane = Ui.sidebar("Files", List.concat([
         Ui.heading(2, "ID Store (${U64.to_str(List.len(s_items))}) / Local (${U64.to_str(List.len(l_items))})"),
-        Ui.list("unordered", if List.is_empty(tree_entries) { [Ui.item_text("(no matching files)")] } else { tree_entries }),
-    ])
+        Ui.note("Sample files only. Local access is simulated. No device files are read."),
+        Ui.note(filter_label),
+        Ui.button("filter all", "Show all files"),
+    ], if List.is_empty(rows) { [Ui.text("No matching files.")] } else { tree_entries }))
 
-    all_vis = List.concat(model.store_files, visible_local(model))
-    preview_children = match find_item(all_vis, model.selected) {
+    preview_children = match find_item(rows, model.selected) {
         Ok(it) => [
             Ui.heading(2, it.name),
-            Ui.note("mime=${it.mime} size=${U64.to_str(it.size)} open_with=${open_with_for(it.name)} tags=${Str.join_with(it.tags, ",")}"),
+            Ui.note("Fixture preview only. Suggested viewer: ${open_with_for(it.name)}. Open with is unavailable without a real file."),
+            Ui.note("mime=${it.mime} size=${U64.to_str(it.size)} tags=${Str.join_with(it.tags, ",")}"),
             Ui.note("blake3=${it.blake3}"),
             Ui.text(it.content),
         ]
-        Err(_) => [Ui.text("Select a file to preview.")]
+        Err(_) => [Ui.text("Selection outside this filter. Choose a result or show all files.")]
     }
     preview_pane = Ui.panel("Preview", preview_children)
 
@@ -961,9 +959,14 @@ layout = |model, width, height| {
         Ui.split("h", [30, 70], [sidebar_pane, preview_pane])
     }
 
+    display_reply = if Str.starts_with(model.last_reply, "OPEN ") {
+        "Preview only. No viewer launched."
+    } else {
+        model.last_reply
+    }
     status = Ui.status_bar_text(
         "File Explorer",
-        "panes=${U64.to_str(solved.count)} bp=${solved.bp_str} granted=${bool_to_str(model.local_granted)} selected=${model.selected} | ${model.last_reply}",
+        "panes=${U64.to_str(solved.count)} bp=${solved.bp_str} granted=${bool_to_str(model.local_granted)} selected=${model.selected} | ${display_reply}",
     )
     hud_nodes = List.map(challenge_lines(model.challenge), |line| Ui.text(line))
     view_help = if model.challenge.status == 0 { help_text } else { challenge_help_text }
@@ -974,7 +977,7 @@ layout = |model, width, height| {
     grant_action = if model.local_granted {
         Ui.action("revoke", "revoke", "revoke")
     } else {
-        Ui.action("grant", "grant client.file.read", "grant client.file.read")
+        Ui.action("grant", "grant client.file.read", "Show local samples")
     }
     hint_actions = if model.challenge.hints >= 3 {
         []
@@ -1710,4 +1713,20 @@ expect {
         and Str.contains(buttons_row(m_granted), "[revoke]")
         and !Str.contains(buttons_row(m_granted), "[grant")
         and Str.contains(view(m_granted), "\"id\":\"revoke\"")
+}
+
+# Oracle: preview actions only select visible samples and never request a host effect.
+expect {
+    chosen = update(init(0), 1, "select analysis.ipynb")
+    filtered = restore(snapshot(update(chosen, 1, "filter docs")))
+    back = update(filtered, 1, "filter all")
+    Str.contains(layout(chosen, 360, 640), "select analysis.ipynb")
+        and Str.contains(view(chosen), "Suggested viewer: notebook")
+        and Str.contains(view(filtered), "Selection outside this filter")
+        and !Str.contains(view(filtered), "select analysis.ipynb")
+        and !Str.contains(view(filtered), "nbformat")
+        and Str.contains(view(filtered), "select readme.md")
+        and back.selected == chosen.selected
+        and !back.local_granted
+        and wants(back) == "{}"
 }

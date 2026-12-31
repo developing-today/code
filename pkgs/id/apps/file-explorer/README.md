@@ -1,12 +1,14 @@
 # File Explorer
 
-Multi-platform two-pane File Explorer composed with `id-layout` (`Layout.preset_side_panel` + `Layout.collect_slots`, checked against `Layout.solve`). Declared in `app.toml` (`id = "file-explorer"`, `name = "File Explorer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"` / `source = "program/"`, `[interfaces.web] mode = "adapter"` / `route = "/file-explorer"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/file-explorer-web.wasm"`, `purity = "impure"`, `permissions = ["client.file.read"]`), it supports all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`); `core/App.roc` returns `wants = |_model| "{}"` and includes 18 inline `expect` tests.
+Multi-platform two-pane File Explorer composed with `id-layout` (`Layout.preset_side_panel` + `Layout.collect_slots`, checked against `Layout.solve`). Declared in `app.toml` (`id = "file-explorer"`, `name = "File Explorer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"` / `source = "program/"`, `[interfaces.web] mode = "adapter"` / `route = "/file-explorer"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/file-explorer-web.wasm"`, `purity = "impure"`, `permissions = ["client.file.read"]`), it supports all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`); `core/App.roc` returns `wants = |_model| "{}"` and includes inline `expect` tests.
+
+Choose a file with Enter, Space, or a tap to preview its sample data as plain text. Filtering hides an excluded preview but preserves the selection across reloads. Show all files restores the preview. Names, sizes, digests and content are fixtures. No real file or blob is available for Open with, and no code runs.
 
 ## Features
 
 - Composable two-pane layout (tree sidebar + preview pane) via `packages/id-layout`.
-- Content-addressed ID store items with 64-hex BLAKE3 digests, tags, MIME types, sizes, and `open_with` dispatch (`.md`->`docs-viewer`, `.deck.md`->`decks`, `.png`->`image-viewer`, `.vtt`->`media-viewer`, `.sheet`->`sheets`, `.ipynb`->`notebook`, `.html`->`html-viewer`).
-- Scoped local filesystem strictly gated behind explicit `client.file.read` grant (zero local files exposed by default; ungranted reads fail with `missing_file_read_grant`).
+- ID Store fixtures with 64-hex BLAKE3 digests, tags, MIME types, sizes, and `open_with` suggestions (`.md`->`docs-viewer`, `.deck.md`->`decks`, `.png`->`image-viewer`, `.vtt`->`media-viewer`, `.sheet`->`sheets`, `.ipynb`->`notebook`, `.html`->`html-viewer`).
+- Simulated local files strictly gated behind explicit `client.file.read` grant (zero local files exposed by default; ungranted reads fail with `missing_file_read_grant`).
 - Strict path traversal refusal rejecting `../`, `..`, `%2e%2e`, `%2E%2E`, leading `/`, `\`, and `escape-link` symlink escapes with `path_traversal_refused` and zero leaked bytes.
 - Deterministic 6-round arcade challenge over the seeded store metadata (names/tags, MIME, sizes, `open_with`, combined metadata, traversal refusal), with the `[Play] [Hint] [Next] [Quit] [Help]` button row declared in the semantic view.
 
@@ -18,7 +20,7 @@ Multi-platform two-pane File Explorer composed with `id-layout` (`Layout.preset_
 - `grant client.file.read`
 - `revoke`
 - `tag <name> <tag>`
-- `open <name>`
+- `open <name>` (legacy preview command, no viewer launch)
 - `filter <tag>`
 - `reset` / `clear`
 - `help` / `usage`
@@ -28,7 +30,7 @@ Multi-platform two-pane File Explorer composed with `id-layout` (`Layout.preset_
 
 Type `play` (or `challenge`) for six escalating multiple-choice rounds
 drawn from the seeded store: (1) file names/tags, (2) MIME type,
-(3) file sizes, (4) `open_with` dispatch (the `.deck.md` trap),
+(3) file sizes, (4) `open_with` suggestions (the `.deck.md` trap),
 (5) combined tags/MIME/size, and (6) which read must still be refused
 with `path_traversal_refused` after a grant. Answer with `answer <n>`
 or a bare `1`-`4`. A correct answer banks `75 + 25*round`, plus 10 per
@@ -70,5 +72,5 @@ bash stdio/build.sh
 Audited line-by-line against [`app.toml`](app.toml), [`core/App.roc`](core/App.roc), and the living host specifications:
 
 - **Host ABI & platform bindings:** Implements the 8-field `App.program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) at [`core/App.roc`](core/App.roc) line 82 (`layout` lines 953–954, `records` lines 1076–1077, `snapshot` lines 1127–1128, `restore` lines 1158–1159) for [`roc-world`](../../examples/roc-world/ABI.md) ([`program/main.roc`](program/main.roc), [`platform.roc`](../../examples/roc-world/platform.roc)) and [`roc-web-wasm`](../../examples/roc-web-wasm/ABI.md) ([`web/main.roc`](web/main.roc), [`platform.roc`](../../examples/roc-web-wasm/platform.roc), bundle `web/file-explorer-web.wasm`), plus the `App.stdio_program` adapter at line 89 for [`roc-stdio`](../../examples/roc-stdio/README.md) ([`stdio/main.roc`](stdio/main.roc), [`platform.roc`](../../examples/roc-stdio/platform.roc), [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)).
-- **Wants & capabilities:** [`core/App.roc`](core/App.roc) lines 195–196 return `wants = |_model| "{}"` (empty [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) object — no live host subscriptions emitted at runtime), while [`app.toml`](app.toml) declares `purity = "impure"` and `permissions = ["client.file.read"]` to reflect the grant-gated local filesystem model.
+- **Wants & capabilities:** [`core/App.roc`](core/App.roc) lines 195–196 return `wants = |_model| "{}"` (empty [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) object — no live host subscriptions emitted at runtime), while [`app.toml`](app.toml) declares `purity = "impure"` and `permissions = ["client.file.read"]` to describe the simulated grant model.
 - **Text-protocol adapters & tests:** The remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the `semantic` surface (`line_mode = true`), backed by 18 inline `expect` tests in [`core/App.roc`](core/App.roc).
