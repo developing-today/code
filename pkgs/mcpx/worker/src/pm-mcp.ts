@@ -190,9 +190,10 @@ export function isPmToolName(name: unknown): name is string {
 export async function handlePmToolCall(
   toolName: string,
   args: Record<string, unknown>,
-  env: PmAdapterEnv,
+  env: unknown,
   context: AdapterCallContext,
 ): Promise<AdapterCallResult> {
+  const pmEnv = (env ?? {}) as PmAdapterEnv;
   const requiredScope = PM_TOOL_REQUIRED_SCOPES[toolName];
   if (!requiredScope) {
     return { ok: false, status: 404, error: "unknown_tool", message: `unknown PM tool: ${toolName}` };
@@ -200,7 +201,7 @@ export async function handlePmToolCall(
   if (!context.grantedScopes.has(requiredScope) && !context.grantedScopes.has("*")) {
     return { ok: false, status: 403, error: "insufficient_scope", message: `tool ${toolName} requires ${requiredScope}` };
   }
-  if (!env.PM_MANAGED_AUTHORITY || typeof env.PM_MANAGED_AUTHORITY.readPmApi !== "function") {
+  if (!pmEnv.PM_MANAGED_AUTHORITY || typeof pmEnv.PM_MANAGED_AUTHORITY.readPmApi !== "function") {
     return { ok: false, status: 503, error: "pm_unavailable", message: "PM_MANAGED_AUTHORITY.readPmApi binding is not configured" };
   }
 
@@ -230,14 +231,14 @@ export async function handlePmToolCall(
   const forwardArgs: Record<string, unknown> = { ...args };
   delete forwardArgs["tenant"];
 
-  const result = await env.PM_MANAGED_AUTHORITY.readPmApi(toolName, forwardArgs, resolvedTenant);
+  const result = await pmEnv.PM_MANAGED_AUTHORITY.readPmApi(toolName, forwardArgs, resolvedTenant);
   if (!result.ok) {
     return {
       ok: false,
       status: result.status ?? 503,
       error: result.error ?? "pm_api_error",
-      message: String(scrubJsonSecrets(result.message ?? result.reason ?? "PM read API failed", env)),
+      message: String(scrubJsonSecrets(result.message ?? result.reason ?? "PM read API failed", pmEnv)),
     };
   }
-  return { ok: true, data: scrubJsonSecrets(result.data, env) };
+  return { ok: true, data: scrubJsonSecrets(result.data, pmEnv) };
 }

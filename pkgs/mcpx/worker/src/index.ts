@@ -252,7 +252,7 @@ type BridgeToolsListResult =
     };
 
 interface ProviderStatus {
-  provider: "bridge" | "fleet" | "launchpad" | "id" | "git-replica" | "atlas" | "cf" | "turso";
+  provider: "bridge" | "fleet" | "launchpad" | "id" | "git-replica" | "atlas" | "cf" | "turso" | "pm";
   status: "ok" | "degraded" | "unauthorized";
   error?: string;
   http_status?: number;

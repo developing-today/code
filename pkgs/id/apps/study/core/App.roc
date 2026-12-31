@@ -7,7 +7,7 @@ import lib.RocText
 ## Local-first flashcards with portable deck content and private progress.
 ## The scheduler is an explicit-day Leitner box model with fixed intervals.
 
-AnswerMode := [ReferenceOnly, RetainedCopy]
+AnswerMode : [ReferenceOnly, RetainedCopy]
 SourceRelation : { source_id : Str, revision_id : Str, provenance_id : Str, sha256 : Str, selector_exact_sha256 : Str, selector_prefix_sha256 : Str, selector_suffix_sha256 : Str }
 Card : { id : Str, front : Str, back : Str, answer_mode : AnswerMode, source_relation : [None, Some(SourceRelation)] }
 Review : { card_id : Str, box : U64, due_day : U64, interval : U64 }

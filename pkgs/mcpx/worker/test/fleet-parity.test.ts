@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   FLEET_SCOPES,
@@ -7,9 +9,45 @@ import {
 } from "../src/fleet-mcp.js";
 import { PM_TOOL_REQUIRED_SCOPES } from "../src/pm-mcp.js";
 import { ALL_CANONICAL_SCOPES, UPSTREAM_REGISTRY } from "../src/upstream-registry.js";
-import { FLEET_TOOLS } from "../../../fleet/hosted-worker/src/mcp-tools.ts";
-import { PM_READ_API_ROUTES } from "../../../../pm-stack/pm-service/src/pm-mcp-rpc.ts";
-import { MCPX_ADMIN_CATALOG } from "../../../../pm-stack/pm-service/src/mcpx-client-configuration.ts";
+
+// Parse cross-package sources with readFileSync instead of importing .ts files
+// so mcpx/worker's tsc project never pulls fleet/hosted-worker or pm-service into
+// its compilation graph.
+function parseHostedFleetTools(): Array<{ name: string; scope: string; requiresRepo: boolean }> {
+  const src = readFileSync(fileURLToPath(new URL("../../../fleet/hosted-worker/src/mcp-tools.ts", import.meta.url).href), "utf8");
+  const start = src.indexOf("export const FLEET_TOOLS: readonly FleetToolDef[] = [");
+  if (start < 0) throw new Error("FLEET_TOOLS export not found in fleet-hosted mcp-tools.ts");
+  const end = src.indexOf("\n];", start);
+  const block = src.slice(start, end);
+  const tools: Array<{ name: string; scope: string; requiresRepo: boolean }> = [];
+  const entryRe =
+    /name:\s*"(fleet\.[^"]+)"[\s\S]*?scope:\s*"([^"]+)"[\s\S]*?requiresRepo:\s*(true|false)/g;
+  for (const m of block.matchAll(entryRe)) {
+    tools.push({ name: m[1], scope: m[2], requiresRepo: m[3] === "true" });
+  }
+  return tools;
+}
+
+function parsePmReadApiRouteNames(): string[] {
+  const src = readFileSync(fileURLToPath(new URL("../../../../pm-stack/pm-service/src/pm-mcp-rpc.ts", import.meta.url).href), "utf8");
+  const start = src.indexOf("export const PM_READ_API_ROUTES");
+  if (start < 0) throw new Error("PM_READ_API_ROUTES not found in pm-mcp-rpc.ts");
+  const end = src.indexOf("\n};", start);
+  const block = src.slice(start, end);
+  return [...block.matchAll(/"(pm\.[^"]+)":\s*\{/g)].map((m) => m[1]);
+}
+
+function parsePmAdminCatalogNames(): Set<string> {
+  const src = readFileSync(
+    fileURLToPath(new URL("../../../../pm-stack/pm-service/src/mcpx-client-configuration.ts", import.meta.url).href),
+    "utf8",
+  );
+  const start = src.indexOf("export const MCPX_ADMIN_CATALOG");
+  if (start < 0) throw new Error("MCPX_ADMIN_CATALOG not found in mcpx-client-configuration.ts");
+  const end = src.indexOf("\n]);", start);
+  const block = src.slice(start, end);
+  return new Set([...block.matchAll(/\[\s*"([^"]+)"\s*,\s*\{/g)].map((m) => m[1]));
+}
 
 describe("mcpx/worker cross-repo API <-> MCP parity", () => {
   it("allows fleet.secrets.sync and metadata-only secret tools while forbidding value-reading tools [oracle: FLEET_SECRETS_ALLOWED_TOOLS + FORBIDDEN_TOOL_PATTERNS]", () => {
@@ -46,8 +84,9 @@ describe("mcpx/worker cross-repo API <-> MCP parity", () => {
   });
 
   it("FLEET_TOOL_REQUIRED_SCOPES and FLEET_TOOLS_REQUIRING_REPO match fleet-hosted FLEET_TOOLS 1:1 [oracle: pkgs/fleet/hosted-worker/src/mcp-tools.ts]", () => {
-    expect(FLEET_TOOLS.length).toBe(125);
-    const hostedNames = new Set(FLEET_TOOLS.map((t) => t.name));
+    const hostedTools = parseHostedFleetTools();
+    expect(hostedTools.length).toBe(125);
+    const hostedNames = new Set(hostedTools.map((t) => t.name));
     const mcpxNames = new Set(Object.keys(FLEET_TOOL_REQUIRED_SCOPES));
 
     const missingInMcpx = [...hostedNames].filter((n) => !mcpxNames.has(n));
@@ -59,7 +98,7 @@ describe("mcpx/worker cross-repo API <-> MCP parity", () => {
     const reqRepoMismatches: Array<{ tool: string; hosted: boolean; mcpx: boolean }> = [];
     const forbidden: string[] = [];
 
-    for (const tool of FLEET_TOOLS) {
+    for (const tool of hostedTools) {
       const mcpxScope = FLEET_TOOL_REQUIRED_SCOPES[tool.name];
       if (mcpxScope !== tool.scope) {
         scopeMismatches.push({ tool: tool.name, hosted: tool.scope, mcpx: mcpxScope });
@@ -79,16 +118,18 @@ describe("mcpx/worker cross-repo API <-> MCP parity", () => {
   });
 
   it("PM_TOOL_REQUIRED_SCOPES matches pm-service PM_READ_API_ROUTES and MCPX_ADMIN_CATALOG covers all fleet.* and pm.* tools [oracle: pm-mcp-rpc.ts + mcpx-client-configuration.ts]", () => {
-    const rpcNames = Object.keys(PM_READ_API_ROUTES).sort();
+    const hostedTools = parseHostedFleetTools();
+    const rpcNames = parsePmReadApiRouteNames().sort();
     const mcpxPmNames = Object.keys(PM_TOOL_REQUIRED_SCOPES).sort();
     expect(mcpxPmNames).toEqual(rpcNames);
 
+    const catalogNames = parsePmAdminCatalogNames();
     const missingInCatalog: string[] = [];
-    for (const tool of FLEET_TOOLS) {
-      if (!MCPX_ADMIN_CATALOG.has(tool.name)) missingInCatalog.push(tool.name);
+    for (const tool of hostedTools) {
+      if (!catalogNames.has(tool.name)) missingInCatalog.push(tool.name);
     }
     for (const name of rpcNames) {
-      if (!MCPX_ADMIN_CATALOG.has(name)) missingInCatalog.push(name);
+      if (!catalogNames.has(name)) missingInCatalog.push(name);
     }
     expect(missingInCatalog).toEqual([]);
   });
