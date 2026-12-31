@@ -4,12 +4,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
-use id_worlds::host::{HostLifecycle, LifecycleState, WakeMode};
+use id_worlds::host::{HostLifecycle, LifecycleState, WakeMode, open_in_root};
 use id_worlds::host_control::ControlRequest;
-use id_worlds::host_opener::{HostedOpener, RootOpener};
+use id_worlds::host_opener::HostedOpener;
 use id_worlds::node_control::NodeControl;
-use id_worlds::world_hub::{HubLimits, WorldHub};
+use id_worlds::world_hub::{HubLimits, OpenFuture, WorldHub, WorldOpener};
 use id_worlds::world_session::encode_hex;
+use id_worlds::world_storage::JOURNAL_FILE;
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
 use tempfile::TempDir;
@@ -32,6 +33,56 @@ fn make_root_with(worlds: &[&str]) -> Result<TempDir, TestCaseError> {
             .map_err(|e| TestCaseError::fail(e.to_string()))?;
     }
     Ok(root)
+}
+
+/// Local equivalent of production's `#[cfg(test)] pub(crate) RootOpener`
+/// (src/host_opener.rs:149-201): production's opener is crate-internal
+/// test support, so this stem defines the same opener over the public
+/// `WorldOpener` trait and public `host::open_in_root`, exactly as
+/// tests/node_control_audit_103520_proptest.rs does.
+struct RootOpener {
+    root: PathBuf,
+}
+
+impl WorldOpener for RootOpener {
+    fn open<'a>(&'a self, name: &'a str, create: bool) -> OpenFuture<'a> {
+        Box::pin(async move {
+            if !self.exists(name) {
+                if !create {
+                    return Ok(None);
+                }
+                std::fs::create_dir_all(self.root.join(name))?;
+            }
+            let (service, _) = open_in_root(&self.root, name).await?;
+            Ok(Some(service))
+        })
+    }
+
+    fn exists(&self, name: &str) -> bool {
+        self.root.join(name).join(JOURNAL_FILE).is_file()
+    }
+
+    fn list(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&self.root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| self.exists(&entry.file_name().to_string_lossy()))
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn durable(&self) -> bool {
+        true
+    }
+
+    fn stored_bytes(&self, name: &str) -> Option<u64> {
+        std::fs::metadata(self.root.join(name).join(JOURNAL_FILE))
+            .ok()
+            .map(|meta| meta.len())
+    }
 }
 
 fn make_node(
@@ -61,16 +112,13 @@ proptest! {
     ) {
         let root = make_root_with(&["alpha"])?;
         let key_hex = encode_hex(&seed);
-        let key = if with_key {
-            Some(SigningKey::from_bytes(&seed))
-        } else {
-            None
-        };
+        let key = with_key.then(|| SigningKey::from_bytes(&seed));
         let (control, _host) = make_node(root.path(), "alpha", key)?;
         prop_assert_eq!(control.root(), root.path());
         let dbg = format!("{control:?}");
         prop_assert!(dbg.contains("NodeControl"));
-        prop_assert!(dbg.contains(&format!("exports: {with_key}")));
+        let expected_exports = format!("exports: {with_key}");
+        prop_assert!(dbg.contains(&expected_exports));
         prop_assert!(!dbg.contains(&key_hex));
     }
 

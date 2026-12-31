@@ -56,7 +56,8 @@ struct WorldLedger {
 impl WorldLedger {
     fn push(&mut self, world: &str, author: u8, group: Option<Hash>, body: Body) -> Hash {
         self.seq = self.seq.saturating_add(1);
-        let id = hid(&format!("{world}-ev-{}", self.seq));
+        let seq = self.seq;
+        let id = hid(&format!("{world}-ev-{seq}"));
         let event = Event {
             id,
             author: key(author),
@@ -144,7 +145,8 @@ proptest! {
         let Ok(json) = serde_json::to_string(&iso) else {
             return Err(TestCaseError::fail("Isolation must serialize to JSON"));
         };
-        prop_assert_eq!(json.as_str(), format!("\"{expected_word}\"").as_str());
+        let expected_json = format!("\"{expected_word}\"");
+        prop_assert_eq!(json, expected_json);
 
         let Ok(decoded) = serde_json::from_str::<Isolation>(&json) else {
             return Err(TestCaseError::fail("Isolation must deserialize from JSON"));
@@ -282,7 +284,8 @@ proptest! {
 }
 
 #[test]
-fn boundary_grantee_or_grantor_removal_at_home_terminates_crossing() -> Result<(), id_worlds::groups::FoldError> {
+fn boundary_grantee_or_grantor_removal_at_home_terminates_crossing()
+-> Result<(), id_worlds::groups::FoldError> {
     let mut base = WorldLedger::default();
     base.create("home", 1);
     base.add("home", 1, 2, Role::Manage);
@@ -325,7 +328,8 @@ fn boundary_grantee_or_grantor_removal_at_home_terminates_crossing() -> Result<(
 }
 
 #[test]
-fn boundary_self_targeted_crossing_does_not_grant_local_authority() -> Result<(), id_worlds::groups::FoldError> {
+fn boundary_self_targeted_crossing_does_not_grant_local_authority()
+-> Result<(), id_worlds::groups::FoldError> {
     let mut ledger = WorldLedger::default();
     ledger.create("alpha", 1);
     ledger.add("alpha", 1, 2, Role::Manage);

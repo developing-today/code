@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! Edge-case property-based tests for `id_worlds::host_control` (Refs #20785).
 
 use std::os::unix::fs::PermissionsExt;
@@ -19,10 +20,7 @@ fn ident_strategy() -> impl Strategy<Value = String> {
 }
 
 fn wake_mode_strategy() -> impl Strategy<Value = WakeMode> {
-    prop_oneof![
-        Just(WakeMode::OnDemand),
-        Just(WakeMode::Operator),
-    ]
+    prop_oneof![Just(WakeMode::Connect), Just(WakeMode::Operator)]
 }
 
 fn control_request_strategy() -> impl Strategy<Value = ControlRequest> {
@@ -116,7 +114,7 @@ proptest! {
         let resp = ControlResponse {
             ok,
             error: err_msg,
-            body: if include_body { Some(json!({ "ok": ok })) } else { None },
+            body: include_body.then(|| json!({ "ok": ok })),
         };
         let encoded = serde_json::to_string(&resp)
             .map_err(|e| TestCaseError::fail(e.to_string()))?;
@@ -136,10 +134,10 @@ proptest! {
 
     #[test]
     fn socket_path_always_appends_control_socket_name(
-        seg_a in ident_strategy(),
-        seg_b in ident_strategy(),
+        outer in ident_strategy(),
+        inner in ident_strategy(),
     ) {
-        let root = PathBuf::from("/tmp").join(&seg_a).join(&seg_b);
+        let root = PathBuf::from("/tmp").join(&outer).join(&inner);
         let sock = socket_path(&root);
         prop_assert_eq!(sock.parent(), Some(root.as_path()));
         prop_assert_eq!(
