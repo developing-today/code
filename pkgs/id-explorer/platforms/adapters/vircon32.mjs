@@ -12,6 +12,8 @@ import {
   assertDescriptorForSystem,
   deepFreeze,
   resolveSingleSystemAdapterDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const V32_WIDTH = 640;
@@ -1011,6 +1013,8 @@ export function createVircon32Adapter(arg = VIRCON32_SYSTEM_DESCRIPTOR) {
 
   return Object.freeze({
     describe: () => descriptor,
+    getCanonicalBoardId: (cartSlug) => formatCanonicalBoardId(descriptor.systemId, cartSlug),
+    getReplayMetadata: () => createReplayMetadata(descriptor),
     validate(rawBytes) {
       const res = parseV32Rom(rawBytes, { maxRomBytes: descriptor.limits.maxRomBytes });
       if (!res.ok) return res;

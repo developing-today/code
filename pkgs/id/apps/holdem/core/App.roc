@@ -7,6 +7,8 @@ import lib.RocList
 import hash.Sha256
 import cards.Cards
 import kit.Panel
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## holdem: Texas Hold'em for 2 to 6 seats with play chips, per-viewer hole
 ## cards, side pots and a committed deck revealed after every hand.
@@ -156,7 +158,7 @@ new_match = |seed, players, stack, viewer| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Seats ---------------------------------------------------------------------
 
@@ -920,7 +922,10 @@ stdio_view = |model| Panel.table_text(status_line(model), projection(model, mode
 ## Records carry only public facts: stacks, bets, the board, the pot, the
 ## commitment and the journal, whose reveal comes after the hand ends.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("holdem") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "hand", value: num(model.hand_no) },

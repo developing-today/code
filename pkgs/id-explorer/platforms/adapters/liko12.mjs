@@ -10,6 +10,8 @@ import {
   deepFreeze,
   resolveSingleSystemAdapterDescriptor,
   validateSystemDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 const WIDTH = 192;
@@ -1176,6 +1178,8 @@ export function createLiko12Adapter(options = {}, extraOpts = undefined) {
 
   return Object.freeze({
     describe: () => descriptor,
+    getCanonicalBoardId: (cartSlug) => formatCanonicalBoardId(descriptor.systemId, cartSlug),
+    getReplayMetadata: () => createReplayMetadata(descriptor),
     validate,
     load(bytes, rawMeta) {
       const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};

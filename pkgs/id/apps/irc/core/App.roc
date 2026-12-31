@@ -6,6 +6,7 @@ import lib.RocJson
 import lib.Ui
 import layout.Layout
 import lib.RocText
+import primitives.OptionalCap
 
 ## Multi-channel Chat.
 ##
@@ -756,7 +757,10 @@ layout = |model, width, _height| {
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if model.local_only {
         "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
     } else {

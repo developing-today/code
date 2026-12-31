@@ -1,5 +1,7 @@
 import lib.RocText
 import lib.RocJson
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Loom Loop is a six-level arcade campaign over strand crossings. Each
 # level hides its target weave: the view never prints it, and the only
@@ -502,7 +504,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 snapshot : Model -> Str
 snapshot = |model| {
@@ -640,7 +642,10 @@ field = |value, key| match RocJson.get(value, key) {
 }
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     correct = correct_count(model.seed, model.level, model.loom)
     limit = crossings(model.level)
     summary = if model.phase == "won" {

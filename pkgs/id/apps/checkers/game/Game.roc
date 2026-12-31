@@ -2,6 +2,8 @@ import lib.RocJson
 import lib.Screen
 import lib.Key
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Checkers, as a Roc world program (slice 1 of #14862).
 #
@@ -1618,7 +1620,10 @@ tap_choices = |model|
     }
 
 records : Model -> Str
-records = |model| encode_or_crash(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| encode_or_crash(
     RocJson.Object([
         { key: "choices", value: RocJson.Array(List.map(tap_choices(model), |i| RocJson.Number(i.to_str()))) },
         { key: "red", value: RocJson.Number(count_side(model.board, "red").to_str()) },
@@ -1661,7 +1666,10 @@ records = |model| encode_or_crash(
 ## `players` so seats show names and a player who leaves opens their
 ## seat to the AI. Moves arrive as participant input events.
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if model.local_only {
         "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
     } else {

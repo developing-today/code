@@ -22,7 +22,7 @@ Model : {
 program = { init, update, view }
 
 summary : Game.State -> Str
-summary = |g| "score=${g.score.to_str()} lives=${g.lives.to_str()} wave=${g.wave.to_str()} phase=${g.phase} ship_x=${g.player_x.to_str()} ticks=${g.ticks.to_str()} bullet=${g.bullet_on.to_str()}"
+summary = |g| "score=${g.core.score.to_str()} lives=${g.core.lives.to_str()} wave=${g.core.wave.to_str()} phase=${g.core.phase} ship_x=${g.core.player_x.to_str()} ticks=${g.core.ticks.to_str()} bullet=${g.core.bullet_on.to_str()}"
 
 init : U64 -> Model
 init = |seed| {

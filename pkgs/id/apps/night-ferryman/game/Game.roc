@@ -2,6 +2,8 @@ import lib.Pointer
 import lib.RocJson
 import lib.RocText
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Shore markers occupy rows 0 and 8. A ferry in the adjacent water
 # cell rides with the dock until the pilot rows away or drops anchor.
@@ -372,7 +374,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |m|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
     if m.phase == "in_progress" {
         "{\"v\":1,\"subscribe\":[\"time.tick:500\"],\"requests\":[]}"
     } else {
@@ -380,7 +385,10 @@ wants = |m|
     }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     "{\"rescued\":${m.rescued.to_str()},\"aboard\":${m.aboard.to_str()},\"trips\":${m.trips.to_str()},\"ticks\":${m.ticks.to_str()},\"level\":${m.level.to_str()},\"grade\":\"${grade(m)}\",\"app_result\":{\"app_id\":\"night-ferryman\",\"result_kind\":\"completion\",\"players\":[\"pilot\"],\"outcome\":\"${m.phase}\",\"score\":${score(m).to_str()},\"summary\":\"${m.rescued.to_str()}/5 safe, ${m.phase}, grade ${grade(m)}\"}}"
 }
 

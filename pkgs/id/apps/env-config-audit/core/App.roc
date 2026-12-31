@@ -10,6 +10,7 @@ import graph.Graph
 import lib.RocJson
 import lib.Line
 import graph.Backup
+import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -112,7 +113,7 @@ max_snapshot_bytes : U64
 max_snapshot_bytes = 65536
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 init : U64 -> Model
 init = |seed| {

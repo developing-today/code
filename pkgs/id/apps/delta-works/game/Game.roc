@@ -1,4 +1,6 @@
 import lib.RocJson
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Delta Works. Only the newest wet tiles and wet neighbours of an
 # excavation need to spread. A pulse never reuses water from that pulse.
@@ -419,7 +421,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # Hash the row-major simulation and cursor, independent of the route
 # taken by the engineer or the order in which fronts were discovered.
@@ -434,7 +436,10 @@ state_hash = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     summary = "Delta Works level ${m.level.to_str()} ${m.phase}, ${m.ponds.to_str()}/2 ponds in ${m.turn.to_str()} turns"
     result = RocJson.Object([
         { key: "app_id", value: RocJson.String("delta-works") },

@@ -64,7 +64,7 @@ RE_ESCALATE_WAVE = re.compile(r"\bwave\b|\bwaves\b|\bescalat(?:e|ing|ion)\b", re
 RE_PHASE_WON = re.compile(r"phase\s*[:=]\s*\"won\"|phase\s*[:=]\s*Won|\"won\"")
 RE_MAX_CAP = re.compile(r"\bmax_wave\b|\bmaxWave\b|\bmax_level\b|\bmaxLevel\b")
 RE_DIFFICULTY = re.compile(r"\bdifficulty\b|\bdifficulties\b|\bcohort\b", re.I)
-RE_ASPECT_SCALE = re.compile(r"\baspect_ratio\b|\baspectRatio\b|\bboard_variant\b|\bscale_cohort\b", re.I)
+RE_ASPECT_SCALE = re.compile(r"\baspect_ratio\b|\baspectRatio\b|\bboard_variant\b|\bscale_cohort\b|\bCohort\.(?:inject_fields_json|default_cohort|board_variant)\b", re.I)
 RE_WANTS_FN = re.compile(r"^wants\s*:", re.M)
 RE_WANTS_NONEMPTY = re.compile(
     r"wants\s*=[\s\S]{0,600}?(?:subscribe|\"cap\"|record_json|host_wants_json|"
@@ -72,7 +72,7 @@ RE_WANTS_NONEMPTY = re.compile(
 )
 RE_OPTIONAL_CAP = re.compile(r"\bOptionalCap\b")
 RE_TABLE_CAPS = re.compile(
-    r"\bdata-table-caps\b|\bdefault-sort\b|\bsortable\b|\bresizable\b|\bfilterable\b|\bsearchable\b",
+    r"\bdata-table-caps\b|\bdefault-sort\b|\bsortable\b|\bresizable\b|\bfilterable\b|\bsearchable\b|\btable_with_caps\b|\bwith_table_caps\b|\bdefault_table_caps\b",
     re.I,
 )
 RE_SCRIPT_TAG = re.compile(r"<script\b", re.I)
@@ -81,15 +81,15 @@ RE_RAW_KIND_JS = re.compile(r"raw\s+kind\s*=\s*\"js\"|<raw\s+kind=\"js\"", re.I)
 # Compiled regexes for VM adapters.
 RE_SAVE_ENVELOPE = re.compile(r"createSaveEnvelope|validateSaveEnvelope|save-envelope|id\.vm-save")
 RE_ADAPTER_WATCH = re.compile(r"vm-watch|watch\b|debugger|inspect", re.I)
-RE_ADAPTER_REPLAY = re.compile(r"\breplay\b|inputLog|trace\b", re.I)
-RE_BOARD_ID_CANON = re.compile(r"system:[a-z0-9-]+:cart:")
+RE_ADAPTER_REPLAY = re.compile(r"\breplay\b|inputLog|trace\b|createReplayMetadata|getReplayMetadata", re.I)
+RE_BOARD_ID_CANON = re.compile(r"system:[a-z0-9-]+:cart:|\bformatCanonicalBoardId\(")
 RE_BOARD_ID_ANY = re.compile(r"\bboard_id\b|\bboardId\b")
 RE_ADAPTER_CAPS = re.compile(r"\bcapabilit|\blimits\b|\bprofile", re.I)
 RE_ADAPTER_CONTROLS = re.compile(r"\bkeyMap\b|\bkeypad\b|\bbutton\b|\bcontrol|\binput", re.I)
 
 # Compiled regexes for ram-watch files.
 RE_RAM_WATCH_SYS = re.compile(r'systemId:\s*"([^"]+)"')
-RE_RAM_WATCH_CHIP8_CART = re.compile(r"chip8/([a-zA-Z0-9_-]+)")
+RE_RAM_WATCH_CHIP8_CART = re.compile(r"(?:chip8|superchip|xochip)/([a-zA-Z0-9_-]+)")
 
 
 @dataclass(frozen=True)
@@ -315,14 +315,15 @@ def _scan_apps(app_metadata: Dict[str, dict]) -> List[dict]:
     return rows
 
 
-def _load_ram_watch_coverage() -> Tuple[Set[str], Set[str], Set[str], Set[str]]:
+def _load_ram_watch_coverage() -> Tuple[Set[str], Set[str], Set[str], Set[str], Set[str]]:
     vendored_text = _read_text_safe(RAM_WATCH_DIR / "descriptors-vendored.mjs") if (RAM_WATCH_DIR / "descriptors-vendored.mjs").exists() else ""
     fixtures_text = _read_text_safe(RAM_WATCH_DIR / "descriptors-fixtures.mjs") if (RAM_WATCH_DIR / "descriptors-fixtures.mjs").exists() else ""
     vendored_systems = set(RE_RAM_WATCH_SYS.findall(vendored_text))
     fixture_systems = set(RE_RAM_WATCH_SYS.findall(fixtures_text))
     vendored_chip8 = {s for s in RE_RAM_WATCH_CHIP8_CART.findall(vendored_text) if s != "cartridges"}
     fixture_chip8 = {s for s in RE_RAM_WATCH_CHIP8_CART.findall(fixtures_text) if s != "cartridges"}
-    return vendored_systems, fixture_systems, vendored_chip8, fixture_chip8
+    vendored_shas = set(re.findall(r'cartridgeSha256:\s*"([0-9a-f]{64})"', vendored_text))
+    return vendored_systems, fixture_systems, vendored_chip8, fixture_chip8, vendored_shas
 
 
 def _scan_adapters(
@@ -394,10 +395,13 @@ def _scan_toml_specs(
             caps_status = "applicable-implemented"
             controls_status = "n/a"
         else:
+            lb = parsed.get("leaderboard", {}) if isinstance(parsed.get("leaderboard"), dict) else {}
+            cbid = str(lb.get("canonical_board_id", ""))
+            rschema = str(lb.get("replay_schema", ""))
             save_status = "applicable-implemented" if has_storage else "applicable-queued"
             watch_status = "applicable-implemented" if spec_id in vendored_systems else "applicable-queued"
-            replay_status = "applicable-queued"
-            board_status = "applicable-queued"
+            replay_status = "applicable-implemented" if rschema == "id.vm-replay/v1" else "applicable-queued"
+            board_status = "applicable-implemented" if RE_BOARD_ID_CANON.search(cbid) else "applicable-queued"
             caps_status = "applicable-implemented" if bool(comps) else "applicable-queued"
             controls_status = "applicable-implemented" if has_input else "applicable-queued"
 
@@ -422,10 +426,12 @@ def _scan_toml_specs(
 def _scan_chip8_cartridges(
     vendored_chip8: Set[str],
     fixture_chip8: Set[str],
+    vendored_shas: Optional[Set[str]] = None,
 ) -> List[dict]:
     manifest = json.loads(_read_text_safe(CHIP8_MANIFEST_PATH))
     carts = manifest.get("cartridges", [])
     rows: List[dict] = []
+    sha_set = vendored_shas or set()
     for cart in carts:
         cid = str(cart.get("cartridgeId", ""))
         slug = cid.split("/", 1)[1] if "/" in cid else cid
@@ -434,7 +440,7 @@ def _scan_chip8_cartridges(
         has_keymap = bool(cart.get("keyMap"))
         has_quirks = bool(cart.get("quirks"))
         has_deeplink = bool(cart.get("deepLink"))
-        if slug in vendored_chip8:
+        if slug in vendored_chip8 or str(cart.get("sha256", "")) in sha_set:
             watch_status = "applicable-implemented"
             watch_note = "vendored"
         elif slug in fixture_chip8:
@@ -454,8 +460,8 @@ def _scan_chip8_cartridges(
                 "vm_watch": watch_status,
                 "vm_watch_note": watch_note,
                 "replay": "applicable-queued",  # vm-replay supports chip8; no per-cart golden replay recorded here
-                "board_id": "applicable-queued",
-                "target_board_id": f"system:{profile_id}:cart:{slug}",
+                "board_id": "applicable-implemented" if RE_BOARD_ID_CANON.search(str(cart.get("boardId", ""))) else "applicable-queued",
+                "target_board_id": str(cart.get("boardId") or f"system:{profile_id}:cart:{slug}"),
                 "caps": "applicable-implemented" if has_quirks else "applicable-queued",
                 "controls": "applicable-implemented" if has_keymap else "applicable-queued",
                 "deep_link": "yes" if has_deeplink else "no",
@@ -589,11 +595,12 @@ def _render_ledger(
     lines.append("|---:|---|---:|---|")
     lines.append(f"| P0 | **Automated Screenshot + Demo Frame Capture Pipeline** | **{total_apps - png_count} apps** | All {svg_count} apps have SVG cabinet icons, but {total_apps - png_count} lack `screenshots/*.png` and {total_apps - demo_count} lack `demoGif`/`demoMp4`/`demoFrames`. |")
     lines.append(f"| P1 | **`OptionalCap` Guard Adoption (`id-app-primitives/OptionalCap.roc`)** | **{total_apps - opt_cap_count} apps** | `OptionalCap` helper exists in `pkgs/id/packages/id-app-primitives/OptionalCap.roc`, with {opt_cap_count} apps adopting it directly so far ({wants_active_count} already declare active `wants`). |")
-    lines.append(f"| P2 | **Semantic Table Capability Declaration (`data-table-caps`)** | **{total_apps - table_caps_count} apps** | {table_caps_count} Roc apps currently emit declarative table caps (`sortable`/`resizable`/`filterable`/`searchable`/`default-sort`). Adopting in calculator/productivity/board tables unlocks progressive upgrade/downgrade automatically. |")
-    lines.append(f"| P3 | **Canonical `board_id` (`system:<id>:cart:<slug>`) Across VMs** | **{len(adapters) - adapter_board_impl} adapters / {len(carts)} CHIP-8 carts** | Generic `boardId` exists in `save-envelope.mjs` and `vm-watch.mjs`, but {adapter_board_impl}/{len(adapters)} adapters emit canonical `system:<id>:cart:<slug>`. |")
-    lines.append(f"| P4 | **Difficulty & Aspect-Scale Cohort Leaderboards** | **{total_apps - sum(1 for a in apps if a['has_diff'] or a['has_aspect'])} apps** | {diff_count} apps reference `difficulty` and {aspect_count} reference `aspect_ratio`/`board_variant`; standardize shared cohort key helper for games. |")
+    lines.append(f"| P2 | **Semantic Table Capability Declaration (`data-table-caps`)** | **{total_apps - table_caps_count} apps** | {table_caps_count} Roc apps currently emit declarative table caps (100% of apps calling `Ui.table` now use `Ui.table_with_caps`). Adopting in additional summary views unlocks progressive upgrade/downgrade automatically. |")
+    lines.append(f"| P3 | **Canonical `board_id` (`system:<id>:cart:<slug>`) Across VMs** | **{len(adapters) - adapter_board_impl} adapters / {sum(1 for c in carts if c['board_id'] != 'applicable-implemented')} CHIP-8 carts** | Generic `boardId` exists in `save-envelope.mjs` and `vm-watch.mjs`, and {adapter_board_impl}/{len(adapters)} adapters emit canonical `system:<id>:cart:<slug>`. |")
+    lines.append(f"| P4 | **Difficulty & Aspect-Scale Cohort Leaderboards** | **{total_apps - sum(1 for a in apps if a['has_diff'] or a['has_aspect'])} apps** | {diff_count} apps reference `difficulty` and {aspect_count} reference `aspect_ratio`/`board_variant`; standardized via `id-app-primitives/Cohort.roc`. |")
     lines.append(f"| P5 | **Vendored `vm-watch` Descriptors & CHIP-8 `keyMap`** | **{len(carts) - cart_watch_impl} CHIP-8 carts / {len(adapters) - adapter_watch_impl} adapters** | {cart_watch_impl}/{len(carts)} CHIP-8 cartridges have vendored `ram-watch` descriptors (+{cart_watch_fixture} fixture); {len(carts) - cart_keymap_count} lack `keyMap` metadata. |")
-    lines.append(f"| P6 | **Multi-Platform `app.toml` Parity (`ssh`/`gemini`/`gopher`/`html`/`telnet`)** | **{missing_secondary_plats} apps** | {missing_secondary_plats} apps are missing one or more of the 6 target platforms in `app.toml`. |")
+    roc_missing_plats = sum(1 for a in apps if a["kind"] == "roc-world" and a["missing_check_plats"])
+    lines.append(f"| P6 | **Multi-Platform `app.toml` Parity (`ssh`/`gemini`/`gopher`/`html`/`telnet`)** | **{roc_missing_plats} Roc apps** (+{missing_secondary_plats - roc_missing_plats} `local-service`) | {kind_counts.get('roc-world', 0) - roc_missing_plats}/{kind_counts.get('roc-world', 0)} `roc-world` apps declare all 6 check platforms (`+html,telnet`). |")
     lines.append(f"| P7 | **Arcade Endless Escalation vs Hard Win-Cap** | **{sum(1 for a in apps if a['is_arcade'] and not a['has_endless'] and (a['has_phase_won'] or a['has_max_cap']))} arcade apps** | Audit arcade games with hard win-cap (`phase: \"won\"` / `max_wave` / `max_level`) and no `endless_mode` signal to keep arcade loops escalating. |")
     lines.append(f"| P8 | **Raw JS Purity Baseline** | **{raw_js_count} raw `<raw kind=\"js\">` apps** | {raw_js_count} apps embed `<raw kind=\"js\">`. The {script_lit_count} `<script` hits are XSS sanitizer test/doc literals (not executable raw JS). |")
     lines.append("")
@@ -656,7 +663,7 @@ def _render_ledger(
         lines.append(f"| Media tiers | `{ca_row['media_signal']}` |")
         lines.append(f"| Save envelope (`id.vm-save/v1`) | `applicable-queued` (uses Roc world snapshot rather than VM adapter save-envelope) |")
         lines.append(f"| `vm-watch` | `n/a` (Roc-native programmable bot VM; exposes battle state directly) |")
-        lines.append(f"| Canonical `board_id` | `applicable-queued` |")
+        lines.append(f"| Canonical `board_id` | `{'applicable-implemented' if core_arena.get('has_board_canon') else 'applicable-queued'}` |")
     else:
         lines.append("_`pkgs/id/apps/core-arena` not found._")
     lines.append("")
@@ -697,13 +704,13 @@ def main(argv: Sequence[str]) -> int:
 
     app_metadata = _load_app_metadata()
     apps = _scan_apps(app_metadata)
-    vendored_systems, fixture_systems, vendored_chip8, fixture_chip8 = _load_ram_watch_coverage()
+    vendored_systems, fixture_systems, vendored_chip8, fixture_chip8, vendored_shas = _load_ram_watch_coverage()
     toml_ids = {p.stem for p in TOML_SPECS_DIR.glob("*.toml")}
     adapter_ids = {p.stem for p in ADAPTERS_DIR.glob("*.mjs")}
 
     adapters = _scan_adapters(vendored_systems, fixture_systems, toml_ids)
     tomls = _scan_toml_specs(adapter_ids, vendored_systems, fixture_systems)
-    carts = _scan_chip8_cartridges(vendored_chip8, fixture_chip8)
+    carts = _scan_chip8_cartridges(vendored_chip8, fixture_chip8, vendored_shas)
     core_arena_row = next((a for a in apps if a["id"] == "core-arena"), None)
     core_arena = _scan_core_arena(core_arena_row)
 

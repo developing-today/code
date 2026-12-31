@@ -7,4 +7,5 @@
 package [App] {
     lib: "../../../examples/roc-world/package.roc",
     sprites: "../../../packages/id-sprites/package.roc",
+    primitives: "../../../packages/id-app-primitives/package.roc",
 }

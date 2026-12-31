@@ -4,6 +4,8 @@ import kit.Commands
 import kit.Panel
 import lib.RocList
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 App := {}.{
     State : Model
@@ -33,7 +35,7 @@ App := {}.{
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)
@@ -87,7 +89,10 @@ buttons = |m| {
 }
 
 records : Model -> Str
-records = |model| Panel.records(panel(model))
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| Panel.records(panel(model))
 
 ## Canonicalise before anything sees the command, so the button deck,
 ## the text box and a terminal all drive identical commands: case is

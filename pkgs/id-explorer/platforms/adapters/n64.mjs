@@ -20,6 +20,8 @@ import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   deepFreeze,
   resolveSingleSystemAdapterDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const N64_WIDTH = 320;
@@ -942,6 +944,12 @@ export function createN64Adapter(arg) {
   return Object.freeze({
     describe() {
       return descriptor;
+    },
+    getCanonicalBoardId(cartSlug) {
+      return formatCanonicalBoardId(descriptor.systemId, cartSlug);
+    },
+    getReplayMetadata() {
+      return createReplayMetadata(descriptor);
     },
 
     validate(bytes) {

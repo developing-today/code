@@ -1,6 +1,8 @@
 import lib.RocJson
 import rng.Rng
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Paddle Ball: first to five points on a 40 by 20 court. The left paddle
 # stands in column 1 and the right one in column 38, each four rows tall.
@@ -445,7 +447,10 @@ rows = List.map_with_index(List.repeat("", 20), |_z, i| i)
 
 ## The ball moves on the host's tick clock while active and unpaused.
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if model.paused or over(model) {
         "{}"
     } else {
@@ -457,7 +462,10 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     winner = if model.left_score >= winning_score {
         "left"
     } else if model.right_score >= winning_score {

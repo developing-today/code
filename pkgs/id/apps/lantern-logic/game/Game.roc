@@ -19,6 +19,8 @@ import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 Model : {
     seed : U64, difficulty : U64, side : U64, truth : List(U64), windows : List(U64),
@@ -418,7 +420,7 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## 500 for a solve, plus 25 for every lantern press under twice the switch count.
 points : Model -> U64
@@ -519,7 +521,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Record.completion({
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| Record.completion({
     app_id: "lantern-logic", title: "Lantern Logic", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: live_score(m),
     fields: [{ name: "marks", value: m.marks }, { name: "switches", value: switches(m) }, { name: "windows", value: window_count(m) }],
 })

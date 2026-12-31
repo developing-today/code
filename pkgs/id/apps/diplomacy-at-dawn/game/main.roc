@@ -4,4 +4,5 @@ package [Game] {
     lib: "../../../examples/roc-world/package.roc",
     social: "../../../packages/id-social/package.roc",
     econ: "../../../packages/id-economy/package.roc",
+    primitives: "../../../packages/id-app-primitives/package.roc",
 }

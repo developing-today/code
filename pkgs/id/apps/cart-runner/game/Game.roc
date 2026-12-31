@@ -5,6 +5,8 @@ import midway.HistorySave
 import graph.RunGraph
 import graph.Backup
 import rng.Rng
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Deterministic, fixed-tick core for a fantasy-console runner.
 # All state is pure integer cells with a seeded PRNG (id-rng); zero floats.
@@ -422,7 +424,10 @@ graph_proposal = |m| {
 }
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     tot = model.score + model.coins * 10
     spd = speed_for_ticks(model.ticks)
     hash_s = compute_hash(model).to_str()
@@ -454,7 +459,10 @@ records = |model| {
 }
 
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if model.phase == "playing" and !model.paused { "{\"v\":1,\"subscribe\":[\"time.tick:${tick_ms(model).to_str()}\"],\"requests\":[]}" }
     else { "{}" }
 

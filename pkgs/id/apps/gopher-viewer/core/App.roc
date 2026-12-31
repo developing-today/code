@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
 
 ## RFC 1436 Gopher Client State Machine.
 ##
@@ -199,7 +200,10 @@ init = |seed| {
 
 ## The outstanding request of a live fetch, if any.
 wants : Model -> Str
-wants = |model| {
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model| {
     net = model.net
     id = "net-${U64.to_str(net.req)}"
     if net.stage == "connect" {

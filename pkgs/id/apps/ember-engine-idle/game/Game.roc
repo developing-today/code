@@ -2,6 +2,7 @@ import ember.Engine
 import econ.Currency
 import json.JsonText
 import lib.RocText
+import primitives.OptionalCap
 
 ## Ember Engine — an unfolding pure-Roc text incremental game inspired by
 ## A Dark Room, Candy Box, and Universal Paperclips.
@@ -1458,7 +1459,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 header_lines : Model -> List(Str)
 header_lines = |m| {

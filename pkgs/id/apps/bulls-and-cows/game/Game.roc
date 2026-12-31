@@ -12,6 +12,8 @@
 #   `B1s...` / `B1c...` snapshots continue to restore cleanly.
 import lib.RocNum
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 ModeSpec : {
     name : Str,
@@ -741,7 +743,7 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 marker_bar : Score, U64 -> Str
 marker_bar = |score, code_len| {
@@ -908,7 +910,10 @@ layout = |m, width, _height|
     }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     spec = mode_spec(m.mode, m.allow_repeats)
     rep_json = if m.allow_repeats { "true" } else { "false" }
     conceded_json = if m.conceded { "true" } else { "false" }

@@ -436,7 +436,8 @@ export const CABINET_REGISTRY = Object.freeze([
   "hex-pulse",
   "mirror-vault",
   "signal-circuit",
-  "well-plunge"
+  "well-plunge",
+  "powerboat"
 ]);
 export const CABINET_INDEX = Object.freeze(
   Object.fromEntries(CABINET_REGISTRY.map((id, index) => [id, index]))

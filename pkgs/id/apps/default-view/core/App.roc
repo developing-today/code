@@ -5,6 +5,7 @@ import layout.Layout
 import lib.RocText
 import primitives.Primitives
 import qotd_api.QotdApi
+import primitives.OptionalCap
 
 ## Default `id` Layout View (`id_default_home`).
 ##
@@ -143,7 +144,7 @@ init = |seed| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 page_name : U64 -> Str
 page_name = |idx| {

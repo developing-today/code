@@ -4,6 +4,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
 
 ## Recommendations — Provenance-tracked recommendation envelopes and merged
 ## sidebar feed with strict read-authority filtering, opt-out control, and
@@ -224,7 +225,7 @@ init = |seed| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Command Dispatch ------------------------------------------------------
 

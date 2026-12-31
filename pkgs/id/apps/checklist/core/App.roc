@@ -8,6 +8,7 @@ import lib.RocJson
 import cal.Icalendar
 import cal.Recurrence
 import lib.RocText
+import primitives.OptionalCap
 
 ## checklist: offline shared checklists that merge without a server.
 ##
@@ -150,7 +151,7 @@ init = |_seed| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Command dispatch ------------------------------------------------------
 
@@ -1186,7 +1187,7 @@ checklist_layout = |model, width, height| {
         Ui.alert("info", model.last_msg),
         Ui.note(selection),
         Ui.note(locale_note(model)),
-        Ui.table("${localized_count(model, List.len(live))} · ${model.list} ${count_text(live)} filter=${filter}", List.prepend(rows, header)),
+        Ui.table_with_caps("${localized_count(model, List.len(live))} · ${model.list} ${count_text(live)} filter=${filter}", Ui.default_table_caps, List.prepend(rows, header)),
     ], List.concat(List.map(challenge_lines(model), Ui.note), List.concat(empty_note, List.concat([add_form], List.concat(edit_form, [
         Ui.panel("Lists", [Ui.list("unordered", lists)]),
         Ui.panel("Replicas", [Ui.list("unordered", replicas)]),

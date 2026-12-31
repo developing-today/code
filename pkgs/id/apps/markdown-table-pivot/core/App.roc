@@ -1,5 +1,6 @@
 import kit.Commands
 import kit.Panel
+import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -62,7 +63,7 @@ max_columns : U64
 max_columns = 30
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

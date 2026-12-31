@@ -31,6 +31,8 @@ import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 Policy : { wd : U64, wl : U64, wr : U64, park : U64 }
 Rider : { arrive : U64, origin : U64, dest : U64, car : U64, board : U64, left_at : U64 }
@@ -511,7 +513,7 @@ step = |m, key|
     else { reject(m, "!") }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 my_wait : Model -> U64
 my_wait = |m| total_wait(m.riders, m.clock)
@@ -659,7 +661,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Record.completion({
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| Record.completion({
     app_id: "elevator-dispatch", title: "Elevator Dispatch", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
     fields: [{ name: "wait", value: my_wait(m) }, { name: "baseline", value: m.baseline }, { name: "delivered", value: delivered(m) }, { name: "ticks", value: m.clock }],
 })

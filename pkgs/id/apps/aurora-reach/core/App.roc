@@ -4,35 +4,37 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import shared.Portions
+import primitives.OptionalCap
+import primitives.Cohort
 
 App := {}.{
-    State : Play
+    State : EndlessState
 
     program : {
-        init : U64 -> Play,
-        update : Play, U64, Str -> Play,
-        view : Play -> Str,
-        layout : Play, U64, U64 -> Str,
-        records : Play -> Str,
-        wants : Play -> Str,
-        snapshot : Play -> Str,
-        restore : Str -> Play,
+        init : U64 -> EndlessState,
+        update : EndlessState, U64, Str -> EndlessState,
+        view : EndlessState -> Str,
+        layout : EndlessState, U64, U64 -> Str,
+        records : EndlessState -> Str,
+        wants : EndlessState -> Str,
+        snapshot : EndlessState -> Str,
+        restore : Str -> EndlessState,
     }
     program = {
-        init: begin, update: command, view: |m| screen(m, 80, 24),
-        layout: screen, records: details, wants: |_m| "{}",
-        snapshot: checkpoint, restore: reopen,
+        init: endless_init, update: endless_update, view: endless_view,
+        layout: endless_layout, records: endless_records, wants: endless_wants,
+        snapshot: endless_snapshot, restore: endless_restore,
     }
 
     stdio_program : {
-        init : U64 -> Play,
-        update : Play, Str -> Play,
-        view : Play -> Str,
+        init : U64 -> EndlessState,
+        update : EndlessState, Str -> EndlessState,
+        view : EndlessState -> Str,
     }
     stdio_program = {
-        init: begin,
-        update: |m, line| command(m, 1, line),
-        view: |m| match m {
+        init: endless_init,
+        update: |st, line| endless_update(st, 1, line),
+        view: |st| match st.core {
             Free(v) => stdio_view(v)
             Mission(v) => Line.format_lines(Rescue.lines(v))
             Arcade(v) => Line.format_lines(Surf.lines(v))
@@ -234,7 +236,7 @@ expect {
 
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)
@@ -439,7 +441,10 @@ lines = |m| {
 }
 
 records : Model -> Str
-records = |m| match RocJson.encode(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| match RocJson.encode(RocJson.Object([
     { key: "app_id", value: RocJson.String("aurora-reach") },
     { key: "ok", value: RocJson.Bool(m.ok) },
     { key: "message", value: RocJson.String(notice(m)) },
@@ -658,4 +663,86 @@ expect {
     and restore("AR1 4 8 1 8 8 18446744073709551615 0 0 4 0 0 0 0 0") == start
     and restore("AR1 4 8 1 8 8 0 0 0 4 0 0 0 0 5") == start
     and restore("AR1 4 8 1 8 8 0 0 0 8 0 0 0 0 0") == start
+}
+
+EndlessState : {
+    core : Play,
+    endless_mode : Bool,
+    endless_wave : U64,
+    endless_seed : U64,
+}
+
+endless_init : U64 -> EndlessState
+endless_init = |seed| {
+    core: begin(seed),
+    endless_mode: Bool.False,
+    endless_wave: 0,
+    endless_seed: seed,
+}
+
+endless_update : EndlessState, U64, Str -> EndlessState
+endless_update = |st, pid, ev|
+    if Cohort.is_endless_cmd(ev) {
+        next_w = Cohort.endless_wave_next(Bool.True, st.endless_wave)
+        next_s = Cohort.next_seed(st.endless_seed)
+        stepped = command(st.core, pid, "next")
+        escalated = if Str.contains(details(stepped), "\"won\"") {
+            begin(next_s)
+        } else {
+            stepped
+        }
+        { core: escalated, endless_mode: Bool.True, endless_wave: next_w, endless_seed: next_s }
+    } else {
+        next_core = command(st.core, pid, ev)
+        if st.endless_mode and Str.contains(details(next_core), "\"won\"") {
+            next_w = Cohort.endless_wave_next(Bool.True, st.endless_wave)
+            next_s = Cohort.next_seed(st.endless_seed)
+            { core: begin(next_s), endless_mode: Bool.True, endless_wave: next_w, endless_seed: next_s }
+        } else {
+            { ..st, core: next_core }
+        }
+    }
+
+endless_view : EndlessState -> Str
+endless_view = |st| {
+    rendered = screen(st.core, 80, 24)
+    if st.endless_mode and !Str.starts_with(Str.trim(rendered), "{") {
+        "${rendered}\n[endless wave ${U64.to_str(st.endless_wave)} | speed ${U64.to_str(Cohort.endless_speed_pct(st.endless_wave))}%]"
+    } else {
+        rendered
+    }
+}
+
+endless_layout : EndlessState, U64, U64 -> Str
+endless_layout = |st, w, h| screen(st.core, w, h)
+
+endless_records : EndlessState -> Str
+endless_records = |st| Cohort.inject_endless_json(details(st.core), st.endless_mode, st.endless_wave)
+
+endless_wants : EndlessState -> Str
+endless_wants = |_st| OptionalCap.fallback_on_refused(Unavailable, "{}")
+
+endless_snapshot : EndlessState -> Str
+endless_snapshot = |st| Cohort.inject_endless_snapshot(checkpoint(st.core), st.endless_mode, st.endless_wave, st.endless_seed)
+
+endless_restore : Str -> EndlessState
+endless_restore = |raw| {
+    core: reopen(raw),
+    endless_mode: Cohort.parse_endless_flag(raw),
+    endless_wave: Cohort.parse_endless_wave(raw),
+    endless_seed: Cohort.parse_endless_seed(raw),
+}
+
+expect {
+    es0 = endless_init(7)
+    es1 = endless_update(es0, 1, "endless")
+    es2 = endless_update(es1, 1, "endless")
+    erestored = endless_restore(endless_snapshot(es2))
+    !es0.endless_mode
+    and es1.endless_mode
+    and es1.endless_wave == 1
+    and Str.contains(endless_records(es1), "\"endless_mode\":true")
+    and es2.endless_wave == 2
+    and erestored.endless_mode
+    and erestored.endless_wave == 2
 }

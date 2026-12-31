@@ -22,6 +22,8 @@
 import kit.Record
 import kit.Tape
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 Model : {
     seed : U64, difficulty : U64, givens : List(U64), board : List(U64),
@@ -348,7 +350,7 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## Live arcade score: every filled blank earns, every broken line costs,
 ## so the score moves on every press instead of only appearing at the win.
@@ -483,7 +485,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Record.completion({
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| Record.completion({
     app_id: "binairo", title: "Binairo", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
     fields: [{ name: "marks", value: m.marks }, { name: "blanks", value: blanks(m) }, { name: "hints", value: hints_used(m) }, { name: "invalid", value: invalid_count(m) }],
 })

@@ -8,6 +8,8 @@ import json.JsonText
 import lib.RocApart
 import lib.RocText
 import midway.CommandLog
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Bloodline Ascent: a networked lineage roguelike across a 6-floor spire.
 ## Successive heirs inherit 1 trait + 1 heirloom relic from fallen ancestors,
@@ -2078,7 +2080,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # Live goal + score/progress readout, shown in every (non-records) view.
 goal_line : Model -> Str
@@ -2493,7 +2495,10 @@ graph_triples = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     anc_count = List.len(m.ancestors)
     summary = "Bloodline Ascent ${m.phase}, gen ${m.generation.to_str()}, F${m.floor.to_str()}/6 (max ${m.max_floor.to_str()}), anc ${anc_count.to_str()}, score ${m.score.to_str()}"
     app_result = Str.join_with([

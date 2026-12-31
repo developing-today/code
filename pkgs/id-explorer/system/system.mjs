@@ -6,6 +6,7 @@
 // diagnostics-panel.mjs, and structured commercial-safe notices-panel.mjs.
 
 import { defaultRegistry } from "../platforms/system-registry.mjs";
+import { bindSidebarToggle } from "../src/ui-layout-prefs.mjs";
 import {
   buildCartRoute,
   buildSystemRoute,
@@ -5098,5 +5099,14 @@ async function boot() {
 }
 
 if (typeof document !== "undefined" && typeof window !== "undefined") {
+  const sidebar = document.getElementById("system-inspector-sidebar");
+  if (sidebar) {
+    bindSidebarToggle({
+      sidebar,
+      closeButton: document.getElementById("system-sidebar-close"),
+      reopenButton: document.getElementById("system-sidebar-reopen"),
+      key: "system",
+    });
+  }
   void boot();
 }

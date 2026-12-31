@@ -6,6 +6,8 @@
 
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Rain Diver — 3-stage storm clock-tower arcade dive.
 #
@@ -705,7 +707,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |m|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
     if m.phase != "in_progress" or m.paused or m.show_help or (m.ticks == 0 and m.pending == "") {
         "{}"
     } else {
@@ -903,7 +908,10 @@ scene_json = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = score(m).to_str()
     d = m.depth.to_str()
     mml = music_mml(m)

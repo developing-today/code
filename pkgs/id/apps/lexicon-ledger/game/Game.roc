@@ -1,5 +1,7 @@
 import ledger.Ledger
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Chants of Sennaar-style multi-chapter conlang glyph-decoding adventure.
 ## Chapter 1 wraps id-lexicon-ledger (Ledger.roc, Garden & Observatory editions).
@@ -1605,7 +1607,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
 # ---------------------------------------------------------------------------
 # Graph Records & JSON Export
@@ -1678,7 +1683,10 @@ json_quote = |text| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = score_of(m)
     solved = chapters_solved(m)
     confirmed = total_confirmed_glyphs(m)

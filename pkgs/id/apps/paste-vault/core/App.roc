@@ -6,6 +6,7 @@ import lib.RocJson
 import graph.Graph
 import lib.RocList
 import hash.Sha256
+import primitives.OptionalCap
 
 ## paste-vault: a content-addressed paste vault (everyday utility suite, #21554).
 ##
@@ -832,7 +833,7 @@ records = |model| {
 
 ## Pure app: it asks the host for nothing.
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 snapshot : Model -> Str
 snapshot = |model| {

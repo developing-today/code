@@ -4,6 +4,8 @@ import kit.Tape
 import rng.Rng
 import lib.RocList
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Bridge Builder: brace a deck across a gap, then send the truck over.
 #
@@ -457,7 +459,10 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 250)
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 250)
 
 ## A crossing scores 1000 plus 10 for every unit of budget left; otherwise
 ## 50 for every segment the truck drove.
@@ -665,7 +670,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     spent = if m.running { m.used } else { cost(m) }
     Record.completion({
         app_id: "bridge-builder", title: "Bridge Builder", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),

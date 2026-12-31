@@ -11,6 +11,8 @@
 # turns/hints), a loss eases it. Snapshots stay legacy P2 while all
 # new fields are default, else P3 (see snapshot/restore below).
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 Model : {
     seed : U64, pos : U64, choice : U64, journal : Str,
@@ -461,7 +463,10 @@ view = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     grade_json = if m.phase == "in_progress" { "" } else { grade_label(m) }
     forfeited_json = if m.forfeited { "true" } else { "false" }
     "{\"turn\":${m.turn.to_str()},\"rose\":${m.rose.to_str()},\"teal\":${m.teal.to_str()},\"rose_pts\":${m.rose_pts.to_str()},\"teal_pts\":${m.teal_pts.to_str()},\"level\":${m.level.to_str()},\"attempt\":${m.attempt.to_str()},\"debt\":${m.debt.to_str()},\"hints\":${m.hints.to_str()},\"forfeited\":${forfeited_json},\"score\":${score_points(m).to_str()},\"grade\":\"${grade_json}\",\"app_result\":{\"app_id\":\"pairs-parlor\",\"result_kind\":\"match\",\"players\":[\"rose\",\"teal\"],\"outcome\":\"${m.phase}\",\"summary\":\"Rose ${m.rose.to_str()}, Teal ${m.teal.to_str()}\"}}"
@@ -471,7 +476,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # Legacy P2: version, one byte each for deal, cursor and choice,
 # then journal entries (legal input + pre-action selection). It is

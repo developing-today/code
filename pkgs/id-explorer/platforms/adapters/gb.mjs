@@ -14,7 +14,7 @@
 //     DMG-compat palette mode on CGB hardware (cgbMode: "dmg-compat"). Rejects
 //     any "gb" save envelope without mutating live state.
 
-import { assertDescriptorForSystem, deepFreeze } from "../system-registry.mjs";
+import { assertDescriptorForSystem, deepFreeze, formatCanonicalBoardId, createReplayMetadata } from "../system-registry.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import { sha256Hex } from "../sha256.mjs";
 
@@ -1136,6 +1136,12 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
   return Object.freeze({
     describe() {
       return descriptor;
+    },
+    getCanonicalBoardId(cartSlug) {
+      return formatCanonicalBoardId(descriptor.systemId, cartSlug);
+    },
+    getReplayMetadata() {
+      return createReplayMetadata(descriptor);
     },
 
     validate(bytes) {

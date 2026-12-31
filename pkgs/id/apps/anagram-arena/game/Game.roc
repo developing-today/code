@@ -2,6 +2,7 @@ import lib.RocNum
 import lib.RocText
 import lib.RocJson
 import rng.Rng
+import primitives.OptionalCap
 
 # Anagram Arena: a seeded rack of seven letters and a bundled word list for
 # that rack. Each submission of letters from the rack uses one turn;
@@ -546,7 +547,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## Public projection: the rack, the player's own submissions and the score.
 ## The word list, the best word and the missed words appear only once the

@@ -10,6 +10,8 @@ import midway.HistorySave
 import graph.RunGraph
 import graph.Backup
 import rng.Rng
+import primitives.OptionalCap
+import primitives.Cohort
 
 Model : {
     board : List(Str),
@@ -635,7 +637,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 compute_hash : Model -> U64
 compute_hash = |m| {
@@ -705,7 +707,10 @@ graph_proposal = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     a = stones(m.board, "A")
     b = stones(m.board, "B")
     snap = snapshot(m)

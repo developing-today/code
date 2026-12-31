@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
 
 ## Pure Multi-Platform Media Viewer (GIF / Video / Audio + WebVTT + MediaStream).
 ##
@@ -152,7 +153,7 @@ init = |seed| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
@@ -1540,8 +1541,8 @@ render_semantic = |model, _w, _h| {
             Ui.data_cell(c.text),
         ])
     })
-    cue_table = Ui.table(
-        "WebVTT Captions (text/vtt, timescale=1000)",
+    cue_table = Ui.table_with_caps(
+        "WebVTT Captions (text/vtt, timescale=1000)", Ui.default_table_caps,
         List.concat(
             [Ui.row([Ui.header_cell("Start"), Ui.header_cell("End"), Ui.header_cell("Timescale"), Ui.header_cell("Cue Text")])],
             cue_rows,
@@ -1568,8 +1569,8 @@ render_semantic = |model, _w, _h| {
     artifact_rows = List.map(model.artifacts, |a| {
         Ui.row([Ui.data_cell(a.id), Ui.data_cell("${U64.to_str(a.size)} B"), Ui.data_cell(U64.to_str(a.frames))])
     })
-    artifact_table = Ui.table(
-        "Persisted Media Artifacts (${U64.to_str(List.len(model.artifacts))})",
+    artifact_table = Ui.table_with_caps(
+        "Persisted Media Artifacts (${U64.to_str(List.len(model.artifacts))})", Ui.default_table_caps,
         List.concat(
             [Ui.row([Ui.header_cell("Artifact ID"), Ui.header_cell("Size"), Ui.header_cell("Frames")])],
             artifact_rows,

@@ -3,6 +3,8 @@ import lib.Pointer
 import lib.RocList
 import lib.RocText
 import rng.Rng
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Lights Out: a 5x5 grid of lights. Pressing a light toggles it and its
 ## orthogonal neighbours; turn every light off to win.
@@ -429,12 +431,15 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## The public projection: the lights, the counts and par. The solving set
 ## is never included.
 records : Model -> Str
-records = |model| RocJson.encode_or(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("lights-out") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },

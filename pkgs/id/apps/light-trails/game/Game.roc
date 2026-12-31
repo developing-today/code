@@ -1,5 +1,7 @@
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Two to four riders race on a 40 by 20 grid, each leaving a solid trail
 # behind them. On every host tick every rider still in the race moves one
@@ -728,7 +730,10 @@ rows = List.map_with_index(List.repeat("", 20), |_z, i| i)
 ## runs; there is no clock before [Start], while paused, or once the
 ## race is over.
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if over(model) or model.ticks == 0 or model.paused { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${interval(model)}\"],\"requests\":[]}" }
 
 ## This program renders the same layout at any viewport.
@@ -736,7 +741,10 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     champion = winner(model)
     outcome = if champion == "" { "in_progress" } else { champion }
     summary = if champion == "" {

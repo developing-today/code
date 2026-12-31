@@ -20,6 +20,8 @@ import {
   assertDescriptorForSystem,
   deepFreeze,
   resolveSingleSystemAdapterDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const DOS_WIDTH = 320;
@@ -871,6 +873,12 @@ export function createDosAdapter(arg = DOS_SYSTEM_DESCRIPTOR) {
   return Object.freeze({
     describe() {
       return descriptor;
+    },
+    getCanonicalBoardId(cartSlug) {
+      return formatCanonicalBoardId(descriptor.systemId, cartSlug);
+    },
+    getReplayMetadata() {
+      return createReplayMetadata(descriptor);
     },
 
     validate(bytes) {

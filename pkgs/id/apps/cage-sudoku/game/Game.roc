@@ -1,6 +1,8 @@
 import sudoku.Grid
 import lib.RocText
 import midway.CommandLog
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Cage Sudoku: pure-Roc logic puzzle suite (4x4 KenKen/Calcudoku, 4x4 Killer,
 ## 9x9 Classic Sudoku, and 9x9 Cage Sudoku) wrapping id-cage-sudoku.
@@ -1462,7 +1464,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # ---------------------------------------------------------------------------
 # Records JSON Export
@@ -1503,7 +1505,10 @@ score_of = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     p = puzzle_by_id(m.puzzle_id)
     solved_n = List.len(m.solved_ids)
     confs = conflict_count(p, m.board)

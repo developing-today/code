@@ -10,6 +10,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
 
 ## Lynx/w3m-Style Semantic TUI & Sanitized HTML Viewer.
 ##
@@ -155,7 +156,7 @@ init = |seed| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 help_text : Str
 help_text = "COMMANDS: open <path> | follow <1..9> | back | links | embed | sanitize <html> | validate <markup> | reset | clear | challenge | challenge seed <n> | answer <n> | hint | next | help | usage | quit"

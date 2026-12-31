@@ -2,6 +2,8 @@ import lib.RocJson
 import lib.Pointer
 import lib.RocText
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Shogi: Japanese chess on a 9x9 board, for two players at one screen.
 ##
@@ -1054,7 +1056,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 outcome : Model -> Str
 outcome = |model| {
@@ -1076,7 +1078,10 @@ legal_names = |model| if model.status == "play" { List.map(legal_moves(model.pos
 ## gets the same record. The touch board and the computer opponent choose from
 ## `legal_moves`.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     pos = model.pos
     RocJson.encode_or(
         RocJson.Object([

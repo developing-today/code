@@ -9,6 +9,7 @@ import primitives.Primitives
 import transclude.Transclude
 import vault_api.VaultApi
 import qotd_api.QotdApi
+import primitives.OptionalCap
 
 ## Vault / Zettelkasten / Wiki.
 ##
@@ -1104,7 +1105,10 @@ layout = |model, width, _height| {
 # --- Records, Wants, Snapshot / Restore (100% wasm32-safe JSON) ------------
 
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if model.local_only {
         "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
     } else {

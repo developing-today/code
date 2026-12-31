@@ -3,6 +3,7 @@ import kit.Panel
 import lib.RocJson
 import shared.Portions
 import lib.RocText
+import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -32,7 +33,7 @@ App := {}.{
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

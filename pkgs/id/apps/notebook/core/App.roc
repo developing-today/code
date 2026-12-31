@@ -4,6 +4,7 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 import lib.RocText
+import primitives.OptionalCap
 
 ## Jupyter .ipynb v4 + Roclet Reactive DAG Notebook in pure Roc.
 ##
@@ -146,7 +147,7 @@ init = |_seed| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Command Dispatch (WASM + stdio) ---------------------------------------
 

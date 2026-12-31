@@ -6,6 +6,7 @@ import lib.RocJson
 import lib.Ui
 import lib.RocText
 import kit.Commands
+import primitives.OptionalCap
 
 ## Photo Feed — Photo & Media Feed.
 ##
@@ -866,7 +867,10 @@ layout = |model, _width, _height| view(model)
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if model.local_only {
         "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
     } else {

@@ -2,6 +2,8 @@ import lib.RocNum
 import lib.RocText
 import lib.RocJson
 import replay.Overlay
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Deterministic logic-gate circuit-routing puzzle simulator.
 ## Across 8 progressive digital logic levels (Inverter, Half-Adder, 2-to-1 Mux,
@@ -1523,7 +1525,10 @@ json_escape = |s| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     spec = level_spec(m.level)
     gates = count_gates(m.board)
     parts = count_parts(m.board)
@@ -1572,7 +1577,7 @@ records = |m| {
 }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # ---------------------------------------------------------------------------
 # Escape-Free ASCII View & Layout (<= 78 columns)

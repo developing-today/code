@@ -5,6 +5,7 @@ import lib.RocText
 import primitives.Primitives
 import qotd_api.QotdApi
 import widgets.AutoHints
+import primitives.OptionalCap
 
 ## Quote of the Day (QOTD) — Pure deterministic daily quote viewer.
 ##
@@ -171,7 +172,7 @@ init = |seed| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Command Dispatch ------------------------------------------------------
 

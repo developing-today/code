@@ -172,6 +172,7 @@ BUILTIN_APPS = (
     {"id": "hnefatafl", "title": "Hnefatafl", "primaryGenre": "board", "genres": ["board", "strategy"], "category": "game", "qualityTier": "arcade"},
     {"id": "quiet-march", "title": "Quiet March", "primaryGenre": "strategy", "genres": ["strategy", "tactics"], "category": "game", "qualityTier": "arcade"},
     {"id": "super-backroom-pool", "title": "Backroom Pool Table", "primaryGenre": "arcade", "genres": ["arcade", "simulation"], "category": "game", "qualityTier": "warehouse"},
+    {"id": "powerboat", "title": "Wake Thunder", "primaryGenre": "arcade", "genres": ["arcade", "action"], "category": "game", "qualityTier": "featured"},
 )
 
 

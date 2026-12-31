@@ -3,6 +3,8 @@
 import lib.RocText
 import rng.Rng
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 Model : {
     seed : U64, rng : U64, chips : U64, rounds : U64,
@@ -230,7 +232,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 outcome : Model -> Str
 outcome = |m|
@@ -240,7 +242,10 @@ outcome = |m|
     else { "lost" }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     result = outcome(m)
     chips = m.chips.to_str()
     rounds = m.rounds.to_str()

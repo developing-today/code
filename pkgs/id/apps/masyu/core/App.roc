@@ -5,6 +5,8 @@ import rng.Rng
 import lib.RocText
 import lib.RocList
 import kit.Panel
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## masyu: draw one loop through the centres of the cells so that it passes
 ## every pearl.
@@ -182,7 +184,7 @@ new_match = |seed, viewer| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Puzzles -------------------------------------------------------------------
 
@@ -764,7 +766,10 @@ hex_digit = |v| List.get(Str.to_utf8("0123456789abcdef"), v) ?? 48
 ## Records carry the pearls, the lines drawn, the tally and the journal,
 ## never the loop that hints follow.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("masyu") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "puzzle", value: num(model.puzzle) },

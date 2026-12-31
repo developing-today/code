@@ -4,6 +4,8 @@ import kit.Panel
 import graph.RunGraph
 import sim.SimSnapshot
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Mini Crossword: fill a five-by-five grid from its across and down clues.
 ##
@@ -899,7 +901,7 @@ lines = |m| {
 }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 panel : Model -> Panel.Data
 panel = |m| { app_id, title, lines: lines(m), message: m.message, ok: m.ok }
@@ -954,7 +956,10 @@ graph_proposal_json = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     p = panel(m)
     is_solved = solved(m)
     sc = score_of(m)

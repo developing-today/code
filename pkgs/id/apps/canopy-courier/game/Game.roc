@@ -1,6 +1,8 @@
 import lib.RocJson
 import lib.RocText
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Canopy Courier: bounded integer fixed-length vine pendulum across seed pods.
 # Pump swing energy to reach forward apex (angle == 6, energy == 3).
@@ -393,7 +395,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = m.score.to_str()
     dr = if m.depot_reached { "true" } else { "false" }
     "{\"pod\":${m.pod.to_str()},\"depot_reached\":${dr},\"apex_launches\":${m.apex_launches.to_str()},\"ticks\":${m.ticks.to_str()},\"score\":${pts},\"app_result\":{\"app_id\":\"canopy-courier\",\"result_kind\":\"completion\",\"players\":[\"courier\"],\"outcome\":\"${m.phase}\",\"score\":${pts},\"summary\":\"${pts} pts, depot=${dr}, ${m.phase}\"}}"
@@ -462,7 +467,10 @@ tempo : Model -> U64
 tempo = |m| if m.pod >= 2 { 340 } else { 410 }
 
 wants : Model -> Str
-wants = |m|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
     if m.paused or m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") { "{}" }
     else { "{\"v\":1,\"subscribe\":[\"time.tick:${tempo(m).to_str()}\"],\"requests\":[]}" }
 

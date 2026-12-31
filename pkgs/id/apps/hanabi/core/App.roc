@@ -4,6 +4,8 @@ import lib.RocJson
 import rng.Rng
 import lib.RocText
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## hanabi: cooperative Hanabi for 2 to 5 seats with the inverse projection.
 ##
@@ -183,7 +185,7 @@ init : U64 -> Model
 init = |seed| new_game(seed, 2)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 help_text : Str
 help_text = "COMMANDS: [Solo] cpu partners | [Suggest] name a move | [Auto] make it | hint <seat> <colour|1-5> | play <slot> (or play1..play5) | discard <slot> (or discard1..discard5) | seats <2-5> | cpu on|off | as p1..p5|spectator | [Next] after game over | [Rematch] seed+1 any time | [Reset] same deal | help | quit. Build all fireworks to 5 (25); 3 burnt fuses ends it"
@@ -867,7 +869,10 @@ stdio_view = |model| {
 ## Records carry the shared table and the journal. Hands never reach them:
 ## a seat that reads the records must not learn its own cards.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("hanabi") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "phase", value: RocJson.String(model.phase) },

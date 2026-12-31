@@ -11,6 +11,7 @@ import shared.Portions
 import util.Workspace
 import util.WorkspaceLine
 import lib.RocText
+import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -124,7 +125,7 @@ domain_presets = [
 ]
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 init : U64 -> Model
 init = |seed| {

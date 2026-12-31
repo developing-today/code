@@ -3,6 +3,8 @@ import lib.RocJson
 import bastion.Bastion
 import rogue.RunHistory
 import rogue.Progression
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Bastion Turn: deterministic Into-the-Breach / FTL-inspired tactical squad
 ## roguelike wrapping `id-bastion-turn` (flood-lock puzzle & forecast subsystem)
@@ -2297,7 +2299,10 @@ encode_tactics_json = |t|
     ], ",")
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     stats = RunHistory.compute_stats(m.ledger)
     ghosts = RunHistory.ghosts_on_floor(m.ledger, m.sector)
     ghosts_json = Str.join_with(List.map(ghosts, RunHistory.encode_ghost_json), ",")
@@ -2336,7 +2341,7 @@ records = |m| {
 }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)

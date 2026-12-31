@@ -8,6 +8,8 @@
 #   mode 2 = double-round (two 9-tile rounds, max 90 total)
 import lib.RocText
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 Model : {
     seed : U64,
@@ -72,7 +74,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Rule Variants & Tile Geometry ---
 
@@ -974,7 +976,10 @@ bool_str : Bool -> Str
 bool_str = |b| if b { "true" } else { "false" }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     points = current_score(m)
     max_pts = max_total_score(m.mode)
     left = max_pts - points

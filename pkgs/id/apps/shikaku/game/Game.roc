@@ -30,6 +30,8 @@ import kit.Record
 import kit.Tape
 import lib.RocText
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 Rect : { r0 : U64, c0 : U64, r1 : U64, c1 : U64 }
 
@@ -332,7 +334,7 @@ update = |m, _pid, key| {
 }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## Live score, shown and recorded during play: 10 per cell in a good
 ## rectangle, -5 per cell in a bad one, -25 per hint, clamped at 0. A solve
@@ -417,7 +419,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Record.completion({
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| Record.completion({
     app_id: "shikaku", title: "Shikaku", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
     fields: [{ name: "presses", value: m.presses }, { name: "clues", value: clue_count(m) }, { name: "hints", value: hints(m) }],
 })

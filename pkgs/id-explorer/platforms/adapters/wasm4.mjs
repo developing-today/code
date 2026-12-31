@@ -23,6 +23,8 @@ import {
   assertDescriptorForSystem,
   resolveSingleSystemAdapterDescriptor,
   validateSystemDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 const WASM_PAGE_BYTES = 65536;
@@ -1002,6 +1004,8 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
 
   return Object.freeze({
     describe: () => descriptor,
+    getCanonicalBoardId: (cartSlug) => formatCanonicalBoardId(descriptor.systemId, cartSlug),
+    getReplayMetadata: () => createReplayMetadata(descriptor),
     validate: (bytes) =>
       validateWasm4Binary(bytes, {
         maxRomBytes: descriptor.limits.maxRomBytes,

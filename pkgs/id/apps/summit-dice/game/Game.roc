@@ -3,6 +3,8 @@
 import lib.RocNum
 import lib.RocText
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 Route : [Sheltered, Glacier, Ridge]
 Weather : [Clear, Gusty, Blizzard]
@@ -125,7 +127,7 @@ roll = |m| {
 }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 route_name : Route -> Str
 route_name = |r| match r {
@@ -935,7 +937,10 @@ layout = |m, width, _height|
     }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     points = score(m)
     count = peaks(m.climbs)
     total_steps = steps(m.climbs)

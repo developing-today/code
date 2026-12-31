@@ -1,4 +1,6 @@
 import lib.RocNum
+import primitives.OptionalCap
+import primitives.Cohort
 # Eight Queens: place 8 queens on an 8x8 board so none attacks another.
 # Arcade controls: WASD/arrows move the [] cursor, X/Space toggles a
 # queen there, H jumps the cursor to a safe square (hint, costs
@@ -65,7 +67,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 row_of : U64 -> U64
 row_of = |pos| pos / 8
@@ -292,7 +294,10 @@ view = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     outcome = if solved(m) { "solved" } else { "in_progress" }
     summary = "Eight Queens round ${m.round.to_str()}, ${List.len(m.queens).to_str()} placed, ${conflicts(m.queens).to_str()} conflicts, ${List.len(m.found).to_str()} solutions found, ${m.banked.to_str()} banked"
     result = "{\"app_id\":\"eight-queens\",\"result_kind\":\"completion\",\"players\":[\"solver\"],\"outcome\":\"${outcome}\",\"summary\":\"${summary}\"}"

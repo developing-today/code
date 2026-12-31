@@ -1,5 +1,7 @@
 import lib.RocJson
 import lib.Screen
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Orbit Arcade: deterministic lockstep shooter on a 4x4 board.
 #
@@ -1077,7 +1079,10 @@ result_summary = |model|
     "Orbit Arcade wave ${model.wave.to_str()} tick ${model.tick.to_str()} score ${model.score.to_str()} grade ${grade_of(model)} hull ${model.lives.to_str()} (${model.phase})"
 
 records : Model -> Str
-records = |model| encode_or_crash(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| encode_or_crash(
     RocJson.Object([
         { key: "tick", value: RocJson.Number(model.tick.to_str()) },
         { key: "cannon", value: RocJson.Array([RocJson.Number(model.cannon.to_str()), RocJson.Number(cannon_row.to_str())]) },
@@ -1118,7 +1123,7 @@ records = |model| encode_or_crash(
 )
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # Snapshot stays v1; wave/wave_tick/message/seed/lives/
 # wave_start_score/hints/shots_fired/hits are additive keys. Legacy

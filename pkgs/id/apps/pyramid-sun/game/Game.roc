@@ -1,3 +1,5 @@
+import primitives.OptionalCap
+import primitives.Cohort
 # Pyramid Sun. Remove open pairs worth thirteen before dusk.
 Model : {
     seed : U64, pos : U64, choice : U64, journal : Str,
@@ -450,14 +452,17 @@ view = |m| {
 }
 
 records : Model -> Str
-records = |m|
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m|
     "{\"turn\":${m.turn.to_str()},\"cleared\":${m.cleared.to_str()},\"score\":${score(m).to_str()},\"app_result\":{\"app_id\":\"pyramid-sun\",\"result_kind\":\"completion\",\"players\":[\"keeper\"],\"score\":${score(m).to_str()},\"outcome\":\"${m.phase}\",\"grade\":\"${grade(m)}\",\"lap\":${m.lap.to_str()},\"summary\":\"Pyramid Sun ${m.cleared.to_str()} of 10 cleared\"}}"
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # Two-byte version, one byte each for deal, cursor and choice. Each
 # journal entry stores the legal input and the pre-action selection.

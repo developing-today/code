@@ -4,6 +4,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
 
 ## Pure Multi-Platform Decks (Markdown Slide Viewer).
 ##
@@ -131,7 +132,7 @@ challenge_help : Str
 challenge_help = "Arcade: challenge starts 5 rounds about the built-in deck (seed rotates question order), answer <n> or a bare number guesses (3 tries per round, 2 from set 4; 100/60/30 points plus streak bonus), hint costs 25 points, next banks a finished set and starts a harder one (goal +50 per set, capped at 500). A set cannot be restarted mid-play or before banking, so revealed answers cannot be farmed. Reach the goal to win."
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {

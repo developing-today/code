@@ -1,6 +1,8 @@
 import lib.RocNum
 import lib.RocJson
 import lib.Screen
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Cloud Cobbler: cross twelve two-lane skies with dissolving bridges.
 # Movement actions advance one deterministic tick; hint/forfeit do not.
@@ -576,7 +578,10 @@ result_summary = |model|
     }
 
 records : Model -> Str
-records = |model| encode_or_crash(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| encode_or_crash(
     RocJson.Object([
         { key: "stage", value: RocJson.Number(model.stage.to_str()) },
         { key: "stage_name", value: RocJson.String(sky(model.stage).name) },
@@ -627,7 +632,7 @@ records = |model| encode_or_crash(
 )
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # Legacy v1/v2/v3 shapes are emitted byte-identically whenever the new
 # ledger is clean. Version 4 is additive: it carries debt/losses/

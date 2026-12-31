@@ -1,5 +1,7 @@
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Galley Rush: two cooks share one oven and must coordinate each ticket.
 #
@@ -396,7 +398,7 @@ compact_view = |model|
     }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 result_outcome : Model -> Str
 result_outcome = |model|
@@ -417,7 +419,10 @@ result_summary = |model|
     }
 
 records : Model -> Str
-records = |model| encode_or_crash(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| encode_or_crash(
     RocJson.Object([
         { key: "round", value: RocJson.Number(model.round.to_str()) },
         { key: "score", value: RocJson.Number(model.score.to_str()) },

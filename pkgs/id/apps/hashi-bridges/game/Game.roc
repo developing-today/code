@@ -3,6 +3,8 @@ import lib.Pointer
 import rng.Rng
 import lib.RocList
 import midway.HistorySave
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Hashi Bridges: a seeded 7x7 Hashiwokakero. The seed grows a network of
 # islands, each new island one to four empty cells from an old one along a row
@@ -907,7 +909,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## A deterministic digest of the puzzle, the player's bridges and the selection.
 hash : Model -> U64
@@ -925,7 +927,10 @@ bridge_text = |right, down| "${Str.join_with(List.map(right, |n| n.to_str()), ""
 
 ## Public records hold the numbers and the player's bridges, never the hidden network.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     outcome = if model.won { "won" } else if model.lost { "lost" } else { "in_progress" }
     selected = if model.selected == no_cell { "" } else { cell_name(model.selected) }
     RocJson.encode_or(RocJson.Object([

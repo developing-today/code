@@ -1,5 +1,7 @@
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Arcade tic-tac-toe: a first-to-3 match of rounds, in a series of
 # matches whose record survives rematches.
@@ -598,7 +600,7 @@ cell_display = |cells, winner, index| {
 
 ## This program wants nothing from the host.
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## This program renders the same layout at any viewport.
 layout : Model, U64, U64 -> Str
@@ -645,7 +647,10 @@ danger_flag = |model|
     }
 
 records : Model -> Str
-records = |model| encode_or_crash(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| encode_or_crash(
     RocJson.Object([
         { key: "board", value: RocJson.String(model.board) },
         { key: "plays", value: RocJson.Number(model.plays.to_str()) },

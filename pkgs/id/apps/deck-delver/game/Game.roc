@@ -5,6 +5,8 @@ import rpg.Health
 import econ.Currency
 import rogue.RunHistory
 import rogue.Progression
+import primitives.OptionalCap
+import primitives.Cohort
 
 # =============================================================================
 # Types & Constants
@@ -1941,13 +1943,16 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 outcome_str : Model -> Str
 outcome_str = |m| match m.screen { Won => "won", Lost => "lost", _ => "in_progress" }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = score(m).to_str()
     out = outcome_str(m)
     app_result = "{\"app_id\":\"deck-delver\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${out}\",\"summary\":\"Deck Delver ${out}, floor ${m.floor.to_str()}/${max_floor.to_str()}, ${pts} pts\"}"

@@ -1,4 +1,6 @@
 import lib.RocNum
+import primitives.OptionalCap
+import primitives.Cohort
 # Knight's Tour: move a knight in L-steps to unvisited squares.
 # Goal: visit every square exactly once. A move is two digits "rc"
 # (row, column). Buttons (case/space/bracket-insensitive, same words
@@ -75,7 +77,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## The list [0, 1, ..., n-1], built recursively.
 range_list : U64 -> List(U64)
@@ -410,7 +412,10 @@ view = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     outcome = if won(m) { "tour_complete" } else if stuck(m) { "dead_end" } else { "in_progress" }
     summary = "Knight's Tour level ${m.level.to_str()}: ${List.len(m.visited).to_str()} of ${(m.size * m.size).to_str()} squares on a ${m.size.to_str()}x${m.size.to_str()} board"
     result = "{\"app_id\":\"knight-tour\",\"result_kind\":\"completion\",\"players\":[\"rider\"],\"outcome\":\"${outcome}\",\"score\":${total_score(m).to_str()},\"summary\":\"${summary}\"}"

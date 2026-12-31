@@ -5,6 +5,8 @@ import rng.Rng
 import lib.RocText
 import lib.RocList
 import kit.Panel
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## pentomino-tiling: cover a rectangle with all twelve pentominoes, each
 ## used once, turned and flipped as you like.
@@ -155,7 +157,7 @@ new_match = |seed, viewer| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Pieces --------------------------------------------------------------------
 
@@ -600,7 +602,10 @@ stdio_view = |model| Panel.table_text(status_line(model), projection(model), mod
 ## Records carry the board, the tray, the tally and the journal, never the
 ## tiling that hints follow.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("pentomino-tiling") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "puzzle", value: num(model.puzzle) },

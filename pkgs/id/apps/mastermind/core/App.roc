@@ -4,6 +4,8 @@ import lib.RocJson
 import lib.RocList
 import lib.RocText
 import kit.Panel
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## mastermind: four-peg code breaking with black and white key pegs.
 ##
@@ -247,7 +249,7 @@ score_text : Score -> Str
 score_text = |s| "${U64.to_str(s.black)} black ${U64.to_str(s.white)} white"
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## ---- state -------------------------------------------------------------------
 
@@ -591,7 +593,10 @@ stdio_view = |model| Panel.table_text(status_line(model), projection(model), mod
 ## Records show the guesses and their scores; the secret only once the game
 ## has ended.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("mastermind") },
     { key: "code", value: num(model.seed) },
     { key: "secret", value: RocJson.String(secret_shown(model)) },

@@ -6,6 +6,8 @@ import lib.RocText
 import lib.RocList
 import cards.Cards
 import kit.Panel
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## freecell: FreeCell solitaire with numbered deals.
 ##
@@ -140,7 +142,7 @@ new_deal = |deal_no, level, hints_used, undos_used, restarts_used| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Dealing -------------------------------------------------------------------
 
@@ -903,7 +905,10 @@ stdio_view = |model| Panel.table_text(status_line(model), projection(model), mod
 # --- Records, snapshot, restore -------------------------------------------------
 
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("freecell") },
     { key: "deal", value: num(model.deal_no) },
     { key: "moves", value: num(model.moves) },

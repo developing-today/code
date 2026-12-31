@@ -1,5 +1,7 @@
 import lib.RocNum
 import lib.RocJson
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Crank Castle: Two clocksmiths share one sliding floor inside a clocktower.
 # Amber (A/S/D/W/X) and Blue (J/K/L/I/M) coordinate winding, braking drift,
@@ -946,7 +948,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |m|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
     if idle(m) or over(m) or m.paused {
         "{}"
     } else {
@@ -954,7 +959,10 @@ wants = |m|
     }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     spec = current_spec(m)
     outcome = if won(m) { "won" } else if timed_out(m) { "lost" } else { "in_progress" }
     paused_json = if m.paused { "true" } else { "false" }

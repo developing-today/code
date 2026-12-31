@@ -1,6 +1,8 @@
 # Tide Merge. Ranks 1..6 are shells. 9 is solid reef.
 import lib.RocText
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 Model : {
     board : List(U64), seed : U64, difficulty : U64, inlet : U64,
@@ -380,10 +382,13 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     summary = "Tide Merge ${m.outcome} / inlet ${m.inlet.to_str()} / ${m.points.to_str()} points"
     result = "{\"app_id\":\"tide-merge\",\"result_kind\":\"match\",\"players\":[\"p1\"],\"score\":${m.points.to_str()},\"outcome\":\"${m.outcome}\",\"summary\":\"${summary}\"}"
     stats = "\"inlet\":${m.inlet.to_str()},\"goal\":${goal(m).to_str()},\"slides\":${m.slides.to_str()},\"surges\":${m.surges.to_str()},\"grade\":\"${grade(m)}\",\"voyage\":${m.voyage.to_str()},\"hints\":${hints_used(m).to_str()}"

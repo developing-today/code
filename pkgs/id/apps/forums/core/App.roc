@@ -6,6 +6,7 @@ import lib.RocJson
 import lib.Ui
 import lib.RocText
 import kit.Commands
+import primitives.OptionalCap
 
 ## Forums & Bulletin Boards.
 ##
@@ -1244,7 +1245,7 @@ view = |model| {
         Ui.document([
             Ui.page("Forums", List.concat([
                 Ui.nav("Boards", board_links),
-                Ui.section("Topics", [Ui.table("Topics", List.concat([header], topic_rows))]),
+                Ui.section("Topics", [Ui.table_with_caps("Topics", Ui.default_table_caps, List.concat([header], topic_rows))]),
                 Ui.section("Recent Replies", [Ui.list("unordered", post_items)]),
             ], List.concat(challenge_sections, [
                 Ui.form("create_topic", [
@@ -1269,7 +1270,10 @@ layout = |model, _width, _height| view(model)
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if model.local_only {
         "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
     } else {

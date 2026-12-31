@@ -2,6 +2,8 @@ import lib.RocCap
 import rng.Rng
 import lib.RocList
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Missile Command: defend six cities with three silos.
 #
@@ -465,7 +467,10 @@ update = |m, _pid, key| {
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 200)
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 200)
 
 ## ---- view ----------------------------------------------------------------------------
 
@@ -565,7 +570,10 @@ flags : List(Bool) -> Str
 flags = |xs| Str.join_with(List.map(xs, |b| if b { "true" } else { "false" }), ",")
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = m.score.to_str()
     paused_json = if m.paused { "true" } else { "false" }
     result = "{\"app_id\":\"missile-command\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Missile Command ${m.phase} in wave ${m.wave.to_str()} at beat ${m.beat.to_str()} with ${count_true(m.cities).to_str()} cities\"}"

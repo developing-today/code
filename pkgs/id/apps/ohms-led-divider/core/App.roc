@@ -3,6 +3,7 @@ import lib.Line
 import lib.RocJson
 import lib.RocList
 import lib.RocText
+import primitives.OptionalCap
 
 ## ohms-led-divider: Ohm's law, LED series resistors and voltage dividers.
 ##
@@ -125,7 +126,7 @@ init = |seed| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Commands ------------------------------------------------------------------
 

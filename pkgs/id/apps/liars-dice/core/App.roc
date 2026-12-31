@@ -4,6 +4,8 @@ import lib.RocJson
 import lib.RocText
 import lib.RocList
 import hash.Sha256
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## liars-dice: Liar's Dice for 2 to 6 seats with per-viewer views and
 ## committed dice.
@@ -127,7 +129,7 @@ init : U64 -> Model
 init = |seed| new_game(seed, 2)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 help_text : Str
 help_text = "COMMANDS: solo | as p1..p6|spectator | seats <2-6> | roll [salt] | bid <quantity> <face> | raise | liar | hint | next | reset | quit. Salts are 8 to 64 of a-z 0-9 - _"
@@ -709,7 +711,10 @@ stdio_view = |model| {
 ## Records carry counts, commitments and the journal. Dice reach them only
 ## through the journal, after a call reveals them.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("liars-dice") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "round", value: RocJson.Number(U64.to_str(model.round)) },

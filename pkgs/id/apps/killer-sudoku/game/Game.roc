@@ -5,6 +5,8 @@ import lib.Pointer
 import lib.RocList
 import lib.RocText
 import rng.Rng
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Killer Sudoku: fill the 9x9 grid so every row, column and 3x3 box holds
 ## the digits 1 to 9 once each, and the digits inside each dashed cage add
@@ -912,7 +914,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 grid_rows : List(U64) -> List(Str)
 grid_rows = |cells| List.map(RocList.range(0, 9), |r| Str.join_with(List.map(List.sublist(cells, { start: r * 9, len: 9 }), |v| if v == 0 { "." } else { v.to_str() }), ""))
@@ -920,7 +922,10 @@ grid_rows = |cells| List.map(RocList.range(0, 9), |r| Str.join_with(List.map(Lis
 ## The public projection: the givens, the cage map and totals, the
 ## player's digits and notes, and which cells clash. The solution itself is never included.
 records : Model -> Str
-records = |model| RocJson.encode_or(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("killer-sudoku") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },

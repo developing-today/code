@@ -1,4 +1,6 @@
 import lib.RocJson
+import primitives.OptionalCap
+import primitives.Cohort
 
 # The courier aims on a ledge, launches, then steers in the air.
 # Frame zero is at rest. On 1..3 we climb and on 4.. we descend,
@@ -329,11 +331,17 @@ layout = |m, _width, _height| view(m)
 # unsubscribing lets a manual tick/step report that instead of the
 # automatic tick silently overwriting the notice while aiming.
 wants : Model -> Str
-wants = |m|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
     if over(m) or m.paused or m.frame == 0 { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${tick_ms(m).to_str()}\"],\"requests\":[]}" }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     outcome = if m.bells == 5 { "won" } else if m.lives == 0 { "lost" } else { "in_progress" }
     paused_json = if m.paused { "true" } else { "false" }
     summary = if over(m) { "${m.bells.to_str()} of 5 bells rung, grade ${grade(m)}" } else { "${m.bells.to_str()} of 5 bells rung" }

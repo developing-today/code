@@ -17,6 +17,8 @@ import rng.Rng
 import lib.RocText
 import lib.RocList
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 Model : {
     seed : U64, colours : List(U64), deck : List(U64), intact : List(U64),
@@ -268,7 +270,7 @@ update = |m, pid, raw_key| {
 }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## ---- view ---------------------------------------------------------------------
 
@@ -357,7 +359,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     summary = if m.outcome == "in_progress" { "Twelve Bridges, ${mover(m)} to cross" } else { "Twelve Bridges, ${m.outcome} wins after ${burnt(m).to_str()} crossings" }
     "{\"turns\":${burnt(m).to_str()},\"draws\":${draws(m).to_str()},\"bridges\":${(bridge_count - burnt(m)).to_str()},\"score_a\":${score_side(m, "A").to_str()},\"score_b\":${score_side(m, "B").to_str()},\"streak\":${m.streak.to_str()},\"grade\":\"${grade(m)}\",\"cpu\":${if m.cpu { "true" } else { "false" }},\"app_result\":{\"app_id\":\"twelve-bridges\",\"result_kind\":\"match\",\"players\":[\"A\",\"B\"],\"outcome\":\"${m.outcome}\",\"summary\":\"${summary}\"}}"
 }

@@ -6,6 +6,8 @@
 # game module with zero custom host FFI shims or drift against
 # pkgs/id/examples/roc-web-wasm/ABI.md or pkgs/id/examples/roc-stdio/platform.roc. (Refs #20792, Refs #20785)
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 
 Model : {
@@ -300,10 +302,13 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     next_cpu = if cpu(m) { "true" } else { "false" }
     danger = if playing(m) and List.any(m.choices, |move| threat(m.board, m.seat, move)) { "true" } else { "false" }
     hint_column = if playing(m) and !cpu(m) { at(m.choices, best_index(m, 3)) % 7 + 1 } else { 0 }

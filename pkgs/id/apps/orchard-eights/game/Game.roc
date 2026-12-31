@@ -1,6 +1,8 @@
 # Wild eights among the orchard rows. Card = rank * 4 + suit.
 import kit.Tape
 import lib.RocJson
+import primitives.OptionalCap
+import primitives.Cohort
 
 Model : {
     seed : U64, pos : U64, choice : U64, journal : Str,
@@ -432,14 +434,17 @@ view = |m| {
 }
 
 records : Model -> Str
-records = |m|
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m|
     "{\"seed\":${m.seed.to_str()},\"level\":${(m.level + 1).to_str()},\"turn\":${m.turn.to_str()},\"hand\":${List.len(m.hand).to_str()},\"rival\":${List.len(m.fox).to_str()},\"debt\":${m.debt.to_str()},\"hints\":${m.hints.to_str()},\"retries\":${m.retries.to_str()},\"grade\":\"${grade(m)}\",\"score\":${score(m).to_str()},\"app_result\":{\"app_id\":\"orchard-eights\",\"result_kind\":\"match\",\"players\":[\"grower\",\"fox\"],\"score\":${score(m).to_str()},\"outcome\":\"${m.phase}\",\"summary\":\"Orchard Eights level ${(m.level + 1).to_str()} ${m.phase} grade ${grade(m)} in ${m.turn.to_str()} turns\"}}"
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # Two-byte version, one byte each for deal, cursor and choice. Each
 # journal entry stores the legal input and the pre-action selection.

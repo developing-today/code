@@ -47,6 +47,9 @@ fi
 if [[ -d store/screenshots ]]; then
   cp -r store/screenshots "$dest/store/screenshots"
 fi
+if [[ -d store/demos ]]; then
+  cp -r store/demos "$dest/store/demos"
+fi
 cp "$dest/runtime.mjs" "$dest/store/"
 # Regenerate on every release so new app manifests cannot silently disappear.
 python3 catalog.py --write
@@ -85,6 +88,7 @@ cp player/replays/{index.html,library.css,evidence.mjs,library.mjs,params.mjs} "
 cp src/replay-library.mjs "$dest/player/"
 cp src/board-specs.mjs "$dest/src/"
 cp src/vendored-cartridges.json "$dest/src/"
+cp src/ui-layout-prefs.mjs "$dest/src/"
 mkdir -p "$dest/leaderboards"
 cp leaderboards/{index.html,leaderboards.css,leaderboards.mjs} "$dest/leaderboards/"
 node_modules/.bin/esbuild graph/remote.mjs --bundle --format=esm --outfile="$dest/player/replay-graph.mjs"

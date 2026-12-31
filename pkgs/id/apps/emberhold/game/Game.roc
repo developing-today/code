@@ -1,5 +1,7 @@
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Emberhold. Reassign two of the three settlers freely, then order one
 # shift. A shift harvests, feeds everyone, heats the fort in winter, and
@@ -581,10 +583,13 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     score = score_of(m)
     summary = "Emberhold: ${m.phase} after ${m.day.to_str()} days with ${m.walls.to_str()} walls"
     result = RocJson.Object([

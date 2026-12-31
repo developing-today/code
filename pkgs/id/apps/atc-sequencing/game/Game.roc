@@ -1,6 +1,8 @@
 import lib.RocNum
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # A compact, deterministic single-runway sequencing puzzle across three
 # escalating shifts (waves), then an endless tower. Fuel is a landing
@@ -476,7 +478,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |m| {
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| {
     # The clock speeds up each shift: 1000, then 800, then 600 ms, and
     # 50 ms faster per endless shift down to a 300 ms floor.
     speed = if m.wave == 1 { "1000" } else if m.wave == 2 { "800" } else if m.wave >= 9 { "300" } else { (600 - 50 * (m.wave - 3)).to_str() }
@@ -485,7 +490,10 @@ wants = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     paused_json = if m.paused { "true" } else { "false" }
     shift_label = if m.wave <= 3 { "shift ${m.wave.to_str()}/3" } else { "endless shift ${m.wave.to_str()}" }
     grade_suffix = if m.outcome == "in_progress" { "" } else { " / grade ${grade(m)}" }

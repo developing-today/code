@@ -1,6 +1,8 @@
 import lib.RocJson
 import lib.RocText
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Echo Bats: bounded integer cave flight (vx: 0 left, 1 level, 2 right).
 # Sonar pulses reveal walls briefly; echo fades by 1 each beat until dark.
@@ -286,7 +288,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = m.score.to_str()
     sp = if m.single_pulse { "true" } else { "false" }
     "{\"depth\":${m.depth.to_str()},\"pulses\":${m.pulses.to_str()},\"moths\":${m.moths.to_str()},\"single_pulse\":${sp},\"ticks\":${m.ticks.to_str()},\"score\":${pts},\"app_result\":{\"app_id\":\"echo-bats\",\"result_kind\":\"completion\",\"players\":[\"pilot\"],\"outcome\":\"${m.phase}\",\"score\":${pts},\"summary\":\"${pts} pts, ${m.pulses.to_str()} pulse(s), ${m.phase}\"}}"
@@ -355,7 +360,10 @@ tempo : Model -> U64
 tempo = |m| if m.depth >= 16 { 320 } else if m.depth >= 8 { 380 } else { 440 }
 
 wants : Model -> Str
-wants = |m|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
     if m.paused or m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") { "{}" }
     else { "{\"v\":1,\"subscribe\":[\"time.tick:${tempo(m).to_str()}\"],\"requests\":[]}" }
 

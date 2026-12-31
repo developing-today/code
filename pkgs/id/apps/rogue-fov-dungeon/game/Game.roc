@@ -5,6 +5,8 @@ import live.Seed
 import sim.SimSnapshot
 import graph.RunGraph
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Rogue FOV Dungeon (#26009): pure turn-based 5-floor roguelike with seeded
 ## rooms & spanning-tree corridors, integer symmetric shadowcast FOV (radius 5),
@@ -1380,7 +1382,7 @@ update = |m, _pid, raw| {
 
 ## Pure app: literal empty wants object (NEVER calls RunEnvelope.encode_wants).
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- rendering -------------------------------------------------------------
 
@@ -1587,7 +1589,10 @@ graph_proposal = |m, score, cohort| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     score = compute_score(m)
     cohort = "diff-${m.difficulty.to_str()}"
     hash = state_hash(m)

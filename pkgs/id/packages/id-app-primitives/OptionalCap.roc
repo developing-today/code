@@ -38,4 +38,41 @@ OptionalCap := {}.{
         Refused(_) => Bool.False
         Unavailable => Bool.False
     }
+
+    ## Guard an optional `wants` payload: return `payload` when enabled, or
+    ## `"{}"` when disabled/unsupported on the current surface.
+    guard_wants : Bool, Str -> Str
+    guard_wants = |enabled, payload|
+        if enabled and payload != "" {
+            payload
+        } else {
+            "{}"
+        }
+
+    ## Construct a tagged optional capability result from a grant flag and code.
+    optional_result : Bool, val, Str -> [Granted(val), Refused({ code : Str }), Unavailable]
+    optional_result = |granted, value, refusal_code|
+        if granted {
+            Granted(value)
+        } else if refusal_code == "" {
+            Unavailable
+        } else {
+            Refused({ code: refusal_code })
+        }
 }
+
+expect {
+    g = OptionalCap.optional_result(Bool.True, 42, "")
+    r = OptionalCap.optional_result(Bool.False, 0, "denied")
+    u = OptionalCap.optional_result(Bool.False, 0, "")
+    OptionalCap.is_granted(g)
+    and !OptionalCap.is_granted(r)
+    and !OptionalCap.is_granted(u)
+    and OptionalCap.with_optional(g, |n| n + 1, 0) == 43
+    and OptionalCap.with_optional(r, |n| n + 1, 9) == 9
+    and OptionalCap.fallback_on_refused(u, 7) == 7
+    and OptionalCap.guard_wants(Bool.True, "{\"v\":1}") == "{\"v\":1}"
+    and OptionalCap.guard_wants(Bool.False, "{\"v\":1}") == "{}"
+    and OptionalCap.guard_wants(Bool.True, "") == "{}"
+}
+

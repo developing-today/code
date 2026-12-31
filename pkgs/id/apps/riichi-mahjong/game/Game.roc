@@ -3,6 +3,8 @@ import rng.Rng
 import json.JsonText
 import lib.RocText
 import midway.CommandLog
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Pure-Roc 4-player Riichi Mahjong with SHA-256 wall commitment
 ## (via id-hash) and a solvable-by-construction Shanghai Solitaire mode.
@@ -2346,7 +2348,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # ---------------------------------------------------------------------------
 # JSON Records Export
@@ -2389,7 +2391,10 @@ grade_of = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     mode_str = if m.mode == Shanghai { "shanghai" } else { "riichi" }
     conserved = points_conserved(m)
     verified = verify_wall_commit(m)

@@ -4,6 +4,8 @@ import lib.Pointer
 import lib.RocList
 import lib.RocText
 import rng.Rng
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Mahjong Solitaire on the 144-tile Turtle layout.
 ##
@@ -853,12 +855,15 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## The public projection: every tile still on the layout with its place,
 ## whether it is free, and its face only when nothing covers it.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     tiles = List.keep_if(RocList.range(0, tile_count), |i| (List.get(model.faces, i) ?? gone) != gone)
     tile_json = |i| RocJson.Object([
         { key: "id", value: RocJson.Number((i + 1).to_str()) },

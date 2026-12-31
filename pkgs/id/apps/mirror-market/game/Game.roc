@@ -33,6 +33,8 @@ import kit.Tape
 import rng.Rng
 import lib.RocText
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 Model : {
     seed : U64, difficulty : U64, north : List(U64), south : List(U64), goal : List(U64),
@@ -371,7 +373,7 @@ update = |m, _pid, raw_key| {
 }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## Recorded score: 500 for a solve, plus 25 for every trade under twice
 ## the par, minus 50 per hint and 100 per reset, floored at 100 so a win
@@ -506,7 +508,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Record.completion({
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| Record.completion({
     app_id: "mirror-market", title: "Mirror Market", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: points(m),
     fields: [{ name: "trades", value: trades(m) }, { name: "par", value: m.par }, { name: "limit", value: trade_limit(m) }, { name: "stalls", value: stalls(m) }, { name: "hints", value: m.hints }, { name: "resets", value: m.resets }, { name: "matching", value: matching(m) }],
 })

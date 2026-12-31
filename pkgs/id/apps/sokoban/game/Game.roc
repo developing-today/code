@@ -5,6 +5,8 @@ import replay.Overlay
 import graph.Graph
 import lib.RocList
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Sokoban Episodes: push every crate onto a goal. Walls block, crates can
 ## only be pushed (never pulled) and only one at a time.
@@ -830,12 +832,15 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## The public projection. Sokoban has no hidden information: the whole
 ## warehouse is shown.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     trace_val = match RocJson.decode(replay_trace_json(model)) {
         Ok(v) => v
         Err(_) => RocJson.Object([])

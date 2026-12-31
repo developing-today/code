@@ -5,6 +5,8 @@ import rng.Rng
 import lib.RocText
 import lib.RocList
 import hash.Sha256
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Bridge deal foundation for the hidden-information starter suite (#21455).
 ## A seed and hand number determine one 52-card deal; views reveal a hand only
@@ -700,7 +702,10 @@ deck_commitment_valid = |m|
     m.commitment == Sha256.hash_bytes(Str.to_utf8("bridge hand ${U64.to_str(m.hand_no)} ${cards_text(m.deck)}"))
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     before_reveal = [
     { key: "game", value: RocJson.String("bridge") },
     { key: "hand", value: RocJson.Number(U64.to_str(m.hand_no)) },
@@ -737,7 +742,7 @@ records = |m| {
 }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## Replay reproduces the last successful bid or play. Seat switches, help and
 ## rejected commands change the visible message without adding to that log.

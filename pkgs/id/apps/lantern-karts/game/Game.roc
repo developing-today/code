@@ -1,6 +1,8 @@
 import midway.HistorySave
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Lantern Karts — dual-kart top-down festival arcade racer.
 #
@@ -973,7 +975,10 @@ layout = |m, _w, _h| view(m)
 # --- capability wants (frozen when paused, help open, idle, or finished) -----
 
 wants : Model -> Str
-wants = |m| {
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| {
     active = !over(m) and !idle(m) and !m.paused and !m.show_help
     ms : U64
     ms =
@@ -1136,7 +1141,10 @@ scene_json = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     result = winner(m)
     a = m.a.row.to_str()
     b = m.b.row.to_str()

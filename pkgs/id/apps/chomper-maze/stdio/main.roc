@@ -5,6 +5,6 @@ app [program] {
 
 import game.Game
 
-Model : { state : Game.State, inspect : Bool }
+Model : Game.State
 
 program = Game.stdio_program

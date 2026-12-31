@@ -5,6 +5,8 @@ import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Tower Defense: hold a grid against six waves of walkers.
 #
@@ -644,7 +646,10 @@ update = |m, _pid, raw|
     }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress" and !m.paused, 500)
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress" and !m.paused, 500)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -746,7 +751,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Record.completion({
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| Record.completion({
     app_id: "tower-defense-grid", title: "Tower Defense", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: points(m),
     fields: [{ name: "wave", value: m.wave }, { name: "lives", value: m.lives }, { name: "kills", value: m.kills }, { name: "gold", value: m.gold }, { name: "towers", value: List.len(m.towers) }, { name: "beats", value: m.beat }, { name: "campaign", value: m.campaign }, { name: "hints", value: m.hints }, { name: "debt", value: m.debt }],
 })

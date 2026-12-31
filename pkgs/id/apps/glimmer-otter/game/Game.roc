@@ -1,4 +1,6 @@
 import lib.RocNum
+import primitives.OptionalCap
+import primitives.Cohort
 # Glimmer Otter — a tactical river-foraging puzzle-action game.
 # Gather all 3 pearls (*) on each river stage to unlock the den (H).
 # Chain shells (s), berries (b), and pearls (*) for combo multipliers while
@@ -1196,10 +1198,13 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     outcome_str =
         if m.outcome == outcome_won { "won" }
         else if m.outcome == outcome_lost { "lost" }

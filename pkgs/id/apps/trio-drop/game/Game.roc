@@ -2,6 +2,8 @@ import lib.RocJson
 import kit.RunEnvelope
 import rng.Rng
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Trio Drop: a one-player falling-block puzzle with pieces of three squares.
 #
@@ -614,14 +616,20 @@ view = |model| {
 
 ## Subscribes to the host tick clock while the game is on.
 wants : Model -> Str
-wants = |model| if model.phase != "play" or model.held == "pause" { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}" }
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model| if model.phase != "play" or model.held == "pause" { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}" }
 
 ## This program renders the same layout at any viewport.
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     summary = if model.forfeit == 1 {
         "Forfeit: ${model.score.to_str()} points, ${model.lines.to_str()} lines, grade F"
     } else if model.phase == "won" {

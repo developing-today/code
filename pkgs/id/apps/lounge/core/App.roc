@@ -3,6 +3,7 @@ import lib.RocJson
 import lib.RocCap
 import lib.Line
 import util.Workspace
+import primitives.OptionalCap
 
 ## Platform-agnostic Lounge app: presence, chat.say greetings with full UTF-8
 ## preservation, time.tick -> time.now polling, workspace history/presets/
@@ -1255,7 +1256,10 @@ records = |model| encode_or_crash(
 )
 
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if model.local_only {
         "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
     } else {

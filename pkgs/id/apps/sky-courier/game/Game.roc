@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import primitives.OptionalCap
 
 Game := {}.{
     State : Model
@@ -30,7 +31,7 @@ Game := {}.{
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # A courier keeps one account and a manifest of three kinds of cargo.
 # The ith unit class is produced at the ith port. Local purchases are

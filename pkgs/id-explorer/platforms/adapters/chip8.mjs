@@ -18,6 +18,8 @@ import {
   assertDescriptorForSystem,
   deepFreeze,
   formatSafeSystemIdLabel,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const CHIP8_SYSTEM_ID = "chip8";
@@ -2236,6 +2238,8 @@ export function createChip8Adapter({
 
   return Object.freeze({
     describe: currentDescriptor,
+    getCanonicalBoardId: (cartSlug) => formatCanonicalBoardId(currentDescriptor().profileId || currentDescriptor().systemId, cartSlug),
+    getReplayMetadata: () => createReplayMetadata(currentDescriptor()),
     validate,
     load,
     runFrame,

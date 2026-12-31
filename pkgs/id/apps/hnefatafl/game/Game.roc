@@ -1,5 +1,7 @@
 import lib.RocNum
 import lib.RocJson
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Hnefatafl on the 11x11 Fetlar board. The attackers (A) move first; every
 # piece moves like a rook and only the king (K) may stop on the throne or a
@@ -1031,7 +1033,10 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 records : Model -> Str
-records = |model| encode_or_crash(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| encode_or_crash(
     RocJson.Object([
         { key: "board", value: RocJson.String(model.board) },
         { key: "turn", value: RocJson.String(model.turn) },
@@ -1055,7 +1060,7 @@ records = |model| encode_or_crash(
 )
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## Version 1, extended with optional fields (cpu, history, notice, then
 ## ending, level, hints_used, undos_used, wins, losses): restore reads

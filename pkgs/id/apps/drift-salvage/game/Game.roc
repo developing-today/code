@@ -1,5 +1,7 @@
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # A rescue tug drifts under inertia on a toroidal cargo yard. Centered
 # velocities 0..4 encode -2..+2. Both half-steps visit cells, so a fast
@@ -375,7 +377,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |m|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
     if m.phase == "in_progress" and !m.paused {
         speed = if m.sector >= 7 { 200 } else { 350 - 25 * (m.sector - 1) }
         "{\"v\":1,\"subscribe\":[\"time.tick:${speed.to_str()}\"],\"requests\":[]}"
@@ -384,7 +389,10 @@ wants = |m|
     }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     points = score(m)
     "{\"fuel\":${m.fuel.to_str()},\"ticks\":${m.ticks.to_str()},\"cargo\":${count(m).to_str()},\"sector\":${m.sector.to_str()},\"hints\":${m.hints.to_str()},\"grade\":\"${grade_for(m)}\",\"app_result\":{\"app_id\":\"drift-salvage\",\"result_kind\":\"completion\",\"players\":[\"pilot\"],\"outcome\":\"${m.phase}\",\"score\":${points.to_str()},\"summary\":\"sector ${m.sector.to_str()}, ${count(m).to_str()}/4 crates, ${m.phase}\"}}"
 }

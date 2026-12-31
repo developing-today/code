@@ -5,6 +5,8 @@ import econ.Currency
 import json.JsonText
 import lib.RocText
 import midway.CommandLog
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Diplomacy at Dawn — Async grand strategy & espionage ledger in pure Roc.
 ## 5 rival Houses (player controls House Aurelia vs deterministic AI Houses:
@@ -1810,7 +1812,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 cell_lbl : Model, U64 -> Str
 cell_lbl = |m, id| {
@@ -2075,7 +2077,10 @@ graph_triples = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     conserved = Currency.conserved(m.bank)
     aur_provs = province_count(m.provinces, Aurelia)
     pts = score_of(m)

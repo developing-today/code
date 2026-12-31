@@ -2,6 +2,7 @@ import primitives.Primitives
 import lib.Line
 import lib.RocJson
 import lib.Ui
+import primitives.OptionalCap
 
 title = "Lending Desk"
 app_id = "lending"
@@ -815,7 +816,7 @@ availability_line = |model, item| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
 records = |model| if model.preview {

@@ -4,6 +4,8 @@ import rogue.RunHistory
 import rogue.Progression
 import replay.Overlay
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Horde Vanguard — Bullet-Heaven Arena Survivors-Like.
 ##
@@ -2404,7 +2406,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
 build_timeline : Model -> Overlay.Timeline
 build_timeline = |m| {
@@ -2442,7 +2447,10 @@ build_graph_records = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     stats = RunHistory.compute_stats(m.history)
     pts = U64.to_str(m.score)
     summary = "Horde Vanguard: ${char_name(m.char_id)} ${m.phase}, wave ${U64.to_str(m.wave)}, ${U64.to_str(m.kills)} kills, ${pts} pts"

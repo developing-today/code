@@ -21,6 +21,8 @@ import {
   deepFreeze,
   formatSafeSystemIdLabel,
   validateSystemDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const GBA_WIDTH = 240;
@@ -1281,6 +1283,8 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
 
   return Object.freeze({
     describe: () => descriptor,
+    getCanonicalBoardId: (cartSlug) => formatCanonicalBoardId(descriptor.systemId, cartSlug),
+    getReplayMetadata: () => createReplayMetadata(descriptor),
 
     validate: (bytes) =>
       validateGbaRom(bytes, {

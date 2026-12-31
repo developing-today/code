@@ -1,5 +1,6 @@
 import kit.Commands
 import kit.Panel
+import primitives.OptionalCap
 
 ## Moving Box & Van Load Estimator: list what each room holds, as moving
 ## boxes, named furniture or custom sizes in centimetres, and read back the
@@ -80,7 +81,7 @@ app_id = "moving-load-estimator"
 help = "Enter add <room> <item> [count], remove <room> [item] [count], room <name>, items, units m or ft, or clear. Items are box sizes, furniture or a size in cm such as 200x90x85. Try example."
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

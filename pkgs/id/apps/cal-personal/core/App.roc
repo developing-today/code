@@ -6,6 +6,7 @@ import lib.Line
 import lib.RocJson
 import lib.RocCap
 import lib.RocText
+import primitives.OptionalCap
 
 ## cal-personal: a personal calendar with RFC 5545 iCalendar import and export.
 ##
@@ -191,7 +192,10 @@ init = |seed| {
 
 ## The outstanding `time.now`, `schedule.at` and `schedule.cancel` requests.
 wants : Model -> Str
-wants = |model| {
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model| {
     requests = RocCap.requests(model.cap)
     if List.is_empty(requests) {
         "{}"
@@ -2516,7 +2520,7 @@ layout = |model, width, height| {
         [Ui.item_text("Calendar locked during Date Quest.")]
     } else {
         [
-            Ui.table(fmt_month(model.month), grid),
+            Ui.table_with_caps(fmt_month(model.month), Ui.default_table_caps, grid),
             Ui.panel("Agenda from ${fmt_date(model.agenda_from)} (${U64.to_str(model.agenda_days)} days)", [
                 Ui.list("unordered", agenda_items),
             ]),

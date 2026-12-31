@@ -1,5 +1,7 @@
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Reversi on an 8x8 board: two players, or solo against the CPU.
 # Finished boards tally series wins; next/reset starts a new round
@@ -212,7 +214,7 @@ view = |model| {
 
 ## This program wants nothing from the host.
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## This program renders the same layout at any viewport.
 layout : Model, U64, U64 -> Str
@@ -247,7 +249,10 @@ tap_choices = |model|
     }
 
 records : Model -> Str
-records = |model| encode_or_crash(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| encode_or_crash(
     RocJson.Object([
         { key: "choices", value: RocJson.Array(List.map(tap_choices(model), |i| RocJson.Number(i.to_str()))) },
         { key: "board", value: RocJson.String(model.board) },

@@ -16,6 +16,8 @@ import {
   assertDescriptorForSystem,
   deepFreeze,
   resolveSingleSystemAdapterDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const ZZT_BOARD_W = 60;
@@ -1110,6 +1112,8 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
 
   return Object.freeze({
     describe: () => descriptor,
+    getCanonicalBoardId: (cartSlug) => formatCanonicalBoardId(descriptor.systemId, cartSlug),
+    getReplayMetadata: () => createReplayMetadata(descriptor),
     validate(rawBytes) {
       const res = parseZztWorld(rawBytes, { maxRomBytes: descriptor.limits.maxRomBytes });
       if (!res.ok) return res;

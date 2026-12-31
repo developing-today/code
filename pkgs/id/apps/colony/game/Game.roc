@@ -5,6 +5,8 @@ import lib.Screen
 import graph.Graph
 import graph.RunGraph
 import sim.SimSnapshot
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Colony: Outpost Prologue (4x2) + Seeded 16x10 Frontier Colony Sim with Succession Saves.
 #
@@ -1558,7 +1560,10 @@ lineage_str : SuccessionEntry -> Str
 lineage_str = |e| "{\"generation\":${e.generation.to_str()},\"day\":${e.day.to_str()},\"year\":${e.year.to_str()},\"ruler\":${encode_str(e.ruler)},\"score\":${e.score.to_str()},\"state_hash\":${encode_str(e.state_hash)}}"
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     hint = if model.mode == "frontier" { "pinned_permanent" } else { "auto_saved" }
     score_val = if model.mode == "frontier" { play_score(model) } else { model.stored_ore }
     milestone = if model.phase == "supplied" or model.phase == "thriving" or model.phase == "collapsed" or model.phase == "abandoned" or Str.starts_with(model.outcome, "succession-") { "true" } else { "false" }
@@ -1603,7 +1608,7 @@ records = |model| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Snapshot / Restore (v2 lossless + legacy v1 accepted) -----------------
 

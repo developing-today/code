@@ -5,6 +5,8 @@ import rng.Rng
 import lib.RocList
 import lib.RocText
 import kit.Panel
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## mexican-train: Mexican Train dominoes with a double-twelve set for two to
 ## four seats, personal trains, the Mexican train, train markers, doubles
@@ -184,7 +186,7 @@ new_match = |seed, players, rounds, viewer| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Tiles -------------------------------------------------------------------
 
@@ -1224,7 +1226,10 @@ public_msg = |model| {
 ## Records carry only public facts: the trains, markers, counts, scores and
 ## the journal. No hand and no boneyard tile appears.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("mexican-train") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "players", value: num(model.players) },

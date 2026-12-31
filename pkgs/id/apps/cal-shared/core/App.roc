@@ -6,6 +6,7 @@ import lib.Line
 import sync.OrderedLog
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
 
 ## cal-shared: a multi-writer shared calendar with per-viewer free/busy.
 ##
@@ -196,7 +197,7 @@ init = |seed| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Command dispatch ------------------------------------------------------
 
@@ -1229,7 +1230,7 @@ layout = |model, width, height| {
                 [
                     Ui.heading(1, "Shared calendar as seen by ${model.viewer}"),
                     Ui.alert("info", model.last_msg),
-                    Ui.table("From ${fmt_date(model.from)} (${U64.to_str(model.days)} days)", List.prepend(rows, header)),
+                    Ui.table_with_caps("From ${fmt_date(model.from)} (${U64.to_str(model.days)} days)", Ui.default_table_caps, List.prepend(rows, header)),
                     Ui.panel("Replicas", [Ui.list("unordered", replicas)]),
                 ],
                 List.concat(challenge_nodes, [

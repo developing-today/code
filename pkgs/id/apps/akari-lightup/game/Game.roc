@@ -3,6 +3,8 @@ import lib.Pointer
 import rng.Rng
 import lib.RocList
 import midway.HistorySave
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Akari (Light Up): a seeded 7x7 lighting puzzle. The seed scatters walls in a
 # symmetric pattern, lights the board with bulbs placed in a shuffled order and
@@ -780,7 +782,10 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |_model| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
 ## A deterministic digest of the puzzle and the player's marks. Deliberately
 ## unchanged by level/cursor/lost: legacy snapshots verify against this hash
@@ -794,7 +799,10 @@ hash = |model| {
 
 ## Public records hold the walls and the player's marks, never the answer.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     outcome = if model.won { "won" } else if model.lost { "lost" } else { "in_progress" }
     cells = Str.join_with(List.map(all_cells, |c| cell_char(model, c)), "")
     RocJson.encode_or(RocJson.Object([

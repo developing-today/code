@@ -21,6 +21,8 @@ import kit.Record
 import kit.Tape
 import lib.RocText
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 Model : {
     seed : U64, difficulty : U64, plan : List(U8), marks : List(U64),
@@ -342,7 +344,7 @@ update = |m, _pid, raw_key| {
 }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## Score never leaks the solution: mid-game it counts only tents placed
 ## (visible on the board), never whether they are right. Winning pays 500
@@ -452,7 +454,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Record.completion({
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| Record.completion({
     app_id: "tents-and-trees", title: "Tents and Trees", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
     fields: [{ name: "presses", value: m.presses }, { name: "trees", value: trees(m) }, { name: "hints", value: m.hints }],
 })

@@ -6,6 +6,8 @@ import lib.RocList
 import hash.Sha256
 import cards.Cards
 import kit.Panel
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## cribbage: two-seat Cribbage to 121 with per-viewer hands, a hidden crib,
 ## pegging to 31, hand and crib counting, a committed shuffle and a
@@ -158,7 +160,7 @@ new_match = |seed, viewer| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Card values ---------------------------------------------------------------
 
@@ -875,7 +877,10 @@ stdio_view = |model| Panel.table_text(status_line(model), projection(model, mode
 ## pegging, scores, the commitment and the journal, whose hands and crib
 ## appear only in the show and the reveal.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("cribbage") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "level", value: num(model.level) },

@@ -13,6 +13,8 @@ import {
   assertDescriptorForSystem,
   deepFreeze,
   resolveSingleSystemAdapterDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const UXN_RAM_BYTES = 65536;
@@ -791,6 +793,8 @@ export function createUxnAdapter(arg = UXN_SYSTEM_DESCRIPTOR) {
 
   return Object.freeze({
     describe: () => descriptor,
+    getCanonicalBoardId: (cartSlug) => formatCanonicalBoardId(descriptor.systemId, cartSlug),
+    getReplayMetadata: () => createReplayMetadata(descriptor),
     validate: (bytes) =>
       validateUxnRom(bytes, {
         maxRomBytes: descriptor.limits.maxRomBytes,

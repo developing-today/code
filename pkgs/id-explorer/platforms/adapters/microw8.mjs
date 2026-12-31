@@ -18,6 +18,8 @@ import {
   deepFreeze,
   resolveSingleSystemAdapterDescriptor,
   validateSystemDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const MW8_WIDTH = 320;
@@ -923,6 +925,8 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
 
   return Object.freeze({
     describe: () => descriptor,
+    getCanonicalBoardId: (cartSlug) => formatCanonicalBoardId(descriptor.systemId, cartSlug),
+    getReplayMetadata: () => createReplayMetadata(descriptor),
     validate: (bytes) =>
       validateMicrow8Binary(bytes, {
         maxRomBytes: descriptor.limits.maxRomBytes,

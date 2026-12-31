@@ -25,6 +25,8 @@
 import rng.Rng
 import lib.RocList
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 Person : { status : U64, days : U64 }
 Count : { sick : U64, immune : U64 }
@@ -380,7 +382,7 @@ update = |m, _pid, raw_key| {
 }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 peak : Model -> U64
 peak = |m| List.fold(m.history, 0, |most, h| if h.sick > most { h.sick } else { most })
@@ -490,7 +492,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = points(m).to_str()
     result = "{\"app_id\":\"epidemic-grid\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Epidemic Grid ${m.phase} on ${size_name(m)}, ${pts} points\"}"
     "{\"seat\":1,\"humans\":1,\"difficulty\":${m.size.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"untouched\":${untouched(m).to_str()},\"peak\":${peak(m).to_str()},\"ticks\":${m.clock.to_str()},\"goal\":${goal(m).to_str()},\"grade\":\"${grade(m)}\",\"win\":${if won(m) { "true" } else { "false" }},\"challenge\":${challenge(m).to_str()},\"app_result\":${result}}"

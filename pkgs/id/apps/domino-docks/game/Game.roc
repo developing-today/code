@@ -5,6 +5,8 @@
 # `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
 # and `pkgs/id/examples/roc-stdio/platform.roc` (zero FFI/binding drift).
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 
 Model : {
@@ -453,10 +455,13 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     next_cpu = if cpu(m) { "true" } else { "false" }
     pts = List.fold(seats, "", |t, side| "${t}\"p${side.to_str()}\":${score_text(m, side)},")
     summary = "Domino Docks / ${status(m)} / ${List.len(m.turns).to_str()} moves"

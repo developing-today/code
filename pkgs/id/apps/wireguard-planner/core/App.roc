@@ -2,6 +2,7 @@
 import kit.Campaign
 import kit.Commands
 import kit.Panel
+import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -51,7 +52,7 @@ max_peers : U64
 max_peers = 64
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

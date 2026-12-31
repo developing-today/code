@@ -1,5 +1,7 @@
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Mancala (Kalah) against a CPU rival playing O (send "duo" or "v"
 # before the first move for two-player hotseat). Mancala is perfect
@@ -560,7 +562,7 @@ buttons_line = |model|
 
 ## This program wants nothing from the host.
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## This program renders the same layout at any viewport.
 layout : Model, U64, U64 -> Str
@@ -582,7 +584,10 @@ result_summary = |model| {
 }
 
 records : Model -> Str
-records = |model| encode_or_crash(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| encode_or_crash(
     RocJson.Object([
         { key: "pits", value: RocJson.Array(List.map(model.pits, |n| RocJson.Number(n.to_str()))) },
         { key: "turn", value: RocJson.String(model.turn) },

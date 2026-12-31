@@ -3,6 +3,8 @@ import lib.Screen
 import lib.Key
 import lib.RocText
 import rng.Rng
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Ember Quest — top-down action-adventure inspired by classic 8-bit dungeon quests.
 #
@@ -1706,7 +1708,10 @@ scene_json_str = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     is_boss = m.room == 7 and m.boss_defeated == 0
     boss_str = if is_boss { "true" } else { "false" }
     intensity = if is_boss and m.boss_phase >= 2 { "1.0" }
@@ -1725,7 +1730,10 @@ records = |m| {
 
 ## Stop time.tick subscription while paused, won, lost, or viewing help!
 wants : Model -> Str
-wants = |m|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
     if m.phase == "playing" and m.help_open == 0 {
         "{\"v\":1,\"subscribe\":[\"time.tick:300\"],\"requests\":[]}"
     } else {

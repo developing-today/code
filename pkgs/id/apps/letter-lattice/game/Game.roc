@@ -3,6 +3,7 @@ import lib.RocJson
 import lib.Pointer
 import rng.Rng
 import midway.HistorySave
+import primitives.OptionalCap
 
 # Letter Lattice: a seeded 4x4 grid of letter dice. Players find words of three
 # or more letters by chaining dice that touch (sideways or diagonally), using
@@ -667,7 +668,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## A deterministic digest of the board and the round.
 hash : Model -> U64

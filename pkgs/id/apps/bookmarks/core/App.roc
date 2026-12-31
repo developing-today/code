@@ -3,6 +3,7 @@ import productivity_api.ProductivityApi
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import primitives.OptionalCap
 
 ## bookmarks: an archiving web-clipper bookmark keeper (everyday utility
 ## suite, #21554).
@@ -1183,7 +1184,7 @@ records = |model| encode_or_empty(
 
 ## Pure app: it asks the host for nothing.
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 challenge_json : ChallengeState -> RocJson
 challenge_json = |game| RocJson.Object([

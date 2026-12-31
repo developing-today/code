@@ -5,4 +5,5 @@ package [Game] {
     inn: "../../../packages/id-dragon-inn/package.roc",
     rpg: "../../../packages/id-rpg-core/package.roc",
     econ: "../../../packages/id-economy/package.roc",
+    primitives: "../../../packages/id-app-primitives/package.roc",
 }

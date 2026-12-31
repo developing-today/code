@@ -2,6 +2,8 @@ import lib.RocCap
 import kit.Tape
 import lib.RocText
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Lemming Rescue: assign a few skills to a march of lemmings and save the
 # quota before time runs out.
@@ -596,7 +598,10 @@ update = |m, _pid, raw|
 
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.started and m.phase == "in_progress", 250)
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.started and m.phase == "in_progress", 250)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -760,7 +765,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = score(m).to_str()
     result = "{\"app_id\":\"lemming-rescue\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"grade\":\"${grade(m)}\",\"summary\":\"Lemming Rescue ${m.phase} on ${level_name(m)} stage ${(m.stage + 1).to_str()}, ${m.saved.to_str()} saved, grade ${grade(m)}\"}"
     "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"stage\":${(m.stage + 1).to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"saved\":${m.saved.to_str()},\"lost\":${m.lost.to_str()},\"beats\":${m.beats.to_str()},\"grade\":\"${grade(m)}\",\"app_result\":${result}}"

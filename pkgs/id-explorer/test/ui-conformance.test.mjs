@@ -29,6 +29,7 @@ const EXPECTED_HTML_FILES = [
   "crew/index.html",
   "graph/index.html",
   "haven/index.html",
+  "leaderboards/index.html",
   "live/races/index.html",
   "pages/index.html",
   "platforms/index.html",
@@ -350,7 +351,7 @@ function findUnguardedHoverSelectors(css) {
   return violations;
 }
 
-test("HTML inventory matches all 21 pkgs/id-explorer entrypoints", () => {
+test("HTML inventory matches all 23 pkgs/id-explorer entrypoints", () => {
   const found = discoverHtmlFiles(ROOT);
   assert.deepEqual(found, EXPECTED_HTML_FILES);
 });

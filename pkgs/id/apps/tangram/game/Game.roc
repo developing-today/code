@@ -2,6 +2,8 @@ import lib.RocJson
 import rng.Rng
 import lib.RocList
 import midway.HistorySave
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Tangram: fit the seven tans (two large triangles, a medium triangle, two
 # small triangles, a square and a parallelogram) into a seeded silhouette
@@ -933,7 +935,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 pose_words : List(Pose) -> List(U64)
 pose_words = |poses| List.fold(poses, [], |acc, p| List.concat(acc, [p.rot, p.flip, p.at.x.a.to_u64_wrap(), p.at.x.b.to_u64_wrap(), p.at.y.a.to_u64_wrap(), p.at.y.b.to_u64_wrap()]))
@@ -970,7 +972,10 @@ pose_text = |i, p| "${name_at(names, i)} turn ${p.rot.to_str()} flip ${p.flip.to
 ## regenerates the silhouette and leaks the solution, so they stay inside
 ## the private snapshot only. Target poses are never recorded.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     p = progress(model)
     outcome = if model.solved { "finished" } else if model.failed { "failed" } else { "in_progress" }
     RocJson.encode_or(RocJson.Object([

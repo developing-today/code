@@ -1,6 +1,8 @@
 import lib.RocNum
 import lib.RocText
 import replay.Overlay
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Well Plunge — Downwell-inspired vertical shaft descent roguelike.
 ## Pure, deterministic, escape-free 8-platform Roc game featuring recoil
@@ -1353,7 +1355,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 clip_78 : Str -> Str
 clip_78 = |line| {
@@ -1581,7 +1583,10 @@ json_quote = |text| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     overlay_json = Overlay.encode_json(effective_timeline(m))
     summary = "Well Plunge seed ${m.seed.to_str()}, depth ${m.max_depth_run.to_str()}m (${zone_name(m.player_y)}), score ${m.score.to_str()}, best ${m.best_score.to_str()}, combo x${m.best_combo.to_str()}, kills ${m.kills.to_str()} (${m.phase})"
     app_result = Str.join_with([

@@ -5,6 +5,7 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 import lib.RocText
+import primitives.OptionalCap
 
 ## Obsidian-style D5 Polar Radial Graph Explorer in pure Roc.
 ##
@@ -373,7 +374,7 @@ init = |_seed| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Command Dispatch (WASM + stdio) ---------------------------------------
 
@@ -1945,8 +1946,8 @@ layout = |model, width, height| {
             Ui.data_cell(Str.join_with(n.badges, ",")),
         ])
     })
-    nodes_table = Ui.table(
-        "D5 Polar Frame",
+    nodes_table = Ui.table_with_caps(
+        "D5 Polar Frame", Ui.default_table_caps,
         List.concat(
             [
                 Ui.row([

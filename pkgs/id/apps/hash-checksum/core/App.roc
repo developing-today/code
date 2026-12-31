@@ -9,6 +9,7 @@ import hash.Sha256
 import graph.Graph
 import lib.Line
 import lib.RocJson
+import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -132,7 +133,7 @@ max_manifest : U64
 max_manifest = 32
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

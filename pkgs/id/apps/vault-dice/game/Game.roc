@@ -4,6 +4,8 @@ import lib.Pointer
 import lib.RocJson
 import rng.Rng
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 Model : {
     seed : U64, rng : U64, humans : U64, difficulty : U64, seat : U64,
@@ -408,10 +410,13 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     phase = outcome(m)
     score = high(m.scores).to_str()
     automatic = if cpu(m) { "true" } else { "false" }

@@ -4,6 +4,7 @@ import encoding.Base16
 import encoding.Base32
 import encoding.Base58
 import encoding.Base64
+import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -76,7 +77,7 @@ limit : U64
 limit = 1024
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

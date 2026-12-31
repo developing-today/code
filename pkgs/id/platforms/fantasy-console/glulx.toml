@@ -66,3 +66,7 @@ optional = ["storage.snapshot"]
 [performance]
 class = "ecs-turn-based"
 iteration = "bounded-instruction-budget-per-turn"
+
+[leaderboard]
+canonical_board_id = "system:glulx:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

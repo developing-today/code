@@ -6,6 +6,8 @@ import lib.RocText
 import lib.RocList
 import cards.Cards
 import kit.Panel
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## rummy-500: two-seat Rummy 500 to 500 with per-viewer hands, digging
 ## into the discard pile, melds, lay-offs onto any meld and hand scores
@@ -139,7 +141,7 @@ new_match = |seed, viewer| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Card values ---------------------------------------------------------------
 
@@ -895,7 +897,10 @@ stdio_view = |model| Panel.table_text(status_line(model), projection(model, mode
 ## Records carry only public facts: the pile, the table, counts, scores and
 ## the journal. No hand appears until the round is scored.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("rummy-500") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "round", value: num(model.round) },

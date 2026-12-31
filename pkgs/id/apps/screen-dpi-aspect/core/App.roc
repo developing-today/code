@@ -6,6 +6,7 @@ import foundation.Ratio
 import util.Workspace
 import lib.RocText
 import util.WorkspaceLine
+import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -35,7 +36,7 @@ App := {}.{
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

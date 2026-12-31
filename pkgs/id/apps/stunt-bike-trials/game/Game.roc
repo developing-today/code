@@ -1,6 +1,8 @@
 import midway.HistorySave
 import lib.RocJson
 import rng.Rng
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Stunt Bike Trials: a side-view motorbike trials course. The bike is two
 # wheels held a fixed wheelbase apart, with the rider's head above the frame.
@@ -872,7 +874,10 @@ layout = |model, _width, _height| view(model)
 
 ## A running ride asks the host for a tick ten times a second.
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if model.running and model.state == riding {
         "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
     } else {
@@ -918,7 +923,10 @@ outcome = |state|
     }
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     top = head(model.bike)
     ghost_value = match ghost(model) {
         Ok(point) => RocJson.String("${point.x.to_str()} ${point.y.to_str()}")

@@ -5,6 +5,7 @@ import lib.RocJson
 import shared.Portions
 import util.Workspace
 import util.WorkspaceModes
+import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -85,7 +86,7 @@ help = "GOAL: clear 8 power jobs at the exact cost in cents (challenge, then ans
 workspace_help = "Workspace: preset save/load/del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

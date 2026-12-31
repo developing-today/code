@@ -2,6 +2,8 @@ import lib.RocNum
 import lib.RocJson
 import lib.RocText
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 # A chain is the ordered list of fresh blooms since the last deposit.
 # Three shifts: cumulative honey targets 10/24/40, tick limits 48/44/40.
@@ -468,7 +470,10 @@ view = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     points = score(m).to_str()
     honey = m.honey.to_str()
     stage = m.stage.to_str()
@@ -537,7 +542,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |m|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
     if m.phase != "in_progress" or (m.ticks == 0 and m.pending == ".") { "{}" }
     else { "{\"v\":1,\"subscribe\":[\"time.tick:${beat_ms(m.stage).to_str()}\"],\"requests\":[]}" }
 

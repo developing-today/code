@@ -9,6 +9,7 @@ import widgets.GraphExplorer
 import primitives.Primitives
 import transclude.Transclude
 import workspace_pages_api.WorkspacePagesApi
+import primitives.OptionalCap
 
 ## Workspace Pages & Structured Database Pages.
 ##
@@ -801,7 +802,7 @@ layout = |model, width, _height| {
         Ui.data_cell(r.status),
         Ui.data_cell(U64.to_str(r.points)),
     ]))
-    db_table = Ui.table("Database (rollup=${U64.to_str(rollup)})", List.concat([header_row], data_rows))
+    db_table = Ui.table_with_caps("Database (rollup=${U64.to_str(rollup)})", Ui.default_table_caps, List.concat([header_row], data_rows))
 
     canvas = Ui.panel("Workspace Page ${model.active_page}", List.concat(active_blocks, [db_table]))
     chal_section = if model.ch_active {
@@ -853,7 +854,10 @@ layout = |model, width, _height| {
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if model.local_only {
         "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
     } else {

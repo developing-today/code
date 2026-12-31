@@ -5,6 +5,8 @@ import sprites.Sprites
 import studio.App
 import lib.RocText
 import rng.Rng
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Pacifism / Shepard: deterministic fixed-point Geometry Wars Pacifism arena.
 #
@@ -244,9 +246,12 @@ start_run = |model, seed, level| {
     }
 }
 
+next_seed : U64 -> U64
+next_seed = |s| if s == 18446744073709551615 { 1 } else { s + 1 }
+
 # Explicit reset: rotate seed, reset level/score/multiplier/kills/ticks/paused.
 restart : Model -> Model
-restart = |model| start_run(model, model.seed + 1, 1)
+restart = |model| start_run(model, next_seed(model.seed), 1)
 
 # Replay the exact same quarter/seed/level for reproducible practice.
 replay_quarter : Model -> Model
@@ -256,7 +261,7 @@ replay_quarter = |model| start_run(model, model.seed, model.level)
 # up (higher goal, extra opening chaser, faster spawns and chasers in
 # tick). At the level cap the seed still rotates.
 next_run : Model -> Model
-next_run = |model| start_run(model, model.seed + 1, clamp_level(model.level) + 1)
+next_run = |model| start_run(model, next_seed(model.seed), clamp_level(model.level) + 1)
 
 danger : Model -> Bool
 danger = |model|
@@ -770,7 +775,10 @@ crew_panel = |board, model, x, y| {
 # --- records, wants, snapshot ----------------------------------------------
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     outcome = if model.phase == "lost" { "game_over" } else if model.phase == "won" { "won" } else { "in_progress" }
     rule_label = if model.walls == "safe" { " · Safe walls" } else { "" }
     initial = [
@@ -828,7 +836,10 @@ records = |model| {
 }
 
 wants : Model -> Str
-wants = |model| if model.paused or model.phase != "playing" {
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model| if model.paused or model.phase != "playing" {
     "{}"
 } else {
     "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
@@ -1276,3 +1287,17 @@ expect {
     and Str.contains(view(start), "thread |") and Str.contains(view(start), "[r] reset")
     and Str.contains(view({ ..start, chasers: [{ x: 1100, y: 1000 }] }), "DANGER")
 }
+
+# Seed rotation wraps safely at U64.max without overflowing.
+expect {
+    max_seed = init(18446744073709551615)
+    after_restart = restart(max_seed)
+    after_next = next_run(max_seed)
+    next_seed(18446744073709551615) == 1
+    and next_seed(41) == 42
+    and after_restart.seed == 1
+    and after_restart.level == 1
+    and after_next.seed == 1
+    and after_next.level == 2
+}
+

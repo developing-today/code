@@ -2,6 +2,8 @@ import lib.RocJson
 import lib.RocText
 import lib.RocList
 import rng.Rng
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Ant Colony: pheromone foraging on a 24 by 12 grid.
 #
@@ -646,13 +648,18 @@ layout = |model, _width, _height| view(model)
 
 ## The ants move on the host's tick clock; "tick" and "step N" also work.
 wants : Model -> Str
-wants = |model| if over(model) or model.paused { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:200\"],\"requests\":[]}" }
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants = |model| if over(model) or model.paused { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:200\"],\"requests\":[]}" }
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(n.to_str())
 
 records : Model -> Str
-records = |model| encode_or_crash(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| encode_or_crash(
     RocJson.Object([
         { key: "tick", value: num(model.ticks) },
         { key: "stored", value: num(model.stored) },

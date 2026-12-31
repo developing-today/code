@@ -3,6 +3,8 @@ import lib.RocCap
 import lib.RocJson
 import lib.RocText
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Ribbon Rush — 3-stage neon arcade ribbon runner.
 #
@@ -58,19 +60,18 @@ Model : {
 }
 
 Game := {}.{
-    State : Model
-
+    State : EndlessState
     program : {
-        init : U64 -> Model,
-        update : Model, U64, Str -> Model,
-        view : Model -> Str,
-        layout : Model, U64, U64 -> Str,
-        records : Model -> Str,
-        wants : Model -> Str,
-        snapshot : Model -> Str,
-        restore : Str -> Model,
+        init : U64 -> EndlessState,
+        update : EndlessState, U64, Str -> EndlessState,
+        view : EndlessState -> Str,
+        layout : EndlessState, U64, U64 -> Str,
+        records : EndlessState -> Str,
+        wants : EndlessState -> Str,
+        snapshot : EndlessState -> Str,
+        restore : Str -> EndlessState,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = { init: endless_init, update: endless_update, view: endless_view, layout: endless_layout, records: endless_records, wants: endless_wants, snapshot: endless_snapshot, restore: endless_restore }
 }
 
 board_w : U64
@@ -102,7 +103,10 @@ tick_ms = |m|
     if m.difficulty == 1 { 600 } else if m.difficulty == 3 { 300 } else { 420 }
 
 wants : Model -> Str
-wants = |m| {
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| {
     active = m.turns > 0 and m.phase == "in_progress" and !m.paused and !m.show_help
     RocCap.beat_subscription(active, tick_ms(m))
 }
@@ -968,7 +972,10 @@ scene_json = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = score(m).to_str()
     mml = music_mml(m)
     is_boss = m.stage >= 3
@@ -1988,4 +1995,86 @@ expect {
     hit = step({ ..init(2), lives: 1 }, "a")
     hit.phase == "lost" and List.contains(hit.tail, hit.pos)
     and snapshot(restore(snapshot(hit))) == snapshot(hit)
+}
+
+EndlessState : {
+    core : Model,
+    endless_mode : Bool,
+    endless_wave : U64,
+    endless_seed : U64,
+}
+
+endless_init : U64 -> EndlessState
+endless_init = |seed| {
+    core: (init)(seed),
+    endless_mode: Bool.False,
+    endless_wave: 0,
+    endless_seed: seed,
+}
+
+endless_update : EndlessState, U64, Str -> EndlessState
+endless_update = |st, pid, ev|
+    if Cohort.is_endless_cmd(ev) {
+        next_w = Cohort.endless_wave_next(Bool.True, st.endless_wave)
+        next_s = Cohort.next_seed(st.endless_seed)
+        stepped = (update)(st.core, pid, "next")
+        escalated = if Str.contains((records)(stepped), "\"won\"") {
+            (init)(next_s)
+        } else {
+            stepped
+        }
+        { core: escalated, endless_mode: Bool.True, endless_wave: next_w, endless_seed: next_s }
+    } else {
+        next_core = (update)(st.core, pid, ev)
+        if st.endless_mode and Str.contains((records)(next_core), "\"won\"") {
+            next_w = Cohort.endless_wave_next(Bool.True, st.endless_wave)
+            next_s = Cohort.next_seed(st.endless_seed)
+            { core: (init)(next_s), endless_mode: Bool.True, endless_wave: next_w, endless_seed: next_s }
+        } else {
+            { ..st, core: next_core }
+        }
+    }
+
+endless_view : EndlessState -> Str
+endless_view = |st| {
+    rendered = (view)(st.core)
+    if st.endless_mode and !Str.starts_with(Str.trim(rendered), "{") {
+        "${rendered}\n[endless wave ${U64.to_str(st.endless_wave)} | speed ${U64.to_str(Cohort.endless_speed_pct(st.endless_wave))}%]"
+    } else {
+        rendered
+    }
+}
+
+endless_layout : EndlessState, U64, U64 -> Str
+endless_layout = |st, w, h| (layout)(st.core, w, h)
+
+endless_records : EndlessState -> Str
+endless_records = |st| Cohort.inject_endless_json((records)(st.core), st.endless_mode, st.endless_wave)
+
+endless_wants : EndlessState -> Str
+endless_wants = |st| (wants)(st.core)
+
+endless_snapshot : EndlessState -> Str
+endless_snapshot = |st| Cohort.inject_endless_snapshot((snapshot)(st.core), st.endless_mode, st.endless_wave, st.endless_seed)
+
+endless_restore : Str -> EndlessState
+endless_restore = |raw| {
+    core: (restore)(Cohort.strip_endless_suffix(raw)),
+    endless_mode: Cohort.parse_endless_flag(raw),
+    endless_wave: Cohort.parse_endless_wave(raw),
+    endless_seed: Cohort.parse_endless_seed(raw),
+}
+
+expect {
+    es0 = endless_init(7)
+    es1 = endless_update(es0, 1, "endless")
+    es2 = endless_update(es1, 1, "endless")
+    erestored = endless_restore(endless_snapshot(es2))
+    !es0.endless_mode
+    and es1.endless_mode
+    and es1.endless_wave == 1
+    and Str.contains(endless_records(es1), "\"endless_mode\":true")
+    and es2.endless_wave == 2
+    and erestored.endless_mode
+    and erestored.endless_wave == 2
 }

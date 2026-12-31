@@ -9,6 +9,8 @@ import lib.RocJson
 import lib.Screen
 import graph.RunGraph
 import sim.SimSnapshot
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Burrow: Seeded Multi-Level Dig-Dug Arcade-Puzzle.
 #
@@ -1599,7 +1601,10 @@ encode_str : Str -> Str
 encode_str = Line.json_quote
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     milestone = if model.phase == "escaped" or model.phase == "lost" { "true" } else { "false" }
     Str.join_with([
         "{\"digger\":${pos_str(model.digger)}",
@@ -1635,7 +1640,7 @@ records = |model| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Snapshot / Restore (v2 lossless + legacy v1 accepted) -----------------
 

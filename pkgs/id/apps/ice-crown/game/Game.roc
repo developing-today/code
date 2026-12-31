@@ -1,5 +1,7 @@
 # Ice Crown
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 
 Model : {
@@ -562,10 +564,16 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     next_cpu = if cpu(m) { "true" } else { "false" }
     points = List.fold(seats, "", |s, side| "${s}\"p${side.to_str()}\":${score(m, side).to_str()},")
     summary = "Ice Crown / ${status(m)} / ${List.len(m.turns).to_str()} moves"

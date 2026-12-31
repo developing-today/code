@@ -2,6 +2,8 @@ import lib.RocJson
 import lib.Pointer
 import rng.Rng
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Kuromasu: a seeded 7x7 grid. The seed scatters shaded cells that never touch
 # and keep the white cells connected, then numbers a few white cells with how
@@ -744,7 +746,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## A deterministic digest of the puzzle and the player's marks.
 hash : Model -> U64
@@ -759,7 +761,10 @@ clue_text = |model| Str.join_with(List.map(model.clues, |n| n.to_str()), ",")
 
 ## Public records hold the numbers and the player's marks, never the hidden shading.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     outcome = if model.won { "won" } else { "in_progress" }
     cells = Str.join_with(List.map(model.marks, |m| if m == 1 { "#" } else if m == 2 { "o" } else { "." }), "")
     RocJson.encode_or(RocJson.Object([

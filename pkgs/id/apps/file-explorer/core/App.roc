@@ -4,6 +4,7 @@ import lib.RocJson
 import lib.Ui
 import layout.Layout
 import lib.RocText
+import primitives.OptionalCap
 
 ## File Explorer — Composable two-pane `id-layout` explorer over the ID store
 ## and capability-gated (`client.file.read`) scoped local filesystem.
@@ -194,7 +195,7 @@ init = |_seed| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Open-With Dispatch & Security Validation ------------------------------
 

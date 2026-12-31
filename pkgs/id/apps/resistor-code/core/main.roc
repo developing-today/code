@@ -1,6 +1,7 @@
 package [App] {
     kit: "../../../packages/id-app-kit/package.roc",
     lib: "../../../examples/roc-world/package.roc",
+    primitives: "../../../packages/id-app-primitives/package.roc",
 }
 # ABI.md Boundary Note (2026-12-31, Run 214):
 # - Audited against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,

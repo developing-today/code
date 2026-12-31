@@ -4,4 +4,5 @@ package [Game] {
     midway: "../../../packages/id-midway-kit/package.roc",
     replay: "../../../packages/id-replay-overlay/package.roc",
     graph: "../../../packages/id-graph/package.roc",
+    primitives: "../../../packages/id-app-primitives/package.roc",
 }

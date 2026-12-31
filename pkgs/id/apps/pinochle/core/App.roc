@@ -7,6 +7,8 @@ import lib.RocText
 import lib.RocList
 import cards.Cards
 import kit.Panel
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## pinochle: four-seat partnership Pinochle with the 48-card pinochle deck,
 ## an auction, meld scoring, twelve tricks with trump and counters, played
@@ -159,7 +161,7 @@ new_match = |seed, viewer| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Cards -----------------------------------------------------------------------
 
@@ -706,7 +708,10 @@ stdio_view = |model| Panel.table_text(status_line(model), projection(model, mode
 ## the trick in play and the last one, counts, scores and the journal. No
 ## card still in a hand appears.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("pinochle") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "hand", value: num(model.hand_no) },

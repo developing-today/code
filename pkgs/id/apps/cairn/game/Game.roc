@@ -1,4 +1,6 @@
 import lib.RocJson
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Cairn. Six turns each on a four by four ridge. Height scores directly,
 # supports captures and decides which player holds each row and column.
@@ -985,10 +987,13 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     doc = RocJson.Object([
         { key: "board", value: RocJson.Array(List.map(m.board, |p| RocJson.String(label(p)))) },
         { key: "plays", value: RocJson.Number(List.len(m.moves).to_str()) },

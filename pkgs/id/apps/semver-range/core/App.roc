@@ -6,6 +6,7 @@ import json.JsonText
 import graph.Graph
 import lib.Line
 import lib.RocJson
+import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -885,7 +886,7 @@ stdio_view : Model -> Str
 stdio_view = |model| "${Panel.text(panel(model))}\n${goal_line}\n${danger_line}\n${status_line(model)}\n${buttons_line(model)}"
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## ---- Lean JSON Helpers ------------------------------------------------------
 

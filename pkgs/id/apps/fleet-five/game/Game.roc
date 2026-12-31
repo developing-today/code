@@ -10,6 +10,8 @@
 import lib.RocNum
 import lib.RocText
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 VoyageLog : {
     num : U64,
@@ -269,7 +271,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # ---- Tactical helpers: Auto-lock, Scout peek, Hint -------------------------
 
@@ -1136,7 +1138,10 @@ view = |m|
 # ---- Records JSON ----------------------------------------------------------
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     cfg = mode_config(m.mode)
     rating = rating_of(m)
     rank = rank_name(rating)

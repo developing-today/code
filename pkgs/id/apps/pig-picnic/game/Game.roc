@@ -8,6 +8,8 @@
 # (native stdio host contract lives in `pkgs/id/examples/roc-stdio/platform.roc`).
 import lib.RocText
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 
 Rival : [Hotseat, Cautious, Greedy, Adaptive]
@@ -194,7 +196,7 @@ milestone_bonus = |prev_score, raw_total, target|
     }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 init : U64 -> Model
 init = |seed| {
@@ -888,7 +890,10 @@ view : Model -> Str
 view = |m| layout(m, 80, 18)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     haz = hazard_info(m)
     p1_total = total_match_with_acorns(m.p1_match_score, m.p1_acorns)
     p2_total = total_match_with_acorns(m.p2_match_score, m.p2_acorns)

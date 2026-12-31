@@ -76,3 +76,7 @@ optional = ["audio.tone"]
 class = "ecs-frame-locked"
 frame_rate_hz = 30
 iteration = "bounded-command-budget-per-frame"
+
+[leaderboard]
+canonical_board_id = "system:makecode-arcade:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

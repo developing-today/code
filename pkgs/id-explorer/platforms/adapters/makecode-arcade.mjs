@@ -17,6 +17,8 @@ import {
   assertDescriptorForSystem,
   deepFreeze,
   resolveSingleSystemAdapterDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const ARCADE_SCHEMA = "id.arcade-bundle/v1";
@@ -1143,6 +1145,8 @@ export function createMakeCodeArcadeAdapter(arg = MAKECODE_ARCADE_SYSTEM_DESCRIP
 
   return Object.freeze({
     describe: () => descriptor,
+    getCanonicalBoardId: (cartSlug) => formatCanonicalBoardId(descriptor.systemId, cartSlug),
+    getReplayMetadata: () => createReplayMetadata(descriptor),
     validate(rawBytes) {
       const res = parseArcadeBundle(rawBytes, { maxRomBytes: descriptor.limits.maxRomBytes });
       if (!res.ok) return res;

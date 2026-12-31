@@ -1111,7 +1111,7 @@ def classify_app(app_id: str, manifest: dict[str, Any], census_row: dict[str, An
     }
     if (SCREENSHOTS_DIR / f"{app_id}.png").is_file():
         entry["screenshot"] = f"/try/store/screenshots/{app_id}.png"
-    entry.update(resolve_app_media_fields(app_id, primary_genre))
+    entry.update(resolve_app_media_fields(app_id, primary_genre, store_dir=STORE_DIR))
     validate_entry_taxonomy(app_id, entry)
     return entry
 

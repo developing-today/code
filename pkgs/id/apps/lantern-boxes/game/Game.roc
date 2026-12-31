@@ -12,6 +12,8 @@
 # for A (a loss caps the grade at D).
 import lib.RocNum
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 Model : {
     dim : U64,
@@ -1040,10 +1042,13 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     a = score(m.boxes, "A")
     b = score(m.boxes, "B")
     hot = hot_count(m.edges, m.dim)

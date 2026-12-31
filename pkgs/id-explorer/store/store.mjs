@@ -5408,7 +5408,7 @@ function arcadeLayoutEditor() {
 
   section.append(
     el("h2", "Arcade Room (24 Slots)"),
-    el("p", "Choose which apps occupy the 24 Super Arcade Room cabinets and rearrange their order."),
+    el("p", "Choose which apps occupy Super's 24 Arcade Room cabinets and rearrange their order."),
     actions,
     status,
     list,

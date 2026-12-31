@@ -4,6 +4,8 @@ import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Fish Tank: keep a small aquarium healthy for eight days.
 #
@@ -342,7 +344,10 @@ update = |m, _pid, key|
     } else { { ..m, note: "Unknown command - try left, right, feed, plant, clean, run, pause, step, hint, help, next or reset." } }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 250)
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 250)
 
 ## 100 for every fish, 50 for every fry born, 10 for every plant level and
 ## a point for every percent of clean water.
@@ -463,7 +468,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Record.completion({
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| Record.completion({
     app_id: "fish-tank-sim", title: "Fish Tank", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
     fields: [{ name: "fish", value: List.len(m.fish) }, { name: "born", value: m.born }, { name: "lost", value: m.died }, { name: "dirt", value: m.dirt }, { name: "ticks", value: m.clock }],
 })

@@ -1,3 +1,5 @@
+import primitives.OptionalCap
+import primitives.Cohort
 # Three drowned chambers share one receding tide. The keeper must
 # carry each chamber's pearl out through its eastern arch.
 # Arcade loop: WIN a level to unlock `n` (next, tighter tide);
@@ -290,10 +292,13 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     outcome = if won(m) { "won" } else if over(m) { "lost" } else { "in_progress" }
     water = 3 - bells(m)
     count = pearls(m).to_str()

@@ -1,4 +1,6 @@
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Quiet March: two caravans race for one bridge with sealed plans.
 #
@@ -561,7 +563,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     outcome = if m.phase == "finished" { m.winner } else { "in_progress" }
     sealed = if List.len(m.sealed) == 0 { "false" } else { "true" }
     cpu = if m.cpu { "true" } else { "false" }
@@ -570,7 +575,7 @@ records = |m| {
 }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## ---- snapshot -----------------------------------------------------------------
 

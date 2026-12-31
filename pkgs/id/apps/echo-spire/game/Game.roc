@@ -4,6 +4,8 @@
 ## controls, canonical ID-graph JSON export, and exact snapshot/restore round-tripping.
 import replay.Overlay
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 SawDef : {
     x0 : I64,
@@ -1722,7 +1724,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # ---------------------------------------------------------------------------
 # Scoring & Canonical JSON / ID-Graph Export (`records`)
@@ -1767,7 +1769,10 @@ hex_nibble : U8 -> U8
 hex_nibble = |n| if n < 10 { 48 + n } else { 87 + n }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     room = get_room(m.room_id)
     pts = score(m)
     cleared_count = List.len(m.cleared_rooms)

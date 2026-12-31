@@ -3,6 +3,8 @@ import lib.Pointer
 import rng.Rng
 import lib.RocList
 import midway.HistorySave
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Skyscrapers: a seeded 5x5 latin square of tower heights. The seed shuffles
 # the rows, columns and heights of a cyclic latin square into a hidden
@@ -787,7 +789,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 note_text : U8 -> Str
 note_text = |marks| if marks == 0 { "" } else { mask_digits(marks) }
@@ -820,7 +822,10 @@ hash = |model| {
 ## campaign state, never the solution and never the seed or puzzle number,
 ## either of which would regenerate the deal.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     selected = if model.selected == no_cell { RocJson.Null } else { RocJson.String(cell_name(model.selected)) }
     outcome = if model.won { "won" } else if model.lost { "lost" } else { "in_progress" }
     given_cells = List.keep_if(all_cells, |c| is_given(model, c))

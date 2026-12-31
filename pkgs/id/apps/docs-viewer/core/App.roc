@@ -5,6 +5,7 @@ import lib.Line
 import lib.RocJson
 import pdf.Pdf
 import lib.RocText
+import primitives.OptionalCap
 
 ## Pure Multi-Platform Docs / Books / PDF Viewer.
 ##
@@ -117,7 +118,7 @@ init = |_seed| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {

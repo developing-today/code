@@ -3,6 +3,7 @@ import kit.Panel
 import hash.Sha256
 import primitives.Primitives
 import transclude.Transclude
+import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -85,7 +86,7 @@ ttl_max = 10080
 wait_max = 1000000
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

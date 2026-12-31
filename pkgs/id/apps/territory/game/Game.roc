@@ -5,6 +5,8 @@ import lib.RocJson
 import lib.Screen
 import graph.RunGraph
 import sim.SimSnapshot
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Territory: Tactical 8-Seat Conquest with AI Bots, Seeded Terrain, Fortify & Capture.
 #
@@ -1359,7 +1361,10 @@ u64_list_str : List(U64) -> Str
 u64_list_str = |xs| "[${Str.join_with(List.map(xs, |n| n.to_str()), ",")}]"
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     grid_str = RocText.text_of(RocGrid.bytes(model.grid))
     terrain_str = RocText.text_of(RocGrid.bytes(model.terrain))
     seats_s = "[${Str.join_with(List.map(model.seats, |s| seat_record_str(model, s)), ",")}]"
@@ -1417,7 +1422,10 @@ seat_record_str = |model, seat|
     ], ",")
 
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if model.local_only {
         "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
     } else {

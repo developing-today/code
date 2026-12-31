@@ -1,6 +1,8 @@
 import lib.Key
 import lib.RocJson
 import rng.Rng
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Girder Climb — four-stage arcade ladder-and-barrel platformer.
 #
@@ -1892,7 +1894,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |m|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
     if m.phase != "playing" or m.paused or m.show_help {
         "{}"
     } else {
@@ -1921,7 +1926,10 @@ encode_pos_array = |items| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     outcome = if m.phase == "lost" { "lost" } else { "in_progress" }
     paused_json = if m.paused { "true" } else { "false" }
     boss_json = if m.stage == 4 { "true" } else { "false" }

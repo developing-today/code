@@ -2,6 +2,8 @@ import lib.RocJson
 import lib.Pointer
 import lib.RocList
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Fillomino: write a number from 1 to 9 in every empty cell so the grid
 ## splits into regions, where a region is a group of orthogonally connected
@@ -534,7 +536,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 grid_text : List(U64), U64 -> List(Str)
 grid_text = |grid, n| List.map(RocList.range(0, n), |r| Str.join_with(List.map(List.sublist(grid, { start: r * n, len: n }), |v| if v > 0 { v.to_str() } else { "." }), ""))
@@ -549,7 +551,10 @@ json_bool = |flag| if flag { "true" } else { "false" }
 
 ## The public projection shows clues and player entries only.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     n = model.size.to_str()
     moves = move_count(model).to_str()
     hints = model.hints.to_str()

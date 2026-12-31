@@ -1,5 +1,7 @@
 import lib.RocText
 import lib.RocJson
+import primitives.OptionalCap
+import primitives.Cohort
 
 # The barge crosses the dock one row behind its tug. The two channels
 # share a clock and a course. Neither skipper sees the other's new state.
@@ -509,7 +511,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |m|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
     if over(m) or m.a.helm == 64 or m.paused { "{}" }
     else {
         pace = interval(m).to_str()
@@ -517,7 +522,10 @@ wants = |m|
     }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     a = m.a.distance.to_str()
     b = m.b.distance.to_str()
     result = winner(m)

@@ -2,6 +2,8 @@ import lib.RocJson
 import rng.Rng
 import lib.RocList
 import midway.HistorySave
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Canasta for four players in two partnerships (p1 and p3 against p2 and p4),
 # dealt from a seeded double deck with four jokers. Players draw or take the
@@ -746,7 +748,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 phase_number : Str -> U64
 phase_number = |phase| if phase == "draw" { 0 } else if phase == "play" { 1 } else if phase == "over" { 2 } else { 3 }
@@ -774,7 +776,10 @@ summary = |model| "Team A ${score_of(model, 0).to_str()}, team B ${score_of(mode
 ## Public records: melds, counts, the pile's top and the scores. No card in
 ## any hand appears here.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     outcome = if model.phase == "done" { "finished" } else { "in_progress" }
     winner = if model.winner == nobody { RocJson.Null } else { RocJson.String(name_at(team_names, model.winner)) }
     RocJson.encode_or(RocJson.Object([

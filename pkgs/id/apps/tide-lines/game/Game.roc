@@ -1,4 +1,6 @@
 import lib.RocJson
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Tide Lines. Resolve the shift before checking BOTH colours. The last
 # player to act can lose on their own move, or complete two lines at once.
@@ -981,7 +983,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |m|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
     if m.local_only {
         "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
     } else {
@@ -995,7 +1000,10 @@ encode = |doc| match RocJson.encode(doc) {
 }
 
 records : Model -> Str
-records = |m| encode(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| encode(RocJson.Object([
     { key: "board", value: RocJson.String(List.fold(m.board, "", |s, mark| Str.concat(s, mark))) },
     { key: "plays", value: RocJson.Number(List.len(m.moves).to_str()) },
     { key: "score_x", value: RocJson.Number(score_side(m.board, "X").to_str()) },

@@ -3,6 +3,8 @@ import lib.RocJson
 import graph.RunGraph
 import sim.SimSnapshot
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Basalt Borough: 12-District (+ Endless Seeded) Expedition Puzzle.
 #
@@ -1045,7 +1047,10 @@ graph_proposal_json = |model| {
 }
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     stage = model.stage
     clear = if cleared(model) { "true" } else { "false" }
     mines = sites(model, Bool.True)
@@ -1083,7 +1088,7 @@ stair_status = |model, stair|
     }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Snapshot / Restore (v3 debt-carrying + legacy v1/v2 accepted) ------
 

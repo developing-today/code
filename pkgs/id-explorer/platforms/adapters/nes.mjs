@@ -17,6 +17,8 @@ import {
   deepFreeze,
   resolveSingleSystemAdapterDescriptor,
   validateSystemDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const NES_WIDTH = 256;
@@ -1263,6 +1265,8 @@ export function createNesAdapter(options = {}) {
 
   return Object.freeze({
     describe: () => descriptor,
+    getCanonicalBoardId: (cartSlug) => formatCanonicalBoardId(descriptor.systemId, cartSlug),
+    getReplayMetadata: () => createReplayMetadata(descriptor),
     validate(bytes, meta) {
       // Snapshot caller ROM bytes FIRST before touching any meta properties.
       const romSnap = snapshotBytes(bytes, descriptor.limits.maxRomBytes);

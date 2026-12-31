@@ -6,6 +6,8 @@ import lib.RocList
 import hash.Sha256
 import cards.Cards
 import kit.Panel
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## hearts: four-seat Hearts with per-viewer hands, a committed shuffle and a
 ## post-hand reveal journal.
@@ -171,7 +173,7 @@ new_match = |seed, target, viewer, cpu| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Dealing -----------------------------------------------------------------
 
@@ -965,7 +967,10 @@ stdio_view = |model| Panel.table_text(status_line(model), projection(model, mode
 ## Records carry only public facts: counts, scores, the open trick, the
 ## commitment and the journal, whose reveals come after the hand ends.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("hearts") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "cpu", value: RocJson.Bool(model.cpu) },

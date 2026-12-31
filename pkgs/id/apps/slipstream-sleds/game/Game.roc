@@ -1,4 +1,6 @@
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 # Simultaneous two-rider heat race, played as a three-heat campaign.
 # Track rounds 4, 8, 12, ... are turns; riders never occupy or block one
 # another, so a boost may pass cleanly. Win a heat to advance to a longer
@@ -556,10 +558,13 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     outcome = winner(m)
     forfeited_json = if m.forfeited { "true" } else { "false" }
     "{\"level\":${m.level.to_str()},\"round\":${m.round.to_str()},\"finish\":${finish_for(m.level).to_str()},\"distance_p1\":${m.a.distance.to_str()},\"distance_p2\":${m.b.distance.to_str()},\"score_p1\":${m.score_a.to_str()},\"score_p2\":${m.score_b.to_str()},\"banked\":${m.banked.to_str()},\"effective_score\":${effective_score(m).to_str()},\"hints_used\":${m.hints_used.to_str()},\"hints_left\":${hints_left(m).to_str()},\"hint_debt\":${m.hint_debt.to_str()},\"attempt\":${m.attempt.to_str()},\"forfeited\":${forfeited_json},\"grade\":\"${grade_label(m)}\",\"app_result\":{\"app_id\":\"slipstream-sleds\",\"result_kind\":\"match\",\"players\":[\"P1\",\"P2\"],\"outcome\":\"${outcome}\",\"summary\":\"${outcome} in heat ${m.level.to_str()} at round ${m.round.to_str()}, score ${m.score_a.to_str()}-${m.score_b.to_str()}\"}}"

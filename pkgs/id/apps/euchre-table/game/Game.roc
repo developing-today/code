@@ -3,6 +3,8 @@
 # suits within each pair share a colour. Zero marks a vacated slot.
 import lib.RocText
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 Model : {
     seed : U64, humans : U64, difficulty : U64, journal : Str,
@@ -628,10 +630,13 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     score = if m.p1 > m.p2 { m.p1 } else { m.p2 }
     auto = if cpu(m) { "true" } else { "false" }
     leader = if m.p1 > m.p2 { "p1" } else if m.p2 > m.p1 { "p2" } else { "tied" }

@@ -1,4 +1,6 @@
 import lib.RocJson
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Four harbor lights. Reflect a beam from the west pier into the eastern
 # lamp before the fog budget of flips runs out. The last quay ties
@@ -372,7 +374,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 lamps : Model -> U64
 lamps = |m| if m.beam.lit { 4 } else { m.stage - 1 }
@@ -408,7 +410,10 @@ score = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     count = lamps(m)
     outcome = if won(m) { "won" } else if lost(m) { "lost" } else { "in_progress" }
     "{\"stage\":${m.stage.to_str()},\"flips\":${m.flips.to_str()},\"fog_left\":${left(m).to_str()},\"hints\":${m.hints.to_str()},\"retries\":${m.retries.to_str()},\"tide\":\"${tide_text(m.tide)}\",\"app_result\":{\"app_id\":\"prism-quay\",\"result_kind\":\"completion\",\"players\":[\"keeper\"],\"score\":${score(m).to_str()},\"outcome\":\"${outcome}\",\"summary\":\"${count.to_str()} of 4 lamps lit, grade ${rating(m)}\"}}"

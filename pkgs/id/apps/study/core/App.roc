@@ -5,6 +5,7 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 import lib.RocText
+import primitives.OptionalCap
 
 ## Local-first flashcards with portable deck content and private progress.
 ## The scheduler is an explicit-day Leitner box model with fixed intervals.
@@ -123,7 +124,7 @@ init = |_seed| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 update : Model, U64, Str -> Model
 update = |model, pid, raw| {

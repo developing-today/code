@@ -15,7 +15,7 @@ mode = "adapter"
 route = "/bubble-keep"
 
 [platforms]
-supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
 default_surface = "screen"
 line_mode = false
 wasm_bundle = "web/bubble-keep-web.wasm"

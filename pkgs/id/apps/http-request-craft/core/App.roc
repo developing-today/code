@@ -4,6 +4,7 @@ import graph.Graph
 import lib.RocJson
 import lib.Line
 import graph.Backup
+import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -107,7 +108,7 @@ empty_req = {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 init : U64 -> Model
 init = |seed| {

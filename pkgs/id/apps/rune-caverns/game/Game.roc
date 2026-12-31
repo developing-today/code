@@ -5,6 +5,8 @@ import graph.Graph
 import lib.RocText
 import json.JsonText
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Two-floor dungeon. A deterministic seed chooses gates, wells, key rooms
 # and orientation. All commands consume one lantern turn except invalid
@@ -807,10 +809,13 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     points = score(m).to_str()
     summary = "Rune Caverns ${m.phase}, floor ${m.depth.to_str()}, ${points} points"
     result = "{\"app_id\":\"rune-caverns\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":${JsonText.quote(m.phase)},\"summary\":${JsonText.quote(summary)}}"

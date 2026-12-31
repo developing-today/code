@@ -5,6 +5,8 @@ import rng.Rng
 import lib.RocText
 import lib.RocList
 import kit.Panel
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## kakuro: a cross-sum puzzle. Black clue cells give the sum of the white
 ## run to their right and the run below them; fill each white cell with a
@@ -174,7 +176,7 @@ new_match = |seed, viewer| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Grids -----------------------------------------------------------------------
 
@@ -694,7 +696,10 @@ stdio_view = |model| Panel.table_text(status_line(model), projection(model), mod
 ## Records carry clues, entries, pencil marks, the tally and the journal,
 ## never the puzzle's own digits.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("kakuro") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "puzzle", value: num(model.puzzle) },

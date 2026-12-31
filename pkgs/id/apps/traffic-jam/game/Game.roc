@@ -2,6 +2,8 @@ import lib.RocJson
 import lib.Pointer
 import lib.RocText
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Traffic Jam: slide the red car X out of a gridlocked 6x6 lot.
 ##
@@ -708,7 +710,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 car_json : Car -> RocJson
 car_json = |car| RocJson.Object([
@@ -722,7 +724,10 @@ car_json = |car| RocJson.Object([
 ## The public projection. Traffic Jam has no hidden information: the whole
 ## lot is shown.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     level = level_of(model.episode)
     chosen = if model.selected == 0 { "" } else { byte_str(model.selected) }
     RocJson.encode_or(

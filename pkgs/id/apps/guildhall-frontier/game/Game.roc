@@ -12,6 +12,8 @@ import econ.Auction
 import social.Identity
 import social.Chat
 import social.Group
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Guildhall Frontier — Online multiplayer Sandbox RPG showcase combining
 ## id-rpg-core (Health, Inventory, Npc, Quest, Combat),
@@ -2566,7 +2568,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |m|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
     if m.local_only {
         "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
     } else {
@@ -2574,7 +2579,10 @@ wants = |m|
     }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     player_names = List.map(m.players, |p| quote_json(p.profile.handle))
     players_json = List.map(m.players, |p| {
         g = Currency.balance_of(m.auction.bank, p.profile.handle, gold_code)

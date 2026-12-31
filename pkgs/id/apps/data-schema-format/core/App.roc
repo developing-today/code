@@ -9,6 +9,7 @@ import kit.Commands
 import kit.Panel
 import graph.Graph
 import graph.Backup
+import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -76,7 +77,7 @@ max_snapshot_bytes : U64
 max_snapshot_bytes = 65536
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

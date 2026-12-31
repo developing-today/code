@@ -6,6 +6,7 @@ import lib.Line
 import lib.RocJson
 import lib.RocCap
 import lib.RocText
+import primitives.OptionalCap
 
 ## timers: named countdown timers and a Pomodoro cycle that keep ringing while
 ## the app is closed (#21554).
@@ -138,7 +139,10 @@ init = |_seed| {
 
 ## The outstanding `time.now`, `schedule.at` and `schedule.cancel` requests.
 wants : Model -> Str
-wants = |model| {
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model| {
     requests = RocCap.requests(model.cap)
     if List.is_empty(requests) {
         "{}"
@@ -622,7 +626,7 @@ layout = |model, width, height| {
         Ui.page("Timers", [
             Ui.heading(1, "Timers"),
             Ui.alert("info", model.last_msg),
-            Ui.table("Timers ${U64.to_str(List.len(model.timers))} as of ${clock_text(model)}", List.prepend(rows, header)),
+            Ui.table_with_caps("Timers ${U64.to_str(List.len(model.timers))} as of ${clock_text(model)}", Ui.default_table_caps, List.prepend(rows, header)),
             Ui.panel("Progress", meters),
             Ui.panel("Rang", [Ui.list("unordered", rings)]),
             Ui.status_bar_text(

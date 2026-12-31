@@ -3,6 +3,8 @@ import lib.RocJson
 import graph.Graph
 import lib.RocList
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Falling Sand Lab: an element sandbox on a 40x20 grid.
 ##
@@ -951,10 +953,16 @@ layout = |model, _width, _height| view(model)
 
 ## The lab runs on the host's tick clock.
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |_model| "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     graph_val = match RocJson.decode(graph_records_json(model, "")) {
         Ok(v) => v
         Err(_) => RocJson.Object([{ key: "operations", value: RocJson.Array([]) }])

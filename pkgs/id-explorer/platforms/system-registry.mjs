@@ -1845,3 +1845,59 @@ const BUILTIN_CARTRIDGE_SYSTEM_IDS = new Set(
 );
 
 export const defaultRegistry = createSystemRegistry(BUILTIN_SYSTEMS);
+
+const CANONICAL_BOARD_ID_RE = /^system:([a-z0-9]+(?:-[a-z0-9]+)*):cart:([a-z0-9]+(?:-[a-z0-9]+)*)$/;
+
+/**
+ * Format a canonical cross-VM leaderboard ID: `system:<systemId>:cart:<slug>`.
+ * Validates kebab-case segments and the shared 64-character boardId cap.
+ * @param {string} systemId
+ * @param {string} cartSlug
+ * @returns {string}
+ */
+export function formatCanonicalBoardId(systemId, cartSlug) {
+  if (typeof systemId !== "string" || !KEBAB_RE.test(systemId)) {
+    throw new Error(`Invalid systemId for canonical board_id: ${String(systemId)}`);
+  }
+  if (typeof cartSlug !== "string" || !KEBAB_RE.test(cartSlug)) {
+    throw new Error(`Invalid cartSlug for canonical board_id: ${String(cartSlug)}`);
+  }
+  const boardId = `system:${systemId}:cart:${cartSlug}`;
+  if (boardId.length > 64) {
+    throw new Error(`Canonical board_id exceeds 64 chars: ${boardId}`);
+  }
+  return boardId;
+}
+
+/**
+ * Parse a canonical `system:<systemId>:cart:<slug>` board ID, or return null.
+ * @param {unknown} boardId
+ * @returns {{ systemId: string, cartSlug: string } | null}
+ */
+export function parseCanonicalBoardId(boardId) {
+  if (typeof boardId !== "string" || boardId.length > 64) {
+    return null;
+  }
+  const match = CANONICAL_BOARD_ID_RE.exec(boardId);
+  if (!match) {
+    return null;
+  }
+  return { systemId: match[1], cartSlug: match[2] };
+}
+
+/**
+ * Build immutable replay capability metadata for a VM system descriptor.
+ * @param {object} descriptor
+ * @returns {Readonly<object>}
+ */
+export function createReplayMetadata(descriptor) {
+  return deepFreeze({
+    schema: "id.vm-replay/v1",
+    systemId: descriptor.systemId,
+    profileId: descriptor.profileId,
+    stepMode: descriptor.capabilities?.stepMode ?? "frame",
+    deterministic: true,
+    snapshotSupported: Boolean(descriptor.capabilities?.save),
+  });
+}
+

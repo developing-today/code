@@ -3,6 +3,8 @@ import rng.Rng
 import lib.RocText
 import lib.RocList
 import hash.Sha256
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Crazy Eights: a shedding card game for two to four seats, with per-viewer
 # hands, a committed shuffle and a reveal journal at the end of each hand.
@@ -862,7 +864,7 @@ seat_line = |model, s, mine| {
 
 ## This program wants nothing from the host.
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## This program renders the same layout at any viewport.
 layout : Model, U64, U64 -> Str
@@ -871,7 +873,10 @@ layout = |model, _width, _height| view(model)
 ## Counts only: no hand and no stock card appears here. The reveal entries
 ## of the journal name the deck only once its hand is over.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     top = at(model.pile, List.len(model.pile) - 1)
     winner = (leader(model) + 1).to_str()
     outcome = if model.phase == "over" { winner } else { "in_progress" }

@@ -1,5 +1,7 @@
 # Crest Tricks. Jacks to aces, four suits. Hearts are trump.
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 Model : {
     seed : U64, pos : U64, choice : U64, journal : Str,
@@ -465,7 +467,10 @@ view = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     rival = m.turn - m.score
     "{\"turn\":${m.turn.to_str()},\"score\":${net(m).to_str()},\"gross\":${m.points.to_str()},\"debt\":${m.debt.to_str()},\"resets\":${m.resets.to_str()},\"tricks\":${m.score.to_str()},\"rival\":${rival.to_str()},\"level\":${m.level.to_str()},\"hints\":${m.hints.to_str()},\"app_result\":{\"app_id\":\"crest-tricks\",\"result_kind\":\"match\",\"players\":[\"herald\",\"cpu\"],\"score\":${net(m).to_str()},\"outcome\":\"${m.phase}\",\"grade\":\"${grade(m)}\",\"summary\":\"Crest Tricks ${m.score.to_str()} to ${rival.to_str()}\"}}"
 }
@@ -474,7 +479,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 encode_notice : Str -> Str
 encode_notice = |notice|

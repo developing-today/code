@@ -1,6 +1,8 @@
 import lib.RocText
 import lib.RocJson
 import rng.Rng
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Cryptogram: a quote enciphered with a seeded monoalphabetic substitution in
 # which no letter stands for itself. The player reads each cipher letter as a
@@ -453,12 +455,15 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## Public projection: the cipher text, the player's own guesses and counts.
 ## The key, the quote and the author stay hidden until the game is won.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     bytes = cipher_bytes(model)
     clashes = conflicts(model)
     mapping = List.map(frequency_order(model), |c| {

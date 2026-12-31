@@ -3,6 +3,8 @@ import rng.Rng
 import lib.RocText
 import lib.RocList
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Gauntlet Crawl: a real-time dungeon for one or two heroes.
 #
@@ -790,7 +792,10 @@ update = |m, _pid, raw_key|
     }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress", 200)
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress", 200)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -951,7 +956,10 @@ hero_json = |h| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = points(m).to_str()
     humans = List.len(m.heroes).to_str()
     seed_no = m.seed.to_str()

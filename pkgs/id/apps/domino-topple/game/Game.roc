@@ -4,6 +4,8 @@ import kit.Tape
 import rng.Rng
 import lib.RocList
 import kit.Record
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Domino Topple: build a chain reaction that knocks over every flag.
 #
@@ -412,7 +414,10 @@ update = |m, _pid, raw_key| {
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 200)
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 200)
 
 ## Scoring scales with the level so escalation pays: a win scores a base of
 ## 600/1000/1500 (Easy/Normal/Hard) plus 10/20/30 for every piece left in
@@ -546,7 +551,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = points(m).to_str()
     downs = List.count_if(m.field, |f| f == downed).to_str()
     pieces = if m.running or m.phase != "in_progress" { m.used } else { placed(m) }

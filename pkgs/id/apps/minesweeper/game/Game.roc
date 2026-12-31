@@ -19,6 +19,8 @@ import kit.Tape
 import rng.Rng
 import lib.RocList
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 Model : {
     seed : U64, difficulty : U64, field : List(U64), shown : List(U64),
@@ -385,7 +387,7 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## One point per open safe square, 10 per mine on a win, minus the
 ## hint bill. Saturating: the bill can never underflow the score.
@@ -502,7 +504,10 @@ layout = |m, _width, _height| view(m)
 
 ## Counts only: no record shows where an unopened mine is.
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     total = points(m).to_str()
     result = "{\"app_id\":\"minesweeper\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${total},\"outcome\":\"${m.phase}\",\"summary\":\"Mine Sweep ${m.phase} on ${level_name(m)}, grade ${grade(m)}, ${total} points\"}"
     "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${total},\"p1\":${total},\"opened\":${opened_safe(m).to_str()},\"flags\":${flags(m).to_str()},\"mines_left\":${mines_left(m).to_str()},\"turns\":${m.turns.to_str()},\"hints\":${m.hints.to_str()},\"grade\":\"${grade(m)}\",\"app_result\":${result}}"

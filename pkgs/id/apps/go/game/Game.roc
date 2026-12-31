@@ -1,5 +1,7 @@
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # A game of Go on a 9x9 board, scored by area with a komi of 7, for two
 # players or against the CPU playing O.
@@ -139,7 +141,7 @@ view = |model| {
 
 ## This program wants nothing from the host.
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## This program renders the same layout at any viewport.
 layout : Model, U64, U64 -> Str
@@ -164,7 +166,10 @@ result_summary = |model| {
 }
 
 records : Model -> Str
-records = |model| encode_or_crash(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| encode_or_crash(
     RocJson.Object([
         { key: "board", value: RocJson.String(model.board) },
         { key: "turn", value: RocJson.String(model.turn) },

@@ -3,6 +3,7 @@ import lib.Line
 import lib.RocJson
 import qr.Qr
 import lib.RocText
+import primitives.OptionalCap
 
 ## Pure ISO/IEC 18004 QR Code & Canonical D1 URI App.
 ##
@@ -139,7 +140,7 @@ empty_model = {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 help_text : Str
 help_text = "Commands: encode <text> | encode_d1 <uri> | validate_d1 <uri> | format svg|halfblock|ascii | decode_roundtrip | corrupt_decode | resolve <uri> <auth> <lapsed> | reset | clear | help | quit"

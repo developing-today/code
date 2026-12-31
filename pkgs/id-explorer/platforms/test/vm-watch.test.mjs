@@ -979,11 +979,12 @@ test("F3 Iter3 hardening: validateWatchDescriptor & substituteParams fail closed
     }),
   );
 
-  // All 9 built-in patterns + all 60 built-in descriptors continue to resolve cleanly
+  // All 9 built-in patterns + all built-in descriptors continue to resolve cleanly
   const patterns = listWatchPatterns();
   const descriptors = listWatchDescriptors();
   assert.equal(patterns.length, 9);
-  assert.equal(descriptors.length, 60);
+  assert.equal(descriptors.length, BUILTIN_WATCH_DESCRIPTORS.length);
+  assert.ok(descriptors.length >= 130, `expected >= 130 descriptors, got ${descriptors.length}`);
   for (const p of patterns) {
     assert.ok(resolveWatchDescriptor(p.descriptorId).descriptorSha256);
   }

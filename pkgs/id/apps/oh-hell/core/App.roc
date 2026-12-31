@@ -6,6 +6,8 @@ import lib.RocList
 import hash.Sha256
 import cards.Cards
 import kit.Panel
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## oh-hell: Oh Hell for 3 to 5 seats with exact bids, trump from the
 ## up-card, per-viewer hands, a committed shuffle and a post-hand reveal.
@@ -171,7 +173,7 @@ new_match_full = |seed, seats, viewer, attempt, debt| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Dealing -----------------------------------------------------------------
 
@@ -902,7 +904,10 @@ stdio_view = |model| Panel.table_text(status_line(model), projection(model, mode
 ## scores, the open trick, the commitment and the journal, whose reveals
 ## come after the hand ends.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("oh-hell") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "seats", value: num(model.seats) },

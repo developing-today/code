@@ -2,6 +2,7 @@ import lib.Line
 import lib.RocJson
 import lib.Screen
 import lib.Ui
+import primitives.OptionalCap
 
 ## Vector Sketch Canvas.
 ##
@@ -620,7 +621,7 @@ view = |model| {
         "Sketch Canvas",
         Ui.document([
             Ui.page("Sketch Canvas", [
-                Ui.section("Vector Strokes", [Ui.table("Committed", List.concat([header_row], stroke_rows))]),
+                Ui.section("Vector Strokes", [Ui.table_with_caps("Committed", Ui.default_table_caps, List.concat([header_row], stroke_rows))]),
                 Ui.section("Tombstones", [Ui.list("unordered", tomb_items)]),
                 Ui.section("Challenge", [Ui.note(challenge_banner(model))]),
                 Ui.section("Geometry", [Ui.note(practice_view(model))]),
@@ -659,7 +660,7 @@ layout = |model, _width, _height| view(model)
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
 records = |model| {

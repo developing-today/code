@@ -36,6 +36,8 @@ import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 Land : { fuel : U64, damp : U64, threshold : U64 }
 Model : {
@@ -458,7 +460,7 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## Live score while it burns: 10 a saved square, less 5 a burnt one. The
 ## fire out with the target met adds 500 a difficulty level (so farming
@@ -593,7 +595,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Record.completion({
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| Record.completion({
     app_id: "wildfire-spread", title: "Wildfire Spread", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
     fields: [{ name: "saved", value: saved(m) }, { name: "burnt", value: burnt(m) }, { name: "ticks", value: m.clock }],
 })

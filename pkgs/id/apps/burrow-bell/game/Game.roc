@@ -3,6 +3,8 @@ import lib.RocCap
 import lib.RocText
 import kit.Record
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 # The shade can fly through bedrock. Walking into its cell, frozen
 # or moving, is fatal. Chimes extend the player's supply of rings.
@@ -36,7 +38,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |m| {
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| {
     ms = if m.difficulty == 1 { 780 } else if m.difficulty == 3 { 480 } else { 600 }
     RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress", ms)
 }
@@ -134,7 +139,10 @@ update = |m, _pid, raw| {
 }
 
 records : Model -> Str
-records = |m| Record.completion({
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| Record.completion({
     app_id: "burrow-bell", title: "Burrow Bell", phase: m.phase, level: level(m), difficulty: m.difficulty, score: score(m),
     fields: [{ name: "turns", value: m.turns }],
 })

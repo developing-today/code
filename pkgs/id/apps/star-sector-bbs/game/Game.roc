@@ -6,6 +6,7 @@ import social.Identity
 import social.Chat
 import json.JsonText
 import lib.RocText
+import primitives.OptionalCap
 
 # Star Sector BBS: Trade Wars 2002-inspired sector-trading door game.
 # Pure deterministic Roc wrapping id-star-sector, id-economy, and id-social.
@@ -1778,7 +1779,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- JSON records ------------------------------------------------------------
 

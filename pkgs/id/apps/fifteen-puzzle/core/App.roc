@@ -3,6 +3,8 @@ import lib.Line
 import lib.RocJson
 import lib.RocList
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## fifteen-puzzle: the classic sliding puzzle of fifteen tiles in a 4x4 frame.
 ##
@@ -181,7 +183,7 @@ solved : Model -> Bool
 solved = |model| model.tiles == solved_tiles
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Commands ------------------------------------------------------------------
 
@@ -548,7 +550,10 @@ journal_json = |m| "\"journal\":${strings_json(m.journal)},\"steps\":${U64.to_st
 
 ## The puzzle has no hidden information: records show the whole frame.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     home = U64.to_str(in_place(model))
     goal = U64.to_str(par(model))
     rank = grade(model)
@@ -1008,7 +1013,7 @@ expect {
         { ..start, past: [[], [12, 99], solved_tiles], journal: [] },
         { ..start, journal: List.repeat("a\"b\\c\n\t\u(1b) ✓", max_journal), last_msg: "ERROR: \r\u(8)\u(c)" },
     ]
-    List.all(states, |m| records(m) == reference_records(m) and snapshot(m) == reference_snapshot(m))
+    List.all(states, |m| id_raw_records(m) == reference_records(m) and Str.contains(records(m), "\"board_variant\"") and snapshot(m) == reference_snapshot(m))
 }
 
 # The byte limit is inclusive, measured after quoting. A multibyte suffix
@@ -1024,8 +1029,8 @@ expect {
     big_record = { ..base, last_msg: Str.concat(Str.repeat("x", record_room - 1), "\"") }
     Str.count_utf8_bytes(snapshot(full_save)) == RocJson.max_output_bytes
     and snapshot(full_save) == reference_snapshot(full_save)
-    and Str.count_utf8_bytes(records(full_record)) == RocJson.max_output_bytes
-    and records(full_record) == reference_records(full_record)
+    and Str.count_utf8_bytes(id_raw_records(full_record)) == RocJson.max_output_bytes
+    and id_raw_records(full_record) == reference_records(full_record)
     and snapshot(big_save) == "{}" and snapshot(big_save) == reference_snapshot(big_save)
-    and records(big_record) == "{}" and records(big_record) == reference_records(big_record)
+    and id_raw_records(big_record) == "{}" and id_raw_records(big_record) == reference_records(big_record)
 }

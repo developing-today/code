@@ -11,6 +11,8 @@ import {
   assertDescriptorForSystem,
   deepFreeze,
   resolveSingleSystemAdapterDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const ZM_SUPPORTED_VERSIONS = Object.freeze([3, 5, 8]);
@@ -751,6 +753,8 @@ export function createZmachineAdapter(arg = ZMACHINE_SYSTEM_DESCRIPTOR) {
 
   return Object.freeze({
     describe: () => descriptor,
+    getCanonicalBoardId: (cartSlug) => formatCanonicalBoardId(descriptor.systemId, cartSlug),
+    getReplayMetadata: () => createReplayMetadata(descriptor),
     validate: (bytes) =>
       validateZmachineStory(bytes, {
         maxRomBytes: descriptor.limits.maxRomBytes,

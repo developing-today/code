@@ -1,6 +1,8 @@
 import lib.RocNum
 import lib.RocText
 import replay.Overlay
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Hex Pulse — Super Hexagon-inspired 6-lane radial rhythm-dodge survival game.
 ## Pure, deterministic, zero-I/O simulation supporting all 8 Roc/id platforms,
@@ -1195,7 +1197,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # ---------------------------------------------------------------------------
 # JSON Export (records + app_result + id.replay-overlay/v1)
@@ -1232,7 +1234,10 @@ json_quote = |text| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     overlay_json = Overlay.encode_json(effective_timeline(m))
     summary = "Hex Pulse seed ${m.seed.to_str()}, ticks ${m.ticks.to_str()}, tier ${tier_name(m.tier)}, score ${m.score.to_str()}, best ${m.best_score.to_str()}, grazes ${m.grazes.to_str()} (${m.phase})"
     app_result = Str.join_with([

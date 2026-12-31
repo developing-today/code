@@ -2,6 +2,8 @@
 # scorecard. First and second bonuses belong to earlier frames.
 import lib.RocText
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 Card : { total : U64, first : U64, second : U64, marks : Str }
 Shot : { aim : U64, power : U64, spin : U64 }
@@ -456,7 +458,10 @@ restore = |text| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     next_cpu = if cpu(m) { "true" } else { "false" }
     points = List.fold(seats, "", |s, i| "${s}\"p${i.to_str()}\":${card(m, i).total.to_str()},")
     score = card(m, 1).total.to_str()
@@ -468,7 +473,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # Rows 0..3 hold the rack. Rows 4..8 preview the full released
 # trajectory, including the drift and the selected hook.

@@ -5,6 +5,8 @@
 # Next after a match raises the CPU level (deeper lookahead);
 # Reset replays at the level you have reached.
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 Landing : { pools : List(U64), last : U64 }
 Model : {
@@ -502,10 +504,13 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     a = at(m.pools, 3)
     b = at(m.pools, 7)
     "{\"turns\":${List.len(m.moves).to_str()},\"a_score\":${a.to_str()},\"b_score\":${b.to_str()},\"level\":${m.level.to_str()},\"hints\":${m.hints.to_str()},\"score\":${score_of(m).to_str()},\"app_result\":{\"app_id\":\"pebble-sow\",\"result_kind\":\"match\",\"players\":[\"A\",\"CPU\"],\"outcome\":\"${m.outcome}\",\"summary\":\"${status(m)}\"}}"

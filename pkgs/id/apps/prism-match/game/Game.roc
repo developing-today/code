@@ -7,6 +7,8 @@ import prism.Hint
 import prism.Shuffle
 import prism.Checkpoint
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Deterministic 6x6 match-3 cascade puzzle for all 8 pure-Roc platforms.
 ## Integrates all eight modules of id-prism-match: Runs, Turn, Cascade,
@@ -1295,7 +1297,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 status_header : Model -> Str
 status_header = |m| {
@@ -1539,7 +1541,10 @@ json_quote = |text| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     cp = board_checkpoint(m)
     legal = legal_move_count(m.board)
     target = stage_target(m.stage)

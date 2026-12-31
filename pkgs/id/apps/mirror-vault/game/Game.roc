@@ -1,6 +1,8 @@
 import lib.RocNum
 import lib.RocText
 import replay.Overlay
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Deterministic laser-mirror spatial deduction puzzle ("Mirror Vault").
 ## Eight progressive optical chambers featuring directional colored emitters,
@@ -1477,7 +1479,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # ---------------------------------------------------------------------------
 # JSON Export (records with app_result + id.replay-overlay/v1)
@@ -1514,7 +1516,10 @@ json_quote = |text| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     ch = chamber_for(m.seed, m.chamber_idx)
     receptors = receptor_indices(ch)
     overlay_json = Overlay.encode_json(effective_timeline(m))

@@ -7,6 +7,8 @@
 # score and are capped at three per court, so the hint oracle
 # cannot be farmed once the score floors at zero.
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 Model : {
     board : List(Str),
@@ -606,10 +608,13 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     a = pawns(m.board, "A")
     b = pawns(m.board, "B")
     level = m.level

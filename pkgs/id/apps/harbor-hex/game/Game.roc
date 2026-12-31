@@ -1,3 +1,5 @@
+import primitives.OptionalCap
+import primitives.Cohort
 # Harbor Hex is a pure connection-game model on a radius-two axial hex board.
 # X joins the west/east q shores; O joins the north/south r shores.
 #
@@ -625,7 +627,10 @@ layout = |model, _width, _height| view(model)
 # needs (-1 when blocked), danger, round, starter, hint/undo counters, and
 # grade are additive.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     mode_name = if model.cpu { "solo" } else { "hotseat" }
     cpu_json = if model.cpu { "true" } else { "false" }
     forfeited_json = if model.forfeited { "true" } else { "false" }
@@ -637,7 +642,7 @@ dist_json : U64 -> Str
 dist_json = |dist| if dist >= 99 { "-1" } else { dist.to_str() }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # Snapshot HH3 carries mode, banked series, level, starter, hint/undo
 # counters, and note ahead of the move list:

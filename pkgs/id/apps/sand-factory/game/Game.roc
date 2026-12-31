@@ -1,6 +1,7 @@
 import lib.RocNum
 import util.Workspace
 import lib.RocText
+import primitives.OptionalCap
 
 # Sand Factory: deterministic 24x14 falling-sand physics, cellular reactions,
 # conveyor logistics, four factory contracts, blueprints, and shareable
@@ -2327,7 +2328,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
 records = |m| {

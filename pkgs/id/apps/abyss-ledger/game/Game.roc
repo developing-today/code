@@ -9,6 +9,8 @@ import rpg.Npc
 import rpg.Quest
 import rpg.Combat
 import replay.Overlay
+import primitives.OptionalCap
+import primitives.Cohort
 
 # =============================================================================
 # Core Types & Constants
@@ -2239,7 +2241,9 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
 overlay_for_records : Model -> Overlay.Timeline
 overlay_for_records = |m|
@@ -2259,7 +2263,10 @@ overlay_for_records = |m|
     }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = score(m).to_str()
     st = RunHistory.compute_stats(m.ledger)
     ghosts = RunHistory.ghosts_on_floor(m.ledger, m.floor)

@@ -3,6 +3,8 @@ import lib.Line
 import lib.RocJson
 import lib.RocList
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## set-daily: a daily-style Set puzzle of twelve cards with six sets to find.
 ##
@@ -224,7 +226,7 @@ advance_level : U64 -> U64
 advance_level = |lvl| if lvl >= 10000 { 10000 } else if lvl == 0 { 1 } else { lvl + 1 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Commands ------------------------------------------------------------------
 
@@ -599,7 +601,10 @@ stdio_view = |model| {
 ## Records show the cards and the sets found so far, never the sets still to
 ## find.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("set-daily") },
     { key: "puzzle", value: num(model.seed) },
     { key: "cards", value: RocJson.from_strings(card_lines(model)) },

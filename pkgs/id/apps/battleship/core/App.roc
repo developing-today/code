@@ -6,6 +6,8 @@ import lib.RocText
 import lib.RocList
 import hash.Sha256
 import kit.Panel
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## battleship: two-player Battleship with per-viewer views and committed
 ## placements.
@@ -159,7 +161,7 @@ init = |seed| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Command dispatch ------------------------------------------------------
 
@@ -1151,7 +1153,10 @@ stdio_view = |model| Str.join_with(List.concat([Panel.table_text(status_line(mod
 ## Records never carry a hidden placement: only commitments, shots and the
 ## journal, until the reveal adds the layouts to the journal.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("battleship") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "phase", value: RocJson.String(model.phase) },

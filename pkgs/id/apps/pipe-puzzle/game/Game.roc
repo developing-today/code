@@ -6,6 +6,8 @@ import kit.Record
 import lib.RocList
 import kit.Tape
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Pipe Puzzle: rotate tiles on a 7 x 5 grid so water from the source on
 # the left edge reaches the drain on the right edge.
@@ -562,7 +564,10 @@ grade = |m|
     } else { "-" }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress", 500)
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress", 500)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -632,7 +637,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Record.completion({
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| Record.completion({
     app_id: "pipe-puzzle", title: "Pipe Puzzle", phase: m.phase, level: level(m), difficulty: m.difficulty, score: score(m),
     fields: [{ name: "filled", value: List.len(m.filled) }, { name: "pours", value: m.pours }, { name: "beats", value: m.beats }, { name: "hints", value: hints(m) }, { name: "undos", value: undos(m) }, { name: "attempts", value: attempts(m) }],
 })

@@ -6,6 +6,7 @@ import lib.RocJson
 import lib.Ui
 import lib.RocText
 import kit.Commands
+import primitives.OptionalCap
 
 ## Sticky Notes + Did-It Habit & Expectation Tracker.
 ##
@@ -727,7 +728,7 @@ view = |model| {
                     Ui.text(button_row(model)),
                 ]),
                 Ui.section("Sticky Notes", note_cards),
-                Ui.section("Did-It Expectations", [Ui.table("Habits & Expectations", List.concat([header], exp_rows))]),
+                Ui.section("Did-It Expectations", [Ui.table_with_caps("Habits & Expectations", Ui.default_table_caps, List.concat([header], exp_rows))]),
                 Ui.status_bar_text(
                     "sticky-didit",
                     "revs=${U64.to_str(List.len(model.revs))} expectations=${U64.to_str(List.len(model.expectations))} completions=${U64.to_str(List.len(model.completions))}",
@@ -745,7 +746,10 @@ layout = |model, _width, _height| view(model)
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if model.local_only {
         "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
     } else {

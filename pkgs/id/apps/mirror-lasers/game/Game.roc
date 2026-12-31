@@ -1,6 +1,8 @@
 import lib.RocJson
 import scene.Grid
 import sim.DenseGrid
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## A tile is an integer code so snapshots are compact and versionable.
 ## 0 empty, 1 source, 2 crystal, 3 slash, 4 backslash, 5/6 splitters.
@@ -514,7 +516,10 @@ encode = |value| match RocJson.encode(value) {
 }
 
 records : Model -> Str
-records = |model| encode(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| encode(RocJson.Object([
     { key: "stage", value: RocJson.Number((stage_number(model.seed) + 1).to_str()) },
     { key: "stage_count", value: RocJson.Number(List.len(stages).to_str()) },
     { key: "stage_name", value: RocJson.String(stage_for(model.seed).name) },
@@ -542,7 +547,7 @@ records = |model| encode(RocJson.Object([
 ]))
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 view : Model -> Str
 view = |model| {

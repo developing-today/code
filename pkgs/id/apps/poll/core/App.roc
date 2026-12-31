@@ -3,6 +3,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
 
 ## poll: a standalone poll with plurality, approval and ranked-choice
 ## (instant runoff) counting, from the everyday utility gap suite (#21554).
@@ -862,7 +863,7 @@ records = |model| {
 
 ## Pure app: it asks the host for nothing.
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## Snapshots are byte-identical to the legacy form for a seed-0 poll
 ## with no challenge started; after that, additive seed and challenge_*

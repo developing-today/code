@@ -3,6 +3,8 @@ import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Maze Race: beat the solver ghost through a seeded perfect maze.
 #
@@ -399,7 +401,10 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.beat > 0 and m.phase == "in_progress", 300)
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.beat > 0 and m.phase == "in_progress", 300)
 
 keys_found : Model -> U64
 keys_found = |m| List.len(m.keys) - List.len(m.left)
@@ -568,7 +573,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Record.completion({
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| Record.completion({
     app_id: "maze-race", title: "Maze Race", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
     fields: [{ name: "keys", value: keys_found(m) }, { name: "beats", value: m.beat }, { name: "bumps", value: m.bumps },
         { name: "hints", value: m.hints }, { name: "resets", value: m.resets }, { name: "debt", value: hint_debt(m) }],

@@ -4,6 +4,8 @@ import lib.RocNum
 import lib.RocText
 import replay.Overlay
 import roguelike.RunHistory
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Core Arena — Programmable Bot-Wars & Network Intrusion Arena.
 ##
@@ -1577,7 +1579,10 @@ program_graph_line = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = score(m)
     pts_s = U64.to_str(pts)
     ovl = active_overlay(m)
@@ -1601,6 +1606,7 @@ records = |m| {
         "\"seat\":1",
         "\"cpu\":false",
         "\"seed\":${U64.to_str(m.seed)}",
+        "\"board_id\":\"system:core-arena:cart:arena\"",
         "\"rival_tier\":${U64.to_str(m.rival_tier)}",
         "\"endless_level\":${U64.to_str(m.endless_level)}",
         "\"grade\":${JsonString.quote(grade(m))}",
@@ -1621,7 +1627,7 @@ records = |m| {
 }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # ---------------------------------------------------------------------------
 # ASCII Arena, Replay & History Views

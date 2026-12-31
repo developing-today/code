@@ -1,6 +1,8 @@
 import lib.RocNum
 import lib.RocText
 import replay.Overlay
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Gravity Flip (#28450) — VVVVVV-inspired polarity-flipping precision platformer.
 ## Navigate 8 linked rooms without jumping: flip gravity between Down (+1) and Up (-1)
@@ -1017,7 +1019,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 clip_78 : Str -> Str
 clip_78 = |line| {
@@ -1186,7 +1188,10 @@ json_quote = |text| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     trinkets = count_trinkets(m.trinket_mask)
     overlay_json = Overlay.encode_json(effective_timeline(m))
     grav_str = if m.gravity_down { "down" } else { "up" }

@@ -7,6 +7,7 @@ import widgets.GraphExplorer
 import primitives.Primitives
 import transclude.Transclude
 import issue_board_api.IssueBoardApi
+import primitives.OptionalCap
 
 ## Issue Board — Issue & Project Tracker.
 ##
@@ -931,7 +932,7 @@ layout = |model, width, _height| {
         Ui.data_cell(i.priority),
     ]))
     board_panel = Ui.panel("Kanban Board", [
-        Ui.table("Issues", List.concat([header_row], issue_rows)),
+        Ui.table_with_caps("Issues", Ui.default_table_caps, List.concat([header_row], issue_rows)),
     ])
 
     # Arcade challenge HUD: goal/score/round in plain view text, a literal
@@ -975,7 +976,10 @@ layout = |model, width, _height| {
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if model.local_only {
         "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
     } else {

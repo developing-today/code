@@ -2,6 +2,8 @@ import replay.Overlay
 import rng.Rng
 import json.JsonText
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Classic 6x12 gravity-chain falling-pair blob puzzler ("Puyo Puyo" / "Dr. Mario" inspired).
 ## Pure, zero-I/O, escape-free ASCII across all 8 platforms with:
@@ -1830,14 +1832,17 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # ---------------------------------------------------------------------------
 # JSON Records Export
 # ---------------------------------------------------------------------------
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     mode_s = mode_slug(m.mode)
     phase_s = phase_slug(m.phase)
     nuis_left = count_nuisance(m.board)

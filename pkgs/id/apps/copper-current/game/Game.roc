@@ -1,5 +1,7 @@
 import lib.RocText
 import lib.RocJson
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Copper Current is a deterministic, manually stepped magnetic-rail puzzle.
 # Each level (1-9) is a longer rail with a fork every second segment; forks
@@ -529,7 +531,7 @@ layout_buttons = |model|
     }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # Snapshot: the legacy CC2 core is byte-identical when no new state needs
 # recording; seed/hints/undos/debt/attempts/streak ride an additive suffix.
@@ -632,7 +634,10 @@ digit_at = |bytes, index| {
 
 
 records : Model -> Str
-records = |model| encode_or_crash(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| encode_or_crash(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("copper-current") },
         { key: "save_version", value: RocJson.Number("1") },

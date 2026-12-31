@@ -7,6 +7,8 @@ import lib.RocText
 import lib.RocList
 import cards.Cards
 import kit.Panel
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## spider-solitaire: Spider solitaire with two decks.
 ##
@@ -119,7 +121,7 @@ norm_seed = |seed| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Dealing -------------------------------------------------------------------
 
@@ -713,7 +715,10 @@ stdio_view = |model| Panel.table_text(status_line(model), projection(model), mod
 ## Records show only what the player can see: face-down cards as `##`, the
 ## stock as a count, and no seed.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("spider-solitaire") },
     { key: "suits", value: num(model.suits) },
     { key: "piles", value: RocJson.Array(List.map(RocList.indices(pile_count), |i| RocJson.String(pile_text(model, i)))) },

@@ -1,5 +1,7 @@
 # Compass Flip
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 
 Model : {
@@ -392,10 +394,13 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     next_cpu = if cpu(m) { "true" } else { "false" }
     points = List.fold(seats, "", |s, side| "${s}\"p${side.to_str()}\":${score(m, side).to_str()},")
     summary = "Compass Flip round ${m.round.to_str()} / ${status(m)} / ${List.len(m.turns).to_str()} moves / grade ${grade(m)}"

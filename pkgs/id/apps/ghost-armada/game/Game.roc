@@ -7,6 +7,8 @@ import spatial.Fog
 import json.JsonText
 import lib.RocText
 import midway.CommandLog
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Ghost Armada — Shared-seed tactical space fleet battle arena with simultaneous
 ## multi-replay overlay. Built on id-spatial (GridLine, Visibility, FieldOfView,
@@ -1676,7 +1678,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
 status_header : Model -> Str
 status_header = |m| {
@@ -2007,7 +2012,10 @@ encode_marker_json = |mk| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     cost = fleet_cost(m.fleet)
     valid = budget_valid(m.fleet)
     overlay_json = Overlay.encode_json(filtered_overlay(m))

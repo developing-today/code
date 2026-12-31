@@ -5,6 +5,7 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 import lib.RocText
+import primitives.OptionalCap
 
 ## Stable-ID Mind Map.
 ##
@@ -971,7 +972,7 @@ layout = |model, _width, _height| view(model)
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
 records = |model| encode_doc(model)

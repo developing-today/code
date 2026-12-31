@@ -4,6 +4,7 @@ import kit.Panel
 import util.Workspace
 import util.WorkspaceModes
 import lib.RocText
+import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -89,7 +90,7 @@ finished_button_row = "Buttons: [Next] [Challenge] [Quit] [Help] [Reset]"
 calc_button_row = "Buttons: [Challenge] [Example] [Help] [Reset]"
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

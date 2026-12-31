@@ -1,6 +1,7 @@
 import kit.Commands
 import kit.Panel
 import rng.Rng
+import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -53,7 +54,7 @@ more = "Commands: challenge (play), next (continue), hint (clue, costs 15 points
 note = "Entropy assumes every character or word was picked at random; a password a person makes up is usually much weaker."
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

@@ -4,6 +4,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
 
 ## whiteboard: a shared board of sticky notes, frames and labelled links.
 ##
@@ -191,7 +192,7 @@ init = |seed| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Commands ------------------------------------------------------------------
 

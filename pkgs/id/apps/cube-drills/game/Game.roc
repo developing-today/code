@@ -2,6 +2,8 @@ import lib.RocJson
 import lib.Pointer
 import lib.RocList
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Doubling Cube Drills: money-play cube decisions in short bear-offs.
 ##
@@ -533,7 +535,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 counts_json : List(U64) -> RocJson
 counts_json = |counts| RocJson.Array(List.map(counts, |n| RocJson.Number(n.to_str())))
@@ -541,7 +543,10 @@ counts_json = |counts| RocJson.Array(List.map(counts, |n| RocJson.Number(n.to_st
 ## The public projection: the current position without its equities or
 ## answer, and every answered position with its equities and verdict.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     count = List.len(model.answers)
     current =
         if finished(model) {

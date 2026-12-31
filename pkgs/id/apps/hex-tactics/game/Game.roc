@@ -9,6 +9,8 @@ import midway.HistorySave
 import graph.RunGraph
 import graph.Backup
 import rng.Rng
+import primitives.OptionalCap
+import primitives.Cohort
 
 Hex : { q : I64, r : I64 }
 
@@ -142,7 +144,7 @@ starting_units_for_stage = |stage| {
 }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 next_seed : U64 -> U64
 next_seed = |s| if s >= max_seed { 0 } else { s + 1 }
@@ -1114,7 +1116,10 @@ graph_proposal = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     gp = graph_proposal(m)
     snap = snapshot(m)
     hash_s = compute_hash(m).to_str()

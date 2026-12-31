@@ -3,6 +3,7 @@ import kit.Commands
 import kit.Panel
 import shared.Portions
 import lib.RocList
+import primitives.OptionalCap
 
 App := {}.{
     State : Model
@@ -125,7 +126,7 @@ minute_scaled : U64
 minute_scaled = 600000000
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)

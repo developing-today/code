@@ -3,6 +3,7 @@ import productivity_api.ProductivityApi
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import primitives.OptionalCap
 
 ## contacts: a petname contact book (everyday utility suite, #21554).
 ##
@@ -988,7 +989,7 @@ records = |model| encode_or_empty(
 
 ## Pure app: it asks the host for nothing.
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## While the challenge is off the snapshot is byte-identical to the
 ## pre-challenge format; a live (or finished) challenge rides along in

@@ -1,6 +1,8 @@
 import lib.RocJson
 import lib.Pointer
 import rng.Rng
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Wireworld Lab: a 24 by 12 circuit board on the Wireworld rules. Each cell is
 # empty, a conductor, an electron head or an electron tail. On every tick a
@@ -624,10 +626,13 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     probe = if model.probe >= size {
         RocJson.Null
     } else {

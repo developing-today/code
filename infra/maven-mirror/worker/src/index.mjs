@@ -111,32 +111,53 @@ export function parseMirrorRequest(requestUrl) {
     return { ok: false, status: 400, error: "Invalid characters in path" };
   }
 
-  // Validate percent-encoding (single and double decode) to stop encoded traversal.
-  let decodedOnce;
-  try {
-    decodedOnce = decodeURIComponent(rawPath);
-  } catch {
-    return { ok: false, status: 400, error: "Malformed percent-encoding in path" };
-  }
-
-  let decodedTwice = decodedOnce;
-  try {
-    decodedTwice = decodeURIComponent(decodedOnce);
-  } catch {
-    return { ok: false, status: 400, error: "Malformed nested percent-encoding in path" };
-  }
-
-  for (const candidate of [rawPath, decodedOnce, decodedTwice]) {
-    if (candidate.includes("\\") || CONTROL_OR_WHITESPACE_RE.test(candidate)) {
+  // Bounded fixed-point percent-decode to stop multi-layer encoded traversal.
+  const MAX_PERCENT_DECODE_ROUNDS = 8;
+  const baseSegmentCount = rawPath.split("/").length;
+  const checkCandidatePath = (candidate) => {
+    if (candidate.includes("\\") || candidate.includes("\0") || CONTROL_OR_WHITESPACE_RE.test(candidate)) {
       return { ok: false, status: 400, error: "Invalid characters in decoded path" };
     }
     if (candidate.includes("//")) {
       return { ok: false, status: 400, error: "Empty path segments are not allowed" };
     }
-    const rawSegs = candidate.split("/").slice(1);
+    const parts = candidate.split("/");
+    if (parts.length !== baseSegmentCount) {
+      return { ok: false, status: 400, error: "Encoded path separators are not allowed" };
+    }
+    const rawSegs = parts.slice(1);
     if (rawSegs.some((seg) => seg === "." || seg === "..")) {
       return { ok: false, status: 400, error: "Path traversal is not allowed" };
     }
+    return null;
+  };
+
+  let currentDecoded = rawPath;
+  const initialErr = checkCandidatePath(currentDecoded);
+  if (initialErr) {
+    return initialErr;
+  }
+
+  let converged = false;
+  for (let round = 0; round < MAX_PERCENT_DECODE_ROUNDS; round += 1) {
+    let nextDecoded;
+    try {
+      nextDecoded = decodeURIComponent(currentDecoded);
+    } catch {
+      return { ok: false, status: 400, error: "Malformed percent-encoding in path" };
+    }
+    const roundErr = checkCandidatePath(nextDecoded);
+    if (roundErr) {
+      return roundErr;
+    }
+    if (nextDecoded === currentDecoded) {
+      converged = true;
+      break;
+    }
+    currentDecoded = nextDecoded;
+  }
+  if (!converged) {
+    return { ok: false, status: 400, error: "Excessive percent-encoding in path" };
   }
 
   if (!rawPath.startsWith("/")) {

@@ -5,6 +5,8 @@ import lib.RocText
 import lib.RocList
 import cards.Cards
 import kit.Panel
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## gin-rummy: two-player Gin Rummy to 100 with per-viewer hands.
 ##
@@ -157,7 +159,7 @@ new_match = |seed, target, viewer| deal({
 })
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Dealing -------------------------------------------------------------------
 
@@ -993,7 +995,10 @@ stdio_view = |model| Panel.table_text(status_line(model), projection(model, mode
 ## Records carry only public facts: hand sizes, the discard pile, the stock
 ## count, the scores and the journal, whose reveal comes after a hand ends.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("gin-rummy") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "hand", value: num(model.hand_no) },

@@ -5,6 +5,8 @@
 # Snapshots are deterministic replays: F1 preserves classic stage-1 saves, while
 # F2 records multi-stage campaign state (stage, fault shift, cleared mask, path).
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 
 FaultLane : {
@@ -981,10 +983,13 @@ layout = |m, width, _height|
     }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     spec = stage_spec(m.stage)
     q = next_quake(spec, m.shift, m.turns)
     qin = quake_in(spec, m.turns)

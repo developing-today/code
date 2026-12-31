@@ -4,6 +4,7 @@ import lib.RocJson
 import rng.Rng
 import lib.RocList
 import hash.Sha256
+import primitives.OptionalCap
 
 ## Codenames: a deterministic hidden-information word game for two teams.
 ## Spymasters see the answer key; operatives see only revealed cards.
@@ -217,7 +218,7 @@ category_of = |word| List.fold(categories, "", |found, cat|
     if found != "" { found } else if contains_str(cat.words, word) { cat.name } else { "" })
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 help_text : Str
 help_text = "COMMANDS: hint | solo | hotseat | guess <1..25|word> | end | clue <word> <count> | as red-spymaster|red-agent|blue-spymaster|blue-agent|spectator | next | reveal | codebook | status | reset | help | usage | quit"

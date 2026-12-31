@@ -2,6 +2,8 @@ import lib.RocJson
 import lib.Pointer
 import lib.RocText
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Traffic Flow: a signal timing sandbox on a 15x15 grid city.
 ##
@@ -587,7 +589,10 @@ layout = |model, _width, _height| view(model)
 
 ## The simulation runs on the host's tick clock until the horizon.
 wants : Model -> Str
-wants = |m| if m.tick < horizon { "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}" } else { "{}" }
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| if m.tick < horizon { "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}" } else { "{}" }
 
 numbers_json : List(U64) -> RocJson
 numbers_json = |ns| RocJson.Array(List.map(ns, |n| RocJson.Number(n.to_str())))
@@ -621,7 +626,10 @@ actions_json = RocJson.Array([
 ])
 
 records : Model -> Str
-records = |m| RocJson.encode_or(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("traffic-flow-sim") },
         { key: "seed", value: RocJson.Number(m.seed.to_str()) },

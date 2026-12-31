@@ -1,6 +1,8 @@
 import lib.RocText
 import lib.RocJson
 import lib.Pointer
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Single-player word search. Board coordinates are row-major indices (0..99).
 Placement : { word : Str, start : U64, direction : U64, cells : List(U64) }
@@ -257,10 +259,13 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("word-search") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
     { key: "board", value: RocJson.String(model.board) },

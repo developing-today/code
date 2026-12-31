@@ -5,6 +5,8 @@ import axiom.Motion
 import axiom.WordBoard
 import replay.Overlay
 import json.JsonText
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Axiom Blocks: pure Baba Is You-style rule-mutation puzzle wrapping
 ## `id-axiom-rules` and `id-replay-overlay`. Players move controlled objects
@@ -1246,12 +1248,15 @@ layout = |m, width, _height|
     }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## ---- JSON records export ----------------------------------------------------
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     def = room_def(m.room)
     pts = score(m).to_str()
     cleared_n = List.len(m.cleared_rooms).to_str()

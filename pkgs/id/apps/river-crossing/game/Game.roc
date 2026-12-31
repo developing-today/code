@@ -4,6 +4,8 @@ import rng.Rng
 import lib.RocText
 import kit.Record
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 # River Crossing: hop over a road and a river to fill three home bays.
 #
@@ -379,7 +381,10 @@ update = |m, _pid, key|
     }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 500)
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 500)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -440,7 +445,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Record.completion({
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| Record.completion({
     app_id: "river-crossing", title: "River Crossing", phase: m.phase, level: level(m), difficulty: m.difficulty, score: net(m),
     fields: [{ name: "homes", value: List.len(m.filled) }, { name: "lives", value: m.lives }, { name: "beats", value: m.beat }],
 })

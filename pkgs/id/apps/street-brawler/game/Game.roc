@@ -12,6 +12,8 @@ import rpg.Inventory
 import rpg.Combat
 import rogue.RunHistory
 import replay.Overlay
+import primitives.OptionalCap
+import primitives.Cohort
 
 # ---------------------------------------------------------------------------
 # Public Module & Types
@@ -2095,7 +2097,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # ---------------------------------------------------------------------------
 # JSON & Record Export
@@ -2154,7 +2156,10 @@ graph_records_json = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     spec = fighter_spec(m.fighter)
     pts_s = U64.to_str(m.score)
     mode_s = if m.mode == Arcade { "arcade" } else { "duel" }

@@ -3,6 +3,7 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 import lib.RocText
+import primitives.OptionalCap
 
 ## Reactive Excel-but-Python spreadsheet engine in pure Roc.
 ##
@@ -144,7 +145,7 @@ init = |_seed| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Command Dispatch (WASM + stdio) ---------------------------------------
 #
@@ -2422,7 +2423,7 @@ layout = |model, width, height| {
             Ui.data_cell(Str.join_with(c.deps, ",")),
         ])
     })
-    grid_table = Ui.table("Spreadsheet", List.concat([header_row], data_rows))
+    grid_table = Ui.table_with_caps("Spreadsheet", Ui.default_table_caps, List.concat([header_row], data_rows))
     initial_expr = match List.find_first(model.cells, |c| c.id == "A1") {
         Ok(cell) => cell.expr
         Err(_) => ""

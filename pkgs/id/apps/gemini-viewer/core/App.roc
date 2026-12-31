@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
 
 ## Gemini Protocol Viewer with Gemtext Parser, TLS SHA-256 TOFU Pinning & Full Status Handling.
 ##
@@ -198,7 +199,7 @@ init = |seed| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {

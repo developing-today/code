@@ -2,6 +2,7 @@ import lib.RocJson
 import lib.Screen
 import lib.Line
 import sprites.Sprites
+import primitives.OptionalCap
 
 ## Each cel retains the index of its original frame. Inserting a duplicate
 ## or changing frame order never changes the reference for its pixel edits.
@@ -218,7 +219,10 @@ tick = |m| if m.playing {
 } else { m }
 
 wants : Model -> Str
-wants = |m| if m.playing {
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| if m.playing {
     "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}"
 } else {
     "{}"

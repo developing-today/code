@@ -1,5 +1,7 @@
 import lib.RocNum
 import lib.RocJson
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Loomdeep. Each colony addresses the same ring from its own origin.
 # Local 0..11 are home. 12..23 execute the other colony's live code.
@@ -538,7 +540,10 @@ update = |m, pid, raw_key| {
 }
 
 wants : Model -> Str
-wants = |m| if m.local_only {
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| if m.local_only {
     "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 } else if m.auto {
     "{\"v\":1,\"subscribe\":[\"players\",\"time.tick:1000\"],\"requests\":[]}"
@@ -704,7 +709,10 @@ details = |h| RocJson.Object([
 ])
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     summary = "Loomdeep ${mode(m)} day ${m.day.to_str()} - ${outcome(m)}"
     result = RocJson.Object([
         { key: "app_id", value: RocJson.String("loomdeep") },

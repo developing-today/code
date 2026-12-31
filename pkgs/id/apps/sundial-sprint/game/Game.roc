@@ -1,6 +1,8 @@
 import lib.RocJson
 import lib.RocText
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Sundial Sprint: bounded integer 12-sector ring with a rotating 3-sector shade wedge.
 # Stay inside the shade to build combo and avoid heat (heat == 3 -> scorched).
@@ -262,7 +264,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = m.score.to_str()
     pa = if m.perfect_arc { "true" } else { "false" }
     "{\"heat\":${m.heat.to_str()},\"combo\":${m.combo.to_str()},\"best_combo\":${m.best_combo.to_str()},\"perfect_arc\":${pa},\"noon_combos\":${m.noon_combos.to_str()},\"ticks\":${m.ticks.to_str()},\"score\":${pts},\"app_result\":{\"app_id\":\"sundial-sprint\",\"result_kind\":\"completion\",\"players\":[\"runner\"],\"outcome\":\"${m.phase}\",\"score\":${pts},\"summary\":\"${pts} pts, ${m.noon_combos.to_str()} noon combo(s), ${m.phase}\"}}"
@@ -331,7 +336,10 @@ tempo : Model -> U64
 tempo = |m| if m.ticks >= 12 { 340 } else { 420 }
 
 wants : Model -> Str
-wants = |m|
+wants = |m| OptionalCap.guard_wants(Bool.True, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
     if m.paused or m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") { "{}" }
     else { "{\"v\":1,\"subscribe\":[\"time.tick:${tempo(m).to_str()}\"],\"requests\":[]}" }
 

@@ -6,6 +6,8 @@ import lib.RocText
 import lib.RocList
 import cards.Cards
 import kit.Panel
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## skat: three-seat Skat with the 32-card deck, the bidding auction, the
 ## skat exchange, suit, grand and null contracts, a ramsch round when every
@@ -204,7 +206,7 @@ new_match = |seed, hands_total, viewer, solo| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 # --- Cards -----------------------------------------------------------------------
 
@@ -1366,7 +1368,10 @@ stdio_view = |model| Panel.table_text(status_line(model), projection(model, mode
 ## and the last one, counts, scores and the journal. No card still held and
 ## no skat card appears.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("skat") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "solo", value: RocJson.String(mode_word(model)) },

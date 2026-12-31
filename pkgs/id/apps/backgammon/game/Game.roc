@@ -2,6 +2,8 @@ import lib.RocJson
 import rng.Rng
 import lib.RocText
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 # A two-player game of Backgammon with seeded dice.
 #
@@ -981,14 +983,17 @@ view = |model| {
 
 ## This program wants nothing from the host.
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |_model| OptionalCap.fallback_on_refused(Unavailable, "{}")
 
 ## This program renders the same layout at any viewport.
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.default_cohort)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     outcome = if model.winner != "" { model.winner } else { "in_progress" }
     how = win_kind(model)
     summary = if model.winner != "" {
