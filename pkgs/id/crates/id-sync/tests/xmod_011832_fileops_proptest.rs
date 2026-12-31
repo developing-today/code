@@ -139,11 +139,13 @@ proptest! {
             .enable_all()
             .build()
             .map_err(|err| TestCaseError::fail(format!("runtime build failed: {err}")))?;
-        let store: Store = MemStore::new().into();
         let hash = Hash::from_bytes(hash_bytes);
 
         let claimed = rt
             .block_on(async {
+                // MemStore spawns tasks at construction: build it inside
+                // the runtime context.
+                let store: Store = MemStore::new().into();
                 let mut names = Vec::with_capacity(repeats);
                 for _ in 0..repeats {
                     let tag = claim_archive_name(&store, &name, base_ts, hash).await?;
