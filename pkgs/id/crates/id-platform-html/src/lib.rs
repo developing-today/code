@@ -76,6 +76,21 @@ fn convert_node(node: &SemanticNode) -> SemanticDocNode {
     }
 }
 
+/// Module script tag auto-attached when rendered HTML contains `data-table-caps`.
+pub const TABLE_ENHANCE_SCRIPT_TAG: &str =
+    "<script type=\"module\" src=\"/try/tables/table-enhance.mjs\"></script>";
+
+fn maybe_attach_table_enhance_script(mut html: String) -> String {
+    if html.contains("data-table-caps") && !html.contains("/try/tables/table-enhance.mjs") {
+        if let Some(pos) = html.rfind("</body>") {
+            html.insert_str(pos, TABLE_ENHANCE_SCRIPT_TAG);
+        } else {
+            html.push_str(TABLE_ENHANCE_SCRIPT_TAG);
+        }
+    }
+    html
+}
+
 /// Render any guest view string (`semantic/1` JSON, `screen/1`, `text/1`, or
 /// legacy plain text) into a native HTML5 document.
 #[must_use]
@@ -83,14 +98,14 @@ pub fn render_view_to_html(app_id: &str, raw_view: &str, action_route: &str) -> 
     match parse_surface(raw_view) {
         Ok(Some(WorldSurface::Semantic(surface))) => {
             let doc = to_render_doc(&surface);
-            lower_semantic_html(
+            maybe_attach_table_enhance_script(lower_semantic_html(
                 &doc,
                 &HtmlLowerOptions {
                     action_route: action_route.to_owned(),
                     full_document: true,
                     wasm_embed_script: Some("/static/roc-web-wasm/embed.mjs".to_owned()),
                 },
-            )
+            ))
         }
         Ok(Some(other)) => render_text_view_to_html(app_id, other.text_projection(), action_route),
         _ => render_text_view_to_html(app_id, raw_view.to_owned(), action_route),
@@ -744,5 +759,29 @@ mod tests {
         assert_eq!(state.len(), 1);
         assert!(!state.contains("alpha"));
         assert_eq!(state.app_ids(), vec!["zebra".to_owned()]);
+    }
+
+    #[test]
+    fn auto_attaches_table_enhance_script_only_when_data_table_caps_present() {
+        let plain_view = r#"{"kind":"semantic","version":2,"title":"Plain","root":{"kind":"page","children":[{"kind":"table","children":[{"kind":"row","children":[{"kind":"cell","text":"A"}]}]}]},"actions":[]}"#;
+        let plain_html = render_view_to_html("plain", plain_view, "/plain/action");
+        assert!(!plain_html.contains("data-table-caps"), "{plain_html}");
+        assert!(
+            !plain_html.contains("/try/tables/table-enhance.mjs"),
+            "{plain_html}"
+        );
+
+        let caps_view = r#"{"kind":"semantic","version":2,"title":"Caps","root":{"kind":"page","children":[{"kind":"table","attrs":{"sortable":true,"resizable":true},"children":[{"kind":"row","children":[{"kind":"cell","text":"A"}]}]}]},"actions":[]}"#;
+        let caps_html = render_view_to_html("caps", caps_view, "/caps/action");
+        assert!(caps_html.contains("data-table-caps"), "{caps_html}");
+        assert!(
+            caps_html.contains(TABLE_ENHANCE_SCRIPT_TAG),
+            "{caps_html}"
+        );
+        assert_eq!(
+            caps_html.matches("/try/tables/table-enhance.mjs").count(),
+            1,
+            "{caps_html}"
+        );
     }
 }

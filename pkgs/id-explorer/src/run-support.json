@@ -207,7 +207,6 @@
     "moving-load-estimator",
     "night-ferryman",
     "nonogram-picross",
-    "notion",
     "nurikabe",
     "oh-hell",
     "ohms-led-divider",
@@ -447,10 +446,6 @@
     "vector-tank",
     "volt-vault",
     "workspace-pages"
-  ],
-  "unsetPurity": [
-    "atlas-notes",
-    "meeting-planner"
   ],
   "unsetPurity": [
     "atlas-notes",

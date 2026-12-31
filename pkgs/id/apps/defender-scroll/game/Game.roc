@@ -187,7 +187,15 @@ wave_spec = |w|
     else if w == 2 { { landers: 6, bombers: 1, mutants: 0 } }
     else if w == 3 { { landers: 7, bombers: 2, mutants: 0 } }
     else if w == 4 { { landers: 8, bombers: 2, mutants: 1 } }
-    else { { landers: 10, bombers: 3, mutants: 2 } }
+    else if w == 5 { { landers: 10, bombers: 3, mutants: 2 } }
+    else {
+        extra = w - 5
+        {
+            landers: if 10 + extra > 14 { 14 } else { 10 + extra },
+            bombers: if 3 + extra / 2 > 6 { 6 } else { 3 + extra / 2 },
+            mutants: if 2 + extra > 6 { 6 } else { 2 + extra },
+        }
+    }
 
 spawn_wave_enemies : U64, U64, U64, Bool, Seed.State -> { seed : Seed.State, enemies : List(Enemy), next_eid : U64 }
 spawn_wave_enemies = |wave, px, next_eid0, shattered, rng0| {
@@ -552,33 +560,32 @@ step_collisions_and_waves = |m| {
         after_hit
     } else if List.is_empty(after_hit.enemies) {
         alive_h = living_humanoids(after_hit.humanoids)
-        if after_hit.wave >= max_waves {
-            bonus = alive_h * 500
-            ended_loop = match TickLoop.end(after_hit.loop) {
-                Ok(l) => l
-                Err(_) => after_hit.loop
+        is_milestone = after_hit.wave % max_waves == 0
+        next_w = after_hit.wave + 1
+        bonus = alive_h * (if is_milestone { 500 } else { 200 })
+        next_bombs = if after_hit.bombs < 5 { after_hit.bombs + 1 } else { 5 }
+        spawned = spawn_wave_enemies(next_w, after_hit.px, after_hit.next_eid, after_hit.shattered, after_hit.rng)
+        wave_label =
+            if next_w > max_waves {
+                cycle = (next_w - 1) / max_waves + 1
+                "Wave ${next_w.to_str()} (OVERCLOCK C${cycle.to_str()})"
+            } else {
+                "Wave ${next_w.to_str()}/${max_waves.to_str()}"
             }
-            won_m = add_score({ ..after_hit, loop: ended_loop, phase: "won", milestone: Bool.True, notice: "ALL 5 WAVES CLEARED! Humanoid survival bonus +${bonus.to_str()}!" }, bonus)
-            won_m
-        } else {
-            next_w = after_hit.wave + 1
-            bonus = alive_h * 200
-            next_bombs = if after_hit.bombs < 5 { after_hit.bombs + 1 } else { 5 }
-            spawned = spawn_wave_enemies(next_w, after_hit.px, after_hit.next_eid, after_hit.shattered, after_hit.rng)
-            advanced = {
-                ..after_hit,
-                wave: next_w,
-                bombs: next_bombs,
-                rng: spawned.seed,
-                enemies: spawned.enemies,
-                next_eid: spawned.next_eid,
-                bolts: [],
-                mines: [],
-                milestone: Bool.True,
-                notice: "Wave ${after_hit.wave.to_str()} cleared (+${bonus.to_str()})! Entering Wave ${next_w.to_str()}/${max_waves.to_str()}.",
-            }
-            add_score(advanced, bonus)
+        milestone_text = if is_milestone { " Humanoid survival bonus!" } else { "" }
+        advanced = {
+            ..after_hit,
+            wave: next_w,
+            bombs: next_bombs,
+            rng: spawned.seed,
+            enemies: spawned.enemies,
+            next_eid: spawned.next_eid,
+            bolts: [],
+            mines: [],
+            milestone: Bool.True,
+            notice: "Wave ${after_hit.wave.to_str()} cleared (+${bonus.to_str()})!${milestone_text} Entering ${wave_label}.",
         }
+        add_score(advanced, bonus)
     } else {
         after_hit
     }
@@ -1332,7 +1339,7 @@ restore_df2_model = |meta, hs, es, bs, ms, notice| match meta {
         if diff < 1 or diff > 3
             or rng_cur == 0
             or rm_c > 2 or sm_c > 2 or flags > 127
-            or wave < 1 or wave > max_waves
+            or wave < 1 or wave > 9999
             or px >= world_w or py >= world_h
             or vx_e > 4 or dy_e > 2 or face_e > 1
             or lives > 20 or bombs > 10 or fire_cd > 10 or hyper_cd > 60 or invuln > 100 or carrying > 8
@@ -1562,14 +1569,18 @@ expect {
     m1.wave == 2 and m1.milestone == Bool.True and List.len(m1.enemies) == 7 and m1.score > 0
 }
 
-# 17: Clearing Wave 5 wins with +500 * living_humanoids bonus and unsubscribes time.tick!
+# 17: Clearing Wave 5 awards +500 * living_humanoids bonus and advances into endless Wave 6 (OVERCLOCK C2)!
 expect {
     m0 = { ..init(0), wave: 5, enemies: [] }
     m1 = tick_play(m0)
-    m1.phase == "won"
+    m1.phase == "in_progress"
+    and m1.wave == 6
     and m1.milestone == Bool.True
     and m1.score == 4000
-    and !Str.contains(wants(m1), "time.tick")
+    and List.len(m1.enemies) == 17
+    and Str.contains(m1.notice, "OVERCLOCK C2")
+    and Str.contains(wants(m1), "time.tick")
+    and restore(snapshot(m1)) == m1
 }
 
 # 18: Collision at invuln == 0 costs life; 0 lives -> phase "lost" and unsubscribes time.tick!

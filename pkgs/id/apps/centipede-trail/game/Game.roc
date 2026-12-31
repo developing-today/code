@@ -550,17 +550,24 @@ advance_wave = |m| {
     next_w = m.wave + 1
     bonus = 500 * m.wave
     new_lives = if m.lives < 3 { m.lives + 1 } else { 3 }
-    is_boss = next_w >= max_wave
+    is_boss = next_w % max_wave == 0
+    boss_tier = if is_boss { next_w / max_wave } else { 0 }
+    boss_hp = if is_boss { 3 + (if boss_tier > 1 { if boss_tier - 1 > 5 { 5 } else { boss_tier - 1 } } else { 0 }) } else { 0 }
     next_segs = wave_segs(next_w)
     clean_hp = List.fold(next_segs, m.hp, |h, s| set_hp(h, s.at, 0))
     clean_p = List.fold(next_segs, m.poison, |p, s| set_flag(p, s.at, Bool.False))
+    event_msg =
+        if next_w == max_wave { "WAVE 3: SWARM QUEEN BOSS! +${bonus.to_str()}" }
+        else if is_boss { "WAVE ${next_w.to_str()}: OVERCLOCK QUEEN BOSS! +${bonus.to_str()}" }
+        else if next_w > max_wave { "WAVE ${next_w.to_str()} (OVERCLOCK)! +${bonus.to_str()} +1 LIFE" }
+        else { "WAVE ${next_w.to_str()}! +${bonus.to_str()} +1 LIFE" }
     {
         ..m,
         wave: next_w,
         segs: next_segs,
         hp: clean_hp,
         poison: clean_p,
-        queen_hp: if is_boss { 3 } else { 0 },
+        queen_hp: boss_hp,
         bullet: gone,
         spider: gone,
         flea: gone,
@@ -569,7 +576,7 @@ advance_wave = |m| {
         lives: new_lives,
         score: m.score + bonus,
         cues: add_cue(m.cues, if is_boss { "boss" } else { "levelup" }),
-        event_msg: if is_boss { "WAVE 3: SWARM QUEEN BOSS! +${bonus.to_str()}" } else { "WAVE ${next_w.to_str()}! +${bonus.to_str()} +1 LIFE" },
+        event_msg: event_msg,
     }
 }
 
@@ -630,15 +637,12 @@ tick = |m| {
             { ..after, lives: 0, phase: "lost", cues: add_cue(after.cues, "loss"), event_msg: "CAUGHT." }
         }
     } else if List.is_empty(after.segs) {
-        if after.campaign and after.wave < max_wave {
+        if after.campaign {
             advance_wave(after)
-        } else if after.campaign {
-            win_bonus = 1000 + after.lives * 250
-            { ..after, phase: "won", score: after.score + win_bonus, cues: add_cue(after.cues, "win"), event_msg: "CAMPAIGN CLEAR! +${win_bonus.to_str()}" }
         } else {
             { ..after, phase: "won", score: after.score + 500, cues: add_cue(after.cues, "win"), event_msg: "CENTIPEDE CLEAR! +500" }
         }
-    } else if after.beats >= max_beats {
+    } else if !after.campaign and after.beats >= max_beats {
         { ..after, phase: "lost", cues: add_cue(after.cues, "loss"), event_msg: "TIME UP." }
     } else { after }
 }
@@ -1528,4 +1532,15 @@ expect {
         and Str.contains(view(bogus_q), "ERROR: unknown command")
         and snapshot(quit_q) == snapshot(base_q) and Str.contains(view(quit_q), "ERROR:")
         and restore("CT1106") == init(0) and restore("CT1105").difficulty == 5
+}
+# Endless campaign escalation: clearing wave 3 enters overclock wave 4 (never
+# terminates in "won"), and every 3rd wave spawns a tougher Swarm Queen boss.
+expect {
+    c0 = update(init(0), 1, "c")
+    w3_empty = { ..advance_wave(advance_wave(c0)), segs: [], queen_hp: 0, bullet: gone }
+    w4 = tick(w3_empty)
+    w6 = advance_wave(advance_wave(w4))
+    w4.phase == "in_progress" and w4.wave == 4 and w4.queen_hp == 0 and
+    Str.contains(w4.event_msg, "OVERCLOCK") and !List.is_empty(w4.segs) and
+    w6.wave == 6 and w6.queen_hp == 4 and Str.contains(w6.event_msg, "OVERCLOCK QUEEN BOSS")
 }

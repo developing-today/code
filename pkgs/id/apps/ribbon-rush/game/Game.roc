@@ -299,7 +299,11 @@ update = |m, _pid, raw_key| {
             escalated = if next_diff > m.difficulty { "skill escalated to ${level_name(next_diff)}" } else { "still on Hard" }
             { ..init_stage(m.seed, next_diff, 1, 1, 0), notice: "New run, ${escalated} - Stage 1: Garden Grid. Steer to start the clock.", cues: ["start"] }
         } else if key == "n" or key == "next" {
-            reject(m, "Final stage clear - no next stage. enter starts a new run, r replays Stage 3.")
+            next_diff = clamp(m.difficulty + 1, 1, 3)
+            next_lives = clamp(m.lives + 1, 2, 3)
+            carry_bonus = score(m) + 500
+            next_m = init_stage(m.seed + 1, next_diff, 1, next_lives, carry_bonus)
+            { ..next_m, notice: "Endless loop! Stage 1: ${stage_name(1)} (${level_name(next_diff)}) - score carried (+500 loop bonus), +1 life. Steer to start.", cues: ["start"] }
         } else {
             reject(m, "Stage clear - press n for the next stage or r to replay this one.")
         }
@@ -1395,7 +1399,7 @@ buttons = |m|
     } else if m.phase == "won" and m.stage < max_stage {
         "Buttons: n next enter space r reset h ? help"
     } else if m.phase == "won" {
-        "Buttons: enter space r reset h ? help"
+        "Buttons: n next enter space r reset h ? help"
     } else if m.phase == "lost" {
         "Buttons: enter space r reset v skill h ? help"
     } else {
@@ -1411,7 +1415,7 @@ goal_line = |m|
     if m.phase == "won" and m.stage < max_stage {
         "GOAL: Stage ${m.stage.to_str()}/3 clear (grade ${grade(m)}) - press n for Stage ${(m.stage + 1).to_str()}; clear all 3 stages to win the run."
     } else if m.phase == "won" {
-        "GOAL: Complete - all 3 stages clear (grade ${grade(m)}, ${score(m).to_str()} pts). enter starts a new run at escalated skill."
+        "GOAL: Complete - all 3 stages clear (grade ${grade(m)}, ${score(m).to_str()} pts). n loops endlessly (+500 bonus), enter starts fresh at escalated skill."
     } else if m.phase == "lost" {
         "GOAL: Eat ${fruit_target(m.stage).to_str()} fruits (*) on Stage ${m.stage.to_str()}/3 - run ended at ${m.fruit.to_str()}/${fruit_target(m.stage).to_str()} (grade ${grade(m)}). enter retries shielded; v re-picks skill."
     } else {
@@ -1745,9 +1749,11 @@ expect {
     pre = { ..init_stage(0, 2, 3, 3, 1946), pos: 61, tail: [63, 62], fruit: 6, turns: 40, heading_dir: "a", stalker: 86, invuln: 0 }
     won = update(pre, 1, "w")
     again = update(won, 1, "enter")
+    looped = update(won, 1, "n")
     won.phase == "won" and won.fruit == 7 and score(won) == 2831 and grade(won) == "S"
-    and Str.contains(view(won), "GRAND VICTORY") and Str.contains(view(won), "Buttons: enter space r reset h ? help")
-    and Str.contains(update(won, 1, "n").notice, "ERROR: Final stage clear")
+    and Str.contains(view(won), "GRAND VICTORY") and Str.contains(view(won), "Buttons: n next enter space r reset h ? help")
+    and looped.stage == 1 and looped.difficulty == 3 and looped.bonus_pts == 3331
+    and Str.contains(looped.notice, "Endless loop!")
     and again.stage == 1 and again.difficulty == 3 and again.turns == 0 and again.bonus_pts == 0
     and Str.contains(again.notice, "skill escalated to Hard")
 }

@@ -193,7 +193,8 @@ gap = |m, beat| {
 swarm : Model, U64 -> U64
 swarm = |m, beat| {
     base = 1 + beat / 160
-    if tier_pos(m) >= 2 { base + 1 } else if tier_neg(m) >= 2 and base > 1 { base - 1 } else { base }
+    raw = if tier_pos(m) >= 2 { base + 1 } else if tier_neg(m) >= 2 and base > 1 { base - 1 } else { base }
+    if raw > 8 { 8 } else { raw }
 }
 
 ## Draw one monster at an edge cell; none lands on the player.
@@ -360,7 +361,12 @@ tick = |m| {
         { ..fought, phase: "lost", event: "The horde overran you." }
     } else {
         leveled = if fought.xp >= need { draw_offer({ ..fought, xp: fought.xp - need, level: fought.level + 1, event: "Level up!" }) } else { fought }
-        if beat >= goal { { ..leveled, phase: "won", event: "You outlasted the horde!" } } else { leveled }
+        if beat >= goal and beat % goal == 0 and List.is_empty(leveled.offer) {
+            cycle = beat / goal + 1
+            { ..leveled, event: "MILESTONE! Beat ${beat.to_str()} outlasted - Horde Overclock C${cycle.to_str()}!" }
+        } else {
+            leveled
+        }
     }
 }
 
@@ -445,7 +451,7 @@ restart = |m| carry(m.seed, hints_used(m), tier(m))
 
 advance : Model -> Model
 advance = |m| {
-    shift = if m.phase == "won" { 1 } else if m.beat >= 60 { -1 } else { 0 }
+    shift = if m.phase == "won" or m.beat >= goal { 1 } else if m.beat >= 60 { -1 } else { 0 }
     raw = tier(m) + shift
     clamped = if raw > 3 { 3 } else if raw < -2 { -2 } else { raw }
     carry(m.seed + 1, hints_used(m), clamped)
@@ -477,7 +483,7 @@ update = |m, _pid, raw| {
     key = canon(raw)
     if key == "reset" { restart(m) }
     else if key == "help" { { ..m, event: "NOTICE: GOAL survive ${goal.to_str()} beats. w/a/s/d walk, x stop, p pause, 1/2/3 take an upgrade, hint costs ${hint_price.to_str()} score debt (cap ${debt_cap.to_str()}, kept on reset), quit forfeits, reset restarts this seed." } }
-    else if key == "next" and m.phase != "in_progress" { advance(m) }
+    else if key == "next" and (m.phase != "in_progress" or m.beat >= goal) { advance(m) }
     else if key == "next" { err(m, "next is only after the run ends; reset restarts this seed.") }
     else if m.phase != "in_progress" { err(m, "run over; type next for a new seed or reset to retry this seed.") }
     else if key == "hint" { hint(m) }
@@ -521,7 +527,9 @@ offer_line = |m| Str.join_with(List.map_with_index(m.offer, |name, i| "${(i + 1)
 ## bonus for escalated runs, minus hint debt (never below zero).
 points : Model -> U64
 points = |m| {
-    gross = m.kills * 10 + m.beat + (if m.phase == "won" { 500 + m.hp * 20 } else { 0 }) + tier_pos(m) * 250
+    milestones = (m.beat / goal) * 500
+    hp_bonus = if m.phase == "won" or m.beat >= goal { m.hp * 20 } else { 0 }
+    gross = m.kills * 10 + m.beat + milestones + hp_bonus + tier_pos(m) * 250
     if gross > debt(m) { gross - debt(m) } else { 0 }
 }
 
@@ -553,6 +561,7 @@ notice = |m|
     else if m.phase == "lost" and m.event == "Out of moves." { "GAME OVER - out of moves. Grade ${grade(m)}, score ${points(m).to_str()}. next or reset." }
     else if m.phase == "lost" and m.event == "Forfeited." { "GAME OVER - forfeited. Grade ${grade(m)}, score ${points(m).to_str()}. next or reset." }
     else if m.phase == "lost" { "GAME OVER - the horde overran you. Grade ${grade(m)}, score ${points(m).to_str()}. next or reset." }
+    else if Str.starts_with(m.event, "MILESTONE") { m.event }
     else if Str.starts_with(m.event, "HINT") { m.event }
     else if Str.starts_with(m.event, "NOTICE: GOAL") { m.event }
     else if paused(m) { "PAUSED. p resumes." }
@@ -650,9 +659,9 @@ foe = |x, y, hp, kind| { x, y, hp, kind }
 
 expect {
     out = play(init(5), route_five)
-    out.phase == "won" and out.beat == 480 and out.hp == 7 and out.level == 15 and out.kills == 449
+    out.phase == "in_progress" and out.beat == 480 and out.hp == 7 and out.level == 15 and out.kills == 449
     and out.wand == 5 and out.whip == 5 and out.garlic == 5 and out.magnet == 2
-    and restore(snapshot(out)) == out and Str.contains(view(out), "you outlasted the horde")
+    and restore(snapshot(out)) == out and Str.contains(view(out), "MILESTONE! Beat 480 outlasted")
 }
 expect {
     idle = play(init(0), idle_zero)
@@ -706,12 +715,14 @@ expect {
 
 expect {
     out = play(init(5), route_five)
-    update(out, 1, "d").phase == "won" and update(out, 1, "d").path == out.path and Str.contains(view(update(out, 1, "d")), "ERROR") and update(out, 1, "reset") == init(5) and Str.contains(view(out), "YOU WIN") and Str.contains(view(out), "Grade S")
+    after = update(out, 1, "d")
+    after.phase == "in_progress" and after.beat == 480 and update(out, 1, "reset") == init(5) and
+    Str.contains(view(out), "MILESTONE") and grade(out) == "S"
 }
 expect restore(snapshot(play(init(7), "dd.w..x."))) == play(init(7), "dd.w..x.")
 expect restore("${snapshot(play(init(0), "d."))}z") == init(0)
 expect restore("HS1") == init(0) and restore("HS100d.") == init(0) and restore("bad") == init(0) and restore("HS199") == init(89)
-expect Str.contains(records(play(init(5), route_five)), "\"outcome\":\"won\"") and Str.contains(records(init(0)), "\"board\":[\"")
+expect Str.contains(records(play(init(5), route_five)), "\"outcome\":\"in_progress\"") and Str.contains(records(init(0)), "\"board\":[\"")
 expect Str.contains(wants(play(init(0), "d")), "time.tick:250") and !Str.contains(wants(init(0)), "time.tick")
 
 expect update(init(0), 1, "\u(1b)[C") == update(init(0), 1, "d") and update(init(0), 1, " ") == update(init(0), 1, "x")
@@ -725,11 +736,11 @@ expect {
 }
 
 # Arcade pass: button-label-only routes (w/a/s/d/x/1/2/3; dots are host beats)
-# win and lose to completion; invalid input errors with zero game change.
+# survive endlessly past beat 480 or lose to completion; invalid input errors with zero game change.
 expect {
     out = play(init(5), route_five)
     idle = play(init(0), idle_zero)
-    out.phase == "won" and idle.phase == "lost"
+    out.phase == "in_progress" and out.beat == 480 and idle.phase == "lost"
     and Str.contains(records(out), "\"grade\":\"S\"") and Str.contains(records(idle), "\"grade\":\"F\"")
 }
 expect {

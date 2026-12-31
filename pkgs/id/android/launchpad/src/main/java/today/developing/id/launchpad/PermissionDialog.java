@@ -130,6 +130,22 @@ final class PermissionDialog implements AutoCloseable {
             text(box, ask.title, true);
             if (ask.currency != null) text(box, ask.currency.terms, false);
             if (ask.warning) text(box, "This exceeds the app’s declared permissions.", true);
+            String termKey = ask.title.startsWith("Direct terminal access")
+                    ? "terminal.direct"
+                    : ask.title.startsWith("Use sandboxed terminal commands")
+                            ? "terminal.sandboxed"
+                            : "";
+            String termWarn = PermissionSheet.terminalWarning(termKey);
+            if (!termWarn.isEmpty()) {
+                TextView warnView = text(box, termWarn, true);
+                warnView.setPadding(32, 16, 32, 16);
+                if ("terminal.direct".equals(termKey)) {
+                    warnView.setBackgroundColor(0x28D9534F);
+                    warnView.setTextColor(0xFFB71C1C);
+                } else {
+                    warnView.setBackgroundColor(0x14888888);
+                }
+            }
             text(box, "Up to " + ask.maxUses + " uses, until " + new Date(ask.expires), false);
             if (!ask.reason.isEmpty() || !ask.context.isEmpty()) {
                 text(box, "The app says", true);

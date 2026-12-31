@@ -8,11 +8,12 @@ use std::path::Path;
 
 use super::{
     GeminiLowerOutput, GopherLowerOptions, SemanticDoc, SemanticDocNode, attr, attr_non_empty,
-    attr_or, flatten_raw_multiline, flatten_text, has_interactive_child, is_dialog_open,
-    is_tab_active, is_truthy, parse_table_caps, resolve_menu_item_label, resolve_pref_meta,
-    resolve_tab_label, sanitize_gemini_base_route, sanitize_gemini_url,
-    sanitize_gemtext_plain_line, sanitize_gemtext_pre_line, sanitize_gopher_field,
-    sanitize_route_segment, sanitize_url, sort_table_rows, strip_ansi_and_ctrl,
+    attr_or, composite, composite_line, flatten_raw_multiline, flatten_text,
+    has_interactive_child, is_dialog_open, is_tab_active, is_truthy, parse_table_caps,
+    resolve_menu_item_label, resolve_pref_meta, resolve_tab_label, sanitize_gemini_base_route,
+    sanitize_gemini_url, sanitize_gemtext_plain_line, sanitize_gemtext_pre_line,
+    sanitize_gopher_field, sanitize_route_segment, sanitize_url, sort_table_rows,
+    strip_ansi_and_ctrl,
 };
 
 // ---------------------------------------------------------------------------
@@ -52,7 +53,8 @@ pub fn lower_semantic_gopher(doc: &SemanticDoc, opts: &GopherLowerOptions) -> St
     if !doc.title.trim().is_empty() {
         push_gopher_info(&mut out, &doc.title);
     }
-    lower_gopher_node(&doc.root, &base_selector, &host, port, &mut out);
+    let root = crate::semantic_v2::degrade_cow(&doc.root, crate::semantic_v2::Charset::Ascii);
+    lower_gopher_node_inner(&root, opts, &base_selector, &host, port, &mut out);
     for act in &doc.actions {
         let sel = format!(
             "{base_selector}/action/{}",
@@ -64,9 +66,21 @@ pub fn lower_semantic_gopher(doc: &SemanticDoc, opts: &GopherLowerOptions) -> St
     out
 }
 
+pub(super) fn lower_gopher_node(
+    node: &SemanticDocNode,
+    opts: &GopherLowerOptions,
+    host: &str,
+    port: u16,
+    out: &mut String,
+) {
+    let base_selector = sanitize_gopher_field(opts.base_selector.trim_end_matches('/'));
+    lower_gopher_node_inner(node, opts, &base_selector, host, port, out);
+}
+
 fn lower_gopher_children(
     text: Option<&str>,
     children: &[SemanticDocNode],
+    opts: &GopherLowerOptions,
     base_selector: &str,
     host: &str,
     port: u16,
@@ -79,12 +93,13 @@ fn lower_gopher_children(
         }
     }
     for child in children {
-        lower_gopher_node(child, base_selector, host, port, out);
+        lower_gopher_node_inner(child, opts, base_selector, host, port, out);
     }
 }
 
-fn lower_gopher_node(
+fn lower_gopher_node_inner(
     node: &SemanticDocNode,
+    opts: &GopherLowerOptions,
     base_selector: &str,
     host: &str,
     port: u16,
@@ -107,13 +122,13 @@ fn lower_gopher_node(
                 if let Some(title) = attr_non_empty(attrs, "title") {
                     push_gopher_info(out, &format!("=== {} ===", sanitize_gopher_field(title)));
                 }
-                lower_gopher_children(text.as_deref(), children, base_selector, host, port, out);
+                lower_gopher_children(text.as_deref(), children, opts, base_selector, host, port, out);
             }
             "nav" => {
                 let title =
                     sanitize_gopher_field(attr_non_empty(attrs, "title").unwrap_or("Navigation"));
                 push_gopher_info(out, &format!("=== {title} ==="));
-                lower_gopher_children(text.as_deref(), children, base_selector, host, port, out);
+                lower_gopher_children(text.as_deref(), children, opts, base_selector, host, port, out);
             }
             "heading" => {
                 let mut t = String::new();
@@ -124,7 +139,7 @@ fn lower_gopher_node(
                 }
             }
             "list" | "split" => {
-                lower_gopher_children(text.as_deref(), children, base_selector, host, port, out);
+                lower_gopher_children(text.as_deref(), children, opts, base_selector, host, port, out);
             }
             "item" => {
                 if has_interactive_child(children) {
@@ -135,7 +150,7 @@ fn lower_gopher_node(
                         }
                     }
                     for child in children {
-                        lower_gopher_node(child, base_selector, host, port, out);
+                        lower_gopher_node_inner(child, opts, base_selector, host, port, out);
                     }
                 } else {
                     let mut t = String::new();
@@ -155,7 +170,7 @@ fn lower_gopher_node(
                     );
                 }
                 for child in sort_table_rows(children, table_caps.default_sort.as_deref()) {
-                    lower_gopher_node(child, base_selector, host, port, out);
+                    lower_gopher_node_inner(child, opts, base_selector, host, port, out);
                 }
             }
             "row" => {
@@ -225,7 +240,7 @@ fn lower_gopher_node(
                     _ => format!("{base_selector}/input"),
                 };
                 push_gopher_entry(out, '7', title, &selector, host, port);
-                lower_gopher_children(text.as_deref(), children, base_selector, host, port, out);
+                lower_gopher_children(text.as_deref(), children, opts, base_selector, host, port, out);
             }
             "field" => {
                 let name = attr(attrs, "name")
@@ -248,6 +263,18 @@ fn lower_gopher_node(
                     push_gopher_entry(out, '1', label, &sel, host, port);
                 }
             }
+            composite_kind if composite::COMPOSITE_KINDS.contains(&composite_kind) => {
+                composite_line::lower_gopher_composite(
+                    composite_kind,
+                    attrs,
+                    text.as_deref(),
+                    children,
+                    opts,
+                    host,
+                    port,
+                    out,
+                );
+            }
             "dialog" => {
                 if !is_dialog_open(attrs) {
                     return;
@@ -255,7 +282,7 @@ fn lower_gopher_node(
                 let title =
                     sanitize_gopher_field(attr_non_empty(attrs, "title").unwrap_or("Dialog"));
                 push_gopher_info(out, &format!("=== [Dialog] {title} ==="));
-                lower_gopher_children(text.as_deref(), children, base_selector, host, port, out);
+                lower_gopher_children(text.as_deref(), children, opts, base_selector, host, port, out);
             }
             "menu" | "toolbar" | "sidebar" | "tabs" | "master-detail" | "settings" => {
                 let (tag, default) = match kind.as_str() {
@@ -269,7 +296,7 @@ fn lower_gopher_node(
                 let title =
                     sanitize_gopher_field(attr_non_empty(attrs, "title").unwrap_or(default));
                 push_gopher_info(out, &format!("=== [{tag}] {title} ==="));
-                lower_gopher_children(text.as_deref(), children, base_selector, host, port, out);
+                lower_gopher_children(text.as_deref(), children, opts, base_selector, host, port, out);
             }
             "menu-item" => {
                 let label = resolve_menu_item_label(attrs, text.as_deref());
@@ -299,7 +326,7 @@ fn lower_gopher_node(
                     push_gopher_entry(out, '1', &display, &sel, host, port);
                 }
                 for child in children {
-                    lower_gopher_node(child, base_selector, host, port, out);
+                    lower_gopher_node_inner(child, opts, base_selector, host, port, out);
                 }
             }
             "detail" => {
@@ -308,7 +335,7 @@ fn lower_gopher_node(
                 } else {
                     push_gopher_info(out, "[Detail]");
                 }
-                lower_gopher_children(text.as_deref(), children, base_selector, host, port, out);
+                lower_gopher_children(text.as_deref(), children, opts, base_selector, host, port, out);
             }
             "preference" => {
                 let (name, raw_label, raw_kind, raw_val) = resolve_pref_meta(attrs);
@@ -355,6 +382,7 @@ fn lower_gopher_node(
                     lower_gopher_children(
                         text.as_deref(),
                         children,
+                        opts,
                         base_selector,
                         host,
                         port,
@@ -416,7 +444,7 @@ fn lower_gopher_node(
                         &format!("[{clean_kind}] {}", sanitize_gopher_field(title)),
                     );
                 }
-                lower_gopher_children(text.as_deref(), children, base_selector, host, port, out);
+                lower_gopher_children(text.as_deref(), children, opts, base_selector, host, port, out);
             }
         },
     }
@@ -438,7 +466,8 @@ pub fn lower_semantic_gemini(doc: &SemanticDoc, base_route: &str) -> GeminiLower
         let _ = writeln!(body, "# {}", strip_ansi_and_ctrl(&doc.title));
         body.push('\n');
     }
-    lower_gemini_node(&doc.root, &clean_base, &mut body, &mut input_prompts);
+    let root = crate::semantic_v2::degrade_cow(&doc.root, crate::semantic_v2::Charset::Unicode);
+    lower_gemini_node(&root, &clean_base, &mut body, &mut input_prompts);
     for act in &doc.actions {
         let route = format!(
             "{clean_base}/action/{}",
@@ -470,7 +499,7 @@ fn lower_gemini_children(
     }
 }
 
-fn lower_gemini_node(
+pub(super) fn lower_gemini_node(
     node: &SemanticDocNode,
     clean_base: &str,
     body: &mut String,
@@ -623,6 +652,17 @@ fn lower_gemini_node(
                         sanitize_route_segment(action)
                     );
                 }
+            }
+            composite_kind if composite::COMPOSITE_KINDS.contains(&composite_kind) => {
+                composite_line::lower_gemini_composite(
+                    composite_kind,
+                    attrs,
+                    text.as_deref(),
+                    children,
+                    clean_base,
+                    body,
+                    prompts,
+                );
             }
             "dialog" => {
                 if !is_dialog_open(attrs) {

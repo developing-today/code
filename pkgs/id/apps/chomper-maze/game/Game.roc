@@ -619,13 +619,14 @@ apply_move = |m, dir|
                             { ..m, attempt_frames: append_frame(m.attempt_frames, frame) },
                             Cleared,
                         )
-                        is_final = m.stage >= stage_count
-                        next_phase = if is_final { "won" } else { "stage_clear" }
+                        is_loop_clear = m.stage % stage_count == 0
+                        next_loop = m.stage / stage_count + 1
+                        next_phase = "stage_clear"
                         notice =
-                            if is_final and m.practice {
-                                "Practice victory! Cleared stage ${U64.to_str(m.stage)} (+${U64.to_str(bonus)} bonus); grade capped at C. Reset for a ranked run."
-                            } else if is_final {
-                                "Victory! Cleared all ${U64.to_str(stage_count)} stages (+${U64.to_str(bonus)} bonus). Grade ${grade_of({ ..m, banked_score: new_banked, phase: "won" })}."
+                            if is_loop_clear and m.practice {
+                                "Practice loop clear! Cleared stage ${U64.to_str(m.stage)} (+${U64.to_str(bonus)} bonus); grade capped at C. Next for Loop ${U64.to_str(next_loop)} or reset for ranked."
+                            } else if is_loop_clear {
+                                "Loop clear! Cleared stage ${U64.to_str(m.stage)} (+${U64.to_str(bonus)} bonus). Grade ${grade_of({ ..m, banked_score: new_banked, phase: "stage_clear" })}. Next for endless Loop ${U64.to_str(next_loop)}!"
                             } else {
                                 "Stage ${U64.to_str(m.stage)} cleared! +${U64.to_str(bonus)} bonus. Heat ${U64.to_str(heat_next)}: stakes up, lives carry over. Enter next."
                             }
@@ -748,7 +749,7 @@ load_fresh_stage = |m, stage_num, cause, hist_tok, notice, reset_turns, banked, 
 
 advance_stage : Model -> Model
 advance_stage = |m|
-    if m.phase != "stage_clear" or m.stage >= stage_count {
+    if m.phase != "stage_clear" {
         reject(
             m,
             "x",
@@ -764,6 +765,7 @@ advance_stage = |m|
         next_stage = m.stage + 1
         ms = load_maze(m.seed, next_stage)
         def = stage_def(m.seed, next_stage)
+        loop_tag = if next_stage > stage_count { " [Loop ${U64.to_str((next_stage - 1) / stage_count + 1)}]" } else { "" }
         {
             ..m,
             stage: next_stage,
@@ -771,7 +773,7 @@ advance_stage = |m|
             lives: m.lives,
             grace: 0,
             phase: "playing",
-            notice: "Stage ${U64.to_str(next_stage)}: ${def.name}. Go! Heat ${U64.to_str(m.heat)}; lives carry over (no refill).",
+            notice: "Stage ${U64.to_str(next_stage)}${loop_tag}: ${def.name}. Go! Heat ${U64.to_str(m.heat)}; lives carry over (no refill).",
             inspect: "",
             history: "${m.history}X",
             maze: ms,
@@ -1507,15 +1509,17 @@ expect {
         s2.attempt_open and s2.attempt_tick == 0 and List.len(s2.timeline.attempts) == 1
 }
 
-# 17. Oracle: clearing the final stage (Stage 5) enters "won" phase and awards final bonus.
+# 17. Oracle: clearing stage 5 enters "stage_clear", awards bonus, and next continues into endless Loop 2 (stage 6).
 expect {
     base = update(init(0), 1, "stage 5")
     cleared_tiles = List.map_with_index(base.maze.tiles, |t, i| if i == 24 { 46 } else if t == 46 or t == 111 { 32 } else { t })
     near_win = { ..base, maze: { ..base.maze, tiles: cleared_tiles } }
-    victory = apply_move(near_win, Maze.Direction.East)
-    victory.stage == 5 and victory.phase == "won" and victory.banked_score == 310 and
-        total_score(victory) == 310 and Str.contains(update(victory, 1, "next").notice, "Already won") and
-        Str.contains(view(victory), "Buttons: [retry] [reset]")
+    cleared5 = apply_move(near_win, Maze.Direction.East)
+    stage6 = update(cleared5, 1, "next")
+    cleared5.stage == 5 and cleared5.phase == "stage_clear" and cleared5.banked_score == 310 and
+        total_score(cleared5) == 310 and stage6.stage == 6 and stage6.phase == "playing" and
+        Str.contains(stage6.notice, "Loop 2") and
+        Str.contains(view(cleared5), "Buttons: [next] [retry] [reset]")
 }
 
 # 18. Oracle: "retry" commits active attempt with cause "retry", resets stage lives/pellets, preserves best_score and timeline.
@@ -1702,11 +1706,13 @@ expect {
         total_score(retried) == 110 and retried.lives == 3
 }
 
-# 35. Oracle: a full legitimate seed-0 run clears all five stages to "won" with no lives lost.
+# 35. Oracle: a full legitimate seed-0 run clears all five stages to "stage_clear" with no lives lost, unlocking endless Loop 2.
 expect {
     m = run_cmds(init(0), win_cmds)
-    m.phase == "won" and m.stage == 5 and m.lives == 3 and m.heat == 5 and !m.practice and total_score(m) >= 1200 and
-        Str.contains(view(m), "Grade:") and Str.contains(view(m), "Buttons: [retry] [reset]")
+    m6 = update(m, 1, "next")
+    m.phase == "stage_clear" and m.stage == 5 and m.lives == 3 and m.heat == 5 and !m.practice and total_score(m) >= 1200 and
+        m6.stage == 6 and m6.phase == "playing" and Str.contains(m6.notice, "Loop 2") and
+        Str.contains(view(m), "Grade:") and Str.contains(view(m), "Buttons: [next] [retry] [reset]")
 }
 
 # 36. Oracle: losing to completion, then reset starts a ranked run but assist
@@ -1729,20 +1735,23 @@ expect {
         same_model(restore("CM1:0:N"), init(0))
 }
 
-# 38. Closure: WIN completion is terminal -- moves/hint/next are ERRORs with
-# zero gameplay change, retry is a paid continue, reset keeps assist debt.
+# 38. Closure: stage 5 clear stays stage_clear so next enters endless Loop 2;
+# legacy "won" snapshots remain terminal with ERROR guards and paid continue.
 expect {
-    won = run_cmds(init(0), win_cmds)
+    cleared5 = run_cmds(init(0), win_cmds)
+    won = { ..cleared5, phase: "won" }
     move_err = update(won, 1, "d")
     hint_err = update(won, 1, "hint")
     next_err = update(won, 1, "next")
     continued = update(won, 1, "retry")
-    won.phase == "won" and move_err.phase == "won" and move_err.turns == won.turns and
+    stage6 = update(cleared5, 1, "next")
+    cleared5.phase == "stage_clear" and stage6.phase == "playing" and stage6.stage == 6 and
+        won.phase == "won" and move_err.phase == "won" and move_err.turns == won.turns and
         Str.contains(move_err.notice, "ERROR:") and Str.contains(hint_err.notice, "ERROR:") and
         Str.contains(next_err.notice, "ERROR:") and total_score(move_err) == total_score(won) and
         continued.phase == "playing" and continued.stage == 5 and continued.continues == 1 and
         continued.penalty == won.penalty + 50 and
-        same_model(restore(snapshot(won)), won)
+        same_model(restore(snapshot(cleared5)), cleared5)
 }
 
 # 39. Closure: LOSE completion is terminal -- grade F, moves/hint/next are
@@ -1802,8 +1811,8 @@ expect {
     fin42 = apply_move(rich42, Maze.Direction.East)
     debt42.hints_used == 1 and debt42.penalty == 25 and
         same_model(restore(snapshot(debt42)), debt42) and
-        fin42.phase == "won" and fin42.practice and grade_of(fin42) == "C" and
-        Str.contains(fin42.notice, "Practice victory")
+        fin42.phase == "stage_clear" and fin42.practice and grade_of(fin42) == "C" and
+        Str.contains(fin42.notice, "Practice loop clear")
 }
 
 # 43. Closure: win escalates (heat up, hint cost up, lives do not refill on

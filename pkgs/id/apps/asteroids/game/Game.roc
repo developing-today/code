@@ -709,7 +709,7 @@ spawn_wave = |wave, rng_in| spawn_wave_tier(wave, 0, rng_in)
 
 spawn_wave_tier : U64, I64, U64 -> { list : List(Asteroid), rng : U64 }
 spawn_wave_tier = |wave, tier, rng_in| {
-    base_count = if wave >= 5 { 6 } else { wave + 1 }
+    base_count = if wave >= 5 { RocNum.min_u64(6 + (wave - 5), 12) } else { wave + 1 }
     count =
         if tier > 0 {
             base_count + RocNum.min_u64(tier.to_u64_wrap(), 2)
@@ -723,7 +723,8 @@ spawn_wave_tier = |wave, tier, rng_in| {
         r2 = Rng.step(r1)
         side : I64
         side = if i % 2 == 0 { 1 } else { -1 }
-        boost = ((wave - 1) * 3).to_i64_wrap() + tier * 2
+        raw_boost = ((wave - 1) * 3).to_i64_wrap() + tier * 2
+        boost = if raw_boost > 42 { 42 } else { raw_boost }
         mag_x = 8 + boost + (r1 % 14).to_i64_wrap()
         mag_y = 6 + boost + (r2 % 10).to_i64_wrap()
         a = {
@@ -894,45 +895,36 @@ tick = |model|
         }
         if List.is_empty(moved) {
             wave = model.wave + 1
-            wave_bonus = if model.wave >= 2 { model.wave * 100 } else { 0 }
+            milestone = model.wave % final_wave == 0
+            wave_bonus = (if model.wave >= 2 { model.wave * 100 } else { 0 }) + (if model.wave > final_wave and milestone { 500 } else { 0 })
             pay2 = RocNum.min_u64(next.debt, wave_bonus)
             bonus_score = next.score + wave_bonus - pay2
             bonus_debt = next.debt - pay2
             bonus_lives = award_extra_lives(bonus_score, next.lives, next.next_extra_life)
             bonus_text = if wave_bonus > 0 { " +${wave_bonus.to_str()} bonus" } else { "" }
-            if model.wave >= final_wave {
-                won_model = {
-                    ..next,
-                    score: bonus_score,
-                    debt: bonus_debt,
-                    lives: bonus_lives.lives,
-                    next_extra_life: bonus_lives.next_extra_life,
-                    asteroids: [],
-                    shots: [],
-                    ufo: inactive_ufo,
-                    ufo_shots: [],
-                    phase: "won",
-                    paused: Bool.False,
-                    notice: "",
+            field_spawn = spawn_wave_tier(wave, model.tier, ufo_step.rng)
+            wave_label =
+                if wave > final_wave {
+                    cycle = (wave - 1) / final_wave + 1
+                    "Wave ${wave.to_str()} (OVERCLOCK C${cycle.to_str()})"
+                } else {
+                    "Wave ${wave.to_str()}/${final_wave.to_str()}"
                 }
-                { ..won_model, notice: "YOU WIN! Grade ${grade_of(won_model)}, wave ${final_wave.to_str()} cleared, score ${bonus_score.to_str()}. [next] harder or [restart]." }
-            } else {
-                field_spawn = spawn_wave_tier(wave, model.tier, ufo_step.rng)
-                {
-                    ..next,
-                    wave: wave,
-                    score: bonus_score,
-                    debt: bonus_debt,
-                    lives: bonus_lives.lives,
-                    next_extra_life: bonus_lives.next_extra_life,
-                    asteroids: field_spawn.list,
-                    rng: field_spawn.rng,
-                    shots: [],
-                    ufo_shots: [],
-                    invuln: 60,
-                    jumps: jumps_for(model.tier),
-                    notice: "Wave ${model.wave.to_str()} cleared${bonus_text}! Wave ${wave.to_str()}/${final_wave.to_str()}: ${List.len(field_spawn.list).to_str()} rocks, faster. Jumps refilled.",
-                }
+            milestone_text = if milestone { " Milestone!" } else { "" }
+            {
+                ..next,
+                wave: wave,
+                score: bonus_score,
+                debt: bonus_debt,
+                lives: bonus_lives.lives,
+                next_extra_life: bonus_lives.next_extra_life,
+                asteroids: field_spawn.list,
+                rng: field_spawn.rng,
+                shots: [],
+                ufo_shots: [],
+                invuln: 60,
+                jumps: jumps_for(model.tier),
+                notice: "Wave ${model.wave.to_str()} cleared${bonus_text}!${milestone_text} ${wave_label}: ${List.len(field_spawn.list).to_str()} rocks, faster. Jumps refilled.",
             }
         } else {
             rock_hit = List.any(volley.rocks, |rock|
@@ -1495,7 +1487,7 @@ restore = |text|
                         score: sc,
                         next_extra_life: nel,
                         lives: if phase == "lost" { 0 } else if raw_lives > 9 { 9 } else if raw_lives == 0 { 1 } else { raw_lives },
-                        wave: if raw_wave == 0 { 1 } else if raw_wave > final_wave { final_wave } else { raw_wave },
+                        wave: if raw_wave == 0 { 1 } else if raw_wave > 9999 { 9999 } else { raw_wave },
                         ticks: RocNum.min_u64(u64_field(doc, "ticks", 0), 10000000),
                         paused: phase == "playing" and RocJson.get_bool_or(doc, "paused", Bool.False),
                         next_tick_assisted: RocJson.get_bool_or(doc, "next_tick_assisted", Bool.False),
@@ -1704,22 +1696,25 @@ expect {
     Str.contains(view(range_start), "ROCKS:1")
 }
 
-# WIN to completion: clear the last rock of wave 5 -> phase "won",
-# wave bonus paid, then [next] starts a fresh run and [restart] replays.
+# Endless escalation: clearing the last rock of wave 5 advances into endless
+# wave 6 (OVERCLOCK C2), pays the wave bonus, refills jumps, and round-trips.
 expect {
     final_rock = { ..target, x: 2120, size: 1 }
     finale = { ..range_start, wave: 5, jumps: 0, asteroids: [final_rock] }
-    won = tick(fire(finale))
-    won.phase == "won" and won.score == 600 and List.is_empty(won.asteroids) and
-    Str.contains(won.notice, "YOU WIN") and tick(won) == won and
-    Str.contains(view(won), "Buttons: [next] [restart] [hint] [help]") and
-    Str.contains(records(won), "\"outcome\":\"won\"") and
-    restore(snapshot(won)) == won and
-    update(won, 1, "next").seed == 778 and update(won, 1, "next").phase == "playing" and
-    update(won, 1, "next").tier == 1 and List.len(update(won, 1, "next").asteroids) == 3 and
-    grade_of(won) == "C" and Str.contains(records(won), "\"grade\":\"C\"") and
-    update(won, 1, "restart").seed == 777 and update(won, 1, "restart").debt == 50 and
-    Str.contains(update(won, 1, "fire").notice, "wave 5 cleared")
+    cleared5 = tick(fire(finale))
+    legacy_won = { ..finale, asteroids: [], shots: [], ufo: inactive_ufo, ufo_shots: [], score: 600, phase: "won", paused: Bool.False, notice: "YOU WIN!" }
+    wave10_clear = tick(fire({ ..range_start, wave: 10, jumps: 0, asteroids: [final_rock] }))
+    cleared5.phase == "playing" and cleared5.wave == 6 and cleared5.score == 600 and
+    List.len(cleared5.asteroids) == 7 and cleared5.jumps == 3 and
+    Str.contains(cleared5.notice, "Wave 5 cleared") and Str.contains(cleared5.notice, "OVERCLOCK C2") and
+    restore(snapshot(cleared5)) == cleared5 and
+    wave10_clear.phase == "playing" and wave10_clear.wave == 11 and wave10_clear.score == 1600 and
+    List.len(wave10_clear.asteroids) == 12 and Str.contains(wave10_clear.notice, "Milestone!") and
+    restore(snapshot(legacy_won)).phase == "won" and
+    update(legacy_won, 1, "next").seed == 778 and update(legacy_won, 1, "next").phase == "playing" and
+    update(legacy_won, 1, "next").tier == 1 and List.len(update(legacy_won, 1, "next").asteroids) == 3 and
+    grade_of(legacy_won) == "C" and Str.contains(records(legacy_won), "\"grade\":\"C\"") and
+    update(legacy_won, 1, "restart").seed == 777 and update(legacy_won, 1, "restart").debt == 50
 }
 
 # Wave escalation: clearing wave 4 spawns the 6-rock, faster wave 5
@@ -1892,7 +1887,7 @@ expect {
     Str.contains(snapshot(tagged_q), "\"tier\":2") and Str.contains(snapshot(tagged_q), "\"tag\"") and
     !Str.contains(snapshot(range_start), "\"tier\"") and !Str.contains(snapshot(range_start), "\"debt\"") and
     List.len(swarm_q.asteroids) == 48 and swarm_q.next_tick_assisted and
-    inconsistent_q.lives == 0 and inconsistent_q.wave == 5 and inconsistent_q.debt == 100
+    inconsistent_q.lives == 0 and inconsistent_q.wave == 99 and inconsistent_q.debt == 100
 }
 
 # Buttons swap out dead actions: no jumps -> [tick], hint cap -> [tick].

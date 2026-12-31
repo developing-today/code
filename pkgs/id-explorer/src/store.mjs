@@ -129,7 +129,7 @@ const SEED_LEGACY_GAME_GENRES = new Set([
 const SEED_FIXTURE_APP_IDS = new Set(["burrow", "colony", "cells", "orbit"]);
 const SEED_HOSTED_GAME_IDS = new Set(["driftline", "garden", "signal-loom"]);
 const SEED_RACE_TITLES = new Set([
-  "summit-circuit", "windward", "powder-gates", "skyline-roll", "driftline",
+  "summit-circuit", "windward", "powder-gates", "powerboat", "skyline-roll", "driftline",
   "comet-rally", "dockyard-dash", "lantern-karts", "slipstream-sleds",
   "gravity-slalom", "aurora-reach", "river-crossing",
 ]);
@@ -309,6 +309,7 @@ const SEED_META_FIELDS = [
 const courses = [
   ["summit-circuit","Summit Circuit","Race five drivers on mountain roads. Steer past traffic, collect energy and boost through the straights."],
   ["powder-gates","Powder Gates","Ski a timed downhill slalom. Carve between flags and tuck for speed across three courses."],
+  ["powerboat","Wake Thunder","Powered boat run. Hit ramps for air, dodge rocks, manage limited Turbo, and avoid hull-to-hull bumps."],
   ["windward","Windward","Sailboat racing through a buoy course. Trim your sail in shifting winds and beat your best time."],
   ["skyline-roll","Skyline Roll","Roll a ball along a twisting sky road, jump gaps and land cleanly on three elevated tracks."],
 ];
