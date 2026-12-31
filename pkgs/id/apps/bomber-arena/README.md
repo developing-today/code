@@ -47,3 +47,9 @@ Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game
 - **Platforms & purity:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/bomber-arena-web.wasm"`, `purity = "impure"`, `permissions = ["time.tick"]`.
 - **Source anchors:** `Game.program` (`game/Game.roc:60-70`), `wants` via `RocCap.beat_subscription` (`622-623`), `layout` (`801-802`), `records` (`804-805`), `snapshot` (`850-851`), `restore` (`853-854`), and `44` inline `expect` checks.
 - **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app bomber-arena` alongside the `roc check` and `roc test` commands above.
+## `app.toml` Manifest Drift Audit
+
+- **Audit timestamp:** `2026-12-31T07:03:16Z` / `2026-12-31T01:03:16-06:00` (base commit `add19d45c13c16ecfbf74714e78abe1a17db550d`; model: `Gemini` generic runtime name)
+- **Manifest fields verified (`tomllib.load`):** `id = "bomber-arena"`, `name = "Bomber Arena"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action", "maze"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"`, `route = "/bomber-arena"`, 3 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/bomber-arena-web.wasm"`, `purity = "impure"`, `permissions = ["time.tick"]`.
+- **Source parity (`game/Game.roc`, 986 lines; 44 inline `expect` checks at `L863-986`):** `import lib.RocCap` (`L1`), `wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress" and !(paused(m)), 250)` (`L622-623`, tested at `L893`, `L899`, `L934`), `records` (`L804-805`), and `program/main.roc`, `web/main.roc`, and `stdio/main.roc` match declared entrypoints.
+- **Discrepancies:** None (0 code-level drift).

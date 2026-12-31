@@ -51,6 +51,7 @@ label.check-card:hover{border-color:var(--accent)}
 .tool-card{border:1px solid var(--line);border-radius:8px;padding:.7rem .8rem;background:var(--bg);margin-bottom:.55rem}
 .tool-fields{margin-top:.55rem;padding-top:.55rem;border-top:1px dashed var(--line)}
 .banner{padding:.65rem .85rem;border-radius:8px;border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);margin-bottom:.85rem}
+.warn-banner{padding:.5rem .7rem;border-radius:8px;border:1px solid var(--warn);background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn);margin:.35rem 0 0;font-size:.86rem}
 .review-box{border:1px solid var(--line);border-radius:8px;padding:.8rem;background:var(--bg);margin:.75rem 0}
 .custom-row{display:flex;gap:.45rem;align-items:center;max-width:28rem;margin:.4rem 0}
 .custom-row input{margin:0}
@@ -120,13 +121,20 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
         <label for="preset"><strong>Quick template</strong></label>
         <select id="preset">
           <option value="">Choose a starter template...</option>
+          <option value="admin_full">Full Admin (all namespaces)</option>
           <option value="catalog">Launchpad catalog search (read-only)</option>
           <option value="branches">List branches for one repository</option>
           <option value="pulls">List pull requests for one repository</option>
           <option value="repo_read">Full repo read (branches, PRs, issues, files)</option>
           <option value="pr_write">Issues &amp; PRs (create, comment, review, merge)</option>
           <option value="queue_test">Fleet queue &amp; tests (enqueue, status, dispatch)</option>
+          <option value="cloudflare">Cloudflare API (read/write)</option>
+          <option value="turso">Turso &amp; D1 Gateway (read/write)</option>
+          <option value="atlas">Atlas Search &amp; Admin</option>
+          <option value="git_replica">Git Replica (read-only mirror)</option>
+          <option value="id_launchpad">ID &amp; Launchpad full API</option>
           <option value="id_nav">ID graph navigation (read-only)</option>
+          <option value="bridge">Laptop Bridge &amp; Desktop Commander</option>
         </select>
       </div>
     </div>
@@ -140,8 +148,8 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
     </div>
     <div id="policy-custom-pills" class="badges"></div>
 
-    <h3 style="margin-top:1rem">2. Select allowed tools &amp; parameter rules</h3>
-    <p class="quiet">Enable only the tools this client should call. Selecting a tool automatically adds its required scope.</p>
+    <h3 style="margin-top:1rem">2. Review or customize allowed tools</h3>
+    <p class="quiet">Checking a scope in Step 1 automatically enables its tools here — expand or uncheck any tool below to narrow access.</p>
     <div id="tool-builder"></div>
 
     <div class="review-box" aria-live="polite">
@@ -154,14 +162,15 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
       <label for="scopes">Scopes (comma separated)</label>
       <input id="scopes" required autocomplete="off" placeholder="fleet:read, launchpad:catalog:read">
       <label for="aliases">Tool aliases and argument policies (JSON)</label>
-      <textarea id="aliases" rows="12" maxlength="32000" required spellcheck="false"></textarea>
+      <textarea id="aliases" rows="12" maxlength="131072" required spellcheck="false"></textarea>
       <p class="quiet"><code>fixed</code> locks a value, <code>default</code> fills a missing value, <code>one_of</code> limits choices, and <code>forward</code> allows the caller to supply it. Omitted arguments are denied.</p>
     </details>
 
     <div class="grid" style="margin-top:.75rem;align-items:end">
       <div>
-        <label for="expiry" id="expiry-label"><strong>Expires in days (1–30)</strong></label>
-        <input id="expiry" type="number" min="1" max="30" value="7" required>
+        <label for="expiry" id="expiry-label"><strong>Expires in days (1–365)</strong></label>
+        <input id="expiry" type="number" min="1" max="365" value="7" required>
+        <p id="expiry-warn" class="warn-banner" role="alert" hidden>Warning: lifetimes over 30 days increase exposure if a secret leaks. You can keep a shorter lifetime and use Renew later without updating existing connections.</p>
       </div>
       <div class="row" style="padding-bottom:.6rem">
         <button type="submit" id="save" class="primary">Create client</button>
@@ -205,7 +214,7 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
     <div class="grid" style="margin-top:.65rem">
       <div>
         <label for="boot-scope"><strong>Selected scopes (space separated)</strong></label>
-        <input id="boot-scope" maxlength="200" autocomplete="off" placeholder="fleet:read fleet:queue">
+        <input id="boot-scope" maxlength="1024" autocomplete="off" placeholder="fleet:read fleet:queue">
       </div>
       <div>
         <label for="boot-repos"><strong>Repositories (optional, comma separated)</strong></label>
@@ -262,40 +271,39 @@ const bootApi = "/api/mcpx/bootstrap/mint";
 const PRIVATE_SCOPES = [
   { id: "fleet:read", desc: "Read repositories, branches, pull requests, issues, commits, files, and checks" },
   { id: "fleet:queue", desc: "Enqueue, claim, check status, and read back Fleet queue tasks" },
+  { id: "fleet:queue:admin", desc: "Cancel, release, requeue, complete, fail, note, repair, and inspect Fleet backlog/health" },
   { id: "fleet:test", desc: "Dispatch targeted tests and inspect run status, logs, and artifacts" },
   { id: "fleet:issue:write", desc: "Create, update, and comment on GitHub issues" },
   { id: "fleet:pr:write", desc: "Create, update, comment on, and review pull requests" },
   { id: "fleet:pr:merge", desc: "Merge authorized pull requests with expected_head_sha guard" },
+  { id: "fleet:secrets:meta", desc: "Inspect secret names, existence, and sync status (never raw values)" },
+  { id: "fleet:bridge", desc: "Inspect and invoke Fleet-hosted bridge targets" },
+  { id: "fleet:kv", desc: "Read, list, and write Fleet KV namespaces" },
+  { id: "fleet:decisions", desc: "List, read, and record Fleet decisions" },
+  { id: "fleet:feed", desc: "Read Fleet feed, sessions, and stamps" },
+  { id: "fleet:github:admin", desc: "Labels, releases, compare, tree, search, workflows, and rate limit" },
+  { id: "git:replica:read", desc: "Fast read-only access to the git.security.cab mirror" },
+  { id: "atlas:read", desc: "Search Atlas index via upstream MCP proxy" },
+  { id: "atlas:admin", desc: "Inspect/purge Atlas cache and retained items" },
+  { id: "cf:read", desc: "Read Cloudflare account, zones, DNS, workers, KV, R2, queues, and routes" },
+  { id: "cf:write", desc: "Update Cloudflare DNS, deploy workers, write KV, and query D1" },
+  { id: "turso:read", desc: "List/inspect Turso orgs & DBs, run read queries, and query d1-gateway" },
+  { id: "turso:write", desc: "Execute write SQL statements against Turso databases" },
   { id: "launchpad:catalog:read", desc: "Search the Launchpad app catalog" },
+  { id: "launchpad:read", desc: "Read Launchpad profile, graph, store, semantic search, and realms" },
+  { id: "launchpad:write", desc: "Write records to the Launchpad API" },
   { id: "id:nav:read", desc: "Read ID graph navigation endpoints" },
+  { id: "id:read", desc: "Inspect ID identity (whoami), profiles, and graph edges" },
+  { id: "id:write", desc: "Write ID graph edges" },
+  { id: "mcpx", desc: "Access the laptop MCPX bridge & connected Desktop Commander targets" },
 ];
-const ALL_MCPX_SCOPES = [
-  { id: "fleet:read", desc: "Read repos, branches, PRs, issues, commits, files, checks" },
-  { id: "fleet:queue", desc: "Enqueue, claim, status, and read back Fleet queue tasks" },
-  { id: "fleet:test", desc: "Dispatch tests and inspect run status, logs, and artifacts" },
-  { id: "fleet:issue:write", desc: "Create, update, and comment on GitHub issues" },
-  { id: "fleet:pr:write", desc: "Create, update, comment on, and review PRs" },
-  { id: "fleet:pr:merge", desc: "Merge authorized pull requests" },
-  { id: "launchpad:catalog:read", desc: "Search the Launchpad catalog" },
-  { id: "id:nav:read", desc: "Read ID navigation endpoints" },
-  { id: "mcpx", desc: "Access the laptop MCPX bridge" },
-];
+const ALL_MCPX_SCOPES = PRIVATE_SCOPES.map(({ id, desc }) => ({ id, desc }));
 const BOOT_PRESETS = {
-  read: ["fleet:read", "launchpad:catalog:read", "id:nav:read"],
-  standard: ["fleet:read", "fleet:queue", "fleet:test", "launchpad:catalog:read", "id:nav:read"],
+  read: ["fleet:read", "git:replica:read", "atlas:read", "launchpad:catalog:read", "id:nav:read"],
+  standard: ["fleet:read", "fleet:queue", "fleet:test", "git:replica:read", "launchpad:catalog:read", "id:nav:read"],
   pr: ["fleet:read", "fleet:issue:write", "fleet:pr:write", "fleet:pr:merge"],
   bridge: ["mcpx"],
-  all: [
-    "fleet:read",
-    "fleet:queue",
-    "fleet:test",
-    "fleet:issue:write",
-    "fleet:pr:write",
-    "fleet:pr:merge",
-    "launchpad:catalog:read",
-    "id:nav:read",
-    "mcpx",
-  ],
+  all: PRIVATE_SCOPES.map((s) => s.id),
 };
 const CATALOG_TOOLS = [
   { tool: "fleet.enrollment.status", label: "Enrollment status", scope: "fleet:read", defaultAlias: "fleet_status", kind: "generic", params: ["repo"], hasRepo: false },
@@ -313,6 +321,12 @@ const CATALOG_TOOLS = [
   { tool: "fleet.repo.commits.list", label: "List commits", scope: "fleet:read", defaultAlias: "commits_list", kind: "generic", params: ["repo", "sha", "path", "page", "per_page", "limit"], hasRepo: true },
   { tool: "fleet.repo.commits.get", label: "Get commit", scope: "fleet:read", defaultAlias: "commit_get", kind: "generic", params: ["repo", "ref"], hasRepo: true },
   { tool: "fleet.repo.file.get", label: "Read repository file", scope: "fleet:read", defaultAlias: "file_get", kind: "generic", params: ["repo", "path", "ref", "max_bytes"], hasRepo: true },
+  { tool: "fleet.repo.branch.create", label: "Create feature branch", scope: "fleet:pr:write", defaultAlias: "branch_create", kind: "generic", params: ["repo", "branch", "from_sha", "idempotency_key"], hasRepo: true },
+  { tool: "fleet.repo.file.put", label: "Push file to feature branch", scope: "fleet:pr:write", defaultAlias: "file_put", kind: "generic", params: ["repo", "path", "branch", "message", "content", "sha", "idempotency_key"], hasRepo: true },
+  { tool: "fleet.repo.commit.create", label: "Push multi-file commit to branch", scope: "fleet:pr:write", defaultAlias: "commit_create", kind: "generic", params: ["repo", "branch", "message", "files", "expected_head_sha", "idempotency_key"], hasRepo: true },
+  { tool: "fleet.repo.branch.delete", label: "Delete feature branch", scope: "fleet:pr:write", defaultAlias: "branch_delete", kind: "generic", params: ["repo", "branch", "idempotency_key"], hasRepo: true },
+  { tool: "fleet.workflow.dispatch", label: "Run GitHub workflow", scope: "fleet:test", defaultAlias: "workflow_dispatch", kind: "generic", params: ["repo", "workflow_id", "ref", "inputs", "poll_for_run_ms", "poll_interval_ms", "idempotency_key"], hasRepo: true },
+  { tool: "mcpx.bridge", label: "Laptop Bridge & Desktop Commander targets", scope: "mcpx", defaultAlias: "mcpx_bridge", kind: "generic", params: ["ns"], hasRepo: false },
   { tool: "fleet.queue.enqueue", label: "Enqueue Fleet task", scope: "fleet:queue", defaultAlias: "queue_enqueue", kind: "generic", params: ["repo", "queue", "packet", "dry_run", "platform", "metadata"], hasRepo: true },
   { tool: "fleet.queue.claim", label: "Claim Fleet task", scope: "fleet:queue", defaultAlias: "queue_claim", kind: "generic", params: ["repo", "worker", "lane", "queue", "task_id", "filter", "lease_seconds", "count"], hasRepo: true },
   { tool: "fleet.queue.status", label: "Fleet queue status", scope: "fleet:queue", defaultAlias: "queue_status", kind: "generic", params: ["repo", "queue", "task_id"], hasRepo: false },
@@ -330,11 +344,162 @@ const CATALOG_TOOLS = [
   { tool: "fleet.pr.review", label: "Submit PR review", scope: "fleet:pr:write", defaultAlias: "pr_review", kind: "generic", params: ["repo", "number", "expected_head_sha", "event", "body", "idempotency_key"], hasRepo: true },
   { tool: "fleet.pr.merge", label: "Merge pull request", scope: "fleet:pr:merge", defaultAlias: "pr_merge", kind: "generic", params: ["repo", "number", "expected_head_sha", "merge_method", "commit_title", "idempotency_key"], hasRepo: true },
   { tool: "launchpad.catalog.search", label: "Search Launchpad catalog", scope: "launchpad:catalog:read", defaultAlias: "catalog_search", kind: "catalog" },
+  { tool: "launchpad.profile.get", label: "Get Launchpad profile", scope: "launchpad:read", defaultAlias: "lp_profile_get", kind: "generic", params: ["user_id"], hasRepo: false },
+  { tool: "launchpad.graph.get", label: "Get Launchpad graph", scope: "launchpad:read", defaultAlias: "lp_graph_get", kind: "generic", params: ["user_id", "depth", "limit"], hasRepo: false },
+  { tool: "launchpad.store.list", label: "List Launchpad store items", scope: "launchpad:read", defaultAlias: "lp_store_list", kind: "generic", params: ["query", "category", "limit"], hasRepo: false },
+  { tool: "launchpad.semantic.search", label: "Launchpad semantic search", scope: "launchpad:read", defaultAlias: "lp_semantic_search", kind: "generic", params: ["query", "limit"], hasRepo: false },
+  { tool: "launchpad.realms.list", label: "List Launchpad realms", scope: "launchpad:read", defaultAlias: "lp_realms_list", kind: "generic", params: ["limit"], hasRepo: false },
+  { tool: "launchpad.record.put", label: "Write Launchpad record", scope: "launchpad:write", defaultAlias: "lp_record_put", kind: "generic", params: ["collection", "key", "value"], hasRepo: false },
   { tool: "id.nav", label: "ID graph navigation", scope: "id:nav:read", defaultAlias: "id_nav", kind: "generic", params: ["op", "id", "target", "limit", "max_depth"], hasRepo: false },
+  { tool: "id.whoami", label: "ID identity metadata (whoami)", scope: "id:read", defaultAlias: "id_whoami", kind: "generic", params: [], hasRepo: false },
+  { tool: "id.profile.get", label: "Get ID profile", scope: "id:read", defaultAlias: "id_profile_get", kind: "generic", params: ["id"], hasRepo: false },
+  { tool: "id.graph.read", label: "Read ID graph edges", scope: "id:read", defaultAlias: "id_graph_read", kind: "generic", params: ["id", "edge_type", "limit"], hasRepo: false },
+  { tool: "id.graph.write", label: "Write ID graph edge", scope: "id:write", defaultAlias: "id_graph_write", kind: "generic", params: ["from", "to", "edge_type", "metadata"], hasRepo: false },
+  { tool: "fleet.queue.cancel", label: "Cancel queue task", scope: "fleet:queue:admin", defaultAlias: "queue_cancel", kind: "generic", params: ["repo", "task_id", "reason"], hasRepo: true },
+  { tool: "fleet.queue.release", label: "Release queue task", scope: "fleet:queue:admin", defaultAlias: "queue_release", kind: "generic", params: ["repo", "task_id", "worker", "reason"], hasRepo: true },
+  { tool: "fleet.queue.requeue", label: "Requeue task", scope: "fleet:queue:admin", defaultAlias: "queue_requeue", kind: "generic", params: ["repo", "task_id", "reason"], hasRepo: true },
+  { tool: "fleet.queue.complete", label: "Complete queue task", scope: "fleet:queue:admin", defaultAlias: "queue_complete", kind: "generic", params: ["repo", "task_id", "worker", "result"], hasRepo: true },
+  { tool: "fleet.queue.fail", label: "Fail queue task", scope: "fleet:queue:admin", defaultAlias: "queue_fail", kind: "generic", params: ["repo", "task_id", "worker", "reason"], hasRepo: true },
+  { tool: "fleet.queue.note", label: "Note on queue task", scope: "fleet:queue:admin", defaultAlias: "queue_note", kind: "generic", params: ["repo", "task_id", "note", "kind"], hasRepo: true },
+  { tool: "fleet.queue.repair", label: "Repair queue", scope: "fleet:queue:admin", defaultAlias: "queue_repair", kind: "generic", params: ["repo", "dry_run"], hasRepo: true },
+  { tool: "fleet.queue.health", label: "Queue health", scope: "fleet:queue:admin", defaultAlias: "queue_health", kind: "generic", params: ["repo", "queue"], hasRepo: false },
+  { tool: "fleet.queue.backlog", label: "Queue backlog", scope: "fleet:queue:admin", defaultAlias: "queue_backlog", kind: "generic", params: ["repo", "queue", "limit", "state"], hasRepo: false },
+  { tool: "fleet.secrets.list", label: "List secret names", scope: "fleet:secrets:meta", defaultAlias: "secrets_list", kind: "generic", params: ["prefix", "limit"], hasRepo: false },
+  { tool: "fleet.secrets.exists", label: "Check secret existence", scope: "fleet:secrets:meta", defaultAlias: "secrets_exists", kind: "generic", params: ["name"], hasRepo: false },
+  { tool: "fleet.secrets.sync_status", label: "Secret sync status", scope: "fleet:secrets:meta", defaultAlias: "secrets_sync_status", kind: "generic", params: ["name"], hasRepo: false },
+  { tool: "fleet.bridge.status", label: "Fleet bridge status", scope: "fleet:bridge", defaultAlias: "fleet_bridge_status", kind: "generic", params: ["target"], hasRepo: false },
+  { tool: "fleet.bridge.call", label: "Fleet bridge call", scope: "fleet:bridge", defaultAlias: "fleet_bridge_call", kind: "generic", params: ["target", "tool", "args"], hasRepo: false },
+  { tool: "fleet.kv.get", label: "Fleet KV get", scope: "fleet:kv", defaultAlias: "kv_get", kind: "generic", params: ["namespace", "key"], hasRepo: false },
+  { tool: "fleet.kv.list", label: "Fleet KV list", scope: "fleet:kv", defaultAlias: "kv_list", kind: "generic", params: ["namespace", "prefix", "limit"], hasRepo: false },
+  { tool: "fleet.kv.put", label: "Fleet KV put", scope: "fleet:kv", defaultAlias: "kv_put", kind: "generic", params: ["namespace", "key", "value", "ttl_seconds"], hasRepo: false },
+  { tool: "fleet.decisions.list", label: "List Fleet decisions", scope: "fleet:decisions", defaultAlias: "decisions_list", kind: "generic", params: ["repo", "status", "limit"], hasRepo: false },
+  { tool: "fleet.decisions.get", label: "Get Fleet decision", scope: "fleet:decisions", defaultAlias: "decisions_get", kind: "generic", params: ["id"], hasRepo: false },
+  { tool: "fleet.decisions.record", label: "Record Fleet decision", scope: "fleet:decisions", defaultAlias: "decisions_record", kind: "generic", params: ["title", "decision", "rationale", "refs"], hasRepo: false },
+  { tool: "fleet.feed.list", label: "List Fleet feed", scope: "fleet:feed", defaultAlias: "feed_list", kind: "generic", params: ["stream", "since", "limit"], hasRepo: false },
+  { tool: "fleet.sessions.list", label: "List Fleet sessions", scope: "fleet:feed", defaultAlias: "sessions_list", kind: "generic", params: ["worker", "status", "limit"], hasRepo: false },
+  { tool: "fleet.stamps.list", label: "List Fleet stamps", scope: "fleet:feed", defaultAlias: "stamps_list", kind: "generic", params: ["repo", "limit"], hasRepo: false },
+  { tool: "fleet.github.labels.list", label: "List GitHub labels", scope: "fleet:github:admin", defaultAlias: "gh_labels_list", kind: "generic", params: ["repo", "page", "per_page"], hasRepo: true },
+  { tool: "fleet.github.labels.set", label: "Set GitHub labels", scope: "fleet:github:admin", defaultAlias: "gh_labels_set", kind: "generic", params: ["repo", "number", "labels"], hasRepo: true },
+  { tool: "fleet.github.releases.list", label: "List GitHub releases", scope: "fleet:github:admin", defaultAlias: "gh_releases_list", kind: "generic", params: ["repo", "page", "per_page"], hasRepo: true },
+  { tool: "fleet.github.compare", label: "Compare commits", scope: "fleet:github:admin", defaultAlias: "gh_compare", kind: "generic", params: ["repo", "base", "head"], hasRepo: true },
+  { tool: "fleet.github.tree", label: "List repo tree", scope: "fleet:github:admin", defaultAlias: "gh_tree", kind: "generic", params: ["repo", "ref", "path", "recursive"], hasRepo: true },
+  { tool: "fleet.github.search", label: "Search GitHub", scope: "fleet:github:admin", defaultAlias: "gh_search", kind: "generic", params: ["repo", "kind", "query", "limit"], hasRepo: false },
+  { tool: "fleet.github.workflow.runs", label: "List workflow runs", scope: "fleet:github:admin", defaultAlias: "gh_workflow_runs", kind: "generic", params: ["repo", "workflow_id", "branch", "status", "limit"], hasRepo: true },
+  { tool: "fleet.github.workflow.rerun", label: "Rerun workflow", scope: "fleet:github:admin", defaultAlias: "gh_workflow_rerun", kind: "generic", params: ["repo", "run_id"], hasRepo: true },
+  { tool: "fleet.github.workflow.cancel", label: "Cancel workflow", scope: "fleet:github:admin", defaultAlias: "gh_workflow_cancel", kind: "generic", params: ["repo", "run_id"], hasRepo: true },
+  { tool: "fleet.github.rate_limit", label: "GitHub rate limit", scope: "fleet:github:admin", defaultAlias: "gh_rate_limit", kind: "generic", params: [], hasRepo: false },
+  { tool: "git.replica.status", label: "Git replica status", scope: "git:replica:read", defaultAlias: "git_replica_status", kind: "generic", params: [], hasRepo: false },
+  { tool: "git.replica.repos.list", label: "List mirrored repos", scope: "git:replica:read", defaultAlias: "git_replica_repos", kind: "generic", params: ["limit", "page"], hasRepo: false },
+  { tool: "git.replica.refs.list", label: "List mirrored refs", scope: "git:replica:read", defaultAlias: "git_replica_refs", kind: "generic", params: ["repo", "prefix", "limit"], hasRepo: true },
+  { tool: "git.replica.pulls.list", label: "List mirrored PRs", scope: "git:replica:read", defaultAlias: "git_replica_pulls", kind: "generic", params: ["repo", "state", "limit", "page"], hasRepo: true },
+  { tool: "git.replica.pulls.get", label: "Get mirrored PR", scope: "git:replica:read", defaultAlias: "git_replica_pr_get", kind: "generic", params: ["repo", "number"], hasRepo: true },
+  { tool: "git.replica.pulls.comments", label: "Mirrored PR comments", scope: "git:replica:read", defaultAlias: "git_replica_pr_comments", kind: "generic", params: ["repo", "number", "limit"], hasRepo: true },
+  { tool: "git.replica.pulls.reviews", label: "Mirrored PR reviews", scope: "git:replica:read", defaultAlias: "git_replica_pr_reviews", kind: "generic", params: ["repo", "number", "limit"], hasRepo: true },
+  { tool: "git.replica.pulls.checks", label: "Mirrored PR checks", scope: "git:replica:read", defaultAlias: "git_replica_pr_checks", kind: "generic", params: ["repo", "number", "limit"], hasRepo: true },
+  { tool: "atlas.search", label: "Atlas Search", scope: "atlas:read", defaultAlias: "atlas_search", kind: "generic", params: ["query", "limit", "filters", "mode"], hasRepo: false },
+  { tool: "atlas.cache.inspect", label: "Inspect Atlas cache", scope: "atlas:admin", defaultAlias: "atlas_cache_inspect", kind: "generic", params: ["key", "prefix", "limit"], hasRepo: false },
+  { tool: "atlas.cache.purge", label: "Purge Atlas cache", scope: "atlas:admin", defaultAlias: "atlas_cache_purge", kind: "generic", params: ["key", "prefix"], hasRepo: false },
+  { tool: "atlas.retained.list", label: "List retained Atlas items", scope: "atlas:admin", defaultAlias: "atlas_retained_list", kind: "generic", params: ["prefix", "limit"], hasRepo: false },
+  { tool: "atlas.retained.get", label: "Get retained Atlas item", scope: "atlas:admin", defaultAlias: "atlas_retained_get", kind: "generic", params: ["id"], hasRepo: false },
+  { tool: "cf.account.get", label: "CF account info", scope: "cf:read", defaultAlias: "cf_account_get", kind: "generic", params: ["account_id"], hasRepo: false },
+  { tool: "cf.zones.list", label: "List CF zones", scope: "cf:read", defaultAlias: "cf_zones_list", kind: "generic", params: ["name", "status", "page", "per_page"], hasRepo: false },
+  { tool: "cf.dns.list", label: "List CF DNS records", scope: "cf:read", defaultAlias: "cf_dns_list", kind: "generic", params: ["zone_id", "type", "name", "page", "per_page"], hasRepo: false },
+  { tool: "cf.dns.upsert", label: "Upsert CF DNS record", scope: "cf:write", defaultAlias: "cf_dns_upsert", kind: "generic", params: ["zone_id", "record_id", "type", "name", "content", "ttl", "proxied"], hasRepo: false },
+  { tool: "cf.workers.list", label: "List CF Workers", scope: "cf:read", defaultAlias: "cf_workers_list", kind: "generic", params: ["account_id"], hasRepo: false },
+  { tool: "cf.workers.versions", label: "List Worker versions", scope: "cf:read", defaultAlias: "cf_workers_versions", kind: "generic", params: ["script_name", "limit"], hasRepo: false },
+  { tool: "cf.workers.deployments", label: "List Worker deployments", scope: "cf:read", defaultAlias: "cf_workers_deployments", kind: "generic", params: ["script_name", "limit"], hasRepo: false },
+  { tool: "cf.workers.deploy", label: "Deploy CF Worker", scope: "cf:write", defaultAlias: "cf_workers_deploy", kind: "generic", params: ["script_name", "version_id", "message"], hasRepo: false },
+  { tool: "cf.kv.list", label: "List CF KV keys", scope: "cf:read", defaultAlias: "cf_kv_list", kind: "generic", params: ["namespace_id", "prefix", "limit"], hasRepo: false },
+  { tool: "cf.kv.put", label: "Put CF KV value", scope: "cf:write", defaultAlias: "cf_kv_put", kind: "generic", params: ["namespace_id", "key", "value", "expiration_ttl"], hasRepo: false },
+  { tool: "cf.d1.query", label: "Query CF D1", scope: "cf:write", defaultAlias: "cf_d1_query", kind: "generic", params: ["database_id", "sql", "params"], hasRepo: false },
+  { tool: "cf.r2.list", label: "List CF R2 objects", scope: "cf:read", defaultAlias: "cf_r2_list", kind: "generic", params: ["bucket", "prefix", "limit"], hasRepo: false },
+  { tool: "cf.queues.list", label: "List CF Queues", scope: "cf:read", defaultAlias: "cf_queues_list", kind: "generic", params: ["account_id"], hasRepo: false },
+  { tool: "cf.routes.list", label: "List CF routes", scope: "cf:read", defaultAlias: "cf_routes_list", kind: "generic", params: ["zone_id"], hasRepo: false },
+  { tool: "turso.orgs.list", label: "List Turso orgs", scope: "turso:read", defaultAlias: "turso_orgs_list", kind: "generic", params: [], hasRepo: false },
+  { tool: "turso.dbs.list", label: "List Turso DBs", scope: "turso:read", defaultAlias: "turso_dbs_list", kind: "generic", params: ["org"], hasRepo: false },
+  { tool: "turso.dbs.inspect", label: "Inspect Turso DB", scope: "turso:read", defaultAlias: "turso_dbs_inspect", kind: "generic", params: ["org", "database"], hasRepo: false },
+  { tool: "turso.query", label: "Query Turso SQL", scope: "turso:read", defaultAlias: "turso_query", kind: "generic", params: ["database", "sql", "args"], hasRepo: false },
+  { tool: "turso.exec", label: "Exec Turso write SQL", scope: "turso:write", defaultAlias: "turso_exec", kind: "generic", params: ["database", "sql", "args"], hasRepo: false },
+  { tool: "turso.d1_gateway.query", label: "Query d1-gateway", scope: "turso:read", defaultAlias: "d1_gateway_query", kind: "generic", params: ["target", "sql", "params"], hasRepo: false },
 ];
 const presets = {
+  admin_full: {
+    scopes: PRIVATE_SCOPES.map((s) => s.id),
+    tools: Object.fromEntries(CATALOG_TOOLS.map((t) => [t.tool, { enabled: true, alias: t.defaultAlias }])),
+  },
   catalog: { scopes: ["launchpad:catalog:read"], tools: { "launchpad.catalog.search": { enabled: true, alias: "catalog_search", limit: 5 } } },
   id_nav: { scopes: ["id:nav:read"], tools: { "id.nav": { enabled: true, alias: "id_nav" } } },
+  id_launchpad: {
+    scopes: ["launchpad:catalog:read", "launchpad:read", "launchpad:write", "id:nav:read", "id:read", "id:write"],
+    tools: {
+      "launchpad.catalog.search": { enabled: true, alias: "catalog_search", limit: 10 },
+      "launchpad.profile.get": { enabled: true, alias: "lp_profile_get" },
+      "launchpad.graph.get": { enabled: true, alias: "lp_graph_get" },
+      "launchpad.store.list": { enabled: true, alias: "lp_store_list" },
+      "launchpad.semantic.search": { enabled: true, alias: "lp_semantic_search" },
+      "launchpad.realms.list": { enabled: true, alias: "lp_realms_list" },
+      "launchpad.record.put": { enabled: true, alias: "lp_record_put" },
+      "id.nav": { enabled: true, alias: "id_nav" },
+      "id.whoami": { enabled: true, alias: "id_whoami" },
+      "id.profile.get": { enabled: true, alias: "id_profile_get" },
+      "id.graph.read": { enabled: true, alias: "id_graph_read" },
+      "id.graph.write": { enabled: true, alias: "id_graph_write" },
+    },
+  },
+  cloudflare: {
+    scopes: ["cf:read", "cf:write"],
+    tools: {
+      "cf.account.get": { enabled: true, alias: "cf_account_get" },
+      "cf.zones.list": { enabled: true, alias: "cf_zones_list" },
+      "cf.dns.list": { enabled: true, alias: "cf_dns_list" },
+      "cf.dns.upsert": { enabled: true, alias: "cf_dns_upsert" },
+      "cf.workers.list": { enabled: true, alias: "cf_workers_list" },
+      "cf.workers.versions": { enabled: true, alias: "cf_workers_versions" },
+      "cf.workers.deployments": { enabled: true, alias: "cf_workers_deployments" },
+      "cf.workers.deploy": { enabled: true, alias: "cf_workers_deploy" },
+      "cf.kv.list": { enabled: true, alias: "cf_kv_list" },
+      "cf.kv.put": { enabled: true, alias: "cf_kv_put" },
+      "cf.d1.query": { enabled: true, alias: "cf_d1_query" },
+      "cf.r2.list": { enabled: true, alias: "cf_r2_list" },
+      "cf.queues.list": { enabled: true, alias: "cf_queues_list" },
+      "cf.routes.list": { enabled: true, alias: "cf_routes_list" },
+    },
+  },
+  turso: {
+    scopes: ["turso:read", "turso:write"],
+    tools: {
+      "turso.orgs.list": { enabled: true, alias: "turso_orgs_list" },
+      "turso.dbs.list": { enabled: true, alias: "turso_dbs_list" },
+      "turso.dbs.inspect": { enabled: true, alias: "turso_dbs_inspect" },
+      "turso.query": { enabled: true, alias: "turso_query" },
+      "turso.exec": { enabled: true, alias: "turso_exec" },
+      "turso.d1_gateway.query": { enabled: true, alias: "d1_gateway_query" },
+    },
+  },
+  atlas: {
+    scopes: ["atlas:read", "atlas:admin"],
+    tools: {
+      "atlas.search": { enabled: true, alias: "atlas_search" },
+      "atlas.cache.inspect": { enabled: true, alias: "atlas_cache_inspect" },
+      "atlas.cache.purge": { enabled: true, alias: "atlas_cache_purge" },
+      "atlas.retained.list": { enabled: true, alias: "atlas_retained_list" },
+      "atlas.retained.get": { enabled: true, alias: "atlas_retained_get" },
+    },
+  },
+  git_replica: {
+    scopes: ["git:replica:read"],
+    tools: {
+      "git.replica.status": { enabled: true, alias: "git_replica_status" },
+      "git.replica.repos.list": { enabled: true, alias: "git_replica_repos" },
+      "git.replica.refs.list": { enabled: true, alias: "git_replica_refs", repo: "developing-today/code" },
+      "git.replica.pulls.list": { enabled: true, alias: "git_replica_pulls", repo: "developing-today/code" },
+      "git.replica.pulls.get": { enabled: true, alias: "git_replica_pr_get", repo: "developing-today/code" },
+      "git.replica.pulls.comments": { enabled: true, alias: "git_replica_pr_comments", repo: "developing-today/code" },
+      "git.replica.pulls.reviews": { enabled: true, alias: "git_replica_pr_reviews", repo: "developing-today/code" },
+      "git.replica.pulls.checks": { enabled: true, alias: "git_replica_pr_checks", repo: "developing-today/code" },
+    },
+  },
+  bridge: { scopes: ["mcpx"], tools: { "mcpx.bridge": { enabled: true, alias: "mcpx_bridge" } } },
   branches: { scopes: ["fleet:read"], tools: { "fleet.repo.branches.list": { enabled: true, alias: "code_branches", repo: "developing-today/code", limit: 20 } } },
   pulls: { scopes: ["fleet:read"], tools: { "fleet.repo.pulls.list": { enabled: true, alias: "code_pulls", repo: "developing-today/code", states: ["open", "closed"], limit: 20 } } },
   repo_read: {
@@ -350,6 +515,8 @@ const presets = {
     scopes: ["fleet:read", "fleet:issue:write", "fleet:pr:write", "fleet:pr:merge"],
     tools: {
       "fleet.repo.pulls.get": { enabled: true, alias: "pr_get", repo: "developing-today/code" },
+      "fleet.repo.branch.create": { enabled: true, alias: "branch_create", repo: "developing-today/code" },
+      "fleet.repo.file.put": { enabled: true, alias: "file_put", repo: "developing-today/code" },
       "fleet.issue.create": { enabled: true, alias: "issue_create", repo: "developing-today/code" },
       "fleet.issue.comment": { enabled: true, alias: "issue_comment", repo: "developing-today/code" },
       "fleet.pr.create": { enabled: true, alias: "pr_create", repo: "developing-today/code" },
@@ -661,6 +828,21 @@ function applyBuilderFromAliases(aliases) {
   return hasCustom;
 }
 
+async function renewClient(client) {
+  const raw = prompt("Extend expiry from now by how many days (1–365)? Existing credentials keep working without changes.", "30");
+  if (raw === null) return;
+  const days = Number(raw.trim());
+  if (!Number.isInteger(days) || days < 1 || days > 365) {
+    notice("Enter a whole number of days from 1 to 365.");
+    return;
+  }
+  if (days > 30 && !confirm("Warning: renewing for " + days + " days (>30 days) increases exposure if a secret leaks. Continue without rotating the secret?")) return;
+  const renewed = await request("/" + client.clientId + "/renew", "POST", { revision: client.revision, ttlSeconds: days * 86400 });
+  el("client-review").hidden = true;
+  await clients();
+  notice("Client renewed until " + date(renewed.client.expiresAt) + ". Existing connections keep working.");
+}
+
 function showReview(client) {
   const box = el("review-body");
   box.replaceChildren();
@@ -673,6 +855,11 @@ function showReview(client) {
     make("span", " · " + st + " · rev " + client.revision + " · expires " + date(client.expiresAt), "quiet"),
   );
   box.append(meta);
+  if (client.identity && client.identity.id_graph_id) {
+    const idMeta = make("p", null, "quiet");
+    idMeta.append(make("span", "ID Graph ID: "), make("code", client.identity.id_graph_id));
+    box.append(idMeta);
+  }
   const scopeWrap = make("div", null, "badges");
   for (const s of client.policy.scopes) scopeWrap.append(make("span", s, "badge"));
   box.append(make("p", "Scopes:", "quiet"), scopeWrap);
@@ -683,8 +870,11 @@ function showReview(client) {
   const curl = "curl -sS -X POST https://mcpx.security.cab/token \\\\\\n  -H \\"Content-Type: application/x-www-form-urlencoded\\" \\\\\\n  -d \\"grant_type=client_credentials&client_id=" + client.clientId + "&client_secret=<CLIENT_SECRET>&resource=https://mcpx.security.cab/mcp\\"";
   box.append(make("p", "Token exchange command:", "quiet"), make("pre", curl));
   const acts = make("div", null, "row");
+  if (client.revokedAt === null) {
+    acts.append(button("Renew (keep secret)", () => renewClient(client), "primary"));
+  }
   if (client.revokedAt === null && client.expiresAt > now) {
-    acts.append(button("Edit this client", async () => { edit(client); el("client-editor").scrollIntoView({ behavior: "smooth" }); el("name").focus(); }, "primary"));
+    acts.append(button("Edit this client", async () => { edit(client); el("client-editor").scrollIntoView({ behavior: "smooth" }); el("name").focus(); }));
     acts.append(button("Rotate secret", async () => {
       if (!confirm("Rotate this client? Its existing secret and grants stop working.")) return;
       hideSecret();
@@ -731,6 +921,7 @@ function edit(client) {
   updatePolicyReview();
   el("expiry").hidden = el("expiry-label").hidden = !!client;
   el("expiry").disabled = !!client;
+  el("expiry-warn").hidden = !!client || Number(el("expiry").value) <= 30;
   el("preset").value = "";
 }
 
@@ -749,6 +940,9 @@ async function clients(next = false) {
     const nameCell = cell(row, c.policy.name);
     const id = make("code", c.clientId, "quiet");
     nameCell.append(document.createElement("br"), id);
+    if (c.identity && c.identity.id_graph_id) {
+      nameCell.append(document.createElement("br"), make("span", "ID: " + c.identity.id_graph_id, "quiet"));
+    }
 
     const statusTd = cell(row);
     const label = c.revokedAt !== null ? "Revoked" : c.expiresAt <= now ? "Expired" : "Active";
@@ -769,6 +963,9 @@ async function clients(next = false) {
     const acts = cell(row);
     acts.append(button("Inspect", async () => { showReview(c); }));
     acts.append(button("Activity", async () => { auditId = c.clientId; await audit(); }));
+    if (c.revokedAt === null) {
+      acts.append(button("Renew", () => renewClient(c)));
+    }
     if (c.revokedAt === null && c.expiresAt > now) {
       acts.append(button("Edit", async () => { edit(c); el("client-editor").scrollIntoView({ behavior: "smooth" }); el("name").focus(); }));
       acts.append(button("Rotate", async () => {
@@ -804,7 +1001,28 @@ async function audit(next = false) {
   auditBefore = data.next; el("more-audit").hidden = !auditBefore;
 }
 
-buildScopeCards("policy-scope-list", PRIVATE_SCOPES, "ps", () => syncPolicyFromBuilder());
+buildScopeCards("policy-scope-list", PRIVATE_SCOPES, "ps", (event) => {
+  const cb = event && event.target;
+  if (cb && typeof cb.value === "string") {
+    const matching = CATALOG_TOOLS.filter(t => t.scope === cb.value);
+    if (cb.checked) {
+      const anyChecked = matching.some(t => toolControls[t.tool] && toolControls[t.tool].cb.checked);
+      if (!anyChecked) {
+        for (const t of matching) {
+          const ctrl = toolControls[t.tool];
+          if (ctrl) { ctrl.cb.checked = true; ctrl.fields.hidden = false; }
+        }
+      }
+    } else {
+      for (const t of matching) {
+        const ctrl = toolControls[t.tool];
+        if (ctrl) { ctrl.cb.checked = false; ctrl.fields.hidden = true; }
+      }
+    }
+    rawDirty = false;
+  }
+  syncPolicyFromBuilder();
+});
 buildScopeCards("boot-scope-list", ALL_MCPX_SCOPES, "bs", () => syncBootstrapFromBuilder());
 buildToolCards();
 
@@ -899,8 +1117,15 @@ el("bootstrap-form").addEventListener("submit", event => {
       const scopeList = scope.split(/\\s+/).filter(Boolean);
       const caps = [];
       if (scopeList.some(s => s.startsWith("fleet:"))) caps.push("fleet.*");
-      if (scopeList.includes("launchpad:catalog:read")) caps.push("launchpad.catalog.search");
-      if (scopeList.includes("id:nav:read")) caps.push("id.nav");
+      if (scopeList.includes("git:replica:read")) caps.push("git.replica.*");
+      if (scopeList.some(s => s.startsWith("atlas:"))) caps.push("atlas.*");
+      if (scopeList.some(s => s.startsWith("cf:"))) caps.push("cf.*");
+      if (scopeList.some(s => s.startsWith("turso:"))) caps.push("turso.*");
+      if (scopeList.some(s => s.startsWith("launchpad:"))) caps.push("launchpad.*");
+      else if (scopeList.includes("launchpad:catalog:read")) caps.push("launchpad.catalog.search");
+      if (scopeList.some(s => s.startsWith("id:"))) caps.push("id.*");
+      else if (scopeList.includes("id:nav:read")) caps.push("id.nav");
+      if (scopeList.includes("mcpx")) caps.push("mcpx:bridge:*");
       if (caps.length) payload.capabilities = caps;
     }
     const repos = el("boot-repos").value.split(",").map(x => x.trim()).filter(Boolean);
@@ -909,6 +1134,9 @@ el("bootstrap-form").addEventListener("submit", event => {
     showBootstrapSecret(minted);
     notice("Bootstrap code minted.");
   });
+});
+el("expiry").addEventListener("input", () => {
+  el("expiry-warn").hidden = Number(el("expiry").value) <= 30;
 });
 el("policy-form").addEventListener("submit", event => {
   event.preventDefault();
@@ -920,7 +1148,9 @@ el("policy-form").addEventListener("submit", event => {
       await request("/" + editing.clientId,"PATCH",{revision:editing.revision,policy});
       notice("Policy updated. Previous grants no longer match.");
     } else {
-      const created = await request("","POST",{policy,ttlSeconds:Number(el("expiry").value)*86400});
+      const days = Number(el("expiry").value);
+      if (days > 30 && !confirm("Warning: creating a client with a " + days + "-day lifetime (>30 days) increases exposure if the secret leaks. Continue?")) return;
+      const created = await request("","POST",{policy,ttlSeconds:days*86400});
       showSecret(created);
     }
     edit(null); await clients();

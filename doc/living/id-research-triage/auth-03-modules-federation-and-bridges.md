@@ -74,3 +74,8 @@
 - **Acceptance sketch**:
   1. Gate replication inventory greetings by signed peer trust class so unauthorized peers cannot learn object IDs/digests.
   2. Add the replica phase 5 operator fetch CLI/config and automated resilience exercises.
+
+## Fleet Schedule & CI Cross-Reference
+
+- Canonical schedule registry: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 GitHub Actions schedules L732–L840 bidirectionally audited cleanly at `4f81516e2e97`: 94/94 cron workflows match, zero drift).
+- Scheduled `id` and drift verification workflows: [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, cron `17 7 * * *` UTC, `workflow_dispatch`), [`id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`, cron `41 8 * * *` UTC, `workflow_dispatch`), and [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *` UTC, `workflow_dispatch`).

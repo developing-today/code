@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { MCPX_ADMIN_CATALOG } from "../src/mcpx-client-configuration.ts";
 import { compileMcpxPolicy, routeMcpxAlias, visibleMcpxAliases, type Catalog } from "../src/mcpx-client-policy.ts";
 
 const catalog: Catalog = new Map([
@@ -188,7 +189,7 @@ describe("PM-managed MCPX client restrictions", () => {
       }),
     ).toMatchObject({ ok: true, args: { repo: "developing-today/code", queue: "code" } });
     for (const badPacket of [
-      { a: { b: { c: { d: { e: 1 } } } } },
+      { a: { b: { c: { d: { e: { f: { g: 1 } } } } } } },
       JSON.parse('{"__proto__":{"polluted":true}}'),
       JSON.parse('{"nested":{"constructor":"bad"}}'),
     ]) {
@@ -199,5 +200,115 @@ describe("PM-managed MCPX client restrictions", () => {
         }),
       ).toEqual({ ok: false, reason: "invalid_arguments" });
     }
+  });
+
+  test("enforces lifted admin policy limits (oracle: MCPX_POLICY_LIMITS)", () => {
+    const bigCatalog: Catalog = new Map();
+    const scopes: string[] = [];
+    const aliases: Array<{ name: string; tool: string; params: Record<string, { kind: "forward" }> }> = [];
+    const paramNames = Array.from({ length: 49 }, (_, i) => `p${i}`);
+    for (let i = 0; i < 65; i++) {
+      const scope = `ns${i}:read`;
+      const tool = `ns${i}.read`;
+      scopes.push(scope);
+      bigCatalog.set(tool, { scopes: [scope], params: paramNames, required: [] });
+      aliases.push({ name: `a${i}`, tool, params: {} });
+    }
+    expect(compileMcpxPolicy({ name: "Too many scopes", scopes, aliases }, bigCatalog)).toBeNull();
+    expect(
+      compileMcpxPolicy({ name: "Max scopes", scopes: scopes.slice(0, 64), aliases: aliases.slice(0, 64) }, bigCatalog),
+    ).not.toBeNull();
+
+    const aliasList257 = Array.from({ length: 257 }, (_, i) => ({
+      name: `alias_${i}`,
+      tool: "ns0.read",
+      params: {},
+    }));
+    expect(compileMcpxPolicy({ name: "Too many aliases", scopes: ["ns0:read"], aliases: aliasList257 }, bigCatalog)).toBeNull();
+    expect(
+      compileMcpxPolicy({ name: "Max aliases", scopes: ["ns0:read"], aliases: aliasList257.slice(0, 256) }, bigCatalog),
+    ).not.toBeNull();
+
+    const params48 = Object.fromEntries(paramNames.slice(0, 48).map((k) => [k, { kind: "forward" as const }]));
+    const params49 = Object.fromEntries(paramNames.map((k) => [k, { kind: "forward" as const }]));
+    expect(
+      compileMcpxPolicy(
+        { name: "Too many params", scopes: ["ns0:read"], aliases: [{ name: "a0", tool: "ns0.read", params: params49 }] },
+        bigCatalog,
+      ),
+    ).toBeNull();
+    const maxParamsPolicy = compileMcpxPolicy(
+      { name: "Max params", scopes: ["ns0:read"], aliases: [{ name: "a0", tool: "ns0.read", params: params48 }] },
+      bigCatalog,
+    )!;
+    expect(maxParamsPolicy).not.toBeNull();
+    expect(
+      routeMcpxAlias(maxParamsPolicy, new Set(["ns0:read"]), bigCatalog, "a0", { p0: "x".repeat(16384) }),
+    ).toMatchObject({ ok: true });
+    expect(
+      routeMcpxAlias(maxParamsPolicy, new Set(["ns0:read"]), bigCatalog, "a0", { p0: "x".repeat(16385) }),
+    ).toEqual({ ok: false, reason: "invalid_arguments" });
+    expect(
+      routeMcpxAlias(maxParamsPolicy, new Set(["ns0:read"]), bigCatalog, "a0", {
+        p0: { a: { b: { c: { d: { e: 1 } } } } },
+      }),
+    ).toMatchObject({ ok: true });
+    expect(
+      routeMcpxAlias(maxParamsPolicy, new Set(["ns0:read"]), bigCatalog, "a0", {
+        p0: Array.from({ length: 64 }, (_, i) => i),
+      }),
+    ).toMatchObject({ ok: true });
+    expect(
+      routeMcpxAlias(maxParamsPolicy, new Set(["ns0:read"]), bigCatalog, "a0", {
+        p0: Array.from({ length: 65 }, (_, i) => i),
+      }),
+    ).toEqual({ ok: false, reason: "invalid_arguments" });
+  });
+
+  test("expanded MCPX_ADMIN_CATALOG includes all canonical namespaces and compiles cleanly (oracle: PROJECT.md catalog)", () => {
+    const expectedTools = [
+      "fleet.queue.cancel",
+      "fleet.secrets.list",
+      "fleet.bridge.call",
+      "fleet.kv.get",
+      "fleet.decisions.list",
+      "fleet.feed.list",
+      "fleet.github.labels.list",
+      "git.replica.status",
+      "git.replica.pulls.checks",
+      "atlas.search",
+      "atlas.cache.inspect",
+      "cf.zones.list",
+      "cf.dns.upsert",
+      "turso.query",
+      "turso.exec",
+      "launchpad.profile.get",
+      "launchpad.record.put",
+      "id.whoami",
+      "id.graph.write",
+      "mcpx.bridge",
+    ];
+    for (const tool of expectedTools) {
+      expect(MCPX_ADMIN_CATALOG.has(tool)).toBe(true);
+    }
+    const allScopes = [...new Set([...MCPX_ADMIN_CATALOG.values()].flatMap((t) => t.scopes))];
+    const allAliases = [...MCPX_ADMIN_CATALOG.entries()].map(([tool, def]) => ({
+      name: tool,
+      tool,
+      params: Object.fromEntries(def.params.map((p) => [p, { kind: "forward" as const }])),
+    }));
+    const compiled = compileMcpxPolicy(
+      { name: "Full Admin", scopes: allScopes, aliases: allAliases },
+      MCPX_ADMIN_CATALOG,
+    );
+    expect(compiled).not.toBeNull();
+    expect(compiled!.aliases.size).toBe(MCPX_ADMIN_CATALOG.size);
+    expect(compiled!.scopes.has("fleet:secrets:meta")).toBe(true);
+    expect(compiled!.scopes.has("git:replica:read")).toBe(true);
+    expect(compiled!.scopes.has("cf:write")).toBe(true);
+    expect(compiled!.scopes.has("turso:write")).toBe(true);
+    expect(compiled!.scopes.has("atlas:admin")).toBe(true);
+    expect(compiled!.scopes.has("id:read")).toBe(true);
+    expect(compiled!.scopes.has("launchpad:write")).toBe(true);
   });
 });
