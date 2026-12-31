@@ -34,3 +34,4 @@ None. All 8 checked claims across `id-platform-gemini`, `id-platform-gopher`, an
 - [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
 - [`roc-world/ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md)
 - [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
+- [`patch-series-exchange.md`](../patch-series-exchange.md) — Producer batch `20261231-200202z` (`7ac01f6bd25a`) statically audited [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) Surface 3 (1 retired Jules schedule entry; 0 orphaned Jules scheduler files in repo) and companion Surface 4 (95/96 scheduled workflows matched; `.github/workflows/id-mark-assets.yml` missing; `compiled_by_producer: false`).
