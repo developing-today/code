@@ -132,10 +132,11 @@ proptest! {
         prop_assert_eq!(store.open_report_count(), 1);
         let second_report_id = store.open_report(&object_id).expect("second open report");
         prop_assert_ne!(first_report_id, second_report_id);
-        prop_assert!(matches!(
+        let first_superseded = matches!(
             store.report(&first_report_id).expect("first report").status,
             ReportStatus::Superseded { by } if by == second_report_id
-        ));
+        );
+        prop_assert!(first_superseded);
 
         // 3. Resolution version closes the open report and collapses heads to [ev_res].
         let second_report = store.report(&second_report_id).expect("second report").report.clone();
@@ -151,10 +152,11 @@ proptest! {
         prop_assert!(!store.is_diverged(&object_id));
         prop_assert_eq!(store.open_report(&object_id), None);
         prop_assert_eq!(store.heads(&object_id), vec![ev_res]);
-        prop_assert!(matches!(
+        let second_resolved = matches!(
             store.report(&second_report_id).expect("resolved report").status,
             ReportStatus::Resolved { by, .. } if by == ev_res
-        ));
+        );
+        prop_assert!(second_resolved);
 
         // 4. Expiry drops closed reports once `now >= expires_at`.
         prop_assert_eq!(store.expire(now + 3), 0);

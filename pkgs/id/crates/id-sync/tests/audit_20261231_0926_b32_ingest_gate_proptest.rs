@@ -49,7 +49,7 @@ proptest! {
         let err = gate
             .admit(IngressPath::Internal, &env, now)
             .expect_err("replay rejected");
-        prop_assert_eq!(err, RejectReason::Replay);
+        prop_assert_eq!(&err, &RejectReason::Replay);
         prop_assert!(err.is_replay());
         prop_assert!(!err.is_freshness_error());
     }
@@ -139,7 +139,7 @@ proptest! {
         let stale_err = gate
             .admit(IngressPath::Internal, &stale_env, now)
             .expect_err("stale rejected");
-        prop_assert_eq!(stale_err, RejectReason::Stale);
+        prop_assert_eq!(&stale_err, &RejectReason::Stale);
         prop_assert!(stale_err.is_freshness_error());
 
         let future_env = sign_envelope(
@@ -153,7 +153,7 @@ proptest! {
         let future_err = gate
             .admit(IngressPath::Internal, &future_env, now)
             .expect_err("future skew rejected");
-        prop_assert_eq!(future_err, RejectReason::FutureSkew);
+        prop_assert_eq!(&future_err, &RejectReason::FutureSkew);
         prop_assert!(future_err.is_freshness_error());
         prop_assert_eq!(gate.admitted_count(), 0);
     }
