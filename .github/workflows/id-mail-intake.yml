@@ -86,7 +86,7 @@ jobs:
         env:
           LOCK_DIGEST: ${{ needs.check.outputs.lock_digest }}
         run: |
-          (cd .. && npm install --ignore-scripts --no-audit --no-fund)
+          bash prepare.sh
           test "$(sha256sum ../package-lock.json | cut -d' ' -f1)" = "$LOCK_DIGEST"
           ../node_modules/.bin/cf build
           ../node_modules/.bin/cf workers versions create --worker id-mail-intake --prebuilt --dry-run

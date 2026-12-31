@@ -82,32 +82,50 @@ test("Chromium: one metadata-only mail panel on both shells shares explicit read
   assert.equal(await panel.count(),0);
   // The shell scripts are stripped. Reproduce the host's Linked IDs open
   // and close events against its real buttons and shared account dialog.
-  await page.evaluate(() => {
+  const connectAccountDialog = () => page.evaluate(() => {
     const ids = document.querySelector("#manage-ids");
     const modal = document.querySelector("#modal");
     ids.hidden = false;
     ids.onclick = () => modal.showModal();
     document.querySelector("#close").onclick = () => modal.close();
   });
+  await connectAccountDialog();
   const beforeClose = calls.length;
   await page.locator("#manage-ids").click();
-  assert.equal(await entry.count(), 0);
+  assert.equal(await page.locator("[data-mail-panel]").count(), 0);
   await page.locator("#close").click();
   await entry.waitFor();
   assert.deepEqual(calls.slice(beforeClose), [{host:"id.test",data:{op:"list"}}]);
   assert.equal(await panel.count(), 0);
-  // An auth change while the account dialog is open cancels that recheck.
-  await page.locator("#manage-ids").click();
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event("logout"));
-    const modal = document.querySelector("#modal");
-    return new Promise(resolve => {
-      modal.addEventListener("close", () => resolve(), {once:true});
-      document.querySelector("#close").click();
-    });
-  });
-  assert.equal(await entry.count(), 0);
-  assert.equal(calls.length, beforeClose + 1);
+  // During an Android sign-out or ID switch the host waits for the server
+  // before reloading. A close in that interval must not even start a list.
+  for (const id of ["app-signout", "switch-1"]) {
+    if (id === "switch-1") {
+      await page.reload();
+      await entry.waitFor();
+      await connectAccountDialog();
+    }
+    await page.locator("#manage-ids").click();
+    const started = await page.evaluate(id => {
+      let count = 0;
+      const send = window.fetch;
+      window.fetch = (...args) => { count++; return send(...args); };
+      const modal = document.querySelector("#modal");
+      const button = document.createElement("button");
+      button.id = id;
+      modal.append(button);
+      button.click();
+      return new Promise(resolve => {
+        modal.addEventListener("close", () => {
+          document.dispatchEvent(new Event("visibilitychange"));
+          resolve(count);
+        }, {once:true});
+        document.querySelector("#close").click();
+      });
+    }, id);
+    assert.equal(started, 0);
+    assert.equal(await page.locator("[data-mail-panel]").count(), 0);
+  }
   await page.goto("https://pm.test/");
   await entry.click();
   await action("Mark unread").waitFor();

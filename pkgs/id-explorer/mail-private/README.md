@@ -151,8 +151,11 @@ dashboard edits, direct DNS writes or broad forwarding.
    For a workflow new to the default branch, run these same commands by
    Fleet on the PR head before merging. The PM release also calls the
    credential-free check after changes to the shared panel or PM mail
-   integration, then compares the public MX records. This call cannot
-   select an infrastructure operation or activate mail.
+   integration, then compares the public MX records. This post-deployment
+   check runs separately from PM publication. It cannot select an
+   infrastructure operation or activate mail. Both the check and the
+   protected release use `prepare.sh` to make the parent application's
+   manifest and Wrangler install visible in the private build directory.
 2. **plan** reads the MX records, the security.cab rule inventory and both
    storage policies. Use the `id-mail-plan` environment. Set
    `CLOUDFLARE_ACCOUNT_ID` and read-only `ID_MAIL_CLOUDFLARE_TOKEN`.

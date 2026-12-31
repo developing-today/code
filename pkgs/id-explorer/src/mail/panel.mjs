@@ -26,7 +26,7 @@ const script = String.raw`
   }
 
   const accountTools = document.querySelector("dialog#modal");
-  let viewer, pending, dialog, list, refreshTimer, managingIDs = false;
+  let viewer, pending, dialog, list, refreshTimer, managingIDs = false, leaving = false;
   const entry = button("Mail notifications", open);
   entry.dataset.mailPanel = "";
   entry.setAttribute("aria-haspopup", "dialog");
@@ -66,6 +66,7 @@ const script = String.raw`
   }
 
   async function refresh(before = null, mark = null) {
+    if (leaving) return;
     clearTimeout(refreshTimer);
     pending?.abort();
     const task = pending = new AbortController();
@@ -155,11 +156,19 @@ const script = String.raw`
     if (managingIDs && accountTools?.open) return;
     if (document.hidden) forget(); else refresh();
   });
-  for (const name of ["id-account-changed", "signout", "logout"]) window.addEventListener(name, forget);
-  document.addEventListener("click", event => {
-    if (!event.target.closest?.("#account, #manage-ids, a[href='/cdn-cgi/access/logout']")) return;
+  function leave() {
+    leaving = true;
     forget();
-    managingIDs = !!accountTools && !!event.target.closest("#manage-ids");
+  }
+  for (const name of ["id-account-changed", "signout", "logout"]) window.addEventListener(name, leave);
+  document.addEventListener("click", event => {
+    // The native sign-out and switch handlers await the server before
+    // reloading. A close or visibility event must not race that request.
+    if (event.target.closest?.("#account, #app-signout, #modal button[id^='switch-'], a[href='/cdn-cgi/access/logout']")) return leave();
+    if (accountTools && event.target.closest?.("#manage-ids")) {
+      forget();
+      managingIDs = true;
+    }
   }, true);
   // ID reuses this dialog for publishing. Only recheck after Linked IDs,
   // and never retain the former viewer or revive a signed-out session.
