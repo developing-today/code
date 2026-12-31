@@ -212,17 +212,19 @@ proptest! {
 
         prop_assert!(outcome.is_ok());
         if let Ok((trunc_err, over_err, mismatch_err, stored_good, stored_bad)) = outcome {
-            prop_assert!(matches!(
+            let trunc_ok = matches!(
                 trunc_err,
                 Some(ContentStoreError::Truncated { declared, received })
                     if declared == declared_len && received == cut_u64
-            ));
+            );
+            prop_assert!(trunc_ok);
             prop_assert_eq!(trunc_err.as_ref().map(ContentStoreError::class), Some("truncated"));
 
-            prop_assert!(matches!(
+            let over_ok = matches!(
                 over_err,
                 Some(ContentStoreError::Overlong { declared }) if declared == declared_len
-            ));
+            );
+            prop_assert!(over_ok);
             prop_assert_eq!(over_err.as_ref().map(ContentStoreError::class), Some("overlong"));
 
             prop_assert!(matches!(
@@ -263,18 +265,20 @@ proptest! {
 
         prop_assert!(outcome.is_ok());
         if let Ok((sync_err, async_err)) = outcome {
-            prop_assert!(matches!(
+            let sync_limit_ok = matches!(
                 sync_err,
                 Some(ContentStoreError::Rejected(IdShapeError::ResourceLimit { .. }))
-            ));
+            );
+            prop_assert!(sync_limit_ok);
             prop_assert_eq!(
                 sync_err.as_ref().map(ContentStoreError::class),
                 Some("resource_limit")
             );
-            prop_assert!(matches!(
+            let async_limit_ok = matches!(
                 async_err,
                 Some(ContentStoreError::Rejected(IdShapeError::ResourceLimit { .. }))
-            ));
+            );
+            prop_assert!(async_limit_ok);
             prop_assert_eq!(
                 async_err.as_ref().map(ContentStoreError::class),
                 Some("resource_limit")
@@ -325,11 +329,12 @@ proptest! {
             prop_assert!(matches!(get_err, Some(ContentStoreError::Corrupt)));
             prop_assert_eq!(get_err.as_ref().map(ContentStoreError::class), Some("corrupt"));
 
-            prop_assert!(matches!(
+            let backend_mismatch_ok = matches!(
                 commit_err,
                 Some(ContentStoreError::BackendMismatch { expected, stored })
                     if expected == expected_hash && stored == wrong_hash
-            ));
+            );
+            prop_assert!(backend_mismatch_ok);
             prop_assert_eq!(
                 commit_err.as_ref().map(ContentStoreError::class),
                 Some("backend_mismatch")
