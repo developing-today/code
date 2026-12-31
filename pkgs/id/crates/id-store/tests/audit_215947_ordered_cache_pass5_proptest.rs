@@ -22,7 +22,10 @@ proptest! {
 
         let cache = OrderedCache::open(&path, budget)
             .map_err(|err| TestCaseError::fail(format!("OrderedCache::open failed: {err}")))?;
-        prop_assert!(format!("{cache:?}").contains("OrderedCache"));
+        // Hoisted out of `prop_assert!`: the macro re-expands its argument as a
+        // format string, where captured identifiers are not available.
+        let debug = format!("{cache:?}");
+        prop_assert!(debug.contains("OrderedCache"));
         prop_assert_eq!(
             cache
                 .get(&key)
@@ -191,7 +194,8 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("put present failed: {err}")))?;
         prop_assert!(cache.keep(&[present_key.clone(), missing_key]).is_err());
 
-        // Because keep rolled back, present_key is still unkept and removable with explicit=false.
+        // Because keep rolled back, present_key is still unkept and removable
+        // with explicit=false.
         prop_assert!(cache.remove(&present_key, false).is_ok());
         prop_assert_eq!(
             cache
