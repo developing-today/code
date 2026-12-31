@@ -448,3 +448,88 @@ class InputValidationTests(unittest.TestCase):
                 pub.unpack(z, work, None, SHA)
             with self.assertRaisesRegex(ValueError, "Bad input size"):
                 pub.unpack(z, work, "sha256:" + pub.digest(z), SHA)
+
+
+class ActionsPublishTests(unittest.TestCase):
+    def test_actions_artifact_requires_the_exact_run_input(self):
+        # Oracle: only this run's unexpired unsigned input, exactly once.
+        item = dict(id=7, name=pub.ARTIFACT, expired=False, size_in_bytes=100,
+                    workflow_run=dict(id=123, head_sha=SHA))
+        other = dict(item, id=8, name="id-browser-apps")
+        self.assertEqual(pub.actions_artifact([other, item], 123, SHA), item)
+        for bad in ([], [other], [item, dict(item, id=9)],
+                    [dict(item, expired=True)],
+                    [dict(item, workflow_run=dict(id=124, head_sha=SHA))],
+                    [dict(item, workflow_run=dict(id=123, head_sha="e" * 40))],
+                    [dict(item, size_in_bytes=1 << 31)]):
+            with self.assertRaises(ValueError):
+                pub.actions_artifact(bad, 123, SHA)
+
+    def test_actions_main_noops_when_channel_already_at_version(self):
+        # Oracle: the laptop fallback publishing first turns the
+        # Actions publish into a verified no-op, never a re-sign.
+        before = dict(schema=1, package=pub.PACKAGE, versionCode=19,
+                      versionName="0.11.7", commit=SHA)
+        channel = dict(draft=False, prerelease=False,
+                       assets=[dict(name="latest.json", size=10, id=1, digest="sha256:" + "0" * 64)])
+        with patch.object(pub, "api", side_effect=[{"status": "identical"}, channel]), \
+                patch.object(pub, "version_at", return_value=(19, "0.11.7")), \
+                patch.object(pub, "read_channel", return_value=before), \
+                patch.object(pub, "prepare") as prepare, \
+                patch.object(pub, "publish") as publish:
+            pub.actions_main(123, SHA)
+        prepare.assert_not_called()
+        publish.assert_not_called()
+
+    def test_actions_mode_arguments_are_strict(self):
+        for argv in (["publish.py", "--actions-run"],
+                     ["publish.py", "--actions-run", "12x", "--sha", SHA],
+                     ["publish.py", "--actions-run", "123", "--sha", "xyz"],
+                     ["publish.py", "--sha", SHA, "--actions-run", "123"],
+                     ["publish.py", "extra"]):
+            with patch.object(pub.sys, "argv", argv):
+                with self.assertRaises(SystemExit):
+                    pub.main()
+
+    def test_workflow_signs_in_actions_without_github_secrets(self):
+        workflow = (HERE.parents[3] / ".github/workflows/id-explorer-deploy.yml").read_text()
+        self.assertIn("android-publish:", workflow)
+        self.assertIn("id-token: write", workflow)
+        self.assertIn("contents: write", workflow)
+        self.assertIn("fetch_signing_secrets.py", workflow)
+        self.assertIn("--actions-run", workflow)
+        # The signing key must never be staged as a GitHub secret.
+        self.assertNotIn("secrets.ANDROID_SIGNING", workflow)
+        self.assertNotIn("android-signing.keystore", workflow)
+
+
+class FetchSigningSecretsTests(unittest.TestCase):
+    def test_parse_entries_requires_exactly_the_granted_four(self):
+        import fetch_signing_secrets as fetch
+        payload = {"entries": [dict(name=name, found=True, value="v-" + name)
+                               for name in fetch.NAMES]}
+        self.assertEqual(fetch.parse_entries(payload),
+                         {name: "v-" + name for name in fetch.NAMES})
+        for bad in ({}, {"entries": []},
+                    {"entries": payload["entries"][:3]},
+                    {"entries": payload["entries"] + [dict(name="other", found=True, value="x")]},
+                    {"entries": [dict(e, found=False) for e in payload["entries"]]},
+                    {"entries": [dict(e, value="") for e in payload["entries"]]}):
+            with self.assertRaises(ValueError):
+                fetch.parse_entries(bad)
+
+    def test_write_entries_masks_and_locks_down_files(self):
+        import fetch_signing_secrets as fetch
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp) / "signing"
+            entries = {name: "fixture-" + name for name in fetch.NAMES}
+            with patch("builtins.print") as printed:
+                fetch.write_entries(out, entries)
+            masked = [call.args[0] for call in printed.call_args_list]
+            for value in entries.values():
+                self.assertIn(f"::add-mask::{value}", masked)
+            self.assertEqual(os.stat(out).st_mode & 0o777, 0o700)
+            for name, value in entries.items():
+                path = out / name
+                self.assertEqual(path.read_text(), value)
+                self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
