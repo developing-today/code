@@ -2431,7 +2431,7 @@ function drawTabletop(root,id,r,send,state){
   const stage=make("div","touch-puzzle puzzle-deck puzzle-table");
   stage.dataset.puzzle=id;
   const board=make("div","puzzle-grid deck-grid table-board");
-  const tools=make("div","deck-tools");
+  const tools=make("div",lasers?"puzzle-deck-tools":"deck-tools");
   const status=make("strong","puzzle-status");
   const note=make("div","deck-note");
   note.setAttribute("role","status");
@@ -2487,7 +2487,7 @@ function drawTabletop(root,id,r,send,state){
     for(const [i,el] of nodes){
       el.classList.toggle("table-hint",state.hints.includes(i));
       el.classList.toggle("deck-picked",state.selected.includes(i));
-      el.setAttribute("aria-pressed",String(state.selected.includes(i)));
+      if(!lasers)el.setAttribute("aria-pressed",String(state.selected.includes(i)));
     }
   }
   // The SVG and cells share coordinates. Scaling the board never changes
@@ -2615,13 +2615,21 @@ function drawTabletop(root,id,r,send,state){
     const stages=Number.isInteger(r.stage_count)&&r.stage_count>1;
     status.textContent=stages?r.stage+" / "+r.stage_count+" · "+r.stage_name:"Mirror Lasers";
     const progress=make("div","laser-progress");
-    progress.append(make("strong","",r.lit.length+" / "+total+" lit"),make("span","",r.tick+" rotations"));
+    progress.append(make("strong","",r.lit.length+" / "+total+" lit"),make("span","",r.tick+(r.tick===1?" rotation":" rotations")));
     tools.insertBefore(progress,note);
     note.textContent=r.solved?"All crystals lit!":r.tick?"Turn another mirror or splitter.":"Follow the beam from the emitter.";
     const labels=["","Source","Crystal","Rising mirror","Falling mirror","Clockwise splitter","Counterclockwise splitter"];
     const icons=["","➤","◆","╱","╲","↻","↺"];
+    const opticName=i=>{
+      const [row,column]=lineIndex(5,i);
+      return labels[r.cells[i]]+" at row "+(row+1)+", column "+(column+1);
+    };
     for(const [i,t] of r.cells.entries()){
-      const el=t>=3?cell(i,labels[t]+" "+position(5,i)):make("span","laser-space");
+      const el=t>=3?cell(i,opticName(i)):make("span","laser-space");
+      if(t===1||t===2){
+        el.setAttribute("role","img");
+        el.setAttribute("aria-label",opticName(i)+", "+(t===1?"pointing right":r.lit.includes(i)?"lit":"unlit"));
+      }
       if(t<3)board.append(el);
       el.dataset.optic=t;
       if(t)el.append(make("span","optic",icons[t]));
@@ -2635,7 +2643,9 @@ function drawTabletop(root,id,r,send,state){
       if(!route?.length){note.textContent="Restart for a fresh route.";return}
       state.hints=[route[0]];
       highlight();
-      note.textContent="Turn the outlined "+(r.cells[route[0]]<5?"mirror":"splitter")+" · "+route.length+(route.length===1?" turn left":" turns left");
+      const target=opticName(route[0]);
+      nodes.get(route[0]).setAttribute("aria-label",target+", hinted turn");
+      note.textContent="Turn the "+target.toLowerCase()+" · "+route.length+(route.length===1?" turn left":" turns left");
     });
     action("Restart","reset");
     if(stages){
@@ -2764,10 +2774,10 @@ function drawTabletop(root,id,r,send,state){
     };
     board.addEventListener("click",e=>{if(e.detail)e.stopPropagation()},true);
   }
-  board.onfocusin=e=>{
+  board.addEventListener("focusin",e=>{
     if(!e.target.hasAttribute("data-cell"))return;
     for(const el of nodes.values())el.tabIndex=el===e.target?0:-1;
-  };
+  });
   stage.onkeydown=e=>{
     if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing)return;
     const current=e.target===root?nodes.values().next().value:e.target;
