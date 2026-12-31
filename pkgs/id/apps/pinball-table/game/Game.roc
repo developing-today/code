@@ -249,13 +249,13 @@ closest = |ax, ay, bx, by, cx, cy| {
     ex = bx - ax
     ey = by - ay
     len2 = ex * ex + ey * ey
-    along = (cx - ax) * ex + (cy - ay) * ey
-    if along <= 0 {
+    projection = (cx - ax) * ex + (cy - ay) * ey
+    if projection <= 0 {
         { x: ax, y: ay, num: 0, len2: len2 }
-    } else if along >= len2 {
+    } else if projection >= len2 {
         { x: bx, y: by, num: len2, len2: len2 }
     } else {
-        { x: ax + tdiv(ex * along, len2), y: ay + tdiv(ey * along, len2), num: along, len2: len2 }
+        { x: ax + tdiv(ex * projection, len2), y: ay + tdiv(ey * projection, len2), num: projection, len2: len2 }
     }
 }
 
