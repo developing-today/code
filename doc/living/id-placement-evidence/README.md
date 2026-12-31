@@ -29,3 +29,12 @@ fixed placement over the whole trace, not just the gain in the first hot
 window. Record whether a possible return fits the budget without actually
 reserving bytes or approving a destination. No production thresholds are
 established by the one-object fixture.
+## Schedule-registry cross-reference
+
+Recurring placement-build and ID verification jobs adjacent to this migration-placement evidence note are tracked in [doc/fleet-schedule-registry.md](../../fleet-schedule-registry.md):
+
+- **Surface 4 (GitHub Actions schedules):**
+  - `placement-build.yml` (`23 7 * * *` daily UTC + `workflow_dispatch`).
+  - `id-check.yml` (`41 8 * * *` daily UTC + `workflow_dispatch`).
+  - `id-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+  - `id-bench.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
