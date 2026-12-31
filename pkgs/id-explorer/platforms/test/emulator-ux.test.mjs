@@ -800,3 +800,89 @@ test("R6 M1 iter2 security & robustness regressions: raw .., %252e%252e, %5c, qu
   assert.equal(paused, true, "adapter must remain paused after stepSingleFrame");
 });
 
+test("R7 G4: /try/system/index.html has no inline <style> blocks and system.css defines all moved UI/debugger selectors (oracle: CSP style-src 'self')", () => {
+  const indexHtml = fs.readFileSync(indexHtmlPath, "utf8");
+  const systemCssPath = path.resolve(here, "../../system/system.css");
+  const systemCss = fs.readFileSync(systemCssPath, "utf8");
+
+  assert.equal(
+    /<style[\s>]/i.test(indexHtml),
+    false,
+    "system/index.html must not contain any inline <style> blocks blocked by CSP style-src 'self'",
+  );
+
+  const requiredSelectors = [
+    ".sr-only",
+    ".active-app-banner",
+    ".cartridge-dropzone",
+    ".cartridge-list",
+    ".debugger-drawer",
+    ".dbg-hex-view",
+    ".notice-pref-row",
+  ];
+  for (const sel of requiredSelectors) {
+    assert.ok(
+      systemCss.includes(sel),
+      `system/system.css must define selector ${sel} moved from index.html`,
+    );
+  }
+});
+
+test("R7 G2B: maybeShowFirstLoadNotice derives third-party cartridge copyright and passes licenseUrl (oracle: Area 2 attribution)", async () => {
+  const calls = [];
+  const mockNoticeModule = {
+    isFirstLoadNoticeHidden: () => false,
+    showWebNoticeToast: (opts) => {
+      calls.push(opts);
+    },
+  };
+
+  // Explicit copyright & licenseUrl on third-party cartridge
+  const res1 = await maybeShowFirstLoadNotice({
+    container: {},
+    sys: { displayName: "NES", license: { spdx: "MIT", upstreamUrl: "https://example.com/sys" } },
+    cartEntry: {
+      title: "Homebrew Hero",
+      spdx: "BSD-3-Clause",
+      author: "Jane Homebrew",
+      copyright: "Copyright 2026 Jane Homebrew",
+      licenseUrl: "https://github.com/example/hero/blob/0123456789abcdef0123456789abcdef01234567/LICENSE",
+      upstreamUrl: "https://github.com/example/hero",
+      vendorUrl: "https://github.com/developing-today-vendored/hero",
+    },
+    loadNoticeModule: async () => mockNoticeModule,
+  });
+  assert.equal(res1.shown, true);
+  assert.equal(calls[0].copyright, "Copyright 2026 Jane Homebrew");
+  assert.equal(
+    calls[0].licenseUrl,
+    "https://github.com/example/hero/blob/0123456789abcdef0123456789abcdef01234567/LICENSE",
+  );
+
+  // Author-only third-party cartridge derives copyright from author instead of hardcoding developing.today
+  const res2 = await maybeShowFirstLoadNotice({
+    container: {},
+    sys: { displayName: "CHIP-8", license: { spdx: "CC0-1.0" } },
+    cartEntry: {
+      title: "Octojam Demo",
+      spdx: "CC0-1.0",
+      author: "John Earnest",
+    },
+    loadNoticeModule: async () => mockNoticeModule,
+  });
+  assert.equal(res2.shown, true);
+  assert.equal(calls[1].copyright, "Copyright John Earnest");
+  assert.equal(calls[1].licenseUrl, null);
+
+  // First-party fallback when cartEntry has neither copyright nor author
+  const res3 = await maybeShowFirstLoadNotice({
+    container: {},
+    sys: { displayName: "WASM-4" },
+    cartEntry: null,
+    loadNoticeModule: async () => mockNoticeModule,
+  });
+  assert.equal(res3.shown, true);
+  assert.equal(calls[2].copyright, "Copyright developing.today LLC & contributors to the project.");
+});
+
+

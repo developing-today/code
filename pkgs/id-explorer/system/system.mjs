@@ -1,6 +1,6 @@
 // Shared System Console Shell SPA (/try/system/<systemId>/[cart/<slug>/]).
 //
-// Integrates all 20 registered systems from system-registry.mjs, real positive
+// Integrates all 25 registered systems from system-registry.mjs, real positive
 // fixtures & Zig WASM cores under /try/platforms/fixtures/, console-switcher.mjs
 // routing & save isolation, chip8-console.mjs catalog/profiles, live privacy-safe
 // diagnostics-panel.mjs, and structured commercial-safe notices-panel.mjs.
@@ -1613,12 +1613,18 @@ export async function maybeShowFirstLoadNotice({
     if (typeof mod.isFirstLoadNoticeHidden === "function" && mod.isFirstLoadNoticeHidden(storage)) {
       return { shown: false, reason: "hidden_by_user" };
     }
+    const copyright =
+      cartEntry?.copyright ||
+      (cartEntry?.author
+        ? `Copyright ${cartEntry.author}`
+        : "Copyright developing.today LLC & contributors to the project.");
     mod.showWebNoticeToast({
       container,
       title: cartEntry?.title || sys?.displayName || "Cartridge Machine Console",
       license: cartEntry?.spdx || sys?.license?.spdx || "MIT OR Apache-2.0",
+      licenseUrl: cartEntry?.licenseUrl || sys?.license?.licenseUrl || null,
       author: cartEntry?.author || "developing.today LLC & contributors",
-      copyright: "Copyright developing.today LLC & contributors to the project.",
+      copyright,
       sourceUrl: cartEntry?.upstreamUrl || sys?.license?.upstreamUrl || null,
       vendorUrl: cartEntry?.vendorUrl || null,
       autoDismissMs: 3500,

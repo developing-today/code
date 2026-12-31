@@ -4494,6 +4494,7 @@ async function start() {
       container: document.body,
       title: meta.title || id,
       license: appLicense,
+      licenseUrl: meta.licenseUrl || undefined,
       author: appAuthor,
       copyright: appCopyright,
       sourceUrl: appTrueSourceUrl || undefined,
