@@ -260,7 +260,9 @@ fn offline_replay_aborted_ceremony_removes_key_and_allows_clean_fresh_restart() 
         return Err("expected fresh setup ceremony".into());
     };
     assert!(key_path.exists());
-    ceremony.abort()?;
+    ceremony
+        .abort()
+        .map_err(|e| format!("ceremony abort failed: {}", e.1))?;
     assert!(!key_path.exists());
     assert!(journal.0.is_empty());
 
@@ -274,7 +276,9 @@ fn offline_replay_aborted_ceremony_removes_key_and_allows_clean_fresh_restart() 
         return Err("expected clean fresh restart after abort".into());
     };
     assert_eq!(file_mode(&key_path)?, 0o600);
-    restarted.abort()?;
+    restarted
+        .abort()
+        .map_err(|e| format!("ceremony abort failed: {}", e.1))?;
     assert!(!key_path.exists());
     Ok(())
 }
