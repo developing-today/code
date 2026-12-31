@@ -118,7 +118,10 @@ fn three_phase_archive_round_trips_and_rejects_broken_prev_link() -> Result<(), 
     let mut prev = genesis.clone();
     for idx in 0..3_u64 {
         let entry = build_phase(&run_id, &pipeline_cid, idx, &prev, &mut blobs)?;
-        prev = entry.record.phase_record_cid().map_err(|e| format!("{e}"))?;
+        prev = entry
+            .record
+            .phase_record_cid()
+            .map_err(|e| format!("{e}"))?;
         phases.push(entry);
     }
 

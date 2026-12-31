@@ -73,8 +73,8 @@ fn plan_enforces_priority_order_budgets_and_helper_counters() -> Result<(), Stri
 }
 
 #[test]
-fn offline_presence_marks_saved_records_unverified_and_missing_records_missing(
-) -> Result<(), String> {
+fn offline_presence_marks_saved_records_unverified_and_missing_records_missing()
+-> Result<(), String> {
     let request = Request {
         ids: vec!["doc-a".to_owned(), "doc-b".to_owned()],
         max_objects: 5,
@@ -84,11 +84,7 @@ fn offline_presence_marks_saved_records_unverified_and_missing_records_missing(
     // out-of-request ID is a hard error, not ignored
     // (offline_working_set.rs plan_offline_presence).
     assert!(
-        plan_offline_presence(
-            &request,
-            &["doc-a".to_owned(), "unrelated".to_owned()]
-        )
-        .is_err()
+        plan_offline_presence(&request, &["doc-a".to_owned(), "unrelated".to_owned()]).is_err()
     );
     let saved = vec!["doc-a".to_owned()];
 
@@ -128,7 +124,9 @@ fn observations_from_selected_response_fails_closed_on_mismatched_or_duplicate_i
     leaked_live.insert("a".to_owned(), serde_json::json!({"ok": true}));
     leaked_live.insert("b".to_owned(), serde_json::json!({"secret": true}));
     let local = BTreeMap::new();
-    assert!(observations_from_selected_response(&request, &selection, &leaked_live, &local).is_err());
+    assert!(
+        observations_from_selected_response(&request, &selection, &leaked_live, &local).is_err()
+    );
 
     // Duplicate request IDs must fail closed in plan().
     let dup_request = Request {

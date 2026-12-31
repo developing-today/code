@@ -138,7 +138,11 @@ fn reader_and_node_backup_manifest_verify_against_archive() {
         "node-alpha",
         "backup-2026-12-28",
         1_798_450_000_000,
-        vec!["store-b".to_owned(), "store-a".to_owned(), "store-a".to_owned()],
+        vec![
+            "store-b".to_owned(),
+            "store-a".to_owned(),
+            "store-a".to_owned(),
+        ],
         vec!["main".to_owned()],
         Vec::new(),
         manifest_entries,

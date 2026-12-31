@@ -7,7 +7,7 @@
 //! Refs #4406, #2036.
 
 use id_sync::envelope_outbox::{
-    Finish, MAX_ATTEMPTS, MAX_FINISHED_ENTRIES, Outcome, Outbox, check_target,
+    Finish, MAX_ATTEMPTS, MAX_FINISHED_ENTRIES, Outbox, Outcome, check_target,
 };
 use iroh_base::SecretKey;
 use proptest::prelude::*;

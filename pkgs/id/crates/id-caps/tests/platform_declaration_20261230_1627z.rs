@@ -68,7 +68,10 @@ fn tampered_declaration_or_wrong_key_refuses_with_bad_signature() {
 
     // Mutating any covered field invalidates the signature.
     signed.declaration.epoch = 2;
-    assert_eq!(signed.verify_signature(), Err(PlatformRefusal::BadSignature));
+    assert_eq!(
+        signed.verify_signature(),
+        Err(PlatformRefusal::BadSignature)
+    );
     assert_eq!(PlatformRefusal::BadSignature.code(), "bad_signature");
 
     // Signing with a different key than the declared identity fails verification.
@@ -123,7 +126,10 @@ fn validator_enforces_format_epoch_expiry_uniqueness_catalogue_and_reserved_exte
         validate_platform_declaration(&empty_name, None),
         Err(PlatformRefusal::EmptyField("platform"))
     );
-    assert_eq!(PlatformRefusal::EmptyField("platform").code(), "empty_field");
+    assert_eq!(
+        PlatformRefusal::EmptyField("platform").code(),
+        "empty_field"
+    );
 
     // Expiry must be strictly after issued_at; is_expired_at is inclusive.
     let mut bad_exp = base.clone();
@@ -149,7 +155,10 @@ fn validator_enforces_format_epoch_expiry_uniqueness_catalogue_and_reserved_exte
         validate_platform_declaration(&empty_comp, None),
         Err(PlatformRefusal::EmptyList("components"))
     );
-    assert_eq!(PlatformRefusal::EmptyList("components").code(), "empty_list");
+    assert_eq!(
+        PlatformRefusal::EmptyList("components").code(),
+        "empty_list"
+    );
 
     let mut dup_comp = base.clone();
     dup_comp.components.push("screen".to_owned());

@@ -35,8 +35,12 @@ fn arb_resource_vector() -> impl Strategy<Value = ResourceVector> {
 }
 
 fn arb_positive_vector() -> impl Strategy<Value = ResourceVector> {
-    prop::array::uniform6(prop_oneof![1u64..=1_000, 1_001u64..=100_000, Just(u64::MAX)])
-        .prop_map(ResourceVector::from_array)
+    prop::array::uniform6(prop_oneof![
+        1u64..=1_000,
+        1_001u64..=100_000,
+        Just(u64::MAX)
+    ])
+    .prop_map(ResourceVector::from_array)
 }
 
 fn make_declaration(

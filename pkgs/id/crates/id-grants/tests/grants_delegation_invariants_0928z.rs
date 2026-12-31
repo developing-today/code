@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use std::error::Error;
 
 use id_grants::{
-    AccessRequest, Decision, Delegation, Duration, Grant, GrantError, GrantId, GrantSet,
-    Operation, Requester, Scope, Subject,
+    AccessRequest, Decision, Delegation, Duration, Grant, GrantError, GrantId, GrantSet, Operation,
+    Requester, Scope, Subject,
 };
 
 fn root_grant(id: &str, subject: &str, delegation: Delegation, duration: Duration) -> Grant {
@@ -26,8 +26,8 @@ fn root_grant(id: &str, subject: &str, delegation: Delegation, duration: Duratio
 }
 
 #[test]
-fn delegated_grant_attenuates_scope_and_cascades_revocation_from_root()
--> Result<(), Box<dyn Error>> {
+fn delegated_grant_attenuates_scope_and_cascades_revocation_from_root() -> Result<(), Box<dyn Error>>
+{
     let mut set = GrantSet::new();
     let root_id = GrantId("g-root".to_owned());
     set.insert_root(root_grant(
@@ -72,7 +72,10 @@ fn delegated_grant_attenuates_scope_and_cascades_revocation_from_root()
         operation: Operation::Read,
         now: 500,
     };
-    assert_eq!(set.authorize(&bob_read_alpha), Decision::Allow(child_id.clone()));
+    assert_eq!(
+        set.authorize(&bob_read_alpha),
+        Decision::Allow(child_id.clone())
+    );
     assert_eq!(
         set.authorize_rooted_in(&bob_read_alpha, "owner-root"),
         Decision::Allow(child_id.clone())

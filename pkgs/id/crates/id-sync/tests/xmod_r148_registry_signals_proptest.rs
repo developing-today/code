@@ -47,7 +47,10 @@ fn make_announcement(
     )
 }
 
-fn resign_list(mut list: SignedRegistryList, reg_byte: u8) -> Result<SignedRegistryList, anyhow::Error> {
+fn resign_list(
+    mut list: SignedRegistryList,
+    reg_byte: u8,
+) -> Result<SignedRegistryList, anyhow::Error> {
     let signing = key_from_byte(reg_byte);
     let body = list.list.encode_body()?;
     list.signature = signing.sign(&body).to_bytes();

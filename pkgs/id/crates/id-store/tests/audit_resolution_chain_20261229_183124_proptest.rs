@@ -70,22 +70,29 @@ fn candidate_spec_strategy() -> impl Strategy<Value = CandidateSpec> {
         1u8..=12,
         any::<bool>(),
     )
-        .prop_map(|(target, source, freshness, seed, authorized)| {
-            CandidateSpec {
+        .prop_map(
+            |(target, source, freshness, seed, authorized)| CandidateSpec {
                 target,
                 source,
                 freshness,
                 seed,
                 authorized,
-            }
-        })
+            },
+        )
 }
 
 fn build_upstreams(
     specs_by_upstream: &[Vec<CandidateSpec>],
     query_components: &[&str],
     profile: ComparisonProfile,
-) -> Result<(Vec<NameCandidateStore>, Vec<BTreeSet<[u8; 32]>>, Vec<String>), NameCandidateError> {
+) -> Result<
+    (
+        Vec<NameCandidateStore>,
+        Vec<BTreeSet<[u8; 32]>>,
+        Vec<String>,
+    ),
+    NameCandidateError,
+> {
     let mut stores = Vec::with_capacity(specs_by_upstream.len());
     let mut signer_sets = Vec::with_capacity(specs_by_upstream.len());
     let mut authorities = Vec::with_capacity(specs_by_upstream.len());

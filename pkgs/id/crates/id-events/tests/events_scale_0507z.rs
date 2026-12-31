@@ -63,7 +63,11 @@ fn pull_policy_and_gate_enforce_open_and_members_semantics_across_peers()
     assert!(PullPolicy::Open.admits(access.as_ref(), "world-scale-0507z", &outsider));
     assert!(!PullPolicy::Members.admits(access.as_ref(), "world-scale-0507z", &outsider));
 
-    let gate = PullGate::new(PullPolicy::Members, "world-scale-0507z", Arc::clone(&access));
+    let gate = PullGate::new(
+        PullPolicy::Members,
+        "world-scale-0507z",
+        Arc::clone(&access),
+    );
     assert_eq!(gate.world(), "world-scale-0507z");
     assert_eq!(gate.policy(), PullPolicy::Members);
     assert!(!gate.has_blocks());

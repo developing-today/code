@@ -532,11 +532,28 @@ function derivePrimaryGenre(o){
   const kind=typeof o?.kind==='string'?o.kind.trim().toLowerCase():''
   return Object.hasOwn(CATEGORY_PRIMARY_GENRE,kind)?CATEGORY_PRIMARY_GENRE[kind]:'arcade'
 }
+const normKindToken=v=>typeof v==='string'?v.trim().toLowerCase().replace(/[\s_]+/g,'-'):''
+const NON_GAME_KINDS=new Set(['cartridge-machine','fixture-subset','platform','fixture','id-roc-platform','roc-app-platform'])
+const SEMANTIC_DUPLICATE_ALIASES=new Map([['chip-8','chip8']])
+function isNonGameListing(o){
+  return NON_GAME_KINDS.has(normKindToken(o.kind))||
+    NON_GAME_KINDS.has(normKindToken(o.runtimeKind))||
+    NON_GAME_KINDS.has(normKindToken(o.programKind))||
+    NON_GAME_KINDS.has(normKindToken(o.category))
+}
 export function catalog(listings){
   const first='rally driftline aurora-reach sky-courier asteroids comet-rally cave-copter bricks brass-darts artillery-wind checkers chess backgammon bridge battleship crank-castle burrow-bell dockyard-dash domino-topple falling-sand-lab garden freecell connect-four ant-colony-sim'.split(' ')
   const items=new Map([['rally',{id:'rally',title:'Rally',...fallbackMeta('rally')}]])
-  for(const o of listings??[]){
+  const rawList=Array.isArray(listings)?listings:[]
+  const presentIds=new Set()
+  for(const o of rawList){
+    if(o&&typeof o==='object'&&!o.hidden&&typeof o.id==='string'&&o.id) presentIds.add(o.id)
+  }
+  for(const o of rawList){
     if(!o||typeof o!=='object'||o.hidden||typeof o.id!=='string'||!o.id||o.id==='rally'||o.id==='super')continue
+    if(isNonGameListing(o))continue
+    const canonicalAlias=SEMANTIC_DUPLICATE_ALIASES.get(o.id)
+    if(canonicalAlias&&(presentIds.has(canonicalAlias)||o.id==='chip-8'))continue
     const launch=resolveCatalogLaunch(o)
     if(!launch)continue
     const item={id:o.id,title:o.title,launch}

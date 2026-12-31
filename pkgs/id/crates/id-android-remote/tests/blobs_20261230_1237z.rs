@@ -48,7 +48,10 @@ fn blob_hash_is_lowercase_64_hex_and_content_addressed() {
     assert_eq!(h1, h2);
     assert_ne!(h1, h3);
     assert_eq!(h1.len(), 64);
-    assert!(h1.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+    assert!(
+        h1.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    );
 }
 
 #[test]

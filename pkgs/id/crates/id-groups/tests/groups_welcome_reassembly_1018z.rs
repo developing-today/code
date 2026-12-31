@@ -74,7 +74,10 @@ fn multi_chunk_split_reassembles_and_incomplete_finish_reports_counts() -> Resul
     let (env, _) = build_create_envelope(&[11, 12])?;
     let tight_cap = CHUNK_HEADER_BYTES + 64;
     let chunks = split(&env, tight_cap)?;
-    assert!(chunks.len() > 2, "expected multiple chunks at tight frame cap");
+    assert!(
+        chunks.len() > 2,
+        "expected multiple chunks at tight frame cap"
+    );
 
     // Aborting mid-stream must surface WelcomeError::Incomplete with exact counts.
     let mut partial = Reassembly::default();
@@ -82,10 +85,7 @@ fn multi_chunk_split_reassembles_and_incomplete_finish_reports_counts() -> Resul
     let total = u32::try_from(chunks.len())?;
     assert_eq!(
         partial.finish(),
-        Err(WelcomeError::Incomplete {
-            received: 1,
-            total,
-        })
+        Err(WelcomeError::Incomplete { received: 1, total })
     );
 
     // Full ordered reassembly returns Ok(None) until the final chunk, then matches id and scheme.

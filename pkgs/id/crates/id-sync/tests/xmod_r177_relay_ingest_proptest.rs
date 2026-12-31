@@ -136,7 +136,9 @@ proptest! {
 #[test]
 fn chained_relay_alpn_and_default_metrics_match_contract() -> Result<(), String> {
     if CHAINED_RELAY_ALPN != b"/id-chained-relay/1" {
-        return Err(format!("unexpected CHAINED_RELAY_ALPN: {CHAINED_RELAY_ALPN:?}"));
+        return Err(format!(
+            "unexpected CHAINED_RELAY_ALPN: {CHAINED_RELAY_ALPN:?}"
+        ));
     }
     let empty = RelayIngestMetrics::default();
     if !empty.is_empty()

@@ -7,8 +7,8 @@
 
 use ed25519_dalek::SigningKey;
 use id_worlds::safety_appeal::{
-    AppealError, AppealFact, AppealLog, AppealStanding, MAX_APPEAL_BYTES,
-    MAX_APPEAL_DETAIL_BYTES, QueueDecided, SignedAppeal,
+    AppealError, AppealFact, AppealLog, AppealStanding, MAX_APPEAL_BYTES, MAX_APPEAL_DETAIL_BYTES,
+    QueueDecided, SignedAppeal,
 };
 use id_worlds::safety_report::MAX_FUTURE_SKEW_MS;
 use id_worlds::safety_transparency::{

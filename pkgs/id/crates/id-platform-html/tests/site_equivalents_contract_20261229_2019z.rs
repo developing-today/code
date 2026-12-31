@@ -177,7 +177,11 @@ fn anonymous_access_enforces_fail_closed_precedence_and_deduplicates_routes() {
 
 #[test]
 fn render_view_to_html_escapes_plain_text_fallback_and_embeds_action_route() {
-    let html = render_view_to_html("demo-app", "hello <script>alert(1)</script>", "/apps/demo/act");
+    let html = render_view_to_html(
+        "demo-app",
+        "hello <script>alert(1)</script>",
+        "/apps/demo/act",
+    );
     assert!(html.contains("demo-app"));
     assert!(html.contains("/apps/demo/act"));
     assert!(!html.contains("<script>alert(1)</script>"));

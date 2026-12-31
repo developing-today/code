@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use id_caps::http_request::{
     HostHeaderBinding, HttpMethod, MAX_HTTP_REQUEST_BODY_BYTES, MAX_HTTP_REQUEST_HEADERS,
     MAX_HTTP_RESPONSE_HEADERS, MAX_SECRET_NAME_BYTES, SAFE_REQUEST_HEADERS, SAFE_RESPONSE_HEADERS,
-    bindings_for, filter_response_headers, http_request_result_value, validate_host_header_bindings,
-    validate_http_request,
+    bindings_for, filter_response_headers, http_request_result_value,
+    validate_host_header_bindings, validate_http_request,
 };
 use id_caps::storage_needs::{
     JournalOrdering, LOCATION_FIELDS, MAX_NEED_NAME_BYTES, NeedKind, StorageNeedsError,

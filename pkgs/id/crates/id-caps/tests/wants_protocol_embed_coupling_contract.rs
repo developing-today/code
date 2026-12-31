@@ -302,7 +302,6 @@ proptest! {
     }
 }
 
-
 // ---- fix-forward r11 content-compare union (published/wants-protocol-drift-20261224-232112-embed-coupling-contract-v2) ----
 // Assertions unique to this generation, composed onto the generation
 // already on main; main's items above are untouched. Provenance:
@@ -320,8 +319,8 @@ fn embed_coupling_wire_tags_and_direction_helpers_are_pinned_cc11() -> Result<()
         let encoded =
             serde_json::to_string(&dir).map_err(|err| format!("serialize direction: {err}"))?;
         assert_eq!(encoded, format!("\"{wire}\""));
-        let decoded: CouplingDirection =
-            serde_json::from_str(&encoded).map_err(|err| format!("deserialize direction: {err}"))?;
+        let decoded: CouplingDirection = serde_json::from_str(&encoded)
+            .map_err(|err| format!("deserialize direction: {err}"))?;
         assert_eq!(decoded, dir);
     }
     assert!(CouplingDirection::HostToChild < CouplingDirection::ChildToHost);
@@ -344,7 +343,10 @@ fn embed_coupling_wire_tags_and_direction_helpers_are_pinned_cc11() -> Result<()
         child: profile(&["Ui"]),
     };
     let sep_val = serde_json::to_value(&sep).map_err(|err| format!("to_value sep: {err}"))?;
-    assert_eq!(sep_val.get("shape").and_then(|v| v.as_str()), Some("separate"));
+    assert_eq!(
+        sep_val.get("shape").and_then(|v| v.as_str()),
+        Some("separate")
+    );
 
     let uni = EmbedDisclosure::Union {
         merged: profile(&["layout.self", "Ui"]),

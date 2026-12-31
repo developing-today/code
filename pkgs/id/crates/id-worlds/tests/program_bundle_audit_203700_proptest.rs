@@ -317,7 +317,10 @@ fn decode_framing_magic_and_truncation_rejections() {
     let mut bad_cases: Vec<Vec<u8>> = vec![
         Vec::new(),
         b"wrong-magic\n".to_vec(),
-        BUNDLE_MAGIC.get(..BUNDLE_MAGIC.len().saturating_sub(1)).unwrap_or_default().to_vec(),
+        BUNDLE_MAGIC
+            .get(..BUNDLE_MAGIC.len().saturating_sub(1))
+            .unwrap_or_default()
+            .to_vec(),
     ];
 
     // Magic followed by truncated 2-byte length prefix.

@@ -36,11 +36,7 @@ const SKELETON_ROWS: &[(&str, &str, &str)] = &[
         "aopxivtk",
         "Greek look-alikes -> Latin prototypes",
     ),
-    (
-        "\u{03F5}",
-        "e",
-        "Greek lunate epsilon U+03F5 -> e",
-    ),
+    ("\u{03F5}", "e", "Greek lunate epsilon U+03F5 -> e"),
     (
         "\u{FF21}\u{FF42}\u{FF10}\u{FF19}",
         "ab09",
@@ -69,12 +65,48 @@ fn petname_skeleton_folding_and_idempotence_table() {
 #[test]
 fn petname_confusable_vs_equal_table() {
     let rows: &[(&str, &str, bool, bool, &str)] = &[
-        ("alice", "alice", true, false, "identical strings are equal, not confusable"),
-        ("Alice", "alice", true, true, "case-differing names are confusable"),
-        ("paypal", "p\u{0430}yp\u{0430}l", true, true, "Cyrillic homograph is confusable"),
-        ("alice", "a\u{200B}lice", true, true, "ZWSP-padded spoof is confusable"),
-        ("dz", "\u{01C5}", true, true, "multi-char prototype match is confusable"),
-        ("alice", "bob", false, false, "distinct non-confusable names"),
+        (
+            "alice",
+            "alice",
+            true,
+            false,
+            "identical strings are equal, not confusable",
+        ),
+        (
+            "Alice",
+            "alice",
+            true,
+            true,
+            "case-differing names are confusable",
+        ),
+        (
+            "paypal",
+            "p\u{0430}yp\u{0430}l",
+            true,
+            true,
+            "Cyrillic homograph is confusable",
+        ),
+        (
+            "alice",
+            "a\u{200B}lice",
+            true,
+            true,
+            "ZWSP-padded spoof is confusable",
+        ),
+        (
+            "dz",
+            "\u{01C5}",
+            true,
+            true,
+            "multi-char prototype match is confusable",
+        ),
+        (
+            "alice",
+            "bob",
+            false,
+            false,
+            "distinct non-confusable names",
+        ),
     ];
 
     for &(a, b, exp_eq, exp_conf, note) in rows {

@@ -12,21 +12,22 @@ use id_sync::fanout_answer::{
 };
 
 #[test]
-fn offline_replay_record_answer_at_and_above_deadline_drops_results_sig_and_receipt_and_prevents_retry() {
+fn offline_replay_record_answer_at_and_above_deadline_drops_results_sig_and_receipt_and_prevents_retry()
+ {
     const DEADLINE: u64 = 5_000;
-    let mut collector: FanoutCollector<String> = FanoutCollector::new(
-        "local".to_owned(),
-        vec!["l0".to_owned()],
-        100,
-        DEADLINE,
-    );
+    let mut collector: FanoutCollector<String> =
+        FanoutCollector::new("local".to_owned(), vec!["l0".to_owned()], 100, DEADLINE);
     collector
         .plan("peer-at", vec!["local".to_owned(), "peer-at".to_owned()])
         .unwrap();
     collector
         .plan(
             "peer-max",
-            vec!["local".to_owned(), "relay".to_owned(), "peer-max".to_owned()],
+            vec![
+                "local".to_owned(),
+                "relay".to_owned(),
+                "peer-max".to_owned(),
+            ],
         )
         .unwrap();
 
@@ -158,12 +159,8 @@ fn offline_replay_record_status_rejects_empty_and_preserves_slot_on_error() {
 #[test]
 fn offline_replay_finish_at_limit_retains_recorded_absences_and_renumbers_hops_contiguously() {
     const DEADLINE: u64 = 2_000;
-    let mut collector: FanoutCollector<String> = FanoutCollector::new(
-        "local".to_owned(),
-        vec!["l0".to_owned()],
-        10,
-        DEADLINE,
-    );
+    let mut collector: FanoutCollector<String> =
+        FanoutCollector::new("local".to_owned(), vec!["l0".to_owned()], 10, DEADLINE);
     collector
         .plan("peer-1", vec!["local".to_owned(), "peer-1".to_owned()])
         .unwrap();
@@ -189,7 +186,13 @@ fn offline_replay_finish_at_limit_retains_recorded_absences_and_renumbers_hops_c
         )
         .unwrap();
     collector
-        .record_answer("peer-2", vec!["r2".to_owned()], "sig-2".to_owned(), None, 50)
+        .record_answer(
+            "peer-2",
+            vec!["r2".to_owned()],
+            "sig-2".to_owned(),
+            None,
+            50,
+        )
         .unwrap();
     collector
         .record_status("peer-3", HopStatus::Ineligible, 60)
@@ -219,13 +222,22 @@ fn offline_replay_finish_at_limit_retains_recorded_absences_and_renumbers_hops_c
     let mut skipped_first: FanoutCollector<String> =
         FanoutCollector::new("local".to_owned(), Vec::new(), 10, DEADLINE);
     skipped_first
-        .plan("peer-skipped", vec!["local".to_owned(), "peer-skipped".to_owned()])
+        .plan(
+            "peer-skipped",
+            vec!["local".to_owned(), "peer-skipped".to_owned()],
+        )
         .unwrap();
     skipped_first
         .plan("peer-hit", vec!["local".to_owned(), "peer-hit".to_owned()])
         .unwrap();
     skipped_first
-        .record_answer("peer-hit", vec!["ok".to_owned()], "sig-hit".to_owned(), None, 40)
+        .record_answer(
+            "peer-hit",
+            vec!["ok".to_owned()],
+            "sig-hit".to_owned(),
+            None,
+            40,
+        )
         .unwrap();
 
     let compacted = skipped_first.finish_at_limit();
@@ -243,7 +255,10 @@ fn offline_replay_zero_deadline_and_empty_local_store_boundaries() {
         FanoutCollector::new("local".to_owned(), Vec::new(), 0, 0);
     assert_eq!(zero_deadline.deadline(), 0);
     zero_deadline
-        .plan("peer-zero", vec!["local".to_owned(), "peer-zero".to_owned()])
+        .plan(
+            "peer-zero",
+            vec!["local".to_owned(), "peer-zero".to_owned()],
+        )
         .unwrap();
     zero_deadline
         .record_answer(
@@ -268,10 +283,16 @@ fn offline_replay_zero_deadline_and_empty_local_store_boundaries() {
     let mut policy_only: FanoutCollector<String> =
         FanoutCollector::new("local".to_owned(), Vec::new(), 10, 500);
     policy_only
-        .plan("peer-inelig", vec!["local".to_owned(), "peer-inelig".to_owned()])
+        .plan(
+            "peer-inelig",
+            vec!["local".to_owned(), "peer-inelig".to_owned()],
+        )
         .unwrap();
     policy_only
-        .plan("peer-denied", vec!["local".to_owned(), "peer-denied".to_owned()])
+        .plan(
+            "peer-denied",
+            vec!["local".to_owned(), "peer-denied".to_owned()],
+        )
         .unwrap();
     policy_only
         .record_status("peer-inelig", HopStatus::Ineligible, 15)
@@ -311,7 +332,10 @@ fn offline_replay_json_roundtrip_and_type_confusion_fail_closed() {
     let mut collector: FanoutCollector<String> =
         FanoutCollector::new("local".to_owned(), vec!["a".to_owned()], 10, 1_000);
     collector
-        .plan("peer-1", vec!["local".to_owned(), "relay".to_owned(), "peer-1".to_owned()])
+        .plan(
+            "peer-1",
+            vec!["local".to_owned(), "relay".to_owned(), "peer-1".to_owned()],
+        )
         .unwrap();
     collector
         .record_answer(

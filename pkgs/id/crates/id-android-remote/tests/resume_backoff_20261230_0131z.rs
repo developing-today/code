@@ -98,9 +98,11 @@ async fn resume_succeeds_on_final_attempt_after_full_backoff_schedule() {
 
 #[tokio::test(start_paused = true)]
 async fn resume_exhaustion_preserves_full_anyhow_chain_and_empty_budget_short_circuits() {
-    let empty = resume_with_backoff::<(), _, _>(&[], |_| {}, |_| async {
-        Err(anyhow!("should never run"))
-    })
+    let empty = resume_with_backoff::<(), _, _>(
+        &[],
+        |_| {},
+        |_| async { Err(anyhow!("should never run")) },
+    )
     .await;
     assert_eq!(
         empty,

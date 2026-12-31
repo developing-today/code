@@ -5,6 +5,8 @@
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
+> **Status update (`590a9d300b`, 2026-12-31 UTC):** Re-audited statically against `590a9d300b7e0bda1cc2e72360ba8bed124df4a0` (`compiled_by_producer: false`). `pkgs/id/book/research/surface-coverage.md:22` now carries a `92c41d8f` status update noting live `shell-contract.v1.json` revision `30` (`103` frames: `56` client, `47` server, `4` transports) while preserving the Nov 23 table (`RS10-04`), **however** that status update itself cites `38` workspace packages (`32` crates under `crates/`) vs. live `pkgs/id/Cargo.toml:23-62` (**39** packages / **33** crates including `crates/id-store-postgres` at line `30`; `RS10-03`). `pkgs/id/apps/` remains at `382` `app.toml` manifests (`RS10-01`). Live tallies remain **3 holds | 2 drifted | 0 unverifiable**.
+
 > **Status update (`684bdde9c1`, 2026-12-28 UTC):** Re-verified against `origin/main` (`684bdde9c1`). `pkgs/id/apps/` (`RS10-01`) remains at `382` packaged app directories; `port-v1.json` (25 vectors), the IndexedDB adapter/test (`RS10-02`), and `id-currency-registry` (`RS10-05`, `Cargo.toml:23-62`) still hold; and both `surface-coverage.md` drifts persist (`39` Cargo workspace packages in `RS10-03` and `shell-contract.v1.json` revision `30` / `103` frames in `RS10-04`). Cleaned up nested-backtick code spans across `RS10-02`–`RS10-05`.
 
 ## Coverage Statement
@@ -39,3 +41,4 @@ test -f pkgs/id/browser/src/indexeddb_store.ts && test -f pkgs/id/browser/test/i
 
 - **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Fields contract L54–L65 per `#4988`; Surface 4 GitHub Actions schedules L732–L840 verified 94/94 against `.github/workflows/*.yml`).
 - **Scheduled drift & docs verification workflows**: [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`), [`.github/workflows/id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, cron `17 7 * * *`, `workflow_dispatch`).
+- **Related living specifications & audited chapter**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`surface-coverage.md`](../../../pkgs/id/book/research/surface-coverage.md), [`shell-contract.v1.json`](../../../pkgs/id/contract/shell-contract.v1.json).

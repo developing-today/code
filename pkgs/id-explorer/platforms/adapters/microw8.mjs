@@ -37,6 +37,8 @@ export const MW8_FB_ADDR = 0x00078;
 export const MW8_FB_BYTES = MW8_WIDTH * MW8_HEIGHT; // 76800
 export const MW8_PALETTE_ADDR = 0x13000;
 export const MW8_PALETTE_BYTES = 256 * 4; // 1024
+export const MW8_AUDIO_SAMPLE_RATE = 44_100;
+export const MW8_AUDIO_FRAMES_PER_FRAME = 735;
 const BUDGET_MS = 1000 / 60;
 
 export const MICROW8_SYSTEM_DESCRIPTOR = deepFreeze({
@@ -51,7 +53,7 @@ export const MICROW8_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "cartridge-runtime",
     guestFormat: "MicroW8 WebAssembly / compressed cartridge (.wasm, .uw8)",
     scope:
-      "Clean-room MicroW8 cart ABI (320x240 8bpp, 256 KiB memory cap / 4 WASM pages, anti-bomb .uw8 validation, allowlisted env math/gfx helpers, audio omitted). Runs MicroW8 cartridges only; not an ID/Roc app platform.",
+      "Clean-room MicroW8 cart ABI (320x240 8bpp, 256 KiB memory cap / 4 WASM pages, anti-bomb .uw8 validation, allowlisted env math/gfx helpers, optional snd(i32)->f32 44.1 kHz PCM synthesis). Runs MicroW8 cartridges only; not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/microw8.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/microw8.mjs",
@@ -70,7 +72,7 @@ export const MICROW8_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "8bpp-256color",
     input: ["gamepad-8", "mouse"],
     stepMode: "frame",
-    audio: "none",
+    audio: "pcm",
     save: true,
     resetSameRom: true,
   },
@@ -821,6 +823,8 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
       frameCount: 0,
       frameCountRef,
       telemetry,
+      sampleIndex: 0,
+      audioPcm: null,
     };
     pinnedRomBytes = clonedRaw;
     loadedSha256 = validation.digest;
@@ -864,6 +868,21 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
     try {
       if (typeof active.instance.exports.upd === "function") {
         active.instance.exports.upd();
+      }
+      if (typeof active.instance.exports.snd === "function") {
+        const sndFn = active.instance.exports.snd;
+        const pcm = new Int16Array(MW8_AUDIO_FRAMES_PER_FRAME * 2);
+        for (let i = 0; i < MW8_AUDIO_FRAMES_PER_FRAME; i += 1) {
+          const raw = Number(sndFn(active.sampleIndex | 0));
+          active.sampleIndex += 1;
+          const clamped = Number.isFinite(raw) ? Math.max(-1, Math.min(1, raw)) : 0;
+          const s16 = Math.round(clamped * 32767);
+          pcm[i * 2] = s16;
+          pcm[i * 2 + 1] = s16;
+        }
+        active.audioPcm = pcm;
+      } else {
+        active.audioPcm = null;
       }
     } catch {
       paused = true;
@@ -993,6 +1012,14 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
       }
       return { width: MW8_WIDTH, height: MW8_HEIGHT, rgba: rgbaOut, dirty: frameDirty };
     },
+    getAudioPcm() {
+      if (!loaded || !active || !active.audioPcm) return null;
+      return {
+        sampleRate: MW8_AUDIO_SAMPLE_RATE,
+        channels: 2,
+        samples: new Int16Array(active.audioPcm),
+      };
+    },
     pause() {
       paused = true;
     },
@@ -1033,6 +1060,7 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
           mouseY: active.mouseY,
           mouseButtons: active.mouseButtons,
           frameCount: active.frameCount,
+          sampleIndex: active.sampleIndex,
           paused,
         },
       });
@@ -1083,6 +1111,9 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
       active.mouseY = Number.isInteger(p.mouseY) ? p.mouseY | 0 : 0;
       active.mouseButtons = Number.isInteger(p.mouseButtons) ? p.mouseButtons | 0 : 0;
       active.frameCount = p.frameCount;
+      active.sampleIndex =
+        Number.isInteger(p.sampleIndex) && p.sampleIndex >= 0 ? p.sampleIndex : 0;
+      active.audioPcm = null;
       paused = p.paused;
       frameDirty = true;
       lastErrorCode = null;

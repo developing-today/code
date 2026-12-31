@@ -33,8 +33,10 @@ fn spawn_local_instance_enforces_registration_and_local_cap() -> Result<(), Pool
     );
 
     pool.register_game(chess_registration(2, true));
-    let first = pool.spawn_local_instance("chess", None, HostingShape::CommunityHub, None, 1_000)?;
-    let second = pool.spawn_local_instance("chess", None, HostingShape::CommunityHub, None, 1_100)?;
+    let first =
+        pool.spawn_local_instance("chess", None, HostingShape::CommunityHub, None, 1_000)?;
+    let second =
+        pool.spawn_local_instance("chess", None, HostingShape::CommunityHub, None, 1_100)?;
     assert_ne!(first.instance_id, second.instance_id);
     assert_eq!(pool.instances_for_app("chess").len(), 2);
 
@@ -56,18 +58,19 @@ fn route_participant_spawns_scales_and_rejects_unsupported_spectators() -> Resul
 
     // Spectator rejected when app does not support spectators.
     assert_eq!(
-        pool.route_participant("chess", ParticipantRole::Spectator, 10, 1_800_000_000, 1_000),
+        pool.route_participant(
+            "chess",
+            ParticipantRole::Spectator,
+            10,
+            1_800_000_000,
+            1_000
+        ),
         Err(PoolError::SpectatorsNotSupported(String::from("chess")))
     );
 
     // First player spawns a local instance.
-    let target1 = pool.route_participant(
-        "chess",
-        ParticipantRole::Player,
-        10,
-        1_800_000_000,
-        1_000,
-    )?;
+    let target1 =
+        pool.route_participant("chess", ParticipantRole::Player, 10, 1_800_000_000, 1_000)?;
     let RouteTarget::SpawnedLocalInstance {
         instance_id: inst1, ..
     } = target1
@@ -79,13 +82,8 @@ fn route_participant_spawns_scales_and_rejects_unsupported_spectators() -> Resul
     pool.update_instance_load(&inst1, 1, 0, 10, [1u8; 32], 1_050)?;
 
     // Second player spawns a second local instance because inst1 is at 100% capacity.
-    let target2 = pool.route_participant(
-        "chess",
-        ParticipantRole::Player,
-        11,
-        1_800_000_001,
-        1_100,
-    )?;
+    let target2 =
+        pool.route_participant("chess", ParticipantRole::Player, 11, 1_800_000_001, 1_100)?;
     let RouteTarget::SpawnedLocalInstance {
         instance_id: inst2, ..
     } = target2
@@ -98,13 +96,7 @@ fn route_participant_spawns_scales_and_rejects_unsupported_spectators() -> Resul
 
     // Third player hits PoolSaturated when no spill peers are configured.
     assert_eq!(
-        pool.route_participant(
-            "chess",
-            ParticipantRole::Player,
-            12,
-            1_800_000_002,
-            1_200,
-        ),
+        pool.route_participant("chess", ParticipantRole::Player, 12, 1_800_000_002, 1_200,),
         Err(PoolError::PoolSaturated {
             app_id: String::from("chess"),
         })

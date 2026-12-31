@@ -48,7 +48,7 @@ export const MCPX_ADMIN_CATALOG: Catalog = new Map([
   ["fleet.kv.pipeline", { scopes: ["fleet:kv"], params: ["requests"], required: ["requests"] }],
   ["fleet.oidc.grants.delete", { scopes: ["fleet:oidc:admin"], params: ["id"], required: ["id"] }],
   ["fleet.oidc.grants.list", { scopes: ["fleet:oidc:admin"], params: [], required: [] }],
-  ["fleet.oidc.grants.upsert", { scopes: ["fleet:oidc:admin"], params: ["id","repo","workflow","ref","events","mode","names","tools","description"], required: ["id","repo","workflow","events","mode","names"] }],
+  ["fleet.oidc.grants.upsert", { scopes: ["fleet:oidc:admin"], params: ["id","repo","workflow","ref","events","mode","names","tools","scopes","description"], required: ["id","repo","workflow","events","mode"] }],
   ["fleet.pr.comment", { scopes: ["fleet:pr:write"], params: ["repo","number","body","idempotency_key"], required: ["repo","number","body"] }],
   ["fleet.pr.create", { scopes: ["fleet:pr:write"], params: ["repo","title","body","head","base","draft","idempotency_key"], required: ["repo","title","body","head","base"] }],
   ["fleet.pr.merge", { scopes: ["fleet:pr:merge"], params: ["repo","number","expected_head_sha","merge_method","commit_title","idempotency_key"], required: ["repo","number","expected_head_sha"] }],

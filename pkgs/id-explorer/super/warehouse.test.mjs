@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {nearestOutlet,readStop,warehouse,address,directory,replayTrip,WAREHOUSE_W,WAREHOUSE_H,dot,layoutForStation,walkInDirectory,pickRandomCabinetStation} from './tube.mjs'
-import {CABINET_REGISTRY} from './cabinet-registry.mjs'
+import {CABINET_REGISTRY,CABINET_INDEX} from './cabinet-registry.mjs'
 import {destination} from './world.mjs'
-import {gap} from './play.mjs'
+import {gap,catalog as buildSuperCatalog} from './play.mjs'
 
 const W=WAREHOUSE_W,H=WAREHOUSE_H,MAP_SCALE=0.15,MAX=2**31-1
 const center=(x,y)=>({x:x*W,y:-y*H})
@@ -73,7 +73,9 @@ test('S12 grid oracle • each district has 15 matching host and browser arrival
       assert.equal(iris.label,x+'. '+y+'.')
       assert.ok(Math.hypot(host.x-iris.x,host.y-iris.y)<.001)
       assert.ok(objects.every(o=>!o.solid||gap(iris,o)>20))
-      assert.equal(objects.filter(o=>o.game).length,24)
+      assert.ok(objects.filter(o=>o.game).every(o=>o.primary===true))
+      if(base===0) assert.equal(objects.filter(o=>o.game).length,24)
+      else if(base>=40000) assert.equal(objects.filter(o=>o.game).length,0)
       const home=destination(host,{source:p,target:local,returning:true})
       assert.ok(home.x===0&&home.y===0)
     }
@@ -99,7 +101,7 @@ test('S12 sparse index oracle • a virtual million-title catalogue visits only 
   for(let i=1;i<=55;i++){
     const old=reads
     floor.objects((MAX-i)*W,-(MAX-1)*H)
-    assert.equal(reads-old,24)
+    assert.equal(reads-old,0,'out-of-range stations read zero duplicate catalog entries')
   }
   const old=reads
   floor.objects(0,0)
@@ -117,7 +119,8 @@ test('S12.3/5/9/20 • sparse visits persist per iris and never silently registe
     const post=objects.find(o=>o.kind==='terminal')
     assert.ok(gap(tube,post)-tube.w/2>=44)
     assert.ok(objects.some(o=>o.kind==='crate')&&objects.some(o=>o.kind==='shelf'))
-    assert.ok(objects.filter(o=>o.game).length>objects.length/2)
+    if(i===0) assert.ok(objects.filter(o=>o.game).length>objects.length/2)
+    else assert.equal(objects.filter(o=>o.game).length,0,'far stations must not spawn duplicate cabinets')
     Object.assign(m.player,{x:iris.x,y:iris.y})
     m.advance(2)
   }
@@ -500,13 +503,11 @@ test('WAVE5 per-walk-in single-copy map & random cabinet selector',()=>{
   assert.equal(originMap.size,60)
   assert.equal(eastMap.size,60)
   assert.deepEqual(originMap.get('app-5'),directory(5))
-  let differed=0
   for(const g of cat){
     const a=originMap.get(g.id),b=eastMap.get(g.id)
-    assert.ok(address(b.x,b.y),'east copy must be valid reachable iris')
-    if(a.x!==b.x||a.y!==b.y)differed++
+    assert.ok(address(b.x,b.y),'canonical stop must be valid reachable iris')
+    assert.deepEqual(a,b,'every walk-in resolves each unique cabinet to its single canonical stop')
   }
-  assert.ok(differed>0,'non-origin walk-ins point select titles to unlisted local copies')
   const pick=pickRandomCabinetStation(cat,()=>0.5)
   assert.equal(pick.game.id,'app-30')
   assert.deepEqual(pick.station,directory(30))
@@ -542,27 +543,28 @@ test('Warehouse geometry oracle • varied stable bays, wide aisles and accessib
   assert.ok(layouts.size>=900,'independent stations must not reuse the same local geometry')
 })
 
-test('Warehouse discovery oracle • each advertised cabinet exists and districts exhaust the deck before repeating',()=>{
+test('Warehouse discovery oracle • each advertised cabinet exists exactly once with zero duplicates across districts',()=>{
   for(const n of [1,17,24,59,60,359,360,361,385,400,720,1024]){
     const catalog=Array.from({length:n},(_,i)=>({id:'app-'+i,title:'Game '+i}))
     const floor=warehouse({catalog,player:local,local:(k,d)=>d})
-    for(const origin of [local,{x:4,y:0},{x:8,y:12},{x:MAX-3,y:MAX-3}]){
-      const seen=new Set(),listing=walkInDirectory(origin,catalog)
-      assert.equal(listing.size,n)
-      for(let i=0;i<15;i++){
-        const x=origin.x+i%4,y=origin.y+Math.floor(i/4)
-        const ids=floor.objects(x*W,-y*H).filter(o=>o.game).map(o=>o.game.id)
-        assert.equal(new Set(ids).size,Math.min(n,24))
-        for(const id of ids)seen.add(id)
+    const seen=new Set()
+    const totalStations=Math.ceil(n/24)+10
+    for(let s=0;s<totalStations;s++){
+      const p=directory(s*24)
+      const cabs=floor.objects(p.x*W,-p.y*H).filter(o=>o.game&&o.station.x===p.x&&o.station.y===p.y)
+      for(const c of cabs){
+        assert.equal(c.primary,true)
+        assert.equal(seen.has(c.game.id),false,`duplicate ${c.game.id} in n=${n}`)
+        seen.add(c.game.id)
       }
-      assert.equal(seen.size,Math.min(n,360))
+    }
+    assert.equal(seen.size,n)
+    for(const origin of [local,{x:4,y:0},{x:8,y:12},{x:MAX-3,y:MAX-3}]){
+      const listing=walkInDirectory(origin,catalog)
+      assert.equal(listing.size,n)
       for(const [id,p] of listing){
         const stock=floor.objects(p.x*W,-p.y*H)
-        assert.ok(stock.some(o=>o.game?.id===id),'map sends players to a real copy')
-        if(origin!==local&&seen.has(id)){
-          assert.equal((p.x>>2)*4,origin.x)
-          assert.equal((p.y>>2)*4,origin.y)
-        }
+        assert.ok(stock.some(o=>o.game?.id===id&&o.primary===true),'map sends players to the canonical primary cabinet')
       }
     }
   }
@@ -687,3 +689,44 @@ test('Return authorization oracle • a revoked destination cannot turn into an 
   assert.deepEqual(m.signals,[])
   assert.equal(m.messages.at(-1),'NOT FOUND')
 })
+
+test('F8 oracle • super/play.mjs filters non-game platform/fixture/cartridge-machine entries and deduplicates chip-8 vs chip8',()=>{
+  const listings=[
+    {id:'chip8',title:'CHIP-8 VM',kind:'app',launch:'/try/player/?app=chip8'},
+    {id:'chip-8',title:'CHIP-8',kind:'cartridge-machine',launch:'/try/platforms/?id=chip-8'},
+    {id:'chip-8-bare',title:'CHIP-8 Bare',kind:'app',launch:'/try/player/?app=chip-8-bare'},
+    {id:'wasm-4',title:'WASM-4',kind:'cartridge-machine',launch:'/try/platforms/?id=wasm-4'},
+    {id:'web-wasm',title:'Web WASM',kind:'platform',launch:'/try/platforms/?id=web-wasm'},
+    {id:'pool-fixture',title:'Pool Fixture',kind:'fixture-subset',launch:'/try/player/?app=pool-fixture'},
+    {id:'cat-platform',title:'Cat Platform',category:'platform',launch:'/try/platforms/?id=cat-platform'},
+    {id:'asteroids',title:'Asteroids',kind:'app',launch:'/try/player/?app=asteroids'},
+  ]
+  const out=buildSuperCatalog(listings)
+  const ids=new Set(out.map(x=>x.id))
+  assert.equal(ids.has('chip8'),true,'canonical chip8 Roc app stays in catalog')
+  assert.equal(ids.has('chip-8'),false,'semantic duplicate chip-8 is excluded')
+  assert.equal(ids.has('wasm-4'),false,'cartridge-machine showcase excluded')
+  assert.equal(ids.has('web-wasm'),false,'platform showcase excluded')
+  assert.equal(ids.has('pool-fixture'),false,'fixture-subset excluded')
+  assert.equal(ids.has('cat-platform'),false,'category=platform excluded')
+  assert.equal(ids.has('asteroids'),true,'normal game app preserved')
+  // Even without kind='cartridge-machine', bare chip-8 is deduplicated against chip8.
+  const bareOut=buildSuperCatalog([
+    {id:'chip8',title:'CHIP-8 VM',launch:'/try/player/?app=chip8'},
+    {id:'chip-8',title:'CHIP-8',launch:'/try/platforms/?id=chip-8'},
+  ])
+  assert.equal(bareOut.some(x=>x.id==='chip8'),true)
+  assert.equal(bareOut.some(x=>x.id==='chip-8'),false)
+})
+
+test('F8 oracle • CABINET_REGISTRY appends dos, snes, genesis, psx, n64 while preserving existing indices',()=>{
+  assert.equal(CABINET_INDEX.rally,0)
+  assert.equal(CABINET_INDEX.chip8,51)
+  assert.ok(CABINET_REGISTRY.length>=422)
+  assert.equal(new Set(CABINET_REGISTRY).size,CABINET_REGISTRY.length)
+  for(const vmId of ['dos','snes','genesis','psx','n64']){
+    assert.ok(Number.isInteger(CABINET_INDEX[vmId]),`missing VM ${vmId} in CABINET_REGISTRY`)
+    assert.ok(CABINET_INDEX[vmId]>=417,`new VM ${vmId} must be appended at index >= 417`)
+  }
+})
+

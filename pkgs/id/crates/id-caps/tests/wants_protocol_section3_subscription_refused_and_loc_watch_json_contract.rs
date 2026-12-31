@@ -75,8 +75,10 @@ fn section3_subscription_refused_event_omits_max_event_bytes_fallback() {
     }
 
     let huge_reason = "r".repeat(MAX_EVENT_BYTES + 256);
-    let oversized_sub =
-        subscription_refused_event("loc.watch:5000", &CapError::bad_args_with(huge_reason.clone()));
+    let oversized_sub = subscription_refused_event(
+        "loc.watch:5000",
+        &CapError::bad_args_with(huge_reason.clone()),
+    );
     assert!(oversized_sub.len() > MAX_EVENT_BYTES);
     let oversized_parsed = serde_json::from_str::<serde_json::Value>(&oversized_sub);
     assert!(oversized_parsed.is_ok());

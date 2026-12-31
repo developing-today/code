@@ -65,6 +65,7 @@ This app targets the three canonical Roc platform bindings documented in [`roc-w
 - [ID Roc Game CI Workflow](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC) covering Roc game builds and checks.
 - [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC) covering `pkgs/id` checks.
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
+
 ## `app.toml` Manifest Drift Audit
 
 - **Audit timestamp:** `2026-12-31T05:54:57Z` / `2026-12-30T23:54:57-06:00` (base commit `03fa390debce7ca11d6a660c574bac910611105c`; model: `Gemini` generic runtime name)

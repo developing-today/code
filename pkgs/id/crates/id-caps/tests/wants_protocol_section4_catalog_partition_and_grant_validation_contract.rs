@@ -72,7 +72,9 @@ fn client_catalog_entries_follow_production_and_enforce_client_namespace_and_def
     }
 
     // CLIENT_CATALOG_ENTRIES are assembled immediately after PRODUCTION_CATALOG_ENTRIES.
-    assert!(CATALOG_ENTRIES.len() >= PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len());
+    assert!(
+        CATALOG_ENTRIES.len() >= PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len()
+    );
     let assembled_client = &CATALOG_ENTRIES[90..92];
     assert_eq!(assembled_client[0].name, "client.file.read");
     assert_eq!(assembled_client[1].name, "client.notify");

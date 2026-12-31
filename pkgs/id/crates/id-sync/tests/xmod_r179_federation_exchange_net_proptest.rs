@@ -32,7 +32,16 @@ fn envelope_strategy() -> impl Strategy<Value = Envelope> {
         any::<u64>(),
     )
         .prop_map(
-            |(signer, verifying_key, signature, scope, payload, payload_digest, event_id, issued_at)| {
+            |(
+                signer,
+                verifying_key,
+                signature,
+                scope,
+                payload,
+                payload_digest,
+                event_id,
+                issued_at,
+            )| {
                 Envelope {
                     signer,
                     verifying_key,

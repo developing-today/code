@@ -23,7 +23,11 @@ const T0: u64 = 1_800_000_000;
 fn setup_registry() -> Result<RoleRegistry, String> {
     let mut registry = RoleRegistry::new(WORLD);
     registry.install_starters("owner", T0);
-    for (byte, role) in [(1u8, "participant"), (2u8, "participant"), (3u8, "observer")] {
+    for (byte, role) in [
+        (1u8, "participant"),
+        (2u8, "participant"),
+        (3u8, "observer"),
+    ] {
         let outcome = registry.grant(role, AgentId([byte; 32]), "owner", T0);
         if let Err(e) = outcome.decision {
             return Err(format!("grant failed: {e:?}"));
@@ -380,7 +384,11 @@ fn work_surfaces_rejects_bad_definitions_and_oversized_inputs() {
     );
 
     // Oversized title rejected.
-    assert!(surfaces.define_board(&owner(), BoardDefinition::starter("ok"), T0).is_ok());
+    assert!(
+        surfaces
+            .define_board(&owner(), BoardDefinition::starter("ok"), T0)
+            .is_ok()
+    );
     let over_title = "x".repeat(MAX_TITLE_BYTES + 1);
     assert_eq!(
         surfaces.create_item(

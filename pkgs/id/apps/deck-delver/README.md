@@ -162,6 +162,7 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app deck-delver
 ```
 
 `hint` (3/run, -10 score) names an affordable play or the screen's options with the danger total; `undo` (3/run, -15 score) rewinds the last logged command by replay and leaves a marker in the log so the cap survives snapshot/restore. Win and loss screens show the full score breakdown. Snapshot format is unchanged (`DD1:<seed>:<ascension>:<cmd;cmd;...>`); old saves restore exactly, and hint/undo markers are additive commands inside that format.
+
 ## `app.toml` Manifest Drift Audit
 
 - **Audit timestamp:** `2026-12-31T05:54:57Z` / `2026-12-30T23:54:57-06:00` (base commit `03fa390debce7ca11d6a660c574bac910611105c`; model: `Gemini` generic runtime name)

@@ -210,9 +210,15 @@ proptest! {
 #[test]
 fn registered_carrier_classes_all_have_security_tiers() {
     for name in ["quic", "tor", "wss", "mqtt", "rest", "email", "idbundle"] {
-        assert!(carrier::class_of(name).is_some(), "missing class for {name}");
+        assert!(
+            carrier::class_of(name).is_some(),
+            "missing class for {name}"
+        );
         let tier = carrier::security_tier_of(name).expect("registered carrier has tier");
-        assert!((1..=3).contains(&tier), "tier out of range for {name}: {tier}");
+        assert!(
+            (1..=3).contains(&tier),
+            "tier out of range for {name}: {tier}"
+        );
     }
     // Pin currently observed registry asymmetry: https-sse has a security tier (2)
     // but no CarrierClass mapping in class_of.

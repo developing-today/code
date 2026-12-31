@@ -15,11 +15,11 @@ use id_caps::abuse_terms::{
 };
 use id_caps::declaration::ProviderIdentity;
 use id_caps::library_manifest::{BuildMode, LibraryKind, LibraryManifest};
-use id_caps::world_caps::PRODUCTION_CATALOG_ENTRIES;
 use id_caps::platform_declaration::{
-    PlatformDeclaration, PlatformRefusal, SignedPlatformDeclaration,
-    gemini_platform_declaration, roc_world_platform_declaration, validate_platform_declaration,
+    PlatformDeclaration, PlatformRefusal, SignedPlatformDeclaration, gemini_platform_declaration,
+    roc_world_platform_declaration, validate_platform_declaration,
 };
+use id_caps::world_caps::PRODUCTION_CATALOG_ENTRIES;
 use proptest::prelude::*;
 
 const VALID_CATALOG_REQS: &[&str] = &[

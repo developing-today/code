@@ -84,8 +84,7 @@ fn shared_capability_parses_valid_invite_and_rejects_malformed_frames() -> Resul
         "display_name": "Grace",
         "participant_id": 9,
     });
-    let parsed = shared_capability(&invite)
-        .map_err(|err| format!("valid invite failed: {err}"))?;
+    let parsed = shared_capability(&invite).map_err(|err| format!("valid invite failed: {err}"))?;
     assert_eq!(
         parsed,
         SharedCapability {
@@ -94,8 +93,8 @@ fn shared_capability_parses_valid_invite_and_rejects_malformed_frames() -> Resul
         }
     );
 
-    let serialized = serde_json::to_value(&parsed)
-        .map_err(|err| format!("serialize failed: {err}"))?;
+    let serialized =
+        serde_json::to_value(&parsed).map_err(|err| format!("serialize failed: {err}"))?;
     assert_eq!(
         serialized,
         json!({

@@ -8,7 +8,8 @@ use id_worlds::release_manifest::{
 };
 
 #[test]
-fn current_release_manifest_matches_journal_format_window_invariants() -> Result<(), Box<dyn Error>> {
+fn current_release_manifest_matches_journal_format_window_invariants() -> Result<(), Box<dyn Error>>
+{
     let manifest = current_release_manifest();
     assert_eq!(manifest, ReleaseManifest::current());
 

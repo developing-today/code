@@ -25,7 +25,11 @@ fn v4(a: u8, b: u8, c: u8, d: u8) -> IpAddr {
     IpAddr::V4(Ipv4Addr::new(a, b, c, d))
 }
 
-fn verdict(country: Option<&str>, region: Option<&str>, inside_boundary: Option<bool>) -> IpVerdict {
+fn verdict(
+    country: Option<&str>,
+    region: Option<&str>,
+    inside_boundary: Option<bool>,
+) -> IpVerdict {
     IpVerdict {
         country: country.map(str::to_owned),
         region: region.map(str::to_owned),
@@ -141,7 +145,10 @@ fn offline_replay_disagreeing_and_empty_signals_fail_closed_to_unknown() {
         resolve_signals(&[known.clone(), verdict(Some("US"), Some("MN"), Some(true))]),
         IpEvidence::Unknown(IpUnknownReason::SignalsDisagree)
     );
-    assert_eq!(resolve_signals(&[known.clone(), known.clone()]), IpEvidence::Known(known));
+    assert_eq!(
+        resolve_signals(&[known.clone(), known.clone()]),
+        IpEvidence::Known(known)
+    );
 }
 
 #[test]

@@ -33,17 +33,17 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app eight-queens
 
 Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc), platform entrypoints, and [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh):
 
-| Field | Declared value | Verified source |
-| --- | --- | --- |
-| `[app].id` / `name` / `version` | `eight-queens` / `Eight Queens` / `0.1.0` | `app.toml:2-4`, [`game/Game.roc`](game/Game.roc) |
-| `[app].description` | Place 8 queens on an 8x8 board so none attacks another, with conflict counting, undo, and a found-solutions counter. | `app.toml:5` |
-| `[app].primary_genre` / `genres` | `puzzle` / `["puzzle", "logic"]` | `app.toml:6-7` |
-| `[program].kind` / `source` | `roc-world` / `program/` | `app.toml:10-11`, [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) -> `build-midway.sh` (`eight-queens.wasm`) |
-| `[interfaces.web].mode` / `route` | `adapter` / `/eight-queens` | `app.toml:14-15`, [`web/main.roc`](web/main.roc) |
-| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `app.toml:18` (8 platforms) |
-| `[platforms].default_surface` / `line_mode` | `text` / `true` | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc), [`stdio/build.sh`](stdio/build.sh) -> `build-midway.sh` (`eight-queens-stdio`) |
-| `[platforms].wasm_bundle` | `web/eight-queens-web.wasm` | `app.toml:21`, [`web/build.sh`](web/build.sh) -> `build-midway.sh` (`eight-queens-web.wasm`) |
-| `[platforms].purity` / `permissions` | `pure` / `[]` | `app.toml:22-23`, `wants = |_m| "{}"` at `game/Game.roc:67-68` (`27` inline `expect` checks) |
+| Field                                       | Declared value                                                                                                       | Verified source                                                                                                                             |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app].id` / `name` / `version`             | `eight-queens` / `Eight Queens` / `0.1.0`                                                                            | `app.toml:2-4`, [`game/Game.roc`](game/Game.roc)                                                                                            |
+| `[app].description`                         | Place 8 queens on an 8x8 board so none attacks another, with conflict counting, undo, and a found-solutions counter. | `app.toml:5`                                                                                                                                |
+| `[app].primary_genre` / `genres`            | `puzzle` / `["puzzle", "logic"]`                                                                                     | `app.toml:6-7`                                                                                                                              |
+| `[program].kind` / `source`                 | `roc-world` / `program/`                                                                                             | `app.toml:10-11`, [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) -> `build-midway.sh` (`eight-queens.wasm`) |
+| `[interfaces.web].mode` / `route`           | `adapter` / `/eight-queens`                                                                                          | `app.toml:14-15`, [`web/main.roc`](web/main.roc)                                                                                            |
+| `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`            | `app.toml:18` (8 platforms)                                                                                                                 |
+| `[platforms].default_surface` / `line_mode` | `text` / `true`                                                                                                      | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc), [`stdio/build.sh`](stdio/build.sh) -> `build-midway.sh` (`eight-queens-stdio`)        |
+| `[platforms].wasm_bundle`                   | `web/eight-queens-web.wasm`                                                                                          | `app.toml:21`, [`web/build.sh`](web/build.sh) -> `build-midway.sh` (`eight-queens-web.wasm`)                                                |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                        | `app.toml:22-23`, `wants =                                                                                                                  | _m  | "{}"`at`game/Game.roc:67-68` (`27`inline`expect` checks) |
 
 ## Host ABI & Platform Contracts
 

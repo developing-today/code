@@ -66,12 +66,84 @@ ordinary Roc catalog compatibility.
 - For WASM-4 (`160 × 160` 2bpp packed at `0x00A0..0x199F`), the raw framebuffer
   is 6,400 bytes and decoded RGBA output is 102,400 bytes.
 
-## 3. Bounded Audio Ring Buffer
+## 3. Bounded Audio Ring Buffer & Audio PCM ABI v1 Extension
 
-- Audio events emitted during guest execution (e.g. WASM-4 `tone()`) are
-  appended to a **bounded ring buffer** (rolling 256-event buffer across frames for WASM-4).
+### 3.1 Bounded Audio Event Ring Buffer
+
+- Audio events emitted during guest execution (e.g. WASM-4 `tone()`, Uxn Varvara
+  Audio0..3, and fantasy-console `sfx()`/`music()`/`PLAY` calls) are appended to
+  a **bounded ring buffer** (e.g. rolling 256-event buffer across frames for
+  WASM-4) and read via optional `adapter.getAudioEvents()`.
 - Audio playback is optional and **muted-safe**: adapters execute identically in
   headless Node, CI, and browser environments with no audio device.
+
+### 3.2 Uniform 44.1 kHz Stereo `i16` PCM Audio ABI v1 Extension
+
+Clean-room hardware APU cores compiled to `wasm32-freestanding` (and guest-WASM
+PCM synthesis on MicroW8) implement a backwards-compatible Audio PCM ABI v1
+extension alongside `plaza_abi_version() === 1`:
+
+#### Zig WASM Core Exports (Zero Imports, Zero Heap Allocator)
+
+Every PCM-synthesizing Zig WASM core exports three read-only audio accessors
+prefixed with `<sys>` (`nes`, `gb`, `gba`, `dos`, `snes`, `genesis`, `psx`,
+`n64`, `chip8`):
+
+- **`<sys>_get_audio_ptr() -> u32`**: Byte offset in WASM linear memory of the
+  static interleaved stereo `i16` PCM output buffer.
+- **`<sys>_get_audio_len() -> u32`**: Number of **stereo frames** synthesized
+  during the most recent `<sys>_run_frame()` call. At 44,100 Hz / 60 Hz this is
+  **`735` stereo frames** (`1,470` `i16` samples = `2,940` bytes per frame).
+  Returns **`0`** when unloaded, paused, reset, or before the first
+  `<sys>_run_frame()`.
+- **`<sys>_get_audio_sample_rate() -> u32`**: Native output sample rate in Hz
+  (**`44100`** across all PCM-capable cores).
+
+#### Buffer Layout & Determinism Invariants
+
+- **Format**: Interleaved stereo signed 16-bit little-endian PCM
+  (`[L0, R0, L1, R1, ...]`), 2 channels, `i16` range `[-32768, 32767]`.
+- **Memory budget**: Static BSS buffer `< 4 KiB` (`735 * 2 * 2 = 2,940` bytes),
+  zero heap allocator, zero WASM imports (`WebAssembly.Module.imports(mod).length === 0`),
+  and `plaza_abi_version() === 1`.
+- **Save/load state parity**: All APU registers, phase accumulators, envelopes,
+  LFSRs, FIFOs, and sound RAM are serialized inside the core's deterministic
+  snapshot buffer so `snapshot()` / `restore()` yields bit-exact identical PCM
+  across subsequent frames.
+
+#### Adapter Contract (`getAudioPcm()`)
+
+PCM-capable adapters expose an optional synchronous method:
+
+```js
+adapter.getAudioPcm()
+// -> { sampleRate: 44100, channels: 2, samples: Int16Array } | null
+```
+
+- Returns a **defensive copy** (`Int16Array` of length `frames * 2`, typically
+  `1,470`) so host callers mutating `samples` cannot corrupt WASM linear memory
+  or subsequent `getAudioPcm()` reads on the same frame.
+- Returns `null` when no audio frames were generated (unloaded, paused, before
+  first `runFrame()`, or MicroW8 cartridges that do not export `snd`).
+- **Zero browser/DOM globals**: Adapters never touch `AudioContext`, `window`,
+  or `document`; WebAudio playback lives strictly in the host (`/try/system/`).
+- Automatically forwarded through `createRecordedAdapter` in `vm-replay.mjs`.
+
+#### PCM-Capable Systems & Hardware APU Architectures
+
+| System (`systemId`) | `capabilities.audio` | Core / Runtime | Hardware APU / Synthesis Architecture |
+|---|---|---|---|
+| `nes` | `"pcm"` | `nes_core.zig` (`nes_core.wasm`) | Ricoh 2A03 5-channel APU (`$4000–$4013`, `$4015`, `$4017`): Pulse 1/2 (duty/sweep/envelope/length), Triangle (32-step + linear counter), 15-bit LFSR Noise, DMC PRG reader; non-linear mixer + DC HPF. |
+| `gb`, `gbc` | `"pcm"` | `gb_core.zig` (`gb_core.wasm`) | Sharp SM83 4-channel stereo APU (`$FF10–$FF26` NR10–NR52, `$FF30–$FF3F` Wave RAM): CH1 Pulse+Sweep, CH2 Pulse, CH3 4-bit Wave, CH4 7/15-bit LFSR Noise; 512 Hz frame sequencer; stereo NR51 panning & NR50 master volume. |
+| `gba` | `"pcm"` | `gba_core.zig` (`gba_core.wasm`) | GBA Sound (`0x0400_0060–0x0400_00A7`): 4 GB-compatible PSG channels + 2 DirectSound 8-bit signed PCM FIFOs (`FIFO_A`/`FIFO_B`, 32-byte rings clocked by Timer 0/1 overflow + DMA1/2 sound refill). |
+| `dos` | `"pcm"` | `dos_core.zig` (`dos_core.wasm`) | PIT 8253/8254 Channel 2 (`0x42`/`0x43`) + PC Speaker gate (`0x61` bits 0–1 on write, preserving `input_mask` on read) + AdLib / OPL2 YM3812 (`0x388`/`0x389`, 9-channel 2-op FM, 4 waveforms, ADSR). |
+| `snes` | `"pcm"` | `snes_core.zig` (`snes_core.wasm`) | APUIO0–3 (`$2140–$2143`) IPL ARAM upload (`$AA/$BB` handshake, 64 KiB ARAM, clean-room SPC700 subset) + 8-voice S-DSP (4-bit BRR ADPCM, 14-bit pitch, ADSR/GAIN, L/R volume, noise), resampled 32 kHz → 44.1 kHz. |
+| `genesis` | `"pcm"` | `genesis_core.zig` (`genesis_core.wasm`) | SN76489 PSG (`$C00011`, 3 tone + 1 LFSR noise, 4-bit log attenuation) + YM2612 OPN2 FM (`$A04000–$A04003`, 6-channel 4-op FM, 8 algorithms, ADSR, L/R panning, CH6 8-bit DAC). |
+| `psx` | `"pcm"` | `psx_core.zig` (`psx_core.wasm`) | 24-voice PlayStation SPU (`0x1F801C00–0x1F801FFF`, 512 KiB SPU RAM via PIO `0x1F801DA6/DA8`): 4-bit SPU ADPCM (16-byte blocks → 28 samples), 16-bit pitch, ADSR, stereo L/R main & voice volume (native 44.1 kHz). |
+| `n64` | `"pcm"` | `n64_core.zig` (`n64_core.wasm`) | Audio Interface (AI) DMA (`0x0450_0000–0x0450_0017`: `AI_DRAM_ADDR`, `AI_LEN` 2-entry FIFO, `AI_CONTROL`, `AI_STATUS`, `AI_DACRATE`, `AI_BITRATE`): streams 16-bit big-endian stereo RDRAM PCM resampled to 44.1 kHz. |
+| `chip8`, `superchip`, `xochip` | `"beep"` / `"pattern"` | `chip8_core.zig` (`chip8_core.wasm`) | Phase-continuous 440 Hz square beep (`chip8`/`superchip`) and XO-CHIP 128-bit `audio_pattern[16]` bit-stream at `4000 * 2^((pitch - 64) / 48)` Hz whenever sound timer `st > 0`. |
+| `microw8` | `"pcm"` | Native guest-WASM (`adapters/microw8.mjs`) | Optional guest export `snd(sampleIndex: i32) -> f32` invoked 735 times per 60 Hz frame at 44,100 Hz, clamped `[-1, 1]` to stereo `i16` (`L === R`). |
+
 
 ## 4. Resource Limits & Execution Tier Honesty
 

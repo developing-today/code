@@ -98,11 +98,22 @@ fn shared_capability_extracts_valid_invite_and_rejects_malformed_replies() -> Te
         })
     );
 
-    assert!(shared_capability(&json!({"type": "ack", "capability": "c", "display_name": "A"})).is_err());
-    assert!(shared_capability(&json!({"type": "invite", "capability": "", "display_name": "A"})).is_err());
+    assert!(
+        shared_capability(&json!({"type": "ack", "capability": "c", "display_name": "A"})).is_err()
+    );
+    assert!(
+        shared_capability(&json!({"type": "invite", "capability": "", "display_name": "A"}))
+            .is_err()
+    );
     assert!(shared_capability(&json!({"type": "invite", "display_name": "A"})).is_err());
-    assert!(shared_capability(&json!({"type": "invite", "capability": 123, "display_name": "A"})).is_err());
+    assert!(
+        shared_capability(&json!({"type": "invite", "capability": 123, "display_name": "A"}))
+            .is_err()
+    );
     assert!(shared_capability(&json!({"type": "invite", "capability": "c"})).is_err());
-    assert!(shared_capability(&json!({"type": "invite", "capability": "c", "display_name": 42})).is_err());
+    assert!(
+        shared_capability(&json!({"type": "invite", "capability": "c", "display_name": 42}))
+            .is_err()
+    );
     Ok(())
 }

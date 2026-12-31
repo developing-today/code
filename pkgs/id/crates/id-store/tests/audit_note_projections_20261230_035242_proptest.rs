@@ -100,7 +100,11 @@ fn build_two_level_tree(spec: &[(u8, Vec<u8>)]) -> BlockTree {
         let mut children = Vec::with_capacity(child_tags.len());
         for (child_idx, child_tag) in child_tags.iter().enumerate() {
             let cid = format!("r{root_idx}_c{child_idx}_{child_tag}");
-            children.push(make_paragraph(&cid, &format!("child-{child_tag}"), Vec::new()));
+            children.push(make_paragraph(
+                &cid,
+                &format!("child-{child_tag}"),
+                Vec::new(),
+            ));
         }
         let rid = format!("r{root_idx}_{root_tag}");
         blocks.push(Block {

@@ -110,10 +110,12 @@ fn transfer_outcome_as_str_is_exhaustive_and_unique() {
     for (variant, expected) in variants {
         assert_eq!(variant.as_str(), expected);
         assert!(seen.insert(variant.as_str()));
-        assert!(variant
-            .as_str()
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte == b'_'));
+        assert!(
+            variant
+                .as_str()
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+        );
         assert!(!format!("{variant:?}").is_empty());
     }
     assert_eq!(seen.len(), variants.len());

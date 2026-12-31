@@ -171,37 +171,37 @@ Feature-gated behind `--features web`. Embeds a full browser UI in the binary.
 
 `crates/id-web/src/` contains 37 top-level modules and submodules organized around these subsystems:
 
-| Module(s)                                                                                  | Purpose                                                                     |
-| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| `routes.rs`, `routes/`, `home.rs`, `default_home/`, `default_home_routes/`                 | Axum HTTP router, file CRUD, rename/copy, tags, and default home routes     |
-| `templates.rs`, `presentation.rs`, `content_mode.rs`, `markdown.rs`, `markdown/`, `assets.rs` | Server-side HTML rendering, content-mode detection, markdown, rust-embed |
-| `collab.rs`, `collab/`, `collab_steps.rs`, `tags_ws.rs`                                    | Collaborative editing WebSocket + graph carrier, step validation, tag WS    |
-| `world_ws.rs`, `world_ws_profile.rs`, `world_locks.rs`, `app_interface.rs`, `runs.rs`      | World WebSocket bridge, per-world locks, shell contract, and run endpoints  |
-| `identity.rs`, `login_http.rs`, `sessions.rs`, `seitan.rs`, `sender_constrained.rs`        | Web identity, login/session tokens, Seitan auth, and sender constraints     |
-| `remote_access.rs`, `wss_https.rs`, `transport_ad.rs`, `security.rs`, `admission.rs`       | Remote access, WSS/HTTPS checks, transport ads, security headers, admission |
-| `explore.rs`, `gallery.rs`, `groups.rs`, `registry.rs`, `idempotency.rs`, `problem.rs`     | Explorer, gallery, groups, registry, idempotency keys, and RFC 9457 errors  |
+| Module(s)                                                                                     | Purpose                                                                     |
+| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `routes.rs`, `routes/`, `home.rs`, `default_home/`, `default_home_routes/`                    | Axum HTTP router, file CRUD, rename/copy, tags, and default home routes     |
+| `templates.rs`, `presentation.rs`, `content_mode.rs`, `markdown.rs`, `markdown/`, `assets.rs` | Server-side HTML rendering, content-mode detection, markdown, rust-embed    |
+| `collab.rs`, `collab/`, `collab_steps.rs`, `tags_ws.rs`                                       | Collaborative editing WebSocket + graph carrier, step validation, tag WS    |
+| `world_ws.rs`, `world_ws_profile.rs`, `world_locks.rs`, `app_interface.rs`, `runs.rs`         | World WebSocket bridge, per-world locks, shell contract, and run endpoints  |
+| `identity.rs`, `login_http.rs`, `sessions.rs`, `seitan.rs`, `sender_constrained.rs`           | Web identity, login/session tokens, Seitan auth, and sender constraints     |
+| `remote_access.rs`, `wss_https.rs`, `transport_ad.rs`, `security.rs`, `admission.rs`          | Remote access, WSS/HTTPS checks, transport ads, security headers, admission |
+| `explore.rs`, `gallery.rs`, `groups.rs`, `registry.rs`, `idempotency.rs`, `problem.rs`        | Explorer, gallery, groups, registry, idempotency keys, and RFC 9457 errors  |
 
 ### Frontend (`web/src/`)
 
 TypeScript bundled with Bun, producing a single JS file and CSS file embedded in the binary.
 
-| File              | Purpose                                         |
-| ----------------- | ----------------------------------------------- |
-| `main.ts`         | Entry point, SPA navigation, file operations    |
-| `input.css`       | TailwindCSS v4 + DaisyUI entry (themes, styles) |
-| `editor.ts`       | ProseMirror editor setup, schema, menu          |
-| `collab.ts`       | WebSocket collaboration client, MessagePack     |
-| `cursors.ts`      | Cursor/selection plugin with opacity fading     |
-| `theme.ts`        | Theme switching (sneak/arch/mech)               |
-| `search-panel.ts` | Find & replace panel (Ctrl+F / Ctrl+H)          |
-| `highlight.ts`    | Syntax highlighting via Shiki (50+ languages)   |
-| `cursor-utils.ts` | Cursor opacity, color, tooltip clustering       |
-| `goto-line.ts`    | Go-to-line dialog (Ctrl+G)                      |
-| `indent.ts`       | Tab indentation (2-space)                       |
-| `active-line.ts`  | Active line highlight plugin                    |
-| `wrap.ts`         | Word wrap toggle (Alt+Z)                        |
-| `auto-save.ts`, `documents.ts`, `image-browser.ts` | Auto-save/drafts, file browser/batch ops, and image browser/upload |
-| `home.ts`, `navigation.ts`, `identity-session.ts` | Home view, SPA navigation/server switching, and identity/grants UI |
+| File                                               | Purpose                                                                    |
+| -------------------------------------------------- | -------------------------------------------------------------------------- |
+| `main.ts`                                          | Entry point, SPA navigation, file operations                               |
+| `input.css`                                        | TailwindCSS v4 + DaisyUI entry (themes, styles)                            |
+| `editor.ts`                                        | ProseMirror editor setup, schema, menu                                     |
+| `collab.ts`                                        | WebSocket collaboration client, MessagePack                                |
+| `cursors.ts`                                       | Cursor/selection plugin with opacity fading                                |
+| `theme.ts`                                         | Theme switching (sneak/arch/mech)                                          |
+| `search-panel.ts`                                  | Find & replace panel (Ctrl+F / Ctrl+H)                                     |
+| `highlight.ts`                                     | Syntax highlighting via Shiki (50+ languages)                              |
+| `cursor-utils.ts`                                  | Cursor opacity, color, tooltip clustering                                  |
+| `goto-line.ts`                                     | Go-to-line dialog (Ctrl+G)                                                 |
+| `indent.ts`                                        | Tab indentation (2-space)                                                  |
+| `active-line.ts`                                   | Active line highlight plugin                                               |
+| `wrap.ts`                                          | Word wrap toggle (Alt+Z)                                                   |
+| `auto-save.ts`, `documents.ts`, `image-browser.ts` | Auto-save/drafts, file browser/batch ops, and image browser/upload         |
+| `home.ts`, `navigation.ts`, `identity-session.ts`  | Home view, SPA navigation/server switching, and identity/grants UI         |
 | `world.ts`, `world-*.ts`, `repl-panel.ts`, `sw.ts` | World surface/bridge client, shell-contract REPL panel, and service worker |
 
 ### Collaboration Protocol

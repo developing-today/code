@@ -170,7 +170,9 @@ impl PipelineTransport for InProcessSqliteTransport {
                     results.push(json!({"type": "ok", "response": {"type": "close"}}));
                 }
                 other => {
-                    return Err(TursoError::Protocol(format!("unexpected request {other:?}")));
+                    return Err(TursoError::Protocol(format!(
+                        "unexpected request {other:?}"
+                    )));
                 }
             }
         }
@@ -181,12 +183,29 @@ impl PipelineTransport for InProcessSqliteTransport {
 
 #[derive(Clone, Debug)]
 enum BackendOp {
-    PutIfAbsent { key: String, bytes: Vec<u8> },
-    PutCurrent { key: String, bytes: Vec<u8> },
-    PutWrongGen { key: String, wrong_gen: u64, bytes: Vec<u8> },
-    DeleteCurrent { key: String },
-    DeleteWrongGen { key: String, wrong_gen: u64 },
-    Scan { prefix: String },
+    PutIfAbsent {
+        key: String,
+        bytes: Vec<u8>,
+    },
+    PutCurrent {
+        key: String,
+        bytes: Vec<u8>,
+    },
+    PutWrongGen {
+        key: String,
+        wrong_gen: u64,
+        bytes: Vec<u8>,
+    },
+    DeleteCurrent {
+        key: String,
+    },
+    DeleteWrongGen {
+        key: String,
+        wrong_gen: u64,
+    },
+    Scan {
+        prefix: String,
+    },
 }
 
 fn key_strategy() -> BoxedStrategy<String> {
@@ -214,11 +233,21 @@ fn prefix_strategy() -> BoxedStrategy<String> {
 
 fn op_strategy() -> BoxedStrategy<BackendOp> {
     prop_oneof![
-        (key_strategy(), proptest::collection::vec(any::<u8>(), 0..=16))
+        (
+            key_strategy(),
+            proptest::collection::vec(any::<u8>(), 0..=16)
+        )
             .prop_map(|(key, bytes)| BackendOp::PutIfAbsent { key, bytes }),
-        (key_strategy(), proptest::collection::vec(any::<u8>(), 0..=16))
+        (
+            key_strategy(),
+            proptest::collection::vec(any::<u8>(), 0..=16)
+        )
             .prop_map(|(key, bytes)| BackendOp::PutCurrent { key, bytes }),
-        (key_strategy(), 1u64..=50u64, proptest::collection::vec(any::<u8>(), 0..=8))
+        (
+            key_strategy(),
+            1u64..=50u64,
+            proptest::collection::vec(any::<u8>(), 0..=8)
+        )
             .prop_map(|(key, wrong_gen, bytes)| BackendOp::PutWrongGen {
                 key,
                 wrong_gen,

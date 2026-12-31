@@ -37,15 +37,15 @@ fn partial_topology_strategy() -> impl Strategy<Value = PartialTopology> {
         prop::collection::btree_set(peer_id_strategy(), 0..8),
         prop::collection::btree_set(peer_id_strategy(), 0..8),
     )
-        .prop_map(|(links, down, current_observers, stale_observers, unobserved)| {
-            PartialTopology {
+        .prop_map(
+            |(links, down, current_observers, stale_observers, unobserved)| PartialTopology {
                 links,
                 down,
                 current_observers,
                 stale_observers,
                 unobserved,
-            }
-        })
+            },
+        )
 }
 
 fn make_gate(

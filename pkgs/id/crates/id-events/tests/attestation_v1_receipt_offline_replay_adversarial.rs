@@ -241,18 +241,12 @@ fn offline_replay_receipt_and_closure_reject_duplicate_keys_and_unknown_fields()
     );
     assert!(Closure::from_body(dup_closure.as_bytes()).is_err());
 
-    let esc_dup_closure = closure_str.replacen(
-        r#""version":1"#,
-        r#""version":1,"\u0076ersion":1"#,
-        1,
-    );
+    let esc_dup_closure =
+        closure_str.replacen(r#""version":1"#, r#""version":1,"\u0076ersion":1"#, 1);
     assert!(Closure::from_body(esc_dup_closure.as_bytes()).is_err());
 
-    let extra_closure = closure_str.replacen(
-        r#""version":1"#,
-        r#""version":1,"injected":"value""#,
-        1,
-    );
+    let extra_closure =
+        closure_str.replacen(r#""version":1"#, r#""version":1,"injected":"value""#, 1);
     assert!(Closure::from_body(extra_closure.as_bytes()).is_err());
 
     // Unknown field in WitnessTerms
@@ -288,11 +282,25 @@ fn offline_replay_sign_receipt_and_closure_enforce_issuer_only_authority() {
     // Seated players (1, 2), primary witness (3), fallback witness (5), and outsider (9) are rejected.
     for unauthorized_seed in [1_u8, 2, 3, 5, 9] {
         assert!(matches!(
-            sign_receipt(&key(unauthorized_seed), 0, None, &agreement, &receipt, Vec::new()),
+            sign_receipt(
+                &key(unauthorized_seed),
+                0,
+                None,
+                &agreement,
+                &receipt,
+                Vec::new()
+            ),
             Err(V1SignError::NotReceiptIssuer)
         ));
         assert!(matches!(
-            sign_closure(&key(unauthorized_seed), 0, None, &agreement, &closure, Vec::new()),
+            sign_closure(
+                &key(unauthorized_seed),
+                0,
+                None,
+                &agreement,
+                &closure,
+                Vec::new()
+            ),
             Err(V1SignError::NotReceiptIssuer)
         ));
     }
@@ -307,11 +315,25 @@ fn offline_replay_sign_receipt_and_closure_enforce_issuer_only_authority() {
     let bad_receipt = sample_receipt(&bad_terms_agreement);
     let bad_closure = sample_closure(&bad_terms_agreement);
     assert!(matches!(
-        sign_receipt(&key(6), 0, None, &bad_terms_agreement, &bad_receipt, Vec::new()),
+        sign_receipt(
+            &key(6),
+            0,
+            None,
+            &bad_terms_agreement,
+            &bad_receipt,
+            Vec::new()
+        ),
         Err(V1SignError::InvalidTerms(TermsError::ZeroFallbackDelay))
     ));
     assert!(matches!(
-        sign_closure(&key(6), 0, None, &bad_terms_agreement, &bad_closure, Vec::new()),
+        sign_closure(
+            &key(6),
+            0,
+            None,
+            &bad_terms_agreement,
+            &bad_closure,
+            Vec::new()
+        ),
         Err(V1SignError::InvalidTerms(TermsError::ZeroFallbackDelay))
     ));
 }
@@ -336,7 +358,14 @@ fn offline_replay_sign_receipt_and_closure_reject_wrong_version_and_wrong_agreem
     let mut wrong_hash_receipt = sample_receipt(&agreement);
     wrong_hash_receipt.agreement = Hash::digest(b"cross-match-replay-agreement");
     assert!(matches!(
-        sign_receipt(&key(6), 0, None, &agreement, &wrong_hash_receipt, Vec::new()),
+        sign_receipt(
+            &key(6),
+            0,
+            None,
+            &agreement,
+            &wrong_hash_receipt,
+            Vec::new()
+        ),
         Err(V1SignError::WrongAgreement)
     ));
 
@@ -350,7 +379,14 @@ fn offline_replay_sign_receipt_and_closure_reject_wrong_version_and_wrong_agreem
     let mut wrong_hash_closure = sample_closure(&agreement);
     wrong_hash_closure.agreement = Hash::digest(b"cross-match-replay-closure");
     assert!(matches!(
-        sign_closure(&key(6), 0, None, &agreement, &wrong_hash_closure, Vec::new()),
+        sign_closure(
+            &key(6),
+            0,
+            None,
+            &agreement,
+            &wrong_hash_closure,
+            Vec::new()
+        ),
         Err(V1SignError::WrongAgreement)
     ));
 }
@@ -373,11 +409,25 @@ fn offline_replay_agreement_without_issuer_forbids_fallback_and_blocks_receipts(
     let closure = sample_closure(&offline_agreement);
     for seed in [1_u8, 2, 3, 5, 6, 9] {
         assert!(matches!(
-            sign_receipt(&key(seed), 0, None, &offline_agreement, &receipt, Vec::new()),
+            sign_receipt(
+                &key(seed),
+                0,
+                None,
+                &offline_agreement,
+                &receipt,
+                Vec::new()
+            ),
             Err(V1SignError::NotReceiptIssuer)
         ));
         assert!(matches!(
-            sign_closure(&key(seed), 0, None, &offline_agreement, &closure, Vec::new()),
+            sign_closure(
+                &key(seed),
+                0,
+                None,
+                &offline_agreement,
+                &closure,
+                Vec::new()
+            ),
             Err(V1SignError::NotReceiptIssuer)
         ));
     }

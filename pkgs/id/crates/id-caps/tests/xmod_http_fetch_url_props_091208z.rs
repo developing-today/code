@@ -199,11 +199,20 @@ fn ipv6_bracketed_entries_and_boundary_rejections() {
     assert!(validate_http_fetch_url("").is_err());
     assert!(validate_http_fetch_entry(".").is_err());
     assert!(!http_fetch_entry_admits("example.com", "not a url"));
-    assert!(!http_fetch_entry_admits("example.com:notaport", "https://example.com/"));
+    assert!(!http_fetch_entry_admits(
+        "example.com:notaport",
+        "https://example.com/"
+    ));
 
-    assert_eq!(validate_http_fetch_entry("[::1]").ok(), Some(String::from("[::1]")));
+    assert_eq!(
+        validate_http_fetch_entry("[::1]").ok(),
+        Some(String::from("[::1]"))
+    );
     assert!(http_fetch_entry_admits("[::1]", "https://[::1]/health"));
-    assert!(!http_fetch_entry_admits("[::1]", "https://[::1]:8443/health"));
+    assert!(!http_fetch_entry_admits(
+        "[::1]",
+        "https://[::1]:8443/health"
+    ));
 
     assert_eq!(
         validate_http_fetch_entry("[2001:DB8::1]:8443").ok(),
@@ -220,5 +229,8 @@ fn ipv6_bracketed_entries_and_boundary_rejections() {
 
     let unknown_field_json = r#"{"entry":"example.com","extra_field":true}"#;
     let decoded: Result<HttpFetchSource, _> = serde_json::from_str(unknown_field_json);
-    assert!(decoded.is_err(), "HttpFetchSource must reject unknown fields");
+    assert!(
+        decoded.is_err(),
+        "HttpFetchSource must reject unknown fields"
+    );
 }

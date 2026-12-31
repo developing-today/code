@@ -60,10 +60,7 @@ fn var(name: &str) -> Arg {
 
 fn assertion(rec: u8, graph: [u8; 32], s: &str, p: &str, o: &str) -> StoredAssertion {
     StoredAssertion {
-        record: EnvelopeId::from_content_id(ContentId::new(
-            HashProfile::RawBlake3_256,
-            [rec; 32],
-        )),
+        record: EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [rec; 32])),
         index: 0,
         graph: LogicalGraphId::new(graph),
         triple: Triple::new(term(s), term(p), term(o)),

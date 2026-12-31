@@ -283,10 +283,10 @@ proptest! {
 #[cfg(feature = "sandbox-exec")]
 mod world_dev_props {
     use super::*;
-    use proptest::prelude::*;
     use id_worlds::world_dev::{
         Debouncer, DevSources, MAX_FUZZ_SEQUENCE, fuzz_case_inputs, parse_fuzz_decl,
     };
+    use proptest::prelude::*;
 
     proptest! {
         #[test]

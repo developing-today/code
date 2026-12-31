@@ -4,7 +4,9 @@
 //!
 //! Refs #4406.
 
-use id_sync::dht::directory::{ALPN, Directory, Hint, MAX_PEERS, RoomListing, custom_relay, validate};
+use id_sync::dht::directory::{
+    ALPN, Directory, Hint, MAX_PEERS, RoomListing, custom_relay, validate,
+};
 use iroh::{Endpoint, RelayUrl, endpoint::presets};
 use proptest::prelude::*;
 

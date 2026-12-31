@@ -15,13 +15,9 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use id_worlds::program_bundle::ProgramIdentity;
-use id_worlds::program_publish_state::{
-    ProgramPublishFact, RECORD_KEY_PREFIX, record_fact,
-};
+use id_worlds::program_publish_state::{ProgramPublishFact, RECORD_KEY_PREFIX, record_fact};
 use id_worlds::world::Records;
-use id_worlds::world_records::{
-    RecordsStore, program_publish_facts, read_records, replicate,
-};
+use id_worlds::world_records::{RecordsStore, program_publish_facts, read_records, replicate};
 
 struct LocalDocsNode {
     router: Router,
