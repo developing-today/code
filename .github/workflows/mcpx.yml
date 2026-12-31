@@ -77,7 +77,7 @@ on:
       - "go.mod"
       - "go.sum"
       - "flake.nix"
-      - "**/*.nix"
+      - "pkgs/mcpx/**/*.nix"
       - "flake.lock"
       - "lib/**"
       - "scripts/mcpx*"
