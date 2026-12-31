@@ -123,7 +123,10 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
           <option value="catalog">Launchpad catalog search (read-only)</option>
           <option value="branches">List branches for one repository</option>
           <option value="pulls">List pull requests for one repository</option>
-          <option value="repo_read">Full repo read (branches + pull requests)</option>
+          <option value="repo_read">Full repo read (branches, PRs, issues, files)</option>
+          <option value="pr_write">Issues &amp; PRs (create, comment, review, merge)</option>
+          <option value="queue_test">Fleet queue &amp; tests (enqueue, status, dispatch)</option>
+          <option value="id_nav">ID graph navigation (read-only)</option>
         </select>
       </div>
     </div>
@@ -189,6 +192,7 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
       <button type="button" class="chip" data-boot-preset="standard">Standard Agent (read + queue + test)</button>
       <button type="button" class="chip" data-boot-preset="pr">PR Author</button>
       <button type="button" class="chip" data-boot-preset="bridge">Laptop Bridge</button>
+      <button type="button" class="chip" data-boot-preset="all">All Namespaces</button>
     </div>
 
     <div id="boot-scope-list" class="scope-grid"></div>
@@ -256,50 +260,81 @@ const api = "/api/mcpx/clients";
 const bootApi = "/api/mcpx/bootstrap/mint";
 
 const PRIVATE_SCOPES = [
-  { id: "fleet:read", desc: "Read repositories, branches, pull requests, and issues" },
+  { id: "fleet:read", desc: "Read repositories, branches, pull requests, issues, commits, files, and checks" },
+  { id: "fleet:queue", desc: "Enqueue, claim, check status, and read back Fleet queue tasks" },
+  { id: "fleet:test", desc: "Dispatch targeted tests and inspect run status, logs, and artifacts" },
+  { id: "fleet:issue:write", desc: "Create, update, and comment on GitHub issues" },
+  { id: "fleet:pr:write", desc: "Create, update, comment on, and review pull requests" },
+  { id: "fleet:pr:merge", desc: "Merge authorized pull requests with expected_head_sha guard" },
   { id: "launchpad:catalog:read", desc: "Search the Launchpad app catalog" },
+  { id: "id:nav:read", desc: "Read ID graph navigation endpoints" },
 ];
 const ALL_MCPX_SCOPES = [
-  { id: "fleet:read", desc: "Read repos, branches, PRs, issues" },
-  { id: "fleet:queue", desc: "Enqueue and read back Fleet queue tasks" },
-  { id: "fleet:test", desc: "Dispatch tests and inspect run status/logs" },
-  { id: "fleet:pr:write", desc: "Create, update, and comment on PRs" },
+  { id: "fleet:read", desc: "Read repos, branches, PRs, issues, commits, files, checks" },
+  { id: "fleet:queue", desc: "Enqueue, claim, status, and read back Fleet queue tasks" },
+  { id: "fleet:test", desc: "Dispatch tests and inspect run status, logs, and artifacts" },
+  { id: "fleet:issue:write", desc: "Create, update, and comment on GitHub issues" },
+  { id: "fleet:pr:write", desc: "Create, update, comment on, and review PRs" },
   { id: "fleet:pr:merge", desc: "Merge authorized pull requests" },
   { id: "launchpad:catalog:read", desc: "Search the Launchpad catalog" },
   { id: "id:nav:read", desc: "Read ID navigation endpoints" },
   { id: "mcpx", desc: "Access the laptop MCPX bridge" },
 ];
 const BOOT_PRESETS = {
-  read: ["fleet:read"],
-  standard: ["fleet:read", "fleet:queue", "fleet:test"],
-  pr: ["fleet:read", "fleet:pr:write"],
+  read: ["fleet:read", "launchpad:catalog:read", "id:nav:read"],
+  standard: ["fleet:read", "fleet:queue", "fleet:test", "launchpad:catalog:read", "id:nav:read"],
+  pr: ["fleet:read", "fleet:issue:write", "fleet:pr:write", "fleet:pr:merge"],
   bridge: ["mcpx"],
+  all: [
+    "fleet:read",
+    "fleet:queue",
+    "fleet:test",
+    "fleet:issue:write",
+    "fleet:pr:write",
+    "fleet:pr:merge",
+    "launchpad:catalog:read",
+    "id:nav:read",
+    "mcpx",
+  ],
 };
 const CATALOG_TOOLS = [
-  {
-    tool: "fleet.repo.branches.list",
-    label: "List repository branches",
-    scope: "fleet:read",
-    defaultAlias: "code_branches",
-    kind: "branches",
-  },
-  {
-    tool: "fleet.repo.pulls.list",
-    label: "List repository pull requests",
-    scope: "fleet:read",
-    defaultAlias: "code_pulls",
-    kind: "pulls",
-  },
-  {
-    tool: "launchpad.catalog.search",
-    label: "Search Launchpad catalog",
-    scope: "launchpad:catalog:read",
-    defaultAlias: "catalog_search",
-    kind: "catalog",
-  },
+  { tool: "fleet.enrollment.status", label: "Enrollment status", scope: "fleet:read", defaultAlias: "fleet_status", kind: "generic", params: ["repo"], hasRepo: false },
+  { tool: "fleet.repo.branches.list", label: "List repository branches", scope: "fleet:read", defaultAlias: "code_branches", kind: "branches" },
+  { tool: "fleet.repo.pulls.list", label: "List repository pull requests", scope: "fleet:read", defaultAlias: "code_pulls", kind: "pulls" },
+  { tool: "fleet.repo.pulls.get", label: "Get pull request", scope: "fleet:read", defaultAlias: "pr_get", kind: "generic", params: ["repo", "number"], hasRepo: true },
+  { tool: "fleet.repo.pulls.diff", label: "Get pull request diff", scope: "fleet:read", defaultAlias: "pr_diff", kind: "generic", params: ["repo", "number"], hasRepo: true },
+  { tool: "fleet.repo.pulls.comments.list", label: "List PR comments", scope: "fleet:read", defaultAlias: "pr_comments", kind: "generic", params: ["repo", "number", "page", "per_page", "limit"], hasRepo: true },
+  { tool: "fleet.repo.pulls.reviews.list", label: "List PR reviews", scope: "fleet:read", defaultAlias: "pr_reviews", kind: "generic", params: ["repo", "number", "page", "per_page", "limit"], hasRepo: true },
+  { tool: "fleet.repo.checks.list", label: "List checks for ref", scope: "fleet:read", defaultAlias: "repo_checks", kind: "generic", params: ["repo", "ref", "page", "per_page", "limit"], hasRepo: true },
+  { tool: "fleet.repo.issues.list", label: "List repository issues", scope: "fleet:read", defaultAlias: "code_issues", kind: "generic", params: ["repo", "state", "page", "per_page", "limit"], hasRepo: true },
+  { tool: "fleet.repo.issues.get", label: "Get issue", scope: "fleet:read", defaultAlias: "issue_get", kind: "generic", params: ["repo", "number"], hasRepo: true },
+  { tool: "fleet.repo.issues.comments.list", label: "List issue comments", scope: "fleet:read", defaultAlias: "issue_comments", kind: "generic", params: ["repo", "number", "page", "per_page", "limit"], hasRepo: true },
+  { tool: "fleet.repo.issues.graph", label: "Get issue graph", scope: "fleet:read", defaultAlias: "issue_graph", kind: "generic", params: ["repo", "number"], hasRepo: true },
+  { tool: "fleet.repo.commits.list", label: "List commits", scope: "fleet:read", defaultAlias: "commits_list", kind: "generic", params: ["repo", "sha", "path", "page", "per_page", "limit"], hasRepo: true },
+  { tool: "fleet.repo.commits.get", label: "Get commit", scope: "fleet:read", defaultAlias: "commit_get", kind: "generic", params: ["repo", "ref"], hasRepo: true },
+  { tool: "fleet.repo.file.get", label: "Read repository file", scope: "fleet:read", defaultAlias: "file_get", kind: "generic", params: ["repo", "path", "ref", "max_bytes"], hasRepo: true },
+  { tool: "fleet.queue.enqueue", label: "Enqueue Fleet task", scope: "fleet:queue", defaultAlias: "queue_enqueue", kind: "generic", params: ["repo", "queue", "packet", "dry_run", "platform", "metadata"], hasRepo: true },
+  { tool: "fleet.queue.claim", label: "Claim Fleet task", scope: "fleet:queue", defaultAlias: "queue_claim", kind: "generic", params: ["repo", "worker", "lane", "queue", "task_id", "filter", "lease_seconds", "count"], hasRepo: true },
+  { tool: "fleet.queue.status", label: "Fleet queue status", scope: "fleet:queue", defaultAlias: "queue_status", kind: "generic", params: ["repo", "queue", "task_id"], hasRepo: false },
+  { tool: "fleet.queue.readback", label: "Fleet queue readback", scope: "fleet:queue", defaultAlias: "queue_readback", kind: "generic", params: ["repo", "task_id", "queue", "state"], hasRepo: false },
+  { tool: "fleet.test.dispatch", label: "Dispatch test workflow", scope: "fleet:test", defaultAlias: "test_dispatch", kind: "generic", params: ["repo", "profile", "workflow_id", "ref", "inputs", "poll_for_run_ms", "poll_interval_ms"], hasRepo: true },
+  { tool: "fleet.test.status", label: "Test run status", scope: "fleet:test", defaultAlias: "test_status", kind: "generic", params: ["repo", "run_id"], hasRepo: true },
+  { tool: "fleet.test.logs", label: "Test run logs", scope: "fleet:test", defaultAlias: "test_logs", kind: "generic", params: ["repo", "run_id"], hasRepo: true },
+  { tool: "fleet.test.artifacts.list", label: "List test artifacts", scope: "fleet:test", defaultAlias: "test_artifacts", kind: "generic", params: ["repo", "run_id", "page", "per_page", "limit"], hasRepo: true },
+  { tool: "fleet.issue.create", label: "Create issue", scope: "fleet:issue:write", defaultAlias: "issue_create", kind: "generic", params: ["repo", "title", "body", "labels", "idempotency_key"], hasRepo: true },
+  { tool: "fleet.issue.update", label: "Update issue", scope: "fleet:issue:write", defaultAlias: "issue_update", kind: "generic", params: ["repo", "number", "title", "body", "state", "state_reason", "labels", "expected_state", "idempotency_key"], hasRepo: true },
+  { tool: "fleet.issue.comment", label: "Comment on issue", scope: "fleet:issue:write", defaultAlias: "issue_comment", kind: "generic", params: ["repo", "number", "body", "idempotency_key"], hasRepo: true },
+  { tool: "fleet.pr.create", label: "Create pull request", scope: "fleet:pr:write", defaultAlias: "pr_create", kind: "generic", params: ["repo", "title", "body", "head", "base", "draft", "idempotency_key"], hasRepo: true },
+  { tool: "fleet.pr.update", label: "Update pull request", scope: "fleet:pr:write", defaultAlias: "pr_update", kind: "generic", params: ["repo", "number", "title", "body", "state", "idempotency_key"], hasRepo: true },
+  { tool: "fleet.pr.comment", label: "Comment on PR", scope: "fleet:pr:write", defaultAlias: "pr_comment", kind: "generic", params: ["repo", "number", "body", "idempotency_key"], hasRepo: true },
+  { tool: "fleet.pr.review", label: "Submit PR review", scope: "fleet:pr:write", defaultAlias: "pr_review", kind: "generic", params: ["repo", "number", "expected_head_sha", "event", "body", "idempotency_key"], hasRepo: true },
+  { tool: "fleet.pr.merge", label: "Merge pull request", scope: "fleet:pr:merge", defaultAlias: "pr_merge", kind: "generic", params: ["repo", "number", "expected_head_sha", "merge_method", "commit_title", "idempotency_key"], hasRepo: true },
+  { tool: "launchpad.catalog.search", label: "Search Launchpad catalog", scope: "launchpad:catalog:read", defaultAlias: "catalog_search", kind: "catalog" },
+  { tool: "id.nav", label: "ID graph navigation", scope: "id:nav:read", defaultAlias: "id_nav", kind: "generic", params: ["op", "id", "target", "limit", "max_depth"], hasRepo: false },
 ];
 const presets = {
   catalog: { scopes: ["launchpad:catalog:read"], tools: { "launchpad.catalog.search": { enabled: true, alias: "catalog_search", limit: 5 } } },
+  id_nav: { scopes: ["id:nav:read"], tools: { "id.nav": { enabled: true, alias: "id_nav" } } },
   branches: { scopes: ["fleet:read"], tools: { "fleet.repo.branches.list": { enabled: true, alias: "code_branches", repo: "developing-today/code", limit: 20 } } },
   pulls: { scopes: ["fleet:read"], tools: { "fleet.repo.pulls.list": { enabled: true, alias: "code_pulls", repo: "developing-today/code", states: ["open", "closed"], limit: 20 } } },
   repo_read: {
@@ -307,6 +342,32 @@ const presets = {
     tools: {
       "fleet.repo.branches.list": { enabled: true, alias: "code_branches", repo: "developing-today/code", limit: 20 },
       "fleet.repo.pulls.list": { enabled: true, alias: "code_pulls", repo: "developing-today/code", states: ["open", "closed"], limit: 20 },
+      "fleet.repo.issues.list": { enabled: true, alias: "code_issues", repo: "developing-today/code" },
+      "fleet.repo.file.get": { enabled: true, alias: "file_get", repo: "developing-today/code" },
+    },
+  },
+  pr_write: {
+    scopes: ["fleet:read", "fleet:issue:write", "fleet:pr:write", "fleet:pr:merge"],
+    tools: {
+      "fleet.repo.pulls.get": { enabled: true, alias: "pr_get", repo: "developing-today/code" },
+      "fleet.issue.create": { enabled: true, alias: "issue_create", repo: "developing-today/code" },
+      "fleet.issue.comment": { enabled: true, alias: "issue_comment", repo: "developing-today/code" },
+      "fleet.pr.create": { enabled: true, alias: "pr_create", repo: "developing-today/code" },
+      "fleet.pr.update": { enabled: true, alias: "pr_update", repo: "developing-today/code" },
+      "fleet.pr.comment": { enabled: true, alias: "pr_comment", repo: "developing-today/code" },
+      "fleet.pr.review": { enabled: true, alias: "pr_review", repo: "developing-today/code" },
+      "fleet.pr.merge": { enabled: true, alias: "pr_merge", repo: "developing-today/code" },
+    },
+  },
+  queue_test: {
+    scopes: ["fleet:queue", "fleet:test"],
+    tools: {
+      "fleet.queue.enqueue": { enabled: true, alias: "queue_enqueue", repo: "developing-today/code" },
+      "fleet.queue.status": { enabled: true, alias: "queue_status" },
+      "fleet.queue.readback": { enabled: true, alias: "queue_readback" },
+      "fleet.test.dispatch": { enabled: true, alias: "test_dispatch", repo: "developing-today/code" },
+      "fleet.test.status": { enabled: true, alias: "test_status", repo: "developing-today/code" },
+      "fleet.test.logs": { enabled: true, alias: "test_logs", repo: "developing-today/code" },
     },
   },
 };
@@ -441,13 +502,13 @@ function buildToolCards() {
 
     const ctrl = { cb, fields, aliasInput };
 
-    if (def.kind === "branches" || def.kind === "pulls") {
+    if (def.kind === "branches" || def.kind === "pulls" || def.hasRepo) {
       const repoInput = document.createElement("input");
       repoInput.value = "developing-today/code";
       repoInput.placeholder = "owner/repo";
       repoInput.addEventListener("input", () => { rawDirty = false; syncPolicyFromBuilder(); });
       const repoWrap = make("div");
-      repoWrap.append(make("label", "Fixed repository (owner/repo)"), repoInput);
+      repoWrap.append(make("label", def.kind === "generic" ? "Fixed repository (owner/repo, blank = caller)" : "Fixed repository (owner/repo)"), repoInput);
       fields.append(repoWrap);
       ctrl.repoInput = repoInput;
     }
@@ -464,16 +525,18 @@ function buildToolCards() {
       fields.append(stateWrap);
       ctrl.stateSelect = stateSelect;
     }
-    const limitInput = document.createElement("input");
-    limitInput.type = "number";
-    limitInput.min = "1";
-    limitInput.max = "100";
-    limitInput.value = def.kind === "catalog" ? "5" : "20";
-    limitInput.addEventListener("input", () => { rawDirty = false; syncPolicyFromBuilder(); });
-    const limitWrap = make("div");
-    limitWrap.append(make("label", "Default result limit"), limitInput);
-    fields.append(limitWrap);
-    ctrl.limitInput = limitInput;
+    if (def.kind !== "generic" || (def.params && def.params.includes("limit"))) {
+      const limitInput = document.createElement("input");
+      limitInput.type = "number";
+      limitInput.min = "1";
+      limitInput.max = "100";
+      limitInput.value = def.kind === "catalog" ? "5" : "20";
+      limitInput.addEventListener("input", () => { rawDirty = false; syncPolicyFromBuilder(); });
+      const limitWrap = make("div");
+      limitWrap.append(make("label", "Default result limit"), limitInput);
+      fields.append(limitWrap);
+      ctrl.limitInput = limitInput;
+    }
 
     toolControls[def.tool] = ctrl;
     card.append(head, fields);
@@ -487,7 +550,7 @@ function buildAliasesFromControls() {
     const ctrl = toolControls[def.tool];
     if (!ctrl || !ctrl.cb.checked) continue;
     const aliasName = ctrl.aliasInput.value.trim() || def.defaultAlias;
-    const limit = Math.max(1, Math.min(100, Number(ctrl.limitInput.value) || (def.kind === "catalog" ? 5 : 20)));
+    const limit = ctrl.limitInput ? Math.max(1, Math.min(100, Number(ctrl.limitInput.value) || (def.kind === "catalog" ? 5 : 20))) : 20;
     if (def.kind === "catalog") {
       out.push({ name: aliasName, tool: def.tool, params: { query: { kind: "forward" }, limit: { kind: "default", value: limit } } });
     } else if (def.kind === "branches") {
@@ -497,6 +560,18 @@ function buildAliasesFromControls() {
       const repo = ctrl.repoInput.value.trim();
       const states = (ctrl.stateSelect.value || "open,closed").split(",").filter(Boolean);
       out.push({ name: aliasName, tool: def.tool, params: { repo: { kind: "fixed", value: repo }, state: { kind: "one_of", values: states }, limit: { kind: "default", value: limit } } });
+    } else {
+      const params = {};
+      for (const p of def.params || []) {
+        if (p === "repo" && ctrl.repoInput && ctrl.repoInput.value.trim()) {
+          params[p] = { kind: "fixed", value: ctrl.repoInput.value.trim() };
+        } else if (p === "limit" && ctrl.limitInput) {
+          params[p] = { kind: "default", value: limit };
+        } else {
+          params[p] = { kind: "forward" };
+        }
+      }
+      out.push({ name: aliasName, tool: def.tool, params });
     }
   }
   return out;
@@ -819,7 +894,15 @@ el("bootstrap-form").addEventListener("submit", event => {
     hideSecret();
     const payload = { seat: el("boot-seat").value.trim(), ttl_seconds: Number(el("boot-ttl").value) };
     const scope = el("boot-scope").value.trim();
-    if (scope) payload.scope = scope;
+    if (scope) {
+      payload.scope = scope;
+      const scopeList = scope.split(/\\s+/).filter(Boolean);
+      const caps = [];
+      if (scopeList.some(s => s.startsWith("fleet:"))) caps.push("fleet.*");
+      if (scopeList.includes("launchpad:catalog:read")) caps.push("launchpad.catalog.search");
+      if (scopeList.includes("id:nav:read")) caps.push("id.nav");
+      if (caps.length) payload.capabilities = caps;
+    }
     const repos = el("boot-repos").value.split(",").map(x => x.trim()).filter(Boolean);
     if (repos.length) payload.repos = repos;
     const minted = await request("", "POST", payload, bootApi);

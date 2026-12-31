@@ -5,23 +5,33 @@ import {
   LAUNCHPAD_CATALOG_TOOL,
   searchLaunchpadCatalog,
 } from "./launchpad-mcp";
-import { MCP_TOOLS_CAPABILITY, negotiateProtocolVersion } from "./fleet-mcp";
+import { ID_NAV_SCHEMA, ID_NAV_SCOPE, ID_NAV_TOOL, callIdNav, type IdNavEnv } from "./id-mcp";
+import {
+  FLEET_SCOPES,
+  FLEET_TOOL_REQUIRED_SCOPES,
+  MCP_TOOLS_CAPABILITY,
+  handleFleetToolCall,
+  negotiateProtocolVersion,
+  type FleetHostedEnv,
+} from "./fleet-mcp";
+import type { TokenRecord } from "./oauth";
 
 export const MANAGED_RESOURCE = "https://mcpx.security.cab/mcp";
 const ACCESS = /^pmat_[A-Za-z0-9_-]{43}$/;
 const ALIAS = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/;
 const CLIENT = /^mcpx_[a-f0-9]{32}$/;
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
+const EXACT_REPO_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const MAX_TOKEN_FORM = 8192;
 const MAX_TOOL_BODY = 32768;
-const INITIAL_SCOPE = LAUNCHPAD_CATALOG_SCOPE;
+const SUPPORTED_SCOPE_SET = new Set<string>(["mcpx", ...FLEET_SCOPES, LAUNCHPAD_CATALOG_SCOPE, ID_NAV_SCOPE]);
 type Denial = { ok: false; reason: string };
 export interface PmManagedAuthorityBinding {
   exchange(
     clientId: string,
     secret: string,
     resource: string,
-    scopes: string[],
+    scopes?: string[],
   ): Promise<Denial | { ok: true; accessToken: string; tokenType: string; expiresIn: number; scopes: string[] }>;
   discover(
     token: string,
@@ -33,6 +43,14 @@ export interface PmManagedAuthorityBinding {
     alias: string,
     args: unknown,
   ): Promise<Denial | { ok: true; alias: string; tool: string; args: Record<string, unknown> }>;
+}
+
+export interface ManagedMcpEnv extends FleetHostedEnv, IdNavEnv {}
+
+export interface ManagedMcpDeps {
+  search?: typeof searchLaunchpadCatalog;
+  idNav?: typeof callIdNav;
+  fleetCall?: typeof handleFleetToolCall;
 }
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -93,6 +111,20 @@ export async function readManagedEnabledTokenForm(request: Request): Promise<For
   }
 }
 
+function parseRequestedManagedScopes(raw: FormDataEntryValue | null): { ok: true; scopes?: string[] } | { ok: false } {
+  if (raw === null) return { ok: true, scopes: undefined };
+  if (typeof raw !== "string") return { ok: false };
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: false };
+  const parts = trimmed.split(/\s+/);
+  const seen = new Set<string>();
+  for (const part of parts) {
+    if (!SUPPORTED_SCOPE_SET.has(part) || seen.has(part)) return { ok: false };
+    seen.add(part);
+  }
+  return { ok: true, scopes: [...seen] };
+}
+
 export async function exchangeManagedClient(
   request: Request,
   form: FormData,
@@ -125,12 +157,10 @@ export async function exchangeManagedClient(
   if (typeof id !== "string" || !CLIENT.test(id) || typeof secret !== "string" || !SECRET.test(secret))
     return oauthFailure("invalid_client", 401);
   if (form.get("resource") !== MANAGED_RESOURCE) return oauthFailure("invalid_target");
-  const scope = form.get("scope");
-  if (scope !== null && scope !== INITIAL_SCOPE) return oauthFailure("invalid_scope");
-  // The first gateway pilot supports only this scope even if the PM client
-  // policy is broader. Additional providers need separate scoped evidence.
+  const requested = parseRequestedManagedScopes(form.get("scope"));
+  if (!requested.ok) return oauthFailure("invalid_scope");
   try {
-    const grant = await authority.exchange(id, secret, MANAGED_RESOURCE, [INITIAL_SCOPE]);
+    const grant = await authority.exchange(id, secret, MANAGED_RESOURCE, requested.scopes);
     if (!grant.ok)
       return grant.reason === "invalid_scope"
         ? oauthFailure("invalid_scope")
@@ -143,15 +173,19 @@ export async function exchangeManagedClient(
       !Number.isSafeInteger(grant.expiresIn) ||
       grant.expiresIn <= 0 ||
       grant.expiresIn > 300 ||
-      grant.scopes.length !== 1 ||
-      grant.scopes[0] !== INITIAL_SCOPE
+      !Array.isArray(grant.scopes) ||
+      grant.scopes.length === 0 ||
+      grant.scopes.length > 32 ||
+      grant.scopes.some((s) => typeof s !== "string" || !SUPPORTED_SCOPE_SET.has(s)) ||
+      (requested.scopes && grant.scopes.some((s) => !requested.scopes!.includes(s)))
     )
       return oauthFailure("temporarily_unavailable", 503);
+    const uniqueScopes = [...new Set(grant.scopes)];
     return json({
       access_token: grant.accessToken,
       token_type: "Bearer",
       expires_in: grant.expiresIn,
-      scope: INITIAL_SCOPE,
+      scope: uniqueScopes.join(" "),
     });
   } catch {
     return oauthFailure("temporarily_unavailable", 503);
@@ -181,12 +215,75 @@ function authorityFailure(id: unknown, reason: string): Response {
   return rpcError(id, -32004, "Tool not allowed by this client policy.", "forbidden_capability", 403);
 }
 
+function buildManagedToolSchema(entry: { alias: string; tool: string; params: string[] }): Record<string, unknown> | null {
+  if (!ALIAS.test(entry.alias) || !Array.isArray(entry.params)) return null;
+  if (entry.tool === LAUNCHPAD_CATALOG_TOOL) {
+    const schema = LAUNCHPAD_CATALOG_SCHEMA;
+    const properties = Object.fromEntries(
+      Object.entries(schema.inputSchema.properties).filter(([key]) => entry.params.includes(key)),
+    );
+    return { ...schema, name: entry.alias, inputSchema: { ...schema.inputSchema, properties } };
+  }
+  if (entry.tool === ID_NAV_TOOL) {
+    const schema = ID_NAV_SCHEMA;
+    const properties = Object.fromEntries(
+      Object.entries(schema.inputSchema.properties).filter(([key]) => entry.params.includes(key)),
+    );
+    const required = schema.inputSchema.required.filter((key) => entry.params.includes(key));
+    return { ...schema, name: entry.alias, inputSchema: { ...schema.inputSchema, properties, required } };
+  }
+  if (Object.hasOwn(FLEET_TOOL_REQUIRED_SCOPES, entry.tool)) {
+    const properties = Object.fromEntries(
+      entry.params.filter((key) => typeof key === "string" && ALIAS.test(key)).map((key) => [key, {}]),
+    );
+    return {
+      name: entry.alias,
+      description: `Managed alias for ${entry.tool} (scope: ${FLEET_TOOL_REQUIRED_SCOPES[entry.tool]}).`,
+      inputSchema: {
+        type: "object",
+        properties,
+        additionalProperties: false,
+      },
+    };
+  }
+  return null;
+}
+
+function buildSyntheticFleetToken(toolName: string, args: Record<string, unknown>): TokenRecord | null {
+  const requiredScope = Object.hasOwn(FLEET_TOOL_REQUIRED_SCOPES, toolName)
+    ? FLEET_TOOL_REQUIRED_SCOPES[toolName]
+    : undefined;
+  if (!requiredScope) return null;
+  const repoRaw = typeof args["repo"] === "string" ? args["repo"].trim() : "";
+  const repos = repoRaw && EXACT_REPO_PATTERN.test(repoRaw) && !repoRaw.includes("..") ? [repoRaw] : [];
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    client_id: "pm-managed",
+    agent_id: "pm-managed",
+    seat: "pm-managed",
+    resource: MANAGED_RESOURCE,
+    scope: requiredScope,
+    repos,
+    installations: [],
+    capabilities: [toolName],
+    family_id: "pm-managed",
+    issued_at: now,
+    expires_at: now + 60,
+  };
+}
+
 export async function handleManagedMcp(
   request: Request,
   bearer: string,
   authority: PmManagedAuthorityBinding | undefined,
-  search = searchLaunchpadCatalog,
+  env: ManagedMcpEnv = {},
+  deps: ManagedMcpDeps | typeof searchLaunchpadCatalog = {},
 ): Promise<Response> {
+  const resolvedDeps: ManagedMcpDeps = typeof deps === "function" ? { search: deps } : deps;
+  const search = resolvedDeps.search ?? searchLaunchpadCatalog;
+  const idNav = resolvedDeps.idNav ?? callIdNav;
+  const fleetCall = resolvedDeps.fleetCall ?? handleFleetToolCall;
+
   if (!authority || !ACCESS.test(bearer)) return rpcError(null, -32001, "Invalid managed token.", "invalid_token", 401);
   if (new URL(request.url).search)
     return rpcError(null, -32602, "Managed requests cannot select another upstream.", "invalid_params", 400);
@@ -225,19 +322,50 @@ export async function handleManagedMcp(
       }
       const grant = await authority.authorize(bearer, MANAGED_RESOURCE, params.name, params.arguments);
       if (!grant.ok) return authorityFailure(id, grant.reason);
-      if (grant.alias !== params.name || grant.tool !== LAUNCHPAD_CATALOG_TOOL || !record(grant.args))
-        return authorityFailure(id, "not_allowed");
-      // Independent canonical Launchpad schema validation and fixed endpoint.
-      const result = await search(
-        {
-          ownerVerified: true,
-          capabilities: [LAUNCHPAD_CATALOG_TOOL],
-          scopes: [INITIAL_SCOPE],
-        },
-        grant.args,
-      );
-      if (!result.ok) return rpc(id, { isError: true, content: [{ type: "text", text: result.error }] });
-      return rpc(id, { content: [{ type: "text", text: JSON.stringify(result.results) }] });
+      if (grant.alias !== params.name || !record(grant.args)) return authorityFailure(id, "not_allowed");
+      if (grant.tool === LAUNCHPAD_CATALOG_TOOL) {
+        // Independent canonical Launchpad schema validation and fixed endpoint.
+        const result = await search(
+          {
+            ownerVerified: true,
+            capabilities: [LAUNCHPAD_CATALOG_TOOL],
+            scopes: [LAUNCHPAD_CATALOG_SCOPE],
+          },
+          grant.args,
+        );
+        if (!result.ok) return rpc(id, { isError: true, content: [{ type: "text", text: result.error }] });
+        return rpc(id, { content: [{ type: "text", text: JSON.stringify(result.results) }] });
+      }
+      if (grant.tool === ID_NAV_TOOL) {
+        const result = await idNav(
+          {
+            ownerVerified: true,
+            capabilities: [ID_NAV_TOOL],
+            scopes: [ID_NAV_SCOPE],
+          },
+          grant.args,
+          env,
+        );
+        if (!result.ok) {
+          const status =
+            result.error === "forbidden_capability" ? 403 : result.error === "invalid_args" ? 400 : 503;
+          const code = status === 403 ? -32004 : status === 400 ? -32602 : -32000;
+          return rpcError(id, code, result.error, result.error, status);
+        }
+        return rpc(id, { content: [{ type: "text", text: JSON.stringify(result.data) }] });
+      }
+      const syntheticToken = buildSyntheticFleetToken(grant.tool, grant.args);
+      if (syntheticToken) {
+        const outcome = await fleetCall(
+          { jsonrpc: "2.0", id, method: "tools/call", params: { name: grant.tool, arguments: grant.args } },
+          request,
+          env,
+          syntheticToken,
+          false,
+        );
+        return json(outcome.message ?? { jsonrpc: "2.0", id, result: {} }, outcome.status, outcome.extraHeaders);
+      }
+      return authorityFailure(id, "not_allowed");
     }
     const grant = await authority.discover(bearer, MANAGED_RESOURCE);
     if (!grant.ok) return authorityFailure(id, grant.reason);
@@ -254,14 +382,9 @@ export async function handleManagedMcp(
     if (method === "ping") return rpc(id, {});
     if (method === "tools/list") {
       if (!Array.isArray(grant.tools) || grant.tools.length > 80) return authorityFailure(id, "unavailable");
-      const schema = LAUNCHPAD_CATALOG_SCHEMA;
       const tools = grant.tools.flatMap((entry) => {
-        if (entry.tool !== LAUNCHPAD_CATALOG_TOOL || !ALIAS.test(entry.alias) || !Array.isArray(entry.params))
-          return [];
-        const properties = Object.fromEntries(
-          Object.entries(schema.inputSchema.properties).filter(([key]) => entry.params.includes(key)),
-        );
-        return [{ ...schema, name: entry.alias, inputSchema: { ...schema.inputSchema, properties } }];
+        const built = buildManagedToolSchema(entry);
+        return built ? [built] : [];
       });
       return rpc(id, { tools });
     }

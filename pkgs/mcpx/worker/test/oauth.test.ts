@@ -176,6 +176,7 @@ describe("OAuth discovery", () => {
         "fleet:read",
         "fleet:queue",
         "fleet:test",
+        "fleet:issue:write",
         "fleet:pr:write",
         "fleet:pr:merge",
         "launchpad:catalog:read",

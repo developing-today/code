@@ -53,15 +53,39 @@ function setup() {
     );
   return { authority, env, mcp, post, kv };
 }
-describe("private PM-managed gateway pilot", () => {
-  it("exchanges Basic or post credentials only against the exact resource, never KV", async () => {
+describe("private PM-managed gateway (all admin-approved namespaces)", () => {
+  it("exchanges Basic or post credentials only against the exact resource, never KV (oracle: RFC 6749/8707)", async () => {
     const { authority, kv, post, env } = setup();
     const form = () => new URLSearchParams({ grant_type: "client_credentials", resource: MANAGED_RESOURCE });
     const response = await post(form(), "Basic " + btoa(id + ":" + secret));
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toEqual({ access_token: token, token_type: "Bearer", expires_in: 250, scope });
-    expect(authority.exchange).toHaveBeenLastCalledWith(id, secret, MANAGED_RESOURCE, [scope]);
+    expect(authority.exchange).toHaveBeenLastCalledWith(id, secret, MANAGED_RESOURCE, undefined);
+    const scopedForm = form();
+    scopedForm.set("scope", "fleet:read fleet:pr:write");
+    authority.exchange.mockResolvedValueOnce({
+      ok: true,
+      accessToken: token,
+      tokenType: "Bearer",
+      expiresIn: 250,
+      scopes: ["fleet:read", "fleet:pr:write"],
+    });
+    const scopedRes = await post(scopedForm, "Basic " + btoa(id + ":" + secret));
+    expect(scopedRes.status).toBe(200);
+    expect(await scopedRes.json()).toEqual({
+      access_token: token,
+      token_type: "Bearer",
+      expires_in: 250,
+      scope: "fleet:read fleet:pr:write",
+    });
+    expect(authority.exchange).toHaveBeenLastCalledWith(id, secret, MANAGED_RESOURCE, [
+      "fleet:read",
+      "fleet:pr:write",
+    ]);
+    const badScopeForm = form();
+    badScopeForm.set("scope", "admin:root");
+    expect((await post(badScopeForm, "Basic " + btoa(id + ":" + secret))).status).toBe(400);
     const fields = form();
     fields.set("client_id", id);
     fields.set("client_secret", secret);
@@ -69,7 +93,7 @@ describe("private PM-managed gateway pilot", () => {
     expect((await post(fields, "Basic " + btoa(id + ":" + secret))).status).toBe(400);
     fields.set("resource", "https://other.invalid/mcp");
     expect((await post(fields)).status).toBe(400);
-    expect(authority.exchange).toHaveBeenCalledTimes(2);
+    expect(authority.exchange).toHaveBeenCalledTimes(3);
     expect(kv.get).not.toHaveBeenCalled();
     const path = issuer + "/.well-known/oauth-authorization-server";
     expect(
@@ -84,15 +108,27 @@ describe("private PM-managed gateway pilot", () => {
       ).grant_types_supported,
     ).not.toContain("client_credentials");
   });
-  it("lists only the pilot alias and does not advertise its fixed parameters", async () => {
+  it("lists all authorized aliases across namespaces and skips unknown tools fail-closed (oracle: PM policy)", async () => {
     const { mcp, authority } = setup();
+    authority.discover.mockResolvedValueOnce({
+      ok: true,
+      aliases: ["app_list", "code_branches", "nav_read"],
+      tools: [
+        { alias: "app_list", tool: "launchpad.catalog.search", params: ["query"] },
+        { alias: "code_branches", tool: "fleet.repo.branches.list", params: ["limit"] },
+        { alias: "nav_read", tool: "id.nav", params: ["op", "id"] },
+        { alias: "unknown_tool", tool: "shell.exec", params: ["cmd"] },
+      ],
+    });
     const response = await mcp("tools/list");
     expect(response.status).toBe(200);
     const json = (await response.json()) as {
       result: { tools: { name: string; inputSchema: { properties: Record<string, unknown> } }[] };
     };
-    expect(json.result.tools.map((x) => x.name)).toEqual(["app_list"]);
+    expect(json.result.tools.map((x) => x.name)).toEqual(["app_list", "code_branches", "nav_read"]);
     expect(Object.keys(json.result.tools[0].inputSchema.properties)).toEqual(["query"]);
+    expect(Object.keys(json.result.tools[1].inputSchema.properties)).toEqual(["limit"]);
+    expect(Object.keys(json.result.tools[2].inputSchema.properties)).toEqual(["op", "id"]);
     expect(authority.discover).toHaveBeenCalledWith(token, MANAGED_RESOURCE);
   });
   it("calls only the canonical provider after live authorization and validates parameters again", async () => {
@@ -137,5 +173,87 @@ describe("private PM-managed gateway pilot", () => {
     authority.discover.mockRejectedValueOnce(new Error("unavailable"));
     expect((await mcp("tools/list")).status).toBe(503);
     expect(kv.get).not.toHaveBeenCalled();
+  });
+  it("dispatches id.nav and fleet.* calls with bounded synthetic grants and refuses unknown tools (oracle: multi-namespace dispatch)", async () => {
+    const { handleManagedMcp } = await import("../src/managed-mcp");
+    const { authority, env } = setup();
+    const idNav = vi.fn(async () => ({ ok: true as const, data: { neighbors: ["n1"] } }));
+    const fleetCall = vi.fn(async (_msg, _req, _env, tok) => ({
+      status: 200,
+      extraHeaders: { "cache-control": "no-store" },
+      message: {
+        jsonrpc: "2.0" as const,
+        id: 1,
+        result: { scope: tok.scope, capabilities: tok.capabilities, repos: tok.repos },
+      },
+    }));
+    const call = (name: string, args: Record<string, unknown> = {}) =>
+      handleManagedMcp(
+        new Request(issuer + "/mcp", {
+          method: "POST",
+          headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+        }),
+        token,
+        authority,
+        env,
+        { idNav, fleetCall },
+      );
+
+    authority.authorize.mockResolvedValueOnce({
+      ok: true,
+      alias: "nav_read",
+      tool: "id.nav",
+      args: { op: "neighbors", id: "abc" },
+    });
+    const navRes = await call("nav_read", { op: "neighbors", id: "abc" });
+    expect(navRes.status).toBe(200);
+    expect(idNav).toHaveBeenCalledWith(
+      { ownerVerified: true, capabilities: ["id.nav"], scopes: ["id:nav:read"] },
+      { op: "neighbors", id: "abc" },
+      env,
+    );
+
+    authority.authorize.mockResolvedValueOnce({
+      ok: true,
+      alias: "pr_create",
+      tool: "fleet.pr.create",
+      args: { repo: "developing-today/code", title: "t", body: "b", head: "h", base: "main" },
+    });
+    const prRes = await call("pr_create", { title: "t", body: "b", head: "h", base: "main" });
+    expect(prRes.status).toBe(200);
+    expect((await prRes.json()) as { result: unknown }).toMatchObject({
+      result: {
+        scope: "fleet:pr:write",
+        capabilities: ["fleet.pr.create"],
+        repos: ["developing-today/code"],
+      },
+    });
+
+    authority.authorize.mockResolvedValueOnce({
+      ok: true,
+      alias: "issue_create",
+      tool: "fleet.issue.create",
+      args: { repo: "developing-today/code", title: "bug", labels: ["bug"] },
+    });
+    const issueRes = await call("issue_create", { title: "bug", labels: ["bug"] });
+    expect(issueRes.status).toBe(200);
+    expect((await issueRes.json()) as { result: unknown }).toMatchObject({
+      result: {
+        scope: "fleet:issue:write",
+        capabilities: ["fleet.issue.create"],
+        repos: ["developing-today/code"],
+      },
+    });
+
+    authority.authorize.mockResolvedValueOnce({
+      ok: true,
+      alias: "bad",
+      tool: "shell.exec",
+      args: { cmd: "id" },
+    });
+    const badRes = await call("bad", { cmd: "id" });
+    expect(badRes.status).toBe(403);
+    expect(fleetCall).toHaveBeenCalledTimes(2);
   });
 });

@@ -368,7 +368,7 @@ export default {
     }
 
     const managed = managedBearer(request);
-    if (managed !== undefined) return handleManagedMcp(request, managed, env.PM_MANAGED_AUTHORITY);
+    if (managed !== undefined) return handleManagedMcp(request, managed, env.PM_MANAGED_AUTHORITY, env);
     const auth = await authenticateAccessToken(request, env);
     if (!auth.ok) {
       const headers: Record<string, string> = { "content-type": "application/json" };

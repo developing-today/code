@@ -42,6 +42,7 @@ export const SCOPES_SUPPORTED = [
   "fleet:read",
   "fleet:queue",
   "fleet:test",
+  "fleet:issue:write",
   "fleet:pr:write",
   "fleet:pr:merge",
   LAUNCHPAD_CATALOG_SCOPE,
