@@ -163,3 +163,53 @@ test("active concurrent grants are capped and audit storage failure denies invok
     reason: "unavailable",
   });
 });
+
+test("oracle: MAX_AUTHZ_SCOPES (64) allows 33-64 scope clients and rejects 65", async () => {
+  const { MAX_AUTHZ_SCOPES } = await import("../../../pkgs/hosted-primitives/src/authz.ts");
+  expect(MAX_AUTHZ_SCOPES).toBe(64);
+  const manyScopes = Array.from({ length: 40 }, (_, i) => `svc:read:${i}`);
+  const exactMaxScopes = Array.from({ length: MAX_AUTHZ_SCOPES }, (_, i) => `svc:read:${i}`);
+  const overMaxScopes = Array.from({ length: MAX_AUTHZ_SCOPES + 1 }, (_, i) => `svc:read:${i}`);
+
+  const bigCatalog: Catalog = new Map(
+    overMaxScopes.map((scope, i) => [`svc.tool.${i}`, { scopes: [scope], params: [], required: [] }]),
+  );
+  const makePolicy = (scopes: string[]) => ({
+    name: "Big client",
+    scopes,
+    aliases: scopes.map((scope, i) => ({ name: `alias_${i}`, tool: `svc.tool.${i}`, params: {} })),
+  });
+
+  let clock = 1800000000;
+  const db = new Database(":memory:");
+  for (const sql of migrations) db.exec(sql);
+  const adapter = {
+    prepare(sql: string) {
+      return {
+        bind(...values: (string | number | null)[]) {
+          return {
+            async all<T>() {
+              return { success: true, results: db.query(sql).all(...values) as T[] };
+            },
+          };
+        },
+      };
+    },
+  } as BrowserOAuthD1Database;
+  const registry = new McpxClientRegistry(adapter, { ...owner, issuer: owner.issuer! }, bigCatalog, () => clock);
+  const authority = new McpxManagedAuthority(adapter, registry, bigCatalog, () => clock);
+
+  const client40 = (await registry.create(owner, makePolicy(manyScopes), 900))!;
+  const ex40 = await authority.exchange(client40.client.clientId, client40.secret, MCPX_RESOURCE, manyScopes);
+  expect(ex40.ok).toBe(true);
+  if (ex40.ok) expect(ex40.scopes).toHaveLength(40);
+
+  const client64 = (await registry.create(owner, makePolicy(exactMaxScopes), 900))!;
+  const ex64 = await authority.exchange(client64.client.clientId, client64.secret, MCPX_RESOURCE, exactMaxScopes);
+  expect(ex64.ok).toBe(true);
+  if (ex64.ok) expect(ex64.scopes).toHaveLength(64);
+
+  const ex65 = await authority.exchange(client64.client.clientId, client64.secret, MCPX_RESOURCE, overMaxScopes);
+  expect(ex65).toEqual({ ok: false, reason: "invalid_scope" });
+  expect(await registry.create(owner, makePolicy(overMaxScopes), 900)).toBeNull();
+});

@@ -1,3 +1,4 @@
+import { MCPX_CANONICAL_SCOPES } from "../../../pkgs/hosted-primitives/src/authz.ts";
 import type { ResolvedPrincipal } from "./front-door.ts";
 import { MCPX_ADMIN_CATALOG } from "./mcpx-client-configuration.ts";
 import type { McpxClientRegistry } from "./mcpx-client-registry.ts";
@@ -54,6 +55,42 @@ function buildUiCatalogTools(): UiCatalogTool[] {
 }
 
 const CATALOG_TOOLS_JSON = JSON.stringify(buildUiCatalogTools()).replace(/</g, "\\u003c");
+
+const SCOPE_DESCRIPTIONS: Record<(typeof MCPX_CANONICAL_SCOPES)[number], string> = {
+  mcpx: "Access the laptop MCPX bridge & connected Desktop Commander targets",
+  "fleet:read": "Read repositories, branches, pull requests, issues, commits, files, and checks",
+  "fleet:queue": "Enqueue, claim, check status, and read back Fleet queue tasks",
+  "fleet:queue:admin": "Cancel, release, requeue, complete, fail, note, repair, and inspect Fleet backlog/health",
+  "fleet:test": "Dispatch targeted tests and inspect run status, logs, and artifacts",
+  "fleet:issue:write": "Create, update, and comment on GitHub issues",
+  "fleet:pr:write": "Create, update, comment on, and review pull requests",
+  "fleet:pr:merge": "Merge authorized pull requests with expected_head_sha guard",
+  "fleet:secrets:meta": "Inspect secret names, existence, and sync status (never raw values)",
+  "fleet:secrets:write": "Write or rotate named secrets in Fleet Secrets Door (never echoes values)",
+  "fleet:oidc:admin": "Dynamically manage GitHub Actions OIDC grants (orgs, repos, workflows, secrets)",
+  "fleet:bridge": "Inspect and invoke Fleet-hosted bridge targets",
+  "fleet:kv": "Read, list, and write Fleet KV namespaces",
+  "fleet:decisions": "List, read, and record Fleet decisions",
+  "fleet:feed": "Read Fleet feed, sessions, and stamps",
+  "fleet:github:admin": "Labels, releases, compare, tree, search, workflows, and rate limit",
+  "git:replica:read": "Fast read-only access to the git.security.cab mirror",
+  "atlas:read": "Search Atlas index via upstream MCP proxy",
+  "atlas:admin": "Inspect/purge Atlas cache and retained items",
+  "cf:read": "Read Cloudflare account, zones, DNS, workers, KV, R2, queues, and routes",
+  "cf:write": "Update Cloudflare DNS, deploy workers, write KV, and query D1",
+  "turso:read": "List/inspect Turso orgs & DBs, run read queries, and query d1-gateway",
+  "turso:write": "Execute write SQL statements against Turso databases",
+  "launchpad:catalog:read": "Search the Launchpad app catalog",
+  "launchpad:read": "Read Launchpad profile, graph, store, semantic search, and realms",
+  "launchpad:write": "Write records to the Launchpad API",
+  "id:nav:read": "Read ID graph navigation endpoints",
+  "id:read": "Inspect ID identity (whoami), profiles, and graph edges",
+  "id:write": "Write ID graph edges",
+};
+
+const PRIVATE_SCOPES_JSON = JSON.stringify(
+  MCPX_CANONICAL_SCOPES.map((id) => ({ id, desc: SCOPE_DESCRIPTIONS[id] })),
+).replace(/</g, "\\u003c");
 
 const html = (nonce: string): string => `<!doctype html>
 <html lang="en">
@@ -370,37 +407,7 @@ const el = id => document.getElementById(id);
 const api = "/api/mcpx/clients";
 const bootApi = "/api/mcpx/bootstrap/mint";
 
-const PRIVATE_SCOPES = [
-  { id: "fleet:read", desc: "Read repositories, branches, pull requests, issues, commits, files, and checks" },
-  { id: "fleet:queue", desc: "Enqueue, claim, check status, and read back Fleet queue tasks" },
-  { id: "fleet:queue:admin", desc: "Cancel, release, requeue, complete, fail, note, repair, and inspect Fleet backlog/health" },
-  { id: "fleet:test", desc: "Dispatch targeted tests and inspect run status, logs, and artifacts" },
-  { id: "fleet:issue:write", desc: "Create, update, and comment on GitHub issues" },
-  { id: "fleet:pr:write", desc: "Create, update, comment on, and review pull requests" },
-  { id: "fleet:pr:merge", desc: "Merge authorized pull requests with expected_head_sha guard" },
-  { id: "fleet:secrets:meta", desc: "Inspect secret names, existence, and sync status (never raw values)" },
-  { id: "fleet:secrets:write", desc: "Write or rotate named secrets in Fleet Secrets Door (never echoes values)" },
-  { id: "fleet:oidc:admin", desc: "Dynamically manage GitHub Actions OIDC grants (orgs, repos, workflows, secrets)" },
-  { id: "fleet:bridge", desc: "Inspect and invoke Fleet-hosted bridge targets" },
-  { id: "fleet:kv", desc: "Read, list, and write Fleet KV namespaces" },
-  { id: "fleet:decisions", desc: "List, read, and record Fleet decisions" },
-  { id: "fleet:feed", desc: "Read Fleet feed, sessions, and stamps" },
-  { id: "fleet:github:admin", desc: "Labels, releases, compare, tree, search, workflows, and rate limit" },
-  { id: "git:replica:read", desc: "Fast read-only access to the git.security.cab mirror" },
-  { id: "atlas:read", desc: "Search Atlas index via upstream MCP proxy" },
-  { id: "atlas:admin", desc: "Inspect/purge Atlas cache and retained items" },
-  { id: "cf:read", desc: "Read Cloudflare account, zones, DNS, workers, KV, R2, queues, and routes" },
-  { id: "cf:write", desc: "Update Cloudflare DNS, deploy workers, write KV, and query D1" },
-  { id: "turso:read", desc: "List/inspect Turso orgs & DBs, run read queries, and query d1-gateway" },
-  { id: "turso:write", desc: "Execute write SQL statements against Turso databases" },
-  { id: "launchpad:catalog:read", desc: "Search the Launchpad app catalog" },
-  { id: "launchpad:read", desc: "Read Launchpad profile, graph, store, semantic search, and realms" },
-  { id: "launchpad:write", desc: "Write records to the Launchpad API" },
-  { id: "id:nav:read", desc: "Read ID graph navigation endpoints" },
-  { id: "id:read", desc: "Inspect ID identity (whoami), profiles, and graph edges" },
-  { id: "id:write", desc: "Write ID graph edges" },
-  { id: "mcpx", desc: "Access the laptop MCPX bridge & connected Desktop Commander targets" },
-];
+const PRIVATE_SCOPES = ${PRIVATE_SCOPES_JSON};
 const ALL_MCPX_SCOPES = PRIVATE_SCOPES.map(({ id, desc }) => ({ id, desc }));
 const BOOT_PRESETS = {
   read: ["fleet:read", "git:replica:read", "atlas:read", "launchpad:catalog:read", "id:nav:read"],
