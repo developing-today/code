@@ -8,6 +8,14 @@
 //!   in `ceiling_audit`
 //! - Baseline key sensitivity, silent-on-self diffing, narrowing, and class
 //!   revocation in `cap_baseline`
+//!
+//! ## ABI.md Boundary Note
+//! Cross-module `composition_purity`, `ceiling_audit`, and `cap_baseline` property tests in `id-caps` run purely in Rust and do not define or invoke Roc host ABI shims.
+//! Canonical Roc host ABI specifications and platform bindings live in:
+//! - `pkgs/id/examples/roc-world/ABI.md` (`pkgs/id/examples/roc-world/platform.roc`)
+//! - `pkgs/id/examples/roc-web-wasm/ABI.md` (`pkgs/id/examples/roc-web-wasm/platform.roc`)
+//! - `pkgs/id/examples/roc-stdio/platform.roc`
+//! Verified zero FFI/binding drift at commit `3a42257d52938d89f62d5ef79c20d48e9a4a3d51` (Refs #20792, Refs #20785).
 
 use std::collections::BTreeSet;
 

@@ -17,3 +17,11 @@ Use the [Integrated implementation plan](implementation-plan.md) for the order o
 ## Evidence for readers
 
 The 7:41 a.m. Central issue census and its 8:15 a.m. membership recheck on November 23, 2026 establish exactly which issues were present in that edition. A later code or issue change needs a separate timestamp and source. A code-level invariant can have a worked acceptance fixture before a production host, physical device or performance run has been verified. [Current ID issue map](current-issue-map.md) · [What the scale measurements establish and which experiment comes next](research-measurement.md) · [Program tracker](https://github.com/developing-today/code/issues/13240)
+## Host ABI & Platform Contract
+
+When reference chapters or research evidence touch guest execution, capabilities, or host profiles, keep them aligned with the three living Roc host ABI contracts:
+
+- **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](../../examples/roc-world/ABI.md), [`host.zig`](../../examples/roc-world/host/src/host.zig), and [`sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../../examples/roc-web-wasm/ABI.md) and [`host.zig`](../../examples/roc-web-wasm/host/src/host.zig).
+- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
