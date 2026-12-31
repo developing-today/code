@@ -6,7 +6,7 @@
 - **Audited crate:** `pkgs/id/crates/id-android-remote/` (`Cargo.toml`, `src/lib.rs`, `src/*.rs`)
 - **Summary:** 8 claims checked -- 7 holds, 1 drifted, 0 unverifiable.
 
-> **Status update (`beb49b1125`, 2026-12-31 UTC):** Re-audited statically against `beb49b1125bfac7c19fe5da7da2274d85c49d776` (`compiled_by_producer: false`). Claim `#1` drift persists: `pkgs/id/crates/id-android-remote/src/lib.rs` exports `13` `pub mod` submodules while its crate-level `//!` header still omits `records`, `documents`, `provider`, `blobs`, `directory`, `share`, and `file_read`. Live tallies remain **7 holds | 1 drifted | 0 unverifiable**.
+> **Status update (`22836b235c`, 2026-12-31 UTC):** Re-audited statically against `22836b235cca244b34a4bb827a070c0b6a459b87` (`compiled_by_producer: false`). Claim `#1` drift persists: `pkgs/id/crates/id-android-remote/src/lib.rs` (`1,579` lines) exports `13` `pub mod` submodules while its crate-level `//!` header (`lines 6-17`) still lists only `6` (`android_input`, `resume`, `text_input`, `styled`, `form`, `chat`), omitting `records`, `documents`, `provider`, `blobs`, `directory`, `share`, and `file_read`. Live tallies remain **7 holds | 1 drifted | 0 unverifiable**.
 
 ## Claim Table
 

@@ -25,5 +25,5 @@ RFC 9838 specifies **G-IKEv2**, replacing IKEv1-based GDOI (RFC 6407) to distrib
 
 ## Fleet Schedule & CI Cross-Reference
 
-- Canonical schedule registry: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Surface 4 GitHub Actions schedules L732–L840 bidirectionally audited cleanly at `4f81516e2e97`: 94/94 cron workflows match, zero drift).
+- Canonical schedule registry: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Surface 4 GitHub Actions schedules L732–L841 bidirectionally audited at `9844a8a7c7f3`: 95/96 scheduled `.github/workflows/*.yml` files match with 0 cron mismatches; [`id-mark-assets.yml`](../../../../.github/workflows/id-mark-assets.yml) with cron `17 7 * * *` remains unregistered while the registry is locked).
 - Scheduled repository checks covering living documentation and book builds: [`drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *` UTC, `workflow_dispatch`) and [`code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *` UTC, `workflow_dispatch`).
