@@ -38,6 +38,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -50,14 +51,21 @@ jobs:
     timeout-minutes: 5
     outputs:
       checks: ${{ steps.select.outputs.checks }}
+      run_e2e: ${{ steps.select.outputs.run_e2e }}
+      filter_mode: ${{ steps.select.outputs.filter_mode }}
+      filter_reason: ${{ steps.select.outputs.filter_reason }}
     steps:
-      - name: Emit check matrix
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Emit check matrix and evaluate idle-skip
         id: select
         env:
-          ONLY_CHECKS: ${{ inputs.only_checks }}
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          ONLY_CHECKS: ${{ inputs.only_checks || '' }}
         run: |
           set -euo pipefail
-          if [ -z "${ONLY_CHECKS// /}" ]; then
+          if [ -z "${ONLY_CHECKS//[[:space:]]/}" ]; then
             checks='["test-e2e","planted-bug-check","nixos-serve","nixos-world-host","nixos-e2e","nixos-playwright-e2e-chromium","nixos-playwright-e2e-firefox","nixos-integration"]'
           else
             checks="$(
@@ -76,8 +84,105 @@ jobs:
           PY
             )"
           fi
+
+          run_e2e="true"
+          filter_mode="full"
+          filter_reason="manual workflow_dispatch"
+
+          if [ "$EVENT_NAME" = "schedule" ] && [ -z "${ONLY_CHECKS//[[:space:]]/}" ]; then
+            if [ "$(date -u +%u)" = "7" ]; then
+              run_e2e="true"
+              filter_mode="full"
+              filter_reason="weekly Sunday UTC full backstop"
+            else
+              runs_json="$RUNNER_TEMP/id-e2e-runs.json"
+              baseline_sha=""
+              fail_reason=""
+              if gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/id-e2e-nightly.yml/runs?branch=main&event=schedule&status=success&per_page=1" > "$runs_json" 2>/dev/null; then
+                read -r baseline_sha stale_reason < <(
+                  RUNS_JSON="$runs_json" python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          from pathlib import Path
+
+          try:
+              data = json.loads(Path(os.environ["RUNS_JSON"]).read_text(encoding="utf-8"))
+              runs = data.get("workflow_runs") or []
+              if not runs:
+                  print("NONE no_prior_green_run")
+              else:
+                  run = runs[0]
+                  sha = (run.get("head_sha") or "").strip()
+                  ts = (run.get("updated_at") or run.get("created_at") or "").strip()
+                  if not sha or not ts:
+                      print("NONE incomplete_green_run_metadata")
+                  else:
+                      dt = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                      age = (datetime.datetime.now(datetime.timezone.utc) - dt).total_seconds()
+                      if age > 7 * 86400:
+                          print(f"NONE last_green_run_older_than_7d({int(age // 86400)}d)")
+                      else:
+                          print(f"{sha} ok")
+          except Exception:
+              print("NONE failed_to_parse_runs_api")
+          PY
+                )
+                if [ "$stale_reason" != "ok" ] || [ "$baseline_sha" = "NONE" ]; then
+                  baseline_sha=""
+                  fail_reason="baseline lookup on main: ${stale_reason} (fail-closed to full)"
+                fi
+              else
+                fail_reason="gh api workflow runs lookup failed (fail-closed to full)"
+              fi
+
+              if [ -n "$fail_reason" ] || [ -z "$baseline_sha" ]; then
+                run_e2e="true"
+                filter_mode="full"
+                filter_reason="${fail_reason:-missing baseline SHA (fail-closed to full)}"
+              else
+                compare_json="$RUNNER_TEMP/id-e2e-compare.json"
+                if gh api "repos/${GITHUB_REPOSITORY}/compare/${baseline_sha}...${GITHUB_SHA}" > "$compare_json" 2>/dev/null; then
+                  plan_json="$(python3 .github/scripts/id-changed-checks.py \
+                    --mode id-e2e-nightly \
+                    --compare-json "$compare_json" \
+                    --json)"
+                  read -r run_e2e filter_mode filter_reason < <(
+                    PLAN_JSON="$plan_json" python3 - <<'PY'
+          import json
+          import os
+
+          d = json.loads(os.environ["PLAN_JSON"])
+          r = "true" if d["run_e2e"] else "false"
+          m = d["mode"]
+          reason = str(d.get("reason", "")).replace("\n", " ").replace("\r", " ")
+          print(f"{r} {m} {reason}")
+          PY
+                  )
+                else
+                  run_e2e="true"
+                  filter_mode="full"
+                  filter_reason="gh api compare ${baseline_sha}...HEAD failed (fail-closed to full)"
+                fi
+              fi
+            fi
+          fi
+
           echo "Selected checks: $checks"
-          echo "checks=$checks" >> "$GITHUB_OUTPUT"
+          echo "run_e2e=$run_e2e (mode=$filter_mode, reason=$filter_reason)"
+          {
+            echo "checks=$checks"
+            echo "run_e2e=$run_e2e"
+            echo "filter_mode=$filter_mode"
+            echo "filter_reason=$filter_reason"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### ID E2E Nightly Selection"
+            echo "- **Run E2E:** \`$run_e2e\`"
+            echo "- **Mode:** \`$filter_mode\`"
+            echo "- **Reason:** $filter_reason"
+            echo "- **Checks:** \`$checks\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # Verify the Cargo workspace manifest once before the heavy matrix fans out
   # (hard failure: a broken manifest aborts before 8 VMs start) and, when any
@@ -88,6 +193,7 @@ jobs:
   warmup:
     name: "warmup: verify Cargo manifest & pre-populate magic-nix-cache (id-web-unchecked, signed-world-e2e-fixture)"
     needs: select-checks
+    if: needs.select-checks.outputs.run_e2e == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     outputs:
@@ -241,7 +347,7 @@ jobs:
   check:
     name: "heavy: ${{ matrix.check }}"
     needs: [select-checks, warmup]
-    if: "!cancelled() && needs.select-checks.result == 'success' && needs.warmup.outputs.cargo_ok == 'success'"
+    if: "!cancelled() && needs.select-checks.result == 'success' && needs.select-checks.outputs.run_e2e == 'true' && needs.warmup.outputs.cargo_ok == 'success'"
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:

@@ -1,22 +1,14 @@
 # Build manifest schema v1 — from a composition manifest to a built binary
 
-#
-
-# S1 of developing-today/code#14056. Implements plan §5.1 as amended
-
-# (amendment 2: alias resolution + open profile sets; amendment 3: roles
-
-# compose per node). The build tool (`id-compose`, S7) validates manifests
-
-# against this schema and the catalogue; the hash spec
-
-# (`composition-hash-spec.md`) defines what happens after validation.
+S1 of `developing-today/code#14056`. Implements plan §5.1 as amended (amendment 2: alias resolution + open profile sets; amendment 3: roles compose per node). The build tool (`id-compose`, S7) validates manifests against this schema and the catalogue; the hash spec ([`composition-hash-spec.md`](./composition-hash-spec.md)) defines what happens after validation.
 
 ## Surface syntax
 
 TOML, operator-written, diffable. Schema version is carried inside the
 manifest (`schema = 1`) and inside the hash (hash-spec §"canonical
-manifest").
+manifest"). Note: checked-in examples under `examples/*.toml` currently carry
+a `# composition manifest — schema v1` comment rather than an explicit
+`schema = 1` key, and `validate.py` does not yet enforce the `schema` field.
 
 ## Fields
 
