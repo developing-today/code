@@ -29,3 +29,14 @@ Battle scaled AI champions across a 9x5 walled courtyard with twin central stone
 ## `app_result` Schema
 
 `records(model)` emits canonical `app_result` with `app_id: "citadel-duel"`, `result_kind: "match"`, `outcome` (`"won"`/`"lost"`/`"draw"`/`"in_progress"`), `kills`, `deaths`, `assists`, `opponent_elo`, `score`, and `leaderboard_eligible`.
+### Manifest (`app.toml`) Audit
+
+Audited line-by-line against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and host ABI docs on `2026-12-31T21:19:26Z` (`origin/main` `92e7948af908`, producer `Gemini`, 0 manifest/source drift; build-script gap noted for `program/` and `stdio/`):
+
+| Manifest section | Declared value (`app.toml`) | Verified source / contract alignment |
+| --- | --- | --- |
+| `[app]` | `id = "citadel-duel"`, `name = "Citadel Duel"`, `version = "0.1.0"`, `primary_genre = "arena"`, `genres = ["arena", "tactics", "action", "fighting"]` | Matches `records` `app_id = "citadel-duel"` (`game/Game.roc:628,645`) and directory `pkgs/id/apps/citadel-duel/`. |
+| `[program]` | `kind = "roc-world"`, `source = "program/"` | [`program/main.roc`](program/main.roc) (`L10`) binds `Game.program` (`game/Game.roc:65`) to [`roc-world`](../../examples/roc-world/platform.roc) (note: `program/build.sh` is not yet present). |
+| `[interfaces.web]` | `mode = "adapter"`, `route = "/citadel-duel"` | [`web/main.roc`](web/main.roc) (`L10`) binds `Game.program` to [`roc-web-wasm`](../../examples/roc-web-wasm/platform.roc); [`web/build.sh`](web/build.sh) delegates to [`build-midway.sh`](../../scripts/build-midway.sh). |
+| `[platforms]` (targets) | 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/citadel-duel-web.wasm"` | [`stdio/main.roc`](stdio/main.roc) (`L10`) binds `Game.stdio_program` (`game/Game.roc:72`; note: `stdio/build.sh` is not yet present). `game/Game.roc` has 7 inline `expect` checks (`L248-765`). |
+| `[platforms]` (capabilities) | `purity = "pure"`, `permissions = []` | `wants = \|_st\| "{}"` (`game/Game.roc:619-620`) declares no host subscriptions or requests, conforming to [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md). |
