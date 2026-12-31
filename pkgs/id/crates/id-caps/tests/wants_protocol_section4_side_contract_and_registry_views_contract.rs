@@ -67,7 +67,10 @@ fn section_4_registry_views_and_default_ceiling_from_consistency() {
         PROVIDER_REGISTRY.default_ceiling_names(),
         default_ceiling_names()
     );
-    assert_eq!(default_ceiling_from(CLIENT_CATALOG_ENTRIES), BTreeSet::new());
+    assert_eq!(
+        default_ceiling_from(CLIENT_CATALOG_ENTRIES),
+        BTreeSet::new()
+    );
 }
 
 #[test]

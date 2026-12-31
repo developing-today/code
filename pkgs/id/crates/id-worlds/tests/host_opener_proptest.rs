@@ -73,9 +73,7 @@ impl WorldOpener for StubOpener {
     }
 
     fn pinned(&self, name: &str) -> bool {
-        self.worlds
-            .get(name)
-            .is_some_and(|(_, pinned)| *pinned)
+        self.worlds.get(name).is_some_and(|(_, pinned)| *pinned)
     }
 }
 

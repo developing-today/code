@@ -214,8 +214,5 @@ fn section3_effective_set_intersects_allowed_and_respects_wildcard_sensor_exclus
 
     // Switching granted set without wildcard takes exact intersection with allowed.
     ledger.set_granted(string_set(&["time.now", "kv.set", "loc.watch"]));
-    assert_eq!(
-        ledger.effective(),
-        string_set(&["time.now", "loc.watch"])
-    );
+    assert_eq!(ledger.effective(), string_set(&["time.now", "loc.watch"]));
 }

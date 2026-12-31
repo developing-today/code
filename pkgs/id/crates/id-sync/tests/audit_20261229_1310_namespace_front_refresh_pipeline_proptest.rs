@@ -5,9 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_sync::namespace_front::{
-    Answer, Fetched, Lookup, ResolverFront, is_current, name_key,
-};
+use id_sync::namespace_front::{Answer, Fetched, Lookup, ResolverFront, is_current, name_key};
 use id_sync::namespace_refresh::{
     JITTER_PER_MILLE, REFRESH_CENTRE_PER_MILLE, Staleness, refresh_at,
 };

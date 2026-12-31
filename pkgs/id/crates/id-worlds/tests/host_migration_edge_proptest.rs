@@ -25,10 +25,7 @@ fn lifecycle_state_strategy() -> impl Strategy<Value = LifecycleState> {
 }
 
 fn wake_mode_strategy() -> impl Strategy<Value = WakeMode> {
-    prop_oneof![
-        Just(WakeMode::Connect),
-        Just(WakeMode::Operator),
-    ]
+    prop_oneof![Just(WakeMode::Connect), Just(WakeMode::Operator),]
 }
 
 fn migration_phase_strategy() -> impl Strategy<Value = MigrationPhase> {

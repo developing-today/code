@@ -48,9 +48,8 @@ fn arb_quota() -> impl Strategy<Value = Quota> {
 fn arb_valid_replenishment() -> impl Strategy<Value = Option<Replenishment>> {
     prop_oneof![
         Just(None),
-        (1_u64..=86_400_u64, arb_quota()).prop_map(|(every_secs, amount)| {
-            Some(Replenishment { every_secs, amount })
-        }),
+        (1_u64..=86_400_u64, arb_quota())
+            .prop_map(|(every_secs, amount)| { Some(Replenishment { every_secs, amount }) }),
     ]
 }
 
@@ -121,10 +120,24 @@ fn arb_governance_scopes() -> impl Strategy<Value = GovernanceScopes> {
 
 #[derive(Clone, Debug)]
 enum RegistryOp {
-    UpsertValid { role_idx: u8, now: u64 },
-    UpsertBadReplenishment { role_idx: u8, now: u64 },
-    Grant { role_idx: u8, agent_seed: u8, now: u64 },
-    Revoke { role_idx: u8, agent_seed: u8, now: u64 },
+    UpsertValid {
+        role_idx: u8,
+        now: u64,
+    },
+    UpsertBadReplenishment {
+        role_idx: u8,
+        now: u64,
+    },
+    Grant {
+        role_idx: u8,
+        agent_seed: u8,
+        now: u64,
+    },
+    Revoke {
+        role_idx: u8,
+        agent_seed: u8,
+        now: u64,
+    },
 }
 
 fn arb_registry_op() -> impl Strategy<Value = RegistryOp> {
@@ -133,20 +146,26 @@ fn arb_registry_op() -> impl Strategy<Value = RegistryOp> {
             .prop_map(|(role_idx, now)| RegistryOp::UpsertValid { role_idx, now }),
         (0_u8..4_u8, 1_700_000_000_u64..1_800_000_000_u64)
             .prop_map(|(role_idx, now)| RegistryOp::UpsertBadReplenishment { role_idx, now }),
-        (0_u8..4_u8, 1_u8..=4_u8, 1_700_000_000_u64..1_800_000_000_u64).prop_map(
-            |(role_idx, agent_seed, now)| RegistryOp::Grant {
+        (
+            0_u8..4_u8,
+            1_u8..=4_u8,
+            1_700_000_000_u64..1_800_000_000_u64
+        )
+            .prop_map(|(role_idx, agent_seed, now)| RegistryOp::Grant {
                 role_idx,
                 agent_seed,
                 now,
-            },
-        ),
-        (0_u8..4_u8, 1_u8..=4_u8, 1_700_000_000_u64..1_800_000_000_u64).prop_map(
-            |(role_idx, agent_seed, now)| RegistryOp::Revoke {
+            },),
+        (
+            0_u8..4_u8,
+            1_u8..=4_u8,
+            1_700_000_000_u64..1_800_000_000_u64
+        )
+            .prop_map(|(role_idx, agent_seed, now)| RegistryOp::Revoke {
                 role_idx,
                 agent_seed,
                 now,
-            },
-        ),
+            },),
     ]
 }
 
@@ -622,9 +641,14 @@ fn surface_host_poison_refuses_writes_audits_and_recovers_on_restart() {
     assert!(host.serializes());
 
     let panicked = catch_unwind(AssertUnwindSafe(|| {
-        let _ = host.write(&actor, &surface_id, now, |_surfaces| -> Result<(), SurfaceError> {
-            panic!("simulated writer crash");
-        });
+        let _ = host.write(
+            &actor,
+            &surface_id,
+            now,
+            |_surfaces| -> Result<(), SurfaceError> {
+                panic!("simulated writer crash");
+            },
+        );
     }));
     assert!(panicked.is_err());
     assert!(!host.serializes());

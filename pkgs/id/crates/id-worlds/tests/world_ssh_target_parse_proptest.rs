@@ -17,11 +17,7 @@ fn safe_host_strategy() -> impl Strategy<Value = String> {
 }
 
 fn ipv6_literal_strategy() -> impl Strategy<Value = String> {
-    (
-        "[0-9a-f]{1,4}",
-        "[0-9a-f]{1,4}",
-        "[0-9a-f]{1,4}",
-    )
+    ("[0-9a-f]{1,4}", "[0-9a-f]{1,4}", "[0-9a-f]{1,4}")
         .prop_map(|(a, b, c)| format!("{a}:{b}::{c}"))
 }
 
@@ -39,24 +35,24 @@ proptest! {
         let bare = host.parse::<SshTarget>();
         prop_assert!(bare.is_ok());
         if let Ok(parsed) = bare {
-            prop_assert_eq!(parsed.user, "id");
-            prop_assert_eq!(parsed.host, host);
+            prop_assert_eq!(parsed.user.as_str(), "id");
+            prop_assert_eq!(parsed.host.as_str(), host.as_str());
             prop_assert_eq!(parsed.port, 22);
         }
 
         let with_user = format!("{user}@{host}").parse::<SshTarget>();
         prop_assert!(with_user.is_ok());
         if let Ok(parsed) = with_user {
-            prop_assert_eq!(parsed.user, user);
-            prop_assert_eq!(parsed.host, host);
+            prop_assert_eq!(parsed.user.as_str(), user.as_str());
+            prop_assert_eq!(parsed.host.as_str(), host.as_str());
             prop_assert_eq!(parsed.port, 22);
         }
 
         let full = format!("{user}@{host}:{port}").parse::<SshTarget>();
         prop_assert!(full.is_ok());
         if let Ok(parsed) = full {
-            prop_assert_eq!(parsed.user, user);
-            prop_assert_eq!(parsed.host, host);
+            prop_assert_eq!(parsed.user.as_str(), user.as_str());
+            prop_assert_eq!(parsed.host.as_str(), host.as_str());
             prop_assert_eq!(parsed.port, port);
         }
     }
@@ -70,16 +66,16 @@ proptest! {
         let bracketed = format!("[{ipv6}]").parse::<SshTarget>();
         prop_assert!(bracketed.is_ok());
         if let Ok(parsed) = bracketed {
-            prop_assert_eq!(parsed.user, "id");
-            prop_assert_eq!(parsed.host, ipv6);
+            prop_assert_eq!(parsed.user.as_str(), "id");
+            prop_assert_eq!(parsed.host.as_str(), ipv6.as_str());
             prop_assert_eq!(parsed.port, 22);
         }
 
         let full = format!("{user}@[{ipv6}]:{port}").parse::<SshTarget>();
         prop_assert!(full.is_ok());
         if let Ok(parsed) = full {
-            prop_assert_eq!(parsed.user, user);
-            prop_assert_eq!(parsed.host, ipv6);
+            prop_assert_eq!(parsed.user.as_str(), user.as_str());
+            prop_assert_eq!(parsed.host.as_str(), ipv6.as_str());
             prop_assert_eq!(parsed.port, port);
         }
 
@@ -92,9 +88,12 @@ proptest! {
         host in safe_host_strategy(),
         bad_port in "[a-zA-Z]{1,8}",
     ) {
-        prop_assert!(format!("{host}:0").parse::<SshTarget>().is_err());
-        prop_assert!(format!("{host}:{bad_port}").parse::<SshTarget>().is_err());
-        prop_assert!(format!("{host}:").parse::<SshTarget>().is_err());
+        let zero_port = format!("{host}:0");
+        let alpha_port = format!("{host}:{bad_port}");
+        let empty_port = format!("{host}:");
+        prop_assert!(zero_port.parse::<SshTarget>().is_err());
+        prop_assert!(alpha_port.parse::<SshTarget>().is_err());
+        prop_assert!(empty_port.parse::<SshTarget>().is_err());
     }
 
     #[test]

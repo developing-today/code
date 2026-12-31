@@ -6,7 +6,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_sync::dht::directory::{ALPN, Directory, Hint, MAX_PEERS, RoomListing, custom_relay, validate};
+use id_sync::dht::directory::{
+    ALPN, Directory, Hint, MAX_PEERS, RoomListing, custom_relay, validate,
+};
 use iroh::{Endpoint, RelayUrl, endpoint::presets};
 use proptest::prelude::*;
 

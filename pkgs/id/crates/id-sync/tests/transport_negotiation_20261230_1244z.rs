@@ -117,7 +117,10 @@ fn negotiation_falls_back_once_from_remembered_transport_and_enforces_deadlines(
     );
     assert_eq!(neg.probes(), 2);
     assert_eq!(neg.next_probe(1_560), None);
-    assert_eq!(mem.fresh_success("peer-1", &policy, 1_560), Some("iroh-direct"));
+    assert_eq!(
+        mem.fresh_success("peer-1", &policy, 1_560),
+        Some("iroh-direct")
+    );
 }
 
 #[test]

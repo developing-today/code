@@ -13,7 +13,7 @@
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/launchpad_icon_green"
-        android:roundIcon="@mipmap/launchpad_icon_green"
+        android:roundIcon="@mipmap/launchpad_icon_green_round"
         android:theme="@style/Launchpad"
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
@@ -43,7 +43,7 @@
             android:enabled="true" android:exported="true"
             android:label="@string/app_name"
             android:icon="@mipmap/launchpad_icon_green"
-            android:roundIcon="@mipmap/launchpad_icon_green">
+            android:roundIcon="@mipmap/launchpad_icon_green_round">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -54,7 +54,7 @@
             android:enabled="false" android:exported="true"
             android:label="@string/app_name"
             android:icon="@mipmap/launchpad_icon_cyan"
-            android:roundIcon="@mipmap/launchpad_icon_cyan">
+            android:roundIcon="@mipmap/launchpad_icon_cyan_round">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -65,7 +65,7 @@
             android:enabled="false" android:exported="true"
             android:label="@string/app_name"
             android:icon="@mipmap/launchpad_icon_orange"
-            android:roundIcon="@mipmap/launchpad_icon_orange">
+            android:roundIcon="@mipmap/launchpad_icon_orange_round">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -76,7 +76,7 @@
             android:enabled="false" android:exported="true"
             android:label="@string/app_name"
             android:icon="@mipmap/launchpad_icon_purple"
-            android:roundIcon="@mipmap/launchpad_icon_purple">
+            android:roundIcon="@mipmap/launchpad_icon_purple_round">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -87,7 +87,7 @@
             android:enabled="false" android:exported="true"
             android:label="@string/app_name"
             android:icon="@mipmap/launchpad_icon_red"
-            android:roundIcon="@mipmap/launchpad_icon_red">
+            android:roundIcon="@mipmap/launchpad_icon_red_round">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -98,7 +98,7 @@
             android:enabled="false" android:exported="true"
             android:label="@string/app_name"
             android:icon="@mipmap/launchpad_icon_yellow"
-            android:roundIcon="@mipmap/launchpad_icon_yellow">
+            android:roundIcon="@mipmap/launchpad_icon_yellow_round">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -109,7 +109,7 @@
             android:enabled="false" android:exported="true"
             android:label="@string/app_name"
             android:icon="@mipmap/launchpad_icon_pink"
-            android:roundIcon="@mipmap/launchpad_icon_pink">
+            android:roundIcon="@mipmap/launchpad_icon_pink_round">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -120,7 +120,7 @@
             android:enabled="false" android:exported="true"
             android:label="@string/app_name"
             android:icon="@mipmap/launchpad_icon_white"
-            android:roundIcon="@mipmap/launchpad_icon_white">
+            android:roundIcon="@mipmap/launchpad_icon_white_round">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

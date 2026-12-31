@@ -398,7 +398,8 @@ fn trust_store_rejects_empty_fields_zero_ttl_and_zero_key() {
         Err(CrossHostTrustError::InvalidPublicKey(_))
     ));
 
-    let valid_att = HostAttestation::sign(&signing_key, "world-a", 1, [1_u8; 32], true, 1_000, 60_000);
+    let valid_att =
+        HostAttestation::sign(&signing_key, "world-a", 1, [1_u8; 32], true, 1_000, 60_000);
     assert!(valid_att.is_ok());
     if let Ok(att) = valid_att {
         assert_eq!(
@@ -428,14 +429,31 @@ fn router_dispatch_rejects_host_authority_impersonation_and_unregistered_target(
     assert!(policy.pin_host(key_b, "host-b").is_ok());
 
     let mut router = MultiNodeSessionRouter::new(CrossHostTrustStore::new(policy));
-    assert!(router.register_world_authority("world-a", key_a, true, https_policy()).is_ok());
-    assert!(router.register_world_authority("world-b", key_b, true, https_policy()).is_ok());
+    assert!(
+        router
+            .register_world_authority("world-a", key_a, true, https_policy())
+            .is_ok()
+    );
+    assert!(
+        router
+            .register_world_authority("world-b", key_b, true, https_policy())
+            .is_ok()
+    );
 
     // Host B signs an attestation claiming authority over world-a (registered to Host A).
-    let spoofed_att = HostAttestation::sign(&key_b_signer, "world-a", 1, [5_u8; 32], true, 10_000, 60_000);
+    let spoofed_att = HostAttestation::sign(
+        &key_b_signer,
+        "world-a",
+        1,
+        [5_u8; 32],
+        true,
+        10_000,
+        60_000,
+    );
     assert!(spoofed_att.is_ok());
     if let Ok(att) = spoofed_att {
-        let spoofed_frame = CrossWorldFrame::sign(&key_b_signer, att, "world-b", "alice", 1, vec![42]);
+        let spoofed_frame =
+            CrossWorldFrame::sign(&key_b_signer, att, "world-b", "alice", 1, vec![42]);
         assert!(spoofed_frame.is_ok());
         if let Ok(frame) = spoofed_frame {
             assert_eq!(
@@ -449,7 +467,15 @@ fn router_dispatch_rejects_host_authority_impersonation_and_unregistered_target(
     }
 
     // Valid source host A targeting an unregistered world fails closed with WorldNotFound.
-    let legit_att = HostAttestation::sign(&key_a_signer, "world-a", 1, [5_u8; 32], true, 10_000, 60_000);
+    let legit_att = HostAttestation::sign(
+        &key_a_signer,
+        "world-a",
+        1,
+        [5_u8; 32],
+        true,
+        10_000,
+        60_000,
+    );
     assert!(legit_att.is_ok());
     if let Ok(att) = legit_att {
         let unknown_target_frame =

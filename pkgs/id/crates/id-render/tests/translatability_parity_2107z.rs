@@ -15,10 +15,7 @@ use id_render::vocabulary::NON_PORTABLE_KINDS;
 fn catalogue_passes_structural_audit_and_exact_dimensions() {
     assert_eq!(validate_catalogue(), Ok(()));
     assert_eq!(CATALOGUE.len(), PORTABLE_KIND_COUNT);
-    assert_eq!(
-        CATALOGUE.len() * PlatformFamily::COUNT,
-        TOTAL_CELL_COUNT
-    );
+    assert_eq!(CATALOGUE.len() * PlatformFamily::COUNT, TOTAL_CELL_COUNT);
 }
 
 #[test]
@@ -109,10 +106,7 @@ fn universally_native_and_row_helpers_agree_with_catalogue() {
     let universal = universally_native_kinds();
     for row in CATALOGUE {
         assert_eq!(lookup(row.kind), Some(row));
-        assert_eq!(
-            universal.contains(&row.kind),
-            row.is_universally_native()
-        );
+        assert_eq!(universal.contains(&row.kind), row.is_universally_native());
         let native_list = row.native_platforms();
         assert_eq!(
             native_list,

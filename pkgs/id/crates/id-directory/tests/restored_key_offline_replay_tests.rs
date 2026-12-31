@@ -78,8 +78,8 @@ fn offline_replay_stale_sibling_tmp_file_is_replaced_cleanly_on_mark_restored() 
 }
 
 #[test]
-fn offline_replay_settle_is_idempotent_across_repeated_pre_and_post_rotation_replays()
--> Result<()> {
+fn offline_replay_settle_is_idempotent_across_repeated_pre_and_post_rotation_replays() -> Result<()>
+{
     let dir = tempdir()?;
     let marker = dir.path().join(RESTORED_KEY_FILE);
     let keyset_path = dir.path().join("keyset.jsonl");

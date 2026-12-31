@@ -4,8 +4,7 @@
 
 use id_android_remote::form::{FormTracker, presented_form};
 use id_android_remote::text_input::{
-    MAX_GRID_COLUMNS, MAX_GRID_ROWS, MAX_TEXT_BYTES, RemoteKey, key_frame, resize_frame,
-    text_frame,
+    MAX_GRID_COLUMNS, MAX_GRID_ROWS, MAX_TEXT_BYTES, RemoteKey, key_frame, resize_frame, text_frame,
 };
 use serde_json::json;
 

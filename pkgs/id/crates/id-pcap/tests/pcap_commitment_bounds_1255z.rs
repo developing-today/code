@@ -23,7 +23,10 @@ fn cid_roundtrip_and_strict_hex_validation() -> Result<(), Box<dyn Error>> {
 
     // Reject wrong prefix, uppercase hex, short hex, and trailing whitespace.
     let uppercase = format!("blake3:{}", "AB".repeat(32));
-    assert!(matches!(Cid::parse(&uppercase), Err(PcapError::InvalidCid(_))));
+    assert!(matches!(
+        Cid::parse(&uppercase),
+        Err(PcapError::InvalidCid(_))
+    ));
     assert!(matches!(
         Cid::parse(&format!("sha256:{}", "ab".repeat(32))),
         Err(PcapError::InvalidCid(_))
@@ -96,8 +99,14 @@ fn error_codes_and_redaction_wire_names_are_stable() {
         "duplicate"
     );
 
-    assert_eq!(RedactionMode::PublicReplayable.as_str(), "public_replayable");
-    assert_eq!(RedactionMode::ScopedReplayable.as_str(), "scoped_replayable");
+    assert_eq!(
+        RedactionMode::PublicReplayable.as_str(),
+        "public_replayable"
+    );
+    assert_eq!(
+        RedactionMode::ScopedReplayable.as_str(),
+        "scoped_replayable"
+    );
 }
 
 #[test]

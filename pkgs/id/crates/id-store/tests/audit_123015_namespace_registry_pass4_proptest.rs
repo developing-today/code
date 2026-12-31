@@ -42,11 +42,7 @@ fn ctx_field_strategy() -> impl Strategy<Value = String> {
 }
 
 fn store_profile_strategy() -> impl Strategy<Value = &'static str> {
-    prop_oneof![
-        Just("indexeddb"),
-        Just("redb"),
-        Just("turso-libsql-http"),
-    ]
+    prop_oneof![Just("indexeddb"), Just("redb"), Just("turso-libsql-http"),]
 }
 
 fn build_def(

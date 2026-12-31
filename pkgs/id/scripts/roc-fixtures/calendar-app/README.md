@@ -23,6 +23,7 @@ changes app assets nor verifies physical or deployed calendar surfaces.
 cd pkgs/id
 nix develop . --command roc test scripts/roc-fixtures/calendar-app/package.roc
 ```
+
 ## Fleet Schedule & CI References
 
 - [Fleet Schedule Registry](../../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).

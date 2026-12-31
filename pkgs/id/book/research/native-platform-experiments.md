@@ -117,6 +117,7 @@ Use [indexed Turso reads](https://github.com/developing-today/code/issues/22764)
 | 2031        | Replay archived inputs and snapshots against upgraded runtimes and solvers. Publish compatible combinations and a migration path per retired host. | An old fixture fails. Retain the last verified reader and isolate incompatible rules under a new version. |
 
 These are review dates. Independent probes can start as soon as their input fixture exists. Attach the exact revision, Fleet command, raw output, hardware limitations and first divergent tick to the owning issue. Revisit the choice when the workload changes.
+
 ## Current-main manifest and living-spec pointers
 
 The experiment log above preserves the December 11–12, 2026 baseline at `e5257225e5c8dfe5d470f5b742504c83afbd6176`. Against current `main`:

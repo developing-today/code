@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use id_grants::{
-    ClassLevel, DiscoveryMode, Duration, GrantSet, ListingEntry, Operation, PublishError,
-    PublishRequest, Publications, Scope, ShareId, UNLISTED_LABEL, UNPUBLISH_NOTICE,
+    ClassLevel, DiscoveryMode, Duration, GrantSet, ListingEntry, Operation, Publications,
+    PublishError, PublishRequest, Scope, ShareId, UNLISTED_LABEL, UNPUBLISH_NOTICE,
 };
 
 fn base_request(discovery: DiscoveryMode, duration: Duration) -> PublishRequest {
@@ -33,8 +33,8 @@ fn share_id_mint_parse_and_serde_enforce_canonical_64_lowercase_hex() -> Result<
     assert_eq!(minted.as_str().len(), 64);
     assert_eq!(ShareId::parse(minted.as_str()), Some(minted.clone()));
 
-    let encoded = serde_json::to_string(&minted)
-        .map_err(|err| format!("serialize ShareId failed: {err}"))?;
+    let encoded =
+        serde_json::to_string(&minted).map_err(|err| format!("serialize ShareId failed: {err}"))?;
     let decoded: ShareId = serde_json::from_str(&encoded)
         .map_err(|err| format!("deserialize ShareId failed: {err}"))?;
     assert_eq!(decoded, minted);
@@ -44,7 +44,14 @@ fn share_id_mint_parse_and_serde_enforce_canonical_64_lowercase_hex() -> Result<
     let upper = minted.as_str().to_uppercase();
     let non_hex = format!("{}g", "a".repeat(63));
     let padded = format!(" {}", &minted.as_str()[1..]);
-    for bad in ["", short.as_str(), long.as_str(), upper.as_str(), non_hex.as_str(), padded.as_str()] {
+    for bad in [
+        "",
+        short.as_str(),
+        long.as_str(),
+        upper.as_str(),
+        non_hex.as_str(),
+        padded.as_str(),
+    ] {
         assert_eq!(ShareId::parse(bad), None, "expected None for {bad:?}");
     }
     Ok(())
@@ -72,7 +79,9 @@ fn publish_validation_errors_leave_grants_and_audit_untouched() -> Result<(), Pu
 
     let mut sensitive_item = base_request(DiscoveryMode::Listed, Duration::Standing);
     let secret_scope = Scope::Collection("col-secret".to_owned());
-    sensitive_item.scope.insert(secret_scope.clone(), ClassLevel(3));
+    sensitive_item
+        .scope
+        .insert(secret_scope.clone(), ClassLevel(3));
     sensitive_item.ceiling = ClassLevel(2);
     assert_eq!(
         book.publish(&mut grants, ShareId::mint([3; 32]), sensitive_item),

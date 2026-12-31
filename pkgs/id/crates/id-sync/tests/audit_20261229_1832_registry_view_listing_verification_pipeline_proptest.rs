@@ -10,9 +10,7 @@ use id_caps::world_facts::{
     FACTS_HASH_ALGORITHM, PersistencePolicy, SignedWorldFacts, WORLD_FACTS_FORMAT_VERSION,
     WorldFacts,
 };
-use id_sync::announcement::{
-    Announcement, Occupancy, SignedAnnouncement, Subject, Visibility,
-};
+use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
 use id_sync::listing::{ListingFacts, ListingRefusal, ListingSource, verify_listing};
 use id_sync::registry::Registry;
 use id_sync::registry_view::{

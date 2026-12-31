@@ -161,6 +161,42 @@ jobs:
           bunx wrangler versions deploy "${ROLLBACK_VERSION}@100" --yes \
             --message "rollback from workflow run ${GITHUB_RUN_ID}"
           echo "Put pm-service back to version ${ROLLBACK_VERSION}." >> "$GITHUB_STEP_SUMMARY"
+      - name: Apply D1 migration 0004_mcpx_client_identity.sql (idempotent)
+        if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version == ''
+        working-directory: pm-stack/pm-service
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          bunx wrangler d1 execute PM_AUTH_DB --remote --file=migrations/0004_mcpx_client_identity.sql --yes
+      - name: Stage FLEET_SECRETS_DOOR_TOKEN via Fleet OIDC
+        if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version == ''
+        working-directory: pm-stack/pm-service
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            echo "OIDC endpoint unavailable; skipping FLEET_SECRETS_DOOR_TOKEN staging." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          oidc_response="$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin" || true)"
+          oidc_token="$(jq -er '.value | strings | select(length > 0)' <<< "$oidc_response" 2>/dev/null || true)"
+          if [ -z "$oidc_token" ]; then
+            echo "Could not mint OIDC token; skipping FLEET_SECRETS_DOOR_TOKEN staging." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          lookup_json="$(curl -fsS -H "Authorization: Bearer ${oidc_token}" \
+            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=fleet.hosted-secrets-token" || true)"
+          door_token="$(jq -r 'select(.found == true) | .value // empty' <<< "$lookup_json" 2>/dev/null || true)"
+          if [ -n "$door_token" ]; then
+            echo "::add-mask::${door_token}"
+            printf '%s' "$door_token" | bunx wrangler secret put FLEET_SECRETS_DOOR_TOKEN
+            echo "Staged FLEET_SECRETS_DOOR_TOKEN on pm-service via Fleet OIDC." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "fleet.hosted-secrets-token not yet granted to pm-service-deploy.yml; skipping (will apply on next run after fleet-hosted deploy)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          unset oidc_response oidc_token lookup_json door_token
       - name: Stand the Worker up if it does not exist yet
         id: standup
         if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version == ''

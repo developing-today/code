@@ -7,7 +7,10 @@ use id_sync::wire_frame::{
 use proptest::prelude::*;
 
 fn arb_extensions() -> impl Strategy<Value = Vec<(u16, Vec<u8>)>> {
-    prop::collection::vec((1_u16..=u16::MAX, prop::collection::vec(any::<u8>(), 0..32)), 0..6)
+    prop::collection::vec(
+        (1_u16..=u16::MAX, prop::collection::vec(any::<u8>(), 0..32)),
+        0..6,
+    )
 }
 
 fn arb_frame() -> impl Strategy<Value = FrameV1> {

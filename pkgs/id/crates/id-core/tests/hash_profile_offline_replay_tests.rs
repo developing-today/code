@@ -66,7 +66,10 @@ impl Read for InterruptedReader<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if self.fail_next_with_eintr && self.pos < self.data.len() {
             self.fail_next_with_eintr = false;
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "simulated eintr"));
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "simulated eintr",
+            ));
         }
         if self.pos >= self.data.len() {
             return Ok(0);
@@ -128,8 +131,7 @@ fn test_cross_profile_digest_is_never_accepted_as_other_profile() -> Result<()> 
 
     let blake3_retagged_as_atlas =
         ContentId::new(HashProfile::AtlasChunkSha256Utf8, *blake3_id.digest());
-    let atlas_retagged_as_blake3 =
-        ContentId::new(HashProfile::RawBlake3_256, *atlas_id.digest());
+    let atlas_retagged_as_blake3 = ContentId::new(HashProfile::RawBlake3_256, *atlas_id.digest());
 
     for forged in [&blake3_retagged_as_atlas, &atlas_retagged_as_blake3] {
         let bytes_err = dispatch.verify_bytes(forged, payload);
@@ -310,7 +312,9 @@ fn test_resolve_token_requires_exact_case_and_respects_policy() -> Result<()> {
         Err(IdShapeError::UnsupportedProfile { .. })
     ));
     assert_eq!(
-        atlas_only.resolve_token("atlas-chunk-sha256-utf8")?.profile(),
+        atlas_only
+            .resolve_token("atlas-chunk-sha256-utf8")?
+            .profile(),
         HashProfile::AtlasChunkSha256Utf8
     );
     Ok(())

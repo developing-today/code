@@ -25,7 +25,12 @@ fn make_vec(hops: u64, slots: u64, work: u64, bytes: u64) -> Vector {
     ])
 }
 
-fn make_limits(scopes: &[Scope], cap_work: u64, cap_bytes: u64, cap_slots: u64) -> BTreeMap<(Scope, Dimension), u64> {
+fn make_limits(
+    scopes: &[Scope],
+    cap_work: u64,
+    cap_bytes: u64,
+    cap_slots: u64,
+) -> BTreeMap<(Scope, Dimension), u64> {
     let mut limits = BTreeMap::new();
     for scope in scopes {
         limits.insert((scope.clone(), Dimension::Work), cap_work);

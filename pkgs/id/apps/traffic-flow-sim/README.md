@@ -127,3 +127,10 @@ nix develop ./pkgs/id --command node pkgs/id/apps/traffic-flow-sim/test-web.mjs
 - `test-web.mjs` runs the browser WASM against an independent model
   for five seeds with plan edits, comparing every car after every tick, and
   checks that no car enters an intersection on red.
+
+## `app.toml` Manifest Drift Audit
+
+- **Audit timestamp:** `2026-12-31T08:08:00Z` / `2026-12-31T02:08:00-06:00` (base commit `8e0c3a05e225ea5a866f67e709eb91af882052bb`; model: `Gemini` generic runtime name)
+- **Manifest fields verified (`tomllib.load`):** `id = "traffic-flow-sim"`, `name = "Traffic Flow"`, `version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"`, `route = "/traffic-flow-sim"`, 3 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/traffic-flow-sim-web.wasm"`, `purity = "impure"`, `permissions = ["time.tick"]`.
+- **Source parity (`game/Game.roc`, 971 lines; 40 inline `expect` checks at `L779-951`):** `program` (`L75`), `wants` (`L589-590`, subscribing to `time.tick:100` while `m.tick < horizon`, verified at `L824`), `records` (`L623-624`), `web/build.sh` emits `traffic-flow-sim-web.wasm`, and `program/main.roc`, `web/main.roc`, and `stdio/main.roc` match declared entrypoints.
+- **Discrepancies:** None (0 code-level drift).

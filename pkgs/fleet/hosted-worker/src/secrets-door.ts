@@ -96,6 +96,8 @@ export interface SecretsStore {
   listNames(): Promise<string[]>;
 }
 
+export const DYNAMIC_OIDC_GRANTS_KEY = "__fleet_oidc_grants_v1__";
+
 /** Fixture-backed store (see the seam note above). Values are
  * copied in and out by virtue of string immutability; the map is
  * the isolate's, with the local / dev lifetime of the other
@@ -116,7 +118,7 @@ export class FixtureSecretsStore implements SecretsStore {
   }
 
   async listNames(): Promise<string[]> {
-    return [...this.entries.keys()].sort();
+    return [...this.entries.keys()].filter((k) => k !== DYNAMIC_OIDC_GRANTS_KEY).sort();
   }
 }
 
@@ -160,7 +162,9 @@ export class KvSecretsStore implements SecretsStore {
     let cursor: string | undefined;
     for (;;) {
       const page = await this.kv.list(cursor ? { cursor } : {});
-      for (const key of page.keys) names.push(key.name);
+      for (const key of page.keys) {
+        if (key.name !== DYNAMIC_OIDC_GRANTS_KEY) names.push(key.name);
+      }
       if (page.list_complete || !page.cursor) break;
       cursor = page.cursor;
     }
@@ -199,6 +203,18 @@ export async function handleSecretsLookup(req: Request, _ctx: CallerContext, dep
     return json({ name, found: false, route: SECRETS_ROUTE_NAME });
   }
   return json({ name, found: true, route: SECRETS_ROUTE_NAME, value });
+}
+
+/** GET /v1/secrets/list — metadata-only listing of stored secret
+ * names. Returns names and count only; never reads or returns any
+ * secret value. */
+export async function handleSecretsList(_req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
+  const store = requireStore(deps);
+  const names = await store.listNames();
+  return new Response(JSON.stringify({ route: SECRETS_ROUTE_NAME, names, count: names.length }), {
+    status: 200,
+    headers: { "content-type": "application/json", "cache-control": "no-store", pragma: "no-cache" },
+  });
 }
 
 const ACTIONS_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
@@ -288,7 +304,11 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
   { workflow: "pm-console-edge-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "pm-dispatch-hosted-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "pm-notify-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
-  { workflow: "pm-service-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  {
+    workflow: "pm-service-deploy.yml",
+    events: ["push", "workflow_dispatch"],
+    names: [CF_DEPLOY_TOKEN, FLEET_HOSTED_SECRETS_TOKEN_NAME],
+  },
   { workflow: "tofu-cloudflare.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN, BWS_ACCESS_TOKEN_NAME] },
   { workflow: "bws-freshness.yml", events: ["workflow_dispatch", "schedule"], names: [BWS_ACCESS_TOKEN_NAME] },
   {
@@ -314,7 +334,18 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
   {
     workflow: "mcpx-auto-release.yml",
     events: ["push", "workflow_dispatch"],
-    names: [FLEET_HOSTED_MCP_TOKEN_NAME, ID_NAV_SERVICE_TOKEN_NAME, FLEET_HOSTED_SECRETS_TOKEN_NAME],
+    names: [
+      FLEET_HOSTED_MCP_TOKEN_NAME,
+      ID_NAV_SERVICE_TOKEN_NAME,
+      FLEET_HOSTED_SECRETS_TOKEN_NAME,
+      CF_DEPLOY_TOKEN,
+      "atlas.search-worker-gate-token",
+      "atlas.search-openchamber-client-token",
+      "turso.platform-api-token-atlas-search",
+      "turso.fleet-queue-rw-token",
+      "turso.atlas-rw-token",
+      "mcpx.id-key-vault-kek",
+    ],
   },
   {
     workflow: "id-nav-auto-release.yml",
@@ -333,6 +364,219 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
  * and event must all match), and serve only that grant's names.
  * One name answers in the original single-entry shape; several
  * names answer with an entries list. */
+export interface DynamicOidcGrant {
+  id: string;
+  repo: string;
+  workflow: string;
+  ref: string;
+  events: string[];
+  mode: "read" | "write";
+  names: string[];
+  tools?: string[];
+  description?: string;
+  updated_at: string;
+}
+
+const GRANT_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+const GRANT_REPO_RE = /^[A-Za-z0-9._-]+\/(?:\*|[A-Za-z0-9._-]+)$/;
+const GRANT_WORKFLOW_RE = /^(?:\*|[A-Za-z0-9._-]{1,128}\.ya?ml)$/;
+const GRANT_REF_RE = /^refs\/heads\/(?:\*|[A-Za-z0-9._/-]{1,128})$/;
+const GRANT_EVENT_RE = /^[a-z_]{1,40}$/;
+const MAX_DYNAMIC_GRANTS = 128;
+
+export function parseDynamicOidcGrant(raw: unknown): DynamicOidcGrant {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new FailClosed(400, "invalid_oidc_grant", "OIDC grant must be a JSON object");
+  }
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === "string" ? obj.id.trim() : "";
+  if (!GRANT_ID_RE.test(id)) {
+    throw new FailClosed(400, "invalid_oidc_grant", "grant id must match [a-z0-9][a-z0-9._-]{0,63}");
+  }
+  const repo = typeof obj.repo === "string" ? obj.repo.trim() : "";
+  if (!GRANT_REPO_RE.test(repo) || repo.includes("..")) {
+    throw new FailClosed(400, "invalid_oidc_grant", "repo must be owner/repo or owner/*");
+  }
+  const workflow = typeof obj.workflow === "string" ? obj.workflow.trim() : "";
+  if (!GRANT_WORKFLOW_RE.test(workflow) || workflow.includes("..")) {
+    throw new FailClosed(400, "invalid_oidc_grant", "workflow must be a .yml/.yaml filename or *");
+  }
+  const ref = typeof obj.ref === "string" && obj.ref.trim() ? obj.ref.trim() : "refs/heads/main";
+  if (!GRANT_REF_RE.test(ref) || ref.includes("..")) {
+    throw new FailClosed(400, "invalid_oidc_grant", "ref must be refs/heads/<branch> or refs/heads/*");
+  }
+  if (!Array.isArray(obj.events) || obj.events.length === 0 || obj.events.length > 16) {
+    throw new FailClosed(400, "invalid_oidc_grant", "events must be a non-empty array of GitHub event names");
+  }
+  const events = [
+    ...new Set(
+      obj.events.map((e) => {
+        if (typeof e !== "string" || !GRANT_EVENT_RE.test(e.trim())) {
+          throw new FailClosed(400, "invalid_oidc_grant", `invalid event name: ${String(e)}`);
+        }
+        return e.trim();
+      }),
+    ),
+  ];
+  const mode = obj.mode === "write" ? "write" : obj.mode === "read" ? "read" : null;
+  if (!mode) {
+    throw new FailClosed(400, "invalid_oidc_grant", "mode must be 'read' or 'write'");
+  }
+  if (!Array.isArray(obj.names) || obj.names.length === 0 || obj.names.length > 64) {
+    throw new FailClosed(400, "invalid_oidc_grant", "names must be a non-empty array of secret names");
+  }
+  const names = [...new Set(obj.names.map((n) => checkedSecretName(typeof n === "string" ? n : null)))];
+  let tools: string[] | undefined;
+  if (obj.tools !== undefined) {
+    if (!Array.isArray(obj.tools) || obj.tools.length > 64) {
+      throw new FailClosed(400, "invalid_oidc_grant", "tools must be an array of at most 64 tool names");
+    }
+    tools = [
+      ...new Set(
+        obj.tools.map((t) => {
+          if (typeof t !== "string" || !/^[a-z0-9][a-z0-9._:*-]{0,95}$/i.test(t.trim())) {
+            throw new FailClosed(400, "invalid_oidc_grant", `invalid tool name: ${String(t)}`);
+          }
+          return t.trim();
+        }),
+      ),
+    ];
+  }
+  const description =
+    typeof obj.description === "string" && obj.description.trim()
+      ? obj.description.trim().slice(0, 240)
+      : undefined;
+  return {
+    id,
+    repo,
+    workflow,
+    ref,
+    events,
+    mode,
+    names,
+    ...(tools ? { tools } : {}),
+    ...(description ? { description } : {}),
+    updated_at: new Date().toISOString(),
+  };
+}
+
+export async function loadDynamicOidcGrants(store: SecretsStore | undefined): Promise<DynamicOidcGrant[]> {
+  if (!store) return [];
+  const raw = await store.get(DYNAMIC_OIDC_GRANTS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as DynamicOidcGrant[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function matchesDynamicOidcGrant(
+  grant: DynamicOidcGrant,
+  claims: Record<string, unknown>,
+  mode: "read" | "write",
+): boolean {
+  if (grant.mode !== mode) return false;
+  const repo = typeof claims.repository === "string" ? claims.repository : "";
+  if (!repo) return false;
+  if (grant.repo.endsWith("/*")) {
+    const orgPrefix = grant.repo.slice(0, -1);
+    if (!repo.startsWith(orgPrefix)) return false;
+  } else if (repo !== grant.repo) {
+    return false;
+  }
+  const ref = typeof claims.ref === "string" ? claims.ref : "";
+  if (grant.ref === "refs/heads/*") {
+    if (!ref.startsWith("refs/heads/")) return false;
+  } else if (ref !== grant.ref) {
+    return false;
+  }
+  const wfRef = typeof claims.workflow_ref === "string" ? claims.workflow_ref : "";
+  if (grant.workflow === "*") {
+    if (!wfRef.startsWith(`${repo}/.github/workflows/`)) return false;
+  } else {
+    const expectedPrefix = `${repo}/.github/workflows/${grant.workflow}@`;
+    if (!wfRef.startsWith(expectedPrefix)) return false;
+  }
+  const eventName = typeof claims.event_name === "string" ? claims.event_name : "";
+  return grant.events.includes(eventName);
+}
+
+export async function upsertDynamicOidcGrant(store: SecretsStore, raw: unknown): Promise<DynamicOidcGrant> {
+  const grant = parseDynamicOidcGrant(raw);
+  const existing = await loadDynamicOidcGrants(store);
+  const next = existing.filter((g) => g.id !== grant.id);
+  if (next.length >= MAX_DYNAMIC_GRANTS) {
+    throw new FailClosed(400, "oidc_grant_limit", `cannot exceed ${MAX_DYNAMIC_GRANTS} dynamic OIDC grants`);
+  }
+  next.push(grant);
+  next.sort((a, b) => a.id.localeCompare(b.id));
+  await store.put(DYNAMIC_OIDC_GRANTS_KEY, JSON.stringify(next));
+  return grant;
+}
+
+export async function deleteDynamicOidcGrant(store: SecretsStore, id: string): Promise<boolean> {
+  const trimmed = id.trim();
+  if (!GRANT_ID_RE.test(trimmed)) {
+    throw new FailClosed(400, "invalid_oidc_grant", "invalid grant id");
+  }
+  const existing = await loadDynamicOidcGrants(store);
+  const next = existing.filter((g) => g.id !== trimmed);
+  if (next.length === existing.length) return false;
+  await store.put(DYNAMIC_OIDC_GRANTS_KEY, JSON.stringify(next));
+  return true;
+}
+
+export function listAllOidcGrantsPayload(dynamic: DynamicOidcGrant[]) {
+  return {
+    route: SECRETS_ROUTE_NAME,
+    static_read: ACTIONS_GRANTS.map((g) => ({
+      repo: ACTIONS_REPOSITORY,
+      workflow: g.workflow,
+      ref: "refs/heads/main",
+      events: [...g.events],
+      names: [...g.names],
+    })),
+    static_write: ACTIONS_WRITE_GRANTS.map((g) => ({
+      repo: ACTIONS_REPOSITORY,
+      workflow: g.workflow,
+      ref: "refs/heads/main",
+      events: [...g.events],
+      names: [...g.names],
+    })),
+    dynamic,
+  };
+}
+
+export async function handleOidcGrantsList(_req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
+  const store = requireStore(deps);
+  const dynamic = await loadDynamicOidcGrants(store);
+  return new Response(JSON.stringify(listAllOidcGrantsPayload(dynamic)), {
+    status: 200,
+    headers: { "content-type": "application/json", "cache-control": "no-store", pragma: "no-cache" },
+  });
+}
+
+export async function handleOidcGrantsUpsert(req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
+  const store = requireStore(deps);
+  const grant = await upsertDynamicOidcGrant(store, await readJsonBody(req));
+  return new Response(JSON.stringify({ route: SECRETS_ROUTE_NAME, grant }), {
+    status: 200,
+    headers: { "content-type": "application/json", "cache-control": "no-store", pragma: "no-cache" },
+  });
+}
+
+export async function handleOidcGrantsDelete(req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
+  const store = requireStore(deps);
+  const id = new URL(req.url).searchParams.get("id") ?? "";
+  const deleted = await deleteDynamicOidcGrant(store, id);
+  return new Response(JSON.stringify({ route: SECRETS_ROUTE_NAME, id, deleted }), {
+    status: 200,
+    headers: { "content-type": "application/json", "cache-control": "no-store", pragma: "no-cache" },
+  });
+}
+
 export async function handleActionsSecretsLookup(req: Request, deps: AuthDeps): Promise<Response> {
   const token = req.headers.get("authorization")?.match(/^Bearer ([^\s]+)$/i)?.[1];
   if (!token) throw new FailClosed(401, "missing_token", "a GitHub Actions OIDC bearer token is required");
@@ -347,7 +591,7 @@ export async function handleActionsSecretsLookup(req: Request, deps: AuthDeps): 
     deps.now?.(),
   );
   const p = claims.raw;
-  const grant = ACTIONS_GRANTS.find(
+  const staticGrant = ACTIONS_GRANTS.find(
     (g) =>
       p.repository === ACTIONS_REPOSITORY &&
       p.workflow_ref === `${ACTIONS_REPOSITORY}/.github/workflows/${g.workflow}@refs/heads/main` &&
@@ -355,14 +599,20 @@ export async function handleActionsSecretsLookup(req: Request, deps: AuthDeps): 
       typeof p.event_name === "string" &&
       g.events.includes(p.event_name),
   );
-  if (!grant) {
+  const dynamicGrants = deps.secretsStore ? await loadDynamicOidcGrants(deps.secretsStore) : [];
+  const matchingDynamic = dynamicGrants.filter((g) => matchesDynamicOidcGrant(g, p, "read"));
+  const allowedNames = new Set<string>([
+    ...(staticGrant ? staticGrant.names : []),
+    ...matchingDynamic.flatMap((g) => g.names),
+  ]);
+  if (!staticGrant && matchingDynamic.length === 0) {
     throw new FailClosed(403, "actions_identity_denied", "the GitHub Actions job is outside the secrets door policy");
   }
   const url = new URL(req.url);
   const names = [...new Set(url.searchParams.getAll("name"))];
   if (
     names.length === 0 ||
-    names.some((n) => !grant.names.includes(n)) ||
+    names.some((n) => !allowedNames.has(n)) ||
     [...url.searchParams.keys()].some((k) => k !== "name")
   ) {
     throw new FailClosed(
@@ -499,7 +749,7 @@ export async function handleActionsSecretsSync(req: Request, deps: AuthDeps): Pr
     deps.now?.(),
   );
   const p = claims.raw;
-  const grant = ACTIONS_WRITE_GRANTS.find(
+  const staticGrant = ACTIONS_WRITE_GRANTS.find(
     (g) =>
       p.repository === ACTIONS_REPOSITORY &&
       p.workflow_ref === `${ACTIONS_REPOSITORY}/.github/workflows/${g.workflow}@refs/heads/main` &&
@@ -507,7 +757,13 @@ export async function handleActionsSecretsSync(req: Request, deps: AuthDeps): Pr
       typeof p.event_name === "string" &&
       g.events.includes(p.event_name),
   );
-  if (!grant) {
+  const dynamicGrants = deps.secretsStore ? await loadDynamicOidcGrants(deps.secretsStore) : [];
+  const matchingDynamic = dynamicGrants.filter((g) => matchesDynamicOidcGrant(g, p, "write"));
+  const allowedNames = new Set<string>([
+    ...(staticGrant ? staticGrant.names : []),
+    ...matchingDynamic.flatMap((g) => g.names),
+  ]);
+  if (!staticGrant && matchingDynamic.length === 0) {
     throw new FailClosed(
       403,
       "actions_identity_denied",
@@ -518,7 +774,7 @@ export async function handleActionsSecretsSync(req: Request, deps: AuthDeps): Pr
   if (request.deletes.length > 0) {
     throw new FailClosed(403, "secret_delete_denied", "GitHub Actions OIDC may not delete secrets");
   }
-  if (request.entries.some((e) => !grant.names.includes(e.name))) {
+  if (request.entries.some((e) => !allowedNames.has(e.name))) {
     throw new FailClosed(
       403,
       "secret_name_denied",

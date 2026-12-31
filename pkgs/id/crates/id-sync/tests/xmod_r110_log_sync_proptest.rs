@@ -31,14 +31,16 @@ fn arb_tally() -> impl Strategy<Value = Tally> {
         any::<u32>(),
         any::<u32>(),
     )
-        .prop_map(|(accepted, duplicates, held, refused, forks, voided)| Tally {
-            accepted,
-            duplicates,
-            held,
-            refused,
-            forks,
-            voided,
-        })
+        .prop_map(
+            |(accepted, duplicates, held, refused, forks, voided)| Tally {
+                accepted,
+                duplicates,
+                held,
+                refused,
+                forks,
+                voided,
+            },
+        )
 }
 
 /// Builds an arbitrary [`LogSyncMetrics`].

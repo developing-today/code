@@ -28,7 +28,9 @@ fn build_signed_record_bytes(
         return Err(TestCaseError::fail("signing GraphRecord failed"));
     };
     let Ok(bytes) = signed.envelope.canonical_bytes() else {
-        return Err(TestCaseError::fail("encoding canonical envelope bytes failed"));
+        return Err(TestCaseError::fail(
+            "encoding canonical envelope bytes failed",
+        ));
     };
     let event_id = *blake3::hash(&bytes).as_bytes();
     let verifying_key = key.verifying_key().to_bytes();

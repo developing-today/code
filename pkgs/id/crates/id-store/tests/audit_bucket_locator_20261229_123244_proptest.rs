@@ -6,9 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use id_store::bucket_locator::{
-    BucketKey, Fetched, LocatorBook, LocatorError, TenantId,
-};
+use id_store::bucket_locator::{BucketKey, Fetched, LocatorBook, LocatorError, TenantId};
 use proptest::prelude::*;
 
 fn arb_id() -> impl Strategy<Value = [u8; 32]> {

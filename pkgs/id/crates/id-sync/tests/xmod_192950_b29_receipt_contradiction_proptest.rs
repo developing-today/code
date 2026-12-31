@@ -403,12 +403,24 @@ fn b29_labels_and_displays_are_non_empty_and_distinct() {
         Verdict::Contradiction(ContradictionCase::DivergentCommitments).label(),
         Verdict::InsufficientEvidence(InsufficientReason::Consistent).label(),
         Verdict::InsufficientEvidence(InsufficientReason::NoCounterpart).label(),
-        Verdict::InsufficientEvidence(InsufficientReason::Dimension(MismatchDimension::ObjectDigest)).label(),
-        Verdict::InsufficientEvidence(InsufficientReason::Dimension(MismatchDimension::Scope)).label(),
-        Verdict::InsufficientEvidence(InsufficientReason::Dimension(MismatchDimension::Policy)).label(),
-        Verdict::InsufficientEvidence(InsufficientReason::Dimension(MismatchDimension::Interval)).label(),
-        Verdict::InsufficientEvidence(InsufficientReason::Dimension(MismatchDimension::Authorization)).label(),
-        Verdict::InsufficientEvidence(InsufficientReason::Dimension(MismatchDimension::ClaimSemantics)).label(),
+        Verdict::InsufficientEvidence(InsufficientReason::Dimension(
+            MismatchDimension::ObjectDigest,
+        ))
+        .label(),
+        Verdict::InsufficientEvidence(InsufficientReason::Dimension(MismatchDimension::Scope))
+            .label(),
+        Verdict::InsufficientEvidence(InsufficientReason::Dimension(MismatchDimension::Policy))
+            .label(),
+        Verdict::InsufficientEvidence(InsufficientReason::Dimension(MismatchDimension::Interval))
+            .label(),
+        Verdict::InsufficientEvidence(InsufficientReason::Dimension(
+            MismatchDimension::Authorization,
+        ))
+        .label(),
+        Verdict::InsufficientEvidence(InsufficientReason::Dimension(
+            MismatchDimension::ClaimSemantics,
+        ))
+        .label(),
     ]
     .into_iter()
     .collect();

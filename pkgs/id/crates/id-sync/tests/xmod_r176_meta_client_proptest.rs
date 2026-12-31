@@ -26,9 +26,7 @@ struct MockRequester {
 impl MetaRequester for MockRequester {
     fn request(&mut self, _req: MetaRequest) -> impl Future<Output = Result<MetaResponse>> {
         let resp = self.reply.take();
-        async move {
-            resp.ok_or_else(|| anyhow::anyhow!("mock requester had no queued response"))
-        }
+        async move { resp.ok_or_else(|| anyhow::anyhow!("mock requester had no queued response")) }
     }
 }
 
@@ -124,7 +122,9 @@ proptest! {
 #[test]
 fn capped_response_error_and_protocol_bounds_match_contract() -> Result<(), String> {
     if MAX_RESPONSE_BYTES != 64 * 1024 * 1024 {
-        return Err(format!("unexpected MAX_RESPONSE_BYTES: {MAX_RESPONSE_BYTES}"));
+        return Err(format!(
+            "unexpected MAX_RESPONSE_BYTES: {MAX_RESPONSE_BYTES}"
+        ));
     }
     if META_RESPONSE_TIMEOUT != Duration::from_secs(45) {
         return Err(format!(

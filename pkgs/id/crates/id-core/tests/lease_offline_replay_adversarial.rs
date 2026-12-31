@@ -35,7 +35,10 @@ fn shared_policy(max_ttl_ms: u64, max_renew_ttl_ms: u64, renewable: bool) -> Lea
 #[test]
 fn replayed_wire_lease_after_expiry_and_reap_remains_fenced_across_regrant() -> Result<(), String> {
     let mut table = LeaseTable::new();
-    table.set_policy(LeaseDomain::WriteEpoch, exclusive_policy(5_000, 2_000, true));
+    table.set_policy(
+        LeaseDomain::WriteEpoch,
+        exclusive_policy(5_000, 2_000, true),
+    );
 
     let lease_a = table
         .grant(LeaseDomain::WriteEpoch, "holder-a", SCOPE_A, 5_000, 1_000)
@@ -104,7 +107,10 @@ fn replayed_wire_lease_after_expiry_and_reap_remains_fenced_across_regrant() -> 
 #[test]
 fn exclusive_domain_blocks_hijack_and_isolates_scopes_and_domains() -> Result<(), String> {
     let mut table = LeaseTable::new();
-    table.set_policy(LeaseDomain::WriteEpoch, exclusive_policy(10_000, 5_000, true));
+    table.set_policy(
+        LeaseDomain::WriteEpoch,
+        exclusive_policy(10_000, 5_000, true),
+    );
     table.set_policy(LeaseDomain::Capability, shared_policy(10_000, 5_000, true));
 
     let first = table
@@ -199,10 +205,7 @@ fn policy_ratchet_prevents_renewal_ceiling_widening_and_preserves_state_on_refus
     assert!(!table.is_live(lease.id, 20_000));
 
     // Zero renewal ceiling on a renewable policy also refuses renewal cleanly.
-    table.set_policy(
-        LeaseDomain::WorldSession,
-        exclusive_policy(60_000, 0, true),
-    );
+    table.set_policy(LeaseDomain::WorldSession, exclusive_policy(60_000, 0, true));
     assert_eq!(
         table.renew(lease.id, "alice", 5_000, 12_000),
         Err(LeaseError::NotRenewable(lease.id))
@@ -262,7 +265,10 @@ fn renew_all_isolates_adversarial_entries_and_cancel_is_idempotent() -> Result<(
     );
 
     // Owner cancellation drops lease immediately and is idempotent on retry.
-    assert_eq!(table.cancel(valid.id, "alice"), Ok(CancelOutcome::Cancelled));
+    assert_eq!(
+        table.cancel(valid.id, "alice"),
+        Ok(CancelOutcome::Cancelled)
+    );
     assert_eq!(
         table.cancel(valid.id, "alice"),
         Ok(CancelOutcome::AlreadyGone)

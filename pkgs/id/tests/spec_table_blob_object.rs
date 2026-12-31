@@ -32,8 +32,8 @@ use id_core::content_id::raw_content_id;
 use id_core::graph::blob_object::{
     BLOB_OBJECT_DOMAIN, BlobDeduplicationTier, BlobEncryptionProfile, BlobLineageEdge,
     BlobLineageGraph, BlobLineageKind, BlobMetadata, BlobObjectError, BlobObjectV1,
-    BlobResidencyScope, DEFAULT_BAO_CHUNK_LOG, LogicalBlobId, MAX_BAO_CHUNK_LOG,
-    MAX_BLOB_BYTE_LEN, SpriteGrid, open_blob_object,
+    BlobResidencyScope, DEFAULT_BAO_CHUNK_LOG, LogicalBlobId, MAX_BAO_CHUNK_LOG, MAX_BLOB_BYTE_LEN,
+    SpriteGrid, open_blob_object,
 };
 use id_core::hash_profile::ProfileDispatch;
 use id_core::id_shape::{ContentId, HashProfile};
@@ -45,7 +45,10 @@ fn key(seed: u8) -> SigningKey {
 
 fn scoped(items: &[&str]) -> BlobResidencyScope {
     BlobResidencyScope::Scoped {
-        jurisdictions: items.iter().map(|s| (*s).to_owned()).collect::<BTreeSet<_>>(),
+        jurisdictions: items
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect::<BTreeSet<_>>(),
     }
 }
 
@@ -141,7 +144,12 @@ fn validate_sign_open_and_verify_bytes_table() {
 
     let opened = blob.sign(graph, "ctx", "alice", &k).unwrap();
     assert_eq!(opened.envelope.body.domain, BLOB_OBJECT_DOMAIN);
-    assert_eq!(open_blob_object(opened.envelope.clone(), &dispatch).unwrap().id, opened.id);
+    assert_eq!(
+        open_blob_object(opened.envelope.clone(), &dispatch)
+            .unwrap()
+            .id,
+        opened.id
+    );
 
     opened.blob.verify_bytes(payload).unwrap();
     assert!(matches!(
@@ -230,7 +238,10 @@ fn deduplication_tiers_and_partition_isolation_table() {
 
     mt_t1_eu.validate_for_blob(&aead_eu).unwrap();
     assert_eq!(
-        mt_t1_eu.validate_for_blob(&plain_unscoped).unwrap_err().class(),
+        mt_t1_eu
+            .validate_for_blob(&plain_unscoped)
+            .unwrap_err()
+            .class(),
         "dedup_policy"
     );
     assert_eq!(

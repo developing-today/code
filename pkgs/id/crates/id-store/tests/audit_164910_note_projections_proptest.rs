@@ -42,8 +42,11 @@ fn days_in_month(year: u16, month: u8) -> u8 {
 fn arb_valid_date() -> impl Strategy<Value = CalendarDate> {
     (1970u16..=2100u16, 1u8..=12u8).prop_flat_map(|(year, month)| {
         let max_day = days_in_month(year, month);
-        (Just(year), Just(month), 1u8..=max_day)
-            .prop_map(|(y, m, d)| CalendarDate { year: y, month: m, day: d })
+        (Just(year), Just(month), 1u8..=max_day).prop_map(|(y, m, d)| CalendarDate {
+            year: y,
+            month: m,
+            day: d,
+        })
     })
 }
 

@@ -404,10 +404,26 @@ fn offline_replay_graph_id_domain_separation_and_unauthorized_cross_app_join_fai
         .map_err(|err| format!("parse bm: {err:?}"))?,
         conflicts: Vec::new(),
     };
-    apply_reconciled_to_index_and_bridge(&index, &mut bridge, [3u8; 32], obsidian_gid, 1, &[], &obs)
-        .map_err(|err| format!("apply obs: {err:?}"))?;
-    apply_reconciled_to_index_and_bridge(&index, &mut bridge, [4u8; 32], bookmarks_gid, 1, &[], &bm)
-        .map_err(|err| format!("apply bm: {err:?}"))?;
+    apply_reconciled_to_index_and_bridge(
+        &index,
+        &mut bridge,
+        [3u8; 32],
+        obsidian_gid,
+        1,
+        &[],
+        &obs,
+    )
+    .map_err(|err| format!("apply obs: {err:?}"))?;
+    apply_reconciled_to_index_and_bridge(
+        &index,
+        &mut bridge,
+        [4u8; 32],
+        bookmarks_gid,
+        1,
+        &[],
+        &bm,
+    )
+    .map_err(|err| format!("apply bm: {err:?}"))?;
 
     // Policy grants obsidian but denies bookmarks: cross-app join must fail closed with UnauthorizedGraph.
     let partial_policy = ScopedPolicy {

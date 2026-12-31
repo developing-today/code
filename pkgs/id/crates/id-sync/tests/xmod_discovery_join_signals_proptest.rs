@@ -10,8 +10,8 @@
 use ed25519_dalek::SigningKey;
 use id_caps::declaration::ProviderIdentity;
 use id_caps::world_facts::{
-    FACTS_HASH_ALGORITHM, PersistencePolicy, SignedWorldFacts,
-    WORLD_FACTS_FORMAT_VERSION, WorldFacts,
+    FACTS_HASH_ALGORITHM, PersistencePolicy, SignedWorldFacts, WORLD_FACTS_FORMAT_VERSION,
+    WorldFacts,
 };
 use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
 use id_sync::discovery_client::ClientDiscoveryConfig;

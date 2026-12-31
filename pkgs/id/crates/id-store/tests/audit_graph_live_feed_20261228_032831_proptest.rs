@@ -68,7 +68,14 @@ fn make_term(s: &str) -> Term {
     Term::typed(1, s.as_bytes().to_vec())
 }
 
-fn make_indexed(rec: u8, idx_num: u32, graph: [u8; 32], s: &str, p: &str, o: &str) -> Result<IndexedTriple, TestCaseError> {
+fn make_indexed(
+    rec: u8,
+    idx_num: u32,
+    graph: [u8; 32],
+    s: &str,
+    p: &str,
+    o: &str,
+) -> Result<IndexedTriple, TestCaseError> {
     let subject = make_term(s)
         .to_bytes()
         .map_err(|err| TestCaseError::fail(format!("encode subject: {err}")))?;
@@ -91,10 +98,8 @@ fn make_indexed(rec: u8, idx_num: u32, graph: [u8; 32], s: &str, p: &str, o: &st
 }
 
 fn build_sample_query() -> Result<Query, TestCaseError> {
-    let s = Variable::new("s")
-        .map_err(|err| TestCaseError::fail(format!("var s: {err}")))?;
-    let o = Variable::new("o")
-        .map_err(|err| TestCaseError::fail(format!("var o: {err}")))?;
+    let s = Variable::new("s").map_err(|err| TestCaseError::fail(format!("var s: {err}")))?;
+    let o = Variable::new("o").map_err(|err| TestCaseError::fail(format!("var o: {err}")))?;
     Ok(Query {
         patterns: vec![TriplePattern {
             graph: None,

@@ -9,8 +9,8 @@ use id_sync::artifact::{
 };
 use id_sync::fileops::{FileOpError, FileOps, archive_tag_timestamp, is_blob_missing_message};
 use id_sync::protocol::{
-    MAX_META_STREAMS_PER_CONNECTION, MAX_REQUEST_BYTES, META_ALPN, META_PROTOCOL_DOMAIN,
-    MatchKind, WireTag, decode_meta_exact, match_kind,
+    MAX_META_STREAMS_PER_CONNECTION, MAX_REQUEST_BYTES, META_ALPN, META_PROTOCOL_DOMAIN, MatchKind,
+    WireTag, decode_meta_exact, match_kind,
 };
 use proptest::prelude::*;
 
@@ -51,11 +51,16 @@ fn fileops_validate_name_rejects_empty_traversal_rooted_and_control_inputs() {
         "bad\x07bell.txt",
     ] {
         assert!(
-            matches!(FileOps::validate_name(invalid), Err(FileOpError::InvalidName(_))),
+            matches!(
+                FileOps::validate_name(invalid),
+                Err(FileOpError::InvalidName(_))
+            ),
             "expected InvalidName for {invalid:?}"
         );
     }
-    assert!(is_blob_missing_message("blob abc is not present in the store"));
+    assert!(is_blob_missing_message(
+        "blob abc is not present in the store"
+    ));
     assert!(is_blob_missing_message("error: blob not found"));
     assert!(!is_blob_missing_message("permission denied"));
 }

@@ -18,7 +18,10 @@ use id_sync::thin_codec::{
 };
 use proptest::prelude::*;
 
-fn negotiate_pair(client_profile: WireProfile, nonce: [u8; 16]) -> (NegotiatedSession, NegotiatedSession) {
+fn negotiate_pair(
+    client_profile: WireProfile,
+    nonce: [u8; 16],
+) -> (NegotiatedSession, NegotiatedSession) {
     let mut initiator = ProfileSession::new(
         SessionRole::Initiator,
         NegotiationConfig::for_profile(client_profile),

@@ -30,29 +30,160 @@ export interface FleetHostedEnv {
   FLEET_HOSTED?: Fetcher;
 }
 
-export const FLEET_SCOPES = ["fleet:read", "fleet:queue", "fleet:test", "fleet:pr:write", "fleet:pr:merge"] as const;
+export const FLEET_SCOPES = [
+  "fleet:read",
+  "fleet:queue",
+  "fleet:queue:admin",
+  "fleet:test",
+  "fleet:issue:write",
+  "fleet:pr:write",
+  "fleet:pr:merge",
+  "fleet:secrets:meta",
+  "fleet:secrets:write",
+  "fleet:oidc:admin",
+  "fleet:bridge",
+  "fleet:kv",
+  "fleet:decisions",
+  "fleet:feed",
+  "fleet:github:admin",
+] as const;
 
 export type FleetScope = (typeof FLEET_SCOPES)[number];
 
 const FLEET_SCOPE_SET = new Set<string>(FLEET_SCOPES);
 
+const FLEET_SECRETS_ALLOWED_TOOLS = new Set<string>([
+  "fleet.secrets.list",
+  "fleet.secrets.exists",
+  "fleet.secrets.sync_status",
+  "fleet.secrets.sync",
+]);
+
 export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = {
+  // fleet:read (28)
   "fleet.enrollment.status": "fleet:read",
+  "fleet.replica.repos": "fleet:read",
   "fleet.repo.branches.list": "fleet:read",
   "fleet.repo.pulls.list": "fleet:read",
   "fleet.repo.pulls.get": "fleet:read",
   "fleet.repo.pulls.diff": "fleet:read",
+  "fleet.repo.pulls.comments.list": "fleet:read",
+  "fleet.repo.pulls.reviews.list": "fleet:read",
+  "fleet.repo.checks.list": "fleet:read",
   "fleet.repo.issues.get": "fleet:read",
   "fleet.repo.issues.list": "fleet:read",
-  "fleet.queue.enqueue": "fleet:queue",
-  "fleet.queue.readback": "fleet:queue",
-  "fleet.test.dispatch": "fleet:test",
-  "fleet.test.status": "fleet:test",
-  "fleet.test.logs": "fleet:test",
+  "fleet.repo.issues.comments.list": "fleet:read",
+  "fleet.repo.issues.graph": "fleet:read",
+  "fleet.repo.commits.list": "fleet:read",
+  "fleet.repo.commits.get": "fleet:read",
+  "fleet.repo.compare": "fleet:read",
+  "fleet.repo.file.get": "fleet:read",
+  "fleet.repo.tree": "fleet:read",
+  "fleet.repo.metadata": "fleet:read",
+  "fleet.repo.labels.list": "fleet:read",
+  "fleet.repo.milestones.list": "fleet:read",
+  "fleet.repo.assignees.list": "fleet:read",
+  "fleet.repo.releases.list": "fleet:read",
+  "fleet.repo.tags.list": "fleet:read",
+  "fleet.github.search": "fleet:read",
+  "fleet.github.rate_limit": "fleet:read",
+  "fleet.query": "fleet:read",
+  "fleet.sessions.resolve": "fleet:read",
+  // fleet:pr:write (11)
+  "fleet.repo.branch.create": "fleet:pr:write",
+  "fleet.repo.file.put": "fleet:pr:write",
+  "fleet.repo.commit.create": "fleet:pr:write",
+  "fleet.repo.commits.push": "fleet:pr:write",
+  "fleet.repo.patch.apply": "fleet:pr:write",
+  "fleet.repo.git.push": "fleet:pr:write",
+  "fleet.repo.branch.delete": "fleet:pr:write",
   "fleet.pr.create": "fleet:pr:write",
   "fleet.pr.update": "fleet:pr:write",
   "fleet.pr.comment": "fleet:pr:write",
+  "fleet.pr.review": "fleet:pr:write",
+  // fleet:pr:merge (1)
   "fleet.pr.merge": "fleet:pr:merge",
+  // fleet:issue:write (5)
+  "fleet.issue.create": "fleet:issue:write",
+  "fleet.issue.update": "fleet:issue:write",
+  "fleet.issue.comment": "fleet:issue:write",
+  "fleet.issue.labels.update": "fleet:issue:write",
+  "fleet.issue.assignees.set": "fleet:issue:write",
+  // fleet:github:admin (1)
+  "fleet.repo.milestones.create": "fleet:github:admin",
+  // fleet:queue (30)
+  "fleet.queue.enqueue": "fleet:queue",
+  "fleet.queue.claim": "fleet:queue",
+  "fleet.queue.status": "fleet:queue",
+  "fleet.queue.readback": "fleet:queue",
+  "fleet.queue.verb": "fleet:queue",
+  "fleet.queue.list": "fleet:queue",
+  "fleet.queue.show": "fleet:queue",
+  "fleet.queue.health": "fleet:queue",
+  "fleet.queue.timeline": "fleet:queue",
+  "fleet.queue.meta": "fleet:queue",
+  "fleet.queue.staleness": "fleet:queue",
+  "fleet.queue.needs_user": "fleet:queue",
+  "fleet.queue.signal_count": "fleet:queue",
+  "fleet.queue.lane_share_rows": "fleet:queue",
+  "fleet.queue.outbox.list": "fleet:queue",
+  "fleet.queue.outbox.metrics": "fleet:queue",
+  "fleet.queue.note.list": "fleet:queue",
+  "fleet.queue.note.add": "fleet:queue",
+  "fleet.queue.link.list": "fleet:queue",
+  "fleet.queue.link.add": "fleet:queue",
+  "fleet.queue.stack.list": "fleet:queue",
+  "fleet.queue.heartbeat": "fleet:queue",
+  "fleet.queue.checkpoint": "fleet:queue",
+  "fleet.queue.park": "fleet:queue",
+  "fleet.queue.release": "fleet:queue",
+  "fleet.queue.wake": "fleet:queue",
+  "fleet.queue.block": "fleet:queue",
+  "fleet.queue.unblock": "fleet:queue",
+  "fleet.queue.fail": "fleet:queue",
+  "fleet.queue.complete": "fleet:queue",
+  // fleet:queue:admin (6)
+  "fleet.queue.cancel": "fleet:queue:admin",
+  "fleet.queue.revive": "fleet:queue:admin",
+  "fleet.queue.reprioritize": "fleet:queue:admin",
+  "fleet.queue.repair": "fleet:queue:admin",
+  "fleet.queue.lane": "fleet:queue:admin",
+  "fleet.sync.queue_github": "fleet:queue:admin",
+  // fleet:secrets:meta (2 hosted + 1 legacy alias kept for test compat)
+  "fleet.secrets.list": "fleet:secrets:meta",
+  "fleet.secrets.exists": "fleet:secrets:meta",
+  "fleet.secrets.sync_status": "fleet:secrets:meta",
+  // fleet:secrets:write (1)
+  "fleet.secrets.sync": "fleet:secrets:write",
+  // fleet:oidc:admin (3)
+  "fleet.oidc.grants.list": "fleet:oidc:admin",
+  "fleet.oidc.grants.upsert": "fleet:oidc:admin",
+  "fleet.oidc.grants.delete": "fleet:oidc:admin",
+  // fleet:test (9)
+  "fleet.workflow.dispatch": "fleet:test",
+  "fleet.test.dispatch": "fleet:test",
+  "fleet.test.status": "fleet:test",
+  "fleet.test.logs": "fleet:test",
+  "fleet.test.artifacts.list": "fleet:test",
+  "fleet.actions.workflows.list": "fleet:test",
+  "fleet.actions.runs.list": "fleet:test",
+  "fleet.actions.runs.rerun": "fleet:test",
+  "fleet.actions.runs.cancel": "fleet:test",
+  // fleet:decisions (4)
+  "fleet.decisions.sets.list": "fleet:decisions",
+  "fleet.decisions.sets.get": "fleet:decisions",
+  "fleet.decisions.drafts.list": "fleet:decisions",
+  "fleet.decisions.feed": "fleet:decisions",
+  // fleet:feed (3)
+  "fleet.feed.get": "fleet:feed",
+  "fleet.feed.health": "fleet:feed",
+  "fleet.feed.ainventory_sources": "fleet:feed",
+  // fleet:bridge (3)
+  "fleet.bridge.agents": "fleet:bridge",
+  "fleet.bridge.messages": "fleet:bridge",
+  "fleet.bridge.send": "fleet:bridge",
+  // fleet:kv (1)
+  "fleet.kv.pipeline": "fleet:kv",
 };
 
 const EXACT_REPO_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
@@ -161,6 +292,7 @@ export function normalizeToolName(toolName: string): string {
 export function isForbiddenFleetTool(toolName: string): boolean {
   const normalized = normalizeToolName(toolName);
   if (!normalized) return true;
+  if (FLEET_SECRETS_ALLOWED_TOOLS.has(normalized)) return false;
   return FORBIDDEN_TOOL_PATTERNS.some((re) => re.test(normalized));
 }
 
