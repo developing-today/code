@@ -257,7 +257,7 @@ proptest! {
         let child_grant = alloc.allocate("child-a", child_vec.clone(), now).unwrap();
         prop_assert_eq!(child_grant.request_id, RequestId(req_id));
         prop_assert_eq!(child_grant.deadline, deadline);
-        prop_assert_eq!(child_grant.vector, child_vec.clone());
+        prop_assert_eq!(&child_grant.vector, &child_vec);
 
         // Idempotent retry succeeds; conflicting vector fails.
         prop_assert_eq!(alloc.allocate("child-a", child_vec.clone(), now).unwrap(), child_grant);
