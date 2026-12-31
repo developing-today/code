@@ -771,7 +771,7 @@ test("system-registry.mjs reports capabilities.audio === 'pcm' for all 10 newly 
   assert.equal(defaultRegistry.get("zmachine").capabilities.audio, "none");
   assert.equal(defaultRegistry.get("glulx").capabilities.audio, "none");
   for (const id of ["tic80", "pico8", "liko12", "pyxel", "lowres-nx", "vircon32", "zzt", "makecode-arcade"]) {
-    assert.equal(defaultRegistry.get(id).capabilities.audio, "muted-metadata", `${id} must stay muted-metadata`);
+    assert.equal(defaultRegistry.get(id).capabilities.audio, "tone", `${id} must declare tone audio (event-driven WebAudio synthesis)`);
   }
 });
 

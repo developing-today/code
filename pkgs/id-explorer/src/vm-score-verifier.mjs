@@ -1225,7 +1225,16 @@ function mapReplayFailureStatus(code) {
   }
 }
 
-async function createVmAdapter(systemId, coreWasmModule) {
+function bytesToBase64Chunked(bytes) {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+async function createVmAdapter(systemId, coreWasmModule, adapterOpts = null) {
   if (typeof systemId !== "string" || !Object.hasOwn(ADAPTER_LOADERS, systemId)) {
     return { ok: false, status: "unsupported_system", reason: `Unsupported VM system '${String(systemId)}'.` };
   }
@@ -1253,7 +1262,8 @@ async function createVmAdapter(systemId, coreWasmModule) {
       return { ok: true, adapter: mod.createAdapter({ systemId, coreWasmModule }) };
     }
     if (GUEST_WASM_SYSTEM_SET.has(systemId)) {
-      return { ok: true, adapter: mod.createAdapter({}) };
+      const guestOpts = adapterOpts?.forceInterpreter === true ? { forceInterpreter: true } : {};
+      return { ok: true, adapter: mod.createAdapter(guestOpts) };
     }
     return { ok: true, adapter: mod.createAdapter({ coreWasmModule }) };
   } catch (err) {
@@ -1292,6 +1302,7 @@ async function verifyVmRunInner(rawArgs = {}) {
     verifyCheckpoints = true,
     hostBackend = undefined,
     allowDynamicWasm = undefined,
+    allowInterpreterFallback = undefined,
     enableTelemetry = undefined,
     owner = null,
     receivedAt = null,
@@ -1597,6 +1608,7 @@ async function verifyVmRunInner(rawArgs = {}) {
   // 7. Handle native guest-WASM VMs (wasm4, microw8) vs 23 Zig-backed VMs, and strictly verify coreWasmSha256 & buildSha256.
   let coreWasmModule = null;
   let actualCoreSha256 = null;
+  let useWasmInterpreter = false;
   if (GUEST_WASM_SYSTEM_SET.has(systemId)) {
     if (rec.coreWasmSha256 !== null && rec.coreWasmSha256 !== undefined) {
       return failResult(
@@ -1617,7 +1629,11 @@ async function verifyVmRunInner(rawArgs = {}) {
       );
     }
 
-    const dynamicAllowed = hostBackend !== "workerd" && allowDynamicWasm !== false && canCompileDynamicWasm();
+    const dynamicAllowed =
+      hostBackend !== "workerd" &&
+      hostBackend !== "workerd-container-only" &&
+      allowDynamicWasm !== false &&
+      canCompileDynamicWasm();
     if (!dynamicAllowed) {
       const containerHook =
         typeof hostBackend === "function"
@@ -1626,7 +1642,27 @@ async function verifyVmRunInner(rawArgs = {}) {
             ? (args) => hostBackend.verifyVmRun(args)
             : typeof env?.CONTAINER_VERIFIER?.verifyVmRun === "function"
               ? (args) => env.CONTAINER_VERIFIER.verifyVmRun(args)
-              : null;
+              : typeof env?.CONTAINER_VERIFIER?.fetch === "function"
+                ? async (args) => {
+                    const { env: _ignoredEnv, romBytes: rawRom, ...rest } = args;
+                    const payload = {
+                      ...rest,
+                      romBase64: rawRom ? bytesToBase64Chunked(rawRom) : null,
+                    };
+                    const resp = await env.CONTAINER_VERIFIER.fetch(
+                      "https://container-verifier.internal/verify",
+                      {
+                        method: "POST",
+                        headers: { "content-type": "application/json" },
+                        body: JSON.stringify(payload),
+                      },
+                    );
+                    if (!resp.ok) {
+                      throw new Error(`Container verifier returned HTTP ${resp.status}`);
+                    }
+                    return await resp.json();
+                  }
+                : null;
       if (containerHook) {
         const rawReqBoardId =
           boardId ??
@@ -1691,10 +1727,14 @@ async function verifyVmRunInner(rawArgs = {}) {
           );
         }
       }
-      return failResult(
-        "requires_container_verifier",
-        `System '${systemId}' executes guest WebAssembly and requires a Node/Container verifier when dynamic Wasm compilation is disabled.`,
-      );
+      if (allowInterpreterFallback !== false && hostBackend !== "workerd-container-only") {
+        useWasmInterpreter = true;
+      } else {
+        return failResult(
+          "requires_container_verifier",
+          `System '${systemId}' executes guest WebAssembly and requires a Node/Container verifier when dynamic Wasm compilation is disabled.`,
+        );
+      }
     }
   } else {
     const coreRes = await resolveVmCoreModule(systemId, { vmCoreModules, env });
@@ -1799,7 +1839,11 @@ async function verifyVmRunInner(rawArgs = {}) {
   }
 
   // 9. Instantiate VM adapter & execute deterministic headless replay under try/finally cleanup.
-  const adapterRes = await createVmAdapter(systemId, coreWasmModule);
+  const adapterRes = await createVmAdapter(
+    systemId,
+    coreWasmModule,
+    useWasmInterpreter ? { forceInterpreter: true } : null,
+  );
   if (!adapterRes.ok) {
     return failResult(adapterRes.status, adapterRes.reason);
   }
@@ -2096,6 +2140,7 @@ async function verifyVmRunInner(rawArgs = {}) {
     offline,
     receipt,
     resultId: receipt.resultId,
+    ...(useWasmInterpreter ? { backend: "wasm-interpreter" } : {}),
     ...(ramWatchId ? { ramWatchId } : {}),
     ...(ramWatchSha256 ? { ramWatchSha256 } : {}),
   };

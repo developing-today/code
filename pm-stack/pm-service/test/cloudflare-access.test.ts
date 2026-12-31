@@ -6,6 +6,7 @@ import type { BrowserSession, BrowserSessionStore } from "../src/session.ts";
 import type { BrowserOAuthD1Database } from "../src/browser-oauth-storage.ts";
 import type { D1DatabaseLike, D1PreparedStatementLike } from "../src/tenant-store/d1.ts";
 import { InMemoryAgentCredentialStore } from "../src/agent-credential-store.ts";
+import { derivePrincipalScopes } from "../src/front-door.ts";
 
 const NOW_MS = 1_800_000_000_000;
 const NOW_SEC = Math.floor(NOW_MS / 1000);
@@ -249,6 +250,7 @@ describe("authenticateCloudflareAccess", () => {
       accountId: OWNER_ACCOUNT,
       bindingId: OWNER_BINDING,
       roles: ["owner"],
+      scopes: derivePrincipalScopes(["owner"], OWNER_BINDING),
       providerSub: "cf-sub-1",
       linkedGoogleSub: OWNER_SUB,
       tokenId: "cf-jti-1",

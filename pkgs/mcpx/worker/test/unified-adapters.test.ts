@@ -81,8 +81,12 @@ function makeEnv(kv: KVNamespace, overrides: Partial<Env> = {}): Env {
   };
 }
 
+const MANAGED_CLIENT_A = "mcpx_0123456789abcdef0123456789abcdef";
+const MANAGED_CLIENT_B = "mcpx_fedcba9876543210fedcba9876543210";
+
 function makeAuthority(
   tools: Array<{ alias: string; tool: string; params: string[] }>,
+  clientId: string | null = MANAGED_CLIENT_A,
 ): PmManagedAuthorityBinding {
   return {
     async exchange() {
@@ -96,7 +100,13 @@ function makeAuthority(
       if (!match) return { ok: false, reason: "not_allowed" };
       const argObj =
         args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
-      return { ok: true, alias: match.alias, tool: match.tool, args: argObj };
+      return {
+        ok: true,
+        ...(clientId !== null ? { clientId } : {}),
+        alias: match.alias,
+        tool: match.tool,
+        args: argObj,
+      };
     },
   };
 }
@@ -284,8 +294,63 @@ describe("unified M2 + M3 adapter wiring", () => {
       expect(res.status, `managed call ${name}`).toBe(200);
     }
 
-    const idKey = kv.store.get("id_key:pm-managed");
+    const idKey = kv.store.get(`id_key:${MANAGED_CLIENT_A}`);
     expect(idKey).toBeDefined();
+    expect(kv.store.get("id_key:pm-managed")).toBeUndefined();
+  });
+
+  it("isolates per-client Ed25519 keys across managed clients and rejects missing or pm-managed sentinel clientId [oracle: id-key-vault.ts per-client custody invariant]", async () => {
+    const kv = createMemoryKv();
+    const env = makeEnv(kv);
+    const tools = [
+      { alias: "id_whoami", tool: "id.whoami", params: [] },
+      { alias: "lp_status", tool: "launchpad.auth.status", params: [] },
+    ];
+
+    const authA = makeAuthority(tools, MANAGED_CLIENT_A);
+    const authB = makeAuthority(tools, MANAGED_CLIENT_B);
+    const authMissing = makeAuthority(tools, null);
+    const authEmpty = makeAuthority(tools, "");
+    const authSentinel = makeAuthority(tools, "pm-managed");
+    const authSentinelUpper = makeAuthority(tools, "PM-MANAGED");
+
+    const resA = await handleManagedMcp(
+      rpcReq("tools/call", { name: "id_whoami", arguments: {} }, MANAGED_TOKEN),
+      MANAGED_TOKEN,
+      authA,
+      env,
+    );
+    expect(resA.status).toBe(200);
+    const bodyA = (await resA.json()) as { result: { structuredContent: { public_id: string } } };
+
+    const resB = await handleManagedMcp(
+      rpcReq("tools/call", { name: "id_whoami", arguments: {} }, MANAGED_TOKEN),
+      MANAGED_TOKEN,
+      authB,
+      env,
+    );
+    expect(resB.status).toBe(200);
+    const bodyB = (await resB.json()) as { result: { structuredContent: { public_id: string } } };
+
+    expect(bodyA.result.structuredContent.public_id).toMatch(/^u-[0-9a-f]{64}$/);
+    expect(bodyB.result.structuredContent.public_id).toMatch(/^u-[0-9a-f]{64}$/);
+    expect(bodyA.result.structuredContent.public_id).not.toBe(bodyB.result.structuredContent.public_id);
+    expect(kv.store.get(`id_key:${MANAGED_CLIENT_A}`)).toBeDefined();
+    expect(kv.store.get(`id_key:${MANAGED_CLIENT_B}`)).toBeDefined();
+
+    // Missing/empty clientId and shared "pm-managed" sentinel MUST fail closed 403 without writing id_key:pm-managed.
+    for (const badAuth of [authMissing, authEmpty, authSentinel, authSentinelUpper]) {
+      for (const toolAlias of ["id_whoami", "lp_status"]) {
+        const res = await handleManagedMcp(
+          rpcReq("tools/call", { name: toolAlias, arguments: {} }, MANAGED_TOKEN),
+          MANAGED_TOKEN,
+          badAuth,
+          env,
+        );
+        expect(res.status, `${toolAlias} with invalid clientId must be 403`).toBe(403);
+      }
+    }
+    expect(kv.store.get("id_key:pm-managed")).toBeUndefined();
   });
 
   it("fails closed with 503 <ns>_unconfigured when adapter env vars are missing", async () => {
