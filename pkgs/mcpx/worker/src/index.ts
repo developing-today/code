@@ -53,10 +53,13 @@ import {
 export type { BootstrapMintInput, BootstrapMintResult };
 import {
   authorizeFilterSelector,
+  capabilityCovers,
   filterMcpResponse,
   gateMcpRequestBody,
   jsonRpcError,
   mergeBatchRejections,
+  parseScopeSet,
+  resolveFilterSelector,
   type FilterSelector,
   type JsonRpcMessage,
 } from "./filter";
@@ -77,23 +80,83 @@ import {
   messageTargetsFleet,
   normalizeToolName,
   parseJsonRpcPayload,
-  scrubSecrets,
   type FleetHostedEnv,
   type McpToolSchema,
 } from "./fleet-mcp";
 import {
+  GIT_REPLICA_SCOPES,
+  GIT_REPLICA_TOOL_DEFINITIONS,
+  handleGitReplicaToolCall,
+  isGitReplicaToolName,
+  type GitReplicaEnv,
+} from "./git-replica-mcp";
+import {
+  ATLAS_SCOPES,
+  ATLAS_TOOL_DEFINITIONS,
+  ATLAS_TOOL_REQUIRED_SCOPES,
+  handleAtlasToolCall,
+  type AtlasEnv,
+} from "./atlas-mcp";
+import {
+  CF_SCOPES,
+  CF_TOOL_DEFINITIONS,
+  CF_TOOL_REQUIRED_SCOPES,
+  handleCfToolCall,
+  type CfEnv,
+} from "./cf-mcp";
+import {
+  TURSO_SCOPES,
+  TURSO_TOOL_DEFINITIONS,
+  TURSO_TOOL_REQUIRED_SCOPES,
+  handleTursoToolCall,
+  type TursoEnv,
+} from "./turso-mcp";
+import {
+  scrubSecrets as scrubEnvSecrets,
+  type AdapterCallContext,
+  type AdapterCallResult,
+  type AdapterToolDefinition,
+  type UpstreamEnvSecrets,
+} from "./upstream-registry";
+import {
   LAUNCHPAD_CATALOG_SCHEMA,
   LAUNCHPAD_CATALOG_SCOPE,
   LAUNCHPAD_CATALOG_TOOL,
+  LAUNCHPAD_SCOPES,
+  LAUNCHPAD_TOOL_DEFINITIONS,
+  LAUNCHPAD_TOOL_REQUIRED_SCOPES,
+  handleLaunchpadToolCall,
   searchLaunchpadCatalog,
+  type LaunchpadEnv,
 } from "./launchpad-mcp";
-import { ID_NAV_SCHEMA, ID_NAV_SCOPE, ID_NAV_TOOL, callIdNav, type IdNavEnv } from "./id-mcp";
+import {
+  ID_NAV_SCHEMA,
+  ID_NAV_SCOPE,
+  ID_NAV_TOOL,
+  ID_SCOPES,
+  ID_TOOL_DEFINITIONS,
+  ID_TOOL_REQUIRED_SCOPES,
+  callIdNav,
+  handleIdToolCall,
+  type IdAdapterEnv,
+  type IdNavEnv,
+} from "./id-mcp";
 
 import { handleManagedMcp, managedBearer } from "./managed-mcp";
 import { deviceAuthorizationEndpoint, deviceAuthorizeGet, deviceAuthorizePost } from "./device-auth";
 import { adminEnrollEndpoint } from "./admin-enroll";
 
-export interface Env extends OAuthEnv, FleetHostedEnv, IdNavEnv {
+export interface Env
+  extends OAuthEnv,
+    FleetHostedEnv,
+    IdNavEnv,
+    Omit<IdAdapterEnv, "OAUTH_KV">,
+    GitReplicaEnv,
+    AtlasEnv,
+    CfEnv,
+    TursoEnv,
+    Omit<LaunchpadEnv, "OAUTH_KV">,
+    UpstreamEnvSecrets {
   BRIDGE_BASE: string;
   ACCESS_CLIENT_ID: string;
   ACCESS_CLIENT_SECRET: string;
@@ -124,7 +187,16 @@ function bridgeCredsMissing(env: Env): boolean {
 const BRIDGE_CONTROL_TIMEOUT_MS = 4_000;
 const BRIDGE_TOOL_CALL_TIMEOUT_MS = 30_000;
 
-export const RESERVED_TOOL_PREFIXES = ["fleet.", "launchpad.", "id.", "cloudflare."] as const;
+export const RESERVED_TOOL_PREFIXES = [
+  "fleet.",
+  "launchpad.",
+  "id.",
+  "cloudflare.",
+  "turso.",
+  "atlas.",
+  "cf.",
+  "git.",
+] as const;
 
 function isReservedToolPrefix(normalizedName: string): boolean {
   return RESERVED_TOOL_PREFIXES.some((prefix) => normalizedName.startsWith(prefix));
@@ -132,6 +204,28 @@ function isReservedToolPrefix(normalizedName: string): boolean {
 
 function bridgeTemporarilyUnavailable(response: Response): boolean {
   return response.status === 502 || response.status === 503 || response.status === 504;
+}
+
+export function resolveBridgeSelector(bridgeArgs?: Record<string, unknown>): FilterSelector {
+  const fullSelector: FilterSelector = { raw: "*", profile: "*", mode: "full", namespaces: [] };
+  if (!bridgeArgs || bridgeArgs["ns"] === undefined || bridgeArgs["ns"] === null) {
+    return fullSelector;
+  }
+  const rawNs = bridgeArgs["ns"];
+  let nsValue: string | null = null;
+  if (typeof rawNs === "string") {
+    nsValue = rawNs.trim();
+  } else if (Array.isArray(rawNs)) {
+    const parts = rawNs
+      .filter((item): item is string => typeof item === "string")
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0);
+    nsValue = parts.join(",");
+  }
+  if (nsValue === null) return fullSelector;
+  const synthetic = new URL("https://mcpx.security.cab/mcp");
+  synthetic.searchParams.set("ns", nsValue);
+  return resolveFilterSelector(synthetic);
 }
 
 type BridgeToolsListResult =
@@ -144,7 +238,7 @@ type BridgeToolsListResult =
     };
 
 interface ProviderStatus {
-  provider: "bridge" | "fleet" | "launchpad" | "id";
+  provider: "bridge" | "fleet" | "launchpad" | "id" | "git-replica" | "atlas" | "cf" | "turso";
   status: "ok" | "degraded" | "unauthorized";
   error?: string;
   http_status?: number;
@@ -213,6 +307,117 @@ function launchpadToolTarget(message: JsonRpcMessage): boolean {
 function idNavToolTarget(message: JsonRpcMessage): boolean {
   const name = message.params?.name;
   return message.method === "tools/call" && typeof name === "string" && normalizeToolName(name).startsWith("id.");
+}
+
+function gitReplicaToolTarget(message: JsonRpcMessage): boolean {
+  const name = message.params?.name;
+  return message.method === "tools/call" && isGitReplicaToolName(name);
+}
+
+function atlasToolTarget(message: JsonRpcMessage): boolean {
+  const name = message.params?.name;
+  return message.method === "tools/call" && typeof name === "string" && normalizeToolName(name).startsWith("atlas.");
+}
+
+function cfToolTarget(message: JsonRpcMessage): boolean {
+  const name = message.params?.name;
+  return message.method === "tools/call" && typeof name === "string" && normalizeToolName(name).startsWith("cf.");
+}
+
+function tursoToolTarget(message: JsonRpcMessage): boolean {
+  const name = message.params?.name;
+  return message.method === "tools/call" && typeof name === "string" && normalizeToolName(name).startsWith("turso.");
+}
+
+function filterAdapterSchemas(
+  definitions: ReadonlyArray<AdapterToolDefinition>,
+  requiredScopes: Readonly<Record<string, string>>,
+  tokenScopes: ReadonlySet<string>,
+  capabilities: readonly string[],
+  skipNames?: ReadonlySet<string>,
+): McpToolSchema[] {
+  return definitions
+    .filter((def) => {
+      if (skipNames?.has(def.name)) return false;
+      const reqScope = Object.hasOwn(requiredScopes, def.name) ? requiredScopes[def.name] : undefined;
+      if (!reqScope || !tokenScopes.has(reqScope)) return false;
+      return capabilities.length === 0 || capabilities.some((cap) => capabilityCovers(cap, def.name));
+    })
+    .map((def) => ({
+      name: def.name,
+      description: def.description,
+      inputSchema: def.inputSchema,
+    }));
+}
+
+async function dispatchOAuthAdapterCall(
+  msg: JsonRpcMessage,
+  toolName: string,
+  requiredScopes: Readonly<Record<string, string>>,
+  handler: (
+    name: string,
+    args: Record<string, unknown>,
+    env: unknown,
+    context: AdapterCallContext,
+  ) => Promise<AdapterCallResult>,
+  env: Env,
+  tokenScopes: ReadonlySet<string>,
+  capabilities: readonly string[],
+  clientId: string,
+  ownerVerified: boolean,
+  scrub: (text: string) => string,
+  nsLabel: string,
+): Promise<{ status: number; message: JsonRpcMessage; extraHeaders: Record<string, string> }> {
+  const reqScope = Object.hasOwn(requiredScopes, toolName) ? requiredScopes[toolName] : undefined;
+  const hasScope = reqScope !== undefined && tokenScopes.has(reqScope);
+  const capOk = capabilities.length === 0 || capabilities.some((cap) => capabilityCovers(cap, toolName));
+  if (!reqScope || !hasScope || !capOk) {
+    return {
+      status: 403,
+      extraHeaders: { "cache-control": "no-store" },
+      message: makeRpcError(
+        msg.id,
+        JSONRPC_FORBIDDEN_CODE,
+        `${nsLabel} access not granted`,
+        !reqScope || (hasScope && !capOk) ? "forbidden_capability" : "insufficient_scope",
+        403,
+      ),
+    };
+  }
+  const rawArgs = msg.params?.["arguments"];
+  if (rawArgs !== undefined && (rawArgs === null || typeof rawArgs !== "object" || Array.isArray(rawArgs))) {
+    return {
+      status: 400,
+      extraHeaders: { "cache-control": "no-store" },
+      message: makeRpcError(msg.id, -32602, "params.arguments must be a JSON object", "invalid_args", 400),
+    };
+  }
+  const result = await handler(toolName, (rawArgs ?? {}) as Record<string, unknown>, env, {
+    clientId,
+    ownerVerified,
+    grantedScopes: tokenScopes,
+  });
+  if (!result.ok) {
+    const rpcCode =
+      result.status === 400 ? -32602 : result.status === 403 ? JSONRPC_FORBIDDEN_CODE : JSONRPC_UNAVAILABLE_CODE;
+    return {
+      status: result.status,
+      extraHeaders: { "cache-control": "no-store" },
+      message: makeRpcError(msg.id, rpcCode, scrub(result.message), result.error, result.status),
+    };
+  }
+  return {
+    status: 200,
+    extraHeaders: { "cache-control": "no-store" },
+    message: {
+      jsonrpc: "2.0",
+      id: msg.id ?? null,
+      result: {
+        structuredContent: result.data,
+        content: [{ type: "text", text: JSON.stringify(result.data) }],
+      },
+    },
+  };
 }
 
 export function mergeToolLists(bridgeTools: McpToolSchema[], hostedTools: McpToolSchema[]): McpToolSchema[] {
@@ -368,7 +573,25 @@ export default {
     }
 
     const managed = managedBearer(request);
-    if (managed !== undefined) return handleManagedMcp(request, managed, env.PM_MANAGED_AUTHORITY);
+    if (managed !== undefined) {
+      return handleManagedMcp(request, managed, env.PM_MANAGED_AUTHORITY, env, {
+        listBridgeTools: async (req, _e, msg, bridgeArgs) => {
+          if (bridgeCredsMissing(env)) return null;
+          const res = await fetchBridgeToolsList(req, env, resolveBridgeSelector(bridgeArgs), msg as JsonRpcMessage);
+          return res.ok ? (res.tools as Record<string, unknown>[]) : null;
+        },
+        proxyBridge: async (req, _e, rawBody, bridgeArgs) => {
+          if (bridgeCredsMissing(env)) return json({ error: "bridge credentials are not configured" }, 503);
+          return proxyMcp(
+            req,
+            env,
+            resolveBridgeSelector(bridgeArgs),
+            rawBody,
+            AbortSignal.timeout(BRIDGE_TOOL_CALL_TIMEOUT_MS),
+          );
+        },
+      });
+    }
     const auth = await authenticateAccessToken(request, env);
     if (!auth.ok) {
       const headers: Record<string, string> = { "content-type": "application/json" };
@@ -393,12 +616,17 @@ export default {
     const hasFleet = hasAnyFleetScope(auth.token);
     const hasBridge = hasBridgeScope(auth.token);
     const hasNsParam = [...url.searchParams.keys()].some((k) => k.toLowerCase() === "ns");
+    const tokenScopes = parseScopeSet(auth.token.scope);
+    const hasGitReplica = GIT_REPLICA_SCOPES.some((s) => tokenScopes.has(s));
+    const hasAtlas = Object.values(ATLAS_SCOPES).some((s) => tokenScopes.has(s));
+    const hasCf = Object.values(CF_SCOPES).some((s) => tokenScopes.has(s));
+    const hasTurso = Object.values(TURSO_SCOPES).some((s) => tokenScopes.has(s));
     // This direct private namespace is not an upstream bridge selector.
     const launchpadGrant =
       auth.source === "oauth" && auth.token.launchpad_owner_grant === true && !hasNsParam
         ? {
             ownerVerified: true,
-            scopes: auth.token.scope.split(/\s+/).filter(Boolean),
+            scopes: [...tokenScopes],
             capabilities: auth.token.capabilities,
           }
         : undefined;
@@ -406,11 +634,13 @@ export default {
       launchpadGrant !== undefined &&
       launchpadGrant.scopes.includes(LAUNCHPAD_CATALOG_SCOPE) &&
       launchpadGrant.capabilities.includes(LAUNCHPAD_CATALOG_TOOL);
+    const hasLaunchpadApi =
+      !hasNsParam && (tokenScopes.has(LAUNCHPAD_SCOPES.READ) || tokenScopes.has(LAUNCHPAD_SCOPES.WRITE));
     const idNavGrant =
       auth.source === "oauth" && auth.token.id_owner_grant === true && !hasNsParam
         ? {
             ownerVerified: true,
-            scopes: auth.token.scope.split(/\s+/).filter(Boolean),
+            scopes: [...tokenScopes],
             capabilities: auth.token.capabilities,
           }
         : undefined;
@@ -418,7 +648,11 @@ export default {
       idNavGrant !== undefined &&
       idNavGrant.scopes.includes(ID_NAV_SCOPE) &&
       idNavGrant.capabilities.includes(ID_NAV_TOOL);
-    const hasHostedNamespace = hasFleet || hasLaunchpad || hasIdNav;
+    const hasIdApi = !hasNsParam && (tokenScopes.has(ID_SCOPES.READ) || tokenScopes.has(ID_SCOPES.WRITE));
+    const hasAnyLaunchpad = hasLaunchpad || hasLaunchpadApi;
+    const hasAnyId = hasIdNav || hasIdApi;
+    const hasHostedNamespace =
+      hasFleet || hasAnyLaunchpad || hasAnyId || hasGitReplica || hasAtlas || hasCf || hasTurso;
 
     let selector: FilterSelector | null = null;
     if (hasBridge || hasNsParam) {
@@ -451,9 +685,22 @@ export default {
 
     const anyLaunchpadTarget = parsed ? parsed.messages.some(launchpadToolTarget) : false;
     const anyIdNavTarget = parsed ? parsed.messages.some(idNavToolTarget) : false;
+    const anyGitReplicaTarget = parsed ? parsed.messages.some(gitReplicaToolTarget) : false;
+    const anyAtlasTarget = parsed ? parsed.messages.some(atlasToolTarget) : false;
+    const anyCfTarget = parsed ? parsed.messages.some(cfToolTarget) : false;
+    const anyTursoTarget = parsed ? parsed.messages.some(tursoToolTarget) : false;
 
     // Pure legacy bridge path (no local tool scope or targeted local tool).
-    if (!hasHostedNamespace && !anyFleetTarget && !anyLaunchpadTarget && !anyIdNavTarget) {
+    if (
+      !hasHostedNamespace &&
+      !anyFleetTarget &&
+      !anyLaunchpadTarget &&
+      !anyIdNavTarget &&
+      !anyGitReplicaTarget &&
+      !anyAtlasTarget &&
+      !anyCfTarget &&
+      !anyTursoTarget
+    ) {
       if (!hasBridge) {
         return json({ error: "insufficient_scope", error_description: 'token lacks "mcpx" or "fleet:*" scope' }, 403, {
           "cache-control": "no-store",
@@ -478,7 +725,7 @@ export default {
     }
 
     const rawOAuthToken = extractBearerSecret(request);
-    const secrets = [env.FLEET_HOSTED_SERVICE_TOKEN, env.ID_NAV_SERVICE_TOKEN, rawOAuthToken];
+    const scrub = (text: string) => scrubEnvSecrets(text, env, [rawOAuthToken]);
 
     const dispatchSingleMessage = async (
       msg: JsonRpcMessage,
@@ -545,11 +792,56 @@ export default {
 
       if (msg.method === "tools/list") {
         const fleetRes = hasFleet ? await fetchAuthorizedFleetTools(env, auth.token, rawOAuthToken) : null;
+        const gitReplicaSchemas: McpToolSchema[] = hasGitReplica
+          ? GIT_REPLICA_TOOL_DEFINITIONS.filter(
+              (def) =>
+                auth.token.capabilities.length === 0 ||
+                auth.token.capabilities.some((cap) => capabilityCovers(cap, def.name)),
+            ).map((def) => ({
+              name: def.name,
+              description: def.description,
+              inputSchema: def.inputSchema,
+            }))
+          : [];
+        const atlasSchemas = hasAtlas
+          ? filterAdapterSchemas(ATLAS_TOOL_DEFINITIONS, ATLAS_TOOL_REQUIRED_SCOPES, tokenScopes, auth.token.capabilities)
+          : [];
+        const cfSchemas = hasCf
+          ? filterAdapterSchemas(CF_TOOL_DEFINITIONS, CF_TOOL_REQUIRED_SCOPES, tokenScopes, auth.token.capabilities)
+          : [];
+        const tursoSchemas = hasTurso
+          ? filterAdapterSchemas(TURSO_TOOL_DEFINITIONS, TURSO_TOOL_REQUIRED_SCOPES, tokenScopes, auth.token.capabilities)
+          : [];
+        const launchpadApiSchemas = hasLaunchpadApi
+          ? filterAdapterSchemas(
+              LAUNCHPAD_TOOL_DEFINITIONS,
+              LAUNCHPAD_TOOL_REQUIRED_SCOPES,
+              tokenScopes,
+              auth.token.capabilities,
+              hasLaunchpad ? new Set([LAUNCHPAD_CATALOG_TOOL]) : undefined,
+            )
+          : [];
+        const idApiSchemas = hasIdApi
+          ? filterAdapterSchemas(
+              ID_TOOL_DEFINITIONS,
+              ID_TOOL_REQUIRED_SCOPES,
+              tokenScopes,
+              auth.token.capabilities,
+              hasIdNav ? new Set([ID_NAV_TOOL]) : undefined,
+            )
+          : [];
         const hostedSchemas: McpToolSchema[] = [
           ...(fleetRes?.ok ? fleetRes.tools : []),
           ...(hasLaunchpad ? [LAUNCHPAD_CATALOG_SCHEMA] : []),
+          ...launchpadApiSchemas,
           ...(hasIdNav ? [ID_NAV_SCHEMA] : []),
+          ...idApiSchemas,
+          ...gitReplicaSchemas,
+          ...atlasSchemas,
+          ...cfSchemas,
+          ...tursoSchemas,
         ];
+        const hasAnyAdapter = hasAnyLaunchpad || hasAnyId || hasGitReplica || hasAtlas || hasCf || hasTurso;
 
         const buildFleetProviderStatus = (): ProviderStatus | null => {
           if (!hasFleet || !fleetRes) return null;
@@ -557,25 +849,33 @@ export default {
           return {
             provider: "fleet",
             status: fleetRes.status === 401 || fleetRes.status === 403 ? "unauthorized" : "degraded",
-            error: scrubSecrets(fleetRes.error, secrets),
+            error: scrub(fleetRes.error),
             http_status: fleetRes.status,
           };
         };
 
+        const appendAdapterProviders = (providers: ProviderStatus[]): void => {
+          if (hasAnyLaunchpad) providers.push({ provider: "launchpad", status: "ok" });
+          if (hasAnyId) providers.push({ provider: "id", status: "ok" });
+          if (hasGitReplica) providers.push({ provider: "git-replica", status: "ok" });
+          if (hasAtlas) providers.push({ provider: "atlas", status: "ok" });
+          if (hasCf) providers.push({ provider: "cf", status: "ok" });
+          if (hasTurso) providers.push({ provider: "turso", status: "ok" });
+        };
+
         if (!hasBridge) {
-          if (hasLaunchpad || hasIdNav) {
+          if (hasAnyAdapter) {
             const tools = mergeToolLists([], hostedSchemas);
             const providers: ProviderStatus[] = [];
             const fleetStatus = buildFleetProviderStatus();
             if (fleetStatus) providers.push(fleetStatus);
-            if (hasLaunchpad) providers.push({ provider: "launchpad", status: "ok" });
-            if (hasIdNav) providers.push({ provider: "id", status: "ok" });
+            appendAdapterProviders(providers);
             const result =
               fleetRes && !fleetRes.ok
                 ? {
                     tools,
                     _meta: {
-                      fleet_tools_error: scrubSecrets(fleetRes.error, secrets),
+                      fleet_tools_error: scrub(fleetRes.error),
                       fleet_tools_status: fleetRes.status,
                       providers,
                     },
@@ -591,7 +891,7 @@ export default {
             const status = fleetRes ? fleetRes.status : 403;
             const code = status === 403 ? JSONRPC_FORBIDDEN_CODE : JSONRPC_UNAVAILABLE_CODE;
             const errCode = fleetRes ? fleetRes.error : "insufficient_scope";
-            const errMsg = fleetRes ? scrubSecrets(fleetRes.message, secrets) : "token lacks fleet scope";
+            const errMsg = fleetRes ? scrub(fleetRes.message) : "token lacks fleet scope";
             return {
               status,
               extraHeaders: { "cache-control": "no-store" },
@@ -607,7 +907,7 @@ export default {
 
         // Dual-scope caller: merge authorized hosted tools with bridge tools.
         const bridgeRes = await fetchBridgeToolsList(request, env, selector!, msg);
-        if (!bridgeRes.ok && (!fleetRes || !fleetRes.ok) && !hasLaunchpad && !hasIdNav) {
+        if (!bridgeRes.ok && (!fleetRes || !fleetRes.ok) && !hasAnyAdapter) {
           if (!fleetRes && bridgeRes.kind === "unauthorized") {
             const status = bridgeRes.http_status ?? 403;
             return {
@@ -628,7 +928,7 @@ export default {
               ? (bridgeRes.http_status ?? 403)
               : 503;
           const errCode = fleetRes ? fleetRes.error : bridgeRes.error;
-          const errMsg = fleetRes ? scrubSecrets(fleetRes.message, secrets) : "upstream tools unavailable";
+          const errMsg = fleetRes ? scrub(fleetRes.message) : "upstream tools unavailable";
           return {
             status,
             extraHeaders: { "cache-control": "no-store" },
@@ -656,8 +956,7 @@ export default {
         ];
         const fleetStatus = buildFleetProviderStatus();
         if (fleetStatus) providers.push(fleetStatus);
-        if (hasLaunchpad) providers.push({ provider: "launchpad", status: "ok" });
-        if (hasIdNav) providers.push({ provider: "id", status: "ok" });
+        appendAdapterProviders(providers);
 
         if (!bridgeRes.ok) {
           upstreamStatus.bridge_tools_error = bridgeRes.error;
@@ -666,7 +965,7 @@ export default {
           }
         }
         if (fleetRes && !fleetRes.ok) {
-          upstreamStatus.fleet_tools_error = scrubSecrets(fleetRes.error, secrets);
+          upstreamStatus.fleet_tools_error = scrub(fleetRes.error);
           upstreamStatus.fleet_tools_status = fleetRes.status;
         }
         if (Object.keys(upstreamStatus).length > 0) {
@@ -682,7 +981,41 @@ export default {
 
       if (msg.method === "tools/call") {
         if (launchpadToolTarget(msg)) {
-          if (!hasLaunchpad || msg.params?.name !== LAUNCHPAD_CATALOG_TOOL) {
+          const toolName = typeof msg.params?.["name"] === "string" ? msg.params["name"].trim() : "";
+          if (toolName === LAUNCHPAD_CATALOG_TOOL && hasLaunchpad) {
+            const args = msg.params?.arguments;
+            const result = await searchLaunchpadCatalog(launchpadGrant, args === undefined ? {} : args);
+            if (!result.ok) {
+              const status = result.error === "invalid_args" ? 400 : result.error === "forbidden_capability" ? 403 : 503;
+              return {
+                status,
+                extraHeaders: { "cache-control": "no-store" },
+                message: makeRpcError(
+                  msg.id,
+                  status === 400 ? -32602 : status === 403 ? JSONRPC_FORBIDDEN_CODE : JSONRPC_UNAVAILABLE_CODE,
+                  result.error === "catalog_unavailable"
+                    ? "Launchpad catalog unavailable"
+                    : "Launchpad catalog request refused",
+                  result.error,
+                  status,
+                ),
+              };
+            }
+            const data = { results: result.results };
+            return {
+              status: 200,
+              extraHeaders: { "cache-control": "no-store" },
+              message: {
+                jsonrpc: "2.0",
+                id: msg.id ?? null,
+                result: {
+                  structuredContent: data,
+                  content: [{ type: "text", text: JSON.stringify(data) }],
+                },
+              },
+            };
+          }
+          if (!hasLaunchpadApi || toolName === LAUNCHPAD_CATALOG_TOOL) {
             return {
               status: 403,
               extraHeaders: { "cache-control": "no-store" },
@@ -695,40 +1028,59 @@ export default {
               ),
             };
           }
-          const args = msg.params?.arguments;
-          const result = await searchLaunchpadCatalog(launchpadGrant, args === undefined ? {} : args);
-          if (!result.ok) {
-            const status = result.error === "invalid_args" ? 400 : result.error === "forbidden_capability" ? 403 : 503;
-            return {
-              status,
-              extraHeaders: { "cache-control": "no-store" },
-              message: makeRpcError(
-                msg.id,
-                status === 400 ? -32602 : status === 403 ? JSONRPC_FORBIDDEN_CODE : JSONRPC_UNAVAILABLE_CODE,
-                result.error === "catalog_unavailable"
-                  ? "Launchpad catalog unavailable"
-                  : "Launchpad catalog request refused",
-                result.error,
-                status,
-              ),
-            };
-          }
-          const data = { results: result.results };
-          return {
-            status: 200,
-            extraHeaders: { "cache-control": "no-store" },
-            message: {
-              jsonrpc: "2.0",
-              id: msg.id ?? null,
-              result: {
-                structuredContent: data,
-                content: [{ type: "text", text: JSON.stringify(data) }],
-              },
-            },
-          };
+          return dispatchOAuthAdapterCall(
+            msg,
+            toolName,
+            LAUNCHPAD_TOOL_REQUIRED_SCOPES,
+            handleLaunchpadToolCall,
+            env,
+            tokenScopes,
+            auth.token.capabilities,
+            auth.token.client_id,
+            auth.source === "oauth" || auth.source === "machine_bearer",
+            scrub,
+            "launchpad",
+          );
         }
         if (idNavToolTarget(msg)) {
-          if (!hasIdNav || msg.params?.name !== ID_NAV_TOOL) {
+          const toolName = typeof msg.params?.["name"] === "string" ? msg.params["name"].trim() : "";
+          if (toolName === ID_NAV_TOOL && hasIdNav) {
+            const args = msg.params?.arguments;
+            const result = await callIdNav(idNavGrant, args === undefined ? {} : args, env);
+            if (!result.ok) {
+              const status = result.error === "invalid_args" ? 400 : result.error === "forbidden_capability" ? 403 : 503;
+              const errMsg =
+                result.error === "id_nav_unconfigured"
+                  ? "id.nav executor is not configured"
+                  : result.error === "id_nav_unavailable"
+                    ? "id.nav executor unavailable"
+                    : "id.nav request refused";
+              return {
+                status,
+                extraHeaders: { "cache-control": "no-store" },
+                message: makeRpcError(
+                  msg.id,
+                  status === 400 ? -32602 : status === 403 ? JSONRPC_FORBIDDEN_CODE : JSONRPC_UNAVAILABLE_CODE,
+                  errMsg,
+                  result.error,
+                  status,
+                ),
+              };
+            }
+            return {
+              status: 200,
+              extraHeaders: { "cache-control": "no-store" },
+              message: {
+                jsonrpc: "2.0",
+                id: msg.id ?? null,
+                result: {
+                  structuredContent: result.data,
+                  content: [{ type: "text", text: JSON.stringify(result.data) }],
+                },
+              },
+            };
+          }
+          if (!hasIdApi || toolName === ID_NAV_TOOL) {
             return {
               status: 403,
               extraHeaders: { "cache-control": "no-store" },
@@ -741,26 +1093,63 @@ export default {
               ),
             };
           }
-          const args = msg.params?.arguments;
-          const result = await callIdNav(idNavGrant, args === undefined ? {} : args, env);
-          if (!result.ok) {
-            const status = result.error === "invalid_args" ? 400 : result.error === "forbidden_capability" ? 403 : 503;
-            const errMsg =
-              result.error === "id_nav_unconfigured"
-                ? "id.nav executor is not configured"
-                : result.error === "id_nav_unavailable"
-                  ? "id.nav executor unavailable"
-                  : "id.nav request refused";
+          return dispatchOAuthAdapterCall(
+            msg,
+            toolName,
+            ID_TOOL_REQUIRED_SCOPES,
+            handleIdToolCall,
+            env,
+            tokenScopes,
+            auth.token.capabilities,
+            auth.token.client_id,
+            auth.source === "oauth" || auth.source === "machine_bearer",
+            scrub,
+            "id",
+          );
+        }
+        if (gitReplicaToolTarget(msg)) {
+          const toolName = typeof msg.params?.["name"] === "string" ? msg.params["name"].trim() : "";
+          const capOk =
+            auth.token.capabilities.length === 0 ||
+            auth.token.capabilities.some((cap) => capabilityCovers(cap, toolName));
+          if (!hasGitReplica || !capOk) {
             return {
-              status,
+              status: 403,
               extraHeaders: { "cache-control": "no-store" },
               message: makeRpcError(
                 msg.id,
-                status === 400 ? -32602 : status === 403 ? JSONRPC_FORBIDDEN_CODE : JSONRPC_UNAVAILABLE_CODE,
-                errMsg,
-                result.error,
-                status,
+                JSONRPC_FORBIDDEN_CODE,
+                "git.replica access not granted",
+                hasGitReplica ? "forbidden_capability" : "insufficient_scope",
+                403,
               ),
+            };
+          }
+          const rawArgs = msg.params?.["arguments"];
+          if (rawArgs !== undefined && (rawArgs === null || typeof rawArgs !== "object" || Array.isArray(rawArgs))) {
+            return {
+              status: 400,
+              extraHeaders: { "cache-control": "no-store" },
+              message: makeRpcError(msg.id, -32602, "params.arguments must be a JSON object", "invalid_args", 400),
+            };
+          }
+          const result = await handleGitReplicaToolCall(
+            toolName,
+            (rawArgs ?? {}) as Record<string, unknown>,
+            env,
+            {
+              clientId: auth.token.client_id,
+              ownerVerified: auth.source === "oauth" || auth.source === "machine_bearer",
+              grantedScopes: tokenScopes,
+            },
+          );
+          if (!result.ok) {
+            const rpcCode =
+              result.status === 400 ? -32602 : result.status === 403 ? JSONRPC_FORBIDDEN_CODE : JSONRPC_UNAVAILABLE_CODE;
+            return {
+              status: result.status,
+              extraHeaders: { "cache-control": "no-store" },
+              message: makeRpcError(msg.id, rpcCode, scrub(result.message), result.error, result.status),
             };
           }
           return {
@@ -775,6 +1164,54 @@ export default {
               },
             },
           };
+        }
+        if (atlasToolTarget(msg)) {
+          const toolName = typeof msg.params?.["name"] === "string" ? msg.params["name"].trim() : "";
+          return dispatchOAuthAdapterCall(
+            msg,
+            toolName,
+            ATLAS_TOOL_REQUIRED_SCOPES,
+            handleAtlasToolCall,
+            env,
+            tokenScopes,
+            auth.token.capabilities,
+            auth.token.client_id,
+            auth.source === "oauth" || auth.source === "machine_bearer",
+            scrub,
+            "atlas",
+          );
+        }
+        if (cfToolTarget(msg)) {
+          const toolName = typeof msg.params?.["name"] === "string" ? msg.params["name"].trim() : "";
+          return dispatchOAuthAdapterCall(
+            msg,
+            toolName,
+            CF_TOOL_REQUIRED_SCOPES,
+            handleCfToolCall,
+            env,
+            tokenScopes,
+            auth.token.capabilities,
+            auth.token.client_id,
+            auth.source === "oauth" || auth.source === "machine_bearer",
+            scrub,
+            "cf",
+          );
+        }
+        if (tursoToolTarget(msg)) {
+          const toolName = typeof msg.params?.["name"] === "string" ? msg.params["name"].trim() : "";
+          return dispatchOAuthAdapterCall(
+            msg,
+            toolName,
+            TURSO_TOOL_REQUIRED_SCOPES,
+            handleTursoToolCall,
+            env,
+            tokenScopes,
+            auth.token.capabilities,
+            auth.token.client_id,
+            auth.source === "oauth" || auth.source === "machine_bearer",
+            scrub,
+            "turso",
+          );
         }
         if (messageTargetsFleet(msg)) {
           return handleFleetToolCall(msg, request, env, auth.token, isSingleRequest);

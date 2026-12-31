@@ -284,13 +284,19 @@ function decodeBase64Utf8(b64: string): string {
   return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
 }
 
-export function validateWorkflowDispatch(input: GitHubDispatchWorkflowInput): void {
-  if (!(ALLOWLISTED_WORKFLOWS as readonly string[]).includes(input.workflowId)) {
-    throw new FailClosed(
-      403,
-      "workflow_not_allowlisted",
-      `workflow ${input.workflowId} is not in the Fleet MCP allowlist`,
-    );
+const WORKFLOW_FILE_RE = /^[A-Za-z0-9._-]{1,128}\.ya?ml$/;
+
+export function validateWorkflowDispatch(input: GitHubDispatchWorkflowInput, allowAnyWorkflow = false): void {
+  if (!allowAnyWorkflow) {
+    if (!(ALLOWLISTED_WORKFLOWS as readonly string[]).includes(input.workflowId)) {
+      throw new FailClosed(
+        403,
+        "workflow_not_allowlisted",
+        `workflow ${input.workflowId} is not in the Fleet MCP allowlist`,
+      );
+    }
+  } else if (!WORKFLOW_FILE_RE.test(input.workflowId) || input.workflowId.includes("..")) {
+    throw new FailClosed(400, "invalid_workflow_id", `invalid workflow filename: ${input.workflowId}`);
   }
   validateGitRef(input.ref);
   if (input.inputs !== undefined) {
@@ -868,9 +874,79 @@ export interface GitHubMcpSurface {
     input: GitHubCreatePullRequestReviewInput,
   ): Promise<GitHubPullRequestReviewResult>;
   mergePullRequest(repo: string, number: number, input: GitHubMergePullRequestInput): Promise<GitHubMergeResult>;
-  dispatchWorkflow(repo: string, input: GitHubDispatchWorkflowInput): Promise<GitHubDispatchWorkflowResult>;
+  createBranch(
+    repo: string,
+    input: { branch: string; fromSha: string },
+  ): Promise<{ ref: string; sha: string; url: string }>;
+  putFile(
+    repo: string,
+    input: { path: string; branch: string; message: string; content: string; sha?: string },
+  ): Promise<{ path: string; branch: string; commitSha: string; contentSha: string; htmlUrl: string }>;
+  createCommit(
+    repo: string,
+    input: {
+      branch: string;
+      message: string;
+      files: Array<{ path: string; content?: string; delete?: boolean }>;
+      expectedHeadSha?: string;
+    },
+  ): Promise<{ branch: string; commitSha: string; treeSha: string; parentSha: string; htmlUrl: string }>;
+  deleteBranch(repo: string, branch: string): Promise<{ ref: string; deleted: true }>;
+  dispatchWorkflow(
+    repo: string,
+    input: GitHubDispatchWorkflowInput,
+    opts?: { allowAnyWorkflow?: boolean },
+  ): Promise<GitHubDispatchWorkflowResult>;
   getWorkflowRun(repo: string, runId: number): Promise<GitHubWorkflowRun | null>;
   getWorkflowRunLogs(repo: string, runId: number): Promise<GitHubWorkflowRunLogsSummary | null>;
+  // M1 GitHub / Git gap methods (optional so existing test doubles stay compatible).
+  getRepoMetadata?(repo: string): Promise<GitHubReadResult<Record<string, unknown> | null>>;
+  listLabels?(repo: string, opts?: GitHubListOpts): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
+  editIssueLabelsMcp?(
+    repo: string,
+    number: number,
+    add: string[],
+    remove: string[],
+  ): Promise<{ number: number; add: string[]; remove: string[]; labels: string[] }>;
+  listMilestones?(
+    repo: string,
+    opts?: GitHubListOpts & { state?: "open" | "closed" | "all" },
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
+  createMilestone?(
+    repo: string,
+    input: { title: string; description?: string; state?: "open" | "closed"; dueOn?: string },
+  ): Promise<Record<string, unknown>>;
+  listAssignees?(repo: string, opts?: GitHubListOpts): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
+  setIssueAssignees?(
+    repo: string,
+    number: number,
+    assignees: string[],
+  ): Promise<{ number: number; assignees: string[] }>;
+  listReleases?(repo: string, opts?: GitHubListOpts): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
+  listTags?(repo: string, opts?: GitHubListOpts): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
+  compareCommits?(
+    repo: string,
+    base: string,
+    head: string,
+  ): Promise<GitHubReadResult<Record<string, unknown> | null>>;
+  getTree?(
+    repo: string,
+    ref: string,
+    opts?: { recursive?: boolean },
+  ): Promise<GitHubReadResult<Record<string, unknown> | null>>;
+  searchGitHub?(
+    kind: "issues" | "code",
+    query: string,
+    opts?: GitHubListOpts,
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
+  listWorkflows?(repo: string, opts?: GitHubListOpts): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
+  listWorkflowRuns?(
+    repo: string,
+    opts?: GitHubListOpts & { workflowId?: string; branch?: string; status?: string },
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
+  rerunWorkflowRun?(repo: string, runId: number): Promise<{ runId: number; rerunRequested: true }>;
+  cancelWorkflowRun?(repo: string, runId: number): Promise<{ runId: number; cancelRequested: true }>;
+  getRateLimitFull?(): Promise<Record<string, unknown>>;
 }
 
 export function parseRateLimitHeaders(headers: Headers): GitHubRateLimit | null {
@@ -1674,6 +1750,85 @@ export class FixtureGitHubWriter
     return { ...detail, labels: [...detail.labels] };
   }
 
+  async createBranch(
+    repo: string,
+    input: { branch: string; fromSha: string },
+  ): Promise<{ ref: string; sha: string; url: string }> {
+    validateRepoName(repo);
+    if (!SHA_HEX_RE.test(input.fromSha)) {
+      throw new FailClosed(400, "invalid_args", "from_sha must be a 40-char hex SHA");
+    }
+    const ref = `refs/heads/${input.branch}`;
+    const list = this.branchesByRepo.get(repo) ?? [];
+    if (!list.some((b) => b.name === input.branch)) {
+      list.push({ name: input.branch, commitSha: input.fromSha, protected: false });
+      this.branchesByRepo.set(repo, list);
+    }
+    return {
+      ref,
+      sha: input.fromSha,
+      url: `https://api.github.com/repos/${repo}/git/refs/heads/${encodeURIComponent(input.branch)}`,
+    };
+  }
+
+  async putFile(
+    repo: string,
+    input: { path: string; branch: string; message: string; content: string; sha?: string },
+  ): Promise<{ path: string; branch: string; commitSha: string; contentSha: string; htmlUrl: string }> {
+    validateRepoName(repo);
+    const commitSha = "1".repeat(40);
+    const contentSha = "2".repeat(40);
+    return {
+      path: input.path,
+      branch: input.branch,
+      commitSha,
+      contentSha,
+      htmlUrl: `https://github.com/${repo}/blob/${encodeURIComponent(input.branch)}/${input.path}`,
+    };
+  }
+
+  async createCommit(
+    repo: string,
+    input: {
+      branch: string;
+      message: string;
+      files: Array<{ path: string; content?: string; delete?: boolean }>;
+      expectedHeadSha?: string;
+    },
+  ): Promise<{ branch: string; commitSha: string; treeSha: string; parentSha: string; htmlUrl: string }> {
+    validateRepoName(repo);
+    const list = this.branchesByRepo.get(repo) ?? [];
+    const existing = list.find((b) => b.name === input.branch);
+    const parentSha = existing?.commitSha ?? "0".repeat(40);
+    if (input.expectedHeadSha && input.expectedHeadSha.toLowerCase() !== parentSha.toLowerCase()) {
+      throw new FailClosed(409, "head_sha_mismatch", `expected ${input.expectedHeadSha}, actual ${parentSha}`);
+    }
+    const commitSha = "3".repeat(40);
+    const treeSha = "4".repeat(40);
+    if (existing) existing.commitSha = commitSha;
+    else {
+      list.push({ name: input.branch, commitSha, protected: false });
+      this.branchesByRepo.set(repo, list);
+    }
+    return {
+      branch: input.branch,
+      commitSha,
+      treeSha,
+      parentSha,
+      htmlUrl: `https://github.com/${repo}/commit/${commitSha}`,
+    };
+  }
+
+  async deleteBranch(repo: string, branch: string): Promise<{ ref: string; deleted: true }> {
+    validateRepoName(repo);
+    const list = this.branchesByRepo.get(repo) ?? [];
+    const idx = list.findIndex((b) => b.name === branch);
+    if (idx < 0) throw new FailClosed(404, "branch_not_found", `branch ${branch} not found in ${repo}`);
+    list.splice(idx, 1);
+    this.branchesByRepo.set(repo, list);
+    return { ref: `refs/heads/${branch}`, deleted: true };
+  }
+
   async updatePullRequest(
     repo: string,
     number: number,
@@ -1767,9 +1922,13 @@ export class FixtureGitHubWriter
     };
   }
 
-  async dispatchWorkflow(repo: string, input: GitHubDispatchWorkflowInput): Promise<GitHubDispatchWorkflowResult> {
+  async dispatchWorkflow(
+    repo: string,
+    input: GitHubDispatchWorkflowInput,
+    opts?: { allowAnyWorkflow?: boolean },
+  ): Promise<GitHubDispatchWorkflowResult> {
     validateRepoName(repo);
-    validateWorkflowDispatch(input);
+    validateWorkflowDispatch(input, opts?.allowAnyWorkflow === true);
     this.dispatchedWorkflows.push({
       repo,
       input: { ...input, ...(input.inputs ? { inputs: { ...input.inputs } } : {}) },
@@ -3858,6 +4017,173 @@ export class AppRotationGitHubWriter
     return detail;
   }
 
+  async createBranch(
+    repo: string,
+    input: { branch: string; fromSha: string },
+  ): Promise<{ ref: string; sha: string; url: string }> {
+    validateRepoName(repo);
+    if (!SHA_HEX_RE.test(input.fromSha)) {
+      throw new FailClosed(400, "invalid_args", "from_sha must be a 40-char hex SHA");
+    }
+    const { res } = await this.mutateMcpThroughRotation(
+      "POST",
+      `${GITHUB_API}/repos/${repo}/git/refs`,
+      { ref: `refs/heads/${input.branch}`, sha: input.fromSha },
+      "github_branch_create_failed",
+      [],
+    );
+    const raw = (await res.json()) as { ref?: unknown; url?: unknown; object?: { sha?: unknown } };
+    if (typeof raw.ref !== "string" || typeof raw.object?.sha !== "string") {
+      throw new FailClosed(502, "github_branch_create_failed", "GitHub branch create returned a malformed body");
+    }
+    return {
+      ref: raw.ref,
+      sha: raw.object.sha,
+      url: typeof raw.url === "string" ? raw.url : "",
+    };
+  }
+
+  async putFile(
+    repo: string,
+    input: { path: string; branch: string; message: string; content: string; sha?: string },
+  ): Promise<{ path: string; branch: string; commitSha: string; contentSha: string; htmlUrl: string }> {
+    validateRepoName(repo);
+    const encodedPath = input.path
+      .split("/")
+      .map((seg) => encodeURIComponent(seg))
+      .join("/");
+    const bytes = new TextEncoder().encode(input.content);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!);
+    const base64Content = btoa(binary);
+    const { res } = await this.mutateMcpThroughRotation(
+      "PUT",
+      `${GITHUB_API}/repos/${repo}/contents/${encodedPath}`,
+      {
+        message: input.message,
+        branch: input.branch,
+        content: base64Content,
+        ...(input.sha ? { sha: input.sha } : {}),
+      },
+      "github_file_put_failed",
+      [],
+    );
+    const raw = (await res.json()) as {
+      content?: { path?: unknown; sha?: unknown; html_url?: unknown };
+      commit?: { sha?: unknown };
+    };
+    if (typeof raw.commit?.sha !== "string" || typeof raw.content?.sha !== "string") {
+      throw new FailClosed(502, "github_file_put_failed", "GitHub file put returned a malformed body");
+    }
+    return {
+      path: typeof raw.content.path === "string" ? raw.content.path : input.path,
+      branch: input.branch,
+      commitSha: raw.commit.sha,
+      contentSha: raw.content.sha,
+      htmlUrl: typeof raw.content.html_url === "string" ? raw.content.html_url : "",
+    };
+  }
+
+  async createCommit(
+    repo: string,
+    input: {
+      branch: string;
+      message: string;
+      files: Array<{ path: string; content?: string; delete?: boolean }>;
+      expectedHeadSha?: string;
+    },
+  ): Promise<{ branch: string; commitSha: string; treeSha: string; parentSha: string; htmlUrl: string }> {
+    validateRepoName(repo);
+    const refUrl = `${GITHUB_API}/repos/${repo}/git/ref/heads/${encodeURIComponent(input.branch)}`;
+    const refRes = await this.getCachedThroughRotation(refUrl, { bypassCache: true, allowStaleFallback: false });
+    if (refRes.status === 404) {
+      throw new FailClosed(404, "branch_not_found", `branch ${input.branch} not found in ${repo}`);
+    }
+    if (refRes.status !== 200) {
+      throw new FailClosed(502, "github_ref_read_failed", `GitHub ref read failed (HTTP ${refRes.status})`);
+    }
+    const refData = JSON.parse(refRes.bodyText) as { object?: { sha?: unknown } };
+    const parentSha = typeof refData.object?.sha === "string" ? refData.object.sha : "";
+    if (!parentSha) {
+      throw new FailClosed(502, "github_ref_read_failed", "GitHub ref read returned malformed SHA");
+    }
+    if (input.expectedHeadSha && input.expectedHeadSha.toLowerCase() !== parentSha.toLowerCase()) {
+      throw new FailClosed(409, "head_sha_mismatch", `expected ${input.expectedHeadSha}, actual ${parentSha}`);
+    }
+    const parentCommitUrl = `${GITHUB_API}/repos/${repo}/git/commits/${parentSha}`;
+    const parentRes = await this.getCachedThroughRotation(parentCommitUrl, {
+      bypassCache: true,
+      allowStaleFallback: false,
+    });
+    if (parentRes.status !== 200) {
+      throw new FailClosed(502, "github_commit_read_failed", `GitHub commit read failed (HTTP ${parentRes.status})`);
+    }
+    const parentCommit = JSON.parse(parentRes.bodyText) as { tree?: { sha?: unknown } };
+    const baseTree = typeof parentCommit.tree?.sha === "string" ? parentCommit.tree.sha : "";
+    if (!baseTree) {
+      throw new FailClosed(502, "github_commit_read_failed", "GitHub parent commit missing tree SHA");
+    }
+    const treeEntries = input.files.map((f) =>
+      f.delete === true
+        ? { path: f.path, mode: "100644", type: "blob", sha: null }
+        : { path: f.path, mode: "100644", type: "blob", content: f.content ?? "" },
+    );
+    const { res: treeRes } = await this.mutateMcpThroughRotation(
+      "POST",
+      `${GITHUB_API}/repos/${repo}/git/trees`,
+      { base_tree: baseTree, tree: treeEntries },
+      "github_tree_create_failed",
+      [],
+    );
+    const treeData = (await treeRes.json()) as { sha?: unknown };
+    if (typeof treeData.sha !== "string") {
+      throw new FailClosed(502, "github_tree_create_failed", "GitHub tree create returned malformed SHA");
+    }
+    const { res: commitRes } = await this.mutateMcpThroughRotation(
+      "POST",
+      `${GITHUB_API}/repos/${repo}/git/commits`,
+      { message: input.message, tree: treeData.sha, parents: [parentSha] },
+      "github_commit_create_failed",
+      [],
+    );
+    const commitData = (await commitRes.json()) as { sha?: unknown; html_url?: unknown };
+    if (typeof commitData.sha !== "string") {
+      throw new FailClosed(502, "github_commit_create_failed", "GitHub commit create returned malformed SHA");
+    }
+    await this.mutateMcpThroughRotation(
+      "PATCH",
+      `${GITHUB_API}/repos/${repo}/git/refs/heads/${encodeURIComponent(input.branch)}`,
+      { sha: commitData.sha, force: false },
+      "github_ref_update_failed",
+      [],
+    );
+    return {
+      branch: input.branch,
+      commitSha: commitData.sha,
+      treeSha: treeData.sha,
+      parentSha,
+      htmlUrl:
+        typeof commitData.html_url === "string"
+          ? commitData.html_url
+          : `https://github.com/${repo}/commit/${commitData.sha}`,
+    };
+  }
+
+  async deleteBranch(repo: string, branch: string): Promise<{ ref: string; deleted: true }> {
+    validateRepoName(repo);
+    const { res } = await this.mutateMcpThroughRotation(
+      "DELETE",
+      `${GITHUB_API}/repos/${repo}/git/refs/heads/${encodeURIComponent(branch)}`,
+      {},
+      "github_branch_delete_failed",
+      [404],
+    );
+    if (res.status === 404) {
+      throw new FailClosed(404, "branch_not_found", `branch ${branch} not found in ${repo}`);
+    }
+    return { ref: `refs/heads/${branch}`, deleted: true };
+  }
+
   async updatePullRequest(
     repo: string,
     number: number,
@@ -4153,9 +4479,13 @@ export class AppRotationGitHubWriter
     }
   }
 
-  async dispatchWorkflow(repo: string, input: GitHubDispatchWorkflowInput): Promise<GitHubDispatchWorkflowResult> {
+  async dispatchWorkflow(
+    repo: string,
+    input: GitHubDispatchWorkflowInput,
+    opts?: { allowAnyWorkflow?: boolean },
+  ): Promise<GitHubDispatchWorkflowResult> {
     validateRepoName(repo);
-    validateWorkflowDispatch(input);
+    validateWorkflowDispatch(input, opts?.allowAnyWorkflow === true);
     const dispatchedAtMs = this.now();
     const url = `${GITHUB_API}/repos/${repo}/actions/workflows/${encodeURIComponent(input.workflowId)}/dispatches`;
     const { res, identity } = await this.mutateMcpThroughRotation(
@@ -4316,6 +4646,320 @@ export class AppRotationGitHubWriter
       logSource: "jobs_summary",
     };
   }
+
+  private async getPaginatedRecords(
+    url: string,
+    page: number,
+    perPage: number,
+    itemsKey?: string,
+    bypassCache?: boolean,
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+    const res = await this.getCachedThroughRotation(url, { bypassCache });
+    if (res.status === 404) {
+      return { items: [], page, perPage, hasNext: false, meta: res.meta };
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub returned invalid JSON");
+    }
+    const rawList = itemsKey
+      ? isRecord(parsed) && Array.isArray(parsed[itemsKey])
+        ? parsed[itemsKey]
+        : []
+      : Array.isArray(parsed)
+        ? parsed
+        : [];
+    const items = rawList.filter((item): item is Record<string, unknown> => isRecord(item));
+    return { items, page, perPage, hasNext: nextLinkUrl(res.linkHeader) !== null, meta: res.meta };
+  }
+
+  async getRepoMetadata(repo: string): Promise<GitHubReadResult<Record<string, unknown> | null>> {
+    validateRepoName(repo);
+    const res = await this.getCachedThroughRotation(`${GITHUB_API}/repos/${repo}`);
+    if (res.status === 404) return { data: null, meta: res.meta };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub repo metadata returned invalid JSON");
+    }
+    return { data: isRecord(parsed) ? parsed : null, meta: res.meta };
+  }
+
+  async listLabels(repo: string, opts: GitHubListOpts = {}): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 50)));
+    return this.getPaginatedRecords(
+      `${GITHUB_API}/repos/${repo}/labels?per_page=${perPage}&page=${page}`,
+      page,
+      perPage,
+      undefined,
+      opts.bypassCache,
+    );
+  }
+
+  async editIssueLabelsMcp(
+    repo: string,
+    number: number,
+    add: string[],
+    remove: string[],
+  ): Promise<{ number: number; add: string[]; remove: string[]; labels: string[] }> {
+    validateRepoName(repo);
+    await this.editIssueLabels(repo, number, add, remove);
+    const current = await this.getCachedThroughRotation(`${GITHUB_API}/repos/${repo}/issues/${number}/labels`, {
+      bypassCache: true,
+      allowStaleFallback: false,
+    });
+    const labels: string[] = [];
+    try {
+      const parsed: unknown = JSON.parse(current.bodyText);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (isRecord(item) && typeof item["name"] === "string") labels.push(item["name"]);
+        }
+      }
+    } catch {
+      // Best-effort readback; keep mutation result.
+    }
+    return { number, add, remove, labels };
+  }
+
+  async listMilestones(
+    repo: string,
+    opts: GitHubListOpts & { state?: "open" | "closed" | "all" } = {},
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const state = opts.state ?? "open";
+    return this.getPaginatedRecords(
+      `${GITHUB_API}/repos/${repo}/milestones?state=${encodeURIComponent(state)}&per_page=${perPage}&page=${page}`,
+      page,
+      perPage,
+      undefined,
+      opts.bypassCache,
+    );
+  }
+
+  async createMilestone(
+    repo: string,
+    input: { title: string; description?: string; state?: "open" | "closed"; dueOn?: string },
+  ): Promise<Record<string, unknown>> {
+    validateRepoName(repo);
+    const payload: Record<string, unknown> = { title: input.title };
+    if (input.description !== undefined) payload["description"] = input.description;
+    if (input.state !== undefined) payload["state"] = input.state;
+    if (input.dueOn !== undefined) payload["due_on"] = input.dueOn;
+    const { res } = await this.mutateMcpThroughRotation(
+      "POST",
+      `${GITHUB_API}/repos/${repo}/milestones`,
+      payload,
+      "github_milestone_create_failed",
+    );
+    const parsed: unknown = await res.json();
+    return isRecord(parsed) ? parsed : { title: input.title };
+  }
+
+  async listAssignees(
+    repo: string,
+    opts: GitHubListOpts = {},
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    return this.getPaginatedRecords(
+      `${GITHUB_API}/repos/${repo}/assignees?per_page=${perPage}&page=${page}`,
+      page,
+      perPage,
+      undefined,
+      opts.bypassCache,
+    );
+  }
+
+  async setIssueAssignees(
+    repo: string,
+    number: number,
+    assignees: string[],
+  ): Promise<{ number: number; assignees: string[] }> {
+    validateRepoName(repo);
+    const { res } = await this.mutateMcpThroughRotation(
+      "PATCH",
+      `${GITHUB_API}/repos/${repo}/issues/${number}`,
+      { assignees },
+      "github_assignees_update_failed",
+    );
+    const parsed: unknown = await res.json();
+    const actual: string[] = [];
+    if (isRecord(parsed) && Array.isArray(parsed["assignees"])) {
+      for (const a of parsed["assignees"]) {
+        if (isRecord(a) && typeof a["login"] === "string") actual.push(a["login"]);
+      }
+    }
+    return { number, assignees: actual.length > 0 || assignees.length === 0 ? actual : assignees };
+  }
+
+  async listReleases(
+    repo: string,
+    opts: GitHubListOpts = {},
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    return this.getPaginatedRecords(
+      `${GITHUB_API}/repos/${repo}/releases?per_page=${perPage}&page=${page}`,
+      page,
+      perPage,
+      undefined,
+      opts.bypassCache,
+    );
+  }
+
+  async listTags(repo: string, opts: GitHubListOpts = {}): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    return this.getPaginatedRecords(
+      `${GITHUB_API}/repos/${repo}/tags?per_page=${perPage}&page=${page}`,
+      page,
+      perPage,
+      undefined,
+      opts.bypassCache,
+    );
+  }
+
+  async compareCommits(
+    repo: string,
+    base: string,
+    head: string,
+  ): Promise<GitHubReadResult<Record<string, unknown> | null>> {
+    validateRepoName(repo);
+    validateGitRef(base);
+    validateGitRef(head);
+    const res = await this.getCachedThroughRotation(
+      `${GITHUB_API}/repos/${repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`,
+    );
+    if (res.status === 404) return { data: null, meta: res.meta };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub compare returned invalid JSON");
+    }
+    return { data: isRecord(parsed) ? parsed : null, meta: res.meta };
+  }
+
+  async getTree(
+    repo: string,
+    ref: string,
+    opts: { recursive?: boolean } = {},
+  ): Promise<GitHubReadResult<Record<string, unknown> | null>> {
+    validateRepoName(repo);
+    validateGitRef(ref);
+    const qs = opts.recursive ? "?recursive=1" : "";
+    const res = await this.getCachedThroughRotation(
+      `${GITHUB_API}/repos/${repo}/git/trees/${encodeURIComponent(ref)}${qs}`,
+    );
+    if (res.status === 404) return { data: null, meta: res.meta };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub tree returned invalid JSON");
+    }
+    return { data: isRecord(parsed) ? parsed : null, meta: res.meta };
+  }
+
+  async searchGitHub(
+    kind: "issues" | "code",
+    query: string,
+    opts: GitHubListOpts = {},
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 20)));
+    const endpoint = kind === "code" ? "code" : "issues";
+    return this.getPaginatedRecords(
+      `${GITHUB_API}/search/${endpoint}?q=${encodeURIComponent(query)}&per_page=${perPage}&page=${page}`,
+      page,
+      perPage,
+      "items",
+      opts.bypassCache,
+    );
+  }
+
+  async listWorkflows(
+    repo: string,
+    opts: GitHubListOpts = {},
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    return this.getPaginatedRecords(
+      `${GITHUB_API}/repos/${repo}/actions/workflows?per_page=${perPage}&page=${page}`,
+      page,
+      perPage,
+      "workflows",
+      opts.bypassCache,
+    );
+  }
+
+  async listWorkflowRuns(
+    repo: string,
+    opts: GitHubListOpts & { workflowId?: string; branch?: string; status?: string } = {},
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const params = new URLSearchParams({ per_page: String(perPage), page: String(page) });
+    if (opts.branch) params.set("branch", opts.branch);
+    if (opts.status) params.set("status", opts.status);
+    const base = opts.workflowId
+      ? `${GITHUB_API}/repos/${repo}/actions/workflows/${encodeURIComponent(opts.workflowId)}/runs`
+      : `${GITHUB_API}/repos/${repo}/actions/runs`;
+    return this.getPaginatedRecords(`${base}?${params.toString()}`, page, perPage, "workflow_runs", opts.bypassCache);
+  }
+
+  async rerunWorkflowRun(repo: string, runId: number): Promise<{ runId: number; rerunRequested: true }> {
+    validateRepoName(repo);
+    await this.mutateMcpThroughRotation(
+      "POST",
+      `${GITHUB_API}/repos/${repo}/actions/runs/${runId}/rerun`,
+      {},
+      "github_workflow_rerun_failed",
+    );
+    return { runId, rerunRequested: true };
+  }
+
+  async cancelWorkflowRun(repo: string, runId: number): Promise<{ runId: number; cancelRequested: true }> {
+    validateRepoName(repo);
+    await this.mutateMcpThroughRotation(
+      "POST",
+      `${GITHUB_API}/repos/${repo}/actions/runs/${runId}/cancel`,
+      {},
+      "github_workflow_cancel_failed",
+    );
+    return { runId, cancelRequested: true };
+  }
+
+  async getRateLimitFull(): Promise<Record<string, unknown>> {
+    const res = await this.getCachedThroughRotation(`${GITHUB_API}/rate_limit`, {
+      bypassCache: true,
+      allowStaleFallback: false,
+    });
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub rate_limit returned invalid JSON");
+    }
+    return isRecord(parsed) ? parsed : {};
+  }
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 /** Page cap for the fallback scan (100 items/page): a bound, stated

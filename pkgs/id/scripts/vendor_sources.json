@@ -656,7 +656,7 @@
       "discovery": {
         "mode": "glob",
         "includePatterns": [
-          "output.ulx"
+          "the-archive.inform/Source/story.ni"
         ],
         "excludePatterns": []
       }

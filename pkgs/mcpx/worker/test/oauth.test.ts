@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import worker, { type Env } from "../src/index";
-import { base64urlEncode, sha256Hex } from "../src/oauth";
+import { SCOPES_SUPPORTED, base64urlEncode, sha256Hex } from "../src/oauth";
 import { MemoryKV } from "./memory-kv";
 
 const TEAM_DOMAIN = "team.example.com";
@@ -171,16 +171,7 @@ describe("OAuth discovery", () => {
       expect(body.resource).toBe("https://mcpx.security.cab/mcp");
       expect(body.authorization_servers).toEqual(["https://mcpx.security.cab"]);
       expect(body.bearer_methods_supported).toEqual(["header"]);
-      expect(body.scopes_supported).toEqual([
-        "mcpx",
-        "fleet:read",
-        "fleet:queue",
-        "fleet:test",
-        "fleet:pr:write",
-        "fleet:pr:merge",
-        "launchpad:catalog:read",
-        "id:nav:read",
-      ]);
+      expect(body.scopes_supported).toEqual([...SCOPES_SUPPORTED]);
     }
   });
 
