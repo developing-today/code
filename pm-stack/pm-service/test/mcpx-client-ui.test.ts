@@ -110,5 +110,5 @@ test("actual PM worker respects session state, explicit enable flag, and the pin
   const good = await handlePmServiceFetch(request("valid"), env);
   expect(good.status).toBe(200);
   expect(good.headers.get("set-cookie")).toContain("HttpOnly");
-  expect(await good.text()).toContain("Private MCPX clients");
+  expect(await good.text()).toContain("Every kind of MCPX client in one place");
 });
