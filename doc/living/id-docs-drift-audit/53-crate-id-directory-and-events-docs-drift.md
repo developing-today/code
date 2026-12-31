@@ -5,6 +5,8 @@
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
+> **Status update (`beb49b1125`, 2026-12-31 UTC):** Re-audited statically against `beb49b1125bfac7c19fe5da7da2274d85c49d776` (`compiled_by_producer: false`). `DE-01` drift persists (`pkgs/id/crates/id-directory/Cargo.toml:9-15` header comment still omits `id-grants`); `id-directory` (`17` `pub mod`) and `id-events` (`15` `pub mod`) module lists continue to hold verbatim. Live tallies remain **7 holds | 1 drifted | 0 unverifiable**.
+
 ## Coverage Statement
 
 - **Audited docs**:
@@ -27,3 +29,20 @@
 | `DE-06` | `pkgs/id/crates/id-events/src/lib.rs:7-31`                     | Crate docs enumerate all event-store, group-fold, writer-set, sync-gating, admission, residency, and attestation modules. | `pkgs/id/crates/id-events/src/lib.rs:39-53` exports 15 `pub mod` items (`admission`, `attestation`, `entity_creation`, `event_store`, `event_sync`, `graph_admission`, `groups`, `idset`, `link_creation`, `local_claims`, `local_events`, `pull_policy`, `residency_routes`, `residency_sync`, `world_access`); 15/15 are documented verbatim.                            | **holds**   | None                                                                     |
 | `DE-07` | `pkgs/id/crates/id-events/src/lib.rs:35-37`                    | Re-exports `id_core::port` for the `event-log` port contract.                                                             | `pkgs/id/crates/id-events/src/lib.rs:37` declares `pub use id_core::port;`.                                                                                                                                                                                                                                                                                                | **holds**   | None                                                                     |
 | `DE-08` | `pkgs/id/crates/id-events/src/lib.rs:7-20`; `Cargo.toml:14-17` | `id-events` sits strictly below `id-groups` and `id-worlds` with no upward workspace dependency.                          | `pkgs/id/crates/id-events/Cargo.toml` has no dependency on `id-groups` or `id-worlds`.                                                                                                                                                                                                                                                                                     | **holds**   | None                                                                     |
+
+## Re-runnable Verification Method
+
+```bash
+grep -cE '^pub mod [a-zA-Z0-9_]+;' pkgs/id/crates/id-directory/src/lib.rs
+grep -cE '^pub mod [a-zA-Z0-9_]+;' pkgs/id/crates/id-events/src/lib.rs
+sed -n '1,18p' pkgs/id/crates/id-directory/Cargo.toml
+cargo test -p id-directory -p id-events
+python3 scripts/docs-check/check_books.py --book id --strict-no-baseline
+```
+
+## Related Living Specifications
+
+- [`id-directory/Cargo.toml`](../../../pkgs/id/crates/id-directory/Cargo.toml) and [`id-directory/src/lib.rs`](../../../pkgs/id/crates/id-directory/src/lib.rs)
+- [`id-events/src/lib.rs`](../../../pkgs/id/crates/id-events/src/lib.rs)
+- [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
+- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)

@@ -4,6 +4,14 @@
 //! degraded duplicate/whitespace/Unicode-char validation boundaries,
 //! custom vs default degraded warnings, asymmetric SSE semantics, and
 //! preferred-carrier upgrade hint ordering.
+//!
+//! ABI drift-audit scope (Run 219, 2026-12-31T08:32:16Z):
+//! Pure Rust property-based test suite exercising `id_caps::transport_suitability`
+//! wire bijection, threshold boundaries, and carrier hints; defines no `extern "C"`
+//! FFI exports, host shims, or Roc platform bindings. Audited against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`: zero ABI drift observed.
 
 use id_caps::transport_suitability::{
     ClientTransport, DeliveryCarrier, LatencyClass, MAX_CARRIER_TIER, MAX_COMFORTABLE_RTT_MS,

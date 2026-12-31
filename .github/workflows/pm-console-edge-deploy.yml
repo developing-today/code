@@ -49,6 +49,7 @@ on:
       - "!pm-stack/console/android/**"
       - "pm-stack/aggregator/src/assets/icons/**"
       - ".github/workflows/pm-console-edge-deploy.yml"
+      - "!**/*.md"
   workflow_dispatch:
     inputs:
       rollback_version:

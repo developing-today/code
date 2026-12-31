@@ -3,6 +3,14 @@
 //! `ObjectMismatch`, `SignerMismatch`).
 //!
 //! Run 171 audit batch (`id-sync-audit-074136-record-join-v1`).
+//!
+//! ABI drift-audit scope (Run 219, 2026-12-31T08:32:16Z):
+//! Pure Rust property-based test suite exercising `id_sync::federation::record_join`
+//! joined-record detection and admission refusal precedence; defines no `extern "C"`
+//! FFI exports, host shims, or Roc platform bindings. Audited against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`: zero ABI drift observed.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

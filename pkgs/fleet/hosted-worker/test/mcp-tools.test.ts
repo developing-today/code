@@ -15,6 +15,7 @@ import { FixtureGitHubWriter, PROTECTED_LABELS } from "../src/github.ts";
 import { D1McpAuditStore, MemoryMcpAuditStore, openD1McpAuditStore } from "../src/mcp-audit-store.ts";
 import { HttpRehostClient, UnavailableRehostClient } from "../src/rehost-client.ts";
 import { dispatch } from "../src/router.ts";
+import { FixtureSecretsStore, MAX_SECRET_VALUE_BYTES } from "../src/secrets-door.ts";
 import { buildDeps } from "../src/worker.ts";
 import { withDb } from "./d1-double.ts";
 import { BINDING_A, bearerReq, makeHarness } from "./helpers.ts";
@@ -1605,3 +1606,168 @@ test(
     assert.equal(pendingBody.data.run_pending, true);
   }),
 );
+
+const SECRETS_OIDC_CALLER = {
+  agent_id: "agt_m1_secrets",
+  seat: "m1-seat-01",
+  scopes: ["fleet:secrets:meta", "fleet:secrets:write", "fleet:oidc:admin"],
+  repos: [ALLOWED_REPO],
+  capabilities: [
+    "fleet.secrets.sync",
+    "fleet.oidc.grants.list",
+    "fleet.oidc.grants.upsert",
+    "fleet.oidc.grants.delete",
+  ],
+};
+
+test(
+  "M1 oracle: fleet.secrets.sync rejects oversized value (> MAX_SECRET_VALUE_BYTES) atomically with zero writes to preceding valid entries",
+  withDb(async (d1) => {
+    const { deps } = await makeMcpEnv(d1);
+    const store = new FixtureSecretsStore();
+    deps.secretsStore = store;
+    const call = (args: Record<string, unknown>, idempotency_key: string) =>
+      dispatch(callReq({ tool: "fleet.secrets.sync", args, caller: SECRETS_OIDC_CALLER, idempotency_key }), deps);
+
+    // Oversized second entry must fail closed with 400 and leave the store empty.
+    const oversized = "x".repeat(MAX_SECRET_VALUE_BYTES + 1);
+    const badRes = await call(
+      {
+        entries: [
+          { name: "m1.valid-first", value: "synthetic-value-1" },
+          { name: "m1.too-large", value: oversized },
+        ],
+      },
+      "m1-sync-oversized-1",
+    );
+    assert.equal(badRes.status, 400);
+    const badBody = (await badRes.json()) as { error: string; message: string };
+    assert.equal(badBody.error, "invalid_args");
+    assert.match(badBody.message, /MAX_SECRET_VALUE_BYTES/);
+    assert.equal(await store.get("m1.valid-first"), null);
+    assert.equal(await store.get("m1.too-large"), null);
+    assert.deepEqual(await store.listNames(), []);
+
+    // Multi-byte UTF-8 value exceeding MAX_SECRET_VALUE_BYTES in bytes (even if .length <= cap) must also fail atomically.
+    const multiByteOversized = "é".repeat(Math.floor(MAX_SECRET_VALUE_BYTES / 2) + 1);
+    assert.ok(multiByteOversized.length <= MAX_SECRET_VALUE_BYTES);
+    const badUtf8Res = await call(
+      {
+        entries: [
+          { name: "m1.valid-before-utf8", value: "synthetic-value-2" },
+          { name: "m1.utf8-too-large", value: multiByteOversized },
+        ],
+      },
+      "m1-sync-utf8-1",
+    );
+    assert.equal(badUtf8Res.status, 400);
+    assert.equal(await store.get("m1.valid-before-utf8"), null);
+    assert.deepEqual(await store.listNames(), []);
+
+    // Valid multi-entry sync succeeds and writes all entries.
+    const okRes = await call(
+      {
+        entries: [
+          { name: "m1.alpha", value: "synthetic-a" },
+          { name: "m1.beta", value: "synthetic-b" },
+        ],
+      },
+      "m1-sync-ok-1",
+    );
+    assert.equal(okRes.status, 200);
+    const okBody = (await okRes.json()) as { ok: boolean; data: { written: string[]; count: number } };
+    assert.equal(okBody.ok, true);
+    assert.deepEqual(okBody.data.written, ["m1.alpha", "m1.beta"]);
+    assert.equal(okBody.data.count, 2);
+    assert.equal(await store.get("m1.alpha"), "synthetic-a");
+    assert.equal(await store.get("m1.beta"), "synthetic-b");
+  }),
+);
+
+test(
+  "M1 oracle: fleet.oidc.grants.{list,upsert,delete} parity with GET /v1/oidc/grants (static_read, static_write, dynamic, count)",
+  withDb(async (d1) => {
+    const { deps } = await makeMcpEnv(d1);
+    const store = new FixtureSecretsStore();
+    deps.secretsStore = store;
+    const call = (tool: string, args: Record<string, unknown>, idempotency_key?: string) =>
+      dispatch(
+        callReq({ tool, args, caller: SECRETS_OIDC_CALLER, ...(idempotency_key ? { idempotency_key } : {}) }),
+        deps,
+      );
+
+    // Initial list returns static_read, static_write, empty dynamic, and count=0.
+    const initialRes = await call("fleet.oidc.grants.list", {});
+    assert.equal(initialRes.status, 200);
+    const initialBody = (await initialRes.json()) as {
+      ok: boolean;
+      data: {
+        static_read: Array<{ repo: string; workflow: string; ref: string; events: string[]; names: string[] }>;
+        static_write: Array<{ repo: string; workflow: string; ref: string; events: string[]; names: string[] }>;
+        dynamic: Array<{ id: string; repo: string; workflow: string; mode: string; names: string[] }>;
+        count: number;
+      };
+    };
+    assert.equal(initialBody.ok, true);
+    assert.ok(Array.isArray(initialBody.data.static_read) && initialBody.data.static_read.length > 0);
+    assert.ok(Array.isArray(initialBody.data.static_write) && initialBody.data.static_write.length > 0);
+    assert.deepEqual(initialBody.data.dynamic, []);
+    assert.equal(initialBody.data.count, 0);
+
+    // Upsert a dynamic grant end-to-end.
+    const upsertRes = await call(
+      "fleet.oidc.grants.upsert",
+      {
+        id: "m1-test-grant",
+        repo: ALLOWED_REPO,
+        workflow: "pm-service-deploy.yml",
+        ref: "refs/heads/main",
+        events: ["workflow_dispatch"],
+        mode: "read",
+        names: ["m1.alpha"],
+        tools: ["fleet.secrets.exists"],
+        description: "M1 parity test grant",
+      },
+      "m1-oidc-upsert-1",
+    );
+    assert.equal(upsertRes.status, 200);
+    const upsertBody = (await upsertRes.json()) as { ok: boolean; data: { grant: { id: string; mode: string } } };
+    assert.equal(upsertBody.ok, true);
+    assert.equal(upsertBody.data.grant.id, "m1-test-grant");
+    assert.equal(upsertBody.data.grant.mode, "read");
+
+    // List now reflects the dynamic grant and count=1 alongside static_read and static_write.
+    const afterUpsertRes = await call("fleet.oidc.grants.list", {});
+    assert.equal(afterUpsertRes.status, 200);
+    const afterUpsertBody = (await afterUpsertRes.json()) as typeof initialBody;
+    assert.equal(afterUpsertBody.data.static_read.length, initialBody.data.static_read.length);
+    assert.equal(afterUpsertBody.data.static_write.length, initialBody.data.static_write.length);
+    assert.equal(afterUpsertBody.data.count, 1);
+    assert.equal(afterUpsertBody.data.dynamic.length, 1);
+    assert.equal(afterUpsertBody.data.dynamic[0]?.id, "m1-test-grant");
+
+    // Delete the dynamic grant end-to-end.
+    const deleteRes = await call("fleet.oidc.grants.delete", { id: "m1-test-grant" }, "m1-oidc-delete-1");
+    assert.equal(deleteRes.status, 200);
+    const deleteBody = (await deleteRes.json()) as { ok: boolean; data: { id: string; deleted: boolean } };
+    assert.equal(deleteBody.ok, true);
+    assert.equal(deleteBody.data.id, "m1-test-grant");
+    assert.equal(deleteBody.data.deleted, true);
+
+    // Deleting again returns deleted=false.
+    const deleteMissingRes = await call("fleet.oidc.grants.delete", { id: "m1-test-grant" }, "m1-oidc-delete-2");
+    assert.equal(deleteMissingRes.status, 200);
+    const deleteMissingBody = (await deleteMissingRes.json()) as { data: { id: string; deleted: boolean } };
+    assert.equal(deleteMissingBody.data.deleted, false);
+
+    // List is back to empty dynamic and count=0 while keeping static_read / static_write.
+    const finalRes = await call("fleet.oidc.grants.list", {});
+    assert.equal(finalRes.status, 200);
+    const finalBody = (await finalRes.json()) as typeof initialBody;
+    assert.equal(finalBody.data.count, 0);
+    assert.deepEqual(finalBody.data.dynamic, []);
+    assert.equal(finalBody.data.static_read.length, initialBody.data.static_read.length);
+    assert.equal(finalBody.data.static_write.length, initialBody.data.static_write.length);
+  }),
+);
+
