@@ -86,7 +86,7 @@ proptest! {
         prop_assert!(!(receipt.already_present && receipt.replaced));
         prop_assert_eq!(receipt.outcome(), expected_outcome);
         prop_assert_eq!(receipt.pushed_bytes(), expected_pushed);
-        prop_assert_eq!(receipt.clone(), receipt);
+        prop_assert_eq!(receipt.clone(), receipt.clone());
 
         let mut flipped_hash_bytes = hash_bytes;
         flipped_hash_bytes[0] ^= 0xFF;
@@ -94,7 +94,7 @@ proptest! {
             hash: hash_from(flipped_hash_bytes),
             ..receipt.clone()
         };
-        prop_assert_ne!(diff_hash, receipt);
+        prop_assert_ne!(diff_hash, receipt.clone());
 
         let diff_dest_name = TransferReceipt {
             dest_name: format!("{dest_name}-other"),
