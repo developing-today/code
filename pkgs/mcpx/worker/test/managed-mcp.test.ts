@@ -174,4 +174,86 @@ describe("private PM-managed gateway (all admin-approved namespaces)", () => {
     expect((await mcp("tools/list")).status).toBe(503);
     expect(kv.get).not.toHaveBeenCalled();
   });
+  it("dispatches id.nav and fleet.* calls with bounded synthetic grants and refuses unknown tools (oracle: multi-namespace dispatch)", async () => {
+    const { handleManagedMcp } = await import("../src/managed-mcp");
+    const { authority, env } = setup();
+    const idNav = vi.fn(async () => ({ ok: true as const, data: { neighbors: ["n1"] } }));
+    const fleetCall = vi.fn(async (_msg, _req, _env, tok) => ({
+      status: 200,
+      extraHeaders: { "cache-control": "no-store" },
+      message: {
+        jsonrpc: "2.0" as const,
+        id: 1,
+        result: { scope: tok.scope, capabilities: tok.capabilities, repos: tok.repos },
+      },
+    }));
+    const call = (name: string, args: Record<string, unknown> = {}) =>
+      handleManagedMcp(
+        new Request(issuer + "/mcp", {
+          method: "POST",
+          headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+        }),
+        token,
+        authority,
+        env,
+        { idNav, fleetCall },
+      );
+
+    authority.authorize.mockResolvedValueOnce({
+      ok: true,
+      alias: "nav_read",
+      tool: "id.nav",
+      args: { op: "neighbors", id: "abc" },
+    });
+    const navRes = await call("nav_read", { op: "neighbors", id: "abc" });
+    expect(navRes.status).toBe(200);
+    expect(idNav).toHaveBeenCalledWith(
+      { ownerVerified: true, capabilities: ["id.nav"], scopes: ["id:nav:read"] },
+      { op: "neighbors", id: "abc" },
+      env,
+    );
+
+    authority.authorize.mockResolvedValueOnce({
+      ok: true,
+      alias: "pr_create",
+      tool: "fleet.pr.create",
+      args: { repo: "developing-today/code", title: "t", body: "b", head: "h", base: "main" },
+    });
+    const prRes = await call("pr_create", { title: "t", body: "b", head: "h", base: "main" });
+    expect(prRes.status).toBe(200);
+    expect((await prRes.json()) as { result: unknown }).toMatchObject({
+      result: {
+        scope: "fleet:pr:write",
+        capabilities: ["fleet.pr.create"],
+        repos: ["developing-today/code"],
+      },
+    });
+
+    authority.authorize.mockResolvedValueOnce({
+      ok: true,
+      alias: "issue_create",
+      tool: "fleet.issue.create",
+      args: { repo: "developing-today/code", title: "bug", labels: ["bug"] },
+    });
+    const issueRes = await call("issue_create", { title: "bug", labels: ["bug"] });
+    expect(issueRes.status).toBe(200);
+    expect((await issueRes.json()) as { result: unknown }).toMatchObject({
+      result: {
+        scope: "fleet:issue:write",
+        capabilities: ["fleet.issue.create"],
+        repos: ["developing-today/code"],
+      },
+    });
+
+    authority.authorize.mockResolvedValueOnce({
+      ok: true,
+      alias: "bad",
+      tool: "shell.exec",
+      args: { cmd: "id" },
+    });
+    const badRes = await call("bad", { cmd: "id" });
+    expect(badRes.status).toBe(403);
+    expect(fleetCall).toHaveBeenCalledTimes(2);
+  });
 });
