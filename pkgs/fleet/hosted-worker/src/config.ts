@@ -115,6 +115,14 @@ export interface HostedEnv {
    * A secret, set per issuance; never logged; health reports
    * booleans. */
   TENANCY_EXTRA_7_JSON?: string;
+  /** Eighth additive tenancy source (#35795 / P0-1): the same fixture
+   * shape, consulted after TENANCY_EXTRA_7_JSON (earlier sources win
+   * on a key collision). Earlier extra sources are not readable back
+   * from the Worker and must never be rewritten blind; the
+   * pm-service-hosts service token record scoped to `hosts` and
+   * `fleet` doors lives here. A secret, set per issuance; never
+   * logged; health reports booleans. */
+  TENANCY_EXTRA_8_JSON?: string;
   /** Stamp signing key (#12586): base64url PKCS#8 Ed25519 private key.
    * A secret, referenced by name only; never logged. */
   STAMP_SIGNING_KEY_PKCS8?: string;
@@ -684,6 +692,7 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
     env.TENANCY_EXTRA_5_JSON,
     env.TENANCY_EXTRA_6_JSON,
     env.TENANCY_EXTRA_7_JSON,
+    env.TENANCY_EXTRA_8_JSON,
   ]) {
     if (!raw) continue;
     try {
