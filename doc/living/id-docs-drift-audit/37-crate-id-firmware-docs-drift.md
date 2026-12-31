@@ -34,3 +34,14 @@
 - `grep -cE '^pub mod [a-zA-Z0-9_]+;' pkgs/id/firmware/src/lib.rs`
 - `cargo test -p id-firmware --features host-test`
 - `python3 scripts/docs-check/check_books.py --book id --strict-no-baseline`
+
+## Fleet Schedule Registry & CI Cross-Reference
+
+Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (verified at `f29848bfdd5e`: `Verification` L66–L297 5/5 cited in-repo paths present and `Surface 4` GitHub Actions schedules 95/95 exact match).
+
+Relevant scheduled workflows:
+
+- [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`)
+- [`id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`, cron `41 8 * * *`, `workflow_dispatch`)
+- [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, cron `17 7 * * *`, `workflow_dispatch`)
+- [`code-book-docs.yml`](../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *`, `workflow_dispatch`)
