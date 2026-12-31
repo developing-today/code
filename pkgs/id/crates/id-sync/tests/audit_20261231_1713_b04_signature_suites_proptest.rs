@@ -261,9 +261,9 @@ proptest! {
             None,
         );
         let err_wrong_key = v1.verify(&valid_env, &pk_b).unwrap_err();
-        prop_assert_eq!(err_wrong_key, SuiteError::InvalidSignature);
         prop_assert!(!err_wrong_key.is_policy_rejection());
         prop_assert_eq!(err_wrong_key.label(), "invalid_signature");
+        prop_assert_eq!(err_wrong_key, SuiteError::InvalidSignature);
 
         // Single-bit flip in detached signature fails with InvalidSignature.
         let body_entries = build_body_entries(u64::from(SUITE_ED25519_DET_CBOR_V1), &fields);
@@ -286,9 +286,9 @@ proptest! {
             Some(vec![0x11u8; bad_len]),
         );
         let err_len = v1.verify(&bad_len_env, &pk_a).unwrap_err();
-        prop_assert_eq!(err_len, SuiteError::BadSignatureLength(bad_len));
         prop_assert!(!err_len.is_policy_rejection());
         prop_assert_eq!(err_len.label(), "bad_signature_length");
+        prop_assert_eq!(err_len, SuiteError::BadSignatureLength(bad_len));
     }
 
     #[test]
@@ -308,8 +308,8 @@ proptest! {
         )))
         .unwrap();
         let err_no_sig = v1.verify(&unsigned, &pk).unwrap_err();
-        prop_assert_eq!(err_no_sig, SuiteError::MissingSignature);
         prop_assert_eq!(err_no_sig.label(), "missing_signature");
+        prop_assert_eq!(err_no_sig, SuiteError::MissingSignature);
 
         // Missing required `key_id` -> MissingField("key_id").
         let mut missing_key_id: Vec<(&str, Value)> = build_body_entries(

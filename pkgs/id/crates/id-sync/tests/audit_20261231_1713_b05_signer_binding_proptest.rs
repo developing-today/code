@@ -196,9 +196,9 @@ proptest! {
         let mut tampered_sig = sig;
         tampered_sig[sig_flip_idx] ^= flip_mask;
         let err_sig = verify_bound_signature(&reg, &owner, &vk, &preimage, &tampered_sig).unwrap_err();
-        prop_assert_eq!(err_sig, BindingError::BadSignature);
         prop_assert!(!err_sig.is_identity_failure());
         prop_assert_eq!(err_sig.label(), "bad_signature");
+        prop_assert_eq!(err_sig, BindingError::BadSignature);
 
         // Tampered preimage also fails with BadSignature.
         let mut tampered_msg = preimage;
