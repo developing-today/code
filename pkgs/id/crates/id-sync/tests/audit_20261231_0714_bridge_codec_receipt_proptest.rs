@@ -3,6 +3,8 @@
 //! `body_hash_hex`, `auth_transcript`, `BridgeDialer` config/redaction, and
 //! `summarize_outcomes` count conservation.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use ed25519_dalek::SigningKey;
 use id_store::event_types::{Ingest, Refusal};
 use id_sync::bridge::{
@@ -120,7 +122,7 @@ proptest! {
         prop_assert_eq!(dialer.resume_token(), token.as_deref());
 
         let dbg = format!("{dialer:?}");
-        prop_assert!(dbg.contains(&binding_id));
+        prop_assert!(dbg.contains(binding_id.as_str()));
 
         let outcomes: Vec<Ingest> = refusal_kinds
             .iter()
@@ -131,7 +133,8 @@ proptest! {
             })
             .collect();
         let summary = summarize_outcomes(&outcomes);
-        prop_assert_eq!(summary.refused, outcomes.len());
+        let total = u64::try_from(outcomes.len()).expect("outcome count fits in u64");
+        prop_assert_eq!(summary.refused, total);
         prop_assert_eq!(
             summary.accepted
                 + summary.duplicate
@@ -139,7 +142,7 @@ proptest! {
                 + summary.waiting
                 + summary.refused
                 + summary.voided,
-            outcomes.len()
+            total
         );
         prop_assert_eq!(summarize_outcomes(&[]), OutcomeSummary::default());
     }

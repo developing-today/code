@@ -2,6 +2,8 @@
 //! `object_digest`, `Inventory`, `divergence` / `diverged_objects` symmetry, and
 //! 3-replica partition-heal convergence and idempotence under `reconcile`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use ed25519_dalek::SigningKey;
@@ -25,10 +27,7 @@ fn object_versions_strategy() -> impl Strategy<Value = BTreeMap<[u8; 32], BTreeS
     )
 }
 
-fn make_replica(
-    name: &str,
-    signers: &[(&str, &SigningKey)],
-) -> Replica {
+fn make_replica(name: &str, signers: &[(&str, &SigningKey)]) -> Replica {
     let auths: Vec<SignerAuthorization> = signers
         .iter()
         .map(|(id, key)| SignerAuthorization {
@@ -144,9 +143,9 @@ proptest! {
         let env_b = sign_envelope(&key_b, "bob", "notes", &hdr_b.encode(), ev_b, now);
         let env_c = sign_envelope(&key_c, "carol", "notes", &hdr_c.encode(), ev_c, now);
 
-        alpha.produce(env_a, now).expect("alpha produce");
-        beta.produce(env_b, now).expect("beta produce");
-        gamma.produce(env_c, now).expect("gamma produce");
+        alpha.produce(&env_a, now).expect("alpha produce");
+        beta.produce(&env_b, now).expect("beta produce");
+        gamma.produce(&env_c, now).expect("gamma produce");
 
         let cfg = SyncScopeConfig {
             scope: "notes".to_owned(),
@@ -156,9 +155,9 @@ proptest! {
         };
 
         // Reconcile ring: alpha <-> beta, beta <-> gamma, alpha <-> gamma.
-        let _ = reconcile(&mut alpha, &mut beta, &cfg, now + 1);
-        let _ = reconcile(&mut beta, &mut gamma, &cfg, now + 2);
-        let _ = reconcile(&mut alpha, &mut gamma, &cfg, now + 3);
+        let _alpha_beta = reconcile(&mut alpha, &mut beta, &cfg, now + 1);
+        let _beta_gamma = reconcile(&mut beta, &mut gamma, &cfg, now + 2);
+        let _alpha_gamma = reconcile(&mut alpha, &mut gamma, &cfg, now + 3);
 
         let inv_a = alpha.inventory();
         let inv_b = beta.inventory();
