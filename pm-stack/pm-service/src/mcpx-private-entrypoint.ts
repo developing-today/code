@@ -6,6 +6,7 @@ import { configuredMcpxRegistry, MCPX_ADMIN_CATALOG, type McpxPmConfiguration } 
 import { McpxManagedAuthority } from "./mcpx-managed-authority.ts";
 import { executePmReadApiRpc, type PmReadApiRpcEnv } from "./pm-mcp-rpc.ts";
 import { EnrollLinksStore, renderMultiArchInstallerScript } from "./enroll-links.ts";
+import { McpxClientHostConfigStore, mintManagedClientFromShortlink } from "./mcpx-host-config.ts";
 import { cspHeaders, generatePageNonce, renderSimpleQrMatrixSvg } from "./qr-svg.ts";
 export { BoardDO, default } from "./worker.ts";
 
@@ -28,6 +29,22 @@ export class McpxPrivateAuthority extends WorkerEntrypoint<McpxPmConfiguration &
   }
   async authorize(token: unknown, resource: unknown, alias: unknown, args: unknown) {
     return this.authority()?.authorize(token, resource, alias, args) ?? disabled;
+  }
+  async authenticateHostClient(clientId: unknown, secret: unknown) {
+    const db = this.env.PM_AUTH_DB;
+    if (!db || this.env.PM_MCPX_AUTHORITY !== "enabled") return { ok: false as const, reason: "unavailable" };
+    const registry = configuredMcpxRegistry(this.env);
+    if (!registry) return { ok: false as const, reason: "unavailable" };
+    if (typeof clientId !== "string" || typeof secret !== "string") {
+      return { ok: false as const, reason: "invalid_client" };
+    }
+    const grant = await registry.authenticate(clientId, secret, "https://mcpx.security.cab/mcp");
+    if (!grant) return { ok: false as const, reason: "invalid_client" };
+    const hostConfig = await new McpxClientHostConfigStore(db).get(grant.clientId);
+    if (!hostConfig || !hostConfig.allowAsHost) {
+      return { ok: false as const, reason: "host_not_allowed" };
+    }
+    return { ok: true as const, client_id: grant.clientId, host_config: hostConfig };
   }
   async getEnrollLink(slug: unknown, format: unknown, origin: unknown) {
     if (!this.env.PM_AUTH_DB) return { ok: false, status: 503, error: "enroll_links_unavailable" };
@@ -54,6 +71,20 @@ export class McpxPrivateAuthority extends WorkerEntrypoint<McpxPmConfiguration &
     const store = new EnrollLinksStore(this.env.PM_AUTH_DB);
     const link = await store.redeem(slug.trim().toLowerCase());
     if (!link) return { ok: false, status: 410, error: "expired_or_exhausted" };
+    let minted: { clientId: string; clientSecret: string } | null = null;
+    if (link.ownerAccount && link.ownerBinding) {
+      minted = await mintManagedClientFromShortlink(this.env.PM_AUTH_DB, {
+        ownerAccount: link.ownerAccount,
+        ownerBinding: link.ownerBinding,
+        kind: link.kind,
+        label: link.label,
+        scopes: link.scopes,
+        expectedCapabilities: link.expectedCapabilities,
+        disallowExtraCapabilities: link.disallowExtraCapabilities,
+        autoPools: link.autoPools,
+        expiresAt: link.expiresAt,
+      });
+    }
     return {
       ok: true,
       status: 200,
@@ -61,6 +92,7 @@ export class McpxPrivateAuthority extends WorkerEntrypoint<McpxPmConfiguration &
         ok: true,
         slug: link.slug,
         kind: link.kind,
+        ...(minted ? { client_id: minted.clientId, client_secret: minted.clientSecret } : {}),
         expected_capabilities: link.expectedCapabilities,
         disallow_extra_capabilities: link.disallowExtraCapabilities,
         auto_pools: link.autoPools,

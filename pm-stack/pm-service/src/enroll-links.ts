@@ -45,6 +45,8 @@ export interface EnrollLinkRecord {
 
 export interface EnrollLinkView {
   slug: string;
+  ownerAccount?: string;
+  ownerBinding?: string;
   kind: "host" | "client";
   label: string;
   clientNamePrefix: string;
@@ -95,6 +97,8 @@ function toView(row: EnrollLinkRecord): EnrollLinkView {
   const browserUrl = `https://pm.security.cab/e/${row.slug}`;
   return {
     slug: row.slug,
+    ownerAccount: row.owner_account,
+    ownerBinding: row.owner_binding,
     kind: row.kind === "host" ? "host" : "client",
     label: row.label,
     clientNamePrefix: row.client_name_prefix,
