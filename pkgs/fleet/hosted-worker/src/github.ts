@@ -887,10 +887,66 @@ export interface GitHubMcpSurface {
     input: {
       branch: string;
       message: string;
-      files: Array<{ path: string; content?: string; delete?: boolean }>;
+      files: Array<{
+        path: string;
+        content?: string;
+        delete?: boolean;
+        encoding?: "utf-8" | "base64";
+        mode?: "100644" | "100755" | "120000";
+      }>;
+      expectedHeadSha?: string;
+      createBranchFrom?: string;
+      author?: { name: string; email: string; date?: string };
+    },
+  ): Promise<{
+    branch: string;
+    commitSha: string;
+    treeSha: string;
+    parentSha: string;
+    htmlUrl: string;
+    createdBranch?: boolean;
+  }>;
+  pushCommits?(
+    repo: string,
+    input: {
+      branch: string;
+      commits: Array<{
+        message: string;
+        files: Array<{
+          path: string;
+          content?: string;
+          delete?: boolean;
+          encoding?: "utf-8" | "base64";
+          mode?: "100644" | "100755" | "120000";
+        }>;
+        author?: { name: string; email: string; date?: string };
+      }>;
+      createBranchFrom?: string;
       expectedHeadSha?: string;
     },
-  ): Promise<{ branch: string; commitSha: string; treeSha: string; parentSha: string; htmlUrl: string }>;
+  ): Promise<{
+    branch: string;
+    createdBranch: boolean;
+    baseSha: string;
+    headSha: string;
+    commits: Array<{ commitSha: string; treeSha: string; parentSha: string; message: string; htmlUrl: string }>;
+  }>;
+  proxyGitSmartHttp?(
+    repo: string,
+    req: {
+      service: "git-upload-pack" | "git-receive-pack";
+      endpoint: "info/refs" | "git-upload-pack" | "git-receive-pack";
+      method: "GET" | "POST";
+      body?: Uint8Array;
+      contentType?: string;
+      accept?: string;
+    },
+  ): Promise<{
+    status: number;
+    contentType: string;
+    body: Uint8Array;
+    identity: GitHubCredentialIdentity;
+  }>;
   deleteBranch(repo: string, branch: string): Promise<{ ref: string; deleted: true }>;
   dispatchWorkflow(
     repo: string,
@@ -1792,14 +1848,39 @@ export class FixtureGitHubWriter
     input: {
       branch: string;
       message: string;
-      files: Array<{ path: string; content?: string; delete?: boolean }>;
+      files: Array<{
+        path: string;
+        content?: string;
+        delete?: boolean;
+        encoding?: "utf-8" | "base64";
+        mode?: "100644" | "100755" | "120000";
+      }>;
       expectedHeadSha?: string;
+      createBranchFrom?: string;
+      author?: { name: string; email: string; date?: string };
     },
-  ): Promise<{ branch: string; commitSha: string; treeSha: string; parentSha: string; htmlUrl: string }> {
+  ): Promise<{
+    branch: string;
+    commitSha: string;
+    treeSha: string;
+    parentSha: string;
+    htmlUrl: string;
+    createdBranch?: boolean;
+  }> {
     validateRepoName(repo);
     const list = this.branches.get(repo) ?? [];
     const existing = list.find((b) => b.name === input.branch);
-    const parentSha = existing?.sha ?? "0".repeat(40);
+    let createdBranch = false;
+    let parentSha: string;
+    if (existing) {
+      parentSha = existing.sha;
+    } else if (input.createBranchFrom) {
+      createdBranch = true;
+      const fromRef = list.find((b) => b.name === input.createBranchFrom);
+      parentSha = fromRef?.sha ?? (/^[0-9a-f]{40}$/i.test(input.createBranchFrom) ? input.createBranchFrom : "0".repeat(40));
+    } else {
+      parentSha = "0".repeat(40);
+    }
     if (input.expectedHeadSha && input.expectedHeadSha.toLowerCase() !== parentSha.toLowerCase()) {
       throw new FailClosed(409, "head_sha_mismatch", `expected ${input.expectedHeadSha}, actual ${parentSha}`);
     }
@@ -1815,7 +1896,130 @@ export class FixtureGitHubWriter
       commitSha,
       treeSha,
       parentSha,
+      createdBranch,
       htmlUrl: `https://github.com/${repo}/commit/${commitSha}`,
+    };
+  }
+
+  async pushCommits(
+    repo: string,
+    input: {
+      branch: string;
+      commits: Array<{
+        message: string;
+        files: Array<{
+          path: string;
+          content?: string;
+          delete?: boolean;
+          encoding?: "utf-8" | "base64";
+          mode?: "100644" | "100755" | "120000";
+        }>;
+        author?: { name: string; email: string; date?: string };
+      }>;
+      createBranchFrom?: string;
+      expectedHeadSha?: string;
+    },
+  ): Promise<{
+    branch: string;
+    createdBranch: boolean;
+    baseSha: string;
+    headSha: string;
+    commits: Array<{ commitSha: string; treeSha: string; parentSha: string; message: string; htmlUrl: string }>;
+  }> {
+    validateRepoName(repo);
+    const list = this.branches.get(repo) ?? [];
+    const existing = list.find((b) => b.name === input.branch);
+    let createdBranch = false;
+    let baseSha: string;
+    if (existing) {
+      baseSha = existing.sha;
+    } else if (input.createBranchFrom) {
+      createdBranch = true;
+      const fromRef = list.find((b) => b.name === input.createBranchFrom);
+      baseSha = fromRef?.sha ?? (/^[0-9a-f]{40}$/i.test(input.createBranchFrom) ? input.createBranchFrom : "0".repeat(40));
+    } else {
+      throw new FailClosed(404, "branch_not_found", `branch ${input.branch} not found in ${repo}`);
+    }
+    if (input.expectedHeadSha && input.expectedHeadSha.toLowerCase() !== baseSha.toLowerCase()) {
+      throw new FailClosed(409, "head_sha_mismatch", `expected ${input.expectedHeadSha}, actual ${baseSha}`);
+    }
+    const commits: Array<{ commitSha: string; treeSha: string; parentSha: string; message: string; htmlUrl: string }> = [];
+    let prevSha = baseSha;
+    for (let i = 0; i < input.commits.length; i++) {
+      const c = input.commits[i]!;
+      const commitSha = (i + 1).toString(16).padStart(40, "a");
+      const treeSha = (i + 1).toString(16).padStart(40, "b");
+      commits.push({
+        commitSha,
+        treeSha,
+        parentSha: prevSha,
+        message: c.message,
+        htmlUrl: `https://github.com/${repo}/commit/${commitSha}`,
+      });
+      prevSha = commitSha;
+    }
+    if (existing) existing.sha = prevSha;
+    else {
+      list.push({ name: input.branch, sha: prevSha, protected: false });
+      this.branches.set(repo, list);
+    }
+    return { branch: input.branch, createdBranch, baseSha, headSha: prevSha, commits };
+  }
+
+  async proxyGitSmartHttp(
+    repo: string,
+    req: {
+      service: "git-upload-pack" | "git-receive-pack";
+      endpoint: "info/refs" | "git-upload-pack" | "git-receive-pack";
+      method: "GET" | "POST";
+      body?: Uint8Array;
+      contentType?: string;
+      accept?: string;
+    },
+  ): Promise<{
+    status: number;
+    contentType: string;
+    body: Uint8Array;
+    identity: GitHubCredentialIdentity;
+  }> {
+    validateRepoName(repo);
+    const enc = new TextEncoder();
+    const pkt = (s: string) => `${(s.length + 4).toString(16).padStart(4, "0")}${s}`;
+    const identity: GitHubCredentialIdentity = { legKey: "fixture", kind: "github_app", actor: "fixture-app" };
+    if (req.endpoint === "info/refs") {
+      const list = this.branches.get(repo) ?? [];
+      let text = pkt(`# service=${req.service}\n`) + "0000";
+      if (list.length === 0) {
+        text += pkt(`${"0".repeat(40)} capabilities^{}\0report-status\n`);
+      } else {
+        for (let i = 0; i < list.length; i++) {
+          const b = list[i]!;
+          const suffix = i === 0 ? "\0report-status\n" : "\n";
+          text += pkt(`${b.sha} refs/heads/${b.name}${suffix}`);
+        }
+      }
+      text += "0000";
+      return {
+        status: 200,
+        contentType: `application/x-${req.service}-advertisement`,
+        body: enc.encode(text),
+        identity,
+      };
+    }
+    if (req.endpoint === "git-receive-pack") {
+      const text = pkt("unpack ok\n") + "0000";
+      return {
+        status: 200,
+        contentType: "application/x-git-receive-pack-result",
+        body: enc.encode(text),
+        identity,
+      };
+    }
+    return {
+      status: 200,
+      contentType: "application/x-git-upload-pack-result",
+      body: enc.encode(pkt("NAK\n")),
+      identity,
     };
   }
 
@@ -4084,32 +4288,54 @@ export class AppRotationGitHubWriter
     };
   }
 
-  async createCommit(
+  private async resolveBaseForBranchWrite(
     repo: string,
-    input: {
-      branch: string;
-      message: string;
-      files: Array<{ path: string; content?: string; delete?: boolean }>;
-      expectedHeadSha?: string;
-    },
-  ): Promise<{ branch: string; commitSha: string; treeSha: string; parentSha: string; htmlUrl: string }> {
-    validateRepoName(repo);
-    const refUrl = `${GITHUB_API}/repos/${repo}/git/ref/heads/${encodeURIComponent(input.branch)}`;
+    branch: string,
+    createBranchFrom?: string,
+    expectedHeadSha?: string,
+  ): Promise<{ parentSha: string; baseTree: string; createdBranch: boolean }> {
+    const refUrl = `${GITHUB_API}/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`;
     const refRes = await this.getCachedThroughRotation(refUrl, { bypassCache: true, allowStaleFallback: false });
-    if (refRes.status === 404) {
-      throw new FailClosed(404, "branch_not_found", `branch ${input.branch} not found in ${repo}`);
-    }
-    if (refRes.status !== 200) {
+    let parentSha = "";
+    let createdBranch = false;
+
+    if (refRes.status === 200) {
+      const refData = JSON.parse(refRes.bodyText) as { object?: { sha?: unknown } };
+      parentSha = typeof refData.object?.sha === "string" ? refData.object.sha : "";
+      if (!parentSha) {
+        throw new FailClosed(502, "github_ref_read_failed", "GitHub ref read returned malformed SHA");
+      }
+    } else if (refRes.status === 404) {
+      if (!createBranchFrom) {
+        throw new FailClosed(404, "branch_not_found", `branch ${branch} not found in ${repo}`);
+      }
+      createdBranch = true;
+      const trimmedFrom = createBranchFrom.trim().replace(/^refs\/heads\//, "");
+      if (/^[0-9a-f]{40}$/i.test(trimmedFrom)) {
+        parentSha = trimmedFrom.toLowerCase();
+      } else {
+        const fromUrl = `${GITHUB_API}/repos/${repo}/git/ref/heads/${encodeURIComponent(trimmedFrom)}`;
+        const fromRes = await this.getCachedThroughRotation(fromUrl, { bypassCache: true, allowStaleFallback: false });
+        if (fromRes.status === 404) {
+          throw new FailClosed(404, "base_branch_not_found", `base branch ${trimmedFrom} not found in ${repo}`);
+        }
+        if (fromRes.status !== 200) {
+          throw new FailClosed(502, "github_ref_read_failed", `GitHub base ref read failed (HTTP ${fromRes.status})`);
+        }
+        const fromData = JSON.parse(fromRes.bodyText) as { object?: { sha?: unknown } };
+        parentSha = typeof fromData.object?.sha === "string" ? fromData.object.sha : "";
+        if (!parentSha) {
+          throw new FailClosed(502, "github_ref_read_failed", "GitHub base ref read returned malformed SHA");
+        }
+      }
+    } else {
       throw new FailClosed(502, "github_ref_read_failed", `GitHub ref read failed (HTTP ${refRes.status})`);
     }
-    const refData = JSON.parse(refRes.bodyText) as { object?: { sha?: unknown } };
-    const parentSha = typeof refData.object?.sha === "string" ? refData.object.sha : "";
-    if (!parentSha) {
-      throw new FailClosed(502, "github_ref_read_failed", "GitHub ref read returned malformed SHA");
+
+    if (expectedHeadSha && expectedHeadSha.toLowerCase() !== parentSha.toLowerCase()) {
+      throw new FailClosed(409, "head_sha_mismatch", `expected ${expectedHeadSha}, actual ${parentSha}`);
     }
-    if (input.expectedHeadSha && input.expectedHeadSha.toLowerCase() !== parentSha.toLowerCase()) {
-      throw new FailClosed(409, "head_sha_mismatch", `expected ${input.expectedHeadSha}, actual ${parentSha}`);
-    }
+
     const parentCommitUrl = `${GITHUB_API}/repos/${repo}/git/commits/${parentSha}`;
     const parentRes = await this.getCachedThroughRotation(parentCommitUrl, {
       bypassCache: true,
@@ -4123,11 +4349,98 @@ export class AppRotationGitHubWriter
     if (!baseTree) {
       throw new FailClosed(502, "github_commit_read_failed", "GitHub parent commit missing tree SHA");
     }
-    const treeEntries = input.files.map((f) =>
-      f.delete === true
-        ? { path: f.path, mode: "100644", type: "blob", sha: null }
-        : { path: f.path, mode: "100644", type: "blob", content: f.content ?? "" },
+    return { parentSha, baseTree, createdBranch };
+  }
+
+  private async buildGitTreeEntries(
+    repo: string,
+    files: Array<{
+      path: string;
+      content?: string;
+      delete?: boolean;
+      encoding?: "utf-8" | "base64";
+      mode?: "100644" | "100755" | "120000";
+    }>,
+  ): Promise<Array<Record<string, unknown>>> {
+    const entries: Array<Record<string, unknown>> = [];
+    for (const f of files) {
+      const mode = f.mode ?? "100644";
+      if (f.delete === true) {
+        entries.push({ path: f.path, mode, type: "blob", sha: null });
+        continue;
+      }
+      if (f.encoding === "base64") {
+        const { res: blobRes } = await this.mutateMcpThroughRotation(
+          "POST",
+          `${GITHUB_API}/repos/${repo}/git/blobs`,
+          { content: f.content ?? "", encoding: "base64" },
+          "github_blob_create_failed",
+          [],
+        );
+        const blobData = (await blobRes.json()) as { sha?: unknown };
+        if (typeof blobData.sha !== "string") {
+          throw new FailClosed(502, "github_blob_create_failed", "GitHub blob create returned malformed SHA");
+        }
+        entries.push({ path: f.path, mode, type: "blob", sha: blobData.sha });
+      } else {
+        entries.push({ path: f.path, mode, type: "blob", content: f.content ?? "" });
+      }
+    }
+    return entries;
+  }
+
+  private async finalizeBranchRef(repo: string, branch: string, headSha: string, createdBranch: boolean): Promise<void> {
+    if (createdBranch) {
+      await this.mutateMcpThroughRotation(
+        "POST",
+        `${GITHUB_API}/repos/${repo}/git/refs`,
+        { ref: `refs/heads/${branch}`, sha: headSha },
+        "github_ref_create_failed",
+        [],
+      );
+    } else {
+      await this.mutateMcpThroughRotation(
+        "PATCH",
+        `${GITHUB_API}/repos/${repo}/git/refs/heads/${encodeURIComponent(branch)}`,
+        { sha: headSha, force: false },
+        "github_ref_update_failed",
+        [],
+      );
+    }
+  }
+
+  async createCommit(
+    repo: string,
+    input: {
+      branch: string;
+      message: string;
+      files: Array<{
+        path: string;
+        content?: string;
+        delete?: boolean;
+        encoding?: "utf-8" | "base64";
+        mode?: "100644" | "100755" | "120000";
+      }>;
+      expectedHeadSha?: string;
+      createBranchFrom?: string;
+      author?: { name: string; email: string; date?: string };
+    },
+  ): Promise<{
+    branch: string;
+    commitSha: string;
+    treeSha: string;
+    parentSha: string;
+    htmlUrl: string;
+    createdBranch?: boolean;
+  }> {
+    validateRepoName(repo);
+    const { parentSha, baseTree, createdBranch } = await this.resolveBaseForBranchWrite(
+      repo,
+      input.branch,
+      input.createBranchFrom,
+      input.expectedHeadSha,
     );
+    const treeEntries = await this.buildGitTreeEntries(repo, input.files);
     const { res: treeRes } = await this.mutateMcpThroughRotation(
       "POST",
       `${GITHUB_API}/repos/${repo}/git/trees`,
@@ -4139,10 +4452,18 @@ export class AppRotationGitHubWriter
     if (typeof treeData.sha !== "string") {
       throw new FailClosed(502, "github_tree_create_failed", "GitHub tree create returned malformed SHA");
     }
+    const commitPayload: Record<string, unknown> = {
+      message: input.message,
+      tree: treeData.sha,
+      parents: [parentSha],
+    };
+    if (input.author) {
+      commitPayload["author"] = input.author;
+    }
     const { res: commitRes } = await this.mutateMcpThroughRotation(
       "POST",
       `${GITHUB_API}/repos/${repo}/git/commits`,
-      { message: input.message, tree: treeData.sha, parents: [parentSha] },
+      commitPayload,
       "github_commit_create_failed",
       [],
     );
@@ -4150,23 +4471,184 @@ export class AppRotationGitHubWriter
     if (typeof commitData.sha !== "string") {
       throw new FailClosed(502, "github_commit_create_failed", "GitHub commit create returned malformed SHA");
     }
-    await this.mutateMcpThroughRotation(
-      "PATCH",
-      `${GITHUB_API}/repos/${repo}/git/refs/heads/${encodeURIComponent(input.branch)}`,
-      { sha: commitData.sha, force: false },
-      "github_ref_update_failed",
-      [],
-    );
+    await this.finalizeBranchRef(repo, input.branch, commitData.sha, createdBranch);
     return {
       branch: input.branch,
       commitSha: commitData.sha,
       treeSha: treeData.sha,
       parentSha,
+      createdBranch,
       htmlUrl:
         typeof commitData.html_url === "string"
           ? commitData.html_url
           : `https://github.com/${repo}/commit/${commitData.sha}`,
     };
+  }
+
+  async pushCommits(
+    repo: string,
+    input: {
+      branch: string;
+      commits: Array<{
+        message: string;
+        files: Array<{
+          path: string;
+          content?: string;
+          delete?: boolean;
+          encoding?: "utf-8" | "base64";
+          mode?: "100644" | "100755" | "120000";
+        }>;
+        author?: { name: string; email: string; date?: string };
+      }>;
+      createBranchFrom?: string;
+      expectedHeadSha?: string;
+    },
+  ): Promise<{
+    branch: string;
+    createdBranch: boolean;
+    baseSha: string;
+    headSha: string;
+    commits: Array<{ commitSha: string; treeSha: string; parentSha: string; message: string; htmlUrl: string }>;
+  }> {
+    validateRepoName(repo);
+    const { parentSha: baseSha, baseTree: initialTree, createdBranch } = await this.resolveBaseForBranchWrite(
+      repo,
+      input.branch,
+      input.createBranchFrom,
+      input.expectedHeadSha,
+    );
+    let prevSha = baseSha;
+    let prevTree = initialTree;
+    const pushed: Array<{ commitSha: string; treeSha: string; parentSha: string; message: string; htmlUrl: string }> =
+      [];
+
+    for (const c of input.commits) {
+      const treeEntries = await this.buildGitTreeEntries(repo, c.files);
+      const { res: treeRes } = await this.mutateMcpThroughRotation(
+        "POST",
+        `${GITHUB_API}/repos/${repo}/git/trees`,
+        { base_tree: prevTree, tree: treeEntries },
+        "github_tree_create_failed",
+        [],
+      );
+      const treeData = (await treeRes.json()) as { sha?: unknown };
+      if (typeof treeData.sha !== "string") {
+        throw new FailClosed(502, "github_tree_create_failed", "GitHub tree create returned malformed SHA");
+      }
+      const commitPayload: Record<string, unknown> = {
+        message: c.message,
+        tree: treeData.sha,
+        parents: [prevSha],
+      };
+      if (c.author) {
+        commitPayload["author"] = c.author;
+      }
+      const { res: commitRes } = await this.mutateMcpThroughRotation(
+        "POST",
+        `${GITHUB_API}/repos/${repo}/git/commits`,
+        commitPayload,
+        "github_commit_create_failed",
+        [],
+      );
+      const commitData = (await commitRes.json()) as { sha?: unknown; html_url?: unknown };
+      if (typeof commitData.sha !== "string") {
+        throw new FailClosed(502, "github_commit_create_failed", "GitHub commit create returned malformed SHA");
+      }
+      pushed.push({
+        commitSha: commitData.sha,
+        treeSha: treeData.sha,
+        parentSha: prevSha,
+        message: c.message,
+        htmlUrl:
+          typeof commitData.html_url === "string"
+            ? commitData.html_url
+            : `https://github.com/${repo}/commit/${commitData.sha}`,
+      });
+      prevSha = commitData.sha;
+      prevTree = treeData.sha;
+    }
+
+    await this.finalizeBranchRef(repo, input.branch, prevSha, createdBranch);
+    return {
+      branch: input.branch,
+      createdBranch,
+      baseSha,
+      headSha: prevSha,
+      commits: pushed,
+    };
+  }
+
+  async proxyGitSmartHttp(
+    repo: string,
+    req: {
+      service: "git-upload-pack" | "git-receive-pack";
+      endpoint: "info/refs" | "git-upload-pack" | "git-receive-pack";
+      method: "GET" | "POST";
+      body?: Uint8Array;
+      contentType?: string;
+      accept?: string;
+    },
+  ): Promise<{
+    status: number;
+    contentType: string;
+    body: Uint8Array;
+    identity: GitHubCredentialIdentity;
+  }> {
+    validateRepoName(repo);
+    const targetUrl =
+      req.endpoint === "info/refs"
+        ? `https://github.com/${repo}.git/info/refs?service=${encodeURIComponent(req.service)}`
+        : `https://github.com/${repo}.git/${req.endpoint}`;
+
+    let lastStatus = 0;
+    let sawRateLimit = false;
+    for (const leg of this.orderedLegs()) {
+      const identity = identityForLeg(leg);
+      const token = await this.legToken(leg, true);
+      if (typeof token !== "string") {
+        lastStatus = token.refusalStatus;
+        if (token.refusalStatus === 429) sawRateLimit = true;
+        continue;
+      }
+      const headers = new Headers();
+      headers.set("authorization", `Basic ${btoa(`x-access-token:${token}`)}`);
+      headers.set("user-agent", "git/2.45.0");
+      if (req.accept) headers.set("accept", req.accept);
+      if (req.contentType) headers.set("content-type", req.contentType);
+
+      const res = await this.fetchFn(targetUrl, {
+        method: req.method,
+        headers,
+        body: req.method === "POST" && req.body ? (req.body as unknown as BodyInit) : undefined,
+      });
+      if (res.status === 429) {
+        sawRateLimit = true;
+        lastStatus = res.status;
+        this.recordCooldown(leg.legKey, res.headers);
+        continue;
+      }
+      const bodyBytes = new Uint8Array(await res.arrayBuffer());
+      const contentType = res.headers.get("content-type") ?? "application/octet-stream";
+      if (res.status === 401 || res.status === 403) {
+        // Never leak upstream auth headers or token values.
+        const msg =
+          res.status === 401
+            ? "GitHub Smart HTTP rejected credentials"
+            : "GitHub Smart HTTP denied access for this repository";
+        throw new FailClosed(res.status, "github_git_http_denied", msg);
+      }
+      return {
+        status: res.status,
+        contentType,
+        body: bodyBytes,
+        identity,
+      };
+    }
+
+    if (sawRateLimit) {
+      throw new FailClosed(429, "github_rate_limited", `all GitHub credential legs rate-limited (last HTTP ${lastStatus})`);
+    }
+    throw new FailClosed(503, "github_unavailable", `no GitHub credential leg available (last HTTP ${lastStatus})`);
   }
 
   async deleteBranch(repo: string, branch: string): Promise<{ ref: string; deleted: true }> {
