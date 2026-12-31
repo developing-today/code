@@ -599,3 +599,55 @@ test("dynamic OIDC grants: org wildcard, workflow, ref, read/write modes, and re
   assert.equal(await deleteDynamicOidcGrant(store, "devtoday-org-read"), true);
   assert.deepEqual(await loadDynamicOidcGrants(store), []);
 });
+
+test("OIDC MCP grant oracle: mode=mcp allows empty names with tools/scopes, derives scopes, and matches workflow claims", async () => {
+  const { deriveScopesFromTools, matchesDynamicOidcGrantForMcp, parseDynamicOidcGrant } = await import(
+    "../src/secrets-door.ts"
+  );
+  const grant = parseDynamicOidcGrant({
+    id: "devtoday-ci-mcp",
+    repo: "developing-today/*",
+    workflow: "ci.yml",
+    ref: "refs/heads/*",
+    events: ["push", "workflow_dispatch"],
+    mode: "mcp",
+    tools: ["fleet.repo.git.push", "fleet.repo.patch.apply", "cf.zones.list"],
+  });
+  assert.equal(grant.mode, "mcp");
+  assert.deepEqual(grant.names, []);
+  const derived = deriveScopesFromTools(grant.tools ?? []);
+  assert.equal(derived.includes("fleet:pr:write"), true);
+  assert.equal(derived.includes("cf:read"), true);
+
+  assert.equal(
+    matchesDynamicOidcGrantForMcp(grant, {
+      repository: "developing-today/code",
+      workflow_ref: "developing-today/code/.github/workflows/ci.yml@refs/heads/feat/x",
+      ref: "refs/heads/feat/x",
+      event_name: "push",
+    }),
+    true,
+  );
+  assert.equal(
+    matchesDynamicOidcGrantForMcp(grant, {
+      repository: "other-org/code",
+      workflow_ref: "other-org/code/.github/workflows/ci.yml@refs/heads/main",
+      ref: "refs/heads/main",
+      event_name: "push",
+    }),
+    false,
+  );
+  assert.throws(
+    () =>
+      parseDynamicOidcGrant({
+        id: "empty-mcp",
+        repo: "developing-today/code",
+        workflow: "ci.yml",
+        ref: "refs/heads/main",
+        events: ["push"],
+        mode: "mcp",
+      }),
+    /mcp grants require at least one tool or scope/,
+  );
+});
+
