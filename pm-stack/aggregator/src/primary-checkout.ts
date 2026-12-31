@@ -15,6 +15,9 @@
 // belongs to the session launcher, which does not live in this
 // repo; see #9849.)
 
+import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
+
 export interface PrimaryCheckoutStatus {
   /** Current branch, or null when HEAD is detached or unparseable. */
   branch: string | null;
@@ -63,7 +66,10 @@ const MAX_NAMED_PATHS = 5;
  * Anything else is the deploy-blocking condition, and the detail
  * names the dirt so the incident is actionable without a login.
  */
-export function assessPrimaryCheckout(status: PrimaryCheckoutStatus): PrimaryCheckoutVerdict {
+export function assessPrimaryCheckout(
+  status: PrimaryCheckoutStatus,
+  mainWorktrees: string[] = [],
+): PrimaryCheckoutVerdict {
   const problems: string[] = [];
   if (status.branch !== "main") {
     problems.push(status.branch === null ? "HEAD is detached (not on main)" : `on branch ${status.branch}, not main`);
@@ -73,6 +79,9 @@ export function assessPrimaryCheckout(status: PrimaryCheckoutStatus): PrimaryChe
     const more =
       status.dirtyPaths.length > MAX_NAMED_PATHS ? `, +${status.dirtyPaths.length - MAX_NAMED_PATHS} more` : "";
     problems.push(`${status.dirtyPaths.length} uncommitted path(s): ${named}${more}`);
+  }
+  if (mainWorktrees.length > 0) {
+    problems.push(`main branch held by linked worktree(s): ${mainWorktrees.join(", ")}`);
   }
   if (problems.length === 0) {
     return { state: "up", detail: "primary checkout on clean main" };
@@ -85,6 +94,43 @@ export function assessPrimaryCheckout(status: PrimaryCheckoutStatus): PrimaryChe
  * cannot be read as a git checkout at all is also a down: from the
  * deploy pipeline's side it blocks in exactly the same way.
  */
+function canonicalPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/** Return linked worktrees (excluding the primary itself) that hold local `main`. */
+export function parseMainWorktreePaths(output: string, primaryDir: string): string[] {
+  const primaryPath = canonicalPath(primaryDir);
+  const paths: string[] = [];
+  let worktreePath: string | undefined;
+  let branch: string | undefined;
+
+  const flush = () => {
+    if (worktreePath && branch === "refs/heads/main" && canonicalPath(worktreePath) !== primaryPath) {
+      paths.push(worktreePath);
+    }
+    worktreePath = undefined;
+    branch = undefined;
+  };
+
+  for (const field of output.split("\0")) {
+    if (field === "") {
+      flush();
+    } else if (field.startsWith("worktree ")) {
+      flush();
+      worktreePath = field.slice("worktree ".length);
+    } else if (field.startsWith("branch ")) {
+      branch = field.slice("branch ".length);
+    }
+  }
+  flush();
+  return paths;
+}
+
 export function checkPrimaryCheckout(dir: string): PrimaryCheckoutVerdict {
   let output: string;
   try {
@@ -106,5 +152,17 @@ export function checkPrimaryCheckout(dir: string): PrimaryCheckoutVerdict {
       detail: `primary checkout blocked: git status could not run in ${dir} (${err instanceof Error ? err.message : String(err)})`,
     };
   }
-  return assessPrimaryCheckout(parseGitStatusPorcelain(output));
+  const worktrees = Bun.spawnSync(["git", "-C", dir, "worktree", "list", "--porcelain", "-z"], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (!worktrees.success) {
+    const stderr = new TextDecoder().decode(worktrees.stderr).trim().split("\n")[0] ?? "";
+    return {
+      state: "down",
+      detail: `primary checkout blocked: git worktree list failed in ${dir} (${stderr || "unknown error"})`,
+    };
+  }
+  const heldMainWorktrees = parseMainWorktreePaths(new TextDecoder().decode(worktrees.stdout), dir);
+  return assessPrimaryCheckout(parseGitStatusPorcelain(output), heldMainWorktrees);
 }

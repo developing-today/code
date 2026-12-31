@@ -77,7 +77,15 @@ describe("checkPrimaryCheckout against a scratch checkout", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  test("clean main reads up; a dirtied file reads down naming it; a lane branch reads down naming it", () => {
+  test("clean main reads up; a held-main worktree raises a named alert; dirt and off-main still fail", () => {
+    expect(checkPrimaryCheckout(dir).state).toBe("up");
+
+    const heldMain = `${dir}-held-main-worktree`;
+    git("worktree", "add", "--force", heldMain, "main");
+    const mainHeld = checkPrimaryCheckout(dir);
+    expect(mainHeld.state).toBe("down");
+    expect(mainHeld.detail).toContain(heldMain);
+    git("worktree", "remove", heldMain);
     expect(checkPrimaryCheckout(dir).state).toBe("up");
 
     writeFileSync(join(dir, "tracked.txt"), "one\ntwo\n");
