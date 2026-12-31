@@ -54,7 +54,7 @@ proptest! {
         prop_assert_eq!(front.in_flight(), 1);
 
         let completion = front.complete(&key, Fetched::Found { value, ttl_ms }, 100);
-        prop_assert_eq!(completion.answer, Answer::Found(value));
+        prop_assert_eq!(&completion.answer, &Answer::Found(value));
         prop_assert!(is_current(&completion.answer));
         prop_assert_eq!(completion.waiters, waiters);
         prop_assert_eq!(front.in_flight(), 0);
@@ -88,24 +88,26 @@ proptest! {
         if due < ttl_ms {
             prop_assert_eq!(front.lookup(&key, due), Lookup::Fetch { serve: Some(value) });
             let wait_res = front.lookup(&key, due);
-            prop_assert!(matches!(
+            let wait_serves_value = matches!(
                 wait_res,
                 Lookup::Wait {
                     serve: Some(v),
                     ..
                 } if v == value
-            ));
+            );
+            prop_assert!(wait_serves_value);
 
             // Outage while still within lease yields Offline(WithinLease) and is_current == true.
             let in_lease = front.complete(&key, Fetched::Unavailable, due);
             prop_assert!(is_current(&in_lease.answer));
-            prop_assert!(matches!(
+            let in_lease_within_lease = matches!(
                 in_lease.answer,
                 Answer::Offline(OfflineAnswer {
                     value: v,
                     staleness: Staleness::WithinLease { .. }
                 }) if v == value
-            ));
+            );
+            prop_assert!(in_lease_within_lease);
         }
 
         // Outage at or after expiry yields Offline(Stale) and is_current == false.
@@ -135,7 +137,7 @@ proptest! {
 
         let _ = front.lookup(&key, 0);
         let done = front.complete(&key, Fetched::NotFound { ttl_ms }, 0);
-        prop_assert_eq!(done.answer, Answer::NotFound);
+        prop_assert_eq!(&done.answer, &Answer::NotFound);
         prop_assert!(is_current(&done.answer));
         prop_assert_eq!(front.bindings(), 0);
 
@@ -196,7 +198,7 @@ proptest! {
         let key = name_key(&raw_name);
         prop_assert_eq!(front.lookup(&key, now), Lookup::Fetch { serve: None });
         let done = front.complete(&key, Fetched::Unavailable, now);
-        prop_assert_eq!(done.answer, Answer::Unknown);
+        prop_assert_eq!(&done.answer, &Answer::Unknown);
         prop_assert!(!is_current(&done.answer));
         prop_assert_eq!(front.bindings(), 0);
         prop_assert_eq!(front.in_flight(), 0);

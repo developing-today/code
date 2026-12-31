@@ -18,16 +18,14 @@ fn ascii_word() -> impl Strategy<Value = String> {
 }
 
 fn entry_set(max_len: usize) -> impl Strategy<Value = BTreeSet<[u8; 32]>> {
-    proptest::collection::btree_set(
-        any::<u8>().prop_map(|b| {
-            let mut h = [0u8; 32];
-            h[0] = b;
-            h[15] = b.wrapping_mul(73);
-            h[31] = b ^ 0xA5;
-            h
-        }),
-        0..=max_len,
-    )
+    // Entries are full 256-bit hashes, as in production. Deriving them
+    // from a single byte (h[15] = b * 73, h[31] = b ^ 0xA5) makes XOR
+    // fingerprint collisions systematic -- e.g. {68, 80} and {64, 84}
+    // have equal count and XOR -- which violates the documented RBSR
+    // assumption in pio.rs that differing ranges do not collide
+    // ("the reported difference is the true symmetric difference
+    // whenever fingerprints do not collide").
+    proptest::collection::btree_set(any::<[u8; 32]>(), 0..=max_len)
 }
 
 proptest! {

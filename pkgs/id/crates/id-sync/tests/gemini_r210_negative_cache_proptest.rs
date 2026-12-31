@@ -72,12 +72,19 @@ proptest! {
         let mut cache = NegativeResolutionCache::new();
         cache.insert(key, now, ttl);
 
-        // expires_at saturates to u64::MAX, so strictly less than u64::MAX stays live.
-        if now < u64::MAX {
+        // Production computes `expires_at = now.saturating_add(ttl)`
+        // (negative_cache.rs insert) and `contains` is live iff
+        // `now < expires_at`. Saturation to u64::MAX only happens when
+        // ttl > offset; a short ttl near u64::MAX still expires at
+        // now + ttl, well before u64::MAX - 1. Either way the expiry
+        // never wraps below `now`.
+        let expires_at = now.saturating_add(ttl);
+        prop_assert!(expires_at >= now);
+        if now < expires_at {
             prop_assert!(cache.contains(&key, now));
-            prop_assert!(cache.contains(&key, u64::MAX - 1));
+            prop_assert!(cache.contains(&key, expires_at - 1));
         }
-        prop_assert!(!cache.contains(&key, u64::MAX));
+        prop_assert!(!cache.contains(&key, expires_at));
     }
 
     #[test]

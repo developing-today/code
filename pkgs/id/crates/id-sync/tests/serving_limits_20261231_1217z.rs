@@ -171,7 +171,8 @@ fn serving_gate_protects_rate_slots_on_aggregate_refusal_and_prunes_windows()
         0,
         &share_limits,
         1_000,
-    )?;
+    )
+    .map_err(|refusal| format!("serve_fetch refused: {refusal:?}"))?;
     assert_eq!(page_a.objects, 2);
     assert_eq!(page_a.bytes, 200);
     assert_eq!(gate.owner_remaining_budget("owner-1", 1_000), (1, 100));
@@ -203,7 +204,8 @@ fn serving_gate_protects_rate_slots_on_aggregate_refusal_and_prunes_windows()
         0,
         &share_limits,
         1_200,
-    )?;
+    )
+    .map_err(|refusal| format!("serve_fetch refused: {refusal:?}"))?;
     assert_eq!(page_a2.objects, 1);
     assert_eq!(
         gate.remaining_requests("share-a", "reader-1", &share_limits, 1_200),
@@ -229,8 +231,10 @@ fn serving_gate_protects_rate_slots_on_aggregate_refusal_and_prunes_windows()
         other => return Err(format!("expected RateLimited, got {other:?}").into()),
     }
 
-    gate.begin_owner_fetch("owner-1")?;
-    gate.begin_owner_fetch("owner-1")?;
+    gate.begin_owner_fetch("owner-1")
+        .map_err(|refusal| format!("begin_owner_fetch refused: {refusal:?}"))?;
+    gate.begin_owner_fetch("owner-1")
+        .map_err(|refusal| format!("begin_owner_fetch refused: {refusal:?}"))?;
     assert_eq!(gate.owner_in_flight_count("owner-1"), 2);
     assert_eq!(
         gate.begin_owner_fetch("owner-1"),
