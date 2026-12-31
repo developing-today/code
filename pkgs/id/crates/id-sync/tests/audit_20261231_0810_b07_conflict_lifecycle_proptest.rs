@@ -61,9 +61,14 @@ proptest! {
         prop_assert_eq!(decoded.parents, canonical_parents);
         prop_assert_eq!(decoded.body, body);
 
-        // Truncating any non-empty encoded header fails to decode.
-        if !encoded.is_empty() {
-            prop_assert!(VersionHeader::decode(&encoded[..encoded.len() - 1]).is_none());
+        // The body is the unprefixed tail: truncating it shortens the body,
+        // while truncating an empty-body header cuts a fixed field/parent.
+        let truncated = VersionHeader::decode(&encoded[..encoded.len() - 1]);
+        if body.is_empty() {
+            prop_assert!(truncated.is_none());
+        } else {
+            let truncated = truncated.expect("truncated body still decodes");
+            prop_assert_eq!(truncated.body, body[..body.len() - 1].to_vec());
         }
     }
 
