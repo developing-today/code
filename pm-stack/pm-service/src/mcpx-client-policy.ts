@@ -3,6 +3,8 @@
  * Caller must supply the authoritative, server-owned tool catalog; neither
  * OAuth clients nor stored policy can invent upstream tools or parameters.
  */
+import { MAX_AUTHZ_SCOPES } from "../../../pkgs/hosted-primitives/src/authz.ts";
+
 export type Scalar = null | boolean | number | string;
 export type JsonValue = Scalar | JsonValue[] | { [key: string]: JsonValue };
 export interface CatalogTool {
@@ -31,7 +33,7 @@ export type Routed =
   | { ok: false; reason: "not_allowed" | "invalid_arguments" };
 
 export const MCPX_POLICY_LIMITS = {
-  maxScopes: 64,
+  maxScopes: MAX_AUTHZ_SCOPES,
   maxAliases: 256,
   maxParams: 48,
   maxScalarLength: 16384,

@@ -31,7 +31,7 @@ function deriveNamespacesFromScopes(scopes: readonly string[]): string[] {
     if (s.startsWith("fleet:")) ns.add("fleet");
     else if (s.startsWith("launchpad:")) ns.add("launchpad");
     else if (s.startsWith("id:")) ns.add("id");
-    else if (s.startsWith("git:replica:")) ns.add("git_replica");
+    else if (s.startsWith("git:replica:")) ns.add("git.replica");
     else if (s.startsWith("atlas:")) ns.add("atlas");
     else if (s.startsWith("cf:")) ns.add("cf");
     else if (s.startsWith("turso:")) ns.add("turso");
@@ -125,8 +125,15 @@ export async function handleOidcExchange(
 
   let verified: {
     ok?: boolean;
+    issuer?: string;
+    sub?: string;
     repository?: string;
+    workflow_ref?: string;
+    ref?: string;
+    event_name?: string;
     run_id?: string;
+    actor?: string;
+    oidc_claims?: Record<string, unknown>;
     grant_ids?: string[];
     scopes?: string[];
     tools?: string[];
@@ -149,6 +156,28 @@ export async function handleOidcExchange(
   const namespaces = deriveNamespacesFromScopes(scopes);
   const nowSec = Math.floor(Date.now() / 1000);
 
+  const oidcIssuer =
+    typeof verified.issuer === "string" && verified.issuer.trim()
+      ? verified.issuer.trim()
+      : "https://token.actions.githubusercontent.com";
+
+  // Preserve all verified claims verbatim; fall back to top-level fields if an older upstream omitted oidc_claims.
+  const rawClaims: Record<string, unknown> =
+    verified.oidc_claims && typeof verified.oidc_claims === "object" && !Array.isArray(verified.oidc_claims)
+      ? { ...verified.oidc_claims }
+      : {};
+  if (typeof verified.sub === "string" && rawClaims.sub === undefined) rawClaims.sub = verified.sub;
+  if (repository && rawClaims.repository === undefined) rawClaims.repository = repository;
+  if (typeof verified.workflow_ref === "string" && rawClaims.workflow_ref === undefined) rawClaims.workflow_ref = verified.workflow_ref;
+  if (typeof verified.ref === "string" && rawClaims.ref === undefined) rawClaims.ref = verified.ref;
+  if (typeof verified.event_name === "string" && rawClaims.event_name === undefined) rawClaims.event_name = verified.event_name;
+  if (typeof verified.run_id === "string" && rawClaims.run_id === undefined) rawClaims.run_id = verified.run_id;
+  if (typeof verified.actor === "string" && rawClaims.actor === undefined) rawClaims.actor = verified.actor;
+  if (rawClaims.iss === undefined) rawClaims.iss = oidcIssuer;
+  const oidcClaims = Object.freeze(rawClaims);
+
+  const strClaim = (k: string): string => (typeof oidcClaims[k] === "string" ? (oidcClaims[k] as string) : "");
+
   const accessToken = randomToken(32);
   const tokenHash = await sha256Hex(accessToken);
   const record: TokenRecord = {
@@ -165,6 +194,8 @@ export async function handleOidcExchange(
     expires_at: nowSec + OIDC_ACCESS_TOKEN_TTL_S,
     token_ttl_s: OIDC_ACCESS_TOKEN_TTL_S,
     enrollment_method: "gha-oidc",
+    oidc_issuer: oidcIssuer,
+    oidc_claims: oidcClaims,
     ...(namespaces.length > 0 ? { namespace_grants: namespaces } : {}),
     ...(namespaces.includes("launchpad") ? { launchpad_owner_grant: true as const } : {}),
     ...(namespaces.includes("id") ? { id_owner_grant: true as const } : {}),
@@ -186,6 +217,14 @@ export async function handleOidcExchange(
       grant_ids: Array.isArray(verified.grant_ids) ? verified.grant_ids : [],
       mcp_url: RESOURCE,
       git_url: repository ? `https://mcpx.security.cab/git/${repository}.git` : null,
+      oidc_issuer: oidcIssuer,
+      oidc_claims: oidcClaims,
+      repository,
+      ref: strClaim("head_ref") || strClaim("ref"),
+      workflow: strClaim("workflow") || strClaim("workflow_ref"),
+      actor: strClaim("actor"),
+      run_id: strClaim("run_id"),
+      sha: strClaim("sha"),
     },
     200,
   );

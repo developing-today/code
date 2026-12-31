@@ -209,6 +209,67 @@ def advances(before, code, name):
     return True
 
 
+def generate_sbom(signed, web, code, name, sha, out_path):
+    """Generate a CycloneDX 1.5 SBOM for the signed APK (syft if available, else manifest SBOM)."""
+    import shutil
+    syft = shutil.which("syft")
+    if syft:
+        subprocess.run([syft, f"file:{signed}", "-o", f"cyclonedx-json={out_path}"], check=True)
+        return out_path
+    sbom = {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.5",
+        "version": 1,
+        "metadata": {
+            "component": {
+                "type": "application",
+                "name": PACKAGE,
+                "version": name,
+                "properties": [
+                    {"name": "android:versionCode", "value": str(code)},
+                    {"name": "vcs:commit", "value": sha},
+                    {"name": "sbom:generator", "value": "publish.py-manifest-fallback"},
+                ],
+                "hashes": [{"alg": "SHA-256", "content": digest(signed)}],
+            }
+        },
+        "components": [
+            {
+                "type": "file",
+                "bom-ref": signed.name,
+                "name": signed.name,
+                "version": name,
+                "hashes": [{"alg": "SHA-256", "content": digest(signed)}],
+            },
+            {
+                "type": "library",
+                "bom-ref": web.name,
+                "name": web.name,
+                "version": name,
+                "hashes": [{"alg": "SHA-256", "content": digest(web)}],
+            },
+        ],
+    }
+    out_path.write_text(json.dumps(sbom, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return out_path
+
+
+def generate_receipt(signed, web, sbom, code, name, sha, out_path):
+    """Emit a deterministic provenance receipt binding the signed APK, web bundle, and SBOM."""
+    receipt = {
+        "schema": "id.launchpad.apk.receipt/v1",
+        "package": PACKAGE,
+        "versionCode": code,
+        "versionName": name,
+        "commit": sha,
+        "apk": {"name": signed.name, "sha256": digest(signed), "size": signed.stat().st_size},
+        "web": {"name": web.name, "sha256": digest(web), "size": web.stat().st_size},
+        "sbom": {"name": sbom.name, "sha256": digest(sbom), "format": "cyclonedx-json"},
+    }
+    out_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return out_path
+
+
 def prepare(work, code, name, sha):
     unsigned = work / "release-unsigned.apk"
     aapt = Path(os.environ["ANDROID_BUILD_TOOLS"]) / "aapt"
@@ -220,14 +281,18 @@ def prepare(work, code, name, sha):
     size = signed.stat().st_size
     require(0 < size <= LIMITS["release-unsigned.apk"], "Signed APK size out of range")
     web = (work / "id-launchpad-web.tar.gz").rename(work / f"ID-Launchpad-web-{name}.tar.gz")
+    sbom = generate_sbom(signed, web, code, name, sha, work / f"ID-Launchpad-{name}.apk.cdx.json")
+    receipt = generate_receipt(signed, web, sbom, code, name, sha, work / f"ID-Launchpad-{name}.receipt.json")
     meta = work / "latest.json"
     meta.write_text(json.dumps({
         "schema": 1, "package": PACKAGE, "versionCode": code, "versionName": name,
         "commit": sha, "sha256": digest(signed), "size": size,
+        "sbom": sbom.name, "sbomSha256": digest(sbom),
+        "receipt": receipt.name, "receiptSha256": digest(receipt),
     }, indent=2) + "\n")
     checks = work / "SHA256SUMS"
-    checks.write_text("".join(f"{digest(p)}  {p.name}\n" for p in [signed, web, meta]))
-    return [signed, web, checks, meta]
+    checks.write_text("".join(f"{digest(p)}  {p.name}\n" for p in [signed, web, sbom, receipt, meta]))
+    return [signed, web, sbom, receipt, checks, meta]
 
 
 def missing_assets(info, files):

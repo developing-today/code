@@ -46,6 +46,7 @@ import type { AuthDeps, CallerContext } from "./auth.ts";
 import { fetchJwksDefault, validateRpToken } from "./jwt.ts";
 import { readJsonBody } from "./body.ts";
 import { FailClosed } from "./errors.ts";
+import { deriveScopesFromToolPatterns, freezeOidcClaims } from "../../../hosted-primitives/src/authz.ts";
 
 /** This door's id in service-token route scopes (src/tenancy.ts). */
 export const SECRETS_DOOR_ID = "secrets";
@@ -637,12 +638,26 @@ export async function handleActionsSecretsLookup(req: Request, deps: AuthDeps): 
     throw new FailClosed(403, "actions_identity_denied", "the GitHub Actions job is outside the secrets door policy");
   }
   const url = new URL(req.url);
-  const names = [...new Set(url.searchParams.getAll("name"))];
-  if (
-    names.length === 0 ||
-    names.some((n) => !allowedNames.has(n)) ||
-    [...url.searchParams.keys()].some((k) => k !== "name")
-  ) {
+  const requestedNames: string[] = [];
+  for (const [k, v] of url.searchParams.entries()) {
+    if (k === "name") {
+      const trimmed = v.trim();
+      if (trimmed) requestedNames.push(trimmed);
+    } else if (k === "names") {
+      for (const part of v.split(",")) {
+        const trimmed = part.trim();
+        if (trimmed) requestedNames.push(trimmed);
+      }
+    } else {
+      throw new FailClosed(
+        403,
+        "secret_name_denied",
+        "this GitHub Actions identity may read only its granted secret names",
+      );
+    }
+  }
+  const names = [...new Set(requestedNames)];
+  if (names.length === 0 || names.some((n) => !allowedNames.has(n))) {
     throw new FailClosed(
       403,
       "secret_name_denied",
@@ -864,79 +879,11 @@ export function matchesDynamicOidcGrantForMcp(
 
 /**
  * Derive canonical MCPX scopes from granted tool names/patterns when a grant omits
- * explicit `scopes`.
+ * explicit `scopes`. Delegates to the shared canonical AuthZ contract so all 29
+ * MCPX scopes (including all 15 `fleet:*` scopes) stay in parity.
  */
 export function deriveScopesFromTools(tools: readonly string[]): string[] {
-  const scopes = new Set<string>();
-  for (const raw of tools) {
-    const t = raw.trim();
-    if (!t) continue;
-    if (
-      t === "fleet.repo.git.push" ||
-      t === "fleet.repo.commit.create" ||
-      t === "fleet.repo.commits.push" ||
-      t === "fleet.repo.patch.apply" ||
-      t === "fleet.repo.file.put" ||
-      t.startsWith("fleet.repo.branch.") ||
-      t === "fleet.pr.create" ||
-      t === "fleet.pr.update" ||
-      t === "fleet.pr.comment" ||
-      t === "fleet.pr.review"
-    ) {
-      scopes.add("fleet:pr:write");
-    } else if (t === "fleet.pr.merge") {
-      scopes.add("fleet:pr:merge");
-    } else if (t.startsWith("fleet.issue.")) {
-      scopes.add("fleet:issue:write");
-    } else if (t.startsWith("fleet.queue.")) {
-      scopes.add("fleet:queue");
-    } else if (t.startsWith("fleet.test.") || t.startsWith("fleet.workflow.")) {
-      scopes.add("fleet:test");
-    } else if (t === "fleet.secrets.sync") {
-      scopes.add("fleet:secrets:write");
-    } else if (t.startsWith("fleet.oidc.grants.")) {
-      scopes.add("fleet:oidc:admin");
-    } else if (t === "fleet.*" || t === "*") {
-      scopes.add("fleet:read");
-      scopes.add("fleet:pr:write");
-      scopes.add("fleet:issue:write");
-      scopes.add("fleet:queue");
-      scopes.add("fleet:test");
-      scopes.add("fleet:secrets:write");
-      scopes.add("fleet:oidc:admin");
-      if (t === "*") {
-        scopes.add("git:replica:read");
-        scopes.add("atlas:read");
-        scopes.add("cf:read");
-        scopes.add("cf:write");
-        scopes.add("turso:read");
-        scopes.add("turso:write");
-        scopes.add("launchpad:read");
-        scopes.add("id:read");
-      }
-    } else if (t.startsWith("fleet.")) {
-      scopes.add("fleet:read");
-    } else if (t.startsWith("git.replica.")) {
-      scopes.add("git:replica:read");
-    } else if (t.startsWith("atlas.")) {
-      scopes.add("atlas:read");
-    } else if (t.startsWith("cf.")) {
-      scopes.add("cf:read");
-      if (t === "cf.*" || /(create|update|delete|put|set|purge|deploy|write)/i.test(t)) {
-        scopes.add("cf:write");
-      }
-    } else if (t.startsWith("turso.")) {
-      scopes.add("turso:read");
-      if (t === "turso.*" || /(create|update|delete|mint|write|rotate)/i.test(t)) {
-        scopes.add("turso:write");
-      }
-    } else if (t.startsWith("launchpad.")) {
-      scopes.add("launchpad:read");
-    } else if (t.startsWith("id.")) {
-      scopes.add("id:read");
-    }
-  }
-  return [...scopes];
+  return deriveScopesFromToolPatterns(tools);
 }
 
 function capabilityMatchesPattern(pattern: string, target: string): boolean {
@@ -1034,9 +981,11 @@ export async function handleOidcVerifyForMcp(
   }
 
   const repository = typeof p.repository === "string" ? p.repository : "";
+  const fullClaims = freezeOidcClaims(p) ?? {};
   return new Response(
     JSON.stringify({
       ok: true,
+      issuer: typeof p.iss === "string" && p.iss.trim() ? p.iss : ACTIONS_OIDC_ISSUER,
       sub: typeof p.sub === "string" ? p.sub : "",
       repository,
       workflow_ref: typeof p.workflow_ref === "string" ? p.workflow_ref : "",
@@ -1044,6 +993,7 @@ export async function handleOidcVerifyForMcp(
       event_name: typeof p.event_name === "string" ? p.event_name : "",
       run_id: typeof p.run_id === "string" ? p.run_id : "",
       actor: typeof p.actor === "string" ? p.actor : "",
+      oidc_claims: fullClaims,
       grant_ids: matching.map((g) => g.id),
       scopes: effectiveScopes,
       tools: effectiveTools,

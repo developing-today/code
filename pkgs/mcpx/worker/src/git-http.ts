@@ -11,7 +11,12 @@
 //   - Delegates strictly to `fleet-hosted` `/v1/git/<owner>/<repo>/...` with delegated caller
 //     headers (scopes, repos, capabilities) and never exposes upstream tokens.
 
-import { capabilityCovers, parseScopeSet } from "./filter";
+import {
+  evaluateMcpxAuthz,
+  extractTenantFromArgs,
+  principalFromManagedGrant,
+  principalFromTokenRecord,
+} from "./authz-adapter";
 import { resolveFleetUpstream, scrubSecrets, type FleetHostedEnv } from "./fleet-mcp";
 import { MANAGED_RESOURCE, type PmManagedAuthorityBinding } from "./managed-mcp";
 import { authenticateAccessToken, type OAuthEnv } from "./oauth";
@@ -69,11 +74,6 @@ function jsonError(status: number, error: string, message: string): Response {
   });
 }
 
-function repoAllowed(repo: string, allowed: readonly string[]): boolean {
-  if (allowed.length === 0) return true;
-  return allowed.includes("*") || allowed.includes(repo);
-}
-
 export async function handleGitHttpRequest(request: Request, env: GitHttpEnv): Promise<Response> {
   const url = new URL(request.url);
   const match = url.pathname.match(GIT_ROUTE_RE);
@@ -107,11 +107,16 @@ export async function handleGitHttpRequest(request: Request, env: GitHttpEnv): P
   let allowedRepos: string[];
   let capabilities: string[];
 
+  const requestedTenant = extractTenantFromArgs(
+    url.searchParams.has("tenant") ? { tenant: url.searchParams.get("tenant") ?? "" } : undefined,
+  );
+  const requiredScope = service === "git-receive-pack" ? "fleet:pr:write" : "fleet:read";
+  const targetTool = service === "git-receive-pack" ? "fleet.repo.git.push" : "fleet.repo.branches.list";
+
   if (token.startsWith("pmat_")) {
     if (!env.PM_MANAGED_AUTHORITY) {
       return jsonError(503, "managed_authority_unavailable", "PM managed authority is not configured");
     }
-    const targetTool = service === "git-receive-pack" ? "fleet.repo.git.push" : "fleet.repo.branches.list";
     const grant = await env.PM_MANAGED_AUTHORITY.authorize(token, MANAGED_RESOURCE, targetTool, { repo });
     if (!grant.ok) {
       if (grant.reason === "invalid_token") {
@@ -119,9 +124,32 @@ export async function handleGitHttpRequest(request: Request, env: GitHttpEnv): P
       }
       return jsonError(403, "forbidden_capability", `managed token denied for ${targetTool} on ${repo}: ${grant.reason}`);
     }
-    delegatedScopes = service === "git-receive-pack" ? ["fleet:pr:write"] : ["fleet:read"];
-    allowedRepos = [repo];
-    capabilities = service === "git-receive-pack" ? ["fleet.repo.git.push"] : ["fleet.repo.branches.list"];
+    const principal = principalFromManagedGrant(
+      {
+        clientId: grant.clientId,
+        tool: targetTool,
+        scopes: grant.scopes,
+        requiredScope,
+        capabilities: grant.capabilities,
+        repos: grant.repos,
+        tenant: grant.tenant,
+        expiresAt: grant.expiresAt,
+      },
+      { capabilitiesMode: "explicit" },
+    );
+    const decision = evaluateMcpxAuthz(principal, {
+      requiredScope,
+      capability: targetTool,
+      repo,
+      requireRepoAllowlist: true,
+      tenant: requestedTenant,
+    });
+    if (!decision.allowed) {
+      return jsonError(403, "forbidden_capability", `managed token denied for ${targetTool} on ${repo}: ${decision.reason}`);
+    }
+    delegatedScopes = [...principal.scopes];
+    allowedRepos = [...principal.repos];
+    capabilities = [...principal.capabilities];
   } else {
     // Synthesize a Bearer request so we reuse the standard OAuth access-token verifier.
     const synthHeaders = new Headers(request.headers);
@@ -133,27 +161,23 @@ export async function handleGitHttpRequest(request: Request, env: GitHttpEnv): P
       return jsonError(auth.status, auth.error, auth.reason);
     }
 
-    const scopes = parseScopeSet(auth.token.scope);
-    capabilities = Array.isArray(auth.token.capabilities) ? auth.token.capabilities : [];
-    allowedRepos = Array.isArray(auth.token.repos) ? auth.token.repos : [];
-
-    if (!repoAllowed(repo, allowedRepos)) {
-      return jsonError(403, "forbidden_capability", `token is not authorized for repository ${repo}`);
+    const principal = principalFromTokenRecord(auth.token, {
+      ownerVerified: true,
+      // Empty capabilities on write/push MUST deny; read-only upload-pack allows scope-implies-tools.
+      capabilitiesMode: service === "git-receive-pack" ? "explicit" : "scope-implies-tools",
+    });
+    const decision = evaluateMcpxAuthz(principal, {
+      requiredScope,
+      capability: service === "git-receive-pack" ? "fleet.repo.git.push" : undefined,
+      repo,
+      tenant: requestedTenant,
+    });
+    if (!decision.allowed) {
+      return jsonError(403, "forbidden_capability", `token denied for ${service} on ${repo}: ${decision.reason}`);
     }
-
-    if (service === "git-upload-pack") {
-      if (!scopes.has("fleet:read") && !scopes.has("fleet:*") && !scopes.has("*")) {
-        return jsonError(403, "forbidden_capability", "token lacks fleet:read scope for git-upload-pack");
-      }
-    } else {
-      if (!scopes.has("fleet:pr:write") && !scopes.has("fleet:*") && !scopes.has("*")) {
-        return jsonError(403, "forbidden_capability", "token lacks fleet:pr:write scope for git-receive-pack");
-      }
-      if (capabilities.length > 0 && !capabilities.some((cap) => capabilityCovers(cap, "fleet.repo.git.push"))) {
-        return jsonError(403, "forbidden_capability", "token lacks fleet.repo.git.push capability");
-      }
-    }
-    delegatedScopes = [...scopes].filter(Boolean);
+    delegatedScopes = [...principal.scopes];
+    allowedRepos = [...principal.repos];
+    capabilities = [...principal.capabilities];
   }
 
   const upstream = resolveFleetUpstream(env);

@@ -152,13 +152,17 @@ export class McpxClientRegistry {
   ) {}
   canManage(principal: ResolvedPrincipal): boolean {
     const o = this.owner;
+    if (!(o.issuer && o.providerSub && o.accountId && o.bindingId)) return false;
+    if (!principal.roles.includes("owner")) return false;
+    if (o.accountId !== principal.accountId || o.bindingId !== principal.bindingId) return false;
+    if (o.issuer === principal.issuer && o.providerSub === principal.providerSub) return true;
+    // Cloudflare Access is a distinct auth method and issuer from Google Sign-In.
+    // Honor an explicit verified linkedGoogleSub only when the owner pin is Google.
     return (
-      !!(o.issuer && o.providerSub && o.accountId && o.bindingId) &&
-      principal.roles.includes("owner") &&
-      o.issuer === principal.issuer &&
-      o.providerSub === principal.providerSub &&
-      o.accountId === principal.accountId &&
-      o.bindingId === principal.bindingId
+      principal.authMethod === "cf-access" &&
+      o.issuer === "https://accounts.google.com" &&
+      typeof principal.linkedGoogleSub === "string" &&
+      principal.linkedGoogleSub === o.providerSub
     );
   }
   private async all<T>(sql: string, ...values: (string | number | null)[]): Promise<T[]> {

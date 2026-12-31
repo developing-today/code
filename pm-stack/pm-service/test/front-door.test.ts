@@ -438,4 +438,21 @@ describe("surface C agent front door (H4 slice)", () => {
       ).ok,
     ).toBe(false);
   });
+
+  test("oracle: Surface C attaches canonical single-tenant scopes (never tenant:*) and rejects tenant:* claims", async () => {
+    const validToken = await mintAgentToken();
+    const res = await resolveAgentFrontDoor(validToken, "binding-1", agentFixture().deps);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.principal.scopes).toBeDefined();
+    expect([...res.principal.scopes!].sort()).toEqual(["pm:read", "pm:write", "tenant:binding-1"]);
+    expect(res.principal.scopes!.has("tenant:*")).toBe(false);
+
+    // Wildcard tenant:* claim or request tenant must fail closed.
+    const wildcardClaimToken = await mintAgentToken({ binding_id: "tenant:*", scope: "tenant:*" });
+    const f = agentFixture();
+    f.set({ ...f.metadata(), bindingId: "tenant:*", tenantId: "tenant:*" });
+    expect((await resolveAgentFrontDoor(wildcardClaimToken, "tenant:*", f.deps)).ok).toBe(false);
+    expect(f.audits).toEqual([]);
+  });
 });

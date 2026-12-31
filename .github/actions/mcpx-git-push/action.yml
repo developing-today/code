@@ -94,6 +94,10 @@ runs:
           echo "::add-mask::${TOKEN}"
         fi
 
+        if [ -z "${INPUT_BRANCH}" ] && [ -z "${INPUT_REFSPEC}" ]; then
+          INPUT_BRANCH="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-}}"
+        fi
+
         IDEM="${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-1}-${GITHUB_JOB:-job}-git-push-${INPUT_MODE}"
 
         case "${INPUT_MODE}" in

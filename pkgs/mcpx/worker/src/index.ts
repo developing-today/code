@@ -32,6 +32,7 @@
 // proxy/filter layer; every other query parameter passes through.
 
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { applyOidcArgDefaults, sanitizeAndInjectOidcClaims } from "../../../hosted-primitives/src/authz";
 import {
   authenticateAccessToken,
   authorizationServerMetadata,
@@ -43,11 +44,13 @@ import {
   mintBootstrapFromInput,
   protectedResourceMetadata,
   registerClient,
+  RESOURCE,
   revokeEndpoint,
   tokenEndpoint,
   type BootstrapMintInput,
   type BootstrapMintResult,
   type OAuthEnv,
+  type TokenRecord,
 } from "./oauth";
 
 export type { BootstrapMintInput, BootstrapMintResult };
@@ -83,11 +86,13 @@ import {
   type FleetHostedEnv,
   type McpToolSchema,
 } from "./fleet-mcp";
+import { evaluateMcpxAuthz, extractTenantFromArgs, principalFromTokenRecord } from "./authz-adapter";
 import { handleGitHttpRequest, isGitHttpPath } from "./git-http";
 import { handleOidcExchange } from "./oidc-exchange";
 import {
   GIT_REPLICA_SCOPES,
   GIT_REPLICA_TOOL_DEFINITIONS,
+  GIT_REPLICA_TOOL_REQUIRED_SCOPES,
   handleGitReplicaToolCall,
   isGitReplicaToolName,
   type GitReplicaEnv,
@@ -352,7 +357,7 @@ function filterAdapterSchemas(
     }));
 }
 
-async function dispatchOAuthAdapterCall(
+export async function dispatchOAuthAdapterCall(
   msg: JsonRpcMessage,
   toolName: string,
   requiredScopes: Readonly<Record<string, string>>,
@@ -369,23 +374,10 @@ async function dispatchOAuthAdapterCall(
   ownerVerified: boolean,
   scrub: (text: string) => string,
   nsLabel: string,
+  token?: TokenRecord,
+  toolDefinitions?: ReadonlyArray<AdapterToolDefinition>,
 ): Promise<{ status: number; message: JsonRpcMessage; extraHeaders: Record<string, string> }> {
   const reqScope = Object.hasOwn(requiredScopes, toolName) ? requiredScopes[toolName] : undefined;
-  const hasScope = reqScope !== undefined && tokenScopes.has(reqScope);
-  const capOk = capabilities.length === 0 || capabilities.some((cap) => capabilityCovers(cap, toolName));
-  if (!reqScope || !hasScope || !capOk) {
-    return {
-      status: 403,
-      extraHeaders: { "cache-control": "no-store" },
-      message: makeRpcError(
-        msg.id,
-        JSONRPC_FORBIDDEN_CODE,
-        `${nsLabel} access not granted`,
-        !reqScope || (hasScope && !capOk) ? "forbidden_capability" : "insufficient_scope",
-        403,
-      ),
-    };
-  }
   const rawArgs = msg.params?.["arguments"];
   if (rawArgs !== undefined && (rawArgs === null || typeof rawArgs !== "object" || Array.isArray(rawArgs))) {
     return {
@@ -394,10 +386,75 @@ async function dispatchOAuthAdapterCall(
       message: makeRpcError(msg.id, -32602, "params.arguments must be a JSON object", "invalid_args", 400),
     };
   }
-  const result = await handler(toolName, (rawArgs ?? {}) as Record<string, unknown>, env, {
+  const argsObj = (rawArgs ?? {}) as Record<string, unknown>;
+  const principal = principalFromTokenRecord(
+    token ?? {
+      client_id: clientId,
+      agent_id: clientId,
+      seat: clientId,
+      resource: RESOURCE,
+      scope: [...tokenScopes].join(" "),
+      repos: [],
+      installations: [],
+      capabilities: [...capabilities],
+      family_id: clientId,
+      issued_at: 0,
+      expires_at: Number.MAX_SAFE_INTEGER,
+    },
+    {
+      ownerVerified,
+      // Preserve backwards compatibility for legacy non-fleet tokens with empty capabilities: [].
+      capabilitiesMode: "scope-implies-tools",
+    },
+  );
+  if (!reqScope) {
+    return {
+      status: 403,
+      extraHeaders: { "cache-control": "no-store" },
+      message: makeRpcError(msg.id, JSONRPC_FORBIDDEN_CODE, `${nsLabel} access not granted`, "forbidden_capability", 403),
+    };
+  }
+  const sanitized = sanitizeAndInjectOidcClaims(argsObj, principal.verifiedClaims);
+  if (!sanitized.ok) {
+    return {
+      status: 403,
+      extraHeaders: { "cache-control": "no-store" },
+      message: makeRpcError(msg.id, JSONRPC_FORBIDDEN_CODE, sanitized.message, sanitized.error, 403),
+    };
+  }
+  const toolDef = toolDefinitions?.find((t) => t.name === toolName);
+  const schemaProps =
+    toolDef &&
+    toolDef.inputSchema &&
+    typeof toolDef.inputSchema["properties"] === "object" &&
+    toolDef.inputSchema["properties"] !== null &&
+    !Array.isArray(toolDef.inputSchema["properties"])
+      ? (toolDef.inputSchema["properties"] as Record<string, unknown>)
+      : undefined;
+  const allowedOidcDefaults = schemaProps
+    ? (["repo", "ref", "workflow", "actor"] as const).filter((k) => Object.hasOwn(schemaProps, k))
+    : [];
+  const effectiveArgs = applyOidcArgDefaults(sanitized.args, sanitized.oidcClaims, allowedOidcDefaults);
+  const decision = evaluateMcpxAuthz(principal, {
+    requiredScope: reqScope,
+    capability: toolName,
+    tenant: extractTenantFromArgs(effectiveArgs),
+  });
+  if (!decision.allowed) {
+    const errCode = decision.reason.startsWith("missing_scope:") ? "insufficient_scope" : "forbidden_capability";
+    return {
+      status: 403,
+      extraHeaders: { "cache-control": "no-store" },
+      message: makeRpcError(msg.id, JSONRPC_FORBIDDEN_CODE, `${nsLabel} access not granted`, errCode, 403),
+    };
+  }
+  const result = await handler(toolName, effectiveArgs, env, {
     clientId,
-    ownerVerified,
-    grantedScopes: tokenScopes,
+    ownerVerified: principal.ownerVerified,
+    grantedScopes: principal.scopes,
+    authMethod: principal.authMethod,
+    issuer: principal.issuer,
+    oidcClaims: sanitized.oidcClaims,
   });
   if (!result.ok) {
     const rpcCode =
@@ -710,9 +767,14 @@ export default {
       !anyTursoTarget
     ) {
       if (!hasBridge) {
-        return json({ error: "insufficient_scope", error_description: 'token lacks "mcpx" or "fleet:*" scope' }, 403, {
-          "cache-control": "no-store",
-        });
+        return json(
+          {
+            error: "insufficient_scope",
+            error_description: 'token lacks "mcpx" bridge scope or a canonical hosted namespace scope',
+          },
+          403,
+          { "cache-control": "no-store" },
+        );
       }
       if (bridgeCredsMissing(env)) {
         return json({ error: "bridge credentials are not configured" }, 500);
@@ -1048,6 +1110,8 @@ export default {
             auth.source === "oauth" || auth.source === "machine_bearer",
             scrub,
             "launchpad",
+            auth.token,
+            LAUNCHPAD_TOOL_DEFINITIONS,
           );
         }
         if (idNavToolTarget(msg)) {
@@ -1113,65 +1177,27 @@ export default {
             auth.source === "oauth" || auth.source === "machine_bearer",
             scrub,
             "id",
+            auth.token,
+            ID_TOOL_DEFINITIONS,
           );
         }
         if (gitReplicaToolTarget(msg)) {
           const toolName = typeof msg.params?.["name"] === "string" ? msg.params["name"].trim() : "";
-          const capOk =
-            auth.token.capabilities.length === 0 ||
-            auth.token.capabilities.some((cap) => capabilityCovers(cap, toolName));
-          if (!hasGitReplica || !capOk) {
-            return {
-              status: 403,
-              extraHeaders: { "cache-control": "no-store" },
-              message: makeRpcError(
-                msg.id,
-                JSONRPC_FORBIDDEN_CODE,
-                "git.replica access not granted",
-                hasGitReplica ? "forbidden_capability" : "insufficient_scope",
-                403,
-              ),
-            };
-          }
-          const rawArgs = msg.params?.["arguments"];
-          if (rawArgs !== undefined && (rawArgs === null || typeof rawArgs !== "object" || Array.isArray(rawArgs))) {
-            return {
-              status: 400,
-              extraHeaders: { "cache-control": "no-store" },
-              message: makeRpcError(msg.id, -32602, "params.arguments must be a JSON object", "invalid_args", 400),
-            };
-          }
-          const result = await handleGitReplicaToolCall(
+          return dispatchOAuthAdapterCall(
+            msg,
             toolName,
-            (rawArgs ?? {}) as Record<string, unknown>,
+            GIT_REPLICA_TOOL_REQUIRED_SCOPES,
+            handleGitReplicaToolCall,
             env,
-            {
-              clientId: auth.token.client_id,
-              ownerVerified: auth.source === "oauth" || auth.source === "machine_bearer",
-              grantedScopes: tokenScopes,
-            },
+            tokenScopes,
+            auth.token.capabilities,
+            auth.token.client_id,
+            auth.source === "oauth" || auth.source === "machine_bearer",
+            scrub,
+            "git.replica",
+            auth.token,
+            GIT_REPLICA_TOOL_DEFINITIONS,
           );
-          if (!result.ok) {
-            const rpcCode =
-              result.status === 400 ? -32602 : result.status === 403 ? JSONRPC_FORBIDDEN_CODE : JSONRPC_UNAVAILABLE_CODE;
-            return {
-              status: result.status,
-              extraHeaders: { "cache-control": "no-store" },
-              message: makeRpcError(msg.id, rpcCode, scrub(result.message), result.error, result.status),
-            };
-          }
-          return {
-            status: 200,
-            extraHeaders: { "cache-control": "no-store" },
-            message: {
-              jsonrpc: "2.0",
-              id: msg.id ?? null,
-              result: {
-                structuredContent: result.data,
-                content: [{ type: "text", text: JSON.stringify(result.data) }],
-              },
-            },
-          };
         }
         if (atlasToolTarget(msg)) {
           const toolName = typeof msg.params?.["name"] === "string" ? msg.params["name"].trim() : "";
@@ -1187,6 +1213,8 @@ export default {
             auth.source === "oauth" || auth.source === "machine_bearer",
             scrub,
             "atlas",
+            auth.token,
+            ATLAS_TOOL_DEFINITIONS,
           );
         }
         if (cfToolTarget(msg)) {
@@ -1203,6 +1231,8 @@ export default {
             auth.source === "oauth" || auth.source === "machine_bearer",
             scrub,
             "cf",
+            auth.token,
+            CF_TOOL_DEFINITIONS,
           );
         }
         if (tursoToolTarget(msg)) {
@@ -1219,6 +1249,8 @@ export default {
             auth.source === "oauth" || auth.source === "machine_bearer",
             scrub,
             "turso",
+            auth.token,
+            TURSO_TOOL_DEFINITIONS,
           );
         }
         if (messageTargetsFleet(msg)) {

@@ -117,6 +117,12 @@ else
   cp "$apk" "$work/new/pm-console.apk"
   digest="$(sha256sum "$work/new/pm-console.apk" | cut -d' ' -f1)"
   printf '%s  pm-console.apk\n' "$digest" >"$work/new/pm-console.apk.sha256"
+  sbom_src="$(dirname "$apk")/sboms/$(basename "$apk").cdx.json"
+  extra_assets=()
+  if [ -f "$sbom_src" ]; then
+    cp "$sbom_src" "$work/new/pm-console.apk.cdx.json"
+    extra_assets+=("$work/new/pm-console.apk.cdx.json")
+  fi
   python3 -c 'import json, os, sys, time
 name, code, commit, digest, certificate, path, out = sys.argv[1:8]
 json.dump(
@@ -140,7 +146,7 @@ open(out, "a").write("\n")' "$name" "$code" "$sha" "$digest" "$certificate" "$wo
 $made Signed by the certificate $certificate, the one the site lists, so it installs over earlier builds.
 
 The newest build is always at https://github.com/$repo/releases/download/$fixed/pm-console.apk" \
-    "$work/new/pm-console.apk" "$work/new/pm-console.apk.sha256" "$work/new/version.json"
+    "$work/new/pm-console.apk" "$work/new/pm-console.apk.sha256" "$work/new/version.json" "${extra_assets[@]}"
   echo "release.sh: released $numbered"
 fi
 
@@ -148,6 +154,10 @@ notes="The PM console as an Android app: always the newest build, now $name (ver
 
 Every build is also kept under its own release, pm-console-android-v<code>. This one: https://github.com/$repo/releases/tag/$numbered"
 
+fixed_extra=()
+if [ -f "$work/new/pm-console.apk.cdx.json" ]; then
+  fixed_extra+=("$work/new/pm-console.apk.cdx.json")
+fi
 if exists "$fixed"; then
   was="$(code_of "$fixed")"
   if [ "$was" -gt "$code" ]; then
@@ -156,7 +166,7 @@ if exists "$fixed"; then
   fi
   # The build first and its description last: someone reading in between
   # finds a description that does not match the file, and waits.
-  gh release upload "$fixed" --repo "$repo" --clobber "$work/new/pm-console.apk" "$work/new/pm-console.apk.sha256"
+  gh release upload "$fixed" --repo "$repo" --clobber "$work/new/pm-console.apk" "$work/new/pm-console.apk.sha256" "${fixed_extra[@]}"
   gh release upload "$fixed" --repo "$repo" --clobber "$work/new/version.json"
   gh release edit "$fixed" --repo "$repo" --draft=false --latest=false --title "PM console for Android" --notes "$notes"
   # The tag follows the build it now holds. If it cannot be moved the
@@ -166,7 +176,7 @@ if exists "$fixed"; then
 else
   gh release create "$fixed" --repo "$repo" --target "$sha" --latest=false \
     --title "PM console for Android" --notes "$notes" \
-    "$work/new/pm-console.apk" "$work/new/pm-console.apk.sha256" "$work/new/version.json"
+    "$work/new/pm-console.apk" "$work/new/pm-console.apk.sha256" "$work/new/version.json" "${fixed_extra[@]}"
 fi
 echo "release.sh: $fixed holds $name (code $code)"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then

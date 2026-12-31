@@ -277,3 +277,33 @@ test("first install refuses a live Worker, a different operation, or private cre
     assert.match(result.stderr,/Private mail release stopped/);
   }
 });
+
+test("only inactive provisioning can cross a complete, unrelated main advance", () => {
+  const base = "a".repeat(40), tip = "b".repeat(40);
+  const doc = {status:"modified",filename:"pkgs/id/book/operations/troubleshooting.md"};
+  const comparison = {status:"ahead",base_commit:{sha:base},merge_base_commit:{sha:base},
+    ahead_by:1,total_commits:1,commits:[{sha:tip}],files:[doc,
+      {status:"added",filename:"doc/living/spec-gen/track/example.md"},
+      {status:"modified",filename:"pkgs/id-explorer/src/vendored-cartridges.json"}]};
+  const script = fileURLToPath(new URL("../mail-private/install-revision.mjs",import.meta.url));
+  const permit = (change, operation = "provision-empty", revision = base) => {
+    const result = spawnSync(process.execPath,[script,tip],{
+      encoding:"utf8",timeout:10000,input:JSON.stringify({...comparison,...change}),
+      env:{OPERATION:operation,GITHUB_SHA:base,REVISION:revision},
+    });
+    assert.ok([0,1].includes(result.status));
+    return result.status === 0;
+  };
+  assert.equal(permit({},"provision-empty",tip),false);
+  assert.equal(permit({}),true);
+  for (const op of ["activate","forward-com","forward-today","suspend-readers","pause","bootstrap","plan"])
+    assert.equal(permit({},op),false);
+  for (const change of [{status:"diverged"},{merge_base_commit:{sha:tip}},{base_commit:{sha:tip}},
+    {total_commits:2},{ahead_by:2},{commits:[{sha:base}]},{files:[]},{files:Array(300).fill(doc)},
+    {files:[{...doc,status:"renamed"}]},{files:[{...doc,previous_filename:"pkgs/id-explorer/package.json"}]}])
+    assert.equal(permit(change),false);
+  for (const filename of [".github/workflows/id-mail-intake.yml","pkgs/id-explorer/package.json",
+    "pkgs/id-explorer/mail-private/release.mjs","pm-stack/console/edge/index.ts","doc/private.md",
+    "pkgs/id/apps/../private.md","pkgs/id/book/run.sh","pkgs/id-explorer/src/mail/worker.mjs"])
+    assert.equal(permit({files:[doc,{...doc,filename}]}),false);
+});

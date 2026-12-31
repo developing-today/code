@@ -494,6 +494,16 @@ def validate_catalog_metadata(
                 validate_store_asset_path(app_id, field, val, resolved_store_dir)
             elif field != "image":
                 validate_store_asset_path(app_id, field, val, resolved_store_dir)
+    for sha_field in ("sbomSha256", "buildSha256"):
+        val = meta.get(sha_field)
+        if val is not None and (not isinstance(val, str) or not re.fullmatch(r"[0-9a-f]{64}", val)):
+            raise ValueError(f"invalid {sha_field} for {app_id}: {val!r}")
+    pgid = meta.get("provenanceGraphId")
+    if pgid is not None and (not isinstance(pgid, str) or not re.fullmatch(r"content/raw-blake3-256\.[0-9a-f]{64}", pgid)):
+        raise ValueError(f"invalid provenanceGraphId for {app_id}: {pgid!r}")
+    att = meta.get("attestationDigest")
+    if att is not None and (not isinstance(att, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", att)):
+        raise ValueError(f"invalid attestationDigest for {app_id}: {att!r}")
 
 
 def run_support(id_root: Path) -> dict:

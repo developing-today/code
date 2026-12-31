@@ -11,6 +11,12 @@
  * next request), and an audit event carrying `jti` plus the owning
  * `account_id`/`binding_id` on every accepted request (§4.8).
  */
+import {
+  expandRoleScopes,
+  formatTenantScope,
+  isValidTenantId,
+  isWildcardTenantScope,
+} from "../../../pkgs/hosted-primitives/src/authz.ts";
 import { resolveFrontDoor, type FrontDoorDeps, type FrontDoorResult } from "./front-door.ts";
 
 export interface AgentCredentialMetadata {
@@ -43,6 +49,10 @@ export async function resolveAgentFrontDoor(
   deps: AgentFrontDoorDeps,
 ): Promise<FrontDoorResult> {
   try {
+    // Fail closed immediately on wildcard or malformed tenant IDs.
+    if (!isValidTenantId(tenantId) || tenantId === "*" || isWildcardTenantScope(tenantId)) {
+      return { ok: false, reason: "invalid_agent_credential" };
+    }
     // Read one clock value for a consistent request-wide policy decision.
     const now = Math.floor((deps.now ?? (() => Date.now() / 1000))());
     let tokenIssuedAt = 0;
@@ -55,7 +65,11 @@ export async function resolveAgentFrontDoor(
         if (
           !Number.isSafeInteger(now) ||
           claims.aud !== deps.audience ||
+          typeof claims.scope !== "string" ||
+          claims.scope === "*" ||
+          isWildcardTenantScope(claims.scope) ||
           claims.scope !== claims.binding_id ||
+          !isValidTenantId(claims.scope) ||
           !Array.isArray(claims.roles) ||
           claims.roles.length !== 1 ||
           claims.roles[0] !== "agent" ||
@@ -75,7 +89,13 @@ export async function resolveAgentFrontDoor(
     });
     if (!result.ok) return result;
     const principal = result.principal;
-    if (tenantId !== principal.bindingId || tenantId === "*" || !principal.roles.includes("agent")) {
+    if (
+      tenantId !== principal.bindingId ||
+      tenantId === "*" ||
+      isWildcardTenantScope(principal.bindingId) ||
+      !isValidTenantId(principal.bindingId) ||
+      !principal.roles.includes("agent")
+    ) {
       return { ok: false, reason: "invalid_agent_credential" };
     }
     // Never cache: a jti revoked between requests must deny the next one.
@@ -106,7 +126,8 @@ export async function resolveAgentFrontDoor(
       bindingId: principal.bindingId,
       tenantId,
     });
-    return { ok: true, principal: { ...principal, roles: ["agent"] } };
+    const canonicalScopes = new Set(expandRoleScopes("agent", formatTenantScope(principal.bindingId)));
+    return { ok: true, principal: { ...principal, roles: ["agent"], scopes: canonicalScopes } };
   } catch {
     return { ok: false, reason: "invalid_agent_credential" };
   }

@@ -62,7 +62,13 @@ describe("mcpx Smart HTTP Git front door (git-http.ts)", () => {
         expect(token).toBe(MANAGED_TOKEN);
         expect(alias).toBe("fleet.repo.git.push");
         expect(args).toEqual({ repo: "developing-today/code" });
-        return { ok: true, alias, tool: alias, args: args as Record<string, unknown> };
+        return {
+          ok: true,
+          alias,
+          tool: alias,
+          args: args as Record<string, unknown>,
+          repos: ["developing-today/code"],
+        };
       },
       upstreamFetch: async (url, init) => {
         seenUrl = url;
@@ -117,9 +123,43 @@ describe("mcpx Smart HTTP Git front door (git-http.ts)", () => {
     expect(invalidRes.headers.get("www-authenticate")).toBe('Basic realm="mcpx-git"');
   });
 
+  it("mcpx git-http oracle: pmat_ with empty or omitted grant.repos fails closed with 403", async () => {
+    let upstreamCalled = false;
+    const env = makeBaseEnv({
+      authorize: async () => ({
+        ok: true,
+        alias: "fleet.repo.git.push",
+        tool: "fleet.repo.git.push",
+        args: { repo: "developing-today/code" },
+        repos: [],
+      }),
+      upstreamFetch: async () => {
+        upstreamCalled = true;
+        return new Response("ok", { status: 200 });
+      },
+    });
+    const res = await handleGitHttpRequest(
+      new Request("https://mcpx.security.cab/git/developing-today/code/info/refs?service=git-receive-pack", {
+        headers: { authorization: `Bearer ${MANAGED_TOKEN}` },
+      }),
+      env,
+    );
+    expect(res.status).toBe(403);
+    expect(upstreamCalled).toBe(false);
+    const body = (await res.json()) as { error: string; message: string };
+    expect(body.error).toBe("forbidden_capability");
+    expect(body.message).toContain("repo_allowlist_required");
+  });
+
   it("mcpx git-http oracle: upstream errors scrub service token and caller token", async () => {
     const env = makeBaseEnv({
-      authorize: async () => ({ ok: true, alias: "fleet.repo.git.push", tool: "fleet.repo.git.push", args: {} }),
+      authorize: async () => ({
+        ok: true,
+        alias: "fleet.repo.git.push",
+        tool: "fleet.repo.git.push",
+        args: {},
+        repos: ["developing-today/code"],
+      }),
       upstreamFetch: async () =>
         new Response(`error leaked ${SERVICE_TOKEN} and ${MANAGED_TOKEN}`, {
           status: 502,
