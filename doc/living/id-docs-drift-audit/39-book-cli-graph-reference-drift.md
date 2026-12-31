@@ -36,7 +36,7 @@
 
 ## Current-main verification and living-spec pointers
 
-Verified at `4e1d3019317e8c3f9c0dd6c246b36ee9f69f7633` (2026-12-31 UTC, `compiled_by_producer: false` / `statically_audited_only`):
+Verified at `22836b235cca244b34a4bb827a070c0b6a459b87` (2026-12-31 UTC, `compiled_by_producer: false` / `statically_audited_only`):
 
 - **Holding CLI graph contract (`9` holds | `0` drifted | `0` unverifiable)**: [`pkgs/id/crates/id-cli/src/cli/graph.rs`](../../../pkgs/id/crates/id-cli/src/cli/graph.rs) continues to define `GraphArgs` (`--inline` default `4096` at lines `8,13`) and exactly **30** `GraphCommand` variants (`Fork` through `Unpack`, starting at line `75`), with matching defaults at lines `220` (`--max-hops = 16`), `423` (`--max-bytes = 67108864`), `507` (`--policy-epoch = 0`), and `525` (`Profile::INITIAL.max_steps`), matching [`pkgs/id/book/reference/cli-graph.md`](../../../pkgs/id/book/reference/cli-graph.md) verbatim.
 - **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).

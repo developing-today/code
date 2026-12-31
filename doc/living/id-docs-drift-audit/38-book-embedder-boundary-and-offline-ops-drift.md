@@ -37,7 +37,7 @@
 
 ## Current-main verification and living-spec pointers
 
-Verified at `4e1d3019317e8c3f9c0dd6c246b36ee9f69f7633` (2026-12-31 UTC, `compiled_by_producer: false` / `statically_audited_only`):
+Verified at `22836b235cca244b34a4bb827a070c0b6a459b87` (2026-12-31 UTC, `compiled_by_producer: false` / `statically_audited_only`):
 
 - **`EO-01` reconciled (`95` `pub use id_*` statements)**: [`pkgs/id/book/library/embedder-boundary.md`](../../../pkgs/id/book/library/embedder-boundary.md) line `5` and [`pkgs/id/src/lib.rs`](../../../pkgs/id/src/lib.rs) both carry `42` top-level `pub mod` declarations and **95** `^pub use id_*` re-export statements (`91` single-line including `pub use id_web as web;` plus `4` multi-line `id_cli` re-export blocks), superseding the earlier `94` `pub use id_*::` count from `b27a9e01dd`.
 - **Holding boundary & offline-ops artifacts**: [`pkgs/id/tests/embedder_boundary.rs`](../../../pkgs/id/tests/embedder_boundary.rs), [`pkgs/id/tests/first_app_poc.rs`](../../../pkgs/id/tests/first_app_poc.rs), [`pkgs/id/apps/meeting-planner/planner.py`](../../../pkgs/id/apps/meeting-planner/planner.py), [`pkgs/id/contract/examples/calendar-date-selection.v1.json`](../../../pkgs/id/contract/examples/calendar-date-selection.v1.json), and [`pkgs/id/crates/id-core/examples/gtfs_stop_board.rs`](../../../pkgs/id/crates/id-core/examples/gtfs_stop_board.rs) all hold (`9` holds | `0` drifted | `0` unverifiable).
