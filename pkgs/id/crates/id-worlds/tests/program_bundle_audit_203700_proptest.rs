@@ -227,8 +227,10 @@ proptest! {
     ) {
         prop_assert!(is_portable_category(&valid_cat));
         prop_assert!(!is_portable_category(""));
-        prop_assert!(!is_portable_category(&format!("{valid_cat}{upper_suffix}")));
-        prop_assert!(!is_portable_category(&format!("{valid_cat}_x")));
+        let upper_cat = format!("{valid_cat}{upper_suffix}");
+        let suffixed_cat = format!("{valid_cat}_x");
+        prop_assert!(!is_portable_category(&upper_cat));
+        prop_assert!(!is_portable_category(&suffixed_cat));
         prop_assert!(!is_portable_category(&"a".repeat(MAX_CATEGORY_BYTES.saturating_add(extra_len))));
 
         let id_a1 = release_manifest_identity(&manifest_a);
