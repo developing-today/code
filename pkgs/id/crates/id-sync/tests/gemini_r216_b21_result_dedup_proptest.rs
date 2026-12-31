@@ -85,13 +85,14 @@ proptest! {
 
         // 1. First sight -> NewWork.
         let first = coord.observe(req_id, res_orig, expires_at, now);
-        prop_assert_eq!(first, ShortCircuit::NewWork { reservation: res_orig });
         prop_assert!(first.requires_execution());
         prop_assert!(!first.is_short_circuited());
+        prop_assert_eq!(first, ShortCircuit::NewWork { reservation: res_orig });
         prop_assert_eq!(coord.in_flight_count(), 1);
 
         // 2. In-flight duplicate -> Attached to original reservation.
         let dup = coord.observe(req_id, res_dup, expires_at, now + 1);
+        prop_assert!(dup.is_short_circuited());
         prop_assert_eq!(
             dup,
             ShortCircuit::Attached {
@@ -99,11 +100,13 @@ proptest! {
                 attachments: 1,
             }
         );
-        prop_assert!(dup.is_short_circuited());
 
         // 3. Complete requires matching reservation and is idempotent.
         let mut results = ResultSet::new();
-        results.register(result_id, body_digest, peer, vec![1, 2, 3]);
+        prop_assert_eq!(
+            results.register(result_id, body_digest, peer, vec![1, 2, 3]),
+            Registration::New
+        );
         prop_assert_eq!(
             coord.complete(req_id, res_dup, results.clone()),
             Err(DedupError::ReservationMismatch)
@@ -113,7 +116,10 @@ proptest! {
         prop_assert_eq!(coord.completed_count(), 1);
 
         let mut divergent = ResultSet::new();
-        divergent.register(result_id, alt_digest, peer, vec![4, 5, 6]);
+        prop_assert_eq!(
+            divergent.register(result_id, alt_digest, peer, vec![4, 5, 6]),
+            Registration::New
+        );
         prop_assert_eq!(
             coord.complete(req_id, res_orig, divergent),
             Err(DedupError::OutcomeConflict)
@@ -121,15 +127,18 @@ proptest! {
 
         // 4. Cached duplicate honors reauthorization policy.
         let cached = coord.observe(req_id, res_dup, expires_at, now + 2);
-        prop_assert_eq!(cached.clone().reauthorized(|p| *p == peer), ShortCircuit::Cached { results });
+        prop_assert_eq!(
+            cached.clone().reauthorized(|p| *p == peer),
+            ShortCircuit::Cached { results }
+        );
         prop_assert_eq!(cached.reauthorized(|_| false), ShortCircuit::ReauthorizationDenied);
 
         // 5. Eviction never causes a rerun.
         prop_assert!(coord.evict_results(&req_id, now + 3));
         prop_assert_eq!(coord.evicted_count(), 1);
         let after_evict = coord.observe(req_id, res_dup, expires_at, now + 4);
-        prop_assert_eq!(after_evict, ShortCircuit::ResultEvicted { reservation: res_orig });
         prop_assert!(!after_evict.requires_execution());
+        prop_assert_eq!(after_evict, ShortCircuit::ResultEvicted { reservation: res_orig });
 
         // 6. Expiry returns Expired and never reruns.
         let expired = coord.observe(req_id, res_dup, expires_at, expires_at);
@@ -143,9 +152,9 @@ proptest! {
         ttl in 10u64..500,
     ) {
         let mut coord = RequestCoordinator::new(cap);
-        for i in 0..cap {
-            let req = [i as u8; 32];
-            let res = [(i as u8).wrapping_add(100); 32];
+        for i in (0u8..).take(cap) {
+            let req = [i; 32];
+            let res = [i.wrapping_add(100); 32];
             prop_assert_eq!(
                 coord.observe(req, res, now + ttl, now),
                 ShortCircuit::NewWork { reservation: res }

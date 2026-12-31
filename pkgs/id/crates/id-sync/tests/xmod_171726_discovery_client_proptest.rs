@@ -90,7 +90,8 @@ proptest! {
             Some(b) => ClientDiscoveryConfig::hosted_with_curated([b; 32]),
             None => ClientDiscoveryConfig::fresh_self_host(),
         };
-        let mut model_keys: Vec<[u8; 32]> = initial_curated.map_or_else(Vec::new, |b| vec![[b; 32]]);
+        let mut model_keys: Vec<[u8; 32]> =
+            initial_curated.map_or_else(Vec::new, |b| vec![[b; 32]]);
         let mut model_relay = false;
         let mut model_facts = false;
 
@@ -181,7 +182,8 @@ proptest! {
             cfg.subscribe(key);
         }
 
-        prop_assert_eq!(cfg.clone(), cfg);
+        let cloned = cfg.clone();
+        prop_assert_eq!(&cloned, &cfg);
         let dbg = format!("{cfg:?}");
         prop_assert!(dbg.contains("ClientDiscoveryConfig"));
         prop_assert!(RELAY_REQUIRED_DISCLOSURE.contains("relay"));

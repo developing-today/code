@@ -11,13 +11,30 @@ use ed25519_dalek::SigningKey;
 use id_sync::federation::slices::b05_signer_binding::BindingRegistry;
 use id_sync::federation::slices::b19_signed_receipt::{
     Assertion, Holding, InventoryObservation, Issuer, PRESENCE_DOMAIN, RECEIPT_DOMAIN,
-    ReceiptContext, ReceiptError, ReceiptLedger, SignedReceipt, check_presence, verify,
+    ReceiptContext, ReceiptError, ReceiptLedger, SignedReceipt, VerifiedReceipt, check_presence,
+    verify,
 };
 use proptest::prelude::*;
 
 fn ascii_name() -> impl Strategy<Value = String> {
     proptest::collection::vec(proptest::char::range('a', 'z'), 3..14)
         .prop_map(|chars| format!("node-{}", chars.into_iter().collect::<String>()))
+}
+
+/// Issue a bounded `retained_until` receipt and verify it at issue time.
+fn verified_retained(
+    issuer: &Issuer,
+    registry: &BindingRegistry,
+    payload_digest: [u8; 32],
+    scope: &str,
+    until: u64,
+    ctx: ReceiptContext,
+) -> Result<VerifiedReceipt, TestCaseError> {
+    let signed = issuer
+        .retain_until(payload_digest, scope, until, ctx)
+        .map_err(|err| TestCaseError::fail(format!("retain_until failed: {err:?}")))?;
+    verify(registry, &signed, ctx.issued_at)
+        .map_err(|err| TestCaseError::fail(format!("verify retain_until failed: {err:?}")))
 }
 
 proptest! {
@@ -122,23 +139,20 @@ proptest! {
 
         // 1. Non-increasing retention interval is refused.
         prop_assert_eq!(
-            issuer.retain_until(payload_digest, "scope-a", issued_at, ctx1.clone()),
+            issuer.retain_until(payload_digest, "scope-a", issued_at, ctx1),
             Err(ReceiptError::InvalidInterval)
         );
 
         // 2. Exceeding max_retention is refused with UnboundedRetention.
         let expected_cap = issued_at.saturating_add(max_ret);
         prop_assert_eq!(
-            issuer.retain_until(payload_digest, "scope-a", expected_cap + 1, ctx1.clone()),
+            issuer.retain_until(payload_digest, "scope-a", expected_cap + 1, ctx1),
             Err(ReceiptError::UnboundedRetention { cap: expected_cap })
         );
 
         // 3. Bounded retention succeeds, verifies, and records in ReceiptLedger.
-        let ret_signed = issuer
-            .retain_until(payload_digest, "scope-a", expected_cap, ctx1)
-            .map_err(|err| TestCaseError::fail(format!("retain_until failed: {err:?}")))?;
-        let ret_verified = verify(&registry, &ret_signed, issued_at)
-            .map_err(|err| TestCaseError::fail(format!("verify retain_until failed: {err:?}")))?;
+        let ret_verified =
+            verified_retained(&issuer, &registry, payload_digest, "scope-a", expected_cap, ctx1)?;
 
         let mut ledger = ReceiptLedger::new();
         prop_assert!(ledger.is_empty());
@@ -148,8 +162,20 @@ proptest! {
         prop_assert_eq!(ledger.len(), 1);
         prop_assert_eq!(ledger.count_by_assertion(Assertion::RetainedUntil), 1);
 
-        // Duplicate receipt ID is refused.
-        prop_assert!(ledger.record(ret_verified).is_err());
+        // Re-recording the identical receipt is an idempotent no-op
+        // (b19_signed_receipt.rs:618-623); a *different* receipt under
+        // the held id is refused as DuplicateId (:624).
+        prop_assert_eq!(ledger.record(ret_verified), Ok(()));
+        prop_assert_eq!(ledger.len(), 1);
+        let mut other_digest = payload_digest;
+        other_digest[0] ^= 0xff;
+        let conflicting =
+            verified_retained(&issuer, &registry, other_digest, "scope-b", expected_cap, ctx1)?;
+        prop_assert_eq!(
+            ledger.record(conflicting),
+            Err(ReceiptError::DuplicateId(receipt_id_1))
+        );
+        prop_assert_eq!(ledger.len(), 1);
 
         // Summary accurately reflects active vs expired at boundary.
         let active_summary = ledger.summary_at(issued_at);
@@ -161,6 +187,17 @@ proptest! {
         let expired_summary = ledger.summary_at(expected_cap + 1);
         prop_assert_eq!(expired_summary.active_at_now, 0);
         prop_assert_eq!(expired_summary.expired_at_now, 1);
+
+        // A distinct receipt id records alongside the first.
+        let ctx2 = ReceiptContext {
+            receipt_id: receipt_id_2,
+            ..ctx1
+        };
+        let second =
+            verified_retained(&issuer, &registry, payload_digest, "scope-a", expected_cap, ctx2)?;
+        prop_assert_eq!(ledger.record(second), Ok(()));
+        prop_assert_eq!(ledger.len(), 2);
+        prop_assert_eq!(ledger.count_by_assertion(Assertion::RetainedUntil), 2);
 
         // StoredUnverified inventory observations never admit content.
         let obs = InventoryObservation {
