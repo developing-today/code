@@ -53,10 +53,13 @@ import {
 export type { BootstrapMintInput, BootstrapMintResult };
 import {
   authorizeFilterSelector,
+  capabilityCovers,
   filterMcpResponse,
   gateMcpRequestBody,
   jsonRpcError,
   mergeBatchRejections,
+  parseScopeSet,
+  resolveFilterSelector,
   type FilterSelector,
   type JsonRpcMessage,
 } from "./filter";
@@ -77,10 +80,17 @@ import {
   messageTargetsFleet,
   normalizeToolName,
   parseJsonRpcPayload,
-  scrubSecrets,
   type FleetHostedEnv,
   type McpToolSchema,
 } from "./fleet-mcp";
+import {
+  GIT_REPLICA_SCOPES,
+  GIT_REPLICA_TOOL_DEFINITIONS,
+  handleGitReplicaToolCall,
+  isGitReplicaToolName,
+  type GitReplicaEnv,
+} from "./git-replica-mcp";
+import { scrubSecrets as scrubEnvSecrets, type UpstreamEnvSecrets } from "./upstream-registry";
 import {
   LAUNCHPAD_CATALOG_SCHEMA,
   LAUNCHPAD_CATALOG_SCOPE,
@@ -93,7 +103,7 @@ import { handleManagedMcp, managedBearer } from "./managed-mcp";
 import { deviceAuthorizationEndpoint, deviceAuthorizeGet, deviceAuthorizePost } from "./device-auth";
 import { adminEnrollEndpoint } from "./admin-enroll";
 
-export interface Env extends OAuthEnv, FleetHostedEnv, IdNavEnv {
+export interface Env extends OAuthEnv, FleetHostedEnv, IdNavEnv, GitReplicaEnv, UpstreamEnvSecrets {
   BRIDGE_BASE: string;
   ACCESS_CLIENT_ID: string;
   ACCESS_CLIENT_SECRET: string;
@@ -124,7 +134,16 @@ function bridgeCredsMissing(env: Env): boolean {
 const BRIDGE_CONTROL_TIMEOUT_MS = 4_000;
 const BRIDGE_TOOL_CALL_TIMEOUT_MS = 30_000;
 
-export const RESERVED_TOOL_PREFIXES = ["fleet.", "launchpad.", "id.", "cloudflare."] as const;
+export const RESERVED_TOOL_PREFIXES = [
+  "fleet.",
+  "launchpad.",
+  "id.",
+  "cloudflare.",
+  "turso.",
+  "atlas.",
+  "cf.",
+  "git.",
+] as const;
 
 function isReservedToolPrefix(normalizedName: string): boolean {
   return RESERVED_TOOL_PREFIXES.some((prefix) => normalizedName.startsWith(prefix));
@@ -132,6 +151,28 @@ function isReservedToolPrefix(normalizedName: string): boolean {
 
 function bridgeTemporarilyUnavailable(response: Response): boolean {
   return response.status === 502 || response.status === 503 || response.status === 504;
+}
+
+export function resolveBridgeSelector(bridgeArgs?: Record<string, unknown>): FilterSelector {
+  const fullSelector: FilterSelector = { raw: "*", profile: "*", mode: "full", namespaces: [] };
+  if (!bridgeArgs || bridgeArgs["ns"] === undefined || bridgeArgs["ns"] === null) {
+    return fullSelector;
+  }
+  const rawNs = bridgeArgs["ns"];
+  let nsValue: string | null = null;
+  if (typeof rawNs === "string") {
+    nsValue = rawNs.trim();
+  } else if (Array.isArray(rawNs)) {
+    const parts = rawNs
+      .filter((item): item is string => typeof item === "string")
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0);
+    nsValue = parts.join(",");
+  }
+  if (nsValue === null) return fullSelector;
+  const synthetic = new URL("https://mcpx.security.cab/mcp");
+  synthetic.searchParams.set("ns", nsValue);
+  return resolveFilterSelector(synthetic);
 }
 
 type BridgeToolsListResult =
@@ -144,7 +185,7 @@ type BridgeToolsListResult =
     };
 
 interface ProviderStatus {
-  provider: "bridge" | "fleet" | "launchpad" | "id";
+  provider: "bridge" | "fleet" | "launchpad" | "id" | "git-replica";
   status: "ok" | "degraded" | "unauthorized";
   error?: string;
   http_status?: number;
@@ -213,6 +254,11 @@ function launchpadToolTarget(message: JsonRpcMessage): boolean {
 function idNavToolTarget(message: JsonRpcMessage): boolean {
   const name = message.params?.name;
   return message.method === "tools/call" && typeof name === "string" && normalizeToolName(name).startsWith("id.");
+}
+
+function gitReplicaToolTarget(message: JsonRpcMessage): boolean {
+  const name = message.params?.name;
+  return message.method === "tools/call" && isGitReplicaToolName(name);
 }
 
 export function mergeToolLists(bridgeTools: McpToolSchema[], hostedTools: McpToolSchema[]): McpToolSchema[] {
@@ -369,16 +415,21 @@ export default {
 
     const managed = managedBearer(request);
     if (managed !== undefined) {
-      const fullSelector = { raw: "*", profile: "*", mode: "full" as const, namespaces: [] };
       return handleManagedMcp(request, managed, env.PM_MANAGED_AUTHORITY, env, {
-        listBridgeTools: async (req, _e, msg) => {
+        listBridgeTools: async (req, _e, msg, bridgeArgs) => {
           if (bridgeCredsMissing(env)) return null;
-          const res = await fetchBridgeToolsList(req, env, fullSelector, msg as JsonRpcMessage);
+          const res = await fetchBridgeToolsList(req, env, resolveBridgeSelector(bridgeArgs), msg as JsonRpcMessage);
           return res.ok ? (res.tools as Record<string, unknown>[]) : null;
         },
-        proxyBridge: async (req, _e, rawBody) => {
+        proxyBridge: async (req, _e, rawBody, bridgeArgs) => {
           if (bridgeCredsMissing(env)) return json({ error: "bridge credentials are not configured" }, 503);
-          return proxyMcp(req, env, fullSelector, rawBody, AbortSignal.timeout(BRIDGE_CONTROL_TIMEOUT_MS));
+          return proxyMcp(
+            req,
+            env,
+            resolveBridgeSelector(bridgeArgs),
+            rawBody,
+            AbortSignal.timeout(BRIDGE_TOOL_CALL_TIMEOUT_MS),
+          );
         },
       });
     }
@@ -406,12 +457,14 @@ export default {
     const hasFleet = hasAnyFleetScope(auth.token);
     const hasBridge = hasBridgeScope(auth.token);
     const hasNsParam = [...url.searchParams.keys()].some((k) => k.toLowerCase() === "ns");
+    const tokenScopes = parseScopeSet(auth.token.scope);
+    const hasGitReplica = GIT_REPLICA_SCOPES.some((s) => tokenScopes.has(s));
     // This direct private namespace is not an upstream bridge selector.
     const launchpadGrant =
       auth.source === "oauth" && auth.token.launchpad_owner_grant === true && !hasNsParam
         ? {
             ownerVerified: true,
-            scopes: auth.token.scope.split(/\s+/).filter(Boolean),
+            scopes: [...tokenScopes],
             capabilities: auth.token.capabilities,
           }
         : undefined;
@@ -423,7 +476,7 @@ export default {
       auth.source === "oauth" && auth.token.id_owner_grant === true && !hasNsParam
         ? {
             ownerVerified: true,
-            scopes: auth.token.scope.split(/\s+/).filter(Boolean),
+            scopes: [...tokenScopes],
             capabilities: auth.token.capabilities,
           }
         : undefined;
@@ -431,7 +484,7 @@ export default {
       idNavGrant !== undefined &&
       idNavGrant.scopes.includes(ID_NAV_SCOPE) &&
       idNavGrant.capabilities.includes(ID_NAV_TOOL);
-    const hasHostedNamespace = hasFleet || hasLaunchpad || hasIdNav;
+    const hasHostedNamespace = hasFleet || hasLaunchpad || hasIdNav || hasGitReplica;
 
     let selector: FilterSelector | null = null;
     if (hasBridge || hasNsParam) {
@@ -464,9 +517,10 @@ export default {
 
     const anyLaunchpadTarget = parsed ? parsed.messages.some(launchpadToolTarget) : false;
     const anyIdNavTarget = parsed ? parsed.messages.some(idNavToolTarget) : false;
+    const anyGitReplicaTarget = parsed ? parsed.messages.some(gitReplicaToolTarget) : false;
 
     // Pure legacy bridge path (no local tool scope or targeted local tool).
-    if (!hasHostedNamespace && !anyFleetTarget && !anyLaunchpadTarget && !anyIdNavTarget) {
+    if (!hasHostedNamespace && !anyFleetTarget && !anyLaunchpadTarget && !anyIdNavTarget && !anyGitReplicaTarget) {
       if (!hasBridge) {
         return json({ error: "insufficient_scope", error_description: 'token lacks "mcpx" or "fleet:*" scope' }, 403, {
           "cache-control": "no-store",
@@ -491,7 +545,7 @@ export default {
     }
 
     const rawOAuthToken = extractBearerSecret(request);
-    const secrets = [env.FLEET_HOSTED_SERVICE_TOKEN, env.ID_NAV_SERVICE_TOKEN, rawOAuthToken];
+    const scrub = (text: string) => scrubEnvSecrets(text, env, [rawOAuthToken]);
 
     const dispatchSingleMessage = async (
       msg: JsonRpcMessage,
@@ -558,10 +612,22 @@ export default {
 
       if (msg.method === "tools/list") {
         const fleetRes = hasFleet ? await fetchAuthorizedFleetTools(env, auth.token, rawOAuthToken) : null;
+        const gitReplicaSchemas: McpToolSchema[] = hasGitReplica
+          ? GIT_REPLICA_TOOL_DEFINITIONS.filter(
+              (def) =>
+                auth.token.capabilities.length === 0 ||
+                auth.token.capabilities.some((cap) => capabilityCovers(cap, def.name)),
+            ).map((def) => ({
+              name: def.name,
+              description: def.description,
+              inputSchema: def.inputSchema,
+            }))
+          : [];
         const hostedSchemas: McpToolSchema[] = [
           ...(fleetRes?.ok ? fleetRes.tools : []),
           ...(hasLaunchpad ? [LAUNCHPAD_CATALOG_SCHEMA] : []),
           ...(hasIdNav ? [ID_NAV_SCHEMA] : []),
+          ...gitReplicaSchemas,
         ];
 
         const buildFleetProviderStatus = (): ProviderStatus | null => {
@@ -570,25 +636,26 @@ export default {
           return {
             provider: "fleet",
             status: fleetRes.status === 401 || fleetRes.status === 403 ? "unauthorized" : "degraded",
-            error: scrubSecrets(fleetRes.error, secrets),
+            error: scrub(fleetRes.error),
             http_status: fleetRes.status,
           };
         };
 
         if (!hasBridge) {
-          if (hasLaunchpad || hasIdNav) {
+          if (hasLaunchpad || hasIdNav || hasGitReplica) {
             const tools = mergeToolLists([], hostedSchemas);
             const providers: ProviderStatus[] = [];
             const fleetStatus = buildFleetProviderStatus();
             if (fleetStatus) providers.push(fleetStatus);
             if (hasLaunchpad) providers.push({ provider: "launchpad", status: "ok" });
             if (hasIdNav) providers.push({ provider: "id", status: "ok" });
+            if (hasGitReplica) providers.push({ provider: "git-replica", status: "ok" });
             const result =
               fleetRes && !fleetRes.ok
                 ? {
                     tools,
                     _meta: {
-                      fleet_tools_error: scrubSecrets(fleetRes.error, secrets),
+                      fleet_tools_error: scrub(fleetRes.error),
                       fleet_tools_status: fleetRes.status,
                       providers,
                     },
@@ -604,7 +671,7 @@ export default {
             const status = fleetRes ? fleetRes.status : 403;
             const code = status === 403 ? JSONRPC_FORBIDDEN_CODE : JSONRPC_UNAVAILABLE_CODE;
             const errCode = fleetRes ? fleetRes.error : "insufficient_scope";
-            const errMsg = fleetRes ? scrubSecrets(fleetRes.message, secrets) : "token lacks fleet scope";
+            const errMsg = fleetRes ? scrub(fleetRes.message) : "token lacks fleet scope";
             return {
               status,
               extraHeaders: { "cache-control": "no-store" },
@@ -620,7 +687,7 @@ export default {
 
         // Dual-scope caller: merge authorized hosted tools with bridge tools.
         const bridgeRes = await fetchBridgeToolsList(request, env, selector!, msg);
-        if (!bridgeRes.ok && (!fleetRes || !fleetRes.ok) && !hasLaunchpad && !hasIdNav) {
+        if (!bridgeRes.ok && (!fleetRes || !fleetRes.ok) && !hasLaunchpad && !hasIdNav && !hasGitReplica) {
           if (!fleetRes && bridgeRes.kind === "unauthorized") {
             const status = bridgeRes.http_status ?? 403;
             return {
@@ -641,7 +708,7 @@ export default {
               ? (bridgeRes.http_status ?? 403)
               : 503;
           const errCode = fleetRes ? fleetRes.error : bridgeRes.error;
-          const errMsg = fleetRes ? scrubSecrets(fleetRes.message, secrets) : "upstream tools unavailable";
+          const errMsg = fleetRes ? scrub(fleetRes.message) : "upstream tools unavailable";
           return {
             status,
             extraHeaders: { "cache-control": "no-store" },
@@ -671,6 +738,7 @@ export default {
         if (fleetStatus) providers.push(fleetStatus);
         if (hasLaunchpad) providers.push({ provider: "launchpad", status: "ok" });
         if (hasIdNav) providers.push({ provider: "id", status: "ok" });
+        if (hasGitReplica) providers.push({ provider: "git-replica", status: "ok" });
 
         if (!bridgeRes.ok) {
           upstreamStatus.bridge_tools_error = bridgeRes.error;
@@ -679,7 +747,7 @@ export default {
           }
         }
         if (fleetRes && !fleetRes.ok) {
-          upstreamStatus.fleet_tools_error = scrubSecrets(fleetRes.error, secrets);
+          upstreamStatus.fleet_tools_error = scrub(fleetRes.error);
           upstreamStatus.fleet_tools_status = fleetRes.status;
         }
         if (Object.keys(upstreamStatus).length > 0) {
@@ -774,6 +842,64 @@ export default {
                 result.error,
                 status,
               ),
+            };
+          }
+          return {
+            status: 200,
+            extraHeaders: { "cache-control": "no-store" },
+            message: {
+              jsonrpc: "2.0",
+              id: msg.id ?? null,
+              result: {
+                structuredContent: result.data,
+                content: [{ type: "text", text: JSON.stringify(result.data) }],
+              },
+            },
+          };
+        }
+        if (gitReplicaToolTarget(msg)) {
+          const toolName = typeof msg.params?.["name"] === "string" ? msg.params["name"].trim() : "";
+          const capOk =
+            auth.token.capabilities.length === 0 ||
+            auth.token.capabilities.some((cap) => capabilityCovers(cap, toolName));
+          if (!hasGitReplica || !capOk) {
+            return {
+              status: 403,
+              extraHeaders: { "cache-control": "no-store" },
+              message: makeRpcError(
+                msg.id,
+                JSONRPC_FORBIDDEN_CODE,
+                "git.replica access not granted",
+                hasGitReplica ? "forbidden_capability" : "insufficient_scope",
+                403,
+              ),
+            };
+          }
+          const rawArgs = msg.params?.["arguments"];
+          if (rawArgs !== undefined && (rawArgs === null || typeof rawArgs !== "object" || Array.isArray(rawArgs))) {
+            return {
+              status: 400,
+              extraHeaders: { "cache-control": "no-store" },
+              message: makeRpcError(msg.id, -32602, "params.arguments must be a JSON object", "invalid_args", 400),
+            };
+          }
+          const result = await handleGitReplicaToolCall(
+            toolName,
+            (rawArgs ?? {}) as Record<string, unknown>,
+            env,
+            {
+              clientId: auth.token.client_id,
+              ownerVerified: auth.source === "oauth" || auth.source === "machine_bearer",
+              grantedScopes: tokenScopes,
+            },
+          );
+          if (!result.ok) {
+            const rpcCode =
+              result.status === 400 ? -32602 : result.status === 403 ? JSONRPC_FORBIDDEN_CODE : JSONRPC_UNAVAILABLE_CODE;
+            return {
+              status: result.status,
+              extraHeaders: { "cache-control": "no-store" },
+              message: makeRpcError(msg.id, rpcCode, scrub(result.message), result.error, result.status),
             };
           }
           return {
