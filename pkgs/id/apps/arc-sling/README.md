@@ -196,3 +196,10 @@ All 56 authored `expect` tests pass (covering aiming bounds with at-bound feedba
   subscriptions or requests), matching `purity = "pure"` and `permissions = []`
   in `app.toml` under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and the
   [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol).
+
+## Manifest Drift Audit
+
+- **Audit Anchor:** `86ef04cf553c` (`origin/main`)
+- **Manifest (`app.toml`):** `id = "arc-sling"`, `name = "Arc Sling"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres` = [`arcade`, `physics`, `puzzle`, `replay-overlay`], `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/arc-sling"`), `[platforms]` (all 8 standard targets, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/arc-sling-web.wasm"`, `purity = "pure"`, `permissions = []`).
+- **Source Verification:** `game/Game.roc` (2927 lines) exports `program` (`L128`) and `stdio_program` (`L135`), declares `wants = |_m| "{}"` (`L2044-2045`), and defines 56 inline `expect` assertions (`L2224-2920`). Entrypoints `program/main.roc:L10` (`Game.program`), `web/main.roc:L17` (`Game.program`), and `stdio/main.roc:L10` (`Game.stdio_program`) match the manifest.
+- **Drift Status:** No code-level manifest drift detected (static producer audit; `compiled_by_producer: false`).
