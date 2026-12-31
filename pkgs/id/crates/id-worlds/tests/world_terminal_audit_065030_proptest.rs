@@ -162,17 +162,35 @@ proptest! {
         let mut presenter = TierPresenter::for_mode(TerminalProfile::default(), DisplayMode::Text);
         prop_assert_eq!(presenter.tier(), PresentationTier::Tier3);
 
+        // Counters record emitted frames only: a delta with no changed
+        // lines (empty, unchanged, or removal-only frame) writes nothing
+        // and is not counted, and a full render is counted only when it
+        // is emitted. Model that contract from the frame sequence.
         let mut reconstructed: Vec<String> = Vec::new();
-        for (step, frame) in frames.iter().enumerate() {
+        let mut previous: Vec<String> = Vec::new();
+        let mut expected_frames = 0u64;
+        let mut expected_full_render_frames = 0u64;
+        for frame in &frames {
+            let emitted = frame
+                .iter()
+                .enumerate()
+                .any(|(idx, line)| previous.get(idx) != Some(line));
+            if emitted {
+                expected_frames = expected_frames.saturating_add(1);
+                if previous.is_empty() {
+                    expected_full_render_frames = expected_full_render_frames.saturating_add(1);
+                }
+            }
             let delta = presenter.render_text_delta(frame);
             reconstructed = delta.apply(&reconstructed);
             prop_assert_eq!(&reconstructed, frame);
+            prop_assert_eq!(presenter.counters().frames, expected_frames);
             prop_assert_eq!(
-                presenter.counters().frames,
-                u64::try_from(step.saturating_add(1)).unwrap_or(u64::MAX)
+                presenter.counters().full_render_frames,
+                expected_full_render_frames
             );
+            previous = frame.clone();
         }
-        prop_assert!(presenter.counters().full_render_frames >= 1);
 
         presenter.invalidate();
         if let Some(last) = frames.last() {
