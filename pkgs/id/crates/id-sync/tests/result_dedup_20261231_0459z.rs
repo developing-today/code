@@ -26,7 +26,10 @@ fn result_set_merges_provenance_refuses_conflicts_and_hashes_canonically() {
 
     // Registering in opposite order yields the exact same canonical digest.
     assert_eq!(set_b.register(id2, body2, peer1, b"proof-3".to_vec()), Registration::New);
-    assert_eq!(set_b.register(id1, body1, peer2, b"proof-2".to_vec()), Registration::Merged);
+    // First sight of id1 in set_b is New (production register: unseen id
+    // inserts and returns New, b21_result_dedup.rs:192-203); the second
+    // responder for the same id/body merges.
+    assert_eq!(set_b.register(id1, body1, peer2, b"proof-2".to_vec()), Registration::New);
     assert_eq!(set_b.register(id1, body1, peer1, b"proof-1".to_vec()), Registration::Merged);
 
     assert_eq!(set_a.len(), 2);
