@@ -46,7 +46,7 @@ node test-web.mjs
 - **Program & Web:** `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/snake-arena"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/snake-arena-web.wasm"`
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`wants` subscribes to `time.tick`, 400 ms in round 1 tightening to 280 ms; 26 `expect` tests in `game/Game.roc`, including scripted match win and match loss played to completion)
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`wants` subscribes to `time.tick`, 400 ms in round 1 tightening to 280 ms; 29 `expect` tests in `game/Game.roc`, including scripted match win and match loss played to completion)
 
 Host tick advances both snakes while a round is live; buttons / WASD / arrows steer+step. Text input stays; ~ pops out the terminal.
 
@@ -62,4 +62,4 @@ This app targets the `id` host ABI contracts and exposes three thin platform wra
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
   - `default_surface = "text"`, `line_mode = true`
   - `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host Effect Subscriptions (`wants`)**: conforms to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `game/Game.roc:928-934` (checked by inline `expect`s at `game/Game.roc:964-965`) returns `{"v":1,"subscribe":["time.tick:<interval>"],"requests":[]}` with `<interval>` set to `400` ms (`round <= 1`), `360` ms (`round == 2`), `320` ms (`round == 3`), or `280` ms (`round >= 4`), matching `purity = "impure"` / `permissions = ["time.tick"]` with zero runtime ABI drift.
+- **Host Effect Subscriptions (`wants`)**: conforms to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `game/Game.roc:928-937` (checked by inline `expect`s at `game/Game.roc:966-970`) returns `{"v":1,"subscribe":["time.tick:<interval>"],"requests":[]}` with `<interval>` set to `400` ms (`round <= 1`), `360` ms (`round == 2`), `320` ms (`round == 3`), or `280` ms (`round >= 4`), matching `purity = "impure"` / `permissions = ["time.tick"]` with zero runtime ABI drift.
