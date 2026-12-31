@@ -71,7 +71,7 @@ class HostedPublisherWorkflowTests(unittest.TestCase):
         self.assertNotRegex(workflow, r"(?m)^\s*(pull_request|pull_request_target):")
         self.assertRegex(
             registry,
-            r"(?m)^\| `github-backup-hosted-publisher` \(`\.github/workflows/github-backup-hosted-publisher\.yml`\) \| developing-today/code \| `17 4 \* \* \*` \(daily 04:17 UTC\) \+ `workflow_dispatch`\s*\|",
+            r"(?m)^\| `github-backup-hosted-publisher` \(`\.github/workflows/github-backup-hosted-publisher\.yml`\)\s+\| developing-today/code\s+\| `17 4 \* \* \*` \(daily 04:17 UTC\) \+ `workflow_dispatch`\s*\|",
         )
 
     def test_publisher_uses_scoped_immutable_token_and_verified_drivers(self):

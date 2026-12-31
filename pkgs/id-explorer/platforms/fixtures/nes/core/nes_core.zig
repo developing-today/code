@@ -4,9 +4,14 @@
 //
 // Supported cartridge formats: iNES 1.0 and NES 2.0 (no trainer, no VS/PlayChoice).
 // Supported mapper allowlist:
-//   - Mapper 0: NROM (16 KiB mirrored or 32 KiB PRG, CHR-ROM or 8 KiB CHR-RAM)
-//   - Mapper 2: UxROM (16 KiB switchable $8000-$BFFF, fixed last bank $C000-$FFFF, CHR-RAM)
-//   - Mapper 3: CNROM (16/32 KiB PRG, 8 KiB switchable CHR-ROM bank)
+//   - Mapper 0:  NROM (16 KiB mirrored or 32 KiB PRG, CHR-ROM or 8 KiB CHR-RAM)
+//   - Mapper 1:  MMC1 / SxROM (5-bit serial shift reg, PRG/CHR banking, mirroring, 8 KiB PRG-RAM)
+//   - Mapper 2:  UxROM (16 KiB switchable $8000-$BFFF, fixed last bank $C000-$FFFF, CHR-RAM)
+//   - Mapper 3:  CNROM (16/32 KiB PRG, 8 KiB switchable CHR-ROM bank)
+//   - Mapper 4:  MMC3 / TxROM (8 KiB PRG / 2+1 KiB CHR banking, mirroring, PRG-RAM protect, scanline IRQ)
+//   - Mapper 7:  AxROM (32 KiB PRG bank switching, 1-screen mirroring, CHR-RAM)
+//   - Mapper 11: Color Dreams (32 KiB PRG + 8 KiB CHR bank switching)
+//   - Mapper 66: GxROM (32 KiB PRG + 8 KiB CHR bank switching)
 // Audio: Clean-room Ricoh 2A03 5-channel APU (Pulse 1/2, Triangle, Noise, DMC) -> 44.1 kHz stereo i16 PCM.
 
 pub const ROM_CAP: usize = 1024 * 1024; // 1 MiB max cartridge file
@@ -45,7 +50,9 @@ pub const STATE_HEADER_LEN: usize = 128;
 pub const STATE_CHECKSUM_OFF: usize = 72;
 pub const APU_RAW_LEN: usize = @sizeOf(ApuState);
 pub const APU_STATE_LEN: usize = ((APU_RAW_LEN + 2) / 3) * 3;
-pub const STATE_LEN: usize = STATE_HEADER_LEN + WRAM_LEN + SRAM_LEN + VRAM_LEN + CHR_RAM_LEN + OAM_LEN + PAL_LEN + FB_LEN + APU_STATE_LEN;
+pub const MAPPER_RAW_LEN: usize = @sizeOf(MapperState);
+pub const MAPPER_STATE_LEN: usize = ((MAPPER_RAW_LEN + 2) / 3) * 3;
+pub const STATE_LEN: usize = STATE_HEADER_LEN + WRAM_LEN + SRAM_LEN + VRAM_LEN + CHR_RAM_LEN + OAM_LEN + PAL_LEN + FB_LEN + APU_STATE_LEN + MAPPER_STATE_LEN;
 pub const MAX_FUEL_PER_FRAME: u32 = 1_000_000;
 
 // Standard 2C02 NTSC 64-entry RGB palette (clean-room luminance/hue lookup).
@@ -622,6 +629,29 @@ fn apuWriteReg(addr: u16, val: u8) void {
     }
 }
 
+const MapperState = extern struct {
+    // 0 = horizontal, 1 = vertical, 2 = 1-screen lower ($2000), 3 = 1-screen upper ($2400)
+    mirror_mode: u8 = 0,
+    // Mapper 1 (MMC1)
+    mmc1_shift: u8 = 0x10,
+    mmc1_ctrl: u8 = 0x0C,
+    mmc1_chr0: u8 = 0,
+    mmc1_chr1: u8 = 0,
+    mmc1_prg: u8 = 0,
+    // Mapper 4 (MMC3)
+    mmc3_bank_select: u8 = 0,
+    mmc3_regs: [8]u8 = [_]u8{0} ** 8,
+    mmc3_prg_ram_protect: u8 = 0x80,
+    mmc3_irq_latch: u8 = 0,
+    mmc3_irq_counter: u8 = 0,
+    mmc3_irq_reload: u8 = 0,
+    mmc3_irq_enabled: u8 = 0,
+    mmc3_irq_pending: u8 = 0,
+    _pad: [3]u8 = [_]u8{0} ** 3,
+};
+
+var mapper_state: MapperState = .{};
+
 // Cartridge metadata
 var loaded: bool = false;
 var prg_offset: usize = 16;
@@ -707,10 +737,12 @@ inline fn mirrorNametableAddr(addr: u16) usize {
     const offset: usize = @as(usize, addr - 0x2000) & 0x0FFF;
     const table = offset >> 10; // 0..3
     const inner = offset & 0x03FF;
-    const phys_table: usize = if (mirroring_vertical)
-        table & 1 // 0,1,0,1
-    else
-        table >> 1; // 0,0,1,1
+    const phys_table: usize = switch (mapper_state.mirror_mode & 3) {
+        0 => table >> 1, // Horizontal: 0,0,1,1
+        1 => table & 1,  // Vertical:   0,1,0,1
+        2 => 0,          // 1-screen lower ($2000)
+        else => 1,       // 1-screen upper ($2400)
+    };
     return (phys_table << 10) | inner;
 }
 
@@ -722,15 +754,72 @@ inline fn mirrorPaletteAddr(addr: u16) usize {
     return idx;
 }
 
+inline fn isPrgRamReadable() bool {
+    if (mapper_id == 1) {
+        return (mapper_state.mmc1_prg & 0x10) == 0;
+    }
+    if (mapper_id == 4) {
+        return (mapper_state.mmc3_prg_ram_protect & 0x80) != 0;
+    }
+    return true;
+}
+
+inline fn isPrgRamWritable() bool {
+    if (mapper_id == 1) {
+        return (mapper_state.mmc1_prg & 0x10) == 0;
+    }
+    if (mapper_id == 4) {
+        return (mapper_state.mmc3_prg_ram_protect & 0x80) != 0 and (mapper_state.mmc3_prg_ram_protect & 0x40) == 0;
+    }
+    return true;
+}
+
 fn ppuReadMem(addr_in: u16) u8 {
     const addr = addr_in & 0x3FFF;
     if (addr < 0x2000) {
         if (chr_len > 0) {
-            const bank_offset: usize = if (mapper_id == 3 and num_chr_8k > 0)
-                (@as(usize, chr_bank) % @as(usize, num_chr_8k)) * 8192
-            else
-                0;
-            const idx = bank_offset + @as(usize, addr);
+            var idx: usize = @as(usize, addr);
+            switch (mapper_id) {
+                1 => {
+                    if ((mapper_state.mmc1_ctrl & 0x10) == 0) {
+                        const banks8: usize = if (num_chr_8k > 0) @as(usize, num_chr_8k) else 1;
+                        const bank8: usize = @as(usize, (mapper_state.mmc1_chr0 & 0x1E) >> 1) % banks8;
+                        idx = bank8 * 8192 + @as(usize, addr);
+                    } else {
+                        const banks4: usize = if (num_chr_8k > 0) @as(usize, num_chr_8k) * 2 else 1;
+                        const raw4: usize = if (addr < 0x1000) mapper_state.mmc1_chr0 else mapper_state.mmc1_chr1;
+                        const bank4: usize = raw4 % banks4;
+                        idx = bank4 * 4096 + @as(usize, addr & 0x0FFF);
+                    }
+                },
+                3, 11, 66 => {
+                    const bank_offset: usize = if (num_chr_8k > 0)
+                        (@as(usize, chr_bank) % @as(usize, num_chr_8k)) * 8192
+                    else
+                        0;
+                    idx = bank_offset + @as(usize, addr);
+                },
+                4 => {
+                    const banks1k: usize = if (num_chr_8k > 0) @as(usize, num_chr_8k) * 8 else 1;
+                    const eff_addr: u16 = if ((mapper_state.mmc3_bank_select & 0x80) != 0) (addr ^ 0x1000) else addr;
+                    const slot: u16 = eff_addr >> 10;
+                    const raw_bank: usize = switch (slot) {
+                        0 => mapper_state.mmc3_regs[0] & 0xFE,
+                        1 => (mapper_state.mmc3_regs[0] & 0xFE) | 1,
+                        2 => mapper_state.mmc3_regs[1] & 0xFE,
+                        3 => (mapper_state.mmc3_regs[1] & 0xFE) | 1,
+                        4 => mapper_state.mmc3_regs[2],
+                        5 => mapper_state.mmc3_regs[3],
+                        6 => mapper_state.mmc3_regs[4],
+                        else => mapper_state.mmc3_regs[5],
+                    };
+                    const b1k: usize = raw_bank % banks1k;
+                    idx = b1k * 1024 + @as(usize, eff_addr & 0x03FF);
+                },
+                else => {
+                    idx = @as(usize, addr);
+                },
+            }
             if (idx < chr_len) {
                 return rom_buf[chr_offset + idx];
             }
@@ -759,29 +848,174 @@ fn ppuWriteMem(addr_in: u16, val: u8) void {
 
 fn cpuReadPrg(addr: u16) u8 {
     if (prg_len == 0) return 0;
-    if (mapper_id == 2) {
-        const banks = if (num_prg_16k > 0) num_prg_16k else 1;
-        if (addr < 0xC000) {
-            const bank: usize = @as(usize, prg_bank) % @as(usize, banks);
-            const idx = bank * 16384 + @as(usize, addr - 0x8000);
+    switch (mapper_id) {
+        1 => {
+            const banks16: usize = if (num_prg_16k > 0) @as(usize, num_prg_16k) else 1;
+            const mode = (mapper_state.mmc1_ctrl >> 2) & 3;
+            const prg_sel: usize = @as(usize, mapper_state.mmc1_prg & 0x0F);
+            const bank16: usize = switch (mode) {
+                0, 1 => blk: {
+                    const base32 = prg_sel & 0x0E;
+                    break :blk if (addr < 0xC000) (base32 % banks16) else ((base32 + 1) % banks16);
+                },
+                2 => if (addr < 0xC000) 0 else (prg_sel % banks16),
+                else => if (addr < 0xC000) (prg_sel % banks16) else (banks16 - 1),
+            };
+            const idx = bank16 * 16384 + @as(usize, addr & 0x3FFF);
             return if (idx < prg_len) rom_buf[prg_offset + idx] else 0;
-        } else {
-            const last_bank: usize = @as(usize, banks - 1);
-            const idx = last_bank * 16384 + @as(usize, addr - 0xC000);
+        },
+        2 => {
+            const banks = if (num_prg_16k > 0) num_prg_16k else 1;
+            if (addr < 0xC000) {
+                const bank: usize = @as(usize, prg_bank) % @as(usize, banks);
+                const idx = bank * 16384 + @as(usize, addr - 0x8000);
+                return if (idx < prg_len) rom_buf[prg_offset + idx] else 0;
+            } else {
+                const last_bank: usize = @as(usize, banks - 1);
+                const idx = last_bank * 16384 + @as(usize, addr - 0xC000);
+                return if (idx < prg_len) rom_buf[prg_offset + idx] else 0;
+            }
+        },
+        4 => {
+            const banks8: usize = if (num_prg_16k > 0) @as(usize, num_prg_16k) * 2 else 2;
+            const prg_mode = (mapper_state.mmc3_bank_select & 0x40) != 0;
+            const r6: usize = @as(usize, mapper_state.mmc3_regs[6] & 0x3F) % banks8;
+            const r7: usize = @as(usize, mapper_state.mmc3_regs[7] & 0x3F) % banks8;
+            const second_last: usize = if (banks8 >= 2) banks8 - 2 else 0;
+            const last: usize = banks8 - 1;
+            const slot = (addr - 0x8000) >> 13; // 0..3
+            const bank8: usize = switch (slot) {
+                0 => if (prg_mode) second_last else r6,
+                1 => r7,
+                2 => if (prg_mode) r6 else second_last,
+                else => last,
+            };
+            const idx = bank8 * 8192 + @as(usize, addr & 0x1FFF);
             return if (idx < prg_len) rom_buf[prg_offset + idx] else 0;
-        }
+        },
+        7, 11, 66 => {
+            if (prg_len >= 32768) {
+                const banks32: usize = prg_len / 32768;
+                const bank32: usize = @as(usize, prg_bank) % banks32;
+                const idx = bank32 * 32768 + @as(usize, addr - 0x8000);
+                return if (idx < prg_len) rom_buf[prg_offset + idx] else 0;
+            }
+            const idx: usize = @as(usize, addr - 0x8000) % prg_len;
+            return rom_buf[prg_offset + idx];
+        },
+        else => {
+            // Mapper 0 (NROM) and Mapper 3 (CNROM)
+            const idx: usize = @as(usize, addr - 0x8000) % prg_len;
+            return rom_buf[prg_offset + idx];
+        },
     }
-    // Mapper 0 (NROM) and Mapper 3 (CNROM)
-    const idx: usize = @as(usize, addr - 0x8000) % prg_len;
-    return rom_buf[prg_offset + idx];
 }
 
 fn cpuWriteMapper(addr: u16, val: u8) void {
-    _ = addr;
-    if (mapper_id == 2 and num_prg_16k > 0) {
-        prg_bank = @truncate(@as(u32, val) % num_prg_16k);
-    } else if (mapper_id == 3 and num_chr_8k > 0) {
-        chr_bank = @truncate(@as(u32, val) % num_chr_8k);
+    switch (mapper_id) {
+        1 => {
+            if ((val & 0x80) != 0) {
+                mapper_state.mmc1_shift = 0x10;
+                mapper_state.mmc1_ctrl |= 0x0C;
+                return;
+            }
+            const complete = (mapper_state.mmc1_shift & 0x01) != 0;
+            const next_shift: u8 = (mapper_state.mmc1_shift >> 1) | ((val & 0x01) << 4);
+            if (complete) {
+                const reg_val: u8 = next_shift & 0x1F;
+                switch ((addr >> 13) & 3) {
+                    0 => {
+                        mapper_state.mmc1_ctrl = reg_val;
+                        mapper_state.mirror_mode = switch (reg_val & 3) {
+                            0 => 2, // 1-screen lower
+                            1 => 3, // 1-screen upper
+                            2 => 1, // vertical
+                            else => 0, // horizontal
+                        };
+                    },
+                    1 => mapper_state.mmc1_chr0 = reg_val,
+                    2 => mapper_state.mmc1_chr1 = reg_val,
+                    else => mapper_state.mmc1_prg = reg_val,
+                }
+                mapper_state.mmc1_shift = 0x10;
+            } else {
+                mapper_state.mmc1_shift = next_shift;
+            }
+        },
+        2 => {
+            if (num_prg_16k > 0) {
+                prg_bank = @truncate(@as(u32, val) % num_prg_16k);
+            }
+        },
+        3 => {
+            if (num_chr_8k > 0) {
+                chr_bank = @truncate(@as(u32, val) % num_chr_8k);
+            }
+        },
+        4 => {
+            const even = (addr & 1) == 0;
+            if (addr < 0xA000) {
+                if (even) {
+                    mapper_state.mmc3_bank_select = val;
+                } else {
+                    mapper_state.mmc3_regs[mapper_state.mmc3_bank_select & 7] = val;
+                }
+            } else if (addr < 0xC000) {
+                if (even) {
+                    mapper_state.mirror_mode = if ((val & 1) != 0) 0 else 1;
+                } else {
+                    mapper_state.mmc3_prg_ram_protect = val;
+                }
+            } else if (addr < 0xE000) {
+                if (even) {
+                    mapper_state.mmc3_irq_latch = val;
+                } else {
+                    mapper_state.mmc3_irq_counter = 0;
+                    mapper_state.mmc3_irq_reload = 1;
+                }
+            } else {
+                if (even) {
+                    mapper_state.mmc3_irq_enabled = 0;
+                    mapper_state.mmc3_irq_pending = 0;
+                } else {
+                    mapper_state.mmc3_irq_enabled = 1;
+                }
+            }
+        },
+        7 => {
+            const num_32k: u32 = if (num_prg_16k >= 2) (num_prg_16k / 2) else 1;
+            prg_bank = @truncate(@as(u32, val & 0x07) % num_32k);
+            mapper_state.mirror_mode = if ((val & 0x10) != 0) 3 else 2;
+        },
+        11 => {
+            const num_32k: u32 = if (num_prg_16k >= 2) (num_prg_16k / 2) else 1;
+            prg_bank = @truncate(@as(u32, val & 0x03) % num_32k);
+            if (num_chr_8k > 0) {
+                chr_bank = @truncate(@as(u32, (val >> 4) & 0x0F) % num_chr_8k);
+            }
+        },
+        66 => {
+            const num_32k: u32 = if (num_prg_16k >= 2) (num_prg_16k / 2) else 1;
+            prg_bank = @truncate(@as(u32, (val >> 4) & 0x03) % num_32k);
+            if (num_chr_8k > 0) {
+                chr_bank = @truncate(@as(u32, val & 0x03) % num_chr_8k);
+            }
+        },
+        else => {},
+    }
+}
+
+fn clockMmc3ScanlineIrq() void {
+    if (mapper_id != 4) return;
+    if ((ppu_mask & 0x18) == 0) return;
+    if (mapper_state.mmc3_irq_counter == 0 or mapper_state.mmc3_irq_reload != 0) {
+        mapper_state.mmc3_irq_counter = mapper_state.mmc3_irq_latch;
+        mapper_state.mmc3_irq_reload = 0;
+    } else {
+        mapper_state.mmc3_irq_counter -= 1;
+    }
+    if (mapper_state.mmc3_irq_counter == 0 and mapper_state.mmc3_irq_enabled != 0) {
+        mapper_state.mmc3_irq_pending = 1;
     }
 }
 
@@ -832,7 +1066,7 @@ fn cpuRead(addr: u16) u8 {
     } else if (addr < 0x6000) {
         return 0;
     } else if (addr < 0x8000) {
-        return sram[@as(usize, addr - 0x6000)];
+        return if (isPrgRamReadable()) sram[@as(usize, addr - 0x6000)] else 0;
     } else {
         return cpuReadPrg(addr);
     }
@@ -864,7 +1098,7 @@ fn cpuPeek(addr: u16) u8 {
     } else if (addr < 0x6000) {
         return 0;
     } else if (addr < 0x8000) {
-        return sram[@as(usize, addr - 0x6000)];
+        return if (isPrgRamReadable()) sram[@as(usize, addr - 0x6000)] else 0;
     } else {
         return cpuReadPrg(addr);
     }
@@ -934,7 +1168,9 @@ fn cpuWrite(addr: u16, val: u8) void {
     } else if (addr < 0x6000) {
         // Unused I/O ignored.
     } else if (addr < 0x8000) {
-        sram[@as(usize, addr - 0x6000)] = val;
+        if (isPrgRamWritable()) {
+            sram[@as(usize, addr - 0x6000)] = val;
+        }
     } else {
         cpuWriteMapper(addr, val);
     }
@@ -1145,7 +1381,7 @@ inline fn peekIzYCrossed() bool {
 // Predict exact cycle cost of the next execOneInstruction() call with zero side effects.
 fn peekNextStepCycles() u32 {
     if (nmi_pending) return 7;
-    if (irq_pending and !getFlag(FLAG_I)) return 7;
+    if ((irq_pending or mapper_state.mmc3_irq_pending != 0) and !getFlag(FLAG_I)) return 7;
     const op = cpuPeek(reg_pc);
     return switch (op) {
         // 7 cycles
@@ -1203,7 +1439,7 @@ fn execOneInstruction() u32 {
     if (nmi_pending) {
         return serviceNmi();
     }
-    if (irq_pending and !getFlag(FLAG_I)) {
+    if ((irq_pending or mapper_state.mmc3_irq_pending != 0) and !getFlag(FLAG_I)) {
         return serviceIrq();
     }
 
@@ -1601,6 +1837,7 @@ fn advancePpu(cpu_cycles: u32) bool {
         scanline_dot = 0;
         if (scanline < 240) {
             renderScanline(scanline);
+            clockMmc3ScanlineIrq();
         }
         scanline += 1;
         if (scanline == 241) {
@@ -1632,6 +1869,8 @@ fn resetMachine(preserve_sram: bool) void {
 
     prg_bank = 0;
     chr_bank = 0;
+    mapper_state = .{};
+    mapper_state.mirror_mode = if (mapper_id == 7) 2 else if (mirroring_vertical) 1 else 0;
 
     reg_a = 0;
     reg_x = 0;
@@ -1741,7 +1980,7 @@ fn parseAndApplyRom(len: u32) u32 {
     if (nes2) {
         mapper |= @as(u16, rom_buf[8] & 0x0F) << 8;
     }
-    if (mapper != 0 and mapper != 2 and mapper != 3) {
+    if (mapper != 0 and mapper != 1 and mapper != 2 and mapper != 3 and mapper != 4 and mapper != 7 and mapper != 11 and mapper != 66) {
         return failRomLoad(ERR_UNSUPPORTED_MAPPER);
     }
 
@@ -2036,6 +2275,9 @@ export fn nes_save_state() u32 {
     off += FB_LEN;
     const apu_bytes: *const [APU_RAW_LEN]u8 = @ptrCast(&apu);
     @memcpy(state_buf[off .. off + APU_RAW_LEN], apu_bytes);
+    off += APU_STATE_LEN;
+    const map_bytes: *const [MAPPER_RAW_LEN]u8 = @ptrCast(&mapper_state);
+    @memcpy(state_buf[off .. off + MAPPER_RAW_LEN], map_bytes);
     writeU32Le(&state_buf, STATE_CHECKSUM_OFF, computeStateChecksum(&state_buf));
     return @intCast(STATE_LEN);
 }
@@ -2086,11 +2328,16 @@ export fn nes_load_state(len: u32) u32 {
         if (@as(u32, next_prg_bank) >= num_prg_16k) {
             return ERR_INVALID_STATE;
         }
+    } else if (mapper_id == 7 or mapper_id == 11 or mapper_id == 66) {
+        const num_32k: u32 = if (num_prg_16k >= 2) (num_prg_16k / 2) else 1;
+        if (@as(u32, next_prg_bank) >= num_32k) {
+            return ERR_INVALID_STATE;
+        }
     } else if (next_prg_bank != 0) {
         return ERR_INVALID_STATE;
     }
     const next_chr_bank = state_buf[20];
-    if (mapper_id == 3 and num_chr_8k > 0) {
+    if ((mapper_id == 3 or mapper_id == 11 or mapper_id == 66) and num_chr_8k > 0) {
         if (@as(u32, next_chr_bank) >= num_chr_8k) {
             return ERR_INVALID_STATE;
         }
@@ -2102,6 +2349,13 @@ export fn nes_load_state(len: u32) u32 {
         if (state_buf[r_i] != 0) {
             return ERR_INVALID_STATE;
         }
+    }
+    const map_off: usize = STATE_HEADER_LEN + WRAM_LEN + SRAM_LEN + VRAM_LEN + CHR_RAM_LEN + OAM_LEN + PAL_LEN + FB_LEN + APU_STATE_LEN;
+    var next_mapper: MapperState = .{};
+    const next_map_dst: *[MAPPER_RAW_LEN]u8 = @ptrCast(&next_mapper);
+    @memcpy(next_map_dst, state_buf[map_off .. map_off + MAPPER_RAW_LEN]);
+    if (next_mapper.mirror_mode > 3 or next_mapper.mmc3_irq_reload > 1 or next_mapper.mmc3_irq_enabled > 1 or next_mapper.mmc3_irq_pending > 1) {
+        return ERR_INVALID_STATE;
     }
 
     reg_a = state_buf[12];
@@ -2156,6 +2410,7 @@ export fn nes_load_state(len: u32) u32 {
     off += FB_LEN;
     const apu_dst: *[APU_RAW_LEN]u8 = @ptrCast(&apu);
     @memcpy(apu_dst, state_buf[off .. off + APU_RAW_LEN]);
+    mapper_state = next_mapper;
     audio_len = 0;
     audio_write_idx = 0;
     return ERR_NONE;

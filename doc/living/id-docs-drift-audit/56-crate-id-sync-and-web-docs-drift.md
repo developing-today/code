@@ -1,11 +1,11 @@
 # ID Docs Drift Audit -- Slice 56: Crates `id-sync` and `id-web` Module Docs
 
-- **Snapshot commit**: `bcf01ef50f2a67ee254184ef9a7c91f345189057`
-- **Generated (UTC)**: `2026-12-29T07:19:00Z`
+- **Snapshot commit**: `17f539c34c476d77b8b01c3ead3f2857d087132f` (initial snapshot `bcf01ef50f2a67ee254184ef9a7c91f345189057`)
+- **Generated (UTC)**: `2026-12-31T19:41:00Z` (originally `2026-12-29T07:19:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`cdc213061d`, 2026-12-31 UTC):** Re-audited statically against `cdc213061d34a4c19db8947e08daa487536b5a95` (`compiled_by_producer: false`). All three drifts persist: `SW-01` (`pkgs/id/crates/id-sync/Cargo.toml:12-14` header comment still omits `id-caps` and `id-wire`), `SW-02` (`pkgs/id/crates/id-sync/src/lib.rs` exports `55` `pub mod` items while `bridge`, `journal_gossip_exchange`, `journal_gossip_net`, `namespace_front`, `namespace_refresh`, `old_bytes`, `transfer`, and `transport_negotiation` remain absent as module entries — `bridge` and `transfer` appear only as plain prose words), and `SW-05` (`pkgs/id/crates/id-web/Cargo.toml:10-12` header comment still omits `id-render`). Live tallies remain **5 holds | 3 drifted | 0 unverifiable**.
+> **Status update (`17f539c34c`, 2026-12-31 UTC):** Re-audited statically against `17f539c34c476d77b8b01c3ead3f2857d087132f` (`compiled_by_producer: false`). All three drifts persist: `SW-01` (`pkgs/id/crates/id-sync/Cargo.toml:12-14` header comment still omits `id-caps` and `id-wire`), `SW-02` (`pkgs/id/crates/id-sync/src/lib.rs` exports `55` `pub mod` items while `bridge`, `journal_gossip_exchange`, `journal_gossip_net`, `namespace_front`, `namespace_refresh`, `old_bytes`, `transfer`, and `transport_negotiation` remain absent as module entries — `bridge` and `transfer` appear only as plain prose words), and `SW-05` (`pkgs/id/crates/id-web/Cargo.toml:10-12` header comment still omits `id-render`). `id-web` (`14` `pub mod`) and all other claims hold; live tallies remain **5 holds | 3 drifted | 0 unverifiable**.
 
 ## Coverage Statement
 

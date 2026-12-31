@@ -34,6 +34,7 @@ const SPRITE_DASH_PATH = resolve(
 const VENDORED_CARTRIDGES_PATH = resolve(EXPLORER_ROOT, "src/vendored-cartridges.json");
 const VENDOR_LOCK_PATH = resolve(REPO_ROOT, "pkgs/id/scripts/vendor_lock.json");
 const VENDOR_SOURCES_PATH = resolve(REPO_ROOT, "pkgs/id/scripts/vendor_sources.json");
+const STARTER_MANIFEST_PATH = resolve(EXPLORER_ROOT, "platforms/starter-cartridges/manifest.json");
 
 const coreWasmBytes = new Uint8Array(readFileSync(CORE_WASM_PATH));
 const spriteDashBytes = new Uint8Array(readFileSync(SPRITE_DASH_PATH));
@@ -396,12 +397,22 @@ info.setScore(42)
   assert.equal(parseArcadeBundle(okRes.artifactBytes).ok, true);
 });
 
-test("src/vendored-cartridges.json matches vendor_lock.json & covers all 25/25 VMs (oracle: F11/F12 25-VM vendor catalog bridge)", () => {
+test("src/vendored-cartridges.json matches vendor_lock.json & starter-cartridges/manifest.json across all 25/25 VMs (oracle: F11/F12 25-VM vendor catalog bridge)", () => {
   const vendored = JSON.parse(readFileSync(VENDORED_CARTRIDGES_PATH, "utf-8"));
   const lock = JSON.parse(readFileSync(VENDOR_LOCK_PATH, "utf-8"));
   const sourcesDoc = JSON.parse(readFileSync(VENDOR_SOURCES_PATH, "utf-8"));
+  const starterManifest = JSON.parse(readFileSync(STARTER_MANIFEST_PATH, "utf-8"));
   const sourcesById = new Map(sourcesDoc.sources.map((s) => [s.id, s]));
   const builtinSystems = defaultRegistry.list().map((s) => s.systemId);
+
+  assert.equal(starterManifest.schema, "id.starter-cartridges/v1");
+  assert.ok(Array.isArray(starterManifest.cartridges) && starterManifest.cartridges.length > 0);
+  const starterById = new Map(starterManifest.cartridges.map((c) => [c.cartridgeId, c]));
+  assert.equal(
+    starterById.size,
+    starterManifest.cartridges.length,
+    "starter-cartridges/manifest.json contains duplicate cartridgeId",
+  );
 
   assert.equal(builtinSystems.length, 25);
   assert.equal(vendored.schema, "id.vendored-cartridges/v1");
@@ -425,13 +436,14 @@ test("src/vendored-cartridges.json matches vendor_lock.json & covers all 25/25 V
   );
   assert.equal(
     vendored.cartridges.length + duplicateSourcesTotal,
-    lockCartTotal,
-    `expected unique (${vendored.cartridges.length}) + duplicateSources (${duplicateSourcesTotal}) to equal locked (${lockCartTotal})`,
+    lockCartTotal + starterManifest.cartridges.length,
+    `expected unique (${vendored.cartridges.length}) + duplicateSources (${duplicateSourcesTotal}) to equal locked (${lockCartTotal}) + starters (${starterManifest.cartridges.length})`,
   );
   assert.ok(vendored.totalCartridges >= 1300, `expected >= 1300 vendored cartridges, got ${vendored.totalCartridges}`);
 
   const seenIds = new Set();
   const seenSystemSha = new Set();
+  const seenStarterIds = new Set();
   for (const entry of vendored.cartridges) {
     assert.equal(seenIds.has(entry.cartridgeId), false, `duplicate cartridgeId '${entry.cartridgeId}'`);
     seenIds.add(entry.cartridgeId);
@@ -441,8 +453,35 @@ test("src/vendored-cartridges.json matches vendor_lock.json & covers all 25/25 V
 
     assert.ok(typeof entry.title === "string" && entry.title.trim().length > 0, `${entry.cartridgeId} missing title`);
     assert.ok(typeof entry.spdx === "string" && entry.spdx.trim().length > 0, `${entry.cartridgeId} missing spdx`);
-    assert.ok(sourcesById.has(entry.sourceId), `${entry.cartridgeId} unknown sourceId '${entry.sourceId}'`);
-    assert.equal(entry.licenseFile, sourcesById.get(entry.sourceId).licenseFile);
+
+    const expectedStarterSourceId = `first-party-${entry.systemId}-starters`;
+    if (entry.sourceId.startsWith("first-party-")) {
+      assert.equal(
+        entry.sourceId,
+        expectedStarterSourceId,
+        `${entry.cartridgeId} unexpected first-party sourceId '${entry.sourceId}' (expected '${expectedStarterSourceId}')`,
+      );
+      const starter = starterById.get(entry.cartridgeId);
+      assert.ok(starter, `${entry.cartridgeId} missing from platforms/starter-cartridges/manifest.json`);
+      assert.equal(entry.systemId, starter.systemId, `${entry.cartridgeId} systemId mismatch with starter manifest`);
+      assert.equal(entry.sha256, starter.sha256, `${entry.cartridgeId} sha256 mismatch with starter manifest`);
+      assert.equal(entry.sizeBytes, starter.sizeBytes, `${entry.cartridgeId} sizeBytes mismatch with starter manifest`);
+      assert.equal(entry.relPath, starter.relPath, `${entry.cartridgeId} relPath mismatch with starter manifest`);
+      assert.equal(entry.spdx, "MIT OR Apache-2.0", `${entry.cartridgeId} starter must be MIT OR Apache-2.0`);
+      assert.equal(entry.licenseFile, starter.licenseFile || starterManifest.licenseFile || "LICENSE-MIT");
+      assert.equal(entry.mirrored, true, `${entry.cartridgeId} starter must be marked mirrored: true`);
+      assert.equal(entry.upstreamRevision, entry.vendorRevision, `${entry.cartridgeId} starter revisions must match`);
+      assert.equal(
+        entry.licenseUrl,
+        `https://github.com/developing-today/code/blob/${entry.upstreamRevision}/${entry.licenseFile}`,
+        `${entry.cartridgeId} starter licenseUrl must be commit-pinned to repo licenseFile`,
+      );
+      seenStarterIds.add(entry.cartridgeId);
+    } else {
+      assert.ok(sourcesById.has(entry.sourceId), `${entry.cartridgeId} unknown sourceId '${entry.sourceId}'`);
+      assert.equal(entry.licenseFile, sourcesById.get(entry.sourceId).licenseFile);
+    }
+
     assert.ok(typeof entry.relPath === "string" && entry.relPath.length > 0);
     assert.equal(typeof entry.ext, "string");
     assert.match(entry.sha256, SHA64_RE);
@@ -452,7 +491,25 @@ test("src/vendored-cartridges.json matches vendor_lock.json & covers all 25/25 V
     assert.equal(FORBIDDEN_REF_RE.test(entry.vendorUrl), false, `branch/tag ref in ${entry.vendorUrl}`);
     assert.ok(entry.upstreamUrl.includes(`/${entry.upstreamRevision}/`), `${entry.cartridgeId} upstreamUrl not SHA-pinned`);
     assert.ok(entry.vendorUrl.includes(`/${entry.vendorRevision}/`), `${entry.cartridgeId} vendorUrl not SHA-pinned`);
+    assert.ok(
+      typeof entry.licenseUrl === "string" && entry.licenseUrl.startsWith("https://"),
+      `${entry.cartridgeId} missing licenseUrl`,
+    );
+    assert.equal(FORBIDDEN_REF_RE.test(entry.licenseUrl), false, `branch/tag ref in ${entry.licenseUrl}`);
+    assert.ok(
+      entry.licenseUrl.includes(`/blob/${entry.upstreamRevision}/`),
+      `${entry.cartridgeId} licenseUrl not SHA-pinned to upstreamRevision`,
+    );
+    assert.ok(
+      entry.licenseUrl.endsWith(`/${entry.licenseFile}`),
+      `${entry.cartridgeId} licenseUrl must end with /${entry.licenseFile}`,
+    );
   }
+  assert.equal(
+    seenStarterIds.size,
+    starterManifest.cartridges.length,
+    `expected all ${starterManifest.cartridges.length} starter cartridges in vendored-cartridges.json, found ${seenStarterIds.size}`,
+  );
 });
 
 test("catalog.py --check & strict #3352 CLI enforcement (oracle: catalog.py drift & CLI contract)", () => {

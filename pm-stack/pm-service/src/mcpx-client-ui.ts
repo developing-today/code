@@ -1,4 +1,5 @@
 import { MCPX_CANONICAL_SCOPES } from "../../../pkgs/hosted-primitives/src/authz.ts";
+import { authorizePmRoute } from "./authz-gate.ts";
 import type { ResolvedPrincipal } from "./front-door.ts";
 import { MCPX_ADMIN_CATALOG } from "./mcpx-client-configuration.ts";
 import type { McpxClientRegistry } from "./mcpx-client-registry.ts";
@@ -405,7 +406,11 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
       <div class="grid">
         <div><label for="agent-tenant">Tenant id</label><input id="agent-tenant" required autocomplete="off"></div>
         <div><label for="agent-audience">Audience</label><input id="agent-audience" required autocomplete="off"></div>
-        <div><label for="agent-days">Lifetime in days (1–30, optional)</label><input id="agent-days" type="number" min="1" max="30" step="1"></div>
+        <div>
+          <label for="agent-days">Lifetime in days (1–365, optional)</label>
+          <input id="agent-days" type="number" min="1" max="365" step="1">
+          <p id="agent-days-warn" class="warn-banner" role="alert" hidden>Warning: lifetimes over 30 days increase exposure if a credential leaks.</p>
+        </div>
       </div>
       <button type="submit" class="primary">Create agent login</button>
     </form>
@@ -1166,18 +1171,29 @@ async function agentAudit() {
   }
 }
 el("agent-reload").addEventListener("click", () => run(async () => { await agentLogins(); await agentAudit(); }));
+const updateAgentDaysWarn = () => {
+  el("agent-days-warn").hidden = !(Number(el("agent-days").value) > 30);
+};
+el("agent-days").addEventListener("input", updateAgentDaysWarn);
 el("agent-form").addEventListener("submit", event => {
   event.preventDefault();
   void run(async () => {
     hideSecret();
     const payload = { tenantId: el("agent-tenant").value.trim(), audience: el("agent-audience").value.trim() };
-    if (el("agent-days").value) payload.ttlSec = Number(el("agent-days").value) * 86400;
+    if (el("agent-days").value) {
+      const days = Number(el("agent-days").value);
+      if (days > 30 && !confirm("This agent login will stay valid for " + days + " days (over 30 days). Create this long-lived login?")) {
+        return;
+      }
+      payload.ttlSec = days * 86400;
+    }
     const created = await agentRequest("", "POST", payload);
     el("secret").textContent = "Credential id: " + created.credential.jti + "\\nTenant: " + created.credential.tenantId + "\\nSecret: " + created.secret;
     el("one-time").hidden = false;
     el("copy").focus();
     notice("Agent login created. Copy the secret now — it is shown exactly once.");
     event.target.reset();
+    updateAgentDaysWarn();
     await agentLogins(); await agentAudit();
   });
 });
@@ -1320,6 +1336,7 @@ export function renderMcpxClientPage(
     request.method !== "GET" ||
     url.origin !== expectedOrigin ||
     url.pathname !== MCPX_CLIENT_PAGE ||
+    !authorizePmRoute(principal, "pm:mcpx:admin", principal.bindingId).allowed ||
     !registry.canManage(principal)
   )
     return new Response("Not found", { status: 404, headers });

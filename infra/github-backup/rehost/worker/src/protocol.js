@@ -206,20 +206,55 @@ export function selectPack(doc, parsed) {
 }
 
 /**
+ * Collect unique client `have` OIDs (preserving client order) that match any
+ * declared delta pack base OID in `doc.packs`, for stateless-RPC multi_ack_detailed
+ * negotiation. Does NOT weaken selectPack()'s conjunctive base_oids safety check.
+ */
+export function collectMatchedDeltaBases(doc, haves) {
+  if (!Array.isArray(doc?.packs) || !Array.isArray(haves) || haves.length === 0) {
+    return [];
+  }
+  const deltaBases = new Set();
+  for (const pack of doc.packs) {
+    if (!pack || typeof pack !== "object" || pack.kind !== "delta" || !isSafePackKey(pack.key)) {
+      continue;
+    }
+    if (Array.isArray(pack.base_oids)) {
+      for (const oid of pack.base_oids) {
+        if (typeof oid === "string" && oid) deltaBases.add(oid);
+      }
+    }
+    if (typeof pack.base_oid === "string" && pack.base_oid) deltaBases.add(pack.base_oid);
+    if (typeof pack.parent_oid === "string" && pack.parent_oid) deltaBases.add(pack.parent_oid);
+  }
+  if (deltaBases.size === 0) return [];
+  const matched = [];
+  const seen = new Set();
+  for (const oid of haves) {
+    if (typeof oid === "string" && deltaBases.has(oid) && !seen.has(oid)) {
+      seen.add(oid);
+      matched.push(oid);
+    }
+  }
+  return matched;
+}
+
+/**
  * The info/refs advertisement for one published repo.
  * doc: {head, head_ref, refs: [{name, oid, peeled, ...}], tombstones?: [...]}
- * Only ofs-delta is advertised (the publisher generates packs with
- * --delta-base-offset) plus the HEAD symref so a clone checks out the
- * default branch. Tombstoned refs (including a tombstoned head_ref) and
- * ineligible fork/untrusted/non-public refs are excluded from the advertisement.
+ * Advertises ofs-delta (packs use --delta-base-offset), multi_ack_detailed
+ * (so stateless-RPC clients accumulate common delta base OIDs across multi-POST
+ * negotiation rounds), and the HEAD symref so a clone checks out the default
+ * branch. Tombstoned refs (including a tombstoned head_ref) and ineligible
+ * fork/untrusted/non-public refs are excluded from the advertisement.
  */
 export function buildAdvertisement(doc) {
   const refs = eligibleRefs(doc);
   const eligibleByRef = new Set(refs.map((ref) => ref.name));
   const headEligible = Boolean(doc?.head_ref && eligibleByRef.has(doc.head_ref));
   const caps = !headEligible
-    ? "ofs-delta agent=fleet-git-rehost/1.0"
-    : `ofs-delta symref=HEAD:${doc.head_ref} agent=fleet-git-rehost/1.0`;
+    ? "ofs-delta multi_ack_detailed agent=fleet-git-rehost/1.0"
+    : `ofs-delta multi_ack_detailed symref=HEAD:${doc.head_ref} agent=fleet-git-rehost/1.0`;
   let out = pktLine("# service=git-upload-pack\n") + FLUSH;
   if (headEligible && typeof doc?.head === "string" && doc.head) {
     out += pktLine(`${doc.head} HEAD\0${caps}\n`);
@@ -270,27 +305,50 @@ export function parsePktLines(text) {
 export function parseUploadPackRequest(text) {
   const wants = [];
   const haves = [];
+  const capabilities = new Set();
   let done = false;
+  let sawFirstWant = false;
   const oidOf = (line, prefix) =>
     line.slice(prefix.length).split("\0")[0].split(" ")[0].trim();
   for (const raw of parsePktLines(text)) {
     if (raw === null) continue;
     const line = raw.replace(/\n$/, "");
-    if (line.startsWith("want ")) wants.push(oidOf(line, "want "));
-    else if (line.startsWith("have ")) haves.push(oidOf(line, "have "));
-    else if (line === "done") done = true;
+    if (line.startsWith("want ")) {
+      if (!sawFirstWant) {
+        sawFirstWant = true;
+        const rest = line.slice("want ".length);
+        const sepIdx = rest.search(/[ \0]/);
+        if (sepIdx !== -1) {
+          const capPart = rest.slice(sepIdx + 1).replace(/\0/g, " ").trim();
+          for (const token of capPart.split(/\s+/)) {
+            if (token) capabilities.add(token);
+          }
+        }
+      }
+      wants.push(oidOf(line, "want "));
+    } else if (line.startsWith("have ")) {
+      haves.push(oidOf(line, "have "));
+    } else if (line === "done") {
+      done = true;
+    }
   }
-  return { wants, haves, done };
+  return { wants, haves, done, capabilities };
 }
 
 /** Every object id a client may legitimately want from this repo. */
 export function knownOids(doc) {
-  const tombstones = buildTombstoneSet(doc);
+  const refs = eligibleRefs(doc);
+  const eligibleByRef = new Set(refs.map((ref) => ref.name));
   const set = new Set();
-  if (typeof doc?.head === "string" && doc.head && !(doc.head_ref && tombstones.has(doc.head_ref))) {
+  if (
+    typeof doc?.head === "string" &&
+    doc.head &&
+    doc?.head_ref &&
+    eligibleByRef.has(doc.head_ref)
+  ) {
     set.add(doc.head);
   }
-  for (const ref of eligibleRefs(doc)) {
+  for (const ref of refs) {
     set.add(ref.oid);
     if (ref.peeled) set.add(ref.peeled);
   }
