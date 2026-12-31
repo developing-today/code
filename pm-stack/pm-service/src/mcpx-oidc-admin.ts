@@ -9,13 +9,15 @@ const MAX_BODY = 32 * 1024;
 const GRANT_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 
 function mutationAllowed(req: Request, expectedOrigin: string): boolean {
-  const origin = req.headers.get("origin");
   const secFetchSite = req.headers.get("sec-fetch-site");
-  return (
-    req.headers.get("x-pm-mcpx-admin") === "1" &&
-    (!origin || origin === expectedOrigin) &&
-    (!secFetchSite || secFetchSite === "same-origin")
-  );
+  const originOk = req.headers.get("origin") === expectedOrigin;
+  const headerOk = req.headers.get("x-pm-mcpx-admin") === "1";
+  const fetchSiteOk = !secFetchSite || secFetchSite === "same-origin";
+  if (!originOk || !headerOk || !fetchSiteOk) return false;
+  if (req.method === "PUT") {
+    return req.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() === "application/json";
+  }
+  return true;
 }
 
 /** Owner-authenticated same-origin proxy to fleet-hosted /v1/oidc/grants. */
