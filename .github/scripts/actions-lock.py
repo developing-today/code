@@ -186,7 +186,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     normalized_allow: list[str] = []
     for raw in args.allow_file:
         val = _validate_non_empty_option(parser, "--allow-file", raw)
-        normalized_allow.append(val.replace("\\", "/").lstrip("./"))
+        norm = val.replace("\\", "/")
+        while norm.startswith("./"):
+            norm = norm[2:]
+        normalized_allow.append(norm)
     args.allow_file = normalized_allow
 
     normalized_only: list[str] = []
@@ -704,6 +707,7 @@ def update_lock(
     api_get: Callable[[str], Any] = github_api_get,
 ) -> dict[str, Any]:
     lock_data = load_lockfile(lock_path)
+    original_lock_json = format_lock_json(lock_data)
     excluded_prefixes = list(lock_data.get("excluded_prefixes", DEFAULT_EXCLUDED_PREFIXES))
     excluded_actions = list(lock_data.get("excluded_actions", DEFAULT_EXCLUDED_ACTIONS))
     actions = lock_data["actions"]
@@ -754,6 +758,7 @@ def update_lock(
         excluded_prefixes=excluded_prefixes,
         excluded_actions=excluded_actions,
     )
+    lock_metadata_changed = False
     if not dry_run:
         counts: dict[str, int] = {}
         floating_pairs: set[tuple[str, str]] = set()
@@ -771,13 +776,14 @@ def update_lock(
                 lock_data["pending_pins"] = pruned
             else:
                 lock_data.pop("pending_pins", None)
+        lock_metadata_changed = format_lock_json(lock_data) != original_lock_json
 
-    if changes and not dry_run:
+    if (changes or lock_metadata_changed) and not dry_run:
         lock_data["updated_at"] = now
         lock_path.write_text(format_lock_json(lock_data), encoding="utf-8")
 
     return {
-        "changed": bool(changes or lines_changed),
+        "changed": bool(changes or lines_changed or lock_metadata_changed),
         "dry_run": dry_run,
         "checked_actions": len(targets),
         "updated_actions": changes,

@@ -226,9 +226,14 @@ runs:
             res_fail = actions_lock.check_lock(root, lock_path)
             self.assertFalse(res_fail.ok)
 
-            res_ok = actions_lock.check_lock(root, lock_path, allow_files=[".github/workflows/a.yml"])
-            self.assertTrue(res_ok.ok)
-            self.assertEqual(res_ok.allowed_floating_uses, 1)
+            for raw_allow in (".github/workflows/a.yml", "./.github/workflows/a.yml"):
+                parsed = actions_lock.parse_args(
+                    ["--check", "--root", str(root), "--allow-file", raw_allow]
+                )
+                self.assertEqual(parsed.allow_file, [".github/workflows/a.yml"])
+                res_ok = actions_lock.check_lock(root, lock_path, allow_files=parsed.allow_file)
+                self.assertTrue(res_ok.ok, msg=f"failed for {raw_allow!r}: {res_ok.errors}")
+                self.assertEqual(res_ok.allowed_floating_uses, 1)
 
 
 class TestWriteAndUpdateLock(unittest.TestCase):
@@ -387,6 +392,71 @@ class TestWriteAndUpdateLock(unittest.TestCase):
                     dry_run=True,
                     api_get=fake_api,
                 )
+
+    def test_update_lock_writes_metadata_changes_without_release_bump(self) -> None:
+        """Oracle: spec — --update writes pruned pending_pins and refreshed uses_count even when changes is empty (unless --dry-run)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_repo_file(
+                root,
+                ".github/workflows/ci.yml",
+                f"""steps:
+  - uses: actions/checkout@{SHA_A} # v7.0.1
+  - uses: actions/checkout@{SHA_A} # v7.0.1
+""",
+            )
+            lock_path = _write_repo_file(
+                root,
+                ".github/actions-lock.json",
+                actions_lock.format_lock_json(
+                    _make_lock(
+                        {
+                            "actions/checkout": {
+                                "sha": SHA_A,
+                                "tag": "v7.0.1",
+                                "resolved_at": "2026-12-01T00:00:00Z",
+                                "uses_count": 1,
+                            }
+                        },
+                        pending_pins=[
+                            {
+                                "file": ".github/workflows/ci.yml",
+                                "actions": ["actions/checkout"],
+                                "reason": "now pinned",
+                            }
+                        ],
+                    )
+                ),
+            )
+            orig_lock = lock_path.read_text(encoding="utf-8")
+
+            def fake_unchanged(endpoint: str) -> object:
+                if endpoint == "repos/actions/checkout/releases/latest":
+                    return {"tag_name": "v7.0.1"}
+                if endpoint == "repos/actions/checkout/git/ref/tags/v7.0.1":
+                    return {"object": {"type": "commit", "sha": SHA_A}}
+                raise AssertionError(f"unexpected endpoint {endpoint}")
+
+            dry = actions_lock.update_lock(
+                root,
+                lock_path,
+                dry_run=True,
+                api_get=fake_unchanged,
+            )
+            self.assertFalse(dry["changed"])
+            self.assertEqual(lock_path.read_text(encoding="utf-8"), orig_lock)
+
+            live = actions_lock.update_lock(
+                root,
+                lock_path,
+                dry_run=False,
+                api_get=fake_unchanged,
+            )
+            self.assertTrue(live["changed"])
+            self.assertEqual(live["updated_actions"], [])
+            lock_out = json.loads(lock_path.read_text(encoding="utf-8"))
+            self.assertEqual(lock_out["actions"]["actions/checkout"]["uses_count"], 2)
+            self.assertNotIn("pending_pins", lock_out)
 
 
 if __name__ == "__main__":
