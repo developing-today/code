@@ -105,7 +105,7 @@
       "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
       "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "4e4c476a1a544f309290b2c5a33a5512a172ba9f"
+      "lastDeployedCommit": "c4f8b234ace020e4e54aa9c9d152644980f4b4c2"
     },
     {
       "name": "github-ci",
