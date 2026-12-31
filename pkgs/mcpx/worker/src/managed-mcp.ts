@@ -3,9 +3,23 @@ import {
   LAUNCHPAD_CATALOG_SCHEMA,
   LAUNCHPAD_CATALOG_SCOPE,
   LAUNCHPAD_CATALOG_TOOL,
+  LAUNCHPAD_TOOL_DEFINITIONS,
+  LAUNCHPAD_TOOL_REQUIRED_SCOPES,
+  handleLaunchpadToolCall,
   searchLaunchpadCatalog,
+  type LaunchpadEnv,
 } from "./launchpad-mcp";
-import { ID_NAV_SCHEMA, ID_NAV_SCOPE, ID_NAV_TOOL, callIdNav, type IdNavEnv } from "./id-mcp";
+import {
+  ID_NAV_SCHEMA,
+  ID_NAV_SCOPE,
+  ID_NAV_TOOL,
+  ID_TOOL_DEFINITIONS,
+  ID_TOOL_REQUIRED_SCOPES,
+  callIdNav,
+  handleIdToolCall,
+  type IdAdapterEnv,
+  type IdNavEnv,
+} from "./id-mcp";
 import {
   FLEET_TOOL_REQUIRED_SCOPES,
   MCP_TOOLS_CAPABILITY,
@@ -19,7 +33,25 @@ import {
   handleGitReplicaToolCall,
   type GitReplicaEnv,
 } from "./git-replica-mcp";
-import { ALL_CANONICAL_SCOPE_SET } from "./upstream-registry";
+import {
+  ATLAS_TOOL_DEFINITIONS,
+  ATLAS_TOOL_REQUIRED_SCOPES,
+  handleAtlasToolCall,
+  type AtlasEnv,
+} from "./atlas-mcp";
+import {
+  CF_TOOL_DEFINITIONS,
+  CF_TOOL_REQUIRED_SCOPES,
+  handleCfToolCall,
+  type CfEnv,
+} from "./cf-mcp";
+import {
+  TURSO_TOOL_DEFINITIONS,
+  TURSO_TOOL_REQUIRED_SCOPES,
+  handleTursoToolCall,
+  type TursoEnv,
+} from "./turso-mcp";
+import { ALL_CANONICAL_SCOPE_SET, type AdapterCallContext, type AdapterCallResult, type AdapterToolDefinition } from "./upstream-registry";
 import { capabilityCovers } from "./filter";
 import type { TokenRecord } from "./oauth";
 
@@ -55,13 +87,33 @@ export interface PmManagedAuthorityBinding {
   ): Promise<Denial | { ok: true; alias: string; tool: string; args: Record<string, unknown> }>;
 }
 
-export interface ManagedMcpEnv extends FleetHostedEnv, IdNavEnv, GitReplicaEnv {}
+export interface ManagedMcpEnv
+  extends FleetHostedEnv,
+    IdNavEnv,
+    IdAdapterEnv,
+    GitReplicaEnv,
+    AtlasEnv,
+    CfEnv,
+    TursoEnv,
+    LaunchpadEnv {}
+
+type AdapterCallFn = (
+  toolName: string,
+  args: Record<string, unknown>,
+  env: unknown,
+  context: AdapterCallContext,
+) => Promise<AdapterCallResult>;
 
 export interface ManagedMcpDeps {
   search?: typeof searchLaunchpadCatalog;
   idNav?: typeof callIdNav;
   fleetCall?: typeof handleFleetToolCall;
   gitReplicaCall?: typeof handleGitReplicaToolCall;
+  atlasCall?: AdapterCallFn;
+  cfCall?: AdapterCallFn;
+  tursoCall?: AdapterCallFn;
+  launchpadCall?: AdapterCallFn;
+  idCall?: AdapterCallFn;
   listBridgeTools?: (
     request: Request,
     env: ManagedMcpEnv,
@@ -238,6 +290,50 @@ function authorityFailure(id: unknown, reason: string): Response {
   return rpcError(id, -32004, "Tool not allowed by this client policy.", "forbidden_capability", 403);
 }
 
+const ALL_ADAPTER_TOOL_DEFS: ReadonlyArray<AdapterToolDefinition> = [
+  ...GIT_REPLICA_TOOL_DEFINITIONS,
+  ...ATLAS_TOOL_DEFINITIONS,
+  ...CF_TOOL_DEFINITIONS,
+  ...TURSO_TOOL_DEFINITIONS,
+  ...LAUNCHPAD_TOOL_DEFINITIONS,
+  ...ID_TOOL_DEFINITIONS,
+];
+
+const ALL_ADAPTER_TOOL_DEF_MAP: ReadonlyMap<string, AdapterToolDefinition> = new Map(
+  ALL_ADAPTER_TOOL_DEFS.map((def) => [def.name, def]),
+);
+
+const ALL_ADAPTER_REQUIRED_SCOPES: Readonly<Record<string, string>> = {
+  ...GIT_REPLICA_TOOL_REQUIRED_SCOPES,
+  ...ATLAS_TOOL_REQUIRED_SCOPES,
+  ...CF_TOOL_REQUIRED_SCOPES,
+  ...TURSO_TOOL_REQUIRED_SCOPES,
+  ...LAUNCHPAD_TOOL_REQUIRED_SCOPES,
+  ...ID_TOOL_REQUIRED_SCOPES,
+};
+
+function buildAdapterToolSchema(
+  entry: { alias: string; tool: string; params: string[] },
+  def: AdapterToolDefinition,
+): Record<string, unknown> {
+  const schemaProps = (def.inputSchema["properties"] ?? {}) as Record<string, unknown>;
+  const schemaReq = Array.isArray(def.inputSchema["required"]) ? (def.inputSchema["required"] as string[]) : [];
+  const filterKeys = entry.params.length > 0;
+  const properties = filterKeys
+    ? Object.fromEntries(Object.entries(schemaProps).filter(([key]) => entry.params.includes(key)))
+    : schemaProps;
+  const required = filterKeys ? schemaReq.filter((key) => entry.params.includes(key)) : schemaReq;
+  return {
+    name: entry.alias,
+    description: def.description,
+    inputSchema: {
+      ...def.inputSchema,
+      properties,
+      ...(required.length > 0 ? { required } : {}),
+    },
+  };
+}
+
 function buildManagedToolSchema(entry: { alias: string; tool: string; params: string[] }): Record<string, unknown> | null {
   if (!ALIAS.test(entry.alias) || !Array.isArray(entry.params)) return null;
   if (entry.tool === LAUNCHPAD_CATALOG_TOOL) {
@@ -255,25 +351,9 @@ function buildManagedToolSchema(entry: { alias: string; tool: string; params: st
     const required = schema.inputSchema.required.filter((key) => entry.params.includes(key));
     return { ...schema, name: entry.alias, inputSchema: { ...schema.inputSchema, properties, required } };
   }
-  if (Object.hasOwn(GIT_REPLICA_TOOL_REQUIRED_SCOPES, entry.tool)) {
-    const def = GIT_REPLICA_TOOL_DEFINITIONS.find((d) => d.name === entry.tool);
-    if (!def) return null;
-    const schemaProps = (def.inputSchema["properties"] ?? {}) as Record<string, unknown>;
-    const schemaReq = Array.isArray(def.inputSchema["required"]) ? (def.inputSchema["required"] as string[]) : [];
-    const filterKeys = entry.params.length > 0;
-    const properties = filterKeys
-      ? Object.fromEntries(Object.entries(schemaProps).filter(([key]) => entry.params.includes(key)))
-      : schemaProps;
-    const required = filterKeys ? schemaReq.filter((key) => entry.params.includes(key)) : schemaReq;
-    return {
-      name: entry.alias,
-      description: def.description,
-      inputSchema: {
-        ...def.inputSchema,
-        properties,
-        ...(required.length > 0 ? { required } : {}),
-      },
-    };
+  const adapterDef = ALL_ADAPTER_TOOL_DEF_MAP.get(entry.tool);
+  if (adapterDef && Object.hasOwn(ALL_ADAPTER_REQUIRED_SCOPES, entry.tool)) {
+    return buildAdapterToolSchema(entry, adapterDef);
   }
   if (Object.hasOwn(FLEET_TOOL_REQUIRED_SCOPES, entry.tool)) {
     const properties = Object.fromEntries(
@@ -300,7 +380,7 @@ function expandWildcardManagedTools(
   for (const entry of entries) {
     if (entry.tool.endsWith(".*") && !entry.tool.includes(":")) {
       // Expand namespace wildcards over known canonical tool definitions.
-      for (const def of GIT_REPLICA_TOOL_DEFINITIONS) {
+      for (const def of ALL_ADAPTER_TOOL_DEFS) {
         if (capabilityCovers(entry.tool, def.name) && !seen.has(def.name)) {
           seen.add(def.name);
           out.push({ name: def.name, description: def.description, inputSchema: def.inputSchema });
@@ -362,6 +442,11 @@ export async function handleManagedMcp(
   const idNav = resolvedDeps.idNav ?? callIdNav;
   const fleetCall = resolvedDeps.fleetCall ?? handleFleetToolCall;
   const gitReplicaCall = resolvedDeps.gitReplicaCall ?? handleGitReplicaToolCall;
+  const atlasCall: AdapterCallFn = resolvedDeps.atlasCall ?? handleAtlasToolCall;
+  const cfCall: AdapterCallFn = resolvedDeps.cfCall ?? handleCfToolCall;
+  const tursoCall: AdapterCallFn = resolvedDeps.tursoCall ?? handleTursoToolCall;
+  const launchpadCall: AdapterCallFn = resolvedDeps.launchpadCall ?? handleLaunchpadToolCall;
+  const idCall: AdapterCallFn = resolvedDeps.idCall ?? handleIdToolCall;
 
   if (!authority || !ACCESS.test(bearer)) return rpcError(null, -32001, "Invalid managed token.", "invalid_token", 401);
   if (new URL(request.url).search)
@@ -446,21 +531,31 @@ export async function handleManagedMcp(
         }
         return rpc(id, { content: [{ type: "text", text: JSON.stringify(result.data) }] });
       }
-      if (Object.hasOwn(GIT_REPLICA_TOOL_REQUIRED_SCOPES, grant.tool)) {
-        const reqScope = GIT_REPLICA_TOOL_REQUIRED_SCOPES[grant.tool];
-        const result = await gitReplicaCall(grant.tool, grant.args, env, {
-          clientId: "pm-managed",
-          ownerVerified: true,
-          grantedScopes: new Set([reqScope]),
-        });
-        if (!result.ok) {
-          const code = result.status === 403 ? -32004 : result.status === 400 ? -32602 : -32000;
-          return rpcError(id, code, result.message, result.error, result.status);
+      const adapterDispatch: ReadonlyArray<[Readonly<Record<string, string>>, AdapterCallFn]> = [
+        [GIT_REPLICA_TOOL_REQUIRED_SCOPES, gitReplicaCall],
+        [ATLAS_TOOL_REQUIRED_SCOPES, atlasCall],
+        [CF_TOOL_REQUIRED_SCOPES, cfCall],
+        [TURSO_TOOL_REQUIRED_SCOPES, tursoCall],
+        [LAUNCHPAD_TOOL_REQUIRED_SCOPES, launchpadCall],
+        [ID_TOOL_REQUIRED_SCOPES, idCall],
+      ];
+      for (const [scopeMap, handler] of adapterDispatch) {
+        if (Object.hasOwn(scopeMap, grant.tool)) {
+          const reqScope = scopeMap[grant.tool];
+          const result = await handler(grant.tool, grant.args, env, {
+            clientId: "pm-managed",
+            ownerVerified: true,
+            grantedScopes: new Set([reqScope]),
+          });
+          if (!result.ok) {
+            const code = result.status === 403 ? -32004 : result.status === 400 ? -32602 : -32000;
+            return rpcError(id, code, result.message, result.error, result.status);
+          }
+          return rpc(id, {
+            structuredContent: result.data,
+            content: [{ type: "text", text: JSON.stringify(result.data) }],
+          });
         }
-        return rpc(id, {
-          structuredContent: result.data,
-          content: [{ type: "text", text: JSON.stringify(result.data) }],
-        });
       }
       const syntheticToken = buildSyntheticFleetToken(grant.tool, grant.args);
       if (syntheticToken) {

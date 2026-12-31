@@ -120,7 +120,7 @@ export const UPSTREAM_REGISTRY: readonly UpstreamRegistryEntry[] = [
     kind: "mcp-streamable-http",
     scopes: ["atlas:read", "atlas:admin"],
     description: "Atlas Search Streamable-HTTP MCP proxy and gated cache/retained admin routes.",
-    requiredEnv: ["ATLAS_BASE"],
+    requiredEnv: ["ATLAS_SEARCH_BASE"],
   },
   {
     namespace: "cf",
@@ -136,7 +136,7 @@ export const UPSTREAM_REGISTRY: readonly UpstreamRegistryEntry[] = [
     kind: "native-adapter",
     scopes: ["turso:read", "turso:write"],
     description: "Turso Platform API, Hrana SQL pipeline, and d1-gateway adapter.",
-    requiredEnv: ["TURSO_API_TOKEN"],
+    requiredEnv: ["TURSO_PLATFORM_API_TOKEN"],
   },
   {
     namespace: "launchpad",
@@ -169,10 +169,16 @@ export interface UpstreamEnvSecrets {
   ACCESS_CLIENT_ID?: string;
   ACCESS_CLIENT_SECRET?: string;
   MACHINE_BEARER?: string;
+  ATLAS_SEARCH_TOKEN?: string;
+  ATLAS_AGENT_TOKEN?: string;
   ATLAS_SERVICE_TOKEN?: string;
   ATLAS_API_TOKEN?: string;
   CF_API_TOKEN?: string;
   CLOUDFLARE_API_TOKEN?: string;
+  TURSO_PLATFORM_API_TOKEN?: string;
+  TURSO_FLEET_QUEUE_TOKEN?: string;
+  TURSO_ATLAS_RO_TOKEN?: string;
+  TURSO_SQL_TOKEN?: string;
   TURSO_API_TOKEN?: string;
   TURSO_DB_TOKEN?: string;
   D1_GATEWAY_TOKEN?: string;
@@ -187,10 +193,16 @@ const ENV_SECRET_KEYS: readonly (keyof UpstreamEnvSecrets)[] = [
   "ACCESS_CLIENT_ID",
   "ACCESS_CLIENT_SECRET",
   "MACHINE_BEARER",
+  "ATLAS_SEARCH_TOKEN",
+  "ATLAS_AGENT_TOKEN",
   "ATLAS_SERVICE_TOKEN",
   "ATLAS_API_TOKEN",
   "CF_API_TOKEN",
   "CLOUDFLARE_API_TOKEN",
+  "TURSO_PLATFORM_API_TOKEN",
+  "TURSO_FLEET_QUEUE_TOKEN",
+  "TURSO_ATLAS_RO_TOKEN",
+  "TURSO_SQL_TOKEN",
   "TURSO_API_TOKEN",
   "TURSO_DB_TOKEN",
   "D1_GATEWAY_TOKEN",
