@@ -431,6 +431,8 @@ export async function handlePmServiceScheduled(
   return createScheduledHandler(env.HOSTED_COLLECTOR)(event);
 }
 
+export { McpxPrivateAuthority } from "./mcpx-private-entrypoint.ts";
+
 export default {
   fetch: (req: Request, env: PmServiceEnv) => handlePmServiceFetch(req, env),
   scheduled: (event: { cron: string; scheduledTime: number }, env: PmServiceEnv) =>
