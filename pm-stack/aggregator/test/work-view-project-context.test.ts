@@ -15,11 +15,26 @@ import type { QueueSnapshot, QueueTask } from "../src/queue.ts";
 // high port so the import never collides with a live aggregator or a
 // sibling boot test, and default the fixture env so this file also
 // runs standalone.
+const savedEnv = {
+  PM_AGG_SOURCE: process.env.PM_AGG_SOURCE,
+  PM_AGG_DEV: process.env.PM_AGG_DEV,
+  PM_AGG_PORT: process.env.PM_AGG_PORT,
+  PM_AGG_FRESHNESS_PORT: process.env.PM_AGG_FRESHNESS_PORT,
+};
 process.env.PM_AGG_SOURCE ??= "fixtures";
 process.env.PM_AGG_DEV ??= "1";
 process.env.PM_AGG_PORT ??= "49777";
 process.env.PM_AGG_FRESHNESS_PORT ??= "49778";
-const { buildProjectWorkViews, projectQueuePanelData } = await import("../src/server.ts");
+let buildProjectWorkViews: typeof import("../src/server.ts").buildProjectWorkViews;
+let projectQueuePanelData: typeof import("../src/server.ts").projectQueuePanelData;
+try {
+  ({ buildProjectWorkViews, projectQueuePanelData } = await import("../src/server.ts"));
+} finally {
+  for (const [key, value] of Object.entries(savedEnv)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+}
 
 const FETCHED = Date.parse("2026-12-06T04:00:00.000Z");
 const GEN = "2026-12-06T04:00:00.000Z";

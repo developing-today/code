@@ -38,7 +38,7 @@ import {
   type CoverageSnapshotFile,
   type RepoCensus,
 } from "./coverage.ts";
-import { loadConfig } from "./config.ts";
+import { loadConfig, type Config } from "./config.ts";
 import { getTursoStoreClient } from "./turso-stores.ts";
 import { createTursoRemotes } from "./remote-stores.ts";
 import { conflictInbox, type ConflictInbox } from "./conflicts.ts";
@@ -84,63 +84,264 @@ export function capUnits(t: string, max: number): string {
   return t.slice(0, end);
 }
 
-export const cfg = loadConfig();
-// #10383: the bounded routes' last-good survives a restart on disk, so
-// the first request after a deploy serves it instead of a 503.
-export const dashboardResponseWithinDeadline = createDashboardResponseDeadline({ persistDir: cfg.lastGoodDir });
-export const promptsStore = new PromptsStore(cfg.promptsFile);
-export const promptAttachmentsStore = new PromptAttachmentsStore(cfg.promptAttachmentsDir);
-/** #10032 S1: null leaves submissions stored only (PM_AGG_PROMPT_QUEUE unset). */
-export const promptEnqueuer = cfg.promptQueue
-  ? fleetPromptEnqueuer({ fleetBin: process.env.FLEET_BIN ?? "fleet", queue: cfg.promptQueue })
-  : null;
-export const coverageStore = new CoverageSnapshotStore(cfg.coverageSnapshotFile);
-export const itemHistoryStore = new ItemHistoryStore(cfg.itemHistoryFile);
-export const sloJournal = new SloJournal(cfg.sloJournalFile);
-export const spendRollupStore = new SpendRollupStore(cfg.snapshotsDir);
+/** #4825: census store populated by spend ingestion (holds no config state). */
+export const costAnomalyCensus = new CostAnomalyCensusStore();
+
+function lazySingleton<T extends object>(getter: () => T): T {
+  return new Proxy({} as T, {
+    get(_target, prop) {
+      const real = getter();
+      const value = Reflect.get(real, prop, real);
+      return typeof value === "function" ? value.bind(real) : value;
+    },
+    set(_target, prop, value) {
+      return Reflect.set(getter(), prop, value);
+    },
+    has(_target, prop) {
+      return Reflect.has(getter(), prop);
+    },
+    ownKeys() {
+      return Reflect.ownKeys(getter());
+    },
+    getOwnPropertyDescriptor(_target, prop) {
+      const desc = Reflect.getOwnPropertyDescriptor(getter(), prop);
+      return desc ? { ...desc, configurable: true } : undefined;
+    },
+    getPrototypeOf() {
+      return Reflect.getPrototypeOf(getter());
+    },
+  });
+}
+
+function buildSource(
+  activeCfg: Config,
+  activeActionsStore: ActionsStore,
+  activeStoreRemotes: ReturnType<typeof createTursoRemotes> | null,
+  activeActivityStore: IngestionStore,
+): Source {
+  // #1290: the live source reads the standing delegation default from
+  // the actions store's preference records when it stamps the
+  // needs-user fallbacks onto tier items.
+  return activeCfg.source === "live"
+    ? liveSource(activeCfg, {
+        standingAuto: async () => effectiveStandingAuto(await activeActionsStore.all()).standingAuto,
+        onEvent: recordStreamEvent,
+        hasEvent: hasStreamEvent,
+        onActivity: recordActivity,
+        onFreshness: recordFreshness,
+        onSourceGap: recordSourceGap,
+        seenActivityIds: (sourceName) => activeActivityStore.seenIds(sourceName),
+        snapshotRemote: activeStoreRemotes?.usage,
+        projector:
+          createPmCoreProjectorReader(
+            process.env,
+            activeCfg.projector.baseUrl ? createHttpProjectorReader(activeCfg.projector.baseUrl) : undefined,
+          ) ?? undefined,
+        onLaptopUnreachable: (detail) => {
+          fireOpenCodeWorkingHook("aggregator-tick", detail);
+        },
+      })
+    : fixtureSource();
+}
+
+function failFixtureSourceFacetForTest(activeSource: Source, activeCfg: Config): Source {
+  const facet = process.env.PM_AGG_TEST_FAIL_SOURCE_FACET;
+  if (!facet) return activeSource;
+  if (activeCfg.source !== "fixtures" || process.env.PM_AGG_DEV !== "1") {
+    throw new Error("PM_AGG_TEST_FAIL_SOURCE_FACET requires fixture source and PM_AGG_DEV=1");
+  }
+  const facets = new Set(["board", "roadmap", "items", "attention", "orchestration", "quota", "usage"]);
+  if (!facets.has(facet)) throw new Error(`unsupported test source facet: ${facet}`);
+  return new Proxy(activeSource, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target);
+      if (property === facet && typeof value === "function") {
+        return () => Promise.reject(new Error(`test source failure: ${facet}`));
+      }
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+function createServerWiring() {
+  const activeCfg = loadConfig();
+  // #10383: the bounded routes' last-good survives a restart on disk, so
+  // the first request after a deploy serves it instead of a 503.
+  const activeDashboardResponseWithinDeadline = createDashboardResponseDeadline({ persistDir: activeCfg.lastGoodDir });
+  const activePromptsStore = new PromptsStore(activeCfg.promptsFile);
+  const activePromptAttachmentsStore = new PromptAttachmentsStore(activeCfg.promptAttachmentsDir);
+  /** #10032 S1: null leaves submissions stored only (PM_AGG_PROMPT_QUEUE unset). */
+  const activePromptEnqueuer = activeCfg.promptQueue
+    ? fleetPromptEnqueuer({ fleetBin: process.env.FLEET_BIN ?? "fleet", queue: activeCfg.promptQueue })
+    : null;
+  const activeCoverageStore = new CoverageSnapshotStore(activeCfg.coverageSnapshotFile);
+  const activeItemHistoryStore = new ItemHistoryStore(activeCfg.itemHistoryFile);
+  const activeSloJournal = new SloJournal(activeCfg.sloJournalFile);
+  const activeSpendRollupStore = new SpendRollupStore(activeCfg.snapshotsDir);
+  /** #4825: the production cost-anomaly evidence loader for the alert
+   * engine — built only when the operator opts in via
+   * PM_COST_ANOMALY_ENABLED (cost-anomaly-activation.ts); undefined =
+   * the detector stays dormant. It reads the same rollup store as the
+   * spend cards, and the busiest-root, source-total and closure-count
+   * seams read the censuses spend ingestion records each tick
+   * (costAnomalyCensus). Charge activity is not supplied yet, so that
+   * class stays suppressed — never fabricated (see COST-ANOMALY.md). */
+  const activeCostAnomalyEvidence = productionCostAnomalyEvidence(process.env, {
+    readRollups: () => activeSpendRollupStore.readAll(),
+    ...costAnomalyCensusSeams(costAnomalyCensus),
+  });
+  /** #18127: the production rollup-ingestion tick for the same store —
+   * built only when the operator opts in via PM_SPEND_INGESTION_ENABLED
+   * (spend-ingestion.ts); undefined = no ingestion timer is started and
+   * the store stays whatever it was. When enabled it reads the usage +
+   * bindings + pool exports on the alert tick's cadence (server.ts) and
+   * appends the attribution → rollups pipeline's output; any missing,
+   * stale, or not-ok export suppresses the tick's append entirely. */
+  const activeSpendRollupIngestion = productionSpendIngestion(
+    process.env,
+    activeSpendRollupStore,
+    undefined,
+    costAnomalyCensus,
+    // #4825: GitHub closure-census read (epic sub-issue trees), built
+    // only when a GitHub token is configured; absent token = no
+    // closure entries recorded, burn-without-progress suppressed.
+    productionClosureRead(process.env),
+  );
+  // #6815 / #1744 Move 1: the stores that support Turso use the single
+  // explicit backend switch. Exactly one backend is active: with "file"
+  // (the default) no remote exists and no database call is made.
+  const activeStoreRemotes = activeCfg.storeBackend === "turso" ? createTursoRemotes(getTursoStoreClient) : null;
+  const activeActionsStore = new ActionsStore(activeCfg.actionsFile, undefined, activeStoreRemotes?.actions);
+  // #1744 (Move 1, step 2): dashboard comments join the same switch —
+  // canonical in public.shared_comments under the turso backend.
+  const activeCommentsStore = new CommentsStore(activeCfg.commentsFile, undefined, activeStoreRemotes?.comments);
+  // #1744 Move 1, step 2: the file remains the rollback backend; Turso
+  // mode reads/writes only the append-only annotation and alias tables.
+  const activeRoadmapAnnotationsStore = new RoadmapAnnotationsStore(
+    activeCfg.roadmapAnnotationsFile,
+    activeStoreRemotes?.roadmapAnnotations,
+  );
+  // #1744 (Move 1, step 2): saved views use agg_views only under the
+  // Turso switch; file mode remains the development and rollback backend.
+  const activeViewsStore = new ViewsStore(activeCfg.viewsFile, activeStoreRemotes?.views);
+  const activeConflictRulingsStore = new ConflictRulingsStore(activeCfg.conflictRulingsFile);
+  const activeEventsStore = new EventsStore(activeCfg.eventsFile);
+  const activeReportRecordsLocation = activeStoreRemotes?.aaLastGood ?? defaultReportRecordsFile();
+  const activeIdentityRegistryStore = new IdentityRegistryStore(activeCfg.identityRegistryFile);
+  const activeBreakGlassTokenStore = new BreakGlassTokenStore(activeCfg.breakGlassFile);
+  const activeOutageQueueStore = new OutageQueueStore(activeCfg.outageQueueFile);
+  const activeFreshnessStore = new FreshnessStore(activeCfg.freshnessFile);
+  /** #3976: the 5-minute anti-entropy reconciler over the freshness
+   *  journal. Its one wired canonical reader is the fleet feed — the
+   *  aggregator's own canonical source, fingerprinted exactly as the
+   *  collector's notice identity (generatedAt + sha256 of the file).
+   *  Its health view feeds /health + /api/health via healthContext. */
+  const activeFreshnessReconciler = new FreshnessReconciler(activeFreshnessStore, [
+    fleetFeedRevisionReader(activeCfg.feedFile),
+  ]);
+  const activeActivityStore = new IngestionStore(activeCfg.activityFile, activeStoreRemotes?.activity);
+  const activeGithubHotListConsumer =
+    activeCfg.source === "live" && activeCfg.projector.baseUrl && activeCfg.projector.apiToken
+      ? new GithubHotListConsumer({
+          baseUrl: activeCfg.projector.baseUrl,
+          token: activeCfg.projector.apiToken,
+          store: activeActivityStore,
+          events: activeEventsStore,
+        })
+      : null;
+  /** #10910: the outcome consumer rides the same sweep as the hot-list
+   *  consumer, under its own projector checkpoint: it projects each fixed
+   *  high-water into the append-only outcome-fact ledger, joining events
+   *  to jobs/sessions/models only through the binding records. */
+  const activeGithubOutcomeConsumer =
+    activeCfg.source === "live" && activeCfg.projector.baseUrl && activeCfg.projector.apiToken
+      ? new GithubOutcomeConsumer({
+          baseUrl: activeCfg.projector.baseUrl,
+          token: activeCfg.projector.apiToken,
+          store: new OutcomeFactStore(activeCfg.outcomeFile),
+          bindings: new FileOutcomeBindingSource(activeCfg.outcomeBindingsFile),
+        })
+      : null;
+  // Test-only boot seam: a subprocess can make one fixture facet throw to
+  // exercise the real HTTP routes' fail-soft context assembly. It adds no
+  // route and is rejected outside the fixture-backed dev server.
+  const activeSource = failFixtureSourceFacetForTest(
+    buildSource(activeCfg, activeActionsStore, activeStoreRemotes, activeActivityStore),
+    activeCfg,
+  );
+  return {
+    cfg: activeCfg,
+    dashboardResponseWithinDeadline: activeDashboardResponseWithinDeadline,
+    promptsStore: activePromptsStore,
+    promptAttachmentsStore: activePromptAttachmentsStore,
+    promptEnqueuer: activePromptEnqueuer,
+    coverageStore: activeCoverageStore,
+    itemHistoryStore: activeItemHistoryStore,
+    sloJournal: activeSloJournal,
+    spendRollupStore: activeSpendRollupStore,
+    costAnomalyEvidence: activeCostAnomalyEvidence,
+    spendRollupIngestion: activeSpendRollupIngestion,
+    storeRemotes: activeStoreRemotes,
+    actionsStore: activeActionsStore,
+    commentsStore: activeCommentsStore,
+    roadmapAnnotationsStore: activeRoadmapAnnotationsStore,
+    viewsStore: activeViewsStore,
+    conflictRulingsStore: activeConflictRulingsStore,
+    eventsStore: activeEventsStore,
+    reportRecordsLocation: activeReportRecordsLocation,
+    identityRegistryStore: activeIdentityRegistryStore,
+    breakGlassTokenStore: activeBreakGlassTokenStore,
+    outageQueueStore: activeOutageQueueStore,
+    freshnessStore: activeFreshnessStore,
+    freshnessReconciler: activeFreshnessReconciler,
+    activityStore: activeActivityStore,
+    githubHotListConsumer: activeGithubHotListConsumer,
+    githubOutcomeConsumer: activeGithubOutcomeConsumer,
+    source: activeSource,
+  };
+}
+
+export type ServerWiring = ReturnType<typeof createServerWiring>;
+
+let cachedWiring: ServerWiring | null = null;
+
+/** Resolve the process-wide server wiring singleton on demand.
+ *
+ * Deferring loadConfig() from module evaluation until server startup
+ * (server.ts) or first runtime singleton access keeps pure/DI imports
+ * (such as coverageSnapshot or route-module tests) independent of Bun
+ * test file execution order, while preserving #1195's fail-closed
+ * PM_AGG_SOURCE gate whenever wiring is initialized. */
+export function getServerWiring(): ServerWiring {
+  if (cachedWiring === null) {
+    cachedWiring = createServerWiring();
+  }
+  return cachedWiring;
+}
+
+export const cfg: Config = lazySingleton(() => getServerWiring().cfg);
+export const dashboardResponseWithinDeadline: ServerWiring["dashboardResponseWithinDeadline"] = (...args) =>
+  getServerWiring().dashboardResponseWithinDeadline(...args);
+export const promptsStore: PromptsStore = lazySingleton(() => getServerWiring().promptsStore);
+export const promptAttachmentsStore: PromptAttachmentsStore = lazySingleton(
+  () => getServerWiring().promptAttachmentsStore,
+);
+export const coverageStore: CoverageSnapshotStore = lazySingleton(() => getServerWiring().coverageStore);
+export const itemHistoryStore: ItemHistoryStore = lazySingleton(() => getServerWiring().itemHistoryStore);
+export const sloJournal: SloJournal = lazySingleton(() => getServerWiring().sloJournal);
+export const spendRollupStore: SpendRollupStore = lazySingleton(() => getServerWiring().spendRollupStore);
+
 /** #4824: the Projects/Roadmap spend-beside-progress view over the
  * #4823 rollup store. A failed read renders no spend block (the
  * store's absence is already the honest state — ingestion is a
  * separate slice); it never fabricates zeroed cards. */
 export const loadSpendCards = async (): Promise<SpendCardsView | null> => {
   try {
-    return buildSpendCards(await spendRollupStore.readAll());
+    return buildSpendCards(await getServerWiring().spendRollupStore.readAll());
   } catch {
     return null;
   }
 };
-
-/** #4825: the production cost-anomaly evidence loader for the alert
- * engine — built only when the operator opts in via
- * PM_COST_ANOMALY_ENABLED (cost-anomaly-activation.ts); undefined =
- * the detector stays dormant. It reads the same rollup store as the
- * spend cards, and the busiest-root, source-total and closure-count
- * seams read the censuses spend ingestion records each tick
- * (costAnomalyCensus). Charge activity is not supplied yet, so that
- * class stays suppressed — never fabricated (see COST-ANOMALY.md). */
-export const costAnomalyCensus = new CostAnomalyCensusStore();
-export const costAnomalyEvidence = productionCostAnomalyEvidence(process.env, {
-  readRollups: () => spendRollupStore.readAll(),
-  ...costAnomalyCensusSeams(costAnomalyCensus),
-});
-
-/** #18127: the production rollup-ingestion tick for the same store —
- * built only when the operator opts in via PM_SPEND_INGESTION_ENABLED
- * (spend-ingestion.ts); undefined = no ingestion timer is started and
- * the store stays whatever it was. When enabled it reads the usage +
- * bindings + pool exports on the alert tick's cadence (server.ts) and
- * appends the attribution → rollups pipeline's output; any missing,
- * stale, or not-ok export suppresses the tick's append entirely. */
-export const spendRollupIngestion = productionSpendIngestion(
-  process.env,
-  spendRollupStore,
-  undefined,
-  costAnomalyCensus,
-  // #4825: GitHub closure-census read (epic sub-issue trees), built
-  // only when a GitHub token is configured; absent token = no
-  // closure entries recorded, burn-without-progress suppressed.
-  productionClosureRead(process.env),
-);
 
 export async function readyAgentDispatchStates(items: Map<RefKey, GhItem>) {
   const targets = [...items.values()].filter(
@@ -210,8 +411,8 @@ export async function coverageSnapshot(
     itemHistoryStore?: ItemHistoryWriterStore;
   } = {},
 ): Promise<CoverageSnapshotFile> {
-  const cStore = deps.coverageStore ?? coverageStore;
-  const hStore = deps.itemHistoryStore ?? itemHistoryStore;
+  const cStore = deps.coverageStore ?? getServerWiring().coverageStore;
+  const hStore = deps.itemHistoryStore ?? getServerWiring().itemHistoryStore;
   const stored = await cStore.read();
   const next = nextCoverageSnapshot(stored, computeCoverage(census, poolAvailable ? pool : null));
   const cutoffAt = weeklyItemHistoryCutoff(stored, next);
@@ -241,29 +442,19 @@ export async function coverageSnapshot(
   }
   return next;
 }
-// #6815 / #1744 Move 1: the stores that support Turso use the single
-// explicit backend switch. Exactly one backend is active: with "file"
-// (the default) no remote exists and no database call is made.
-export const storeRemotes = cfg.storeBackend === "turso" ? createTursoRemotes(getTursoStoreClient) : null;
-export const actionsStore = new ActionsStore(cfg.actionsFile, undefined, storeRemotes?.actions);
-// #1744 (Move 1, step 2): dashboard comments join the same switch —
-// canonical in public.shared_comments under the turso backend.
-export const commentsStore = new CommentsStore(cfg.commentsFile, undefined, storeRemotes?.comments);
-// #1744 Move 1, step 2: the file remains the rollback backend; Turso
-// mode reads/writes only the append-only annotation and alias tables.
-export const roadmapAnnotationsStore = new RoadmapAnnotationsStore(
-  cfg.roadmapAnnotationsFile,
-  storeRemotes?.roadmapAnnotations,
+export const actionsStore: ActionsStore = lazySingleton(() => getServerWiring().actionsStore);
+export const commentsStore: CommentsStore = lazySingleton(() => getServerWiring().commentsStore);
+export const roadmapAnnotationsStore: RoadmapAnnotationsStore = lazySingleton(
+  () => getServerWiring().roadmapAnnotationsStore,
 );
-// #1744 (Move 1, step 2): saved views use agg_views only under the
-// Turso switch; file mode remains the development and rollback backend.
-export const viewsStore = new ViewsStore(cfg.viewsFile, storeRemotes?.views);
-export const conflictRulingsStore = new ConflictRulingsStore(cfg.conflictRulingsFile);
-export const eventsStore = new EventsStore(cfg.eventsFile);
-export const reportRecordsLocation = storeRemotes?.aaLastGood ?? defaultReportRecordsFile();
-export const identityRegistryStore = new IdentityRegistryStore(cfg.identityRegistryFile);
-export const breakGlassTokenStore = new BreakGlassTokenStore(cfg.breakGlassFile);
-export const outageQueueStore = new OutageQueueStore(cfg.outageQueueFile);
+export const viewsStore: ViewsStore = lazySingleton(() => getServerWiring().viewsStore);
+export const conflictRulingsStore: ConflictRulingsStore = lazySingleton(() => getServerWiring().conflictRulingsStore);
+export const eventsStore: EventsStore = lazySingleton(() => getServerWiring().eventsStore);
+export const identityRegistryStore: IdentityRegistryStore = lazySingleton(
+  () => getServerWiring().identityRegistryStore,
+);
+export const breakGlassTokenStore: BreakGlassTokenStore = lazySingleton(() => getServerWiring().breakGlassTokenStore);
+export const outageQueueStore: OutageQueueStore = lazySingleton(() => getServerWiring().outageQueueStore);
 
 /**
  * #9608 (design #1253 section 6): the outage-queueing gate for action
@@ -283,40 +474,13 @@ export async function tryQueueOutageAction(
   if (accessStatus !== 401) return null;
   if (!isStackLocalAddress(remoteAddress)) return null;
   if (!outageQueueEligible(action)) return null;
-  return queueOutageWrite({ store: outageQueueStore, events: eventsStore, action });
+  const wiring = getServerWiring();
+  return queueOutageWrite({ store: wiring.outageQueueStore, events: wiring.eventsStore, action });
 }
-export const freshnessStore = new FreshnessStore(cfg.freshnessFile);
 
-/** #3976: the 5-minute anti-entropy reconciler over the freshness
- *  journal. Its one wired canonical reader is the fleet feed — the
- *  aggregator's own canonical source, fingerprinted exactly as the
- *  collector's notice identity (generatedAt + sha256 of the file).
- *  Its health view feeds /health + /api/health via healthContext. */
-export const freshnessReconciler = new FreshnessReconciler(freshnessStore, [fleetFeedRevisionReader(cfg.feedFile)]);
-export const activityStore = new IngestionStore(cfg.activityFile, storeRemotes?.activity);
-export const githubHotListConsumer =
-  cfg.source === "live" && cfg.projector.baseUrl && cfg.projector.apiToken
-    ? new GithubHotListConsumer({
-        baseUrl: cfg.projector.baseUrl,
-        token: cfg.projector.apiToken,
-        store: activityStore,
-        events: eventsStore,
-      })
-    : null;
-
-/** #10910: the outcome consumer rides the same sweep as the hot-list
- *  consumer, under its own projector checkpoint: it projects each fixed
- *  high-water into the append-only outcome-fact ledger, joining events
- *  to jobs/sessions/models only through the binding records. */
-export const githubOutcomeConsumer =
-  cfg.source === "live" && cfg.projector.baseUrl && cfg.projector.apiToken
-    ? new GithubOutcomeConsumer({
-        baseUrl: cfg.projector.baseUrl,
-        token: cfg.projector.apiToken,
-        store: new OutcomeFactStore(cfg.outcomeFile),
-        bindings: new FileOutcomeBindingSource(cfg.outcomeBindingsFile),
-      })
-    : null;
+export const freshnessStore: FreshnessStore = lazySingleton(() => getServerWiring().freshnessStore);
+export const freshnessReconciler: FreshnessReconciler = lazySingleton(() => getServerWiring().freshnessReconciler);
+export const activityStore: IngestionStore = lazySingleton(() => getServerWiring().activityStore);
 
 export async function githubActivityStatus(): Promise<ActivitySourceStatus> {
   return (
@@ -408,54 +572,11 @@ export async function hasStreamEvent(kind: string, ref: string): Promise<boolean
 }
 
 export function pickSource(): Source {
-  // #1290: the live source reads the standing delegation default from
-  // the actions store's preference records when it stamps the
-  // needs-user fallbacks onto tier items.
-  return cfg.source === "live"
-    ? liveSource(cfg, {
-        standingAuto: async () => effectiveStandingAuto(await actionsStore.all()).standingAuto,
-        onEvent: recordStreamEvent,
-        hasEvent: hasStreamEvent,
-        onActivity: recordActivity,
-        onFreshness: recordFreshness,
-        onSourceGap: recordSourceGap,
-        seenActivityIds: (source) => activityStore.seenIds(source),
-        snapshotRemote: storeRemotes?.usage,
-        projector:
-          createPmCoreProjectorReader(
-            process.env,
-            cfg.projector.baseUrl ? createHttpProjectorReader(cfg.projector.baseUrl) : undefined,
-          ) ?? undefined,
-        onLaptopUnreachable: (detail) => {
-          fireOpenCodeWorkingHook("aggregator-tick", detail);
-        },
-      })
-    : fixtureSource();
+  const wiring = getServerWiring();
+  return buildSource(wiring.cfg, wiring.actionsStore, wiring.storeRemotes, wiring.activityStore);
 }
 
-function failFixtureSourceFacetForTest(source: Source): Source {
-  const facet = process.env.PM_AGG_TEST_FAIL_SOURCE_FACET;
-  if (!facet) return source;
-  if (cfg.source !== "fixtures" || process.env.PM_AGG_DEV !== "1") {
-    throw new Error("PM_AGG_TEST_FAIL_SOURCE_FACET requires fixture source and PM_AGG_DEV=1");
-  }
-  const facets = new Set(["board", "roadmap", "items", "attention", "orchestration", "quota", "usage"]);
-  if (!facets.has(facet)) throw new Error(`unsupported test source facet: ${facet}`);
-  return new Proxy(source, {
-    get(target, property) {
-      const value = Reflect.get(target, property, target);
-      if (property === facet && typeof value === "function") {
-        return () => Promise.reject(new Error(`test source failure: ${facet}`));
-      }
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-}
-
-// Test-only boot seam: a subprocess can make one fixture facet throw to
-// exercise the real HTTP routes' fail-soft context assembly. It adds no
-// route and is rejected outside the fixture-backed dev server.
-export const source = failFixtureSourceFacetForTest(pickSource());
+export const source: Source = lazySingleton(() => getServerWiring().source);
 
 /** Lazy quota refresh (#1171): stale page/API loads ask the deployed
  *  gatherer unit to run again; single-flight + cooldown live in the module. */

@@ -137,13 +137,12 @@ import { FORECAST_CONTRACT_VERSION } from "./forecast-contract.ts";
 import {
   cfg,
   dashboardResponseWithinDeadline,
+  getServerWiring,
   roadmapAnnotationsStore,
   itemHistoryStore,
   sloJournal,
   promptsStore,
   loadSpendCards,
-  costAnomalyEvidence,
-  spendRollupIngestion,
   readyAgentDispatchStates,
   coverageSnapshot,
   actionsStore,
@@ -153,8 +152,6 @@ import {
   freshnessStore,
   freshnessReconciler,
   activityStore,
-  githubHotListConsumer,
-  githubOutcomeConsumer,
   githubActivityStatus,
   activitySourceStatusHtml,
   recordActivity,
@@ -197,6 +194,7 @@ import {
   digestContext,
   GRAINS,
   healthContext,
+  registerContextFreshnessHandlers,
   sloSummaries,
   withSearchTiming,
   withSearchTimings,
@@ -2007,10 +2005,19 @@ interface PromptWsData {
   session?: PromptWsSession;
 }
 
+// #1195: validate config and wire singletons eagerly at server boot so
+// an unset or invalid PM_AGG_SOURCE outside explicit dev mode refuses to
+// start before binding any socket or starting any scheduler.
+const wiring = getServerWiring();
+registerContextFreshnessHandlers();
+
 // #8570: optionally host the Projector listener in pm-aggregator. It has a
 // distinct loopback port and shares the configured projector store; the
 // standalone service remains the deployment default until the next slice.
-const pmCoreProjectorServer = await startPmCoreProjectorListener(process.env, [cfg.port, cfg.freshnessPort]);
+const pmCoreProjectorServer = await startPmCoreProjectorListener(process.env, [
+  wiring.cfg.port,
+  wiring.cfg.freshnessPort,
+]);
 if (pmCoreProjectorServer) {
   console.log(`pm-core projector listening on http://${pmCoreProjectorServer.hostname}:${pmCoreProjectorServer.port}`);
 }
@@ -2190,16 +2197,17 @@ startSnapshotIngestion(source.ingestSnapshots);
 // as a side effect of rendering a page. A failed sweep leaves the remote
 // checkpoint untouched and is retried on the next tick.
 const GITHUB_HOT_LIST_INTERVAL_MS = 60_000;
-if (githubHotListConsumer) {
-  const hotListConsumer = githubHotListConsumer;
+if (wiring.githubHotListConsumer) {
+  const hotListConsumer = wiring.githubHotListConsumer;
+  const outcomeConsumer = wiring.githubOutcomeConsumer;
   let githubSyncRunning = false;
   const syncGithubHotList = async (): Promise<void> => {
     if (githubSyncRunning) return;
     githubSyncRunning = true;
     try {
       await hotListConsumer.sync();
-      if (githubOutcomeConsumer) {
-        const outcome = await githubOutcomeConsumer.sync();
+      if (outcomeConsumer) {
+        const outcome = await outcomeConsumer.sync();
         if (outcome.error) {
           console.error(`[activity] WARNING: GitHub outcome sync ${outcome.state}: ${outcome.error}`);
         }
@@ -2340,7 +2348,7 @@ startAlertEngine(
       stackHealthStates,
     };
   },
-  { costAnomalyEvidence },
+  { costAnomalyEvidence: wiring.costAnomalyEvidence },
 );
 
 // Production rollup ingestion (#18127): on the same ~60s cadence as
@@ -2348,7 +2356,7 @@ startAlertEngine(
 // PM_SPEND_INGESTION_ENABLED (spend-ingestion.ts, built in
 // server-wiring.ts). Undefined while dormant — no timer, no export
 // reads, no store writes.
-startSpendRollupIngestion(spendRollupIngestion, cfg.alerts.tickMs);
+startSpendRollupIngestion(wiring.spendRollupIngestion, wiring.cfg.alerts.tickMs);
 
 // The notify relay's laptop half (#8569 Phase 2 step 1): ~60s
 // heartbeats to the pm-notify edge Durable Object + the
