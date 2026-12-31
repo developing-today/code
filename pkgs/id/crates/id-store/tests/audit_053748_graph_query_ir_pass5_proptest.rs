@@ -286,7 +286,7 @@ proptest! {
             disclosure: DisclosureProfile::DiscloseUnauthorized,
         };
         let single_denied = single.scan(&index, &disclose_policy, None, limit);
-        prop_assert_eq!(single_denied, Err(QueryError::UnauthorizedGraph));
+        prop_assert_eq!(&single_denied, &Err(QueryError::UnauthorizedGraph));
         if let Err(err) = single_denied {
             prop_assert_eq!(err.class(), "unauthorized_graph");
         }
@@ -355,7 +355,7 @@ proptest! {
         index.rebuild(triples).map_err(err_case)?;
 
         let resumed = query.scan(&index, &policy, Some(&cursor), 1);
-        prop_assert_eq!(resumed, Err(QueryError::CursorExpired));
+        prop_assert_eq!(&resumed, &Err(QueryError::CursorExpired));
         if let Err(err) = resumed {
             prop_assert_eq!(err.class(), "cursor_expired");
         }

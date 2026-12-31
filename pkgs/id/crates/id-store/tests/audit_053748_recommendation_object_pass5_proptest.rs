@@ -144,6 +144,7 @@ proptest! {
             history_ttl: 600,
         };
         let mut store = RecommendationObjects::new(policy);
+        let first_cursor = snap_a.first_cursor();
         store.admit_parent(snap_a.envelope).map_err(err_case)?;
 
         let admitted = store.admit_page(page_a1.envelope).map_err(err_case)?;
@@ -153,7 +154,7 @@ proptest! {
             Err(RecommendationError::Conflict)
         );
         let stored_page = store
-            .page("tenant-a", snap_a.first_cursor())
+            .page("tenant-a", first_cursor)
             .map_err(err_case)?;
         prop_assert_eq!(stored_page.map(|p| p.envelope_id), Some(page_a1.envelope_id));
     }
