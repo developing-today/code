@@ -363,13 +363,13 @@ all_pearls = |m| pearls_got(m) >= pearl_total(m)
 # Seed shifts predator patrol phase deterministically: 12 phases for new
 # (GO3) runs, the original 4 for legacy GO2 saves replayed bit-exactly.
 patrol_pos : List(Pos), U64, U64, Bool -> FoundPos
-patrol_pos = |path, step, seed, legacy| {
+patrol_pos = |path, patrol_step, seed, legacy| {
     len = List.len(path)
     if len == 0 {
         None
     } else {
         phase = if legacy { seed % 4 } else { seed % 12 }
-        idx = (step + phase) % len
+        idx = (patrol_step + phase) % len
         match List.get(path, idx) {
             Ok(p) => At(p)
             Err(_) => None

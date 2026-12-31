@@ -32,14 +32,14 @@ import lib.RocJson
 
 Var : { name : Str, value : Dec }
 
-State : { stack : List(Dec), vars : List(Var), angle : Str, mode : Str }
+CalculatorState : { stack : List(Dec), vars : List(Var), angle : Str, mode : Str }
 
-Snap : { id : U64, line : Str, state : State }
+Snap : { id : U64, line : Str, state : CalculatorState }
 
 Entry : { line : Str, top : Str }
 
 Model : {
-    base : State,
+    base : CalculatorState,
     journal : List(Snap),
     undone : List(Snap),
     next_id : U64,
@@ -113,13 +113,13 @@ App := {}.{
     }
 }
 
-empty_state : State
+empty_state : CalculatorState
 empty_state = { stack: [], vars: [], angle: "rad", mode: "rpn" }
 
 init : U64 -> Model
 init = |seed| { base: empty_state, journal: [], undone: [], next_id: 1, steps: 0, seed, game: "", last_msg: "READY calc-sci-rpn" }
 
-current : Model -> State
+current : Model -> CalculatorState
 current = |model| match List.last(model.journal) {
     Ok(snap) => snap.state
     Err(_) => model.base
@@ -170,7 +170,7 @@ update = |model, _pid, raw_ev| {
     }
 }
 
-apply_result : Model, Str, Try({ state : State, msg : Str }, Str) -> Model
+apply_result : Model, Str, Try({ state : CalculatorState, msg : Str }, Str) -> Model
 apply_result = |model, line, outcome| match outcome {
     Ok(done) => commit(model, line, done.state, done.msg)
     Err(msg) => fail(model, msg)
@@ -188,7 +188,7 @@ fail = |model, msg| {
 }
 
 ## Append one journal entry; past the cap the oldest entry folds into base.
-commit : Model, Str, State, Str -> Model
+commit : Model, Str, CalculatorState, Str -> Model
 commit = |model, line, st, msg| {
     appended = List.append(model.journal, { id: model.next_id, line, state: st })
     over = List.len(appended) > max_journal
@@ -242,7 +242,7 @@ result_msg = |stack| match List.last(stack) {
 
 ## ---- RPN -------------------------------------------------------------------
 
-rpn_line : Str, State -> Try({ state : State, msg : Str }, Str)
+rpn_line : Str, CalculatorState -> Try({ state : CalculatorState, msg : Str }, Str)
 rpn_line = |line, st| {
     words = List.keep_if(Str.split_on(line, " "), |w| w != "")
     match rpn_words(words, 0, st) {
@@ -251,7 +251,7 @@ rpn_line = |line, st| {
     }
 }
 
-rpn_words : List(Str), U64, State -> Try(State, Str)
+rpn_words : List(Str), U64, CalculatorState -> Try(CalculatorState, Str)
 rpn_words = |words, idx, st| match List.get(words, idx) {
     Err(_) => Ok(st)
     Ok(raw) => {
@@ -285,7 +285,7 @@ rpn_words = |words, idx, st| match List.get(words, idx) {
     }
 }
 
-rpn_word : Str, State -> Try(State, Str)
+rpn_word : Str, CalculatorState -> Try(CalculatorState, Str)
 rpn_word = |w, st| {
     if is_binary(w) {
         match pop2(st.stack) {
@@ -359,19 +359,19 @@ pop2 = |stack| {
     }
 }
 
-push : State, Dec -> Try(State, Str)
+push : CalculatorState, Dec -> Try(CalculatorState, Str)
 push = |st, v| if List.len(st.stack) >= max_stack { Err("ERROR stack is full (64)") } else { Ok(with_stack(st, List.append(st.stack, v))) }
 
-with_stack : State, List(Dec) -> State
+with_stack : CalculatorState, List(Dec) -> CalculatorState
 with_stack = |st, stack| { stack, vars: st.vars, angle: st.angle, mode: st.mode }
 
-get_var : State, Str -> Try(Dec, Str)
+get_var : CalculatorState, Str -> Try(Dec, Str)
 get_var = |st, name| match List.first(List.keep_if(st.vars, |v| v.name == name)) {
     Ok(v) => Ok(v.value)
     Err(_) => Err("ERROR unknown name ${name}")
 }
 
-set_var : State, Str, Dec -> Try(State, Str)
+set_var : CalculatorState, Str, Dec -> Try(CalculatorState, Str)
 set_var = |st, name, value| {
     if !(valid_name(name)) {
         Err("ERROR a name is 1 to 16 letters and not a function or constant")
@@ -709,7 +709,7 @@ div_c = |a, b| {
 
 ## ---- algebraic -------------------------------------------------------------
 
-alg_line : Str, State -> Try({ state : State, msg : Str }, Str)
+alg_line : Str, CalculatorState -> Try({ state : CalculatorState, msg : Str }, Str)
 alg_line = |line, st| {
     bytes = Str.to_utf8(line)
     match tokenize(bytes, 0, List.len(bytes), []) {
@@ -746,7 +746,7 @@ alg_line = |line, st| {
     }
 }
 
-full_expr : List(Token), State -> Try(Dec, Str)
+full_expr : List(Token), CalculatorState -> Try(Dec, Str)
 full_expr = |toks, st| {
     if List.is_empty(toks) {
         Err("ERROR empty expression")
@@ -802,13 +802,13 @@ tokenize = |bytes, idx, len, acc| {
 }
 
 ## expr := term (('+' | '-') term)*
-parse_expr : List(Token), U64, State -> Try(Parsed, Str)
+parse_expr : List(Token), U64, CalculatorState -> Try(Parsed, Str)
 parse_expr = |toks, idx, st| match parse_term(toks, idx, st) {
     Ok(first) => expr_rest(toks, first, st)
     Err(msg) => Err(msg)
 }
 
-expr_rest : List(Token), Parsed, State -> Try(Parsed, Str)
+expr_rest : List(Token), Parsed, CalculatorState -> Try(Parsed, Str)
 expr_rest = |toks, acc, st| match List.get(toks, acc.next) {
     Ok(Plus) => match combine(parse_term(toks, acc.next + 1, st), acc.value, "+") {
         Ok(next) => expr_rest(toks, next, st)
@@ -822,13 +822,13 @@ expr_rest = |toks, acc, st| match List.get(toks, acc.next) {
 }
 
 ## term := unary (('*' | '/') unary)*
-parse_term : List(Token), U64, State -> Try(Parsed, Str)
+parse_term : List(Token), U64, CalculatorState -> Try(Parsed, Str)
 parse_term = |toks, idx, st| match parse_unary(toks, idx, st) {
     Ok(first) => term_rest(toks, first, st)
     Err(msg) => Err(msg)
 }
 
-term_rest : List(Token), Parsed, State -> Try(Parsed, Str)
+term_rest : List(Token), Parsed, CalculatorState -> Try(Parsed, Str)
 term_rest = |toks, acc, st| match List.get(toks, acc.next) {
     Ok(Times) => match combine(parse_unary(toks, acc.next + 1, st), acc.value, "*") {
         Ok(next) => term_rest(toks, next, st)
@@ -842,7 +842,7 @@ term_rest = |toks, acc, st| match List.get(toks, acc.next) {
 }
 
 ## unary := ('-' | '+') unary | power      (so -2^2 is -(2^2))
-parse_unary : List(Token), U64, State -> Try(Parsed, Str)
+parse_unary : List(Token), U64, CalculatorState -> Try(Parsed, Str)
 parse_unary = |toks, idx, st| match List.get(toks, idx) {
     Ok(Minus) => match parse_unary(toks, idx + 1, st) {
         Ok(inner) => Ok({ value: 0.0 - inner.value, next: inner.next })
@@ -853,7 +853,7 @@ parse_unary = |toks, idx, st| match List.get(toks, idx) {
 }
 
 ## power := primary ('^' unary)?      (right associative)
-parse_power : List(Token), U64, State -> Try(Parsed, Str)
+parse_power : List(Token), U64, CalculatorState -> Try(Parsed, Str)
 parse_power = |toks, idx, st| match parse_primary(toks, idx, st) {
     Err(msg) => Err(msg)
     Ok(base) => match List.get(toks, base.next) {
@@ -863,7 +863,7 @@ parse_power = |toks, idx, st| match parse_primary(toks, idx, st) {
 }
 
 ## primary := number | name | name '(' expr (',' expr)? ')' | '(' expr ')'
-parse_primary : List(Token), U64, State -> Try(Parsed, Str)
+parse_primary : List(Token), U64, CalculatorState -> Try(Parsed, Str)
 parse_primary = |toks, idx, st| match List.get(toks, idx) {
     Ok(Num(value)) => Ok({ value, next: idx + 1 })
     Ok(Ident(name)) => match List.get(toks, idx + 1) {
@@ -883,7 +883,7 @@ parse_primary = |toks, idx, st| match List.get(toks, idx) {
     _ => Err("ERROR syntax")
 }
 
-constant : Str, State -> Try(Dec, Str)
+constant : Str, CalculatorState -> Try(Dec, Str)
 constant = |name, st| {
     if name == "pi" {
         Ok(pi)
@@ -897,7 +897,7 @@ constant = |name, st| {
 }
 
 ## A call: one argument for the unary functions, two for hypot and pow.
-call : List(Token), U64, Str, State -> Try(Parsed, Str)
+call : List(Token), U64, Str, CalculatorState -> Try(Parsed, Str)
 call = |toks, idx, name, st| match parse_expr(toks, idx, st) {
     Err(msg) => Err(msg)
     Ok(first) => match List.get(toks, first.next) {
@@ -1377,7 +1377,7 @@ stdio_view = |model| {
     Line.format_lines([header, challenge_line(model), model.last_msg])
 }
 
-state_json : State -> RocJson
+state_json : CalculatorState -> RocJson
 state_json = |st| RocJson.Object([
     { key: "stack", value: RocJson.Array(List.map(st.stack, |v| RocJson.String(exact(v)))) },
     {
@@ -1463,7 +1463,7 @@ restore = |text| match RocJson.decode(text) {
     }
 }
 
-decode_state : RocJson -> State
+decode_state : RocJson -> CalculatorState
 decode_state = |doc| {
     stack = List.fold(RocJson.get_array_or(doc, "stack", []), [], |acc, v| match Dec.from_str(str_field_value(v)) {
         Ok(d) => if abs_dec(d) > limit or List.len(acc) >= max_stack { acc } else { List.append(acc, d) }
