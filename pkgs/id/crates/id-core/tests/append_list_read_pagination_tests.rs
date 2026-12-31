@@ -1,3 +1,10 @@
+//! ## ABI.md Boundary Note
+//! Append-list read pagination integration tests in `id-core` validate pure-Rust signed append-list behavior and do not touch Roc platform FFI bindings.
+//! Canonical Roc host ABI specifications and platform bindings live in:
+//! - `pkgs/id/examples/roc-world/ABI.md` (`pkgs/id/examples/roc-world/platform.roc`)
+//! - `pkgs/id/examples/roc-web-wasm/ABI.md` (`pkgs/id/examples/roc-web-wasm/platform.roc`)
+//! - `pkgs/id/examples/roc-stdio/platform.roc`
+//! Verified zero FFI/binding drift at commit `3a42257d52938d89f62d5ef79c20d48e9a4a3d51` (Refs #20792, Refs #20785).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
