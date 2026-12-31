@@ -42,7 +42,7 @@
 
 ## Current-main verification and living-spec pointers
 
-Verified at `4e4c476a1a544f309290b2c5a33a5512a172ba9f` (2026-12-31 UTC, `compiled_by_producer: false` / `statically_audited_only`):
+Verified at `33a95f7dc30371d71a659de4bad2ec2ff844f551` (2026-12-31 UTC, `compiled_by_producer: false` / `statically_audited_only`):
 
 - **Holding `id-pcap` contract (`10` holds | `0` drifted | `0` unverifiable)**: [`pkgs/id/crates/id-pcap/src/lib.rs`](../../../pkgs/id/crates/id-pcap/src/lib.rs) holds at `1,436` lines (`pub mod receipts;` at `:50`, `PHASE_OBJECT_KIND = "id.pcap.phase.v1"` at `:62`, `MAX_PHASES_CEILING = 1024` at `:65`, `parse_json_without_duplicate_keys` at `:837`), [`pkgs/id/crates/id-pcap/src/receipts.rs`](../../../pkgs/id/crates/id-pcap/src/receipts.rs) holds at `1,217` lines (`COMPUTE_VERIFIER_PAYLOAD_TYPE` at `:78`, `DSSE_ENVELOPE_MAGIC` at `:85`, `check_phase_receipts` at `:704`, `check_archive_receipts` at `:751`), and [`pkgs/id/Cargo.toml`](../../../pkgs/id/Cargo.toml) keeps `"crates/id-pcap"` at `:26` outside `default-members`.
 - **Canonical living specifications & CI**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).
