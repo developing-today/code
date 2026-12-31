@@ -17,6 +17,7 @@ import {
   DEFAULT_BOARD_ID,
   DEFAULT_ELO_RATING,
   DEFAULT_VERIFIED_TIERS,
+  KNOWN_VM_SYSTEM_IDS,
   MAX_ELO_RATING,
   MIN_ELO_RATING,
   VERIFICATION_TIERS,
@@ -33,6 +34,51 @@ import {
   validateMetrics,
   verificationTierToLegacyTrust,
 } from "./board-specs.mjs";
+import { findWatchDescriptor } from "../platforms/vm-watch.mjs";
+import rocValidatorsManifest from "./roc-validators-manifest.json" with { type: "json" };
+
+const KNOWN_VM_SYSTEM_SET = new Set(KNOWN_VM_SYSTEM_IDS);
+
+function parseVmCartridgeScope(scope) {
+  if (typeof scope !== "string") return null;
+  const slash = scope.indexOf("/");
+  if (slash <= 0 || slash === scope.length - 1) return null;
+  const systemId = scope.slice(0, slash);
+  const slug = scope.slice(slash + 1);
+  if (!KNOWN_VM_SYSTEM_SET.has(systemId)) return null;
+  if (!slug || slug.includes("/")) return null;
+  const shaMatch = /^sha256-([0-9a-f]{64})$/i.exec(slug);
+  return {
+    systemId,
+    cartridgeId: scope,
+    cartridgeSha256: shaMatch ? shaMatch[1].toLowerCase() : undefined,
+  };
+}
+
+export function scopeHasVerifiedScorer(scope, env = null) {
+  if (typeof scope !== "string" || !scope) return false;
+  if (scope === "pacifism" || hasSoloBoard(scope)) return true;
+  if (env?.RUN_VALIDATORS && Object.hasOwn(env.RUN_VALIDATORS, scope)) return true;
+  const manifestApps = rocValidatorsManifest?.apps;
+  if (manifestApps && Object.hasOwn(manifestApps, scope) && manifestApps[scope]?.scoring === true) {
+    return true;
+  }
+  const vmScope = parseVmCartridgeScope(scope);
+  if (vmScope) {
+    const desc = findWatchDescriptor(vmScope);
+    if (desc && desc.matchTier !== "session-only" && desc.sessionOnly !== true) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function computeDefaultIncludeSelfReported(scope, env = null) {
+  if (typeof scope !== "string" || !scope || isPoolExcluded(scope)) return false;
+  if (!parseVmCartridgeScope(scope)) return false;
+  return !scopeHasVerifiedScorer(scope, env);
+}
+
 export function isPoolExcluded(value, opts = { failClosedPercent: true }) {
   return isBasePoolExcluded(value, opts) || isPoolExcludedScope(value, opts);
 }
@@ -72,8 +118,12 @@ function boardCacheKey(opts, env, release) {
     keyPart(opts.cohort),
     keyPart(opts.ruleset),
     keyPart(opts.trustFilter),
+    keyPart(opts.trustParam ?? null),
+    keyPart(opts.trustProvided === true),
     keyPart(opts.verificationTier),
     keyPart(opts.includeSelfReported),
+    keyPart(opts.includeSelfReportedProvided === true),
+    keyPart(computeDefaultIncludeSelfReported(opts.scope, env)),
     keyPart(opts.includeOffline),
     keyPart(opts.mode),
     keyPart(opts.windowed),
@@ -503,6 +553,7 @@ function poolResponse(method, rawTarget) {
       scope,
       disabled: true,
       reason: "pool_has_no_score",
+      defaultIncludeSelfReported: false,
       rows: [],
       selfReportedRows: [],
       stepAssistedRows: [],
@@ -936,6 +987,7 @@ function parseGeneralizedParams(params) {
   const filter = params.get("filter") ?? "global";
   check(FILTERS.has(filter), "Invalid filter.");
   const includeOffline = parseBoolParam(params.get("includeOffline"), false, "Invalid includeOffline parameter.");
+  const includeSelfReportedProvided = params.has("includeSelfReported");
   const includeSelfReported = parseBoolParam(params.get("includeSelfReported"), false, "Invalid includeSelfReported parameter.");
   const aroundViewer = parseBoolParam(params.get("aroundViewer"), false, "Invalid aroundViewer parameter.");
   const defaultLimit = filter === "global" ? GLOBAL_LIMIT : PRIVATE_LIMIT;
@@ -957,6 +1009,7 @@ function parseGeneralizedParams(params) {
   const offset = parsedCursor ?? parsedOffset ?? 0;
   const modeParam = params.get("mode");
   if (modeParam != null) check(MODES.has(modeParam), "Invalid mode.");
+  const trustProvided = params.has("trust");
   const trustParam = params.get("trust");
   if (trustParam != null) check(TRUST_FILTERS.has(trustParam), "Invalid trust filter.");
   const verificationTierParam = params.get("verificationTier");
@@ -1024,10 +1077,13 @@ function parseGeneralizedParams(params) {
     filter,
     includeOffline,
     includeSelfReported,
+    includeSelfReportedProvided,
     verificationTier: verificationTierParam,
     mode,
     modeParam,
     trustFilter,
+    trustParam,
+    trustProvided,
     limit,
     offset,
     aroundViewer,
@@ -1716,6 +1772,7 @@ async function privateStandings(query, host, env, viewer, opts, id, target) {
   enrichIdentity(query, [rows, viewerWindow, mine ? [mine] : []]);
   return {
     format: "id.leaderboard/v1", board: id, scope, cohort, filter, includeOffline, trustFilter, mode, viewer,
+    defaultIncludeSelfReported: false,
     disabled: false, sources: { competition: true, runsPublic: false, entries: false, legacy: false },
     totalPlayers, offset, hasMore, nextCursor: hasMore ? String(offset + rows.length) : null,
     viewerRank: mine ? { rank: mine.rank, totalPlayers, score: mine.score, runId: mine.runId,
@@ -1915,11 +1972,19 @@ async function generalizedStandings(query, env, viewer, opts) {
   const { scope, boardId, cohort, filter, includeOffline, includeSelfReported, trustFilter, verificationTier, mode, ruleset } = opts;
   const limit = filter === "global" ? GLOBAL_LIMIT : PRIVATE_LIMIT;
   const hasRunsTable = await d1TableExists(env?.GRAPH, "runs_public");
+  const defaultIncludeSelfReported = computeDefaultIncludeSelfReported(scope, env);
+  const autoShowSelfReported =
+    defaultIncludeSelfReported &&
+    !opts.includeSelfReportedProvided &&
+    verificationTier == null &&
+    (opts.trustParam == null || opts.trustParam === "verified_tier") &&
+    mode !== "next_tick";
   const tierRestrictsToVerifiedEarly =
     verificationTier === "verified_tier" ||
     (typeof verificationTier === "string" && VERIFIED_TIER_SET.has(verificationTier));
   const showSelfReportedEarly =
     includeSelfReported === true ||
+    autoShowSelfReported ||
     trustFilter === "self_reported" ||
     verificationTier === "self_reported" ||
     (trustFilter === "all" && !tierRestrictsToVerifiedEarly);
@@ -2591,9 +2656,12 @@ async function generalizedStandings(query, env, viewer, opts) {
   const hasMore = offset + rows.length < totalPlayers;
   const nextCursor = hasMore ? String(offset + rows.length) : null;
 
-  // Option 4 strict default hiding: never leak self-reported rows unless explicitly requested.
+  // Option 4 strict default hiding: never leak self-reported rows unless explicitly requested,
+  // except on unconfigured VM ROMs without a verified scorer (Option 3 default-unhide exception),
+  // where selfReportedRows remain strictly segregated from verified rows[].
   const showSelfReported =
     includeSelfReported === true ||
+    autoShowSelfReported ||
     trustFilter === "self_reported" ||
     verificationTier === "self_reported" ||
     (trustFilter === "all" && !tierRestrictsToVerified);
@@ -2653,6 +2721,7 @@ async function generalizedStandings(query, env, viewer, opts) {
     boards,
     verificationTiers: VERIFICATION_TIERS,
     selfReportedAvailable: true,
+    defaultIncludeSelfReported: Boolean(defaultIncludeSelfReported),
     cohort,
     ...(ruleset === null ? {} : { ruleset }),
     filter,
@@ -3482,7 +3551,7 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
         } catch (error) {
           if (!committed) throw error;
           return Response.json({ format: "id.leaderboard/v1", ok: true, standingsUnavailable: true,
-            board: boardId, scope: opts.scope, rows: [], viewerRank: null }, { headers });
+            board: boardId, scope: opts.scope, defaultIncludeSelfReported: false, rows: [], viewerRank: null }, { headers });
         }
       }
       if (committed) {
@@ -3504,6 +3573,7 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
               boardId: opts.boardId,
               verificationTiers: VERIFICATION_TIERS,
               selfReportedAvailable: true,
+              defaultIncludeSelfReported: Boolean(computeDefaultIncludeSelfReported(opts.scope, env)),
               cohort: opts.cohort,
               filter: opts.filter,
               includeOffline: opts.includeOffline,
