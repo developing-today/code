@@ -71,3 +71,11 @@
 - **Acceptance sketch**:
   1. Implement head-based backlink query projection and provenance-linked note-fork objects.
   2. Add local per-store friendly-name index with ambiguity ranking and cross-store fan-out resolution hook.
+
+## Fleet Schedule & CI Cross-References
+
+- Canonical schedule inventory: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
+- Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../patch-series-exchange.md)
+- Scheduled `id` workspace check (`id`): [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC, `workflow_dispatch`)
+- Scheduled `id` docs build (`id docs`): [`.github/workflows/id-docs.yml`](../../../.github/workflows/id-docs.yml) (`17 7 * * *` UTC, `workflow_dispatch`)
+- Scheduled drift census (`drift census`): [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC, `workflow_dispatch`)
