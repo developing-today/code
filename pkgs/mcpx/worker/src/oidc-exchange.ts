@@ -35,6 +35,7 @@ function deriveNamespacesFromScopes(scopes: readonly string[]): string[] {
     else if (s.startsWith("atlas:")) ns.add("atlas");
     else if (s.startsWith("cf:")) ns.add("cf");
     else if (s.startsWith("turso:")) ns.add("turso");
+    else if (s.startsWith("pm:")) ns.add("pm");
   }
   return [...ns];
 }
