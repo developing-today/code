@@ -105,10 +105,11 @@ proptest! {
             root.clone(),
             Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied")),
         );
-        prop_assert!(matches!(
+        let denied_is_io = matches!(
             inventory_with(&denied, &root, WalkLimits::default()),
             Err(StorageError::Io { .. })
-        ));
+        );
+        prop_assert!(denied_is_io);
     }
 
     #[test]
