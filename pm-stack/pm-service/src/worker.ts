@@ -65,6 +65,8 @@ import { completeBrowserLogin, safeReturnPath, startBrowserLogin, type BrowserOA
 import { authenticateBrowserSession, logoutBrowserSession, type AuthenticateResult } from "./session.ts";
 import { createSurfaceCHandler, type SurfaceCDeps } from "./surface-c-api.ts";
 import { createAgentCredentialsUiHandler } from "./agent-credentials-ui.ts";
+import { D1AgentCredentialStore } from "./agent-credential-d1.ts";
+import type { BrowserOAuthD1Database } from "./browser-oauth-storage.ts";
 import type { AgentCredentialStore } from "./agent-credential-store.ts";
 import type { AgentFrontDoorDeps } from "./agent-front-door.ts";
 import type { AccessTokenClaims, AgentCredentialDeps } from "./agent-credentials.ts";
@@ -108,6 +110,8 @@ export interface SurfaceCComposition {
   frontDoor: Omit<AgentFrontDoorDeps, "loadCredential">;
   mintAccessToken: (claims: AccessTokenClaims) => Promise<string>;
   auditLifecycle: AgentCredentialDeps["auditLifecycle"];
+  operatorManagement?: SurfaceCDeps["operatorManagement"];
+  listAudit?: SurfaceCDeps["listAudit"];
   now?: SurfaceCDeps["now"];
   generateJti?: SurfaceCDeps["generateJti"];
   generateSecret?: SurfaceCDeps["generateSecret"];
@@ -219,7 +223,17 @@ export async function handlePmServiceFetch(
     });
   }
   if (isSurfaceCPath(path)) {
-    if (!env.SURFACE_C) return json({ error: "surface C is not configured" }, 503);
+    // Operator-console management (list / mint / revoke / audit
+    // across tenants, Drew 2026-12-31) needs no token signer: when
+    // no full surface C composition is supplied but MCPX
+    // management is enabled and the central tenancy DB is bound,
+    // compose management over that DB and leave the exchange
+    // honestly unavailable until a signer exists.
+    const managementStore =
+      !env.SURFACE_C && env.TENANCY_DB && env.PM_MCPX_MANAGEMENT === "enabled"
+        ? new D1AgentCredentialStore(env.TENANCY_DB as unknown as BrowserOAuthD1Database)
+        : null;
+    if (!env.SURFACE_C && !managementStore) return json({ error: "surface C is not configured" }, 503);
     if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
     const composition = env.SURFACE_C;
     let ownerSessionSetCookie: string | null = null;
@@ -248,14 +262,29 @@ export async function handlePmServiceFetch(
       }
     };
     const response = await createSurfaceCHandler({
-      store: composition.store,
+      store: composition?.store ?? (managementStore as D1AgentCredentialStore),
       resolveOwnerSession,
-      frontDoor: composition.frontDoor,
-      mintAccessToken: composition.mintAccessToken,
-      auditLifecycle: composition.auditLifecycle,
-      now: composition.now,
-      generateJti: composition.generateJti,
-      generateSecret: composition.generateSecret,
+      frontDoor: composition?.frontDoor ?? {
+        issuer: "",
+        audience: "",
+        jwks: { keys: [] },
+        resolveAccountId: async () => null,
+        loadRoles: async () => [],
+        audit: async () => {},
+      },
+      mintAccessToken:
+        composition?.mintAccessToken ??
+        (async () => {
+          throw new Error("agent sign-in exchange is not configured yet");
+        }),
+      auditLifecycle:
+        composition?.auditLifecycle ?? ((event) => (managementStore as D1AgentCredentialStore).auditLifecycle(event)),
+      operatorManagement: composition?.operatorManagement ?? managementStore?.operatorManagement(),
+      listAudit: composition?.listAudit ?? (managementStore ? () => managementStore.listAudit() : undefined),
+      exchangeConfigured: composition !== undefined,
+      now: composition?.now,
+      generateJti: composition?.generateJti,
+      generateSecret: composition?.generateSecret,
     })(req);
     if (ownerSessionSetCookie === null || response.status === 101 || Object.hasOwn(response, "webSocket")) {
       return response;

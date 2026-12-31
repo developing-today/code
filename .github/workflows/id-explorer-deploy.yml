@@ -738,8 +738,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)
-          export ANDROID_BUILD_TOOLS="${tools%/}"
+          # Pin the laptop signer's build-tools: apksigner 37 changed
+          # its verify output and sign-apk.sh's fingerprint check
+          # fails closed on it (run 52906058106). Same tools, same
+          # signed bytes contract as the fallback signer.
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+              --licenses >/dev/null 2>&1 || true
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          fi
+          export ANDROID_BUILD_TOOLS="$tools"
           echo "Using Android build-tools at $ANDROID_BUILD_TOOLS"
           python3 pkgs/id/android/launchpad/publish.py \
             --actions-run "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
