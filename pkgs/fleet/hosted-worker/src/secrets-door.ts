@@ -232,6 +232,10 @@ const BWS_ACCESS_TOKEN_NAME = "bitwarden-secrets-manager-access-token.bws";
 const OP_ACCESS_TOKEN_NAME = "onepassword.service-account-token";
 const FLEET_HOSTED_MCP_TOKEN_NAME = "fleet.hosted-mcp-service-token";
 const FLEET_HOSTED_SECRETS_TOKEN_NAME = "fleet.hosted-secrets-token";
+export const FLEET_HOSTED_HOSTS_TOKEN_NAME = "fleet.hosted-hosts-token";
+export const TURSO_PLATFORM_MUSE_TOKEN_NAME = "turso.platform-api-token-muse-cli";
+export const TURSO_TELEMETRY_URL_NAME = "turso.fleet-host-telemetry-url";
+export const TURSO_TELEMETRY_TOKEN_NAME = "turso.fleet-host-telemetry-token";
 const ID_NAV_SERVICE_TOKEN_NAME = "mcpx.id-nav-service-token";
 const GH_CLI_HOSTS_YML_NAME = "github-cli.hosts-yml";
 /** The shared Android signing entries the ID Launchpad release signs
@@ -243,6 +247,11 @@ const ANDROID_SIGNING_NAMES = [
   "android-signing.keystore-password",
   "android-signing.key-password",
 ];
+/** Ed25519 signing material for Roc provenance graph attachments (P3-5). */
+export const ROC_PROVENANCE_SIGNING_NAMES = [
+  "roc.provenance-ed25519-private-pem",
+  "roc.provenance-ed25519-public-pem",
+] as const;
 
 /** One Actions grant: a workflow in this repository, running on
  * refs/heads/main under one of the listed events, may read the
@@ -266,11 +275,21 @@ interface ActionsGrant {
 }
 
 const ACTIONS_GRANTS: ActionsGrant[] = [
-  { workflow: "pm-turso-admin.yml", events: ["workflow_dispatch"], names: ["turso.platform-api-token-muse-cli"] },
+  { workflow: "pm-turso-admin.yml", events: ["workflow_dispatch"], names: [TURSO_PLATFORM_MUSE_TOKEN_NAME] },
   { workflow: "atlas-search-worker-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "bedside-and-away-release.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "cf-container-hello-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
-  { workflow: "cf-worker-versions-release.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  {
+    workflow: "cf-worker-versions-release.yml",
+    events: ["workflow_dispatch"],
+    names: [
+      CF_DEPLOY_TOKEN,
+      FLEET_HOSTED_HOSTS_TOKEN_NAME,
+      TURSO_PLATFORM_MUSE_TOKEN_NAME,
+      TURSO_TELEMETRY_URL_NAME,
+      TURSO_TELEMETRY_TOKEN_NAME,
+    ],
+  },
   { workflow: "cold-store-rehydrator-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "d1-gateway-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "decision-events-worker-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
@@ -280,7 +299,17 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
   { workflow: "drive-door-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "fleet-conductor-hosted-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "fleet-git-rehost-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
-  { workflow: "fleet-hosted-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
+  {
+    workflow: "fleet-hosted-deploy.yml",
+    events: ["push", "workflow_dispatch"],
+    names: [
+      CF_DEPLOY_TOKEN,
+      FLEET_HOSTED_HOSTS_TOKEN_NAME,
+      TURSO_PLATFORM_MUSE_TOKEN_NAME,
+      TURSO_TELEMETRY_URL_NAME,
+      TURSO_TELEMETRY_TOKEN_NAME,
+    ],
+  },
   { workflow: "fleet-hosted-kv-nonprod.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   {
     workflow: "github-backup-hosted-freshness.yml",
@@ -298,7 +327,7 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     // release event is deliberately absent: its ref is the version
     // tag, which the main-ref pin below refuses, so a manually
     // created numbered release still falls back to the laptop signer.
-    names: [CF_DEPLOY_TOKEN, ...ANDROID_SIGNING_NAMES],
+    names: [CF_DEPLOY_TOKEN, ...ANDROID_SIGNING_NAMES, ...ROC_PROVENANCE_SIGNING_NAMES],
   },
   { workflow: "id-hosted-worker-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "lab-ops-hub-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
@@ -309,7 +338,7 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
   {
     workflow: "pm-service-deploy.yml",
     events: ["push", "workflow_dispatch"],
-    names: [CF_DEPLOY_TOKEN, FLEET_HOSTED_SECRETS_TOKEN_NAME],
+    names: [CF_DEPLOY_TOKEN, FLEET_HOSTED_SECRETS_TOKEN_NAME, FLEET_HOSTED_HOSTS_TOKEN_NAME],
   },
   { workflow: "tofu-cloudflare.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN, BWS_ACCESS_TOKEN_NAME] },
   { workflow: "bws-freshness.yml", events: ["workflow_dispatch", "schedule"], names: [BWS_ACCESS_TOKEN_NAME] },
@@ -772,6 +801,21 @@ const ACTIONS_WRITE_GRANTS: ActionsGrant[] = [
       "pm-service.mcpx-owner-binding",
       "pm-service.mcpx-owner-sub",
     ],
+  },
+  {
+    workflow: "fleet-hosted-deploy.yml",
+    events: ["push", "workflow_dispatch"],
+    names: [FLEET_HOSTED_HOSTS_TOKEN_NAME, TURSO_TELEMETRY_URL_NAME, TURSO_TELEMETRY_TOKEN_NAME],
+  },
+  {
+    workflow: "cf-worker-versions-release.yml",
+    events: ["workflow_dispatch"],
+    names: [FLEET_HOSTED_HOSTS_TOKEN_NAME, TURSO_TELEMETRY_URL_NAME, TURSO_TELEMETRY_TOKEN_NAME],
+  },
+  {
+    workflow: "id-explorer-deploy.yml",
+    events: ["push", "workflow_dispatch"],
+    names: [...ROC_PROVENANCE_SIGNING_NAMES],
   },
 ];
 
