@@ -148,10 +148,25 @@ import {
   type IdAdapterEnv,
   type IdNavEnv,
 } from "./id-mcp";
+import {
+  PM_SCOPES,
+  PM_TOOL_DEFINITIONS,
+  PM_TOOL_REQUIRED_SCOPES,
+  handlePmToolCall,
+  isPmToolName,
+} from "./pm-mcp";
 
 import { handleManagedMcp, managedBearer } from "./managed-mcp";
-import { deviceAuthorizationEndpoint, deviceAuthorizeGet, deviceAuthorizePost } from "./device-auth";
+import {
+  approveDeviceCodeRecord,
+  denyDeviceCodeRecord,
+  deviceAuthorizationEndpoint,
+  deviceAuthorizeGet,
+  deviceAuthorizePost,
+  lookupDeviceCodeRecord,
+} from "./device-auth";
 import { adminEnrollEndpoint } from "./admin-enroll";
+import { handleEnrollLinkProxy, type EnrollLinkBinding } from "./enroll-links-proxy";
 
 export interface Env
   extends OAuthEnv,
@@ -196,6 +211,10 @@ const BRIDGE_TOOL_CALL_TIMEOUT_MS = 30_000;
 
 export const RESERVED_TOOL_PREFIXES = [
   "fleet.",
+  "host.",
+  "pool.",
+  "agent.",
+  "pm.",
   "launchpad.",
   "id.",
   "cloudflare.",
@@ -245,7 +264,7 @@ type BridgeToolsListResult =
     };
 
 interface ProviderStatus {
-  provider: "bridge" | "fleet" | "launchpad" | "id" | "git-replica" | "atlas" | "cf" | "turso";
+  provider: "bridge" | "fleet" | "launchpad" | "id" | "git-replica" | "atlas" | "cf" | "turso" | "pm";
   status: "ok" | "degraded" | "unauthorized";
   error?: string;
   http_status?: number;
@@ -334,6 +353,11 @@ function cfToolTarget(message: JsonRpcMessage): boolean {
 function tursoToolTarget(message: JsonRpcMessage): boolean {
   const name = message.params?.name;
   return message.method === "tools/call" && typeof name === "string" && normalizeToolName(name).startsWith("turso.");
+}
+
+function pmToolTarget(message: JsonRpcMessage): boolean {
+  const name = message.params?.name;
+  return message.method === "tools/call" && isPmToolName(name);
 }
 
 function filterAdapterSchemas(
@@ -631,6 +655,13 @@ export default {
     if (isGitHttpPath(path)) {
       return handleGitHttpRequest(request, env);
     }
+    const enrollLinkResponse = await handleEnrollLinkProxy(
+      request,
+      env.PM_MANAGED_AUTHORITY as EnrollLinkBinding | undefined,
+    );
+    if (enrollLinkResponse) {
+      return enrollLinkResponse;
+    }
 
     // Bare-path equivalence: / is the same door as /mcp.
     if (path !== "/mcp" && path !== "/") {
@@ -714,10 +745,11 @@ export default {
       idNavGrant.scopes.includes(ID_NAV_SCOPE) &&
       idNavGrant.capabilities.includes(ID_NAV_TOOL);
     const hasIdApi = !hasNsParam && (tokenScopes.has(ID_SCOPES.READ) || tokenScopes.has(ID_SCOPES.WRITE));
+    const hasPm = !hasNsParam && PM_SCOPES.some((s) => tokenScopes.has(s));
     const hasAnyLaunchpad = hasLaunchpad || hasLaunchpadApi;
     const hasAnyId = hasIdNav || hasIdApi;
     const hasHostedNamespace =
-      hasFleet || hasAnyLaunchpad || hasAnyId || hasGitReplica || hasAtlas || hasCf || hasTurso;
+      hasFleet || hasAnyLaunchpad || hasAnyId || hasGitReplica || hasAtlas || hasCf || hasTurso || hasPm;
 
     let selector: FilterSelector | null = null;
     if (hasBridge || hasNsParam) {
@@ -754,6 +786,7 @@ export default {
     const anyAtlasTarget = parsed ? parsed.messages.some(atlasToolTarget) : false;
     const anyCfTarget = parsed ? parsed.messages.some(cfToolTarget) : false;
     const anyTursoTarget = parsed ? parsed.messages.some(tursoToolTarget) : false;
+    const anyPmTarget = parsed ? parsed.messages.some(pmToolTarget) : false;
 
     // Pure legacy bridge path (no local tool scope or targeted local tool).
     if (
@@ -764,7 +797,8 @@ export default {
       !anyGitReplicaTarget &&
       !anyAtlasTarget &&
       !anyCfTarget &&
-      !anyTursoTarget
+      !anyTursoTarget &&
+      !anyPmTarget
     ) {
       if (!hasBridge) {
         return json(
@@ -900,6 +934,9 @@ export default {
               hasIdNav ? new Set([ID_NAV_TOOL]) : undefined,
             )
           : [];
+        const pmSchemas = hasPm
+          ? filterAdapterSchemas(PM_TOOL_DEFINITIONS, PM_TOOL_REQUIRED_SCOPES, tokenScopes, auth.token.capabilities)
+          : [];
         const hostedSchemas: McpToolSchema[] = [
           ...(fleetRes?.ok ? fleetRes.tools : []),
           ...(hasLaunchpad ? [LAUNCHPAD_CATALOG_SCHEMA] : []),
@@ -910,8 +947,9 @@ export default {
           ...atlasSchemas,
           ...cfSchemas,
           ...tursoSchemas,
+          ...pmSchemas,
         ];
-        const hasAnyAdapter = hasAnyLaunchpad || hasAnyId || hasGitReplica || hasAtlas || hasCf || hasTurso;
+        const hasAnyAdapter = hasAnyLaunchpad || hasAnyId || hasGitReplica || hasAtlas || hasCf || hasTurso || hasPm;
 
         const buildFleetProviderStatus = (): ProviderStatus | null => {
           if (!hasFleet || !fleetRes) return null;
@@ -931,6 +969,7 @@ export default {
           if (hasAtlas) providers.push({ provider: "atlas", status: "ok" });
           if (hasCf) providers.push({ provider: "cf", status: "ok" });
           if (hasTurso) providers.push({ provider: "turso", status: "ok" });
+          if (hasPm) providers.push({ provider: "pm", status: "ok" });
         };
 
         if (!hasBridge) {
@@ -1253,6 +1292,24 @@ export default {
             TURSO_TOOL_DEFINITIONS,
           );
         }
+        if (pmToolTarget(msg)) {
+          const toolName = typeof msg.params?.["name"] === "string" ? msg.params["name"].trim() : "";
+          return dispatchOAuthAdapterCall(
+            msg,
+            toolName,
+            PM_TOOL_REQUIRED_SCOPES,
+            handlePmToolCall,
+            env,
+            tokenScopes,
+            auth.token.capabilities,
+            auth.token.client_id,
+            auth.source === "oauth" || auth.source === "machine_bearer",
+            scrub,
+            "pm",
+            auth.token,
+            PM_TOOL_DEFINITIONS,
+          );
+        }
         if (messageTargetsFleet(msg)) {
           return handleFleetToolCall(msg, request, env, auth.token, isSingleRequest);
         }
@@ -1468,5 +1525,34 @@ export class McpxBootstrapEntrypoint extends WorkerEntrypoint<Env> {
         error_description: err instanceof Error ? err.message : "bootstrap mint failed",
       };
     }
+  }
+
+  async lookupDeviceCode(userCode: unknown) {
+    if (typeof userCode !== "string" || !userCode.trim()) {
+      return { ok: false as const, status: 400, error: "invalid_user_code" };
+    }
+    return lookupDeviceCodeRecord(userCode, this.env);
+  }
+
+  async approveDeviceCode(input: { user_code: unknown; approved_by: unknown; ttl_seconds?: unknown; scope?: unknown }) {
+    if (typeof input?.user_code !== "string" || typeof input?.approved_by !== "string") {
+      return { ok: false as const, status: 400, error: "invalid_request" };
+    }
+    return approveDeviceCodeRecord(
+      {
+        user_code: input.user_code,
+        approved_by: input.approved_by,
+        ttl_seconds: typeof input.ttl_seconds === "number" ? input.ttl_seconds : undefined,
+        scope: typeof input.scope === "string" ? input.scope : undefined,
+      },
+      this.env,
+    );
+  }
+
+  async denyDeviceCode(userCode: unknown) {
+    if (typeof userCode !== "string" || !userCode.trim()) {
+      return { ok: false as const, status: 400, error: "invalid_user_code" };
+    }
+    return denyDeviceCodeRecord(userCode, this.env);
   }
 }

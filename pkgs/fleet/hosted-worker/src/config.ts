@@ -227,6 +227,13 @@ export interface HostedEnv {
    *  signal, and it takes precedence over the Turso/libSQL queue
    *  backends in buildDeps. Absent \u2192 those backends, unchanged. */
   QUEUE_D1?: D1DatabaseLike;
+  /** Optional external HTTP telemetry DB (never D1/R2). */
+  TELEMETRY_SUPABASE_URL?: string;
+  TELEMETRY_SUPABASE_SERVICE_KEY?: string;
+  TELEMETRY_TURSO_URL?: string;
+  TELEMETRY_TURSO_TOKEN?: string;
+  TELEMETRY_NEON_HTTP_URL?: string;
+  TELEMETRY_NEON_AUTH?: string;
   /** Dedicated authoritative membership/namespace-owner database
    * (#19904), separate from fleet-config, queue, and KV storage. */
   TENANCY_D1?: D1DatabaseLike;

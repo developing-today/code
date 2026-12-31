@@ -135,7 +135,8 @@ def build_synthetic_sbom(app_id: str, version: str, manifest_sha: str,
 
 def scan_app(app_dir: Path, wasm_dir: Path | None, sbom_dir: Path | None,
              compiler_pin: str | None, key_file: Path | None,
-             attestation_digest: str | None = None) -> tuple[list[dict[str, object]], dict[str, object]]:
+             attestation_digest: str | None = None,
+             timestamp: str | None = None) -> tuple[list[dict[str, object]], dict[str, object]]:
     manifest_path = app_dir / "app.toml"
     manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
     app = manifest.get("app", {})
@@ -211,7 +212,7 @@ def scan_app(app_dir: Path, wasm_dir: Path | None, sbom_dir: Path | None,
         "sbom": {"name": f"{app_id}.cdx.json", "sha256": sbom_sha, "format": "cyclonedx-json"},
         "compiler": compiler_pin,
         "receiptSchema": receipt_data.get("schema") if isinstance(receipt_data, dict) else None,
-        "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "at": timestamp or _default_timestamp(),
     }
     if receipt_data is not None and "raw_artifact" in receipt_data:
         build_record["rawArtifact"] = receipt_data["raw_artifact"]
@@ -316,6 +317,14 @@ def scan_app(app_dir: Path, wasm_dir: Path | None, sbom_dir: Path | None,
     return ops, entry
 
 
+def _default_timestamp() -> str:
+    raw_epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    if raw_epoch is not None and raw_epoch.strip() != "":
+        epoch = int(raw_epoch.strip())
+        return datetime.fromtimestamp(epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def nonempty_path(raw: str) -> Path:
     if not raw or not raw.strip() or "\x00" in raw:
         raise argparse.ArgumentTypeError("path must not be empty")
@@ -340,6 +349,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Optional Ed25519 PEM private key file to sign id.roc.build/v1 records")
     parser.add_argument("--attestation-digest", default=None,
                         help="Optional GitHub attestation digest (sha256:...) to record on catalog entries")
+    parser.add_argument("--timestamp", default=None,
+                        help="Optional ISO-8601 UTC timestamp for deterministic output (defaults to SOURCE_DATE_EPOCH or now)")
     return parser.parse_args(argv)
 
 
@@ -354,6 +365,7 @@ def main(argv: list[str] | None = None) -> int:
             if pin_file.is_file():
                 compiler_pin = pin_file.read_text(encoding="utf-8").strip()
 
+        resolved_timestamp = args.timestamp or _default_timestamp()
         all_ops: list[dict[str, object]] = []
         catalog_entries: dict[str, dict[str, object]] = {}
         app_dirs = sorted(
@@ -368,6 +380,7 @@ def main(argv: list[str] | None = None) -> int:
                 compiler_pin=compiler_pin,
                 key_file=args.ed25519_key_file,
                 attestation_digest=args.attestation_digest,
+                timestamp=resolved_timestamp,
             )
             # Re-base $N local op references cleanly for combined envelope
             offset = len(all_ops)

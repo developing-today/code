@@ -17,7 +17,7 @@ fn pinned_roc() -> Option<String> {
     if let Ok(path) = std::env::var("ID_ROC_BIN") {
         return Some(path);
     }
-    let tag = "nightly-2026-10-04-130536d";
+    let tag = include_str!("../nix/roc-version").trim();
     let version = tag.trim_start_matches("nightly-");
     let home = std::env::var("HOME").unwrap_or_else(|_| "/home/user".to_owned());
     let path =

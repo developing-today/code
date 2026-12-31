@@ -609,9 +609,30 @@ export function listFilesRecursive(dir, filterFn = () => true) {
   return out.sort();
 }
 
+const CORE_WASM_ALIASES = Object.freeze({
+  superchip: { dir: "chip8", file: "chip8_core.wasm" },
+  xochip: { dir: "chip8", file: "chip8_core.wasm" },
+  gbc: { dir: "gb", file: "gb_core.wasm" },
+});
+
+function resolveCoreWasmBytes(systemId) {
+  const alias = CORE_WASM_ALIASES[systemId];
+  const dir = alias ? alias.dir : systemId;
+  const file = alias ? alias.file : `${systemId.replace(/-/g, "_")}_core.wasm`;
+  const corePath = repoPath("pkgs/id-explorer/platforms/fixtures", dir, "core", file);
+  return fileExists(corePath) ? new Uint8Array(fs.readFileSync(corePath)) : null;
+}
+
 export function instantiateAdapter(mod, systemId, options = undefined) {
+  let effectiveOptions = options;
+  if (!options || (options.coreWasmBytes === undefined && options.coreWasmModule === undefined)) {
+    const coreWasmBytes = resolveCoreWasmBytes(systemId);
+    if (coreWasmBytes) {
+      effectiveOptions = options ? { ...options, coreWasmBytes } : { coreWasmBytes };
+    }
+  }
   if (typeof mod.createAdapter === "function") {
-    return options === undefined ? mod.createAdapter() : mod.createAdapter(options);
+    return effectiveOptions === undefined ? mod.createAdapter() : mod.createAdapter(effectiveOptions);
   }
   const pascal = systemId
     .split("-")
@@ -619,7 +640,7 @@ export function instantiateAdapter(mod, systemId, options = undefined) {
     .join("");
   const factoryName = `create${pascal}Adapter`;
   if (typeof mod[factoryName] === "function") {
-    return options === undefined ? mod[factoryName]() : mod[factoryName](options);
+    return effectiveOptions === undefined ? mod[factoryName]() : mod[factoryName](effectiveOptions);
   }
   throw new Error(
     `Adapter module for '${systemId}' exports neither createAdapter nor ${factoryName}`,

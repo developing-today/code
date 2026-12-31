@@ -40,7 +40,10 @@
 - `cargo test -p id-pcap --no-default-features`
 - `python3 scripts/docs-check/check_books.py --book id --strict-no-baseline`
 
-## Fleet Schedule & CI Cross-Reference
+## Current-main verification and living-spec pointers
 
-- Canonical schedule registry: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 GitHub Actions cron workflows and Surface 7 Cloudflare Worker cron triggers audited cleanly at `380616c419ee`, zero drift).
+Verified at `4e4c476a1a544f309290b2c5a33a5512a172ba9f` (2026-12-31 UTC, `compiled_by_producer: false` / `statically_audited_only`):
+
+- **Holding `id-pcap` contract (`10` holds | `0` drifted | `0` unverifiable)**: [`pkgs/id/crates/id-pcap/src/lib.rs`](../../../pkgs/id/crates/id-pcap/src/lib.rs) holds at `1,436` lines (`pub mod receipts;` at `:50`, `PHASE_OBJECT_KIND = "id.pcap.phase.v1"` at `:62`, `MAX_PHASES_CEILING = 1024` at `:65`, `parse_json_without_duplicate_keys` at `:837`), [`pkgs/id/crates/id-pcap/src/receipts.rs`](../../../pkgs/id/crates/id-pcap/src/receipts.rs) holds at `1,217` lines (`COMPUTE_VERIFIER_PAYLOAD_TYPE` at `:78`, `DSSE_ENVELOPE_MAGIC` at `:85`, `check_phase_receipts` at `:704`, `check_archive_receipts` at `:751`), and [`pkgs/id/Cargo.toml`](../../../pkgs/id/Cargo.toml) keeps `"crates/id-pcap"` at `:26` outside `default-members`.
+- **Canonical living specifications & CI**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).
 - Scheduled `id` and drift verification workflows: [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, cron `17 7 * * *` UTC, `workflow_dispatch`), [`id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`, cron `41 8 * * *` UTC, `workflow_dispatch`), and [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *` UTC, `workflow_dispatch`).
