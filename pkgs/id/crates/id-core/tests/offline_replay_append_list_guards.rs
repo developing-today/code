@@ -5,6 +5,8 @@
 //! advancing sequence numbers, and isolation of unapproved pending submissions
 //! from `read()`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use ed25519_dalek::{Signer as _, SigningKey};
 use id_core::append_list::{
     AppendListServer, AttributeConfig, ContentHash, Refusal, SubmitOutcome,

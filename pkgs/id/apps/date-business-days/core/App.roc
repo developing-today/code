@@ -359,9 +359,9 @@ guess = |model, value| {
         } else {
             ""
         }
-        won = { ..saved, ch_status: 2, ch_score: score, ch_streak: model.ch_streak + 1, ch_debt: model.ch_debt - repaid }
+        winning_round = { ..saved, ch_status: 2, ch_score: score, ch_streak: model.ch_streak + 1, ch_debt: model.ch_debt - repaid }
         debt_note = if repaid > 0 { " Hint debt repaid ${repaid.to_str()}." } else { "" }
-        { ..won, ok: Bool.True, message: "Exact! You win round ${model.ch_round.to_str()}: +${points.to_str()} points (100 + streak bonus), score ${score.to_str()}, grade ${round_grade(model.ch_tries)}.${debt_note}${goal_note} Type next for a harder round." }
+        { ..winning_round, ok: Bool.True, message: "Exact! You win round ${model.ch_round.to_str()}: +${points.to_str()} points (100 + streak bonus), score ${score.to_str()}, grade ${round_grade(model.ch_tries)}.${debt_note}${goal_note} Type next for a harder round." }
     } else {
         tries = model.ch_tries - 1
         direction = if value < model.ch_answer { "Too low" } else { "Too high" }

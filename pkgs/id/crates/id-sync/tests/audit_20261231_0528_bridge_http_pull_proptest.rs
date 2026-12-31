@@ -3,6 +3,8 @@
 //! `x-bridge-next-from` pagination, `x-bridge-heads-omitted` fallback to `/v1/bridge/heads`,
 //! missing-header rejection, and `BridgeLimits` response enforcement.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::VecDeque;
 
 use ed25519_dalek::SigningKey;

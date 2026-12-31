@@ -6,6 +6,8 @@
 //! rotation and `retire_identity` revocation, strict Ed25519 signature checks,
 //! and byte-stable `legacy_preimage_v1` serialization.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use ed25519_dalek::{Signer as _, SigningKey};
 use id_sync::federation::slices::b05_signer_binding::{
     BindingError, BindingRegistry, LegacyBodyV1, VerifiedIdentity, key_fingerprint,

@@ -1141,8 +1141,8 @@ legacy_live_best : U64, Str -> U64
 legacy_live_best = |seed, tape|
     List.fold(Str.to_utf8(tape), { model: init(seed), best: 0 }, |acc, b| {
         k = letter(b)
-        next_model = if over(acc.model) or !can_move(acc.model, k) { acc.model } else { fly(acc.model, k) }
-        { model: next_model, best: RocNum.max_u64(acc.best, score(next_model)) }
+        simulated = if over(acc.model) or !can_move(acc.model, k) { acc.model } else { fly(acc.model, k) }
+        { model: simulated, best: RocNum.max_u64(acc.best, score(simulated)) }
     }).best
 
 # Shared carry/replay construction. The ghost tape is re-flown on this

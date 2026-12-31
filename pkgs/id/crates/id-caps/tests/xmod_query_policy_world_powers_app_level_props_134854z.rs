@@ -1,6 +1,8 @@
 //! Cross-module property-based tests for `query_policy`, `world_powers`,
 //! and `app_level` (`Refs #20785`, `Refs #4403`).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::{BTreeSet, HashMap};
 
 use id_caps::app_level::{

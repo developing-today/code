@@ -1050,9 +1050,9 @@ is_digit = |c| c >= 48 and c <= 57
 plain_number : List(U8), U64 -> Try({ value : Value, next : U64 }, Problem)
 plain_number = |b, i| {
     unsigned = if byte(b, i) == 45 { i + 1 } else { i }
-    run = digit_run(b, unsigned)
-    after = byte(b, run)
-    if (after == 45 or after == 58) and run >= i + 2 {
+    digit_end = digit_run(b, unsigned)
+    after = byte(b, digit_end)
+    if (after == 45 or after == 58) and digit_end >= i + 2 {
         Err({ at: i, msg: "dates and times are not supported" })
     } else {
         match decimal(b, i) {
