@@ -194,6 +194,7 @@ proptest! {
         let cloned = custody.clone();
         prop_assert_eq!(custody.path(), path.as_path());
         prop_assert_eq!(&custody, &cloned);
-        prop_assert!(!format!("{custody:?}").is_empty());
+        let custody_debug = format!("{custody:?}");
+        prop_assert!(!custody_debug.is_empty());
     }
 }

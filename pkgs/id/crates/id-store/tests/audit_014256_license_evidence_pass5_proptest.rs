@@ -43,7 +43,8 @@ proptest! {
         prop_assert_eq!(evidence.status(), expected);
         prop_assert_eq!(evidence.declared, declared.as_deref());
         prop_assert_eq!(evidence.detected, detected);
-        prop_assert!(!format!("{evidence:?}").is_empty());
+        let evidence_debug = format!("{evidence:?}");
+        prop_assert!(!evidence_debug.is_empty());
     }
 
     #[test]

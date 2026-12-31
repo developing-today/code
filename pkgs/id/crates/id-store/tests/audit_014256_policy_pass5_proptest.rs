@@ -64,10 +64,15 @@ proptest! {
         let str_json = format!("{{\"Recent\":{quoted}}}");
         prop_assert!(serde_json::from_str::<History>(&str_json).is_err());
 
-        prop_assert!(serde_json::from_str::<History>("{\"Recent\":null}").is_err());
-        prop_assert!(serde_json::from_str::<History>("{\"Recent\":[]}").is_err());
-        prop_assert!(serde_json::from_str::<History>("{\"Recent\":1.5}").is_err());
-        prop_assert!(serde_json::from_str::<History>("{\"Recent\":1,\"Extra\":2}").is_err());
+        let null_payload = serde_json::from_str::<History>("{\"Recent\":null}").is_err();
+        let array_payload = serde_json::from_str::<History>("{\"Recent\":[]}").is_err();
+        let float_payload = serde_json::from_str::<History>("{\"Recent\":1.5}").is_err();
+        let extra_payload =
+            serde_json::from_str::<History>("{\"Recent\":1,\"Extra\":2}").is_err();
+        prop_assert!(null_payload);
+        prop_assert!(array_payload);
+        prop_assert!(float_payload);
+        prop_assert!(extra_payload);
     }
 
     #[test]

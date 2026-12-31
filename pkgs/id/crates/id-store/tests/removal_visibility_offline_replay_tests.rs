@@ -56,7 +56,7 @@ fn offline_replay_visibility_truth_table_exhaustive() {
 }
 
 #[test]
-fn offline_replay_kept_constructor_sets_non_concurrent_visible_defaults() {
+fn offline_replay_kept_constructor_sets_concurrent_visible_defaults() {
     let cases = [
         ("doc-active", ContentKind::Document, MembershipState::Active),
         ("doc-voided", ContentKind::Document, MembershipState::Voided),
@@ -69,7 +69,8 @@ fn offline_replay_kept_constructor_sets_non_concurrent_visible_defaults() {
         assert_eq!(record.content_id, content_id);
         assert_eq!(record.kind, kind);
         assert_eq!(record.membership, membership);
-        assert!(!record.concurrent_with_removal);
+        // kept() records concurrent content (removal_visibility.rs:97).
+        assert!(record.concurrent_with_removal);
         assert!(record.hide.is_none());
         assert_eq!(record.visibility(), Visibility::Visible);
         assert!(record.is_visible());
