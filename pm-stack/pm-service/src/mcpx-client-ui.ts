@@ -274,7 +274,7 @@ el("agent-form").addEventListener("submit", event => {
     const payload = { tenantId: el("agent-tenant").value.trim(), audience: el("agent-audience").value.trim() };
     if (el("agent-days").value) payload.ttlSec = Number(el("agent-days").value) * 86400;
     const created = await agentRequest("", "POST", payload);
-    el("secret").textContent = "Credential id: " + created.credential.jti + "\nTenant: " + created.credential.tenantId + "\nSecret: " + created.secret;
+    el("secret").textContent = "Credential id: " + created.credential.jti + "\\nTenant: " + created.credential.tenantId + "\\nSecret: " + created.secret;
     el("one-time").hidden = false;
     el("copy").focus();
     notice("Agent login created. Copy the secret now — it is shown exactly once.");
