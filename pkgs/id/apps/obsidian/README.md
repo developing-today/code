@@ -37,7 +37,7 @@ Type `challenge` (or `play`) to start a run of 5 escalating rounds over a fixed 
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "semantic"`, `line_mode = true`
 - **Web WASM bundle:** `web/obsidian-web.wasm`
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["notes", "graph", "graph.read", "layout.self"]` (note: `core/App.roc` `wants` currently subscribes only to `["notes"]` with empty `requests`)
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["notes", "graph", "graph.read", "layout.self"]` (note: `core/App.roc` `wants` subscribes to `[]` when `model.local_only` is true and `["notes"]` otherwise, with empty `requests`)
 
 ## Build and test
 
@@ -50,7 +50,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/obsidian/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/obsidian/stdio/build.sh
 ```
 
-`core/App.roc` includes 26 inline `expect` checks covering frontmatter, wikilinks, backlinks, graph triple export, and the arcade mode (win and lose played to completion, a button-only JSON win, seed-rotated answer positions across restarts, hint cost including carry-over into a retry, `next` harder/retry, grade-band reachability, mid-run snapshot round-trip, forged-snapshot rejection, legacy snapshot restore, idle snapshot/records identity, case-insensitive commands, explanatory rejection of invalid input, and world/JSON command routing).
+`core/App.roc` includes 28 inline `expect` checks covering frontmatter, wikilinks, backlinks, graph triple export, and the arcade mode (win and lose played to completion, a button-only JSON win, seed-rotated answer positions across restarts, hint cost including carry-over into a retry, `next` harder/retry, grade-band reachability, mid-run snapshot round-trip, forged-snapshot rejection, legacy snapshot restore, idle snapshot/records identity, case-insensitive commands, explanatory rejection of invalid input, and world/JSON command routing).
 
 ## Host ABI & Platform Contracts
 
@@ -58,7 +58,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/obsidian/stdio/build.sh
 - **Manifest (`app.toml`):** `id = "obsidian"`, `name = "Vault"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/obsidian"`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/obsidian-web.wasm"`
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Target bindings:** `program/main.roc` (`App.program` on `roc-world`), `web/main.roc` (`App.program` on `roc-web-wasm`), and `stdio/main.roc` (`App.stdio_program` on `roc-stdio`)
-- **Purity & host wants:** `purity = "impure"`, `permissions = ["notes", "graph", "graph.read", "layout.self"]`; `core/App.roc:1039-1040` declares `wants = |_model| "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"` under the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (subscribing to `notes` with empty `requests`, while emitting `graph_records` passively in `records()`)
+- **Purity & host wants:** `purity = "impure"`, `permissions = ["notes", "graph", "graph.read", "layout.self"]`; `core/App.roc:1046-1052` defines `wants = |model|` returning `{"v":1,"subscribe":[],"requests":[]}` when `model.local_only` is true and `{"v":1,"subscribe":["notes"],"requests":[]}` otherwise under the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (subscribing to `notes` in live mode with empty `requests`, while emitting `graph_records` passively in `records()`)
 
 ## Offline preview
 
