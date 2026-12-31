@@ -627,9 +627,9 @@ challenge_roll = |model| {
         points = points_for(total, target)
         attempts = model.attempts + 1
         best = if points > model.best { points } else { model.best }
-        exact = total == target
-        round_done = exact or attempts >= attempts_per_round
-        bonus = if exact { 25 * (attempts_per_round - attempts) } else { 0 }
+        exact_hit = total == target
+        round_done = exact_hit or attempts >= attempts_per_round
+        bonus = if exact_hit { 25 * (attempts_per_round - attempts) } else { 0 }
         banked = if round_done { best + bonus } else { 0 }
         score = model.score + banked
         ## Sudden death: once even perfect remaining rounds (150 each)
@@ -647,7 +647,7 @@ challenge_roll = |model| {
             "Total ${total.to_str()}: banked ${banked.to_str()}. Eliminated: even perfect rounds reach only ${reachable.to_str()}/${mark.to_str()}. Grade ${grade_at(net, model.tier)}.${debt_note} Enter again (tier down) or lab."
         } else if finished {
             "Total ${total.to_str()}: banked ${banked.to_str()}. Final ${net.to_str()}/${mark.to_str()}: not enough. Grade ${grade_at(net, model.tier)}.${debt_note} Enter again (tier down) or lab."
-        } else if exact {
+        } else if exact_hit {
             "Exact ${total.to_str()}! Banked ${banked.to_str()} (${best.to_str()} + ${bonus.to_str()} bonus). Score ${score.to_str()}. Enter next."
         } else if round_done {
             "Total ${total.to_str()}, ${points.to_str()} points. Banked ${banked.to_str()}; score ${score.to_str()}. Enter next."

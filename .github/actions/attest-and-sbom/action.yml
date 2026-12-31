@@ -18,6 +18,10 @@ inputs:
     description: Optional Syft source override (e.g. dir:. or registry:image@sha256:...).
     required: false
     default: ""
+  include-source-inventory:
+    description: Bind the complete checkout SPDX inventory to the signed image SPDX document and upload both.
+    required: false
+    default: "false"
   subject-name:
     description: Fully-qualified subject name (required with subject-digest for container images).
     required: false
@@ -150,6 +154,7 @@ runs:
         INPUT_SUBJECT_DIGEST: ${{ inputs.subject-digest }}
         INPUT_SBOM_FORMAT: ${{ inputs.sbom-format }}
         INPUT_SBOM_OUTPUT_DIR: ${{ inputs.sbom-output-dir }}
+        INCLUDE_SOURCE_INVENTORY: ${{ inputs.include-source-inventory }}
         INPUT_SBOM_SOURCE: ${{ inputs.sbom-source }}
       run: |
         set -euo pipefail
@@ -179,9 +184,33 @@ runs:
             safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", subject_name).strip("_") or "image"
             sbom_path = out_dir / f"{safe_name}.{ext}"
             target = source_override or f"registry:{subject_name}@{subject_digest}"
+            include_source = os.environ.get("INCLUDE_SOURCE_INVENTORY") == "true"
+            if include_source:
+                import hashlib
+                import tempfile
+
+                if fmt != "spdx-json" or target != f"docker:{subject_name}@{subject_digest}":
+                    sys.exit("Expected a digest-pinned Docker SPDX scan")
+                # Keep scan outputs outside the checkout during the source scan.
+                source = out_dir / "source.spdx.json"
+                with tempfile.TemporaryDirectory() as tmp:
+                    scan = Path(tmp) / source.name
+                    subprocess.run(["syft", "dir:.", "-o", f"spdx-json={scan}"], check=True)
+                    source.write_bytes(scan.read_bytes())
             subprocess.run(["syft", target, "-o", f"{fmt}={sbom_path}"], check=True)
             generated.append(sbom_path)
             attest_sbom_path = sbom_path
+            if include_source:
+                image = json.loads(sbom_path.read_bytes())
+                if not image.get("packages"):
+                    sys.exit("No image packages found")
+                generated.append(source)
+                checksum = hashlib.sha256(source.read_bytes()).hexdigest()
+                link = f"Full checkout inventory: {source.name} sha256:{checksum}"
+                image["comment"] = (image.get("comment", "") + "\n" + link).strip()
+                sbom_path.write_text(json.dumps(image, separators=(",", ":")), encoding="utf-8")
+                if sbom_path.stat().st_size > 16 * 1024 * 1024:
+                    sys.exit("Complete image SPDX exceeds GitHub's 16 MiB limit")
         else:
             raw_spec = os.environ["INPUT_SUBJECT_PATH"]
             for line in raw_spec.splitlines():

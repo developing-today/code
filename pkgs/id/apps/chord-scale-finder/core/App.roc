@@ -232,7 +232,7 @@ natural_semis = |degree| match degree {
 }
 
 degree_label : Tone -> Str
-degree_label = |tone| "${acc_text(tone.semis - natural_semis(tone.degree))}${tone.degree.to_str()}"
+degree_label = |note| "${acc_text(note.semis - natural_semis(note.degree))}${note.degree.to_str()}"
 
 Root : { ok : Bool, letter : U64, acc : I64, rest : Str }
 

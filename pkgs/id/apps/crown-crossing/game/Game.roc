@@ -226,7 +226,7 @@ cpu_code = |m|
                 after = commit(m, code)
                 won = if after.outcome == "B" { 1 } else { 0 }
                 took = if action > 0 { 40 } else { 0 }
-                score = if m.level == 1 {
+                candidate_score = if m.level == 1 {
                     won * 100 + took + dst
                 } else if m.level == 2 {
                     exposed = if after.outcome == "in_progress" and a_threat(after.board) { 90 } else { 0 }
@@ -236,7 +236,7 @@ cpu_code = |m|
                     reply = if after.outcome == "in_progress" { a_best(after.board) } else { 0 }
                     2000 + won * 1000 + took + dst * 2 - reply
                 }
-                if score > acc.score { { code: code, score: score } } else { acc }
+                if candidate_score > acc.score { { code: code, score: candidate_score } } else { acc }
             }
         })).code
 
@@ -309,10 +309,10 @@ best_code = |m|
                 took = if action > 0 { 40 } else { 0 }
                 blocked = if b_threat(m.board, 0) and !b_threat(after.board, 0) { 30 } else { 0 }
                 lost = if replied.outcome == "B" { 500 } else { 0 }
-                score = 1000 + won + took + blocked + (12 - dst)
+                candidate_score = 1000 + won + took + blocked + (12 - dst)
                     + progress(replied.board, 2) + pawns(replied.board, "A") * 15
                     + (4 - pawns(replied.board, "B")) * 10 - lost
-                if score > acc.score { { code: code, score: score } } else { acc }
+                if candidate_score > acc.score { { code: code, score: candidate_score } } else { acc }
             }
         })).code
 

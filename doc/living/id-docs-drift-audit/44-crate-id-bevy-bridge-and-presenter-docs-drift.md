@@ -34,3 +34,10 @@ Recurring ID check, documentation, nightly e2e, and drift-census jobs adjacent t
   - `id-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
   - `id-e2e-nightly.yml` (`23 7 * * *` daily UTC + `workflow_dispatch`).
   - `drift-census.yml` (`17 8 * * *` daily UTC + `workflow_dispatch`).
+
+## Current-main verification and living-spec pointers
+
+Verified at `7639116b9ce9a0d2e0bc25ead4267e7a4806749f` (2026-12-31 UTC, `compiled_by_producer: false` / `statically_audited_only`):
+
+- **Holding `id-bevy-bridge` & `id-bevy-presenter` contract (`9` holds | `0` drifted | `0` unverifiable)**: [`pkgs/id/crates/id-bevy-bridge/Cargo.toml`](../../../pkgs/id/crates/id-bevy-bridge/Cargo.toml) keeps `bevy_ecs = "=0.19.1"` (no full `bevy` dependency), [`pkgs/id/crates/id-bevy-bridge/src/lib.rs`](../../../pkgs/id/crates/id-bevy-bridge/src/lib.rs) exports all `7` modules (`fixture`, `intent`, `map`, `oracle`, `projection`, `schema`, `tail`), [`pkgs/id/crates/id-bevy-bridge/tests/replay_oracle.rs`](../../../pkgs/id/crates/id-bevy-bridge/tests/replay_oracle.rs) holds at `549` lines, [`pkgs/id/crates/id-bevy-presenter/src/lib.rs`](../../../pkgs/id/crates/id-bevy-presenter/src/lib.rs) exports all `7` modules (`app`, `focus`, `host`, `journal_store`, `provider`, `remote`, `world_host`), and [`pkgs/id/crates/id-bevy-presenter/tests/world_host_e2e.rs`](../../../pkgs/id/crates/id-bevy-presenter/tests/world_host_e2e.rs) holds at `320` lines.
+- **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).
