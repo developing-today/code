@@ -79,6 +79,22 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/stdio/build.sh
 nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app twitter
 ```
 
+## Manifest (`app.toml`)
+
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), platform entrypoints, and build scripts:
+
+| Field | Declared value | Verified source |
+| --- | --- | --- |
+| `[app].id` / `name` / `version` | `twitter` / `Microblog` / `0.1.0` | `app.toml:2-4`, [`core/App.roc`](core/App.roc) |
+| `[app].description` | Microblog feed with 280-char posts, replies, quotes, polls, viewer petnames, and ATProto DID/handle verification. | `app.toml:5` |
+| `[app].primary_genre` / `genres` | `social` / `["social", "collaboration"]` | `app.toml:6-7` |
+| `[program].kind` / `source` | `roc-world` / `program/` | `app.toml:10-11`, [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) (`twitter.wasm`) |
+| `[interfaces.web].mode` / `route` | `adapter` / `/twitter` | `app.toml:14-15`, [`web/main.roc`](web/main.roc) |
+| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `app.toml:18` (8 platforms) |
+| `[platforms].default_surface` / `line_mode` | `semantic` / `true` | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc), [`stdio/build.sh`](stdio/build.sh) (`twitter-stdio`) |
+| `[platforms].wasm_bundle` | `web/twitter-web.wasm` | `app.toml:21`, [`web/build.sh`](web/build.sh) (`--output=twitter-web.wasm`) |
+| `[platforms].purity` / `permissions` | `impure` / `["feed", "stream.post"]` | `app.toml:22-23`; `wants` at `core/App.roc:541-547` subscribes to `"feed"` when `!model.local_only` and always emits `"requests":[]` (`"stream.post"` is declared but unused at runtime; `11` inline `expect` checks) |
+
 ## Host ABI & Platform Contracts
 
 `twitter` targets the host ABIs defined in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`, and [`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (14 `web_*` exports + `memory`, `web_abi_version() -> 1`, 12 required + 2 optional diagnostic exports), and [`roc-stdio/README.md`](../../examples/roc-stdio/README.md) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view`, driven by host [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) across three thin Roc entrypoints backed by `core/App.roc`:
