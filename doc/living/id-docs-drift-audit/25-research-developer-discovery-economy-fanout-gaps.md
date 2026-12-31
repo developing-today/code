@@ -33,3 +33,8 @@ test -f pkgs/id/crates/id-worlds/src/world_dev.rs && test -f pkgs/id/examples/ro
 ## Notes
 
 - Developer workflow pointers and `deprecated: bool` in `id-caps/src/declaration.rs:226` hold cleanly; discovery and economy chapters are forward-looking research proposals.
+
+## Related Living Specifications
+
+- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) — Producer batch `20261231-190403z` (`e5322563d6b0`) statically audited Surface 9 (2 local OpenClaw gateway trial jobs), Surface 6 (17/17 PM-stack interval rows; 14/14 literal repo paths verified), and companion Surface 4 (95/96 scheduled workflows matched; `.github/workflows/id-mark-assets.yml` missing; `compiled_by_producer: false`).
+- [`patch-series-exchange.md`](../patch-series-exchange.md) — Flat `r3` producer exchange contract.
