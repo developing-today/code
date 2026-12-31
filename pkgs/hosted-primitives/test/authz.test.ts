@@ -295,3 +295,213 @@ test("oracle: deriveScopesFromToolPatterns covers all 29 MCPX canonical scopes f
   assert.deepEqual(new Set(deriveScopesFromToolPatterns(["id.nav"])), new Set(["id:nav:read"]));
   assert.deepEqual(new Set(deriveScopesFromToolPatterns(["mcpx.bridge"])), new Set(["mcpx"]));
 });
+
+test("oracle: GitHub OIDC standard claims, unforgeability, and sanitizeAndInjectOidcClaims", async () => {
+  const {
+    STANDARD_GITHUB_OIDC_CLAIMS,
+    UNFORGEABLE_OIDC_CLAIM_KEYS,
+    freezeOidcClaims,
+    sanitizeAndInjectOidcClaims,
+  } = await import("../src/authz.ts");
+
+  const docStandardClaims = [
+    "jti",
+    "sub",
+    "aud",
+    "ref",
+    "sha",
+    "repository",
+    "repository_owner",
+    "repository_owner_id",
+    "run_id",
+    "run_number",
+    "run_attempt",
+    "repository_visibility",
+    "repository_id",
+    "actor_id",
+    "actor",
+    "workflow",
+    "head_ref",
+    "base_ref",
+    "event_name",
+    "ref_type",
+    "environment",
+    "job_workflow_ref",
+    "runner_environment",
+  ];
+  for (const claim of docStandardClaims) {
+    assert.equal(STANDARD_GITHUB_OIDC_CLAIMS.includes(claim as never), true, `missing standard claim ${claim}`);
+    assert.equal(UNFORGEABLE_OIDC_CLAIM_KEYS.has(claim), true, `missing unforgeable key ${claim}`);
+  }
+  assert.equal(UNFORGEABLE_OIDC_CLAIM_KEYS.has("workflow_ref"), true);
+  assert.equal(UNFORGEABLE_OIDC_CLAIM_KEYS.has("iss"), true);
+
+  const verified = freezeOidcClaims({
+    iss: "https://token.actions.githubusercontent.com",
+    repository: "developing-today/code",
+    workflow: "CI",
+    run_id: "12345",
+    run_attempt: "2",
+    actor: "octocat",
+    custom_claim: "preserved",
+  });
+  assert.equal(Object.isFrozen(verified), true);
+
+  // Rejects spoofed oidc_claims container
+  const spoof1 = sanitizeAndInjectOidcClaims({ oidc_claims: { actor: "evil" } }, verified);
+  assert.equal(spoof1.ok, false);
+  if (!spoof1.ok) assert.equal(spoof1.error, "forbidden_claim_override");
+
+  // Rejects spoofed _oidc container
+  const spoof2 = sanitizeAndInjectOidcClaims({ _oidc: { run_id: "999" } }, verified);
+  assert.equal(spoof2.ok, false);
+
+  // Rejects conflicting unforgeable execution-identity arg
+  const spoof3 = sanitizeAndInjectOidcClaims({ run_id: "99999" }, verified);
+  assert.equal(spoof3.ok, false);
+  if (!spoof3.ok) assert.equal(spoof3.key, "run_id");
+
+  // Strips caller container silently and injects frozen verified claims
+  const ok = sanitizeAndInjectOidcClaims({ caller: { agent_id: "evil" }, limit: 10 }, verified);
+  assert.equal(ok.ok, true);
+  if (ok.ok) {
+    assert.equal("caller" in ok.args, false);
+    assert.equal(ok.args.limit, 10);
+    assert.deepEqual(ok.strippedKeys, ["caller"]);
+    assert.equal(Object.isFrozen(ok.oidcClaims), true);
+    assert.equal(ok.oidcClaims?.custom_claim, "preserved");
+  }
+});
+
+test("oracle: applyOidcArgDefaults fills missing repo/ref/workflow/actor/sha/run_id/run_attempt without overwriting explicit caller args", async () => {
+  const { applyOidcArgDefaults } = await import("../src/authz.ts");
+
+  const claims = Object.freeze({
+    repository: "developing-today/code",
+    ref: "refs/heads/main",
+    head_ref: "feat/pr-branch",
+    workflow: "Deploy",
+    actor: "bot-user",
+    sha: "abc123",
+    run_id: "777",
+    run_attempt: "3",
+  });
+
+  const defaulted = applyOidcArgDefaults(
+    { repo: "", ref: undefined },
+    claims,
+    ["repo", "ref", "workflow", "actor", "sha", "run_id", "run_attempt"],
+  );
+  assert.equal(defaulted.repo, "developing-today/code");
+  assert.equal(defaulted.ref, "feat/pr-branch");
+  assert.equal(defaulted.workflow, "Deploy");
+  assert.equal(defaulted.actor, "bot-user");
+  assert.equal(defaulted.sha, "abc123");
+  assert.equal(defaulted.run_id, "777");
+  assert.equal(defaulted.run_attempt, "3");
+
+  // Never overwrites explicit non-empty caller values
+  const preserved = applyOidcArgDefaults(
+    { repo: "developing-today/other", ref: "release/v1" },
+    claims,
+    ["repo", "ref", "workflow"],
+  );
+  assert.equal(preserved.repo, "developing-today/other");
+  assert.equal(preserved.ref, "release/v1");
+  assert.equal(preserved.workflow, "Deploy");
+});
+
+test("oracle: AUTH_PROVIDER_REGISTRY distinguishes CF Access vs Google Sign-In and extends cleanly for ID graph, Launchpad, and external OIDC without modifying evaluateAuthz", async () => {
+  const {
+    AUTH_PROVIDER_REGISTRY,
+    areAuthProvidersDistinct,
+    extendAuthProviderRegistry,
+  } = await import("../src/authz.ts");
+
+  assert.equal(AUTH_PROVIDER_REGISTRY["cf-access"].kind, "cf-access");
+  assert.equal(AUTH_PROVIDER_REGISTRY["browser-oauth"].kind, "oauth");
+  assert.notEqual(
+    AUTH_PROVIDER_REGISTRY["cf-access"].issuer,
+    AUTH_PROVIDER_REGISTRY["browser-oauth"].issuer,
+  );
+  assert.equal(areAuthProvidersDistinct("cf-access", "browser-oauth"), true);
+  assert.equal(areAuthProvidersDistinct("cf-access", "gha-oidc"), true);
+  assert.equal(areAuthProvidersDistinct("browser-oauth", "browser-oauth"), false);
+
+  // Built-in extensible slots for ID graph capabilities and Launchpad OIDC
+  assert.equal(AUTH_PROVIDER_REGISTRY["id-graph-capability"].kind, "capability");
+  assert.equal(AUTH_PROVIDER_REGISTRY["launchpad-oidc"].kind, "oidc");
+
+  // Arbitrary external OIDC provider plugs in cleanly with zero changes to evaluateAuthz
+  const extended = extendAuthProviderRegistry(AUTH_PROVIDER_REGISTRY, {
+    id: "corp-okta-oidc",
+    kind: "oidc",
+    issuer: "https://corp.okta.com/oauth2/default",
+    label: "Corp Okta OIDC",
+    distinctFrom: ["cf-access", "browser-oauth", "gha-oidc"],
+  });
+  assert.equal(areAuthProvidersDistinct("corp-okta-oidc", "cf-access", extended), true);
+  assert.equal(areAuthProvidersDistinct("corp-okta-oidc", "browser-oauth", extended), true);
+
+  const idPrincipal = createAuthPrincipal({
+    principalId: "id-user-1",
+    authMethod: "pm-managed",
+    authProvider: "id-graph-capability",
+    issuer: "id://graph/root",
+    ownerVerified: false,
+    scopes: [...mapIdCredentialScopeToCanonical("readwrite"), "tenant:t-id"],
+    capabilities: ["id.record.write"],
+    capabilitiesMode: "explicit",
+    verifiedClaims: { id_graph_id: "g-123", custom: true },
+  });
+  assert.deepEqual(
+    evaluateAuthz(idPrincipal, {
+      requiredScope: "id:write",
+      tenant: "t-id",
+      capability: "id.record.write",
+    }),
+    { allowed: true },
+  );
+  assert.equal(idPrincipal.authProvider, "id-graph-capability");
+  assert.equal(idPrincipal.verifiedClaims?.id_graph_id, "g-123");
+
+  const launchpadPrincipal = createAuthPrincipal({
+    principalId: "lp-user-1",
+    authMethod: "gha-oidc",
+    authProvider: "launchpad-oidc",
+    issuer: "https://launchpad.security.cab",
+    ownerVerified: false,
+    scopes: ["launchpad:catalog:read", "tenant:t-lp"],
+    capabilities: ["launchpad.catalog.search"],
+    capabilitiesMode: "explicit",
+  });
+  assert.deepEqual(
+    evaluateAuthz(launchpadPrincipal, {
+      requiredScope: "launchpad:catalog:read",
+      tenant: "t-lp",
+      capability: "launchpad.catalog.search",
+    }),
+    { allowed: true },
+  );
+  assert.equal(launchpadPrincipal.authProvider, "launchpad-oidc");
+
+  const externalPrincipal = createAuthPrincipal({
+    principalId: "okta-user-1",
+    authMethod: "gha-oidc",
+    authProvider: "corp-okta-oidc",
+    issuer: extended["corp-okta-oidc"].issuer,
+    ownerVerified: false,
+    scopes: ["fleet:read", "tenant:t-ext"],
+    capabilities: ["fleet.enrollment.status"],
+    capabilitiesMode: "explicit",
+  });
+  assert.deepEqual(
+    evaluateAuthz(externalPrincipal, {
+      requiredScope: "fleet:read",
+      tenant: "t-ext",
+      capability: "fleet.enrollment.status",
+    }),
+    { allowed: true },
+  );
+  assert.equal(externalPrincipal.authProvider, "corp-okta-oidc");
+});

@@ -46,7 +46,12 @@
  *     (`RSASSA-PKCS1-v1_5` + SHA-256), which runs in Bun and in
  *     Cloudflare Workers alike. `jose` or similar is not needed.
  */
-import { expandRoleScopes, formatTenantScope, isValidTenantId } from "../../../pkgs/hosted-primitives/src/authz.ts";
+import {
+  expandRoleScopes,
+  formatTenantScope,
+  isValidTenantId,
+  type AuthMethod,
+} from "../../../pkgs/hosted-primitives/src/authz.ts";
 
 export type Role = "owner" | "orchestrator" | "agent" | "read-only";
 
@@ -76,6 +81,10 @@ export interface ResolvedPrincipal {
   tokenId: string;
   /** Production browser sessions cannot be replayed across issuer changes. */
   issuer?: string;
+  /** Explicit authentication provider method (e.g. "cf-access" vs "browser-oauth"). */
+  authMethod?: AuthMethod;
+  /** Explicit Google subject link when CF Access is linked to an owner Google account (never conflated with issuer/providerSub). */
+  linkedGoogleSub?: string;
 }
 
 export function derivePrincipalScopes(roles: readonly Role[], bindingId: string): ReadonlySet<string> {
@@ -267,6 +276,7 @@ async function resolveToken(
             providerSub: claims.sub,
             tokenId: crypto.randomUUID(),
             issuer: deps.issuer,
+            authMethod: "browser-oauth",
           },
         };
       }

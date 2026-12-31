@@ -61,10 +61,25 @@ Every view ends with a state-aware `Buttons:` row matching verbatim parser comma
 - **`records` JSON**: Emits canonical JSON containing `app_id: "well-plunge"`, run telemetry, persistent bests, `replay_overlay` (`id.replay-overlay/v1` with `attemptId`, `playerId`, `label`, `seed`, `frames: [{tick,x,y,state}]`, `outcome`), and `app_result`.
 - **Canonical Snapshot / Restore**: `WP1:<base_seed>:<count>:<tape>` where `<tape>` is `;`-separated canonical commands. `restore` strictly validates prefix, canonical decimal integers, command count, allowlisted commands, and step-by-step replay logging; malformed or tampered inputs fall back cleanly to `init(0)`.
 
+## Manifest (`app.toml`)
+
+Verified line-by-line against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh), and [`stdio/main.roc`](stdio/main.roc) (27 inline `expect` checks in `game/Game.roc`):
+
+| Field | Declared Value | Verified Against Source |
+| --- | --- | --- |
+| `[app].id` | `"well-plunge"` | Matches `app_id` in `records` and `app_result` (`game/Game.roc:1588`, `1596`) |
+| `[app].name` / `version` | `"Well Plunge"` / `"0.1.0"` | Matches README title and initial release |
+| `[app].primary_genre` / `genres` | `"roguelike"` / `["roguelike", "action", "arcade", "replay-overlay"]` | Matches vertical shaft descent roguelike wrapping `id-replay-overlay` |
+| `[program]` | `kind = "roc-world"`, `source = "program/"` | [`program/main.roc`](program/main.roc) binds `Game.program` (`game/Game.roc:99-109`) |
+| `[interfaces.web]` | `mode = "adapter"`, `route = "/well-plunge"` | [`web/main.roc`](web/main.roc) binds `Game.program` |
+| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | 8 line-mode hosts; [`stdio/main.roc`](stdio/main.roc) binds `Game.stdio_program` (`game/Game.roc:111-116`) |
+| `[platforms].default_surface` / `line_mode` | `"text"` / `true` | Escape-free line-mode text views |
+| `[platforms].wasm_bundle` | `"web/well-plunge-web.wasm"` | Built via [`web/build.sh`](web/build.sh) -> [`build-midway.sh`](../../scripts/build-midway.sh) |
+| `[platforms].purity` / `permissions` | `"pure"` / `[]` | `wants = |_m| "{}"` (`game/Game.roc:1355-1356`, verified by `expect` at `game/Game.roc:2036-2037`); conforms to [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world` capability protocol](../../examples/roc-world/ABI.md#capability-protocol) |
+
 ## Verification
 
 ```sh
-export PATH="/home/antigravity/.local/bin:$PATH"
 roc test pkgs/id/apps/well-plunge/game/main.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app well-plunge
 ```
