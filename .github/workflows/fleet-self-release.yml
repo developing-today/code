@@ -927,8 +927,6 @@ jobs:
     permissions:
       contents: write
       actions: read
-      attestations: write
-      id-token: write
     concurrency:
       group: fleet-self-release-publish-${{ needs.bootstrap.outputs.channel }}
       cancel-in-progress: false
