@@ -3,7 +3,7 @@
  *
  * Oracle: component H design §§4.2/4.5/4.8. The suite fails if a
  * credential is minted without an owner/orchestrator session, for
- * '*'/foreign/multiple tenants, or past the 30-day max; if the
+ * '*'/foreign/multiple tenants, or past the 365-day max; if the
  * secret is ever stored (only its digest may persist, and the
  * serialized store must not contain the secret); if the
  * client-credentials exchange mints anything but an audience-bound
@@ -14,6 +14,8 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { InMemoryAgentCredentialStore, SqlAgentCredentialStore } from "../src/agent-credential-store.ts";
 import {
+  AGENT_CREDENTIAL_MAX_TTL_SEC,
+  AGENT_CREDENTIAL_WARN_TTL_SEC,
   exchangeClientCredentials,
   issueAgentCredential,
   revokeAgentCredential,
@@ -107,18 +109,29 @@ describe("agent credential issuance (H4 §4.5)", () => {
     expect(store.records.size).toBe(0);
   });
 
-  test("TTL boundaries: 30 days exactly mints, one second over and non-positive deny", async () => {
+  test("TTL boundaries: 90 days and 365 days exactly mint, one second over and non-positive deny (oracle: P2-4 365d TTL cap)", async () => {
+    expect(AGENT_CREDENTIAL_WARN_TTL_SEC).toBe(30 * 86400);
+    expect(AGENT_CREDENTIAL_MAX_TTL_SEC).toBe(365 * 86400);
     const store = new InMemoryAgentCredentialStore();
     expect(
       (
         await issueAgentCredential(
           ownerSession,
-          { tenantId: BINDING, audience: AUDIENCE, ttlSec: 30 * 86400 },
+          { tenantId: BINDING, audience: AUDIENCE, ttlSec: 90 * 86400 },
           deps(store),
         )
       ).ok,
     ).toBe(true);
-    for (const ttlSec of [30 * 86400 + 1, 0, -1, 1.5]) {
+    expect(
+      (
+        await issueAgentCredential(
+          ownerSession,
+          { tenantId: BINDING, audience: AUDIENCE, ttlSec: 365 * 86400 },
+          deps(store),
+        )
+      ).ok,
+    ).toBe(true);
+    for (const ttlSec of [365 * 86400 + 1, 0, -1, 1.5]) {
       const result = await issueAgentCredential(
         ownerSession,
         { tenantId: BINDING, audience: AUDIENCE, ttlSec },

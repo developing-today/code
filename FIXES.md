@@ -149,6 +149,50 @@ No production changes, no assertion weakened. No local cargo run per lane
 rules (CI-first); re-verify via dispatch. Residual risk: runtime oracles
 were never exercised (compile failed first) and own-path clippy was not
 reached in verify-1, so both are proven only by the next verify run.
+## Round 34 fix-forward lane B — set fix12b34-id-sync-2 (PR #36010)
+
+Verify-1 run 53031098316: both stems `TEST_RC=101` (compile errors, tests never
+ran), `CLIPPY_RC_id-sync=101` on the id-grants baseline (#35382, 6 errors:
+`redundant_feature_names`, `missing_const_for_fn` persist.rs:57,63,
+`nonminimal_bool` lib.rs:540,623) — clippy stopped in the dependency and never
+reached the two id-sync test files, so there are no own-path clippy diagnostics
+in the job log; own-path clippy was audited by hand. Test-side fixes only; no
+production code, no public API change, no assertion weakened or dropped, no
+local cargo run (CI-first).
+
+- **b02** (`audit_20261231_1816_b02_key_revocation_proptest.rs`): 5× E0507
+  cannot-move-out-of-shared-reference (test :192, :204, :214, :215, :230).
+  `RecordStatus` derives only `Debug, Clone, PartialEq, Eq` — not `Copy`
+  (`pkgs/id/crates/id-sync/src/federation/slices/b02_key_revocation.rs:176-177`)
+  — and `find_record` returns `Option<&AcceptedRecord>` (:399-401), so
+  `prop_assert_eq!(rec.status, …)` tried to move the status out of a borrow.
+  Fixed by comparing references on both sides
+  (`prop_assert_eq!(&rec_early.status, &RecordStatus::Flagged { … })`, likewise
+  quarantined / accepted / escalated), leaving the records live for the
+  following `is_releasable` / `historical_validity` / `signed_bytes` checks.
+  Clippy hardening: `idx as u8` (pedantic `cast_possible_truncation`) →
+  `u8::try_from(idx).unwrap()` in the summary test (idx < 8 by generator).
+- **b03** (`audit_20261231_1816_b03_replay_guard_proptest.rs`): 6× E0382
+  borrow-of-moved-value (`err_null` :52, `err_future` :72, `err_old` :98,
+  `err_replay` :155, `err_conflict` :172, `err` :291) plus 1× invalid format
+  string at :239. `ReplayError` derives only `Debug, Clone, PartialEq, Eq` —
+  not `Copy` (`pkgs/id/crates/id-sync/src/federation/slices/b03_replay_guard.rs:99-100`)
+  — so the moving `prop_assert_eq!(err, …)` invalidated the following
+  `as_str()` (:202-210) / `is_capacity_or_clock_fault()` (:217) borrows.
+  Fixed by comparing references (`prop_assert_eq!(&err_null,
+  &ReplayError::MalformedEnvelope { … })`, etc., the sibling
+  `audit_034740_b03_replay_guard_proptest.rs` form). Also fixed the latent
+  seventh instance, `err_sat`, whose E0382 was masked because the format-string
+  error was in the same test function. The format error itself:
+  `prop_assert!` stringifies its condition, so the struct-pattern braces in
+  `matches!(err_late, ReplayError::Expired { .. })` (variant at
+  b03_replay_guard.rs:119) broke the format string; hoisted the `matches!`
+  into `let late_is_expired = …;` and asserted the bool.
+
+Residual risk: neither suite has executed yet (compile blocked verify-1), and
+own-path clippy remains unobserved until a verify run gets past the id-grants
+baseline; oracles were left exactly as authored apart from the reference
+compares above.
 ## Round 34 fix-forward lane B — set fix12b34-id-worlds-1 (PR #36012)
 
 Verify-1 run 53031212361: both stems `TEST_RC=101` (compile failures, no test
