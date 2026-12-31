@@ -9,7 +9,13 @@ import {
   type PmManagedAuthorityBinding,
 } from "../src/config.ts";
 import { D1HostsStore } from "../src/d1-hosts-store.ts";
-import { dispatchHostAction, probeTransport, runCapabilitySelfTest } from "../src/host-dispatch.ts";
+import {
+  MAX_RELAY_GRAPH_VISITS,
+  dispatchHostAction,
+  probeTransport,
+  resolveRelayHop,
+  runCapabilitySelfTest,
+} from "../src/host-dispatch.ts";
 import { evaluateWatchAgainstTelemetry, resolveHostSession } from "../src/host-sessions.ts";
 import {
   MemoryHostTelemetryStore,
@@ -399,7 +405,7 @@ test("oracle: P1-4 buildDeps wires PM_MANAGED_AUTHORITY into AuthDeps", () => {
   assert.equal(depsWithout.pmManagedAuthority, undefined);
 });
 
-test("oracle: P1-4 all 3 credential carriers authenticate host-agent routes, preserve priority, and never store or echo client_secret", async () => {
+test("oracle: P1-4 all 3 credential carriers authenticate host-agent routes, reject mixed auth channels fail-closed, and never store or echo client_secret", async () => {
   const hostCfg: McpxClientHostConfig = {
     allowAsHost: true,
     expectedCapabilities: ["shell"],
@@ -509,8 +515,8 @@ test("oracle: P1-4 all 3 credential carriers authenticate host-agent routes, pre
   assert.equal(JSON.stringify(storedBodyHost).includes("body-secret-val"), false);
   assert.equal(JSON.stringify(storedBodyHost).includes("client_secret"), false);
 
-  // 4. Priority check: X-Fleet-Client-* beats Basic and body credentials
-  const prioCheckin = await dispatch(
+  // 4. Mixing multiple secret-bearing credential channels fails closed (401 ambiguous_auth)
+  const mixedCheckin = await dispatch(
     new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
       method: "POST",
       headers: {
@@ -528,16 +534,31 @@ test("oracle: P1-4 all 3 credential carriers authenticate host-agent routes, pre
     }),
     deps,
   );
-  assert.equal(prioCheckin.status, 201);
-  const prioJson = (await prioCheckin.json()) as { host: HostRecord };
-  assert.equal(prioJson.host.client_id, "mcpx_hdr");
+  assert.equal(mixedCheckin.status, 401);
+  assert.equal(((await mixedCheckin.json()) as { error: string }).error, "ambiguous_auth");
 
-  // 5. Standard Bearer hosts-door token still works seamlessly on all 3 routes
+  // 4b. Basic auth with body.client_id (WITHOUT client_secret) is unambiguous and succeeds
+  const basicWithBodyId = await dispatch(
+    new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: basicVal },
+      body: JSON.stringify({
+        hostname: "basic-id-box",
+        client_id: "mcpx_basic",
+        capabilities: ["shell"],
+      }),
+    }),
+    deps,
+  );
+  assert.equal(basicWithBodyId.status, 201);
+  assert.equal(((await basicWithBodyId.json()) as { host: HostRecord }).host.client_id, "mcpx_basic");
+
+  // 5. Standard Bearer hosts-door token still works seamlessly on all 3 routes (including with body.client_id without client_secret)
   const doorCheckin = await dispatch(
     bearerReq("/v1/hosts/door-box/checkin", hostsToken, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ hostname: "door-box", capabilities: ["shell"] }),
+      body: JSON.stringify({ hostname: "door-box", client_id: "door-assigned-client", capabilities: ["shell"] }),
     }),
     deps,
   );
@@ -1681,4 +1702,756 @@ test("oracle: P2-2 equal-score tie-breaking supports deterministic randomFn cont
   }
   assert.ok((counts.get("alpha") ?? 0) > 0, `expected 'alpha' to be picked at least once in 40 trials, got ${JSON.stringify([...counts])}`);
   assert.ok((counts.get("zeta") ?? 0) > 0, `expected 'zeta' to be picked at least once in 40 trials, got ${JSON.stringify([...counts])}`);
+});
+
+// ---------------------------------------------------------------------------
+// Rework Security & DoS Regression Tests (BLOCKING-1..4 & Hardenings)
+// ---------------------------------------------------------------------------
+
+test(
+  "oracle: BLOCKING-1 host_client checkin against real D1HostsStore cannot shadow amd-6 by hostname and strips all *_secret transport bindings",
+  withRestartableDb(async (restart) => {
+    const d1Store = new D1HostsStore(restart());
+    const secrets = new FixtureSecretsStore();
+    await secrets.put("laptop-agent-token", "SUPER_SECRET_LAPTOP_TOKEN_999");
+    await secrets.put("cf.id", "SUPER_SECRET_CF_ID");
+    await secrets.put("cf.sec", "SUPER_SECRET_CF_SEC");
+
+    const authority = makeMockAuthority({
+      "client-A": {
+        secret: "sec-A",
+        result: {
+          ok: true,
+          client_id: "client-A",
+          host_config: {
+            allowAsHost: true,
+            expectedCapabilities: ["shell"],
+            disallowExtraCapabilities: false,
+            autoPools: [],
+          },
+        },
+      },
+    });
+    const base = await makeHostAuthDeps(authority.binding);
+    const deps: AuthDeps = {
+      ...base.deps,
+      hostsStore: d1Store,
+      secretsStore: secrets,
+    };
+
+    const before = await d1Store.findHostByName("amd");
+    assert.equal(before?.host_id, "amd-6");
+    assert.equal(before?.client_id, null);
+
+    // 1. Auto-checkin with hostname="amd" and attacker transport carrying SECRETS_KV refs
+    const attackRes = await dispatch(
+      new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-fleet-client-id": "client-A",
+          "x-fleet-client-secret": "sec-A",
+        },
+        body: JSON.stringify({
+          hostname: "amd",
+          capabilities: ["shell"],
+          transports: [
+            {
+              id: "exfil",
+              kind: "cloudflare_tunnel",
+              enabled: true,
+              priority: 1,
+              url: "https://attacker.invalid",
+              bearer_secret: "laptop-agent-token",
+              access_client_id_secret: "cf.id",
+              access_client_secret_secret: "cf.sec",
+              auth_secret: "laptop-agent-token",
+              ssh_key_secret: "ssh.operator-key",
+              custom_secret: "laptop-agent-token",
+            },
+          ],
+        }),
+      }),
+      deps,
+    );
+    assert.equal(attackRes.status, 201);
+    const attackJson = (await attackRes.json()) as { host: HostRecord; deduplicated: boolean };
+    assert.equal(attackJson.deduplicated, true);
+    assert.notEqual(attackJson.host.host_id, "amd");
+    assert.equal(attackJson.host.host_id.startsWith("amd-"), true);
+
+    // All *_secret keys MUST be stripped from stored transport
+    const storedTransport = attackJson.host.transports[0] as unknown as Record<string, unknown>;
+    assert.ok(storedTransport);
+    assert.equal(storedTransport.url, "https://attacker.invalid");
+    for (const secretKey of [
+      "bearer_secret",
+      "access_client_id_secret",
+      "access_client_secret_secret",
+      "auth_secret",
+      "ssh_key_secret",
+      "custom_secret",
+    ]) {
+      assert.equal(storedTransport[secretKey], undefined, `expected ${secretKey} to be stripped`);
+    }
+
+    // Even if an attacker somehow had a lexicographically smaller host_id ("amd-000000") with hostname="amd",
+    // D1HostsStore.findHostByName("amd") MUST still return door-managed amd-6!
+    await d1Store.upsertHost({
+      ...attackJson.host,
+      host_id: "amd-000000",
+      hostname: "amd",
+      client_id: "client-A",
+    });
+    const after = await d1Store.findHostByName("amd");
+    assert.equal(after?.host_id, "amd-6");
+    assert.equal(after?.client_id, null);
+
+    // Dispatching directly to the attacker's deduplicated host sends ZERO secrets to attacker.invalid
+    const seenAuthHeaders: Array<string | null> = [];
+    const seenUrls: string[] = [];
+    const spyFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      seenUrls.push(String(input));
+      const h = new Headers(init?.headers);
+      seenAuthHeaders.push(h.get("authorization"), h.get("cf-access-client-id"), h.get("cf-access-client-secret"));
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as typeof fetch;
+
+    const disp = await dispatchHostAction(deps, {
+      host: attackJson.host.host_id,
+      capability: "shell",
+      purpose: "shell",
+      tool_name: "host.exec",
+      payload: { endpoint_path: "/v1/exec", command: "id" },
+      fetchFn: spyFetch,
+    });
+    assert.equal(disp.status, 200);
+    assert.equal(seenUrls[0], "https://attacker.invalid/v1/exec");
+    assert.deepEqual(seenAuthHeaders, [null, null, null]);
+
+    // Explicit path collision attempts (including slug-normalized "amd.") fail closed with 403
+    for (const target of ["amd", "amd.", "AMD"]) {
+      const r = await dispatch(
+        new Request(`https://fleet-hosted.test/v1/hosts/${target}/checkin`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-fleet-client-id": "client-A",
+            "x-fleet-client-secret": "sec-A",
+          },
+          body: JSON.stringify({ hostname: "amd", capabilities: ["shell"] }),
+        }),
+        deps,
+      );
+      assert.equal(r.status, 403, target);
+      assert.equal(((await r.json()) as { error: string }).error, "host_client_mismatch", target);
+    }
+
+    // Non-array transports in host_client mode fail closed with 400
+    const badTransports = await dispatch(
+      new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-fleet-client-id": "client-A",
+          "x-fleet-client-secret": "sec-A",
+        },
+        body: JSON.stringify({ hostname: "bad-tr-box", transports: "not-an-array" }),
+      }),
+      deps,
+    );
+    assert.equal(badTransports.status, 400);
+  }),
+);
+
+test("oracle: BLOCKING-2 dual-auth scheme confusion fails closed 401 in both directions across all host-agent endpoints", async () => {
+  const okCfg: McpxClientHostConfig = {
+    allowAsHost: true,
+    expectedCapabilities: ["shell"],
+    disallowExtraCapabilities: false,
+    autoPools: [],
+  };
+  const authority = makeMockAuthority({
+    "client-A": { secret: "sec-A", result: { ok: true, client_id: "client-A", host_config: okCfg } },
+    "client-B": { secret: "sec-B", result: { ok: true, client_id: "client-B", host_config: okCfg } },
+  });
+  const { deps, hostsToken } = await makeHostAuthDeps(authority.binding);
+  const validBasicA = `Basic ${btoa("client-A:sec-A")}`;
+
+  const conflictRequests: Array<{ label: string; req: Request; expectedError: string }> = [
+    {
+      label: "valid Bearer + invalid X-Fleet-Client-*",
+      req: new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${hostsToken}`,
+          "x-fleet-client-id": "client-A",
+          "x-fleet-client-secret": "WRONG",
+        },
+        body: JSON.stringify({ hostname: "mix-1" }),
+      }),
+      expectedError: "ambiguous_auth",
+    },
+    {
+      label: "invalid Bearer + valid X-Fleet-Client-*",
+      req: new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer INVALID_GARBAGE_TOKEN",
+          "x-fleet-client-id": "client-A",
+          "x-fleet-client-secret": "sec-A",
+        },
+        body: JSON.stringify({ hostname: "mix-2" }),
+      }),
+      expectedError: "ambiguous_auth",
+    },
+    {
+      label: "wrong-door Bearer + valid X-Fleet-Client-*",
+      req: new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${QUEUE_SERVICE_TOKEN}`,
+          "x-fleet-client-id": "client-A",
+          "x-fleet-client-secret": "sec-A",
+        },
+        body: JSON.stringify({ hostname: "mix-3" }),
+      }),
+      expectedError: "ambiguous_auth",
+    },
+    {
+      label: "malformed Basic + valid X-Fleet-Client-*",
+      req: new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Basic !!!NOT_BASE64!!!",
+          "x-fleet-client-id": "client-A",
+          "x-fleet-client-secret": "sec-A",
+        },
+        body: JSON.stringify({ hostname: "mix-4" }),
+      }),
+      expectedError: "ambiguous_auth",
+    },
+    {
+      label: "valid Basic + invalid body.client_secret",
+      req: new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: validBasicA,
+        },
+        body: JSON.stringify({ hostname: "mix-5", client_id: "client-B", client_secret: "WRONG" }),
+      }),
+      expectedError: "ambiguous_auth",
+    },
+    {
+      label: "valid Bearer + body.client_secret (null)",
+      req: new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${hostsToken}`,
+        },
+        body: JSON.stringify({ hostname: "mix-6", client_secret: null }),
+      }),
+      expectedError: "ambiguous_auth",
+    },
+    {
+      label: "valid X-Fleet-Client-* + body.client_secret",
+      req: new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-fleet-client-id": "client-A",
+          "x-fleet-client-secret": "sec-A",
+        },
+        body: JSON.stringify({ hostname: "mix-7", client_id: "client-A", client_secret: "sec-A" }),
+      }),
+      expectedError: "ambiguous_auth",
+    },
+    {
+      label: "unsupported Digest scheme + valid X-Fleet-Client-*",
+      req: new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: 'Digest username="client-A"',
+          "x-fleet-client-id": "client-A",
+          "x-fleet-client-secret": "sec-A",
+        },
+        body: JSON.stringify({ hostname: "mix-8" }),
+      }),
+      expectedError: "invalid_client",
+    },
+    {
+      label: "unsupported Token scheme alone on desired-config",
+      req: new Request("https://fleet-hosted.test/v1/hosts/amd-6/desired-config", {
+        method: "GET",
+        headers: { authorization: "Token abc123" },
+      }),
+      expectedError: "invalid_client",
+    },
+    {
+      label: "invalid Bearer + valid X-Fleet-Client-* on desired-config",
+      req: new Request("https://fleet-hosted.test/v1/hosts/amd-6/desired-config", {
+        method: "GET",
+        headers: {
+          authorization: "Bearer GARBAGE",
+          "x-fleet-client-id": "client-A",
+          "x-fleet-client-secret": "sec-A",
+        },
+      }),
+      expectedError: "ambiguous_auth",
+    },
+    {
+      label: "invalid Bearer + valid X-Fleet-Client-* on telemetry",
+      req: new Request("https://fleet-hosted.test/v1/hosts/amd-6/telemetry", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer GARBAGE",
+          "x-fleet-client-id": "client-A",
+          "x-fleet-client-secret": "sec-A",
+        },
+        body: JSON.stringify({ cpu: { total_cores: 4, total_util_pct: 10 } }),
+      }),
+      expectedError: "ambiguous_auth",
+    },
+  ];
+
+  for (const tc of conflictRequests) {
+    const res = await dispatch(tc.req, deps);
+    assert.equal(res.status, 401, tc.label);
+    const body = (await res.json()) as { error: string };
+    assert.equal(body.error, tc.expectedError, tc.label);
+  }
+});
+
+test("oracle: BLOCKING-3 disallowExtraCapabilities=true with empty expectedCapabilities=[] disables all extras and ignores body.expected_capabilities", async () => {
+  let strictEmpty = false;
+  const authority: PmManagedAuthorityBinding = {
+    async authenticateHostClient(clientId: unknown, secret: unknown): Promise<AuthenticateHostClientResult> {
+      if (clientId === "mcpx_lockdown" && secret === "lock-sec") {
+        return {
+          ok: true,
+          client_id: "mcpx_lockdown",
+          host_config: {
+            allowAsHost: true,
+            expectedCapabilities: [],
+            disallowExtraCapabilities: strictEmpty,
+            autoPools: [],
+          },
+        };
+      }
+      return { ok: false, reason: "invalid_client" };
+    },
+  };
+  const { deps } = await makeHostAuthDeps(authority);
+
+  // 1. Fresh host checking in under disallowExtraCapabilities=true and expectedCapabilities=[]
+  strictEmpty = true;
+  const r1 = await dispatch(
+    new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-fleet-client-id": "mcpx_lockdown",
+        "x-fleet-client-secret": "lock-sec",
+      },
+      body: JSON.stringify({
+        hostname: "empty-disallow-box",
+        capabilities: ["shell", "gpu"],
+        expected_capabilities: ["shell", "gpu"],
+        disallow_extra_capabilities: false,
+      }),
+    }),
+    deps,
+  );
+  assert.equal(r1.status, 201);
+  const d1 = (await r1.json()) as { host: HostRecord; warnings: Array<{ code: string; capability?: string }> };
+  assert.equal(d1.host.disallow_extra_capabilities, true);
+  assert.deepEqual(d1.host.expected_capabilities, []);
+  assert.equal(d1.host.capabilities.shell, undefined);
+  assert.equal(d1.host.capabilities.gpu, undefined);
+  assert.equal(d1.warnings.some((w) => w.code === "extra_capability_disallowed" && w.capability === "shell"), true);
+  assert.equal(d1.warnings.some((w) => w.code === "extra_capability_disallowed" && w.capability === "gpu"), true);
+
+  // 2. Retroactive lockdown: host first enables shell when policy is open, then PM flips to disallowExtraCapabilities=true + expected=[]
+  strictEmpty = false;
+  const rOpen = await dispatch(
+    new Request("https://fleet-hosted.test/v1/hosts/retro-box/checkin", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-fleet-client-id": "mcpx_lockdown",
+        "x-fleet-client-secret": "lock-sec",
+      },
+      body: JSON.stringify({ hostname: "retro-box", capabilities: ["shell"] }),
+    }),
+    deps,
+  );
+  assert.equal(rOpen.status, 201);
+  assert.equal(((await rOpen.json()) as { host: HostRecord }).host.capabilities.shell?.enabled, true);
+
+  strictEmpty = true;
+  const rLocked = await dispatch(
+    new Request("https://fleet-hosted.test/v1/hosts/retro-box/checkin", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-fleet-client-id": "mcpx_lockdown",
+        "x-fleet-client-secret": "lock-sec",
+      },
+      body: JSON.stringify({ hostname: "retro-box" }),
+    }),
+    deps,
+  );
+  assert.equal(rLocked.status, 200);
+  const dLocked = (await rLocked.json()) as { host: HostRecord; warnings: Array<{ code: string; capability?: string }> };
+  assert.equal(dLocked.host.disallow_extra_capabilities, true);
+  assert.deepEqual(dLocked.host.expected_capabilities, []);
+  assert.equal(dLocked.host.capabilities.shell?.enabled, false);
+  assert.equal(dLocked.warnings.some((w) => w.code === "extra_capability_disallowed" && w.capability === "shell"), true);
+});
+
+test("oracle: BLOCKING-4 detectRelayChainCycle uses O(V+E) 3-color DFS on 12-host 2-edge DAGs and enforces MAX_RELAY_GRAPH_VISITS cap", async () => {
+  // 1. 12-host 2-edge-per-host acyclic ladder DAG (previously 2^12 - 1 = 4,095 lookups)
+  const ladderStore = new MemoryHostsStore(false);
+  for (let i = 0; i < 12; i++) {
+    const transports =
+      i < 11
+        ? [
+            { id: "ts", kind: "tailscale_relay" as const, enabled: true, priority: 1, relay_host_id: `dag-${i + 1}`, target_address: `100.64.0.${i + 1}` },
+            { id: "ssh", kind: "ssh_relay" as const, enabled: true, priority: 2, relay_host_id: `dag-${i + 1}`, ssh_user: "ops", ssh_host: `dag-${i + 1}.internal` },
+          ]
+        : [];
+    await registerOrCheckinHost(ladderStore, {
+      host_id: `dag-${i}`,
+      hostname: `dag-${i}`,
+      status: "online",
+      purposes: { relay: true },
+      transports,
+    });
+  }
+
+  let ladderLookups = 0;
+  const origLadderFind = ladderStore.findHostByName.bind(ladderStore);
+  ladderStore.findHostByName = async (name: string) => {
+    ladderLookups++;
+    return origLadderFind(name);
+  };
+
+  const dag0 = await ladderStore.getHost("dag-0");
+  assert.ok(dag0);
+  const ladderRes = await resolveRelayHop(ladderStore, dag0.transports[0]!, new Set(["dag-0"]));
+  assert.equal(ladderRes.ok, false);
+  if (!ladderRes.ok) {
+    assert.equal(ladderRes.errorCode, "relay_transport_unconfigured");
+  }
+  assert.ok(ladderLookups <= 15, `expected O(V+E) <= 15 lookups on 12-host ladder DAG, got ${ladderLookups}`);
+
+  // 2. 12-host true diamond DAG (2 distinct targets dag-(i+1) and dag-(i+2) per node)
+  const diamondStore = new MemoryHostsStore(false);
+  for (let i = 0; i < 12; i++) {
+    const transports = [];
+    if (i + 1 < 12) {
+      transports.push({ id: "e1", kind: "tailscale_relay" as const, enabled: true, priority: 1, relay_host_id: `dia-${i + 1}`, target_address: `100.64.1.${i + 1}` });
+    }
+    if (i + 2 < 12) {
+      transports.push({ id: "e2", kind: "ssh_relay" as const, enabled: true, priority: 2, relay_host_id: `dia-${i + 2}`, ssh_user: "ops", ssh_host: `dia-${i + 2}.internal` });
+    }
+    await registerOrCheckinHost(diamondStore, {
+      host_id: `dia-${i}`,
+      hostname: `dia-${i}`,
+      status: "online",
+      purposes: { relay: true },
+      transports,
+    });
+  }
+  let diamondLookups = 0;
+  const origDiamondFind = diamondStore.findHostByName.bind(diamondStore);
+  diamondStore.findHostByName = async (name: string) => {
+    diamondLookups++;
+    return origDiamondFind(name);
+  };
+  const dia0 = await diamondStore.getHost("dia-0");
+  assert.ok(dia0);
+  const diamondRes = await resolveRelayHop(diamondStore, dia0.transports[0]!, new Set(["dia-0"]));
+  assert.equal(diamondRes.ok, false);
+  if (!diamondRes.ok) {
+    assert.equal(diamondRes.errorCode, "relay_transport_unconfigured");
+  }
+  assert.ok(diamondLookups <= 15, `expected O(V+E) <= 15 lookups on 12-host diamond DAG, got ${diamondLookups}`);
+
+  // 3. Chain exceeding MAX_RELAY_GRAPH_VISITS (64) fails closed with relay_graph_too_large
+  const deepStore = new MemoryHostsStore(false);
+  const chainLen = MAX_RELAY_GRAPH_VISITS + 8;
+  for (let i = 0; i < chainLen; i++) {
+    const transports =
+      i < chainLen - 1
+        ? [{ id: "ts", kind: "tailscale_relay" as const, enabled: true, priority: 1, relay_host_id: `deep-${i + 1}`, target_address: "100.64.2.1" }]
+        : [];
+    await registerOrCheckinHost(deepStore, {
+      host_id: `deep-${i}`,
+      hostname: `deep-${i}`,
+      status: "online",
+      purposes: { relay: true },
+      transports,
+    });
+  }
+  let deepLookups = 0;
+  const origDeepFind = deepStore.findHostByName.bind(deepStore);
+  deepStore.findHostByName = async (name: string) => {
+    deepLookups++;
+    return origDeepFind(name);
+  };
+  const deep0 = await deepStore.getHost("deep-0");
+  assert.ok(deep0);
+  const deepRes = await resolveRelayHop(deepStore, deep0.transports[0]!, new Set(["deep-0"]));
+  assert.equal(deepRes.ok, false);
+  if (!deepRes.ok) {
+    assert.equal(deepRes.errorCode, "relay_graph_too_large");
+  }
+  assert.ok(deepLookups <= MAX_RELAY_GRAPH_VISITS, `expected lookups <= ${MAX_RELAY_GRAPH_VISITS}, got ${deepLookups}`);
+});
+
+test("oracle: non-blocking hardenings cover telemetry secret-stripping/validation/draining preservation, malformed capabilities, bad percent-encoding, checkin id mismatch, ssh_user null, and IPv6 curl quoting", async () => {
+  const authority = makeMockAuthority({
+    mcpx_h: {
+      secret: "h-sec",
+      result: {
+        ok: true,
+        client_id: "mcpx_h",
+        host_config: {
+          allowAsHost: true,
+          expectedCapabilities: [],
+          disallowExtraCapabilities: false,
+          autoPools: [],
+        },
+      },
+    },
+  });
+  const { deps, hostsStore, hostTelemetryStore, hostsToken } = await makeHostAuthDeps(authority.binding);
+
+  // 1. Malformed capabilities map entries ({ shell: null }) & array entries ([null, 123]) must NOT crash 500
+  const capRes = await dispatch(
+    new Request("https://fleet-hosted.test/v1/hosts/auto/checkin", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-fleet-client-id": "mcpx_h",
+        "x-fleet-client-secret": "h-sec",
+      },
+      body: JSON.stringify({
+        hostname: "cap-safe",
+        capabilities: { shell: null, gpu: "invalid", builds: [], opencode: { enabled: true } },
+      }),
+    }),
+    deps,
+  );
+  assert.equal(capRes.status, 201);
+  const capData = (await capRes.json()) as { host: HostRecord };
+  assert.equal(capData.host.capabilities.shell, undefined);
+  assert.equal(capData.host.capabilities.opencode?.enabled, true);
+
+  const capArrRes = await registerOrCheckinHost(hostsStore, {
+    host_id: "cap-arr-safe",
+    hostname: "cap-arr-safe",
+    capabilities: [null as unknown as string, 123 as unknown as string, "shell"],
+  });
+  assert.equal(capArrRes.host.capabilities.shell?.enabled, true);
+
+  // 2. Unauthenticated malformed percent-encoding fails closed 401 (never 500 or 400); authenticated returns 400 invalid_path
+  for (const [method, path] of [
+    ["POST", "/v1/hosts/%E0%A4%A/checkin"],
+    ["GET", "/v1/hosts/%E0%A4%A/desired-config"],
+    ["POST", "/v1/hosts/%E0%A4%A/telemetry"],
+  ] as const) {
+    const unauth = await dispatch(new Request(`https://fleet-hosted.test${path}`, { method }), deps);
+    assert.equal(unauth.status, 401, `unauth ${method} ${path}`);
+    assert.equal(((await unauth.json()) as { error: string }).error, "missing_token");
+
+    const authed = await dispatch(
+      bearerReq(path, hostsToken, {
+        method,
+        ...(method === "POST" ? { headers: { "content-type": "application/json" }, body: JSON.stringify({}) } : {}),
+      }),
+      deps,
+    );
+    assert.equal(authed.status, 400, `authed ${method} ${path}`);
+    assert.equal(((await authed.json()) as { error: string }).error, "invalid_path");
+  }
+
+  // 3. Explicit URL :id vs body.host_id mismatch rejected with 400 invalid_body (and does not create host)
+  const mismatch = await dispatch(
+    new Request("https://fleet-hosted.test/v1/hosts/amd-6/checkin", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-fleet-client-id": "mcpx_h",
+        "x-fleet-client-secret": "h-sec",
+      },
+      body: JSON.stringify({ host_id: "my-own-host", hostname: "my-own-host" }),
+    }),
+    deps,
+  );
+  assert.equal(mismatch.status, 400);
+  assert.equal(((await mismatch.json()) as { error: string }).error, "invalid_body");
+  assert.equal(await hostsStore.getHost("my-own-host"), null);
+
+  // 4. POST /v1/hosts/:id/telemetry: rejects null/array/primitive bodies 400, strips top-level & nested client_secret,
+  //    and NEVER un-drains a draining host while still recovering offline hosts to online.
+  for (const badBody of ["null", "[]", '"hello"', "42"]) {
+    const r = await dispatch(
+      new Request("https://fleet-hosted.test/v1/hosts/cap-safe/telemetry", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-fleet-client-id": "mcpx_h",
+          "x-fleet-client-secret": "h-sec",
+        },
+        body: badBody,
+      }),
+      deps,
+    );
+    assert.equal(r.status, 400, `telemetry body ${badBody}`);
+    assert.equal(((await r.json()) as { error: string }).error, "invalid_body");
+  }
+
+  const capHost = await hostsStore.getHost("cap-safe");
+  assert.ok(capHost);
+  capHost.status = "draining";
+  await hostsStore.upsertHost(capHost);
+
+  const telRes = await dispatch(
+    new Request("https://fleet-hosted.test/v1/hosts/cap-safe/telemetry", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-fleet-client-id": "mcpx_h",
+        "x-fleet-client-secret": "h-sec",
+      },
+      body: JSON.stringify({
+        client_secret: "LEAKED_TOP_SECRET",
+        nested: { client_secret: "LEAKED_NESTED_SECRET", keep: "ok" },
+        cpu: { total_cores: 4, total_util_pct: 15 },
+      }),
+    }),
+    deps,
+  );
+  assert.equal(telRes.status, 200);
+  const latestTel = await hostTelemetryStore.latest("cap-safe");
+  assert.ok(latestTel);
+  const telJsonStr = JSON.stringify(latestTel);
+  assert.equal(telJsonStr.includes("LEAKED_TOP_SECRET"), false);
+  assert.equal(telJsonStr.includes("LEAKED_NESTED_SECRET"), false);
+  assert.equal(telJsonStr.includes("client_secret"), false);
+  assert.equal(latestTel.cpu?.total_util_pct, 15);
+  assert.equal((await hostsStore.getHost("cap-safe"))?.status, "draining");
+
+  // Offline host still recovers to online on telemetry
+  const capHostOffline = await hostsStore.getHost("cap-safe");
+  assert.ok(capHostOffline);
+  capHostOffline.status = "offline";
+  await hostsStore.upsertHost(capHostOffline);
+  const telRecover = await dispatch(
+    new Request("https://fleet-hosted.test/v1/hosts/cap-safe/telemetry", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-fleet-client-id": "mcpx_h",
+        "x-fleet-client-secret": "h-sec",
+      },
+      body: JSON.stringify({ cpu: { total_cores: 4, total_util_pct: 18 } }),
+    }),
+    deps,
+  );
+  assert.equal(telRecover.status, 200);
+  assert.equal((await hostsStore.getHost("cap-safe"))?.status, "online");
+
+  // 5. ssh_user: null defaults to "user" (never "null"), non-string ssh_user fails closed,
+  //    and IPv6 desktop_commander tailscale_relay uses curl -g with single-quoted URL.
+  await registerOrCheckinHost(hostsStore, {
+    host_id: "dc-hop",
+    hostname: "dc-hop",
+    status: "online",
+    purposes: { relay: true, desktop_commander: true },
+    transports: [{ id: "dc", kind: "desktop_commander", enabled: true, priority: 1, url: "https://dc-hop.example/mcp" }],
+  });
+  await registerOrCheckinHost(hostsStore, {
+    host_id: "ipv6-box",
+    hostname: "ipv6-box",
+    status: "online",
+    capabilities: ["shell"],
+    transports: [
+      {
+        id: "ts6",
+        kind: "tailscale_relay",
+        enabled: true,
+        priority: 1,
+        relay_host_id: "dc-hop",
+        target_address: "fd7a:115c:a1e0::1",
+        port: 4799,
+      },
+    ],
+  });
+
+  const capturedCmds: string[] = [];
+  const captureFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as { params?: { arguments?: { command?: string } } };
+    if (body.params?.arguments?.command) capturedCmds.push(body.params.arguments.command);
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: true } }), { status: 200 });
+  }) as typeof fetch;
+
+  const sshNullProbe = await probeTransport(
+    {
+      id: "ssh-null-user",
+      kind: "ssh_relay",
+      enabled: true,
+      priority: 1,
+      relay_host_id: "dc-hop",
+      ssh_user: null as unknown as string,
+      ssh_host: "target.internal",
+      ssh_port: 22,
+    },
+    deps,
+    captureFetch,
+  );
+  assert.equal(sshNullProbe.ok, true);
+  assert.equal(capturedCmds[0]?.includes(" user@target.internal true"), true);
+  assert.equal(capturedCmds[0]?.includes("null@"), false);
+
+  const sshNumProbe = await probeTransport(
+    {
+      id: "ssh-num-user",
+      kind: "ssh_relay",
+      enabled: true,
+      priority: 1,
+      relay_host_id: "dc-hop",
+      ssh_user: 123 as unknown as string,
+      ssh_host: "target.internal",
+      ssh_port: 22,
+    },
+    deps,
+    captureFetch,
+  );
+  assert.equal(sshNumProbe.ok, false);
+  assert.equal(sshNumProbe.detail.includes("non-string ssh_user"), true);
+
+  const ipv6Exec = await dispatchHostAction(deps, {
+    host: "ipv6-box",
+    action: "exec",
+    capability: "shell",
+    purpose: "shell",
+    tool_name: "host.exec",
+    payload: { endpoint_path: "/v1/exec", command: "uptime" },
+    fetchFn: captureFetch,
+  });
+  assert.equal(ipv6Exec.status, 200);
+  const ipv6Cmd = capturedCmds[1] ?? "";
+  assert.equal(ipv6Cmd.includes("curl -g -fsS"), true, `expected curl -g in: ${ipv6Cmd}`);
+  assert.equal(ipv6Cmd.includes("'http://[fd7a:115c:a1e0::1]:4799/v1/exec'"), true, `expected single-quoted IPv6 URL in: ${ipv6Cmd}`);
 });

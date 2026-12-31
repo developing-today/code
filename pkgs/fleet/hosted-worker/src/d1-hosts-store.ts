@@ -5,6 +5,7 @@
 import type { D1DatabaseLike } from "./d1-queue-store.ts";
 import {
   buildDefaultAmdHost,
+  selectBestHostMatch,
   type HostPool,
   type HostRecord,
   type HostSessionEvent,
@@ -107,11 +108,10 @@ export class D1HostsStore implements HostsStore {
 
   async findHostByName(name: string): Promise<HostRecord | null> {
     await this.ready();
-    const lower = name.trim().toLowerCase();
     const direct = await this.getHost(name.trim());
     if (direct) return direct;
     const all = await this.listHosts();
-    return all.find((h) => h.host_id.toLowerCase() === lower || h.hostname.toLowerCase() === lower) ?? null;
+    return selectBestHostMatch(all, name);
   }
 
   async upsertHost(host: HostRecord): Promise<HostRecord> {

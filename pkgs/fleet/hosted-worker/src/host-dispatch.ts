@@ -126,7 +126,17 @@ function validateRelayTarget(transport: HostTransport): ValidatedRelayTarget {
         detail: `ssh_relay '${transport.id}' rejected unsafe ssh_host '${sshHost.slice(0, 64)}'`,
       };
     }
-    const sshUser = transport.ssh_user !== undefined ? String(transport.ssh_user).trim() : "user";
+    let sshUser: string;
+    if (transport.ssh_user === undefined || transport.ssh_user === null) {
+      sshUser = "user";
+    } else if (typeof transport.ssh_user !== "string") {
+      return {
+        ok: false,
+        detail: `ssh_relay '${transport.id}' rejected non-string ssh_user`,
+      };
+    } else {
+      sshUser = transport.ssh_user.trim();
+    }
     if (!SAFE_SSH_USER_RE.test(sshUser)) {
       return {
         ok: false,
@@ -163,27 +173,81 @@ function pickDirectRelayTransport(relayHost: HostRecord): HostTransport | null {
   return null;
 }
 
+export const MAX_RELAY_GRAPH_VISITS = 64;
+const MAX_RELAY_GRAPH_EDGES = 256;
+
+type RelayGraphCheckResult =
+  | { status: "acyclic" }
+  | { status: "cycle"; path: string }
+  | { status: "budget_exceeded"; visits: number };
+
 async function detectRelayChainCycle(
   store: HostsStore,
   host: HostRecord,
-  visited: Set<string>,
+  visiting: Set<string>,
+  cleared: Set<string>,
   chain: string[],
-): Promise<string | null> {
+  resolvedCache: Map<string, HostRecord | null>,
+  budget: { visits: number; edges: number },
+): Promise<RelayGraphCheckResult> {
   const enabledRelays = host.transports
     .filter((t) => t.enabled && (t.kind === "tailscale_relay" || t.kind === "ssh_relay") && t.relay_host_id?.trim())
     .sort((a, b) => a.priority - b.priority);
+
+  const seenTargets = new Set<string>();
+  const seenResolvedIds = new Set<string>();
+
   for (const rel of enabledRelays) {
-    const nextHost = await store.findHostByName(rel.relay_host_id!.trim());
-    if (!nextHost) continue;
-    if (visited.has(nextHost.host_id)) {
-      return [...chain, nextHost.host_id].join(" -> ");
+    const rawTarget = rel.relay_host_id!.trim();
+    const targetKey = rawTarget.toLowerCase();
+    if (seenTargets.has(targetKey)) continue;
+    seenTargets.add(targetKey);
+
+    if (budget.edges >= MAX_RELAY_GRAPH_EDGES) {
+      return { status: "budget_exceeded", visits: budget.visits };
     }
-    const nextVisited = new Set(visited);
-    nextVisited.add(nextHost.host_id);
-    const cycle = await detectRelayChainCycle(store, nextHost, nextVisited, [...chain, nextHost.host_id]);
-    if (cycle) return cycle;
+    budget.edges += 1;
+
+    if (cleared.has(rawTarget)) continue;
+
+    let nextHost: HostRecord | null;
+    if (resolvedCache.has(targetKey)) {
+      nextHost = resolvedCache.get(targetKey) ?? null;
+    } else {
+      if (budget.visits >= MAX_RELAY_GRAPH_VISITS) {
+        return { status: "budget_exceeded", visits: budget.visits };
+      }
+      budget.visits += 1;
+      nextHost = await store.findHostByName(rawTarget);
+      resolvedCache.set(targetKey, nextHost);
+      if (nextHost) {
+        resolvedCache.set(nextHost.host_id.toLowerCase(), nextHost);
+      }
+    }
+    if (!nextHost) continue;
+    if (seenResolvedIds.has(nextHost.host_id)) continue;
+    seenResolvedIds.add(nextHost.host_id);
+
+    if (visiting.has(nextHost.host_id)) {
+      return { status: "cycle", path: [...chain, nextHost.host_id].join(" -> ") };
+    }
+    if (cleared.has(nextHost.host_id)) {
+      continue;
+    }
+
+    visiting.add(nextHost.host_id);
+    chain.push(nextHost.host_id);
+    const sub = await detectRelayChainCycle(store, nextHost, visiting, cleared, chain, resolvedCache, budget);
+    chain.pop();
+    visiting.delete(nextHost.host_id);
+
+    if (sub.status !== "acyclic") {
+      return sub;
+    }
   }
-  return null;
+
+  cleared.add(host.host_id);
+  return { status: "acyclic" };
 }
 
 export type ResolvedRelayHop =
@@ -242,14 +306,34 @@ export async function resolveRelayHop(
 
   const relayTransport = pickDirectRelayTransport(relayHost);
   if (!relayTransport || !isValidHttpUrl(relayTransport.url)) {
-    const nextVisited = new Set(visitedRelayIds);
-    nextVisited.add(relayHost.host_id);
-    const cyclePath = await detectRelayChainCycle(store, relayHost, nextVisited, [...visitedRelayIds, relayHost.host_id]);
-    if (cyclePath) {
+    const visiting = new Set(visitedRelayIds);
+    visiting.add(relayHost.host_id);
+    const cleared = new Set<string>();
+    const resolvedCache = new Map<string, HostRecord | null>([
+      [relayHostId.toLowerCase(), relayHost],
+      [relayHost.host_id.toLowerCase(), relayHost],
+    ]);
+    const graphCheck = await detectRelayChainCycle(
+      store,
+      relayHost,
+      visiting,
+      cleared,
+      [...visitedRelayIds, relayHost.host_id],
+      resolvedCache,
+      { visits: 1, edges: 0 },
+    );
+    if (graphCheck.status === "cycle") {
       return {
         ok: false,
         errorCode: "relay_cycle_detected",
-        detail: `relay cycle detected (${cyclePath})`,
+        detail: `relay cycle detected (${graphCheck.path})`,
+      };
+    }
+    if (graphCheck.status === "budget_exceeded") {
+      return {
+        ok: false,
+        errorCode: "relay_graph_too_large",
+        detail: `relay graph traversal exceeded safety limit of ${MAX_RELAY_GRAPH_VISITS} hops while validating relay host '${relayHost.host_id}'`,
       };
     }
     return {
@@ -871,7 +955,7 @@ export async function dispatchHostAction(
               const urlHost = target.targetAddress.includes(":")
                 ? `[${target.targetAddress}]`
                 : target.targetAddress;
-              command = `printf '%s' '${payloadB64}' | base64 -d | curl -fsS --max-time 25 -X POST -H 'content-type: application/json' --data-binary @- http://${urlHost}:${target.port}${endpointPath}`;
+              command = `printf '%s' '${payloadB64}' | base64 -d | curl -g -fsS --max-time 25 -X POST -H 'content-type: application/json' --data-binary @- 'http://${urlHost}:${target.port}${endpointPath}'`;
             } else {
               command = `printf '%s' '${payloadB64}' | base64 -d | ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -p ${target.sshPort} ${target.sshUser}@${target.sshHost} fleet host relay-apply --action ${safeAction}`;
             }

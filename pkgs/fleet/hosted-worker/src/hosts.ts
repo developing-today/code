@@ -329,10 +329,11 @@ export interface HostCheckinResult {
 function normalizeIncomingCapabilities(
   raw: HostCheckinInput["capabilities"],
 ): Record<string, Partial<HostCapabilityState>> {
-  if (!raw) return {};
+  if (!raw || typeof raw !== "object") return {};
   if (Array.isArray(raw)) {
     const out: Record<string, Partial<HostCapabilityState>> = {};
     for (const cap of raw) {
+      if (typeof cap !== "string") continue;
       const name = sanitizeSlug(cap, "").replace(/-/g, "_");
       if (name) out[name] = { present: true, enabled: true };
     }
@@ -341,9 +342,49 @@ function normalizeIncomingCapabilities(
   const out: Record<string, Partial<HostCapabilityState>> = {};
   for (const [k, v] of Object.entries(raw)) {
     const name = k.trim();
-    if (name) out[name] = v;
+    if (!name || !v || typeof v !== "object" || Array.isArray(v)) continue;
+    const obj = v as Record<string, unknown>;
+    out[name] = {
+      ...(typeof obj.enabled === "boolean" ? { enabled: obj.enabled } : {}),
+      ...(typeof obj.poolable === "boolean" ? { poolable: obj.poolable } : {}),
+      ...(typeof obj.expected === "boolean" ? { expected: obj.expected } : {}),
+      ...(typeof obj.present === "boolean" ? { present: obj.present } : {}),
+      ...(obj.config && typeof obj.config === "object" && !Array.isArray(obj.config)
+        ? { config: obj.config as Record<string, unknown> }
+        : {}),
+    };
   }
   return out;
+}
+
+function collidesWithHost(h: HostRecord, candidateSlug: string): boolean {
+  const lower = candidateSlug.toLowerCase();
+  return (
+    h.host_id.toLowerCase() === lower ||
+    sanitizeSlug(h.hostname, "") === lower ||
+    h.hostname.trim().toLowerCase() === lower
+  );
+}
+
+/**
+ * Deterministic host lookup matching exact host_id first (case-insensitive),
+ * then hostname preferring door-managed hosts (client_id == null) and earliest
+ * created_at so newly registered client hosts can never shadow existing hosts.
+ */
+export function selectBestHostMatch(hosts: readonly HostRecord[], name: string): HostRecord | null {
+  const lower = name.trim().toLowerCase();
+  if (!lower) return null;
+  const exactId = hosts.find((h) => h.host_id.toLowerCase() === lower);
+  if (exactId) return exactId;
+  const byHostname = hosts.filter((h) => h.hostname.trim().toLowerCase() === lower);
+  if (byHostname.length === 0) return null;
+  byHostname.sort((a, b) => {
+    const aDoor = a.client_id == null ? 0 : 1;
+    const bDoor = b.client_id == null ? 0 : 1;
+    if (aDoor !== bDoor) return aDoor - bDoor;
+    return a.created_at.localeCompare(b.created_at) || a.host_id.localeCompare(b.host_id);
+  });
+  return byHostname[0] ?? null;
 }
 
 /**
@@ -352,9 +393,12 @@ function normalizeIncomingCapabilities(
  * - Supports multiple containers reusing the same `client_id` and even the
  *   same `hostname`: colliding hostnames with distinct `instance_id`s
  *   automatically receive unique `host_id = <hostname>-<short_hash>`.
- * - Distinct hostnames register independently.
+ * - Distinct hostnames register independently; collisions against any existing
+ *   host's `host_id` or `hostname` owned by another client or the door force
+ *   deduplication so existing hosts can never be shadowed.
  * - Emits `missing_expected_capability` warnings for absent expected caps.
- * - Honors `disallow_extra_capabilities`: flags extras without enabling them.
+ * - Honors `disallow_extra_capabilities`: flags extras without enabling them,
+ *   including when `expected_capabilities` is empty (deny-all extras).
  * - Auto-enrolls the host into matching `auto_pools` and pools with
  *   `auto_enroll: true` when required capabilities are satisfied.
  */
@@ -364,16 +408,18 @@ export async function registerOrCheckinHost(
   nowIso = new Date().toISOString(),
 ): Promise<HostCheckinResult> {
   const existingHosts = await store.listHosts();
-  const cleanHostname = sanitizeSlug(input.hostname, "host");
-  const instanceId = input.instance_id?.trim() || null;
-  const clientId = input.client_id?.trim() || null;
+  const rawHostname = typeof input.hostname === "string" ? input.hostname : "";
+  const cleanHostname = sanitizeSlug(rawHostname, "host");
+  const explicitHostId = typeof input.host_id === "string" ? input.host_id.trim() : "";
+  const instanceId = typeof input.instance_id === "string" ? input.instance_id.trim() || null : null;
+  const clientId = typeof input.client_id === "string" ? input.client_id.trim() || null : null;
 
   let existing: HostRecord | undefined;
   let hostId: string;
   let deduplicated = false;
 
-  if (input.host_id?.trim()) {
-    hostId = sanitizeSlug(input.host_id, cleanHostname);
+  if (explicitHostId) {
+    hostId = sanitizeSlug(explicitHostId, cleanHostname);
     existing = existingHosts.find((h) => h.host_id === hostId);
   } else if (instanceId) {
     existing = existingHosts.find(
@@ -382,7 +428,7 @@ export async function registerOrCheckinHost(
     if (existing) {
       hostId = existing.host_id;
     } else {
-      const hostnameTaken = existingHosts.some((h) => h.host_id === cleanHostname);
+      const hostnameTaken = existingHosts.some((h) => collidesWithHost(h, cleanHostname));
       if (hostnameTaken) {
         hostId = `${cleanHostname}-${shortHash(`${clientId ?? ""}:${instanceId}`)}`;
         deduplicated = true;
@@ -392,27 +438,34 @@ export async function registerOrCheckinHost(
     }
   } else {
     const byId = existingHosts.find((h) => h.host_id === cleanHostname);
-    if (byId && ((clientId && byId.client_id !== clientId) || byId.instance_id)) {
-      hostId = `${cleanHostname}-${shortHash(`${clientId ?? ""}:${nowIso}`)}`;
-      deduplicated = true;
-    } else if (byId) {
+    const foreignOrOtherCollision = existingHosts.some(
+      (h) =>
+        collidesWithHost(h, cleanHostname) &&
+        (h.host_id !== cleanHostname || (clientId && h.client_id !== clientId) || Boolean(h.instance_id)),
+    );
+    if (byId && !((clientId && byId.client_id !== clientId) || Boolean(byId.instance_id))) {
       existing = byId;
       hostId = byId.host_id;
+    } else if (byId || foreignOrOtherCollision) {
+      hostId = `${cleanHostname}-${shortHash(`${clientId ?? ""}:${nowIso}`)}`;
+      deduplicated = true;
     } else {
       hostId = cleanHostname;
     }
   }
 
-  // Ensure uniqueness if a hash collision occurred.
-  if (!existing && existingHosts.some((h) => h.host_id === hostId)) {
+  // Ensure uniqueness if a hash collision occurred on an auto-assigned host_id.
+  if (!explicitHostId && !existing && existingHosts.some((h) => collidesWithHost(h, hostId))) {
     let seq = 2;
-    while (existingHosts.some((h) => h.host_id === `${cleanHostname}-${seq}`)) seq++;
+    while (existingHosts.some((h) => collidesWithHost(h, `${cleanHostname}-${seq}`))) seq++;
     hostId = `${cleanHostname}-${seq}`;
     deduplicated = true;
   }
 
   const incomingCaps = normalizeIncomingCapabilities(input.capabilities);
-  const expectedCaps = input.expected_capabilities ?? existing?.expected_capabilities ?? [];
+  const expectedCaps = Array.isArray(input.expected_capabilities)
+    ? input.expected_capabilities.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+    : (existing?.expected_capabilities ?? []);
   const disallowExtra = input.disallow_extra_capabilities ?? existing?.disallow_extra_capabilities ?? false;
   const expectedSet = new Set(expectedCaps);
 
@@ -423,7 +476,7 @@ export async function registerOrCheckinHost(
   for (const [capName, patch] of Object.entries(incomingCaps)) {
     const isExpected = expectedSet.has(capName);
     const alreadyExists = Object.prototype.hasOwnProperty.call(capabilities, capName);
-    if (disallowExtra && expectedCaps.length > 0 && !isExpected) {
+    if (disallowExtra && !isExpected) {
       warnings.push({
         code: "extra_capability_disallowed",
         capability: capName,
@@ -454,7 +507,7 @@ export async function registerOrCheckinHost(
   }
 
   // Retroactively disable any previously-recorded extra capabilities when policy disallows extras.
-  if (disallowExtra && expectedCaps.length > 0) {
+  if (disallowExtra) {
     for (const [capName, state] of Object.entries(capabilities)) {
       if (!expectedSet.has(capName) && state.enabled) {
         capabilities[capName] = { ...state, enabled: false };
@@ -497,7 +550,7 @@ export async function registerOrCheckinHost(
   const purposes: Record<HostPurpose, boolean> = existing
     ? { ...existing.purposes }
     : defaultPurposes(true);
-  if (input.purposes) {
+  if (input.purposes && typeof input.purposes === "object" && !Array.isArray(input.purposes)) {
     for (const [k, v] of Object.entries(input.purposes)) {
       if ((HOST_PURPOSES as readonly string[]).includes(k) && typeof v === "boolean") {
         purposes[k as HostPurpose] = v;
@@ -505,21 +558,31 @@ export async function registerOrCheckinHost(
     }
   }
 
+  const validStatus: HostStatus =
+    input.status === "online" ||
+    input.status === "offline" ||
+    input.status === "degraded" ||
+    input.status === "draining"
+      ? input.status
+      : "online";
+
   const host: HostRecord = {
     host_id: hostId,
-    hostname: input.hostname.trim(),
-    display_name: input.display_name?.trim() || existing?.display_name || hostId,
+    hostname: rawHostname.trim() || hostId,
+    display_name: (typeof input.display_name === "string" ? input.display_name.trim() : "") || existing?.display_name || hostId,
     client_id: clientId ?? existing?.client_id ?? null,
     instance_id: instanceId ?? existing?.instance_id ?? null,
-    status: input.status ?? "online",
+    status: validStatus,
     enabled: existing?.enabled ?? true,
     purposes,
     capabilities,
     expected_capabilities: [...expectedSet],
     disallow_extra_capabilities: disallowExtra,
     warnings,
-    transports: input.transports ?? existing?.transports ?? [],
-    tags: input.tags ?? existing?.tags ?? [],
+    transports: Array.isArray(input.transports) ? input.transports : (existing?.transports ?? []),
+    tags: Array.isArray(input.tags)
+      ? input.tags.filter((x): x is string => typeof x === "string")
+      : (existing?.tags ?? []),
     last_seen_at: nowIso,
     created_at: existing?.created_at ?? nowIso,
     updated_at: nowIso,
@@ -853,13 +916,10 @@ export class MemoryHostsStore implements HostsStore {
 
   async findHostByName(name: string): Promise<HostRecord | null> {
     this.ensureSeed();
-    const lower = name.trim().toLowerCase();
-    for (const h of this.hosts.values()) {
-      if (h.host_id.toLowerCase() === lower || h.hostname.toLowerCase() === lower) {
-        return structuredClone(h);
-      }
-    }
-    return null;
+    const direct = this.hosts.get(name.trim());
+    if (direct) return structuredClone(direct);
+    const match = selectBestHostMatch([...this.hosts.values()], name);
+    return match ? structuredClone(match) : null;
   }
 
   async upsertHost(host: HostRecord): Promise<HostRecord> {
