@@ -8,6 +8,8 @@
 //! and [`TakeoverResponder::revalidate`] enforcement of hostile-lineage bans vs
 //! independent witnesses and honest-key re-attestation.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use ed25519_dalek::{Signer, SigningKey};
