@@ -133,7 +133,7 @@ proptest! {
             &make_body(
                 claim_id,
                 EventKind::Claim,
-                author.clone(),
+                author,
                 author_key.verifying_key().to_bytes(),
                 subject.clone(),
                 None,
@@ -164,7 +164,7 @@ proptest! {
                 EventKind::Reply,
                 subject.clone(),
                 subject_key.verifying_key().to_bytes(),
-                subject.clone(),
+                subject,
                 Some(claim_id),
                 reply_stmt,
                 issued_at + 10,
@@ -255,10 +255,11 @@ proptest! {
             ),
             &key,
         );
-        prop_assert!(matches!(
+        let oversized_refused = matches!(
             log.append(&registry, &oversized.encode()),
             Err(ClaimError::StatementTooLarge { .. })
-        ));
+        );
+        prop_assert!(oversized_refused);
 
         // 3. Unbound key refused.
         let unbound_ev = sign_event(
@@ -333,9 +334,10 @@ proptest! {
             ),
             &key,
         );
-        prop_assert!(matches!(
+        let mismatch_refused = matches!(
             log.append(&registry, &mismatched_reply.encode()),
             Err(ClaimError::SubjectMismatch { .. })
-        ));
+        );
+        prop_assert!(mismatch_refused);
     }
 }

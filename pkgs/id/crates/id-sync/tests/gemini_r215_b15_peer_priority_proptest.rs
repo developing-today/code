@@ -14,6 +14,7 @@ use id_sync::federation::slices::b15_peer_priority::{
     Answer, Next, RemoteEntry, RoutingAdvice, Search, SearchError, SkipReason, Source, StopReason,
     plan,
 };
+use id_sync::federation::slices::b20_request_identity::RequestId;
 use id_sync::federation::slices::b31_peer_classes::{PeerClass, PeerPolicy};
 use proptest::prelude::*;
 
@@ -70,8 +71,8 @@ proptest! {
         }
 
         let disabled = BTreeSet::new();
-        let p_plain = plan(req_id, &remotes, &policies, &disabled, None, now);
-        prop_assert_eq!(p_plain.request_id, req_id);
+        let p_plain = plan(RequestId(req_id), &remotes, &policies, &disabled, None, now);
+        prop_assert_eq!(p_plain.request_id, RequestId(req_id));
         prop_assert_eq!(p_plain.eligible_count(), remotes.len());
         prop_assert_eq!(p_plain.skipped_count(), 0);
 
@@ -89,7 +90,7 @@ proptest! {
         let advice = RoutingAdvice {
             down: down_set.clone(),
         };
-        let p_advised = plan(req_id, &remotes, &policies, &disabled, Some(&advice), now);
+        let p_advised = plan(RequestId(req_id), &remotes, &policies, &disabled, Some(&advice), now);
         prop_assert_eq!(p_advised.eligible_count(), p_plain.eligible_count());
         prop_assert_eq!(
             p_advised.order.iter().cloned().collect::<BTreeSet<_>>(),
@@ -127,7 +128,7 @@ proptest! {
         let mut disabled = BTreeSet::new();
         disabled.insert("disabled".to_owned());
 
-        let result = plan(req_id, &remotes, &policies, &disabled, None, now);
+        let result = plan(RequestId(req_id), &remotes, &policies, &disabled, None, now);
         prop_assert_eq!(result.order, vec!["ok".to_owned()]);
         prop_assert_eq!(
             result.skipped,
@@ -160,7 +161,7 @@ proptest! {
         for p in ["p1", "p2", "p3"] {
             policies.insert(p.to_owned(), make_policy(p, PeerClass::FullyTrusted, None, None));
         }
-        let p = plan(req_id, &remotes, &policies, &BTreeSet::new(), None, now);
+        let p = plan(RequestId(req_id), &remotes, &policies, &BTreeSet::new(), None, now);
 
         // 1. Local-first and limit-reached with deduplication.
         let mut search = Search::new(p.clone(), 2, true, deadline);

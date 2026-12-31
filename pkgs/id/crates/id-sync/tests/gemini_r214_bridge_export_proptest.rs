@@ -148,7 +148,7 @@ impl BridgeHttp for MockExportServer {
             &serde_json::json!({
                 "objects": objects,
                 "next": next,
-                "watermark": self.objects.len() as u64,
+                "watermarks": { "events": { "watermark": self.objects.len() as u64 } },
             }),
         )
     }

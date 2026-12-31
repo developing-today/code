@@ -43,7 +43,13 @@ proptest! {
         prop_assert_eq!(eff.max_objects_per_fetch, o_objs.min(p_objs));
         prop_assert_eq!(eff.max_bytes_per_fetch, o_bytes.min(p_bytes));
         prop_assert_eq!(eff.max_requests_per_minute, o_rpm.min(p_rpm));
-        prop_assert_eq!(ShareServingLimits::effective(None, &platform), platform);
+        let defaults = ShareServingLimits::v1_defaults();
+        let expected_none = ShareServingLimits {
+            max_objects_per_fetch: defaults.max_objects_per_fetch.min(p_objs),
+            max_bytes_per_fetch: defaults.max_bytes_per_fetch.min(p_bytes),
+            max_requests_per_minute: defaults.max_requests_per_minute.min(p_rpm),
+        };
+        prop_assert_eq!(ShareServingLimits::effective(None, &platform), expected_none);
 
         let zero_objs = ShareServingLimits {
             max_objects_per_fetch: 0,
