@@ -180,7 +180,8 @@ proptest! {
                 )));
             }
             Err(err) => {
-                prop_assert!(format!("{err}").contains("trailing bytes"));
+                let rendered = err.to_string();
+                prop_assert!(rendered.contains("trailing bytes"));
             }
         }
 
@@ -248,7 +249,8 @@ proptest! {
                     )));
                 }
                 Err(err) => {
-                    prop_assert!(format!("{err}").contains("trailing bytes"));
+                    let rendered = err.to_string();
+                    prop_assert!(rendered.contains("trailing bytes"));
                 }
             }
         }

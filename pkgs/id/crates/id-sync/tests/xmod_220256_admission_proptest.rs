@@ -5,9 +5,23 @@
 //! chain-event payload validation, B02 envelope-key / presenting-peer /
 //! distinct-author revocation enforcement, Bridge topic allow-listing, and
 //! transport receipt binding checks.
+//!
+//! `VerifiedBridgeBatchReceipt::after_authenticated_transport` is
+//! `pub(crate)` by design (the receipt is unforgeable outside `id-sync`),
+//! so the Bridge receive checks drive the public `BridgeDialer` session
+//! over a scripted authenticated transport instead: the dialer mints the
+//! receipt internally for the exact batch it received and presents it to
+//! `BridgeBatchAdmission::admit`, which is the same production path a
+//! live WebSocket session takes. A bad topic or a receipt bound to other
+//! bytes cannot be presented through that public surface at all (the
+//! dialer always presents topic `ws` and the received bytes); those two
+//! refusals are pinned here via `allows_topic` / `body_hash_hex` and
+//! covered directly by the in-crate `admission.rs` / `bridge.rs` tests.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+use ed25519_dalek::SigningKey as DialerSigningKey;
 use id_core::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
@@ -16,6 +30,7 @@ use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, EnvelopeError, PayloadId, SUITE_ED25519};
 use id_core::waiting::WaitingLimits;
 use id_events::event_store::EventStore;
+use id_events::event_store::range::{Entry, Mode, Params, frames};
 use id_store::admission::{
     AdmissionPipeline, LifecycleRejection, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
     Reauthorizer,
@@ -24,7 +39,10 @@ use id_store::chain::{ChainExt, Event, sign};
 use id_sync::admission::{
     BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission, SYNC_DOMAIN, SyncAdmission,
 };
-use id_sync::bridge::{BridgeLimits, VerifiedBridgeBatchReceipt, decode_batch};
+use id_sync::bridge::{
+    BridgeDialer, BridgeLimits, BridgeStore, BridgeTransport, SessionResult, TAG_BATCH,
+    TAG_CHALLENGE, TAG_HELLO, TAG_RANGE, body_hash_hex, decode_batch, encode_batch,
+};
 use id_sync::federation::slices::b02_key_revocation::{
     RevocationReason, RevocationRecord, RevocationRegistry, RevocationSubject,
 };
@@ -124,6 +142,84 @@ fn open_temp_store() -> Result<(tempfile::TempDir, EventStore), TestCaseError> {
     Ok((dir, store))
 }
 
+/// One scripted authenticated Bridge transport: inbound frames are
+/// pre-queued in wire form (one tag byte + payload), outbound frames
+/// are recorded and dropped. The peer identity is the fixture's
+/// explicit trusted identity, as `BridgeTransport` requires.
+#[derive(Debug)]
+struct ScriptedTransport {
+    inbound: VecDeque<Vec<u8>>,
+    peer_id: String,
+}
+
+impl BridgeTransport for ScriptedTransport {
+    async fn send(&mut self, _data: Vec<u8>) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    async fn recv(&mut self) -> anyhow::Result<Option<Vec<u8>>> {
+        Ok(self.inbound.pop_front())
+    }
+
+    fn authenticated_peer_id(&self) -> Option<&str> {
+        Some(&self.peer_id)
+    }
+}
+
+fn tagged(tag: u8, payload: &[u8]) -> Vec<u8> {
+    let mut frame = Vec::with_capacity(payload.len() + 1);
+    frame.push(tag);
+    frame.extend_from_slice(payload);
+    frame
+}
+
+/// Runs one public `BridgeDialer` session whose peer announces no
+/// heads, answers the range exchange with all-skip, then delivers
+/// `wire_batch` as its sole `TAG_BATCH` frame. The dialer presents
+/// the batch to `admission` under `dialer_binding` / topic `ws` with
+/// the receipt it mints internally, so a binding mismatch or a
+/// malformed batch fails the session before any store mutation.
+fn run_bridge_session(
+    store: &mut EventStore,
+    admission: BridgeBatchAdmission,
+    dialer_binding: &str,
+    peer_id: &str,
+    wire_batch: &[u8],
+    now_ms: u64,
+) -> Result<Result<SessionResult, anyhow::Error>, TestCaseError> {
+    let skip = [Entry {
+        upper: None,
+        mode: Mode::Skip,
+    }];
+    let range_frames = frames(&skip, Params::default().frame_budget())
+        .map_err(|err| TestCaseError::fail(format!("range frames failed: {err}")))?;
+    let mut inbound = VecDeque::new();
+    inbound.push_back(tagged(TAG_CHALLENGE, b"scripted-nonce"));
+    inbound.push_back(tagged(TAG_HELLO, b"[]"));
+    // Two all-skip flights: the dialer's opening fingerprint flight
+    // is answered with skip, it replies with its own skip flight,
+    // and the second skip flight closes the range exchange.
+    for _ in 0..2 {
+        for frame in &range_frames {
+            inbound.push_back(tagged(TAG_RANGE, frame));
+        }
+    }
+    inbound.push_back(tagged(TAG_BATCH, wire_batch));
+    let mut transport = ScriptedTransport {
+        inbound,
+        peer_id: peer_id.to_owned(),
+    };
+    let mut dialer = BridgeDialer::new(
+        dialer_binding.to_owned(),
+        DialerSigningKey::from_bytes(&[9u8; 32]),
+    )
+    .with_admission(Arc::new(admission));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .map_err(|err| TestCaseError::fail(format!("tokio runtime failed: {err}")))?;
+    Ok(runtime.block_on(dialer.sync(store, &mut transport, now_ms)))
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
@@ -159,12 +255,13 @@ proptest! {
         let op = make_op_id(now_ms)?;
 
         let err = admission.admit(&mut store, op, &env, &ctx, now_ms);
-        prop_assert!(matches!(
+        let rejected_as_domain = matches!(
             err,
             Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
                 EnvelopeError::Field { field: "domain", .. }
             )))
-        ));
+        );
+        prop_assert!(rejected_as_domain);
     }
 
     #[test]
@@ -180,12 +277,13 @@ proptest! {
         let op = make_op_id(now_ms)?;
 
         let err = admission.admit(&mut store, op, &env, &ctx, now_ms);
-        prop_assert!(matches!(
+        let rejected_as_payload = matches!(
             err,
             Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
                 EnvelopeError::Field { field: "payload", .. }
             )))
-        ));
+        );
+        prop_assert!(rejected_as_payload);
     }
 
     #[test]
@@ -206,7 +304,7 @@ proptest! {
 
         // 1. Revoked envelope key is rejected at the gate.
         let mut reg_env = RevocationRegistry::new();
-        let Ok(()) = reg_env.apply_revocation(RevocationRecord {
+        let Ok(affected_env) = reg_env.apply_revocation(RevocationRecord {
             record_id: "rev-env".to_owned(),
             subject: RevocationSubject::Key(peer_key),
             effective_from: 0,
@@ -216,6 +314,7 @@ proptest! {
         }) else {
             return Err(TestCaseError::fail("apply_revocation(env key) failed"));
         };
+        prop_assert!(affected_env.is_empty());
         let adm_env = make_sync_admission(Arc::new(Mutex::new(reg_env)));
         match adm_env.admit(&mut store, make_op_id(1)?, &env, &ctx, now_ms) {
             Err(LifecycleRejection::Gate(AdmissionRejection::Policy { problem })) => {
@@ -230,7 +329,7 @@ proptest! {
 
         // 2. Disabled presenting peer is rejected at the gate.
         let mut reg_peer = RevocationRegistry::new();
-        let Ok(()) = reg_peer.apply_revocation(RevocationRecord {
+        let Ok(affected_peer) = reg_peer.apply_revocation(RevocationRecord {
             record_id: "rev-peer".to_owned(),
             subject: RevocationSubject::Peer("peer-alpha".to_owned()),
             effective_from: 0,
@@ -240,6 +339,7 @@ proptest! {
         }) else {
             return Err(TestCaseError::fail("apply_revocation(peer) failed"));
         };
+        prop_assert!(affected_peer.is_empty());
         let adm_peer = make_sync_admission(Arc::new(Mutex::new(reg_peer)));
         match adm_peer.admit(&mut store, make_op_id(2)?, &env, &ctx, now_ms) {
             Err(LifecycleRejection::Gate(AdmissionRejection::Policy { problem })) => {
@@ -254,7 +354,7 @@ proptest! {
 
         // 3. Revoked distinct event author key is rejected even when peer is in good standing.
         let mut reg_author = RevocationRegistry::new();
-        let Ok(()) = reg_author.apply_revocation(RevocationRecord {
+        let Ok(affected_author) = reg_author.apply_revocation(RevocationRecord {
             record_id: "rev-author".to_owned(),
             subject: RevocationSubject::Key(author_key),
             effective_from: 0,
@@ -264,6 +364,7 @@ proptest! {
         }) else {
             return Err(TestCaseError::fail("apply_revocation(author key) failed"));
         };
+        prop_assert!(affected_author.is_empty());
         let adm_author = make_sync_admission(Arc::new(Mutex::new(reg_author)));
         match adm_author.admit(&mut store, make_op_id(3)?, &env, &ctx, now_ms) {
             Err(LifecycleRejection::Gate(AdmissionRejection::Policy { problem })) => {
@@ -282,105 +383,95 @@ proptest! {
         binding_id in "[a-z0-9_-]{1,16}",
         other_binding in "[a-z0-9_-]{1,16}",
         bad_topic in "[a-z0-9/_-]{1,16}",
-        wire_batch in prop::collection::vec(any::<u8>(), 1..=32),
+        author_seed in any::<[u8; 32]>(),
         now_ms in 0u64..=100_000u64,
     ) {
         prop_assume!(other_binding != binding_id);
         prop_assume!(!matches!(bad_topic.as_str(), "ws" | "http/pull" | "http/log"));
 
-        let (_dir, mut store) = open_temp_store()?;
+        // Topic allow-list: only the three canonical receive legs are
+        // admitted; a bad topic can never be presented by the public
+        // dialer (it always presents "ws"), so this is its public pin.
         let admission = BridgeBatchAdmission::memory(
             binding_id.clone(),
             Arc::new(Mutex::new(RevocationRegistry::new())),
         );
+        prop_assert!(!admission.allows_topic(&bad_topic));
+        prop_assert!(admission.allows_topic("ws"));
+        prop_assert!(admission.allows_topic("http/pull"));
+        prop_assert!(admission.allows_topic("http/log"));
 
-        let receipt_wrong_binding = VerifiedBridgeBatchReceipt::after_authenticated_transport(
-            &other_binding,
-            "peer-1",
-            "ws",
-            &wire_batch,
-        );
-        prop_assert!(matches!(
-            admission.admit(
-                &mut store,
-                &receipt_wrong_binding,
-                &other_binding,
-                "ws",
-                &wire_batch,
-                now_ms,
-            ),
-            Err(LifecycleRejection::Gate(AdmissionRejection::Policy { .. }))
-        ));
-
-        let receipt_bad_topic = VerifiedBridgeBatchReceipt::after_authenticated_transport(
-            &binding_id,
-            "peer-1",
-            &bad_topic,
-            &wire_batch,
-        );
-        prop_assert!(matches!(
-            admission.admit(
-                &mut store,
-                &receipt_bad_topic,
-                &binding_id,
-                &bad_topic,
-                &wire_batch,
-                now_ms,
-            ),
-            Err(LifecycleRejection::Gate(AdmissionRejection::Policy { .. }))
-        ));
-
+        // Receipt binding inputs: the receipt digest is the body hash
+        // of the exact wire bytes, so other bytes never verify
+        // against a receipt minted for these bytes.
+        let event = make_chain_event(author_seed)?;
+        let wire_batch = encode_batch(std::slice::from_ref(&event.bytes));
         let mut other_payload = wire_batch.clone();
         other_payload.push(0x42);
-        let receipt_other_payload = VerifiedBridgeBatchReceipt::after_authenticated_transport(
-            &binding_id,
+        prop_assert_ne!(body_hash_hex(&wire_batch), body_hash_hex(&other_payload));
+        prop_assert_ne!(wire_batch.len(), other_payload.len());
+
+        // Mismatched binding through the public session: the dialer
+        // presents under `other_binding`, the admission adapter is
+        // bound to `binding_id`, and the batch is refused at the
+        // gate with no store mutation.
+        let (_dir, mut store) = open_temp_store()?;
+        let outcome = run_bridge_session(
+            &mut store,
+            admission,
+            &other_binding,
             "peer-1",
-            "ws",
-            &other_payload,
-        );
-        prop_assert!(matches!(
-            admission.admit(
-                &mut store,
-                &receipt_other_payload,
-                &binding_id,
-                "ws",
-                &wire_batch,
-                now_ms,
-            ),
-            Err(LifecycleRejection::Gate(AdmissionRejection::Policy { .. }))
-        ));
+            &wire_batch,
+            now_ms,
+        )?;
+        match outcome {
+            Ok(session) => {
+                return Err(TestCaseError::fail(format!(
+                    "mismatched binding must fail the session, got {session:?}"
+                )));
+            }
+            Err(err) => {
+                let rendered = format!("{err:#}");
+                prop_assert!(rendered.contains(
+                    "Bridge peer receipt, binding, or topic is not authorized"
+                ));
+            }
+        }
+        let heads = store
+            .bridge_heads()
+            .map_err(|err| TestCaseError::fail(format!("bridge_heads failed: {err}")))?;
+        prop_assert!(heads.is_empty());
     }
 
     #[test]
     fn prop_bridge_admission_rejects_malformed_wire_batch_with_valid_receipt(
         binding_id in "[a-z0-9_-]{1,16}",
         peer_id in "[a-z0-9-]{1,16}",
-        topic_idx in 0usize..3usize,
         wire_batch in prop::collection::vec(any::<u8>(), 1..=48),
         now_ms in 0u64..=100_000u64,
     ) {
         prop_assume!(decode_batch(&wire_batch, &BridgeLimits::default()).is_err());
-        let topic = match topic_idx {
-            0 => "ws",
-            1 => "http/pull",
-            _ => "http/log",
-        };
         let (_dir, mut store) = open_temp_store()?;
         let admission = BridgeBatchAdmission::memory(
             binding_id.clone(),
             Arc::new(Mutex::new(RevocationRegistry::new())),
         );
-        let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+        // Matching binding and the canonical "ws" leg: the session
+        // still refuses the malformed batch (the dialer decodes the
+        // batch before presenting it to admission) and the store is
+        // left untouched.
+        let outcome = run_bridge_session(
+            &mut store,
+            admission,
             &binding_id,
             &peer_id,
-            topic,
             &wire_batch,
-        );
-        prop_assert!(matches!(
-            admission.admit(&mut store, &receipt, &binding_id, topic, &wire_batch, now_ms),
-            Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
-                EnvelopeError::Field { field: "payload", .. }
-            )))
-        ));
+            now_ms,
+        )?;
+        prop_assert!(outcome.is_err());
+        let heads = store
+            .bridge_heads()
+            .map_err(|err| TestCaseError::fail(format!("bridge_heads failed: {err}")))?;
+        prop_assert!(heads.is_empty());
     }
 }

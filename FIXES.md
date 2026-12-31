@@ -393,3 +393,69 @@ lines in the retention test to rustfmt shape.
 Residual risk: the suite has never executed (compile blocked verify-1) and
 own-path clippy remains unobserved until a verify run gets past the id-grants
 baseline; compile/runtime proof is the parent's verify dispatch.
+
+## Round 36 fix-forward lane B — set fix12b36-id-sync-3 (PR #36056)
+
+Verify-1 run 53052365246: all three stems `TEST_RC=101` (compile only, no
+test ran); clippy stopped in the id-grants baseline (#35382) before reaching
+these files, so own-path clippy was audited by hand against the crate lint
+set (pedantic/nursery warn, `-D warnings`). Test-side fixes only; no
+production code, no public API widening, no assertion weakened, no local
+cargo run.
+
+- **discovery_client** (`gemini_r219_discovery_client_proptest.rs`): 1×
+  E0382 use of moved `self_host` — `prop_assert_eq!(self_host, …)` moved the
+  non-`Copy` config (`ClientDiscoveryConfig` derives `Clone` only,
+  `pkgs/id/crates/id-sync/src/discovery_client.rs:39`) before the field
+  assertions. Now compares references
+  (`&self_host` vs `&ClientDiscoveryConfig::default()`;
+  `fresh_self_host()` is `Self::default()` at discovery_client.rs:55-57).
+- **meta_client** (`xmod_202609_meta_client_proptest.rs`): 2× "no argument
+  named `err`" — `prop_assert!` stringifies its condition into a format
+  string, so the captured `{err}` inside `format!("{err}")` cannot capture.
+  Hoisted `err.to_string()` into `rendered` at both trailing-byte sites;
+  oracle unchanged (`decode_meta_exact` refuses trailing bytes with that
+  wording, `pkgs/id/crates/id-sync/src/protocol.rs:519-527`).
+- **admission** (`xmod_220256_admission_proptest.rs`): 13 errors.
+  - 6× invalid format string: struct-pattern braces (`EnvelopeError::Field
+    { field: …, .. }`, `AdmissionRejection::Policy { .. }`) inside
+    `prop_assert!(matches!(…))`. The two `SyncAdmission` sites now bind the
+    `matches!` to a named bool first (domain check
+    `pkgs/id/crates/id-sync/src/admission.rs:388-396`, payload check
+    admission.rs:397-405); the four Bridge sites are replaced below.
+  - 3× E0308: `apply_revocation` returns `Result<Vec<String>,
+    RevocationError>` (affected record ids,
+    `pkgs/id/crates/id-sync/src/federation/slices/b02_key_revocation.rs:490-493`),
+    not `Result<()>`. Bound as `affected_*` and asserted empty (no accepted
+    records exist to sweep), strengthening the original oracle. Revocation
+    problem strings re-checked against admission.rs:415-441.
+  - 4× E0624: `VerifiedBridgeBatchReceipt::after_authenticated_transport`
+    is `pub(crate)` by design — the receipt is documented "Unforgeable
+    (outside this crate)" (`pkgs/id/crates/id-sync/src/bridge.rs:264-289`) —
+    so it was not widened. Public-API equivalent: the two Bridge tests now
+    drive a public `BridgeDialer::sync` session over a scripted
+    authenticated `BridgeTransport` (challenge / empty HELLO / two all-skip
+    range flights / one `TAG_BATCH` frame). The dialer mints the receipt
+    internally for the exact received bytes and presents it to
+    `BridgeBatchAdmission::admit` under topic `ws` (bridge.rs:801-820),
+    the same path a live session takes. Mismatched binding (dialer
+    `other_binding` vs adapter `binding_id`, valid encoded batch) asserts
+    the exact gate refusal "Bridge peer receipt, binding, or topic is not
+    authorized" (admission.rs:588-594) plus an empty store; malformed wire
+    batch under matching binding asserts session failure plus an empty
+    store (the dialer decodes the batch before admission, bridge.rs:802,
+    so the admission `Malformed` branch at admission.rs:595-606 is only
+    reachable in-crate). A bad topic or a receipt bound to other bytes
+    cannot be presented through the public surface at all; those refusals
+    are pinned via `allows_topic` (admission.rs:568-572, allow-list built
+    at admission.rs:546-550) and `body_hash_hex` digest/length inequality
+    (receipt digest basis, bridge.rs:261-263,284-289), and remain covered
+    directly by the in-crate admission/bridge tests — the established
+    pattern of `tests/admission_proptests.rs` and
+    `tests/gemini_r213_admission_proptest.rs`.
+
+Residual risk: none of the three suites has executed yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run gets
+past the id-grants baseline; the scripted-session frame sequence was
+derived by reading `BridgeDialer::run_session` (bridge.rs:667-830), not
+executed locally per lane rules.
