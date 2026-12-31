@@ -1,11 +1,11 @@
 # ID Docs Drift Audit -- Slice 54: Crate `id-store` Module Docs
 
-- **Snapshot commit**: `5fcf846e23eb504d43f5d20c0ae797739c33fb94`
-- **Generated (UTC)**: `2026-12-29T06:44:00Z`
+- **Snapshot commit**: `17f539c34c476d77b8b01c3ead3f2857d087132f` (initial snapshot `5fcf846e23eb504d43f5d20c0ae797739c33fb94`)
+- **Generated (UTC)**: `2026-12-31T19:41:00Z` (originally `2026-12-29T06:44:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`cdc213061d`, 2026-12-31 UTC):** Re-audited statically against `cdc213061d34a4c19db8947e08daa487536b5a95` (`compiled_by_producer: false`). Both `ST-01` (`pkgs/id/crates/id-store/Cargo.toml:13-16` header comment still omits `id-grants`) and `ST-03` (`pkgs/id/crates/id-store/src/lib.rs` exports `101` `pub mod` items while `collab_graph`, `lens_catalog`, `namespace_snapshot`, `ordered_cache`, `shared_blob_reachability`, and `tiered_blobs` remain absent from `## Modules`) persist. Live tallies remain **4 holds | 2 drifted | 0 unverifiable**.
+> **Status update (`17f539c34c`, 2026-12-31 UTC):** Re-audited statically against `17f539c34c476d77b8b01c3ead3f2857d087132f` (`compiled_by_producer: false`). Both `ST-01` (`pkgs/id/crates/id-store/Cargo.toml:14-16` header comment still omits `id-grants`) and `ST-03` (`pkgs/id/crates/id-store/src/lib.rs` exports `101` `pub mod` items while `collab_graph`, `lens_catalog`, `namespace_snapshot`, `ordered_cache`, `shared_blob_reachability`, and `tiered_blobs` remain absent from `## Modules`) persist. Live tallies remain **4 holds | 2 drifted | 0 unverifiable**.
 
 ## Coverage Statement
 
