@@ -51,6 +51,30 @@ export type IssuedAgentCredential =
   | { ok: true; credential: AgentCredentialMetadata /** Shown exactly once; never stored. */; secret: string }
   | { ok: false; reason: IssueDenyReason };
 
+export interface AgentCredentialAuditEvent {
+  kind: "issued" | "revoked";
+  jti: string;
+  actorTokenId: string;
+  accountId: string;
+  bindingId: string;
+  tenantId: string;
+  at: number;
+}
+
+/**
+ * Operator-console breadth (Drew, 2026-12-31: the PM APK/console
+ * manages all kinds of MCPX clients). When a deployment supplies
+ * this, an owner/orchestrator session may mint for, list, and
+ * revoke agent logins across every tenant; each credential still
+ * scopes to exactly one tenant and is recorded under that
+ * tenant's owning account/binding. Without it, the original
+ * own-binding-only rules apply unchanged.
+ */
+export interface OperatorManagement {
+  /** Owning account/binding for an active tenant, or null. */
+  resolveTenant: (tenantId: string) => Promise<{ accountId: string; bindingId: string } | null>;
+}
+
 export interface AgentCredentialDeps {
   store: AgentCredentialStore;
   /** Seconds since epoch; defaults to `Date.now() / 1000`. */
@@ -60,15 +84,9 @@ export interface AgentCredentialDeps {
   /** Secret generator; defaults to 32 random bytes, base64url. */
   generateSecret?: () => string;
   /** Audited account event for issuance/revocation (§4.8); awaited, fail-closed. */
-  auditLifecycle: (event: {
-    kind: "issued" | "revoked";
-    jti: string;
-    actorTokenId: string;
-    accountId: string;
-    bindingId: string;
-    tenantId: string;
-    at: number;
-  }) => Promise<void>;
+  auditLifecycle: (event: AgentCredentialAuditEvent) => Promise<void>;
+  /** Operator-console breadth; absent = own binding only. */
+  operatorManagement?: OperatorManagement;
 }
 
 function defaultSecret(): string {
@@ -104,14 +122,19 @@ export async function issueAgentCredential(
   try {
     if (typeof deps.auditLifecycle !== "function") return { ok: false, reason: "issuance_failed" };
     if (!session.roles.some((role) => MINTING_ROLES.has(role))) return { ok: false, reason: "not_minting_role" };
-    // Single tenant, the session's own binding, never '*'.
-    if (
-      typeof input.tenantId !== "string" ||
-      input.tenantId.length === 0 ||
-      input.tenantId === "*" ||
-      input.tenantId !== session.bindingId
-    )
+    // Single tenant, never '*'. By default the tenant must be the
+    // session's own binding; operator management may mint for any
+    // active tenant, recorded under that tenant's owner.
+    if (typeof input.tenantId !== "string" || input.tenantId.length === 0 || input.tenantId === "*")
       return { ok: false, reason: "invalid_tenant" };
+    let owner = { accountId: session.accountId, bindingId: session.bindingId };
+    if (input.tenantId !== session.bindingId) {
+      if (!deps.operatorManagement) return { ok: false, reason: "invalid_tenant" };
+      const resolved = await deps.operatorManagement.resolveTenant(input.tenantId);
+      if (resolved === null || resolved.bindingId !== input.tenantId)
+        return { ok: false, reason: "invalid_tenant" };
+      owner = resolved;
+    }
     if (typeof input.audience !== "string" || input.audience.length === 0)
       return { ok: false, reason: "invalid_audience" };
     const ttlSec = input.ttlSec ?? DEFAULT_TTL_SEC;
@@ -124,8 +147,8 @@ export async function issueAgentCredential(
     const secret = (deps.generateSecret ?? defaultSecret)();
     const metadata: AgentCredentialMetadata = {
       jti,
-      accountId: session.accountId,
-      bindingId: session.bindingId,
+      accountId: owner.accountId,
+      bindingId: owner.bindingId,
       tenantId: input.tenantId,
       audience: input.audience,
       role: "agent",
@@ -139,8 +162,8 @@ export async function issueAgentCredential(
       await deps.auditLifecycle({
         kind: "issued",
         jti,
-        accountId: session.accountId,
-        bindingId: session.bindingId,
+        accountId: owner.accountId,
+        bindingId: owner.bindingId,
         tenantId: input.tenantId,
         actorTokenId: session.tokenId,
         at: now,
@@ -165,7 +188,10 @@ export async function revokeAgentCredential(
   if (typeof deps.auditLifecycle !== "function") return { ok: false, reason: "audit_unavailable" };
   const record = await deps.store.getByJti(jti);
   if (record === null) return { ok: false, reason: "not_found" };
-  if (record.accountId !== session.accountId || record.bindingId !== session.bindingId)
+  if (
+    !deps.operatorManagement &&
+    (record.accountId !== session.accountId || record.bindingId !== session.bindingId)
+  )
     return { ok: false, reason: "not_owner" };
   const now = Math.floor((deps.now ?? (() => Date.now() / 1000))());
   const revoked = await deps.store.revoke(jti, now);
@@ -181,6 +207,35 @@ export async function revokeAgentCredential(
     });
   }
   return { ok: true };
+}
+
+export type AgentCredentialStatus = "active" | "expired" | "revoked";
+export interface AgentCredentialView extends AgentCredentialMetadata {
+  status: AgentCredentialStatus;
+}
+
+/**
+ * Management listing: metadata only, never the secret digest.
+ * Without operator management the session sees only its own
+ * account/binding; with it, every tenant's logins.
+ */
+export async function listAgentCredentials(
+  session: ResolvedPrincipal,
+  deps: AgentCredentialDeps,
+): Promise<{ ok: true; credentials: AgentCredentialView[] } | { ok: false; reason: "not_minting_role" }> {
+  if (!session.roles.some((role) => MINTING_ROLES.has(role))) return { ok: false, reason: "not_minting_role" };
+  const now = Math.floor((deps.now ?? (() => Date.now() / 1000))());
+  const rows = await deps.store.list();
+  const visible = deps.operatorManagement
+    ? rows
+    : rows.filter((row) => row.accountId === session.accountId && row.bindingId === session.bindingId);
+  return {
+    ok: true,
+    credentials: visible.map(({ secretDigest: _digest, ...metadata }) => ({
+      ...metadata,
+      status: metadata.revokedAt !== null ? "revoked" : metadata.expiresAt <= now ? "expired" : "active",
+    })),
+  };
 }
 
 export interface AccessTokenClaims {

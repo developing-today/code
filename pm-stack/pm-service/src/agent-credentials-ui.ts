@@ -46,7 +46,8 @@ const PAGE = `<!doctype html>
   is nothing you need to do here.
 </p>
 <p>
-  Only the account owner can create these logins. When you create
+  Only the account owner can create these logins, for any tenant.
+  When you create
   one, its secret is shown <strong>exactly once</strong> and is
   never stored, so copy it straight into the agent's config or your
   vault — it cannot be shown again. To replace a login, create a
@@ -71,6 +72,16 @@ const PAGE = `<!doctype html>
 </form>
 <pre id="mint-result" aria-live="polite"></pre>
 
+<h2>Existing logins</h2>
+<p>
+  Every agent login, across all tenants. Revoking one stops that
+  agent signing in right away.
+</p>
+<button id="refresh" type="button">Refresh list</button>
+<div id="login-list" aria-live="polite"></div>
+<h3>Recent activity</h3>
+<div id="audit-list"></div>
+
 <h2>Revoke a login</h2>
 <p>
   Paste a credential id below to kill that login immediately — the
@@ -87,6 +98,54 @@ const PAGE = `<!doctype html>
 function show(id, text) {
   document.getElementById(id).textContent = text;
 }
+const when = (sec) => new Date(sec * 1000).toLocaleString();
+async function loadList() {
+  const box = document.getElementById("login-list");
+  const res = await fetch("/api/agent-credentials");
+  const data = await res.json().catch(() => ({}));
+  box.replaceChildren();
+  if (!res.ok) {
+    box.textContent = "Could not load logins (" + res.status + "): " + (data.error || "unknown error");
+    return;
+  }
+  if (!data.credentials.length) box.textContent = "No agent logins yet.";
+  for (const c of data.credentials) {
+    const row = document.createElement("p");
+    row.textContent =
+      c.tenantId + " · " + c.audience + " · " + c.status +
+      " · created " + when(c.issuedAt) + " · expires " + when(c.expiresAt) +
+      " · owner account " + c.accountId + " · credential id " + c.jti + " ";
+    if (c.status === "active") {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = "Revoke";
+      btn.addEventListener("click", async () => {
+        if (!confirm("Revoke this agent login? The agent stops being able to sign in right away.")) return;
+        await fetch("/api/agent-credentials/" + encodeURIComponent(c.jti), { method: "DELETE" });
+        loadList(); loadAudit();
+      });
+      row.append(btn);
+    }
+    box.append(row);
+  }
+}
+async function loadAudit() {
+  const box = document.getElementById("audit-list");
+  const res = await fetch("/api/agent-credentials/audit");
+  const data = await res.json().catch(() => ({}));
+  box.replaceChildren();
+  if (!res.ok || !data.events) return;
+  for (const e of data.events) {
+    const row = document.createElement("p");
+    row.textContent =
+      when(e.at) + " · " + (e.kind === "issued" ? "created" : "revoked") +
+      " · tenant " + e.tenantId + " · credential id " + e.jti +
+      " · owner account " + e.accountId;
+    box.append(row);
+  }
+}
+document.getElementById("refresh").addEventListener("click", () => { loadList(); loadAudit(); });
+loadList(); loadAudit();
 document.getElementById("mint-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = new FormData(event.target);
@@ -114,6 +173,7 @@ document.getElementById("mint-form").addEventListener("submit", async (event) =>
       "secret: " + data.secret,
   );
   event.target.reset();
+  loadList(); loadAudit();
 });
 document.getElementById("revoke-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -127,6 +187,7 @@ document.getElementById("revoke-form").addEventListener("submit", async (event) 
   }
   show("revoke-result", "Login revoked: " + data.jti);
   event.target.reset();
+  loadList(); loadAudit();
 });
 </script>
 </body>
