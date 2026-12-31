@@ -65,7 +65,7 @@ For edge relay, capability-scoped compute, and distributed worker design in `dev
 
 ## 5. Schedule Registry Cross-Reference
 
-Recurring schedule ownership and drift governance are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (verified at `08636e07f4e2`; Surface 4 covers all 95 scheduled workflows in `.github/workflows/`):
+Recurring schedule ownership and drift governance are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (verified at `82fc60566434`; Surface 4 covers all 96 scheduled workflows in `.github/workflows/`):
 
 - [`drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`): scheduled at `17 8 * * *` (UTC) with `workflow_dispatch`.
 - [`code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`): scheduled at `17 7 * * *` (UTC) with `workflow_dispatch`.

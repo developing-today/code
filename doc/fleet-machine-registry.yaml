@@ -101,7 +101,7 @@ machines:
       last_seen: '2026-12-24T12:54:22Z'
       status: unreachable
       checks:
-        reported_at: '2026-12-31T17:54:07Z'
+        reported_at: '2026-12-31T18:54:17Z'
         reachable:
           state: failed
           ssh: true
@@ -116,7 +116,7 @@ machines:
           volume: worktree (home)
           total_gb: 250
           free_gb: 36
-          free_pct: 14.6
+          free_pct: 14.5
         sessions:
           state: unknown
           reason: attach API HTTP None

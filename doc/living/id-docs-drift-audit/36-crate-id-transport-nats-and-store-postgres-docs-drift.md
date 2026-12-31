@@ -53,3 +53,4 @@
 
 - [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
 - [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
+- [`patch-series-exchange.md`](../patch-series-exchange.md) — Producer batch `20261231-180903z` (`82fc60566434`) statically audited [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) Surface 7 (17/17 Cloudflare Worker cron trigger entries matched across 39 `wrangler.*` configs and `pkgs/id-explorer/mail-private/cloudflare.config.ts`; `compiled_by_producer: false`).
