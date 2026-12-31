@@ -65,3 +65,10 @@ Recurring CI verification covering the `galley-rush` Roc Plaza arcade app (`pkgs
 
 - [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
 - [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
+
+## Manifest Drift Audit
+
+- **Audit Anchor:** `767c6aae9474` (`origin/main`)
+- **Manifest (`app.toml`):** `id = "galley-rush"`, `name = "Galley Rush"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres` = [`arcade`, `action`], `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/galley-rush"`), `[platforms]` (all 8 standard targets, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/galley-rush-web.wasm"`, `purity = "pure"`, `permissions = []`).
+- **Source Verification:** `game/Game.roc` (862 lines) exports `program` (`L47`), declares `wants = |_model| "{}"` (`L398-399`), and defines 33 inline `expect` assertions (`L570-853`). Entrypoints `program/main.roc:L10` (`Game.program`), `web/main.roc:L10` (`Game.program`), and `stdio/main.roc:L10` (line-oriented `{ init, update, view }` wrapper over `Game.program`) match the manifest.
+- **Drift Status:** No code-level manifest drift detected (static producer audit; `compiled_by_producer: false`).
