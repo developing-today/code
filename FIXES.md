@@ -255,6 +255,59 @@ verify run gets past the id-grants baseline; the hand audit covered the known
 patterns (constant assertions, redundant clones, qualifications, format
 strings, line length). Compile/runtime proof is the parent's verify dispatch.
 
+## Round 35 fix-forward lane B — set fix12b35-id-worlds-1 (PR #36035)
+
+Verify-1 run 53040311949: `TEST_RC_id-worlds_program_gallery_audit_133621_proptest=101`
+(single compile error, no test ran), `CLIPPY_RC_id-worlds=101` stopped in
+dependency `id-grants` (lib) on the pre-existing baseline (#35382:
+`redundant_feature_names`, `missing_const_for_fn` persist.rs:57,63,
+`nonminimal_bool` lib.rs:540,623) — clippy never reached the id-worlds test
+target, so own-path clippy was audited by hand. Test-side fix only; no
+production or API change, no assertion weakened, no local cargo run
+(rustfmt `--check` on the file: clean after formatting).
+
+Root cause: `error[E0596]` at
+`pkgs/id/crates/id-worlds/tests/program_gallery_audit_133621_proptest.rs:547` —
+the boundary test declared `let gallery` but then calls the `&mut self`
+admission mutations on it for the unknown-hash checks: `Gallery::remove`
+(`pkgs/id/crates/id-worlds/src/program_gallery.rs:423-429`), `Gallery::refuse`
+(`program_gallery.rs:449-455`), and `Gallery::approve`
+(`program_gallery.rs:497`). The earlier calls in the same test are shared
+borrows (`Gallery::search`, `program_gallery.rs:853`; `Gallery::author_page`,
+`program_gallery.rs:294`), which is why only the last three sites errored.
+Fix: `let gallery` → `let mut gallery`, exactly rustc's suggestion; the
+binding is genuinely mutated, so no `unused_mut` follows.
+
+Oracle alignment (the unknown-hash assertions the error masked):
+`remove`/`refuse`/`approve` each resolve the held bundle first via
+`Gallery::held` (`program_gallery.rs:838-842`), which returns
+`AdmissionError::NotFound(content_hash.to_owned())` for an unheld hash
+(variant at `pkgs/id/crates/id-worlds/src/program_gallery_admission.rs:299-303`,
+`PartialEq` derived at :299) — so the exact
+`Err(AdmissionError::NotFound(missing_hash))` comparisons are the production
+truth. The preceding boundary oracles also match production:
+`SearchIndex::search` rejects `query.text.len() > MAX_QUERY_BYTES` with
+`SearchError::QueryTooLong(len)` (`program_gallery.rs:128-131`, constant at
+:41; `Gallery::search` delegates at :853-854), and `author_page` gates on
+`check_author_key` (`pkgs/id/crates/id-worlds/src/program_gallery_operator.rs:254-258`,
+canonical lowercase hex via `parse_hex::<32>`), so `""` / `"not-hex"` /
+uppercase `"AB"×32` yield `OperatorError::AuthorKey` while `"cd"×32` yields an
+empty page (`program_gallery.rs:294-309`).
+
+Latent-error check: rustc reported exactly one error for the target and
+type-checked the rest of the file, including the three masked comparison
+sites, so no second compile error is hiding behind the E0596. Clippy
+hardening from the hand audit (pedantic+nursery warn, `-D warnings`,
+crates/id-worlds/Cargo.toml `[lints.clippy]`): dropped the last-use
+`tag.clone()` in the operator-tags assertion (`vec![tag]`, avoiding
+`redundant_clone`; the two overlay-insert clones remain load-bearing), and
+applied rustfmt to two hunks. No `unwrap`/`expect`/`panic`, casts, or
+struct-pattern `prop_assert!` format-string hazards in the file.
+
+Residual risk: no test in this suite has executed yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run gets
+past the id-grants baseline; runtime oracles were re-checked by reading
+production as cited above. Compile/runtime proof is the parent's verify
 ## Round 35 fix-forward lane B — set fix12b35-id-store-1 (PR #36034)
 
 Verify-1 run 53040259009: both stems `TEST_RC=101` (compile, no test ran) —
