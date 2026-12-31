@@ -1,0 +1,45 @@
+name: ID private mail intake
+# No push or PR triggers. This job never needs an account credential.
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: "Exact commit SHA for the private mail checks"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Match the requested revision
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: test "$GITHUB_SHA" = "$REVISION" && test "$(git rev-parse HEAD)" = "$REVISION"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Exercise the PM owner gate and service boundary
+        working-directory: pm-stack/console
+        run: |
+          npm ci --ignore-scripts --no-fund --no-audit --prefix edge
+          (cd edge && npx --no-install tsc --noEmit -p ../tsconfig.json)
+          bun test test/mail-notifications.test.ts
+      - name: Check both shells, importer, storage, and shared read marks
+        working-directory: pkgs/id-explorer
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          node --experimental-transform-types --test test/mail-*.test.mjs
+          CHROME_BIN="$(command -v google-chrome)" node --experimental-transform-types --test test/mail-panel-browser.mjs
+      - name: Dry run the private Cloudflare Worker
+        working-directory: pkgs/id-explorer/mail-private
+        run: ../node_modules/.bin/cf workers versions create --worker id-mail-intake --dry-run
