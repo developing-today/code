@@ -86,18 +86,20 @@ proptest! {
             prop_assert!(store.policy().is_pinned(&host_key));
 
             // Expired at exact expires_at_ms boundary.
-            prop_assert!(matches!(
+            let matched_1 = matches!(
                 store.verify_attestation(&att1, att1.expires_at_ms()),
                 Err(CrossHostTrustError::Expired { .. })
-            ));
+            );
+            prop_assert!(matched_1);
 
             // Issued too far in the future beyond clock-skew tolerance.
             let too_early_now = issued_at_ms.saturating_sub(DEFAULT_MAX_CLOCK_SKEW_MS.saturating_add(1));
             if issued_at_ms > too_early_now.saturating_add(DEFAULT_MAX_CLOCK_SKEW_MS) {
-                prop_assert!(matches!(
+                let matched_2 = matches!(
                     store.verify_attestation(&att1, too_early_now),
                     Err(CrossHostTrustError::IssuedInFuture { .. })
-                ));
+                );
+                prop_assert!(matched_2);
             }
 
             // Valid at issued_at_ms advances highest_epoch.
@@ -119,14 +121,15 @@ proptest! {
             if let Ok(att2) = att2_res {
                 prop_assert!(store.verify_attestation(&att2, issued_at_ms).is_ok());
                 prop_assert_eq!(store.highest_epoch(&host_key, &world_id), Some(epoch2));
-                prop_assert!(matches!(
+                let matched_3 = matches!(
                     store.verify_attestation(&att1, issued_at_ms),
                     Err(CrossHostTrustError::EpochRegression {
                         observed,
                         min_expected,
                         ..
                     }) if observed == epoch1 && min_expected == epoch2
-                ));
+                );
+                prop_assert!(matched_3);
                 prop_assert_eq!(store.highest_epoch(&host_key, &world_id), Some(epoch2));
             }
         }
@@ -173,10 +176,11 @@ proptest! {
             );
             prop_assert!(same_frame.is_ok());
             if let Ok(sf) = same_frame {
-                prop_assert!(matches!(
+                let matched_4 = matches!(
                     store.verify_cross_world_frame(&sf, true, CarrierKind::Https, &https_policy(), 10_000),
                     Err(CrossHostTrustError::SameWorldCrossFrame { .. })
-                ));
+                );
+                prop_assert!(matched_4);
             }
 
             let frame1_res = CrossWorldFrame::sign(
@@ -190,10 +194,11 @@ proptest! {
             prop_assert!(frame1_res.is_ok());
             if let Ok(frame1) = frame1_res {
                 // Target disallowing cross-world writes fails atomically (no nonce/epoch mutation).
-                prop_assert!(matches!(
+                let matched_5 = matches!(
                     store.verify_cross_world_frame(&frame1, false, CarrierKind::Https, &https_policy(), 10_000),
                     Err(CrossHostTrustError::CrossWorldWriteForbidden { .. })
-                ));
+                );
+                prop_assert!(matched_5);
                 prop_assert_eq!(store.last_nonce(&host_key, &world_a, &world_b), None);
 
                 // Admitted once when target allows writes.
@@ -277,10 +282,11 @@ proptest! {
         );
 
         // Downgrading world_a from IrohQuic to Https must fail closed.
-        prop_assert!(matches!(
+        let matched_6 = matches!(
             router.update_link_carrier(&participant, &world_a, CarrierKind::Https),
             Err(MultiNodeSessionError::Transport(TransportError::CarrierDowngrade { .. }))
-        ));
+        );
+        prop_assert!(matched_6);
 
         // Disconnecting world_a leaves world_b connected.
         prop_assert!(router.disconnect_world_link(&participant, &world_a).is_ok());

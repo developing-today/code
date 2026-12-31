@@ -45,7 +45,8 @@ proptest! {
         bad_text in "[a-zA-Z0-9_-]{0,20}",
     ) {
         let wire = reason.as_str();
-        prop_assert_eq!(reason.to_string().as_str(), wire);
+        let reason_str = reason.to_string();
+        prop_assert_eq!(reason_str.as_str(), wire);
         let parsed = ReportReason::from_str(wire)
             .map_err(|err| TestCaseError::fail(format!("valid reason failed parse: {err}")))?;
         prop_assert_eq!(parsed, reason);
@@ -109,7 +110,7 @@ proptest! {
         let key = SigningKey::from_bytes(&seed);
 
         // Empty and overlong world_id are rejected.
-        prop_assert!(matches!(
+        let matched_1 = matches!(
             SignedReport::sign(
                 ReportTarget::HostedWorld { world_id: String::new() },
                 reason,
@@ -118,8 +119,9 @@ proptest! {
                 &key,
             ),
             Err(ReportError::Malformed(_))
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(matched_1);
+        let matched_2 = matches!(
             SignedReport::sign(
                 ReportTarget::HostedWorld {
                     world_id: "w".repeat(MAX_WORLD_ID_BYTES + overshoot),
@@ -130,8 +132,9 @@ proptest! {
                 &key,
             ),
             Err(ReportError::Malformed(_))
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(matched_2);
+        let matched_3 = matches!(
             SignedReport::sign(
                 ReportTarget::HostedWorld {
                     world_id: format!("world{bad_ctrl}id"),
@@ -142,10 +145,11 @@ proptest! {
                 &key,
             ),
             Err(ReportError::Malformed(_))
-        ));
+        );
+        prop_assert!(matched_3);
 
         // Invalid content_hash for ListedProgram is rejected (non-hex or uppercase).
-        prop_assert!(matches!(
+        let matched_4 = matches!(
             SignedReport::sign(
                 ReportTarget::ListedProgram {
                     content_hash: "A".repeat(64),
@@ -156,10 +160,11 @@ proptest! {
                 &key,
             ),
             Err(ReportError::Malformed(_))
-        ));
+        );
+        prop_assert!(matched_4);
 
         // Overlong detail or disallowed control char is rejected.
-        prop_assert!(matches!(
+        let matched_5 = matches!(
             SignedReport::sign(
                 ReportTarget::HostedWorld { world_id: "ok-world".to_owned() },
                 reason,
@@ -168,8 +173,9 @@ proptest! {
                 &key,
             ),
             Err(ReportError::Malformed(_))
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(matched_5);
+        let matched_6 = matches!(
             SignedReport::sign(
                 ReportTarget::HostedWorld { world_id: "ok-world".to_owned() },
                 reason,
@@ -178,7 +184,8 @@ proptest! {
                 &key,
             ),
             Err(ReportError::Malformed(_))
-        ));
+        );
+        prop_assert!(matched_6);
 
         // Oversized SignedReport document is rejected by verify().
         let oversized = SignedReport {
@@ -335,7 +342,7 @@ proptest! {
             let dup = log
                 .file(signed, &scope, now_ms.saturating_add(50), None)
                 .map_err(|err| TestCaseError::fail(format!("dup file failed: {err}")))?;
-            prop_assert_eq!(dup, fact);
+            prop_assert_eq!(&dup, &fact);
             prop_assert_eq!(log.get(&id), Some(&fact));
         }
 

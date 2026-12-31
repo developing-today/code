@@ -197,6 +197,7 @@ proptest! {
             return Err(TestCaseError::fail("non-module_info reply must error"));
         };
         let expected = maybe_msg.as_deref().unwrap_or("unexpected reply from host");
-        prop_assert_eq!(err.to_string().as_str(), expected);
+        let err_str = err.to_string();
+        prop_assert_eq!(err_str.as_str(), expected);
     }
 }
