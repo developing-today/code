@@ -532,3 +532,70 @@ test("Actions OIDC write: pm-service-deploy.yml on main writes only granted name
   assert.equal(del.status, 403);
   assert.equal(((await del.json()) as { error: string }).error, "secret_delete_denied");
 });
+
+test("dynamic OIDC grants: org wildcard, workflow, ref, read/write modes, and reserved key hidden from listNames", async () => {
+  const {
+    DYNAMIC_OIDC_GRANTS_KEY,
+    deleteDynamicOidcGrant,
+    loadDynamicOidcGrants,
+    matchesDynamicOidcGrant,
+    upsertDynamicOidcGrant,
+  } = await import("../src/secrets-door.ts");
+  const store = new FixtureSecretsStore();
+  await store.put("cloudflare.api-token-account-wide", "cf-secret");
+  const grant = await upsertDynamicOidcGrant(store, {
+    id: "devtoday-org-read",
+    repo: "developing-today/*",
+    workflow: "*",
+    ref: "refs/heads/main",
+    events: ["push", "workflow_dispatch"],
+    mode: "read",
+    names: ["cloudflare.api-token-account-wide"],
+    tools: ["fleet.secrets.list", "fleet.workflow.dispatch"],
+    description: "Org-wide CI read grant",
+  });
+  assert.equal(grant.id, "devtoday-org-read");
+  assert.deepEqual(await store.listNames(), ["cloudflare.api-token-account-wide"]);
+  assert.equal((await store.listNames()).includes(DYNAMIC_OIDC_GRANTS_KEY), false);
+  assert.equal(
+    matchesDynamicOidcGrant(
+      grant,
+      {
+        repository: "developing-today/new-repo",
+        workflow_ref: "developing-today/new-repo/.github/workflows/deploy.yml@refs/heads/main",
+        ref: "refs/heads/main",
+        event_name: "push",
+      },
+      "read",
+    ),
+    true,
+  );
+  assert.equal(
+    matchesDynamicOidcGrant(
+      grant,
+      {
+        repository: "other-org/new-repo",
+        workflow_ref: "other-org/new-repo/.github/workflows/deploy.yml@refs/heads/main",
+        ref: "refs/heads/main",
+        event_name: "push",
+      },
+      "read",
+    ),
+    false,
+  );
+  assert.equal(
+    matchesDynamicOidcGrant(
+      grant,
+      {
+        repository: "developing-today/new-repo",
+        workflow_ref: "developing-today/new-repo/.github/workflows/deploy.yml@refs/heads/main",
+        ref: "refs/heads/main",
+        event_name: "push",
+      },
+      "write",
+    ),
+    false,
+  );
+  assert.equal(await deleteDynamicOidcGrant(store, "devtoday-org-read"), true);
+  assert.deepEqual(await loadDynamicOidcGrants(store), []);
+});

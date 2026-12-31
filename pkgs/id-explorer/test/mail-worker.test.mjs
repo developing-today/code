@@ -4,7 +4,20 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { policy } from "../src/mail/feed.mjs";
+import { routes, routedMailbox } from "../src/mail/routes.mjs";
 import { addresses } from "../src/mail/journal.mjs";
+
+test("oracle: only the two exact relay envelopes can wake the corresponding mailbox", () => {
+  assert.deepEqual(addresses, ["dmca@developing.today", "dmca@developing-today.com"]);
+  assert.deepEqual(routes.map(r => r.relay), ["dmca-today@agents.security.cab", "dmca-com@agents.security.cab"]);
+  for (const { address, relay } of routes) {
+    assert.equal(routedMailbox(relay), address);
+    assert.equal(routedMailbox(relay.toUpperCase()), address);
+    for (const other of [address, relay + ".", " " + relay, relay.replace("@", "+copy@"),
+      relay + "\n", relay.replace("agents.", ""), "codes@agents.security.cab", "inbox@agents.security.cab",
+      "dmca@agents.security.cab", null, [], {}, undefined]) assert.equal(routedMailbox(other), undefined);
+  }
+});
 
 const { Miniflare, convertV4MiniflareOptions } = createRequire(import.meta.url)("miniflare");
 const review = {
@@ -74,6 +87,16 @@ test("workerd: two domains and two folders each produce four durable notices acr
       export { Mailbox };
       export default {
         async fetch(request, env) {
+          if (request.url === "https://fixture.test/relay") {
+            let rejected = false;
+            await worker.email({
+              to: await request.text(),
+              get raw() { throw Error("do not read forwarded evidence"); },
+              get headers() { throw Error("do not route by visible headers"); },
+              setReject() { rejected = true; }
+            }, env);
+            return new Response(null,{ status:rejected ? 403 : 204 });
+          }
           if (request.url === "https://fixture.test/tick") {
             await worker.scheduled({}, env);
             return new Response(null, {status:204});
@@ -125,6 +148,15 @@ test("workerd: two domains and two folders each produce four durable notices acr
   t.after(() => runtime.dispose());
   await runtime.ready;
   assert.equal((await runtime.dispatchFetch("https://visitor.test/", { method:"POST", body: message })).status, 404);
+  const relay = body => runtime.dispatchFetch("https://fixture.test/relay", {method:"POST", body});
+  assert.equal((await relay("codes@agents.security.cab")).status,403);
+  assert.equal((await relay("dmca-com+tag@agents.security.cab")).status,403);
+  for (const _attempt of [1,2]) {
+    assert.equal((await relay(routes[0].relay)).status,204);
+    const rows = await (await runtime.dispatchFetch("https://fixture.test/events")).json();
+    assert.equal(rows.length,2); // Only the first mailbox, both folders.
+  }
+  // Simulate a failed second forward. Cron recovers it without duplicating the first.
   for (let i = 0; i < 2; i++) {
     const tick = await runtime.dispatchFetch("https://fixture.test/tick");
     assert.equal(tick.status, 204, await tick.text());

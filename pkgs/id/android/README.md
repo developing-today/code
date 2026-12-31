@@ -299,9 +299,10 @@ the system file picker while it is in front.
 
 ## Scheduled release & nightly CI
 
-- **Auto-publish timer (Surface 2b)**: `pkgs/id/android/launchpad/id-launchpad-release.timer` runs `id-launchpad-release.service` (`pkgs/id/android/launchpad/publish.py`) on a 5-minute cadence (`OnActiveSec=1min`, `OnUnitActiveSec=5min`, `AccuracySec=15s`, `WantedBy=timers.target`); see `pkgs/id/android/launchpad/RELEASE.md` for install and verification details.
-- **Nightly Android tests (Surface 4)**: `.github/workflows/id-launchpad-android-tests.yml` runs on a daily `29 7 * * *` (07:29 UTC) schedule and manual `workflow_dispatch` (no `push` or `pull_request` trigger; see `.github/ci-policy.md`).
-- **Registry**: Both schedules are tracked in `doc/fleet-schedule-registry.md` (Surfaces 2b and 4).
+- **Auto-publish timer (Surface 2b)**: [`pkgs/id/android/launchpad/id-launchpad-release.timer`](launchpad/id-launchpad-release.timer) runs `id-launchpad-release.service` ([`pkgs/id/android/launchpad/publish.py`](launchpad/publish.py)) on a 5-minute cadence (`OnActiveSec=1min`, `OnUnitActiveSec=5min`, `AccuracySec=15s`, `WantedBy=timers.target`); see [`pkgs/id/android/launchpad/RELEASE.md`](launchpad/RELEASE.md) for install and verification details.
+- **Nightly Android tests (Surface 4)**: [`.github/workflows/id-launchpad-android-tests.yml`](../../../.github/workflows/id-launchpad-android-tests.yml) runs on a daily `29 7 * * *` (`07:29 UTC`) schedule and manual `workflow_dispatch` (`30 min` timeout on `ubuntu-24.04`, no `push` or `pull_request` trigger; see [`.github/ci-policy.md`](../../../.github/ci-policy.md)).
+- **Registry & exchange contract**: Both schedules are tracked in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) (Surfaces 2b and 4); living specification updates follow the flat `r3` layout in [`doc/living/patch-series-exchange.md`](../../../doc/living/patch-series-exchange.md).
+
 ## Host ABI & Platform Contract
 
 Offline WebView guests and remote world sessions bridged by Android Launchpad (`:launchpad`) align with the three living Roc host contracts:

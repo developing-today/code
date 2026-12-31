@@ -285,10 +285,11 @@ describe("private PM-managed gateway (all admin-approved namespaces)", () => {
       namespaces: ["git", "docs"],
     });
 
-    // Metadata-only fleet.secrets.{list,exists,sync_status} allowed; raw secret/exec blocked.
+    // Metadata-only fleet.secrets.{list,exists,sync_status} and write-only fleet.secrets.sync allowed; raw secret/exec blocked.
     expect(isForbiddenFleetTool("fleet.secrets.list")).toBe(false);
     expect(isForbiddenFleetTool("fleet.secrets.exists")).toBe(false);
     expect(isForbiddenFleetTool("fleet.secrets.sync_status")).toBe(false);
+    expect(isForbiddenFleetTool("fleet.secrets.sync")).toBe(false);
     expect(isForbiddenFleetTool("fleet.secrets.export")).toBe(true);
     expect(isForbiddenFleetTool("fleet.secrets.get")).toBe(true);
     expect(isForbiddenFleetTool("fleet.shell.exec")).toBe(true);
