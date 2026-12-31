@@ -162,7 +162,7 @@ dashboard edits, direct DNS writes or broad forwarding.
    If the latter is absent, only the plan step may use the existing
    `CLOUDFLARE_API_TOKEN` used by the deployment census. The plan reports
    routing, storage, reader schemas and private Worker identity separately.
-   Any failed check fails the plan. No write uses the fallback credential.
+   Any failed check fails the plan. No write can inherit the plan's fallback.
    To include the MXroute readback, configure `MXROUTE_SERVER`,
    `MXROUTE_USERNAME` and `MXROUTE_API_KEY`. A skipped MXroute check
    leaves that part unverified. No production job changes a public MX.
@@ -172,6 +172,16 @@ dashboard edits, direct DNS writes or broad forwarding.
    An existing unsafe bucket or existing Worker blocks first installation.
    The initial Worker has disabled bindings and no trigger. Confirm both
    indefinite locks and complete the separate restore and capacity review.
+
+   **provision-empty** is a separate, explicitly selected first-install
+   operation in the same production environment. It uses the repository's
+   existing Worker release identity and passes no mail or MXroute secrets.
+   It can only run the disabled bootstrap on the verified main revision.
+   It requires both relay rules, both buckets and the private Worker to be
+   absent and both deployed readers to match. After a partial installation,
+   run **plan** and review the inventory before continuing with the scoped
+   **bootstrap** operation. The repository credential cannot be selected
+   for activation, forwarding, upgrades or access changes.
 4. Deploy the two reviewed readers through the existing ID Explorer and
    PM edge GitHub Actions releases. Verify the serving versions. Configure
    the five private Worker secrets above and the two reader secrets below
