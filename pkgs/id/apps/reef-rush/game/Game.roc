@@ -7,7 +7,6 @@
 # and word aliases (any capitalization) normalize to the canonical tape
 # letters before recording, so snapshots stay canonical.
 import rng.Rng
-import kit.Record
 import lib.RocList
 import kit.Tape
 
@@ -532,10 +531,14 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Record.completion({
-    app_id: "reef-rush", title: "Reef Rush", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: points(m),
-    fields: [{ name: "beds", value: m.fed }, { name: "swims", value: m.moves }, { name: "ticks", value: m.sim.tick }, { name: "hash", value: state_hash(m.sim) }],
-})
+records = |m| {
+    ar_lvl = level_name(m)
+    ar_pts = points(m).to_str()
+    ar_elig_json = if m.hints == 0 { "true" } else { "false" }
+    ar_summary = "Reef Rush ${m.phase} on ${ar_lvl}, ${ar_pts} points"
+    ar_result = "{\"app_id\":\"reef-rush\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${ar_pts},\"outcome\":\"${m.phase}\",\"leaderboard_eligible\":${ar_elig_json},\"level\":\"${ar_lvl}\",\"difficulty\":${m.difficulty.to_str()},\"moves\":${m.moves.to_str()},\"ticks\":${m.sim.tick.to_str()},\"hints\":${m.hints.to_str()},\"summary\":\"${ar_summary}\"}"
+    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${ar_pts},\"p1\":${ar_pts},\"beds\":${m.fed.to_str()},\"swims\":${m.moves.to_str()},\"ticks\":${m.sim.tick.to_str()},\"hash\":${state_hash(m.sim).to_str()},\"app_result\":${ar_result}}"
+}
 
 ## ---- snapshot ------------------------------------------------------------------
 
@@ -770,4 +773,17 @@ expect {
     won = play(new_game(0), route_zero)
     over = { ..won, moves: 99 }
     points(over) == 700 and grade(over) == "C"
+}
+
+expect {
+    ar_init_rec = records(new_game(0))
+    ar_won_rec = records(play(new_game(0), route_zero))
+    ar_hint_rec = records(play(new_game(0), "h"))
+    Str.contains(ar_init_rec, "\"app_result\"")
+    and Str.contains(ar_init_rec, "\"app_id\":\"reef-rush\"")
+    and Str.contains(ar_init_rec, "\"result_kind\":\"completion\"")
+    and Str.contains(ar_init_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_init_rec, "\"leaderboard_eligible\":true")
+    and Str.contains(ar_won_rec, "\"outcome\":\"won\"")
+    and Str.contains(ar_hint_rec, "\"leaderboard_eligible\":false")
 }
