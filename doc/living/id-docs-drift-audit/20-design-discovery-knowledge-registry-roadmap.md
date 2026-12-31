@@ -36,3 +36,11 @@ grep -n 'registry_lists' pkgs/id/crates/id-cli/src/cli/mod.rs
 - Completes `pkgs/id/book/design/` (20/20 chapters audited).
 - `knowledge-layer.md:125` and `pkgs/id/Cargo.toml:43-45,89-91` align on all three shipped importer crates (`id-import-notion`, `id-import-local`, `id-import-atproto`).
 - `high-level-roadmap.md` and `roadmap-and-issue-map.md` are explicitly dated historical census/index records; shipped code pointers verified cleanly at `bf04838c05`.
+
+## Schedule Registry Cross-Reference
+
+Recurring schedule ownership and drift governance are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (verified at `740027eb6414`; Surface 4 currently lists 95 of 96 scheduled workflows in `.github/workflows/`):
+
+- [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`): scheduled at `17 8 * * *` (UTC) with `workflow_dispatch`.
+- [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`): scheduled at `17 7 * * *` (UTC) with `workflow_dispatch`.
+- [`id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`): scheduled at `41 8 * * *` (UTC) with `workflow_dispatch`.
