@@ -22,7 +22,7 @@ The ID programme has been designing in public across dated design records, book 
 
 ## December pickup and canonical inventory
 
-The [current issue map](current-issue-map.md) carries the operational pickup order and gates. Foundational research rank below measures dependency leverage. The inventory now covers **660 ideas and 531 directed edges**.
+The [current issue map](current-issue-map.md) carries the operational pickup order and gates. Foundational research rank below measures dependency leverage. The inventory now covers **680 ideas and 565 directed edges** (re-verified at `f77e491672`).
 
 | Snapshot                                    | Tier 1 | Tier 2 | Tier 3 | Tier 4 | Recorded | Open-issue | Partially landed | Inferred | Set aside | Landed |
 | ------------------------------------------- | -----: | -----: | -----: | -----: | -------: | ---------: | ---------------: | -------: | --------: | -----: |
@@ -31,6 +31,7 @@ The [current issue map](current-issue-map.md) carries the operational pickup ord
 | December 11 MCP presence removal (#22376)   |     39 |    128 |    484 |      9 |      435 |        183 |               18 |        9 |         9 |      6 |
 | December 11 app and platform reconciliation |     39 |    128 |    499 |      9 |      160 |        460 |               28 |        9 |         9 |      9 |
 | Phase 4 Pass 4 merge-up (2026-12-18)        |     39 |    131 |    501 |      9 |      157 |        415 |               58 |        8 |        10 |     32 |
+| Inventory recount (2026-12-31, `f77e491672`) |     39 |    131 |    501 |      9 |      122 |        342 |              101 |        8 |        11 |     96 |
 
 IDEA-0318 is landed by [PR #22454](https://github.com/developing-today/code/pull/22454):
 `presence.set` is removed from the pinned v1 surface instead of adding a protocol
@@ -77,7 +78,7 @@ The [BagIt wrapper](https://github.com/developing-today/code/pull/22578) and [Me
 
 ## The dependency graph
 
-All **680** canonical entries participate in one machine-checked directed acyclic graph (**565** symmetric directed edges encoded as canonical `IDEA-####` tokens in `depends_on` and `unblocks`, `0` cycles, `0` self-loops, `0` dangling IDs, `100%` bidirectional `depends_on <-> unblocks` symmetry, `9` fully `landed` rows in this update, `0` `landed -> actionable` violations, and `0` new Tier 1 prerequisites pointing to Tier > 1; the `4` upstream-owned Tier 1 -> Tier > 1 edges (`IDEA-0510`->`IDEA-0509`, `IDEA-0513`->`IDEA-0506`, `IDEA-0533`->`IDEA-0471`, `IDEA-0533`->`IDEA-0473`) are kept verbatim). Upstream's own edges are kept as written; where upstream recorded only one direction of an edge, the missing reciprocal token was added.
+All **680** canonical entries participate in one machine-checked directed acyclic graph (**565** symmetric directed edges encoded as canonical `IDEA-####` tokens in `depends_on` and `unblocks`, `0` cycles, `0` self-loops, `0` dangling IDs, `100%` bidirectional `depends_on <-> unblocks` symmetry, `96` fully `landed` rows as of `f77e491672`, `0` `landed -> actionable` violations, and `0` new Tier 1 prerequisites pointing to Tier > 1; the `4` upstream-owned Tier 1 -> Tier > 1 edges (`IDEA-0510`->`IDEA-0509`, `IDEA-0513`->`IDEA-0506`, `IDEA-0533`->`IDEA-0471`, `IDEA-0533`->`IDEA-0473`) are kept verbatim). Upstream's own edges are kept as written; where upstream recorded only one direction of an edge, the missing reciprocal token was added.
 
 Read at cluster level (a conceptual reading of the themes; not every arrow below is an encoded `IDEA-####` edge, because upstream rows keep upstream's free-text prerequisites), the Phase 2 dependency direction unifies Phase 0's substrate with the Phase 1 contract layers:
 
