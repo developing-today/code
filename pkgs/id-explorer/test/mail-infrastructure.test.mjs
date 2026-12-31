@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { archiveState, buckets, checkArchive, checkMX, desired, planRules, reconcileRules, zone }
+import { account, archiveState, buckets, checkArchive, checkMX, desired, planRules, reconcileRules, zone }
   from "../mail-private/infrastructure.mjs";
 import { reconcileCopies } from "../mail-private/mxroute.mjs";
 import { reviewedGrants } from "../src/mail/grants.mjs";
@@ -199,4 +199,45 @@ test("no MXroute write if either mailbox is suspended, has a conflicting route, 
     await assert.rejects(reconcileCopies(proxy,problem === "other" ? "other@developing.today" : "dmca@developing.today"));
     assert.deepEqual(writes,[]);
   }
+});
+
+test("read-only mail inventory continues across denied resources and never prints provider details", () => {
+  // Oracle: each independent service sees only GET, even after a denial.
+  // Make DNS and every provider response local to this fresh CLI process.
+  const fixture = `
+    import dns from "node:dns/promises";
+    import { syncBuiltinESMExports } from "node:module";
+    dns.resolveMx = async () => { throw new Error("private-dns-detail"); };
+    syncBuiltinESMExports();
+    globalThis.fetch = async (url, options) => {
+      console.log("fixture request", options.method);
+      return new Response("private-provider-detail", {status:403});
+    };
+  `;
+  const revision = "f".repeat(40);
+  const release = fileURLToPath(new URL("../mail-private/release.mjs",import.meta.url));
+  const result = spawnSync(process.execPath,[
+    "--import", "data:text/javascript," + encodeURIComponent(fixture), release, "plan",
+  ], {encoding:"utf8", timeout:10000, env:{
+    GITHUB_ACTIONS:"true", GITHUB_EVENT_NAME:"workflow_dispatch",
+    GITHUB_REPOSITORY:"developing-today/code", GITHUB_REF:"refs/heads/main",
+    GITHUB_SHA:revision, REVISION:revision, ID_MAIL_MODE:"off",
+    CLOUDFLARE_ACCOUNT_ID:account, CLOUDFLARE_API_TOKEN:"private-fixture-value",
+  }});
+  assert.equal(result.status,1);
+  const lines = result.stdout.split("\n").filter(line => line.startsWith("fixture request"));
+  assert.deepEqual(lines,Array(4).fill("fixture request GET"));
+  assert.match(result.stderr,/Public MX records verification failed/);
+  assert.equal(result.stderr.match(/HTTP 403/g)?.length,4);
+  assert.match(result.stdout,/MXroute inventory not checked/);
+  assert.doesNotMatch(result.stdout + result.stderr,/private-(dns-detail|provider-detail|fixture-value)/);
+});
+
+test("the census fallback is confined to the fixed plan command", () => {
+  const workflow = readFileSync(new URL("../../../.github/workflows/id-mail-intake.yml",import.meta.url),"utf8");
+  const [plan, apply] = workflow.split("- name: Apply the reviewed operation");
+  assert.match(plan,/if: inputs.operation == 'plan'\s+env:[\s\S]*secrets.ID_MAIL_CLOUDFLARE_TOKEN \|\| secrets.CLOUDFLARE_API_TOKEN[\s\S]*run: node release.mjs plan/);
+  assert.match(apply,/if: inputs.operation != 'plan'/);
+  assert.match(apply,/CLOUDFLARE_API_TOKEN: \$\{\{ secrets.ID_MAIL_CLOUDFLARE_TOKEN \}\}/);
+  assert.doesNotMatch(apply,/secrets\.CLOUDFLARE_API_TOKEN/);
 });
