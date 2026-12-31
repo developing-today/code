@@ -567,8 +567,49 @@ function buildPlacementIndex(rawPlacements, carriedIds = null, catalog = null) {
   const list=normalizePlacementList(rawPlacements)
   if(!list.length)return null
   const dedupMap=new Map()
+  const occupiedSlots=new Set()
   for(const pl of list){
     dedupMap.set(pl.id,pl)
+    if(pl.slot&&Number.isInteger(pl.slot.x)&&Number.isInteger(pl.slot.y)&&Number.isInteger(pl.slot.slotIndex)){
+      occupiedSlots.add(`${pl.slot.x},${pl.slot.y},${pl.slot.slotIndex}`)
+    }
+  }
+  const catalogById=new Map()
+  if(Array.isArray(catalog)){
+    let slotCursor=0
+    for(let i=0;i<catalog.length;i++){
+      const g=catalog[i]
+      if(!g||typeof g.id!=='string')continue
+      if(!catalogById.has(g.id))catalogById.set(g.id,g)
+      if(!dedupMap.has(g.id)){
+        let st=null,slotIdx=0,sk=''
+        while(true){
+          st=directory(slotCursor)
+          slotIdx=slotCursor%BANK
+          sk=`${st.x},${st.y},${slotIdx}`
+          slotCursor++
+          if(!occupiedSlots.has(sk))break
+        }
+        occupiedSlots.add(sk)
+        const layout=layoutForStation(st)
+        const [dx,dy]=layout[slotIdx]
+        const wx=st.x*W+dx
+        const wy=-st.y*H+dy
+        dedupMap.set(g.id,{
+          id:g.id,
+          title:g.title||g.name||g.id,
+          kind:g.kind||'roc',
+          vmFamily:g.vmFamily||g.systemId||null,
+          origin:g.origin||'repo',
+          isVmHost:Boolean(g.isVmHost),
+          slot:{x:st.x,y:st.y,slotIndex:slotIdx},
+          worldPos:{x:wx,y:wy},
+          slotOffset:{dx:0,dy:0},
+          familyAccent:getFamilyAccentColor(g),
+          ephemeral:true,
+        })
+      }
+    }
   }
   const deduped=[...dedupMap.values()]
   const byStation=new Map()
@@ -581,13 +622,6 @@ function buildPlacementIndex(rawPlacements, carriedIds = null, catalog = null) {
     if(!byStation.has(sk))byStation.set(sk,[])
     byStation.get(sk).push(pl)
     byId.set(pl.id,{placement:pl,station:st})
-  }
-  const catalogById=new Map()
-  if(Array.isArray(catalog)){
-    for(let i=0;i<catalog.length;i++){
-      const g=catalog[i]
-      if(g&&typeof g.id==='string'&&!catalogById.has(g.id))catalogById.set(g.id,g)
-    }
   }
   return {byStation,byId,catalogById,carriedIds:carriedIds instanceof Set?carriedIds:new Set(),size:deduped.length}
 }

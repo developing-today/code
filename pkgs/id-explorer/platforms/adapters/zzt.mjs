@@ -1525,6 +1525,75 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
       }
       return out;
     },
+    writeMemory(offset, byte) {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return false;
+      }
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      const ex = core.exports;
+      const boardCount = ex.zzt_get_board_count() >>> 0;
+      const boardBytes = ZZT_TILES_PER_BOARD * 2;
+      const totalSize = boardCount * boardBytes;
+      if (offset < 0 || offset >= totalSize) return false;
+      try {
+        const stateLen = ex.zzt_save_state() >>> 0;
+        if (stateLen === 0) return false;
+        const statePtr = ex.zzt_get_state_ptr() >>> 0;
+        if (statePtr + stateLen > core.memory.buffer.byteLength) return false;
+        const buf = new NativeUint8Array(core.memory.buffer, statePtr, stateLen);
+        let pos = 64 + 7;
+        if (pos >= stateLen) return false;
+        pos += 1 + buf[pos]; // world_name
+        if (pos >= stateLen) return false;
+        pos += 1 + buf[pos]; // status_message
+        if (pos >= stateLen) return false;
+        const flagCount = buf[pos++];
+        for (let i = 0; i < flagCount; i++) {
+          if (pos >= stateLen) return false;
+          pos += 1 + buf[pos];
+        }
+        if (pos >= stateLen) return false;
+        const dialogCount = buf[pos++];
+        for (let i = 0; i < dialogCount; i++) {
+          if (pos >= stateLen) return false;
+          pos += 1 + buf[pos];
+        }
+        if (pos + 2 > stateLen) return false;
+        const audioCount = buf[pos] | (buf[pos + 1] << 8);
+        pos += 2;
+        for (let i = 0; i < audioCount; i++) {
+          pos += 4;
+          if (pos >= stateLen) return false;
+          pos += 1 + buf[pos];
+        }
+        const targetBoard = Math.floor(offset / boardBytes);
+        const within = offset % boardBytes;
+        for (let b = 0; b <= targetBoard; b++) {
+          if (pos >= stateLen) return false;
+          pos += 1 + buf[pos]; // board name
+          if (pos >= stateLen) return false;
+          pos += 1 + buf[pos]; // board message
+          pos += 4 + 5 + 2; // exits + 5 bytes + time_limit
+          if (pos + 2 > stateLen) return false;
+          const statCount = buf[pos] | (buf[pos + 1] << 8);
+          pos += 2;
+          if (pos + boardBytes > stateLen) return false;
+          if (b === targetBoard) {
+            buf[pos + within] = byte & 0xff;
+            return (ex.zzt_load_state(stateLen) >>> 0) === 0;
+          }
+          pos += boardBytes;
+          for (let s = 0; s < statCount; s++) {
+            pos += 33;
+            if (pos >= stateLen) return false;
+            pos += 1 + buf[pos];
+          }
+        }
+        return false;
+      } catch {
+        return false;
+      }
+    },
     getVramSnapshot() {
       if (!loaded || !core) {
         return {

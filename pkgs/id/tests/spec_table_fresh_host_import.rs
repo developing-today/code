@@ -9,6 +9,8 @@
 //!   `ChainEntryMissing`, `ChainDigestMismatch`, `MissingCapabilities`,
 //!   `NeedsForbiddenHost` (exact host and subdomain match).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use id_core::fresh_host_import::{

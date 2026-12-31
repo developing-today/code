@@ -207,7 +207,7 @@ describe("PM-managed MCPX client restrictions", () => {
     const scopes: string[] = [];
     const aliases: Array<{ name: string; tool: string; params: Record<string, { kind: "forward" }> }> = [];
     const paramNames = Array.from({ length: 49 }, (_, i) => `p${i}`);
-    for (let i = 0; i < 65; i++) {
+    for (let i = 0; i < 97; i++) {
       const scope = `ns${i}:read`;
       const tool = `ns${i}.read`;
       scopes.push(scope);
@@ -216,7 +216,7 @@ describe("PM-managed MCPX client restrictions", () => {
     }
     expect(compileMcpxPolicy({ name: "Too many scopes", scopes, aliases }, bigCatalog)).toBeNull();
     expect(
-      compileMcpxPolicy({ name: "Max scopes", scopes: scopes.slice(0, 64), aliases: aliases.slice(0, 64) }, bigCatalog),
+      compileMcpxPolicy({ name: "Max scopes", scopes: scopes.slice(0, 96), aliases: aliases.slice(0, 96) }, bigCatalog),
     ).not.toBeNull();
 
     const aliasList257 = Array.from({ length: 257 }, (_, i) => ({

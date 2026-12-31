@@ -3,6 +3,8 @@
 //! Covers `Grant::new` / `is_live` / `revoke`, `PlaceholderKey::derive` / `token`,
 //! `cut_snapshot`, `Snapshot::chunks` + `ChunkReceiver`, and `Replica::load`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::partial_replication::{
     ChunkReceiver, DeliveredRef, Grant, Lifetime, MAX_REFS_PER_OBJECT, MAX_SLICE_OBJECTS, ObjectId,

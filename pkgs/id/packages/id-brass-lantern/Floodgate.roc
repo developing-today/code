@@ -1,7 +1,19 @@
 ## A four-room original episode. All progress is driven by player commands.
 Floodgate := {}.{
-    Room := [Quay, Store, Pump, Gate].{}
-    State := { room : Room, wheel : Bool, running : Bool, drained : Bool, open : Bool, won : Bool }.{}
+    Room := [Quay, Store, Pump, Gate].{
+        is_eq : Room, Room -> Bool
+        is_eq = |a, b| match (a, b) {
+            (Room.Quay, Room.Quay) => Bool.True
+            (Room.Store, Room.Store) => Bool.True
+            (Room.Pump, Room.Pump) => Bool.True
+            (Room.Gate, Room.Gate) => Bool.True
+            _ => Bool.False
+        }
+    }
+    State := { room : Room, wheel : Bool, running : Bool, drained : Bool, open : Bool, won : Bool }.{
+        is_eq : State, State -> Bool
+        is_eq = |a, b| a.room == b.room and a.wheel == b.wheel and a.running == b.running and a.drained == b.drained and a.open == b.open and a.won == b.won
+    }
     Reply := { state : State, text : Str }.{}
 
     start : State

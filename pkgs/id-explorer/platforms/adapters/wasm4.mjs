@@ -1323,6 +1323,22 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
       const end = Math.min(totalSize, start + len);
       return new Uint8Array(activeState.memory.buffer).slice(start, end);
     },
+    writeMemory(offset, byte) {
+      if (
+        !loaded ||
+        !activeState ||
+        !activeState.memory ||
+        !activeState.memory.buffer ||
+        activeState.memory.buffer.detached
+      ) {
+        return false;
+      }
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      const totalSize = activeState.memory.buffer.byteLength;
+      if (offset < 0 || offset >= totalSize) return false;
+      new Uint8Array(activeState.memory.buffer)[offset] = byte & 0xff;
+      return true;
+    },
     getVramSnapshot() {
       if (!loaded || !activeState) {
         return { width: WIDTH, height: HEIGHT, pixels: new Uint8Array(0), palette: [] };

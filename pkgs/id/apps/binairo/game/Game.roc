@@ -242,8 +242,8 @@ mark_value = |m, value, key| {
     } else if square_at(m, i) == value {
         attempt(m, "=")
     } else {
-        board = List.set(m.board, i, value) ?? m.board
-        marked = { ..m, board, marks: m.marks + 1, path: "${m.path}${key}" }
+        updated_board = List.set(m.board, i, value) ?? m.board
+        marked = { ..m, board: updated_board, marks: m.marks + 1, path: "${m.path}${key}" }
         if solved(marked) { { ..marked, phase: "won" } } else { marked }
     }
 }

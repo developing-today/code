@@ -143,3 +143,11 @@ Build against a captured durable frontier off the interactive path. If edits arr
 ![Pinned Atlas inputs and native authors feed the graph. Authorized lexical and vector candidates are fused and checked before results are shown.](figures/atlas-search.svg)
 
 An operator can rebuild the search projection from the graph and its pinned model inputs. The source-side oracle independently recomputes an Atlas-originating publication from its pinned corpus rows. A reader can follow the evidence in either direction without redefining native object identity.
+
+## Living Roc Host ABI Cross-Reference
+
+Graph projections and world-hosted adapters built under `pkgs/id/` integrate with the living Roc host ABI contracts audited at `b8de9c52d6ae`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view`).

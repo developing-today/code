@@ -1484,6 +1484,26 @@ export function createLiko12Adapter(options = {}, extraOpts = undefined) {
       }
       return out;
     },
+    writeMemory(offset, byte) {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return false;
+      }
+      const totalSize = FB_PIXELS + STORAGE_BYTES;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset < 0 || offset >= totalSize) return false;
+      try {
+        const ex = core.exports;
+        const ptr =
+          offset < FB_PIXELS
+            ? (ex.liko12_get_fb_idx_ptr() >>> 0) + offset
+            : (ex.liko12_get_storage_ptr() >>> 0) + (offset - FB_PIXELS);
+        if (ptr >= core.memory.buffer.byteLength) return false;
+        new Uint8Array(core.memory.buffer)[ptr] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
+    },
     getVramSnapshot() {
       if (!loaded || !core) return { width: WIDTH, height: HEIGHT, pixels: new Uint8Array(0) };
       const ex = core.exports;

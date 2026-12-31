@@ -1452,6 +1452,21 @@ export function createDosAdapter(arg = DOS_SYSTEM_DESCRIPTOR) {
       return view ? new Uint8Array(view) : new Uint8Array(0);
     },
 
+    writeMemory(offset, byte) {
+      if (!loaded || !core) return false;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset < 0 || offset >= DOS_RAM_BYTES) return false;
+      try {
+        const ramPtr = core.exports.dos_get_ram_ptr() >>> 0;
+        const view = sliceWasmBytes(core, ramPtr + offset, 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
     getVramSnapshot() {
       if (!loaded || !core) {
         return { width: DOS_WIDTH, height: DOS_HEIGHT, pixels: new Uint8Array(0), palette: [] };

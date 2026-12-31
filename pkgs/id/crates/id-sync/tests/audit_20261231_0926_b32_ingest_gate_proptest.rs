@@ -2,6 +2,8 @@
 //! valid admission, replay detection, unsigned/unknown/mismatched/tampered signature
 //! rejection, semantic payload validation, scope authorization, and freshness boundaries.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use ed25519_dalek::SigningKey;
 use id_sync::federation::slices::b32_ingest_gate::{
     FreshnessWindow, IngestGate, IngressPath, RejectReason, SignerAuthorization, payload_digest,

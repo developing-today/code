@@ -12,7 +12,9 @@ if [ ! -f ../../../examples/roc-web-wasm/targets/wasm32/host.wasm ]; then
   (cd ../../../examples/roc-web-wasm && bash ./build-host.sh >/dev/null)
 fi
 
-"$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output=qr-web.wasm
+# Reserve one more 64 KiB page for static data within the same 129 pages.
+# The default 8 MiB stack leaves only one page for the linked app and host.
+"$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --wasm-stack-size=8323072 --output=qr-web.wasm
 "$WASM_OPT" -Os --all-features qr-web.wasm -o qr-web.wasm.opt
 mv qr-web.wasm.opt qr-web.wasm
 "$WASM_TOOLS" strip qr-web.wasm -o qr-web.wasm.s

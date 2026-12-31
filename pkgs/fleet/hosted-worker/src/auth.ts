@@ -54,6 +54,8 @@ import type { KvBlobBucket } from "./kv-blobs.ts";
 import type { KvPrimary } from "./kv-door.ts";
 import type { McpAuditStore } from "./mcp-audit-store.ts";
 import type { KvTenancyAuthority } from "./membership.ts";
+import type { HostsStore } from "./hosts.ts";
+import type { HostTelemetryStore } from "./host-telemetry-store.ts";
 import type { QueueDepProbe, QueueStore } from "./queue-store.ts";
 import type { RehostClient } from "./rehost-client.ts";
 import type { SecretsStore } from "./secrets-door.ts";
@@ -204,6 +206,10 @@ export interface AuthDeps {
   rehostClient?: RehostClient;
   /** Durable D1 audit & idempotency store for typed fleet.* MCP tools (F27). */
   mcpAuditStore?: McpAuditStore;
+  /** Low-write multi-host/pool/session control plane store. */
+  hostsStore?: HostsStore;
+  /** High-frequency host telemetry store (external HTTP DB or ephemeral memory; never D1/R2). */
+  hostTelemetryStore?: HostTelemetryStore;
 }
 
 export async function sha256Hex(text: string): Promise<string> {

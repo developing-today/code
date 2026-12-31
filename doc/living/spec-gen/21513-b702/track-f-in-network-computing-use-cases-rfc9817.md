@@ -62,3 +62,11 @@ For edge relay, capability-scoped compute, and distributed worker design in `dev
 2. **Hierarchical override and accuracy disclosure**: Fast edge/local approximations must declare bounded latency and accuracy estimates and remain overridable by authoritative controllers.
 3. **Least-privilege intermediary scope**: Confine on-path or relay compute workers to the minimum payload fields required, preserving end-to-end confidentiality wherever payload transformation is unnecessary.
 4. **Affinity-aware service routing**: Stateful offloaded functions must expose service-instance identity and affinity constraints so mid-session rerouting preserves state consistency.
+
+## 5. Schedule Registry Cross-Reference
+
+Recurring schedule ownership and drift governance are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (verified at `82fc60566434`; Surface 4 covers all 96 scheduled workflows in `.github/workflows/`):
+
+- [`drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`): scheduled at `17 8 * * *` (UTC) with `workflow_dispatch`.
+- [`code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`): scheduled at `17 7 * * *` (UTC) with `workflow_dispatch`.
+- [`fleet-docs.yml`](../../../../.github/workflows/fleet-docs.yml) (`name: fleet docs`): scheduled at `17 7 * * *` (UTC) with `workflow_dispatch`.

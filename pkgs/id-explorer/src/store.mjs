@@ -1,7 +1,14 @@
 import { hasArcadeControls } from "../super/arcade-games.mjs";
 import { Catalog } from "./catalog.mjs";
 import { tools } from "./everyday.mjs";
-import { bundled } from "./bundled.mjs";
+import {
+  bundled,
+  REPO_SOURCE_COMMIT,
+  REPO_DEFAULT_LICENSE,
+  REPO_DEFAULT_AUTHOR,
+  REPO_DEFAULT_COPYRIGHT,
+  buildRepoSourceUrl,
+} from "./bundled.mjs";
 import packagedApps from "./packaged.json" with { type: "json" };
 import runSupport from "./run-support.json" with { type: "json" };
 import { MAX_PACKAGE, collectRetired, getPackage, putPackage, reserve, scheduleSweep } from "./r2.mjs";
@@ -304,7 +311,26 @@ const SEED_META_FIELDS = [
   "mechanics", "hasReplayOverlay", "hasProgression",
   "graphIntegrated", "qualityTier", "qualityScore",
   "cabinetIcon", "screenshot",
+  "license", "licenseSource", "author", "copyright", "sourcePath", "sourceCommit", "sourceUrl",
 ];
+
+// Real repository directories on disk for the 12 web-native and platform seeds
+// defined directly below (verified against developing-today/code layout).
+const WEB_SEED_SOURCE_PATHS = new Map([
+  ["flight", "pkgs/id/examples/flock-view"],
+  ["summit-circuit", "pkgs/id-explorer/live/races"],
+  ["powder-gates", "pkgs/id-explorer/live/races"],
+  ["powerboat", "pkgs/id-explorer/live/races"],
+  ["windward", "pkgs/id-explorer/live/races"],
+  ["skyline-roll", "pkgs/id-explorer/live/races"],
+  ["crew-calls", "pkgs/id-explorer/crew"],
+  ["signal-loom", "pkgs/id-explorer/signal"],
+  ["table-workshop", "pkgs/id-explorer/tables"],
+  ["peers", "pkgs/id/peer-explorer"],
+  ["graph", "pkgs/id-explorer/graph"],
+  ["warehouse-sim", "pkgs/id-explorer/warehouse-sim"],
+  ["web-wasm", "pkgs/id/examples/roc-web-wasm"],
+]);
 
 const courses = [
   ["summit-circuit","Summit Circuit","Race five drivers on mountain roads. Steer past traffic, collect energy and boost through the straights."],
@@ -347,6 +373,22 @@ const seeds = [
       if (pkgMeta[field] !== undefined) meta[field] = pkgMeta[field];
     }
   }
+  const webSourcePath = WEB_SEED_SOURCE_PATHS.get(id);
+  if (!meta.sourcePath && webSourcePath) {
+    meta.sourcePath = webSourcePath;
+  }
+  if (!meta.sourceCommit) {
+    meta.sourceCommit = REPO_SOURCE_COMMIT;
+  }
+  if (!meta.sourceUrl && meta.sourcePath) {
+    meta.sourceUrl = buildRepoSourceUrl(meta.sourcePath, meta.sourceCommit);
+  }
+  if (!meta.license) {
+    meta.license = REPO_DEFAULT_LICENSE;
+    meta.licenseSource = meta.licenseSource || "repo-default";
+  }
+  if (!meta.author) meta.author = REPO_DEFAULT_AUTHOR;
+  if (!meta.copyright) meta.copyright = REPO_DEFAULT_COPYRIGHT;
   const hardcodedGenres = FALLBACK_GENRES_BY_ID.get(id);
   const entry = {
     ...meta,

@@ -49,7 +49,13 @@ import { primaryMaintenance, primaryMaintenancePath, scheduledPrimary } from "./
 import { internalPrimary, operatorClaim } from "./namespace-registry.mjs";
 import { checkWeightRequest, readPublishedWeights, weightsPath, weightVersion } from "./namespace-weights.mjs";
 import { starterResponse } from "./starter";
-import { atlasSearchResponse, authenticateStoreToken, semanticSearchResponse, storeResponse } from "./store.mjs";
+import {
+  atlasSearchResponse,
+  authenticateStoreToken,
+  semanticSearchResponse,
+  storeCatalog,
+  storeResponse,
+} from "./store.mjs";
 import { sweepPackages } from "./r2.mjs";
 
 import { superRequest } from "../super/world.mjs";
@@ -735,6 +741,41 @@ export class PublicLaunchpad {
     if (path === privateStreamRevokeInternal) return revokePrivateStream(this.state, request, this.env.STORE);
     if (path === reachPath) return serveReach(this, this.state, request);
     if (path.startsWith("/internal/drift-haven/")) return serveHaven(this.state, this.env.STORE, request);
+    if (path === "/internal/warehouse/state" && request.method === "GET") {
+      const catalog = storeCatalog(this.state.storage);
+      const placements = this.state.storage.transactionSync(() => catalog.listPlacements().placements);
+      const arcadeLayout = catalog.getArcadeLayout().slots;
+      return Response.json({ ok: true, placements, arcadeLayout });
+    }
+    if (path === "/internal/warehouse/writeback" && request.method === "POST") {
+      let body: any;
+      try {
+        body = await request.json();
+      } catch {
+        return Response.json({ error: "Invalid JSON" }, { status: 400 });
+      }
+      const catalog = storeCatalog(this.state.storage);
+      if (body?.kind === "arcade-layout") {
+        try {
+          const res = this.state.storage.transactionSync(() =>
+            catalog.applyExternalArcadeLayout(body.slots ?? null, String(body.actor || "super-world")),
+          );
+          return Response.json(res);
+        } catch (err: any) {
+          return Response.json({ error: err?.message || "Invalid arcade layout" }, { status: err?.status || 400 });
+        }
+      }
+      if (body?.kind === "placements") {
+        const res = this.state.storage.transactionSync(() =>
+          catalog.applyExternalPlacements(body.placements ?? [], {
+            history: body.history ?? [],
+            replace: body.replace === true,
+          }),
+        );
+        return Response.json(res);
+      }
+      return Response.json({ error: "Unknown writeback kind" }, { status: 400 });
+    }
     if (path === "/try/haven/api") {
       const actor = await this.accounts.actor(request);
       if (request.method === "POST" && !actor.guest && !this.admitGraph("haven:" + actor.id))
@@ -888,12 +929,72 @@ export class PublicLaunchpad {
         !sessionActor.guest && this.accounts.isSuperRootAdmin(sessionActor.id, this.env?.SUPER_ADMIN_EMAILS);
       actor = isRootAdmin ? { ...sessionActor, admin: true } : sessionActor;
     }
+    let pendingSyncOp: string | null = null;
+    if (
+      request.method === "POST" &&
+      this.env?.SUPER_WORLD &&
+      (request.headers.get("content-type") || "").toLowerCase().includes("application/json")
+    ) {
+      try {
+        const peek: any = await request.clone().json();
+        if (typeof peek?.op === "string") pendingSyncOp = peek.op;
+      } catch {}
+    }
     const response = await storeResponse(request, this.state.storage, actor, this.env.STARTER, this.env.PACKAGES, {
       graph: this.env.GRAPH,
       graphBlobs: this.env.GRAPH_BLOBS,
       waitUntil: (p: Promise<unknown>) => this.state.waitUntil(p),
       admitOpen: (key: string) => this.admitGraph("store-open:" + key, 30),
     });
+    if (response.ok && pendingSyncOp && this.env?.SUPER_WORLD) {
+      const PLACEMENT_MUTATORS = new Set([
+        "publish",
+        "cabinet_move",
+        "cabinet_sync",
+        "cabinet_shuffle",
+        "warehouse_shuffle",
+        "cabinet_reroll",
+      ]);
+      const superNs = this.env.SUPER_WORLD;
+      if (PLACEMENT_MUTATORS.has(pendingSyncOp)) {
+        const replace =
+          pendingSyncOp === "cabinet_reroll" ||
+          pendingSyncOp === "cabinet_shuffle" ||
+          pendingSyncOp === "warehouse_shuffle";
+        const placements = storeCatalog(this.state.storage).listPlacements().placements;
+        const syncTask = (async () => {
+          try {
+            const room = superNs.get(superNs.idFromName("official-v1"));
+            await room.fetch(
+              new Request("https://super.internal/internal/cabinets/sync", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ placements, replace }),
+              }),
+            );
+          } catch {}
+        })();
+        if (typeof this.state?.waitUntil === "function") this.state.waitUntil(syncTask);
+        else await syncTask;
+      } else if (pendingSyncOp === "arcade_layout") {
+        const slots = storeCatalog(this.state.storage).getArcadeLayout().slots;
+        const actorId = typeof actor?.id === "string" ? actor.id : "catalog";
+        const syncTask = (async () => {
+          try {
+            const room = superNs.get(superNs.idFromName("official-v1"));
+            await room.fetch(
+              new Request("https://super.internal/internal/arcade-layout/sync", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ slots, actor: actorId }),
+              }),
+            );
+          } catch {}
+        })();
+        if (typeof this.state?.waitUntil === "function") this.state.waitUntil(syncTask);
+        else await syncTask;
+      }
+    }
     if (!curator) response.headers.set("X-Launchpad-Accounts", "passkeys");
     return response;
   }

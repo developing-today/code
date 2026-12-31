@@ -105,7 +105,7 @@ Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.r
 | `roc-web-wasm` | [`web/main.roc`](web/main.roc)         | [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) | [`App.program`](core/App.roc) (`core/App.roc:100-110`)       |
 | `roc-stdio`    | [`stdio/main.roc`](stdio/main.roc)     | [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)       | [`App.stdio_program`](core/App.roc) (`core/App.roc:112-117`) |
 
-- **Manifest contract ([`app.toml`](app.toml), `app.toml:22-23`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/microblog-web.wasm"`, `purity = "impure"`, `permissions = ["feed", "stream.post"]`.
+- **Manifest contract ([`app.toml`](app.toml), `app.toml:18-23`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/microblog-web.wasm"`, `purity = "impure"`, `permissions = ["feed", "stream.post"]`.
 - **Runtime capability declaration (`wants`, [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)):** `core/App.roc:541-547` (`wants = |model| if model.local_only { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[\"feed\"],\"requests\":[]}" }`) emits an empty `subscribe` list in offline preview mode (`local_only = true`, seed `18446744073709551615`) and otherwise subscribes to `"feed"` with no `"requests"` entries (the `"stream.post"` permission in `app.toml:22-23` is not currently requested by `wants`).
 
 ## Offline preview

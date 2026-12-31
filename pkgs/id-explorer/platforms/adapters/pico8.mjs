@@ -1625,6 +1625,22 @@ export function createPico8Adapter(arg1, arg2) {
       for (let i = 0; i < out.length; i++) out[i] = ex.pico8_read_byte(start + i);
       return out;
     },
+    writeMemory(offset, byte) {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return false;
+      }
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset < 0 || offset >= RAM_BYTES) return false;
+      try {
+        const ramPtr = core.exports.pico8_get_ram_ptr() >>> 0;
+        const ramLen = core.exports.pico8_get_ram_len() >>> 0;
+        if (offset >= ramLen || ramPtr + offset >= core.memory.buffer.byteLength) return false;
+        new Uint8Array(core.memory.buffer)[ramPtr + offset] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
+    },
     getVramSnapshot() {
       if (!loaded || !core) return { width: WIDTH, height: HEIGHT, pixels: new Uint8Array(0), palette: [] };
       const ex = core.exports;

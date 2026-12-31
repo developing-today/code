@@ -2797,15 +2797,17 @@ function resolveListingProvenance(x) {
     typeof x?.sourceCommit === "string" && STORE_COMMIT_SHA_RE.test(x.sourceCommit)
       ? x.sourceCommit
       : resolveStoreSourceCommit();
-  const sourcePath = x?.sourcePath || (x?.id ? `pkgs/id/apps/${x.id}` : "pkgs/id-explorer/store");
+  const sourcePath =
+    typeof x?.sourcePath === "string" && x.sourcePath.trim() ? x.sourcePath.trim() : null;
   const sourceUrl =
     x?.sourceUrl ||
-    (x?.namespace === "id"
+    (x?.namespace === "id" && sourcePath
       ? `https://github.com/developing-today/code/tree/${sourceCommit}/${sourcePath}`
       : null);
   return {
     license,
     licenseSource,
+    licenseUrl: x?.licenseUrl || null,
     author,
     copyright,
     sourceCommit,
@@ -5962,6 +5964,7 @@ async function start() {
       container: document.body,
       title: cur?.title || "ID Launchpad",
       license: p.license,
+      licenseUrl: safeHttpUrl(p.licenseUrl)?.href || undefined,
       author: p.author,
       copyright: p.copyright,
       sourceUrl: safeHttpUrl(p.upstreamSourceUrl)?.href || safeHttpUrl(p.sourceUrl)?.href || undefined,

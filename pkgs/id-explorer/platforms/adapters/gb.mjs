@@ -1944,6 +1944,84 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
       }
     },
 
+    writeMemory(offset, byte) {
+      if (
+        !loaded ||
+        !exports ||
+        !exports.memory ||
+        !exports.memory.buffer ||
+        exports.memory.buffer.detached
+      ) {
+        return false;
+      }
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset < 0 || offset >= 0x10000) return false;
+      if (
+        typeof exports.gb_save_state !== "function" ||
+        typeof exports.gb_load_state !== "function" ||
+        typeof exports.gb_get_state_ptr !== "function"
+      ) {
+        return false;
+      }
+      try {
+        const stateLen = exports.gb_save_state() >>> 0;
+        const crcOff = stateLen - 4;
+        if (stateLen !== 174707 || crcOff <= 0) return false;
+        const statePtr = exports.gb_get_state_ptr() >>> 0;
+        if (!checkMemBounds(exports.memory, statePtr, stateLen)) return false;
+        const buf = new Uint8Array(exports.memory.buffer, statePtr, stateLen);
+        const expectedMode = buf[5];
+        const cgbActive = buf[6] !== 0;
+        const sramLen =
+          (buf[12] | (buf[13] << 8) | (buf[14] << 16) | (buf[15] << 24)) >>> 0;
+        const vramBank = buf[16 + 20] & 1;
+        const wramBank = buf[16 + 21];
+
+        let stateOff = -1;
+        if (offset >= 0x8000 && offset <= 0x9fff) {
+          stateOff = 80 + (cgbActive ? vramBank * 0x2000 : 0) + (offset - 0x8000);
+        } else if (offset >= 0xa000 && offset <= 0xbfff) {
+          const ramEnabled = (buf[16 + 12] & 32) !== 0;
+          const rel = offset - 0xa000;
+          if (!ramEnabled || rel >= sramLen) return false;
+          stateOff = 49232 + rel;
+        } else if (offset >= 0xc000 && offset <= 0xcfff) {
+          stateOff = 16464 + (offset - 0xc000);
+        } else if (offset >= 0xd000 && offset <= 0xdfff) {
+          const bank = cgbActive ? wramBank : 1;
+          stateOff = 16464 + bank * 0x1000 + (offset - 0xd000);
+        } else if (offset >= 0xe000 && offset <= 0xefff) {
+          stateOff = 16464 + (offset - 0xe000);
+        } else if (offset >= 0xf000 && offset <= 0xfdff) {
+          const bank = cgbActive ? wramBank : 1;
+          stateOff = 16464 + bank * 0x1000 + (offset - 0xf000);
+        } else if (offset >= 0xfe00 && offset <= 0xfe9f) {
+          stateOff = 82000 + (offset - 0xfe00);
+        } else if (offset >= 0xff80 && offset <= 0xfffe) {
+          stateOff = 82288 + (offset - 0xff80);
+        } else if (offset === 0xffff) {
+          stateOff = 16 + 13;
+        } else {
+          return false;
+        }
+
+        if (stateOff < 0 || stateOff >= crcOff) return false;
+        buf[stateOff] = byte & 0xff;
+        let h = 2166136261 >>> 0;
+        for (let i = 0; i < crcOff; i++) {
+          h = Math.imul((h ^ buf[i]) >>> 0, 16777619) >>> 0;
+        }
+        buf[crcOff] = h & 0xff;
+        buf[crcOff + 1] = (h >>> 8) & 0xff;
+        buf[crcOff + 2] = (h >>> 16) & 0xff;
+        buf[crcOff + 3] = (h >>> 24) & 0xff;
+        const rc = exports.gb_load_state(stateLen, expectedMode) >>> 0;
+        return rc === 0;
+      } catch {
+        return false;
+      }
+    },
+
     getVramSnapshot() {
       if (!loaded || !exports || !exports.memory || !exports.memory.buffer || exports.memory.buffer.detached) {
         return { width: GB_WIDTH, height: GB_HEIGHT, pixels: new Uint8Array(0) };

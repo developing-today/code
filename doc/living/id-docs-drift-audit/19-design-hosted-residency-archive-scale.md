@@ -1,11 +1,11 @@
 # ID Docs Drift Audit — Slice 19: Design (Hosted, Shapes, Residency, Archive, Scale)
 
-- **Snapshot commit**: `bf04838c05d9d2403a3ef2c133e297e4e6daa739`
-- **Generated (UTC)**: `2026-12-28T18:00:22Z`
+- **Snapshot commit**: `1b93b986bf18217d0c3c6d4c06e849bc0998e9ce` (prior snapshot `bf04838c05d9d2403a3ef2c133e297e4e6daa739`)
+- **Generated (UTC)**: `2026-12-31T16:36:00Z` (prior `2026-12-28T18:00:22Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`bf04838c05`, 2026-12-28 UTC):** Re-audited statically against `bf04838c05d9d2403a3ef2c133e297e4e6daa739` (`compiled_by_producer: false`). All 6 claims (`DHS-01`–`DHS-06`) continue to **hold**, and the matrix below has been reconciled with live line offsets (`boundaries.rs:9-20,53-79`, `host_drill.rs:690,1341`, `world/mod.rs:258,261`, `idset.rs:115`).
+> **Status update (`1b93b986bf`, 2026-12-31 UTC):** Re-audited statically against `1b93b986bf18217d0c3c6d4c06e849bc0998e9ce` (`compiled_by_producer: false`). All 6 claims (`DHS-01`–`DHS-06`) continue to **hold** with exact live line offsets (`boundaries.rs:9-20,53-79`, `host_drill.rs:690,1341`, `world/mod.rs:258,261`, `idset.rs:115`).
 
 ## Coverage Statement
 
@@ -36,10 +36,11 @@ grep -n 'LENGTH_LIMIT' pkgs/id/crates/id-events/src/idset.rs
 
 ## Notes
 
-- All 6 checkable shipped-status claims across the five hosting/residency/archive/scale design chapters match live code cleanly at `bf04838c05`.
+- All 6 checkable shipped-status claims across the five hosting/residency/archive/scale design chapters match live code cleanly at `1b93b986bf`.
+
 ## Current-main verification and living-spec pointers
 
-Verified at `ca0b9e32f4ec75919bbdecf3b97982027bc5e447` (2026-12-31 UTC):
+Verified at `1b93b986bf18217d0c3c6d4c06e849bc0998e9ce` (2026-12-31 UTC):
 
-- **Holding caps**: `WorldLimits::default()` still sets `participants: 256` in [`pkgs/id/crates/id-worlds/src/world/mod.rs`](../../../pkgs/id/crates/id-worlds/src/world/mod.rs) (lines `258`, `261`) and `LENGTH_LIMIT = 8192` holds in [`pkgs/id/crates/id-events/src/idset.rs`](../../../pkgs/id/crates/id-events/src/idset.rs) (line `115`).
+- **Holding caps**: `WorldLimits::default()` sets `participants: 256` in [`pkgs/id/crates/id-worlds/src/world/mod.rs`](../../../pkgs/id/crates/id-worlds/src/world/mod.rs) (lines `258`, `261`) and `LENGTH_LIMIT = 8192` holds in [`pkgs/id/crates/id-events/src/idset.rs`](../../../pkgs/id/crates/id-events/src/idset.rs) (line `115`).
 - **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).

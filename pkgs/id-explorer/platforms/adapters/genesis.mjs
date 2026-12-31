@@ -1724,6 +1724,21 @@ export function createGenesisAdapter(arg = GENESIS_SYSTEM_DESCRIPTOR) {
       }
     },
 
+    writeMemory(offset, byte) {
+      if (!loaded || !core) return false;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset < 0 || offset >= GENESIS_RAM_BYTES) return false;
+      try {
+        const ptr = core.exports.genesis_get_ram_ptr() >>> 0;
+        const view = sliceWasmBytes(core, ptr + offset, 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
     getVramSnapshot() {
       if (!loaded || !core) {
         return {

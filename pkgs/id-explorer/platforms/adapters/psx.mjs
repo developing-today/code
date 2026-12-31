@@ -1392,6 +1392,21 @@ export function createPsxAdapter(arg = PSX_SYSTEM_DESCRIPTOR) {
       return new Uint8Array(view);
     },
 
+    writeMemory(offset, byte) {
+      if (!loaded || !core) return false;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset < 0 || offset >= PSX_RAM_BYTES) return false;
+      try {
+        const ramPtr = core.exports.psx_get_ram_ptr() >>> 0;
+        const view = sliceWasmBytes(core, ramPtr + offset, 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
     getVramSnapshot() {
       return {
         width: PSX_WIDTH,
