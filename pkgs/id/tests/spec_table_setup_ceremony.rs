@@ -12,6 +12,8 @@
 //!   succeeds) and `CeremonyError::AlreadyPublished` refusal on post-publish
 //!   `abort`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeMap;
 
 use ed25519_dalek::SigningKey;

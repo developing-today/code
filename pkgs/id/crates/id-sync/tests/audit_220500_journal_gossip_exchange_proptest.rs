@@ -5,6 +5,8 @@
 //! `MAX_IDS_PER_MESSAGE` limit enforcement, unfollowed-journal isolation, and
 //! deterministic two-peer gossip convergence.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use ed25519_dalek::SigningKey;
 use id_core::graph::journal::JournalId;
 use id_core::graph::journal_gossip::{GossipLimits, GossipLog, GossipRecord};

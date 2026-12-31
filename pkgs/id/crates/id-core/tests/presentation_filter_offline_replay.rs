@@ -6,7 +6,7 @@
 //! poorest-rung degradation without silent no-ops, part-target isolation, and
 //! `FilterRegistry::facts` policy bridge integrity.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeSet;
 

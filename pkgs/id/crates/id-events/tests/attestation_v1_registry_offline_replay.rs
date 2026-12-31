@@ -6,6 +6,8 @@
 //! auditor/runtime policy trust boundaries, contradiction vetoing, and
 //! multi-claim evidence disagreement rejection (`Refs #2039`).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id_events::attestation::v1::audit::{
     AuditReport, AuditScope, AuditVerdict, AuditorRole, CheckpointInterval,
 };

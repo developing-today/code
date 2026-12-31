@@ -2,6 +2,8 @@
 //! `log_head`, `create_log_group`, `poll_log`, and `commit_log` — covering group/member
 //! identifier validation, `max` clamping, base64 entry decoding, and status/error mapping.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::VecDeque;
 
 use base64::Engine as _;
