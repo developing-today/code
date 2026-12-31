@@ -1,13 +1,16 @@
 # ID Docs-vs-Code Drift Audit: Slice 47 (`id-hw-shell`, `id-import-local`, and `id-import-notion` crate module docs)
 
 - **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
-- **Batch:** `20792-b15` (Series 2)
-- **Base SHA:** `965a0f38d27eecbb12f4b4dfb53c9037d9d936e4`
+- **Batch:** `20792-b15` (Series 2; re-audited in `b234`)
+- **Base SHA:** `a767c472d8b2439bf4a22430df3f8b94d07e3367` (initial snapshot `965a0f38d27eecbb12f4b4dfb53c9037d9d936e4`)
+- **Re-audited (UTC):** `2026-12-31T17:20:00Z` (`compiled_by_producer: false`, statically audited only)
 - **Audited crates:**
-  - `pkgs/id/crates/id-hw-shell/` (`Cargo.toml`, `src/lib.rs`, `src/thin_profile.rs`)
-  - `pkgs/id/crates/id-import-local/` (`Cargo.toml`, `src/lib.rs`, `src/filing.rs`)
-  - `pkgs/id/crates/id-import-notion/` (`Cargo.toml`, `src/lib.rs`, `src/*.rs`)
+  - [`pkgs/id/crates/id-hw-shell/Cargo.toml`](../../../pkgs/id/crates/id-hw-shell/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-hw-shell/src/lib.rs), [`src/thin_profile.rs`](../../../pkgs/id/crates/id-hw-shell/src/thin_profile.rs)
+  - [`pkgs/id/crates/id-import-local/Cargo.toml`](../../../pkgs/id/crates/id-import-local/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-import-local/src/lib.rs), [`src/filing.rs`](../../../pkgs/id/crates/id-import-local/src/filing.rs)
+  - [`pkgs/id/crates/id-import-notion/Cargo.toml`](../../../pkgs/id/crates/id-import-notion/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-import-notion/src/lib.rs) (`src/*.rs`)
 - **Summary:** 9 claims checked -- 9 holds, 0 drifted, 0 unverifiable.
+
+> **Status update (`a767c472d8`, 2026-12-31 UTC):** Re-audited statically against `a767c472d8b2439bf4a22430df3f8b94d07e3367` (`compiled_by_producer: false`). All 9 claims continue to **hold** verbatim (`id-hw-shell` exports `thin_profile` with `id-worlds` dev-only; `id-import-local` depends only on `blake3 = "1"` and `serde_json = "1"` and exports `filing`; `id-import-notion` exports all 9 documented `pub mod` modules and symbols).
 
 ## Claim Table
 
@@ -25,4 +28,10 @@
 
 ## Drifts to Follow Up
 
-None. All 9 checked claims across `id-hw-shell`, `id-import-local`, and `id-import-notion` hold against `HEAD` at `965a0f38d27eecbb12f4b4dfb53c9037d9d936e4`.
+None. All 9 checked claims across `id-hw-shell`, `id-import-local`, and `id-import-notion` hold against `HEAD` at `a767c472d8b2439bf4a22430df3f8b94d07e3367`.
+
+## Related Living Specifications
+
+- [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
+- [`roc-world/ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md)
+- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
