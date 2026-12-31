@@ -82,8 +82,10 @@ legacy, unreferenced `default.nix` is not a shipped variant consumer.
 
 Nix, just recipes and `scripts/build.sh` now read `variants.toml`; validation
 check 8 verifies its root defaults/features and those consumers. The S2
-done-check compares the Nix `id-web` and Cargo web feature graphs; it remains
-blocked by the upstream `cargo check -p id-store` failure tracked in #14315.
+done-check comparing the Nix `id-web` and Cargo web feature graphs passed
+after the upstream `cargo check -p id-store` blocker (#14315) was resolved by
+#14325 (see [`s2-feature-hygiene.md`](s2-feature-hygiene.md) for the verified
+byte-identical 6,201-line `cargo tree -e features -p id` graphs).
 
 ## For later slices
 
@@ -106,6 +108,8 @@ blocked by the upstream `cargo check -p id-store` failure tracked in #14315.
 
 - **Workspace CI workflow:** [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) runs on a daily `41 8 * * *` (`08:41 UTC`) schedule and `workflow_dispatch` (`5–60 min` per-job timeouts covering `pkgs/id` workspace verification).
 - **Fleet schedule registry:** Indexed under Surface 4 in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).
+- **Patch-series exchange contract:** Living specification updates follow the flat `r3` exchange layout in [`doc/living/patch-series-exchange.md`](../../../doc/living/patch-series-exchange.md).
+
 ## Host ABI & Platform Contract
 
 Composed `pkgs/id` variants (`world-state`, `sandbox-exec`, and downstream `roc-composer` builds) target three living Roc host ABI contracts:
