@@ -159,11 +159,12 @@ proptest! {
         let signed = sign_commitment(&valid_body, &sk);
         let verified = verify_commitment(&registry, &signed, valid_from)
             .map_err(|err| TestCaseError::fail(format!("expected valid commitment: {err:?}")))?;
-        prop_assert_eq!(verified.commitment, signed);
+        prop_assert_eq!(&verified.commitment, &signed);
 
         // Inclusive end boundary is valid; before start or after end is rejected.
-        let _ = verify_commitment(&registry, &signed, valid_until)
+        let verified_at_end = verify_commitment(&registry, &signed, valid_until)
             .map_err(|err| TestCaseError::fail(format!("expected inclusive end valid: {err:?}")))?;
+        prop_assert_eq!(&verified_at_end.commitment, &signed);
         prop_assert_eq!(
             verify_commitment(&registry, &signed, valid_from - 1),
             Err(CommitmentError::NotYetValid)
@@ -370,7 +371,8 @@ proptest! {
             last_finding = Some(finding);
         }
 
-        let expected_count = expected_live.len() as u32;
+        let expected_count = u32::try_from(expected_live.len())
+            .map_err(|err| TestCaseError::fail(format!("expected count overflow: {err}")))?;
         prop_assert_eq!(counter.count_attributable("peer-target", now), expected_count);
         prop_assert_eq!(counter.count_attributable("peer-other", now), 0);
         prop_assert_eq!(
@@ -395,7 +397,7 @@ proptest! {
             let claim_body = finding_claim_body(&finding, event_id, "auditor", &author_vk, 55)
                 .map_err(|err| TestCaseError::fail(format!("finding_claim_body failed: {err:?}")))?;
             prop_assert_eq!(claim_body.kind, EventKind::Claim);
-            prop_assert_eq!(claim_body.subject, finding.peer);
+            prop_assert_eq!(&claim_body.subject, &finding.peer);
             prop_assert!(claim_body.in_reply_to.is_none());
 
             let mut registry = BindingRegistry::new();
