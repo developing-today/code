@@ -32,6 +32,9 @@ main that touch this directory. The workflow builds and tests the Worker,
 stages a new version at 0%, checks that `/version` reports the merge commit,
 then promotes it to 100%. If that check fails, the previous version stays in
 service. To roll back, run the workflow manually with the existing version ID.
+
+To check the Worker and its `cf` deploy wrapper locally without deploying,
+run `nix build .#d1Gateway .#d1GatewayDeploy --print-build-logs` from the repo root.
 Do not run `deploy.sh` directly; production deployments go through Actions.
 
 Copying a Turso database in: `infra/fleet-queue-backup/bin/export_to_d1.py
