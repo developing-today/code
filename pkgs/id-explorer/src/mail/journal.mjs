@@ -1,7 +1,8 @@
 import { graphRecord, stableId } from "../namespace-registry.mjs";
 import { retain, restoreEvidence } from "./retention.mjs";
+import { routes } from "./routes.mjs";
 
-export const addresses = Object.freeze(["dmca@developing.today", "dmca@developing-today.com"]);
+export const addresses = Object.freeze(routes.map(route => route.address));
 export const valid = ok => { if (!ok) throw Error("Mailbox unavailable"); };
 const uid = n => Number.isInteger(n) && n > 0 && n <= 0xffffffff;
 

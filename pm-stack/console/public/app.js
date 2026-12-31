@@ -2060,7 +2060,7 @@ function viewMore() {
   }
   out.push(
     h("h2", {}, "Access & credentials"),
-    h("a", { class: "link", href: "/settings/mcpx-clients" }, "MCPX clients", h("span", {}, "Create, rotate, revoke clients and mint OAuth bootstrap codes")),
+    h("a", { class: "link", href: "/settings/mcpx-clients" }, "MCPX clients", h("span", {}, "Create, rotate, revoke clients, mint OAuth bootstrap codes, and manage dynamic GitHub OIDC grants")),
     h("a", { class: "link", href: "/agent-credentials" }, "Agent credentials", h("span", {}, "Mint and revoke tenant-scoped surface C credentials")),
   );
   out.push(

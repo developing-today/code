@@ -94,7 +94,6 @@ fn ensure_regular_or_absent(path: &Path) -> std::io::Result<Option<std::fs::Meta
     }
 }
 
-EAD
 fn ensure_real_directory(dir: &Path) -> std::io::Result<()> {
     match std::fs::symlink_metadata(dir) {
         Ok(meta) => {
@@ -112,6 +111,8 @@ fn ensure_real_directory(dir: &Path) -> std::io::Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir_all(dir),
         Err(error) => Err(error),
     }
+}
+
 fn is_safe_command_word(arg: &str) -> bool {
     !arg.is_empty()
         && !arg.starts_with('-')
@@ -309,15 +310,10 @@ mod tests {
     }
 
     #[test]
-EAD
     fn record_stops_before_key_value_or_control_char_positional_args() {
         let rec = record(
             "fleet",
-            &[
-                "queue".into(),
-                "TOKEN=do-not-log".into(),
-                "list".into(),
-            ],
+            &["queue".into(), "TOKEN=do-not-log".into(), "list".into()],
             0,
             1,
         );
@@ -332,7 +328,7 @@ EAD
 
     #[test]
     fn append_rejects_non_object_json_values() {
-        let dir = std::env::temp_dir().join(format!("fleet-ledger-obj-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fleet-ledger-array-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join(FILE);
         let err = append(&path, &serde_json::json!(["not", "an", "object"])).unwrap_err();

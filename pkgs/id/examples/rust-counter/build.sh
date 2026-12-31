@@ -8,5 +8,5 @@
 set -eu
 cd "$(dirname "$0")"
 cargo build --release --target wasm32-unknown-unknown
-cp target/wasm32-unknown-unknown/release/rust_counter.wasm counter.wasm
+cp "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/rust_counter.wasm" counter.wasm
 echo "wrote counter.wasm"
