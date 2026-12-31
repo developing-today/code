@@ -90,3 +90,8 @@ Sent by multicast routers to elicit membership state:
 3. Accept `0.0.0.0` source addresses on incoming `0x22` Reports on router interfaces.
 4. Preserve per-interface `INCLUDE` mode whenever all local sockets are `INCLUDE`; never emit `IS_EX`/`TO_EX` for SSM groups.
 5. Apply `GMI = (RV * QI) + 2 * QRI` and verify IANA registry allocations against BCP 57 (RFC 9778).
+
+## Fleet Schedule & CI Cross-Reference
+
+- Canonical schedule registry: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Surface 4 GitHub Actions cron workflows and Surface 7 Cloudflare Worker cron triggers audited cleanly at `380616c419ee`, zero drift).
+- Scheduled repository checks covering living documentation and book builds: [`drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *` UTC, `workflow_dispatch`) and [`code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *` UTC, `workflow_dispatch`).
