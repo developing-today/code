@@ -1,11 +1,11 @@
 # ID Docs Drift Audit -- Slice 57: Crate `id-worlds` Module Docs
 
-- **Snapshot commit**: `bcf01ef50f2a67ee254184ef9a7c91f345189057`
-- **Generated (UTC)**: `2026-12-29T07:19:00Z`
+- **Snapshot commit**: `17f539c34c476d77b8b01c3ead3f2857d087132f` (initial snapshot `bcf01ef50f2a67ee254184ef9a7c91f345189057`)
+- **Generated (UTC)**: `2026-12-31T19:41:00Z` (originally `2026-12-29T07:19:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`cdc213061d`, 2026-12-31 UTC):** Re-audited statically against `cdc213061d34a4c19db8947e08daa487536b5a95` (`compiled_by_producer: false`). All three drifts persist: `WD-01` (`pkgs/id/crates/id-worlds/Cargo.toml:10-11` opening comment still omits `id-directory`), `WD-02` (`pkgs/id/crates/id-worlds/src/lib.rs` `//!` docs still duplicate 5 module-group bullets, e.g. `host_snapshots` appears twice), and `WD-03` (`pkgs/id/crates/id-worlds/src/lib.rs` exports `84` `pub mod` items while `compile_credits`, `vm_observability`, and `world_cache_pins` remain missing from `Contents:`). Live tallies remain **3 holds | 3 drifted | 0 unverifiable**.
+> **Status update (`17f539c34c`, 2026-12-31 UTC):** Re-audited statically against `17f539c34c476d77b8b01c3ead3f2857d087132f` (`compiled_by_producer: false`). All three drifts persist: `WD-01` (`pkgs/id/crates/id-worlds/Cargo.toml:10-11` opening comment still omits `id-directory`), `WD-02` (`pkgs/id/crates/id-worlds/src/lib.rs` `//!` docs still duplicate 5 module-group bullets, e.g. `host_snapshots` appears twice), and `WD-03` (`pkgs/id/crates/id-worlds/src/lib.rs` exports `84` `pub mod` items while `compile_credits`, `vm_observability`, and `world_cache_pins` remain missing from `Contents:`). Live tallies remain **3 holds | 3 drifted | 0 unverifiable**.
 
 ## Coverage Statement
 
