@@ -10,7 +10,7 @@
 //! - Timestamp (America/Chicago): 2026-12-31T01:27:56-06:00
 //! - Selection seed: `897718a04858de6d` (Rank #4 `src/federation/slices/b16_fanout_budget.rs`)
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeMap;
 
@@ -18,6 +18,7 @@ use id_sync::federation::slices::b16_fanout_budget::{
     AllocError, BudgetError, ChildAllocator, Dimension, Grant, ReservationId, Scope, ScopedLedger,
     Vector,
 };
+use id_sync::federation::slices::b20_request_identity::RequestId;
 use proptest::prelude::*;
 
 fn vec_with(slots: u64, work: u64, bytes: u64) -> Vector {
@@ -226,7 +227,7 @@ proptest! {
         grant_vec.insert(Dimension::Work, total_work);
         let deadline = now + ttl;
         let grant = Grant {
-            request_id: req_id,
+            request_id: RequestId(req_id),
             vector: grant_vec,
             deadline,
         };
@@ -254,7 +255,7 @@ proptest! {
         child_vec.insert(Dimension::Work, child_work);
 
         let child_grant = alloc.allocate("child-a", child_vec.clone(), now).unwrap();
-        prop_assert_eq!(child_grant.request_id, req_id);
+        prop_assert_eq!(child_grant.request_id, RequestId(req_id));
         prop_assert_eq!(child_grant.deadline, deadline);
         prop_assert_eq!(child_grant.vector, child_vec.clone());
 
@@ -296,7 +297,7 @@ proptest! {
         zero_hops_vec.insert(Dimension::Hops, 0);
         zero_hops_vec.insert(Dimension::PeerSlots, 4);
         let mut zero_alloc = ChildAllocator::new(Grant {
-            request_id: req_id,
+            request_id: RequestId(req_id),
             vector: zero_hops_vec,
             deadline,
         });
