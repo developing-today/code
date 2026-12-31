@@ -57,7 +57,7 @@ proptest! {
         };
         let revocations = Arc::new(Mutex::new(RevocationRegistry::new()));
         let mem = BridgeBatchAdmission::memory(binding_id.clone(), Arc::clone(&revocations));
-        let dur = BridgeBatchAdmission::durable(temp.path(), binding_id.clone(), revocations);
+        let dur = BridgeBatchAdmission::durable(temp.path(), binding_id, revocations);
 
         prop_assert_eq!(dur.binding_id(), mem.binding_id());
         prop_assert_eq!(dur.allows_topic(&topic), mem.allows_topic(&topic));
@@ -81,10 +81,12 @@ proptest! {
         let adapter = BridgeBatchAdmission::memory("binding-strict", revocations);
 
         let base = ALLOWED_TOPICS[base_idx];
+        let prefixed = format!("{prefix}{base}");
+        let suffixed = format!("{base}{suffix}");
         prop_assert!(adapter.allows_topic(base));
         prop_assert!(!adapter.allows_topic(&base.to_ascii_uppercase()));
-        prop_assert!(!adapter.allows_topic(&format!("{prefix}{base}")));
-        prop_assert!(!adapter.allows_topic(&format!("{base}{suffix}")));
+        prop_assert!(!adapter.allows_topic(&prefixed));
+        prop_assert!(!adapter.allows_topic(&suffixed));
     }
 }
 

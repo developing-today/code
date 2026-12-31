@@ -171,7 +171,7 @@ proptest! {
                 for (g, e) in got.iter().zip(items.iter()) {
                     prop_assert_eq!(g.hash, e.hash);
                     prop_assert_eq!(&g.name, &e.name);
-                    prop_assert_eq!(g.origin, e.origin);
+                    prop_assert_eq!(&g.origin, &e.origin);
                     prop_assert_eq!(g.uploaded_at, e.uploaded_at);
                 }
             }
