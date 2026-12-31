@@ -7,7 +7,7 @@
 
 use id_worlds::world_terminal::{
     DisplayMode, MAX_GRAPHICS_PIXELS, MAX_SIXEL_COLORS, PresentationTier, PresenterCounters,
-    ProbeOutcome, SYNC_OUTPUT_BEGIN, SYNC_OUTPUT_END, TerminalProfile, TextDelta, TierPresenter,
+    ProbeOutcome, TerminalProfile, TextDelta, TierPresenter,
     encode_kitty_graphics, encode_sixel,
 };
 use proptest::prelude::*;
@@ -167,11 +167,19 @@ proptest! {
         if prev == next {
             prop_assert!(delta.is_empty());
             prop_assert!(delta.changed.is_empty());
-            prop_assert!(!delta.full);
+            // Production: `full` means the previous view was empty
+            // (world_terminal.rs TextDelta::between), not a length change.
+            prop_assert_eq!(delta.full, prev.is_empty());
             prop_assert!(delta.render().is_empty());
         } else if prev.len() != next.len() {
-            prop_assert!(delta.full);
-            prop_assert_eq!(delta.changed.len(), next.len());
+            prop_assert_eq!(delta.full, prev.is_empty());
+            let expected_changed: Vec<(usize, String)> = next
+                .iter()
+                .enumerate()
+                .filter(|(idx, line)| prev.get(*idx) != Some(line))
+                .map(|(idx, line)| (idx, line.clone()))
+                .collect();
+            prop_assert_eq!(delta.changed, expected_changed);
         } else {
             prop_assert!(!delta.full);
             prop_assert!(!delta.is_empty());
@@ -230,23 +238,21 @@ proptest! {
         prop_assert_eq!(presenter.counters().frames, 1);
         prop_assert_eq!(presenter.counters().full_render_frames, 1);
 
-        let sync_expected = profile.synchronized_output
-            && presenter.tier() != PresentationTier::Tier3
-            && !out1.is_empty();
-        if sync_expected {
-            prop_assert!(out1.starts_with(SYNC_OUTPUT_BEGIN));
-            prop_assert!(out1.ends_with(SYNC_OUTPUT_END));
-        }
+        // Production: render_lines is the Tier 3 text-delta path
+        // (world_terminal.rs TierPresenter::render_lines) and never
+        // brackets synchronized output; sync bracketing belongs to the
+        // screen/image paths. The first frame renders every line CRLF-
+        // terminated because the previous text starts empty.
+        let expected_out1: String = frame1.iter().map(|line| format!("{line}\r\n")).collect();
+        prop_assert_eq!(out1, expected_out1);
 
         presenter.invalidate();
         let _out2 = presenter.render_lines(&frame2);
         prop_assert_eq!(presenter.counters().frames, 2);
         prop_assert_eq!(presenter.counters().full_render_frames, 2);
 
-        let restore = presenter.finish();
-        if sync_expected {
-            prop_assert_eq!(restore, SYNC_OUTPUT_END);
-        }
+        // render_lines never sets sync_used, so finish restores nothing.
+        prop_assert!(presenter.finish().is_empty());
         prop_assert!(presenter.finish().is_empty());
     }
 

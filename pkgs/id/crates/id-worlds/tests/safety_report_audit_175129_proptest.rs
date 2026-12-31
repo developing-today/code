@@ -155,10 +155,9 @@ proptest! {
                 return Ok(());
             }
         };
-        prop_assert!(matches!(
-            intake(&future_signed, &scope, now_ms),
-            Err(ReportError::FromTheFuture { .. })
-        ));
+        let future_intake = intake(&future_signed, &scope, now_ms);
+        let is_from_the_future = matches!(future_intake, Err(ReportError::FromTheFuture { .. }));
+        prop_assert!(is_from_the_future);
     }
 
     #[test]

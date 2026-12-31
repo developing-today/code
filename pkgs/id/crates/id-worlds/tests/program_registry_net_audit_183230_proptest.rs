@@ -160,11 +160,13 @@ proptest! {
         prop_assert!(rendered.contains(&message));
 
         let invalid = RegistryNetError::Invalid(message.clone());
-        prop_assert!(format!("{invalid}").contains(&message));
+        let invalid_rendered = format!("{invalid}");
+        prop_assert!(invalid_rendered.contains(&message));
 
         let transport: RegistryNetError = anyhow::anyhow!("{message}").into();
         prop_assert!(matches!(transport, RegistryNetError::Transport(_)));
-        prop_assert!(format!("{transport}").contains(&message));
+        let transport_rendered = format!("{transport}");
+        prop_assert!(transport_rendered.contains(&message));
     }
 }
 
