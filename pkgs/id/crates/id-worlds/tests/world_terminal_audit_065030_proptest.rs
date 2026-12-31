@@ -178,7 +178,7 @@ proptest! {
         if let Some(last) = frames.last() {
             let full_delta = presenter.render_text_delta(last);
             prop_assert!(full_delta.full);
-            prop_assert_eq!(full_delta.apply(&[]), *last);
+            prop_assert_eq!(&full_delta.apply(&[]), last);
         }
     }
 }
