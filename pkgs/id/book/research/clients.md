@@ -131,3 +131,10 @@ Measure the same deterministic input trace on each host. Record guest execution 
 ## Application fixtures
 
 [The machine-readable specifications](evidence/app-fixtures.json) define the six proposed applications and 13 acceptance cases. They contain preconditions, actions and independent expected states for future implementation.
+## Current-main status and living-spec pointers
+
+Against current `main`, direct inspection confirms:
+
+- **Native-shell capability statement discrepancy persists**: [`crates/id-native-shell/capability-statement.json`](../../crates/id-native-shell/capability-statement.json) still declares `presentation.view_surfaces = ["screen", "text", "form"]` and lists `"rich surfaces (3D, audio, widget) — design steps 3-4, conditional on the F13.6 Q1 decision; not in this shell"` in `excludes`, even though [`scene.rs`](../../crates/id-native-shell/src/scene.rs) and [`audio.rs`](../../crates/id-native-shell/src/audio.rs) are present in-tree.
+- **Shell contract and Bevy pins**: [`pkgs/id/contract/shell-contract.v1.json`](../../contract/shell-contract.v1.json) is at version `1`, revision `30` (`56` client frames, `47` server frames, `4` transports: `iroh`, `websocket`, `ssh-exec`, `https`), and [`pkgs/id/Cargo.lock`](../../Cargo.lock) pins `bevy` and `bevy_ecs` at `0.19.1`.
+- **Canonical living specifications**: Verify guest `wants` grants against [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), Plaza guest ABI v1 against [`ABI.md`](../../examples/roc-world/ABI.md), schedule registry ownership in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md), and nightly CI coverage in [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml).

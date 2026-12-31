@@ -137,3 +137,10 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+
+## Manifest Drift Audit
+
+- **Audit Anchor:** `e31e9bc99ced` (`origin/main`)
+- **Manifest (`app.toml`):** `id = "hashi-bridges"`, `name = "Hashi Bridges"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres` = [`card`, `tabletop`], `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/hashi-bridges"`), `[platforms]` (all 8 standard targets, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/hashi-bridges-web.wasm"`, `purity = "pure"`, `permissions = []`).
+- **Source Verification:** `game/Game.roc` (1179 lines) exports `program` (`L64-74`) and `stdio_program` (`L75-80`), defines `wants = |_model| "{}"` (`L909-910`), and contains 27 inline `expect` assertions (`L1009-1174`). Entrypoints `program/main.roc:L8` (`Game.program`), `web/main.roc:L8` (`Game.program`), and `stdio/main.roc:L8` (`Game.stdio_program`) match the manifest.
+- **Drift Status:** No code-level manifest drift detected (static producer audit; `compiled_by_producer: false`).
