@@ -35,3 +35,4 @@ None. All 9 checked claims across `id-hw-shell`, `id-import-local`, and `id-impo
 - [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
 - [`roc-world/ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md)
 - [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
+- [`patch-series-exchange.md`](../patch-series-exchange.md) — Producer batch `20261231-210943z` (`2b300d9031e4`) statically audited [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) Surface 2 (155 data rows across 2a–2d; 112/115 referenced repo paths verified on disk) and companion Surface 4 (95/96 scheduled workflows matched; `.github/workflows/id-mark-assets.yml` missing; `compiled_by_producer: false`).

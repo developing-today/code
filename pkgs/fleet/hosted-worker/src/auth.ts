@@ -36,7 +36,7 @@ import type { ActionsExecStore } from "./actions-exec-store.ts";
 import type { AinventorySourcesStore } from "./ainventory-sources.ts";
 import type { BackfillRunStore } from "./backfill.ts";
 import type { BridgeSurface } from "./bridge.ts";
-import type { HostedConfig } from "./config.ts";
+import type { HostedConfig, PmManagedAuthorityBinding } from "./config.ts";
 import type { DecisionsStore } from "./decisions-door.ts";
 import type { DecisionEventsPublisher, DecisionEventsPushNotifier } from "./decision-events-publish.ts";
 import type { FeedStore } from "./feed-door.ts";
@@ -210,6 +210,8 @@ export interface AuthDeps {
   hostsStore?: HostsStore;
   /** High-frequency host telemetry store (external HTTP DB or ephemeral memory; never D1/R2). */
   hostTelemetryStore?: HostTelemetryStore;
+  /** PM-service private authority RPC binding for host-client authentication (P1-4). */
+  pmManagedAuthority?: PmManagedAuthorityBinding;
 }
 
 export async function sha256Hex(text: string): Promise<string> {
