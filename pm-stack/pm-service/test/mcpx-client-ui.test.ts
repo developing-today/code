@@ -238,3 +238,111 @@ test("oracle: PRIVATE_SCOPES matches MCPX_CANONICAL_SCOPES and worker.ts has zer
   const workerSource = await Bun.file(new URL("../src/worker.ts", import.meta.url)).text();
   expect(workerSource).not.toContain("cloudflare:workers");
 });
+
+test("oracle: H-4 deriveBootstrapCapabilities maps hosts/pools/agents/pm scopes to host.*/pool.*/agent.*/pm.*", async () => {
+  const response = renderMcpxClientPage(request(), principal, { canManage: () => true }, origin);
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  const script = /<script nonce="([a-f0-9]+)">([\s\S]*?)<\/script>/.exec(html);
+  expect(script).not.toBeNull();
+  const js = script![2];
+
+  const fnMatch = /function deriveBootstrapCapabilities\(scopeList\) \{[\s\S]*?\n\}/.exec(js);
+  expect(fnMatch).not.toBeNull();
+  const deriveBootstrapCapabilities = new Function(fnMatch![0] + "\nreturn deriveBootstrapCapabilities;")() as (
+    scopeList: string[],
+  ) => string[];
+
+  expect(deriveBootstrapCapabilities(["hosts:read"])).toEqual(["host.*"]);
+  expect(deriveBootstrapCapabilities(["hosts:write", "hosts:exec", "hosts:admin"])).toEqual(["host.*"]);
+  expect(deriveBootstrapCapabilities(["pools:read"])).toEqual(["pool.*"]);
+  expect(deriveBootstrapCapabilities(["pools:write"])).toEqual(["pool.*"]);
+  expect(deriveBootstrapCapabilities(["agents:read"])).toEqual(["agent.*"]);
+  expect(deriveBootstrapCapabilities(["agents:run"])).toEqual(["agent.*"]);
+  expect(deriveBootstrapCapabilities(["pm:read"])).toEqual(["pm.*"]);
+  expect(
+    deriveBootstrapCapabilities(["fleet:read", "mcpx", "hosts:read", "pools:write", "agents:run", "pm:read"]),
+  ).toEqual(["fleet.*", "mcpx:bridge:*", "host.*", "pool.*", "agent.*", "pm.*"]);
+  expect(deriveBootstrapCapabilities([])).toEqual([]);
+});
+
+test("oracle: M5A-2 mcpx-client-ui enforces hostConfig controls, linked hosts/warnings, camera CSP, zero inline style=/on*=, and same-origin QR scan guard", async () => {
+  const response = renderMcpxClientPage(request(), principal, { canManage: () => true }, origin);
+  expect(response.status).toBe(200);
+  const csp = response.headers.get("content-security-policy") ?? "";
+  expect(csp).toContain("media-src 'self' mediastream:");
+  expect(csp).not.toContain("unsafe-inline");
+  expect(csp).not.toContain("unsafe-eval");
+
+  const html = await response.text();
+  const script = /<script nonce="([a-f0-9]+)">([\s\S]*?)<\/script>/.exec(html);
+  expect(script).not.toBeNull();
+  const js = script![2];
+  expect(() => new Function(js)).not.toThrow();
+
+  // Strip script and style tags to verify pure HTML markup has zero inline style= or on*= attributes.
+  const markupOnly = html
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "");
+  expect(markupOnly).not.toMatch(/\bstyle\s*=/i);
+  expect(markupOnly).not.toMatch(/\bon[a-z]+\s*=/i);
+
+  // Zero forbidden DOM sinks or browser storage APIs.
+  expect(js).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|localStorage|sessionStorage|indexedDB/);
+
+  // Navigation includes all PM settings pages.
+  for (const href of ["/console/#more", "/settings/hosts", "/settings/pools", "/settings/enroll", "/agent-credentials"]) {
+    expect(html).toContain(`href="${href}"`);
+  }
+
+  // P1-4 hostConfig controls, PUT /host-config editor, linked hosts fetch, and QR scanner modal.
+  for (const marker of [
+    'id="host-allow"',
+    'id="host-cap-list"',
+    'id="host-expected-caps"',
+    'id="host-disallow-extra"',
+    'id="host-auto-pools"',
+    'id="scan-qr-btn"',
+    'id="qr-modal"',
+    'id="qr-video"',
+    'id="stop-qr-btn"',
+  ]) {
+    expect(html).toContain(marker);
+  }
+  expect(js).toContain('"/host-config", "PUT"');
+  expect(js).toContain('fetch("/api/hosts"');
+  expect(js).toContain("h.client_id");
+  expect(js).toContain("h.warnings");
+  expect(js).toContain("BarcodeDetector");
+  expect(js).toContain("getUserMedia");
+  expect(js).toContain("stopQrCamera()");
+
+  // Execute same-origin QR scan guard directly against safe and malicious inputs.
+  const qrMatch = /function resolveSafeQrNavigation\(raw\) \{[\s\S]*?\n\}/.exec(js);
+  expect(qrMatch).not.toBeNull();
+  const resolveSafeQrNavigation = new Function("location", qrMatch![0] + "\nreturn resolveSafeQrNavigation;")({
+    origin,
+  }) as (raw: string) => string | null;
+
+  expect(resolveSafeQrNavigation("https://pm.security.cab/settings/enroll?user_code=ABCD-EFGH")).toBe(
+    "/settings/enroll?user_code=ABCD-EFGH",
+  );
+  expect(resolveSafeQrNavigation("https://pm.security.cab/e/amd-6")).toBe("/e/amd-6");
+  expect(resolveSafeQrNavigation("/e/lab-host")).toBe("/e/lab-host");
+
+  for (const untrusted of [
+    "https://evil.example/settings/enroll?user_code=ABCD-EFGH",
+    "https://evil.example/e/amd-6",
+    "//evil.example/e/amd-6",
+    "javascript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "https://pm.security.cab/admin",
+    "https://pm.security.cab/e/",
+    "https://pm.security.cab/e//evil",
+    "https://pm.security.cab/e/%2e%2e/admin",
+    "https://pm.security.cab/e/a/b",
+    "",
+  ]) {
+    expect(resolveSafeQrNavigation(untrusted), `expected blocked: ${untrusted}`).toBeNull();
+  }
+});

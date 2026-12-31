@@ -729,3 +729,365 @@ test("oracle: P1-1 & P0-1 handleEnrollLinksAdmin returns ISO qrMatrix on create/
   );
   expect(delBadCt.status).toBe(403);
 });
+
+test("oracle: M5A-2 ALL 4 PM UI pages enforce strict nonce CSP, compilable inline scripts, zero inline style=/on*=, zero DOM injection sinks, zero storage, and pagehide cleanup", async () => {
+  const { renderMcpxClientPage } = await import("../src/mcpx-client-ui.ts");
+  const origin = "https://pm.security.cab";
+
+  const pages: Array<{ name: string; res: Response; camera: boolean }> = [
+    {
+      name: "mcpx-client-ui",
+      res: renderMcpxClientPage(new Request(`${origin}/settings/mcpx-clients`), OWNER, CAN_MANAGE, origin),
+      camera: true,
+    },
+    {
+      name: "hosts-ui",
+      res: renderHostsPage(new Request(`${origin}/settings/hosts`), OWNER, CAN_MANAGE, origin),
+      camera: true,
+    },
+    {
+      name: "pools-ui",
+      res: renderPoolsPage(new Request(`${origin}/settings/pools`), OWNER, CAN_MANAGE, origin),
+      camera: false,
+    },
+    {
+      name: "enroll-ui",
+      res: renderEnrollPage(new Request(`${origin}/settings/enroll?user_code=ABCD-EFGH`), OWNER, CAN_MANAGE, origin),
+      camera: true,
+    },
+  ];
+
+  for (const { name, res, camera } of pages) {
+    expect(res.status, name).toBe(200);
+    expect(res.headers.get("cache-control"), name).toBe("no-store");
+    const csp = res.headers.get("content-security-policy") ?? "";
+    expect(csp, name).toContain("default-src 'none'");
+    expect(csp, name).not.toContain("unsafe-inline");
+    expect(csp, name).not.toContain("unsafe-eval");
+    if (camera) {
+      expect(csp, `${name} camera media-src`).toContain("media-src 'self' mediastream:");
+    }
+
+    const html = await res.text();
+    const styleTags = [...html.matchAll(/<style(?:\s+nonce="([^"]+)")?>/gi)];
+    const scriptTags = [...html.matchAll(/<script(?:\s+nonce="([^"]+)")?>([\s\S]*?)<\/script>/gi)];
+    expect(styleTags.length, `${name} style tag`).toBeGreaterThanOrEqual(1);
+    expect(scriptTags.length, `${name} script tag`).toBe(1);
+
+    const scriptNonce = scriptTags[0]![1];
+    expect(scriptNonce, `${name} script nonce`).toBeTruthy();
+    expect(csp, `${name} CSP script nonce`).toContain(`script-src 'nonce-${scriptNonce}'`);
+    expect(csp, `${name} CSP style nonce`).toContain(`style-src 'nonce-${scriptNonce}'`);
+    for (const st of styleTags) {
+      expect(st[1], `${name} style nonce matches`).toBe(scriptNonce);
+    }
+
+    // Inline script MUST compile cleanly via new Function(js)
+    const js = scriptTags[0]![2]!;
+    expect(() => new Function(js), `${name} JS syntax`).not.toThrow();
+
+    // Pure HTML markup MUST have ZERO inline style= and ZERO inline on*= attributes
+    const markupOnly = html
+      .replace(/<script[\s\S]*?<\/script>/gi, "")
+      .replace(/<style[\s\S]*?<\/style>/gi, "");
+    expect(markupOnly, `${name} zero inline style=`).not.toMatch(/\bstyle\s*=/i);
+    expect(markupOnly, `${name} zero inline on*=`).not.toMatch(/\bon[a-z]+\s*=/i);
+
+    // Zero innerHTML / outerHTML / insertAdjacentHTML / document.write / browser storage / JS style injection
+    expect(js, `${name} forbidden DOM sinks`).not.toMatch(
+      /\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/,
+    );
+    expect(js, `${name} forbidden storage`).not.toMatch(/\b(localStorage|sessionStorage|indexedDB)\b/);
+    expect(js, `${name} pagehide listener`).toContain('window.addEventListener("pagehide"');
+
+    // Navigation includes all PM settings pages
+    for (const href of ["/console/#more", "/settings/hosts", "/settings/pools", "/settings/enroll", "/settings/mcpx-clients", "/agent-credentials"]) {
+      if (name === "mcpx-client-ui" && href === "/settings/mcpx-clients") continue;
+      expect(html, `${name} nav link ${href}`).toContain(`href="${href}"`);
+    }
+  }
+
+  const workerSrc = readFileSync(fileURLToPath(new URL("../src/worker.ts", import.meta.url).href), "utf8");
+  expect(workerSrc).not.toContain("cloudflare:workers");
+});
+
+test("oracle: P1-7 hosts-ui renders full telemetry schema, 8 canonical purposes, per-capability self-tests, capability/host config, 4 transports, remote configure, session close, and same-origin QR scan guard", async () => {
+  const origin = "https://pm.security.cab";
+  const html = await renderHostsPage(new Request(`${origin}/settings/hosts`), OWNER, CAN_MANAGE, origin).text();
+  const js = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(html)![1]!;
+
+  // Telemetry panel & all HostTelemetrySnapshot sections
+  expect(js).toContain('"/telemetry"');
+  for (const field of [
+    "telemetry_backend",
+    "uptime_sec",
+    "captured_at",
+    "t.disk.volumes",
+    "t.ram.swap_used_bytes",
+    "t.ram.available_bytes",
+    "t.cpu.big_cores",
+    "t.cpu.small_cores",
+    "t.cpu.big_util_pct",
+    "t.cpu.small_util_pct",
+    "t.cpu.freq_mhz",
+    "t.cpu.big_max_mhz",
+    "t.cpu.small_max_mhz",
+    "t.cpu.load_1m",
+    "t.network.estimated_download_mbps",
+    "t.network.estimated_upload_mbps",
+    "t.network.last_bandwidth_probe_at",
+    "t.network.nics",
+    "n.cidrs",
+    "n.rx_bps",
+    "n.tx_bps",
+    "t.ports",
+    "t.services",
+    "s.disk_read_bps",
+    "s.disk_write_bps",
+    "t.top_cpu",
+    "t.top_memory",
+    "t.top_disk",
+    "t.watched_processes",
+    "w.actual_pname",
+  ]) {
+    expect(js, `telemetry field ${field}`).toContain(field);
+  }
+
+  // All 8 canonical HOST_PURPOSES unioned with h.purposes keys
+  for (const purpose of [
+    "desktop_commander",
+    "opencode",
+    "openchamber",
+    "mcpx_bridge",
+    "builds",
+    "queue_worker",
+    "shell",
+    "relay",
+  ]) {
+    expect(js, `purpose ${purpose}`).toContain(`"${purpose}"`);
+  }
+  expect(js).toContain("Object.keys(h.purposes || {})");
+  expect(js).toContain("{purposes: patch}");
+
+  // Per-capability Self-Test, flags, JSON config editor, and host-level config
+  expect(js).toContain('"/selftest"');
+  expect(js).toContain("{capability: capName}");
+  expect(js).toContain("last_selftest_ok");
+  expect(js).toContain("last_selftest_latency_ms");
+  expect(js).toContain("last_selftest_detail");
+  expect(js).toContain("disallow_extra_capabilities");
+  expect(js).toContain("expected_capabilities");
+
+  // All 4 transports + secret-name fields
+  for (const field of [
+    "cloudflare_tunnel",
+    "tailscale_relay",
+    "ssh_relay",
+    "desktop_commander",
+    "tunnel_id",
+    "access_client_id_secret",
+    "access_client_secret_secret",
+    "bearer_secret",
+    "relay_host_id",
+    "target_address",
+    "auth_secret",
+    "ssh_user",
+    "ssh_host",
+    "ssh_port",
+    "ssh_key_secret",
+    "pinned_host_key",
+    "{transports: nextList}",
+  ]) {
+    expect(js, `transport field ${field}`).toContain(field);
+  }
+
+  // Remote configure/repair + session close with JSON CSRF body "{}"
+  expect(js).toContain('"/configure"');
+  expect(js).toContain("config_patch");
+  expect(js).toContain("transport_kind");
+  expect(js).toContain('"/close"');
+  expect(js).toContain('body:"{}"');
+  expect(js).toContain("watch_pid");
+  expect(js).toContain("watch_pname");
+  expect(js).toContain("watch_status");
+
+  // Execute same-origin QR scan guard directly
+  const qrMatch = /function resolveSafeQrNavigation\(raw\)\{[\s\S]*?\n  \}/.exec(js);
+  expect(qrMatch).not.toBeNull();
+  const resolveSafeQrNavigation = new Function("location", qrMatch![0] + "\nreturn resolveSafeQrNavigation;")({
+    origin,
+  }) as (raw: string) => string | null;
+
+  expect(resolveSafeQrNavigation("https://pm.security.cab/settings/enroll?user_code=ABCD-EFGH")).toBe(
+    "/settings/enroll?user_code=ABCD-EFGH",
+  );
+  expect(resolveSafeQrNavigation("https://pm.security.cab/e/amd-6")).toBe("/e/amd-6");
+  expect(resolveSafeQrNavigation("https://evil.example/e/amd-6")).toBeNull();
+  expect(resolveSafeQrNavigation("//evil.example/e/amd-6")).toBeNull();
+  expect(resolveSafeQrNavigation("javascript:alert(1)")).toBeNull();
+  expect(resolveSafeQrNavigation("https://pm.security.cab/other")).toBeNull();
+});
+
+test("oracle: P1-7 pools-ui fetches /api/hosts alongside /api/pools and exposes create/edit/member add/drain/remove controls", async () => {
+  const origin = "https://pm.security.cab";
+  const html = await renderPoolsPage(new Request(`${origin}/settings/pools`), OWNER, CAN_MANAGE, origin).text();
+  const js = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(html)![1]!;
+
+  for (const id of [
+    'id="pool-name"',
+    'id="pool-desc"',
+    'id="pool-req"',
+    'id="pool-want"',
+    'id="pool-excl"',
+    'id="pool-max-age"',
+    'id="pool-enabled"',
+    'id="pool-auto"',
+    'id="preview-output"',
+  ]) {
+    expect(html, `pools-ui control ${id}`).toContain(id);
+  }
+  expect(js).toContain('api("/api/pools")');
+  expect(js).toContain('api("/api/hosts")');
+  expect(js).toContain('method:"PATCH"');
+  expect(js).toContain("excluded_capabilities");
+  expect(js).toContain("max_session_age_sec");
+  expect(js).toContain('"/members"');
+  expect(js).toContain('"/members/"');
+  expect(js).toContain("drained: !m.drained");
+  expect(js).toContain('"/select-preview"');
+  expect(js).toContain("Add Host");
+  expect(js).toContain("Undrain");
+});
+
+test("oracle: P1-7 & P1-1 enroll-ui exposes 5 device approval overrides, full shortlink fields, real createElementNS QR SVG rendering, and same-origin QR scan validation", async () => {
+  const { encodeQrMatrix } = await import("../src/qr-svg.ts");
+  const origin = "https://pm.security.cab";
+  const html = await renderEnrollPage(
+    new Request(`${origin}/settings/enroll?user_code=ABCD-EFGH`),
+    OWNER,
+    CAN_MANAGE,
+    origin,
+  ).text();
+  const js = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(html)![1]!;
+
+  // Device approval override inputs + shortlink inputs (scopes, ttlSeconds, disallowExtraCapabilities, systemReqs)
+  for (const id of [
+    'id="approve-scope"',
+    'id="approve-ttl"',
+    'max="86400"',
+    'id="approve-caps"',
+    'id="approve-disallow-extra"',
+    'id="approve-pools"',
+    'id="link-scopes"',
+    'id="link-ttl"',
+    'max="604800"',
+    'id="link-disallow-extra"',
+    'id="link-req-arches"',
+    'id="link-req-bins"',
+    'id="link-req-ram"',
+    'id="link-req-disk"',
+    'id="created-link"',
+  ]) {
+    expect(html, `enroll-ui control ${id}`).toContain(id);
+  }
+  expect(js).toContain('createElementNS(SVG_NS, "svg")');
+  expect(js).toContain('createElementNS(SVG_NS, "rect")');
+  expect(js).toContain('createElementNS(SVG_NS, "path")');
+  expect(js).toContain("l.qrMatrix");
+  expect(js).toContain("allowed_arches");
+  expect(js).toContain("required_bins");
+  expect(js).toContain("min_ram_mb");
+  expect(js).toContain("min_disk_gb");
+  expect(js).toContain("disallowExtraCapabilities");
+  expect(js).toContain("ttlSeconds");
+
+  // Execute renderQrSvgNode against a real ISO 18004 QR matrix using a fake SVG DOM recorder!
+  const qrFnMatch = /function renderQrSvgNode\(qrMatrix, labelText\)\{[\s\S]*?\n  \}/.exec(js);
+  expect(qrFnMatch).not.toBeNull();
+  type FakeNode = {
+    ns: string;
+    tag: string;
+    attrs: Record<string, string>;
+    children: FakeNode[];
+    setAttribute(k: string, v: string): void;
+    appendChild(child: FakeNode): void;
+  };
+  const fakeDocument = {
+    createElementNS(ns: string, tag: string): FakeNode {
+      const node: FakeNode = {
+        ns,
+        tag,
+        attrs: {},
+        children: [],
+        setAttribute(k: string, v: string) {
+          this.attrs[k] = v;
+        },
+        appendChild(child: FakeNode) {
+          this.children.push(child);
+        },
+      };
+      return node;
+    },
+  };
+  const renderQrSvgNode = new Function(
+    "SVG_NS",
+    "document",
+    qrFnMatch![0] + "\nreturn renderQrSvgNode;",
+  )("http://www.w3.org/2000/svg", fakeDocument) as (
+    qrMatrix: { size: number; modules: boolean[][] },
+    labelText?: string,
+  ) => FakeNode | null;
+
+  const matrix = encodeQrMatrix("https://pm.security.cab/e/lab-box");
+  const svgNode = renderQrSvgNode(matrix, "lab-box");
+  expect(svgNode).not.toBeNull();
+  expect(svgNode!.ns).toBe("http://www.w3.org/2000/svg");
+  expect(svgNode!.tag).toBe("svg");
+  expect(svgNode!.attrs.viewBox).toBe(`0 0 ${matrix.size + 8} ${matrix.size + 8}`);
+  expect(svgNode!.attrs["shape-rendering"]).toBe("crispEdges");
+  expect(svgNode!.attrs.role).toBe("img");
+  expect(svgNode!.attrs["aria-label"]).toContain("lab-box");
+  expect(svgNode!.children).toHaveLength(2);
+  expect(svgNode!.children[0]!.tag).toBe("rect");
+  expect(svgNode!.children[0]!.attrs.fill).toBe("#fff");
+  expect(svgNode!.children[1]!.tag).toBe("path");
+  const darkCount = matrix.modules.flat().filter(Boolean).length;
+  const pathCmds = svgNode!.children[1]!.attrs.d!.match(/M\d+ \d+h1v1h-1z/g) ?? [];
+  expect(pathCmds.length).toBe(darkCount);
+
+  // Execute resolveScannedQrAction against safe and malicious QR payloads!
+  const scanFnMatch = /function resolveScannedQrAction\(raw\)\{[\s\S]*?\n  \}/.exec(js);
+  expect(scanFnMatch).not.toBeNull();
+  const resolveScannedQrAction = new Function("location", scanFnMatch![0] + "\nreturn resolveScannedQrAction;")({
+    origin,
+  }) as (raw: string) => { kind: string; code?: string; url?: string; error?: string };
+
+  expect(resolveScannedQrAction("ABCD-EFGH")).toEqual({ kind: "code", code: "ABCD-EFGH" });
+  expect(resolveScannedQrAction("https://pm.security.cab/settings/enroll?user_code=wxyz-1234")).toEqual({
+    kind: "code",
+    code: "WXYZ-1234",
+  });
+  expect(resolveScannedQrAction("https://pm.security.cab/e/lab-box")).toEqual({
+    kind: "navigate",
+    url: "/e/lab-box",
+  });
+  expect(resolveScannedQrAction("/e/lab-box")).toEqual({
+    kind: "navigate",
+    url: "/e/lab-box",
+  });
+  for (const untrusted of [
+    "https://evil.example/settings/enroll?user_code=ABCD-EFGH",
+    "https://evil.example/e/lab-box",
+    "//evil.example/e/lab-box",
+    "javascript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "https://pm.security.cab/api/hosts",
+    "https://pm.security.cab/e/",
+    "https://pm.security.cab/e//evil",
+    "https://pm.security.cab/e/%2e%2e/admin",
+    "https://pm.security.cab/e/a/b",
+    "",
+  ]) {
+    expect(resolveScannedQrAction(untrusted).kind, `expected reject: ${untrusted}`).toBe("reject");
+  }
+});
