@@ -651,3 +651,35 @@ test("OIDC MCP grant oracle: mode=mcp allows empty names with tools/scopes, deri
   );
 });
 
+test("canonical authz parity oracle: FLEET_SCOPES matches FLEET_CANONICAL_SCOPES and deriveScopesFromTools covers all 29 MCPX scopes", async () => {
+  const { FLEET_CANONICAL_SCOPES, MCPX_CANONICAL_SCOPES } = await import(
+    "../../../hosted-primitives/src/authz.ts"
+  );
+  const { FLEET_SCOPES } = await import("../src/mcp-tools.ts");
+  const { deriveScopesFromTools } = await import("../src/secrets-door.ts");
+
+  assert.deepEqual([...FLEET_SCOPES], [...FLEET_CANONICAL_SCOPES]);
+
+  const allDerived = new Set(deriveScopesFromTools(["*"]));
+  for (const scope of MCPX_CANONICAL_SCOPES) {
+    assert.equal(allDerived.has(scope), true, `deriveScopesFromTools(['*']) missing ${scope}`);
+  }
+  assert.equal(allDerived.size, MCPX_CANONICAL_SCOPES.length);
+
+  const fleetDerived = new Set(deriveScopesFromTools(["fleet.*"]));
+  assert.deepEqual(fleetDerived, new Set(FLEET_SCOPES));
+
+  // Regression checks for the 12 scopes previously omitted by deriveScopesFromTools.
+  assert.equal(deriveScopesFromTools(["fleet.queue.cancel"]).includes("fleet:queue:admin"), true);
+  assert.equal(deriveScopesFromTools(["fleet.secrets.list"]).includes("fleet:secrets:meta"), true);
+  assert.equal(deriveScopesFromTools(["fleet.bridge.send"]).includes("fleet:bridge"), true);
+  assert.equal(deriveScopesFromTools(["fleet.kv.pipeline"]).includes("fleet:kv"), true);
+  assert.equal(deriveScopesFromTools(["fleet.decisions.feed"]).includes("fleet:decisions"), true);
+  assert.equal(deriveScopesFromTools(["fleet.feed.get"]).includes("fleet:feed"), true);
+  assert.equal(deriveScopesFromTools(["fleet.repo.milestones.create"]).includes("fleet:github:admin"), true);
+  assert.equal(deriveScopesFromTools(["launchpad.catalog.search"]).includes("launchpad:catalog:read"), true);
+  assert.equal(deriveScopesFromTools(["launchpad.app.publish"]).includes("launchpad:write"), true);
+  assert.equal(deriveScopesFromTools(["id.nav"]).includes("id:nav:read"), true);
+  assert.equal(deriveScopesFromTools(["id.record.write"]).includes("id:write"), true);
+  assert.equal(deriveScopesFromTools(["atlas.admin.reindex"]).includes("atlas:admin"), true);
+});

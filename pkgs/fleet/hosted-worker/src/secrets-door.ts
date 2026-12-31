@@ -46,6 +46,7 @@ import type { AuthDeps, CallerContext } from "./auth.ts";
 import { fetchJwksDefault, validateRpToken } from "./jwt.ts";
 import { readJsonBody } from "./body.ts";
 import { FailClosed } from "./errors.ts";
+import { deriveScopesFromToolPatterns } from "../../../hosted-primitives/src/authz.ts";
 
 /** This door's id in service-token route scopes (src/tenancy.ts). */
 export const SECRETS_DOOR_ID = "secrets";
@@ -864,79 +865,11 @@ export function matchesDynamicOidcGrantForMcp(
 
 /**
  * Derive canonical MCPX scopes from granted tool names/patterns when a grant omits
- * explicit `scopes`.
+ * explicit `scopes`. Delegates to the shared canonical AuthZ contract so all 29
+ * MCPX scopes (including all 15 `fleet:*` scopes) stay in parity.
  */
 export function deriveScopesFromTools(tools: readonly string[]): string[] {
-  const scopes = new Set<string>();
-  for (const raw of tools) {
-    const t = raw.trim();
-    if (!t) continue;
-    if (
-      t === "fleet.repo.git.push" ||
-      t === "fleet.repo.commit.create" ||
-      t === "fleet.repo.commits.push" ||
-      t === "fleet.repo.patch.apply" ||
-      t === "fleet.repo.file.put" ||
-      t.startsWith("fleet.repo.branch.") ||
-      t === "fleet.pr.create" ||
-      t === "fleet.pr.update" ||
-      t === "fleet.pr.comment" ||
-      t === "fleet.pr.review"
-    ) {
-      scopes.add("fleet:pr:write");
-    } else if (t === "fleet.pr.merge") {
-      scopes.add("fleet:pr:merge");
-    } else if (t.startsWith("fleet.issue.")) {
-      scopes.add("fleet:issue:write");
-    } else if (t.startsWith("fleet.queue.")) {
-      scopes.add("fleet:queue");
-    } else if (t.startsWith("fleet.test.") || t.startsWith("fleet.workflow.")) {
-      scopes.add("fleet:test");
-    } else if (t === "fleet.secrets.sync") {
-      scopes.add("fleet:secrets:write");
-    } else if (t.startsWith("fleet.oidc.grants.")) {
-      scopes.add("fleet:oidc:admin");
-    } else if (t === "fleet.*" || t === "*") {
-      scopes.add("fleet:read");
-      scopes.add("fleet:pr:write");
-      scopes.add("fleet:issue:write");
-      scopes.add("fleet:queue");
-      scopes.add("fleet:test");
-      scopes.add("fleet:secrets:write");
-      scopes.add("fleet:oidc:admin");
-      if (t === "*") {
-        scopes.add("git:replica:read");
-        scopes.add("atlas:read");
-        scopes.add("cf:read");
-        scopes.add("cf:write");
-        scopes.add("turso:read");
-        scopes.add("turso:write");
-        scopes.add("launchpad:read");
-        scopes.add("id:read");
-      }
-    } else if (t.startsWith("fleet.")) {
-      scopes.add("fleet:read");
-    } else if (t.startsWith("git.replica.")) {
-      scopes.add("git:replica:read");
-    } else if (t.startsWith("atlas.")) {
-      scopes.add("atlas:read");
-    } else if (t.startsWith("cf.")) {
-      scopes.add("cf:read");
-      if (t === "cf.*" || /(create|update|delete|put|set|purge|deploy|write)/i.test(t)) {
-        scopes.add("cf:write");
-      }
-    } else if (t.startsWith("turso.")) {
-      scopes.add("turso:read");
-      if (t === "turso.*" || /(create|update|delete|mint|write|rotate)/i.test(t)) {
-        scopes.add("turso:write");
-      }
-    } else if (t.startsWith("launchpad.")) {
-      scopes.add("launchpad:read");
-    } else if (t.startsWith("id.")) {
-      scopes.add("id:read");
-    }
-  }
-  return [...scopes];
+  return deriveScopesFromToolPatterns(tools);
 }
 
 function capabilityMatchesPattern(pattern: string, target: string): boolean {

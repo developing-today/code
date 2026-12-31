@@ -53,26 +53,14 @@ import {
 import { checkedSessionId, getOwnedSession, sessionRecordJson } from "./sessions.ts";
 import { importStampVerifyKeys } from "./stamp-sig.ts";
 import { flowSyncDepsFrom, parseFlowSyncRequest, runFlowSync } from "./sync.ts";
+import {
+  FLEET_CANONICAL_SCOPES,
+  type FleetCanonicalScope,
+} from "../../../hosted-primitives/src/authz.ts";
 
-export const FLEET_SCOPES = [
-  "fleet:read",
-  "fleet:queue",
-  "fleet:queue:admin",
-  "fleet:test",
-  "fleet:issue:write",
-  "fleet:pr:write",
-  "fleet:pr:merge",
-  "fleet:secrets:meta",
-  "fleet:secrets:write",
-  "fleet:oidc:admin",
-  "fleet:bridge",
-  "fleet:kv",
-  "fleet:decisions",
-  "fleet:feed",
-  "fleet:github:admin",
-] as const;
+export const FLEET_SCOPES = FLEET_CANONICAL_SCOPES;
 
-export type FleetScope = (typeof FLEET_SCOPES)[number];
+export type FleetScope = FleetCanonicalScope;
 
 export interface EffectiveMcpCaller {
   agentId: string;
