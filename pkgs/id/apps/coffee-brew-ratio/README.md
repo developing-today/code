@@ -50,6 +50,7 @@ Plain legacy snapshots (for example `brew 30 15`) are emitted for a single defau
 - **Adapter entrypoints & platform bindings:** `program/main.roc` (`line 10`, [`roc-world/platform.roc`](../../examples/roc-world/platform.roc)) and `web/main.roc` (`line 10`, [`roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)) expose `App.program` (wrapped via `Panel.keep_status` in `core/App.roc:21`); `stdio/main.roc` (`line 10`, [`roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc), [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) exposes `App.stdio_program` (`core/App.roc:28-32`).
 - **Program hooks & capability declarations:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc` hooks `wants = |_model| "{}"` (`lines 35-36`), `layout` (`lines 44-45`), `records` (`lines 57-58`), `snapshot` (`lines 209-210`), and `restore` (`lines 221-222`).
 - **Build scripts & outputs:** `program/build.sh` (`program/coffee-brew-ratio.wasm`), `web/build.sh` (`web/coffee-brew-ratio-web.wasm`, checked via `wasm_size_budget coffee-brew-ratio coffee-brew-ratio-web.wasm`), and `stdio/build.sh` (`stdio/coffee-brew-ratio-stdio`) enforce a zero-argument interface and exit with status `2` on unexpected arguments.
+
 ## `app.toml` Manifest Drift Audit
 
 - **Audit timestamp:** `2026-12-31T07:03:16Z` / `2026-12-31T01:03:16-06:00` (base commit `add19d45c13c16ecfbf74714e78abe1a17db550d`; model: `Gemini` generic runtime name)

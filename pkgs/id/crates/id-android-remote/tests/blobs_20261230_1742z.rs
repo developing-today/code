@@ -20,14 +20,20 @@ fn blob_hash_is_deterministic_and_distinct() {
     assert_eq!(h1, h2);
     assert_ne!(h1, h3);
     assert!(!h1.is_empty());
-    assert!(h1.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    assert!(
+        h1.chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    );
 }
 
 #[test]
 fn blob_put_frame_accepts_min_and_max_payloads_with_matching_hash_and_base64() -> TestResult {
     let single = [0x42u8];
     let frame_min = blob_put_frame(&single)?;
-    assert_eq!(frame_min.get("type").and_then(serde_json::Value::as_str), Some("blob_put"));
+    assert_eq!(
+        frame_min.get("type").and_then(serde_json::Value::as_str),
+        Some("blob_put")
+    );
     assert_eq!(
         frame_min.get("hash").and_then(serde_json::Value::as_str),
         Some(blob_hash(&single).as_str())
@@ -72,8 +78,14 @@ fn blob_receipt_parses_valid_reply_and_rejects_malformed_frames() -> TestResult 
     );
 
     let serialized = serde_json::to_value(&rcpt)?;
-    assert_eq!(serialized.get("hash").and_then(serde_json::Value::as_str), Some("0123456789abcdef"));
-    assert_eq!(serialized.get("size").and_then(serde_json::Value::as_u64), Some(128));
+    assert_eq!(
+        serialized.get("hash").and_then(serde_json::Value::as_str),
+        Some("0123456789abcdef")
+    );
+    assert_eq!(
+        serialized.get("size").and_then(serde_json::Value::as_u64),
+        Some(128)
+    );
 
     // Wrong frame type.
     assert!(blob_receipt(&json!({"type": "blob_put", "hash": "abc", "size": 1})).is_err());

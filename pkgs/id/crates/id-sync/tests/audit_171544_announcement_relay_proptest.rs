@@ -7,9 +7,7 @@
 //!
 //! Refs #10706, #4406.
 
-use id_sync::announcement_relay::{
-    DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome,
-};
+use id_sync::announcement_relay::{DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome};
 use proptest::prelude::*;
 
 fn sink_outcome_strategy() -> impl Strategy<Value = SinkOutcome> {

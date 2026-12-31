@@ -31,7 +31,10 @@ quota = 25
     assert_eq!(decl.quota, 25);
     assert!(decl.kinds.contains(&ObjectKind::new(PAGE_KIND)?));
     assert!(decl.kinds.contains(&ObjectKind::new(LINK_KIND)?));
-    assert_eq!(decl.rights, CreationRights::OBJECTS.union(CreationRights::LINKS));
+    assert_eq!(
+        decl.rights,
+        CreationRights::OBJECTS.union(CreationRights::LINKS)
+    );
 
     let grant = decl.grant(9_999, 42);
     assert_eq!(grant.holder, CURATOR_HOLDER);

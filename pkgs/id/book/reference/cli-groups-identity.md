@@ -1606,6 +1606,7 @@ The subscriptions file is JSON. Each action is one of `allow`, `warn`, `collapse
   }
 }
 ```
+
 ## Canonical living specifications and CI
 
 - **Groups & identity CLI sources:** [`cli/groups.rs`](../../crates/id-cli/src/cli/groups.rs) (7 `GroupCommand` variants), [`cli/claim.rs`](../../crates/id-cli/src/cli/claim.rs) (6 `ClaimCommand` variants), [`cli/doc.rs`](../../crates/id-cli/src/cli/doc.rs) (5 `DocCommand` variants), [`cli/talk.rs`](../../crates/id-cli/src/cli/talk.rs), [`cli/writer_sets.rs`](../../crates/id-cli/src/cli/writer_sets.rs), [`cli/hosted.rs`](../../crates/id-cli/src/cli/hosted.rs), [`cli/login.rs`](../../crates/id-cli/src/cli/login.rs), [`cli/setup.rs`](../../crates/id-cli/src/cli/setup.rs), [`cli/petname.rs`](../../crates/id-cli/src/cli/petname.rs), and [`cli/moderation.rs`](../../crates/id-cli/src/cli/moderation.rs).

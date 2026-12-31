@@ -1496,7 +1496,10 @@ mod tests {
             verdict: ReviewVerdict::Executed,
         };
         let mut val = serde_json::to_value(&line).unwrap();
-        assert_eq!(serde_json::from_value::<ReviewLine>(val.clone()).unwrap(), line);
+        assert_eq!(
+            serde_json::from_value::<ReviewLine>(val.clone()).unwrap(),
+            line
+        );
         val.as_object_mut()
             .unwrap()
             .insert("extra_field".to_owned(), json!(true));

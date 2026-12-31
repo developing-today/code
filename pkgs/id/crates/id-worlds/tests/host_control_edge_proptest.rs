@@ -44,17 +44,31 @@ fn control_request_strategy() -> impl Strategy<Value = ControlRequest> {
             .prop_map(|(world, wake)| ControlRequest::SetWake { world, wake }),
         (ident_strategy(), prop::option::of(any::<u64>()))
             .prop_map(|(world, bytes)| ControlRequest::SetDiskLimit { world, bytes }),
-        (ident_strategy(), ident_strategy())
-            .prop_map(|(world, jurisdiction)| ControlRequest::BindJurisdiction { world, jurisdiction }),
-        (ident_strategy(), ident_strategy(), ident_strategy())
-            .prop_map(|(world, region, shard)| ControlRequest::BindRegion { world, region, shard }),
-        prop::option::of(ident_strategy())
-            .prop_map(|world| ControlRequest::Snapshots { world }),
-        (ident_strategy(), prop::option::of(any::<u64>()), prop::option::of(any::<u64>()))
-            .prop_map(|(name, writer_entries, writer_sequence)| ControlRequest::ReplicaStatus {
-                name,
-                writer_entries,
-                writer_sequence,
+        (ident_strategy(), ident_strategy()).prop_map(|(world, jurisdiction)| {
+            ControlRequest::BindJurisdiction {
+                world,
+                jurisdiction,
+            }
+        }),
+        (ident_strategy(), ident_strategy(), ident_strategy()).prop_map(
+            |(world, region, shard)| ControlRequest::BindRegion {
+                world,
+                region,
+                shard
+            }
+        ),
+        prop::option::of(ident_strategy()).prop_map(|world| ControlRequest::Snapshots { world }),
+        (
+            ident_strategy(),
+            prop::option::of(any::<u64>()),
+            prop::option::of(any::<u64>())
+        )
+            .prop_map(|(name, writer_entries, writer_sequence)| {
+                ControlRequest::ReplicaStatus {
+                    name,
+                    writer_entries,
+                    writer_sequence,
+                }
             }),
         ident_strategy().prop_map(|name| ControlRequest::ReplicaRemove { name }),
     ]

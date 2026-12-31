@@ -198,5 +198,9 @@ fn fileop_outcomes_and_error_display_contracts() {
         FileOpError::SameName.to_string(),
         "new name must differ from the current name"
     );
-    assert!(FileOpError::NotFound("x".to_owned()).to_string().contains("file not found"));
+    assert!(
+        FileOpError::NotFound("x".to_owned())
+            .to_string()
+            .contains("file not found")
+    );
 }

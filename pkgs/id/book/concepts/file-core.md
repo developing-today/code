@@ -73,6 +73,7 @@ The archive namespace is reserved at the writer, and the reservation test is exa
 `crates/id-store/src/tiered_blobs.rs` (`TieredBlobs`, `ObjectTier`, `WritePolicy::WriteThrough`, `WritePolicy::WriteBack`, `TierStats`; IDEA-0494, #22834 / #32053) layers an S3-compatible object store (tier 2) behind the local blob backend (tier 1) using content-hash-only keys (`tier2_key`), verifying every tier-2 read against its hash before promoting it locally.
 
 Because namespaces share one content-addressed blob store, [`crates/id-store/src/shared_blob_reachability.rs`](../../crates/id-store/src/shared_blob_reachability.rs) (`ReachabilityLedger`, `SweepPlan::Incomplete`, `MIN_GRACE_SECS = 86_400`, rejecting shorter grace windows with `ReachabilityError::GraceTooShort`; IDEA-0499, #22834 / #32053) plans garbage collection across all participating namespaces: nothing is collected while any namespace report is missing, reports never move a namespace's journal head backwards, unreachable blobs wait out at least `MIN_GRACE_SECS`, and actual deletion stays fenced through [`crates/id-store/src/gc.rs`](../../crates/id-store/src/gc.rs).
+
 ## Canonical living specifications and CI
 
 - **Core file & tag implementation:** [`fileops.rs`](../../crates/id-sync/src/fileops.rs) (facade [`src/fileops.rs`](../../src/fileops.rs)), [`tags.rs`](../../crates/id-store/src/tags.rs) (`META_DIR = ".iroh-meta"`, `REGISTRY_FILE = "registry.json"`, `REGISTRY_VERSION = 1`), and [`tiered_blobs.rs`](../../crates/id-store/src/tiered_blobs.rs).

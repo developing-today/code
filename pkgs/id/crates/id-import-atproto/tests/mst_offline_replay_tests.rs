@@ -159,8 +159,14 @@ fn offline_replay_mixed_layer_node_and_inverted_subtree_layer_fail_closed() {
     );
     let blocks = builder.blocks;
     let get = |cid: Cid| blocks.get(&cid).map(Vec::as_slice);
-    assert!(matches!(collect_records(&get, mixed_root), Err(Error::Mst(_))));
-    assert!(matches!(lookup(&get, mixed_root, &ordered[0]), Err(Error::Mst(_))));
+    assert!(matches!(
+        collect_records(&get, mixed_root),
+        Err(Error::Mst(_))
+    ));
+    assert!(matches!(
+        lookup(&get, mixed_root, &ordered[0]),
+        Err(Error::Mst(_))
+    ));
 
     // Subtree at same depth as parent (depth 1 under depth 1) must fail closed.
     let mut d1_keys = find_keys_at_depth("inv_", 1, 2);
@@ -173,8 +179,14 @@ fn offline_replay_mixed_layer_node_and_inverted_subtree_layer_fail_closed() {
     );
     let inv_blocks = inv_builder.blocks;
     let get_inv = |cid: Cid| inv_blocks.get(&cid).map(Vec::as_slice);
-    assert!(matches!(collect_records(&get_inv, parent), Err(Error::Mst(_))));
-    assert!(matches!(lookup(&get_inv, parent, &d1_keys[0]), Err(Error::Mst(_))));
+    assert!(matches!(
+        collect_records(&get_inv, parent),
+        Err(Error::Mst(_))
+    ));
+    assert!(matches!(
+        lookup(&get_inv, parent, &d1_keys[0]),
+        Err(Error::Mst(_))
+    ));
 }
 
 #[test]
@@ -200,7 +212,10 @@ fn offline_replay_prefix_overflow_negative_prefix_and_invalid_utf8_key_fail_clos
     // Prefix length 1 on the very first entry (prev_key.len() == 0) overflows.
     let (r_over, b_over) = make_single_entry_node(1, b"abc".to_vec());
     let g_over = |cid: Cid| b_over.get(&cid).map(Vec::as_slice);
-    assert!(matches!(collect_records(&g_over, r_over), Err(Error::Mst(_))));
+    assert!(matches!(
+        collect_records(&g_over, r_over),
+        Err(Error::Mst(_))
+    ));
     assert!(matches!(lookup(&g_over, r_over, "abc"), Err(Error::Mst(_))));
 
     // Negative prefix length fails closed.
@@ -212,7 +227,10 @@ fn offline_replay_prefix_overflow_negative_prefix_and_invalid_utf8_key_fail_clos
     // Non-UTF-8 key bytes fail closed.
     let (r_utf8, b_utf8) = make_single_entry_node(0, vec![0xFF, 0xFE]);
     let g_utf8 = |cid: Cid| b_utf8.get(&cid).map(Vec::as_slice);
-    assert!(matches!(collect_records(&g_utf8, r_utf8), Err(Error::Mst(_))));
+    assert!(matches!(
+        collect_records(&g_utf8, r_utf8),
+        Err(Error::Mst(_))
+    ));
     assert!(matches!(lookup(&g_utf8, r_utf8, "a"), Err(Error::Mst(_))));
 }
 
@@ -229,8 +247,14 @@ fn offline_replay_duplicate_and_cross_subtree_out_of_order_keys() {
     );
     let dup_blocks = dup_builder.blocks;
     let get_dup = |cid: Cid| dup_blocks.get(&cid).map(Vec::as_slice);
-    assert!(matches!(collect_records(&get_dup, dup_root), Err(Error::Mst(_))));
-    assert!(matches!(lookup(&get_dup, dup_root, &k0), Err(Error::Mst(_))));
+    assert!(matches!(
+        collect_records(&get_dup, dup_root),
+        Err(Error::Mst(_))
+    ));
+    assert!(matches!(
+        lookup(&get_dup, dup_root, &k0),
+        Err(Error::Mst(_))
+    ));
 
     // Cross-subtree violation: a depth-0 key greater than the depth-1 root key
     // is placed illegally into the root's LEFT subtree.
@@ -239,17 +263,14 @@ fn offline_replay_duplicate_and_cross_subtree_out_of_order_keys() {
     assert!(misplaced_child_key > root_key);
 
     let mut bad_builder = TestBuilder::new();
-    let bad_left = bad_builder.node(
-        None,
-        &[(misplaced_child_key, Cid::for_bytes(b"bad"), None)],
-    );
-    let bad_root = bad_builder.node(
-        Some(bad_left),
-        &[(root_key, Cid::for_bytes(b"ok"), None)],
-    );
+    let bad_left = bad_builder.node(None, &[(misplaced_child_key, Cid::for_bytes(b"bad"), None)]);
+    let bad_root = bad_builder.node(Some(bad_left), &[(root_key, Cid::for_bytes(b"ok"), None)]);
     let bad_blocks = bad_builder.blocks;
     let get_bad = |cid: Cid| bad_blocks.get(&cid).map(Vec::as_slice);
-    assert!(matches!(collect_records(&get_bad, bad_root), Err(Error::Mst(_))));
+    assert!(matches!(
+        collect_records(&get_bad, bad_root),
+        Err(Error::Mst(_))
+    ));
 }
 
 #[test]
@@ -288,15 +309,27 @@ fn offline_replay_incomplete_proof_and_corrupted_cbor_block_fail_closed() {
     incomplete.remove(&child_cid);
     let get_inc = |cid: Cid| incomplete.get(&cid).map(Vec::as_slice);
     assert!(lookup(&get_inc, root_cid, &root_key).unwrap().is_some());
-    assert!(matches!(lookup(&get_inc, root_cid, &child_key), Err(Error::Mst(_))));
-    assert!(matches!(collect_records(&get_inc, root_cid), Err(Error::Mst(_))));
+    assert!(matches!(
+        lookup(&get_inc, root_cid, &child_key),
+        Err(Error::Mst(_))
+    ));
+    assert!(matches!(
+        collect_records(&get_inc, root_cid),
+        Err(Error::Mst(_))
+    ));
 
     // Replace child block with truncated/invalid DAG-CBOR bytes.
     let mut corrupt = builder.blocks;
     corrupt.insert(child_cid, vec![0xBF, 0x61, 0x65]);
     let get_corrupt = |cid: Cid| corrupt.get(&cid).map(Vec::as_slice);
-    assert!(matches!(lookup(&get_corrupt, root_cid, &child_key), Err(Error::Mst(_))));
-    assert!(matches!(collect_records(&get_corrupt, root_cid), Err(Error::Mst(_))));
+    assert!(matches!(
+        lookup(&get_corrupt, root_cid, &child_key),
+        Err(Error::Mst(_))
+    ));
+    assert!(matches!(
+        collect_records(&get_corrupt, root_cid),
+        Err(Error::Mst(_))
+    ));
 }
 
 #[test]

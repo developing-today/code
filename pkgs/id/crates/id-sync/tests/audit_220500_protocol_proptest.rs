@@ -6,8 +6,8 @@
 //! `WireTag::from_strs`, `MetaResponse::error_message`, and protocol constants.
 
 use id_sync::protocol::{
-    MAX_META_STREAMS_PER_CONNECTION, MAX_REQUEST_BYTES, META_ALPN, META_PROTOCOL_DOMAIN,
-    MatchKind, MetaRequest, MetaResponse, WireTag, decode_meta_exact, match_kind,
+    MAX_META_STREAMS_PER_CONNECTION, MAX_REQUEST_BYTES, META_ALPN, META_PROTOCOL_DOMAIN, MatchKind,
+    MetaRequest, MetaResponse, WireTag, decode_meta_exact, match_kind,
 };
 use iroh_blobs::Hash;
 use proptest::prelude::*;

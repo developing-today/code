@@ -50,7 +50,13 @@ fn world_name_strategy() -> impl Strategy<Value = String> {
 }
 
 fn valid_socket_v4() -> impl Strategy<Value = SocketAddrV4> {
-    (1u8..=254u8, any::<u8>(), any::<u8>(), 1u8..=254u8, 1u16..=u16::MAX)
+    (
+        1u8..=254u8,
+        any::<u8>(),
+        any::<u8>(),
+        1u8..=254u8,
+        1u16..=u16::MAX,
+    )
         .prop_map(|(a, b, c, d, port)| SocketAddrV4::new(Ipv4Addr::new(a, b, c, d), port))
 }
 

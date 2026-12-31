@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use id_grants::{
     AccessRequest, ClassLevel, Decision, Delegation, DiscoveryMode, Duration, Grant, GrantId,
-    GrantSet, GrantSetSnapshot, Operation, PublishRequest, Publications, Requester,
+    GrantSet, GrantSetSnapshot, Operation, Publications, PublishRequest, Requester,
     SNAPSHOT_FORMAT, Scope, ShareId, Subject, UNLISTED_LABEL, UNPUBLISH_NOTICE,
 };
 
@@ -97,7 +97,10 @@ fn discovery_defaults_and_publication_lifecycle_enforce_unpublish_and_listing() 
         description: String::from("Unlisted reference"),
         now: 100,
     };
-    assert!(pubs.publish(&mut grants, share_unlisted.clone(), req_unlisted).is_ok());
+    assert!(
+        pubs.publish(&mut grants, share_unlisted.clone(), req_unlisted)
+            .is_ok()
+    );
 
     let listing = pubs.listing(&grants, 200);
     assert_eq!(listing.len(), 1);

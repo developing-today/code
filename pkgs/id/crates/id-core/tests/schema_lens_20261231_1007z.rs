@@ -12,8 +12,14 @@ use serde_json::json;
 #[test]
 fn rename_lens_validates_declarations_hashes_and_round_trips() {
     assert_eq!(RenameLens::new("", "b"), Err(RenameError::InvalidField));
-    assert_eq!(RenameLens::new("a", "b\x07"), Err(RenameError::InvalidField));
-    assert_eq!(RenameLens::new("same", "same"), Err(RenameError::IdenticalFields));
+    assert_eq!(
+        RenameLens::new("a", "b\x07"),
+        Err(RenameError::InvalidField)
+    );
+    assert_eq!(
+        RenameLens::new("same", "same"),
+        Err(RenameError::IdenticalFields)
+    );
 
     let forward = RenameLens::new("title", "headline");
     let swapped = RenameLens::new("headline", "title");
@@ -35,8 +41,14 @@ fn rename_lens_validates_declarations_hashes_and_round_trips() {
         }
 
         // Refusals: non-object, missing source, and destination collision.
-        assert_eq!(forward.project(&json!([1, 2])), Err(RenameError::NotAnObject));
-        assert_eq!(forward.project(&json!({"other": 1})), Err(RenameError::MissingSource));
+        assert_eq!(
+            forward.project(&json!([1, 2])),
+            Err(RenameError::NotAnObject)
+        );
+        assert_eq!(
+            forward.project(&json!({"other": 1})),
+            Err(RenameError::MissingSource)
+        );
         assert_eq!(
             forward.project(&json!({"title": "a", "headline": "b"})),
             Err(RenameError::DestinationExists)
@@ -62,7 +74,10 @@ fn wrap_lens_domain_separates_hash_and_rejects_extra_wrapper_fields() {
 
         let input = json!({"body": "payload", "id": 7});
         let wrapped = wrap.project(&input);
-        assert_eq!(wrapped, Ok(json!({"envelope": {"body": "payload"}, "id": 7})));
+        assert_eq!(
+            wrapped,
+            Ok(json!({"envelope": {"body": "payload"}, "id": 7}))
+        );
 
         if let Ok(wrapped) = wrapped {
             assert_eq!(wrap.reverse(&wrapped), Ok(input));
@@ -82,7 +97,10 @@ fn wrap_lens_domain_separates_hash_and_rejects_extra_wrapper_fields() {
 
 #[test]
 fn rename_chain_applies_in_order_reverses_and_reports_forward_step_index() {
-    assert_eq!(RenameChain::new(Vec::new()), Err(RenameChainError::InvalidLength));
+    assert_eq!(
+        RenameChain::new(Vec::new()),
+        Err(RenameChainError::InvalidLength)
+    );
 
     let s0 = RenameLens::new("a", "b");
     let s1 = RenameLens::new("b", "c");
@@ -119,7 +137,10 @@ fn rename_chain_applies_in_order_reverses_and_reports_forward_step_index() {
 
 #[test]
 fn schema_plan_wire_json_round_trips_and_rejects_invalid_declarations() {
-    assert_eq!(SchemaPlan::new(Vec::new()), Err(SchemaPlanError::InvalidLength));
+    assert_eq!(
+        SchemaPlan::new(Vec::new()),
+        Err(SchemaPlanError::InvalidLength)
+    );
 
     let s0 = RenameLens::new("old_name", "name");
     let s1 = WrapLens::new("name", "meta");

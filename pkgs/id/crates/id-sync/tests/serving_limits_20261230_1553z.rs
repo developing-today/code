@@ -24,7 +24,10 @@ fn admitted<T>(result: Result<T, ServingRefusal>) -> Result<T, Box<dyn std::erro
 #[test]
 fn share_and_owner_limits_validate_and_clamp_to_platform_ceilings() -> TestResult {
     let defaults = ShareServingLimits::v1_defaults();
-    assert_eq!(defaults.max_objects_per_fetch, DEFAULT_MAX_OBJECTS_PER_FETCH);
+    assert_eq!(
+        defaults.max_objects_per_fetch,
+        DEFAULT_MAX_OBJECTS_PER_FETCH
+    );
     assert_eq!(defaults.max_bytes_per_fetch, DEFAULT_MAX_BYTES_PER_FETCH);
     assert_eq!(
         defaults.max_requests_per_minute,
@@ -168,12 +171,18 @@ fn rate_limiter_window_rollover_pruning_and_headroom() -> TestResult {
     };
     let mut rl = RateLimiter::new();
     assert_eq!(rl.tracked_windows(), 0);
-    assert_eq!(rl.remaining_requests("share-a", "reader-1", &limits, 1_000), 2);
+    assert_eq!(
+        rl.remaining_requests("share-a", "reader-1", &limits, 1_000),
+        2
+    );
 
     admitted(rl.check("share-a", "reader-1", &limits, 1_000))?;
     admitted(rl.check("share-a", "reader-1", &limits, 2_000))?;
     assert_eq!(rl.tracked_windows(), 1);
-    assert_eq!(rl.remaining_requests("share-a", "reader-1", &limits, 2_000), 0);
+    assert_eq!(
+        rl.remaining_requests("share-a", "reader-1", &limits, 2_000),
+        0
+    );
 
     let refused = rl.check("share-a", "reader-1", &limits, 11_000);
     assert_eq!(
@@ -189,7 +198,10 @@ fn rate_limiter_window_rollover_pruning_and_headroom() -> TestResult {
     }
 
     // Window rolls over at start_ms + RATE_WINDOW_MS = 61_000.
-    assert_eq!(rl.remaining_requests("share-a", "reader-1", &limits, 61_000), 2);
+    assert_eq!(
+        rl.remaining_requests("share-a", "reader-1", &limits, 61_000),
+        2
+    );
     rl.prune(61_000);
     assert_eq!(rl.tracked_windows(), 0);
     admitted(rl.check("share-a", "reader-1", &limits, 61_000))?;
@@ -228,26 +240,40 @@ fn serving_gate_aggregate_refusal_preserves_rate_window_and_tracks_concurrency()
 
     // First fetch consumes 2 objects and 150 bytes and 1 rate slot.
     let page = admitted(gate.serve_fetch(
-        "owner-1", "share-1", "r1", &[100, 50], 0, &share_limits, 1_000,
+        "owner-1",
+        "share-1",
+        "r1",
+        &[100, 50],
+        0,
+        &share_limits,
+        1_000,
     ))?;
     assert_eq!(page.objects, 2);
     assert_eq!(page.bytes, 150);
     assert_eq!(gate.owner_remaining_budget("owner-1", 1_000), (1, 50));
-    assert_eq!(gate.remaining_requests("share-1", "r1", &share_limits, 1_000), 1);
+    assert_eq!(
+        gate.remaining_requests("share-1", "r1", &share_limits, 1_000),
+        1
+    );
 
     // Second fetch would exceed owner byte budget (150 + 60 > 200).
     // Refusal must NOT consume the reader's remaining rate slot!
     let agg_err = gate.serve_fetch("owner-1", "share-1", "r1", &[60], 0, &share_limits, 2_000);
     assert_eq!(agg_err, Err(ServingRefusal::OwnerAggregateExceeded));
-    assert_eq!(gate.remaining_requests("share-1", "r1", &share_limits, 2_000), 1);
+    assert_eq!(
+        gate.remaining_requests("share-1", "r1", &share_limits, 2_000),
+        1
+    );
 
     // A smaller fetch (1 object, 40 bytes) still fits in both owner budget and rate window.
-    let small = admitted(gate.serve_fetch(
-        "owner-1", "share-1", "r1", &[40], 0, &share_limits, 2_500,
-    ))?;
+    let small =
+        admitted(gate.serve_fetch("owner-1", "share-1", "r1", &[40], 0, &share_limits, 2_500))?;
     assert_eq!(small.bytes, 40);
     assert_eq!(gate.owner_remaining_budget("owner-1", 2_500), (0, 10));
-    assert_eq!(gate.remaining_requests("share-1", "r1", &share_limits, 2_500), 0);
+    assert_eq!(
+        gate.remaining_requests("share-1", "r1", &share_limits, 2_500),
+        0
+    );
 
     // Pruning after window expiry keeps owner window while fetch is in flight, then drops it once ended.
     gate.prune(15_000);
@@ -286,7 +312,10 @@ fn owner_aggregate_tracker_end_fetch_underflow_is_noop_and_serde_roundtrips() ->
         ServingRefusal::OwnerConcurrencyExceeded.name(),
         "owner_concurrency_exceeded"
     );
-    assert_eq!(ServingRefusal::OwnerAggregateExceeded.retry_after_ms(), None);
+    assert_eq!(
+        ServingRefusal::OwnerAggregateExceeded.retry_after_ms(),
+        None
+    );
 
     let page = FetchPage {
         start: 0,

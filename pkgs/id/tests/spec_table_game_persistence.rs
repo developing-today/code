@@ -39,7 +39,15 @@ fn instance_persistence_policy_tier_and_lease_domain_table() {
     assert_eq!(auto.validate(), Ok(()));
     assert_eq!(pin.validate(), Ok(()));
 
-    let rows: &[(&InstancePersistencePolicy, &str, u8, bool, bool, Option<LeaseDomain>, LeaseDomain)] = &[
+    let rows: &[(
+        &InstancePersistencePolicy,
+        &str,
+        u8,
+        bool,
+        bool,
+        Option<LeaseDomain>,
+        LeaseDomain,
+    )] = &[
         (
             &eph,
             "ephemeral",

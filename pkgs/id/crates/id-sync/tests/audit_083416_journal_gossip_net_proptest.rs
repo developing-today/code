@@ -31,7 +31,9 @@ fn make_fence(j: JournalId, seq: u64) -> GossipRecord {
     GossipRecord::Fence(WriterKeyFence {
         journal_id: j,
         scope_digest: [9u8; 32],
-        fenced_writer_key: SigningKey::from_bytes(&[1u8; 32]).verifying_key().to_bytes(),
+        fenced_writer_key: SigningKey::from_bytes(&[1u8; 32])
+            .verifying_key()
+            .to_bytes(),
         fenced_after_seq: seq,
     })
 }

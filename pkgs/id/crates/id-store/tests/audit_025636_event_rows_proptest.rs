@@ -173,7 +173,9 @@ impl EventWriteTransaction for MockTxn {
             guard.commits += 1;
         }
         if self.fail_commit {
-            return Err(StoreError::Storage(redb::StorageError::Corrupted("injected commit failure".to_owned())));
+            return Err(StoreError::Storage(redb::StorageError::Corrupted(
+                "injected commit failure".to_owned(),
+            )));
         }
         Ok(())
     }
@@ -183,7 +185,9 @@ impl EventWriteTransaction for MockTxn {
             guard.aborts += 1;
         }
         if self.fail_abort {
-            return Err(StoreError::Storage(redb::StorageError::Corrupted("injected abort failure".to_owned())));
+            return Err(StoreError::Storage(redb::StorageError::Corrupted(
+                "injected abort failure".to_owned(),
+            )));
         }
         Ok(())
     }

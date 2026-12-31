@@ -190,7 +190,10 @@ fn evaluate_host_client_user_denial_and_prefer_fallback() {
         user_denied: &empty_denied,
         release_digest: "sha256:r1",
     };
-    let res = evaluate_requirements(&doc(CapExpr::atom("records.read"), Vec::new()), &ctx_client_missing);
+    let res = evaluate_requirements(
+        &doc(CapExpr::atom("records.read"), Vec::new()),
+        &ctx_client_missing,
+    );
     assert!(matches!(
         res,
         EvalOutcome::Unsatisfied {
@@ -209,7 +212,10 @@ fn evaluate_host_client_user_denial_and_prefer_fallback() {
         user_denied: &empty_denied,
         release_digest: "sha256:r1",
     };
-    let res = evaluate_requirements(&doc(CapExpr::atom("records.read"), Vec::new()), &ctx_host_missing);
+    let res = evaluate_requirements(
+        &doc(CapExpr::atom("records.read"), Vec::new()),
+        &ctx_host_missing,
+    );
     assert!(matches!(
         res,
         EvalOutcome::Unsatisfied {
@@ -229,7 +235,8 @@ fn evaluate_host_client_user_denial_and_prefer_fallback() {
         user_denied: &user_denied,
         release_digest: "sha256:r1",
     };
-    let denied_direct = evaluate_requirements(&doc(CapExpr::atom("records.read"), Vec::new()), &ctx_denied);
+    let denied_direct =
+        evaluate_requirements(&doc(CapExpr::atom("records.read"), Vec::new()), &ctx_denied);
     assert!(matches!(
         denied_direct,
         EvalOutcome::Unsatisfied {
@@ -241,10 +248,7 @@ fn evaluate_host_client_user_denial_and_prefer_fallback() {
     ));
 
     let prefer_doc = doc(
-        CapExpr::Prefer(vec![
-            CapExpr::atom("records.read"),
-            CapExpr::atom("RocCap"),
-        ]),
+        CapExpr::Prefer(vec![CapExpr::atom("records.read"), CapExpr::atom("RocCap")]),
         Vec::new(),
     );
     match evaluate_requirements(&prefer_doc, &ctx_denied) {
@@ -311,7 +315,10 @@ fn optional_clause_degradation_and_deterministic_agreement_digest() {
             assert_eq!(opt1[0].id, "read-history");
             assert!(!opt1[0].granted);
             assert!(opt1[0].shortfall.is_some());
-            assert_eq!(opt1[0].degrade_note.as_deref(), Some("History view disabled"));
+            assert_eq!(
+                opt1[0].degrade_note.as_deref(),
+                Some("History view disabled")
+            );
             assert_eq!(d1, d2);
             assert_ne!(d1, d3);
         }

@@ -5,9 +5,7 @@
 use std::time::Duration;
 
 use id_core::sync_method::SyncMethod;
-use id_sync::log_sync::{
-    Outcome, SESSION_DEADLINE, SYNC_ALPN, SYNC_ALPN_V2, SyncError, Tally,
-};
+use id_sync::log_sync::{Outcome, SESSION_DEADLINE, SYNC_ALPN, SYNC_ALPN_V2, SyncError, Tally};
 use p2panda_sync::protocols::LogSyncMetrics;
 use proptest::prelude::*;
 

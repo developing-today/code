@@ -55,12 +55,8 @@ fn resume_backoff_schedule_is_strictly_increasing() {
 #[tokio::test(start_paused = true)]
 async fn resume_with_backoff_empty_schedule_fails_immediately() {
     let mut attempts = Vec::new();
-    let res: std::result::Result<&str, ResumeExhausted> = resume_with_backoff(
-        &[],
-        |n| attempts.push(n),
-        |_n| async { Ok("unreachable") },
-    )
-    .await;
+    let res: std::result::Result<&str, ResumeExhausted> =
+        resume_with_backoff(&[], |n| attempts.push(n), |_n| async { Ok("unreachable") }).await;
 
     assert!(attempts.is_empty());
     assert_eq!(

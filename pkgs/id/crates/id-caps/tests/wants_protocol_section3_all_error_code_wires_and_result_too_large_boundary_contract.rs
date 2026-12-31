@@ -5,9 +5,7 @@
 //!
 //! Refs #31813
 
-use id_caps::world_caps::{
-    CapError, MAX_EVENT_BYTES, result_event, subscription_refused_event,
-};
+use id_caps::world_caps::{CapError, MAX_EVENT_BYTES, result_event, subscription_refused_event};
 use serde_json::{Value, json};
 
 #[test]
@@ -39,7 +37,8 @@ fn all_seven_base_error_constructors_omit_reason_and_emit_stable_codes()
         );
         assert!(res_json.get("reason").is_none());
 
-        let sub_json: Value = serde_json::from_str(&subscription_refused_event("time.tick:1000", &err))?;
+        let sub_json: Value =
+            serde_json::from_str(&subscription_refused_event("time.tick:1000", &err))?;
         assert_eq!(
             sub_json,
             json!({
@@ -59,11 +58,31 @@ fn all_seven_base_error_constructors_omit_reason_and_emit_stable_codes()
 fn custom_with_and_standardized_advisory_constructors_match_section3_table()
 -> Result<(), serde_json::Error> {
     let with_cases = [
-        (CapError::denied_with("custom_denied"), "cap_denied", "custom_denied"),
-        (CapError::unknown_with("custom_unknown"), "unknown_cap", "custom_unknown"),
-        (CapError::bad_args_with("custom_bad_args"), "bad_args", "custom_bad_args"),
-        (CapError::failed_with("custom_failed"), "failed", "custom_failed"),
-        (CapError::actor_denied_with("restarted"), "actor_denied", "restarted"),
+        (
+            CapError::denied_with("custom_denied"),
+            "cap_denied",
+            "custom_denied",
+        ),
+        (
+            CapError::unknown_with("custom_unknown"),
+            "unknown_cap",
+            "custom_unknown",
+        ),
+        (
+            CapError::bad_args_with("custom_bad_args"),
+            "bad_args",
+            "custom_bad_args",
+        ),
+        (
+            CapError::failed_with("custom_failed"),
+            "failed",
+            "custom_failed",
+        ),
+        (
+            CapError::actor_denied_with("restarted"),
+            "actor_denied",
+            "restarted",
+        ),
         (
             CapError::outside_ceiling_with("custom_ceiling"),
             "outside_ceiling",
@@ -83,7 +102,11 @@ fn custom_with_and_standardized_advisory_constructors_match_section3_table()
             "device_lacks_affordance",
         ),
         (CapError::asr_unavailable(), "failed", "asr_unavailable"),
-        (CapError::consent_required(), "cap_denied", "consent_required"),
+        (
+            CapError::consent_required(),
+            "cap_denied",
+            "consent_required",
+        ),
         (
             CapError::isolation_boundary_violation(),
             "cap_denied",

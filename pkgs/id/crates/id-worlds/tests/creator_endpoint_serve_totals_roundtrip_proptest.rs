@@ -23,7 +23,14 @@ fn world_id_str() -> impl Strategy<Value = String> {
     "[a-z][a-z0-9_-]{1,14}"
 }
 
-fn arb_world_row(id: String, joins: u64, revokes: u64, runs: u64, drafts: u64, pubs: u64) -> WorldDashboard {
+fn arb_world_row(
+    id: String,
+    joins: u64,
+    revokes: u64,
+    runs: u64,
+    drafts: u64,
+    pubs: u64,
+) -> WorldDashboard {
     WorldDashboard {
         world_id: id,
         journal_bytes: 128,

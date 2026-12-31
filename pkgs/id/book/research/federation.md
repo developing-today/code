@@ -112,6 +112,7 @@ Keep the [existing #9143/B13 evidence boundary](https://github.com/developing-to
 | Wire-compatibility claim                    | Pin draft revision, codec including Syrup, netlayer, versions of both endpoints, fixture corpus and reproducible independent run. Until then use the label “OCapN-inspired semantics.” [OCapN draft group](https://ocapn.org/) · [Goblins reference](https://files.spritely.institute/docs/guile-goblins/0.18.0/OCapN.html)                                                                                                                                                  |
 
 The first useful source-controlled changes are to a record whose archived premise has changed, the existing #5814 matrix, and the ambiguous chunk-order wording. The next execution steps need fresh laptop-side issue and ownership reads, a branch in its own worktree, then a focused Fleet-dispatched verifier. Compare the dated source evidence with the current code and issue decision before changing the protocol.
+
 ## Current-main status and living-spec pointers
 
 The substrate table above preserves the November 23, 2026 snapshot at `4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a`. Against current `main`:

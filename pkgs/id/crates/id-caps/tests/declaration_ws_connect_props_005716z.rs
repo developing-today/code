@@ -6,9 +6,7 @@
 //! - Seed: Gemini|2026-12-28T00:57:16Z|2026-12-27T18:57:16-06:00
 //! - Refs #4403, Refs #25105
 
-use id_caps::declaration::{
-    CURRENT_FORMAT_VERSION, ContractVersion, ProviderIdentity,
-};
+use id_caps::declaration::{CURRENT_FORMAT_VERSION, ContractVersion, ProviderIdentity};
 use id_caps::ws_connect::{
     DEFAULT_WS_CLIENT_MESSAGE_BYTES, DEFAULT_WS_IDLE_TIMEOUT_MS, MAX_WS_CLIENT_MESSAGE_BYTES,
     MAX_WS_CONNECT_PROTOCOLS, MAX_WS_IDLE_TIMEOUT_MS, MIN_WS_IDLE_TIMEOUT_MS, WsConnectArgs,

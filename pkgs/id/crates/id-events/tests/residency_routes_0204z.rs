@@ -180,7 +180,11 @@ fn federation_cross_boundary_consent_matrix_enforces_disclosure_and_scope() {
             revoked_serial: None,
         }),
     };
-    assert!(gate_consented.admit_replication(&projection(), NOW).is_allow());
+    assert!(
+        gate_consented
+            .admit_replication(&projection(), NOW)
+            .is_allow()
+    );
 
     // Even with complete consent, expired evidence is denied at the residency evaluator.
     let gate_expired = FederationGate {
@@ -209,7 +213,10 @@ fn relay_gate_preference_order_and_direct_route_policy() {
             revoked_serial: None,
         }),
     };
-    assert_eq!(empty_gate.select_relay(NOW), Err(RouteDeny::NoRelayAvailable));
+    assert_eq!(
+        empty_gate.select_relay(NOW),
+        Err(RouteDeny::NoRelayAvailable)
+    );
     assert!(empty_gate.admit_direct().is_allow());
 
     let managed_gate = RelayGate {
@@ -269,7 +276,12 @@ fn metadata_gate_enforces_declared_destinations_across_all_kinds() {
     let undeclared = MetadataGate {
         scope: eu_scope(),
         destination: ResourceId("relay-eu-1".to_owned()),
-        evidence: vec![make_evidence("relay-eu-1", Plane::Metadata, "eu", NOW + 600)],
+        evidence: vec![make_evidence(
+            "relay-eu-1",
+            Plane::Metadata,
+            "eu",
+            NOW + 600,
+        )],
         verifier: Arc::new(TestVerifier {
             revoked_serial: None,
         }),

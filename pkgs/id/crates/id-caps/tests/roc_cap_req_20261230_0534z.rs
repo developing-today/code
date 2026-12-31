@@ -60,7 +60,10 @@ fn composed_declarations_are_order_independent_and_deduplicated() {
         assert_eq!(a, b);
         assert!(a.cap_req.contains("Req72616E646F6D2E753634"));
         assert!(a.cap_req.contains("Req74696D652E6E6F77"));
-        assert!(a.cap_result.contains("Got72616E646F6D2E753634({ value : U64 })"));
+        assert!(
+            a.cap_result
+                .contains("Got72616E646F6D2E753634({ value : U64 })")
+        );
         assert!(a.cap_result.contains("Got74696D652E6E6F77({ now : U64 })"));
         assert!(a.cap_result.contains("Refused({ code : Str })"));
     } else {
@@ -78,8 +81,10 @@ fn optional_clause_is_folded_into_request_and_result_surface() {
     });
 
     let combined = compose_capability_declarations(&doc, PurityLevel::UnscopedImpure);
-    let direct =
-        compose_capability_declarations(&make_doc(&["time.now", "random.u64"]), PurityLevel::UnscopedImpure);
+    let direct = compose_capability_declarations(
+        &make_doc(&["time.now", "random.u64"]),
+        PurityLevel::UnscopedImpure,
+    );
     assert!(combined.is_ok());
     assert!(direct.is_ok());
     if let (Ok(a), Ok(b)) = (combined, direct) {

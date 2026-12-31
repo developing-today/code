@@ -16,8 +16,8 @@ use ed25519_dalek::SigningKey;
 use id_core::canonical_cbor::{Value, encode_canonical};
 use id_core::content_id::raw_content_id;
 use id_core::graph::journal::{
-    CheckpointTrustPolicy, JournalCheckpointPolicy, JournalEntry, JournalGenesis, JournalMode,
-    JournalHighWater, JournalPayload, JournalScope, JournalStatus, WriterSetSpec,
+    CheckpointTrustPolicy, JournalCheckpointPolicy, JournalEntry, JournalGenesis, JournalHighWater,
+    JournalMode, JournalPayload, JournalScope, JournalStatus, WriterSetSpec,
 };
 use id_core::signed_envelope::LogicalGraphId;
 use id_store::graph_journal_store::{GraphJournalStore, IngestOutcome};

@@ -379,9 +379,7 @@ fn toml_parser_rejects_malformed_stores_and_bindings() {
         Err(StorageBindingError::DuplicateKind { .. })
     ));
     assert!(matches!(
-        storage_plane_from_toml(
-            "[storage.bindings]\nmy_need = \"missing_store\"\n"
-        ),
+        storage_plane_from_toml("[storage.bindings]\nmy_need = \"missing_store\"\n"),
         Err(StorageBindingError::UnknownStore { .. })
     ));
     assert!(matches!(

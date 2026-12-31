@@ -89,7 +89,8 @@ fn styled_rows_coalesces_matching_runs_and_sanitizes_line_breaks() {
 }
 
 #[test]
-fn styled_run_json_skips_default_fields_and_invalid_screens_return_none() -> serde_json::Result<()> {
+fn styled_run_json_skips_default_fields_and_invalid_screens_return_none() -> serde_json::Result<()>
+{
     let plain = StyledRun {
         text: String::from("plain"),
         fg: None,

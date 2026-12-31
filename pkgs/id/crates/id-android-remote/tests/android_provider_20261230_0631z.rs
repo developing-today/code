@@ -119,7 +119,12 @@ fn rate_window_enforces_hints_per_minute_and_resets_after_window() {
             1_000,
         );
         assert_eq!(reply["ok"], true);
-        assert_eq!(hint, Some(NotifyHint { head: Some(u64::from(idx)) }));
+        assert_eq!(
+            hint,
+            Some(NotifyHint {
+                head: Some(u64::from(idx))
+            })
+        );
     }
 
     // 31st hint inside the same 60s window is rate-limited.

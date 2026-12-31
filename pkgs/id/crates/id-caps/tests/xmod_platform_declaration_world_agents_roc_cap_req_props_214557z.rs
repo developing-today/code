@@ -48,7 +48,12 @@ fn make_bridge() -> BridgeSession {
     BridgeSession::start(&v1_tool_definitions()).unwrap()
 }
 
-fn make_grant(agent: [u8; 32], world: &str, role: &str, ceiling_worlds: BTreeSet<String>) -> RoleGrant {
+fn make_grant(
+    agent: [u8; 32],
+    world: &str,
+    role: &str,
+    ceiling_worlds: BTreeSet<String>,
+) -> RoleGrant {
     RoleGrant {
         agent_key: agent,
         agent_label: format!("{role}-{}", agent[0]),

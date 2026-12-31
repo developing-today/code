@@ -98,7 +98,10 @@ fn chat_log_caps_history_at_max_chat_lines_and_resets_on_rejoin_snapshot() {
     let lines = log.lines();
     assert_eq!(lines.len(), MAX_CHAT_LINES);
     assert_eq!(lines[0].sequence, 11);
-    assert_eq!(lines[MAX_CHAT_LINES - 1].sequence, MAX_CHAT_LINES as u64 + 10);
+    assert_eq!(
+        lines[MAX_CHAT_LINES - 1].sequence,
+        MAX_CHAT_LINES as u64 + 10
+    );
 
     // Rejoin snapshot with empty events clears previous lines and returns true.
     let empty_snap = json!({

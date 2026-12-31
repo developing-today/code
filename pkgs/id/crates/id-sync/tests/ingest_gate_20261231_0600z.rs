@@ -24,7 +24,8 @@ fn make_gate(key: &SigningKey) -> IngestGate {
 }
 
 #[test]
-fn gate_admits_valid_signed_envelopes_uniformly_across_all_ingress_paths() -> Result<(), RejectReason> {
+fn gate_admits_valid_signed_envelopes_uniformly_across_all_ingress_paths()
+-> Result<(), RejectReason> {
     let key = SigningKey::from_bytes(&[7u8; 32]);
     let mut gate = make_gate(&key);
     assert_eq!(gate.signer_count(), 1);
@@ -37,14 +38,24 @@ fn gate_admits_valid_signed_envelopes_uniformly_across_all_ingress_paths() -> Re
         let mut event_id = [0u8; 32];
         event_id[0] = idx as u8 + 1;
         let payload = format!("event-from-{}", path.as_str());
-        let env = sign_envelope(&key, "node-alpha", "scope/main", payload.as_bytes(), event_id, 100);
+        let env = sign_envelope(
+            &key,
+            "node-alpha",
+            "scope/main",
+            payload.as_bytes(),
+            event_id,
+            100,
+        );
         let admission = gate.admit(path, &env, 110)?;
         assert_eq!(admission.signer, "node-alpha");
         assert_eq!(admission.scope, "scope/main");
         assert_eq!(admission.event_id, event_id);
         assert_eq!(admission.path, path);
         assert!(gate.is_admitted(&event_id));
-        assert_eq!(gate.admitted_digest(&event_id), Some(&payload_digest(payload.as_bytes())));
+        assert_eq!(
+            gate.admitted_digest(&event_id),
+            Some(&payload_digest(payload.as_bytes()))
+        );
     }
     assert_eq!(gate.admitted_count(), IngressPath::ALL.len());
     Ok(())
@@ -59,11 +70,24 @@ fn gate_fails_closed_in_order_and_mutates_no_state_on_refusal() -> Result<(), Re
     // 1. Unsigned
     let mut unsigned = sign_envelope(&key, "node-alpha", "scope/main", b"ok", [1u8; 32], 100);
     unsigned.signature = None;
-    assert_eq!(gate.admit(IngressPath::Local, &unsigned, 100), Err(RejectReason::Unsigned));
+    assert_eq!(
+        gate.admit(IngressPath::Local, &unsigned, 100),
+        Err(RejectReason::Unsigned)
+    );
 
     // 2. UnknownSigner
-    let unknown = sign_envelope(&unknown_key, "node-beta", "scope/main", b"ok", [2u8; 32], 100);
-    assert_eq!(gate.admit(IngressPath::Remote, &unknown, 100), Err(RejectReason::UnknownSigner));
+    let unknown = sign_envelope(
+        &unknown_key,
+        "node-beta",
+        "scope/main",
+        b"ok",
+        [2u8; 32],
+        100,
+    );
+    assert_eq!(
+        gate.admit(IngressPath::Remote, &unknown, 100),
+        Err(RejectReason::UnknownSigner)
+    );
 
     // 3. SignerMismatch
     let mismatch = sign_envelope(&key, "node-impostor", "scope/main", b"ok", [3u8; 32], 100);
@@ -78,11 +102,17 @@ fn gate_fails_closed_in_order_and_mutates_no_state_on_refusal() -> Result<(), Re
     // 4. InvalidSignature (tampered scope after signing)
     let mut bad_sig = sign_envelope(&key, "node-alpha", "scope/main", b"ok", [4u8; 32], 100);
     bad_sig.scope = String::from("scope/other");
-    assert_eq!(gate.admit(IngressPath::Loopback, &bad_sig, 100), Err(RejectReason::InvalidSignature));
+    assert_eq!(
+        gate.admit(IngressPath::Loopback, &bad_sig, 100),
+        Err(RejectReason::InvalidSignature)
+    );
 
     // 5. SemanticInvalid (empty payload)
     let empty_payload = sign_envelope(&key, "node-alpha", "scope/main", b"", [5u8; 32], 100);
-    assert_eq!(gate.admit(IngressPath::Hosted, &empty_payload, 100), Err(RejectReason::SemanticInvalid));
+    assert_eq!(
+        gate.admit(IngressPath::Hosted, &empty_payload, 100),
+        Err(RejectReason::SemanticInvalid)
+    );
 
     // 6. NotAuthorized
     let unauthorized = sign_envelope(&key, "node-alpha", "scope/forbidden", b"ok", [6u8; 32], 100);

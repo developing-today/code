@@ -47,7 +47,12 @@ fn policy_construction_rejects_every_misconfiguration_and_truthfulness_lie() {
             decision: Decision::Accepted,
         }),
     )]));
-    assert_eq!(err, Err(PolicyError::NoRecipients { scope: scope.clone() }));
+    assert_eq!(
+        err,
+        Err(PolicyError::NoRecipients {
+            scope: scope.clone()
+        })
+    );
 
     // 2. Missing required field: Terms.
     let err = PrivacyPolicy::new(BTreeMap::from([(
@@ -208,8 +213,14 @@ fn unconfigured_and_local_only_scopes_fail_closed_and_dedup_candidates() -> Resu
     assert!(rel_unconf.sends.is_empty());
     assert!(rel_unconf.recipients().is_empty());
     assert_eq!(rel_unconf.decision, None);
-    assert_eq!(rel_unconf.withheld.get(&PEER_A), Some(&Withheld::Unconfigured));
-    assert_eq!(rel_unconf.withheld.get(&PEER_B), Some(&Withheld::Unconfigured));
+    assert_eq!(
+        rel_unconf.withheld.get(&PEER_A),
+        Some(&Withheld::Unconfigured)
+    );
+    assert_eq!(
+        rel_unconf.withheld.get(&PEER_B),
+        Some(&Withheld::Unconfigured)
+    );
     let summary_unconf = rel_unconf.summary();
     assert_eq!(summary_unconf.released_count, 0);
     assert_eq!(summary_unconf.withheld_count, 2);
@@ -244,8 +255,14 @@ fn release_enforces_allowlist_field_minimization_retention_clamping_and_expiry()
 
     // Expired at exact boundary (now == expires_at) and past expiry.
     let q = sample_query(b"mitigated/scope", 2_000);
-    assert_eq!(release(&policy, &q, &[PEER_A], 2_000), Err(ReleaseError::Expired));
-    assert_eq!(release(&policy, &q, &[PEER_A], 2_001), Err(ReleaseError::Expired));
+    assert_eq!(
+        release(&policy, &q, &[PEER_A], 2_000),
+        Err(ReleaseError::Expired)
+    );
+    assert_eq!(
+        release(&policy, &q, &[PEER_A], 2_001),
+        Err(ReleaseError::Expired)
+    );
 
     // Retention exceeds query.expires_at, so retain_until clamps to query.expires_at (2_000).
     let rel = release(&policy, &q, &[PEER_A, PEER_B], 1_500)

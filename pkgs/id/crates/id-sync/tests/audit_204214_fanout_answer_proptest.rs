@@ -9,9 +9,7 @@
 //! - Plan-order provenance preservation, duplicate/unknown peer errors, and `finish_at_limit`
 //! - JSON serialization round-trip fidelity for arbitrary mixed fan-out answers
 
-use id_sync::fanout_answer::{
-    Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus,
-};
+use id_sync::fanout_answer::{Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus};
 use proptest::prelude::*;
 
 fn arb_hop_status() -> impl Strategy<Value = HopStatus> {

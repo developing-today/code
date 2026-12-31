@@ -47,14 +47,16 @@ fn raw_claim_strategy() -> impl Strategy<Value = RawClaim> {
         ],
         any::<bool>(),
     )
-        .prop_map(|(id_seed, author_seed, subject_seed, name, value, local)| RawClaim {
-            id_seed,
-            author_seed,
-            subject_seed,
-            name,
-            value,
-            local,
-        })
+        .prop_map(
+            |(id_seed, author_seed, subject_seed, name, value, local)| RawClaim {
+                id_seed,
+                author_seed,
+                subject_seed,
+                name,
+                value,
+                local,
+            },
+        )
 }
 
 fn build_unique_claims(specs: &[RawClaim]) -> Vec<Claim> {

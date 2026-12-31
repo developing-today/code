@@ -248,6 +248,7 @@ done
 ```
 
 In a local-serve (`Remote`) session, the delete line could instead be aimed at another node as `delete @NODE_ID slogan-copy.txt`; in the `Local` session shown, that spelling would be reported as unsupported for remote targeting.
+
 ## Canonical living specifications and CI
 
 - **REPL implementation sources:** [`repl/runner.rs`](../../crates/id-cli/src/repl/runner.rs), [`repl/input.rs`](../../crates/id-cli/src/repl/input.rs), and [`commands/repl.rs`](../../crates/id-cli/src/commands/repl.rs) (`ReplContextInner`, `ReplContext::mode_str`).

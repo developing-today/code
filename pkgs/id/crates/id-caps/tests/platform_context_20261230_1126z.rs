@@ -120,9 +120,11 @@ fn grant_refuses_capabilities_above_platform_ceiling() {
     let denied = PlatformContext::grant(&table, target.clone(), ["layout.self", "time.now"]);
     assert_eq!(
         denied,
-        Err(ContextError::Ceiling(vec![CeilingViolation::AboveCeiling {
-            target,
-            capability: String::from("time.now"),
-        }]))
+        Err(ContextError::Ceiling(vec![
+            CeilingViolation::AboveCeiling {
+                target,
+                capability: String::from("time.now"),
+            }
+        ]))
     );
 }

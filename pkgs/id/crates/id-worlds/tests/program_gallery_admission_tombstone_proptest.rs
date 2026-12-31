@@ -42,7 +42,10 @@ fn reason_class_strategy() -> impl Strategy<Value = ReasonClass> {
 }
 
 fn posture_strategy() -> impl Strategy<Value = AdmissionPosture> {
-    prop_oneof![Just(AdmissionPosture::Open), Just(AdmissionPosture::Reviewed)]
+    prop_oneof![
+        Just(AdmissionPosture::Open),
+        Just(AdmissionPosture::Reviewed)
+    ]
 }
 
 fn safe_name_strategy() -> impl Strategy<Value = String> {
@@ -53,7 +56,12 @@ fn safe_note_strategy() -> impl Strategy<Value = String> {
     "[a-zA-Z0-9 .,:;_-]{0,80}"
 }
 
-fn make_identity(author_key: &SigningKey, name: String, version: u64, payload: &[u8]) -> ProgramIdentity {
+fn make_identity(
+    author_key: &SigningKey,
+    name: String,
+    version: u64,
+    payload: &[u8],
+) -> ProgramIdentity {
     ProgramIdentity {
         author: author_hex(author_key),
         name,
