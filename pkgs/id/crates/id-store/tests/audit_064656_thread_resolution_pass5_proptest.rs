@@ -50,6 +50,7 @@ fn blob_link(seed: u8) -> ChatLink {
     }
 }
 
+#[derive(Debug)]
 struct AllowAllWriters {
     resolvers: Vec<AuthorKey>,
     writers: Vec<AuthorKey>,
@@ -286,7 +287,8 @@ proptest! {
         ];
 
         let full = project_threads(events, Vec::new(), &auth);
-        prop_assert_eq!(full.refused, vec![refused_id]);
+        let expected_refused = vec![refused_id];
+        prop_assert_eq!(&full.refused, &expected_refused);
         let Some(full_p1) = full.proposals.iter().find(|p| p.id == p1_id) else {
             return Err(TestCaseError::fail("p1 missing in full projection"));
         };
@@ -352,22 +354,22 @@ proptest! {
         let rev_current = proj.review(&target_obj, &[head_a, base]);
         prop_assert_eq!(rev_current.len(), 1);
         if withdraw {
-            prop_assert_eq!(rev_current[0].base, BaseStanding::Closed);
+            prop_assert_eq!(&rev_current[0].base, &BaseStanding::Closed);
         } else {
-            prop_assert_eq!(rev_current[0].base, BaseStanding::Current);
+            prop_assert_eq!(&rev_current[0].base, &BaseStanding::Current);
         }
 
         let rev_stale = proj.review(&target_obj, &[head_b, head_a, head_b]);
         prop_assert_eq!(rev_stale.len(), 1);
         if withdraw {
-            prop_assert_eq!(rev_stale[0].base, BaseStanding::Closed);
+            prop_assert_eq!(&rev_stale[0].base, &BaseStanding::Closed);
         } else {
             let mut expected_heads = vec![head_a, head_b];
             expected_heads.sort_by_key(|x| *x.as_bytes());
             expected_heads.dedup();
             prop_assert_eq!(
-                rev_stale[0].base,
-                BaseStanding::Stale {
+                &rev_stale[0].base,
+                &BaseStanding::Stale {
                     heads: expected_heads
                 }
             );

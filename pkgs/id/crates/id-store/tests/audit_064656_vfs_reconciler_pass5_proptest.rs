@@ -278,7 +278,8 @@ proptest! {
         )
         .map_err(err_case)?;
         prop_assert_eq!(audit_pass.snapshots_folded, 0);
-        prop_assert!(matches!(audit_pass.audit, AuditOutcome::Divergence { .. }));
+        let is_divergence = matches!(audit_pass.audit, AuditOutcome::Divergence { .. });
+        prop_assert!(is_divergence);
 
         let after_digest = match store.load() {
             Some(st) => projection_digest(&st.rows()),
