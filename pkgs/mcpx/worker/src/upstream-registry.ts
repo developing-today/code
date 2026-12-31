@@ -99,6 +99,8 @@ export const UPSTREAM_REGISTRY: readonly UpstreamRegistryEntry[] = [
       "fleet:pr:write",
       "fleet:pr:merge",
       "fleet:secrets:meta",
+      "fleet:secrets:write",
+      "fleet:oidc:admin",
       "fleet:bridge",
       "fleet:kv",
       "fleet:decisions",

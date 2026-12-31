@@ -32,7 +32,14 @@ import { executeQueueVerb, QUEUE_VERBS, type QueueEnv, type QueueVerb } from "./
 import type { Json, JsonObject } from "./queue-validate.ts";
 import { NO_DEP_PROBE } from "./queue-store.ts";
 import { UnavailableRehostClient, type RehostClient } from "./rehost-client.ts";
-import { checkedSecretName } from "./secrets-door.ts";
+import {
+  checkedSecretName,
+  deleteDynamicOidcGrant,
+  listAllOidcGrantsPayload,
+  loadDynamicOidcGrants,
+  MAX_SECRET_VALUE_BYTES,
+  upsertDynamicOidcGrant,
+} from "./secrets-door.ts";
 import { checkedSessionId, getOwnedSession, sessionRecordJson } from "./sessions.ts";
 import { importStampVerifyKeys } from "./stamp-sig.ts";
 import { flowSyncDepsFrom, parseFlowSyncRequest, runFlowSync } from "./sync.ts";
@@ -4048,7 +4055,8 @@ async function executeTool(
       if (!Array.isArray(rawEntries) || rawEntries.length === 0 || rawEntries.length > 50) {
         throw new FailClosed(400, "invalid_args", "args.entries must be an array of 1 to 50 {name, value} entries");
       }
-      const written: string[] = [];
+      const encoder = new TextEncoder();
+      const validated: Array<{ name: string; value: string }> = [];
       for (const entry of rawEntries) {
         if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
           throw new FailClosed(400, "invalid_args", "each entry must be an object with name and value");
@@ -4058,7 +4066,18 @@ async function executeTool(
         if (typeof rec["value"] !== "string" || rec["value"].length === 0) {
           throw new FailClosed(400, "invalid_args", `entry ${name} requires a non-empty string value`);
         }
-        await deps.secretsStore.put(name, rec["value"]);
+        if (encoder.encode(rec["value"]).byteLength > MAX_SECRET_VALUE_BYTES) {
+          throw new FailClosed(
+            400,
+            "invalid_args",
+            `entry ${name} exceeds MAX_SECRET_VALUE_BYTES (${MAX_SECRET_VALUE_BYTES})`,
+          );
+        }
+        validated.push({ name, value: rec["value"] });
+      }
+      const written: string[] = [];
+      for (const { name, value } of validated) {
+        await deps.secretsStore.put(name, value);
         written.push(name);
       }
       return buildEnvelope({
@@ -4083,6 +4102,7 @@ async function executeTool(
         );
       }
       const dynamic = await loadDynamicOidcGrants(deps.secretsStore);
+      const { static_read, static_write } = listAllOidcGrantsPayload(dynamic);
       return buildEnvelope({
         ok: true,
         tool,
@@ -4092,7 +4112,7 @@ async function executeTool(
         generatedAt: nowIso,
         readOnlyMode: true,
         identity: serviceIdentity(caller),
-        data: { dynamic, count: dynamic.length },
+        data: { static_read, static_write, dynamic, count: dynamic.length },
       });
     }
 
