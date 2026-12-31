@@ -228,7 +228,9 @@ fn checkpoint_attestations_batch_rejects_unauthorized_duplicate_quorum_and_forge
 
     // Valid 2-of-2 quorum passes.
     let valid_cp = build_cp(&[(&w1, b""), (&w2, b"")]).unwrap();
-    assert!(verify_checkpoint_attestations_batch(std::slice::from_ref(&valid_cp), &genesis).is_ok());
+    assert!(
+        verify_checkpoint_attestations_batch(std::slice::from_ref(&valid_cp), &genesis).is_ok()
+    );
 
     // 1-of-2 fails closed with InsufficientQuorum.
     let under_quorum = build_cp(&[(&w1, b"")]).unwrap();

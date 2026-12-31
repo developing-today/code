@@ -9,7 +9,9 @@ use ed25519_dalek::SigningKey;
 use id_sync::chained_message::{
     ChainedContent, ChainedEnvelope, HopRecord, RelayRefusal, RelayedMessage,
 };
-use id_sync::relay_gate::{AllowlistFrontier, GateDecision, GateRefusal, MembershipFrontier as _, RelayGate};
+use id_sync::relay_gate::{
+    AllowlistFrontier, GateDecision, GateRefusal, MembershipFrontier as _, RelayGate,
+};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -32,7 +34,11 @@ fn key_id(seed: u8) -> String {
     hex_lower(&key(seed).verifying_key().to_bytes())
 }
 
-fn signed_envelope(origin_seed: u8, group: &str, sequence: u64) -> Result<ChainedEnvelope, Box<dyn std::error::Error>> {
+fn signed_envelope(
+    origin_seed: u8,
+    group: &str,
+    sequence: u64,
+) -> Result<ChainedEnvelope, Box<dyn std::error::Error>> {
     let env = ChainedEnvelope::signed(
         &key(origin_seed),
         group,
@@ -220,7 +226,10 @@ fn bounded_dedupe_evicts_oldest_and_tracks_capacity_metrics() -> TestResult {
     assert_eq!(gate.evicted_count(), 1);
 
     // m1 is still in the dedupe cache; m0 was evicted and can forward again.
-    assert_eq!(gate.decide(&m1, 4_003), GateDecision::Refuse(GateRefusal::Duplicate));
+    assert_eq!(
+        gate.decide(&m1, 4_003),
+        GateDecision::Refuse(GateRefusal::Duplicate)
+    );
     assert!(gate.decide(&m0, 4_004).is_forward());
     assert_eq!(gate.evicted_count(), 2);
     Ok(())
@@ -247,10 +256,7 @@ fn multi_hop_bridge_to_leaf_preserves_envelope_and_links_previous_hop() -> TestR
     assert_eq!(after_leaf.hops[0].relay, bridge.relay_id());
     assert_eq!(after_leaf.hops[0].previous_hop, None);
     assert_eq!(after_leaf.hops[1].relay, leaf.relay_id());
-    assert_eq!(
-        after_leaf.hops[1].previous_hop,
-        Some(bridge.relay_id())
-    );
+    assert_eq!(after_leaf.hops[1].previous_hop, Some(bridge.relay_id()));
     assert_eq!(bridge.forwarded(), 1);
     assert_eq!(leaf.forwarded(), 1);
     Ok(())

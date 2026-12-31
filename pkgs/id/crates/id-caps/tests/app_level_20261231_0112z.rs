@@ -51,7 +51,10 @@ fn input_class_ranks_and_cap_source_mapping_cover_all_variants() {
     }
 
     assert_eq!(CapSource::Pure.input_class(), None);
-    assert_eq!(CapSource::WorldLocal.input_class(), Some(InputClass::Journal));
+    assert_eq!(
+        CapSource::WorldLocal.input_class(),
+        Some(InputClass::Journal)
+    );
     assert_eq!(
         CapSource::ClientDevice.input_class(),
         Some(InputClass::ExternalCaptures)
@@ -142,7 +145,10 @@ fn embed_levels_keeps_host_and_slot_certification_isolated() {
         vec![slot_journal.clone(), slot_uncertified, slot_phase.clone()],
     );
     assert_eq!(embedded.host, host);
-    assert_eq!(embedded.rank_vector(), vec![Some(0), Some(2), None, Some(5)]);
+    assert_eq!(
+        embedded.rank_vector(),
+        vec![Some(0), Some(2), None, Some(5)]
+    );
     assert!(!embedded.all_certified());
 
     let all_clean = embed_levels(host, vec![slot_journal, slot_phase]);
@@ -165,8 +171,10 @@ outward = true
     .unwrap();
     assert!(check_declared(&parsed, &level_of(&[InputClass::Journal], true, true)).is_ok());
 
-    let unknown_field: Result<DeclaredLevel, _> = toml::from_str("extra = 1
-");
+    let unknown_field: Result<DeclaredLevel, _> = toml::from_str(
+        "extra = 1
+",
+    );
     assert!(unknown_field.is_err());
 
     let derived_missing = level_of(
@@ -201,13 +209,8 @@ fn derive_level_handles_certified_persisted_and_uncertified_records() {
     assert_eq!(pure_derived, AppLevel::pure());
     assert_eq!(pure_derived.rank(), Some(0));
 
-    let mixed_used = certified_used_caps(&[
-        "RocJson",
-        "kv.get",
-        "loc.position",
-        "ipc.call",
-        "notify",
-    ]);
+    let mixed_used =
+        certified_used_caps(&["RocJson", "kv.get", "loc.position", "ipc.call", "notify"]);
     let mixed_derived = derive_level(&mixed_used, &PROVIDER_REGISTRY);
     assert!(mixed_derived.certified);
     assert!(mixed_derived.outward);

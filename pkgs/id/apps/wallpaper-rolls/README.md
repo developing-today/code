@@ -60,6 +60,7 @@ See [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md
 - **`web/main.roc` (`roc-web-wasm`, line 10):** Binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) with `program = App.program`. Built by standalone `web/build.sh` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip` & `validate`, and `wasm_size_budget`) to `web/wallpaper-rolls-web.wasm`, matching `app.toml` `wasm_bundle`.
 - **`stdio/main.roc` (`roc-stdio`, line 10):** Binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) with `program = App.stdio_program` (`core/App.roc:39-48`). Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/wallpaper-rolls-stdio`.
 - **Semantic-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "semantic"` and `line_mode = true`.
+
 ## `app.toml` Manifest Drift Audit
 
 - **Audit timestamp:** `2026-12-31T08:58:45Z` / `2026-12-31T02:58:45-06:00` (base commit `9a8b46087cbdbc8a413aa1f911cad5c0e6705d3d`; model: `Gemini` generic runtime name)

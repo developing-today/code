@@ -51,7 +51,11 @@ fn reg_key(seed: [u8; 32]) -> [u8; 32] {
     SigningKey::from_bytes(&seed).verifying_key().to_bytes()
 }
 
-fn publish_list(seed: [u8; 32], worlds: Vec<SignedAnnouncement>, published_at: u64) -> SignedRegistryList {
+fn publish_list(
+    seed: [u8; 32],
+    worlds: Vec<SignedAnnouncement>,
+    published_at: u64,
+) -> SignedRegistryList {
     let mut reg = Registry::new(SigningKey::from_bytes(&seed), "proptest reg").unwrap();
     for w in worlds {
         reg.include(w, published_at.saturating_sub(10)).unwrap();

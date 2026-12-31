@@ -72,8 +72,14 @@ fn scoped_ledger_atomic_refusals_and_idempotent_retry() -> Result<(), BudgetErro
     // Valid reservation and exact idempotent retry.
     let v = vec_of(&[(Dimension::PeerSlots, 4), (Dimension::Bytes, 400)]);
     let scopes = vec![Scope::Node, tenant.clone()];
-    assert_eq!(ledger.reserve([2u8; 32], v.clone(), scopes.clone(), 100, 10)?, v);
-    assert_eq!(ledger.reserve([2u8; 32], v.clone(), scopes.clone(), 100, 15)?, v);
+    assert_eq!(
+        ledger.reserve([2u8; 32], v.clone(), scopes.clone(), 100, 10)?,
+        v
+    );
+    assert_eq!(
+        ledger.reserve([2u8; 32], v.clone(), scopes.clone(), 100, 15)?,
+        v
+    );
     assert_eq!(ledger.held(&Scope::Node, Dimension::PeerSlots), 4);
     assert_eq!(ledger.available(&tenant, Dimension::PeerSlots), Some(2));
 
@@ -120,17 +126,27 @@ fn scoped_ledger_record_use_close_refund_and_tombstone_prune() -> Result<(), Bud
     );
 
     // Partial use moves held -> spent; close refunds unused held only.
-    ledger.record_use(&id, &vec_of(&[(Dimension::PeerSlots, 2), (Dimension::Bytes, 120)]), 20)?;
+    ledger.record_use(
+        &id,
+        &vec_of(&[(Dimension::PeerSlots, 2), (Dimension::Bytes, 120)]),
+        20,
+    )?;
     assert_eq!(ledger.held(&Scope::Node, Dimension::PeerSlots), 3);
     assert_eq!(ledger.spent(&Scope::Node, Dimension::PeerSlots), 2);
 
     let refund = ledger.close(&id)?;
-    assert_eq!(refund, vec_of(&[(Dimension::PeerSlots, 3), (Dimension::Bytes, 180)]));
+    assert_eq!(
+        refund,
+        vec_of(&[(Dimension::PeerSlots, 3), (Dimension::Bytes, 180)])
+    );
     assert_eq!(ledger.close(&id)?, Vector::new());
     assert!(!ledger.is_open(&id));
     assert_eq!(ledger.held(&Scope::Node, Dimension::PeerSlots), 0);
     assert_eq!(ledger.spent(&Scope::Node, Dimension::PeerSlots), 2);
-    assert_eq!(ledger.available(&Scope::Node, Dimension::PeerSlots), Some(6));
+    assert_eq!(
+        ledger.available(&Scope::Node, Dimension::PeerSlots),
+        Some(6)
+    );
     assert_eq!(ledger.tombstone_count(), 1);
 
     // Tombstone blocks reopening until expiry + grace (100 + 25 = 125).
@@ -170,7 +186,11 @@ fn child_allocator_enforces_hop_decrement_peer_slot_cost_and_local_use() -> Resu
 
     // Hops must strictly decrease (2 -> at most 1).
     assert_eq!(
-        alloc.allocate("peer-a", vec_of(&[(Dimension::Hops, 2), (Dimension::PeerSlots, 1)]), 100),
+        alloc.allocate(
+            "peer-a",
+            vec_of(&[(Dimension::Hops, 2), (Dimension::PeerSlots, 1)]),
+            100
+        ),
         Err(AllocError::TooDeep)
     );
 
@@ -188,10 +208,17 @@ fn child_allocator_enforces_hop_decrement_peer_slot_cost_and_local_use() -> Resu
     // Idempotent retry succeeds; differing allocation for same child conflicts.
     assert_eq!(alloc.allocate("peer-a", child_vec, 105)?, child_grant);
     assert_eq!(
-        alloc.allocate("peer-a", vec_of(&[(Dimension::Hops, 1), (Dimension::PeerSlots, 1)]), 105),
+        alloc.allocate(
+            "peer-a",
+            vec_of(&[(Dimension::Hops, 1), (Dimension::PeerSlots, 1)]),
+            105
+        ),
         Err(AllocError::ChildConflict)
     );
-    assert_eq!(alloc.remaining(), vec_of(&[(Dimension::PeerSlots, 2), (Dimension::Bytes, 600)]));
+    assert_eq!(
+        alloc.remaining(),
+        vec_of(&[(Dimension::PeerSlots, 2), (Dimension::Bytes, 600)])
+    );
 
     // Local consume cannot touch Hops and cannot exceed remaining Bytes.
     assert_eq!(
@@ -199,7 +226,10 @@ fn child_allocator_enforces_hop_decrement_peer_slot_cost_and_local_use() -> Resu
         Err(AllocError::OutsideGrant(Dimension::Hops))
     );
     alloc.consume(&vec_of(&[(Dimension::Bytes, 250)]), 110)?;
-    assert_eq!(alloc.remaining(), vec_of(&[(Dimension::PeerSlots, 2), (Dimension::Bytes, 350)]));
+    assert_eq!(
+        alloc.remaining(),
+        vec_of(&[(Dimension::PeerSlots, 2), (Dimension::Bytes, 350)])
+    );
     assert_eq!(alloc.children().len(), 1);
 
     Ok(())

@@ -315,8 +315,8 @@ fn exact_future_skew_boundary_and_u64_max_saturation_in_file() -> Result<(), Str
 
     // Exactly MAX_FUTURE_SKEW_MS + 1 in the future is rejected without mutating log.
     let too_far = now_ms.saturating_add(MAX_FUTURE_SKEW_MS).saturating_add(1);
-    let future_appeal = SignedAppeal::sign(&contested, "too far", too_far, &key(11))
-        .map_err(|e| e.to_string())?;
+    let future_appeal =
+        SignedAppeal::sign(&contested, "too far", too_far, &key(11)).map_err(|e| e.to_string())?;
     let mut log = AppealLog::new();
     assert_eq!(
         log.file(
@@ -351,8 +351,8 @@ fn exact_future_skew_boundary_and_u64_max_saturation_in_file() -> Result<(), Str
     assert_eq!(fact.sequence, 1);
 
     // u64::MAX saturates cleanly without arithmetic overflow.
-    let max_appeal = SignedAppeal::sign(&contested, "at max", u64::MAX, &key(12))
-        .map_err(|e| e.to_string())?;
+    let max_appeal =
+        SignedAppeal::sign(&contested, "at max", u64::MAX, &key(12)).map_err(|e| e.to_string())?;
     let max_fact = log
         .file(
             max_appeal,
@@ -382,7 +382,10 @@ fn duplicate_json_keys_and_oversized_signed_appeal_rejected_by_verify() {
         appeal: String::from(duplicate_key_json),
         signature: "00".repeat(64),
     };
-    assert!(matches!(dup_signed.verify(), Err(AppealError::Malformed(_))));
+    assert!(matches!(
+        dup_signed.verify(),
+        Err(AppealError::Malformed(_))
+    ));
 
     let oversized = SignedAppeal {
         appeal: " ".repeat(MAX_APPEAL_BYTES.saturating_add(1)),

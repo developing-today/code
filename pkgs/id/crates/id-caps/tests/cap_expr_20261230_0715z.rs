@@ -219,7 +219,10 @@ fn evaluate_requirements_handles_trivial_pure_app_and_optional_degradation() {
     let pure_outcome = evaluate_requirements(&pure_doc, &ctx);
     assert!(pure_outcome.is_satisfied());
     assert!(!pure_outcome.is_degraded());
-    assert_eq!(pure_outcome.agreement_digest_hex().map(|h| h.len()), Some(64));
+    assert_eq!(
+        pure_outcome.agreement_digest_hex().map(|h| h.len()),
+        Some(64)
+    );
 
     let degraded_doc = CapRequirementsDoc {
         schema_version: CAP_EXPR_SCHEMA_VERSION,

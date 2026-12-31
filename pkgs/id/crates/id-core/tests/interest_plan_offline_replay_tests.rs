@@ -93,21 +93,48 @@ fn offline_replay_hysteresis_exact_81_percent_threshold_across_all_tier_upgrades
 
     // 1. Hz10 -> Hz60: 29^2 * 100 = 84_100 > 82_944 (holds), 28^2 * 100 = 78_400 <= 82_944 (upgrades).
     let mut p_near = Planner::new();
-    assert_eq!(p_near.plan(ORIGIN, &[obs(1, "z0", 40, 0, 0)]), vec![(1, Tier::Hz10)]);
-    assert_eq!(p_near.plan(ORIGIN, &[obs(1, "z0", 29, 0, 0)]), vec![(1, Tier::Hz10)]);
-    assert_eq!(p_near.plan(ORIGIN, &[obs(1, "z0", 28, 0, 0)]), vec![(1, Tier::Hz60)]);
+    assert_eq!(
+        p_near.plan(ORIGIN, &[obs(1, "z0", 40, 0, 0)]),
+        vec![(1, Tier::Hz10)]
+    );
+    assert_eq!(
+        p_near.plan(ORIGIN, &[obs(1, "z0", 29, 0, 0)]),
+        vec![(1, Tier::Hz10)]
+    );
+    assert_eq!(
+        p_near.plan(ORIGIN, &[obs(1, "z0", 28, 0, 0)]),
+        vec![(1, Tier::Hz60)]
+    );
 
     // 2. Hz1 -> Hz10: 87^2 * 100 = 756_900 > 746_496 (holds), 86^2 * 100 = 739_600 <= 746_496 (upgrades).
     let mut p_mid = Planner::new();
-    assert_eq!(p_mid.plan(ORIGIN, &[obs(2, "z0", 120, 0, 0)]), vec![(2, Tier::Hz1)]);
-    assert_eq!(p_mid.plan(ORIGIN, &[obs(2, "z0", 87, 0, 0)]), vec![(2, Tier::Hz1)]);
-    assert_eq!(p_mid.plan(ORIGIN, &[obs(2, "z0", 86, 0, 0)]), vec![(2, Tier::Hz10)]);
+    assert_eq!(
+        p_mid.plan(ORIGIN, &[obs(2, "z0", 120, 0, 0)]),
+        vec![(2, Tier::Hz1)]
+    );
+    assert_eq!(
+        p_mid.plan(ORIGIN, &[obs(2, "z0", 87, 0, 0)]),
+        vec![(2, Tier::Hz1)]
+    );
+    assert_eq!(
+        p_mid.plan(ORIGIN, &[obs(2, "z0", 86, 0, 0)]),
+        vec![(2, Tier::Hz10)]
+    );
 
     // 3. Out -> Hz1: 231^2 * 100 = 5_336_100 > 5_308_416 (holds), 230^2 * 100 = 5_290_000 <= 5_308_416 (upgrades).
     let mut p_far = Planner::new();
-    assert_eq!(p_far.plan(ORIGIN, &[obs(3, "z0", 300, 0, 0)]), vec![(3, Tier::Out)]);
-    assert_eq!(p_far.plan(ORIGIN, &[obs(3, "z0", 231, 0, 0)]), vec![(3, Tier::Out)]);
-    assert_eq!(p_far.plan(ORIGIN, &[obs(3, "z0", 230, 0, 0)]), vec![(3, Tier::Hz1)]);
+    assert_eq!(
+        p_far.plan(ORIGIN, &[obs(3, "z0", 300, 0, 0)]),
+        vec![(3, Tier::Out)]
+    );
+    assert_eq!(
+        p_far.plan(ORIGIN, &[obs(3, "z0", 231, 0, 0)]),
+        vec![(3, Tier::Out)]
+    );
+    assert_eq!(
+        p_far.plan(ORIGIN, &[obs(3, "z0", 230, 0, 0)]),
+        vec![(3, Tier::Hz1)]
+    );
 }
 
 #[test]

@@ -335,7 +335,10 @@ fn closure_log_load_ignores_blank_lines_and_pins_non_file_behavior() -> Result<(
     fs::create_dir(dir_case.path().join(CLOSURES_FILE)).map_err(|e| format!("{e}"))?;
     let loaded_dir = ClosureLog::load(dir_case.path()).map_err(|e| format!("{e}"))?;
     if !loaded_dir.is_empty() {
-        return Err("expected empty log for directory closures.jsonl under current !is_file check".to_owned());
+        return Err(
+            "expected empty log for directory closures.jsonl under current !is_file check"
+                .to_owned(),
+        );
     }
 
     // Confirm deny_unknown_fields on QueuePolicy and ClosureFact.

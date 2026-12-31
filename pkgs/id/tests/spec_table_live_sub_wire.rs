@@ -18,12 +18,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_core::graph::live_sub::{
-    Change, EndReason, HostConfig, LiveSubHost, Support, VisKey,
-};
+use id_core::graph::live_sub::{Change, EndReason, HostConfig, LiveSubHost, Support, VisKey};
 use id_core::graph::live_sub_wire::{
-    ClientFrame, ClientMirror, HostFrame, HostSession, MAX_FRAME_BYTES, MAX_PAGE_ROWS,
-    MirrorError, PUMP_BUDGET, Refusal, SubRegister, WIRE_VERSION, WireError,
+    ClientFrame, ClientMirror, HostFrame, HostSession, MAX_FRAME_BYTES, MAX_PAGE_ROWS, MirrorError,
+    PUMP_BUDGET, Refusal, SubRegister, WIRE_VERSION, WireError,
 };
 
 fn sup(env: u8, index: u32) -> Support {
@@ -77,9 +75,8 @@ fn host_session_and_client_mirror_end_to_end_table() {
         ring_cap: 16,
     });
     let mut session = HostSession::new();
-    let allow = |_: &[u8], cap: &[u8]| -> Option<VisKey> {
-        if cap == b"ok" { Some(vis) } else { None }
-    };
+    let allow =
+        |_: &[u8], cap: &[u8]| -> Option<VisKey> { if cap == b"ok" { Some(vis) } else { None } };
 
     // Unauthorized register -> Refusal::Unavailable
     let denied = session.handle(

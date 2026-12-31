@@ -270,7 +270,10 @@ proptest! {
 #[test]
 fn assertion_all_and_empty_ledger_boundaries() {
     let names: Vec<&str> = Assertion::ALL.iter().map(|a| a.as_str()).collect();
-    assert_eq!(names, vec!["accepted", "retained_until", "verified_present"]);
+    assert_eq!(
+        names,
+        vec!["accepted", "retained_until", "verified_present"]
+    );
 
     let r1 = presence_response(&[1u8; 32], b"abc");
     let r2 = presence_response(&[1u8; 32], b"abc");

@@ -83,7 +83,10 @@ fn policy_validation_and_helpers_enforce_invariants() -> Result<(), Box<dyn std:
     );
 
     let policy = standard_policy()?;
-    assert_eq!(policy.required_capabilities(), cap_set(&["replay", "signature"]));
+    assert_eq!(
+        policy.required_capabilities(),
+        cap_set(&["replay", "signature"])
+    );
     assert_eq!(
         policy.optional_capabilities(),
         cap_set(&["compression", "delta_sync"])
@@ -161,8 +164,8 @@ fn initial_offer_downgrade_closes_session_permanently() -> Result<(), Box<dyn st
 }
 
 #[test]
-fn pre_evaluation_rejections_preserve_round_and_session_state(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn pre_evaluation_rejections_preserve_round_and_session_state()
+-> Result<(), Box<dyn std::error::Error>> {
     let mut session = Negotiation::new(standard_policy()?, "peer-b")?;
 
     let wrong_peer = PeerOffer {
@@ -172,7 +175,10 @@ fn pre_evaluation_rejections_preserve_round_and_session_state(
         round: 0,
     };
     let e_peer = session.offer(wrong_peer);
-    assert!(matches!(e_peer, Err(NegotiationError::IdentityMismatch { .. })));
+    assert!(matches!(
+        e_peer,
+        Err(NegotiationError::IdentityMismatch { .. })
+    ));
     assert_eq!(session.next_round(), 0);
     assert!(session.is_awaiting());
 
@@ -200,7 +206,10 @@ fn pre_evaluation_rejections_preserve_round_and_session_state(
         round: 0,
     };
     let e_malformed = session.offer(malformed);
-    assert!(matches!(e_malformed, Err(NegotiationError::MalformedVersion(_))));
+    assert!(matches!(
+        e_malformed,
+        Err(NegotiationError::MalformedVersion(_))
+    ));
     assert_eq!(session.next_round(), 0);
     assert!(session.is_awaiting());
 
@@ -218,8 +227,8 @@ fn pre_evaluation_rejections_preserve_round_and_session_state(
 }
 
 #[test]
-fn renegotiation_upgrade_succeeds_while_downgrade_keeps_baseline(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn renegotiation_upgrade_succeeds_while_downgrade_keeps_baseline()
+-> Result<(), Box<dyn std::error::Error>> {
     let mut session = Negotiation::new(standard_policy()?, "peer-b")?;
 
     let initial = PeerOffer {
@@ -248,7 +257,10 @@ fn renegotiation_upgrade_succeeds_while_downgrade_keeps_baseline(
         round: 1,
     };
     let downgrade_err = session.offer(drop_cap);
-    assert!(matches!(downgrade_err, Err(NegotiationError::SessionDowngrade(_))));
+    assert!(matches!(
+        downgrade_err,
+        Err(NegotiationError::SessionDowngrade(_))
+    ));
     if let Err(ref e) = downgrade_err {
         assert!(e.is_downgrade());
         assert_eq!(e.code(), "session_downgrade");

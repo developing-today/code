@@ -79,7 +79,16 @@ fn issue_reserve_settle_lifecycle_and_idempotence() -> TestResult {
         Err(BudgetRefusal::DuplicateGrant("g-root".to_owned()))
     );
 
-    let q = quote("q-1", "alice", "exec-a", &["store.read"], 300, 100, 50, 9_000);
+    let q = quote(
+        "q-1",
+        "alice",
+        "exec-a",
+        &["store.read"],
+        300,
+        100,
+        50,
+        9_000,
+    );
     ledger.reserve("inv-1", "g-root", &q, 1_000)?;
     // Repeating identical reserve is an idempotent no-op.
     ledger.reserve("inv-1", "g-root", &q, 1_000)?;
@@ -93,7 +102,16 @@ fn issue_reserve_settle_lifecycle_and_idempotence() -> TestResult {
     assert_eq!(bal_res.total(), 1_000);
 
     // Reusing inv-1 with a different quote is a Conflict.
-    let q_other = quote("q-2", "alice", "exec-a", &["store.read"], 200, 100, 50, 9_000);
+    let q_other = quote(
+        "q-2",
+        "alice",
+        "exec-a",
+        &["store.read"],
+        200,
+        100,
+        50,
+        9_000,
+    );
     assert_eq!(
         ledger.reserve("inv-1", "g-root", &q_other, 1_000),
         Err(BudgetRefusal::Conflict("inv-1".to_owned()))
@@ -257,7 +275,16 @@ fn split_narrowing_rules_and_ancestor_revocation_cascade() -> TestResult {
 
     // Revoking parent blocks reservations against child.
     ledger.revoke("parent")?;
-    let q = quote("q-rev", "carol", "exec-x", &["store.read"], 50, 10, 5, 7_000);
+    let q = quote(
+        "q-rev",
+        "carol",
+        "exec-x",
+        &["store.read"],
+        50,
+        10,
+        5,
+        7_000,
+    );
     assert_eq!(
         ledger.reserve("inv-rev", "child", &q, 1_000),
         Err(BudgetRefusal::Revoked("parent".to_owned()))
@@ -272,7 +299,16 @@ fn quote_and_grant_guard_refusals_and_display_messages() -> TestResult {
     ledger.issue(root_grant("g", "dana", Some("exec-1"), 5_000), 100)?;
 
     // trap_guest_charge > max_guest_units -> InvalidQuote.
-    let bad_trap = quote("q-bad", "dana", "exec-1", &["store.read"], 20, 10, 25, 4_000);
+    let bad_trap = quote(
+        "q-bad",
+        "dana",
+        "exec-1",
+        &["store.read"],
+        20,
+        10,
+        25,
+        4_000,
+    );
     assert_eq!(
         ledger.reserve("i1", "g", &bad_trap, 1_000),
         Err(BudgetRefusal::InvalidQuote)
@@ -300,7 +336,16 @@ fn quote_and_grant_guard_refusals_and_display_messages() -> TestResult {
     );
 
     // Insufficient funds -> Insufficient { needed: 150, available: 100 }.
-    let too_big = quote("q-big", "dana", "exec-1", &["store.read"], 100, 50, 10, 4_000);
+    let too_big = quote(
+        "q-big",
+        "dana",
+        "exec-1",
+        &["store.read"],
+        100,
+        50,
+        10,
+        4_000,
+    );
     assert_eq!(
         ledger.reserve("i5", "g", &too_big, 1_000),
         Err(BudgetRefusal::Insufficient {
@@ -311,7 +356,11 @@ fn quote_and_grant_guard_refusals_and_display_messages() -> TestResult {
 
     // Display formatting is non-empty for refusal variants.
     assert!(!BudgetRefusal::OverReserve.to_string().is_empty());
-    assert!(!BudgetRefusal::UnknownInvocation("x".to_owned()).to_string().is_empty());
+    assert!(
+        !BudgetRefusal::UnknownInvocation("x".to_owned())
+            .to_string()
+            .is_empty()
+    );
     assert!(GrantBalance::default().is_exhausted());
     Ok(())
 }

@@ -89,8 +89,11 @@ impl BlobBackend for MemBackend {
 }
 
 fn schema_id(n: u32) -> Result<ContentId, Box<dyn std::error::Error>> {
-    let id = ContentId::of_bytes(HashProfile::RawBlake3_256, format!("schema-v{n}").as_bytes())
-        .map_err(|err| format!("schema_id failed: {err:?}"))?;
+    let id = ContentId::of_bytes(
+        HashProfile::RawBlake3_256,
+        format!("schema-v{n}").as_bytes(),
+    )
+    .map_err(|err| format!("schema_id failed: {err:?}"))?;
     Ok(id)
 }
 
@@ -101,7 +104,10 @@ fn rename_plan(from: &str, to: &str) -> Result<SchemaPlan, Box<dyn std::error::E
     Ok(plan)
 }
 
-fn encode_raw_catalog(version: u64, entries: Vec<Value>) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+fn encode_raw_catalog(
+    version: u64,
+    entries: Vec<Value>,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let bytes = encode_canonical(&Value::Array(vec![
         Value::UInt(version),
         Value::Array(entries),
@@ -127,7 +133,12 @@ async fn publish_rejects_backend_commit_hash_forgery_without_mutating_catalog()
     let mut catalog = LensCatalog::new();
 
     let res = catalog
-        .publish(&backend, &schema_id(1)?, &schema_id(2)?, &rename_plan("a", "b")?)
+        .publish(
+            &backend,
+            &schema_id(1)?,
+            &schema_id(2)?,
+            &rename_plan("a", "b")?,
+        )
         .await;
     assert_eq!(res, Err(CatalogError::BackendMismatch));
     assert!(catalog.is_empty());
@@ -227,7 +238,10 @@ fn decode_rejects_duplicate_reverse_and_self_schema_entries()
 
     let rev_bytes = encode_raw_catalog(
         CATALOG_VERSION,
-        vec![entry_value(s1, s2, h1, b1), entry_value(s2, s1, [0x33; 32], [0x44; 32])],
+        vec![
+            entry_value(s1, s2, h1, b1),
+            entry_value(s2, s1, [0x33; 32], [0x44; 32]),
+        ],
     )?;
     assert_eq!(
         LensCatalog::decode(&rev_bytes),
@@ -244,7 +258,10 @@ fn decode_rejects_malformed_ids_digests_versions_and_trailing_bytes()
 
     // Wrong versions (0 and CATALOG_VERSION + 1).
     let v0 = encode_raw_catalog(0, vec![])?;
-    assert_eq!(LensCatalog::decode(&v0), Err(CatalogError::Malformed("version")));
+    assert_eq!(
+        LensCatalog::decode(&v0),
+        Err(CatalogError::Malformed("version"))
+    );
     let v_future = encode_raw_catalog(CATALOG_VERSION + 1, vec![])?;
     assert_eq!(
         LensCatalog::decode(&v_future),
@@ -299,7 +316,12 @@ async fn load_graph_rejects_tampered_blob_missing_blob_and_backend_error()
     let backend = MemBackend::default();
     let mut catalog = LensCatalog::new();
     let entry = catalog
-        .publish(&backend, &schema_id(1)?, &schema_id(2)?, &rename_plan("a", "b")?)
+        .publish(
+            &backend,
+            &schema_id(1)?,
+            &schema_id(2)?,
+            &rename_plan("a", "b")?,
+        )
         .await
         .map_err(|err| format!("publish: {err:?}"))?;
 
@@ -309,7 +331,9 @@ async fn load_graph_rejects_tampered_blob_missing_blob_and_backend_error()
         catalog.load_graph(&backend).await.err(),
         Some(CatalogError::BackendMismatch)
     );
-    backend.flip_first_bit_on_read.store(false, Ordering::SeqCst);
+    backend
+        .flip_first_bit_on_read
+        .store(false, Ordering::SeqCst);
 
     // Backend read error propagates as CatalogError::Backend.
     backend.fail_reads.store(true, Ordering::SeqCst);
@@ -375,9 +399,24 @@ async fn offline_round_trip_rebuilds_multi_hop_translation_graph()
     let s4 = schema_id(4)?;
 
     let mut catalog = LensCatalog::new();
-    assert!(catalog.publish(&backend, &s3, &s4, &rename_plan("c", "d")?).await.is_ok());
-    assert!(catalog.publish(&backend, &s1, &s2, &rename_plan("a", "b")?).await.is_ok());
-    assert!(catalog.publish(&backend, &s2, &s3, &rename_plan("b", "c")?).await.is_ok());
+    assert!(
+        catalog
+            .publish(&backend, &s3, &s4, &rename_plan("c", "d")?)
+            .await
+            .is_ok()
+    );
+    assert!(
+        catalog
+            .publish(&backend, &s1, &s2, &rename_plan("a", "b")?)
+            .await
+            .is_ok()
+    );
+    assert!(
+        catalog
+            .publish(&backend, &s2, &s3, &rename_plan("b", "c")?)
+            .await
+            .is_ok()
+    );
 
     let wire = catalog.encode().map_err(|err| format!("encode: {err:?}"))?;
     let decoded = LensCatalog::decode(&wire).map_err(|err| format!("decode: {err:?}"))?;

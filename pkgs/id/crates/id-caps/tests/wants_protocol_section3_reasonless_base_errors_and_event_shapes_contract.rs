@@ -17,8 +17,8 @@ use id_caps::world_caps::{
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 #[test]
-fn all_seven_reasonless_base_cap_errors_omit_reason_in_result_and_subscription_events()
--> TestResult {
+fn all_seven_reasonless_base_cap_errors_omit_reason_in_result_and_subscription_events() -> TestResult
+{
     let cases = [
         (CapError::denied(), "cap_denied"),
         (CapError::unknown(), "unknown_cap"),

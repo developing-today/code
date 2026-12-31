@@ -25,7 +25,12 @@ fn key_strategy() -> impl Strategy<Value = String> {
 }
 
 fn op_strategy() -> impl Strategy<Value = (String, String, String, bool)> {
-    (key_strategy(), key_strategy(), key_strategy(), any::<bool>())
+    (
+        key_strategy(),
+        key_strategy(),
+        key_strategy(),
+        any::<bool>(),
+    )
 }
 
 proptest! {

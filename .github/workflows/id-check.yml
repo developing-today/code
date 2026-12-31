@@ -38,9 +38,29 @@ on:
     # Nightly backstop for the full flake check (main tier, #1781).
     - cron: "41 8 * * *"
   workflow_dispatch:
+    inputs:
+      scope:
+        description: "Check scope: auto (path-filtered against baseline) or full (run all checks)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - full
+      only_checks:
+        description: "Comma- or space-separated check names from id-pr-checks.txt (empty = use scope)"
+        required: false
+        default: ""
+        type: string
+      base_ref:
+        description: "Optional base git ref/SHA for path filtering (empty = main on branches, last green id run on main)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
+  actions: read
 
 # Scheduled runs are keyed by run_id (#12658): the nightly full-tier run
 # is the backstop verdict for main, and a manual dispatch must never
@@ -66,6 +86,19 @@ jobs:
     outputs:
       checks: ${{ steps.emit-matrix.outputs.checks }}
       matrix_checks: ${{ steps.emit-matrix.outputs.matrix_checks }}
+      run_matrix: ${{ steps.emit-matrix.outputs.run_matrix }}
+      run_warmup: ${{ steps.emit-matrix.outputs.run_warmup }}
+      run_no_world: ${{ steps.emit-matrix.outputs.run_no_world }}
+      run_lint_and_static: ${{ steps.emit-matrix.outputs.run_lint_and_static }}
+      run_source_contracts: ${{ steps.emit-matrix.outputs.run_source_contracts }}
+      run_world_snapshot_arm64: ${{ steps.emit-matrix.outputs.run_world_snapshot_arm64 }}
+      run_native_formats: ${{ steps.emit-matrix.outputs.run_native_formats }}
+      run_firmware_host: ${{ steps.emit-matrix.outputs.run_firmware_host }}
+      run_atlas_notes_hosts: ${{ steps.emit-matrix.outputs.run_atlas_notes_hosts }}
+      run_app_browsers: ${{ steps.emit-matrix.outputs.run_app_browsers }}
+      filter_mode: ${{ steps.emit-matrix.outputs.filter_mode }}
+      filter_reason: ${{ steps.emit-matrix.outputs.filter_reason }}
+      baseline_sha: ${{ steps.emit-matrix.outputs.baseline_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -111,6 +144,9 @@ jobs:
 
       - name: Test source-snapshot guard behavior
         run: bash .github/scripts/check-id-source-snapshot.test.sh
+
+      - name: Test path-based check classifier
+        run: bash .github/scripts/id-changed-checks.test.sh
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
@@ -166,86 +202,162 @@ jobs:
       - name: Test the crash-gate coverage guard enumeration
         run: .github/scripts/check-crash-gate-coverage.test.sh
 
-      - name: Print the basic check list
+      - name: Print the basic check list and compute path-filtered plan
         id: emit-matrix
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_FULL: ${{ github.ref }}
+          INPUT_SCOPE: ${{ inputs.scope || 'auto' }}
+          INPUT_ONLY_CHECKS: ${{ inputs.only_checks || '' }}
+          INPUT_BASE_REF: ${{ inputs.base_ref || '' }}
         run: |
+          set -euo pipefail
           checks=$(bash .github/scripts/id-pr-checks-matrix.sh)
           echo "Basic checks: $checks"
           echo "checks=$checks" >> "$GITHUB_OUTPUT"
-          matrix_checks="$(
-            CHECKS_JSON="$checks" python3 - <<'PY'
+
+          classifier=".github/scripts/id-changed-checks.py"
+          checks_file=".github/scripts/id-pr-checks.txt"
+          baseline_sha=""
+          plan_json=""
+
+          if [ -n "${INPUT_ONLY_CHECKS//[[:space:]]/}" ]; then
+            plan_json="$(python3 "$classifier" \
+              --all-checks-file "$checks_file" \
+              --only-checks "$INPUT_ONLY_CHECKS" \
+              --json)"
+          elif [ "$INPUT_SCOPE" = "full" ]; then
+            plan_json="$(python3 "$classifier" \
+              --all-checks-file "$checks_file" \
+              --scope full \
+              --json)"
+          elif [ "$EVENT_NAME" = "schedule" ] && [ "$(date -u +%u)" = "7" ]; then
+            plan_json="$(python3 "$classifier" \
+              --all-checks-file "$checks_file" \
+              --scope full \
+              --json)"
+            plan_json="$(PLAN_JSON="$plan_json" python3 -c '
+          import json, os
+          d = json.loads(os.environ["PLAN_JSON"])
+          d["reason"] = "weekly Sunday UTC full backstop"
+          print(json.dumps(d, separators=(",", ":")))
+          ')"
+          else
+            fail_closed_reason=""
+            if [ -n "${INPUT_BASE_REF//[[:space:]]/}" ]; then
+              baseline_sha="$INPUT_BASE_REF"
+            elif [ "$GITHUB_REF_FULL" != "refs/heads/main" ]; then
+              baseline_sha="main"
+            else
+              runs_json="$RUNNER_TEMP/id-check-runs.json"
+              if gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/id-check.yml/runs?branch=main&event=schedule&status=success&per_page=1" > "$runs_json" 2>/dev/null; then
+                read -r baseline_sha stale_reason < <(
+                  RUNS_JSON="$runs_json" python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          from pathlib import Path
+
+          try:
+              data = json.loads(Path(os.environ["RUNS_JSON"]).read_text(encoding="utf-8"))
+              runs = data.get("workflow_runs") or []
+              if not runs:
+                  print("NONE no_prior_green_run")
+              else:
+                  run = runs[0]
+                  sha = (run.get("head_sha") or "").strip()
+                  ts = (run.get("updated_at") or run.get("created_at") or "").strip()
+                  if not sha or not ts:
+                      print("NONE incomplete_green_run_metadata")
+                  else:
+                      dt = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                      age = (datetime.datetime.now(datetime.timezone.utc) - dt).total_seconds()
+                      if age > 7 * 86400:
+                          print(f"NONE last_green_run_older_than_7d({int(age // 86400)}d)")
+                      else:
+                          print(f"{sha} ok")
+          except Exception:
+              print("NONE failed_to_parse_runs_api")
+          PY
+                )
+                if [ "$stale_reason" != "ok" ] || [ "$baseline_sha" = "NONE" ]; then
+                  baseline_sha=""
+                  fail_closed_reason="baseline lookup on main: ${stale_reason} (fail-closed to full)"
+                fi
+              else
+                fail_closed_reason="gh api workflow runs lookup failed (fail-closed to full)"
+              fi
+            fi
+
+            if [ -n "$fail_closed_reason" ] || [ -z "$baseline_sha" ]; then
+              plan_json="$(python3 "$classifier" \
+                --all-checks-file "$checks_file" \
+                --scope full \
+                --json)"
+              plan_json="$(PLAN_JSON="$plan_json" REASON="${fail_closed_reason:-missing baseline SHA (fail-closed to full)}" python3 -c '
+          import json, os
+          d = json.loads(os.environ["PLAN_JSON"])
+          d["reason"] = os.environ["REASON"]
+          print(json.dumps(d, separators=(",", ":")))
+          ')"
+            else
+              compare_json="$RUNNER_TEMP/id-check-compare.json"
+              if gh api "repos/${GITHUB_REPOSITORY}/compare/${baseline_sha}...${GITHUB_SHA}" > "$compare_json" 2>/dev/null; then
+                plan_json="$(python3 "$classifier" \
+                  --all-checks-file "$checks_file" \
+                  --compare-json "$compare_json" \
+                  --json)"
+              else
+                plan_json="$(python3 "$classifier" \
+                  --all-checks-file "$checks_file" \
+                  --scope full \
+                  --json)"
+                plan_json="$(PLAN_JSON="$plan_json" BASE="$baseline_sha" python3 -c '
+          import json, os
+          d = json.loads(os.environ["PLAN_JSON"])
+          base = os.environ["BASE"]
+          d["reason"] = f"gh api compare {base}...HEAD failed (fail-closed to full)"
+          print(json.dumps(d, separators=(",", ":")))
+          ')"
+              fi
+            fi
+          fi
+
+          echo "Filter plan: $plan_json"
+          PLAN_JSON="$plan_json" BASELINE_SHA="$baseline_sha" python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json
           import os
 
-          all_checks = json.loads(os.environ["CHECKS_JSON"])
-          # Batched in the single `lint-and-static` job below (saves 17x
-          # checkout + Nix install + magic-nix-cache overhead and reduces
-          # concurrent GHA Cache API writes).
-          lint_and_static = {
-              "cargo-fmt-check",
-              "rustfmt-check",
-              "web-fmt-check",
-              "prettier-check",
-              "biome-check",
-              "shellcheck-check",
-              "shfmt-check",
-              "statix-check",
-              "taplo-check",
-              "justfmt-check",
-              "prod-lines-check",
-              "just-recipes-drift",
-              "build-sh-test",
-              "just-recipes-alias-admission",
-              "signed-world-services-contract",
-              "web-lint",
-              "test-web-unit",
-              "test-web-typecheck",
-          }
-          # crash-gate-{sampled,sweep,control,ingest} all alias the exact same
-          # crashGateSuite derivation in pkgs/id/flake.nix. All 4 stay listed
-          # in .github/scripts/id-pr-checks.txt so check-id-pr-checks.sh passes;
-          # we run crash-gate-sampled once and drop the 3 duplicates.
-          crash_gate_dups = {
-              "crash-gate-sweep",
-              "crash-gate-control",
-              "crash-gate-ingest",
-          }
-          # clippy-{native-shell,bevy-bridge,bevy-presenter} alias the same
-          # pair suites as test-{native-shell,bevy-bridge,bevy-presenter} in
-          # pkgs/id/flake.nix so each Bevy/native-shell crate compiles once.
-          pair_suite_dups = {
-              "clippy-native-shell",
-              "clippy-bevy-bridge",
-              "clippy-bevy-presenter",
-          }
-          excluded_from_matrix = lint_and_static | crash_gate_dups | pair_suite_dups
-          remaining = [c for c in all_checks if c not in excluded_from_matrix]
-          missing_lint = sorted(lint_and_static - set(all_checks))
-          missing_dups = sorted((crash_gate_dups | pair_suite_dups) - set(all_checks))
-          if missing_lint or missing_dups:
-              raise SystemExit(
-                  f"guard drift: missing lint={missing_lint} dups={missing_dups}"
-              )
-          for required in (
-              "crash-gate-sampled",
-              "test-native-shell",
-              "test-bevy-bridge",
-              "test-bevy-presenter",
-          ):
-              if required not in remaining:
-                  raise SystemExit(f"{required} missing from check-matrix")
-          print(json.dumps(remaining))
+          d = json.loads(os.environ["PLAN_JSON"])
+          def b(v: bool) -> str:
+              return "true" if v else "false"
+
+          reason = str(d.get("reason", "")).replace("\n", " ").replace("\r", " ")
+          print(f"matrix_checks={json.dumps(d['matrix_checks'], separators=(',', ':'))}")
+          print(f"run_matrix={b(d['run_matrix'])}")
+          print(f"run_warmup={b(d['run_warmup'])}")
+          print(f"run_no_world={b(d['run_no_world'])}")
+          print(f"run_lint_and_static={b(d['run_lint_and_static'])}")
+          print(f"run_source_contracts={b(d['run_source_contracts'])}")
+          print(f"run_world_snapshot_arm64={b(d['run_world_snapshot_arm64'])}")
+          print(f"run_native_formats={b(d['run_native_formats'])}")
+          print(f"run_firmware_host={b(d['run_firmware_host'])}")
+          print(f"run_atlas_notes_hosts={b(d['run_atlas_notes_hosts'])}")
+          print(f"run_app_browsers={b(d['run_app_browsers'])}")
+          baseline_sha = os.environ.get("BASELINE_SHA", "").replace("\n", " ").replace("\r", " ")
+          print(f"filter_mode={d['mode']}")
+          print(f"filter_reason={reason}")
+          print(f"baseline_sha={baseline_sha}")
           PY
-          )"
-          echo "Matrix checks: $matrix_checks"
-          echo "matrix_checks=$matrix_checks" >> "$GITHUB_OUTPUT"
 
   # Replay the same checked-in WASM session natively on ARM64. This is a
   # focused test, not a cross-compiled build: the fixture's per-event snapshot
   # digests must match the x86_64-pinned values in the fixture.
   world-snapshot-arm64:
     name: "native arm64: world snapshot determinism"
-    if: github.event_name == 'schedule'
+    needs: [guard]
+    if: github.event_name == 'schedule' && needs.guard.outputs.run_world_snapshot_arm64 == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     env:
@@ -288,6 +400,8 @@ jobs:
   # matrix: keep a direct no-world build in the basic tier.
   no-world:
     name: "basic: id builds without world feature"
+    needs: [guard]
+    if: needs.guard.outputs.run_no_world == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -306,7 +420,8 @@ jobs:
   # Fast preflight checks run once before fanning out the parallel check matrix.
   preflight:
     name: "basic: source snapshot, bun2nix & cargo manifest"
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: [guard]
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (needs.guard.outputs.run_lint_and_static == 'true' || needs.guard.outputs.run_matrix == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -376,7 +491,7 @@ jobs:
   lint-and-static:
     name: "lint, static & web checks (18 batched)"
     needs: [guard, preflight]
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.guard.outputs.run_lint_and_static == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -430,7 +545,7 @@ jobs:
   warmup-cargo-deps:
     name: "warmup: shared Crane cargoArtifacts"
     needs: [guard, preflight]
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.guard.outputs.run_warmup == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -527,7 +642,7 @@ jobs:
   check-matrix:
     name: "check: ${{ matrix.check }}"
     needs: [guard, preflight, warmup-cargo-deps]
-    if: "!cancelled() && needs.guard.result == 'success' && needs.preflight.result == 'success' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"
+    if: "!cancelled() && needs.guard.result == 'success' && needs.preflight.result == 'success' && (needs.warmup-cargo-deps.result == 'success' || needs.warmup-cargo-deps.result == 'skipped' || needs.warmup-cargo-deps.result == 'failure') && needs.guard.outputs.run_matrix == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -574,21 +689,75 @@ jobs:
           NO_WORLD_RESULT: ${{ needs.no-world.result }}
           LINT_RESULT: ${{ needs.lint-and-static.result }}
           MATRIX_RESULT: ${{ needs.check-matrix.result }}
+          RUN_NO_WORLD: ${{ needs.guard.outputs.run_no_world }}
+          RUN_LINT: ${{ needs.guard.outputs.run_lint_and_static }}
+          RUN_MATRIX: ${{ needs.guard.outputs.run_matrix }}
+          FILTER_MODE: ${{ needs.guard.outputs.filter_mode }}
+          FILTER_REASON: ${{ needs.guard.outputs.filter_reason }}
+          BASELINE_SHA: ${{ needs.guard.outputs.baseline_sha }}
+          MATRIX_CHECKS: ${{ needs.guard.outputs.matrix_checks }}
         run: |
+          set -euo pipefail
+          echo "filter_mode: ${FILTER_MODE:-unknown}"
+          echo "filter_reason: ${FILTER_REASON:-unknown}"
+          echo "baseline_sha: ${BASELINE_SHA:-none}"
           echo "guard: $GUARD_RESULT"
           echo "preflight: $PREFLIGHT_RESULT"
-          echo "no-world: $NO_WORLD_RESULT"
-          echo "lint-and-static: $LINT_RESULT"
-          echo "check-matrix: $MATRIX_RESULT"
-          for res in "$GUARD_RESULT" "$PREFLIGHT_RESULT" "$NO_WORLD_RESULT" "$LINT_RESULT" "$MATRIX_RESULT"; do
-            if [ "$res" != "success" ]; then
-              echo "::error::one or more required jobs did not succeed (got '$res')"
-              exit 1
+          echo "no-world: $NO_WORLD_RESULT (expected_run=${RUN_NO_WORLD:-true})"
+          echo "lint-and-static: $LINT_RESULT (expected_run=${RUN_LINT:-true})"
+          echo "check-matrix: $MATRIX_RESULT (expected_run=${RUN_MATRIX:-true})"
+
+          run_preflight="false"
+          if [ "$RUN_LINT" = "true" ] || [ "$RUN_MATRIX" = "true" ]; then
+            run_preflight="true"
+          fi
+
+          check_job() {
+            local name="$1"
+            local res="$2"
+            local expected="$3"
+            if [ "$expected" = "true" ]; then
+              if [ "$res" != "success" ]; then
+                echo "::error::required job '$name' did not succeed (got '$res')"
+                return 1
+              fi
+            else
+              if [ "$res" != "skipped" ] && [ "$res" != "success" ]; then
+                echo "::error::filtered job '$name' ended in unexpected state '$res'"
+                return 1
+              fi
             fi
-          done
+          }
+
+          failed=0
+          check_job "guard" "$GUARD_RESULT" "true" || failed=1
+          check_job "preflight" "$PREFLIGHT_RESULT" "$run_preflight" || failed=1
+          check_job "no-world" "$NO_WORLD_RESULT" "${RUN_NO_WORLD:-true}" || failed=1
+          check_job "lint-and-static" "$LINT_RESULT" "${RUN_LINT:-true}" || failed=1
+          check_job "check-matrix" "$MATRIX_RESULT" "${RUN_MATRIX:-true}" || failed=1
+
+          {
+            echo "### ID Check Summary"
+            echo "- **Filter mode:** \`${FILTER_MODE:-unknown}\`"
+            echo "- **Reason:** ${FILTER_REASON:-unknown}"
+            echo "- **Baseline:** \`${BASELINE_SHA:-none}\`"
+            echo "- **Matrix checks:** \`${MATRIX_CHECKS:-[]}\`"
+            echo ""
+            echo "| Job | Expected | Result |"
+            echo "| --- | --- | --- |"
+            echo "| guard | run | ${GUARD_RESULT} |"
+            echo "| preflight | $([ "$run_preflight" = "true" ] && echo run || echo skip) | ${PREFLIGHT_RESULT} |"
+            echo "| no-world | $([ "${RUN_NO_WORLD:-true}" = "true" ] && echo run || echo skip) | ${NO_WORLD_RESULT} |"
+            echo "| lint-and-static | $([ "${RUN_LINT:-true}" = "true" ] && echo run || echo skip) | ${LINT_RESULT} |"
+            echo "| check-matrix | $([ "${RUN_MATRIX:-true}" = "true" ] && echo run || echo skip) | ${MATRIX_RESULT} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          exit "$failed"
 
   # Lightweight contracts outside the flake and the hosted-worker package.
   source-contracts:
+    needs: [guard]
+    if: needs.guard.outputs.run_source_contracts == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -620,7 +789,8 @@ jobs:
   # Dispatch-only coverage outside the regular Cargo and Playwright checks.
   # Keep nightly costs unchanged.
   native-formats:
-    if: github.event_name == 'workflow_dispatch'
+    needs: [guard]
+    if: github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_native_formats == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -642,7 +812,8 @@ jobs:
         run: cargo test --locked -p id-import-local --test manifest_intake_0009z
 
   firmware-host:
-    if: github.event_name == 'workflow_dispatch'
+    needs: [guard]
+    if: github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_firmware_host == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -659,7 +830,8 @@ jobs:
         run: cargo test --locked -p id-firmware --features host-test --test conformance
 
   atlas-notes-hosts:
-    if: github.event_name == 'workflow_dispatch'
+    needs: [guard]
+    if: github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_atlas_notes_hosts == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -680,7 +852,8 @@ jobs:
         run: bash pkgs/id/apps/atlas-notes/verify_hosts.sh
 
   app-browsers:
-    if: github.event_name == 'workflow_dispatch'
+    needs: [guard]
+    if: github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_app_browsers == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

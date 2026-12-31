@@ -69,7 +69,11 @@ fn resolution_refusal_passes_through_without_gate_diagnostic() {
     let refusal = ResolutionRefusal::UnknownManifest {
         hash: "h-missing".to_owned(),
     };
-    let rec = make_record(Vec::new(), false, ResolutionOutcome::Refused(refusal.clone()));
+    let rec = make_record(
+        Vec::new(),
+        false,
+        ResolutionOutcome::Refused(refusal.clone()),
+    );
     let inputs = GateInputs {
         platform_surface: BTreeSet::new(),
         world_requested: BTreeSet::new(),
@@ -141,18 +145,39 @@ fn subset_and_declaration_mismatches_report_exhaustive_excess_sets() {
                     f.excess.iter().map(|e| e.name.as_str()).collect()
                 })
         };
-        assert_eq!(by_sub(GateSubreason::UnknownRequirement), vec!["nonexistent.cap"]);
-        assert_eq!(by_sub(GateSubreason::NotOnPlatform), vec!["RocCap", "records.read"]);
-        assert_eq!(by_sub(GateSubreason::NotRequested), vec!["RocCap", "records.read"]);
+        assert_eq!(
+            by_sub(GateSubreason::UnknownRequirement),
+            vec!["nonexistent.cap"]
+        );
+        assert_eq!(
+            by_sub(GateSubreason::NotOnPlatform),
+            vec!["RocCap", "records.read"]
+        );
+        assert_eq!(
+            by_sub(GateSubreason::NotRequested),
+            vec!["RocCap", "records.read"]
+        );
     } else {
         assert!(matches!(verdict.outcome, GateOutcome::Refused(_)));
     }
 
     assert_eq!(GateSubreason::NotOnPlatform.as_str(), "not_on_platform");
     assert_eq!(GateSubreason::NotRequested.as_str(), "not_requested");
-    assert_eq!(GateSubreason::UnknownRequirement.as_str(), "unknown_requirement");
+    assert_eq!(
+        GateSubreason::UnknownRequirement.as_str(),
+        "unknown_requirement"
+    );
     assert_eq!(GateSubreason::VersionMismatch.as_str(), "version_mismatch");
-    assert_eq!(GateSubreason::DeclarationMismatch.as_str(), "declaration_mismatch");
-    assert_eq!(GateSubreason::UncertifiedUsedSet.as_str(), "uncertified_used_set");
-    assert_eq!(GateSubreason::UnverifiedProvenance.as_str(), "unverified_provenance");
+    assert_eq!(
+        GateSubreason::DeclarationMismatch.as_str(),
+        "declaration_mismatch"
+    );
+    assert_eq!(
+        GateSubreason::UncertifiedUsedSet.as_str(),
+        "uncertified_used_set"
+    );
+    assert_eq!(
+        GateSubreason::UnverifiedProvenance.as_str(),
+        "unverified_provenance"
+    );
 }

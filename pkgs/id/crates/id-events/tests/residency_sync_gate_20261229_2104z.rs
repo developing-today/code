@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-use id_core::residency::{Evidence, EvidenceVerifier, Jurisdiction, Plane, Policy, ResourceId, Scope};
+use id_core::residency::{
+    Evidence, EvidenceVerifier, Jurisdiction, Plane, Policy, ResourceId, Scope,
+};
 use id_events::residency_sync::SyncResidency;
 
 const NOW: u64 = 2_000_000;
@@ -86,14 +88,18 @@ fn scoped_session_isolates_send_and_receive_evidence_failures() {
 
     // Missing peer storage evidence denies send and session, while receive still allows.
     let mut missing_peer = base_gate(scoped_eu_policy());
-    missing_peer.peer_evidence.retain(|e| e.plane != Plane::Storage);
+    missing_peer
+        .peer_evidence
+        .retain(|e| e.plane != Plane::Storage);
     assert!(!missing_peer.admit_send(NOW).is_allow());
     assert!(missing_peer.admit_receive(NOW).is_allow());
     assert!(!missing_peer.admit_session(NOW).is_allow());
 
     // Missing local storage evidence denies receive and session, while send still allows.
     let mut missing_local = base_gate(scoped_eu_policy());
-    missing_local.local_evidence.retain(|e| e.plane != Plane::Storage);
+    missing_local
+        .local_evidence
+        .retain(|e| e.plane != Plane::Storage);
     assert!(missing_local.admit_send(NOW).is_allow());
     assert!(!missing_local.admit_receive(NOW).is_allow());
     assert!(!missing_local.admit_session(NOW).is_allow());

@@ -31,7 +31,10 @@ impl MockFs {
 
     fn add_entry(&mut self, parent: &Path, name: &str, kind: io::Result<EntryKind>) -> PathBuf {
         let child = parent.join(name);
-        self.dirs.entry(parent.to_path_buf()).or_default().push(child.clone());
+        self.dirs
+            .entry(parent.to_path_buf())
+            .or_default()
+            .push(child.clone());
         if let Ok(EntryKind::Dir) = kind {
             self.dirs.entry(child.clone()).or_default();
         }

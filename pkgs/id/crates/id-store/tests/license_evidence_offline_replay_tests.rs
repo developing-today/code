@@ -255,8 +255,16 @@ fn offline_replay_pins_two_step_id_reuse_cycle_and_competing_fork_boundary() {
         assertion: BASE_ASSERTION,
     };
 
-    assert!(fork_b.corrected_evidence(&BASE_ASSERTION, Some("MIT")).is_ok());
-    assert!(fork_c.corrected_evidence(&BASE_ASSERTION, Some("MIT")).is_ok());
+    assert!(
+        fork_b
+            .corrected_evidence(&BASE_ASSERTION, Some("MIT"))
+            .is_ok()
+    );
+    assert!(
+        fork_c
+            .corrected_evidence(&BASE_ASSERTION, Some("MIT"))
+            .is_ok()
+    );
     assert_eq!(
         rollback_to_a.corrected_evidence(&step_b, Some("MIT")),
         Ok(LicenseEvidence {

@@ -33,14 +33,16 @@ fn tally_strategy() -> impl Strategy<Value = Tally> {
         any::<u32>(),
         any::<u32>(),
     )
-        .prop_map(|(accepted, duplicates, held, refused, forks, voided)| Tally {
-            accepted,
-            duplicates,
-            held,
-            refused,
-            forks,
-            voided,
-        })
+        .prop_map(
+            |(accepted, duplicates, held, refused, forks, voided)| Tally {
+                accepted,
+                duplicates,
+                held,
+                refused,
+                forks,
+                voided,
+            },
+        )
 }
 
 fn endpoint_id_from_seed(seed: [u8; 32]) -> EndpointId {

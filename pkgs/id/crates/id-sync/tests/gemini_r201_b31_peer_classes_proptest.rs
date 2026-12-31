@@ -105,7 +105,10 @@ fn arb_policy() -> impl Strategy<Value = PeerPolicy> {
         )
 }
 
-fn arb_active_policy(class: impl Strategy<Value = PeerClass>, now: u64) -> impl Strategy<Value = PeerPolicy> {
+fn arb_active_policy(
+    class: impl Strategy<Value = PeerClass>,
+    now: u64,
+) -> impl Strategy<Value = PeerPolicy> {
     (
         "[a-z0-9-]{3,12}",
         class,

@@ -40,6 +40,7 @@ Ordinary offline loads do not open a channel. The player hashes the actual
 Wasm response as the WebView consumes it. A missing, partial, mismatched
 or ambiguous response cannot authorize a dialog. This code adds no public
 bridge, guest permission, wallet signer or automatic activation.
+
 ## Implemented bounds & source references
 
 Verified against the Android Launchpad sources:

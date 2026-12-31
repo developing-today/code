@@ -47,9 +47,7 @@ fn run_exchange(
         }
         for bytes in std::mem::take(&mut to_b) {
             let msg = GossipMessage::decode(&bytes).expect("decode to_b");
-            let report = pb
-                .handle(b, msg, &mut |_| true)
-                .expect("peer b handle");
+            let report = pb.handle(b, msg, &mut |_| true).expect("peer b handle");
             for reply in &report.replies {
                 to_a.push(reply.encode().expect("encode reply b"));
                 sent += 1;
@@ -59,9 +57,7 @@ fn run_exchange(
         }
         for bytes in std::mem::take(&mut to_a) {
             let msg = GossipMessage::decode(&bytes).expect("decode to_a");
-            let report = pa
-                .handle(a, msg, &mut |_| true)
-                .expect("peer a handle");
+            let report = pa.handle(a, msg, &mut |_| true).expect("peer a handle");
             for reply in &report.replies {
                 to_b.push(reply.encode().expect("encode reply a"));
                 sent += 1;
@@ -71,7 +67,10 @@ fn run_exchange(
         }
     }
 
-    assert!(to_a.is_empty() && to_b.is_empty(), "exchange did not quiesce");
+    assert!(
+        to_a.is_empty() && to_b.is_empty(),
+        "exchange did not quiesce"
+    );
     (sent, total)
 }
 

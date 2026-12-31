@@ -74,9 +74,7 @@ impl BlockList for StubBlockList {
 fn table_blob_policy_observe_matrix() {
     let default_policy = BlobPolicy::default();
     let observe_all = BlobPolicy::default().with_observe();
-    let narrowed_alpha = BlobPolicy::default()
-        .with_observe()
-        .narrow_observe("alpha");
+    let narrowed_alpha = BlobPolicy::default().with_observe().narrow_observe("alpha");
     let narrowed_without_observe = BlobPolicy::default().narrow_observe("alpha");
 
     let cases = [
@@ -84,7 +82,12 @@ fn table_blob_policy_observe_matrix() {
         ("default_beta", &default_policy, "beta", false),
         ("observe_all_alpha", &observe_all, "alpha", true),
         ("observe_all_beta", &observe_all, "beta", true),
-        ("narrowed_alpha_blocks_alpha", &narrowed_alpha, "alpha", false),
+        (
+            "narrowed_alpha_blocks_alpha",
+            &narrowed_alpha,
+            "alpha",
+            false,
+        ),
         ("narrowed_alpha_allows_beta", &narrowed_alpha, "beta", true),
         (
             "narrowed_without_observe_still_false",
@@ -119,12 +122,17 @@ fn table_decide_membership_and_observe_rules() {
     };
 
     let policy_no_obs = BlobPolicy::default();
-    let policy_narrow_alpha = BlobPolicy::default()
-        .with_observe()
-        .narrow_observe("alpha");
+    let policy_narrow_alpha = BlobPolicy::default().with_observe().narrow_observe("alpha");
 
     let cases = [
-        ("member_fetch_alpha", &policy_no_obs, 1, 10, Request::Fetch, true),
+        (
+            "member_fetch_alpha",
+            &policy_no_obs,
+            1,
+            10,
+            Request::Fetch,
+            true,
+        ),
         (
             "member_observe_default_off",
             &policy_no_obs,
@@ -185,7 +193,13 @@ fn table_decide_membership_and_observe_rules() {
 
     for (name, policy, requester_seed, hash_seed, req, expected) in cases {
         assert_eq!(
-            decide(&access, policy, &peer(requester_seed), &blob(hash_seed), req),
+            decide(
+                &access,
+                policy,
+                &peer(requester_seed),
+                &blob(hash_seed),
+                req
+            ),
             expected,
             "decide mismatch for case {name}"
         );
@@ -270,7 +284,13 @@ fn table_decide_with_local_grants_operator_keys_only() {
         ("local_fetch_unreferenced", 7, 42, Request::Fetch, true),
         ("local_observe_unreferenced", 7, 42, Request::Observe, true),
         ("remote_fetch_unreferenced", 8, 42, Request::Fetch, false),
-        ("remote_observe_unreferenced", 8, 42, Request::Observe, false),
+        (
+            "remote_observe_unreferenced",
+            8,
+            42,
+            Request::Observe,
+            false,
+        ),
     ];
 
     for (name, requester_seed, hash_seed, req, expected) in cases {

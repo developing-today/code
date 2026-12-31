@@ -231,7 +231,11 @@ fn table_labels_distinguish_unique_shared_and_alleged_contacts() {
             fingerprint: fingerprint("cccc111122223333"),
         }
     );
-    assert!(rendered[1].text().contains(&fingerprint("bbbb111122223333")));
+    assert!(
+        rendered[1]
+            .text()
+            .contains(&fingerprint("bbbb111122223333"))
+    );
 
     // Contact without petname renders as Alleged with unverified marker.
     assert_eq!(
@@ -266,7 +270,9 @@ fn table_petnames_store_collision_and_lifecycle() {
     );
 
     // Setting a distinct petname succeeds.
-    store.set(owner, acc_b, "Bob", [(acc_c, "Charlie")]).unwrap();
+    store
+        .set(owner, acc_b, "Bob", [(acc_c, "Charlie")])
+        .unwrap();
     assert_eq!(store.get(owner, acc_b), Some("Bob"));
 
     // Same account can update its own petname via rename.

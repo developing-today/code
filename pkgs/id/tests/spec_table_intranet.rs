@@ -101,7 +101,10 @@ fn intranet_declaration_validation_error_matrix() {
 
     let mut no_mech = base_declaration();
     no_mech.satisfying.clear();
-    assert_eq!(no_mech.validate(), Err(IntranetError::NoSatisfyingMechanism));
+    assert_eq!(
+        no_mech.validate(),
+        Err(IntranetError::NoSatisfyingMechanism)
+    );
 
     let mut req_point_empty = base_declaration();
     req_point_empty

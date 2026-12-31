@@ -38,7 +38,10 @@ fn author(seed: u8) -> AuthorKey {
 }
 
 fn obj(seed: u8) -> ObjectRef {
-    ObjectRef::new(h(100u8.wrapping_add(seed)), author(100u8.wrapping_add(seed)))
+    ObjectRef::new(
+        h(100u8.wrapping_add(seed)),
+        author(100u8.wrapping_add(seed)),
+    )
 }
 
 fn blob_link(seed: u8) -> ChatLink {

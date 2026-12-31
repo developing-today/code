@@ -107,9 +107,7 @@ fn composition_mode_accessors_and_wildcard_purity() {
     assert!(empty.is_empty());
     assert!(empty.is_pure());
 
-    let wildcard = CapabilityProfile::from_names(
-        &PROVIDER_REGISTRY,
-        &BTreeSet::from(["*".to_owned()]),
-    );
+    let wildcard =
+        CapabilityProfile::from_names(&PROVIDER_REGISTRY, &BTreeSet::from(["*".to_owned()]));
     assert!(!wildcard.is_pure());
 }

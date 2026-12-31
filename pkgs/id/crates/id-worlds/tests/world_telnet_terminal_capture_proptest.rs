@@ -28,7 +28,12 @@ use proptest::prelude::*;
 
 fn test_genesis(
     seed: u8,
-) -> Option<(LogicalGraphId, SigningKey, WriterSetSpec, OpenedJournalGenesis)> {
+) -> Option<(
+    LogicalGraphId,
+    SigningKey,
+    WriterSetSpec,
+    OpenedJournalGenesis,
+)> {
     let graph = LogicalGraphId::new([seed.wrapping_add(1); 32]);
     let writer = SigningKey::from_bytes(&[seed.wrapping_add(37); 32]);
     let writer_set = WriterSetSpec {

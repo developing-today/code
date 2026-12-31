@@ -493,6 +493,7 @@ id registry --list <PATH>... detail <WORLD>
 | `<WORLD>` | hex ID or hex prefix | required positional | The `world_id` in hex, or a unique prefix identifying it. |
 
 Failures: if `<WORLD>` matches zero worlds or multiple worlds ambiguously, `detail` prints an error to stderr and exits `1`.
+
 ## Canonical living specifications and CI
 
 - **Gallery, registry, match-audit & walk sources:** [`cli/gallery.rs`](../../crates/id-cli/src/cli/gallery.rs) (12 `GalleryCommand` variants), [`cli/registry.rs`](../../crates/id-cli/src/cli/registry.rs), [`cli/match_audit.rs`](../../crates/id-cli/src/cli/match_audit.rs), and [`cli/walk.rs`](../../crates/id-cli/src/cli/walk.rs) (6 `WalkCommand` variants).

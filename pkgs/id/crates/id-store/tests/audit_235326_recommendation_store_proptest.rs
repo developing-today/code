@@ -7,9 +7,18 @@ use proptest::prelude::*;
 
 #[derive(Clone, Debug)]
 enum BackendOp {
-    Put { key: String, bytes: Vec<u8> },
-    Delete { key: String },
-    BadCasPut { key: String, wrong_gen: Option<u64>, bytes: Vec<u8> },
+    Put {
+        key: String,
+        bytes: Vec<u8>,
+    },
+    Delete {
+        key: String,
+    },
+    BadCasPut {
+        key: String,
+        wrong_gen: Option<u64>,
+        bytes: Vec<u8>,
+    },
 }
 
 fn key_strategy() -> impl Strategy<Value = String> {

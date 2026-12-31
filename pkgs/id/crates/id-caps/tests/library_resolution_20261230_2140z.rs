@@ -5,9 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use id_caps::library_manifest::{
-    BuildMode, LibraryKind, LibraryManifest, PlatformRequirement,
-};
+use id_caps::library_manifest::{BuildMode, LibraryKind, LibraryManifest, PlatformRequirement};
 use id_caps::library_resolution::{
     CheckedSurface, ImportRequest, ImportSource, ManifestRegistry, RegistryEntry,
     ResolutionOutcome, ResolutionRefusal, UrlPinError, resolve_import,
@@ -21,8 +19,7 @@ struct MapRegistry {
 
 impl MapRegistry {
     fn insert(&mut self, manifest: LibraryManifest, deps: Vec<String>) {
-        self.entries
-            .insert(manifest.hash.clone(), (manifest, deps));
+        self.entries.insert(manifest.hash.clone(), (manifest, deps));
     }
 }
 
@@ -234,7 +231,13 @@ fn diamond_dependency_deduplicates_closure_and_merges_pinned_and_unpinned_requir
 
     let mut registry = MapRegistry::default();
     registry.insert(
-        make_manifest("app-root", "1.0.0", root_h, LibraryKind::SourceLibrary, Vec::new()),
+        make_manifest(
+            "app-root",
+            "1.0.0",
+            root_h,
+            LibraryKind::SourceLibrary,
+            Vec::new(),
+        ),
         vec![left_h.to_string(), right_h.to_string()],
     );
     registry.insert(
@@ -291,7 +294,13 @@ fn diamond_dependency_deduplicates_closure_and_merges_pinned_and_unpinned_requir
 fn transitive_pin_conflict_refuses_with_sorted_conflicting_pins() {
     let mut registry = MapRegistry::default();
     registry.insert(
-        make_manifest("root", "1.0.0", "h-root", LibraryKind::SourceLibrary, Vec::new()),
+        make_manifest(
+            "root",
+            "1.0.0",
+            "h-root",
+            LibraryKind::SourceLibrary,
+            Vec::new(),
+        ),
         vec!["h-a".to_string(), "h-b".to_string()],
     );
     registry.insert(
@@ -338,23 +347,53 @@ fn transitive_pin_conflict_refuses_with_sorted_conflicting_pins() {
 fn cyclic_unknown_and_pure_graphs_behave_deterministically() {
     let mut registry = MapRegistry::default();
     registry.insert(
-        make_manifest("cyc-a", "1.0.0", "h-ca", LibraryKind::SourceLibrary, Vec::new()),
+        make_manifest(
+            "cyc-a",
+            "1.0.0",
+            "h-ca",
+            LibraryKind::SourceLibrary,
+            Vec::new(),
+        ),
         vec!["h-cb".to_string()],
     );
     registry.insert(
-        make_manifest("cyc-b", "1.0.0", "h-cb", LibraryKind::SourceLibrary, Vec::new()),
+        make_manifest(
+            "cyc-b",
+            "1.0.0",
+            "h-cb",
+            LibraryKind::SourceLibrary,
+            Vec::new(),
+        ),
         vec!["h-cc".to_string()],
     );
     registry.insert(
-        make_manifest("cyc-c", "1.0.0", "h-cc", LibraryKind::SourceLibrary, Vec::new()),
+        make_manifest(
+            "cyc-c",
+            "1.0.0",
+            "h-cc",
+            LibraryKind::SourceLibrary,
+            Vec::new(),
+        ),
         vec!["h-ca".to_string()],
     );
     registry.insert(
-        make_manifest("dangling", "1.0.0", "h-dangling", LibraryKind::SourceLibrary, Vec::new()),
+        make_manifest(
+            "dangling",
+            "1.0.0",
+            "h-dangling",
+            LibraryKind::SourceLibrary,
+            Vec::new(),
+        ),
         vec!["h-missing".to_string()],
     );
     registry.insert(
-        make_manifest("pure-math", "1.0.0", "h-pure", LibraryKind::SourceLibrary, Vec::new()),
+        make_manifest(
+            "pure-math",
+            "1.0.0",
+            "h-pure",
+            LibraryKind::SourceLibrary,
+            Vec::new(),
+        ),
         Vec::new(),
     );
 

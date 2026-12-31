@@ -7,8 +7,7 @@
 use std::sync::Arc;
 
 use id_platform_gemini::{
-    GeminiAppDriver, GeminiRegistry, GeminiResponse, gemtext_to_compat_html,
-    render_view_as_gemtext,
+    GeminiAppDriver, GeminiRegistry, GeminiResponse, gemtext_to_compat_html, render_view_as_gemtext,
 };
 
 struct EchoDriver;
@@ -109,10 +108,22 @@ fn dispatch_request_handles_builtin_routes_and_root_index() {
     assert_eq!(loop_resp.status, 30);
     assert_eq!(loop_resp.meta, "gemini://localhost/loop");
 
-    assert_eq!(registry.dispatch_request("gemini://localhost/temp-fail").status, 40);
-    assert_eq!(registry.dispatch_request("gemini://localhost/missing").status, 51);
     assert_eq!(
-        registry.dispatch_request("gemini://localhost/cert-required").status,
+        registry
+            .dispatch_request("gemini://localhost/temp-fail")
+            .status,
+        40
+    );
+    assert_eq!(
+        registry
+            .dispatch_request("gemini://localhost/missing")
+            .status,
+        51
+    );
+    assert_eq!(
+        registry
+            .dispatch_request("gemini://localhost/cert-required")
+            .status,
         60
     );
 }

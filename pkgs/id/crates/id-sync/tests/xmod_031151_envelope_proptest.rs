@@ -26,7 +26,9 @@ use id_core::admission_gate::{
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id_core::id_shape::HashProfile;
-use id_core::signed_envelope::{Body, Envelope as SignedEnvelope, EnvelopeError, PayloadId, SUITE_ED25519};
+use id_core::signed_envelope::{
+    Body, Envelope as SignedEnvelope, EnvelopeError, PayloadId, SUITE_ED25519,
+};
 use id_store::admission::{
     AdmissionPipeline, LifecycleRejection, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
     Reauthorizer,

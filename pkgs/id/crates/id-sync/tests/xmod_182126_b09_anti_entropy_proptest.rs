@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use id_sync::federation::slices::b08_sync_scope::Exclusion;
 use id_sync::federation::slices::b09_anti_entropy::{
-    Exchange, INVENTORY_DOMAIN, Inventory, ObjectDivergence, Offer, Transfer, divergence,
-    diverged_objects, object_digest,
+    Exchange, INVENTORY_DOMAIN, Inventory, ObjectDivergence, Offer, Transfer, diverged_objects,
+    divergence, object_digest,
 };
 use proptest::prelude::*;
 use sha2::{Digest as _, Sha256};

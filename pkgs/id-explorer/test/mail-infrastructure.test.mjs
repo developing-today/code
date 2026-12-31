@@ -1,0 +1,202 @@
+// No live Cloudflare access. The oracle for co-existence is the repository's
+// own known-good agent-inbox inventory, preserved byte for byte.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { archiveState, buckets, checkArchive, checkMX, desired, planRules, reconcileRules, zone }
+  from "../mail-private/infrastructure.mjs";
+import { reconcileCopies } from "../mail-private/mxroute.mjs";
+import { reviewedGrants } from "../src/mail/grants.mjs";
+import { reserveWake } from "../src/mail/routes.mjs";
+import { DatabaseSync } from "node:sqlite";
+
+const baseline = JSON.parse(readFileSync(new URL(
+  "../../../pm-stack/agent-inbox/evidence/after-rules.json", import.meta.url), "utf8")).result;
+const rules = () => structuredClone(baseline);
+function inventory({ partial=false, drift=false } = {}) {
+  const state = rules(), writes = [];
+  const api = async (path, method = "GET", body) => {
+    const base = "/zones/" + zone + "/email/routing/rules";
+    if (method === "POST") {
+      assert.equal(path,base);
+      const result = { id:"created-" + writes.length, ...structuredClone(body) };
+      state.push(result);
+      writes.push(body);
+      if (drift) state[0].enabled = false;
+      return {result};
+    }
+    assert.equal(method,"GET");
+    const n = Number(new URL(path,"https://fixture.test").searchParams.get("page"));
+    assert.equal(path,base + "?page=" + n + "&per_page=50");
+    const result = structuredClone(state.slice((n-1)*5,n*5));
+    return { result, result_info:{page:n, count:result.length, total_count:state.length + Number(partial)} };
+  };
+  return { state, writes, api };
+}
+
+test("plan is read-only, two additive literal Worker rules converge and leave every other recipient identical", async () => {
+  const {api,state,writes} = inventory();
+  assert.equal(await reconcileRules(api),2);
+  assert.deepEqual(writes,[]);
+  assert.equal(await reconcileRules(api,true),2);
+  assert.equal(await reconcileRules(api,true),0);
+  assert.deepEqual(state.slice(0,baseline.length),baseline);
+  assert.deepEqual(writes.map(r => r.matchers),["dmca-today","dmca-com"].map(name =>
+    [{type:"literal",field:"to",value:name+"@agents.security.cab"}]));
+  for (const row of writes) assert.deepEqual(row.actions,[{type:"worker",value:["id-mail-intake"]}]);
+});
+
+test("conflicting routes or an incomplete snapshot prevent writes, concurrent drift halts the pass", async () => {
+  const partial = inventory({partial:true});
+  await assert.rejects(reconcileRules(partial.api,true));
+  assert.deepEqual(partial.writes,[]);
+  const drift = inventory({drift:true});
+  await assert.rejects(reconcileRules(drift.api,true));
+  assert.equal(drift.writes.length,1);
+  for (const key of ["name","priority","enabled","matchers","actions"]) {
+    const extra = { id:"new", ...structuredClone(desired[1]) };
+    extra[key] = {name:"other", priority:32.5, enabled:false, matchers:[{type:"all"}],
+      actions:[{type:"worker",value:["agent-inbox"]}]}[key];
+    assert.throws(() => planRules([...rules(),extra]));
+  }
+  for (let i=0; i<baseline.length; i++) {
+    const changed = rules();
+    changed[i].enabled = !changed[i].enabled;
+    assert.throws(() => planRules(changed));
+  }
+});
+
+test("MX comparison rejects an extra fallback, changed priority or a missing domain", async () => {
+  const answers = {
+    "agents.security.cab":[56,14,5].map((priority,i)=>({priority,exchange:"route"+(i+1)+".mx.cloudflare.net."})),
+  };
+  for (const host of ["developing.today","developing-today.com"]) {
+    answers[host] = [{priority:20,exchange:"monday-relay.mxrouting.net"},{priority:10,exchange:"monday.mxrouting.net"}];
+  }
+  await checkMX(name => answers[name]);
+  for (const domain of Object.keys(answers)) {
+    for (const mutation of [[],[...answers[domain],{priority:30,exchange:"extra.example"}],
+      answers[domain].map(r => ({...r,priority:r.priority+1}))])
+      await assert.rejects(checkMX(name => name === domain ? mutation : answers[name]));
+  }
+});
+
+const archived = {
+  lock:{rules:[{enabled:true, prefix:"", condition:{type:"Indefinite"}}]},
+  managed:{enabled:false}, custom:{domains:[]}, lifecycle:{rules:[]},
+};
+test("only private archives with unconditional indefinite locks can receive evidence", async () => {
+  checkArchive(archived);
+  for (const diff of [{managed:{enabled:true}},{custom:{domains:[{}]}},
+    {lifecycle:{rules:[{enabled:true,delete_objects_transition:{}}]}},
+    ...[{prefix:"part/"},{enabled:false},{condition:{type:"Age"}}].map(change => ({
+      lock:{rules:[{...archived.lock.rules[0], ...change}]}}))])
+    assert.throws(() => checkArchive({...archived,...diff}));
+  const created = new Set(), calls = [];
+  const api = async (path,method="GET",body) => {
+    const key = path.split("/").at(-1);
+    if (method === "POST") {
+      assert.equal(key,"buckets");
+      assert.ok(buckets.includes(body.name));
+      created.add(body.name);
+      calls.push(method);
+      return {result:body};
+    }
+    if (method === "PUT") {
+      assert.equal(key,"lock");
+      assert.equal(body.rules[0].condition.type,"Indefinite");
+      calls.push(method);
+      return {result:body};
+    }
+    if (buckets.includes(key)) return created.has(key) ? {result:{name:key}} : null;
+    return {result:archived[key]};
+  };
+  assert.equal(await archiveState(api),2);
+  assert.equal(calls.length,0);
+  assert.equal(await archiveState(api,true),2);
+  assert.equal(await archiveState(api,true),0);
+  assert.deepEqual(calls,["POST","PUT","POST","PUT"]);
+});
+
+test("a mailbox wake stays bounded across repeated deliveries, timestamp changes and restarts", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const exec = (query,...args) => {
+      const rows = db.prepare(query).all(...args);
+      return {toArray:()=>rows};
+    };
+    const a = {exec};
+    assert.equal(reserveWake(a,100000),true);
+    for(let now=90000;now<130000;now+=71) assert.equal(reserveWake({exec},now),false);
+    assert.equal(reserveWake({exec},130000),true);
+  } finally { db.close(); }
+});
+
+test("release rejects missing, unknown, or surplus arguments before any network call", () => {
+  const script = fileURLToPath(new URL("../mail-private/release.mjs",import.meta.url));
+  for (const args of [[],["deploy"],["plan","activate"],["activate","--dry-run"]]) {
+    const result = spawnSync(process.execPath,[script,...args],{env:{}, encoding:"utf8"});
+    assert.equal(result.status,2);
+    assert.match(result.stderr,/usage:/);
+  }
+});
+
+test("release and catalog reject the same invalid, ambiguous and non-person grant sets", () => {
+  const row = {actor:"u-"+"a".repeat(64),issuer:"access",subject:"test",expiresAt:Date.now()+10000};
+  const read = rows => reviewedGrants({MAIL_NOTIFICATION_GRANTS:JSON.stringify(rows)});
+  assert.deepEqual(read([row]),[row]);
+  for (const invalid of [[],[row,row],[row,{...row,actor:"u-"+"b".repeat(64)}],[row,{...row,subject:"other"}],
+    [{...row, actor:"u-"+"0".repeat(64)}],[{...row, other:"forged"}],[{...row,subject:"a b"}],
+    ...["mtls","LOOPBACK","tailscale-serve"].map(issuer => [{...row,issuer}])]) assert.throws(() => read(invalid));
+});
+
+function provider() {
+  const keep = domain => ({alias:"other",email:"other@"+domain,destinations:["other@example.test"]});
+  const domains = ["developing.today","developing-today.com"];
+  const lists = Object.fromEntries(domains.map(d => [d,[keep(d)]]));
+  const writes = [];
+  const api = async (domain,resource,body) => {
+    assert.ok(domains.includes(domain));
+    if (resource === "email-accounts/dmca") {
+      assert.equal(body,undefined);
+      return {username:"dmca",email:"dmca@"+domain,suspended:false};
+    }
+    assert.equal(resource,"forwarders");
+    if (!body) return structuredClone(lists[domain]);
+    writes.push({domain,body});
+    lists[domain].push({...body,email:body.alias+"@"+domain});
+  };
+  return {api,lists,writes,keep};
+}
+
+test("each explicit MXroute operation adds one DMCA copy, preserves all other destinations and can be repeated",async () => {
+  const {api,lists,writes,keep} = provider();
+  assert.equal(await reconcileCopies(api),2);
+  assert.deepEqual(writes,[]);
+  for (const [domain,local,remaining] of [["developing.today","dmca-today",1],["developing-today.com","dmca-com",0]]) {
+    for (let n=0;n<2;n++) assert.equal(await reconcileCopies(api,"dmca@"+domain),remaining);
+    assert.deepEqual(writes.at(-1),{domain,body:{alias:"dmca",destinations:[local+"@agents.security.cab"]}});
+    assert.deepEqual(lists[domain][0],keep(domain));
+  }
+  assert.equal(writes.length,2);
+});
+
+test("no MXroute write if either mailbox is suspended, has a conflicting route, or the requested address is unrelated",async () => {
+  for (const problem of ["alias","catchall","suspended","hidden","other"]) {
+    const {api,lists,writes} = provider();
+    const domain = "developing-today.com";
+    const alias = problem === "alias" ? "dmca" : "*";
+    if (["alias","catchall"].includes(problem))
+      lists[domain].push({alias,email:alias+"@"+domain,destinations:["shared@example.test"]});
+    if (problem === "hidden") lists[domain][0].destinations = ["dmca@developing.today"];
+    const proxy = async (...args) => {
+      const row = await api(...args);
+      if (problem === "suspended" && args[0] === domain && row?.username) row.suspended = true;
+      return row;
+    };
+    await assert.rejects(reconcileCopies(proxy,problem === "other" ? "other@developing.today" : "dmca@developing.today"));
+    assert.deepEqual(writes,[]);
+  }
+});
