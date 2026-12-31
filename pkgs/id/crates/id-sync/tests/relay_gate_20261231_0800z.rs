@@ -9,7 +9,7 @@ use ed25519_dalek::SigningKey;
 use id_sync::chained_message::{
     ChainedContent, ChainedEnvelope, HopRecord, RelayRefusal, RelayedMessage,
 };
-use id_sync::relay_gate::{AllowlistFrontier, GateDecision, GateRefusal, MembershipFrontier, RelayGate};
+use id_sync::relay_gate::{AllowlistFrontier, GateDecision, GateRefusal, MembershipFrontier as _, RelayGate};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -18,8 +18,8 @@ const HEX_CHARS: &[u8; 16] = b"0123456789abcdef";
 fn hex_lower(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for &byte in bytes {
-        out.push(HEX_CHARS[usize::from(byte >> 4)] as char);
-        out.push(HEX_CHARS[usize::from(byte & 0x0f)] as char);
+        out.push(char::from(HEX_CHARS[usize::from(byte >> 4)]));
+        out.push(char::from(HEX_CHARS[usize::from(byte & 0x0f)]));
     }
     out
 }
@@ -129,17 +129,18 @@ fn forged_and_unauthorized_messages_are_refused_without_consuming_dedupe() -> Te
     assert_eq!(gate.dedupe_len(), 0);
 
     let valid = RelayedMessage::new(signed_envelope(1, "group-a", 1)?);
+    let origin_id = key_id(1);
     let unauth = gate.decide(&valid, 2_001);
     assert!(matches!(
         unauth.refusal(),
         Some(GateRefusal::NotAuthorized { origin, group })
-            if origin == &key_id(1) && group == "group-a"
+            if origin.as_str() == origin_id.as_str() && group.as_str() == "group-a"
     ));
     assert_eq!(gate.forwarded(), 0);
     assert_eq!(gate.dedupe_len(), 0);
 
-    gate.frontier_mut().allow("group-a", &key_id(1));
-    assert!(gate.frontier().is_authorized(&key_id(1), "group-a"));
+    gate.frontier_mut().allow("group-a", &origin_id);
+    assert!(gate.frontier().is_authorized(&origin_id, "group-a"));
 
     let allowed = gate.decide(&valid, 2_002);
     assert!(allowed.is_forward());
@@ -247,7 +248,7 @@ fn multi_hop_bridge_to_leaf_preserves_envelope_and_links_previous_hop() -> TestR
     assert_eq!(after_leaf.hops[0].previous_hop, None);
     assert_eq!(after_leaf.hops[1].relay, leaf.relay_id());
     assert_eq!(
-        after_leaf.hops[1].previous_hop.as_deref(),
+        after_leaf.hops[1].previous_hop,
         Some(bridge.relay_id())
     );
     assert_eq!(bridge.forwarded(), 1);
