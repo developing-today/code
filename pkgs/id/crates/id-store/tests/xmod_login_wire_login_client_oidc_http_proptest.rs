@@ -1,6 +1,14 @@
 //! Cross-module property-based integration tests spanning `login_wire`,
 //! `login_client` (`LoginHttpClient`), and `oidc_http` (`ProviderEndpoints`,
 //! `discovery_url`).
+//!
+//! ABI drift-audit scope (Run 220, 2026-12-31T09:06:29Z):
+//! Pure Rust cross-module property-based integration test suite covering `login_wire`,
+//! `login_client`, and `oidc_http`; defines no `extern "C"` FFI exports, host shims,
+//! or Roc platform bindings. Audited against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and `pkgs/id/examples/roc-stdio/platform.roc`:
+//! zero ABI drift observed.
 
 use id_store::LoginHttpClient;
 use id_store::login_authorizer::{LoginRequest, LoginResponse, LoginRoute};
