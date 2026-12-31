@@ -158,7 +158,9 @@ proptest! {
             })
         );
 
-        // Unbound identity fails with Binding(UnknownIdentity) even with a valid signature
+        // Unbound key fails with Binding(UnboundKey) even with a valid signature:
+        // verify_bound_signature resolves the key first, so an empty registry
+        // yields UnboundKey, not UnknownIdentity (b05 check order).
         let max_claim = sign_event(
             &make_body(
                 event_id,
@@ -175,8 +177,8 @@ proptest! {
         );
         prop_assert!(matches!(
             log.append(&registry, &max_claim.encode()),
-            Err(ClaimError::Binding(BindingError::UnknownIdentity(_)))
-        ));
+            Err(ClaimError::Binding(BindingError::UnboundKey { .. }))
+        ), "unbound key fails with UnboundKey");
 
         // Bind identity, then verify tampered signature fails with BadSignature
         registry.bind("srv-a", vk).expect("bind srv-a");

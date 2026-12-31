@@ -119,7 +119,7 @@ proptest! {
                 },
                 now,
             )
-            .is_ok());
+            .is_ok(), "valid declaration succeeds");
 
         prop_assert_eq!(
             responder.declare(
@@ -194,13 +194,19 @@ proptest! {
         // Prior is Flagged (releasable, indeterminate); suspect is Quarantined (not releasable, indeterminate)
         let prior_exp = blast.records.get("rec-prior").expect("prior exposure");
         prop_assert_eq!(prior_exp.window, Window::Prior);
-        prop_assert!(matches!(prior_exp.status, RecordStatus::Flagged { .. }));
+        prop_assert!(
+            matches!(prior_exp.status, RecordStatus::Flagged { .. }),
+            "prior record is Flagged"
+        );
         prop_assert!(prior_exp.status.is_releasable());
         prop_assert_eq!(responder.historical_validity("rec-prior"), Some(HistoricalValidity::Indeterminate));
 
         let suspect_exp = blast.records.get("rec-suspect").expect("suspect exposure");
         prop_assert_eq!(suspect_exp.window, Window::Suspect);
-        prop_assert!(matches!(suspect_exp.status, RecordStatus::Quarantined { .. }));
+        prop_assert!(
+            matches!(suspect_exp.status, RecordStatus::Quarantined { .. }),
+            "suspect record is Quarantined"
+        );
         prop_assert!(!suspect_exp.status.is_releasable());
         prop_assert_eq!(responder.historical_validity("rec-suspect"), Some(HistoricalValidity::Indeterminate));
 
@@ -393,7 +399,7 @@ proptest! {
 
         prop_assert_eq!(blast.record_count(), entries.len());
         prop_assert_eq!(blast.object_count(), expected_objects.len());
-        prop_assert_eq!(blast.objects, expected_objects);
+        prop_assert_eq!(&blast.objects, &expected_objects);
         prop_assert_eq!(blast.in_window(Window::Prior), expected_prior);
         prop_assert_eq!(blast.in_window(Window::Suspect), expected_suspect);
         prop_assert_eq!(
