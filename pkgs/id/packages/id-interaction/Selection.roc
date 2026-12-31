@@ -509,7 +509,7 @@ expect Selection.toggle(5, Selected({ anchor: 2, cursor: 2 }), 2) == Empty
 expect spans(Selection.toggle(5, Selected({ anchor: 1, cursor: 3 }), 2), 2, 2)
 
 ## Test helper: whether a selection is exactly the span from `anchor` to
-## `cursor`, since a nominal `Range` has no `==`.
+## `cursor` for the nominal `Span` type.
 spans = |state, anchor, cursor| match state {
     Selected(span) => span.anchor == anchor and span.cursor == cursor
     Empty => Bool.False

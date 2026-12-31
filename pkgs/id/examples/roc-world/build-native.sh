@@ -60,14 +60,19 @@ else
   # Exclude scratch-dependent DWARF paths in the generated musl pieces.
   # Roc x64musl links static-PIE executables, so musl CRT/archives must be
   # position-independent (rcrt1.o + PIC libc.a/libzigc.a/libcompiler_rt.a).
-  zig_link_out="$(ZIG_GLOBAL_CACHE_DIR="$scratch/cache" "$ZIG" cc \
-    -v -s -target x86_64-linux-musl -static-pie -fPIE "$scratch/tiny.c" -o "$scratch/tiny" 2>&1)"
+  ZIG_GLOBAL_CACHE_DIR="$scratch/cache" ZIG_LOCAL_CACHE_DIR="$scratch/local" "$ZIG" cc \
+    -s -target x86_64-linux-musl -static-pie -fPIE "$scratch/tiny.c" -o "$scratch/tiny" >/dev/null
   for piece in "${PIECES[@]}"; do
     src_piece="$piece"
     if [ "$piece" = "crt1.o" ]; then
       src_piece="rcrt1.o"
     fi
-    found="$(printf '%s\n' "$zig_link_out" | tr ' \t' '\n' | grep "/${src_piece}\$" | head -1 || true)"
+    found=""
+    while IFS= read -r -d '' candidate; do
+      if [ -z "$found" ]; then
+        found="$candidate"
+      fi
+    done < <(find "$scratch/cache" -type f -name "$src_piece" -print0 | LC_ALL=C sort -z)
     if [ -z "$found" ] || [ ! -f "$found" ]; then
       echo "could not stage $piece (from $src_piece; set MUSL_PIECES to a directory with the four pieces)" >&2
       exit 1
