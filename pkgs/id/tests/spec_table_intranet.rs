@@ -3,6 +3,8 @@
 //! Covers `NetworkMechanism`, `StepUpEvent`, `ip_in_cidr`, `IntranetDeclaration::validate`,
 //! `Escrow` consent/revocation rules, and `BreakGlass::use_by` loud logging.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 

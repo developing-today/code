@@ -1,6 +1,8 @@
 //! Cross-module property-based invariants across `world_scopes`,
 //! `world_powers`, and `role_config`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id_caps::agent_delegation::{AgentId, MAX_LIFETIME_SECS, MIN_LIFETIME_SECS};
 use id_caps::mcp_policy::Quota;
 use id_caps::role_config::{

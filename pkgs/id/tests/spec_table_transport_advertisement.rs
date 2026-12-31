@@ -11,6 +11,8 @@
 //!   first-seen tie retention.
 //! - `SequenceFile` monotonic persistence across restarts.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use ed25519_dalek::SigningKey;
 use id_core::transport_advertisement::{
     AD_DOMAIN, AdError, CLOCK_SKEW_SECONDS, MAX_TTL_SECONDS, SequenceFile, TransportAdvertisement,

@@ -9,6 +9,8 @@
 //! - `decide` precedence table: local exemption > local override > fresh over
 //!   stale > higher rank > stronger action > advisory collection > default.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeMap;
 
 use ed25519_dalek::SigningKey;

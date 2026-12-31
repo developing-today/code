@@ -4,6 +4,8 @@
 //! refusal under `CompositionMode::Embed`, and deterministic impurity
 //! propagation under `CompositionMode::Integrate`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use id_caps::composition_purity::{
