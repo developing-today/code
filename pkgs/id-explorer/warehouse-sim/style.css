@@ -258,6 +258,31 @@ button.accent {
   color: var(--accent);
 }
 
+.preset-group {
+  padding: 2px 8px;
+  border-radius: var(--radius);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
+.preset-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+button.preset-active {
+  background: var(--accent-strong);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.preset-status {
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--accent);
+}
+
 .sim-sidebar {
   overflow-y: auto;
   padding: 12px;

@@ -3463,6 +3463,27 @@ export function createPyxelAdapter(options = {}, extraOpts = undefined) {
       }
       return out;
     },
+    writeMemory(offset, byte) {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return false;
+      }
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      const ex = core.exports;
+      const fbLen = (ex.pyxel_get_width() >>> 0) * (ex.pyxel_get_height() >>> 0);
+      const totalSize = fbLen + STORAGE_BYTES;
+      if (offset < 0 || offset >= totalSize) return false;
+      try {
+        const ptr =
+          offset < fbLen
+            ? (ex.pyxel_get_fb_idx_ptr() >>> 0) + offset
+            : (ex.pyxel_get_storage_ptr() >>> 0) + (offset - fbLen);
+        if (ptr >= core.memory.buffer.byteLength) return false;
+        new Uint8Array(core.memory.buffer)[ptr] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
+    },
     getVramSnapshot() {
       if (!loaded || !core) {
         return { width: 0, height: 0, pixels: new Uint8Array(0) };

@@ -1466,6 +1466,20 @@ export function createN64Adapter(arg) {
       return view ? new Uint8Array(view) : new Uint8Array(0);
     },
 
+    writeMemory(offset, byte) {
+      if (!loaded || !core || !coreLayout) return false;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset < 0 || offset >= N64_RDRAM_BYTES) return false;
+      try {
+        const view = sliceWasmBytes(core, coreLayout.rdramPtr + offset, 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
     getVramSnapshot() {
       return {
         width: N64_WIDTH,
