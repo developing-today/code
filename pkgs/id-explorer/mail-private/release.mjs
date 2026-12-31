@@ -1,4 +1,4 @@
-// Usage: node release.mjs plan|bootstrap|activate|pause|forward-today|forward-com
+// Usage: node release.mjs plan|bootstrap|activate|pause|suspend-readers|forward-today|forward-com
 // GitHub Actions only. Read-only plan, private storage bootstrap, checked
 // release, or disable collection. No extra flags, URLs, refs or resource names.
 import { mxroute, reconcileCopies } from "./mxroute.mjs";
@@ -10,8 +10,8 @@ import { execFileSync } from "node:child_process";
 import { account, zone, worker, guard, archiveState, checkMX, reconcileRules } from "./infrastructure.mjs";
 
 const [mode, ...extra] = process.argv.slice(2);
-if (extra.length || !["plan","bootstrap","activate","pause","forward-today","forward-com"].includes(mode)) {
-  console.error("usage: node release.mjs plan|bootstrap|activate|pause|forward-today|forward-com");
+if (extra.length || !["plan","bootstrap","activate","pause","suspend-readers","forward-today","forward-com"].includes(mode)) {
+  console.error("usage: node release.mjs plan|bootstrap|activate|pause|suspend-readers|forward-today|forward-com");
   process.exit(2);
 }
 const env = process.env;
@@ -45,8 +45,8 @@ async function head() {
   return id;
 }
 
-async function patch(name, names) {
-  const secrets = Object.fromEntries(names.map(key => [key,{name:key,type:"secret_text",text:env[key]}]));
+async function patch(name, names, values = env) {
+  const secrets = Object.fromEntries(names.map(key => [key,{name:key,type:"secret_text",text:values[key]}]));
   await api(root + name + "/secrets-bulk", "PATCH", {secrets});
   const live = (await api(root + name + "/secrets")).result;
   guard(names.every(key => live.some(s => s.name === key && s.type === "secret_text")));
@@ -87,22 +87,24 @@ async function verifyReaders() {
   }
 }
 
-async function verifyWorker(id) {
+async function verifyWorker(id, expectedMode = env.ID_MAIL_MODE) {
   const {resources} = (await api(root + worker + "/versions/" + id)).result;
   const find = name => resources.bindings.find(b => b.name === name);
-  guard(find("MAIL_ENABLED")?.text === env.ID_MAIL_MODE);
+  const modeValue = find("MAIL_ENABLED")?.text;
+  guard(["off","read-only-v1"].includes(modeValue) && (expectedMode === null || modeValue === expectedMode));
   guard(find("ORIGINALS")?.bucket_name === "id-mail-intake-originals" &&
     find("RECOVERY")?.bucket_name === "id-mail-intake-recovery");
   guard(find("CATALOG")?.script_name === "id-launchpad" && find("CATALOG")?.class_name === "PublicLaunchpad" &&
-    find("MAILBOXES")?.class_name === "Mailbox");
+    find("MAILBOXES")?.class_name === "Mailbox" && (find("MAILBOXES").script_name ?? worker) === worker);
   for (const name of ["MAIL_TODAY","MAIL_COM","MAIL_POLICY","MAIL_REVIEW_ACTORS","MAIL_RECEIPT_TOKEN"])
     guard(find(name)?.type === "secret_text");
   const subdomain = (await api(root + worker + "/subdomain")).result;
   guard(subdomain.enabled === false && subdomain.previews_enabled === false);
 }
 
-async function promote(secrets) {
-  const previous = mode === "bootstrap" ? null : await head();
+async function promote(secrets, previous) {
+  if (previous) guard(await head() === previous);
+  else guard(mode === "bootstrap");
   const dir = mkdtempSync(env.RUNNER_TEMP + "/id-mail-");
   try {
     const file = dir + "/bindings.json";
@@ -143,7 +145,19 @@ async function main() {
     env.ID_MAIL_MODE === (active ? "read-only-v1" : "off"));
   const disabled = {MAIL_REVIEW_ACTORS:"[]", MAIL_POLICY:"{}", MAIL_TODAY:"disabled",
     MAIL_COM:"disabled", MAIL_RECEIPT_TOKEN:"disabled"};
-  if (mode === "pause") return promote(disabled);
+  if (mode === "suspend-readers") {
+    stage = "revoke notification grants";
+    return patch("id-launchpad", ["MAIL_NOTIFICATION_GRANTS"], {MAIL_NOTIFICATION_GRANTS:"[]"});
+  }
+  stage = "existing private Worker identity";
+  let prior;
+  if (mode === "bootstrap") {
+    guard(!await api(root + worker + "/settings","GET",undefined,true));
+  } else if (mode !== "plan") {
+    prior = await head();
+    await verifyWorker(prior, selected ? "read-only-v1" : null);
+    if (mode === "pause") return promote(disabled, prior);
+  }
 
   stage = "unchanged public MX and isolated relay";
   await checkMX(resolveMx);
@@ -161,7 +175,7 @@ async function main() {
   }
   if (mode === "bootstrap") {
     guard(await archiveState(api) === 0);
-    return promote(disabled);
+    return promote(disabled, null);
   }
   guard(missingStores === 0);
   stage = "operator and provider review";
@@ -194,11 +208,11 @@ async function main() {
   guard(Array.isArray(actors) && actors.every(validPersonID));
   guard(reviewedGrants(env).every(g => g.expiresAt > Date.now()));
   stage = "PM and ID bindings";
-  await head();
+  guard(await head() === prior);
   await patch("id-launchpad", ["MAIL_RECEIPT_TOKEN","MAIL_PM_READER_TOKEN","MAIL_NOTIFICATION_GRANTS"]);
   await patch("pm-console-edge", ["MAIL_PM_READER_TOKEN"]);
   stage = "private Worker upload";
-  await promote(Object.fromEntries(Object.keys(disabled).map(k => [k,env[k]])));
+  await promote(Object.fromEntries(Object.keys(disabled).map(k => [k,env[k]])),prior);
   stage = "literal relay rules";
   await checkMX(resolveMx);
   await reconcileRules(api,true);

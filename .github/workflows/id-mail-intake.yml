@@ -7,7 +7,7 @@ on:
         description: "Private mail operation. Start with the credential-free check."
         required: true
         type: choice
-        options: [check, plan, bootstrap, activate, pause, forward-today, forward-com]
+        options: [check, plan, bootstrap, activate, pause, suspend-readers, forward-today, forward-com]
         default: check
       revision:
         description: "Exact commit SHA for the private mail checks"
@@ -19,6 +19,8 @@ permissions:
 
 jobs:
   check:
+    outputs:
+      lock_digest: ${{ steps.mail.outputs.lock_digest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -41,9 +43,11 @@ jobs:
           (cd edge && npx --no-install tsc --noEmit -p ../tsconfig.json)
           bun test test/mail-notifications.test.ts
       - name: Check both shells, importer, storage, and shared read marks
+        id: mail
         working-directory: pkgs/id-explorer
         run: |
           npm install --ignore-scripts --no-audit --no-fund
+          echo "lock_digest=$(sha256sum package-lock.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           node --experimental-transform-types --test test/mail-*.test.mjs
           CHROME_BIN="$(command -v google-chrome)" node --experimental-transform-types --test test/mail-panel-browser.mjs
       - name: Dry run the private Cloudflare Worker
@@ -78,9 +82,12 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Prepare the same configuration without credentials
-        if: inputs.operation != 'plan'
+        if: inputs.operation != 'plan' && inputs.operation != 'suspend-readers'
+        env:
+          LOCK_DIGEST: ${{ needs.check.outputs.lock_digest }}
         run: |
           (cd .. && npm install --ignore-scripts --no-audit --no-fund)
+          test "$(sha256sum ../package-lock.json | cut -d' ' -f1)" = "$LOCK_DIGEST"
           ../node_modules/.bin/cf build
           ../node_modules/.bin/cf workers versions create --worker id-mail-intake --prebuilt --dry-run
           ../node_modules/.bin/cf workers triggers deploy --worker id-mail-intake --prebuilt --dry-run
