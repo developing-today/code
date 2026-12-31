@@ -27,7 +27,7 @@ fn valid_cadence_strategy() -> impl Strategy<Value = InterpolationCadence> {
     )
 }
 
-fn default_cadence() -> InterpolationCadence {
+const fn default_cadence() -> InterpolationCadence {
     InterpolationCadence {
         target_hz: 60,
         tick_rate_hz: 60,
@@ -199,7 +199,10 @@ proptest! {
             b"x".to_vec(),
         ) {
             let err = tracker.apply_replica(wrong_room);
-            prop_assert!(matches!(err, Err(WorldProfileError::RoomMismatch { .. })));
+            prop_assert!(
+                matches!(err, Err(WorldProfileError::RoomMismatch { .. })),
+                "expected RoomMismatch"
+            );
             if let Err(e) = err {
                 prop_assert_eq!(e.code(), "room_mismatch");
                 prop_assert!(!e.is_sequence_or_epoch_error());
@@ -220,7 +223,10 @@ proptest! {
             b"y".to_vec(),
         ) {
             let err = tracker.apply_replica(regressed);
-            prop_assert!(matches!(err, Err(WorldProfileError::EpochRegression { .. })));
+            prop_assert!(
+                matches!(err, Err(WorldProfileError::EpochRegression { .. })),
+                "expected EpochRegression"
+            );
             if let Err(e) = err {
                 prop_assert_eq!(e.code(), "epoch_regression");
                 prop_assert!(e.is_sequence_or_epoch_error());
@@ -240,7 +246,10 @@ proptest! {
             b"z".to_vec(),
         ) {
             let err = tracker.apply_replica(jumped);
-            prop_assert!(matches!(err, Err(WorldProfileError::EpochJump { .. })));
+            prop_assert!(
+                matches!(err, Err(WorldProfileError::EpochJump { .. })),
+                "expected EpochJump"
+            );
             if let Err(e) = err {
                 prop_assert_eq!(e.code(), "epoch_jump");
                 prop_assert!(e.is_sequence_or_epoch_error());
@@ -311,9 +320,7 @@ proptest! {
             prop_assert!(tracker.enqueue_prefetch(hint).is_ok());
 
             let entry_max = max_seen_room_priority.entry(room_id).or_insert(0);
-            if priority > *entry_max {
-                *entry_max = priority;
-            }
+            *entry_max = (*entry_max).max(priority);
 
             prop_assert!(tracker.prefetch_rooms().len() <= MAX_PREFETCH_ROOMS);
             prop_assert!(tracker.prefetch_cabinets().len() <= MAX_PREFETCH_CABINETS);
@@ -396,8 +403,9 @@ proptest! {
 
 #[test]
 fn boundary_asset_cache_full_of_immutables_rejects_new_entry() {
-    let Ok(mut tracker) = RichReplicaTracker::new("room-full".to_owned(), default_cadence()) else {
-        assert_eq!("valid tracker", "failed");
+    let tracker_res = RichReplicaTracker::new("room-full".to_owned(), default_cadence());
+    assert!(tracker_res.is_ok(), "valid tracker must construct");
+    let Ok(mut tracker) = tracker_res else {
         return;
     };
 
@@ -431,12 +439,13 @@ fn boundary_asset_cache_full_of_immutables_rejects_new_entry() {
 #[test]
 fn boundary_delta_before_snapshot_and_interpolation_step_extremes() {
     let cadence_60 = default_cadence();
-    let Ok(mut tracker) = RichReplicaTracker::new("room-boundary".to_owned(), cadence_60) else {
-        assert_eq!("valid tracker", "failed");
+    let tracker_res = RichReplicaTracker::new("room-boundary".to_owned(), cadence_60);
+    assert!(tracker_res.is_ok(), "valid tracker must construct");
+    let Ok(mut tracker) = tracker_res else {
         return;
     };
 
-    let Ok(delta) = RichReplicaEnvelope::new(
+    let delta_res = RichReplicaEnvelope::new(
         "room-boundary".to_owned(),
         0,
         0,
@@ -446,8 +455,9 @@ fn boundary_delta_before_snapshot_and_interpolation_step_extremes() {
         cadence_60,
         1,
         b"early".to_vec(),
-    ) else {
-        assert_eq!("valid delta", "failed");
+    );
+    assert!(delta_res.is_ok(), "valid delta must construct");
+    let Ok(delta) = delta_res else {
         return;
     };
 
@@ -473,8 +483,9 @@ fn boundary_delta_before_snapshot_and_interpolation_step_extremes() {
         max_extrapolation_ms: 500,
         jitter_buffer_frames: 16,
     };
-    let Ok(tracker_30) = RichReplicaTracker::new("room-30hz".to_owned(), cadence_30) else {
-        assert_eq!("valid 30hz tracker", "failed");
+    let tracker_30_res = RichReplicaTracker::new("room-30hz".to_owned(), cadence_30);
+    assert!(tracker_30_res.is_ok(), "valid 30hz tracker must construct");
+    let Ok(tracker_30) = tracker_30_res else {
         return;
     };
     let interval_30 = cadence_30.frame_interval_ms();
