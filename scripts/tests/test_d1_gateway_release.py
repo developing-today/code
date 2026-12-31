@@ -110,6 +110,13 @@ class D1GatewayReleaseContractTest(unittest.TestCase):
         ).read_text()
         self.assertIn("python3", deploy_nix)
 
+    def test_deploy_call_supplies_repository_cf(self):
+        wiring = (ROOT / "lib" / "default.nix").read_text()
+        start = wiring.index("d1GatewayDeploy = pkgs.callPackage")
+        call = wiring[start : wiring.index("\n      };", start)]
+        self.assertIn("cf = pkgs.callPackage ../pkgs/cf", call)
+        self.assertNotIn("wrangler", call)
+
     def test_main_push_workflow_runs_release_contract_before_deploy(self):
         workflow = WORKFLOW.read_text()
         self.assertIn("branches: [main]", workflow)
