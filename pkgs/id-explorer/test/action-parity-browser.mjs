@@ -149,8 +149,48 @@ async function run(page,app,width,fault=false) {
   }
 }
 
+async function checkMovingLoad(page, width) {
+  const toolbar = page.locator(".sem-doc-actions");
+  const tap = name => toolbar.getByRole("button", {name, exact:true}).tap();
+  const message = async () => JSON.parse(await page.textContent("#records")).message;
+  const choices = () => toolbar.getByRole("button", {name:/^Answer /}).allTextContents();
+  const ready = () => page.waitForSelector("body[data-state=ready]");
+  await page.clock.setFixedTime(new Date(1797646291435)); // Start with variant zero.
+  await page.goto(base+"?app=moving-load-estimator");
+  await ready();
+  await tap("Items");
+  assert.match(await page.textContent("#records"), /wardrobe-box/);
+  await tap("Challenge");
+  assert.deepEqual(await choices(), ["Answer 68","Answer 56","Answer 62"]);
+  await tap("Answer 62");
+  assert.match(await message(), /Correct!.*Score 100/);
+  assert.deepEqual(await choices(), []);
+  await tap("Next");
+  assert.deepEqual(await choices(), ["Answer 4","Answer 5","Answer 6"]);
+  await tap("Hint");
+  assert.match(await message(), /Hint \(-40 pts\).*Score 60/);
+  await tap("Hint");
+  assert.match(await message(), /already paid/);
+  await tap("Quit");
+  assert.match(await message(), /Challenge quit - score 60 forfeited/);
+  await page.reload();
+  await ready();
+  assert.deepEqual(await choices(), []);
+  await tap("Challenge");
+  await tap((await choices())[0]);
+  assert.match(await message(), /Wrong!|Correct!/);
+  await tap("Quit");
+  console.log("Moving Load Estimator passed at", width);
+}
+
 try {
-  if (process.argv.includes("--self-test")) {
+  if (process.argv.includes("--moving-load")) {
+    for (const width of [360,390,1280]) {
+      const page = await open(width);
+      try { await checkMovingLoad(page,width); }
+      finally { await page.close(); }
+    }
+  } else if (process.argv.includes("--self-test")) {
     const page = await open(1280);
     await run(page,"dockyard-dash",1280,true);
     await page.close();

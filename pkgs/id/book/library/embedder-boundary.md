@@ -2,7 +2,7 @@
 
 Source: [pkgs/id/tests/embedder_boundary.rs](https://github.com/developing-today/code/blob/main/pkgs/id/tests/embedder_boundary.rs) is the consumer fixture; [pkgs/id/src/graph/](https://github.com/developing-today/code/tree/main/pkgs/id/src/graph) and [pkgs/id/crates/id-core/src/portable_graph.rs](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-core/src/portable_graph.rs) hold the code it calls.
 
-The `id` facade (`pkgs/id/src/lib.rs`) declares 42 modules of its own code and 90 `pub use id_*` sub-crate re-export statements (140 expanded items; see [The id facade crate](facade.md)), and none of them carried a compatibility promise. This chapter draws the first explicit one. Code outside the workspace that links `id` may rely on the paths below. Anything else at an `id::` path can still move without notice.
+The `id` facade (`pkgs/id/src/lib.rs`) declares 42 modules of its own code and 95 `pub use id_*` sub-crate re-export statements (94 `id_*::` statements plus feature-gated `pub use id_web as web`, 160 expanded items; see [The id facade crate](facade.md)), and none of them carried a compatibility promise. This chapter draws the first explicit one. Code outside the workspace that links `id` may rely on the paths below. Anything else at an `id::` path can still move without notice.
 
 The boundary starts small on purpose: a headless, authorized read of a graph snapshot, and a renderer that consumes only a projection of it. The fixture is an integration test, so it sees the crate exactly as an outside embedder does. If a promised path moves, the fixture stops compiling, and the change has to be argued as a compatibility break.
 
