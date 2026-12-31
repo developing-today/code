@@ -219,6 +219,7 @@ describe("private PM-managed gateway (all admin-approved namespaces)", () => {
       alias: "pr_create",
       tool: "fleet.pr.create",
       args: { repo: "developing-today/code", title: "t", body: "b", head: "h", base: "main" },
+      repos: ["developing-today/code"],
     });
     const prRes = await call("pr_create", { title: "t", body: "b", head: "h", base: "main" });
     expect(prRes.status).toBe(200);
@@ -230,6 +231,7 @@ describe("private PM-managed gateway (all admin-approved namespaces)", () => {
       },
     });
 
+    // When grant.repos is omitted, args.repo MUST NOT be copied into synthetic TokenRecord.repos.
     authority.authorize.mockResolvedValueOnce({
       ok: true,
       alias: "issue_create",
@@ -242,7 +244,7 @@ describe("private PM-managed gateway (all admin-approved namespaces)", () => {
       result: {
         scope: "fleet:issue:write",
         capabilities: ["fleet.issue.create"],
-        repos: ["developing-today/code"],
+        repos: [],
       },
     });
 

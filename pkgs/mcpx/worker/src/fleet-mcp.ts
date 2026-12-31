@@ -21,6 +21,7 @@
 //      closed with 503 (`fleet_hosted_unconfigured`) and never fall through to
 //      the laptop bridge.
 
+import { evaluateMcpxAuthz, extractTenantFromArgs, principalFromTokenRecord } from "./authz-adapter";
 import { capabilityCovers, parseScopeSet, type JsonRpcMessage } from "./filter";
 import type { TokenRecord } from "./oauth";
 
@@ -430,27 +431,11 @@ export function authorizeFleetToolCall(
     };
   }
 
-  const scopes = parseScopeSet(token.scope);
-  if (!scopes.has(requiredScope)) {
-    return {
-      ok: false,
-      status: 403,
-      error: "insufficient_scope",
-      message: `tool ${trimmedTool} requires scope "${requiredScope}"`,
-    };
-  }
-
-  const caps = fleetCapabilitiesFromToken(token);
-  if (!caps.some((cap) => capabilityCovers(cap, trimmedTool))) {
-    return {
-      ok: false,
-      status: 403,
-      error: "forbidden_capability",
-      message: `token capabilities do not authorize ${trimmedTool}`,
-    };
-  }
-
   const allowedRepos = exactReposFromToken(token);
+  const principal = principalFromTokenRecord(token, {
+    ownerVerified: true,
+    capabilitiesMode: "explicit",
+  });
   let validatedRepo: string | undefined;
 
   if (args["repo"] !== undefined) {
@@ -471,15 +456,47 @@ export function authorizeFleetToolCall(
         message: `repository "${candidate}" is invalid or wildcarded`,
       };
     }
-    if (!allowedRepos.includes(candidate)) {
+    validatedRepo = candidate;
+  }
+
+  const decision = evaluateMcpxAuthz(principal, {
+    requiredScope,
+    capability: trimmedTool,
+    repo: validatedRepo,
+    requireRepoAllowlist: validatedRepo !== undefined,
+    tenant: extractTenantFromArgs(args),
+  });
+  if (!decision.allowed) {
+    if (decision.reason.startsWith("missing_scope:")) {
+      return {
+        ok: false,
+        status: 403,
+        error: "insufficient_scope",
+        message: `tool ${trimmedTool} requires scope "${requiredScope}"`,
+      };
+    }
+    if (decision.reason.startsWith("missing_capability:")) {
       return {
         ok: false,
         status: 403,
         error: "forbidden_capability",
-        message: `token is not authorized for repository "${candidate}"`,
+        message: `token capabilities do not authorize ${trimmedTool}`,
       };
     }
-    validatedRepo = candidate;
+    if (decision.reason === "repo_allowlist_required" || decision.reason.startsWith("repo_denied:")) {
+      return {
+        ok: false,
+        status: 403,
+        error: "forbidden_capability",
+        message: `token is not authorized for repository "${validatedRepo ?? ""}"`,
+      };
+    }
+    return {
+      ok: false,
+      status: 403,
+      error: "forbidden_capability",
+      message: `authorization denied: ${decision.reason}`,
+    };
   }
 
   // Prevent smuggling a different repository inside fleet.queue.enqueue packet payloads

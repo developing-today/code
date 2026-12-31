@@ -21,7 +21,7 @@ import { DEVICE_GRANT_TYPE, deviceTokenExchange } from "./device-auth";
 // tokens and refresh tokens are stored under the SHA-256 of the
 // presented value, never in the clear.
 
-import { ALL_CANONICAL_SCOPES, isValidCanonicalCapability } from "./upstream-registry";
+import { ALL_CANONICAL_SCOPES, isValidCanonicalCapability, isValidCanonicalScopeOrTenant } from "./upstream-registry";
 import { exchangeManagedClient, readManagedEnabledTokenForm, type PmManagedAuthorityBinding } from "./managed-mcp";
 
 export interface OAuthEnv {
@@ -304,7 +304,7 @@ export function validateScopes(
   const scopes: string[] = [];
   for (const part of raw.trim().split(/\s+/)) {
     if (!part) continue;
-    if (!SUPPORTED_SCOPE_SET.has(part)) {
+    if (!isValidCanonicalScopeOrTenant(part)) {
       return { ok: false, error: `unsupported scope "${part}"` };
     }
     if (!seen.has(part)) {
