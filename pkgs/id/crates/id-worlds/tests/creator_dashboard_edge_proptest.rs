@@ -54,10 +54,11 @@ proptest! {
         // Empty journal -> MissingHeader.
         let mut b = DashboardBuilder::new(&author, 10)
             .map_err(|err| TestCaseError::fail(format!("builder failed: {err}")))?;
-        prop_assert!(matches!(
+        let matches_check_1 = matches!(
             b.add_world(&world_id, &b""[..], &records),
             Err(DashboardError::MissingHeader { .. })
-        ));
+        );
+        prop_assert!(matches_check_1);
 
         // First entry not Created -> MissingHeader.
         let rev_only = encode_journal(&[JournalEntry::Revoked {
@@ -65,30 +66,33 @@ proptest! {
             by: None,
             revoked_at: Some(100),
         }])?;
-        prop_assert!(matches!(
+        let matches_check_2 = matches!(
             b.add_world(&world_id, rev_only.as_slice(), &records),
             Err(DashboardError::MissingHeader { .. })
-        ));
+        );
+        prop_assert!(matches_check_2);
 
         // Wrong world_id in header -> WrongWorld.
         let wrong = encode_journal(&[JournalEntry::Created {
             world_id: other_world,
             version: MAX_JOURNAL_VERSION,
         }])?;
-        prop_assert!(matches!(
+        let matches_check_3 = matches!(
             b.add_world(&world_id, wrong.as_slice(), &records),
             Err(DashboardError::WrongWorld { .. })
-        ));
+        );
+        prop_assert!(matches_check_3);
 
         // Unsupported journal version -> UnsupportedJournalVersion.
         let unsup = encode_journal(&[JournalEntry::Created {
             world_id: world_id.clone(),
             version: bad_version,
         }])?;
-        prop_assert!(matches!(
+        let matches_check_4 = matches!(
             b.add_world(&world_id, unsup.as_slice(), &records),
             Err(DashboardError::UnsupportedJournalVersion { version, .. }) if version == bad_version
-        ));
+        );
+        prop_assert!(matches_check_4);
 
         // Repeated Created header -> Malformed at line 2.
         let dup_hdr = encode_journal(&[
@@ -101,10 +105,11 @@ proptest! {
                 version: MAX_JOURNAL_VERSION,
             },
         ])?;
-        prop_assert!(matches!(
+        let matches_check_5 = matches!(
             b.add_world(&world_id, dup_hdr.as_slice(), &records),
             Err(DashboardError::Malformed { line: 2, .. })
-        ));
+        );
+        prop_assert!(matches_check_5);
 
         // Valid world followed by duplicate world_id -> DuplicateWorld.
         let valid = encode_journal(&[JournalEntry::Created {

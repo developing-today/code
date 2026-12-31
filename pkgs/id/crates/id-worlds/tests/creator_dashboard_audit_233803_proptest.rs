@@ -274,25 +274,28 @@ proptest! {
             }
             1 => {
                 let wrong = header_line("other-world", MAX_JOURNAL_VERSION);
-                prop_assert!(matches!(
+                let matches_check_1 = matches!(
                     builder.add_world("beta", wrong.as_bytes(), &empty_records),
                     Err(DashboardError::WrongWorld { .. })
-                ));
+                );
+                prop_assert!(matches_check_1);
             }
             2 => {
                 let bad_ver = header_line("beta", MAX_JOURNAL_VERSION.saturating_add(1));
-                prop_assert!(matches!(
+                let matches_check_2 = matches!(
                     builder.add_world("beta", bad_ver.as_bytes(), &empty_records),
                     Err(DashboardError::UnsupportedJournalVersion { .. })
-                ));
+                );
+                prop_assert!(matches_check_2);
             }
             _ => {
                 let mut malformed = header_line("beta", MAX_JOURNAL_VERSION);
                 malformed.push_str("{not-valid-json}\n");
-                prop_assert!(matches!(
+                let matches_check_3 = matches!(
                     builder.add_world("beta", malformed.as_bytes(), &empty_records),
                     Err(DashboardError::Malformed { line: 2, .. })
-                ));
+                );
+                prop_assert!(matches_check_3);
             }
         }
 

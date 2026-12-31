@@ -62,10 +62,11 @@ proptest! {
         let h1 = action_hash(&a1);
         prop_assert_eq!(h1.len(), 64);
         prop_assert!(h1.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
-        prop_assert_eq!(h1.as_str(), action_hash(&a1).as_str());
+        let h1_again = action_hash(&a1);
+        prop_assert_eq!(h1.as_str(), h1_again.as_str());
 
         if line1 != line2 {
-            prop_assert_ne!(h1, action_hash(&a2));
+            prop_assert_ne!(&h1, &action_hash(&a2));
         }
 
         let rc = TransparencyAction::ReportClosed {
@@ -75,7 +76,7 @@ proptest! {
             decision: ClosureDecision::Actioned,
             at_ms: 100,
         };
-        prop_assert_ne!(h1, action_hash(&rc));
+        prop_assert_ne!(&h1, &action_hash(&rc));
     }
 
     #[test]
@@ -121,20 +122,22 @@ proptest! {
             world_id: other_world.clone(),
             version: MAX_JOURNAL_VERSION,
         }])?;
-        prop_assert!(matches!(
+        let matches_check_1 = matches!(
             replay(wrong.as_slice(), &closures, &req, &auth),
             Err(TransparencyError::WrongWorld { ref found }) if found == &other_world
-        ));
+        );
+        prop_assert!(matches_check_1);
 
         // Unsupported version -> UnsupportedJournalVersion.
         let unsup = encode_journal(&[JournalEntry::Created {
             world_id: world_id.clone(),
             version: bad_version,
         }])?;
-        prop_assert!(matches!(
+        let matches_check_2 = matches!(
             replay(unsup.as_slice(), &closures, &req, &auth),
             Err(TransparencyError::UnsupportedJournalVersion { version }) if version == bad_version
-        ));
+        );
+        prop_assert!(matches_check_2);
 
         // Duplicate Created header -> Malformed at line 2.
         let dup = encode_journal(&[
@@ -147,10 +150,11 @@ proptest! {
                 version: MAX_JOURNAL_VERSION,
             },
         ])?;
-        prop_assert!(matches!(
+        let matches_check_3 = matches!(
             replay(dup.as_slice(), &closures, &req, &auth),
             Err(TransparencyError::Malformed { line: 2 })
-        ));
+        );
+        prop_assert!(matches_check_3);
 
         // Oversized line -> OversizedLine at line 1.
         let tiny_req = ViewRequest {
@@ -165,10 +169,11 @@ proptest! {
             world_id,
             version: MAX_JOURNAL_VERSION,
         }])?;
-        prop_assert!(matches!(
+        let matches_check_4 = matches!(
             replay(valid.as_slice(), &closures, &tiny_req, &auth),
             Err(TransparencyError::OversizedLine { line: 1 })
-        ));
+        );
+        prop_assert!(matches_check_4);
     }
 
     #[test]
@@ -228,7 +233,8 @@ proptest! {
                 at_ms: revoked_at,
             };
             prop_assert_eq!(&entry.action, &expected_action);
-            prop_assert_eq!(entry.action_hash(), action_hash(&expected_action).as_str());
+            let expected_hash = action_hash(&expected_action);
+            prop_assert_eq!(entry.action_hash(), expected_hash.as_str());
             prop_assert_eq!(view.find(entry.action_hash()), Some(entry));
         }
         prop_assert!(view.find("nonexistent-hash").is_none());
