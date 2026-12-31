@@ -92,6 +92,6 @@ other desktop operating systems. See [#22795](https://github.com/developing-toda
 
 Recurring CI verification covering the `roc-semantic-desk` desktop host example (`pkgs/id/examples/roc-semantic-desk`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
 
-- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily + manual `workflow_dispatch`)
-- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily + manual `workflow_dispatch`)
+- [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) + manual `workflow_dispatch` (per-job timeouts `5`–`180` min)
+- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) + manual `workflow_dispatch` (per-job timeouts `5`–`60` min)
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) (`r3` flat Drive patch-series publication and verification contract)
