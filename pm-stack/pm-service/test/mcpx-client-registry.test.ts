@@ -264,3 +264,42 @@ test("P1-4 hostConfig persists across create/get/list/replacePolicy/setHostConfi
   });
   expect((await hostStore.get(created.client.clientId))?.allowAsHost).toBe(false);
 });
+
+test("oracle: direct normalizeHostConfig and McpxClientRegistry create/replacePolicy/setHostConfig reject non-boolean flags fail-closed with zero DB mutations", async () => {
+  const { registry } = setup();
+  const { normalizeHostConfig } = await import("../src/mcpx-host-config.ts");
+
+  expect(normalizeHostConfig({ allowAsHost: "yes" })).toBeNull();
+  expect(normalizeHostConfig({ allow_as_host: 1 })).toBeNull();
+  expect(normalizeHostConfig({ allowAsHost: null })).toBeNull();
+  expect(normalizeHostConfig({ disallowExtraCapabilities: 1 })).toBeNull();
+  expect(normalizeHostConfig({ disallow_extra_capabilities: "true" })).toBeNull();
+  expect(normalizeHostConfig({ disallowExtraCapabilities: null })).toBeNull();
+
+  // Direct registry.create fails closed before inserting any client row
+  expect(await registry.create(principal, policy, 86400, { allowAsHost: "yes" })).toBeNull();
+  expect(await registry.create(principal, policy, 86400, { disallowExtraCapabilities: 1 })).toBeNull();
+  expect(await registry.list(principal)).toEqual([]);
+
+  // Create valid client, then confirm direct setHostConfig & replacePolicy reject non-boolean flags without mutating state
+  const created = (await registry.create(principal, policy, 86400, {
+    allowAsHost: true,
+    expectedCapabilities: ["shell"],
+    disallowExtraCapabilities: false,
+    autoPools: ["builders"],
+  }))!;
+  expect(await registry.setHostConfig(principal, created.client.clientId, { disallowExtraCapabilities: 1 })).toBeNull();
+  expect(await registry.setHostConfig(principal, created.client.clientId, { allowAsHost: "yes" })).toBeNull();
+  expect(
+    await registry.replacePolicy(principal, created.client.clientId, 1, policy, { allow_as_host: null }),
+  ).toBeNull();
+
+  const unchanged = await registry.get(principal, created.client.clientId);
+  expect(unchanged?.revision).toBe(1);
+  expect(unchanged?.hostConfig).toEqual({
+    allowAsHost: true,
+    expectedCapabilities: ["shell"],
+    disallowExtraCapabilities: false,
+    autoPools: ["builders"],
+  });
+});

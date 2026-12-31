@@ -94,7 +94,7 @@ test("oracle: /settings/{hosts,pools,enroll} UI pages enforce nonce CSP, zero in
   expect(workerSrc).not.toContain("cloudflare:workers");
 });
 
-test("oracle: normalizeHostConfig validates allowAsHost, expectedCapabilities, disallowExtraCapabilities, and autoPools", async () => {
+test("oracle: normalizeHostConfig validates allowAsHost, expectedCapabilities, disallowExtraCapabilities, autoPools, and rejects non-boolean flags fail-closed", async () => {
   const { normalizeHostConfig } = await import("../src/mcpx-host-config.ts");
   expect(
     normalizeHostConfig({
@@ -110,6 +110,15 @@ test("oracle: normalizeHostConfig validates allowAsHost, expectedCapabilities, d
     autoPools: ["builders"],
   });
   expect(normalizeHostConfig({ expectedCapabilities: ["../bad"] })).toBeNull();
+  expect(normalizeHostConfig({ expectedCapabilities: null })).toBeNull();
+  expect(normalizeHostConfig({ autoPools: null })).toBeNull();
+  expect(normalizeHostConfig({ allowAsHost: "yes" })).toBeNull();
+  expect(normalizeHostConfig({ allow_as_host: 1 })).toBeNull();
+  expect(normalizeHostConfig({ allowAsHost: null })).toBeNull();
+  expect(normalizeHostConfig({ disallowExtraCapabilities: 1 })).toBeNull();
+  expect(normalizeHostConfig({ disallow_extra_capabilities: "true" })).toBeNull();
+  expect(normalizeHostConfig({ disallowExtraCapabilities: null })).toBeNull();
+  expect(normalizeHostConfig({ allowAsHost: true, allow_as_host: false })).toBeNull();
   expect(normalizeHostConfig(null)).toBeNull();
 });
 
@@ -141,7 +150,13 @@ test("oracle: P0-1 handleHostsPoolsAdmin requires FLEET_HOSTS_TOKEN (never falls
     expect(globalCalls).toBe(0);
 
     // Prefer FLEET_HOSTED Service Binding when present, sending Bearer FLEET_HOSTS_TOKEN
-    const bindingCalls: Array<{ url: string; method?: string; auth?: string | null; contentType?: string | null }> = [];
+    const bindingCalls: Array<{
+      url: string;
+      method?: string;
+      auth?: string | null;
+      contentType?: string | null;
+      body?: RequestInit["body"];
+    }> = [];
     const fleetHostedBinding = {
       fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
         const hdrs = new Headers(init?.headers);
@@ -150,6 +165,7 @@ test("oracle: P0-1 handleHostsPoolsAdmin requires FLEET_HOSTS_TOKEN (never falls
           method: init?.method,
           auth: hdrs.get("authorization"),
           contentType: hdrs.get("content-type"),
+          body: init?.body,
         });
         return new Response(JSON.stringify({ ok: true, via: "service-binding" }), { status: 200 });
       },
@@ -165,7 +181,7 @@ test("oracle: P0-1 handleHostsPoolsAdmin requires FLEET_HOSTS_TOKEN (never falls
     expect(await getRes.json()).toEqual({ ok: true, via: "service-binding" });
     expect(globalCalls).toBe(0);
 
-    // Bodyless DELETE succeeds with Origin + x-pm-mcpx-admin: 1 + same-origin sec-fetch-site
+    // Bodyless DELETE succeeds with Origin + x-pm-mcpx-admin: 1 + same-origin sec-fetch-site and passes body: undefined
     const delOk = await handleHostsPoolsAdmin(
       new Request(`${origin}/api/pools/builders/members/amd-6`, {
         method: "DELETE",
@@ -177,6 +193,18 @@ test("oracle: P0-1 handleHostsPoolsAdmin requires FLEET_HOSTS_TOKEN (never falls
       env,
     );
     expect(delOk.status).toBe(200);
+
+    const delPoolOk = await handleHostsPoolsAdmin(
+      new Request(`${origin}/api/pools/builders`, {
+        method: "DELETE",
+        headers: { origin, "x-pm-mcpx-admin": "1", "sec-fetch-site": "same-origin" },
+      }),
+      OWNER,
+      CAN_MANAGE,
+      origin,
+      env,
+    );
+    expect(delPoolOk.status).toBe(200);
 
     // DELETE with non-JSON content-type is still rejected (403)
     const delBadCt = await handleHostsPoolsAdmin(
@@ -219,12 +247,26 @@ test("oracle: P0-1 handleHostsPoolsAdmin requires FLEET_HOSTS_TOKEN (never falls
     expect(crossSite.status).toBe(403);
 
     expect(bindingCalls).toEqual([
-      { url: "https://fleet.example.test/v1/hosts", method: "GET", auth: "Bearer hosts-door-token-fixture", contentType: null },
+      {
+        url: "https://fleet.example.test/v1/hosts",
+        method: "GET",
+        auth: "Bearer hosts-door-token-fixture",
+        contentType: null,
+        body: undefined,
+      },
       {
         url: "https://fleet.example.test/v1/pools/builders/members/amd-6",
         method: "DELETE",
         auth: "Bearer hosts-door-token-fixture",
         contentType: null,
+        body: undefined,
+      },
+      {
+        url: "https://fleet.example.test/v1/pools/builders",
+        method: "DELETE",
+        auth: "Bearer hosts-door-token-fixture",
+        contentType: null,
+        body: undefined,
       },
     ]);
   } finally {
@@ -296,6 +338,125 @@ test("oracle: P0-1 handleEnrollDeviceAdmin validates and forwards all 5 device a
     expect(badRes.status).toBe(400);
   }
   expect(forwarded).toHaveLength(1);
+});
+
+test("oracle: handleEnrollDeviceAdmin enforces MAX_DEVICE_APPROVAL_TTL_SECONDS (86400s), canonical AuthZ scopes, fail-closed decision, 32 KiB body bound, and top-level key allowlist", async () => {
+  const { handleEnrollDeviceAdmin, ENROLL_DEVICE_API_PATH, MAX_DEVICE_APPROVAL_TTL_SECONDS } = await import(
+    "../src/hosts-admin.ts"
+  );
+  const { MAX_AUTHZ_SCOPES } = await import("../../../pkgs/hosted-primitives/src/authz.ts");
+  const origin = "https://pm.security.cab";
+  expect(MAX_DEVICE_APPROVAL_TTL_SECONDS).toBe(86400);
+
+  const approved: unknown[] = [];
+  const denied: string[] = [];
+  const mcpx = {
+    async approveDeviceCode(input: unknown) {
+      approved.push(input);
+      return { ok: true, status: 200, user_code: "ABCD-EFGH", agent_id: "agent-1" };
+    },
+    async denyDeviceCode(code: string) {
+      denied.push(code);
+      return { ok: true, status: 200, user_code: code };
+    },
+  };
+  const postRaw = (rawBody: string) =>
+    handleEnrollDeviceAdmin(
+      new Request(`${origin}${ENROLL_DEVICE_API_PATH}`, {
+        method: "POST",
+        headers: { origin, "x-pm-mcpx-admin": "1", "content-type": "application/json", "sec-fetch-site": "same-origin" },
+        body: rawBody,
+      }),
+      OWNER,
+      CAN_MANAGE,
+      origin,
+      mcpx,
+    );
+  const post = (payload: unknown) => postRaw(JSON.stringify(payload));
+
+  // 1. Valid boundaries: ttl_seconds=86400, canonical + tenant:<id> scope (normalized/deduped), decision=approve/undefined/deny
+  const okExactCap = await post({
+    user_code: "ABCD-EFGH",
+    ttl_seconds: MAX_DEVICE_APPROVAL_TTL_SECONDS,
+    scope: "  fleet:read   hosts:read\tfleet:read  tenant:org-42 ",
+  });
+  expect(okExactCap.status).toBe(200);
+  expect(approved.at(-1)).toEqual({
+    user_code: "ABCD-EFGH",
+    approved_by: `pm:${OWNER.accountId}`,
+    ttl_seconds: 86400,
+    scope: "fleet:read hosts:read tenant:org-42",
+  });
+
+  const okApproveExplicit = await post({ user_code: "ABCD-EFGH", decision: "approve" });
+  expect(okApproveExplicit.status).toBe(200);
+  const okDeny = await post({ user_code: "ABCD-EFGH", decision: "deny" });
+  expect(okDeny.status).toBe(200);
+  expect(approved).toHaveLength(2);
+  expect(denied).toEqual(["ABCD-EFGH"]);
+
+  // 2. Blocking #1: ttl_seconds upper bound (>86400) & invalid numeric values fail closed 400 with 0 RPC calls
+  for (const badTtl of [0, -1, 1.5, 86401, 365 * 86400 + 1, Number.MAX_SAFE_INTEGER, "86400", null]) {
+    const res = await post({ user_code: "ABCD-EFGH", ttl_seconds: badTtl });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "invalid_device_approval_params" });
+  }
+
+  // 3. Blocking #2: wildcard, unknown, empty, >1024-char, >MAX_AUTHZ_SCOPES-token, and non-string scopes fail closed 400
+  const overMaxScopeTokens = Array.from({ length: MAX_AUTHZ_SCOPES + 1 }, () => "mcpx").join(" ");
+  expect(overMaxScopeTokens.length).toBeLessThanOrEqual(1024);
+  const overMaxScopeChars = "mcpx " + "fleet:read ".repeat(100);
+  expect(overMaxScopeChars.length).toBeGreaterThan(1024);
+  for (const badScope of [
+    "*",
+    "tenant:*",
+    "mcpx tenant:*",
+    "fleet:read unknown:scope",
+    "tenant:../escape",
+    "",
+    "   \t\n ",
+    overMaxScopeChars,
+    overMaxScopeTokens,
+    123,
+    null,
+    ["mcpx"],
+  ]) {
+    const res = await post({ user_code: "ABCD-EFGH", scope: badScope });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "invalid_device_approval_params" });
+  }
+
+  // 4. Blocking #3: unrecognized decision values fail closed 400 with 0 approve OR deny RPC calls
+  for (const badDecision of ["reject", "DENY", "APPROVE", "cancel", false, true, 123, "", null, {}]) {
+    const res = await post({ user_code: "ABCD-EFGH", decision: badDecision });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "invalid_device_approval_params" });
+  }
+
+  // 5. Hardening #4: unknown top-level keys (including __proto__) and oversized (>32 KiB) / non-object bodies fail closed
+  for (const badRaw of [
+    JSON.stringify({ user_code: "ABCD-EFGH", approved_by: "attacker" }),
+    JSON.stringify({ user_code: "ABCD-EFGH", unexpected_key: true }),
+    '{"__proto__":{"admin":true},"user_code":"ABCD-EFGH"}',
+  ]) {
+    const res = await postRaw(badRaw);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "invalid_device_approval_params" });
+  }
+
+  const oversizedBody = JSON.stringify({ user_code: "ABCD-EFGH", scope: "a".repeat(33 * 1024) });
+  expect(new TextEncoder().encode(oversizedBody).byteLength).toBeGreaterThan(32 * 1024);
+  const overRes = await postRaw(oversizedBody);
+  expect(overRes.status).toBe(400);
+  expect(await overRes.json()).toEqual({ error: "invalid_body" });
+
+  const nonObjectRes = await postRaw(JSON.stringify(["ABCD-EFGH"]));
+  expect(nonObjectRes.status).toBe(400);
+  expect(await nonObjectRes.json()).toEqual({ error: "invalid_body" });
+
+  // Confirm ZERO additional approve or deny RPC calls occurred across every single invalid request above
+  expect(approved).toHaveLength(2);
+  expect(denied).toEqual(["ABCD-EFGH"]);
 });
 
 test("oracle: P0-2 mintManagedClientFromShortlink compiles valid catalog policy passing McpxManagedAuthority exchange/discover/authorize and writes exactly 1 created audit row with or without SQLite triggers", async () => {

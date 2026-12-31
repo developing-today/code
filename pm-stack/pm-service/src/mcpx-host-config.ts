@@ -47,14 +47,41 @@ function sanitizeList(raw: unknown, max: number): string[] | null {
   return [...out];
 }
 
+function parseOptionalBoolean(obj: Record<string, unknown>, camel: string, snake: string): boolean | null {
+  const camelVal = obj[camel];
+  const snakeVal = obj[snake];
+  if (camelVal !== undefined && typeof camelVal !== "boolean") return null;
+  if (snakeVal !== undefined && typeof snakeVal !== "boolean") return null;
+  if (camelVal !== undefined && snakeVal !== undefined && camelVal !== snakeVal) return null;
+  return (camelVal ?? snakeVal ?? false) as boolean;
+}
+
 export function normalizeHostConfig(raw: unknown): McpxClientHostConfig | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
-  const allowAsHost = obj.allowAsHost === true || obj.allow_as_host === true;
-  const disallowExtra = obj.disallowExtraCapabilities === true || obj.disallow_extra_capabilities === true;
-  const expectedCapabilities = sanitizeList(obj.expectedCapabilities ?? obj.expected_capabilities, 32);
-  const autoPools = sanitizeList(obj.autoPools ?? obj.auto_pools, 16);
+  const allowAsHost = parseOptionalBoolean(obj, "allowAsHost", "allow_as_host");
+  const disallowExtra = parseOptionalBoolean(obj, "disallowExtraCapabilities", "disallow_extra_capabilities");
+  if (allowAsHost === null || disallowExtra === null) return null;
+  const rawExpected =
+    obj.expectedCapabilities !== undefined ? obj.expectedCapabilities : obj.expected_capabilities;
+  const rawAutoPools = obj.autoPools !== undefined ? obj.autoPools : obj.auto_pools;
+  const expectedCapabilities = sanitizeList(rawExpected, 32);
+  const autoPools = sanitizeList(rawAutoPools, 16);
   if (expectedCapabilities === null || autoPools === null) return null;
+  if (
+    obj.expectedCapabilities !== undefined &&
+    obj.expected_capabilities !== undefined &&
+    sanitizeList(obj.expected_capabilities, 32) === null
+  ) {
+    return null;
+  }
+  if (
+    obj.autoPools !== undefined &&
+    obj.auto_pools !== undefined &&
+    sanitizeList(obj.auto_pools, 16) === null
+  ) {
+    return null;
+  }
   return {
     allowAsHost,
     expectedCapabilities,
