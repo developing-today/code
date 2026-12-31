@@ -166,7 +166,7 @@ proptest! {
             },
         };
         let valid = encode_journal(&[JournalEntry::Created {
-            world_id,
+            world_id: world_id.clone(),
             version: MAX_JOURNAL_VERSION,
         }])?;
         let matches_check_4 = matches!(
