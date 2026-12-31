@@ -64,3 +64,10 @@ The first failure identifies a boundary, the evidence available there and the is
 ## Repository handoff
 
 Use an isolated worktree on verified AMD. Check main, issue premise, active claims and PRs before starting. Push each small slice, dispatch the named oracle through Fleet using GitHub-hosted plan quota, retain handle and run URL, and reread newest comments before merge. Keep deployment on the existing main-only Pages site. Check item-specific approvals where they apply. Fixture arithmetic and source-path checks establish the design baseline. Product, browser, device and performance results require independent execution receipts. [Program tracker](https://github.com/developing-today/code/issues/13240) · [Book delivery](https://github.com/developing-today/code/issues/13332) · [Maintaining and publishing the ID book](landing.md)
+## Current-main status and living-spec pointers
+
+The tables above preserve the November 23, 2026 census and baseline at `7310a95730791e66da98f7b0e13865930058a516`. Against current `main`:
+
+- **Currency supply audit (`#13542`)**: [`pkgs/id/src/currency/reconcile.rs`](../../src/currency/reconcile.rs) now computes exact arbitrary-precision net balances (`fn net(balance: AccountBalance) -> BigInt { BigInt::from(balance.credits_posted) - BigInt::from(balance.debits_posted) }`) rather than saturating unsigned counters before comparison.
+- **Media stream retention (`#13540`)**: [`pkgs/id/crates/id-store/src/media.rs`](../../crates/id-store/src/media.rs) now enforces a cumulative stream `ceiling` defaulting to `MAX_MEDIA_BYTES` (256 MiB; `.with_ceiling(...)` clamps so callers can only tighten it) alongside the `MAX_STREAM_FRAME_BYTES` (64 KiB) per-frame bound.
+- **Canonical living specifications**: Cross-check capability grants against [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), guest ABI rules against [`ABI.md`](../../examples/roc-world/ABI.md), schedule ownership in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md), and nightly verification in [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml).
