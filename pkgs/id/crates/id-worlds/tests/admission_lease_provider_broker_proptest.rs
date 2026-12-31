@@ -1,6 +1,8 @@
 //! Property-based tests for `world::admission_lease` (`SignedAdmissionLease`,
 //! `ReplicaAdmissionGate`) and `world::provider_broker` audit wave 48 (Refs #20785).
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;

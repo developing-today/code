@@ -30,6 +30,8 @@ on:
       - ".github/scripts/check-fleet-smoke.test.sh"
       - ".github/scripts/check-fleet-lock.sh"
       - ".github/scripts/check-fleet-lock.test.sh"
+      - "!pkgs/fleet/book/**"
+      - "!pkgs/fleet/**/*.md"
   workflow_dispatch:
 
 permissions:
