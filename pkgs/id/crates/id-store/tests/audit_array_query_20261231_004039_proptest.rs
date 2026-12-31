@@ -114,9 +114,10 @@ proptest! {
         }
 
         // Adding a duplicate address must fail with DuplicateAddress.
-        if let Some(first) = rows.first() {
+        let first_address = rows.first().map(|first| first.address().clone());
+        if let Some(first_address) = first_address {
             let mut with_dup = rows;
-            with_dup.push(QueryRow::new(first.address().clone(), vec![0xAA]));
+            with_dup.push(QueryRow::new(first_address, vec![0xAA]));
             prop_assert_eq!(
                 ArraySnapshot::new(with_dup).err(),
                 Some(QueryError::DuplicateAddress)
