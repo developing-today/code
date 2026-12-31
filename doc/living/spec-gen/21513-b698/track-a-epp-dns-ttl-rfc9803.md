@@ -63,3 +63,8 @@ Out-of-band server-side TTL changes or automatic policy resets MAY be communicat
 - Reject client commands carrying `min`, `default`, or `max` attributes.
 - Return `2004` for out-of-range values and `2306` for inapplicable RRTYPEs (such as `A`/`AAAA` on domain objects under host-object registries).
 - Confirm Policy Mode (`policy="true"`) returns all supported RRTYPEs with `min < max` and `min <= default <= max`.
+
+## 6. Related Living Specifications
+
+- [`fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) — Surface 7 Cloudflare Worker cron triggers statically audited at `82fc60566434` (17/17 entries matched; `compiled_by_producer: false`).
+- [`patch-series-exchange.md`](../../patch-series-exchange.md) — Flat `r3` producer exchange contract.
