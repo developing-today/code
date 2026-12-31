@@ -241,6 +241,43 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
   <button id="more-audit" type="button" hidden>Earlier activity</button>
 </section>
 
+<section id="oidc-section" class="card" aria-labelledby="oidc-title">
+  <h2 id="oidc-title">GitHub OIDC Grants (Dynamic)</h2>
+  <p class="quiet">Dynamically authorize GitHub Actions orgs (<code>owner/*</code>), repos (<code>owner/repo</code>), workflows, refs, events, secret names, and mapped MCP tool subsets without redeploying Workers.</p>
+  <div class="row">
+    <button id="oidc-reload" type="button">Refresh OIDC grants</button>
+    <span id="oidc-status" class="quiet"></span>
+  </div>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>ID</th><th>Org / Repo</th><th>Workflow</th><th>Ref</th><th>Events</th><th>Mode</th><th>Secrets</th><th>MCP Tools</th><th>Actions</th></tr></thead>
+      <tbody id="oidc-dynamic-rows"></tbody>
+    </table>
+  </div>
+  <form id="oidc-form" style="margin-top:.85rem">
+    <h3>Add or update dynamic OIDC grant</h3>
+    <div class="grid">
+      <div><label for="oidc-id"><strong>Grant ID</strong></label><input id="oidc-id" required autocomplete="off" placeholder="e.g. devtoday-ci-read"></div>
+      <div><label for="oidc-repo"><strong>Org or Repo</strong></label><input id="oidc-repo" required autocomplete="off" placeholder="developing-today/* or owner/repo"></div>
+      <div><label for="oidc-workflow"><strong>Workflow (.yml or *)</strong></label><input id="oidc-workflow" required autocomplete="off" placeholder="deploy.yml or *" value="*"></div>
+      <div><label for="oidc-ref"><strong>Ref</strong></label><input id="oidc-ref" required autocomplete="off" value="refs/heads/main"></div>
+      <div><label for="oidc-events"><strong>Events (comma separated)</strong></label><input id="oidc-events" required autocomplete="off" value="push, workflow_dispatch"></div>
+      <div>
+        <label for="oidc-mode"><strong>Mode</strong></label>
+        <select id="oidc-mode"><option value="read">read (lookup)</option><option value="write">write (sync)</option></select>
+      </div>
+      <div><label for="oidc-names"><strong>Secret names (comma separated)</strong></label><input id="oidc-names" required autocomplete="off" placeholder="cloudflare.api-token-account-wide"></div>
+      <div><label for="oidc-tools"><strong>Mapped MCP tools (optional, comma separated)</strong></label><input id="oidc-tools" autocomplete="off" placeholder="fleet.secrets.sync, fleet.workflow.dispatch"></div>
+      <div><label for="oidc-desc"><strong>Description (optional)</strong></label><input id="oidc-desc" autocomplete="off" placeholder="Why this workflow needs access"></div>
+    </div>
+    <button type="submit" class="primary">Save dynamic OIDC grant</button>
+  </form>
+  <details style="margin-top:.75rem">
+    <summary>Built-in static OIDC grants (read-only)</summary>
+    <div class="scroll"><table><thead><tr><th>Repo</th><th>Workflow</th><th>Mode</th><th>Events</th><th>Secrets</th></tr></thead><tbody id="oidc-static-rows"></tbody></table></div>
+  </details>
+</section>
+
 <section id="agent-section" class="card" aria-labelledby="agent-title">
   <details>
     <summary id="agent-title">Agent logins (tenant-scoped credentials)</summary>
@@ -277,6 +314,8 @@ const PRIVATE_SCOPES = [
   { id: "fleet:pr:write", desc: "Create, update, comment on, and review pull requests" },
   { id: "fleet:pr:merge", desc: "Merge authorized pull requests with expected_head_sha guard" },
   { id: "fleet:secrets:meta", desc: "Inspect secret names, existence, and sync status (never raw values)" },
+  { id: "fleet:secrets:write", desc: "Write or rotate named secrets in Fleet Secrets Door (never echoes values)" },
+  { id: "fleet:oidc:admin", desc: "Dynamically manage GitHub Actions OIDC grants (orgs, repos, workflows, secrets)" },
   { id: "fleet:bridge", desc: "Inspect and invoke Fleet-hosted bridge targets" },
   { id: "fleet:kv", desc: "Read, list, and write Fleet KV namespaces" },
   { id: "fleet:decisions", desc: "List, read, and record Fleet decisions" },
@@ -366,6 +405,10 @@ const CATALOG_TOOLS = [
   { tool: "fleet.queue.backlog", label: "Queue backlog", scope: "fleet:queue:admin", defaultAlias: "queue_backlog", kind: "generic", params: ["repo", "queue", "limit", "state"], hasRepo: false },
   { tool: "fleet.secrets.list", label: "List secret names", scope: "fleet:secrets:meta", defaultAlias: "secrets_list", kind: "generic", params: ["prefix", "limit"], hasRepo: false },
   { tool: "fleet.secrets.exists", label: "Check secret existence", scope: "fleet:secrets:meta", defaultAlias: "secrets_exists", kind: "generic", params: ["name"], hasRepo: false },
+  { tool: "fleet.secrets.sync", label: "Write/rotate secret", scope: "fleet:secrets:write", defaultAlias: "secrets_sync", kind: "generic", params: ["entries"], hasRepo: false },
+  { tool: "fleet.oidc.grants.list", label: "List OIDC grants", scope: "fleet:oidc:admin", defaultAlias: "oidc_grants_list", kind: "generic", params: [], hasRepo: false },
+  { tool: "fleet.oidc.grants.upsert", label: "Save dynamic OIDC grant", scope: "fleet:oidc:admin", defaultAlias: "oidc_grants_upsert", kind: "generic", params: ["id", "repo", "workflow", "ref", "events", "mode", "names", "tools", "description"], hasRepo: false },
+  { tool: "fleet.oidc.grants.delete", label: "Delete dynamic OIDC grant", scope: "fleet:oidc:admin", defaultAlias: "oidc_grants_delete", kind: "generic", params: ["id"], hasRepo: false },
   { tool: "fleet.secrets.sync_status", label: "Secret sync status", scope: "fleet:secrets:meta", defaultAlias: "secrets_sync_status", kind: "generic", params: ["name"], hasRepo: false },
   { tool: "fleet.bridge.status", label: "Fleet bridge status", scope: "fleet:bridge", defaultAlias: "fleet_bridge_status", kind: "generic", params: ["target"], hasRepo: false },
   { tool: "fleet.bridge.call", label: "Fleet bridge call", scope: "fleet:bridge", defaultAlias: "fleet_bridge_call", kind: "generic", params: ["target", "tool", "args"], hasRepo: false },
@@ -1220,7 +1263,103 @@ el("agent-form").addEventListener("submit", event => {
     await agentLogins(); await agentAudit();
   });
 });
-void run(async () => { await clients(); await agentLogins(); await agentAudit(); });
+async function oidcGrants() {
+  const statusEl = el("oidc-status");
+  try {
+    const res = await fetch("/api/mcpx/oidc/grants", { cache: "no-store", credentials: "same-origin" });
+    if (res.status === 503) {
+      statusEl.textContent = "OIDC grant admin is not configured yet (waiting for FLEET_SECRETS_DOOR_TOKEN).";
+      el("oidc-dynamic-rows").replaceChildren();
+      el("oidc-static-rows").replaceChildren();
+      return;
+    }
+    if (!res.ok) {
+      statusEl.textContent = "Could not load OIDC grants (" + res.status + ").";
+      return;
+    }
+    const data = await res.json();
+    const dynBody = el("oidc-dynamic-rows");
+    dynBody.replaceChildren();
+    const dynList = Array.isArray(data.dynamic) ? data.dynamic : [];
+    if (!dynList.length) {
+      const tr = document.createElement("tr");
+      const td = cell(tr, "No dynamic OIDC grants yet. Use the form below to add one.");
+      td.colSpan = 9;
+      dynBody.append(tr);
+    }
+    for (const g of dynList) {
+      const tr = document.createElement("tr");
+      cell(tr, g.id);
+      cell(tr, g.repo);
+      cell(tr, g.workflow);
+      cell(tr, g.ref);
+      cell(tr, (g.events || []).join(", "));
+      cell(tr, g.mode);
+      cell(tr, (g.names || []).join(", "));
+      cell(tr, (g.tools || []).join(", ") || "—");
+      const act = cell(tr);
+      act.append(button("Delete", async () => {
+        if (!confirm("Delete dynamic OIDC grant " + g.id + "?")) return;
+        const dr = await fetch("/api/mcpx/oidc/grants?id=" + encodeURIComponent(g.id), {
+          method: "DELETE",
+          cache: "no-store",
+          credentials: "same-origin",
+          headers: { "x-pm-mcpx-admin": "1" },
+        });
+        if (!dr.ok) throw new Error("Failed to delete OIDC grant (" + dr.status + ").");
+        statusEl.textContent = "Deleted grant " + g.id + ".";
+        await oidcGrants();
+      }, "danger"));
+      dynBody.append(tr);
+    }
+    const staticBody = el("oidc-static-rows");
+    staticBody.replaceChildren();
+    for (const g of (data.static_read || [])) {
+      const tr = document.createElement("tr");
+      cell(tr, g.repo); cell(tr, g.workflow); cell(tr, "read"); cell(tr, (g.events || []).join(", ")); cell(tr, (g.names || []).join(", "));
+      staticBody.append(tr);
+    }
+    for (const g of (data.static_write || [])) {
+      const tr = document.createElement("tr");
+      cell(tr, g.repo); cell(tr, g.workflow); cell(tr, "write"); cell(tr, (g.events || []).join(", ")); cell(tr, (g.names || []).join(", "));
+      staticBody.append(tr);
+    }
+    statusEl.textContent = dynList.length + " dynamic grant(s) loaded.";
+  } catch {
+    statusEl.textContent = "OIDC grant admin is temporarily unavailable.";
+  }
+}
+el("oidc-reload").addEventListener("click", () => run(() => oidcGrants()));
+el("oidc-form").addEventListener("submit", event => {
+  event.preventDefault();
+  void run(async () => {
+    const split = v => v.split(",").map(x => x.trim()).filter(Boolean);
+    const payload = {
+      id: el("oidc-id").value.trim(),
+      repo: el("oidc-repo").value.trim(),
+      workflow: el("oidc-workflow").value.trim(),
+      ref: el("oidc-ref").value.trim(),
+      events: split(el("oidc-events").value),
+      mode: el("oidc-mode").value,
+      names: split(el("oidc-names").value),
+    };
+    const tools = split(el("oidc-tools").value);
+    if (tools.length) payload.tools = tools;
+    const desc = el("oidc-desc").value.trim();
+    if (desc) payload.description = desc;
+    const res = await fetch("/api/mcpx/oidc/grants", {
+      method: "PUT",
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json", "x-pm-mcpx-admin": "1" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error("Failed to save OIDC grant (" + res.status + ").");
+    el("oidc-status").textContent = "Saved dynamic OIDC grant " + payload.id + ".";
+    await oidcGrants();
+  });
+});
+void run(async () => { await clients(); await oidcGrants(); await agentLogins(); await agentAudit(); });
 </script>
 </html>`;
 
