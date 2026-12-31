@@ -211,7 +211,7 @@ const GAME_IDS_BY_GENRE = Object.freeze({
     "pacifism", "paddle-ball", "paper-comet", "pinball-table",
     "rain-diver", "reef-rush", "rhythm-lanes", "ribbon-rush",
     "slipstream-sleds", "space-invaders", "star-swarm", "stix-slice", "sundial-sprint", "tetromino-well",
-    "twinstick-arena", "vector-tank", "canopy-courier", "echo-bats",
+    "twinstick-arena", "vector-tank", "canopy-courier", "echo-bats", "hex-pulse",
   ],
   "bbs-door": ["dragon-inn-door", "star-sector-bbs"],
   "beat-em-up": ["street-brawler"],
@@ -263,6 +263,7 @@ const GAME_IDS_BY_GENRE = Object.freeze({
   ],
   "interactive-fiction": ["brass-lantern-if"],
   mmorpg: ["guildhall-frontier"],
+  platformer: ["gravity-flip"],
   "precision-platformer": ["echo-spire"],
   programming: ["core-arena"],
   puzzle: [
@@ -271,10 +272,10 @@ const GAME_IDS_BY_GENRE = Object.freeze({
     "fifteen-puzzle", "fillomino", "futoshiki", "hex-minesweeper",
     "kakuro", "killer-sudoku", "knight-tour", "lantern-logic",
     "lexicon-ledger", "mastermind", "masyu", "maze-race",
-    "minesweeper", "mini-crossword", "moon-wheel", "nonogram-picross",
+    "minesweeper", "mini-crossword", "mirror-vault", "moon-wheel", "nonogram-picross",
     "pair-paths", "pentomino-tiling", "pipe-puzzle", "prism-match",
     "prism-quay", "pyramid-sun", "river-crossing", "set-daily",
-    "shikaku", "shutter-nine", "skyscrapers-puzzle", "slitherlink",
+    "shikaku", "shutter-nine", "signal-circuit", "skyscrapers-puzzle", "slitherlink",
     "sokoban", "sudoku", "switchback", "tents-and-trees",
     "traffic-jam", "word-search",
   ],
@@ -282,11 +283,12 @@ const GAME_IDS_BY_GENRE = Object.freeze({
     "abyss-ledger", "basalt-borough", "bellhop-peak", "bloodline-ascent",
     "burrow", "burrow-bell", "drift-salvage", "emberhold",
     "gauntlet-crawl", "loomdeep", "rogue-fov-dungeon", "rune-caverns",
+    "well-plunge",
   ],
   "stealth-puzzle": ["vaultbreak"],
   strategy: ["diplomacy-at-dawn"],
   tactics: ["bastion-turn", "ghost-armada", "hex-tactics"],
-  word: ["daily-lexicon"],
+  word: ["codenames", "daily-lexicon"],
 });
 
 export const GAME_GENRE_MAP = (() => {

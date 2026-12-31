@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { atmosphere, audible, soundField, denTime, birdPose, overflight, mixSettings, blocked, crosses, sky, strength, trajectory, createBarrierCache, reducedMotionIndicator, MAX_BALL_SPEED } from './atmosphere.mjs'
 import { floor, pitches } from './floor.mjs'
+import { createCabinetAmbienceDucker } from './cabinet.mjs'
 
 const kick={x:0,y:0,z:0,vx:480,vy:0,vz:0}
 
@@ -1153,5 +1155,167 @@ test('regression: manual gate toggle and offline triggerAlarm clear synced so su
   atmo.step(0.1)
   assert.equal(atmo.alarmState().arcade.active,true,'stale synced=true from earlier online alarm must not cancel offline alarm on step()')
 })
+
+test('cabinet ambience ducking oracle • ducks unmuted atmosphere on open, restores on close, preserves user mute, and stays idempotent',()=>{
+  let isMuted=false
+  let muteCalls=0
+  const fakeAtmo={
+    muted:()=>isMuted,
+    mute(){
+      muteCalls+=1
+      isMuted=!isMuted
+    },
+  }
+  const events=[]
+  const onEvent=(ev)=>events.push(ev.detail)
+  globalThis.addEventListener?.('id-super-cabinet-audio',onEvent)
+  try{
+    // 1. Unmuted user: opening cabinet ducks (mutes) ambience; closing restores it.
+    const ducker=createCabinetAmbienceDucker({atmo:fakeAtmo},null,{id:'nes'})
+    assert.equal(ducker.isDucked(),false)
+    assert.equal(ducker.duck(),true)
+    assert.equal(ducker.isDucked(),true)
+    assert.equal(isMuted,true)
+    assert.equal(muteCalls,1)
+    // Repeated duck() is a no-op (never double-toggles mute).
+    assert.equal(ducker.duck(),false)
+    assert.equal(isMuted,true)
+    assert.equal(muteCalls,1)
+    // Restore unmutes once; repeated restore() is a no-op.
+    assert.equal(ducker.restore(),true)
+    assert.equal(ducker.isDucked(),false)
+    assert.equal(isMuted,false)
+    assert.equal(muteCalls,2)
+    assert.equal(ducker.restore(),false)
+    assert.equal(isMuted,false)
+    assert.equal(muteCalls,2)
+
+    // 2. Already-muted user: opening & closing cabinet must NEVER unmute user's preference.
+    isMuted=true
+    muteCalls=0
+    const mutedDucker=createCabinetAmbienceDucker({atmo:fakeAtmo},null,{id:'gb'})
+    assert.equal(mutedDucker.duck(),true)
+    assert.equal(isMuted,true)
+    assert.equal(muteCalls,0)
+    assert.equal(mutedDucker.restore(),true)
+    assert.equal(isMuted,true)
+    assert.equal(muteCalls,0)
+
+    // 3. Direct duckAmbience(bool) host hook takes precedence when provided.
+    const calls=[]
+    const directDucker=createCabinetAmbienceDucker({duckAmbience:(v)=>calls.push(v)},null,{id:'snes'})
+    assert.equal(directDucker.duck(),true)
+    assert.equal(directDucker.restore(),true)
+    assert.equal(directDucker.restore(),false)
+    assert.deepEqual(calls,[true,false])
+  }finally{
+    globalThis.removeEventListener?.('id-super-cabinet-audio',onEvent)
+  }
+})
+
+test('atmosphere setDucked oracle • real atmosphere(api) ducks gain without persisting muted, ref-counts nested duckers, and preserves explicit user mute',t=>{
+  const saved=new Map()
+  const gainNodes=[]
+  const oscillators=[]
+  for(const key of ['window','AudioContext']){
+    const old=Object.getOwnPropertyDescriptor(globalThis,key)
+    t.after(()=>{if(old)Object.defineProperty(globalThis,key,old);else delete globalThis[key]})
+  }
+  const win=new EventTarget()
+  globalThis.window=win
+  const mkParam=v=>{
+    const p={value:v,targets:[],setValueAtTime(x){p.value=x},exponentialRampToValueAtTime(){},setTargetAtTime(x){p.value=x;p.targets.push(x)}}
+    return p
+  }
+  globalThis.AudioContext=class{
+    state='running'
+    currentTime=0
+    createGain(){const g={gain:mkParam(1),connect(){}};gainNodes.push(g);return g}
+    createOscillator(){return {frequency:mkParam(440),connect(){},start(){oscillators.push(this.type)},stop(){}}}
+  }
+
+  const env=atmosphere({
+    player:{x:0,y:0},objects:[],read:(_k,d)=>d,local:(_k,d)=>d,save:(k,v)=>saved.set(k,v),
+  })
+  t.after(()=>env.dispose())
+
+  // Unlock AudioContext via pointerdown -> gainNodes[0] is master gain (0.6).
+  win.dispatchEvent(new Event('pointerdown'))
+  assert.equal(gainNodes.length,4)
+  assert.equal(gainNodes[0].gain.value,0.6)
+  assert.equal(env.ducked(),false)
+  assert.equal(env.muted(),false)
+
+  // Production api shape from super/main.mjs.
+  const prodApi={duckAmbience:ducked=>env.setDucked(Boolean(ducked))}
+
+  // 1. Nested/overlapping duckers ref-count cleanly without calling api.save('muted', ...).
+  const d1=createCabinetAmbienceDucker(prodApi,null,{id:'nes'})
+  const d2=createCabinetAmbienceDucker(prodApi,null,{id:'snes'})
+  assert.equal(d1.duck(),true)
+  assert.equal(env.ducked(),true)
+  assert.equal(env.muted(),false)
+  assert.equal(gainNodes[0].gain.value,0)
+  assert.equal(saved.has('muted'),false,'ducking must not persist muted to storage')
+  // Voices are suppressed while ducked.
+  env.sound('click',1)
+  assert.equal(oscillators.length,0)
+
+  assert.equal(d2.duck(),true)
+  assert.equal(env.ducked(),true)
+  assert.equal(gainNodes[0].gain.value,0)
+
+  // Closing d1 while d2 is still open keeps ambience ducked.
+  assert.equal(d1.restore(),true)
+  assert.equal(env.ducked(),true)
+  assert.equal(gainNodes[0].gain.value,0)
+
+  // Closing d2 restores master gain cleanly without touching persisted muted state.
+  assert.equal(d2.restore(),true)
+  assert.equal(env.ducked(),false)
+  assert.equal(gainNodes[0].gain.value,0.6)
+  assert.equal(saved.has('muted'),false)
+
+  // Extra setDucked(false) clamps at 0 so the next setDucked(true) still ducks immediately.
+  assert.equal(env.setDucked(false),false)
+  assert.equal(env.setDucked(true),true)
+  assert.equal(gainNodes[0].gain.value,0)
+  assert.equal(env.setDucked(false),false)
+  assert.equal(gainNodes[0].gain.value,0.6)
+
+  // 2. Explicit user mute while ducked is preserved after cabinet closes.
+  const d3=createCabinetAmbienceDucker(prodApi,null,{id:'gb'})
+  assert.equal(d3.duck(),true)
+  assert.equal(gainNodes[0].gain.value,0)
+  env.mute()
+  assert.equal(env.muted(),true)
+  assert.equal(saved.get('muted'),true)
+  assert.equal(gainNodes[0].gain.value,0)
+  assert.equal(d3.restore(),true)
+  assert.equal(env.ducked(),false)
+  assert.equal(env.muted(),true)
+  assert.equal(gainNodes[0].gain.value,0,'closing cabinet must not unmute an explicit user mute')
+
+  // 3. Explicit user unmute while ducked stays silent until cabinet closes, then restores gain.
+  const d4=createCabinetAmbienceDucker(prodApi,null,{id:'gba'})
+  assert.equal(d4.duck(),true)
+  assert.equal(gainNodes[0].gain.value,0)
+  env.mute()
+  assert.equal(env.muted(),false)
+  assert.equal(saved.get('muted'),false)
+  assert.equal(gainNodes[0].gain.value,0,'must stay ducked while cabinet remains open')
+  assert.equal(d4.restore(),true)
+  assert.equal(env.ducked(),false)
+  assert.equal(gainNodes[0].gain.value,0.6)
+})
+
+test('super/main.mjs production ducking wiring oracle • api exposes duckAmbience forwarding to atmo.setDucked',()=>{
+  const src=readFileSync(new URL('./main.mjs',import.meta.url),'utf8')
+  assert.match(src,/duckAmbience\s*:\s*ducked\s*=>\s*atmo\?\.\s*setDucked\?\.\(\s*Boolean\(\s*ducked\s*\)\s*\)/)
+  const cabinetCalls=src.match(/cabinetView\(\s*api\s*,\s*dialog\s*,/g)||[]
+  assert.ok(cabinetCalls.length>=2,'both cabinetView call sites must pass api')
+})
+
+
 
 

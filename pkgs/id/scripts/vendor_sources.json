@@ -3824,6 +3824,394 @@
           "examples/demos/chipenstein.8o"
         ]
       }
+    },
+    {
+      "id": "superchip-megachip8",
+      "kind": "cartridge",
+      "systemId": "superchip",
+      "upstreamOwner": "NinjaWeedle",
+      "upstreamRepo": "MegaChip8",
+      "defaultBranch": "main",
+      "vendorRepo": "superchip-megachip8",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "NinjaWeedle/MegaChip8 LICENSE grants MIT License for MegaChip/Super-CHIP test ROMs.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": [
+          "roms/*.ch8"
+        ],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "superchip-test-rom",
+      "kind": "cartridge",
+      "systemId": "superchip",
+      "upstreamOwner": "metteo",
+      "upstreamRepo": "chip8-test-rom",
+      "defaultBranch": "master",
+      "vendorRepo": "superchip-test-rom",
+      "declaredSpdx": "Apache-2.0",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "metteo/chip8-test-rom LICENSE grants Apache-2.0 License for SCTEST.CH8 and chip8-test-rom.ch8.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": [
+          "SCTEST.CH8",
+          "chip8-test-rom.ch8"
+        ],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "superchip-emu8-roms",
+      "kind": "cartridge",
+      "systemId": "superchip",
+      "upstreamOwner": "StaiLee",
+      "upstreamRepo": "Emu8",
+      "defaultBranch": "main",
+      "vendorRepo": "superchip-emu8-roms",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "StaiLee/Emu8 LICENSE grants MIT License for bundled CHIP-8/Super-CHIP ROMs (trademarked Tetris excluded).",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": [
+          "roms8/*.ch8"
+        ],
+        "excludePatterns": [
+          "roms8/*Tetris*"
+        ]
+      }
+    },
+    {
+      "id": "makecode-pxt-arcade-examples",
+      "kind": "cartridge",
+      "systemId": "makecode-arcade",
+      "upstreamOwner": "microsoft",
+      "upstreamRepo": "pxt-arcade",
+      "defaultBranch": "master",
+      "vendorRepo": "makecode-pxt-arcade",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "microsoft/pxt-arcade LICENSE grants MIT License for official MakeCode Arcade example games (ping-pong excluded).",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": [
+          "docs/examples/*.md"
+        ],
+        "excludePatterns": [
+          "docs/examples/ping-pong.md"
+        ]
+      }
+    },
+    {
+      "id": "makecode-pxt-raycasting",
+      "kind": "cartridge",
+      "systemId": "makecode-arcade",
+      "upstreamOwner": "AqeeAqee",
+      "upstreamRepo": "pxt-raycasting",
+      "defaultBranch": "master",
+      "vendorRepo": "makecode-pxt-raycasting",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "AqeeAqee/pxt-raycasting LICENSE grants MIT License for the MakeCode Arcade 3D raycasting project.",
+      "discovery": {
+        "mode": "project-dir",
+        "includePatterns": [
+          "pxt.json"
+        ],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "makecode-pxt-kickoff",
+      "kind": "cartridge",
+      "systemId": "makecode-arcade",
+      "upstreamOwner": "microsoft",
+      "upstreamRepo": "pxt-kickoff",
+      "defaultBranch": "master",
+      "vendorRepo": "makecode-pxt-kickoff",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "microsoft/pxt-kickoff LICENSE grants MIT License for the MakeCode Arcade Kickoff game.",
+      "discovery": {
+        "mode": "project-dir",
+        "includePatterns": [
+          "pxt.json"
+        ],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "makecode-pxt-arcade-war",
+      "kind": "cartridge",
+      "systemId": "makecode-arcade",
+      "upstreamOwner": "robo-technical-group",
+      "upstreamRepo": "pxt-arcade-war",
+      "defaultBranch": "main",
+      "vendorRepo": "makecode-pxt-arcade-war",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "robo-technical-group/pxt-arcade-war LICENSE grants MIT License for the MakeCode Arcade War card game.",
+      "discovery": {
+        "mode": "project-dir",
+        "includePatterns": [
+          "pxt.json"
+        ],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "psx-nugget",
+      "kind": "cartridge",
+      "systemId": "psx",
+      "upstreamOwner": "pcsx-redux",
+      "upstreamRepo": "nugget",
+      "defaultBranch": "main",
+      "vendorRepo": "psx-nugget",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "pcsx-redux/nugget LICENSE grants MIT License for PlayStation 1 homebrew examples and monitor tests.",
+      "discovery": {
+        "mode": "project-dir",
+        "includePatterns": [
+          "examples/*/Makefile",
+          "monitor/tests/*/Makefile",
+          "crc32/Makefile",
+          "modplayer/Makefile"
+        ],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "psx-psxsplash",
+      "kind": "cartridge",
+      "systemId": "psx",
+      "upstreamOwner": "psxsplash",
+      "upstreamRepo": "psxsplash",
+      "defaultBranch": "main",
+      "vendorRepo": "psx-psxsplash",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "psxsplash/psxsplash LICENSE grants MIT License for the PSX homebrew project.",
+      "discovery": {
+        "mode": "project-dir",
+        "includePatterns": [
+          "Makefile"
+        ],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "dos-food-invaders",
+      "kind": "cartridge",
+      "systemId": "dos",
+      "upstreamOwner": "Patt-00",
+      "upstreamRepo": "Food-Invaders",
+      "defaultBranch": "main",
+      "vendorRepo": "dos-food-invaders",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "Patt-00/Food-Invaders LICENSE grants MIT License for the 8086 DOS assembly arcade game.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": [
+          "src/main.asm"
+        ],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "dos-thetris",
+      "kind": "cartridge",
+      "systemId": "dos",
+      "upstreamOwner": "timohaa",
+      "upstreamRepo": "thetris",
+      "defaultBranch": "main",
+      "vendorRepo": "dos-thetris",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "timohaa/thetris LICENSE grants MIT License for the 16-bit DOS assembly block-stacking game.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": [
+          "src/MAIN.ASM"
+        ],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "dos-python-com",
+      "kind": "cartridge",
+      "systemId": "dos",
+      "upstreamOwner": "C0000374",
+      "upstreamRepo": "Python",
+      "defaultBranch": "main",
+      "vendorRepo": "dos-python-com",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "C0000374/Python LICENSE grants MIT License for the DOS 16-bit PYTHON.COM game.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": [
+          "PYTHON.COM"
+        ],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "pyxel-pynasour",
+      "kind": "cartridge",
+      "systemId": "pyxel",
+      "upstreamOwner": "dannyso16",
+      "upstreamRepo": "pynasour",
+      "defaultBranch": "master",
+      "vendorRepo": "pyxel-pynasour",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "dannyso16/pynasour LICENSE grants MIT License for the Pyxel runner game.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": [
+          "pynasour/main.py"
+        ],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "pyxel-vortexion",
+      "kind": "cartridge",
+      "systemId": "pyxel",
+      "upstreamOwner": "helpcomputer",
+      "upstreamRepo": "vortexion",
+      "defaultBranch": "master",
+      "vendorRepo": "pyxel-vortexion",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "helpcomputer/vortexion LICENSE grants MIT License for the Pyxel Vortexion shoot-em-up game.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": [
+          "src/game.py"
+        ],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "pyxel-bansoko",
+      "kind": "cartridge",
+      "systemId": "pyxel",
+      "upstreamOwner": "kfurtak1024",
+      "upstreamRepo": "bansoko",
+      "defaultBranch": "master",
+      "vendorRepo": "pyxel-bansoko",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "kfurtak1024/bansoko LICENSE grants MIT License for the Pyxel Bansoko puzzle game.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": [
+          "bansoko/__main__.py"
+        ],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "wasm4-untangle-rs",
+      "kind": "cartridge",
+      "systemId": "wasm4",
+      "upstreamOwner": "Mota-Link",
+      "upstreamRepo": "untangle-rs",
+      "defaultBranch": "master",
+      "vendorRepo": "wasm4-untangle-rs",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "Mota-Link/untangle-rs LICENSE grants MIT License for the prebuilt WASM-4 untangle.wasm cartridge.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": [
+          "site/untangle.wasm"
+        ],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "wasm4-2048",
+      "kind": "cartridge",
+      "systemId": "wasm4",
+      "upstreamOwner": "peterhellberg",
+      "upstreamRepo": "w4-2048",
+      "defaultBranch": "master",
+      "vendorRepo": "wasm4-2048",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "peterhellberg/w4-2048 LICENSE grants MIT License for the WASM-4 2048 game project.",
+      "discovery": {
+        "mode": "project-dir",
+        "includePatterns": [
+          "Makefile"
+        ],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "tic80-helper-of-humanity",
+      "kind": "cartridge",
+      "systemId": "tic80",
+      "upstreamOwner": "ronynn",
+      "upstreamRepo": "helper-of-humanity",
+      "defaultBranch": "main",
+      "vendorRepo": "tic80-helper-of-humanity",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "ronynn/helper-of-humanity LICENSE grants MIT License for the TIC-80 Lua game.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": [
+          "humanity-helper.lua"
+        ],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "glulx-trfv",
+      "kind": "cartridge",
+      "systemId": "glulx",
+      "upstreamOwner": "dhakajack",
+      "upstreamRepo": "trfv",
+      "defaultBranch": "master",
+      "vendorRepo": "glulx-trfv",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "dhakajack/trfv LICENSE grants MIT License for the Inform 7 Glulx interactive fiction story.",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": [
+          "trfv.inform/Source/story.ni"
+        ],
+        "excludePatterns": []
+      }
     }
   ]
 }

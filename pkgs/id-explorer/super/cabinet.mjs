@@ -833,6 +833,88 @@ export function cabinetBack(api,host=globalThis.window,opts={}){
   })
 }
 
+export function createCabinetAmbienceDucker(api, dialog = null, game = null){
+  let ducked=false
+  let restored=false
+  let mutedByCabinet=false
+  let muteTarget=null
+  let duckFn=null
+  const gameId=game?.id??api?.currentGame?.id??null
+
+  function emitDuckEvent(isDucked){
+    try{
+      if(typeof globalThis.dispatchEvent==='function'&&typeof CustomEvent==='function'){
+        globalThis.dispatchEvent(new CustomEvent('id-super-cabinet-audio',{
+          detail:{ducked:Boolean(isDucked),gameId},
+        }))
+      }
+    }catch{}
+  }
+
+  function resolveAudioTarget(){
+    if(typeof api?.duckAmbience==='function')return {kind:'fn',fn:v=>api.duckAmbience(v)}
+    if(typeof api?.setAmbienceDucked==='function')return {kind:'fn',fn:v=>api.setAmbienceDucked(v)}
+    const atmo=api?.atmosphere||api?.atmo||api
+    if(typeof atmo?.setDucked==='function')return {kind:'fn',fn:v=>atmo.setDucked(v)}
+    if(typeof atmo?.muted==='function'&&typeof atmo?.mute==='function')return {kind:'mute',target:atmo}
+    return null
+  }
+
+  function duck(){
+    if(ducked)return false
+    ducked=true
+    restored=false
+    const resolved=resolveAudioTarget()
+    if(resolved?.kind==='fn'){
+      duckFn=resolved.fn
+      try{duckFn(true)}catch{}
+    }else if(resolved?.kind==='mute'){
+      muteTarget=resolved.target
+      let alreadyMuted=false
+      try{alreadyMuted=Boolean(muteTarget.muted())}catch{alreadyMuted=true}
+      if(!alreadyMuted){
+        try{
+          muteTarget.mute()
+          mutedByCabinet=true
+        }catch{
+          mutedByCabinet=false
+        }
+      }
+    }
+    emitDuckEvent(true)
+    return true
+  }
+
+  function restore(){
+    if(!ducked||restored)return false
+    restored=true
+    ducked=false
+    if(duckFn){
+      const fn=duckFn
+      duckFn=null
+      try{fn(false)}catch{}
+    }else if(mutedByCabinet&&muteTarget){
+      const target=muteTarget
+      mutedByCabinet=false
+      muteTarget=null
+      try{
+        if(Boolean(target.muted()))target.mute()
+      }catch{}
+    }else{
+      mutedByCabinet=false
+      muteTarget=null
+    }
+    emitDuckEvent(false)
+    return true
+  }
+
+  return {
+    duck,
+    restore,
+    isDucked:()=>ducked,
+  }
+}
+
 export function cabinetView(api,dialog,frame,prefs,game=null){
   const backCapture=createBackCapture()
   cabinetBack(api,undefined,{
@@ -842,6 +924,10 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     },
   })
   const activeGame=game??api?.currentGame??null
+  const ambienceDucker=createCabinetAmbienceDucker(api,dialog,activeGame)
+  ambienceDucker.duck()
+  const onDialogCloseDuck=()=>ambienceDucker.restore()
+  dialog?.addEventListener?.('close',onDialogCloseDuck)
   const header=dialog.querySelector('header'),exit=header.querySelector('#exit')
   let disposed=false,owned=false
   const iconChain=activeGame?resolveCabinetImageChain(activeGame,globalThis.location?.origin):[]
@@ -1497,6 +1583,8 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   applyCabinetFull()
   api.onClose(()=>{
     disposed=true
+    dialog?.removeEventListener?.('close',onDialogCloseDuck)
+    ambienceDucker.restore()
     request?.abort()
     closeReplaySheet()
     globalThis.removeEventListener?.('message',onCabinetMessage)

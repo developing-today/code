@@ -1579,6 +1579,221 @@ class VendorSyncTests(unittest.TestCase):
         errs = MOD.validate_lock_file(src_cfg, lock)
         self.assertTrue(any("cartridgeCount" in e for e in errs), msg=errs)
 
+    def test_f9_fork_create_delay_at_least_3_seconds(self):
+        # Oracle (F9): FORK_CREATE_DELAY_SECONDS is raised to >= 3.0 to avoid GitHub secondary rate limits.
+        self.assertGreaterEqual(MOD.FORK_CREATE_DELAY_SECONDS, 3.0)
+
+    def test_f9_gh_api_403_secondary_rate_limit_exponential_backoff_and_success(self):
+        # Oracle (F9): HTTP 403 secondary rate limit ("was submitted too quickly") retries with exponential backoff and succeeds.
+        calls = [
+            subprocess.CompletedProcess(
+                ["gh"], 1, "", "gh: was submitted too quickly (HTTP 403)"
+            ),
+            subprocess.CompletedProcess(
+                ["gh"], 1, "", "gh: You have exceeded a secondary rate limit (HTTP 403)"
+            ),
+            subprocess.CompletedProcess(["gh"], 0, '{"ok": true}', ""),
+        ]
+        sleeps: list[float] = []
+        with (
+            mock.patch.object(MOD.subprocess, "run", side_effect=calls) as run_mock,
+            mock.patch.object(MOD.time, "sleep", side_effect=sleeps.append),
+        ):
+            res = MOD._gh_api_json("repos/o/r/forks", method="POST")
+        self.assertEqual(res, {"ok": True})
+        self.assertEqual(run_mock.call_count, 3)
+        self.assertEqual(len(sleeps), 2)
+        self.assertGreater(sleeps[1], sleeps[0])
+        self.assertEqual(sleeps[0], MOD.GH_API_BASE_BACKOFF_SECONDS)
+        self.assertEqual(sleeps[1], MOD.GH_API_BASE_BACKOFF_SECONDS * 2)
+
+    def test_f9_gh_api_429_honors_retry_after_header(self):
+        # Oracle (F9): HTTP 429 with Retry-After honors the requested delay before retrying.
+        calls = [
+            subprocess.CompletedProcess(
+                ["gh"], 1, "", "HTTP 429 Too Many Requests\nRetry-After: 7"
+            ),
+            subprocess.CompletedProcess(["gh"], 0, '{"mirrored": true}', ""),
+        ]
+        sleeps: list[float] = []
+        with (
+            mock.patch.object(MOD.subprocess, "run", side_effect=calls),
+            mock.patch.object(MOD.time, "sleep", side_effect=sleeps.append),
+        ):
+            res = MOD._gh_api_json("orgs/developing-today-vendored/repos")
+        self.assertEqual(res, {"mirrored": True})
+        self.assertEqual(sleeps, [7.0])
+
+    def test_f9_gh_api_exhausted_retries_raises_sync_network_error(self):
+        # Oracle (F9): Exhausted rate-limit retries propagate SyncNetworkError cleanly without infinite looping.
+        err_proc = subprocess.CompletedProcess(
+            ["gh"], 1, "", "gh: API rate limit exceeded (HTTP 403)"
+        )
+        sleeps: list[float] = []
+        with (
+            mock.patch.object(MOD.subprocess, "run", return_value=err_proc) as run_mock,
+            mock.patch.object(MOD.time, "sleep", side_effect=sleeps.append),
+        ):
+            with self.assertRaises(MOD.SyncNetworkError) as ctx:
+                MOD._gh_api_json("repos/o/r", max_retries=3)
+        self.assertIn("API rate limit exceeded", str(ctx.exception))
+        self.assertEqual(run_mock.call_count, 4)
+        self.assertEqual(len(sleeps), 3)
+
+    def test_f9_partial_mirror_checkpoints_lockfile_on_subsequent_failure(self):
+        # Oracle (F9): When source 1 succeeds mirroring and source 2 fails, vendor_lock.json on disk retains mirrored=True for source 1.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            sources_path = tmp_path / "vendor_sources.json"
+            lock_path = tmp_path / "vendor_lock.json"
+            sources_cfg = {
+                "schema": MOD.SOURCES_SCHEMA,
+                "vendorOrg": "developing-today-vendored",
+                "sources": [
+                    {
+                        "id": "src-one",
+                        "kind": "cartridge",
+                        "systemId": "tic80",
+                        "upstreamOwner": "org1",
+                        "upstreamRepo": "repo1",
+                        "defaultBranch": "main",
+                        "vendorRepo": "repo1",
+                        "declaredSpdx": "MIT",
+                        "copyleftFamily": "none",
+                        "licenseFile": "LICENSE",
+                        "licenseEvidence": "MIT",
+                        "discovery": {"mode": "glob", "includePatterns": ["*.tic"]},
+                    },
+                    {
+                        "id": "src-two",
+                        "kind": "cartridge",
+                        "systemId": "tic80",
+                        "upstreamOwner": "org2",
+                        "upstreamRepo": "repo2",
+                        "defaultBranch": "main",
+                        "vendorRepo": "repo2",
+                        "declaredSpdx": "MIT",
+                        "copyleftFamily": "none",
+                        "licenseFile": "LICENSE",
+                        "licenseEvidence": "MIT",
+                        "discovery": {"mode": "glob", "includePatterns": ["*.tic"]},
+                    },
+                ],
+            }
+            sources_path.write_text(json.dumps(sources_cfg, indent=2), encoding="utf-8")
+            def make_src_rec(sid: str, owner: str, repo: str, cid: str, fname: str):
+                cart = _make_cart(cid, fname)
+                cart["upstreamUrl"] = f"https://github.com/{owner}/{repo}/blob/{SHA_A}/{fname}"
+                cart["vendorUrl"] = f"https://github.com/developing-today-vendored/{repo}/blob/{SHA_A}/{fname}"
+                return _make_source_lock(
+                    sid,
+                    [cart],
+                    upstreamUrl=f"https://github.com/{owner}/{repo}/tree/{SHA_A}",
+                    vendorUrl=f"https://github.com/developing-today-vendored/{repo}/tree/{SHA_A}",
+                    mirrored=False,
+                )
+
+            prev_lock = _make_lock(
+                {
+                    "src-one": make_src_rec("src-one", "org1", "repo1", "tic80/one", "one.tic"),
+                    "src-two": make_src_rec("src-two", "org2", "repo2", "tic80/two", "two.tic"),
+                }
+            )
+            lock_path.write_text(json.dumps(prev_lock, indent=2), encoding="utf-8")
+
+            def fake_sync(src, vendor_org, repo_root=None):
+                if src["id"] == "src-one":
+                    return make_src_rec("src-one", "org1", "repo1", "tic80/one", "one.tic")
+                return make_src_rec("src-two", "org2", "repo2", "tic80/two", "two.tic")
+
+            def fake_mirror(src, vendor_org, sha):
+                if src["id"] == "src-one":
+                    return SHA_B
+                raise MOD.SyncNetworkError("gh: was submitted too quickly (HTTP 403)")
+
+            stderr_buf = io.StringIO()
+            with (
+                mock.patch.object(MOD, "sync_source_live", side_effect=fake_sync),
+                mock.patch.object(MOD, "_mirror_repo_to_vendor_org", side_effect=fake_mirror),
+                contextlib.redirect_stderr(stderr_buf),
+            ):
+                rc = MOD.main(
+                    [
+                        "--mirror",
+                        "--sources-file",
+                        str(sources_path),
+                        "--lock-file",
+                        str(lock_path),
+                    ]
+                )
+            self.assertEqual(rc, 2)
+            self.assertIn("FAIL mirror:", stderr_buf.getvalue())
+            saved = json.loads(lock_path.read_text(encoding="utf-8"))
+            self.assertTrue(saved["sources"]["src-one"]["mirrored"])
+            self.assertEqual(saved["sources"]["src-one"]["vendorRevision"], SHA_B)
+            self.assertIn(f"/tree/{SHA_B}", saved["sources"]["src-one"]["vendorUrl"])
+            self.assertFalse(saved["sources"]["src-two"]["mirrored"])
+
+    def test_is_rate_limit_error_ignores_429_in_url_and_matches_http_status(self):
+        # Oracle (Tier 5 B3 anchored HTTP 429): URLs or SHAs containing '429' on non-rate-limit
+        # errors must not trigger rate-limit retries, while HTTP 429 / status: 429 must match.
+        self.assertFalse(
+            MOD._is_rate_limit_error(
+                "gh: HTTP 500: Internal Server Error (https://api.github.com/repos/org/game-429)"
+            )
+        )
+        self.assertFalse(
+            MOD._is_rate_limit_error(
+                "gh: Not Found (HTTP 404) commit 0123456789abcdef429000000000000000000000"
+            )
+        )
+        self.assertTrue(MOD._is_rate_limit_error("gh: HTTP 429 Too Many Requests"))
+        self.assertTrue(MOD._is_rate_limit_error("api error status: 429"))
+        self.assertTrue(MOD._is_rate_limit_error("api error status=429"))
+
+    def test_parse_retry_after_supports_rfc9110_http_date_future_and_past(self):
+        # Oracle (Tier 5 B3 RFC 9110 HTTP-date Retry-After): future HTTP-date returns positive
+        # clamped seconds, past HTTP-date returns None, and numeric values remain supported.
+        from datetime import datetime, timedelta, timezone
+        from email.utils import format_datetime
+
+        future_dt = datetime.now(timezone.utc) + timedelta(seconds=15)
+        future_hdr = f"Retry-After: {format_datetime(future_dt, usegmt=True)}"
+        parsed_future = MOD._parse_retry_after(future_hdr)
+        self.assertIsNotNone(parsed_future)
+        self.assertGreater(parsed_future, 0.0)
+        self.assertLessEqual(parsed_future, MOD.GH_API_MAX_BACKOFF_SECONDS)
+
+        far_future_dt = datetime.now(timezone.utc) + timedelta(hours=2)
+        far_hdr = f"Retry-After: {format_datetime(far_future_dt, usegmt=True)}"
+        self.assertEqual(MOD._parse_retry_after(far_hdr), MOD.GH_API_MAX_BACKOFF_SECONDS)
+
+        past_dt = datetime.now(timezone.utc) - timedelta(seconds=30)
+        past_hdr = f"Retry-After: {format_datetime(past_dt, usegmt=True)}"
+        self.assertIsNone(MOD._parse_retry_after(past_hdr))
+
+        self.assertIsNone(MOD._parse_retry_after("Retry-After: not-a-date-or-number"))
+        self.assertEqual(MOD._parse_retry_after("Retry-After: 7.5"), 7.5)
+
+    def test_atomic_write_json_replaces_cleanly_and_leaves_no_temp_files(self):
+        # Oracle (Tier 5 B3 atomic lockfile write): _atomic_write_json writes valid JSON via
+        # sibling temp file + os.replace, leaves no .tmp files, and cleans up on failure.
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "vendor_lock.json"
+            payload = {"schema": MOD.LOCK_SCHEMA, "ok": True, "count": 42}
+            MOD._atomic_write_json(target, payload)
+            self.assertEqual(json.loads(target.read_text(encoding="utf-8")), payload)
+            stray = [p.name for p in Path(td).iterdir() if p.name != "vendor_lock.json"]
+            self.assertEqual(stray, [])
+
+            # Simulated failure during os.replace must clean up temp file and preserve existing file.
+            with mock.patch.object(MOD.os, "replace", side_effect=OSError("simulated crash")):
+                with self.assertRaises(OSError):
+                    MOD._atomic_write_json(target, {"schema": MOD.LOCK_SCHEMA, "ok": False})
+            self.assertEqual(json.loads(target.read_text(encoding="utf-8")), payload)
+            stray_after = [p.name for p in Path(td).iterdir() if p.name != "vendor_lock.json"]
+            self.assertEqual(stray_after, [])
+
 
 if __name__ == "__main__":
     unittest.main()
