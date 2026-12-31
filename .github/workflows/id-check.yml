@@ -439,7 +439,7 @@ jobs:
         id: cargo-artifacts-cache
         with:
           path: ${{ runner.temp }}/cargo-nix-cache
-          key: id-check-cargo-nix-cache-v2-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/web/bun.lock') }}
+          key: id-check-cargo-nix-cache-v3-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/web/bun.lock') }}
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         if: steps.cargo-artifacts-cache.outputs.cache-hit != 'true'
         with:
@@ -462,19 +462,39 @@ jobs:
               "./pkgs/id#packages.x86_64-linux.id-roc-world-host-wasm" \
               --no-link --print-out-paths -L
           )
+          stage_dir="$RUNNER_TEMP/cargo-nix-cache.staging"
+          rm -rf "$stage_dir"
+          mkdir -p "$stage_dir"
+          # Copy full closures with zstd compression into a staging directory
+          # so the file:// binary cache is referentially valid (Nix rejects
+          # --no-recursive when store paths have runtime references absent from
+          # the target cache) and never publishes a partial/0-.narinfo cache.
+          nix copy --to "file://$stage_dir?compression=zstd" "${built_paths[@]}"
+          if ! find "$stage_dir" -maxdepth 1 -name '*.narinfo' | grep -q .; then
+            echo "::error::nix copy produced zero .narinfo files"
+            rm -rf "$stage_dir"
+            exit 1
+          fi
           rm -rf "$RUNNER_TEMP/cargo-nix-cache"
-          mkdir -p "$RUNNER_TEMP/cargo-nix-cache"
-          # target.tar.zst inside check-cargo-artifacts is already zstd-compressed;
-          # copy only its top-level store path (--no-recursive) uncompressed so we
-          # omit ~1.6 GB of cache.nixos.org toolchain/libc references.
-          nix copy --no-recursive --to "file://$RUNNER_TEMP/cargo-nix-cache?compression=none" "${built_paths[0]}"
-          # Copy vendored crate sources (with their crate-source closure), webDist,
-          # and rocWasmHost with zstd compression so check-matrix substitutes them
-          # without rebuilding crate unpacks, Bun/Tailwind, or Zig/Roc per runner.
-          nix copy --to "file://$RUNNER_TEMP/cargo-nix-cache?compression=zstd" \
-            "${built_paths[1]}" "${built_paths[2]}" "${built_paths[3]}"
+          mv "$stage_dir" "$RUNNER_TEMP/cargo-nix-cache"
           du -sh "$RUNNER_TEMP/cargo-nix-cache"
+      - name: Verify local Nix cache before upload
+        id: verify-cargo-nix-cache
+        run: |
+          set -euo pipefail
+          if [ -d "$RUNNER_TEMP/cargo-nix-cache" ] \
+            && [ -f "$RUNNER_TEMP/cargo-nix-cache/nix-cache-info" ] \
+            && find "$RUNNER_TEMP/cargo-nix-cache" -maxdepth 1 -name '*.narinfo' | grep -q .; then
+            narinfo_count="$(find "$RUNNER_TEMP/cargo-nix-cache" -maxdepth 1 -name '*.narinfo' | wc -l)"
+            echo "Verified local Nix cache (${narinfo_count} .narinfo files)."
+            echo "valid=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::local Nix cache missing or has zero .narinfo files; skipping artifact upload"
+            rm -rf "$RUNNER_TEMP/cargo-nix-cache"
+            echo "valid=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.verify-cargo-nix-cache.outputs.valid == 'true'
         continue-on-error: true
         with:
           name: id-check-cargo-nix-cache

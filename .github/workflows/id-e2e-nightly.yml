@@ -119,7 +119,7 @@ jobs:
         if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
         with:
           path: ${{ runner.temp }}/nightly-deps-cache
-          key: id-nightly-deps-cache-v1-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/flake.lock', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.nix', 'pkgs/id/nix/**') }}
+          key: id-nightly-deps-cache-v2-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/composition/variants.toml', 'pkgs/id/flake.lock', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.nix', 'pkgs/id/nix/**') }}
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
@@ -159,10 +159,17 @@ jobs:
                 "./pkgs/id#packages.x86_64-linux.check-cargo-vendor-dir" \
                 --no-link --print-out-paths -L
             )
+            deps_stage="$RUNNER_TEMP/nightly-deps-cache.staging"
+            rm -rf "$deps_stage"
+            mkdir -p "$deps_stage"
+            nix copy --to "file://$deps_stage?compression=zstd" "${dep_paths[@]}"
+            if ! find "$deps_stage" -maxdepth 1 -name '*.narinfo' | grep -q .; then
+              echo "::error::nix copy for nightly-deps-cache produced zero .narinfo files"
+              rm -rf "$deps_stage"
+              exit 1
+            fi
             rm -rf "$RUNNER_TEMP/nightly-deps-cache"
-            mkdir -p "$RUNNER_TEMP/nightly-deps-cache"
-            nix copy --no-recursive --to "file://$RUNNER_TEMP/nightly-deps-cache?compression=none" "${dep_paths[0]}"
-            nix copy --to "file://$RUNNER_TEMP/nightly-deps-cache?compression=zstd" "${dep_paths[1]}"
+            mv "$deps_stage" "$RUNNER_TEMP/nightly-deps-cache"
             du -sh "$RUNNER_TEMP/nightly-deps-cache"
           fi
           mapfile -t out_paths < <(
@@ -171,15 +178,38 @@ jobs:
               "./pkgs/id#packages.x86_64-linux.signed-world-e2e-fixture" \
               --no-link --print-out-paths -L
           )
+          out_stage="$RUNNER_TEMP/nightly-nix-cache.staging"
+          rm -rf "$out_stage"
+          mkdir -p "$out_stage"
+          nix copy --to "file://$out_stage?compression=zstd" "${out_paths[@]}"
+          if ! find "$out_stage" -maxdepth 1 -name '*.narinfo' | grep -q .; then
+            echo "::error::nix copy for nightly-nix-cache produced zero .narinfo files"
+            rm -rf "$out_stage"
+            exit 1
+          fi
           rm -rf "$RUNNER_TEMP/nightly-nix-cache"
-          mkdir -p "$RUNNER_TEMP/nightly-nix-cache"
-          # Only copy the non-cache.nixos.org binary derivations (runtime deps
-          # like glibc/openssl substitute from cache.nixos.org on each runner).
-          nix copy --no-recursive --to "file://$RUNNER_TEMP/nightly-nix-cache?compression=zstd" "${out_paths[@]}"
+          mv "$out_stage" "$RUNNER_TEMP/nightly-nix-cache"
           du -sh "$RUNNER_TEMP/nightly-nix-cache"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Verify local nightly Nix cache before upload
+        id: verify-nightly-nix-cache
         if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
+        run: |
+          set -euo pipefail
+          if [ -d "$RUNNER_TEMP/nightly-nix-cache" ] \
+            && [ -f "$RUNNER_TEMP/nightly-nix-cache/nix-cache-info" ] \
+            && find "$RUNNER_TEMP/nightly-nix-cache" -maxdepth 1 -name '*.narinfo' | grep -q .; then
+            narinfo_count="$(find "$RUNNER_TEMP/nightly-nix-cache" -maxdepth 1 -name '*.narinfo' | wc -l)"
+            echo "Verified local nightly Nix cache (${narinfo_count} .narinfo files)."
+            echo "valid=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::local nightly Nix cache missing or has zero .narinfo files; skipping artifact upload"
+            rm -rf "$RUNNER_TEMP/nightly-nix-cache"
+            echo "valid=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: (contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')) && steps.verify-nightly-nix-cache.outputs.valid == 'true'
         continue-on-error: true
         with:
           name: id-nightly-nix-cache

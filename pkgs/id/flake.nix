@@ -468,7 +468,7 @@
           '';
           installPhase = ''
             runHook preInstall
-            install -Dm755 target/ci-check/examples/signed_world_e2e $out/bin/signed_world_e2e
+            install -Dm755 "''${CARGO_TARGET_DIR:-target}/ci-check/examples/signed_world_e2e" $out/bin/signed_world_e2e
             runHook postInstall
           '';
         };
