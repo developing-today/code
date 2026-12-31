@@ -254,18 +254,26 @@ proptest! {
 
         // UnknownSource
         let unk_src = project_links(&notes, &[make_link(3, 88, 88, 20, surface.clone(), None)]);
-        prop_assert!(matches!(unk_src, Err(LinkProjectionError::UnknownSource { .. })));
+        let is_unknown_source =
+            matches!(unk_src, Err(LinkProjectionError::UnknownSource { .. }));
+        prop_assert!(is_unknown_source);
 
         // RevisionNotOfSource
         let bad_rev = project_links(&notes, &[make_link(4, 10, 20, 20, surface.clone(), None)]);
-        prop_assert!(matches!(bad_rev, Err(LinkProjectionError::RevisionNotOfSource { .. })));
+        let is_revision_not_of_source =
+            matches!(bad_rev, Err(LinkProjectionError::RevisionNotOfSource { .. }));
+        prop_assert!(is_revision_not_of_source);
 
         // UnknownTarget on current head
         let unk_tgt = project_links(&notes, &[make_link(5, 10, 11, 77, surface.clone(), None)]);
-        prop_assert!(matches!(unk_tgt, Err(LinkProjectionError::UnknownTarget { .. })));
+        let is_unknown_target =
+            matches!(unk_tgt, Err(LinkProjectionError::UnknownTarget { .. }));
+        prop_assert!(is_unknown_target);
 
         // PinNotOfTarget on current head
         let bad_pin = project_links(&notes, &[make_link(6, 10, 11, 20, surface, Some(11))]);
-        prop_assert!(matches!(bad_pin, Err(LinkProjectionError::PinNotOfTarget { .. })));
+        let is_pin_not_of_target =
+            matches!(bad_pin, Err(LinkProjectionError::PinNotOfTarget { .. }));
+        prop_assert!(is_pin_not_of_target);
     }
 }

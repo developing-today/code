@@ -56,7 +56,7 @@ proptest! {
         fs::create_dir_all(&data_root).map_err(|e| TestCaseError::fail(e.to_string()))?;
 
         let db_path = data_root.join("audit.redb");
-        create_sample_redb(&db_path, &[("k1".to_owned(), payload.clone())])?;
+        create_sample_redb(&db_path, &[("k1".to_owned(), payload)])?;
 
         let archive_path = tmp.path().join("out/node.idb2");
         let bagit_dir = tmp.path().join("bagit");
@@ -137,11 +137,12 @@ proptest! {
         };
         let target_a = tmp.path().join("target-a");
         let res = restore_node_backup(&archive_path, &target_a, &restore_opts);
-        prop_assert!(matches!(
+        let is_archive_too_large = matches!(
             res,
             Err(NodeBackupError::ArchiveTooLarge { actual, limit })
                 if actual == summary.archive_bytes && limit == small_limit
-        ));
+        );
+        prop_assert!(is_archive_too_large);
         prop_assert!(!target_a.exists());
 
         // Single-byte tamper must fail verify_node_backup and leave target_b untouched.
