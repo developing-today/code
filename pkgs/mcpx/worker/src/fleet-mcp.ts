@@ -89,10 +89,13 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "fleet.github.rate_limit": "fleet:read",
   "fleet.query": "fleet:read",
   "fleet.sessions.resolve": "fleet:read",
-  // fleet:pr:write (8)
+  // fleet:pr:write (11)
   "fleet.repo.branch.create": "fleet:pr:write",
   "fleet.repo.file.put": "fleet:pr:write",
   "fleet.repo.commit.create": "fleet:pr:write",
+  "fleet.repo.commits.push": "fleet:pr:write",
+  "fleet.repo.patch.apply": "fleet:pr:write",
+  "fleet.repo.git.push": "fleet:pr:write",
   "fleet.repo.branch.delete": "fleet:pr:write",
   "fleet.pr.create": "fleet:pr:write",
   "fleet.pr.update": "fleet:pr:write",
