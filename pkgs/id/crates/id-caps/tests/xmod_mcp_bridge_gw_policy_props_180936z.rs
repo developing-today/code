@@ -1,6 +1,8 @@
 //! Cross-module property-based tests for `mcp_bridge`, `mcp_gateway`, and
 //! `mcp_policy` invariants (`id-caps` audit 2026-12-24T18:09:36Z).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;

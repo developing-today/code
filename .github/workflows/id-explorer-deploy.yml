@@ -242,7 +242,10 @@ jobs:
           subject-name: ${{ steps.push.outputs.name }}
           subject-digest: ${{ steps.push.outputs.digest }}
           sbom-format: spdx-json
-          sbom-source: dir:.
+          # Scan the pushed image from the local daemon, without requiring
+          # registry pull credentials. Keep the full checkout inventory too.
+          sbom-source: docker:${{ steps.push.outputs.name }}@${{ steps.push.outputs.digest }}
+          include-source-inventory: "true"
           sbom-output-dir: sboms/id-explorer-image
           upload-sbom-artifact: "true"
           sbom-artifact-name: id-explorer-image-sbom-${{ github.sha }}

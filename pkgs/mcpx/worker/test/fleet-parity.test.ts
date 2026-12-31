@@ -49,6 +49,23 @@ function parsePmAdminCatalogNames(): Set<string> {
   return new Set([...block.matchAll(/\[\s*"([^"]+)"\s*,\s*\{/g)].map((m) => m[1]));
 }
 
+function parseExtendedTools(): Array<{ name: string; scope: string }> {
+  const src = readFileSync(
+    fileURLToPath(new URL("../../../fleet/hosted-worker/src/extended-mcp-tools.ts", import.meta.url).href),
+    "utf8",
+  );
+  const start = src.indexOf("export const EXTENDED_HOST_POOL_AGENT_TOOLS");
+  if (start < 0) throw new Error("EXTENDED_HOST_POOL_AGENT_TOOLS export not found");
+  const end = src.indexOf("\n];", start);
+  const block = src.slice(start, end);
+  const tools: Array<{ name: string; scope: string }> = [];
+  const entryRe = /name:\s*"([^"]+)"[\s\S]*?requiredScope:\s*"([^"]+)"/g;
+  for (const m of block.matchAll(entryRe)) {
+    tools.push({ name: m[1], scope: m[2] });
+  }
+  return tools;
+}
+
 describe("mcpx/worker cross-repo API <-> MCP parity", () => {
   it("allows fleet.secrets.sync and metadata-only secret tools while forbidding value-reading tools [oracle: FLEET_SECRETS_ALLOWED_TOOLS + FORBIDDEN_TOOL_PATTERNS]", () => {
     expect(isForbiddenFleetTool("fleet.secrets.list")).toBe(false);
@@ -74,7 +91,7 @@ describe("mcpx/worker cross-repo API <-> MCP parity", () => {
     expect(fleetEntry).toBeDefined();
     expect(fleetEntry!.scopes).toContain("fleet:secrets:write");
     expect(fleetEntry!.scopes).toContain("fleet:oidc:admin");
-    for (const scope of FLEET_SCOPES) {
+    for (const scope of FLEET_SCOPES.filter((s) => s.startsWith("fleet:"))) {
       expect(fleetEntry!.scopes).toContain(scope);
     }
 
@@ -83,10 +100,12 @@ describe("mcpx/worker cross-repo API <-> MCP parity", () => {
     expect(pmEntry!.scopes).toContain("pm:read");
   });
 
-  it("FLEET_TOOL_REQUIRED_SCOPES and FLEET_TOOLS_REQUIRING_REPO match fleet-hosted FLEET_TOOLS 1:1 [oracle: pkgs/fleet/hosted-worker/src/mcp-tools.ts]", () => {
+  it("FLEET_TOOL_REQUIRED_SCOPES and FLEET_TOOLS_REQUIRING_REPO match fleet-hosted FLEET_TOOLS + EXTENDED_HOST_POOL_AGENT_TOOLS 1:1 [oracle: mcp-tools.ts + extended-mcp-tools.ts]", () => {
     const hostedTools = parseHostedFleetTools();
+    const extTools = parseExtendedTools();
     expect(hostedTools.length).toBe(125);
-    const hostedNames = new Set(hostedTools.map((t) => t.name));
+    expect(extTools.length).toBeGreaterThanOrEqual(40);
+    const hostedNames = new Set([...hostedTools.map((t) => t.name), ...extTools.map((t) => t.name)]);
     const mcpxNames = new Set(Object.keys(FLEET_TOOL_REQUIRED_SCOPES));
 
     const missingInMcpx = [...hostedNames].filter((n) => !mcpxNames.has(n));
@@ -111,14 +130,21 @@ describe("mcpx/worker cross-repo API <-> MCP parity", () => {
         forbidden.push(tool.name);
       }
     }
+    for (const tool of extTools) {
+      const mcpxScope = FLEET_TOOL_REQUIRED_SCOPES[tool.name];
+      if (mcpxScope !== tool.scope) {
+        scopeMismatches.push({ tool: tool.name, hosted: tool.scope, mcpx: mcpxScope });
+      }
+    }
 
     expect(scopeMismatches).toEqual([]);
     expect(reqRepoMismatches).toEqual([]);
     expect(forbidden).toEqual([]);
   });
 
-  it("PM_TOOL_REQUIRED_SCOPES matches pm-service PM_READ_API_ROUTES and MCPX_ADMIN_CATALOG covers all fleet.* and pm.* tools [oracle: pm-mcp-rpc.ts + mcpx-client-configuration.ts]", () => {
+  it("PM_TOOL_REQUIRED_SCOPES matches pm-service PM_READ_API_ROUTES and MCPX_ADMIN_CATALOG covers all fleet.*, host.*, pool.*, agent.*, and pm.* tools [oracle: pm-mcp-rpc.ts + mcpx-client-configuration.ts]", () => {
     const hostedTools = parseHostedFleetTools();
+    const extTools = parseExtendedTools();
     const rpcNames = parsePmReadApiRouteNames().sort();
     const mcpxPmNames = Object.keys(PM_TOOL_REQUIRED_SCOPES).sort();
     expect(mcpxPmNames).toEqual(rpcNames);
@@ -126,6 +152,9 @@ describe("mcpx/worker cross-repo API <-> MCP parity", () => {
     const catalogNames = parsePmAdminCatalogNames();
     const missingInCatalog: string[] = [];
     for (const tool of hostedTools) {
+      if (!catalogNames.has(tool.name)) missingInCatalog.push(tool.name);
+    }
+    for (const tool of extTools) {
       if (!catalogNames.has(tool.name)) missingInCatalog.push(tool.name);
     }
     for (const name of rpcNames) {

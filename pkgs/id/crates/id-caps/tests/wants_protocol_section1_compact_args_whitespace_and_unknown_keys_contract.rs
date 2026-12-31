@@ -7,6 +7,8 @@
 //!   `Subscription::spec()`, and `Subscription::Unknown` non-counting for invalid specs
 //! - Input-order preservation in `Wants.requests` and `Wants::caps()` union semantics
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use id_caps::world_caps::{

@@ -6,6 +6,8 @@
 //! - Equivalent JSON encoding of `LockExpr` vs TOML-only `parse_lock_doc` (`lock.parse`)
 //! - Exact `MAX_LOCK_DEPTH` (12), `MAX_LOCK_NODES` (128), and `LockExpr::references()` extraction
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use id_caps::admission_lock::{

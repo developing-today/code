@@ -7,7 +7,7 @@
 //!
 //! Refs #10278, #17999, #3447
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;
 use id_core::canonical_cbor::{CborError, Value, decode_canonical, encode_canonical};

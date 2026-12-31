@@ -9,6 +9,8 @@
 //! - `DecisionLogEntry` and `EvidenceClass` strict `serde` roundtrip and
 //!   unknown-field rejection.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use id_core::boundary::{ActorId, AssuranceLevel as BoundaryAssurance, EnforcementPoint, ScopeRef};

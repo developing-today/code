@@ -1,6 +1,8 @@
 //! Cloud-scale subject-scoped replica export idempotency, multi-pair friendship
 //! isolation, and subset filtering tests for `id-directory` (Refs #5855, #5781).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 use std::error::Error;
 

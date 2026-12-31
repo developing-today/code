@@ -4,6 +4,8 @@
 //! `validate_relay_url` / `validate_relay_urls`, `ConnectionPathKind`,
 //! `classify_ip_path`, and `PathTelemetryTracker`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::net::IpAddr;
 
 use id_core::connectivity::{

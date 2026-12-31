@@ -12,6 +12,8 @@
 //! - `validate_identifier`, `validate_reason`, and `validate_autosave_payload`
 //!   boundary checks.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id_core::game_persistence::{
     AutoSaveCheckpoint, GamePersistenceError, InstancePersistencePolicy, MAX_IDENTIFIER_BYTES,
     MAX_REASON_BYTES, PolicyTransitionKind, PolicyTransitionRecord, validate_autosave_payload,
