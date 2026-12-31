@@ -1,3 +1,5 @@
+import primitives.Primitives
+import transclude.Transclude
 import lib.Line
 import lib.RocJson
 import lib.Ui
@@ -2593,4 +2595,16 @@ expect {
         and q0.ch_phase == "idle"
         and Str.starts_with(r0.last_reply, "RUN_OK")
         and bye.last_reply == "BYE"
+}
+
+# --- Shared Primitives & Transclude integration -----------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("notebook", "cell", id)
+
+expect {
+    u = canonical_item_uri("c-1")
+    u == "id.notebook/v1:cell:c-1"
+        and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
+        and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
 }

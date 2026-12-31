@@ -1,3 +1,5 @@
+import primitives.Primitives
+import productivity_api.ProductivityApi
 import lib.RocNum
 import lib.Ui
 import lib.Line
@@ -1160,4 +1162,16 @@ expect {
     and Str.contains(stdio_view(init(0)), "now=unknown")
     and Str.contains(view(m1), "Timers")
     and Str.contains(records(m1), "\"running\":1")
+}
+
+# --- Shared ProductivityApi & Primitives integration ------------------------
+
+item_uri : Str -> Str
+item_uri = |id| ProductivityApi.ref_uri(ProductivityApi.Domain.Timers, id)
+
+expect {
+    u = item_uri("pomodoro")
+    u == "id.timers/v1:timer:pomodoro"
+        and Primitives.canonical_app_id("timers") == "timers"
+        and (match ProductivityApi.parse_item_ref(u) { Ok(r) => r.id == "pomodoro", Err(_) => Bool.False })
 }

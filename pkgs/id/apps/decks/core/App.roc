@@ -1,3 +1,5 @@
+import primitives.Primitives
+import transclude.Transclude
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -1560,4 +1562,16 @@ expect {
     and Str.contains(buttons_line(win), "Buttons: [Next]")
     and update(set4, 1, "answer 4").challenge_score == 100.I64
     and effective_goal(9) == 500.I64 and max_tries(9) == 2
+}
+
+# --- Shared Primitives & Transclude integration -----------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("decks", "deck", id)
+
+expect {
+    u = canonical_item_uri("d-1")
+    u == "id.decks/v1:deck:d-1"
+        and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
+        and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
 }

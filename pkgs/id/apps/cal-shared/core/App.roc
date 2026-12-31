@@ -1,3 +1,5 @@
+import primitives.Primitives
+import transclude.Transclude
 import lib.RocNum
 import lib.Ui
 import lib.Line
@@ -2158,3 +2160,15 @@ expect {
 
 # The browser supplies epoch milliseconds, beyond the twelve-digit reader.
 expect restore(snapshot(init(1766560007919))).seed == 1766560007919
+
+# --- Shared Primitives & Transclude integration -----------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("cal-shared", "event", id)
+
+expect {
+    u = canonical_item_uri("e-1")
+    u == "id.cal-shared/v1:event:e-1"
+        and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
+        and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
+}

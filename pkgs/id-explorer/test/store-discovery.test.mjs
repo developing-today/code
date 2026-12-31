@@ -147,7 +147,7 @@ test("oracle: every checked-in app.toml agrees 100% with roc-kit.py matrix acros
     assert.equal(js.leaderboardSupport.reason, py.leaderboard_exclusion_reason, `${id}.leaderboardSupport.reason`);
   }
 
-  for (const impureId of ["ant-colony-sim", "asteroids", "irc", "phpbb", "ssh-viewer"]) {
+  for (const impureId of ["ant-colony-sim", "asteroids", "irc", "forums", "ssh-viewer"]) {
     assert.equal(byId.get(impureId).purity, "impure", `${impureId}.purity`);
     assert.equal(byId.get(impureId).hosts.world.purity, "impure", `${impureId}.hosts.world.purity`);
   }
@@ -164,7 +164,7 @@ test("oracle: every checked-in app.toml agrees 100% with roc-kit.py matrix acros
   }
   assert.equal(byId.get("territory").runSupport.resultKind, "match");
   assert.equal(byId.get("default-view").runSupport.hasAppResult, false);
-  assert.equal(byId.get("phpbb").runSupport.hasAppResult, false);
+  assert.equal(byId.get("forums").runSupport.hasAppResult, false);
   assert.deepEqual(byId.get("meeting-planner").hosts.stdio.cliCommands, ["plan", "calendar", "draft", "portable", "review", "prune-expired", "serve", "arcade"]);
   assert.equal(byId.get("atlas-notes").runSupport.hasSnapshotRestore, false);
   assert.equal(byId.get("meeting-planner").runSupport.hasSnapshotRestore, false);

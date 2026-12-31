@@ -537,6 +537,28 @@ impl WorldActor {
             "notify" => self.execute_notify(&request.args),
             "schedule.at" => self.execute_schedule_at(&request.args),
             "schedule.cancel" => self.execute_schedule_cancel(&request.args),
+            "graph.query" | "hints.suggest" | "activity.recent" | "search.atlas" => {
+                let Some(services) = self.graph_services.as_deref() else {
+                    return Err(CapError::unknown());
+                };
+                let borrowed = crate::world_native::graph_services::GraphHostServices {
+                    index: &services.index,
+                    policy: &*services.policy,
+                    namespace: &services.namespace,
+                    cached: &services.cached,
+                    activity: &services.activity,
+                    atlas: services
+                        .atlas
+                        .as_deref()
+                        .map(|backend| backend as &dyn crate::world_native::graph_services::AtlasSearchBackend),
+                };
+                crate::world_native::graph_services::dispatch_host_graph_request(
+                    &request.cap,
+                    &request.args,
+                    self.core.ledger.granted(),
+                    &borrowed,
+                )
+            }
             _ => Err(CapError::unknown()),
         }
     }

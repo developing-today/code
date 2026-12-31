@@ -1099,5 +1099,19 @@ test("oracle: createTranscript bounds negative/zero/NaN limits and createTermina
   }
 });
 
+test("oracle: M2 F8 declaredActions picks up spaced bracket keys, hit/tap phrases, key:verb lines, and hint/inventory", () => {
+  const text = "[R] Rotate\nTap X to dash\nF: fire\nQ = quit\nCheck inventory or hint.";
+  const actions = declaredActions(text);
+  assert.deepEqual(actions, [
+    ["r", "Rotate"],
+    ["x", "Dash"],
+    ["f", "Fire"],
+    ["q", "Quit"],
+    ["inventory", "Inventory"],
+    ["hint", "Hint"],
+  ]);
+});
+
+
 
 

@@ -3,6 +3,8 @@ import lib.Line
 import lib.RocJson
 import layout.Layout
 import lib.RocText
+import primitives.Primitives
+import qotd_api.QotdApi
 
 ## Default `id` Layout View (`id_default_home`).
 ##
@@ -130,8 +132,8 @@ init = |seed| {
         qotd: "Simplicity is prerequisite for reliability. — Edsger Dijkstra",
         stream_entries: [
             "[chat] alice: Welcome to the unified ID stream!",
-            "[phpbb] bob: Thread: Architecture notes for default view.",
-            "[tweet] carol: Deterministic polar radial graphs shipped!",
+            "[${Primitives.canonical_app_id("phpbb")}] bob: Thread: Architecture notes for default view.",
+            "[${Primitives.canonical_app_id("twitter")}] carol: Deterministic polar radial graphs shipped!",
             "[app_result] dave: chess match 1-0",
         ],
         steps: 0,
@@ -1504,4 +1506,14 @@ expect {
     and Str.contains(view(lg), "simulated bp=lg slots=4")
     and Str.contains(view(update(lg, 1, "3")), "slots=1 (discover) drawer=open")
     and Str.contains(layout(init(0), 390, 800), "simulated bp=xl slots=5")
+}
+
+expect {
+    m0 = init(0)
+    Primitives.canonical_app_id("phpbb") == "forums"
+        and Primitives.canonical_app_id("twitter") == "microblog"
+        and QotdApi.to_uri("2026-12-31") == "id.qotd/v1:daily:2026-12-31"
+        and Str.contains(QotdApi.to_transclude_ref("2026-12-31"), "@ref(target=")
+        and List.any(m0.stream_entries, |e| Str.starts_with(e, "[forums]"))
+        and List.any(m0.stream_entries, |e| Str.starts_with(e, "[microblog]"))
 }

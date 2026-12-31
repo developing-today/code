@@ -8,10 +8,10 @@ test("oracle: each legacy guest receives the fields read by its core/App.roc JSO
   const text = 'café "東京" 🌿\n[[notes]]';
   for (const [app, form_id, action_id, values, expected] of [
     ["irc", "send_chat", "send", {text}, {text}],
-    ["phpbb", "create_topic", "post_topic", {title:"One", body:text}, {kind:"topic", title:"One", body:text}],
-    ["twitter", "compose_post", "post", {body:text}, {kind:"post", body:text}],
-    ["instagram", "add_caption", "post", {caption:text}, {kind:"caption", text}],
-    ["obsidian", "save_note", "save", {name:"log", content:text}, {kind:"save", name:"log", content:text, policy:"private"}],
+    ["forums", "create_topic", "post_topic", {title:"One", body:text}, {kind:"topic", title:"One", body:text}],
+    ["microblog", "compose_post", "post", {body:text}, {kind:"post", body:text}],
+    ["photo-feed", "add_caption", "post", {caption:text}, {kind:"caption", text}],
+    ["vault", "save_note", "save", {name:"log", content:text}, {kind:"save", name:"log", content:text, policy:"private"}],
     ["sheets", "set_cell", "SET", {cell:"C1", expr:"=A2 + 4"}, {cmd:"SET", cell:"C1", expr:"=A2 + 4"}],
   ]) {
     const payload = {form_id, action_id, values:{...values, policy:"public", author:"ignored"}, kind:"submit"};
@@ -26,7 +26,7 @@ test("oracle: each legacy guest receives the fields read by its core/App.roc JSO
 test("oracle: modern forms retain action, values and presentation token without DOM data", () => {
   for (const [app, form_id, action_id] of [
     ["checklist","add_task","add_task"], ["lending","lending","return"],
-    ["study","add_card","add_card"], ["obsidian","different","save"],
+    ["study","add_card","add_card"], ["vault","different","save"],
   ]) {
     const payload = {form_id, action_id, values:{value:"hello"}, kind:"submit", presentation_token:"t1"};
     assert.deepEqual(wire(app,{...payload,node:{},action:"ignored"}), payload);
@@ -35,7 +35,7 @@ test("oracle: modern forms retain action, values and presentation token without 
 
 test("oracle: only matching toolbar shortcuts dispatch a form", () => {
   for (const [app, action] of [
-    ["irc","send_chat"], ["phpbb","create_topic"], ["twitter","compose_post"], ["obsidian","save_note"],
+    ["irc","send_chat"], ["forums","create_topic"], ["microblog","compose_post"], ["vault","save_note"],
   ]) {
     assert.equal(toolbarForm(app,action), action);
     assert.equal(toolbarForm("other",action), null);

@@ -691,3 +691,80 @@ expect restore("K35:0::99:100000000:0:Fake.") == init(0) and
     restore("K38:0:h:1:0:0:Hint on.") == init(0) and
     restore("K38:0::1:0:0:Fake [Size5] button.") == init(0) and
     restore("K38:0::1:0:0:Visit every square exactly once.").visited == [0]
+
+# Additional edge-case, alias, scoring, and snapshot/restore tests.
+expect play(init(0), ["5x5"]).size == 5
+    and play(init(0), ["small"]).size == 5
+    and play(init(0), ["6x6"]).size == 6
+    and play(init(0), ["medium"]).size == 6
+    and play(init(0), ["large"]).size == 8
+expect play(init(0), ["auto"]).visited == play(init(0), ["go"]).visited
+    and play(init(0), ["12", "back"]).visited == [0]
+    and play(init(0), ["12", "restart"]).visited == [0]
+    and play(init(0), ["12", "new"]).seed == 12345
+    and Str.contains(play(init(0), ["?"]).notice, "two digits rc")
+expect play(init(0), [" [h,i,n,t] "]).hint_on
+    and play(init(0), ["\tGo\t"]).visited == [0, 10]
+    and play(play(init(0), ["12"]), ["RESET"]).visited == [0]
+expect {
+    u0 = update(init(0), 1, "undo")
+    u0.visited == [0] and u0.assists == 0 and Str.contains(u0.notice, "Nothing to undo")
+}
+expect {
+    r0 = update(init(0), 1, "reset")
+    r0.assists == 0 and r0.notice == goal_notice
+}
+expect {
+    tour = play(init(0), ["Size5", "12", "04", "23", "44", "32", "40", "21", "02", "10", "31", "43", "24", "03", "11", "30", "42", "34", "13", "01", "20", "41", "22", "14", "33"])
+    h = update(tour, 1, "hint")
+    g = update(tour, 1, "go")
+    m = update(tour, 1, "00")
+    h.assists == 0 and Str.contains(h.notice, "No hint")
+    and g.assists == 0 and Str.contains(g.notice, "Tour already complete")
+    and Str.contains(m.notice, "Tour already complete")
+}
+expect {
+    dead = play(init(0), ["Size5", "12", "31", "23", "04"])
+    h = update(dead, 1, "hint")
+    g = update(dead, 1, "go")
+    h.assists == 0 and Str.contains(h.notice, "No hint")
+    and g.assists == 0 and Str.contains(g.notice, "No move to play")
+}
+expect {
+    # Level 2 board score: 1 square * 15 = 15; clean 6x6 win = 36*15 + 500 + 100 = 1140.
+    lv2_start = { ..fresh(0, 6), level: 2 }
+    lv2_won = { ..lv2_start, visited: range_list(36) }
+    board_score(lv2_start) == 15 and board_score(lv2_won) == 1140
+    and board_score({ ..init(0), assists: 100 }) == 0
+}
+expect {
+    # One move before completing a 5x5 tour: degree-0 winning move is NOT a trap.
+    almost = play(init(0), ["Size5", "12", "04", "23", "44", "32", "40", "21", "02", "10", "31", "43", "24", "03", "11", "30", "42", "34", "13", "01", "20", "41", "22", "14"])
+    trap_moves(almost) == 0
+}
+expect {
+    # Verify one-legal-move DANGER line when hint is lit.
+    one_move = play(init(0), ["Size5", "12", "31", "23", "04"])
+    undo_one = play(one_move, ["undo", "hint"])
+    Str.contains(view(undo_one), "DANGER:")
+}
+expect layout(init(0), 80, 24) == view(init(0)) and wants(init(0)) == "{}"
+expect Str.contains(records(init(0)), "\"outcome\":\"in_progress\"")
+    and Str.contains(records(init(0)), "\"grade\":\"-\"")
+    and Str.contains(records(init(0)), "\"level\":1")
+expect restore("K38:0::1:0") == init(0)
+    and restore("K38:abc::1:0:0:ok") == init(0)
+    and restore("K36:0::3:0:0:ok") == init(0)
+    and restore("K38:0::1:0:100001:ok") == init(0)
+    and restore("K38:0::1:0:0:") == init(0)
+    and restore("K38:0::1:0:0:[bad]") == init(0)
+expect {
+    dead = play(init(0), ["Size5", "Hint", "12", "31", "23", "04"])
+    restore(snapshot(dead)) == dead
+}
+expect {
+    k2 = restore("K28:0:10")
+    k2.visited == [0, 10] and !k2.hint_on and k2.assists == 0
+    and restore("K18:0:h10") == init(0)
+}
+

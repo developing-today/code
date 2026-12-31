@@ -1670,3 +1670,123 @@ expect {
         and Str.contains(records(won), "\"score\":100")
         and Str.contains(records(initial), "\"forfeited\":false")
 }
+
+# --- Additional edge-case, alias, geometry, scoring, and snapshot/restore tests ---
+
+expect List.len(coordinates) == 19 and init(0) == initial and init(42) == initial
+
+expect other("X") == "O" and other("O") == "X"
+
+expect valid_axis("q") and valid_axis("r") and valid_axis("s") and !valid_axis("x") and !valid_axis("")
+
+expect canonical_axis("Q") == "q" and canonical_axis("R") == "r" and canonical_axis("S") == "s" and canonical_axis("x") == ""
+
+expect valid_coordinate(0, 0) and valid_coordinate(2, -2) and valid_coordinate(-2, 2)
+    and !valid_coordinate(3, 0) and !valid_coordinate(0, -3) and !valid_coordinate(2, 2)
+
+expect hint_allowance({ ..initial, round_no: 1 }) == 3
+    and hint_allowance({ ..initial, round_no: 2 }) == 2
+    and hint_allowance({ ..initial, round_no: 3 }) == 1
+    and hint_allowance({ ..initial, round_no: 4 }) == 0
+    and hint_allowance({ ..initial, round_no: 9 }) == 0
+
+expect debt_cap == 9
+    and grade_from_penalty(0) == "S"
+    and grade_from_penalty(10) == "S"
+    and grade_from_penalty(11) == "A"
+    and grade_from_penalty(25) == "A"
+    and grade_from_penalty(26) == "B"
+    and grade_from_penalty(40) == "B"
+    and grade_from_penalty(41) == "C"
+
+expect score_points({ ..initial, hint_debt: 0 }) == 100
+    and score_points({ ..initial, hint_debt: 1 }) == 90
+    and score_points({ ..initial, hint_debt: 9 }) == 10
+    and score_points({ ..initial, forfeited: Bool.True }) == 0
+
+expect eq_ci("SoLo", "solo") and !eq_ci("sol", "solo")
+    and normalize("  [Next]  ") == "[Next]"
+
+expect is_reset_word("reset") and is_reset_word("[Reset]") and !is_reset_word("undo")
+    and is_solo_word("solo") and is_solo_word("[Solo]")
+    and is_hotseat_word("hotseat") and is_hotseat_word("[Hotseat]")
+    and is_hint_word("hint") and is_undo_word("undo")
+    and is_next_word("next") and is_next_word("rematch")
+    and is_quit_word("quit") and is_quit_word("forfeit")
+
+expect wants(initial) == "{}" and layout(initial, 100, 30) == view(initial)
+
+expect dist_label(0) == "0" and dist_label(5) == "5" and dist_label(99) == "blocked"
+    and dist_json(0) == "0" and dist_json(99) == "-1"
+
+expect valid_tally(0) and valid_tally(9999) and !valid_tally(10000)
+    and valid_note("") and valid_note("Solo: on") and !valid_note("You win")
+
+expect dock_axis("X") == "q" and dock_axis("O") == "r"
+    and tile_faces("q", "q") and tile_faces("q", "r") and !tile_faces("q", "s")
+
+expect step_axis({ dq: 1, dr: 0 }) == "q"
+    and step_axis({ dq: -1, dr: 0 }) == "q"
+    and step_axis({ dq: 0, dr: 1 }) == "r"
+    and step_axis({ dq: 0, dr: -1 }) == "r"
+    and step_axis({ dq: 1, dr: -1 }) == "s"
+
+expect !can_undo(initial)
+    and can_undo(update(initial, 1, "10 q"))
+    and !can_undo(update(initial, 1, "quit"))
+
+expect route_distance(initial, "X") == 5 and route_distance(initial, "O") == 5
+
+expect {
+    x_win = restore("HH1;1 q;2 s;5 q;3 s;10 q;4 s;15 q;6 s;19 q")
+    o_win = restore("HH1;1 q;8 r;2 q;9 r;3 q;11 r;19 q;12 r;6 s;10 r")
+    drawn = List.fold(
+        ["12 q", "3 s", "19 r", "18 q", "8 s", "7 q", "17 q", "4 s", "1 s", "10 s", "6 q", "15 s", "9 s", "14 r", "16 q", "2 q", "13 q", "5 s", "11 q"],
+        initial,
+        |acc, tok| update(acc, 1, tok),
+    )
+    live_wins(x_win, "X") == 1 and live_wins(x_win, "O") == 0
+    and live_wins(o_win, "O") == 1 and live_draws(drawn) == 1
+}
+
+expect {
+    m = update(update(initial, 1, "solo"), 1, "hint")
+    r = reset_board(m)
+    r.cpu and r.ply_count == 0 and r.moves == [] and r.result == ""
+    and r.round_no == m.round_no and r.starter == m.starter and r.hint_debt == m.hint_debt
+}
+
+expect restore("") == initial
+    and restore("XX1;1 q") == initial
+    and restore("HH1;99 q") == initial
+    and restore("HH2;0;0") == initial
+    and restore("HH4;0;0") == initial
+
+expect {
+    hot = update(update(initial, 1, "1 q"), 1, "2 s")
+    solo = update(update(initial, 1, "solo"), 1, "1 q")
+    quit = update(initial, 1, "quit")
+    restore(snapshot(hot)) == hot
+    and restore(snapshot(solo)) == solo
+    and restore(snapshot(quit)) == quit
+}
+
+expect {
+    won = restore("HH1;1 q;2 s;5 q;3 s;10 q;4 s;15 q;6 s;19 q")
+    h = give_hint(won)
+    h.hint_debt == won.hint_debt and h.hints_used == won.hints_used and Str.contains(h.note, "ERROR:")
+}
+
+expect {
+    won = restore("HH1;1 q;2 s;5 q;3 s;10 q;4 s;15 q;6 s;19 q")
+    u = undo(won)
+    u.result == "" and u.ply_count == 8 and u.undos == 1
+    and restore(snapshot(u)) == u
+}
+
+expect {
+    won = restore("HH1;1 q;2 s;5 q;3 s;10 q;4 s;15 q;6 s;19 q")
+    after = update(won, 1, "1 q")
+    after.result == "X" and after.ply_count == 9 and after.cells == won.cells
+}
+

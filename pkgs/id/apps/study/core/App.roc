@@ -1,3 +1,5 @@
+import primitives.Primitives
+import transclude.Transclude
 import lib.RocNum
 import lib.Line
 import lib.RocJson
@@ -1464,4 +1466,16 @@ kept_restore = |text| {
     } else {
         restore(text)
     }
+}
+
+# --- Shared Primitives & Transclude integration -----------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("study", "card", id)
+
+expect {
+    u = canonical_item_uri("k-1")
+    u == "id.study/v1:card:k-1"
+        and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
+        and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
 }

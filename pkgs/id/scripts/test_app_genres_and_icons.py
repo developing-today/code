@@ -73,7 +73,7 @@ class AppGenresAndIconsTest(unittest.TestCase):
             "aurora-reach": ["arcade", "adventure"],
             "koi-koi": ["card", "tabletop"],
             "mexican-train": ["board", "tabletop"],
-            "notion": ["productivity", "collaboration"],
+            "workspace-pages": ["productivity", "collaboration"],
             "notes-wall": ["productivity", "collaboration"],
             "recommendations": ["productivity", "collaboration"],
             "sticky-didit": ["productivity", "utility"],

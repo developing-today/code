@@ -39,7 +39,7 @@ FEATURED_IDS = {
     "heirloom-bazaar", "vaultbreak", "bloodline-ascent", "ghost-armada", "diplomacy-at-dawn",
     "rune-caverns", "falling-sand-lab", "asteroids", "space-invaders",
     "pacifism", "twinstick-arena", "vector-tank", "chess", "shogi",
-    "go", "sokoban", "basalt-borough", "loomdeep", "obsidian", "checklist",
+    "go", "sokoban", "basalt-borough", "loomdeep", "vault", "checklist",
     "notebook", "bookmarks",
 }
 
@@ -72,8 +72,8 @@ DICE_KW = ("dice", "craps", "farkle", "yacht", "pig", "casino", "vault-dice", "s
 PUZZLE_KW = ("puzzle", "sudoku", "kakuro", "nonogram", "picross", "slitherlink", "fillomino", "futoshiki", "binairo", "masyu", "shikaku", "tents", "sokoban", "mine", "mastermind", "bulls", "word-search", "crossword", "knight-tour", "queens", "pentomino", "peg", "pipe", "river", "fifteen", "maze", "lantern-logic", "pair-paths", "set-daily", "faultline", "traffic-jam", "prism", "compass", "shutter", "pyramid", "moon-wheel", "cube", "switchback")
 SIM_KW = ("sim", "sand", "colony", "tank-sim", "particle", "epidemic", "wildfire", "traffic-flow", "chip8", "atc", "elevator", "factory", "bridge-builder", "core-arena")
 ROGUELIKE_KW = ("roguelike", "caverns", "abyss", "loomdeep", "emberhold", "deck-delver", "horde-vanguard", "basalt-borough", "drift-salvage", "bellhop", "burrow")
-SOCIAL_KW = ("irc", "phpbb", "twitter", "instagram", "lounge", "jira", "guildhall", "contacts", "poll", "qotd", "file-drop")
-VIEWER_KW = ("viewer", "explorer", "pastebin", "qr", "regex", "jwt", "hash", "base-encoding", "epoch", "chmod", "cron", "http-status", "semver", "serial", "uuid", "markdown", "sprite-studio", "whiteboard", "sketch", "obsidian", "notebook", "bookmarks", "checklist", "sheets", "mind-map", "decks", "cal-", "timers", "study", "launchpad", "default-view", "core-graph", "graph-explorer", "atlas-notes", "meeting-planner")
+SOCIAL_KW = ("irc", "forums", "microblog", "photo-feed", "lounge", "issue-board", "guildhall", "contacts", "poll", "qotd", "file-drop")
+VIEWER_KW = ("viewer", "explorer", "paste-vault", "snippet-share", "qr", "regex", "jwt", "hash", "base-encoding", "epoch", "chmod", "cron", "http-status", "semver", "serial", "uuid", "markdown", "sprite-studio", "whiteboard", "sketch", "vault", "notebook", "bookmarks", "checklist", "sheets", "mind-map", "decks", "cal-", "timers", "study", "launchpad", "default-view", "core-graph", "graph-explorer", "atlas-notes", "meeting-planner")
 CALC_KW = ("calc", "convert", "ratio", "split", "plan", "cost", "price", "goal", "pace", "hours", "size", "pitch", "drop", "code", "divider", "frequency", "compare", "hydration", "grout", "rolls", "stringer", "mitre", "amortizer", "refinance", "affordability", "growth", "metronome", "laundry", "symbols", "ups-runtime", "battery", "window-tax", "floor-pack", "print-fit", "text-counter", "focus-blocks", "compost", "dipole", "feed", "germination", "btu", "lumber", "concrete", "fence", "paint", "solar", "rain-harvest", "ev-charging")
 
 
@@ -199,8 +199,8 @@ EXPLICIT_TOPICS: dict[str, list[str]] = {
     "log-trace-slicer": ["dev"],
     "markdown-table-pivot": ["dev", "text", "productivity"],
     "password-entropy": ["security", "dev"],
-    "pastebin": ["dev", "text"],
-    "pastebin-snippet": ["dev", "text"],
+    "paste-vault": ["dev", "text"],
+    "snippet-share": ["dev", "text"],
     "qr": ["dev", "media"],
     "regex-glob-test": ["dev", "text"],
     "screen-dpi-aspect": ["dev", "media"],
@@ -245,8 +245,8 @@ EXPLICIT_TOPICS: dict[str, list[str]] = {
     "mind-map": ["productivity"],
     "notebook": ["productivity", "text", "science"],
     "notes-wall": ["productivity", "text"],
-    "notion": ["productivity", "text"],
-    "obsidian": ["productivity", "text"],
+    "workspace-pages": ["productivity", "text"],
+    "vault": ["productivity", "text"],
     "recommendations": ["productivity"],
     "sticky-didit": ["productivity"],
     "text-counter": ["text", "productivity"],
@@ -267,14 +267,14 @@ EXPLICIT_TOPICS: dict[str, list[str]] = {
     # Social & Communication
     "contacts": ["communication", "productivity"],
     "file-drop-share": ["communication", "productivity"],
-    "instagram": ["communication", "media"],
+    "photo-feed": ["communication", "media"],
     "irc": ["communication"],
-    "jira": ["productivity", "dev"],
+    "issue-board": ["productivity", "dev"],
     "lounge": ["communication"],
-    "phpbb": ["communication"],
+    "forums": ["communication"],
     "poll": ["communication"],
     "qotd": ["communication"],
-    "twitter": ["communication"],
+    "microblog": ["communication"],
     # Simulations
     "ant-colony-sim": ["science", "simulations"],
     "atc-sequencing": ["travel", "simulations"],
@@ -303,13 +303,13 @@ TOPIC_KEYWORD_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("dev", ("regex", "glob", "cron", "semver", "uuid", "ulid", "base-encoding", "json", "toml", "kdl", "schema", "diff", "patch", "log", "trace", "code", "programming", "dev-tool")),
     ("time", ("time", "date", "epoch", "calendar", "schedule", "timer", "shift", "meeting", "focus", "metronome")),
     ("media", ("image", "media", "photo", "color", "palette", "contrast", "dpi", "aspect", "print", "sprite", "sketch", "whiteboard", "chord", "music", "audio")),
-    ("text", ("text", "markdown", "slug", "case", "notes", "note", "pastebin", "snippet", "word", "lexicon")),
+    ("text", ("text", "markdown", "slug", "case", "notes", "note", "paste-vault", "snippet", "word", "lexicon")),
     ("education", ("grade", "gpa", "study", "reading", "flashcard", "deck")),
     ("science", ("calc", "math", "graph", "scientific", "rpn", "probability", "physics", "gear", "pulley", "chemistry", "epidemic", "particle")),
     ("crafts", ("stitch", "yarn", "knit", "crochet", "craft")),
     ("reference", ("ref", "reference", "symbol", "size", "viewer", "docs")),
-    ("communication", ("chat", "irc", "forum", "phpbb", "poll", "contact", "social", "microblog", "feed")),
-    ("productivity", ("checklist", "bookmark", "sheet", "mind-map", "notion", "obsidian", "workspace", "kanban", "productivity")),
+    ("communication", ("chat", "irc", "forum", "forums", "poll", "contact", "social", "microblog", "feed")),
+    ("productivity", ("checklist", "bookmark", "sheet", "mind-map", "workspace", "vault", "kanban", "productivity")),
 )
 
 
@@ -328,7 +328,7 @@ EXPLICIT_CLASSIFICATIONS: dict[str, tuple[str, list[str], str, str, str, list[st
     "dice-notation-lab": ("utility", ["dice", "calculator"], "tool", "utility", "1", ["dice-notation", "exact-probability", "seeded-rolls"]),
     "koi-koi": ("game", ["card", "tabletop"], "pvp", "classic-tabletop", "1-2", ["seeded-deal", "set-collection", "deck-management"]),
     "mexican-train": ("game", ["board", "tabletop"], "pvp", "classic-tabletop", "2-4", ["turn-based", "seeded-deal", "dominoes"]),
-    "notion": ("tool", ["productivity", "collaboration"], "tool", "utility", "1", ["offline-first", "export"]),
+    "workspace-pages": ("tool", ["productivity", "collaboration"], "tool", "utility", "1", ["offline-first", "export"]),
     "notes-wall": ("tool", ["productivity", "collaboration"], "tool", "utility", "1", ["offline-first", "export"]),
     "recommendations": ("tool", ["productivity", "collaboration"], "tool", "utility", "1", ["offline-first", "export"]),
     "sticky-didit": ("tool", ["productivity", "utility"], "tool", "utility", "1", ["offline-first", "export"]),

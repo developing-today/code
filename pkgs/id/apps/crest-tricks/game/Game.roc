@@ -726,3 +726,114 @@ expect {
         and junk.hints == before.hints and junk.debt == before.debt
         and junk.journal == before.journal
 }
+
+# --- Additional edge-case, alias, scoring, and snapshot/restore tests ---
+
+expect face(0) == "--" and face_lower(0) == "--"
+    and suit(0) == "H" and suit(1) == "D" and suit(2) == "C" and suit(3) == "S"
+    and face(56) == "AH" and face_lower(56) == "ah"
+
+expect symbol(0) == "A" and symbol(26) == "a" and symbol(52) == "0" and symbol(62) == "-" and symbol(63) == "_"
+    and number(Str.to_utf8("Aa0-_?"), 0) == 0
+    and number(Str.to_utf8("Aa0-_?"), 1) == 26
+    and number(Str.to_utf8("Aa0-_?"), 2) == 52
+    and number(Str.to_utf8("Aa0-_?"), 3) == 62
+    and number(Str.to_utf8("Aa0-_?"), 4) == 63
+    and number(Str.to_utf8("Aa0-_?"), 5) == 64
+
+expect {
+    s = shuffle([1, 2, 3, 4, 5, 6], 13)
+    shuffle([1, 2, 3, 4, 5, 6], 0) == [1, 2, 3, 4, 5, 6]
+    and List.len(s) == 6
+    and List.all([1, 2, 3, 4, 5, 6], |v| List.contains(s, v))
+}
+
+expect target(init(0)) == 5 and target({ ..init(0), level: 1 }) == 6 and target({ ..init(0), level: 9 }) == 6
+
+expect grade(init(0)) == "-"
+    and grade({ ..init(0), phase: "won", score: 8, hints: 0, resets: 0, debt: 0 }) == "S"
+    and grade({ ..init(0), phase: "won", score: 8, hints: 1, resets: 0, debt: 0 }) == "A"
+    and grade({ ..init(0), phase: "won", score: 7, hints: 0, resets: 0, debt: 0 }) == "A"
+    and grade({ ..init(0), phase: "won", score: 6, hints: 0, resets: 0, debt: 0 }) == "B"
+    and grade({ ..init(0), phase: "draw", score: 4 }) == "C"
+    and grade({ ..init(0), phase: "lost", score: 3 }) == "D"
+    and grade({ ..init(0), phase: "lost", score: 2 }) == "F"
+
+expect net({ ..init(0), points: 40, debt: 15 }) == 25
+    and net({ ..init(0), points: 10, debt: 25 }) == 0
+    and add_debt(170, 20) == 180
+    and add_debt(10, 15) == 25
+
+expect legal([45, 46, 47], 0, 45)
+    and !legal([45, 46, 47], 49, 46)
+    and legal([45, 46, 47], 49, 45)
+    and legal([44, 46, 47], 49, 46)
+
+expect beats(53, 49) and !beats(49, 53) and beats(44, 59) and !beats(59, 44) and !beats(58, 57)
+
+expect cost(44) == 144 and cost(59) == 59 and cheapest([44, 59, 47]) == 47
+
+expect normalize("LEFT") == "a"
+    and normalize("<") == "a"
+    and normalize(">") == "d"
+    and normalize("Enter") == "x"
+    and normalize("p") == "x"
+    and normalize("HELP") == "help"
+    and normalize("?") == "help"
+    and normalize("Rematch") == "next"
+    and normalize("restart") == "reset"
+    and normalize("Forfeit") == "concede"
+    and normalize("bogus") == "bogus"
+
+expect is_face_key("AH") and is_face_key("jd") and !is_face_key("2H") and !is_face_key("AX") and !is_face_key("A")
+
+expect {
+    m = init(0)
+    helped = update(m, 1, "help")
+    qmark = update(m, 1, "?")
+    helped.notice == help_text and qmark.notice == help_text
+    and helped.turn == m.turn and helped.points == m.points and helped.debt == m.debt
+    and restore(snapshot(helped)) == helped
+}
+
+expect update(init(0), 1, "a").pos == 7
+    and update(update(init(0), 1, "a"), 1, "d").pos == 0
+
+expect wants(init(0)) == "{}" and layout(init(0), 100, 30) == view(init(0))
+
+expect {
+    rec = records(won)
+    Str.contains(rec, "\"app_id\":\"crest-tricks\"")
+    and Str.contains(rec, "\"score\":95")
+    and Str.contains(rec, "\"outcome\":\"won\"")
+    and Str.contains(rec, "\"grade\":\"B\"")
+}
+
+expect {
+    l9_win = { ..won, level: 9 }
+    nxt = update(l9_win, 1, "next")
+    nxt.level == 9 and winnable(nxt.seed, 9)
+}
+
+expect {
+    drawn = { ..init(0), phase: "draw", level: 2, score: 5, points: 50, debt: 10 }
+    nxt = update(drawn, 1, "next")
+    nxt.level == 2 and nxt.debt == 0
+}
+
+expect {
+    m = init(0)
+    reset_clean = update(m, 1, "reset")
+    reset_clean.debt == 0 and reset_clean.resets == 1 and reset_clean.hand == m.hand
+}
+
+expect restore("C2") == init(0)
+    and restore("C3AA") == init(0)
+    and restore("C4AA") == init(0)
+    and restore("C4AAAAAAAAAAAAx") == init(0)
+
+expect List.all([0, 3, 8, 17, 42, 61], |seed| {
+    m = init(seed)
+    List.len(m.hand) == 8 and List.len(m.rival) == 8 and restore(snapshot(m)) == m
+})
+

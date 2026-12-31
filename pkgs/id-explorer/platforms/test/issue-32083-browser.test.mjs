@@ -513,8 +513,8 @@ test(
       await paletteInput.fill(q);
       const palettePlatRows = await readPaletteRows();
       assert.ok(
-        palettePlatRows.some((r) => r.title === "Roc World" && r.meta === "Platform"),
-        `Expected Roc World Platform in palette '${q}': ${JSON.stringify(palettePlatRows)}`,
+        palettePlatRows.some((r) => r.title === "Plaza World" && r.meta === "Platform"),
+        `Expected Plaza World Platform in palette '${q}': ${JSON.stringify(palettePlatRows)}`,
       );
       for (const forbiddenTitle of ["CHIP-8", "WASM-4", "Rust World SDK", "Zig Guest SDK", "egui", "Iced", "Flock Observatory"]) {
         assert.equal(

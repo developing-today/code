@@ -444,3 +444,66 @@ expect restore("Q10012232934464959:.04752613") == play(init(0), solution_moves)
     and snapshot(play(init(0), solution_moves)) == "Q10012232934464959:.04752613"
 expect snapshot(play(play(init(0), solution_moves), ["next"])) == "Q1:.04752613;2.920"
     and restore("Q1:;2") == init(0) and restore("Q1:;1.0") == init(0) and restore("Q1:;0.5") == init(0)
+
+# Additional edge-case, alias, grading, and snapshot/restore tests.
+expect play(init(0), ["up"]).cursor == play(init(0), ["w"]).cursor
+    and play(init(0), ["down"]).cursor == play(init(0), ["s"]).cursor
+    and play(init(0), ["left"]).cursor == play(init(0), ["a"]).cursor
+    and play(init(0), ["right"]).cursor == play(init(0), ["d"]).cursor
+expect play(init(0), ["s", "s", "s", "s", "s"]).cursor == 59
+    and play(init(0), ["d", "d", "d", "d", "d"]).cursor == 31
+expect play(init(0), ["w", "w", "w", "a", "a", "a", "w", "a"]).cursor == 0
+expect play(init(0), ["space"]).queens == [27]
+    and play(init(0), ["enter"]).queens == [27]
+    and play(init(0), ["flip"]).queens == [27]
+    and play(init(0), ["space", "flip"]).queens == []
+expect play(init(0), ["hint"]) == play(init(0), ["h"])
+expect {
+    diag = play(init(0), ["00", "11", "22", "33", "44", "55", "66", "77"])
+    update(diag, 1, "h") == diag and update(diag, 1, "hint").hints == 0
+}
+expect update(init(0), 1, "undo") == init(0) and update(init(0), 1, "undo").moves == 0
+expect conflicts([0, 8]) == 1 and conflicts([0, 7]) == 1 and conflicts([7, 14]) == 1
+    and conflicts([0, 17]) == 0 and conflicts([0, 1, 2]) == 3
+expect place_pos(init(0), 64) == init(0) and place_pos(init(0), 99) == init(0)
+expect solution_key(List.map(["73", "61", "56", "42", "35", "27", "14", "00"], move_of)) == "04752613"
+expect {
+    second_sol = ["07", "13", "20", "32", "45", "51", "66", "74"]
+    two_found = play(play(play(init(0), solution_moves), ["next"]), second_sol)
+    solved(two_found) and List.len(two_found.found) == 2 and restore(snapshot(two_found)) == two_found
+}
+expect {
+    # 10 extra toggle moves + 8 placements = 18 moves -> score 820 (Grade B).
+    b_game = play(play(init(0), List.repeat("00", 10)), solution_moves)
+    solved(b_game) and score(b_game) == 820 and grade(b_game) == "B"
+}
+expect {
+    # 10 hints + 8 moves -> score 420 (Grade C).
+    c_game = play(play(init(0), List.repeat("h", 10)), solution_moves)
+    solved(c_game) and score(c_game) == 420 and grade(c_game) == "C"
+}
+expect round_score({ ..init(0), moves: 200, hints: 20 }) == 100
+expect {
+    r2 = { ..init(0), round: 2, moves: 4, hints: 2 }
+    # Base 1200 - 4*15 - 2*75 = 990.
+    round_score(r2) == 990
+}
+expect Str.contains(view(init(0)), "[--------] 0/8")
+    and Str.contains(view(play(init(0), ["00", "14"])), "[QQ------] 2/8")
+    and Str.contains(view(play(init(0), solution_moves)), "[QQQQQQQQ] 8/8")
+expect Str.contains(view(init(0)), "Safe: no queens placed yet")
+expect layout(init(0), 80, 24) == view(init(0)) and wants(init(0)) == "{}"
+expect Str.contains(records(play(init(0), ["00", "11"])), "\"outcome\":\"in_progress\"")
+    and Str.contains(records(play(init(0), ["00", "11"])), "\"conflicts\":1")
+    and Str.contains(records(play(init(0), ["00", "11"])), "\"score\":0")
+expect restore("Q2:") == init(0)
+    and restore("Q1::") == init(0)
+    and restore("Q1ab:") == init(0)
+    and restore("Q164:") == init(0)
+    and restore("Q1:.04752613;2.920.extra") == init(0)
+    and restore("Q1:.04752613;00.0") == init(0)
+expect {
+    mid_r2 = play(play(play(init(0), solution_moves), ["next"]), ["00", "14"])
+    mid_r2.round == 2 and mid_r2.banked == 920 and restore(snapshot(mid_r2)) == mid_r2
+}
+

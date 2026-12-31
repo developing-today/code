@@ -175,11 +175,12 @@ async function plaza(p) {
       }
     } else if (p.id === "roc-html") {
       const page = JSON.parse(view);
-      text = page.title+"\n"+count;
+      const heading = typeof page.title === "string" && page.title.startsWith("roc-html") ? p.title : page.title;
+      text = heading+"\n"+count;
     } else {
       screen.className = "terminal";
       if (p.id === "roc-gopher") text = "i"+count+"\t\tlocalhost\t70\r\n1Next\t/next\tlocalhost\t70\r\n.";
-      else if (p.id === "roc-gemini") text = "20 text/gemini\r\n# Roc Gemini\n"+count+"\n=> /next Increment";
+      else if (p.id === "roc-gemini") text = "20 text/gemini\r\n# "+p.title+"\n"+count+"\n=> /next Increment";
       else text = p.target+"  /  Local session\n"+count+"\n> inc";
     }
     output(text,data);

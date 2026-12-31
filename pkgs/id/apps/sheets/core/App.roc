@@ -1,3 +1,4 @@
+import primitives.Primitives
 import lib.Line
 import lib.RocJson
 import lib.Ui
@@ -3189,4 +3190,15 @@ expect {
         and eased.challenge.attempt == 6 and eased.challenge.debt == 30
         and Str.contains(view(init(0)), "Buttons: [Play] [Help] [List] [Eval] [Status] [Quit]")
         and Str.contains(view(init(0)), "SCORE: 0")
+}
+
+# --- Shared Primitives integration ------------------------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("sheets", "sheet", id)
+
+expect {
+    u = canonical_item_uri("s-1")
+    u == "id.sheets/v1:sheet:s-1"
+        and Primitives.normalize_slug_or("sheets item", "fallback") == "sheets-item"
 }

@@ -1,3 +1,5 @@
+import primitives.Primitives
+import productivity_api.ProductivityApi
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -1273,4 +1275,16 @@ expect {
     and q.challenge.phase == "off" and List.len(q.contacts) == 1
     and !Str.contains(snapshot(q), "challenge")
     and Str.contains(msg_of(["play", "next"]), "ERROR answer round 1 first")
+}
+
+# --- Shared ProductivityApi & Primitives integration ------------------------
+
+item_uri : Str -> Str
+item_uri = |id| ProductivityApi.ref_uri(ProductivityApi.Domain.Contacts, id)
+
+expect {
+    u = item_uri("ada")
+    u == "id.contacts/v1:contact:ada"
+        and Primitives.canonical_app_id("contacts") == "contacts"
+        and (match ProductivityApi.parse_item_ref(u) { Ok(r) => r.id == "ada", Err(_) => Bool.False })
 }

@@ -1,0 +1,116 @@
+{
+  "version": 1,
+  "description": "Explicitly allowlisted host-to-guest wire event tags and known negative-test capability literals that are intentionally NOT entries in id-caps PRODUCTION_CATALOG_ENTRIES or CLIENT_CATALOG_ENTRIES.",
+  "entries": [
+    {
+      "cap": "net",
+      "category": "event_tag",
+      "reason": "Host-to-guest event tag emitted by ws_client.rs for net.connect/net.send/net.close socket events."
+    },
+    {
+      "cap": "ws",
+      "category": "event_tag",
+      "reason": "Host-to-guest event tag emitted by ws_client.rs for ws.connect/ws.send/ws.close WebSocket events."
+    },
+    {
+      "cap": "portal",
+      "category": "event_tag",
+      "reason": "Host-to-guest event tag emitted by world/mod.rs for inbound portal.send deliveries."
+    },
+    {
+      "cap": "schedule",
+      "category": "event_tag",
+      "reason": "Host-to-guest event tag emitted by world/mod.rs for fired schedule.at deliveries."
+    },
+    {
+      "cap": "world.intent.tick",
+      "category": "event_tag",
+      "reason": "Host-to-guest event tag emitted by function_tick.rs for function mapper tick intents."
+    },
+    {
+      "cap": "bogus",
+      "category": "test_fixture",
+      "reason": "Negative unit-test fixture in Roc expect block (drift-salvage/game/Game.roc)."
+    },
+    {
+      "cap": "nope",
+      "category": "test_fixture",
+      "reason": "Negative unit-test fixture in Roc expect block (bellhop-peak/game/Game.roc)."
+    },
+    {
+      "cap": "other",
+      "category": "test_fixture",
+      "reason": "Negative unit-test fixture in Roc expect block (trio-drop/game/Game.roc)."
+    },
+    {
+      "cap": "pacifism.start",
+      "category": "test_fixture",
+      "reason": "Game-internal action/test string in Roc expect block (pacifism/game/Game.roc)."
+    },
+    {
+      "cap": "steer",
+      "category": "test_fixture",
+      "reason": "Game-internal action/test string in Roc expect block (pacifism/game/Game.roc)."
+    },
+    {
+      "cap": "host",
+      "category": "test_fixture",
+      "reason": "Negative unit-test fixture in Rust test (world/tests.rs)."
+    },
+    {
+      "cap": "ok",
+      "category": "test_fixture",
+      "reason": "Negative unit-test fixture in Rust test (world_caps.rs)."
+    },
+    {
+      "cap": "x",
+      "category": "test_fixture",
+      "reason": "Negative unit-test fixture in Rust test (world_caps.rs)."
+    },
+    {
+      "cap": "result",
+      "category": "wire_marker",
+      "reason": "Generic wire envelope marker, not a capability provider name."
+    },
+    {
+      "cap": "subscription",
+      "category": "wire_marker",
+      "reason": "Generic wire envelope marker, not a capability provider name."
+    },
+    {
+      "cap": "a",
+      "category": "test_fixture",
+      "reason": "Synthetic parser fixture in id-caps section 1 contract tests (wants_protocol_section1_*_contract.rs)."
+    },
+    {
+      "cap": "b",
+      "category": "test_fixture",
+      "reason": "Synthetic parser fixture in id-caps section 1 contract test (wants_protocol_section1_parse_wants_version_dedup_and_malformed_drop_contract.rs)."
+    },
+    {
+      "cap": "c",
+      "category": "test_fixture",
+      "reason": "Synthetic parser fixture in id-caps section 1 contract test (wants_protocol_section1_entry_bounds_and_args_compact_bytes_contract.rs)."
+    },
+    {
+      "cap": "ok.cap",
+      "category": "test_fixture",
+      "reason": "Synthetic parser fixture in id-caps section 1 contract test (wants_protocol_section1_exact_byte_bounds_tick_loc_dedup_and_order_contract.rs)."
+    },
+    {
+      "cap": "world.read",
+      "category": "test_fixture",
+      "reason": "Synthetic parser fixture in id-caps section 1 contract test (wants_protocol_section1_exact_byte_bounds_tick_loc_dedup_and_order_contract.rs)."
+    },
+    {
+      "cap": "leaderboard.read",
+      "category": "test_fixture",
+      "reason": "Synthetic Wasm guest effect fixture in pkgs/id-explorer/test/validator-archive.test.mjs:105."
+    },
+    {
+      "cap": "bogus.cap",
+      "category": "test_fixture",
+      "reason": "Negative unit-test fixture in Rust test (pkgs/id/src/device_bridge.rs:674)."
+    }
+  ]
+}

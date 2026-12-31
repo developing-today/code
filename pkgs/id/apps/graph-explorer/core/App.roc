@@ -1,3 +1,5 @@
+import primitives.Primitives
+import transclude.Transclude
 import lib.RocNum
 import lib.Line
 import lib.RocJson
@@ -2994,4 +2996,16 @@ expect {
         and Str.contains(update(rotated, 1, "answer 3").challenge.question, "visible edges")
         and Str.contains(rotated2.challenge.question, "visible edges")
         and update(rotated2, 1, "answer 5").challenge.score == 100
+}
+
+# --- Shared Primitives & Transclude integration -----------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("graph-explorer", "node", id)
+
+expect {
+    u = canonical_item_uri("n-1")
+    u == "id.graph-explorer/v1:node:n-1"
+        and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
+        and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
 }

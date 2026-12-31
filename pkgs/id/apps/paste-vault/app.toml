@@ -1,0 +1,23 @@
+[app]
+id = "paste-vault"
+name = "Paste Vault"
+version = "0.1.0"
+description = "Content-addressed paste vault: each paste is named by the SHA-256 of its text, with multi-line entry, short-prefix lookup, search, re-hash verification, and author-only retitle and delete."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/paste-vault"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/paste-vault-web.wasm"
+purity = "pure"
+permissions = []

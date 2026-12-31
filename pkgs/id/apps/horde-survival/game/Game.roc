@@ -573,7 +573,8 @@ view = |m| {
     goal_line = "GOAL: survive ${goal.to_str()} beats; quit forfeits, hint costs ${hint_price.to_str()} debt."
     danger_line = "DANGER: tier ${tier_label(m)} - ${swarm(m, m.beat).to_str()} foe(s) every ${gap(m, m.beat).to_str()} beat(s), ${kinds}; a bite costs 1 HP."
     score_line = "SCORE: ${points(m).to_str()}  GRADE: ${grade(m)}  Debt ${debt(m).to_str()}/${debt_cap.to_str()}  Tier ${tier_label(m)}"
-    "${head}\n${goal_line}\n${danger_line}\n${Str.join_with(board_rows(m), "\n")}\n${gear}\n${score_line}\n${notice(m)}\n${buttons(m)}"
+    controls_line = "Controls: w/a/s/d walk, x stop, p pause, 1/2/3 upgrade, hint, quit, reset"
+    "${head}\n${goal_line}\n${danger_line}\n${Str.join_with(board_rows(m), "\n")}\n${gear}\n${score_line}\n${notice(m)}\n${buttons(m)}\n${controls_line}"
 }
 
 layout : Model, U64, U64 -> Str

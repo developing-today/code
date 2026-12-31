@@ -606,3 +606,106 @@ expect {
     and harder == play(start(1, 2), "xt") and harder.seed == 1 and harder.transmission == 3
     and sick_now(harder) == 1 and challenge(harder) == 8 and restore(snapshot(harder)) == harder
 }
+
+# Additional edge-case, alias, knob wrap, grading, hint, and snapshot/restore tests.
+expect update(init(0), 1, "north").cursor == init(0).cursor - 16
+    and update(init(0), 1, "^").cursor == init(0).cursor - 16
+    and update(init(0), 1, "south").cursor == init(0).cursor + 16
+    and update(init(0), 1, "west").cursor == init(0).cursor - 1
+    and update(init(0), 1, "<").cursor == init(0).cursor - 1
+    and update(init(0), 1, "east").cursor == init(0).cursor + 1
+    and update(init(0), 1, ">").cursor == init(0).cursor + 1
+    and update(play(init(0), "a"), 1, "v").cursor == init(0).cursor + 15
+expect update(init(0), 1, "enter") == play(init(0), "x")
+    and update(init(0), 1, "space") == play(init(0), "x")
+    and update(init(0), 1, "infect") == play(init(0), "x")
+    and update(play(init(0), "x"), 1, "tick").clock == 1
+    and update(play(init(0), "x"), 1, "go") == play(init(0), "xg")
+    and update(init(0), 1, "transmission").transmission == 3
+    and update(init(0), 1, "recovery").recovery == 4
+    and update(init(0), 1, "mobility").mobility == 3
+    and update(init(0), 1, "help").path == "h"
+    and update(init(0), 1, "?").path == "h"
+    and update(play(init(0), "xg"), 1, "restart") == play(init(0), "x")
+    and update(play(init(0), "xg"), 1, "rematch") == play(start(1, 2), "xt")
+expect {
+    corner = play(start(0, 1), "wwwwwwwaaaaaaa")
+    corner.cursor == 0 and corner.path == "wwwwbaaaaaab"
+}
+expect Str.contains(view(start(0, 1)), "Small")
+    and goal(start(0, 1)) == 72
+    and Str.contains(view(start(0, 2)), "Medium")
+    and goal(start(0, 2)) == 120
+    and Str.contains(view(start(0, 3)), "Large")
+    and goal(start(0, 3)) == 180
+expect play(init(0), "tttttttt").transmission == 0
+    and play(init(0), "mmmmmmmm").mobility == 0
+    and play(init(0), "rrrrrrr").recovery == 1
+expect {
+    # Next bumps mobility once transmission is capped at 9, then recovery, then stays capped.
+    max_t = play(init(0), "tttttttxg")
+    bumped_m = update(max_t, 1, "next")
+    max_tm = play(init(0), "tttttttmmmmmmmxg")
+    bumped_r = update(max_tm, 1, "next")
+    max_all = play(init(0), "tttttttmmmmmmmrrrrrrxg")
+    capped = update(max_all, 1, "next")
+    bumped_m.transmission == 9 and bumped_m.mobility == 3
+    and bumped_r.transmission == 9 and bumped_r.mobility == 9 and bumped_r.recovery == 4
+    and capped.transmission == 9 and capped.mobility == 9 and capped.recovery == 9
+}
+expect {
+    base = start(0, 1)
+    # 96 people: >= 87 untouched & challenge >= 7 -> S; 72..86 -> A; 48..71 -> B; < 48 or active sick -> C.
+    s_model = { ..base, phase: "ended", people: List.repeat({ status: susceptible, days: 0 }, 90) }
+    a_model = { ..base, phase: "ended", people: List.concat(List.repeat({ status: susceptible, days: 0 }, 75), List.repeat({ status: recovered, days: 0 }, 21)) }
+    b_model = { ..base, phase: "ended", people: List.concat(List.repeat({ status: susceptible, days: 0 }, 50), List.repeat({ status: recovered, days: 0 }, 46)) }
+    c_model = { ..base, phase: "ended", people: List.concat(List.repeat({ status: susceptible, days: 0 }, 20), List.repeat({ status: recovered, days: 0 }, 76)) }
+    active_end = { ..base, phase: "ended", people: List.repeat({ status: infected, days: 0 }, 1) }
+    grade(base) == "-" and grade(s_model) == "S" and grade(a_model) == "A"
+    and grade(b_model) == "B" and grade(c_model) == "C" and grade(active_end) == "C"
+}
+expect Str.contains(hint_text(init(0)), "corner patient zero")
+    and Str.contains(hint_text(play(init(0), "ttttttttx")), "challenge below 7")
+    and Str.contains(hint_text(play(init(0), "x")), "Undo takes back")
+    and Str.contains(hint_text(play(init(0), "xn")), "setup is locked")
+    and Str.contains(hint_text(play(start(4, 3), "xg")), "Next deals the next seed")
+    and Str.contains(hint_text(play(init(0), "xg")), "Reset retries this setup")
+expect {
+    m_p = update(init(0), 1, "n")
+    m_l = update(play(init(0), "xn"), 1, "t")
+    m_f = update(play(init(0), "xg"), 1, "x")
+    m_b = play(init(0), "wwwwww")
+    m_j = update(init(0), 1, "next")
+    m_u0 = update(init(0), 1, "undo")
+    m_u1 = update(play(init(0), "xn"), 1, "undo")
+    m_q = update(init(0), 1, "zzz")
+    m_k = update(play(init(0), "x"), 1, "size")
+    replaced = update(m_p, 1, "zzz")
+    Str.contains(code_notice(m_p), "place patient zero")
+    and Str.contains(code_notice(m_l), "Locked:")
+    and Str.contains(code_notice(m_f), "Finished:")
+    and Str.contains(code_notice(m_b), "Blocked:")
+    and Str.contains(code_notice(m_j), "Next unlocks")
+    and Str.contains(code_notice(m_u0), "Nothing to undo")
+    and Str.contains(code_notice(m_u1), "Undo is setup-only")
+    and Str.contains(code_notice(m_q), "Unknown command")
+    and Str.contains(code_notice(m_k), "Size is set")
+    and replaced.path == "q"
+}
+expect layout(init(0), 80, 24) == view(init(0))
+    and wants(init(0)) == "{}"
+    and Str.contains(records(start(0, 1)), "\"difficulty\":1")
+    and Str.contains(records(start(0, 1)), "\"goal\":72")
+    and Str.contains(records(start(0, 1)), "\"grade\":\"-\"")
+    and Str.contains(records(start(0, 1)), "\"win\":false")
+expect {
+    s1 = play(start(2, 1), "axhn")
+    s3 = play(start(4, 3), "dxm")
+    restore(snapshot(s1)) == s1 and restore(snapshot(s3)) == s3
+    and restore("EG1991:") == init(0) and restore("EG1004:") == init(0) and restore("EG1002:!") == init(0)
+}
+expect {
+    wild_mid = play(init(0), "tttttttrrrrrrmmmmmmmmxnnnnn")
+    Str.contains(view(wild_mid), "DANGER: outbreak out of control")
+}
+

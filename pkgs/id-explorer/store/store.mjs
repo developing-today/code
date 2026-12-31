@@ -288,8 +288,8 @@ const symbols = {
   "powder-gates":"M25 9a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M26 15l-10 8 12 4-9 7m7-19 6 8 8 1 M21 19l-12-1m0 0L5 29 M7 31l29 10q4 1 6-2",
   "skyline-roll":"M17 15a8 8 0 1 0 16 0a8 8 0 1 0-16 0 M24 10q-4 2-3 6 M4 32l15-6h14l11 6H28L17 42H5l12-10z",
   irc:"M12 10h24q4 0 4 4v14q0 4-4 4H23l-10 7v-7h-1q-4 0-4-4V14q0-4 4-4Z M16 21h1m7 0h1m7 0h1",
-  phpbb:"M8 10h26v18H19l-7 5v-5H8z M15 16h12m-12 6h7 M40 19v16h-4v5l-8-5h-5",
-  obsidian:"M13 8h21q4 0 4 4v26H14q-4 0-4-4V12q0-4 3-4Z M11 34q0-4 4-4h23 M17 8v22 M23 15h9 M23 21h6",
+  forums:"M8 10h26v18H19l-7 5v-5H8z M15 16h12m-12 6h7 M40 19v16h-4v5l-8-5h-5",
+  vault:"M13 8h21q4 0 4 4v26H14q-4 0-4-4V12q0-4 3-4Z M11 34q0-4 4-4h23 M17 8v22 M23 15h9 M23 21h6",
   chess:"M12 39h25l-2-5H14z M17 30l8-10-9 4-5-5 10-9V6l7 3q9 4 6 21 M21 15h1",
   graph:"M9 21a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M26 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M29 34a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M17 19l9-5m5 2 2 14m-4 2-13-9",
   timers:"M11 26a13 13 0 1 0 26 0a13 13 0 1 0-26 0 M20 7h8m-4 0v6m0 6v7l5 3m4-13 4-4",
@@ -768,11 +768,11 @@ const keywords = new Map([
   ["savings-goal","budget money expenses savings planner"],
   ["peers","compare merge backups differences p2panda willow signed transfer"],
   ["irc","irc chat relay messaging messages channels rooms instant messenger"],
-  ["obsidian","obsidian vault zk notes markdown backlinks linked notes"],
-  ["phpbb","phpbb bb forum forums discussions bulletin board threads topics"],
+  ["vault","obsidian vault zk notes markdown backlinks linked notes"],
+  ["forums","phpbb bb forum forums discussions bulletin board threads topics"],
   ["graph","connections graph sharing public collections"],
-  ["sheets","spreadsheet formulas"], ["jira","tasks issues kanban"],
-  ["instagram","photos pictures"], ["twitter","microblog feed"],
+  ["sheets","spreadsheet formulas"], ["issue-board","tasks issues kanban"],
+  ["photo-feed","photos pictures"], ["microblog","microblog feed"],
   ["cloud-cobbler","platformer puzzle bridge"],
   ["lantern-karts","racing go kart go-karts gokarts"],
   ["drift-salvage","arcade space"], ["switchback","arcade road"],
@@ -834,13 +834,13 @@ for (const id of ["connect-four","tic-tac-toe","mancala","go","reversi","farkle"
     ["Pair tabs or Iroh","host p2p pure replay hybrid","The host picks the seed and orders commands. Both browsers apply them and compare checksums. Resume checks a bounded round. A match cannot prove a fair seed or that the host accepted every input."],
   ]);
 }
-for (const id of ["checklist","obsidian","notebook"]) {
+for (const id of ["checklist","vault","notebook"]) {
   review(id,"0.1.0","/try/player/?app="+id,[
     ["Device copy","local","Launchpad keeps a local copy while you work. A checkpoint captures the current state without a complete edit log."],
     ["Private backup","central hybrid effects","Launchpad saves locally and backs up to Cloudflare by default. Private graph links and hashes check the saved bytes. Restoring a revision cannot establish authorship."],
   ]);
 }
-for (const id of ["phpbb","irc"]) {
+for (const id of ["forums","irc"]) {
   review(id,"0.1.0","/try/player/?app="+id,[
     ["Public room","central effects","Posting writes to a shared service. You rely on the server for ordering, moderation and access to history. Local drafts stay separate."],
   ]);
@@ -867,6 +867,9 @@ const availability = [
   ["Publisher sites","@site",x=>Boolean(x) && x.namespace!=="id" && x.launch],
   ["Download only","@download",x=>!x?.launch],
 ];
+function platformDisplayName(host) {
+  return Object.hasOwn(otherHosts, host) ? otherHosts[host] : host;
+}
 function platformOptions() {
   const menu = $("#platform"), before = menu.value;
   const modes = el("optgroup"), platforms = el("optgroup");
@@ -875,8 +878,13 @@ function platformOptions() {
   for (const [label,value,matches] of availability) {
     if (data.listings.some(matches)) modes.append(new Option(label,value));
   }
-  for (const host of [...new Set(data.listings.flatMap(x => asArray(x?.platforms).filter(p => typeof p === "string")))].sort())
-    platforms.append(new Option(host,"host:"+host));
+  const seenLabels = new Map();
+  for (const host of [...new Set(data.listings.flatMap(x => asArray(x?.platforms).filter(p => typeof p === "string")))]) {
+    const label = platformDisplayName(host);
+    if (!seenLabels.has(label)) seenLabels.set(label, label);
+  }
+  for (const label of [...seenLabels.keys()].sort())
+    platforms.append(new Option(label,"host:"+label));
   const reviews = el("optgroup");
   reviews.label = "Session and trust";
   for (const [label,value,test] of modeFilters)
@@ -1341,7 +1349,7 @@ function scanCopies() {
       if (!activityKey && !raw.startsWith(prefix)) continue;
       const key=activityKey ? raw : raw.slice(prefix.length);
       const workspace = key==="id.tables.workspace.v1" ? "table-workshop" :
-        key.startsWith("id.vault-draft/v1/"+scope+"/") ? "obsidian" :
+        key.startsWith("id.vault-draft/v1/"+scope+"/") ? "vault" :
         key.startsWith("id.task-draft/v1/"+scope+"/") ? "checklist" : null;
       if (workspace) {
         activity.add(workspace);
@@ -1724,7 +1732,7 @@ const RACE_TITLES = ["summit-circuit","windward","powder-gates","skyline-roll","
   "comet-rally","dockyard-dash","lantern-karts","slipstream-sleds","gravity-slalom","aurora-reach","river-crossing"];
 const EDITOR_PICKS = ["super","windward","summit-circuit","driftline","asteroids","cloud-cobbler",
   "sky-courier","pacifism","flight","powder-gates","skyline-roll","dockyard-dash","chess","checkers",
-  "comet-rally","space-invaders","aurora-reach","sprite-studio","irc","phpbb","obsidian"];
+  "comet-rally","space-invaders","aurora-reach","sprite-studio","irc","forums","vault"];
 function recommendable(x) {
   if (!x || typeof x !== "object" || x.hidden) return false;
   const id = typeof x.id === "string" ? x.id.trim().toLowerCase() : "";
@@ -2647,7 +2655,7 @@ function discussion(room) {
       list.replaceChildren();
       for (const item of items) {
         const headline = item.text?.trim().split("\n",1)[0] || "Open topic";
-        const post = link(headline.slice(0,140),player("phpbb",{thread:item.id}));
+        const post = link(headline.slice(0,140),player("forums",{thread:item.id}));
         post.dir = "auto";
         const row = el("div");
         row.append(post,publisherName(item.actor,true));
@@ -2661,7 +2669,7 @@ function discussion(room) {
   preview.setAttribute("aria-controls","topics");
   preview.setAttribute("aria-expanded","false");
   bar.append(el("strong","Public discussion"),link("Chat ↗",player("irc")),
-    link("Forums ↗",player("phpbb")),link("Activity ↗","/try/store/#activity/room/"+room),preview);
+    link("Forums ↗",player("forums")),link("Activity ↗","/try/store/#activity/room/"+room),preview);
   box.append(bar,list);
   return box;
 }
@@ -2694,7 +2702,7 @@ function effectiveRecentIds() {
 // iframe cannot establish a device session or own Android navigation.
 function openConversation(item) {
   if (!accounts || hasOverride(new URLSearchParams(location.search)) ||
-      item?.namespace!=="id" || !["irc","phpbb"].includes(item.id) || item.hidden || !item.launch) return false;
+      item?.namespace!=="id" || !["irc","forums"].includes(item.id) || item.hidden || !item.launch) return false;
   const room=rooms.get(item.id);
   if (room!=null && !validRoom.test(room)) return false;
   const url=new URL("/try/player/",location.origin);
@@ -2712,7 +2720,7 @@ function setupHome() {
   const dock=el("nav",null,"quick-links");
   dock.setAttribute("aria-label","Destinations");
   const social=$(".graph-links");
-  for (const dest of [bar.querySelector('a[href="/try/super/"]'),...Array.from(social?.querySelectorAll("a")||[]).filter(a=>["/try/player/?app=irc","/try/player/?app=phpbb"].includes(a.getAttribute("href")))]) {
+  for (const dest of [bar.querySelector('a[href="/try/super/"]'),...Array.from(social?.querySelectorAll("a")||[]).filter(a=>["/try/player/?app=irc","/try/player/?app=forums"].includes(a.getAttribute("href")))]) {
     if (!dest) continue;
     const appId=new URL(dest.href).searchParams.get("app");
     if (appId) dest.addEventListener("click",()=>recordRecentPlay(appId));
@@ -3406,7 +3414,11 @@ function browse(prefer = app.snapshot()) {
   renderActiveFilters();
   const scope = $("#platform").value;
   const available = [...availability,...modeFilters].find(([,value])=>value===scope)?.[2] ??
-    (x=>!scope || asArray(x?.platforms).includes(scope.slice(5)));
+    (x=>{
+      if (!scope) return true;
+      const target = scope.slice(5);
+      return asArray(x?.platforms).some(p => typeof p === "string" && (p === target || platformDisplayName(p) === target));
+    });
   const query = $("#search").value.trim().toLowerCase();
   const library = $("#shelf");
   library.hidden = tab !== "saved";
@@ -3593,8 +3605,9 @@ function syncCardStats(cardBtn, x, createEl) {
 }
 // END_STATS_HELPERS
 const otherHosts = {
-  "roc-world":"Plaza world", "roc-stdio":"Terminal", "roc-html":"HTML",
+  "roc-world":"Plaza World", "roc-stdio":"Terminal", "roc-html":"HTML",
   "roc-gemini":"Gemini", "roc-gopher":"Gopher", "roc-telnet":"Telnet", "roc-ssh":"SSH",
+  "roc-web-wasm":"Web",
 };
 
 function modeGuide(x) {
@@ -3699,7 +3712,7 @@ function launchGuide(x, privatePreview) {
   if (board) rows.push(["Controls","Tap the board"+(["chess","checkers","reversi","connect-four"].includes(x.id)
     ? " · computer opponent available" : "")]);
   if (board) rows.push(["First move",boardHints[x.id]]);
-  if (builtIn && x.id==="obsidian") rows.push(["Notes","Follow [[links]], search text or export a note as Markdown."]);
+  if (builtIn && x.id==="vault") rows.push(["Notes","Follow [[links]], search text or export a note as Markdown."]);
   if (builtIn && x.id==="notebook") rows.push(["Cells","Try price = 12 in one cell and price * 3 in another. Run all gives 36."]);
   if (builtIn && x.id==="checklist") rows.push(["Tasks","Switch lists, edit, reorder and track what’s left."]);
   if (builtIn && x.id==="cloud-cobbler") rows.push(["Campaign","12 skies · 36 stars · undo and retry"]);
@@ -4352,7 +4365,7 @@ function show() {
   const body = el("div",null,"body");
   const builtIn = x.namespace === "id";
   const compact = builtIn && !isGame(x) && !x.image && x.id !== "flight";
-  const named = builtIn && (x.id === "irc" || x.id === "phpbb");
+  const named = builtIn && (x.id === "irc" || x.id === "forums");
   const roomPicker = named && !x.hidden && x.launch && canShare();
   const meta = el("div",null,"tags");
   if (x.hidden) meta.append(el("b","Hidden by admin"));
@@ -4518,7 +4531,7 @@ function show() {
   const names = el("div",null,"tags");
   names.append(link("Publisher link","?"+new URLSearchParams({namespace:x.namespace,name:x.name})));
   for (const name of aliases(x)) {
-    if (builtIn && ["irc","phpbb","obsidian","checklist"].includes(x.id) && name === x.id && name !== String(x.title ?? "").toLowerCase()) continue;
+    if (builtIn && ["irc","forums","vault","checklist"].includes(x.id) && name === x.id && name !== String(x.title ?? "").toLowerCase()) continue;
     names.append(link("Default · "+name,"?"+new URLSearchParams({alias:name})));
   }
   for (const a of names.querySelectorAll("a")) a.href = roomLink(a.href,x.id);
@@ -4599,8 +4612,10 @@ function show() {
   if (declared.length) {
     const list = el("div",null,"tags runtimes");
     for (const name of declared) {
-      const label = x.namespace==="id" && Object.hasOwn(otherHosts,name) ? otherHosts[name]+" · "+name : name;
-      list.append(el("span",label));
+      const label = x.namespace==="id" && Object.hasOwn(otherHosts,name) ? otherHosts[name] : name;
+      const span = el("span",label);
+      if (x.namespace==="id" && Object.hasOwn(otherHosts,name)) span.dataset.platformId = name;
+      list.append(span);
     }
     const caption = x.namespace!=="id" ? "Platforms listed by the publisher" :
       isOfficialPlatformListing(x) ? "Platform target" : "Additional targets listed by the app. The web edition opens here.";
@@ -5713,7 +5728,7 @@ async function start() {
   const byName = data.listings.find(x=>x.namespace === params.get("namespace") &&
     x.name === params.get("name")?.normalize("NFC"));
   const id = byName?.id ?? (alias ? (Object.hasOwn(data.aliases,alias) ? data.aliases[alias] : "") : params.get("id"));
-  if ((id === "irc" || id === "phpbb") && params.has("room")) rooms.set(id,params.get("room"));
+  if ((id === "irc" || id === "forums") && params.has("room")) rooms.set(id,params.get("room"));
   if ((alias || id || params.has("namespace")) && !data.listings.some(x=>x.id === id)) {
     $("#notice").textContent = "Listing not found. Choose a release from the catalog.";
   }

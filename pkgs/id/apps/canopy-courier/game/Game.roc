@@ -23,6 +23,7 @@ Model : {
     pending : Str,
     tape : Str,
     phase : Str,
+    paused : Bool,
     notice : Str,
 }
 
@@ -100,6 +101,7 @@ init = |seed| {
     pending: "",
     tape: "",
     phase: "in_progress",
+    paused: Bool.False,
     notice: "Pump W & Release X at apex for D!",
 }
 
@@ -134,7 +136,7 @@ can_grab_pod = |pod, x, y|
 
 tick : Model -> Model
 tick = |m| {
-    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") {
+    if m.paused or m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") {
         m
     } else {
         key = first_key(m.pending)
@@ -381,7 +383,8 @@ view = |m| {
     state_str = if m.attached { "Vine A${m.angle.to_str()} E${m.energy.to_str()}" } else { "Air" }
     depot_str = if m.depot_reached { "YES" } else { "NO" }
     buttons =
-        if m.phase == "in_progress" { "Buttons: [Pump] [Brake] [Left]\nButtons: [Right] [Release]\nButtons: [Help] [Reset]" }
+        if m.phase == "in_progress" and m.paused { "Buttons: [Pump] [Brake] [Left]\nButtons: [Right] [Release]\nButtons: [Resume] [Help] [Reset]" }
+        else if m.phase == "in_progress" { "Buttons: [Pump] [Brake] [Left]\nButtons: [Right] [Release]\nButtons: [Pause] [Help] [Reset]" }
         else { "Buttons: [Next] [Reset] [Help]" }
     "CANOPY COURIER Score ${m.score.to_str()} Pod ${(m.pod + 1).to_str()}/3\n${state_str}  Depot ${depot_str}  Grade ${grade(m)}\n${canopy}\nQueued: ${queue_label(m.pending)}\nBeats: ${m.ticks.to_str()}/${max_ticks.to_str()}\n${m.notice}\n${buttons}"
 }
@@ -434,11 +437,22 @@ update = |m, _pid, key|
         else if k == "next" {
             if m.phase != "in_progress" { init(1 - m.shift) }
             else { { ..m, notice: "Next opens after a result" } }
+        } else if k == "pause" {
+            if m.phase != "in_progress" { { ..m, notice: "Run over: Next or Reset" } }
+            else {
+                next_p = !m.paused
+                { ..m, paused: next_p, notice: if next_p { "Paused. Press Resume to go" } else { "Resumed!" } }
+            }
+        } else if k == "resume" {
+            if m.phase != "in_progress" { { ..m, notice: "Run over: Next or Reset" } }
+            else { { ..m, paused: Bool.False, notice: "Resumed!" } }
         } else if command(canonical(k)) {
             if m.phase != "in_progress" { { ..m, notice: "Run over: Next or Reset" } }
+            else if m.paused { { ..m, notice: "Paused. Press Resume first" } }
             else { queue(m, k) }
         } else if k == "tick" or k == "time.tick" or clock(key) {
-            if k == "tick" and m.phase == "in_progress" and m.ticks == 0 and m.pending == "" {
+            if m.paused { m }
+            else if k == "tick" and m.phase == "in_progress" and m.ticks == 0 and m.pending == "" {
                 { ..m, notice: "Pump, Brake, or Release first" }
             } else { tick(m) }
         } else { { ..m, notice: "Unknown command; use Buttons" } }
@@ -449,7 +463,7 @@ tempo = |m| if m.pod >= 2 { 340 } else { 410 }
 
 wants : Model -> Str
 wants = |m|
-    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") { "{}" }
+    if m.paused or m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") { "{}" }
     else { "{\"v\":1,\"subscribe\":[\"time.tick:${tempo(m).to_str()}\"],\"requests\":[]}" }
 
 # Versioned CCV1 replay snapshot: tag + shift + queue len + pending + tape.
@@ -573,4 +587,17 @@ expect {
         and fits_35(fell_run)
         and fits_35(capped)
         and fits_35(help_s)
+}
+
+# 8. Pause freezes tick and unsubscribes wants; resume continues
+expect {
+    started = queue(init(0), "w")
+    paused = update(started, 1, "pause")
+    resumed = update(paused, 1, "resume")
+    paused.paused
+        and tick(paused) == paused
+        and update(paused, 1, "tick") == paused
+        and wants(paused) == "{}"
+        and !resumed.paused
+        and tick(resumed).ticks == 1
 }

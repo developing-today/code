@@ -1,3 +1,5 @@
+import primitives.Primitives
+import productivity_api.ProductivityApi
 import lib.RocNum
 import lib.Ui
 import lib.Line
@@ -3805,4 +3807,16 @@ expect {
     and List.all([filtered, stored, again], |model| {
         starts(model) == [early, late]
     })
+}
+
+# --- Shared ProductivityApi & Primitives integration ------------------------
+
+item_uri : Str -> Str
+item_uri = |id| ProductivityApi.ref_uri(ProductivityApi.Domain.CalPersonal, id)
+
+expect {
+    u = item_uri("standup")
+    u == "id.cal-personal/v1:event:standup"
+        and Primitives.canonical_app_id("cal-personal") == "cal-personal"
+        and (match ProductivityApi.parse_item_ref(u) { Ok(r) => r.id == "standup", Err(_) => Bool.False })
 }

@@ -234,7 +234,19 @@ impl SocialFeedState {
 /// Build the Twitter, Instagram, Sticky-DidIt, and Proxy router.
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
-        // Twitter & ATProto
+        // Microblog (canonical) + Twitter (compatibility alias) & ATProto
+        .route("/api/microblog/post", post(api_twitter_post))
+        .route("/api/microblog/petname", post(api_twitter_petname))
+        .route(
+            "/api/microblog/profile",
+            get(api_twitter_profile).post(api_twitter_profile_post),
+        )
+        .route("/api/microblog/timeline", get(api_twitter_timeline))
+        .route("/api/microblog/poll", post(api_twitter_poll))
+        .route(
+            "/api/microblog/atproto/verify",
+            post(api_twitter_atproto_verify),
+        )
         .route("/api/twitter/post", post(api_twitter_post))
         .route("/api/twitter/petname", post(api_twitter_petname))
         .route(
@@ -247,7 +259,19 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/twitter/atproto/verify",
             post(api_twitter_atproto_verify),
         )
-        // Instagram
+        // Photo Feed (canonical) + Instagram (compatibility alias)
+        .route("/api/photo-feed/media", post(api_instagram_media_post))
+        .route(
+            "/api/photo-feed/stream-frame",
+            post(api_instagram_stream_frame),
+        )
+        .route("/api/photo-feed/attach", post(api_instagram_attach))
+        .route("/api/photo-feed/media/{id}", get(api_instagram_media_get))
+        .route(
+            "/api/photo-feed/feed",
+            get(api_instagram_feed).post(api_instagram_feed_post),
+        )
+        .route("/api/photo-feed/feed/reply", post(api_instagram_feed_reply))
         .route("/api/instagram/media", post(api_instagram_media_post))
         .route(
             "/api/instagram/stream-frame",

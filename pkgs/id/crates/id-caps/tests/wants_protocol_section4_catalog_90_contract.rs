@@ -42,13 +42,13 @@ fn check_true(condition: bool, message: &str) -> Result<(), String> {
 fn production_and_client_catalog_counts_and_kind_breakdown_match_section_4() -> Result<(), String> {
     check_eq(
         &PRODUCTION_CATALOG_ENTRIES.len(),
-        &90usize,
-        "PRODUCTION_CATALOG_ENTRIES must have 90 entries",
+        &101usize,
+        "PRODUCTION_CATALOG_ENTRIES must have 101 entries",
     )?;
     check_eq(
         &CATALOG.len(),
-        &90usize,
-        "legacy CATALOG view must match 90 production entries",
+        &101usize,
+        "legacy CATALOG view must match 101 production entries",
     )?;
     check_eq(
         &CLIENT_CATALOG_ENTRIES.len(),
@@ -80,8 +80,8 @@ fn production_and_client_catalog_counts_and_kind_breakdown_match_section_4() -> 
         }
     }
 
-    check_eq(&requests, &71usize, "ProviderKind::Request count")?;
-    check_eq(&subscriptions, &5usize, "ProviderKind::Subscription count")?;
+    check_eq(&requests, &76usize, "ProviderKind::Request count")?;
+    check_eq(&subscriptions, &11usize, "ProviderKind::Subscription count")?;
     check_eq(&events, &1usize, "ProviderKind::Event count")?;
     check_eq(
         &platform_modules,
@@ -90,8 +90,8 @@ fn production_and_client_catalog_counts_and_kind_breakdown_match_section_4() -> 
     )?;
     check_eq(
         &(requests + subscriptions + events),
-        &77usize,
-        "runtime providers count (71 + 5 + 1)",
+        &88usize,
+        "runtime providers count (76 + 11 + 1)",
     )?;
 
     let client_names: Vec<&str> = CLIENT_CATALOG_ENTRIES.iter().map(|e| e.name).collect();

@@ -417,11 +417,11 @@ view = |m| {
     paused_note = if m.paused { "  PAUSED" } else { "" }
     goal = "GOAL destroy all 6 satellites (o): ${List.len(m.satellites).to_str()} left, by beat ${beat_limit.to_str()}"
     danger = "DANGER debris (*) ${List.len(m.debris).to_str()}  hull ${m.hull.to_str()}/${full_hull.to_str()}  fuel ${m.fuel.to_str()}/${full_fuel.to_str()}  beat ${m.beats.to_str()}/${beat_limit.to_str()}  SCORE ${score(m).to_str()} pts  GRADE ${grade(m)}${if m.debt > 0 { "  debt ${m.debt.to_str()}" } else { "" }}${if m.streak > 0 { "  streak ${m.streak.to_str()}" } else { "" }}"
-    hint = if m.paused { "resume unfreezes  reset new sky (+debt)  help controls" }
-        else if m.phase == "won" { "n next harder sky  reset new sky (+debt)  help controls" }
-        else if m.phase == "lost" { "e ease/retry (+debt)  reset new sky (+debt)  help controls" }
-        else if !started(m) { "w burn out  s burn in  x fire  v level before play  pause  ? help" }
-        else { "w burn out  s burn in  x fire  pause  ? help  reset new sky (+debt)" }
+    hint = if m.paused { "Controls: resume unfreezes  reset new sky (+debt)  help controls" }
+        else if m.phase == "won" { "Controls: n next harder sky  reset new sky (+debt)  help controls" }
+        else if m.phase == "lost" { "Controls: e ease/retry (+debt)  reset new sky (+debt)  help controls" }
+        else if !started(m) { "Controls: w burn out  s burn in  x fire  v level before play  pause  ? help" }
+        else { "Controls: w burn out  s burn in  x fire  pause  ? help  reset new sky (+debt)" }
     notice_line = if m.show_help { "Help: w burns out, s burns in, x fires along ring, v picks level before play; destroy all 6 satellites (o), avoid debris (*); pause/resume, n after a win, e after a loss, reset reshuffles with debt.${paused_note}" }
         else if m.paused { "PAUSED - resume, reset or help are live; the clock is frozen." }
         else { m.notice }

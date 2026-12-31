@@ -1,4 +1,14 @@
 import {maxBytes} from "./saves.mjs";
+import {attachAutoHints} from "./auto-hints.mjs";
+import {
+  instantiate,
+  pinSnapshot,
+  editTemplate,
+  digestStr,
+  isDayRollover,
+  createTranscludeBar,
+} from "./transclude.mjs";
+import {attachLinkPreviews} from "./link-preview.mjs";
 
 // Roc owns Markdown, YAML preservation and the link graph. OBS1 carries
 // exact bodies, which the lighter records intentionally leave out.
@@ -488,128 +498,91 @@ export function renderVault(surface,app,input,preserve=false,scope="local") {
     if (current && !s.query && (stored || s.drafts.has(key))) labelItem(current,key,draft);
     else browse();
   }
-  const acBox = element("div", "vault-ac");
-  acBox.setAttribute("role", "listbox");
-  acBox.setAttribute("aria-label", "Link suggestions");
-  acBox.hidden = true;
-  let acMatch = null;
-  let acItems = [];
-  let acIndex = 0;
-  let acTimer = null;
-  let acBlurTimer = null;
-  let acAbort = null;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const localNoteHints = () =>
+    rankLocalWikilinkMatches(notes, s.drafts, "", 32).map((item) => ({
+      ref: `note:${item.insert}`,
+      label: item.label,
+      source: "graph",
+      detail: "vault",
+    }));
 
-  function hideAC() {
-    acMatch = null;
-    acItems = [];
-    acIndex = 0;
-    acBox.hidden = true;
-    acBox.replaceChildren();
-    body.setAttribute("aria-expanded", "false");
-    if (acTimer) { clearTimeout(acTimer); acTimer = null; }
-    if (acBlurTimer) { clearTimeout(acBlurTimer); acBlurTimer = null; }
-    if (acAbort) { acAbort.abort(); acAbort = null; }
-  }
+  const searchHints = attachAutoHints(search, {
+    fetchHints: localNoteHints,
+    useGraphClient: true,
+    onSelect: (chosen) => {
+      s.query = chosen.label || chosen.ref;
+      browse();
+    },
+  });
+  const titleHints = attachAutoHints(title, {
+    fetchHints: localNoteHints,
+    useGraphClient: true,
+    onSelect: () => {
+      draft.name = title.value;
+      changed();
+    },
+  });
+  const bodyHints = attachAutoHints(body, {
+    fetchHints: localNoteHints,
+    useGraphClient: true,
+    onSelect: () => {
+      draft.content = body.value;
+      changed();
+      body.focus();
+    },
+  });
 
-  function renderAC() {
-    if (!acMatch || !acItems.length) {
-      acBox.hidden = true;
-      acBox.replaceChildren();
-      body.setAttribute("aria-expanded", "false");
-      return;
-    }
-    acIndex = Math.max(0, Math.min(acIndex, acItems.length - 1));
-    const frag = document.createDocumentFragment();
-    acItems.forEach((item, idx) => {
-      const opt = element("button", "", "");
-      opt.type = "button";
-      opt.setAttribute("role", "option");
-      opt.setAttribute("aria-selected", String(idx === acIndex));
-      opt.append(
-        element("span", "", item.label),
-        element("small", "", item.source === "graph" ? item.kind : "Note"),
-      );
-      opt.onmousedown = event => {
-        event.preventDefault();
-        pickAC(idx);
-      };
-      opt.onclick = () => pickAC(idx);
-      frag.append(opt);
-    });
-    acBox.replaceChildren(frag);
-    acBox.hidden = false;
-    body.setAttribute("aria-expanded", "true");
-  }
+  if (!s.snapshots) s.snapshots = new Map();
+  const snapKey = typeof key === "string" ? key : "__draft__";
+  const prevSnap = s.snapshots.get(snapKey);
+  const currentSnap = prevSnap
+    ? prevSnap.mode === "Pinned"
+      ? prevSnap
+      : instantiate(draft.content, todayIso, "v1", prevSnap.manifest.resolvedRefs)
+    : instantiate(draft.content, todayIso, "v1", []);
+  const dayRollover = Boolean(
+    prevSnap && isDayRollover(prevSnap.manifest.date, todayIso),
+  );
+  s.snapshots.set(snapKey, currentSnap);
 
-  function pickAC(idx) {
-    const item = acItems[idx];
-    if (!item || !acMatch) return;
-    const completed = applyWikilinkCompletion(body.value, acMatch, item.insert);
-    body.value = completed.value;
-    draft.content = completed.value;
-    if (typeof body.setSelectionRange === "function") {
-      body.setSelectionRange(completed.cursor, completed.cursor);
-    }
-    hideAC();
-    changed();
-    body.focus();
-  }
-
-  function updateAC() {
-    if (acBlurTimer) { clearTimeout(acBlurTimer); acBlurTimer = null; }
-    const cursor = typeof body.selectionStart === "number" ? body.selectionStart : body.value.length;
-    const match = findWikilinkQuery(body.value, cursor);
-    if (!match) { hideAC(); return; }
-    acMatch = match;
-    const localItems = rankLocalWikilinkMatches(notes, s.drafts, match.query, 8);
-    acItems = localItems;
-    acIndex = 0;
-    renderAC();
-
-    if (acTimer) { clearTimeout(acTimer); acTimer = null; }
-    if (acAbort) { acAbort.abort(); acAbort = null; }
-    const q = match.query.trim();
-    const canFetch = typeof fetch === "function" && q.length >= 1 &&
-      (typeof navigator !== "object" || navigator.onLine !== false);
-    if (!canFetch) return;
-    const snapshotQuery = match.query;
-    const snapshotStart = match.start;
-    acTimer = setTimeout(async () => {
-      if (!root.isConnected || !acMatch || acMatch.query !== snapshotQuery || acMatch.start !== snapshotStart) return;
-      const controller = typeof AbortController === "function" ? new AbortController() : null;
-      acAbort = controller;
-      try {
-        const res = await fetch("/try/graph/api?q=" + encodeURIComponent(q) + "&scope=graph&limit=8", {
-          signal: controller?.signal,
-          credentials: "same-origin",
-          cache: "no-store",
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!root.isConnected || !acMatch || acMatch.query !== snapshotQuery || acMatch.start !== snapshotStart) return;
-        const remote = filterGraphWikilinkResults(data?.items, 8)
-          .filter(r => !localItems.some(l => l.insert === r.insert));
-        if (remote.length) {
-          acItems = [...localItems, ...remote].slice(0, 12);
-          renderAC();
+  const transcludeMount = element("div", "vault-transclude-mount");
+  function renderTranscludeBar() {
+    const snap = s.snapshots.get(snapKey) || currentSnap;
+    const bar = createTranscludeBar({
+      doc: document,
+      mode: snap.mode,
+      instantiationSha: snap.manifest.instantiationSha || digestStr(draft.content),
+      dayRollover,
+      date: snap.manifest.date || todayIso,
+      onModeChange: (nextMode) => {
+        const cur = s.snapshots.get(snapKey) || snap;
+        const updated =
+          nextMode === "Pinned"
+            ? pinSnapshot(cur)
+            : editTemplate(cur, draft.content);
+        s.snapshots.set(snapKey, updated);
+        if (nextMode === "Pinned" && updated.sourceBody !== draft.content) {
+          draft.content = updated.sourceBody;
+          body.value = updated.sourceBody;
+          changed();
         }
-      } catch { /* Graceful fallback to local notes when offline or unreachable. */ }
-      finally { if (acAbort === controller) acAbort = null; }
-    }, 150);
+        renderTranscludeBar();
+      },
+    });
+    if (bar) transcludeMount.replaceChildren(bar);
   }
+  renderTranscludeBar();
 
-  title.oninput = ()=>{draft.name=title.value;changed();};
-  body.oninput = ()=>{draft.content=body.value;changed();updateAC();};
-  body.onclick = updateAC;
-  body.onkeyup = event => {
-    if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) updateAC();
-  };
-  body.onfocus = () => {
-    if (acBlurTimer) { clearTimeout(acBlurTimer); acBlurTimer = null; }
-  };
-  body.onblur = () => {
-    if (acBlurTimer) clearTimeout(acBlurTimer);
-    acBlurTimer = setTimeout(() => { acBlurTimer = null; hideAC(); }, 120);
+  title.oninput = () => { draft.name = title.value; changed(); };
+  body.oninput = () => {
+    draft.content = body.value;
+    const cur = s.snapshots.get(snapKey);
+    if (cur && cur.mode === "Template") {
+      s.snapshots.set(snapKey, editTemplate(cur, draft.content));
+      renderTranscludeBar();
+    }
+    changed();
   };
   body.setAttribute("role", "combobox");
   body.setAttribute("aria-autocomplete", "list");
@@ -618,7 +591,9 @@ export function renderVault(surface,app,input,preserve=false,scope="local") {
   form.onsubmit = event=>{
     event.preventDefault();
     if (save.disabled) return;
-    hideAC();
+    bodyHints.hide();
+    titleHints.hide();
+    searchHints.hide();
     const name = draft.name.trim() ? draft.name : "";
     if (name!==key && notes.has(name)) {
       status.textContent = "That title is already saved. Choose a different name.";
@@ -629,30 +604,6 @@ export function renderVault(surface,app,input,preserve=false,scope="local") {
     input(JSON.stringify({kind:"save",name,content:draft.content,policy:"private"}));
   };
   body.onkeydown = event=>{
-    if (!acBox.hidden && acItems.length && !event.isComposing) {
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        acIndex = (acIndex + 1) % acItems.length;
-        renderAC();
-        return;
-      }
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        acIndex = (acIndex - 1 + acItems.length) % acItems.length;
-        renderAC();
-        return;
-      }
-      if (event.key === "Enter" || event.key === "Tab") {
-        event.preventDefault();
-        pickAC(acIndex);
-        return;
-      }
-      if (event.key === "Escape") {
-        event.preventDefault();
-        hideAC();
-        return;
-      }
-    }
     if (event.key==="Enter" && (event.ctrlKey || event.metaKey) && !event.isComposing) {
       event.preventDefault();
       form.requestSubmit();
@@ -660,11 +611,31 @@ export function renderVault(surface,app,input,preserve=false,scope="local") {
   };
   describe();
   tools.append(save,button("Export .md",()=>download(draft),"vault-export"),discard);
-  form.append(title,body,acBox,tools,status);
+  form.append(transcludeMount,title,body,tools,status);
   pane.append(form);
   if (stored && (stored.links.length || index.incoming.has(stored.name))) {
     pane.append(connections(stored.name,index,follow));
   }
+  attachLinkPreviews(pane, {
+    localRecords: {
+      notes: Array.from(notes.values()).map((n) => ({
+        id: n.name,
+        name: n.name,
+        title: n.name,
+        content: n.content,
+      })),
+    },
+    onOpen: (data) => {
+      const target = data.ref.includes(":") ? data.ref.slice(data.ref.indexOf(":") + 1) : data.ref;
+      follow(target);
+    },
+    onPin: () => {
+      const cur = s.snapshots.get(snapKey) || currentSnap;
+      const pinned = pinSnapshot(cur);
+      s.snapshots.set(snapKey, pinned);
+      renderTranscludeBar();
+    },
+  });
   root.append(side,pane);
   surface.replaceChildren(root);
   return true;

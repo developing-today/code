@@ -548,7 +548,8 @@ view = |m| {
         paused_tag = if m.paused { "  PAUSED" } else { "" }
         grade_tag = if m.phase == "in_progress" { " (so far)" } else { " (final)" }
         status = "Distance ${m.dist.to_str()} of ${cave_length.to_str()}  Gap ${gap_at(m, m.dist + copter_col).to_str()}  Engine ${engine}  Hints ${m.hints.to_str()}/${hint_cap.to_str()} (-${hint_cost.to_str()} each)  Beat ${beat_ms(m).to_str()}ms"
-        "CAVE COPTER  ${level(m)}  Cave ${(m.streak + 1).to_str()}  ${points(m).to_str()} pts  Grade ${grade(m)}${grade_tag}${paused_tag}\n${board(m)}\n${status}\n${goal_line(m)}\n${danger_line(m)}\n${notice(m)}\n${buttons(m)}\nKeys: X/W/Up/Space thrust, V level, H hint, P pause, ? help, tick step"
+        keys_line = "Keys: X/W/Up/Space thrust, V level, H hint, P pause, ? help, tick step"
+        "CAVE COPTER  ${level(m)}  Cave ${(m.streak + 1).to_str()}  ${points(m).to_str()} pts  Grade ${grade(m)}${grade_tag}${paused_tag}\n${board(m)}\n${status}\n${goal_line(m)}\n${danger_line(m)}\n${notice(m)}\n${buttons(m)}\n${keys_line}"
     }
 }
 

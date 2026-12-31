@@ -1,6 +1,8 @@
 // NB1 is the Roc guest's own restore format. Keep unrun source separate from guest output.
 // Never execute imported outputs or feed file contents into the command line.
 import {mountLibrary} from "./notebook-library.mjs";
+import {attachAutoHints} from "./auto-hints.mjs";
+import {attachLinkPreviews} from "./link-preview.mjs";
 
 // Only the bundled Android page can receive this narrow, per-page file port.
 // No URL or file path is sent across it. The system picker owns the destination.
@@ -206,12 +208,29 @@ export function notebookEditor(surface, {current, instantiate, replace, showDraf
         draw(draft.cells[Math.max(0,i-1)]?.id);
       }, "Remove " + id));
       section.append(bar,edit);
+      attachAutoHints(edit, {
+        fetchHints: () =>
+          draft.cells.map((c) => ({
+            ref: `cell:${c.id}`,
+            label: c.cell_type === "code" ? `Code · ${c.id}` : `Text · ${c.id}`,
+            source: "graph",
+            detail: "notebook",
+          })),
+        useGraphClient: true,
+        onSelect: () => {
+          cell.source = edit.value;
+          dirty();
+        },
+      });
       const calculated = result?.cells.find(c => c.id === id);
       for (const out of calculated?.outputs || []) {
         const failed = out.output_type === "error";
         const value = failed ? out.ename + " · " + out.evalue : out.data?.["text/plain"];
         section.append(node("output",String(value ?? ""), failed ? "nb-error" : ""));
       }
+      attachLinkPreviews(section, {
+        localRecords: {},
+      });
       list.append(section);
       if (focus === id) edit.focus();
     }

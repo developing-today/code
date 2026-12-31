@@ -529,3 +529,23 @@ test('Back oracle • dismiss the top cabinet layer only, then close the game', 
     }
   }
 })
+
+test('F2 soccer pitch back wall depth sorting oracle • players north/outside render behind pitch rail, players south/inside render in front', () => {
+  const hotel = floor({ read: (_k, f) => f })
+  const backWall = hotel.objects.find((o) => o.kind === 'rail' && o.w > o.h && o.y === 1590 && o.x === 2470)
+  assert.ok(backWall, 'expected pitch 1 north/back horizontal rail at y=1590')
+  assert.equal(painterOrderY(backWall), backWall.y)
+  const outsideActor = { id: 'out', x: 2470, y: 1575 }
+  const insideActor = { id: 'in', x: 2470, y: 1605 }
+  assert.ok(painterOrderY(outsideActor) < painterOrderY(backWall), 'outside/north player must paint behind pitch back wall')
+  assert.ok(painterOrderY(insideActor) > painterOrderY(backWall), 'inside/south player must paint in front of pitch back wall')
+})
+
+test('F3 overhead tube gating oracle • main.mjs only calls tube.drawOverhead when tube.riding() is true', () => {
+  const src = readFileSync(new URL('./main.mjs', import.meta.url), 'utf8')
+  const match = src.match(/if\(([^\n]*)\)tube\.drawOverhead\?\.\(ctx,x,y,w,h\)/)
+  assert.ok(match, 'expected gated tube.drawOverhead call in main.mjs')
+  const cond = match[1].replace(/\s+/g, '')
+  assert.equal(cond, 'showWarehouse&&tube.riding()', 'drawOverhead must only run when showWarehouse && tube.riding()')
+})
+

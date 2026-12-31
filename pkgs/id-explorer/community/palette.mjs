@@ -9,7 +9,7 @@ const NAV_ITEMS = [
   { id: "nav-pages", title: "Pages · Collaborative Docs", meta: "Docs", href: "/try/pages/" },
   { id: "nav-community", title: "Profile, Friends & Circles", meta: "Social", href: "/try/community/" },
   { id: "nav-chat", title: "Chat (IRC)", meta: "Public Room", href: "/try/player/?app=irc" },
-  { id: "nav-forums", title: "Forums (phpBB)", meta: "Discussions", href: "/try/player/?app=phpbb" },
+  { id: "nav-forums", title: "Forums", meta: "Discussions", href: "/try/player/?app=forums" },
   { id: "nav-links", title: "Link Discussions", meta: "Graph Comments", href: "/try/player/?app=irc&room=links" },
   { id: "nav-midway", title: "Midway Arcade & Puzzles", meta: "Games", href: "/try/player/?app=midway" },
   { id: "nav-everyday", title: "Everyday Utilities", meta: "Tools", href: "/try/" },

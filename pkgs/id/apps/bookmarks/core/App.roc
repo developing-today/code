@@ -1,3 +1,5 @@
+import primitives.Primitives
+import productivity_api.ProductivityApi
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -1542,4 +1544,16 @@ expect {
 expect {
     m = run(["play", "add https://b.example/ B", "answer example.com"])
     m.game.on and m.game.score == 100 and List.len(m.marks) == 1
+}
+
+# --- Shared ProductivityApi & Primitives integration ------------------------
+
+item_uri : Str -> Str
+item_uri = |id| ProductivityApi.ref_uri(ProductivityApi.Domain.Bookmarks, id)
+
+expect {
+    u = item_uri("b-1")
+    u == "id.bookmarks/v1:bookmark:b-1"
+        and Primitives.canonical_app_id("bookmarks") == "bookmarks"
+        and (match ProductivityApi.parse_item_ref(u) { Ok(r) => r.id == "b-1", Err(_) => Bool.False })
 }

@@ -29,8 +29,19 @@ const movement = new Map([
   ["light-trails", ["w", "a", "s", "d", "i", "j", "k", "l", "t", "f", "g", "h", "up", "left", "down", "right"]],
   // Command-pad directional games
   ["tunnel-digger", "wasd"], ["chomper-maze", "wasd"],
+  ["bubble-keep", ["left", "right"]], ["orbit", ["left", "right"]],
   ["burrow", ["w", "a", "s", "d", "walk-n", "walk-w", "walk-s", "walk-e", "dig-n", "dig-w", "dig-s", "dig-e"]],
   ["colony", ["w", "a", "s", "d", "walk-n", "walk-w", "walk-s", "walk-e", "mine-n", "mine-w", "mine-s", "mine-e"]],
+  // Directional midway.mjs cursor / movement games (faultline, loomdeep, drift-salvage stay tap-only)
+  ["morris-mill", "wasd"], ["crown-crossing", "wasd"], ["pairs-parlor", "wasd"],
+  ["tidal-abbey", "wasd"], ["emberhold", "wasd"],
+  ["fish-tank-sim", "ad"], ["mirror-market", "ad"], ["domino-docks", "ad"],
+  ["ice-crown", "ad"], ["brass-darts", "ad"], ["vault-dice", "ad"],
+  ["poker-dice", "ad"], ["lantern-lanes", "ad"], ["euchre-table", "ad"],
+  ["quarry-four", "ad"], ["compass-flip", "ad"], ["citadel-race", "ad"],
+  ["harbor-auction", "ad"], ["pebble-sow", "ad"], ["orchard-eights", "ad"],
+  ["pyramid-sun", "ad"], ["crest-tricks", "ad"], ["shutter-nine", "ad"],
+  ["summit-dice", "ad"], ["fleet-five", "ad"], ["gilded-draw", "ad"],
 ]);
 
 // Toggle-based continuous thrust games: press down engages, release cuts off.

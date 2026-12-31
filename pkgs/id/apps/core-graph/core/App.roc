@@ -1,3 +1,5 @@
+import primitives.Primitives
+import transclude.Transclude
 import graph.Graph
 import lib.Line
 import lib.RocCap
@@ -1647,4 +1649,16 @@ expect {
     denied = update(asked, 0, "{\"cap\":\"result\",\"id\":\"read1\",\"ok\":false,\"error\":\"not_found\"}")
     (update(init(0), 1, "inspect bad")).read_ref == "" and
         denied.read_ref == "" and denied.outcome == "unavailable"
+}
+
+# --- Shared Primitives & Transclude integration -----------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("core-graph", "node", id)
+
+expect {
+    u = canonical_item_uri("n-1")
+    u == "id.core-graph/v1:node:n-1"
+        and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
+        and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
 }

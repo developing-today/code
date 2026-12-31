@@ -311,6 +311,7 @@ canonical = |key|
     else if key == "down" or key == "ArrowDown" or key == "[down]" or key == "S" { "s" }
     else if key == "left" or key == "ArrowLeft" or key == "[left]" or key == "A" { "a" }
     else if key == "right" or key == "ArrowRight" or key == "[right]" or key == "D" { "d" }
+    else if key == "help" or key == "Help" or key == "[help]" or key == "[Help]" or key == "usage" or key == "?" { "help" }
     else { key }
 
 ## A loud error: only the status line changes, never the game state,
@@ -480,10 +481,14 @@ update = |m, _pid, key| act(m, canonical(key))
 ## Reset, next, undo and concede stay live at the tape cap (undo
 ## truncates, concede finishes, next/reset compact), so a finished or
 ## over-long run is never a dead end.
+help_text : Str
+help_text = "Help: run/pause (p), step (n), up/down/left/right (wasd), well (q), bumper (b), aim (e), drag (r), level (v, before first course), undo, concede, next (after end), reset, help (?)."
+
 act : Model, Str -> Model
 act = |m, key| {
     base = { ..m, status: "" }
     if RocCap.is_beat(key) { if m.running and m.phase == "in_progress" { tick({ ..base, path: "${m.path}." }) } else { m } }
+    else if key == "help" { { ..base, status: help_text } }
     else if key == "reset" { retry(m) }
     else if key == "next" { next_course(m) }
     else if key == "undo" { undo(m) }
@@ -503,7 +508,7 @@ act = |m, key| {
         moved = steer(base, key)
         if moved.path == m.path { error(m, "the cursor is at the edge of the field") } else { moved }
     }
-    else { error(m, "unknown command '${key}'; type run, pause, step, well, bumper, aim, drag, undo, concede, next or reset") }
+    else { error(m, "unknown command '${key}'; type run, pause, step, well, bumper, aim, drag, undo, concede, next, reset or help") }
 }
 
 wants : Model -> Str
@@ -950,4 +955,20 @@ expect {
     legacy.seed == 1 and legacy.difficulty == 2 and legacy.banked == 0
     and legacy_cycled.difficulty == 3 and snapshot(legacy_cycled) == "PP1102p${dots(231)}xv"
     and restore("PP1102z") == init(0)
+}
+
+## Help (and aliases usage, ?, Help, [help]) lists commands without
+## changing game state or tape, and remains available after a course ends.
+expect {
+    helped = update(init(0), 1, "help")
+    used = update(init(0), 1, "usage")
+    qmark = update(init(0), 1, "?")
+    cap = update(init(0), 1, "[Help]")
+    ended = play(init(0), route_zero)
+    ended_help = update(ended, 1, "help")
+    Str.contains(helped.status, "Help:") and Str.contains(helped.status, "well (q)")
+    and Str.contains(helped.status, "reset") and helped.path == "" and helped.clock == 0
+    and used.status == helped.status and qmark.status == helped.status and cap.status == helped.status
+    and snapshot(helped) == snapshot(init(0))
+    and ended_help.phase == "filled" and Str.contains(ended_help.status, "Help:")
 }

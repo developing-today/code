@@ -21,7 +21,7 @@ Tug : {
     bursts : U64,
     helm : U8,
 }
-Model : { a : Tug, b : Tug, tape : List(U8), level : U64, course : U64, notice : Str }
+Model : { a : Tug, b : Tug, tape : List(U8), level : U64, course : U64, notice : Str, paused : Bool }
 
 Game := {}.{
     State : Model
@@ -50,7 +50,7 @@ launched_for : U64 -> Tug
 launched_for = |level| { ..tug_for(level), helm: 65 }
 
 init : U64 -> Model
-init = |seed| { a: moored, b: moored, tape: [], level: 0, course: seed % 5, notice: "" }
+init = |seed| { a: moored, b: moored, tape: [], level: 0, course: seed % 5, notice: "", paused: Bool.False }
 
 over : Model -> Bool
 over = |m| m.a.distance == 14 or m.b.distance == 14
@@ -284,14 +284,20 @@ update = |m, _pid, key|
         if is_reset(cmd) {
             # Re-moor at the same level and course: reset can neither
             # reroll the seed's channel nor drop back to an easy level.
-            { ..m, a: tug_for(m.level), b: tug_for(m.level), tape: [], notice: "" }
+            { ..m, a: tug_for(m.level), b: tug_for(m.level), tape: [], notice: "", paused: Bool.False }
+        } else if cmd == "pause" {
+            if over(m) { bad(m) }
+            else { { ..m, paused: !m.paused, notice: "" } }
+        } else if cmd == "resume" {
+            if over(m) { bad(m) }
+            else { { ..m, paused: Bool.False, notice: "" } }
         } else if over(m) {
             # The finish line is not a dead end: solo/launch (or
             # w/i/c) start the rematch directly, next levels up.
             if is_solo(cmd) {
-                { ..m, a: launched_for(m.level), b: tug_for(m.level), tape: [], notice: "" }
+                { ..m, a: launched_for(m.level), b: tug_for(m.level), tape: [], notice: "", paused: Bool.False }
             } else if is_launch(cmd) {
-                { ..m, a: launched_for(m.level), b: launched_for(m.level), tape: [], notice: "" }
+                { ..m, a: launched_for(m.level), b: launched_for(m.level), tape: [], notice: "", paused: Bool.False }
             } else if cmd == "next" and next_open(m) {
                 harder = m.level + 1
                 rival = if m.b.helm == 64 { tug_for(harder) } else { launched_for(harder) }
@@ -303,13 +309,14 @@ update = |m, _pid, key|
                     level: harder,
                     course: (m.course + 1) % 5,
                     notice: "",
+                    paused: Bool.False,
                 }
             } else { bad(m) }
         } else if m.a.helm == 64 {
             if is_launch(cmd) {
-                { ..m, a: launched_for(m.level), b: launched_for(m.level), tape: [], notice: "" }
+                { ..m, a: launched_for(m.level), b: launched_for(m.level), tape: [], notice: "", paused: Bool.False }
             } else if is_solo(cmd) {
-                { ..m, a: launched_for(m.level), b: tug_for(m.level), tape: [], notice: "" }
+                { ..m, a: launched_for(m.level), b: tug_for(m.level), tape: [], notice: "", paused: Bool.False }
             } else { bad(m) }
         } else if a_letter(cmd) != "" {
             if a_letter(cmd) == "x" and m.a.bursts == 0 { bad(m) }
@@ -318,7 +325,9 @@ update = |m, _pid, key|
             if b_letter(cmd) == "m" and m.b.bursts == 0 { bad(m) }
             else { { ..m, b: steer(m.b, b_letter(cmd)), notice: "" } }
         } else if clock(cmd) {
-            if m.b.helm == 64 {
+            if m.paused {
+                m
+            } else if m.b.helm == 64 {
                 raced = race(m, m.a.helm, cpu_code(m))
                 { ..raced, b: { ..raced.b, helm: 64 }, notice: "" }
             } else {
@@ -491,7 +500,9 @@ view = |m| {
     deck = buttons(m)
     note = status(m)
     alert = if m.notice == "" { "" } else { "${m.notice}\n" }
-    "DOCKYARD DASH   Level ${lvl} Course ${crs}   Tick ${ticks}\nGOAL: dock your whole tow, barge included, at row 14 before the other tug; docking unlocks the next level.\nDANGER: # pilings and the quay walls snag hull or tow and cost a tick; the tide clock quickens near the dock.\n${alert}  ${left}     ${right}\n${board}\n${deck}\nKeys: A w/a/d, s winch, x burst - B i/j/l, k winch, m burst. Words work too.\n${note}"
+    legend = "Controls: A w/a/d, s winch, x burst - B i/j/l, k winch, m burst, pause/resume. Words work too."
+    paused_line = if m.paused { "PAUSED - send resume or pause to continue.\n" } else { "" }
+    "DOCKYARD DASH   Level ${lvl} Course ${crs}   Tick ${ticks}\nGOAL: dock your whole tow, barge included, at row 14 before the other tug; docking unlocks the next level.\nDANGER: # pilings and the quay walls snag hull or tow and cost a tick; the tide clock quickens near the dock.\n${paused_line}${alert}  ${left}     ${right}\n${board}\n${deck}\n${legend}\n${note}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -499,7 +510,7 @@ layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
 wants = |m|
-    if over(m) or m.a.helm == 64 { "{}" }
+    if over(m) or m.a.helm == 64 or m.paused { "{}" }
     else {
         pace = interval(m).to_str()
         "{\"v\":1,\"subscribe\":[\"time.tick:${pace}\"],\"requests\":[]}"
@@ -589,7 +600,7 @@ restore = |text| {
         b = RocText.byte_at(core, 3)
         tape = List.drop_first(core, 4)
         solo = b == 64 and a != 64
-        base = { a: tug_for(level), b: tug_for(level), tape: [], level: level, course: course, notice: "" }
+        base = { a: tug_for(level), b: tug_for(level), tape: [], level: level, course: course, notice: "", paused: Bool.False }
         indices = List.map_with_index(tape, |_z, i| i)
         replayed = List.fold(indices, { m: base, ok: Bool.True }, |acc, i|
             if i % 2 != 0 or !acc.ok { acc }
@@ -846,4 +857,18 @@ expect {
     saved = "D1CAAGADAAAAAAACAAAAAAADAAAGAGBACA|02|!"
     snapshot(restore(saved)) == saved
     and restore("D1BAAGADAAAAAAACAAAAAAADAAAGAGBACA|02|!") == init(0)
+}
+
+# Pause freezes tide clock and unsubscribes wants; resume continues.
+expect {
+    live = run(["w"])
+    paused = update(live, 1, "pause")
+    frozen = update(paused, 1, "tick")
+    resumed = update(frozen, 1, "resume")
+    paused.paused
+        and frozen == paused
+        and wants(paused) == "{}"
+        and !resumed.paused
+        and update(resumed, 1, "tick").a.distance == 1
+        and Str.contains(view(live), "Controls:")
 }

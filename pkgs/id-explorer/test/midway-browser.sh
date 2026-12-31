@@ -24,8 +24,10 @@ cp player/club/{gallery,view,tap,boards,board-engine,casino,cards,dice,arcade,co
 cp player/club/{garden,pair}.css "$dest/player/club/"
 cp player/notebook-library.mjs "$dest/player/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,live-session.mjs,run-replay.mjs,midway.mjs,styles.css} "$dest/player/"
-cp player/{saves,checkpoints,progress,graph-sync,graph-read,hold,default-controls,virtual-stick,boards,board-bot,checklist,checklist-localization,cloud,vault,notebook,activity,audio-bridge,run-trail,replay-viewer,replay-overlay}.mjs "$dest/player/"
-cp player/{boards,checklist,vault,replay}.css "$dest/player/"
+cp player/{saves,checkpoints,progress,graph-sync,graph-read,hold,default-controls,virtual-stick,boards,board-bot,checklist,checklist-localization,cloud,vault,notebook,activity,audio-bridge,run-trail,replay-viewer,replay-overlay,auto-hints,graph-client,graph-explorer,link-preview,transclude,non-roc-bridge}.mjs "$dest/player/"
+cp player/{boards,checklist,vault,replay,graph-explorer}.css "$dest/player/"
+mkdir -p "$dest/graph"
+cp graph/blake3.mjs "$dest/graph/blake3.mjs"
 mkdir -p "$dest/platforms"
 cp platforms/{system-registry,diagnostics-panel,notices-panel,first-load-notice}.mjs "$dest/platforms/"
 node --input-type=module - "$dest" <<'JS'

@@ -956,6 +956,7 @@ view = |model| {
         }
     rows = List.map(RocList.indices(12), |y| Str.join_with(List.map(RocList.indices(20), |x| glyph(model, x.to_i64_wrap(), y.to_i64_wrap())), ""))
     legend = "@ you  o bullet  c chaser (50)  s spinner (100, 2 hits)  S spawner (250, 3 hits)  H hostage (500)  + door"
+    controls_legend = "Controls: move <dir>, fire <dir>, stop, pause, resume, hint, reset, help"
     fire_label = if model.fire == "stop" { "holding fire" } else { dir_word(model.fire) }
     sticks = "Move: ${dir_word(model.move)}  Fire: ${fire_label}  Shield: ${model.invuln.to_str()} ticks  Grade so far: ${grade(model)}"
     notice_line = if model.notice == "" { "" } else { "Notice: ${model.notice}" }
@@ -963,7 +964,7 @@ view = |model| {
     danger_line = if danger_text == "" { "DANGER: none right now - watch the + doors." } else { "DANGER: ${danger_text}" }
     score_line = "SCORE: ${model.score.to_str()}  grade ${grade(model)}  x${model.mult.to_str()}  lives ${model.lives.to_str()}  kills ${model.kills.to_str()}  rescued ${model.rescued.to_str()}  lost ${model.lost.to_str()}  hints ${model.hints.to_str()}/${hint_cap.to_str()}  hint debt ${model.hint_debt.to_str()}"
     extra = List.keep_if([notice_line, feedback(model)], |line| line != "")
-    Str.join_with(List.concat(List.concat(List.concat([header, goal, danger_line, score_line], rows), List.concat([legend, sticks, status(model)], extra)), buttons(model)), "\n")
+    Str.join_with(List.concat(List.concat(List.concat([header, goal, danger_line, score_line], rows), List.concat([legend, controls_legend, sticks, status(model)], extra)), buttons(model)), "\n")
 }
 
 layout : Model, U64, U64 -> Str

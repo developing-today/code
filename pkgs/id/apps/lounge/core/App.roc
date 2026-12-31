@@ -1,3 +1,4 @@
+import primitives.Primitives
 import lib.RocJson
 import lib.RocCap
 import lib.Line
@@ -2214,4 +2215,15 @@ expect {
     and !update(active, 1, "export md extra").ok
     and !update(active, 1, "preset defaults extra").ok
     and !update(active, 1, "history clear extra").ok
+}
+
+# --- Shared Primitives integration ------------------------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("lounge", "room", id)
+
+expect {
+    u = canonical_item_uri("main")
+    u == "id.lounge/v1:room:main"
+        and Primitives.normalize_slug_or("lounge item", "fallback") == "lounge-item"
 }

@@ -80,6 +80,11 @@ public final class LaunchGraphTest {
             assertTrue(has(chess, "Discuss", graph.room("chess")));
             assertTrue(has(copy, "Discuss", graph.room("app-copy")));
         }
+        JSONObject webHost = app("web-wasm", "id").put("kind", "platform").put("title", "Web Runtime");
+        JSONObject webApp = app("notes", "id").put("platforms", new JSONArray().put("roc-web-wasm").put("roc-ssh"));
+        LaunchGraph webGraph = new LaunchGraph(new JSONArray().put(webHost).put(webApp));
+        assertTrue(has(webGraph.nodes.get("listing:notes"), "Supports", webGraph.nodes.get("listing:web-wasm")));
+        assertEquals("SSH", webGraph.nodes.get("target:roc-ssh").title);
     }
 
     @Test public void searchIsLocalAndValidatedRoomSelectionMatchesWeb() throws Exception {

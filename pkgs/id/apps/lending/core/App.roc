@@ -1,3 +1,4 @@
+import primitives.Primitives
 import lib.Line
 import lib.RocJson
 import lib.Ui
@@ -1398,4 +1399,15 @@ expect {
     and update_line(init(0), "[Glance]").preview
     and Str.contains(update_line(init(0), "[Reset]").message, "NOTICE: sample desk reset")
     and !available(update_line(init(0), "[Example]"), "DRILL-01")
+}
+
+# --- Shared Primitives integration ------------------------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("lending", "loan", id)
+
+expect {
+    u = canonical_item_uri("l-1")
+    u == "id.lending/v1:loan:l-1"
+        and Primitives.normalize_slug_or("lending item", "fallback") == "lending-item"
 }

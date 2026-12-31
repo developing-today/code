@@ -15,8 +15,8 @@ use id_caps::world_caps::{
 
 #[test]
 fn production_catalog_counts_kinds_ceilings_and_platform_module_slice() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 90);
-    assert_eq!(CATALOG.len(), 90);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 101);
+    assert_eq!(CATALOG.len(), 101);
 
     let mut request_count = 0usize;
     let mut subscription_count = 0usize;
@@ -45,13 +45,13 @@ fn production_catalog_counts_kinds_ceilings_and_platform_module_slice() {
         }
     }
 
-    assert_eq!(request_count, 71);
-    assert_eq!(subscription_count, 5);
+    assert_eq!(request_count, 76);
+    assert_eq!(subscription_count, 11);
     assert_eq!(event_count, 1);
     assert_eq!(platform_module_count, 13);
-    assert_eq!(request_count + subscription_count + event_count, 77);
+    assert_eq!(request_count + subscription_count + event_count, 88);
     assert_eq!(included_count, 36);
-    assert_eq!(excluded_count, 54);
+    assert_eq!(excluded_count, 65);
 
     // Section 4: the 13 PlatformModule entries occupy slice indices 28..=40
     // strictly between `speech.synthesize` (27) and `layout.self` (41).
@@ -109,7 +109,11 @@ fn production_catalog_required_scopes_subscriptions_events_and_sensor_classes() 
             }
             RequiredScope::ChatRead => {
                 chat_read_count += 1;
-                assert_eq!(entry.name, "chat.history");
+                assert!(
+                    matches!(entry.name, "chat.history" | "chat"),
+                    "unexpected ChatRead entry: {}",
+                    entry.name
+                );
                 assert_eq!(entry.class, cap_class::CLASS_CHAT_READ);
             }
         }
@@ -146,9 +150,9 @@ fn production_catalog_required_scopes_subscriptions_events_and_sensor_classes() 
         }
     }
 
-    assert_eq!(join_count, 88);
+    assert_eq!(join_count, 98);
     assert_eq!(chat_count, 1);
-    assert_eq!(chat_read_count, 1);
+    assert_eq!(chat_read_count, 2);
     assert_eq!(
         sensor_names,
         vec![
@@ -167,6 +171,12 @@ fn production_catalog_required_scopes_subscriptions_events_and_sensor_classes() 
             "loc.watch",
             "speech.capture",
             "ipc.subscribe",
+            "boards",
+            "chat",
+            "feed",
+            "issues",
+            "media",
+            "notes",
         ]
     );
     assert_eq!(event_names, vec!["form.result"]);
@@ -254,15 +264,15 @@ fn client_catalog_manifests_namespace_bounds_schemas_and_assembly() {
     for (idx, prod) in PRODUCTION_CATALOG_ENTRIES.iter().enumerate() {
         assert_eq!(CATALOG_ENTRIES[idx].name, prod.name);
     }
-    assert_eq!(CATALOG_ENTRIES[90].name, CLIENT_FILE_READ_NAME);
-    assert_eq!(CATALOG_ENTRIES[91].name, CLIENT_NOTIFY_NAME);
+    assert_eq!(CATALOG_ENTRIES[101].name, CLIENT_FILE_READ_NAME);
+    assert_eq!(CATALOG_ENTRIES[102].name, CLIENT_NOTIFY_NAME);
 
     #[cfg(not(feature = "test-provider"))]
-    assert_eq!(CATALOG_ENTRIES.len(), 92);
+    assert_eq!(CATALOG_ENTRIES.len(), 103);
 
     #[cfg(feature = "test-provider")]
     {
         assert_eq!(CATALOG_ENTRIES.len(), 93);
-        assert_eq!(CATALOG_ENTRIES[92].name, id_caps::world_caps::TEST_PROVIDER_NAME);
+        assert_eq!(CATALOG_ENTRIES[103].name, id_caps::world_caps::TEST_PROVIDER_NAME);
     }
 }

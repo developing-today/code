@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {art,seatedActor} from './art.mjs'
-import {floor} from './floor.mjs'
+import {floor,pitches} from './floor.mjs'
 import {avatarRadiusPx,canSitFrom,createTapWalk,gap,movement,near,RUN_SPEED,SOCCER_GATE_SPEED_FACTOR,SPRINT_HOLD_SEC,SPRINT_SPEED} from './play.mjs'
 import {bindPointerControl,computeStick,createKeyOwners,gatherNearby,isButtonLike,isEditableElement,screenToWorld} from './main.mjs'
 
@@ -731,4 +731,41 @@ test('backroom SW corner has no stray chairs, chess/CRT facing-n seats restore c
   assert.ok(horiz&&vert,'expected both backroom L-counter shelves')
   assert.ok(vert.y+vert.h/2<=horiz.y-horiz.h/2,'L-counter shelves must not overlap in Y')
 })
+
+test('F1 soccer goal collision oracle • all 6 nets block back and side panels while leaving front mouth open',()=>{
+  const nets=objects.filter(o=>o.kind==='net')
+  assert.equal(nets.length,pitches.length*2)
+  const stepToward=(startX,startY,dx,dy,net)=>{
+    const d=driver(startX,startY,[net])
+    d.step(60,{x:dx,y:dy})
+    return d.p
+  }
+  for(const net of nets){
+    const field=pitches.find(f=>Math.abs(net.x-f.x)<=f.w/2+55&&Math.abs(net.y-f.y)<=f.h/2+55)
+    assert.ok(field,`expected matching pitch for net at (${net.x},${net.y})`)
+    const dir=Math.sign(net.x-field.x) // -1 for west goal, +1 for east goal
+    const backX=net.x+dir*net.w/2
+    const mouthX=net.x-dir*net.w/2
+
+    // 1. Cannot walk through the back panel from outside the goal toward the pitch.
+    const fromBack=stepToward(backX+dir*30,net.y,-dir,0,net)
+    assert.ok((fromBack.x-backX)*dir>0,`must be blocked by back panel of net at (${net.x},${net.y}), got x=${fromBack.x}, backX=${backX}`)
+
+    // 2. Cannot walk through the top side panel from north toward center.
+    const topY=net.y-net.h/2
+    const fromTop=stepToward(net.x,topY-30,0,1,net)
+    assert.ok(fromTop.y<topY,`must be blocked by top side panel of net at (${net.x},${net.y}), got y=${fromTop.y}, topY=${topY}`)
+
+    // 3. Cannot walk through the bottom side panel from south toward center.
+    const botY=net.y+net.h/2
+    const fromBot=stepToward(net.x,botY+30,0,-1,net)
+    assert.ok(fromBot.y>botY,`must be blocked by bottom side panel of net at (${net.x},${net.y}), got y=${fromBot.y}, botY=${botY}`)
+
+    // 4. CAN enter through the open front mouth from the pitch (stopped inside by the back panel).
+    const fromMouth=stepToward(mouthX-dir*25,net.y,dir,0,net)
+    assert.ok((fromMouth.x-mouthX)*dir>0,`must be able to enter open mouth of net at (${net.x},${net.y}), got x=${fromMouth.x}, mouthX=${mouthX}`)
+    assert.ok((fromMouth.x-backX)*dir<0,`must be stopped inside by back panel of net at (${net.x},${net.y}), got x=${fromMouth.x}, backX=${backX}`)
+  }
+})
+
 

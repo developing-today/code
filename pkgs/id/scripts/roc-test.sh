@@ -218,6 +218,15 @@ roc test packages/id-economy/tests/package.roc
 roc test packages/id-replay-overlay/tests/package.roc
 roc test packages/id-scene/tests/package.roc
 roc test packages/id-sim-sdk/tests/package.roc
+echo "=== Shared app primitives, transclusion, and domain API consumers ==="
+roc test packages/id-app-primitives/tests/package.roc
+roc test packages/id-transclude/tests/package.roc
+roc test packages/id-qotd-api/tests/package.roc
+roc test packages/id-vault-api/tests/package.roc
+roc test packages/id-issue-board-api/tests/package.roc
+roc test packages/id-workspace-pages-api/tests/package.roc
+roc test packages/id-social-api/tests/package.roc
+roc test packages/id-productivity-api/tests/package.roc
 flush_roc_queue
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py

@@ -1,3 +1,5 @@
+import primitives.Primitives
+import transclude.Transclude
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -265,6 +267,8 @@ stdio_update = |model, raw| {
         } else {
             { ..model, steps: model.steps + 1, last_msg: "ERROR: invalid_viewer use 1 to 99" }
         }
+    } else if cmd.command == "reset" or cmd.command == "clear" {
+        { ..init(0), me: model.me, last_msg: "OK reset" }
     } else {
         update(model, model.me, raw)
     }
@@ -1870,4 +1874,18 @@ expect {
     and play(init(2), 1, ["play"]).challenge.variant == 2
     and restore(snapshot(seeded)).seed == 1
     and restore(snapshot(seeded)).challenge == seeded.challenge
+}
+
+# --- Shared Primitives & Transclude integration -----------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("whiteboard", "board", id)
+
+expect {
+    u = canonical_item_uri("b-1")
+    u == "id.whiteboard/v1:board:b-1"
+        and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
+        and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
+        and stdio_update(init(0), "reset").last_msg == "OK reset"
+        and stdio_update(init(0), "clear").last_msg == "OK reset"
 }

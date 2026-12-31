@@ -976,7 +976,8 @@ view = |m| {
     status_b = "Mushrooms ${mushrooms(m).to_str()}  Goals ${goals_done(m).to_str()}/4  Hints ${hints_left.to_str()}  HintDebt ${(m.carried_hints * hint_cost).to_str()}${combo_s}${queued}"
     status = "${status_a}  ${status_b}"
     body = if help_open(m) { "${board(m)}\n${help_overlay}" } else { board(m) }
-    "CENTIPEDE TRAIL  ${mode_tag}  SCORE: ${m.score.to_str()} pts  GRADE: ${grade(m)}\n${goal_line(m)}\n${body}\n${status}\n${notice(m)}\n${danger_line(m)}\n${buttons(m)}"
+    controls_line = "Controls: w/a/s/d move, x fire, p pause, v diff, c campaign, ? help"
+    "CENTIPEDE TRAIL  ${mode_tag}  SCORE: ${m.score.to_str()} pts  GRADE: ${grade(m)}\n${goal_line(m)}\n${body}\n${status}\n${notice(m)}\n${danger_line(m)}\n${buttons(m)}\n${controls_line}"
 }
 
 layout : Model, U64, U64 -> Str

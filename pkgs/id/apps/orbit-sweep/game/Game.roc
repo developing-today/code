@@ -17,7 +17,7 @@ Model : {
     seed : U64, difficulty : U64, lane : U64, hull : U64, energy : U64,
     field : U64, stars : U64, streak : U64, points : U64,
     turns : U64, phase : Str, path : Str, notice : Str, help : Bool,
-    hints : U64, pilots : U64, debt : U64,
+    hints : U64, pilots : U64, debt : U64, paused : Bool,
 }
 
 
@@ -43,7 +43,7 @@ layout = |m, _width, _height| view(m)
 wants : Model -> Str
 wants = |m| {
     ms = if m.difficulty == 1 { 720 } else if m.difficulty == 3 { 420 } else { 540 }
-    RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress", ms)
+    RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress" and !m.paused, ms)
 }
 
 level : Model -> Str
@@ -168,7 +168,7 @@ update = |m, _pid, raw|
     if Str.starts_with(raw, "{") { button(m, raw) }
     else if RocCap.is_beat(raw) and raw != "tick" {
         # Host clock: idle beats only once the sweep is under way.
-        if m.turns > 0 and m.phase == "in_progress" { step(m, "w") } else { m }
+        if m.turns > 0 and m.phase == "in_progress" and !m.paused { step(m, "w") } else { m }
     }
     else {
         key = if raw == " " { "hold" } else { normalize(raw) }
@@ -176,6 +176,20 @@ update = |m, _pid, raw|
             { ..m, notice: "ERROR: empty command - try a word from the Buttons row." }
         } else if is_reset(key) { reset_model(m) }
         else if is_next(key) { next_model(m) }
+        else if key == "pause" {
+            if m.phase != "in_progress" {
+                { ..m, notice: "ERROR: sweep over - nothing to pause." }
+            } else {
+                next_p = !m.paused
+                { ..m, paused: next_p, notice: if next_p { "NOTICE: paused - send resume or pause to continue." } else { "NOTICE: resumed." } }
+            }
+        } else if key == "resume" {
+            if m.phase != "in_progress" {
+                { ..m, notice: "ERROR: sweep over - nothing to resume." }
+            } else {
+                { ..m, paused: Bool.False, notice: "NOTICE: resumed." }
+            }
+        }
         else if is_help(key) {
             { ..m, help: !m.help, notice: if m.help { "NOTICE: help hidden." } else { "NOTICE: help shown below the Buttons row." } }
         }
@@ -196,9 +210,11 @@ update = |m, _pid, raw|
         else {
             move = move_key(key)
             if move == "" {
-                { ..m, notice: "ERROR: unknown command - try left/right/hold/pulse/pilot/level or hint/next/reset/help." }
+                { ..m, notice: "ERROR: unknown command - try left/right/hold/pulse/pilot/level or hint/next/reset/pause/help." }
             } else if m.phase != "in_progress" {
                 { ..m, notice: "ERROR: sweep over - [next] for another sweep, [reset] to retry a loss." }
+            } else if m.paused {
+                { ..m, notice: "ERROR: game is paused - send resume or pause first." }
             } else if move == "b" and m.pilots >= 6 {
                 { ..m, notice: "ERROR: pilot exhausted (6/6 used, -20 each) - fly it yourself." }
             } else {
@@ -340,7 +356,7 @@ init : U64 -> Model
 init = |seed| {
     seed: seed % 16, difficulty: 2, lane: 3, hull: 3, energy: 2,
     field: 0, stars: 0, streak: 0, points: 0, turns: 0, phase: "in_progress", path: "",
-    notice: "", help: Bool.False, hints: 0, pilots: 0, debt: 0,
+    notice: "", help: Bool.False, hints: 0, pilots: 0, debt: 0, paused: Bool.False,
 }
 
 # The beacon swings from port to starboard. Seed bits reverse the
@@ -507,7 +523,8 @@ view = |m| {
     help_text = if m.help {
         "\nHow to play:\n- Steer A/D (left/right) one column, W (hold/tick) stays, X (pulse) shields two rows.\n- B (pilot, max 6, -20 each) makes one debris-safe move toward the next star; hint (max 3, -15) only suggests it.\n- Stars land every 3rd beat; debris (!) costs 1 hull and breaks your streak.\n- level (V) cycles Easy/Normal/Hard before your first move.\n- next: harder after a win, easier after a loss, -50 debt to skip mid-sweep. reset retries this seed/level at -25 debt; assists stay spent until a finished sweep.\n- Type the Buttons words verbatim (any case) or tap them. Score: 100/star plus streak and win bonuses, less assists/debt. Grade S-F at the end."
     } else { "" }
-    "ORBIT SWEEP  ${level(m)}  Seed ${m.seed.to_str()}  Score ${score(m).to_str()} pts  Grade ${grade(m)}\nGOAL: catch 8 stars (*) by beat 36. DANGER: debris (!) costs 1 hull - 3 hits, or beat 36 with under 8 stars, loses.\n${board}\nStars ${m.stars.to_str()}/8  Streak ${m.streak.to_str()}  Beat ${m.turns.to_str()}/36  Time left ${(36 - m.turns).to_str()}\nHull ${m.hull.to_str()}/3  Pulses ${m.energy.to_str()}  Shield ${shield}  Hints ${m.hints.to_str()}/3 (-15)  Pilot ${m.pilots.to_str()}/6 (-20)  Debt ${m.debt.to_str()}\n${status}\nKeys: A/D steer, W hold, X pulse, B pilot, V level, H hint, N next, R reset, ? help - or type the Buttons words\n${buttons_row(m)}${help_text}"
+    legend = "Controls: A/D steer, W hold, X pulse, B pilot, V level, H hint, N next, R reset, pause/resume, ? help - or type the Buttons words"
+    "ORBIT SWEEP  ${level(m)}  Seed ${m.seed.to_str()}  Score ${score(m).to_str()} pts  Grade ${grade(m)}\nGOAL: catch 8 stars (*) by beat 36. DANGER: debris (!) costs 1 hull - 3 hits, or beat 36 with under 8 stars, loses.\n${board}\nStars ${m.stars.to_str()}/8  Streak ${m.streak.to_str()}  Beat ${m.turns.to_str()}/36  Time left ${(36 - m.turns).to_str()}\nHull ${m.hull.to_str()}/3  Pulses ${m.energy.to_str()}  Shield ${shield}  Hints ${m.hints.to_str()}/3 (-15)  Pilot ${m.pilots.to_str()}/6 (-20)  Debt ${m.debt.to_str()}\n${status}\n${legend}\n${buttons_row(m)}${help_text}"
 }
 
 # Oracle: the eight catches are worth 800 plus 5 * (0 + ... + 7).
@@ -683,3 +700,19 @@ expect restore("OS2002940000") == init(0) and restore("OS2002000010aaaaaaaaaaaaa
 expect restore("OS201200103") == init(0)
 
 expect update(init(0), 1, " ") == play(init(0), "w")
+
+# Pause freezes host beat and unsubscribes wants; resume continues.
+expect {
+    live = play(init(0), "a")
+    paused = update(live, 1, "pause")
+    blocked = update(paused, 1, "d")
+    resumed = update(paused, 1, "resume")
+    paused.paused
+        and blocked.turns == live.turns
+        and update(paused, 0, "time.tick") == paused
+        and update(paused, 0, "tick").turns == live.turns
+        and wants(paused) == "{}"
+        and !resumed.paused
+        and update(resumed, 0, "time.tick").turns == live.turns + 1
+        and Str.contains(view(live), "Controls:")
+}

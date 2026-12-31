@@ -36,6 +36,7 @@ Model : {
     undos : U64,
     debt : U64,
     attempts : U64,
+    paused : Bool,
 }
 
 # Level 1 keeps the original 4-segment, one-fork rail.
@@ -108,6 +109,7 @@ start_level = |level, seed| {
     undos: 0,
     debt: 0,
     attempts: 0,
+    paused: Bool.False,
 }
 
 # Reset/retry/next preserve the setup (seed) and the running debt, so a
@@ -220,14 +222,32 @@ update = |model, _pid, raw_event| {
         }
     } else if event == "undo" or event == "u" {
         undo(model)
-    } else if event == "switch" or event == "p" or event == "flip" or event == "toggle" or event == "polarity" {
+    } else if event == "pause" {
         if model.phase == "riding" {
+            next_paused = !model.paused
+            msg = if next_paused { "Paused - send resume or pause to continue." } else { "Resumed." }
+            { ..model, paused: next_paused, last: msg, show_help: Bool.False, show_hint: Bool.False }
+        } else {
+            notice(model, "Run is over - nothing to pause.")
+        }
+    } else if event == "resume" {
+        if model.phase == "riding" {
+            { ..model, paused: Bool.False, last: "Resumed.", show_help: Bool.False, show_hint: Bool.False }
+        } else {
+            notice(model, "Run is over - reset to ride again.")
+        }
+    } else if event == "switch" or event == "p" or event == "flip" or event == "toggle" or event == "polarity" {
+        if model.paused {
+            notice(model, "Paused - send resume or pause to continue.")
+        } else if model.phase == "riding" {
             switch_polarity(model)
         } else {
             notice(model, "Polarity is locked - the run is over. Reset to ride again.")
         }
     } else if event == "step" or event == "x" or event == "enter" or event == "space" or event == "advance" or event == "forward" or event == "go" {
-        if model.phase == "riding" {
+        if model.paused {
+            notice(model, "Paused - send resume or pause to continue.")
+        } else if model.phase == "riding" {
             advance_rail(model)
         } else {
             notice(model, "The train has stopped - the run is over. Reset to ride again.")
@@ -318,6 +338,7 @@ undo = |model|
                     undos: model.undos + 1,
                     debt: model.debt + 25,
                     attempts: model.attempts,
+                    paused: model.paused,
                 }
             }
             Err(_) => notice(model, "Nothing to undo yet - switch or step first.")
@@ -594,7 +615,7 @@ restore = |saved| {
                 else if position >= track_len(level) { "finished" }
                 else { "riding" }
             streak = if suffixed { saved_streak } else if bonus == forks_seen { bonus } else { 0 }
-            { level, position, polarity, route, bonus, phase, hull, streak, last: "", history: [], show_help: Bool.False, show_hint: Bool.False, seed, hints, undos, debt: if debt > 10000 { 10000 } else { debt }, attempts: if attempts > 999 { 999 } else { attempts } }
+            { level, position, polarity, route, bonus, phase, hull, streak, last: "", history: [], show_help: Bool.False, show_hint: Bool.False, seed, hints, undos, debt: if debt > 10000 { 10000 } else { debt }, attempts: if attempts > 999 { 999 } else { attempts }, paused: Bool.False }
         } else {
             init(0)
         }
@@ -781,3 +802,17 @@ expect streak_state.bonus == 1 and streak_state.streak == 1 and restore(snapshot
 campaign_win = restore("CC2:9:2009")
 expect campaign_win.phase == "finished" and grade(campaign_win) == "S" and Str.contains(view(campaign_win), "campaign complete") and update(campaign_win, 1, "next").level == 9 and Str.contains(view(campaign_win), "Buttons: [reset] [help]")
 expect Str.contains(records(expect_solution), "\"grade\":\"S\"") and Str.contains(records(level2_win), "\"bonus\":true")
+
+# Pause/resume freezes switch and step while keeping p bound to polarity switch.
+expect {
+    paused = update(init(0), 1, "pause")
+    blocked_step = update(paused, 1, "step")
+    blocked_switch = update(paused, 1, "p")
+    resumed = update(paused, 1, "resume")
+    paused.paused
+        and blocked_step.position == 0
+        and blocked_switch.polarity == 0
+        and update(paused, 1, "time.tick") == paused
+        and !resumed.paused
+        and update(resumed, 1, "step").position == 1
+}

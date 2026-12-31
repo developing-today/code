@@ -134,34 +134,56 @@ neighbours = |c| {
     List.concat(List.concat(right, down), List.concat(left, up))
 }
 
-## Which cells are reachable from start through cells that pass ok.
-reach : U64, (U64 -> Bool) -> List(Bool)
-reach = |start, ok| flood([start], RocList.replace_at(List.repeat(Bool.False, cell_count), start, Bool.True), ok)
+cell_bits : List(U64)
+cell_bits = List.map(all_cells, |c| U64.shl_wrap(1, c.to_u8_wrap()))
 
-flood : List(U64), List(Bool), (U64 -> Bool) -> List(Bool)
-flood = |frontier, seen, ok| {
-    if list_empty(frontier) {
-        seen
+cell_bit : U64 -> U64
+cell_bit = |c| List.get(cell_bits, c) ?? 0
+
+## Which cells are reachable from start through cells that pass ok, as a
+## 49-bit U64 mask plus the count of reached cells.
+reach_mask : U64, (U64 -> Bool) -> { mask : U64, count : U64 }
+reach_mask = |start, ok| flood_mask([start], cell_bit(start), 1, ok)
+
+try_step : U64, { mask : U64, count : U64, next : List(U64) }, (U64 -> Bool) -> { mask : U64, count : U64, next : List(U64) }
+try_step = |n, acc, ok| {
+    b = cell_bit(n)
+    if U64.bitwise_and(acc.mask, b) == 0 and ok(n) {
+        { mask: U64.bitwise_or(acc.mask, b), count: acc.count + 1, next: List.append(acc.next, n) }
     } else {
-        out = List.fold(frontier, { seen: seen, next: [] }, |acc, c|
-            List.fold(neighbours(c), acc, |a, n| {
-                fresh = ok(n) and !(List.get(a.seen, n) ?? Bool.True)
-                if fresh { { seen: RocList.replace_at(a.seen, n, Bool.True), next: List.append(a.next, n) } } else { a }
-            }))
-        flood(out.next, out.seen, ok)
+        acc
+    }
+}
+
+flood_mask : List(U64), U64, U64, (U64 -> Bool) -> { mask : U64, count : U64 }
+flood_mask = |frontier, seen, count, ok| {
+    if list_empty(frontier) {
+        { mask: seen, count }
+    } else {
+        out = List.fold(frontier, { mask: seen, count, next: [] }, |acc, c| {
+            x = c % side
+            y = c / side
+            a1 = if x + 1 < side { try_step(c + 1, acc, ok) } else { acc }
+            a2 = if y + 1 < side { try_step(c + side, a1, ok) } else { a1 }
+            a3 = if x > 0 { try_step(c - 1, a2, ok) } else { a2 }
+            if y > 0 { try_step(c - side, a3, ok) } else { a3 }
+        })
+        flood_mask(out.next, out.mask, out.count, ok)
     }
 }
 
 ## How many separate pieces the cells passing ok form.
 parts : (U64 -> Bool) -> U64
 parts = |ok| {
-    out = List.fold(all_cells, { seen: List.repeat(Bool.False, cell_count), count: 0 }, |acc, c|
-        if ok(c) and !(List.get(acc.seen, c) ?? Bool.True) {
-            piece = reach(c, ok)
-            { seen: List.map_with_index(acc.seen, |s, i| s or (List.get(piece, i) ?? Bool.False)), count: acc.count + 1 }
+    out = List.fold(all_cells, { seen: 0, count: 0 }, |acc, c| {
+        b = cell_bit(c)
+        if U64.bitwise_and(acc.seen, b) == 0 and ok(c) {
+            piece = reach_mask(c, ok)
+            { seen: U64.bitwise_or(acc.seen, piece.mask), count: acc.count + 1 }
         } else {
             acc
-        })
+        }
+    })
     out.count
 }
 
@@ -185,16 +207,17 @@ shuffle_from = |items, i, r| {
 
 at = |items, index| List.get(items, index) ?? 0
 
-## Leading cells of a walk that pass, stopping at the first that does not.
-walk : List(U64), (U64 -> Bool) -> U64
-walk = |cells, pass| {
-    out = List.fold(cells, { n: 0, open: Bool.True }, |acc, k| {
-        more = { n: acc.n + 1, open: Bool.True }
-        stop = { n: acc.n, open: Bool.False }
-        if acc.open and pass(k) { more } else { stop }
-    })
-    out.n
-}
+walk_right : U64, U64, (U64 -> Bool), U64 -> U64
+walk_right = |k, rem, pass, n| if rem == 0 or !pass(k) { n } else if rem == 1 { n + 1 } else { walk_right(k + 1, rem - 1, pass, n + 1) }
+
+walk_left : U64, U64, (U64 -> Bool), U64 -> U64
+walk_left = |k, rem, pass, n| if rem == 0 or !pass(k) { n } else if rem == 1 { n + 1 } else { walk_left(k - 1, rem - 1, pass, n + 1) }
+
+walk_down : U64, U64, (U64 -> Bool), U64 -> U64
+walk_down = |k, rem, pass, n| if rem == 0 or !pass(k) { n } else if rem == 1 { n + 1 } else { walk_down(k + side, rem - 1, pass, n + 1) }
+
+walk_up : U64, U64, (U64 -> Bool), U64 -> U64
+walk_up = |k, rem, pass, n| if rem == 0 or !pass(k) { n } else if rem == 1 { n + 1 } else { walk_up(k - side, rem - 1, pass, n + 1) }
 
 ## Cells seen from c along its row and column, c itself included, walking
 ## outward while pass holds.
@@ -202,11 +225,11 @@ sight : U64, (U64 -> Bool) -> U64
 sight = |c, pass| {
     x = c % side
     y = c / side
-    right = List.map(count_to(side - 1 - x), |i| c + i + 1)
-    down = List.map(count_to(side - 1 - y), |i| c + (i + 1) * side)
-    left = List.map(count_to(x), |i| c - i - 1)
-    up = List.map(count_to(y), |i| c - (i + 1) * side)
-    1 + walk(right, pass) + walk(down, pass) + walk(left, pass) + walk(up, pass)
+    1 +
+        walk_right(c + 1, side - 1 - x, pass, 0) +
+        walk_down(c + side, side - 1 - y, pass, 0) +
+        (if x > 0 { walk_left(c - 1, x, pass, 0) } else { 0 }) +
+        (if y > 0 { walk_up(c - side, y, pass, 0) } else { 0 })
 }
 
 ## What every white cell of a shading sees, and 0 for shaded cells.
@@ -226,8 +249,12 @@ clue_fits = |state, k, clues| {
         Bool.True
     } else {
         high = sight(k, |j| (List.get(state, j) ?? 0) != 1)
-        low = sight(k, |j| (List.get(state, j) ?? 0) == 2)
-        low <= want and high >= want
+        if high < want {
+            Bool.False
+        } else {
+            low = sight(k, |j| (List.get(state, j) ?? 0) == 2)
+            low <= want
+        }
     }
 }
 
@@ -245,7 +272,7 @@ fits = |state, c, clues| {
         } else {
             open = |k| (List.get(state, k) ?? 0) != 1
             total = List.count_if(state, |v| v != 1)
-            List.count_if(reach(first_open(state, 0), open), |b| b) == total
+            reach_mask(first_open(state, 0), open).count == total
         }
     } else {
         Bool.True

@@ -645,10 +645,11 @@ side_strip = |board, model| {
     s11 = Screen.put_text(s10, 31, 12, "[m] mode", plain)
     s12 = Screen.put_text(s11, 31, 13, "[c] pilot", plain)
     s13 = Screen.put_text(s12, 31, 14, "[v] theme", plain)
-    s14 = Screen.put_text(s13, 31, 16, "HINT", plain)
-    s15 = Screen.put_text(s14, 31, 17, "thread |", plain)
-    s16 = Screen.put_text(s15, 31, 18, "dodge o/*", plain)
-    Screen.put_text(s16, 31, 19, "hit goal", plain)
+    s14 = Screen.put_text(s13, 31, 15, "Controls:", plain)
+    s15 = Screen.put_text(s14, 31, 16, "HINT", plain)
+    s16 = Screen.put_text(s15, 31, 17, "thread |", plain)
+    s17 = Screen.put_text(s16, 31, 18, "dodge o/*", plain)
+    Screen.put_text(s17, 31, 19, "hit goal", plain)
 }
 
 crew_panel : Screen, Model, U64, U64 -> Screen

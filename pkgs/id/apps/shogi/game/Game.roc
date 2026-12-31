@@ -24,8 +24,9 @@ import lib.RocList
 ##   never a pawn drop that gives immediate checkmate (uchifuzume).
 ## - No move may leave your own king in check. A side with no legal move
 ##   loses (checkmate when in check). A position repeated for the fourth
-##   time is a draw (sennichite); the special rule that a perpetual checker
-##   loses instead is not implemented. A player may also resign.
+##   time is a draw (sennichite), except that a side giving continuous
+##   check across the repetition loses (perpetual check). A player may
+##   also resign.
 ##
 ## Squares use USI coordinates: files 9 to 1 from left to right as sente
 ## sees the board, ranks a to i from top to bottom. Moves are typed in USI
@@ -61,6 +62,7 @@ Model : {
     pos : Pos,
     history : List(Str),
     keys : List(Str),
+    checks : List(Bool),
     status : Str,
     winner : U64,
     selected : U64,
@@ -513,6 +515,7 @@ init_at = |seed, level, cpu, wins, losses, draws| {
         pos,
         history: [],
         keys: [position_key(pos)],
+        checks: [in_check(pos, pos.turn)],
         status: "play",
         winner: 0,
         selected: no_selection,
@@ -797,22 +800,70 @@ play_text = |model, text| {
     }
 }
 
-## Play a legal move and settle the result: no legal reply loses, and the
-## fourth time a position appears is a draw.
+first_index : List(Str), Str, U64 -> U64
+first_index = |items, target, i| {
+    if i >= List.len(items) or (List.get(items, i) ?? "") == target { i } else { first_index(items, target, i + 1) }
+}
+
+all_checked_parity : List(Bool), U64, U64, U64 -> Bool
+all_checked_parity = |checks, j, last_idx, rem| {
+    if j > last_idx {
+        Bool.True
+    } else if (last_idx - j) % 2 == rem and !(List.get(checks, j) ?? Bool.False) {
+        Bool.False
+    } else {
+        all_checked_parity(checks, j + 1, last_idx, rem)
+    }
+}
+
+## Returns the side (1 or 2) that gave continuous check across the repetition
+## span, or 0 for a normal sennichite draw.
+perpetual_checker : List(Str), List(Bool), Str, U64 -> U64
+perpetual_checker = |keys, checks, key, mover| {
+    start_idx = first_index(keys, key, 0)
+    last_idx = List.len(keys) - 1
+    if last_idx <= start_idx + 1 {
+        0
+    } else {
+        mover_checks = all_checked_parity(checks, start_idx + 1, last_idx, 0)
+        other_checks = all_checked_parity(checks, start_idx + 1, last_idx, 1)
+        if mover_checks and !other_checks {
+            mover
+        } else if other_checks and !mover_checks {
+            other(mover)
+        } else {
+            0
+        }
+    }
+}
+
+## Play a legal move and settle the result: no legal reply loses, the fourth
+## time a position appears is a draw unless one side gave perpetual check
+## (which loses).
 commit : Model, Move -> Model
 commit = |model, m| {
     pos = apply_move(model.pos, m)
     key = position_key(pos)
     keys = List.append(model.keys, key)
+    checks = List.append(model.checks, in_check(pos, pos.turn))
     seen = List.len(List.keep_if(keys, |k| k == key))
     stuck = List.is_empty(legal_moves(pos))
-    status = if stuck { "checkmate" } else if seen >= 4 { "repetition" } else { "play" }
-    winner = if stuck { model.pos.turn } else { 0 }
+    checker = if !stuck and seen >= 4 { perpetual_checker(keys, checks, key, model.pos.turn) } else { 0 }
+    status =
+        if stuck { "checkmate" }
+        else if seen >= 4 and checker != 0 { "perpetual_check" }
+        else if seen >= 4 { "repetition" }
+        else { "play" }
+    winner =
+        if stuck { model.pos.turn }
+        else if seen >= 4 and checker != 0 { other(checker) }
+        else { 0 }
     {
         ..model,
         pos,
         history: List.append(model.history, usi(m)),
         keys,
+        checks,
         status,
         winner,
         selected: no_selection,
@@ -916,6 +967,8 @@ status_line = |model| {
         if in_check(model.pos, s) { "CHECKMATE: ${side_name(model.winner)} wins" } else { "NO LEGAL MOVE: ${side_name(model.winner)} wins" }
     } else if model.status == "resigned" {
         "${side_name(other(model.winner))} resigned: ${side_name(model.winner)} wins"
+    } else if model.status == "perpetual_check" {
+        "PERPETUAL CHECK: ${side_name(other(model.winner))} loses, ${side_name(model.winner)} wins"
     } else if model.status == "repetition" {
         "DRAW by fourfold repetition"
     } else {
@@ -1152,7 +1205,7 @@ play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 at_position : List(Str), List(U64) -> Model
 at_position = |rows, sente_hand| {
     pos = { board: board_from_rows(rows), hands: List.concat(sente_hand, List.repeat(0, 7)), turn: 1 }
-    { ..init(0), pos, keys: [position_key(pos)] }
+    { ..init(0), pos, keys: [position_key(pos)], checks: [in_check(pos, pos.turn)] }
 }
 
 listed : List(Str), Str -> Bool
@@ -1255,6 +1308,31 @@ expect {
     eleven = play(init(0), List.drop_last(List.concat(List.concat(shuffle, shuffle), shuffle), 1))
     twelve = update(eleven, 0, "9b8b")
     eleven.status == "play" and twelve.status == "repetition" and twelve.winner == 0 and Str.contains(records(twelve), "\"outcome\":\"draw\"")
+}
+
+## Perpetual check loses for the checking side instead of drawing by sennichite.
+expect {
+    start = at_position(
+        [
+            "....k....",
+            ".........",
+            ".........",
+            ".....R...",
+            ".........",
+            ".........",
+            ".........",
+            ".........",
+            "....K....",
+        ],
+        [0, 0, 0, 0, 0, 0, 0],
+    )
+    cycle = ["4d5d", "5a4a", "5d4d", "4a5a"]
+    eleven = play(start, List.drop_last(List.concat(List.concat(cycle, cycle), cycle), 1))
+    twelve = update(eleven, 0, "4a5a")
+    eleven.status == "play" and twelve.status == "perpetual_check" and
+        twelve.winner == 2 and twelve.losses == 1 and twelve.draws == 0 and
+        Str.contains(records(twelve), "\"outcome\":\"gote_wins\"") and
+        Str.contains(status_line(twelve), "PERPETUAL CHECK")
 }
 
 ## Snapshot and restore round-trip at every step (with a selection along

@@ -13,7 +13,7 @@ use id_caps::world_caps::{CATALOG_ENTRIES, MAX_NAME_BYTES, PRODUCTION_CATALOG_EN
 
 #[test]
 fn production_catalog_entries_have_90_unique_bounded_names() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 90);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 101);
 
     let mut seen = BTreeSet::new();
     for entry in PRODUCTION_CATALOG_ENTRIES {

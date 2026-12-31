@@ -1,3 +1,5 @@
+import primitives.Primitives
+import transclude.Transclude
 import lib.RocNum
 import lib.Line
 import lib.RocJson
@@ -1266,4 +1268,16 @@ expect {
     and Str.contains(saved, "Water the plants")
     and snapshot(loaded) == saved
     and snapshot(update(loaded, 0, "{\"cap\":\"notes\"}")) == saved
+}
+
+# --- Shared Primitives & Transclude integration -----------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("sticky-didit", "sticky", id)
+
+expect {
+    u = canonical_item_uri("s-1")
+    u == "id.sticky-didit/v1:sticky:s-1"
+        and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
+        and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
 }

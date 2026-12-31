@@ -679,7 +679,14 @@ fn cg_object_to_d2_snapshot(obj: &CoreGraphObject) -> D2ObjectSnapshot {
 /// Build the Notion, Obsidian, and Core Graph router.
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
-        // Notion
+        // Workspace Pages (canonical) + Notion (compatibility alias)
+        .route(
+            "/api/workspace-pages/page",
+            get(api_notion_page_get).post(api_notion_page_post),
+        )
+        .route("/api/workspace-pages/db", post(api_notion_db))
+        .route("/api/workspace-pages/db/query", post(api_notion_db_query))
+        .route("/api/workspace-pages/import", post(api_notion_import))
         .route(
             "/api/notion/page",
             get(api_notion_page_get).post(api_notion_page_post),
@@ -687,7 +694,13 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/notion/db", post(api_notion_db))
         .route("/api/notion/db/query", post(api_notion_db_query))
         .route("/api/notion/import", post(api_notion_import))
-        // Obsidian
+        // Vault (canonical) + Obsidian (compatibility alias)
+        .route("/vault/editor", get(obsidian_editor_page))
+        .route(
+            "/api/vault/notes/{id}",
+            get(api_obsidian_note_get).post(api_obsidian_note_post),
+        )
+        .route("/api/vault/backlinks", get(api_obsidian_backlinks))
         .route("/obsidian/editor", get(obsidian_editor_page))
         .route(
             "/api/obsidian/notes/{id}",

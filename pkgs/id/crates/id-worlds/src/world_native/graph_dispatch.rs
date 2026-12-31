@@ -19,6 +19,11 @@ use crate::program_bundle::{ProgramBundle, release_manifest_identity};
 use crate::world::{WorldEvent, WorldEventKind, WorldProgram};
 use crate::world_caps::{MAX_EVENT_BYTES, parse_wants};
 
+pub use super::graph_services::{
+    ActivityEntry, AtlasSearchBackend, AtlasSearchHit, CachedHintEntry, GraphHostServices,
+    dispatch_host_graph_request,
+};
+
 /// Host-only input for one turn. The bundle signature identifies the
 /// publisher. Native execution also needs the host's independent admission,
 /// and each reader still requires its own current, exact grant.

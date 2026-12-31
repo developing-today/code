@@ -3,10 +3,44 @@
 // checklist, obsidian, notebook, and bookmarks (#27712).
 
 export const APP_GRAPH_PREFIXES = Object.freeze({
+  // Tier 1: Core knowledge, tasks, pages & communication
   checklist: "id.checklist/v1:",
-  obsidian: "id.obsidian/v1:",
+  vault: "id.vault/v1:",
   notebook: "id.notebook/v1:",
   bookmarks: "id.bookmarks/v1:",
+  "issue-board": "id.issue-board/v1:",
+  "workspace-pages": "id.workspace-pages/v1:",
+  todo: "id.todo/v1:",
+  sheets: "id.sheets/v1:",
+  contacts: "id.contacts/v1:",
+  "cal-personal": "id.cal-personal/v1:",
+  timers: "id.timers/v1:",
+  "sticky-didit": "id.sticky-didit/v1:",
+  "paste-vault": "id.paste-vault/v1:",
+  // Tier 2: Social, community & study
+  qotd: "id.qotd/v1:",
+  forums: "id.forums/v1:",
+  microblog: "id.microblog/v1:",
+  irc: "id.irc/v1:",
+  "photo-feed": "id.photo-feed/v1:",
+  decks: "id.decks/v1:",
+  study: "id.study/v1:",
+  "default-view": "id.default-view/v1:",
+  "core-graph": "id.core-graph/v1:",
+  // Tier 3: Extended tools, rooms & bridges
+  lounge: "id.lounge/v1:",
+  "guildhall-frontier": "id.guildhall-frontier/v1:",
+  "atlas-notes": "id.atlas-notes/v1:",
+  "meeting-planner": "id.meeting-planner/v1:",
+  // Read-only compatibility aliases
+  obsidian: "id.obsidian/v1:",
+  jira: "id.jira/v1:",
+  notion: "id.notion/v1:",
+  phpbb: "id.phpbb/v1:",
+  twitter: "id.twitter/v1:",
+  instagram: "id.instagram/v1:",
+  pastebin: "id.pastebin/v1:",
+  "pastebin-snippet": "id.pastebin-snippet/v1:",
 });
 
 export const MULTI_VALUE_PREDICATES = Object.freeze(

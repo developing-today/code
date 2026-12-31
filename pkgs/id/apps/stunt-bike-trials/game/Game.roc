@@ -850,6 +850,7 @@ view = |model| {
     header = "STUNT BIKE TRIALS  seed=${model.seed.to_str()}  course ${model.course.to_str()} ${course_name(model.course)}  lap ${model.level.to_str()}  ${seconds(model.time)}  ${state_word(model.state)}  ${run}"
     status = "Score ${score(model).to_str()} · Speed ${speed_text(model.bike)} cells/s · Progress ${progress(model).to_str()}% (${distance_to_finish(model).to_str()} cells to finish) · Checkpoint ${model.checkpoint.to_str()}/${List.len(checkpoints(model.course)).to_str()} · Faults ${model.faults.to_str()} · Time left ${seconds(time_left(model))}"
     controls = "Throttle ${throttle_word(model.throttle)} · Lean ${lean_word(model.lean)} · Par ${seconds(par_time(model))} · Ghost ${ghost_text(model)} · Best ${best_text(model)}"
+    controls_legend = "Controls: W gas, X coast, S brake, A/D lean, . step, P/space pause, H hint, R restart, N next"
     note =
         if model.state == crashed_state {
             "Crashed: restart from the last checkpoint, or retry the run."
@@ -863,7 +864,7 @@ view = |model| {
     goal = "GOAL: reach F on course ${model.course.to_str()} ${course_name(model.course)} lap ${model.level.to_str()} under par ${seconds(par_time(model))} (Gold: no faults, 9.0s under par), then [next]."
     danger = "DANGER: head touching ground crashes; restart adds a fault (-100 score); clock ${seconds(time_left(model))} left; hints ${model.hints.to_str()}/3 used, -150 score each."
     notice_line = if model.notice == "" { "" } else { "${model.notice}\n" }
-    "${header}\n${Str.join_with(board_rows(model), "\n")}\n${status}\n${controls}\n${goal}\n${danger}\n${warning(model)}\n${note}\n${notice_line}${buttons(model)}"
+    "${header}\n${Str.join_with(board_rows(model), "\n")}\n${status}\n${controls}\n${controls_legend}\n${goal}\n${danger}\n${warning(model)}\n${note}\n${notice_line}${buttons(model)}"
 }
 
 layout : Model, U64, U64 -> Str

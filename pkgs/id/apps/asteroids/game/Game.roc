@@ -1107,7 +1107,7 @@ view : Model -> Str
 view = |model| {
     badge = if model.paused { " [PAUSED]" } else if model.invuln > 0 { " [SHLD]" } else { "" }
     hud = "ASTEROIDS S:${model.score.to_str()} L:${model.lives.to_str()} W${model.wave.to_str()}/${final_wave.to_str()} ROCKS:${List.len(model.asteroids).to_str()}${badge}"
-    s0 = Screen.put_text(Screen.new(40, 27), 0, 0, hud, { fg: 226, bg: 0, bold: Bool.True })
+    s0 = Screen.put_text(Screen.new(40, 28), 0, 0, hud, { fg: 226, bg: 0, bold: Bool.True })
     s1 = List.fold(model.asteroids, s0, |scr, a| {
         cx = (a.x / 100).to_u64_wrap()
         cy = 1 + (a.y / 100).to_u64_wrap()
@@ -1138,7 +1138,9 @@ view = |model| {
     rows = button_rows(model)
     s6 = Screen.put_text(s5, 0, 24, List.get(rows, 0) ?? "", plain)
     s7 = Screen.put_text(s6, 0, 25, List.get(rows, 1) ?? "", plain)
-    Screen.render_json(Screen.put_text(s7, 0, 26, List.get(rows, 2) ?? "", plain))
+    s8 = Screen.put_text(s7, 0, 26, List.get(rows, 2) ?? "", plain)
+    controls_line = "Controls: A/D turn W/S move Spc fire P"
+    Screen.render_json(Screen.put_text(s8, 0, 27, controls_line, plain))
 }
 
 ship_glyph : U64 -> Str

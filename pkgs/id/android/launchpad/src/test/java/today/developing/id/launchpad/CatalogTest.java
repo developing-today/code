@@ -58,6 +58,31 @@ public class CatalogTest {
         assertFalse(Catalog.matches(chess, "chess two", "Apps"));
     }
 
+    @Test public void platformDisplayNamesAndLabelsDeduplicateAndStaySearchable() throws JSONException {
+        assertEquals("Web Runtime", Catalog.platformDisplayName("web-wasm"));
+        assertEquals("Web", Catalog.platformDisplayName("roc-web-wasm"));
+        assertEquals("Plaza World", Catalog.platformDisplayName("roc-world"));
+        assertEquals("Pure World", Catalog.platformDisplayName("roc-world-pure"));
+        assertEquals("Terminal", Catalog.platformDisplayName("roc-stdio"));
+        assertEquals("HTML", Catalog.platformDisplayName("roc-html"));
+        assertEquals("Gopher", Catalog.platformDisplayName("roc-gopher"));
+        assertEquals("Gemini", Catalog.platformDisplayName("roc-gemini"));
+        assertEquals("Telnet", Catalog.platformDisplayName("roc-telnet"));
+        assertEquals("SSH", Catalog.platformDisplayName("roc-ssh"));
+        JSONObject item = listing("chess").put("platforms",
+                new JSONArray().put("Web").put("roc-web-wasm").put("roc-world").put("roc-ssh"));
+        assertEquals("Web · Plaza World · SSH", Catalog.platformLabels(item));
+        assertTrue(Catalog.matches(item, "plaza world", "All"));
+        assertTrue(Catalog.matches(item, "roc-world", "All"));
+        JSONObject stale = new JSONObject().put("actor", new JSONObject())
+                .put("listings", new JSONArray()
+                        .put(listing("roc-world").put("title", "Roc World").put("kind", "platform"))
+                        .put(listing("web-wasm").put("title", "Roc Web Platform").put("kind", "platform")));
+        JSONObject snap = Catalog.publicSnapshot(stale, 1L);
+        assertEquals("Plaza World", snap.getJSONArray("listings").getJSONObject(0).getString("title"));
+        assertEquals("Web Runtime", snap.getJSONArray("listings").getJSONObject(1).getString("title"));
+    }
+
     @Test public void viewStateRoundTripsFilterAndScrollForEveryCatalogShape() throws JSONException {
         // Oracle for #25999: a save/restore round trip preserves the search
         // text, the tab filter and the scroll position for empty, filtered

@@ -36,7 +36,7 @@ const desktop = (name,title,args="") => ({
   id:"roc-"+name, title, type:"study", target:"Desktop", path:"examples/roc-"+name,
   kind:"fixture-subset", runtimeKind:"fixture-subset", previewRole:"desktop-preview",
   rocAppPlatform:false,
-  upstreamName:"Roc "+title, compatibilityTier:"fixture-preview",
+  upstreamName:title, compatibilityTier:"fixture-preview",
   compatibilityScope:
     "Single-app native "+title+" desktop presenter preview scoped to Study Cards (study-web.wasm; rejects other catalog apps"+
     (name === "iced" ? " and omits web_layout/web_wants/web_snapshot/web_restore" : "")+
@@ -47,11 +47,11 @@ const desktop = (name,title,args="") => ({
   command:"pkgs/id/examples/roc-"+name+"/target/debug/id-study-"+name+" pkgs/id/apps/study/web/study-web.wasm"+args,
 });
 export const profiles = [
-  world("roc","Roc World","examples/roc-world"),
+  world("roc","Plaza World","examples/roc-world"),
   {
-    id:"roc-world-pure", title:"Roc World Pure", type:"world", target:"Plaza ABI v1",
+    id:"roc-world-pure", title:"Pure World", type:"world", target:"Plaza ABI v1",
     kind:"platform", runtimeKind:"id-roc-platform", rocAppPlatform:true,
-    upstreamName:"Roc World Pure", compatibilityTier:"id-roc-catalog",
+    upstreamName:"Pure World", compatibilityTier:"id-roc-catalog",
     compatibilityScope:"Capability-free pure ID/Roc Plaza ABI v1 profile for deterministic catalog apps.",
     path:"examples/roc-world", file:"roc-world-pure.wasm",
     description:"Try an isolated counter compiled without capability requests.",
@@ -60,20 +60,20 @@ export const profiles = [
   world("rust","Rust World SDK","examples/rust-world"),
   world("zig","Zig Guest SDK","examples/zig-sdk"),
   {
-    id:"roc-stdio", title:"Roc Stdio", type:"stdio", target:"Linux x86-64",
+    id:"roc-stdio", title:"Terminal", type:"stdio", target:"Linux x86-64",
     kind:"platform", runtimeKind:"id-roc-platform", rocAppPlatform:true,
-    upstreamName:"Roc Stdio", compatibilityTier:"id-roc-catalog",
+    upstreamName:"Terminal", compatibilityTier:"id-roc-catalog",
     compatibilityScope:"ID/Roc terminal and line-mode host executing ordinary Roc catalog apps.",
     path:"examples/roc-stdio", file:"../player/apps/qotd-web.wasm", download:"qotd-stdio.download",
     description:"Explore Quote of the Day in a local line console or download its statically linked Linux executable.",
-    instructions:"The browser uses the web adapter for the same Roc commands. Try next, prev or date 2026-01-01.",
+    instructions:"The browser uses the web adapter for the same commands. Try next, prev or date 2026-01-01.",
     command:"pkgs/id/apps/qotd/stdio/qotd-stdio",
   },
-  protocol("html","Roc HTML","Semantic HTML","Run a semantic demo and interact with its local HTML presenter."),
-  protocol("gopher","Roc Gopher","Gopher","Browse a local Gopher menu projection of the compiled counter."),
-  protocol("gemini","Roc Gemini","Gemini","See the current value and action link in a local Gemtext projection."),
-  protocol("telnet","Roc Telnet","Telnet","Send line input to a local presentation of the compiled Telnet demo."),
-  protocol("ssh","Roc SSH","SSH","Try an interactive terminal projection of an ID guest without connecting to a server."),
+  protocol("html","HTML","Semantic HTML","Run a semantic demo and interact with its local HTML presenter."),
+  protocol("gopher","Gopher","Gopher","Browse a local Gopher menu projection of the compiled counter."),
+  protocol("gemini","Gemini","Gemini","See the current value and action link in a local Gemtext projection."),
+  protocol("telnet","Telnet","Telnet","Send line input to a local presentation of the compiled Telnet demo."),
+  protocol("ssh","SSH","SSH","Try an interactive terminal projection of an ID guest without connecting to a server."),
   desktop("egui","egui"),
   desktop("iced","Iced"," pkgs/id/apps/study/examples/si-prefixes.json"),
   {

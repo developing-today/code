@@ -734,3 +734,151 @@ expect {
     and Str.contains(restore("S2AHKxHG~3").notice, "Save rejected")
     and restore("S2AHKxHG~2").lap == 2 and restore("S2AHKxHG~2").cleared == 2
 }
+
+# --- Additional edge-case, alias, scoring, and snapshot/restore tests ---
+
+expect face(0) == "--" and suit(0) == "H" and suit(1) == "D" and suit(2) == "C" and suit(3) == "S" and suit(4) == "H"
+
+expect symbol(0) == "A" and symbol(26) == "a" and symbol(52) == "0" and symbol(62) == "-" and symbol(63) == "_"
+    and number(Str.to_utf8("Aa0-_?"), 0) == 0
+    and number(Str.to_utf8("Aa0-_?"), 1) == 26
+    and number(Str.to_utf8("Aa0-_?"), 2) == 52
+    and number(Str.to_utf8("Aa0-_?"), 3) == 62
+    and number(Str.to_utf8("Aa0-_?"), 4) == 63
+    and number(Str.to_utf8("Aa0-_?"), 5) == 64
+
+expect {
+    s = shuffle([1, 2, 3, 4, 5], 7)
+    shuffle([1, 2, 3, 4, 5], 0) == [1, 2, 3, 4, 5]
+    and List.len(s) == 5
+    and List.all([1, 2, 3, 4, 5], |v| List.contains(s, v))
+}
+
+expect init(64) == init(0) and init(65) == init(1) and init(127) == init(63)
+
+expect update({ ..init(0), pos: 0 }, 1, "a").pos == 9
+    and update({ ..init(0), pos: 9 }, 1, "d").pos == 0
+
+expect free(init(0), 6) and free(init(0), 9) and !free(init(0), 0) and !free(init(0), 5)
+
+expect daylight({ ..init(0), lap: 0 }) == 12
+    and daylight({ ..init(0), lap: 1 }) == 11
+    and daylight({ ..init(0), lap: 2 }) == 10
+    and daylight({ ..init(0), lap: 5 }) == 10
+
+expect assist_cap({ ..init(0), lap: 1 }) == 2
+    and assist_cap({ ..init(0), lap: 2 }) == 1
+    and assist_cap({ ..init(0), lap: 3 }) == 1
+    and assist_cap({ ..init(48), lap: 2 }) == 1
+
+expect grade(init(0)) == "-"
+    and grade({ ..init(0), phase: "cleared", turn: 10, undos: 0 }) == "A"
+    and grade({ ..init(0), phase: "cleared", turn: 9, undos: 1 }) == "A"
+    and grade({ ..init(0), phase: "cleared", turn: 12 }) == "B"
+    and grade({ ..init(0), phase: "cleared", turn: 14 }) == "C"
+    and grade({ ..init(0), phase: "cleared", turn: 15 }) == "D"
+    and grade({ ..init(0), phase: "dusk", cleared: 8 }) == "D"
+    and grade({ ..init(0), phase: "stranded", cleared: 7 }) == "F"
+
+expect score({ ..init(0), cleared: 0, undos: 2 }) == 0
+    and score({ ..init(0), cleared: 1, undos: 2 }) == 0
+    and score({ ..init(0), cleared: 2, undos: 1 }) == 10
+
+expect normalize(" [Left] ") == "left"
+    and normalize("NEXT\t") == "next"
+    and canonical("<") == "a"
+    and canonical(">") == "d"
+    and canonical("enter") == "x"
+    and canonical("space") == "x"
+    and canonical("select") == "x"
+    and canonical("takeback") == "undo"
+    and canonical("restart") == "reset"
+    and canonical("retry") == "reset"
+    and canonical("newdeal") == "next"
+    and canonical("continue") == "next"
+    and canonical("bogus") == ""
+
+expect snapshot(update(init(0), 1, "")) == snapshot(init(0))
+    and Str.contains(update(init(0), 1, "   ").notice, "Unknown command")
+
+expect position(init(0), 10, 10) == init(0)
+    and position(init(0), 6, 0) == init(0)
+    and position(won, 6, 10) == won
+    and position(init(0), 7, 10).pos == 7
+
+expect wants(init(0)) == "{}" and layout(init(0), 120, 40) == view(init(0))
+
+expect {
+    rec = records(won)
+    Str.contains(rec, "\"app_id\":\"pyramid-sun\"")
+    and Str.contains(rec, "\"score\":130")
+    and Str.contains(rec, "\"outcome\":\"cleared\"")
+    and Str.contains(rec, "\"grade\":\"S\"")
+    and Str.contains(rec, "\"lap\":0")
+}
+
+expect {
+    m = init(0)
+    rot = update(m, 1, "w")
+    List.len(rot.reserve) == List.len(m.reserve)
+    and List.last(rot.reserve) == List.first(m.reserve)
+    and rot.turn == 1
+    and restore(snapshot(rot)) == rot
+}
+
+expect {
+    wrapped0 = update({ ..init(63), phase: "cleared", lap: 0 }, 1, "next")
+    wrapped2 = update({ ..init(63), phase: "cleared", lap: 2 }, 1, "next")
+    wrapped0.seed == 0 and wrapped0.lap == 1 and wrapped0.phase == "in_progress"
+    and wrapped2.seed == 0 and wrapped2.lap == 2
+}
+
+expect {
+    lap1_dusk = play({ ..init(0), lap: 1 }, "wwwwwwwwwww")
+    lap1_dusk.phase == "dusk" and lap1_dusk.turn == 11 and daylight(lap1_dusk) == 11
+    and restore(snapshot(lap1_dusk)) == lap1_dusk
+}
+
+expect {
+    dirty = { ..play(init(0), "xdx"), lap: 1, undos: 1 }
+    reset_m = update(dirty, 1, "reset")
+    reset_m.lap == 1 and reset_m.turn == 0 and reset_m.cleared == 0 and reset_m.undos == 0 and reset_m.journal == ""
+}
+
+expect {
+    hinted = play(init(0), "ddh")
+    undone = update(hinted, 1, "undo")
+    hints_used(hinted) == 1 and hints_used(undone) == 0 and undone.turn == 0 and undone.undos == 1
+    and snapshot(restore(snapshot(undone))) == snapshot(undone)
+}
+
+expect {
+    dry = { ..init(0), reserve: [] }
+    Str.contains(view(dry), "Sun -- (wheel empty)") and !Str.contains(view(dry), "[Rotate]")
+}
+
+expect {
+    covered_z = update(play(init(0), "a"), 1, "z")
+    empty_z = update(play(init(0), "xdx"), 1, "z")
+    Str.contains(covered_z.notice, "Covered card") and covered_z.turn == 0
+    and Str.contains(empty_z.notice, "Empty slot") and empty_z.turn == 1
+}
+
+expect {
+    m = play(init(0), "xdxdxdxaaaaxaxazaxaxa")
+    hint_k = update(m, 1, "hint")
+    at(m.cards, m.pos) / 4 == 13
+    and Str.contains(hint_k.notice, "king at the cursor") and hint_k.turn == m.turn
+}
+
+expect Str.contains(restore("S2AB").notice, "Save rejected")
+    and Str.contains(restore("S3AAK").notice, "Save rejected")
+    and Str.contains(restore("S2AAK!").notice, "Save rejected")
+    and Str.contains(restore("S2AAK~").notice, "Save rejected")
+    and Str.contains(restore("S2AAKx").notice, "Save rejected")
+
+expect List.all([0, 5, 16, 32, 48, 63], |seed| {
+    m = init(seed)
+    List.len(m.cards) == 10 and List.len(m.reserve) == 4 and has_move(m) and restore(snapshot(m)) == m
+})
+

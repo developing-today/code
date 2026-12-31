@@ -19,7 +19,7 @@ import lib.RocList
 # fall puts the marble back on the last checkpoint, still and level.
 Model : {
     seed : U64, difficulty : U64, kind : List(U64), height : List(U64), gap : List(U64), length : U64, start : U64, check : U64,
-    x : I64, y : I64, vx : I64, vy : I64, tx : I64, ty : I64, clock : U64, falls : U64, banked : U64, brakes : U64, visited : List(U64), running : Bool, phase : Str, path : Str, notice : Str,
+    x : I64, y : I64, vx : I64, vy : I64, tx : I64, ty : I64, clock : U64, falls : U64, banked : U64, brakes : U64, visited : List(U64), running : Bool, paused : Bool, phase : Str, path : Str, notice : Str,
 }
 
 Game := {}.{
@@ -198,7 +198,7 @@ start = |seed, difficulty| {
     centre_y = (first_cell / columns).to_i64_wrap() * unit + 8
     {
         seed: s, difficulty, kind, height: laid.height, gap, length: n, start: first_cell, check: first_cell,
-        x: centre_x, y: centre_y, vx: 0, vy: 0, tx: 0, ty: 0, clock: 0, falls: 0, banked: 0, brakes: 0, visited: [first_cell], running: Bool.False, phase: "in_progress", path: "", notice: "",
+        x: centre_x, y: centre_y, vx: 0, vy: 0, tx: 0, ty: 0, clock: 0, falls: 0, banked: 0, brakes: 0, visited: [first_cell], running: Bool.False, paused: Bool.False, phase: "in_progress", path: "", notice: "",
     }
 }
 
@@ -249,7 +249,8 @@ centre : U64 -> I64
 centre = |cell| cell.to_i64_wrap() * unit + 8
 
 tick : Model -> Model
-tick = |m| {
+tick = |m|
+    if m.paused { m } else {
     t = m.clock
     here = tile(m.x, m.y)
     p0 = lift_at(m, t)
@@ -313,6 +314,9 @@ normalize_key = |key|
     else if key == "B" { "b" }
     else if key == "V" { "v" }
     else if key == "N" { "n" }
+    else if key == "P" { "p" }
+    else if key == "Pause" or key == "PAUSE" { "pause" }
+    else if key == "Resume" or key == "RESUME" { "resume" }
     else if key == "Reset" or key == "RESET" { "reset" }
     else { key }
 
@@ -330,6 +334,22 @@ update = |m, _pid, raw_key| {
     }
     else if m.phase == "won" { refuse(m, "Run won: n for the next, harder course, or reset to replay this one.") }
     else if m.phase != "in_progress" { refuse(m, "Run lost: reset retries this course.") }
+    else if key == "p" {
+        if m.paused { { ..m, paused: Bool.False, notice: "Resumed." } }
+        else { { ..m, paused: Bool.True, notice: "Paused. p or resume continues, reset retries." } }
+    }
+    else if key == "pause" {
+        if m.paused { refuse(m, "Already paused: p or resume continues.") }
+        else { { ..m, paused: Bool.True, notice: "Paused. p or resume continues, reset retries." } }
+    }
+    else if key == "resume" {
+        if m.paused { { ..m, paused: Bool.False, notice: "Resumed." } }
+        else { refuse(m, "Not paused: tilt with w, a, s or d.") }
+    }
+    else if m.paused {
+        if RocCap.is_beat(key) { refuse(m, "Paused: clock frozen. p or resume continues.") }
+        else { refuse(m, "Paused: p or resume continues, reset retries.") }
+    }
     else if RocCap.is_beat(key) {
         if m.running {
             ticked = tick({ ..m, path: if Str.count_utf8_bytes(m.path) < max_path { "${m.path}." } else { m.path } })
@@ -372,7 +392,7 @@ update = |m, _pid, raw_key| {
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 120)
+wants = |m| RocCap.beat_subscription(m.running and !m.paused and m.phase == "in_progress", 120)
 
 ## A finish scores 1000, plus 5 for every beat under par or less 2 for every
 ## beat over, plus banked checkpoints, less 100 for every fall and 10 for
@@ -491,6 +511,7 @@ buttons = |m| {
     labels =
         if m.phase == "won" { ["n", "reset"] }
         else if m.phase != "in_progress" { ["reset"] }
+        else if m.paused { ["resume", "reset"] }
         else {
             List.concat(only_button(m.ty != -1, "w"),
                 List.concat(only_button(m.tx != -1, "a"),
@@ -505,8 +526,10 @@ buttons = |m| {
 
 view : Model -> Str
 view = |m| {
+    paused_tag = if m.paused { "  PAUSED" } else { "" }
     status = "Tilt ${tilt_name(m)}  Falls ${m.falls.to_str()}  Banked ${m.banked.to_str()}  Par ${par(m).to_str()}  Speed ${speed(m).to_str()}  ${goal_arrow(m)}  Live ${live_points(m).to_str()}  Left ${ticks_left(m).to_str()}  Grade ${grade_shown(m)}"
-    "MARBLE ROLL  ${level(m)}  seed ${m.seed.to_str()}  tick ${m.clock.to_str()}/${deadline(m).to_str()}  ${live_points(m).to_str()} pts\n${goal_line(m)}\n${danger_line(m)}\n${status}\n${course(m)}\n${headline(m)}\n${buttons(m)}"
+    controls_line = "Controls: w/a/s/d tilt, x level, b brake, v level, p pause, reset"
+    "MARBLE ROLL  ${level(m)}  seed ${m.seed.to_str()}  tick ${m.clock.to_str()}/${deadline(m).to_str()}  ${live_points(m).to_str()} pts${paused_tag}\n${goal_line(m)}\n${danger_line(m)}\n${status}\n${course(m)}\n${headline(m)}\n${buttons(m)}\n${controls_line}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -657,4 +680,27 @@ expect {
     snapshot(legacy) == "MR1102d....." and legacy.clock == 5 and legacy.difficulty == 2
     and restore("MR1102dd") == init(0) and restore("MR1102n") == init(0)
     and restore("MR1102reset") == init(0) and restore("MR1109") == init(0)
+}
+## Pause freezes ticks and beat subscriptions; resume and p unpause cleanly.
+expect {
+    rolling = play(init(0), "d..")
+    paused_m = update(rolling, 1, "pause")
+    toggled = update(rolling, 1, "P")
+    resumed = update(paused_m, 1, "resume")
+    untoggled = update(toggled, 1, "p")
+    frozen = update(paused_m, 1, "tick")
+    paused_m.paused
+    and toggled.paused
+    and !resumed.paused
+    and !untoggled.paused
+    and paused_m.path == rolling.path
+    and tick(paused_m) == paused_m
+    and frozen.clock == rolling.clock
+    and Str.contains(frozen.notice, "Paused")
+    and !Str.contains(wants(paused_m), "time.tick")
+    and Str.contains(wants(rolling), "time.tick:120")
+    and buttons(paused_m) == "Buttons: [resume] [reset]"
+    and Str.contains(view(paused_m), "PAUSED")
+    and Str.contains(view(init(0)), "Controls:")
+    and update(paused_m, 1, "reset").paused == Bool.False
 }

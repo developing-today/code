@@ -2,4 +2,5 @@
 package [App] {
     lib: "../../../examples/roc-world/package.roc",
     pdf: "../../../packages/id-pdf/package.roc",
+    primitives: "../../../packages/id-app-primitives/package.roc",
 }

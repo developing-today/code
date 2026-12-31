@@ -1,3 +1,6 @@
+import primitives.Primitives
+import social_api.SocialApi
+import transclude.Transclude
 import lib.Line
 import lib.RocJson
 import lib.Ui
@@ -190,6 +193,8 @@ apply_line_cmd = |model, raw_line| {
     match cmd.command {
         "" => model
         "quit" => { ..model, outcome: "quit", stdio_reply: "BYE" }
+        "reset" => { ..init(0), outcome: "reset", stdio_reply: "OK reset" }
+        "clear" => { ..init(0), outcome: "reset", stdio_reply: "OK reset" }
         "join" => {
             target = first_word_of(RocText.split_first_word(cmd.raw).rest)
             if target == "" {
@@ -1043,4 +1048,21 @@ expect {
     and snapshot(loaded) == saved
     and records(loaded) == records(played)
     and List.len(loaded.messages) == 1
+}
+
+# --- Shared SocialApi, Primitives & Transclude integration ------------------
+
+channel_uri : Str -> Str
+channel_uri = |name| SocialApi.ref_uri(SocialApi.Surface.Irc, "channel", name)
+
+extract_chat_refs : Str -> List(Str)
+extract_chat_refs = |text| Primitives.extract_refs(text)
+
+expect {
+    u = channel_uri("general")
+    u == "id.irc/v1:channel:general"
+        and extract_chat_refs("See [[note:rules]]") == ["note:rules"]
+        and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
+        and stdio_update(stdio_init(0), "reset").outcome == "reset"
+        and stdio_update(stdio_init(0), "clear").outcome == "reset"
 }

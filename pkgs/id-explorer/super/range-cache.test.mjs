@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {createHash} from 'node:crypto'
+import {blake3Hex} from '../graph/blake3.mjs'
 import {writeSegments} from './segments.mjs'
 import {createNodeCache,rangeCache} from './range-cache.mjs'
 
 // Independent envelope for storage and cache invariants. measure-ranges.mjs
 // exercises the repository's native pack codec with the same range API.
-const digest=bytes=>'content/raw-blake3-256.'+createHash('sha256').update(bytes).digest('hex')
+const enc=new TextEncoder()
+const digest=bytes=>'content/raw-blake3-256.'+blake3Hex(bytes instanceof Uint8Array?bytes:enc.encode(String(bytes)))
 const graph={digest,descriptor:o=>digest(JSON.stringify(o)),
   pack:({objects,blobs})=>Buffer.from(JSON.stringify([Array.from(objects),Buffer.from(blobs.values().next().value).toString('base64')])),
   unpack:body=>{

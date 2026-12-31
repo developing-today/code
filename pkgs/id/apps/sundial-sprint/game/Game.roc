@@ -21,6 +21,7 @@ Model : {
     pending : Str,
     tape : Str,
     phase : Str,
+    paused : Bool,
     notice : Str,
 }
 
@@ -66,6 +67,7 @@ init = |seed| {
     pending: "",
     tape: "",
     phase: "in_progress",
+    paused: Bool.False,
     notice: "Stay in shade! Noon arc = +150",
 }
 
@@ -109,7 +111,7 @@ grade = |m|
 
 tick : Model -> Model
 tick = |m| {
-    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") {
+    if m.paused or m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") {
         m
     } else {
         key = first_key(m.pending)
@@ -250,7 +252,8 @@ view = |m| {
     arc = if m.perfect_arc { "PERFECT" } else { "BROKEN" }
     sun_dir = if m.shift == 1 { "CCW" } else { "CW" }
     buttons =
-        if m.phase == "in_progress" { "Buttons: [CCW] [Hold] [CW]\nButtons: [Dash] [Help] [Reset]" }
+        if m.phase == "in_progress" and m.paused { "Buttons: [CCW] [Hold] [CW]\nButtons: [Dash] [Help] [Reset]\nButtons: [Resume]" }
+        else if m.phase == "in_progress" { "Buttons: [CCW] [Hold] [CW]\nButtons: [Dash] [Help] [Reset]\nButtons: [Pause]" }
         else { "Buttons: [Next] [Reset] [Help]" }
     "SUNDIAL SPRINT Score ${m.score.to_str()} ${m.ticks.to_str()}/24\nHeat ${m.heat.to_str()}/3 Combo ${m.combo.to_str()} Noon ${m.noon_combos.to_str()} Sun ${sun_dir}\n${dial}\nVel ${vel_label(m.vel)}  Arc ${arc}  Grade ${grade(m)}\nQueued: ${queue_label(m.pending)}\n${m.notice}\n${buttons}"
 }
@@ -303,11 +306,22 @@ update = |m, _pid, key|
         else if k == "next" {
             if m.phase != "in_progress" { init(1 - m.shift) }
             else { { ..m, notice: "Next opens after a result" } }
+        } else if k == "pause" {
+            if m.phase != "in_progress" { { ..m, notice: "Sprint over: Next or Reset" } }
+            else {
+                next_p = !m.paused
+                { ..m, paused: next_p, notice: if next_p { "Paused. Press Resume to go" } else { "Resumed!" } }
+            }
+        } else if k == "resume" {
+            if m.phase != "in_progress" { { ..m, notice: "Sprint over: Next or Reset" } }
+            else { { ..m, paused: Bool.False, notice: "Resumed!" } }
         } else if command(canonical(k)) {
             if m.phase != "in_progress" { { ..m, notice: "Sprint over: Next or Reset" } }
+            else if m.paused { { ..m, notice: "Paused. Press Resume first" } }
             else { queue(m, k) }
         } else if k == "tick" or k == "time.tick" or clock(key) {
-            if k == "tick" and m.phase == "in_progress" and m.ticks == 0 and m.pending == "" {
+            if m.paused { m }
+            else if k == "tick" and m.phase == "in_progress" and m.ticks == 0 and m.pending == "" {
                 { ..m, notice: "Choose CW, CCW, Hold, or Dash" }
             } else { tick(m) }
         } else { { ..m, notice: "Unknown command; use Buttons" } }
@@ -318,7 +332,7 @@ tempo = |m| if m.ticks >= 12 { 340 } else { 420 }
 
 wants : Model -> Str
 wants = |m|
-    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") { "{}" }
+    if m.paused or m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") { "{}" }
     else { "{\"v\":1,\"subscribe\":[\"time.tick:${tempo(m).to_str()}\"],\"requests\":[]}" }
 
 # Versioned SS1 replay snapshot: tag + shift + queue len + pending + tape.
@@ -430,4 +444,17 @@ expect {
         and fits_35(broken_run)
         and fits_35(scorched_run)
         and fits_35(help_s)
+}
+
+# 7. Pause freezes tick and unsubscribes wants; resume continues
+expect {
+    started = queue(init(0), "d")
+    paused = update(started, 1, "pause")
+    resumed = update(paused, 1, "resume")
+    paused.paused
+        and tick(paused) == paused
+        and update(paused, 1, "tick") == paused
+        and wants(paused) == "{}"
+        and !resumed.paused
+        and tick(resumed).ticks == 1
 }

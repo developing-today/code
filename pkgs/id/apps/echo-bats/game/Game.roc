@@ -19,6 +19,7 @@ Model : {
     pending : Str,
     tape : Str,
     phase : Str,
+    paused : Bool,
     notice : Str,
 }
 
@@ -65,6 +66,7 @@ init = |seed| {
     pending: "",
     tape: "",
     phase: "in_progress",
+    paused: Bool.False,
     notice: "Pulse (X) to see. Clear 24 w/ 1!",
 }
 
@@ -124,7 +126,7 @@ grade = |m|
 
 tick : Model -> Model
 tick = |m| {
-    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") {
+    if m.paused or m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") {
         m
     } else {
         key = first_key(m.pending)
@@ -274,7 +276,8 @@ view : Model -> Str
 view = |m| {
     grid = render_grid(m)
     buttons =
-        if m.phase == "in_progress" { "Buttons: [Left] [Hold] [Right]\nButtons: [Pulse] [Help] [Reset]" }
+        if m.phase == "in_progress" and m.paused { "Buttons: [Left] [Hold] [Right]\nButtons: [Pulse] [Help] [Reset]\nButtons: [Resume]" }
+        else if m.phase == "in_progress" { "Buttons: [Left] [Hold] [Right]\nButtons: [Pulse] [Help] [Reset]\nButtons: [Pause]" }
         else { "Buttons: [Next] [Reset] [Help]" }
     "ECHO BATS  Score ${m.score.to_str()}  ${m.depth.to_str()}/24\nEcho ${m.echo.to_str()}/6  Pulses ${m.pulses.to_str()}  Dir ${heading_label(m.vx)}\n${grid}\nQueued ${queue_label(m.pending)}  Grade ${grade(m)}\n${m.notice}\n${buttons}"
 }
@@ -327,11 +330,22 @@ update = |m, _pid, key|
         else if k == "next" {
             if m.phase != "in_progress" { init(1 - m.shift) }
             else { { ..m, notice: "Next opens after a result" } }
+        } else if k == "pause" {
+            if m.phase != "in_progress" { { ..m, notice: "Flight over: Next or Reset" } }
+            else {
+                next_p = !m.paused
+                { ..m, paused: next_p, notice: if next_p { "Paused. Press Resume to go" } else { "Resumed!" } }
+            }
+        } else if k == "resume" {
+            if m.phase != "in_progress" { { ..m, notice: "Flight over: Next or Reset" } }
+            else { { ..m, paused: Bool.False, notice: "Resumed!" } }
         } else if command(canonical(k)) {
             if m.phase != "in_progress" { { ..m, notice: "Flight over: Next or Reset" } }
+            else if m.paused { { ..m, notice: "Paused. Press Resume first" } }
             else { queue(m, k) }
         } else if k == "tick" or k == "time.tick" or clock(key) {
-            if k == "tick" and m.phase == "in_progress" and m.ticks == 0 and m.pending == "" {
+            if m.paused { m }
+            else if k == "tick" and m.phase == "in_progress" and m.ticks == 0 and m.pending == "" {
                 { ..m, notice: "Pulse or steer first to launch" }
             } else { tick(m) }
         } else { { ..m, notice: "Unknown command; use Buttons" } }
@@ -342,7 +356,7 @@ tempo = |m| if m.depth >= 16 { 320 } else if m.depth >= 8 { 380 } else { 440 }
 
 wants : Model -> Str
 wants = |m|
-    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") { "{}" }
+    if m.paused or m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") { "{}" }
     else { "{\"v\":1,\"subscribe\":[\"time.tick:${tempo(m).to_str()}\"],\"requests\":[]}" }
 
 # Versioned EB1 replay snapshot: tag + shift + queue len + pending + tape.
@@ -464,4 +478,17 @@ expect {
         and fits_35(two_pulse_clear)
         and fits_35(crashed_run)
         and fits_35(help_s)
+}
+
+# 8. Pause freezes tick and unsubscribes wants; resume continues
+expect {
+    started = queue(init(0), "x")
+    paused = update(started, 1, "pause")
+    resumed = update(paused, 1, "resume")
+    paused.paused
+        and tick(paused) == paused
+        and update(paused, 1, "tick") == paused
+        and wants(paused) == "{}"
+        and !resumed.paused
+        and tick(resumed).ticks == 1
 }

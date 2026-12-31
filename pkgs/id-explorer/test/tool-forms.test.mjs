@@ -371,3 +371,42 @@ test("legacy OHMS1 LED form only fills matching milliamp values without altering
   for (const snapshot of [{...base,game_on:1},{...base,v:"other"},{...base,input:"led supply=5 vf=2 i=0.02A"},{...base,input:"led supply=5 vf=2 i=20mA trailing"}])
     assert.equal(legacyLedFormCommand(snapshot),"");
 });
+
+test("oracle: forums, issue-board, vault, and workspace-pages tool forms match core/App.roc command syntax", () => {
+  const jobByName = (id, name) => {
+    const job = tools[id].map(readJob).find(item => item.name === name);
+    assert.ok(job, `${id} should define job "${name}"`);
+    return job;
+  };
+
+  // forums/core/App.roc: hide <topic_id> <post_id>
+  const hideJob = jobByName("forums", "Hide post");
+  assert.deepEqual(jobCommands(hideJob), ["hide 1 1"]);
+  assert.deepEqual(jobCommands(hideJob, ["2", "5"]), ["hide 2 5"]);
+
+  // issue-board/core/App.roc: status_rank = backlog | todo | in_progress | review | done
+  const moveJob = jobByName("issue-board", "Move issue");
+  assert.deepEqual(
+    moveJob.fields[1].options.map(opt => opt.value),
+    ["backlog", "todo", "in_progress", "review", "done"],
+  );
+  assert.equal(moveJob.fields[1].options[2].name, "In progress");
+  assert.deepEqual(jobCommands(moveJob, ["ISS-1", "in_progress"]), ["move ISS-1 in_progress"]);
+  assert.deepEqual(jobCommands(moveJob, ["ISS-1", "review"]), ["move ISS-1 review"]);
+
+  // vault/core/App.roc: graph [export]
+  const graphJob = jobByName("vault", "Graph");
+  assert.deepEqual(jobCommands(graphJob), ["graph"]);
+  assert.deepEqual(jobCommands(graphJob, ["export"]), ["graph export"]);
+  assert.equal(
+    tools.vault.some(line => line.includes("graph_export")),
+    false,
+    "vault form should not emit graph_export",
+  );
+
+  // workspace-pages/core/App.roc: block <page_id> <kind> <text>
+  const blockJob = jobByName("workspace-pages", "Add block");
+  assert.deepEqual(jobCommands(blockJob), ["block p1 text First task"]);
+  assert.deepEqual(jobCommands(blockJob, ["p2", "todo", "Ship it"]), ["block p2 todo Ship it"]);
+});
+

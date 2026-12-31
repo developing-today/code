@@ -727,3 +727,117 @@ expect {
 expect restore("P2AAM") == init(0) and restore("P2AAAxAM") == play(init(0), "x")
 expect restore("P3AAMBAAKAAAA") == init(0) and restore("P3AAMAAAAAAAA") == init(0)
     and restore("P3AAMBAAABAAA") == init(0)
+
+# --- Additional edge-case, alias, scoring, and snapshot/restore tests ---
+
+expect face(0) == "--" and suit(0) == "H" and suit(1) == "D" and suit(2) == "C" and suit(3) == "S" and suit(4) == "H"
+
+expect symbol(0) == "A" and symbol(26) == "a" and symbol(52) == "0" and symbol(62) == "-" and symbol(63) == "_"
+    and number(Str.to_utf8("Aa0-_?"), 0) == 0
+    and number(Str.to_utf8("Aa0-_?"), 1) == 26
+    and number(Str.to_utf8("Aa0-_?"), 2) == 52
+    and number(Str.to_utf8("Aa0-_?"), 3) == 62
+    and number(Str.to_utf8("Aa0-_?"), 4) == 63
+    and number(Str.to_utf8("Aa0-_?"), 5) == 64
+
+expect cap9(0) == 0 and cap9(9) == 9 and cap9(10) == 9 and cap9(99) == 9
+
+expect {
+    s = shuffle([1, 2, 3, 4, 5, 6], 11)
+    shuffle([1, 2, 3, 4, 5, 6], 0) == [1, 2, 3, 4, 5, 6]
+    and List.len(s) == 6
+    and List.all([1, 2, 3, 4, 5, 6], |v| List.contains(s, v))
+}
+
+expect init(64) == init(0) and init(65) == init(1) and init(127) == init(63)
+
+expect turn_limit({ ..init(0), level: 1 }) == 36
+    and turn_limit({ ..init(0), level: 2 }) == 33
+    and turn_limit({ ..init(0), level: 3 }) == 30
+    and turn_limit({ ..init(0), level: 4 }) == 27
+    and turn_limit({ ..init(0), level: 5 }) == 24
+
+expect allowance_for(0) == 3 and allowance_for(1) == 3 and allowance_for(2) == 2
+    and allowance_for(3) == 1 and allowance_for(4) == 0 and allowance_for(5) == 0
+
+expect grade_label({ ..init(0), debt: 0 }) == "S"
+    and grade_label({ ..init(0), debt: 1 }) == "A"
+    and grade_label({ ..init(0), debt: 2 }) == "B"
+    and grade_label({ ..init(0), debt: 3 }) == "B"
+    and grade_label({ ..init(0), debt: 4 }) == "C"
+    and grade_label({ ..init(0), debt: 6 }) == "C"
+    and grade_label({ ..init(0), debt: 7 }) == "D"
+
+expect grade_label({ ..init(0), phase: "rose", rose_pts: 850, debt: 0 }) == "S"
+    and grade_label({ ..init(0), phase: "rose", rose_pts: 700, debt: 2 }) == "A"
+    and grade_label({ ..init(0), phase: "rose", rose_pts: 550, debt: 4 }) == "B"
+    and grade_label({ ..init(0), phase: "rose", rose_pts: 300, debt: 0 }) == "C"
+    and grade_label({ ..init(0), phase: "rose", rose_pts: 200, debt: 0 }) == "D"
+    and grade_label({ ..init(0), phase: "draw", debt: 3 }) == "C"
+    and grade_label({ ..init(0), phase: "draw", debt: 4 }) == "D"
+    and grade_label({ ..init(0), phase: "teal", rose_pts: 900 }) == "F"
+
+expect score_points({ ..init(0), rose_pts: 100, debt: 2 }) == 50
+    and score_points({ ..init(0), rose_pts: 50, debt: 2 }) == 0
+    and score_points({ ..init(0), rose_pts: 500, debt: 0, forfeited: Bool.True }) == 0
+
+expect update(init(0), 1, "a").pos == 3
+    and update(init(0), 1, "w").pos == 8
+    and update(init(0), 1, "s").pos == 4
+    and update(update(init(0), 1, "a"), 1, "d").pos == 0
+
+expect eq_ci("HINT", "hint") and eq_ci("[Reset]", "[reset]") and !eq_ci("hin", "hint")
+    and normalize("  [Hint]  ") == "[Hint]"
+    and normalize(" ") == " "
+
+expect update(init(0), 1, "left") == update(init(0), 1, "a")
+    and update(init(0), 1, "up") == update(init(0), 1, "w")
+    and update(init(0), 1, "down") == update(init(0), 1, "s")
+    and update(init(0), 1, "flip") == update(init(0), 1, "x")
+    and update(init(0), 1, "forfeit") == update(init(0), 1, "quit")
+    and update(init(0), 1, "resign") == update(init(0), 1, "quit")
+
+expect {
+    r = reset_game(init(0))
+    r.debt == 0 and r.attempt == 1 and r.msg == 7 and r.cards != init(0).cards
+}
+
+expect {
+    l5_win = { ..won, level: 5 }
+    next_win = update(l5_win, 1, "next")
+    next_win.level == 5 and next_win.seed == 1
+}
+
+expect {
+    drawn = { ..init(0), phase: "draw", level: 3 }
+    next_draw = update(drawn, 1, "next")
+    next_draw.level == 3 and next_draw.seed == 1
+}
+
+expect wants(init(0)) == "{}" and layout(init(0), 100, 30) == view(init(0))
+
+expect {
+    rec = records(won)
+    Str.contains(rec, "\"app_id\":\"pairs-parlor\"")
+    and Str.contains(rec, "\"score\":975")
+    and Str.contains(rec, "\"grade\":\"S\"")
+    and Str.contains(rec, "\"outcome\":\"rose\"")
+    and Str.contains(rec, "\"forfeited\":false")
+}
+
+expect {
+    m = init(0)
+    mate_of_0 = mate(m, 0)
+    mate_of_0 == 9 and at(m.cards, 0) == at(m.cards, mate_of_0)
+}
+
+expect restore("P3AAM") == init(0)
+    and restore("P2") == init(0)
+    and restore("P3AAMBAAABAAx") == init(0)
+    and restore("P3AAMFAAKAAAA") == init(0)
+
+expect List.all([0, 4, 12, 27, 45, 63], |seed| {
+    m = init(seed)
+    List.len(m.cards) == 12 and m.phase == "in_progress" and restore(snapshot(m)) == m
+})
+

@@ -1,3 +1,5 @@
+import primitives.Primitives
+import transclude.Transclude
 import lib.RocNum
 import lib.Line
 import lib.RocJson
@@ -1810,4 +1812,16 @@ expect {
     and restored.challenge_attempt == 1 and restored.challenge_hint_debt == 5
     and restored.challenge_state == "off" and restored.banked_score == 0
     and forged.challenge_attempt == 1000000
+}
+
+# --- Shared Primitives & Transclude integration -----------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("mind-map", "node", id)
+
+expect {
+    u = canonical_item_uri("root")
+    u == "id.mind-map/v1:node:root"
+        and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
+        and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
 }

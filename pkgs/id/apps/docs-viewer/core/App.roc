@@ -1,3 +1,4 @@
+import primitives.Primitives
 import lib.RocNum
 import lib.Ui
 import lib.Line
@@ -239,6 +240,8 @@ update = |model, _pid, raw_ev| {
             last_msg: "SEARCH cleared",
             game: model.game,
         }
+    } else if cmd == "reset" or cmd == "clear" {
+        { ..init(0), last_msg: "OK reset" }
     } else if cmd == "load" {
         decoded_md = RocText.text_of(unescape_newlines_bytes(trim_edge_spaces(rest_bytes)))
         new_md = if decoded_md == "" { default_markdown } else { decoded_md }
@@ -1639,4 +1642,17 @@ expect {
     and !Str.contains(legacy, "\"game\"")
     and legacy_rt.game == ""
     and legacy_rt.page == 2
+}
+
+# --- Shared Primitives integration ------------------------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("docs-viewer", "doc", id)
+
+expect {
+    u = canonical_item_uri("readme")
+    u == "id.docs-viewer/v1:doc:readme"
+        and Primitives.normalize_slug_or("docs-viewer item", "fallback") == "docs-viewer-item"
+        and update(init(0), 1, "reset").last_msg == "OK reset"
+        and update(init(0), 1, "clear").last_msg == "OK reset"
 }

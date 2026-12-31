@@ -314,6 +314,79 @@ export const tables = {
       guide: "Buy where goods are cheap, warp to where they sell for more, and reach a net worth of 2,500 credits.",
     };
   },
+  "word-search"({ r, text, state }) {
+    const board = typeof r.board === "string" ? r.board : "";
+    const words = Array.isArray(r.words) ? r.words : [];
+    const found = Array.isArray(r.found) ? r.found : [];
+    const selected = Array.isArray(r.selected) ? r.selected : [];
+    const pick = typeof state.start === "number" ? state.start : null;
+    const cells = board.length === 100
+      ? {
+          columns: 10,
+          items: [...board].map((ch, i) => ({
+            t: ch,
+            on: i === pick || selected.includes(i),
+            tone: selected.includes(i) ? "gold" : undefined,
+            do: r.won
+              ? undefined
+              : pick === null
+                ? { start: i }
+                : pick === i
+                  ? { start: null }
+                  : `select ${pick} ${i}`,
+            then: pick !== null ? { start: null } : undefined,
+            name: `Cell ${i}: ${ch}`,
+          })),
+        }
+      : undefined;
+    return {
+      status: r.won
+        ? `All words found! · ${r.score ?? 0} pts`
+        : `${found.length}/${words.length} found · ${r.score ?? 0} pts · ${r.mistakes ?? 0} misses`,
+      cells,
+      shown: cells ? undefined : text.split("\nButtons:")[0],
+      notes: [words.length ? `Words: ${words.map(w => found.includes(w) ? `✓${w}` : w).join(" · ")}` : ""].filter(Boolean),
+      field: !r.won ? { label: "select <start> <end> (0–99)", send: "Select" } : undefined,
+      groups: [
+        keys(
+          pick !== null && key("Cancel pick", { start: null }),
+          !r.won && key("Hint", "hint"),
+          key("Reset", "reset", { tone: r.won ? "primary" : "" }),
+        ),
+      ].filter(Boolean),
+      guide: "Tap the first and last letter of a hidden word in a straight line (or type `select <start> <end>` with cell indices 0–99).",
+    };
+  },
+  "poker-dice"({ r, text }) {
+    const lines = text.split("\n");
+    const buttonsLine = lines.find(line => /^Buttons:\s*/i.test(line)) ?? "";
+    const match = buttonsLine.match(/\[(.*)\]/);
+    const labels = match
+      ? match[1].split(/\]\s*\[/).map(s => s.replace(/^\[|\]$/g, "").trim()).filter(Boolean)
+      : [];
+    const scores = [r?.p1 ?? 0, r?.p2 ?? 0, r?.p3 ?? 0, r?.p4 ?? 0];
+    const done = r?.app_result?.outcome && r.app_result.outcome !== "in_progress";
+    const status = done
+      ? `Match over · Best ${r?.score ?? Math.max(...scores)} pts${r?.grade && r.grade !== "-" ? ` · Grade ${r.grade}` : ""}`
+      : `Turn ${(r?.turns ?? 0) + 1} · Seat ${(r?.seat ?? 0) + 1} · High ${Math.max(...scores)} pts`;
+    const primary = new Set(["roll", "stand", "advance cpu", "next match"]);
+    return {
+      status,
+      shown: lines.filter(line => !/^Buttons:\s*/i.test(line)).join("\n"),
+      notes: [`Scores: P1 ${scores[0]} · P2 ${scores[1]} · P3 ${scores[2]} · P4 ${scores[3]}`],
+      groups: [
+        labels.length > 0 && group("Table", labels.map(label => key(label, label, { tone: primary.has(label.toLowerCase()) ? "primary" : "" }))),
+        labels.length === 0 && keys(
+          !done && key("Roll", "roll", { tone: "primary" }),
+          !done && key("Stand", "stand"),
+          !done && r?.cpu && key("Advance CPU", "advance cpu", { tone: "primary" }),
+          done && key("Next match", "next match", { tone: "primary" }),
+          key("Reset", "reset"),
+        ),
+      ].filter(Boolean),
+      guide: "Roll up to three times per hand, hold the dice you want to keep, then stand. Round 8 scores double.",
+    };
+  },
 };
 
 /** A mahjong tile such as 5m or Ew as a face with its suit underneath. */

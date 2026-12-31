@@ -287,15 +287,20 @@ hint_text = |m| {
     else { "Hint: keep dirt under 40% and fish well fed so fry are born every 40 beats; save water changes for dirt near 80%." }
 }
 
+## Contextual advice for the help command.
+help_text : Str
+help_text = "Help: left/right (a/d) move feeder, feed (f) drop pellet, plant (g) plant weed, clean (c) change water, run/pause (p), step (n) one beat, level (v) before first move, hint (h) contextual advice, next (x) after end, reset replay seed, help (?) commands."
+
 ## Commands: the button labels lowercased (left, right, feed, plant,
-## clean, run, pause, step, hint, next, level, reset), the original
-## single keys (a d f g c p n v h x, either case), and host beats.
+## clean, run, pause, step, hint, help, next, level, reset), the original
+## single keys (a d f g c p n v h x ?, either case), and host beats.
 ## Word commands record the same single tape letter as their key, so
 ## the snapshot tape alphabet and format are unchanged. A refused
 ## action records nothing and explains itself in the note instead.
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
     if key == "reset" { init(m.seed) }
+    else if key == "help" or key == "usage" or key == "?" { { ..m, note: help_text } }
     else if key == "next" or key == "x" or key == "X" {
         if m.phase == "ended" { next_tank(m) }
         else { { ..m, note: "Next tank unlocks when this tank ends - win by surviving day 8, or lose every fish." } }
@@ -334,7 +339,7 @@ update = |m, _pid, key|
     } else if key == "c" or key == "C" or key == "clean" {
         if m.cleans > 0 { { ..m, dirt: (if m.dirt > 30 { m.dirt - 30 } else { 0 }), cleans: m.cleans - 1, note: "", path: "${m.path}c" } }
         else { { ..m, note: "Cannot clean: no water changes left - plants clean the water slowly." } }
-    } else { { ..m, note: "Unknown command - try left, right, feed, plant, clean, run, pause, step, hint, next or reset." } }
+    } else { { ..m, note: "Unknown command - try left, right, feed, plant, clean, run, pause, step, hint, help, next or reset." } }
 
 wants : Model -> Str
 wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 250)
@@ -620,4 +625,18 @@ expect {
         and Str.contains(view(dire), "about to starve")
         and Str.contains(view(dire), "only one fish left")
         and !Str.contains(view(init(0)), "DANGER")
+}
+# Help command (and aliases usage, ?) lists commands/usage, leaves state
+# and tape unchanged, works after the tank ends, and is transient on restore.
+expect {
+    helped = update(init(0), 1, "help")
+    used = update(init(0), 1, "usage")
+    qmark = update(init(0), 1, "?")
+    ended = play(init(0), route_zero)
+    ended_help = update(ended, 1, "help")
+    Str.contains(helped.note, "Help:") and Str.contains(helped.note, "feed (f)")
+        and Str.contains(helped.note, "reset") and helped.path == "" and helped.clock == 0
+        and used.note == helped.note and qmark.note == helped.note
+        and snapshot(helped) == snapshot(init(0)) and restore(snapshot(helped)).note == ""
+        and ended_help.phase == "ended" and Str.contains(ended_help.note, "Help:")
 }

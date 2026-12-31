@@ -1,3 +1,4 @@
+import primitives.Primitives
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -1427,4 +1428,15 @@ expect {
         and Str.contains(stdio_view(m3), "[Unvote]")
         and Str.contains(stdio_view(m4), "[Reopen]")
         and !Str.contains(stdio_view(m4), "[Vote 1]")
+}
+
+# --- Shared Primitives integration ------------------------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("poll", "poll", id)
+
+expect {
+    u = canonical_item_uri("p-1")
+    u == "id.poll/v1:poll:p-1"
+        and Primitives.normalize_slug_or("poll item", "fallback") == "poll-item"
 }

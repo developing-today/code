@@ -1,3 +1,5 @@
+import primitives.Primitives
+import transclude.Transclude
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -1674,4 +1676,16 @@ expect {
     and inactive.challenge_phase == "idle"
     and fake_lost.challenge_phase == "playing"
     and struck_out.challenge_phase == "lost"
+}
+
+# --- Shared Primitives & Transclude integration -----------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("recommendations", "rec", id)
+
+expect {
+    u = canonical_item_uri("r-1")
+    u == "id.recommendations/v1:rec:r-1"
+        and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
+        and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
 }

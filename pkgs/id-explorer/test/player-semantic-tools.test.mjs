@@ -267,10 +267,10 @@ test("oracle: dedupeSemanticSurface removes duplicate Post Topic and Start over 
 });
 
 test("oracle: #line is hidden for sheets and dedicated graphical form apps while keeping CLI apps visible", () => {
-  for (const appId of ["sheets", "checklist", "obsidian", "notebook", "todo"]) {
+  for (const appId of ["sheets", "checklist", "vault", "notebook", "todo"]) {
     assert.equal(shouldHideCommandLine(appId), true, `${appId} should hide #line`);
   }
-  for (const appId of ["calc-basic", "phpbb", "pastebin", "cron-explain", "html-viewer"]) {
+  for (const appId of ["calc-basic", "forums", "paste-vault", "cron-explain", "html-viewer"]) {
     assert.equal(shouldHideCommandLine(appId), false, `${appId} should keep #line`);
   }
   assert.match(playerSrc, /if \(isDedicatedUtility \|\| shouldHideCommandLine\(id\)\) \$\("line"\)\.hidden=true;/);
@@ -292,8 +292,8 @@ test("oracle: pastebin multiline paste serializes escaped dot-lines with . termi
     ["paste", "alpha", "..", "...kept", "..cancel", "  indented", "."],
   );
 
-  // Check player.mjs mounts multiline textarea + Save paste button for pastebin action("paste").
-  assert.match(playerSrc, /if \(id === "pastebin" && name === "paste"\)/);
+  // Check player.mjs mounts multiline textarea + Save paste button for paste-vault action("paste").
+  assert.match(playerSrc, /if \(id === "paste-vault" && name === "paste"\)/);
   assert.match(playerSrc, /createElement\("textarea"\)/);
   assert.match(playerSrc, /saveBtn\.textContent = "Save paste"/);
   assert.match(playerSrc, /serializePastebinCommands\(bodyArea\.value, titleInput\.value\)/);

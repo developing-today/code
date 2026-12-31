@@ -11,7 +11,7 @@ use id_caps::world_caps::{
 
 #[test]
 fn section4_required_scope_partition_and_uniform_manifest_version() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 90);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 101);
     assert_eq!(CLIENT_CATALOG_ENTRIES.len(), 2);
 
     let mut chat_scope = Vec::new();
@@ -38,8 +38,8 @@ fn section4_required_scope_partition_and_uniform_manifest_version() {
     }
 
     assert_eq!(chat_scope, vec!["chat.say"]);
-    assert_eq!(chat_read_scope, vec!["chat.history"]);
-    assert_eq!(join_scope_count, 88);
+    assert_eq!(chat_read_scope, vec!["chat.history", "chat"]);
+    assert_eq!(join_scope_count, 98);
 
     for entry in CLIENT_CATALOG_ENTRIES {
         assert_eq!(
@@ -57,19 +57,19 @@ fn section4_required_scope_partition_and_uniform_manifest_version() {
 fn section4_provider_registry_views_preserve_legacy_catalog_prefix_and_uniqueness()
 -> Result<(), &'static str> {
     assert_eq!(PROVIDER_REGISTRY.entries(), CATALOG_ENTRIES);
-    assert_eq!(CATALOG.len(), 90);
+    assert_eq!(CATALOG.len(), 101);
 
     let ordered = PROVIDER_REGISTRY.ordered_names();
-    assert!(ordered.len() >= 92);
+    assert!(ordered.len() >= 103);
 
     // First 90 entries in PROVIDER_REGISTRY must match legacy CATALOG verbatim.
-    let Some(host_prefix) = ordered.get(..90) else {
+    let Some(host_prefix) = ordered.get(..101) else {
         return Err("ordered_names must contain at least 90 host entries");
     };
     assert_eq!(host_prefix, CATALOG);
 
     // Immediately after the 90 production entries come the 2 client providers.
-    let Some(client_segment) = ordered.get(90..92) else {
+    let Some(client_segment) = ordered.get(101..103) else {
         return Err("ordered_names must include the 2 client entries at 90..92");
     };
     assert_eq!(client_segment, &[CLIENT_FILE_READ_NAME, CLIENT_NOTIFY_NAME]);

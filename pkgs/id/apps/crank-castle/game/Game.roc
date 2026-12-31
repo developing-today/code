@@ -937,8 +937,9 @@ view = |m| {
         box_row(status_tip(m)),
     ]
     extra = panel_lines(m)
+    controls_row = [box_row("Controls: A/S/D X/W amber, J/K/L M/I blue, P pause, ? help")]
     footer = [border_heavy]
-    Str.join_with(List.concat(List.concat(List.concat(core, danger_rows), button_rows), List.concat(extra, footer)), "\n")
+    Str.join_with(List.concat(List.concat(List.concat(core, danger_rows), List.concat(button_rows, controls_row)), List.concat(extra, footer)), "\n")
 }
 
 layout : Model, U64, U64 -> Str

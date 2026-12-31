@@ -34,21 +34,21 @@ fn production_catalog_provider_kind_and_ceiling_counts_match_section4() {
     }
 
     assert_eq!(req_inc, 21);
-    assert_eq!(req_exc, 50);
+    assert_eq!(req_exc, 55);
     assert_eq!(sub_inc, 2);
-    assert_eq!(sub_exc, 3);
+    assert_eq!(sub_exc, 9);
     assert_eq!(evt_inc, 1);
     assert_eq!(evt_exc, 0);
     assert_eq!(pm_inc, 12);
     assert_eq!(pm_exc, 1);
 
-    assert_eq!(req_inc + req_exc, 71);
-    assert_eq!(sub_inc + sub_exc, 5);
+    assert_eq!(req_inc + req_exc, 76);
+    assert_eq!(sub_inc + sub_exc, 11);
     assert_eq!(evt_inc + evt_exc, 1);
     assert_eq!(pm_inc + pm_exc, 13);
     assert_eq!(req_inc + sub_inc + evt_inc + pm_inc, 36);
-    assert_eq!(req_exc + sub_exc + evt_exc + pm_exc, 54);
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 90);
+    assert_eq!(req_exc + sub_exc + evt_exc + pm_exc, 65);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 101);
 }
 
 #[test]
@@ -73,7 +73,7 @@ fn production_catalog_subscriptions_and_event_entries_match_section4_verbatim() 
         .collect();
     assert_eq!(
         excluded_subs,
-        vec!["loc.watch", "speech.capture", "ipc.subscribe"]
+        vec!["loc.watch", "speech.capture", "ipc.subscribe", "boards", "chat", "feed", "issues", "media", "notes"]
     );
 
     let events: Vec<&str> = PRODUCTION_CATALOG_ENTRIES

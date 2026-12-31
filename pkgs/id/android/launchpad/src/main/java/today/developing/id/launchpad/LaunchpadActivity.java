@@ -265,7 +265,7 @@ public final class LaunchpadActivity extends Activity {
         ViewerControls.action(nav, "Graph", 1f, () -> graph(null));
         ViewerControls.action(nav, "Atlas", 1f, () -> atlas());
         ViewerControls.action(nav, "Chat", 0.9f, () -> app("irc"));
-        ViewerControls.action(nav, "Forums", 1.1f, () -> app("phpbb"));
+        ViewerControls.action(nav, "Forums", 1.1f, () -> app("forums"));
         ViewerControls.action(nav, "Pages", 1f, () -> hosted(HostedLinks.PAGES));
         ViewerControls.action(nav, "Store", 1f, () -> hosted(Catalog.STORE));
         int navPad = dp(10);
@@ -756,8 +756,8 @@ public final class LaunchpadActivity extends Activity {
             String key = room == null ? discussion : room;
             LinearLayout talk = row();
             talk.addView(button("Chat", () -> hosted(Catalog.ORIGIN + "/try/player/?app=irc&room=" + key), false), flex());
-            talk.addView(button("Forums", () -> hosted(Catalog.ORIGIN + "/try/player/?app=phpbb&room=" + key), false), flex());
-            talk.addView(button("Share room", () -> share(new Catalog.Target("phpbb", key).url()), false), flex());
+            talk.addView(button("Forums", () -> hosted(Catalog.ORIGIN + "/try/player/?app=forums&room=" + key), false), flex());
+            talk.addView(button("Share room", () -> share(new Catalog.Target("forums", key).url()), false), flex());
             body.addView(talk, margin(6));
         }
         LinearLayout more = row();
@@ -765,7 +765,7 @@ public final class LaunchpadActivity extends Activity {
         more.addView(button("Publisher", () -> hosted(Catalog.STORE + "?publisher=" + Uri.encode(publisher)), false), flex());
         more.addView(button("Store", () -> hosted(target.url()), false), flex());
         body.addView(more, margin(8));
-        group(body, "Platforms", Catalog.values(x, "platforms"));
+        group(body, "Platforms", Catalog.platformLabels(x));
         group(body, "Required", Catalog.values(x, "required"));
         group(body, "Optional", Catalog.values(x, "optional"));
         group(body, "Compatibility", x.optString("degraded"));

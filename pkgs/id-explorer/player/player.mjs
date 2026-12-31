@@ -53,17 +53,404 @@ import { buildDiagnosticSnapshot, renderDiagnosticsDom } from "../platforms/diag
 import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
 import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
-import { recordAppGraphSnapshot } from "./graph-sync.mjs";
+import { recordAppGraphSnapshot, STORAGE_PREFIX as GRAPH_STORAGE_PREFIX } from "./graph-sync.mjs";
 import { canDeliverGraph, validGraphRequest } from "./graph-read.mjs";
+import { createGraphExplorer, parseGraphTriples, parseSubjectRef } from "./graph-explorer.mjs";
+import { attachAutoHints } from "./auto-hints.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 import { createTouch } from "./touch/view.mjs";
 import { createToolForm, legacyLedFormCommand } from "./touch/tool-form.mjs";
-import { createVirtualStick, getPadStyle, setPadStyle } from "./virtual-stick.mjs";
-import { installDeckLayout, bindSessionFilters, classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, playControlsHidden, textBoxWanted } from "./default-controls.mjs";
+import {
+  computeRepeatMs,
+  createStickConfigControls,
+  createVirtualStick,
+  getPadStyle,
+  getStickRepeatConfig,
+  normalizeStickRepeatConfig,
+  setPadStyle,
+} from "./virtual-stick.mjs";
+import { installDeckLayout, bindSessionFilters, classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, isTerminalHotkey, playControlsHidden, textBoxWanted, UBER_NAV_ITEMS } from "./default-controls.mjs";
+import { fetchActivityRecent, fetchAtlasSearch, fetchGraphQuery, fetchHintsSuggest } from "./graph-client.mjs";
+import { attachLinkPreviews } from "./link-preview.mjs";
+import { createTranscludeBar, parseDirectives, digestStr } from "./transclude.mjs";
 
-const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
+const SEMANTIC_CLI_HIDDEN_APPS = new Set(["vault", "checklist", "todo", "notebook", "sheets"]);
+const GRAPH_EXPLORER_APPS = new Set([
+  "vault", "issue-board", "workspace-pages", "checklist", "notebook", "bookmarks",
+  "todo", "sheets", "contacts", "cal-personal", "timers", "sticky-didit", "paste-vault",
+  "qotd", "forums", "microblog", "irc", "photo-feed", "decks", "study",
+  "default-view", "core-graph", "lounge", "guildhall-frontier", "atlas-notes", "meeting-planner",
+]);
+const TAP_ONLY_STICK_APPS = new Set(["faultline", "drift-salvage", "loomdeep"]);
+
+let graphExplorerPanel = null;
+let graphExplorerInstance = null;
+let activeLinkPreviewCtrl = null;
+let activeTranscludeMode = "Template";
+
+function hasLiveGraphRecords() {
+  try {
+    const rec = app?.records?.();
+    return Boolean(typeof rec?.graph_records === "string" && rec.graph_records.trim());
+  } catch {
+    return false;
+  }
+}
+
+function extractBracketLinks(text) {
+  const refs = [];
+  const re = /\[\[([^\[\]\r\n]+)\]\]/g;
+  let m;
+  while ((m = re.exec(String(text || ""))) !== null) {
+    const raw = m[1].trim();
+    if (raw) refs.push(raw);
+  }
+  return refs;
+}
+
+function readCachedGraphTriples() {
+  const lines = [];
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage) return lines;
+    for (let i = 0; i < storage.length; i++) {
+      const k = storage.key(i);
+      if (!k || !k.startsWith(GRAPH_STORAGE_PREFIX)) continue;
+      const raw = storage.getItem(k);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.triples)) {
+        for (const t of parsed.triples) {
+          if (t && t.subject && t.predicate && t.objectJson) {
+            lines.push(`${t.subject}\t${t.predicate}\t${t.objectJson}`);
+          }
+        }
+      }
+    }
+  } catch {}
+  return lines;
+}
+
+function collectLocalGraphData() {
+  const nodeMap = new Map();
+  const edges = [];
+  const edgeSeen = new Set();
+
+  const addNode = (rawId, defaults = {}) => {
+    const parsed = parseSubjectRef(rawId);
+    const key = parsed.ref;
+    if (!key) return null;
+    if (!nodeMap.has(key)) {
+      nodeMap.set(key, {
+        id: key,
+        subject: rawId,
+        app: defaults.app || parsed.app,
+        kind: defaults.kind || parsed.kind,
+        label: defaults.label || parsed.id || key,
+        meta: {},
+      });
+    } else if (defaults.label && nodeMap.get(key).label === parsed.id) {
+      nodeMap.get(key).label = defaults.label;
+    }
+    return nodeMap.get(key);
+  };
+
+  const addEdge = (from, to, rel = "links_to") => {
+    if (!from || !to) return;
+    const edgeKey = `${from}|${rel}|${to}`;
+    if (edgeSeen.has(edgeKey)) return;
+    edgeSeen.add(edgeKey);
+    edges.push({ from, to, rel });
+  };
+
+  // 1. Cached cross-app triples recorded by graph-sync.mjs
+  const cachedLines = readCachedGraphTriples();
+  if (cachedLines.length > 0) {
+    const cached = parseGraphTriples(cachedLines.join("\n"));
+    for (const n of cached.nodes) addNode(n.subject || n.id, n);
+    for (const e of cached.edges) addEdge(e.from, e.to, e.rel);
+  }
+
+  // 2. Live records from the currently running app
+  try {
+    const rec = app?.records?.();
+    if (rec && typeof rec === "object") {
+      if (typeof rec.graph_records === "string" && rec.graph_records.trim()) {
+        const live = parseGraphTriples(rec.graph_records);
+        for (const n of live.nodes) addNode(n.subject || n.id, n);
+        for (const e of live.edges) addEdge(e.from, e.to, e.rel);
+      }
+      if (Array.isArray(rec.issues)) {
+        for (const issue of rec.issues) {
+          if (!issue || issue.id == null) continue;
+          const ref = `issue:${issue.id}`;
+          addNode(ref, { app: "issue-board", kind: "issue", label: String(issue.title || ref) });
+          for (const link of extractBracketLinks(`${issue.title || ""}\n${issue.body || ""}\n${issue.description || ""}`)) {
+            const tgt = addNode(link);
+            if (tgt) addEdge(ref, tgt.id, "links_to");
+          }
+        }
+      }
+      if (Array.isArray(rec.notes)) {
+        for (const note of rec.notes) {
+          if (!note || (note.id == null && !note.name)) continue;
+          const noteId = note.id ?? note.name;
+          const ref = `note:${noteId}`;
+          addNode(ref, { app: "vault", kind: "note", label: String(note.title || note.name || ref) });
+          for (const link of extractBracketLinks(`${note.title || ""}\n${note.content || ""}\n${note.body || ""}`)) {
+            const tgt = addNode(link);
+            if (tgt) addEdge(ref, tgt.id, "links_to");
+          }
+        }
+      }
+      if (Array.isArray(rec.pages)) {
+        for (const page of rec.pages) {
+          if (!page || page.id == null) continue;
+          const ref = `page:${page.id}`;
+          addNode(ref, { app: "workspace-pages", kind: "page", label: String(page.title || ref) });
+          for (const link of extractBracketLinks(`${page.title || ""}\n${page.content || ""}\n${page.body || ""}`)) {
+            const tgt = addNode(link);
+            if (tgt) addEdge(ref, tgt.id, "links_to");
+          }
+        }
+      }
+      if (Array.isArray(rec.bookmarks)) {
+        for (const bm of rec.bookmarks) {
+          if (!bm || bm.id == null) continue;
+          const ref = `bookmark:${bm.id}`;
+          addNode(ref, { app: "bookmarks", kind: "bookmark", label: String(bm.title || bm.url || ref) });
+        }
+      }
+      const extraCollections = [
+        { key: "items", app: "checklist", kind: "item", labelKeys: ["title", "text", "name"] },
+        { key: "cells", app: "notebook", kind: "cell", labelKeys: ["title", "name", "content"] },
+        { key: "quotes", app: "qotd", kind: "quote", labelKeys: ["author", "text", "title"] },
+        { key: "threads", app: "forums", kind: "thread", labelKeys: ["title", "subject"] },
+        { key: "posts", app: "microblog", kind: "post", labelKeys: ["title", "text", "body"] },
+        { key: "messages", app: "irc", kind: "message", labelKeys: ["text", "body"] },
+        { key: "photos", app: "photo-feed", kind: "photo", labelKeys: ["title", "caption"] },
+        { key: "contacts", app: "contacts", kind: "contact", labelKeys: ["name", "title", "email"] },
+        { key: "timers", app: "timers", kind: "timer", labelKeys: ["label", "name", "title"] },
+        { key: "events", app: "cal-personal", kind: "event", labelKeys: ["title", "summary", "name"] },
+        { key: "stickies", app: "sticky-didit", kind: "sticky", labelKeys: ["title", "text", "body"] },
+        { key: "pastes", app: "paste-vault", kind: "paste", labelKeys: ["title", "name"] },
+        { key: "decks", app: "decks", kind: "deck", labelKeys: ["title", "name"] },
+        { key: "cards", app: "study", kind: "card", labelKeys: ["front", "title", "prompt"] },
+      ];
+      for (const col of extraCollections) {
+        const list = rec[col.key];
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+          const itemId = item?.id ?? item?.name ?? item?.slug;
+          if (!item || itemId == null) continue;
+          const ref = `${col.kind}:${itemId}`;
+          const label = col.labelKeys.map((k) => item[k]).find((v) => v != null && String(v).trim()) || ref;
+          addNode(ref, { app: col.app, kind: col.kind, label: String(label).slice(0, 80) });
+          const text = `${item.title || ""}\n${item.text || ""}\n${item.body || ""}\n${item.content || ""}\n${item.caption || ""}`;
+          for (const link of extractBracketLinks(text)) {
+            const tgt = addNode(link);
+            if (tgt) addEdge(ref, tgt.id, "links_to");
+          }
+        }
+      }
+    }
+  } catch {}
+
+  return { nodes: Array.from(nodeMap.values()), edges };
+}
+
+let remoteAutoHints = [];
+let remoteHintsInFlight = null;
+let lastRemoteHintsAt = 0;
+function refreshRemoteAutoHints(query = "") {
+  const now = Date.now();
+  if (remoteHintsInFlight || (now - lastRemoteHintsAt < 5000 && !query)) return remoteHintsInFlight;
+  lastRemoteHintsAt = now;
+  const appRecords = (() => { try { return app?.records?.() ?? null; } catch { return null; } })();
+  remoteHintsInFlight = fetchHintsSuggest({ q: query, limit: 24 }, { appRecords })
+    .then((res) => {
+      if (res && Array.isArray(res.hints) && !res.offline) {
+        remoteAutoHints = res.hints;
+      }
+      return remoteAutoHints;
+    })
+    .catch(() => remoteAutoHints)
+    .finally(() => { remoteHintsInFlight = null; });
+  return remoteHintsInFlight;
+}
+
+function collectLocalAutoHints() {
+  const candidates = [];
+  const seen = new Set();
+  const push = (ref, label, source, detail = "") => {
+    const cleanRef = String(ref || "").trim();
+    if (!cleanRef) return;
+    const key = `${source}|${cleanRef}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    candidates.push({ ref: cleanRef, label: String(label || cleanRef), source, detail });
+  };
+
+  // 1. Cached accessed data from localStorage graph snapshots
+  const cachedLines = readCachedGraphTriples();
+  if (cachedLines.length > 0) {
+    const cached = parseGraphTriples(cachedLines.join("\n"));
+    for (const n of cached.nodes) {
+      push(n.id, n.label, "cache", n.app);
+    }
+  }
+
+  // 2. Live records in the active app
+  try {
+    const rec = app?.records?.();
+    if (rec && typeof rec === "object") {
+      if (Array.isArray(rec.issues)) {
+        for (const issue of rec.issues) {
+          if (issue && issue.id != null) {
+            push(`issue:${issue.id}`, String(issue.title || `Issue ${issue.id}`), "board", "issue-board");
+          }
+        }
+      }
+      if (Array.isArray(rec.notes)) {
+        for (const note of rec.notes) {
+          const noteId = note?.id ?? note?.name;
+          if (noteId != null) {
+            push(`note:${noteId}`, String(note.title || note.name || noteId), "graph", "vault");
+          }
+        }
+      }
+      if (Array.isArray(rec.pages)) {
+        for (const page of rec.pages) {
+          if (page && page.id != null) {
+            push(`page:${page.id}`, String(page.title || `Page ${page.id}`), "graph", "workspace-pages");
+          }
+        }
+      }
+      if (Array.isArray(rec.bookmarks)) {
+        for (const bm of rec.bookmarks) {
+          if (bm && bm.id != null) {
+            push(`bookmark:${bm.id}`, String(bm.title || bm.url || bm.id), "graph", "bookmarks");
+          }
+        }
+      }
+      const extraHintCols = [
+        { key: "items", app: "checklist", kind: "item", labelKeys: ["title", "text", "name"] },
+        { key: "cells", app: "notebook", kind: "cell", labelKeys: ["title", "name", "content"] },
+        { key: "quotes", app: "qotd", kind: "quote", labelKeys: ["author", "text", "title"] },
+        { key: "threads", app: "forums", kind: "thread", labelKeys: ["title", "subject"] },
+        { key: "posts", app: "microblog", kind: "post", labelKeys: ["title", "text", "body"] },
+        { key: "messages", app: "irc", kind: "message", labelKeys: ["text", "body"] },
+        { key: "photos", app: "photo-feed", kind: "photo", labelKeys: ["title", "caption"] },
+        { key: "contacts", app: "contacts", kind: "contact", labelKeys: ["name", "title", "email"] },
+        { key: "timers", app: "timers", kind: "timer", labelKeys: ["label", "name", "title"] },
+        { key: "events", app: "cal-personal", kind: "event", labelKeys: ["title", "summary", "name"] },
+        { key: "stickies", app: "sticky-didit", kind: "sticky", labelKeys: ["title", "text", "body"] },
+        { key: "pastes", app: "paste-vault", kind: "paste", labelKeys: ["title", "name"] },
+        { key: "decks", app: "decks", kind: "deck", labelKeys: ["title", "name"] },
+        { key: "cards", app: "study", kind: "card", labelKeys: ["front", "title", "prompt"] },
+      ];
+      for (const col of extraHintCols) {
+        const list = rec[col.key];
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+          const itemId = item?.id ?? item?.name ?? item?.slug;
+          if (!item || itemId == null) continue;
+          const label = col.labelKeys.map((k) => item[k]).find((v) => v != null && String(v).trim()) || `${col.kind}:${itemId}`;
+          push(`${col.kind}:${itemId}`, String(label).slice(0, 80), "graph", col.app);
+        }
+      }
+      if (typeof rec.graph_records === "string" && rec.graph_records.trim()) {
+        const live = parseGraphTriples(rec.graph_records);
+        for (const n of live.nodes) {
+          push(n.id, n.label, "graph", n.app);
+        }
+      }
+    }
+  } catch {}
+
+  // 3. Previously fetched live host hints from graph-client.mjs
+  for (const h of remoteAutoHints) {
+    if (h && h.ref) push(h.ref, h.label, h.source || "graph", h.detail || "");
+  }
+
+  return candidates;
+}
+
+function closeGraphExplorer() {
+  graphExplorerInstance?.destroy?.();
+  graphExplorerInstance = null;
+  graphExplorerPanel?.remove?.();
+  graphExplorerPanel = null;
+  const btn = document.getElementById("graph-explorer-toggle");
+  if (btn) {
+    btn.setAttribute("aria-pressed", "false");
+    btn.textContent = "Graph";
+  }
+}
+
+function toggleGraphExplorer() {
+  if (graphExplorerPanel) {
+    closeGraphExplorer();
+    return;
+  }
+  const host = document.createElement("section");
+  host.id = "graph-explorer-panel";
+  host.setAttribute("aria-label", "Interactive Graph Explorer");
+  const anchor = $("surface");
+  if (anchor?.after) anchor.after(host);
+  else document.body.append(host);
+
+  graphExplorerPanel = host;
+  graphExplorerInstance = createGraphExplorer(host, {
+    graph: collectLocalGraphData(),
+    onJump(node) {
+      if (!node || !node.id) return;
+      if (node.app && node.app !== id && node.app !== "unknown") {
+        const nextUrl = new URL(location.href);
+        nextUrl.searchParams.set("app", node.app);
+        nextUrl.searchParams.set("ref", node.id);
+        location.href = nextUrl.toString();
+        return;
+      }
+      const colon = node.id.indexOf(":");
+      const targetId = colon > 0 ? node.id.slice(colon + 1) : node.id;
+      if (GRAPH_EXPLORER_APPS.has(id) || hasLiveGraphRecords()) {
+        input(`open ${targetId}`);
+      } else if ($("command")) {
+        $("line").hidden = false;
+        $("command").value = `[[${node.id}]]`;
+        $("command").focus();
+      }
+    },
+    onClose: closeGraphExplorer,
+  });
+
+  const btn = document.getElementById("graph-explorer-toggle");
+  if (btn) {
+    btn.setAttribute("aria-pressed", "true");
+    btn.textContent = "Hide Graph";
+  }
+}
+
+/**
+ * Compute held joystick repeat interval for player.mjs directional decks.
+ * Adapted directional games repeat continuously in hold mode unless explicitly
+ * listed in TAP_ONLY_STICK_APPS.
+ */
+export function computePlayerStickRepeatMs({
+  id = "",
+  mode = "4way",
+  holdMode = "hold",
+  state = null,
+  config = getStickRepeatConfig(),
+} = {}) {
+  if (holdMode !== "hold" || TAP_ONLY_STICK_APPS.has(id)) return 0;
+  const cfg = normalizeStickRepeatConfig(config);
+  const baseOverride = mode === "2way-x" ? { baseMs: Math.round(cfg.baseMs * 1.2) } : {};
+  return computeRepeatMs(state, cfg, baseOverride);
+}
 
 /**
  * Return true when the player should hide the raw CLI #line bar for an app
@@ -296,7 +683,17 @@ if (new URL(location.href).searchParams.get("embed") === "cabinet" && typeof doc
 }
 const cabinet = edition && location.pathname === "/try/player/" && /^https?:$/.test(location.protocol);
 const selected = location.hash.slice(1) || (cabinet ? queryId : "");
-const aliases = new Map([["chat","irc"],["forums","phpbb"],["vault","obsidian"]]);
+const aliases = new Map([
+  ["chat", "irc"],
+  ["phpbb", "forums"],
+  ["obsidian", "vault"],
+  ["jira", "issue-board"],
+  ["notion", "workspace-pages"],
+  ["instagram", "photo-feed"],
+  ["twitter", "microblog"],
+  ["pastebin", "paste-vault"],
+  ["pastebin-snippet", "snippet-share"],
+]);
 const id = edition ? (midway.has(selected) || classics.has(selected) ? selected : "switchback") :
   aliases.get(queryId) || queryId;
 // Keep explicit destinations on same-page app switches, including an
@@ -334,7 +731,7 @@ const surface = $("surface");
 const game = midway.get(id);
 const classic = classics.get(id);
 const playable = game || classic;
-const dedicatedUtilityApps = new Set(["awg-wire-drop", "obsidian", "checklist", "todo", "notebook"]);
+const dedicatedUtilityApps = new Set(["awg-wire-drop", "vault", "checklist", "todo", "notebook"]);
 const nonGameUtilityApps = new Set([...dedicatedUtilityApps, "coffee-brew-ratio", "race-pace-splits"]);
 const isDedicatedUtility = dedicatedUtilityApps.has(id);
 const isNonGameUtility = nonGameUtilityApps.has(id);
@@ -399,7 +796,7 @@ function storePlayer() {
 }
 let immersive = window.parent !== window && presentation.get("cabinet")==="1" &&
   presentation.getAll("cabinet").length===1 && !hasOverride(presentation) &&
-  id===queryId && !["irc","phpbb","midway","launchpad"].includes(id);
+  id===queryId && !["irc","forums","midway","launchpad"].includes(id);
 if (immersive) document.body.dataset.cabinet="play";
 const motion = playable ? createMotion(id) : null;
 // The live camera and the input adapters use the same quarter-turn.
@@ -1232,18 +1629,18 @@ const examples = {
   "shift-hours":"shift 22:30 06:15 30 4", "paint-plan":"paint 420 2 350 10",
   "unit-price":"compare 3.75 12 6.50 24", "savings-goal":"plan 500 125 8",
   "recipe-scaler":"scale 4 6 1.5 cups flour", "contacts":"add abcdefgh12345678 sky",
-  "timers":"start tea 4m", "poll":"ask When should we meet?", "notion":"open p1",
+  "timers":"start tea 4m", "poll":"ask When should we meet?", "workspace-pages":"open p1",
   "lending":"checkout DRILL-01 BORROWER-ALICE", "checklist":"add one Buy milk",
-  "phpbb":"topic general Weekend plans", "bridge":"bid 1C", "codenames":"as red-spymaster",
+  "forums":"topic general Weekend plans", "bridge":"bid 1C", "codenames":"as red-spymaster",
   "notebook":"add_md intro My notebook", "core-graph":"object project Summer plans",
   "mind-map":"add trip R Plan a trip", "sticky-didit":"note home Water the plants",
   "cal-personal":"add 2026-12-15 09:00 30 Planning", "cal-shared":"add team 2026-12-15 09:00 30 Stand-up",
-  "sketch":"rect box 20 30", "file-explorer":"open readme.md", "jira":"create Plan a trip",
+  "sketch":"rect box 20 30", "file-explorer":"open readme.md", "issue-board":"create Plan a trip",
   "notes-wall":"add Pick up a library book", "sheets":"set A2 40", "irc":"/join #general", "launchpad":"next", "light-trails":"players 3",
 };
 const hints = {
   "sky-courier":"Buy food with buy 0, fly to Ember with fly 1 and sell with sell 0. Try Drift Haven in the store for illustrated routes and shared docks.",
-  "obsidian":"Use [[double brackets]] to link notes. Save & move keeps the whole vault together.",
+  "vault":"Use [[double brackets]] to link notes. Save & move keeps the whole vault together.",
   "sheets":"Use the Formula Bar to edit cells, then choose Set Cell.",
   "bridge":"Start with bid 1C, then switch seats with as e and enter bid pass.",
   "codenames":"Choose as red-spymaster and give a clue such as clue river 2. Switch to as red-agent and enter guess 1.",
@@ -1677,17 +2074,59 @@ function controls(kind) {
   pilot?.mount();
   quakeTerminal?.destroy(); quakeTerminal = undefined;
   document.body.classList.toggle("deck-top", deckPosition(localStorage.getItem(DECK_POSITION_KEY)) === "top");
+  const getSafeRecords = () => { try { return app?.records?.() ?? null; } catch { return null; } };
+  let sharedAudioRef = null;
+  import("../community/audio.mjs").then((m) => { try { sharedAudioRef = m.getSharedAudio?.() ?? null; } catch {} }).catch(() => {});
+  quakeTerminal = createTerminal({
+    send: command => typed(command),
+    view: () => { try { return app?.view() ?? ""; } catch { return ""; } },
+    title: "Cmd",
+    appId: id,
+    navItems: UBER_NAV_ITEMS,
+    loadCatalog: () => fetch("/try/store/api", { cache: "no-store", referrerPolicy: "no-referrer" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => (Array.isArray(d?.listings) ? d.listings.filter((x) => !x.hidden) : []))
+      .catch(() => []),
+    getRecents: () => {
+      try {
+        const raw = localStorage.getItem("id.recents/v1");
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch { return []; }
+    },
+    fetchActivity: (params) => fetchActivityRecent(params, { appRecords: getSafeRecords() }),
+    fetchGraph: (params) => fetchGraphQuery(params, { appRecords: getSafeRecords() }),
+    fetchAtlas: (params) => fetchAtlasSearch(params),
+    onOpenGraph: () => toggleGraphExplorer(),
+    onOpenDiscussion: (mountEl, room) => import("../community/embed.mjs")
+      .then((m) => m.mountDiscussion?.(mountEl, { target: "id:app/" + (room || id || "general") })),
+    onAttachHints: (el) => attachAutoHints(el, {
+      fetchHints: () => {
+        void refreshRemoteAutoHints();
+        return collectLocalAutoHints();
+      },
+    }),
+    getAudio: () => sharedAudioRef,
+  });
+  if (!window.__idUberHotkeyBound) {
+    window.__idUberHotkeyBound = true;
+    document.addEventListener("keydown", (event) => {
+      if (!isTerminalHotkey(event) || event.defaultPrevented) return;
+      if (!quakeTerminal) return;
+      event.preventDefault();
+      quakeTerminal.toggle();
+    });
+  }
   if (deck) {
     $("keys").classList.add("default-deck");
     // Text stays available beside the buttons; text-centric games get
     // their command box back even if an earlier screen hid it.
     if (textBoxWanted({ kind, text: viewText, deck })) $("line").hidden = false;
-    quakeTerminal = createTerminal({ send: command => input(command), view: () => { try { return app?.view() ?? ""; } catch { return ""; } }, title: "Terminal" });
     const terminalBtn = document.createElement("button");
     terminalBtn.type = "button";
     terminalBtn.textContent = "Terminal";
     terminalBtn.setAttribute("aria-label", "Pop out the terminal console");
-    terminalBtn.onclick = () => quakeTerminal.toggle();
+    terminalBtn.onclick = () => quakeTerminal?.toggle();
     const positionBtn = document.createElement("button");
     positionBtn.type = "button";
     const syncPosition = () => { positionBtn.textContent = document.body.classList.contains("deck-top") ? "Controls: top" : "Controls: bottom"; };
@@ -1760,8 +2199,14 @@ function controls(kind) {
       mode: dirSpec.mode,
       labels: dirSpec.mode === "2way-x" ? { w: "◀", e: "▶" } : { n: "▲", w: "◀", s: "▼", e: "▶" },
       active: canRepeatInput,
-      initialDelayMs: () => dirSpec.mode === "2way-x" ? 210 : 320,
-      repeatMs: () => (holdMode === "hold" && (isHoldCapable(id) || Boolean(deck))) ? (dirSpec.mode === "2way-x" ? 160 : 110) : 0,
+      initialDelayMs: () => getStickRepeatConfig().initialDelayMs,
+      repeatMs: state => computePlayerStickRepeatMs({
+        id,
+        mode: dirSpec.mode,
+        holdMode,
+        state,
+        config: getStickRepeatConfig(),
+      }),
       onStep: sector => {
         const key = dirSpec.map[sector];
         if (!key) return;
@@ -1780,8 +2225,9 @@ function controls(kind) {
   document.querySelector(".pad-mode-bar")?.remove();
   document.getElementById("hold-mode-toggle")?.remove();
   document.getElementById("pad-style-toggle")?.remove();
+  document.getElementById("cmd-bar-toggle")?.remove();
   const modeBarButtons = [];
-  if ((isHoldCapable(id) || deck) && allKeys.length) {
+  if ((isHoldCapable(id) || deck || dirSpec) && allKeys.length) {
     const modeBtn = document.createElement("button");
     modeBtn.type = "button";
     modeBtn.id = "hold-mode-toggle";
@@ -1818,6 +2264,58 @@ function controls(kind) {
       surface.focus({ preventScroll: true });
     };
     modeBarButtons.push(padBtn);
+    const stickConfig = createStickConfigControls(document, {
+      onFocusReturn: () => surface.focus({ preventScroll: true }),
+    });
+    modeBarButtons.push(stickConfig.wrap);
+  }
+  if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(app.view());
+  if (id==="domino-docks") syncDominoHint(app.view());
+  if (id==="fleet-five") syncFleetControls(app.view());
+  if (id==="drift-salvage") syncDriftControls();
+  if (isDedicatedUtility || shouldHideCommandLine(id)) $("line").hidden=true;
+  if ($("line")?.hidden && id !== "abyss-ledger") {
+    const cmdBtn = document.createElement("button");
+    cmdBtn.type = "button";
+    cmdBtn.id = "cmd-bar-toggle";
+    cmdBtn.setAttribute("aria-label", "Toggle custom command input");
+    const syncCmdBtn = () => {
+      const open = !$("line").hidden;
+      cmdBtn.setAttribute("aria-pressed", String(open));
+      cmdBtn.textContent = open ? "Hide Cmd" : "Cmd";
+    };
+    syncCmdBtn();
+    cmdBtn.onclick = () => {
+      $("line").hidden = !$("line").hidden;
+      syncCmdBtn();
+      if (!$("line").hidden) $("command")?.focus?.();
+      else surface.focus({ preventScroll: true });
+    };
+    modeBarButtons.push(cmdBtn);
+  }
+  document.getElementById("uber-cmd-toggle")?.remove();
+  const uberCmdBtn = document.createElement("button");
+  uberCmdBtn.type = "button";
+  uberCmdBtn.id = "uber-cmd-toggle";
+  uberCmdBtn.setAttribute("aria-label", "Toggle Universal Cmd Uber Terminal (` or Ctrl+K)");
+  uberCmdBtn.setAttribute("aria-pressed", String(Boolean(quakeTerminal?.open)));
+  uberCmdBtn.textContent = "Cmd";
+  uberCmdBtn.title = "Universal Cmd (` or Ctrl+K / Cmd+K)";
+  uberCmdBtn.onclick = () => {
+    const open = quakeTerminal?.toggle();
+    uberCmdBtn.setAttribute("aria-pressed", String(Boolean(open)));
+  };
+  modeBarButtons.push(uberCmdBtn);
+  document.getElementById("graph-explorer-toggle")?.remove();
+  if (GRAPH_EXPLORER_APPS.has(id) || hasLiveGraphRecords()) {
+    const graphBtn = document.createElement("button");
+    graphBtn.type = "button";
+    graphBtn.id = "graph-explorer-toggle";
+    graphBtn.setAttribute("aria-label", "Toggle Graph Explorer");
+    graphBtn.setAttribute("aria-pressed", String(Boolean(graphExplorerPanel)));
+    graphBtn.textContent = graphExplorerPanel ? "Hide Graph" : "Graph";
+    graphBtn.onclick = () => toggleGraphExplorer();
+    modeBarButtons.push(graphBtn);
   }
   if (modeBarButtons.length) {
     const modeBar = document.createElement("div");
@@ -1825,11 +2323,6 @@ function controls(kind) {
     modeBar.append(...modeBarButtons);
     $("keys").after(modeBar);
   }
-  if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(app.view());
-  if (id==="domino-docks") syncDominoHint(app.view());
-  if (id==="fleet-five") syncFleetControls(app.view());
-  if (id==="drift-salvage") syncDriftControls();
-  if (isDedicatedUtility || shouldHideCommandLine(id)) $("line").hidden=true;
   if (id==="pacifism") {
     for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
       const b=document.createElement("button");
@@ -2132,7 +2625,7 @@ function input(text,repeating=false,computerSeat) {
   if (id==="tunnel-digger" && awaitingStart && !["restart","reset"].includes(text)) $("pause").click();
   playerAudio?.onInput(text, {
     isCalculator: calculators.has(id),
-    isNote: id === "obsidian" || id === "notebook" || id === "checklist",
+    isNote: id === "vault" || id === "notebook" || id === "checklist",
   });
   update(()=>{
     if (id==="pacifism") {
@@ -2428,7 +2921,7 @@ let pasteDraftTitle = "";
 let pasteDraftBody = "";
 
 function mountPastebinComposer(focus = false) {
-  if (id !== "pastebin" || !pasteFormOpen) return;
+  if (id !== "paste-vault" || !pasteFormOpen) return;
   const existing = surface.querySelector('form[data-form-id="pastebin_compose"]');
   if (existing) {
     if (focus) existing.querySelector("textarea")?.focus();
@@ -2511,7 +3004,7 @@ function mountPastebinComposer(focus = false) {
 }
 
 function action(name) {
-  if (id === "pastebin" && name === "paste") {
+  if (id === "paste-vault" && name === "paste") {
     pasteFormOpen = true;
     mountPastebinComposer(true);
     return;
@@ -2522,20 +3015,15 @@ function action(name) {
     if (target) target.requestSubmit();
     return;
   }
-  if (id === "obsidian" && name === "toggle_graph") {
-    const graph = [...surface.querySelectorAll(".sem-panel")].find(p=>p.textContent.includes("Backlinks & Graph"));
-    if (graph) {
-      graph.tabIndex = -1;
-      graph.focus();
-      graph.scrollIntoView({block:"nearest"});
-    }
+  if ((id === "vault" && name === "toggle_graph") || ((GRAPH_EXPLORER_APPS.has(id) || hasLiveGraphRecords()) && name === "graph")) {
+    toggleGraphExplorer();
     return;
   }
   if (id === "irc" && name === "list_channels") {
     surface.querySelector(".local-channels button")?.focus();
     return;
   }
-  if (id === "instagram" && name === "upload_media") {
+  if (id === "photo-feed" && name === "upload_media") {
     surface.querySelector('[name="caption"]')?.focus();
     return;
   }
@@ -2546,9 +3034,9 @@ function action(name) {
     $("command").focus();
     return;
   }
-  if ((id === "notion" && ["page","row"].includes(name)) || (id === "jira" && name === "create_issue")) {
+  if ((id === "workspace-pages" && ["page","row"].includes(name)) || (id === "issue-board" && name === "create_issue")) {
     const entry = $("command");
-    entry.value = id === "jira" ? "create " : name+" ";
+    entry.value = id === "issue-board" ? "create " : name+" ";
     entry.focus();
     $("hint").textContent = name === "row" ? "Enter row <title> <status> <points>." : "Add a title and press Send.";
     return;
@@ -2556,15 +3044,15 @@ function action(name) {
   input(name);
 }
 function navigate(href) {
-  if (id === "phpbb" && href.startsWith("/phpbb/board/")) {
-    const board = href.slice("/phpbb/board/".length);
+  if (id === "forums" && href.startsWith("/forums/board/")) {
+    const board = href.slice("/forums/board/".length);
     for (const row of surface.querySelectorAll("tr")) {
       if (row.querySelector("td")) row.hidden = row.cells[1]?.textContent !== board;
     }
     surface.querySelector("table")?.scrollIntoView({block:"nearest"});
     return;
   }
-  if (id === "obsidian") return;
+  if (id === "vault") return;
   input(href);
 }
 // Local navigation never calls the public composer or changes its room.
@@ -2581,7 +3069,7 @@ function socialControls() {
       channels.append(button);
     }
     surface.prepend(channels);
-  } else if (id === "phpbb") {
+  } else if (id === "forums") {
     // The guest's summary table only shows titles. Include the full local
     // body and an entry point to its existing reply command under each title.
     const topics = new Map(app.records().topics.map(topic=>[topic.id,topic]));
@@ -2621,7 +3109,7 @@ function paint(preserve = false, steering = false) {
     return "semantic";
   }
   if ((id==="checklist" && renderChecklist(surface,app,input,preserve,scope,checklistHost())) ||
-      (id==="obsidian" && renderVault(surface,app,input,preserve,scope))) {
+      (id==="vault" && renderVault(surface,app,input,preserve,scope))) {
     surface.dataset.kind="semantic";
     $("records").textContent=app.recordsRaw();
     return "semantic";
@@ -2704,6 +3192,50 @@ function paint(preserve = false, steering = false) {
     nestedMain.replaceWith(replacement);
   }
   surface.dataset.kind = kind;
+  activeLinkPreviewCtrl?.destroy?.();
+  activeLinkPreviewCtrl = null;
+  document.getElementById("player-transclude-bar")?.remove();
+  const renderedText = String(parsed.text || view || "");
+  if (GRAPH_EXPLORER_APPS.has(id) || hasLiveGraphRecords() || /\[\[[^\[\]\r\n]+\]\]|@ref\(/.test(renderedText)) {
+    const rec = (() => { try { return app?.records?.() ?? null; } catch { return null; } })();
+    activeLinkPreviewCtrl = attachLinkPreviews(surface, {
+      localRecords: rec,
+      onOpen(item) {
+        if (!item?.ref) return;
+        const colon = item.ref.indexOf(":");
+        const targetId = colon > 0 ? item.ref.slice(colon + 1) : item.ref;
+        if (item.app && item.app !== id && item.app !== "unknown" && item.app !== "graph") {
+          const nextUrl = new URL(location.href);
+          nextUrl.searchParams.set("app", item.app);
+          nextUrl.searchParams.set("ref", item.ref);
+          location.href = nextUrl.toString();
+          return;
+        }
+        input(`open ${targetId}`);
+      },
+      onInspectGraph() {
+        if (!graphExplorerPanel) toggleGraphExplorer();
+      },
+    });
+    if (/@ref\(/.test(renderedText)) {
+      const parsedDirs = parseDirectives(renderedText);
+      if (parsedDirs.ok && parsedDirs.directives.some((d) => d.kind === "AtRef")) {
+        const bar = createTranscludeBar({
+          mode: activeTranscludeMode,
+          instantiationSha: digestStr(renderedText),
+          date: new Date().toISOString().slice(0, 10),
+          onModeChange(nextMode) {
+            activeTranscludeMode = nextMode;
+            render(true);
+          },
+        });
+        if (bar) {
+          bar.id = "player-transclude-bar";
+          surface.prepend(bar);
+        }
+      }
+    }
+  }
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
   if (id === "dockyard-dash") syncDockyardControls(view);
   if (id === "wildfire-spread") syncWildfireControls(view);
@@ -2734,7 +3266,7 @@ function paint(preserve = false, steering = false) {
     // The original A1 example sums A1:A3, which includes itself.
     if (expr && expr.value === "=sum(A1:A3)") expr.value = "40";
   }
-  if (id === "instagram") {
+  if (id === "photo-feed") {
     const upload = surface.querySelector('[data-action="upload_media"]');
     if (upload) upload.textContent = "Write a local caption";
   }
@@ -2836,7 +3368,7 @@ function paint(preserve = false, steering = false) {
         }
       }
     }
-    if (id === "pastebin" && pasteFormOpen) mountPastebinComposer(false);
+    if (id === "paste-vault" && pasteFormOpen) mountPastebinComposer(false);
   }
   if (id === "chip8") {
     const state = app.records();
@@ -2966,6 +3498,7 @@ function paint(preserve = false, steering = false) {
     const graphRecords = app.records()?.graph_records;
     if (typeof graphRecords === "string" && graphRecords.length > 0) {
       recordAppGraphSnapshot(id, recoveryOwner || "local", graphRecords);
+      if (graphExplorerInstance) graphExplorerInstance.setGraph(collectLocalGraphData());
     }
   } catch {}
   syncRetryEmphasis();
@@ -3458,7 +3991,7 @@ async function enableRecovery(instantiate,challenge) {
   }
   if (challenge) scope+=".deal-"+challenge;
   const active=()=>!replayActive && !locked && !pair?.live;
-  const forgetDrafts=()=>id==="obsidian" ? forgetVaultDrafts(scope) :
+  const forgetDrafts=()=>id==="vault" ? forgetVaultDrafts(scope) :
     id==="checklist" ? forgetTaskDrafts(scope) : true;
   async function install(data,stillCurrent,initial) {
     const value=decodeActivity(data,meta,seatLimit);
@@ -3554,7 +4087,7 @@ async function enableRecovery(instantiate,challenge) {
       location.assign(url.href);
     } : undefined,
     committed(source) {
-      if (id==="obsidian") confirmVaultSave(source);
+      if (id==="vault") confirmVaultSave(source);
       if (id==="checklist") confirmTaskSave(source);
     },
   });
@@ -3791,7 +4324,7 @@ async function start() {
     !presentation.has("cabinet") && !presentation.has("replay") && !location.hash.startsWith("#peer=") &&
     (document.body.hasAttribute("data-launchpad") || /IDLaunchpadAndroid\//.test(navigator.userAgent)) &&
     (playable || boardGames.has(id) || meta.category==="game") &&
-    !["irc","phpbb","launchpad"].includes(id) && !isNonGameUtility;
+    !["irc","forums","launchpad"].includes(id) && !isNonGameUtility;
   if (directGame) {
     immersive=true;
     document.body.dataset.directGame=window===window.top ? "page" : "store";
@@ -4595,7 +5128,7 @@ function typed(text) {
     // These forms accept guest commands, not just Midway key aliases.
     // Keep coordinates and the Cart Runner's bracketed labels intact.
     if (text.trim()) sendCommands([text]);
-  } else if (id === "jira" && /^create\s+\S/i.test(text)) {
+  } else if (id === "issue-board" && /^create\s+\S/i.test(text)) {
     const issues = app.records().issues;
     const next = issues.reduce((n,issue)=>Math.max(n,Number(issue.id)||0),0)+1;
     input(JSON.stringify({kind:"Create",id:next,title:text.replace(/^create\s+/i,"")}));
@@ -4607,6 +5140,14 @@ $("line").onsubmit = e=>{
   typed($("command").value);
   $("command").select();
 };
+if ($("command")) {
+  attachAutoHints($("command"), {
+    fetchHints: () => {
+      void refreshRemoteAutoHints();
+      return collectLocalAutoHints();
+    },
+  });
+}
 
 $("pause").onclick = () => {
   if (replayActive) return;
@@ -4654,7 +5195,7 @@ surface.onkeydown = e=>{
   }
   if (touch && illustrated && touch.key(e.key)) { e.preventDefault(); return; }
   // The vault interprets unstructured key input as a replacement note.
-  if (notebook || id==="obsidian" || e.key==="Shift" || game && !gameKey(e.key)) return;
+  if (notebook || id==="vault" || e.key==="Shift" || game && !gameKey(e.key)) return;
   const text = pad ? e.key : encode(e.key);
   if (text === null) return;
   e.preventDefault();

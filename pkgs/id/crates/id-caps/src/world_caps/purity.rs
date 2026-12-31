@@ -260,9 +260,10 @@ pub const fn min_purity_level_for_known_provider(name: &str) -> PurityLevel {
         | b"timer.delay"
         | b"timer.sound" => PurityLevel::L3JournalPure,
 
-        // L4GraphContained (28): mutable world/graph/workspace state, Tier 1-3
+        // L4GraphContained (39): mutable world/graph/workspace state, Tier 1-3
         // layout introspection, sandbox filesystem, clipboard, notifications,
-        // stream posts, schedules, cross-app bridges, and cartridge/console storage.
+        // stream posts, schedules, cross-app bridges, cartridge/console storage,
+        // graph/hint/activity/atlas read services, and app record subscriptions.
         b"chat.history"
         | b"chat.say"
         | b"records.read"
@@ -290,7 +291,18 @@ pub const fn min_purity_level_for_known_provider(name: &str) -> PurityLevel {
         | b"storage.disk"
         | b"storage.memory-card"
         | b"storage.snapshot"
-        | b"storage.sram" => PurityLevel::L4GraphContained,
+        | b"storage.sram"
+        | b"graph.get"
+        | b"graph.query"
+        | b"hints.suggest"
+        | b"activity.recent"
+        | b"search.atlas"
+        | b"boards"
+        | b"chat"
+        | b"feed"
+        | b"issues"
+        | b"media"
+        | b"notes" => PurityLevel::L4GraphContained,
 
         // L5FetchImpure (1): allowlisted, capture-recordable external HTTP fetch.
         b"http.fetch" => PurityLevel::L5FetchImpure,
@@ -357,7 +369,18 @@ const fn classify_known_provider(name: &str) -> PurityClass {
         | b"step.instruction"
         | b"step.turn"
         | b"timer.delay"
-        | b"timer.sound" => PurityClass::Impure(ImpurityKind::AmbientRead),
+        | b"timer.sound"
+        | b"graph.get"
+        | b"graph.query"
+        | b"hints.suggest"
+        | b"activity.recent"
+        | b"search.atlas"
+        | b"boards"
+        | b"chat"
+        | b"feed"
+        | b"issues"
+        | b"media"
+        | b"notes" => PurityClass::Impure(ImpurityKind::AmbientRead),
 
         // State writes: chat, kv/blob mutation, scheduling, global stream,
         // clipboard write, sandbox write, and cartridge/console save storage.

@@ -121,11 +121,59 @@ final class Catalog {
         }
     }
 
+    static String platformDisplayName(String raw) {
+        if (raw == null) return "";
+        switch (raw) {
+            case "web-wasm": return "Web Runtime";
+            case "roc-web-wasm": return "Web";
+            case "roc-world": return "Plaza World";
+            case "roc-world-pure": return "Pure World";
+            case "roc-stdio": return "Terminal";
+            case "roc-html": return "HTML";
+            case "roc-gopher": return "Gopher";
+            case "roc-gemini": return "Gemini";
+            case "roc-telnet": return "Telnet";
+            case "roc-ssh": return "SSH";
+            case "roc-egui": return "egui";
+            case "roc-iced": return "Iced";
+            default: return raw;
+        }
+    }
+
+    static String platformLabels(JSONObject row) {
+        if (row == null) return "";
+        JSONArray a = row.optJSONArray("platforms");
+        if (a == null) return "";
+        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+        for (int i = 0; i < a.length(); i++) {
+            String raw = a.optString(i, "");
+            if (raw.isEmpty()) continue;
+            seen.add(platformDisplayName(raw));
+        }
+        StringBuilder b = new StringBuilder();
+        for (String label : seen) {
+            if (b.length() > 0) b.append(" · ");
+            b.append(label);
+        }
+        return b.toString();
+    }
+
     private static String productTitle(String id) {
         switch (id) {
             case "irc": return "Chat";
+            case "forums":
             case "phpbb": return "Forums";
+            case "vault":
             case "obsidian": return "Vault";
+            case "web-wasm": return "Web Runtime";
+            case "roc-world": return "Plaza World";
+            case "roc-world-pure": return "Pure World";
+            case "roc-stdio": return "Terminal";
+            case "roc-html": return "HTML";
+            case "roc-gopher": return "Gopher";
+            case "roc-gemini": return "Gemini";
+            case "roc-telnet": return "Telnet";
+            case "roc-ssh": return "SSH";
             default: return null;
         }
     }
@@ -165,7 +213,7 @@ final class Catalog {
         if (x == null) return null;
         String id = x.optString("id");
         if (x.optString("namespace").equals("id") && x.optString("launch").startsWith("/try/player/?app=")) {
-            if (id.equals("phpbb")) return "forum";
+            if (id.equals("forums") || id.equals("phpbb")) return "forum";
             if (id.equals("irc")) return "chat";
             return validRoom(id) ? id : null;
         }
@@ -374,7 +422,7 @@ final class Catalog {
             "super", "windward", "summit-circuit", "driftline", "asteroids", "cloud-cobbler",
             "sky-courier", "pacifism", "flight", "powder-gates", "skyline-roll", "dockyard-dash",
             "chess", "checkers", "comet-rally", "space-invaders", "aurora-reach", "sprite-studio",
-            "irc", "phpbb", "obsidian");
+            "irc", "forums", "vault", "phpbb", "obsidian");
 
     static int priority(JSONObject item) {
         if (!item.optBoolean("hidden") && "id".equals(item.optString("namespace"))
@@ -523,7 +571,7 @@ final class Catalog {
         String index = (x.optString("title") + " " + x.optString("name") + " " + x.optString("namespace")
                 + " " + x.optString("description") + " " + x.optString("id") + " " + x.optString("audience")
                 + " " + category(x) + " " + primaryGenre(x) + " " + qualityTier(x)
-                + " " + values(x, "platforms") + " " + values(x, "required") + " " + values(x, "optional")
+                + " " + values(x, "platforms") + " " + platformLabels(x) + " " + values(x, "required") + " " + values(x, "optional")
                 + " " + values(x, "tags") + " " + values(x, "genres") + " " + values(x, "mechanics"))
                 .toLowerCase(Locale.ROOT);
         for (String word : trimmed.toLowerCase(Locale.ROOT).split("\\s+")) {
@@ -665,7 +713,7 @@ final class Catalog {
                 if (x.getString("id").equals(id) || (name != null && namespace.equals(x.optString("namespace"))
                         && name.equals(x.optString("name")))) {
                     id = x.getString("id");
-                    if (room != null && (!validRoom(room) || !(id.equals("irc") || id.equals("phpbb")))) return null;
+                    if (room != null && (!validRoom(room) || !CatalogRouting.supportsRoom(id))) return null;
                     return new Target(id, room);
                 }
             }

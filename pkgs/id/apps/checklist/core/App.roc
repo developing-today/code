@@ -1,3 +1,5 @@
+import primitives.Primitives
+import productivity_api.ProductivityApi
 import lib.RocNum
 import lib.Ui
 import lib.Line
@@ -2076,4 +2078,16 @@ expect {
     and digest(current_ops(restore(legacy))) == "m1|todo|Milk| |---"
     and update(init(0), 1, "5").last_msg == "ERROR: unknown_command 5"
     and update(init(0), 1, "answer 5").last_msg == "No challenge round is active. Type challenge to start."
+}
+
+# --- Shared ProductivityApi & Primitives integration ------------------------
+
+item_uri : Str -> Str
+item_uri = |id| ProductivityApi.ref_uri(ProductivityApi.Domain.Checklist, id)
+
+expect {
+    u = item_uri("task-1")
+    u == "id.checklist/v1:item:task-1"
+        and Primitives.canonical_app_id("checklist") == "checklist"
+        and (match ProductivityApi.parse_item_ref(u) { Ok(r) => r.id == "task-1", Err(_) => Bool.False })
 }

@@ -2677,6 +2677,21 @@ test("oracle: throwing send() rolls back installArcade/installHold/installThrust
   }
 });
 
+test("oracle: M2 F5 newly added midway/commands directional games are hold-capable while faultline/loomdeep/drift-salvage stay tap-only", () => {
+  const added = [
+    "morris-mill", "crown-crossing", "pairs-parlor", "tidal-abbey", "emberhold",
+    "domino-docks", "brass-darts", "vault-dice", "lantern-lanes", "ice-crown",
+    "bubble-keep", "orbit",
+  ];
+  for (const id of added) {
+    assert.equal(isHoldCapable(id), true, `${id} should be hold-capable`);
+  }
+  for (const tapOnly of ["faultline", "loomdeep", "drift-salvage"]) {
+    assert.equal(isHoldCapable(tapOnly), false, `${tapOnly} stays tap-only`);
+  }
+});
+
+
 
 
 

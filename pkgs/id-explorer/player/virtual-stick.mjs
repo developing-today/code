@@ -28,6 +28,100 @@ export function setPadStyle(style, storage) {
   return next;
 }
 
+export const STICK_REPEAT_KEY = "id.player.stick-repeat.v1";
+
+export const DEFAULT_STICK_REPEAT = Object.freeze({
+  baseMs: 120,
+  initialDelayMs: 240,
+  edgeBoost: true,
+  edgeThreshold: 0.78,
+  edgeMultiplier: 2.0,
+});
+
+function clampNumber(value, min, max, fallback, decimals = 0) {
+  if (value === null || value === "") return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  const clamped = Math.min(max, Math.max(min, n));
+  if (decimals <= 0) return Math.round(clamped);
+  const factor = 10 ** decimals;
+  return Math.round(clamped * factor) / factor;
+}
+
+export function normalizeStickRepeatConfig(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    baseMs: clampNumber(src.baseMs, 30, 500, DEFAULT_STICK_REPEAT.baseMs, 0),
+    initialDelayMs: clampNumber(
+      src.initialDelayMs,
+      0,
+      1000,
+      DEFAULT_STICK_REPEAT.initialDelayMs,
+      0,
+    ),
+    edgeBoost:
+      src.edgeBoost !== undefined
+        ? Boolean(src.edgeBoost)
+        : DEFAULT_STICK_REPEAT.edgeBoost,
+    edgeThreshold: clampNumber(
+      src.edgeThreshold,
+      0.4,
+      0.98,
+      DEFAULT_STICK_REPEAT.edgeThreshold,
+      2,
+    ),
+    edgeMultiplier: clampNumber(
+      src.edgeMultiplier,
+      1.0,
+      4.0,
+      DEFAULT_STICK_REPEAT.edgeMultiplier,
+      2,
+    ),
+  };
+}
+
+export function getStickRepeatConfig(storage) {
+  try {
+    const store = resolveStorage(storage);
+    const raw = store?.getItem?.(STICK_REPEAT_KEY);
+    if (!raw) return { ...DEFAULT_STICK_REPEAT };
+    const parsed = JSON.parse(raw);
+    return normalizeStickRepeatConfig(parsed);
+  } catch {
+    return { ...DEFAULT_STICK_REPEAT };
+  }
+}
+
+export function setStickRepeatConfig(patch, storage) {
+  const current = getStickRepeatConfig(storage);
+  const merged =
+    patch && typeof patch === "object" ? { ...current, ...patch } : current;
+  const next = normalizeStickRepeatConfig(merged);
+  try {
+    const store = resolveStorage(storage);
+    store?.setItem?.(STICK_REPEAT_KEY, JSON.stringify(next));
+  } catch {}
+  return next;
+}
+
+export function computeRepeatMs(state, config = DEFAULT_STICK_REPEAT, options = {}) {
+  const cfg = normalizeStickRepeatConfig(config);
+  const base =
+    Number.isFinite(options?.baseMs) && options.baseMs > 0
+      ? options.baseMs
+      : cfg.baseMs;
+  const mag = Number.isFinite(state?.magnitude) ? state.magnitude : 0;
+  const atEdge =
+    typeof options?.edge === "boolean"
+      ? options.edge
+      : typeof state?.edge === "boolean"
+        ? state.edge
+        : mag >= cfg.edgeThreshold;
+  const rate = cfg.edgeBoost && atEdge ? base / cfg.edgeMultiplier : base;
+  return Math.max(25, Math.round(rate));
+}
+
+
 function clean(n) {
   return n === 0 ? 0 : n;
 }
@@ -180,10 +274,10 @@ function sameState(a, b) {
   return true;
 }
 
-function resolveNumber(val, fallback) {
+function resolveNumber(val, fallback, arg) {
   let n;
   try {
-    n = typeof val === "function" ? val() : val;
+    n = typeof val === "function" ? val(arg) : val;
   } catch {
     return fallback;
   }
@@ -220,6 +314,7 @@ export function createVirtualStick({
   className = "",
   deadzone = 0.22,
   diagonalRatio = 0.383,
+  repeatConfig = () => getStickRepeatConfig(),
 } = {}) {
   const doc =
     container?.ownerDocument ??
@@ -300,6 +395,54 @@ export function createVirtualStick({
   let current = zeroState();
   let lastSector = null;
   let lastEvent = null;
+  let edgeActive = false;
+  let sprintActive = false;
+
+  function resolveRepeatCfg() {
+    try {
+      const raw = typeof repeatConfig === "function" ? repeatConfig() : repeatConfig;
+      return normalizeStickRepeatConfig(raw);
+    } catch {
+      return { ...DEFAULT_STICK_REPEAT };
+    }
+  }
+
+  function setAttr(name, value) {
+    const dsKey = name.replace(/^data-/, "");
+    if (element.dataset) {
+      if (value === null || value === undefined) delete element.dataset[dsKey];
+      else element.dataset[dsKey] = String(value);
+    } else if (value === null || value === undefined) {
+      element.removeAttribute?.(name);
+    } else {
+      element.setAttribute?.(name, String(value));
+    }
+  }
+
+  function updateEdgeState(state) {
+    if (pointerId === null || state.magnitude <= 0) {
+      edgeActive = false;
+      sprintActive = false;
+      setAttr("data-edge", "false");
+      setAttr("data-speed", null);
+      return false;
+    }
+    const prevEdge = edgeActive;
+    const cfg = resolveRepeatCfg();
+    const enterEdge = cfg.edgeThreshold;
+    const exitEdge = Math.max(0.25, cfg.edgeThreshold - 0.12);
+    edgeActive =
+      cfg.edgeBoost && state.magnitude >= (edgeActive ? exitEdge : enterEdge);
+    const enterSprint = Math.min(0.98, Math.max(enterEdge, 0.88));
+    const exitSprint = Math.max(0.4, enterSprint - 0.1);
+    sprintActive =
+      edgeActive && state.magnitude >= (sprintActive ? exitSprint : enterSprint);
+    setAttr("data-edge", edgeActive ? "true" : "false");
+    setAttr("data-speed", sprintActive ? "Sprint" : edgeActive ? "Fast" : "Walk");
+    return edgeActive !== prevEdge;
+  }
+
+  setAttr("data-edge", "false");
 
   function stopTimer() {
     timerEpoch += 1;
@@ -367,7 +510,8 @@ export function createVirtualStick({
       reset();
       return;
     }
-    const rate = resolveNumber(repeatMs, 140);
+    const rateState = { ...current, edge: edgeActive };
+    const rate = resolveNumber(repeatMs, 140, rateState);
     if (tGen !== timerEpoch || !lastSector) return;
     const okRate = canRun();
     if (tGen !== timerEpoch) return;
@@ -377,7 +521,7 @@ export function createVirtualStick({
     }
     if (rate <= 0) return;
     const delay = first
-      ? Math.max(0, resolveNumber(initialDelayMs, 240))
+      ? Math.max(0, resolveNumber(initialDelayMs, 240, rateState))
       : rate;
     if (tGen !== timerEpoch || !lastSector) return;
     const okDelay = canRun();
@@ -416,6 +560,7 @@ export function createVirtualStick({
     }
     current = next;
     updateKnob(next, radius);
+    const edgeChanged = updateEdgeState(next);
     if (changed && typeof onChange === "function") {
       onChange(next);
     }
@@ -443,6 +588,8 @@ export function createVirtualStick({
           return;
         }
         scheduleRepeat(true);
+      } else if (edgeChanged && timer !== null) {
+        scheduleRepeat(false);
       }
     }
   }
@@ -501,6 +648,7 @@ export function createVirtualStick({
     }
     const prev = current;
     current = zeroState();
+    updateEdgeState(current);
     updateKnob(current, 0);
     if (
       (prev.magnitude !== 0 || prev.sector !== null || prev.keys.length > 0) &&
@@ -638,3 +786,122 @@ export function createVirtualStick({
     destroy,
   };
 }
+
+export function createStickConfigControls(
+  doc,
+  { storage, onChange, onFocusReturn } = {},
+) {
+  const wrap = doc.createElement("div");
+  wrap.className = "stick-config-wrap";
+
+  const toggle = doc.createElement("button");
+  toggle.type = "button";
+  toggle.className = "stick-config-toggle";
+  toggle.textContent = "Stick speed";
+  toggle.setAttribute?.("aria-expanded", "false");
+  toggle.setAttribute?.("aria-label", "Configure joystick repeat rate and edge boost");
+
+  const panel = doc.createElement("div");
+  panel.className = "stick-config-popover";
+  panel.hidden = true;
+  panel.setAttribute?.("role", "group");
+  panel.setAttribute?.("aria-label", "Joystick repeat settings");
+
+  const makeRow = (labelText, inputEl, readValue) => {
+    const row = doc.createElement("label");
+    row.className = "stick-config-row";
+    const span = doc.createElement("span");
+    span.className = "stick-config-label";
+    span.textContent = labelText;
+    const out = doc.createElement("span");
+    out.className = "stick-config-value";
+    row.append?.(span, inputEl, out);
+    return {
+      row,
+      sync(cfg) {
+        if (inputEl.type === "checkbox") {
+          inputEl.checked = Boolean(readValue(cfg));
+          out.textContent = inputEl.checked ? "On" : "Off";
+        } else {
+          const val = readValue(cfg);
+          inputEl.value = String(val);
+          out.textContent =
+            labelText.includes("Threshold")
+              ? `${Math.round(val * 100)}%`
+              : labelText.includes("Boost ×")
+                ? `${val.toFixed(2).replace(/\.00$/, "")}×`
+                : `${val}ms`;
+        }
+      },
+    };
+  };
+
+  const makeRange = (min, max, step, key) => {
+    const inp = doc.createElement("input");
+    inp.type = "range";
+    inp.min = String(min);
+    inp.max = String(max);
+    inp.step = String(step);
+    inp.dataset && (inp.dataset.stickField = key);
+    inp.addEventListener?.("input", () => {
+      const next = setStickRepeatConfig({ [key]: Number(inp.value) }, storage);
+      syncAll(next);
+      onChange?.(next);
+    });
+    return inp;
+  };
+
+  const baseInput = makeRange(30, 300, 10, "baseMs");
+  const delayInput = makeRange(0, 600, 20, "initialDelayMs");
+
+  const boostInput = doc.createElement("input");
+  boostInput.type = "checkbox";
+  boostInput.dataset && (boostInput.dataset.stickField = "edgeBoost");
+  boostInput.addEventListener?.("change", () => {
+    const next = setStickRepeatConfig({ edgeBoost: Boolean(boostInput.checked) }, storage);
+    syncAll(next);
+    onChange?.(next);
+  });
+
+  const thresholdInput = makeRange(0.5, 0.95, 0.05, "edgeThreshold");
+  const multInput = makeRange(1, 4, 0.25, "edgeMultiplier");
+
+  const rows = [
+    makeRow("Repeat rate", baseInput, c => c.baseMs),
+    makeRow("Initial delay", delayInput, c => c.initialDelayMs),
+    makeRow("Edge boost", boostInput, c => c.edgeBoost),
+    makeRow("Threshold", thresholdInput, c => c.edgeThreshold),
+    makeRow("Boost ×", multInput, c => c.edgeMultiplier),
+  ];
+
+  const resetBtn = doc.createElement("button");
+  resetBtn.type = "button";
+  resetBtn.className = "stick-config-reset";
+  resetBtn.textContent = "Reset defaults";
+  resetBtn.addEventListener?.("click", () => {
+    const next = setStickRepeatConfig({ ...DEFAULT_STICK_REPEAT }, storage);
+    syncAll(next);
+    onChange?.(next);
+  });
+
+  function syncAll(cfg = getStickRepeatConfig(storage)) {
+    for (const r of rows) r.sync(cfg);
+    thresholdInput.disabled = !cfg.edgeBoost;
+    multInput.disabled = !cfg.edgeBoost;
+  }
+
+  toggle.addEventListener?.("click", () => {
+    const open = Boolean(panel.hidden);
+    panel.hidden = !open;
+    toggle.setAttribute?.("aria-expanded", String(open));
+    if (open) syncAll();
+    else onFocusReturn?.();
+  });
+
+  panel.append?.(...rows.map(r => r.row), resetBtn);
+  wrap.append?.(toggle, panel);
+  syncAll();
+
+  return { wrap, toggle, panel, sync: syncAll };
+}
+

@@ -400,7 +400,7 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
     get online() { return available(); },
     discussions() {
       if (!available()) return [];
-      return [["irc","Live chat"],["phpbb","Forum"]].map(([app,label]) => ({
+      return [["irc","Live chat"],["forums","Forum"]].map(([app,label]) => ({
         label, href:"/try/player/?" + new URLSearchParams({ app, room:id }),
       }));
     },

@@ -19,6 +19,7 @@ Model : {
     bank : U64,
     hints : U64,
     notice : Str,
+    paused : Bool,
 }
 
 Game := {}.{
@@ -55,6 +56,7 @@ start = |shift, sector, bank| {
     remaining: cargo_for(sector), ticks: 0, fuel: fuel_for(sector),
     pending: ".", phase: "in_progress", logbook: "",
     sector: sector, bank: bank, hints: 0, notice: "",
+    paused: Bool.False,
 }
 
 init : U64 -> Model
@@ -112,7 +114,7 @@ advance = |p, vx, vy, second| {
 # and coasting costs no fuel. A full hold must stop on the dock to win.
 tick : Model -> Model
 tick = |m|
-    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == ".") {
+    if m.paused or m.phase != "in_progress" or (m.ticks == 0 and m.pending == ".") {
         m
     } else {
         vx = impulse(m.vx, m.pending, "a", "d")
@@ -224,6 +226,19 @@ update = |m, _pid, raw_key| {
     waiting = m.ticks == 0 and m.pending == "."
     if key == "help" {
         { ..m, notice: help_text }
+    } else if key == "pause" {
+        if m.phase != "in_progress" {
+            { ..m, notice: "Run over: nothing to pause. Use reset to retry." }
+        } else {
+            next_p = !m.paused
+            { ..m, paused: next_p, notice: if next_p { "Paused - send resume or pause to continue." } else { "Resumed." } }
+        }
+    } else if key == "resume" {
+        if m.phase != "in_progress" {
+            { ..m, notice: "Run over: reset to retry." }
+        } else {
+            { ..m, paused: Bool.False, notice: "Resumed." }
+        }
     } else if key == "reset" {
         start(m.shift, m.sector, m.bank)
     } else if key == "next" {
@@ -257,7 +272,9 @@ update = |m, _pid, raw_key| {
             else { "" }
         { ..m, pending: key, notice: warning }
     } else if key == "tick" {
-        if waiting {
+        if m.paused {
+            m
+        } else if waiting {
             { ..m, notice: "Waiting to launch: queue thrust, stop or coast first. No turn or fuel used." }
         } else {
             tick({ ..m, notice: "" })
@@ -270,7 +287,9 @@ update = |m, _pid, raw_key| {
                         match RocJson.as_string(cap) {
                             Ok(name) =>
                                 if name == "time.tick" {
-                                    if waiting { { ..m, notice: "Waiting to launch: queue thrust, stop or coast first." } } else { tick(m) }
+                                    if m.paused { m }
+                                    else if waiting { { ..m, notice: "Waiting to launch: queue thrust, stop or coast first." } }
+                                    else { tick(m) }
                                 } else {
                                     { ..m, notice: "Ignored unknown host event. No turn or fuel used." }
                                 }
@@ -347,7 +366,9 @@ view = |m| {
             tick_btn = if m.ticks == 0 and m.pending == "." { "" } else { " [tick]" }
             "Buttons: [^] [<] [v] [>] [stop] [coast]${hint_btn} [help]${tick_btn} [reset]"
         }
-    "DRIFT SALVAGE   SECTOR ${m.sector.to_str()}/20   HOLD ${count(m).to_str()}/4   SCORE ${score(m).to_str()}   HINTS ${m.hints.to_str()}/3\nGoal: collect all 4 crates (*), return to home dock H and stop there before fuel/time run out.${grid}\nFuel ${m.fuel.to_str()}   Time ${time_left.to_str()}   Drift ${velocity(m.vx)},${velocity(m.vy)}   Queued: ${pending_label(m)}\n${status}${danger_line}${notice_line}\n${buttons}"
+    legend = "Controls: W/A/S/D thrust, X stop, C coast, H hint, pause/resume, R reset, ? help"
+    paused_line = if m.paused { "\nPAUSED - send resume or pause to continue." } else { "" }
+    "DRIFT SALVAGE   SECTOR ${m.sector.to_str()}/20   HOLD ${count(m).to_str()}/4   SCORE ${score(m).to_str()}   HINTS ${m.hints.to_str()}/3\nGoal: collect all 4 crates (*), return to home dock H and stop there before fuel/time run out.${grid}\nFuel ${m.fuel.to_str()}   Time ${time_left.to_str()}   Drift ${velocity(m.vx)},${velocity(m.vy)}   Queued: ${pending_label(m)}\n${status}${danger_line}${paused_line}${notice_line}\n${legend}\n${buttons}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -355,7 +376,7 @@ layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
 wants = |m|
-    if m.phase == "in_progress" {
+    if m.phase == "in_progress" and !m.paused {
         speed = if m.sector >= 7 { 200 } else { 350 - 25 * (m.sector - 1) }
         "{\"v\":1,\"subscribe\":[\"time.tick:${speed.to_str()}\"],\"requests\":[]}"
     } else {
@@ -507,4 +528,17 @@ expect {
 expect {
     final_model = { ..delivered, sector: 20 }
     Str.contains(view(final_model), "Campaign complete") and Str.contains(view(final_model), "[next]") == Bool.False and Str.contains(update(final_model, 1, "next").notice, "Campaign complete") and update(final_model, 1, "next").sector == 20
+}
+
+# Pause freezes tick and unsubscribes wants; resume continues.
+expect {
+    paused = update(depart, 1, "pause")
+    resumed = update(paused, 1, "resume")
+    paused.paused
+        and tick(paused) == paused
+        and update(paused, 1, "tick") == paused
+        and wants(paused) == "{}"
+        and !resumed.paused
+        and update(resumed, 1, "tick").ticks == 1
+        and Str.contains(view(init(0)), "Controls:")
 }

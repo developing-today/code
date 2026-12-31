@@ -331,7 +331,7 @@ const seeds = [
   ["peers", "Compare Copies", "Compare two ID exports, send just the missing changes or save a combined copy.", "/try/peers/", "ID workspace owners", [], null],
   ["graph", "Connections", "Link files, annotate relationships and share a graph pack with or without source data.", "/try/graph/", "People organizing research and notes", [], null],
   ["warehouse-sim", "Warehouse Placement Simulator", "Watch warehouse cabinets land one per tick with flock centers, dynamic edge curves, split groups, and shuffle cycles.", "/try/warehouse-sim/", "Warehouse curators and simulation fans", ["Canvas"], null],
-  ["web-wasm", "Roc Web Platform", "Download the JavaScript host for WebWasmApp modules. See it in action with the Everyday apps.", "/try/", "Roc developers", ["WebAssembly"], "/try/runtime.mjs"],
+  ["web-wasm", "Web Runtime", "Download the JavaScript host for WebWasmApp modules. See it in action with the Everyday apps.", "/try/", "App developers", ["WebAssembly"], "/try/runtime.mjs"],
 ].map(([id,title,description,launch,audience,required,asset], i) => {
   const pkgMeta = PACKAGED_SEED_META.get(id);
   const webTax = WEB_SEED_TAXONOMY.get(id);
@@ -356,7 +356,7 @@ const seeds = [
     ...(id === "web-wasm" ? {
       runtimeKind: "id-roc-platform",
       rocAppPlatform: true,
-      upstreamName: "Roc Web Platform",
+      upstreamName: "Web Runtime",
       compatibilityTier: "id-roc-catalog",
       compatibilityScope: "Browser WebWasmApp host running ordinary ID/Roc catalog apps compiled to Wasm32.",
     } : {}),

@@ -247,6 +247,7 @@ export const STATIC_WALLS = Object.freeze([
 export const SOCCER_FIELDS = Object.freeze({
   FieldA: Object.freeze({ id: "FieldA", room: "BigRoom", x: 34, y: 24, w: 12, h: 12 }),
   FieldB: Object.freeze({ id: "FieldB", room: "BigRoom", x: 49, y: 24, w: 13, h: 12 }),
+  FieldC: Object.freeze({ id: "FieldC", room: "Arcade", x: -780, y: 560, w: 660, h: 360 }),
 });
 
 export const SOCCER_NETS = Object.freeze([
@@ -310,7 +311,85 @@ export const SOCCER_NETS = Object.freeze([
     kind: "net",
     label: "Field B East Net",
   }),
+  Object.freeze({
+    id: "net_c_west",
+    fieldId: "FieldC",
+    room: "Arcade",
+    side: "W",
+    x: -780 - 330 - 43,
+    y: 560 - 68,
+    w: 43,
+    h: 136,
+    height: 1.5,
+    mouthX: -780 - 330,
+    goalDir: -1,
+    kind: "net",
+    label: "Field C West Net",
+  }),
+  Object.freeze({
+    id: "net_c_east",
+    fieldId: "FieldC",
+    room: "Arcade",
+    side: "E",
+    x: -780 + 330,
+    y: 560 - 68,
+    w: 43,
+    h: 136,
+    height: 1.5,
+    mouthX: -780 + 330,
+    goalDir: 1,
+    kind: "net",
+    label: "Field C East Net",
+  }),
 ]);
+
+export const SOCCER_NET_COLLIDERS = Object.freeze(
+  SOCCER_NETS.flatMap((net) => {
+    const t = 0.1;
+    const backX = net.goalDir < 0 ? net.x : net.x + net.w - t;
+    return [
+      Object.freeze({
+        id: `${net.id}_back`,
+        kind: "net_panel",
+        room: net.room,
+        fieldId: net.fieldId,
+        x: backX,
+        y: net.y,
+        w: t,
+        h: net.h,
+        height: net.height,
+        solid: true,
+        label: `${net.label} Back`,
+      }),
+      Object.freeze({
+        id: `${net.id}_top`,
+        kind: "net_panel",
+        room: net.room,
+        fieldId: net.fieldId,
+        x: net.x,
+        y: net.y,
+        w: net.w,
+        h: t,
+        height: net.height,
+        solid: true,
+        label: `${net.label} Top`,
+      }),
+      Object.freeze({
+        id: `${net.id}_bottom`,
+        kind: "net_panel",
+        room: net.room,
+        fieldId: net.fieldId,
+        x: net.x,
+        y: net.y + net.h - t,
+        w: net.w,
+        h: t,
+        height: net.height,
+        solid: true,
+        label: `${net.label} Bottom`,
+      }),
+    ];
+  })
+);
 
 // Exactly 3 walk-through gates across the 2 BigRoom-facing indoor walls of FieldB (W & S).
 export const FIELD_B_GATES = Object.freeze([
@@ -815,7 +894,7 @@ export function createTopology(initial = {}) {
       }
     }
 
-    const colliders = Object.freeze([...walls, ...SOLID_BASE_COLLIDERS, ...solidRoomFixtureColliders]);
+    const colliders = Object.freeze([...walls, ...SOLID_BASE_COLLIDERS, ...SOCCER_NET_COLLIDERS, ...solidRoomFixtureColliders]);
     const allObjects = Object.freeze([...walls, ...BASE_COLLIDERS, ...roomFixtureObjects]);
     const nets = roomFixtureNets.length ? Object.freeze([...SOCCER_NETS, ...roomFixtureNets]) : SOCCER_NETS;
     const decals = decalsList.length ? Object.freeze(decalsList) : EMPTY_ARRAY;
@@ -906,6 +985,7 @@ export function createTopology(initial = {}) {
     }
     add("soccer_field_a", "soccer_field", "BigRoom", SOCCER_FIELDS.FieldA, "Soccer Field A");
     add("soccer_field_b", "soccer_field", "BigRoom", SOCCER_FIELDS.FieldB, "Soccer Field B");
+    add("soccer_field_c", "soccer_field", "Arcade", SOCCER_FIELDS.FieldC, "Soccer Field C");
     for (const g of FIELD_B_GATES) {
       add(g.id, g.kind, g.room, g, g.label);
     }

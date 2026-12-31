@@ -17,7 +17,7 @@ const LILAC = "#d39aff";
 const SKIP_APPS = new Set([
   "bill-split", "drive-time", "focus-blocks", "floor-pack", "paint-plan", "power-cost",
   "print-fit", "reading-pace", "sale-price", "savings-goal", "shift-hours", "trip-cost",
-  "unit-price", "obsidian", "notebook", "checklist", "cloud", "vault", "irc", "phpbb",
+  "unit-price", "notebook", "checklist", "cloud", "vault", "irc", "forums",
   "launchpad", "chip8", "calendar", "timer", "pomodoro", "countdown", "stopwatch",
   "rhythm-lanes", "metronome-tap-tempo",
 ]);

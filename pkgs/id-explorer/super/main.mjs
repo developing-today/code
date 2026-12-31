@@ -2308,7 +2308,7 @@ if (HAS_DOM) {
     if(shroudAlpha>0&&shroudAlpha<1&&x+w/2>-62&&x-w/2<830&&y+h/2>154&&y-h/2<1774){
       hotel.coverInterior(...scene,shroudAlpha,{repaintAtrium:false,stopAtAtriumRim:true})
     }
-    if(showWarehouse)tube.drawOverhead?.(ctx,x,y,w,h)
+    if(showWarehouse&&tube.riding())tube.drawOverhead?.(ctx,x,y,w,h)
     if(tube.riding())tube.drawRide(ctx,(c,px,py)=>sprites.avatar(c,{...player,x:px,y:py}))
     atmo.setHideBackroom?.(hideBackroom)
     if(y+h/2>=220)atmo.effects(...scene)

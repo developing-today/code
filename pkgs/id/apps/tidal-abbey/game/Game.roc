@@ -402,3 +402,76 @@ expect won(level2_won) and points(level2_won) == 1090
 expect update(level2_won, 1, "reset").level == 2 and update(level2_won, 1, "reset").bank == 524
 expect restore(snapshot(level2_won)) == level2_won
 expect turns(update(init(0), 1, "z")) == 0 and Str.contains(update(init(0), 1, "z").notice, "Already")
+
+# Additional edge-case, alias, hint, recall, limit, grade, and snapshot/restore tests.
+expect update(init(0), 1, "up") == update(init(0), 1, "w")
+    and update(init(0), 1, "north") == update(init(0), 1, "W")
+    and update(init(0), 1, "down") == update(init(0), 1, "s")
+    and update(init(0), 1, "south") == update(init(0), 1, "S")
+    and update(init(0), 1, "left") == update(init(0), 1, "a")
+    and update(init(0), 1, "west") == update(init(0), 1, "A")
+    and update(init(0), 1, "east") == update(init(0), 1, "D")
+expect update(at_bell, 1, "ring") == update(at_bell, 1, "x")
+    and update(at_bell, 1, "bell") == update(at_bell, 1, "X")
+    and update(play(at_bell, "xss"), 1, "recall") == update(play(at_bell, "xss"), 1, "z")
+    and update(play(at_bell, "xss"), 1, "checkpoint") == update(play(at_bell, "xss"), 1, "Z")
+    and update(init(0), 1, "H") == update(init(0), 1, "h")
+    and update(finished, 1, "N") == update(finished, 1, "n")
+    and update(finished, 1, "r") == update(finished, 1, "R")
+expect {
+    blocked = play(init(0), "ddd")
+    turns(blocked) == 2 and blocked.x == 3 and blocked.y == 3 and Str.contains(blocked.notice, "deep water")
+}
+expect {
+    gate = play(second, "ssddddxwww")
+    turns(gate) == turns(second) + 9 and Str.contains(gate.notice, "shut gate")
+}
+expect {
+    no_pearl = play(play(at_bell, "xssddwwddddss"), "s")
+    # Also check arch refusal in room 1 via direct step model:
+    refused = step({ ..at_bell, x: 8, y: 3, raised: Bool.True, pearl: Bool.False }, 9, 3)
+    Str.contains(refused.notice, "carry this chamber's * first") and no_pearl.room == 2
+}
+expect Str.contains(hint(at_bell), "press x")
+    and Str.contains(hint(play(at_bell, "x")), "cross the raised path")
+    and Str.contains(hint(second), "visit o in the northwest")
+    and Str.contains(hint(last_pearl), "step on o to open the last gate")
+    and Str.contains(hint(play(at_bell, "xssddwwdd")), "carry the pearl to >")
+expect update(init(0), 1, "h").score == 0
+    and update(play(at_bell, "x"), 1, "h").score == 45
+expect {
+    cl_rec = play(second, "wwssssddddxz")
+    cl_rec.x == 5 and cl_rec.y == 5 and !cl_rec.switched
+    and Str.contains(update(cl_rec, 1, "z").notice, "Already at the bell checkpoint")
+}
+expect Str.contains(update(recalled, 1, "z").notice, "Already at the bell checkpoint")
+expect {
+    w_rec = play(init(0), "dz")
+    w_rec.x == 1 and w_rec.y == 3 and turns(w_rec) == 2 and Str.contains(w_rec.notice, "western arch")
+}
+expect limit({ ..init(0), level: 1 }) == 96
+    and limit({ ..init(0), level: 2 }) == 88
+    and limit({ ..init(0), level: 3 }) == 80
+    and limit({ ..init(0), level: 4 }) == 72
+    and limit({ ..init(0), level: 5 }) == 64
+    and limit({ ..init(0), level: 6 }) == 64
+expect grade(init(0)) == "F"
+    and grade(second) == "D"
+    and grade(third) == "C"
+    and grade({ ..finished, score: 400 }) == "A"
+    and grade({ ..finished, score: 300 }) == "B"
+expect turns(play(flooded, "z")) == turns(flooded)
+    and Str.contains(play(flooded, "z").notice, "LOSE - high tide")
+    and turns(play(flooded, "h")) == turns(flooded)
+expect layout(init(0), 80, 24) == view(init(0))
+    and wants(init(0)) == "{}"
+    and Str.contains(records(flooded), "\"outcome\":\"lost\"")
+    and Str.contains(records(flooded), "\"grade\":\"F\"")
+expect restore("TA") == init(0)
+    and restore("") == init(0)
+    and restore("TA0dd") == init(0)
+    and restore("TA2dqq") == init(0)
+    and restore("TA2${Str.repeat("d", 605)}") == init(0)
+    and restore(snapshot(second)) == second
+    and restore(snapshot(level2)) == level2
+
