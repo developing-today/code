@@ -66,8 +66,8 @@ proptest! {
             return Err(TestCaseError::fail("null event_id must be rejected"));
         };
         prop_assert_eq!(
-            err,
-            ReplayError::MalformedEnvelope {
+            &err,
+            &ReplayError::MalformedEnvelope {
                 event_id: [0u8; 32]
             }
         );
@@ -114,8 +114,8 @@ proptest! {
             return Err(TestCaseError::fail("clock regression must be rejected"));
         };
         prop_assert_eq!(
-            err,
-            ReplayError::ClockRegressed {
+            &err,
+            &ReplayError::ClockRegressed {
                 highest_now: now1,
                 now: now0
             }
@@ -276,7 +276,7 @@ proptest! {
         let Err(sat_err) = guard.admit(overflow_event, base_now) else {
             return Err(TestCaseError::fail("saturated guard must reject new event"));
         };
-        prop_assert_eq!(sat_err, ReplayError::LedgerSaturated { capacity });
+        prop_assert_eq!(&sat_err, &ReplayError::LedgerSaturated { capacity });
         prop_assert_eq!(sat_err.as_str(), "ledger_saturated");
         prop_assert!(sat_err.is_capacity_or_clock_fault());
 
