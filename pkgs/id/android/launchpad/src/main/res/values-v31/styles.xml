@@ -12,6 +12,5 @@
         <item name="android:windowSplashScreenBackground">#101922</item>
         <item name="android:windowSplashScreenAnimatedIcon">@mipmap/launchpad_icon_green</item>
         <item name="android:windowSplashScreenIconBackgroundColor">#101922</item>
-        <item name="android:postSplashScreenTheme">@style/Launchpad</item>
     </style>
 </resources>
