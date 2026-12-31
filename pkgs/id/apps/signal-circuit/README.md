@@ -55,6 +55,22 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 - **`records` JSON**: Emits a single JSON object containing `app_id`, `seed`, `level`, `level_name`, `attempt`, `turns`, `score`, `best_score`, `levels_cleared`, `best_levels_cleared`, `gate_count`, `part_count`, `gate_par`, `cycle_par`, `last_cycles`, `rows_passed`, `rows_total`, `phase`, `replay_overlay` (`id.replay-overlay/v1` via `Overlay.encode_json`), and `app_result` (`{ app_id, result_kind: "score", players: ["p1"], score, outcome, summary }`).
 - **Canonical Snapshot / Restore**: `SC1:<base_seed>:<count>:<tape>` where `<tape>` is `;`-separated canonical commands replayed strictly from `init(base_seed)`. Malformed prefixes, out-of-range seeds, count mismatches, or invalid/tampered commands reject cleanly to `init(0)`.
 
+## Manifest (`app.toml`)
+
+Verified line-by-line against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh), and [`stdio/main.roc`](stdio/main.roc) (29 inline `expect` checks in `game/Game.roc`):
+
+| Field | Declared Value | Verified Against Source |
+| --- | --- | --- |
+| `[app].id` | `"signal-circuit"` | Matches `app_id` in `records` and `app_result` (`game/Game.roc:1542`, `1551`) |
+| `[app].name` / `version` | `"Signal Circuit"` / `"0.1.0"` | Matches README title and initial release |
+| `[app].primary_genre` / `genres` | `"puzzle"` / `["puzzle", "simulation", "logic", "circuits", "replay-overlay"]` | Matches logic-gate circuit-routing puzzle wrapping `id-replay-overlay` |
+| `[program]` | `kind = "roc-world"`, `source = "program/"` | [`program/main.roc`](program/main.roc) binds `Game.program` (`game/Game.roc:96-106`) |
+| `[interfaces.web]` | `mode = "adapter"`, `route = "/signal-circuit"` | [`web/main.roc`](web/main.roc) binds `Game.program` |
+| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | 8 line-mode hosts; [`stdio/main.roc`](stdio/main.roc) binds `Game.stdio_program` (`game/Game.roc:108-113`) |
+| `[platforms].default_surface` / `line_mode` | `"text"` / `true` | Escape-free line-mode text views (`<= 78` cols) |
+| `[platforms].wasm_bundle` | `"web/signal-circuit-web.wasm"` | Built via [`web/build.sh`](web/build.sh) -> [`build-midway.sh`](../../scripts/build-midway.sh) |
+| `[platforms].purity` / `permissions` | `"pure"` / `[]` | `wants = |_m| "{}"` (`game/Game.roc:1574-1575`, verified by `expect` #28 at `game/Game.roc:2200-2216`); conforms to [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world` capability protocol](../../examples/roc-world/ABI.md#capability-protocol) |
+
 ## Verification
 
 ```sh
