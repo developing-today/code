@@ -26,7 +26,8 @@ const script = String.raw`
   }
 
   const accountTools = document.querySelector("dialog#modal");
-  let viewer, pending, dialog, list, refreshTimer, managingIDs = false, leaving = false;
+  let viewer, pending, dialog, list, refreshTimer;
+  let managingIDs = false, leaving = false, sessionRequests = 0;
   const entry = button("Mail notifications", open);
   entry.dataset.mailPanel = "";
   entry.setAttribute("aria-haspopup", "dialog");
@@ -66,7 +67,7 @@ const script = String.raw`
   }
 
   async function refresh(before = null, mark = null) {
-    if (leaving) return;
+    if (leaving || sessionRequests) return;
     clearTimeout(refreshTimer);
     pending?.abort();
     const task = pending = new AbortController();
@@ -161,16 +162,27 @@ const script = String.raw`
     forget();
   }
   for (const name of ["id-account-changed", "signout", "logout"]) window.addEventListener(name, leave);
+  // Linked-ID switches, logout, passkey completion and Android sign-in
+  // all use the host's session boundary. Several requests may overlap.
+  window.addEventListener("id-session-pending", () => {
+    sessionRequests++;
+    forget();
+  });
+  window.addEventListener("id-session-recheck", () => {
+    if (!sessionRequests) return;
+    sessionRequests--;
+    if (sessionRequests || leaving) return;
+    if (accountTools?.open) managingIDs = true;
+    else if (!document.hidden) refresh();
+  });
   document.addEventListener("click", event => {
-    // The native sign-out and switch handlers await the server before
-    // reloading. A close or visibility event must not race that request.
-    if (event.target.closest?.("#account, #app-signout, #modal button[id^='switch-'], a[href='/cdn-cgi/access/logout']")) return leave();
-    if (accountTools && event.target.closest?.("#manage-ids")) {
+    if (event.target.closest?.("a[href='/cdn-cgi/access/logout']")) return leave();
+    if (accountTools && event.target.closest?.("#manage-ids, #account")) {
       forget();
       managingIDs = true;
     }
   }, true);
-  // ID reuses this dialog for publishing. Only recheck after Linked IDs,
+  // ID reuses this dialog for publishing. Only recheck account actions,
   // and never retain the former viewer or revive a signed-out session.
   accountTools?.addEventListener("close", () => {
     if (!managingIDs || accountTools.open) return;
