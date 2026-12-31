@@ -13,8 +13,10 @@ fn arb_valid_kind() -> impl Strategy<Value = &'static str> {
 }
 
 fn arb_valid_name() -> impl Strategy<Value = String> {
-    proptest::string::string_regex("[a-z0-9_-]{1,64}")
-        .unwrap_or_else(|_| Just("alpha".to_owned()).boxed())
+    match proptest::string::string_regex("[a-z0-9_-]{1,64}") {
+        Ok(s) => s.boxed(),
+        Err(_) => Just("alpha".to_owned()).boxed(),
+    }
 }
 
 fn arb_valid_selector() -> impl Strategy<Value = String> {
@@ -23,8 +25,10 @@ fn arb_valid_selector() -> impl Strategy<Value = String> {
 
 fn arb_hint_spec() -> impl Strategy<Value = (String, String, u64)> {
     (
-        proptest::string::string_regex("[a-f0-9]{8,16}")
-            .unwrap_or_else(|_| Just("deadbeef".to_owned()).boxed()),
+        match proptest::string::string_regex("[a-f0-9]{8,16}") {
+            Ok(s) => s.boxed(),
+            Err(_) => Just("deadbeef".to_owned()).boxed(),
+        },
         arb_valid_selector(),
         any::<u64>(),
     )
