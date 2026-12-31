@@ -117,18 +117,32 @@ class RehostSyncWorkflowTests(unittest.TestCase):
             self.assertNotIn("${{ inputs.", match.group(1))
 
     def test_invokes_expected_drivers_in_order(self):
-        # Oracle: seed -> publish -> verify -> cleanup order preserved.
+        # Oracle: seed -> fetch_pr_metadata -> publish -> verify -> cleanup order preserved.
         seed = self.text.index("infra/github-backup/bin/hosted_seed_fleet.py")
+        fetch_meta = self.text.index("infra/github-backup/bin/fetch_pr_metadata.py")
         pub = self.text.index("infra/github-backup/bin/rehost_publish.py")
         ver = self.text.index("infra/github-backup/bin/verify_rehost_clones.py")
         clean = self.text.index("Remove ephemeral backup root")
-        self.assertLess(seed, pub)
+        self.assertLess(seed, fetch_meta)
+        self.assertLess(fetch_meta, pub)
         self.assertLess(pub, ver)
         self.assertLess(ver, clean)
         self.assertIn("--source-provenance github-hosted-sync", self.text)
         self.assertIn("--stale-after-seconds 3600", self.text)
         self.assertIn("--incremental", self.text)
         self.assertIn("--include-pull-refs", self.text)
+
+    def test_pr_body_preservation_and_pulls_meta_pipeline_wiring(self):
+        # Oracle (#32402): workflow preserves PR body, uses github.token for public
+        # REST reads, wires fetch_pr_metadata.py -> rehost_publish.py --pulls-meta-dir,
+        # and verifies live API parity via verify_rehost_clones.py --check-api.
+        self.assertIn('"body": pr.get("body")', self.text)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", self.text)
+        self.assertIn("--pulls-meta-dir", self.text)
+        self.assertIn("--pulls-meta-summary", self.text)
+        self.assertIn("--check-api", self.text)
+        self.assertIn("--publish-summary", self.text)
+        self.assertIn("--expected-generation-id", self.text)
 
     def test_incremental_default_false_and_pr_pagination_follows_link_next(self):
         # Oracle: incremental defaults to false until M3 conjunctive delta selection

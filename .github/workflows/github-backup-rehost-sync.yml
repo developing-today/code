@@ -104,7 +104,7 @@ jobs:
           HOSTED_BACKUP_ROOT: ${{ steps.setup.outputs.path }}
           SYNC_REPO: ${{ steps.setup.outputs.repo }}
           INCLUDE_PULL_REFS: ${{ inputs.include_pull_refs }}
-          GH_TOKEN: ${{ inputs.repo == 'developing-today/code' && github.token || '' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [ "$INCLUDE_PULL_REFS" != "true" ]; then
@@ -178,6 +178,7 @@ jobs:
                           {
                               "number": number,
                               "title": pr.get("title") or "",
+                              "body": pr.get("body"),
                               "state": pr.get("state") or "open",
                               "draft": bool(pr.get("draft", False)),
                               "merged": bool(pr.get("merged_at")),
@@ -202,6 +203,35 @@ jobs:
           PY
           echo "available=true" >> "$GITHUB_OUTPUT"
 
+      - name: Fetch and export bounded public PR metadata manifests
+        id: pulls-meta-export
+        continue-on-error: true
+        env:
+          HOSTED_BACKUP_ROOT: ${{ steps.setup.outputs.path }}
+          SYNC_REPO: ${{ steps.setup.outputs.repo }}
+          INCLUDE_PULL_REFS: ${{ inputs.include_pull_refs }}
+          PULLS_META_AVAILABLE: ${{ steps.pulls-meta.outputs.available }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$INCLUDE_PULL_REFS" != "true" ] || [ "$PULLS_META_AVAILABLE" != "true" ] || [ ! -f "$HOSTED_BACKUP_ROOT/pulls-meta.json" ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir -p "$HOSTED_BACKUP_ROOT/pulls-meta-out"
+          python3 infra/github-backup/bin/fetch_pr_metadata.py \
+            --repo "$SYNC_REPO" \
+            --pulls-json "$HOSTED_BACKUP_ROOT/pulls-meta.json" \
+            --output-dir "$HOSTED_BACKUP_ROOT/pulls-meta-out" \
+            --summary-json "$HOSTED_BACKUP_ROOT/pulls-meta-export-summary.json" \
+            --token-env GH_TOKEN \
+            --max-prs 40 \
+            --max-pages-per-resource 5 \
+            --min-rate-remaining 100 \
+            --source-provenance github-hosted-sync \
+            --stale-after-seconds 3600
+          echo "available=true" >> "$GITHUB_OUTPUT"
+
       - name: Install rclone for rehost bucket
         if: ${{ !cancelled() && steps.setup.outputs.path != '' }}
         run: |
@@ -216,6 +246,7 @@ jobs:
           INCREMENTAL: ${{ inputs.incremental }}
           INCLUDE_PULL_REFS: ${{ inputs.include_pull_refs }}
           PULLS_META_AVAILABLE: ${{ steps.pulls-meta.outputs.available }}
+          PULLS_META_EXPORT_AVAILABLE: ${{ steps.pulls-meta-export.outputs.available }}
           RCLONE_CONFIG_R2BAK_TYPE: s3
           RCLONE_CONFIG_R2BAK_PROVIDER: Cloudflare
           RCLONE_CONFIG_R2BAK_ACCESS_KEY_ID: ${{ secrets.R2_REHOST_ACCESS_KEY_ID }}
@@ -242,6 +273,12 @@ jobs:
           if [ "$PULLS_META_AVAILABLE" = "true" ] && [ -f "$HOSTED_BACKUP_ROOT/pulls-meta.json" ]; then
             args+=(--pulls-metadata "$HOSTED_BACKUP_ROOT/pulls-meta.json")
           fi
+          if [ "$PULLS_META_EXPORT_AVAILABLE" = "true" ] && [ -d "$HOSTED_BACKUP_ROOT/pulls-meta-out" ]; then
+            args+=(--pulls-meta-dir "$HOSTED_BACKUP_ROOT/pulls-meta-out")
+          fi
+          if [ -f "$HOSTED_BACKUP_ROOT/pulls-meta-export-summary.json" ]; then
+            args+=(--pulls-meta-summary "$HOSTED_BACKUP_ROOT/pulls-meta-export-summary.json")
+          fi
           python3 infra/github-backup/bin/rehost_publish.py "${args[@]}"
 
       - name: Verify live rehost clone
@@ -251,15 +288,27 @@ jobs:
           SYNC_REPO: ${{ steps.setup.outputs.repo }}
           INCLUDE_PULL_REFS: ${{ inputs.include_pull_refs }}
           PULLS_META_AVAILABLE: ${{ steps.pulls-meta.outputs.available }}
+          PULLS_META_EXPORT_AVAILABLE: ${{ steps.pulls-meta-export.outputs.available }}
         run: |
           set -euo pipefail
           args=(
             --root "$HOSTED_BACKUP_ROOT"
             --repo "$SYNC_REPO"
+            --check-api
             --summary-json "$HOSTED_BACKUP_ROOT/verify-summary.json"
           )
+          if [ -f "$HOSTED_BACKUP_ROOT/publish-summary.json" ]; then
+            args+=(--publish-summary "$HOSTED_BACKUP_ROOT/publish-summary.json")
+            expected_gen_id="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1], encoding="utf-8")); print(d.get("generation_id") or "")' "$HOSTED_BACKUP_ROOT/publish-summary.json")"
+            if [ -n "$expected_gen_id" ]; then
+              args+=(--expected-generation-id "$expected_gen_id")
+            fi
+          fi
           if [ "$INCLUDE_PULL_REFS" = "true" ] && [ "$PULLS_META_AVAILABLE" = "true" ] && [ -f "$HOSTED_BACKUP_ROOT/pulls-meta.json" ]; then
             args+=(--include-pull-refs --pulls-metadata "$HOSTED_BACKUP_ROOT/pulls-meta.json")
+          fi
+          if [ "$PULLS_META_EXPORT_AVAILABLE" = "true" ] && [ -d "$HOSTED_BACKUP_ROOT/pulls-meta-out" ]; then
+            args+=(--pulls-meta-dir "$HOSTED_BACKUP_ROOT/pulls-meta-out")
           fi
           python3 infra/github-backup/bin/verify_rehost_clones.py "${args[@]}"
 
@@ -276,8 +325,12 @@ jobs:
           import sys
 
           root, repo, reason = sys.argv[1], sys.argv[2], sys.argv[3][:200]
-          receipt = {"repo": repo, "reason": reason, "publish": None, "verify": None}
-          for key, filename in (("publish", "publish-summary.json"), ("verify", "verify-summary.json")):
+          receipt = {"repo": repo, "reason": reason, "pulls_meta_export": None, "publish": None, "verify": None}
+          for key, filename in (
+              ("pulls_meta_export", "pulls-meta-export-summary.json"),
+              ("publish", "publish-summary.json"),
+              ("verify", "verify-summary.json"),
+          ):
               path = os.path.join(root, filename)
               if os.path.isfile(path):
                   try:

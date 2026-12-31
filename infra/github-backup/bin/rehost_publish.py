@@ -8,7 +8,8 @@ exit with code 2.
 Command line:
     --repo OWNER/REPO [--bucket NAME] [--root PATH]
     [--include-pull-refs] [--allowed-fork-owners OWNER[,OWNER...]]
-    [--pulls-metadata PATH] [--incremental]
+    [--pulls-metadata PATH] [--pulls-meta-dir DIR]
+    [--pulls-meta-summary PATH] [--incremental]
     [--max-delta-chain N] [--max-delta-ratio F]
     [--max-tombstones N] [--max-retained-generations N]
     [--source-provenance github-hosted-sync|github-hosted-daily|manual]
@@ -22,15 +23,18 @@ What the rehost Worker serves is pre-generated here, per repo:
     <owner>/<repo>/packs/<pack-hash>.pack              base or delta pack
     <owner>/<repo>/generations/<gen_id>/manifest.json  immutable generation
     <owner>/<repo>/pulls.json                          optional PR snapshot
+    <owner>/<repo>/pulls-meta/<N>.json                 optional public PR manifests
     <owner>/<repo>/refs.json                           v1-compatible index
 
 Publish order is the consistency rule: any new pack(s) are uploaded and
 read-back-verified first, the immutable generation manifest is uploaded
-and read-back-verified next, optional pulls.json is uploaded and verified,
-and refs.json (the commit point the Worker trusts) is uploaded and
-read-back-verified last. After refs.json verifies, old packs are pruned
-except those referenced by the current or previous generation (including
-any base pack referenced by an active delta pack).
+and read-back-verified next, optional pulls.json and validated public
+pulls-meta/<N>.json manifests are uploaded and verified (with any
+non-public pulls-meta objects purged), and refs.json (the commit point
+the Worker trusts) is uploaded and read-back-verified last. After
+refs.json verifies, old packs are pruned except those referenced by the
+current or previous generation (including any base pack referenced by an
+active delta pack).
 """
 
 import argparse
@@ -52,6 +56,7 @@ BUCKET_PART = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 PACK_NAME = re.compile(r"^[0-9a-f]{40,64}\.pack$")
 OID_RE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 PULL_HEAD_RE = re.compile(r"^refs/pull/(\d+)/head$")
+PULL_META_FILE_RE = re.compile(r"^([1-9]\d*)\.json$")
 GENERATION_ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{7,12}-([0-9]{4,})$")
 DEFAULT_BUCKET = "fleet-git-rehost"
 DEFAULT_MAX_DELTA_CHAIN = 4
@@ -440,7 +445,12 @@ def normalize_pulls_for_publish(
     source_provenance,
     stale_after_seconds,
 ):
-    """Build IC-1 pulls.json payload, omitting private fork PR entries."""
+    """Build IC-1 pulls.json payload, omitting private fork PR entries.
+
+    Preserves PR `body` and `body_available` strictly for public PRs; fails
+    closed (`body: None, body_available: False`) whenever visibility is not
+    `"public"` or the PR/head repo is private.
+    """
     out = []
     for entry in sorted(pulls_metadata, key=lambda e: e["number"]):
         verdict = classify_pull_entry(
@@ -468,10 +478,34 @@ def normalize_pulls_for_publish(
         merged = entry.get("merged")
         if not isinstance(merged, bool):
             merged = bool(merged_at)
+        raw_body = entry.get("body")
+        explicit_body_available = entry.get("body_available")
+        head_repo_private = entry.get("head_repo_private") is True
+        entry_private = (
+            entry.get("private") is True or entry.get("is_private_fork") is True
+        )
+        is_public_body = (
+            verdict["visibility"] == "public"
+            and not entry_private
+            and not head_repo_private
+            and not (verdict["fork"] and head_repo_private)
+        )
+        if (
+            is_public_body
+            and isinstance(raw_body, str)
+            and explicit_body_available is not False
+        ):
+            body_value = raw_body
+            body_available = True
+        else:
+            body_value = None
+            body_available = False
         out.append(
             {
                 "number": entry["number"],
                 "title": str(entry.get("title") or ""),
+                "body": body_value,
+                "body_available": body_available,
                 "state": str(entry.get("state") or "open"),
                 "draft": bool(entry.get("draft", False)),
                 "merged": merged,
@@ -499,6 +533,161 @@ def normalize_pulls_for_publish(
         "stale_after_seconds": stale_after_seconds,
         "pulls": out,
     }
+
+
+def load_pulls_meta_summary(path):
+    """Load and validate an optional fetch_pr_metadata.py JSON summary."""
+    with open(path, encoding="utf-8") as fh:
+        raw = json.load(fh)
+    if not isinstance(raw, dict):
+        raise ValueError("pulls-meta summary JSON must be an object")
+    skipped = raw.get("skipped_non_public_numbers")
+    if skipped is not None:
+        if not isinstance(skipped, list) or any(
+            not isinstance(n, int) or isinstance(n, bool) or n <= 0 for n in skipped
+        ):
+            raise ValueError(
+                "pulls-meta summary 'skipped_non_public_numbers' must be a list of positive ints"
+            )
+    return raw
+
+
+def _collect_non_public_pull_numbers(
+    pulls_metadata, *, repo, allowed_fork_owners, pulls_meta_summary=None
+):
+    numbers = set()
+    if pulls_metadata:
+        for entry in pulls_metadata:
+            num = entry.get("number")
+            if not isinstance(num, int) or isinstance(num, bool) or num <= 0:
+                continue
+            verdict = classify_pull_entry(
+                entry, repo=repo, allowed_fork_owners=allowed_fork_owners
+            )
+            if (
+                verdict["visibility"] != "public"
+                or entry.get("private") is True
+                or entry.get("head_repo_private") is True
+                or entry.get("is_private_fork") is True
+            ):
+                numbers.add(num)
+    if isinstance(pulls_meta_summary, dict):
+        for num in pulls_meta_summary.get("skipped_non_public_numbers") or []:
+            if isinstance(num, int) and not isinstance(num, bool) and num > 0:
+                numbers.add(num)
+    return numbers
+
+
+def _validate_pull_meta_manifest(path, expected_repo, expected_number):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(doc, dict):
+        return False
+    if doc.get("repo") != expected_repo:
+        return False
+    if doc.get("number") != expected_number or isinstance(doc.get("number"), bool):
+        return False
+    if doc.get("visibility") != "public":
+        return False
+    if (
+        doc.get("private") is True
+        or doc.get("head_repo_private") is True
+        or doc.get("is_private_fork") is True
+    ):
+        return False
+    return True
+
+
+def _sync_pulls_meta_to_r2(
+    bucket,
+    prefix,
+    repo,
+    staging,
+    *,
+    pulls_meta_dir=None,
+    pulls_meta_summary=None,
+    pulls_metadata=None,
+    allowed_fork_owners=None,
+):
+    """Upload validated public pulls-meta/<N>.json manifests and purge non-public ones."""
+    purge_all = bool(
+        isinstance(pulls_meta_summary, dict)
+        and pulls_meta_summary.get("purge_all_pulls_meta") is True
+    )
+    purge_numbers = _collect_non_public_pull_numbers(
+        pulls_metadata,
+        repo=repo,
+        allowed_fork_owners=allowed_fork_owners,
+        pulls_meta_summary=pulls_meta_summary,
+    )
+    exported_numbers = []
+    purged_numbers = []
+
+    if purge_all:
+        listing = _lsf_optional(bucket, f"{prefix}/pulls-meta/")
+        for raw in listing.splitlines():
+            name = raw.strip()
+            match = PULL_META_FILE_RE.fullmatch(name)
+            if not match:
+                continue
+            _run(
+                [
+                    "rclone",
+                    "deletefile",
+                    _remote(bucket, f"{prefix}/pulls-meta/{name}"),
+                ]
+            )
+            purged_numbers.append(int(match.group(1)))
+        return exported_numbers, sorted(purged_numbers)
+
+    if pulls_meta_dir is not None:
+        owner, name = repo.split("/", 1)
+        local_meta_dir = os.path.join(pulls_meta_dir, owner, name, "pulls-meta")
+        if os.path.isdir(local_meta_dir):
+            for filename in sorted(os.listdir(local_meta_dir)):
+                match = PULL_META_FILE_RE.fullmatch(filename)
+                if not match:
+                    continue
+                pr_num = int(match.group(1))
+                local_file = os.path.join(local_meta_dir, filename)
+                if not os.path.isfile(local_file):
+                    continue
+                if pr_num in purge_numbers or not _validate_pull_meta_manifest(
+                    local_file, repo, pr_num
+                ):
+                    purge_numbers.add(pr_num)
+                    continue
+                _upload_and_verify_bytes(
+                    bucket,
+                    f"{prefix}/pulls-meta/{filename}",
+                    local_file,
+                    staging,
+                    f"pulls-meta-{pr_num}",
+                )
+                exported_numbers.append(pr_num)
+
+    if purge_numbers:
+        listing = _lsf_optional(bucket, f"{prefix}/pulls-meta/")
+        for raw in listing.splitlines():
+            name = raw.strip()
+            match = PULL_META_FILE_RE.fullmatch(name)
+            if not match:
+                continue
+            pr_num = int(match.group(1))
+            if pr_num in purge_numbers:
+                _run(
+                    [
+                        "rclone",
+                        "deletefile",
+                        _remote(bucket, f"{prefix}/pulls-meta/{name}"),
+                    ]
+                )
+                purged_numbers.append(pr_num)
+
+    return sorted(exported_numbers), sorted(purged_numbers)
 
 
 def make_generation_id(now_dt, head_oid, previous_gen_id=None):
@@ -934,6 +1123,8 @@ def publish_repo(
     include_pull_refs=False,
     allowed_fork_owners=None,
     pulls_metadata=None,
+    pulls_meta_dir=None,
+    pulls_meta_summary=None,
     incremental=False,
     max_delta_chain=DEFAULT_MAX_DELTA_CHAIN,
     max_delta_ratio=DEFAULT_MAX_DELTA_RATIO,
@@ -1157,6 +1348,21 @@ def publish_repo(
                 bucket, f"{prefix}/pulls.json", pulls_path, staging, "pulls.json"
             )
 
+        # 2.5 Optional per-PR pulls-meta/<N>.json manifests uploaded & verified
+        # (and any non-public pulls-meta objects purged) BEFORE refs.json commits.
+        pulls_meta_exported_numbers, _pulls_meta_purged_numbers = (
+            _sync_pulls_meta_to_r2(
+                bucket,
+                prefix,
+                repo,
+                staging,
+                pulls_meta_dir=pulls_meta_dir,
+                pulls_meta_summary=pulls_meta_summary,
+                pulls_metadata=pulls_metadata,
+                allowed_fork_owners=allowed_fork_owners,
+            )
+        )
+
         # 3. refs.json last: it is the commit point of the publish.
         publish_elapsed_seconds = round(time.monotonic() - publish_started, 3)
         doc = {
@@ -1179,6 +1385,8 @@ def publish_repo(
             "incremental": is_incremental,
             "pull_refs_count": pull_refs_count,
             "excluded_pull_refs_count": len(excluded_pull_refs),
+            "pulls_meta_uploaded_count": len(pulls_meta_exported_numbers),
+            "pulls_meta_exported_numbers": pulls_meta_exported_numbers,
             "tombstones": tombstones,
             "source_provenance": source_provenance,
             "stale_after_seconds": stale_after_seconds,
@@ -1230,6 +1438,14 @@ def _parser():
     parser.add_argument(
         "--pulls-metadata",
         help="optional JSON file containing PR metadata for fork isolation and pulls.json",
+    )
+    parser.add_argument(
+        "--pulls-meta-dir",
+        help="optional root directory containing exported <owner>/<repo>/pulls-meta/<N>.json manifests",
+    )
+    parser.add_argument(
+        "--pulls-meta-summary",
+        help="optional JSON summary from fetch_pr_metadata.py for non-public pulls-meta purging",
     )
     parser.add_argument(
         "--incremental",
@@ -1320,6 +1536,26 @@ def main(argv=None):
             print(f"github-backup: invalid --pulls-metadata: {exc}", file=sys.stderr)
             return 2
 
+    pulls_meta_dir = None
+    if args.pulls_meta_dir:
+        pulls_meta_dir = os.path.abspath(os.path.expanduser(args.pulls_meta_dir))
+        if not os.path.isdir(pulls_meta_dir):
+            print(
+                f"github-backup: invalid --pulls-meta-dir: not a directory: {pulls_meta_dir}",
+                file=sys.stderr,
+            )
+            return 2
+
+    pulls_meta_summary = None
+    if args.pulls_meta_summary:
+        try:
+            pulls_meta_summary = load_pulls_meta_summary(args.pulls_meta_summary)
+        except (OSError, ValueError) as exc:
+            print(
+                f"github-backup: invalid --pulls-meta-summary: {exc}", file=sys.stderr
+            )
+            return 2
+
     root = (
         os.path.abspath(os.path.expanduser(args.root)) if args.root else backup_root()
     )
@@ -1331,6 +1567,8 @@ def main(argv=None):
             include_pull_refs=args.include_pull_refs,
             allowed_fork_owners=args.allowed_fork_owners,
             pulls_metadata=pulls_metadata,
+            pulls_meta_dir=pulls_meta_dir,
+            pulls_meta_summary=pulls_meta_summary,
             incremental=args.incremental,
             max_delta_chain=args.max_delta_chain,
             max_delta_ratio=args.max_delta_ratio,
@@ -1344,6 +1582,13 @@ def main(argv=None):
         return 1
 
     if args.summary_json:
+        newest_delta = next(
+            (p for p in reversed(doc.get("packs") or []) if p.get("kind") == "delta"),
+            None,
+        )
+        delta_base_oids = (
+            list(newest_delta.get("base_oids") or []) if newest_delta else []
+        )
         summary = {
             "repo": doc["repo"],
             "generation_id": doc["generation_id"],
@@ -1352,6 +1597,7 @@ def main(argv=None):
             "head": doc["head"],
             "incremental": doc["incremental"],
             "delta_chain_length": doc["delta_chain_length"],
+            "delta_base_oids_count": len(delta_base_oids),
             "pack": doc["pack"],
             "pack_bytes": doc["pack_bytes"],
             "base_pack_bytes": doc["base_pack_bytes"],
@@ -1362,10 +1608,14 @@ def main(argv=None):
             "refs_count": len(doc["refs"]),
             "pull_refs_count": doc["pull_refs_count"],
             "excluded_pull_refs_count": doc["excluded_pull_refs_count"],
+            "pulls_meta_uploaded_count": doc.get("pulls_meta_uploaded_count", 0),
+            "pulls_meta_exported_numbers": doc.get("pulls_meta_exported_numbers", []),
             "tombstones_count": len(doc["tombstones"]),
             "source_provenance": doc["source_provenance"],
             "generated_at": doc["generated_at"],
         }
+        if 0 < len(delta_base_oids) <= 32:
+            summary["delta_base_oids"] = delta_base_oids
         os.makedirs(os.path.dirname(os.path.abspath(args.summary_json)), exist_ok=True)
         with open(args.summary_json, "w", encoding="utf-8") as fh:
             json.dump(summary, fh, indent=2, sort_keys=True)

@@ -47,8 +47,14 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
 HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+
+
+def _is_valid_repo(repo: Any) -> bool:
+    if not isinstance(repo, str) or not REPO_RE.fullmatch(repo):
+        return False
+    return all(".." not in part for part in repo.split("/", 1))
 VALID_VISIBILITIES = {"public", "private", "internal"}
 VALID_COMPLETENESS = {"complete", "partial", "unavailable"}
 MAX_SUMMARY_LEN = 4096
@@ -128,7 +134,7 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
     if opts["help"]:
         return opts
 
-    if not opts["repo"] or not REPO_RE.match(opts["repo"]):
+    if not _is_valid_repo(opts["repo"]):
         raise UsageError(
             f"Invalid or missing --repo: {opts['repo']!r} (expected OWNER/NAME)"
         )
@@ -180,6 +186,8 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
 
 
 def is_public_record(obj: dict[str, Any], default_visibility: str | None) -> bool:
+    if default_visibility is not None and default_visibility != "public":
+        return False
     vis = obj.get("visibility", default_visibility)
     if vis is not None and vis != "public":
         return False
@@ -358,6 +366,101 @@ def write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
         raise
 
 
+def export_pr_metadata(
+    *,
+    repo: str,
+    snapshot: dict[str, Any],
+    output_dir: str | Path | None = None,
+    number: int | None = None,
+    visibility: str | None = None,
+    source_provenance: str = "github-hosted-sync",
+    completeness: str | None = None,
+    stale_after_seconds: int = 3600,
+    generated_at: str | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Validate and atomically export public PR metadata manifests for one repo."""
+    if not _is_valid_repo(repo):
+        raise ValueError(f"Invalid repo: {repo!r} (expected OWNER/NAME)")
+    if not isinstance(snapshot, dict):
+        raise ValueError("snapshot must be a JSON object")
+    if visibility is not None and visibility not in VALID_VISIBILITIES:
+        raise ValueError(
+            f"Invalid visibility: {visibility!r} (expected one of {sorted(VALID_VISIBILITIES)})"
+        )
+    if completeness is not None and completeness not in VALID_COMPLETENESS:
+        raise ValueError(
+            f"Invalid completeness: {completeness!r} (expected one of {sorted(VALID_COMPLETENESS)})"
+        )
+    if (
+        not isinstance(stale_after_seconds, int)
+        or isinstance(stale_after_seconds, bool)
+        or stale_after_seconds < 0
+    ):
+        raise ValueError(
+            f"Invalid stale_after_seconds: {stale_after_seconds!r} (expected non-negative integer)"
+        )
+    if not dry_run and output_dir is None:
+        raise ValueError("output_dir is required unless dry_run is True")
+    if generated_at is None:
+        generated_at = dt.datetime.now(dt.timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%S.000Z"
+        )
+    else:
+        dt.datetime.fromisoformat(str(generated_at).replace("Z", "+00:00"))
+
+    owner, name = repo.split("/", 1)
+    default_visibility = visibility or snapshot.get("visibility")
+    if default_visibility is None and isinstance(snapshot.get("private"), bool):
+        default_visibility = "private" if snapshot["private"] else "public"
+
+    raw_pulls = snapshot.get("pulls")
+    if raw_pulls is None and "number" in snapshot:
+        raw_pulls = [snapshot]
+    if not isinstance(raw_pulls, list):
+        raise ValueError(
+            "input JSON must contain a 'pulls' list or single PR object"
+        )
+
+    exported: list[int] = []
+    skipped_non_public: list[int] = []
+    output_root = Path(output_dir) if output_dir is not None else None
+
+    for pr_doc in raw_pulls:
+        if not isinstance(pr_doc, dict) or "number" not in pr_doc:
+            continue
+        pr_number = int(pr_doc["number"])
+        if number is not None and pr_number != number:
+            continue
+        if not is_public_record(pr_doc, default_visibility):
+            skipped_non_public.append(pr_number)
+            continue
+        manifest = build_manifest(
+            repo=repo,
+            pr_doc=pr_doc,
+            default_visibility=default_visibility,
+            source_provenance=source_provenance,
+            completeness_override=completeness,
+            stale_after_seconds=stale_after_seconds,
+            generated_at=generated_at,
+        )
+        if not dry_run and output_root is not None:
+            dest = output_root / owner / name / "pulls-meta" / f"{pr_number}.json"
+            write_json_atomic(dest, manifest)
+        exported.append(pr_number)
+
+    return {
+        "ok": True,
+        "repo": repo,
+        "dry_run": bool(dry_run),
+        "exported_count": len(exported),
+        "exported_numbers": exported,
+        "skipped_non_public_count": len(skipped_non_public),
+        "skipped_non_public_numbers": skipped_non_public,
+        "generated_at": generated_at,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         opts = parse_args(sys.argv[1:] if argv is None else argv)
@@ -382,59 +485,23 @@ def main(argv: list[str] | None = None) -> int:
         print("export_pr_metadata.py: input JSON must be an object", file=sys.stderr)
         return 1
 
-    repo = opts["repo"]
-    owner, name = repo.split("/", 1)
-    default_visibility = opts["visibility"] or snapshot.get("visibility")
-    if default_visibility is None and isinstance(snapshot.get("private"), bool):
-        default_visibility = "private" if snapshot["private"] else "public"
-
-    raw_pulls = snapshot.get("pulls")
-    if raw_pulls is None and "number" in snapshot:
-        raw_pulls = [snapshot]
-    if not isinstance(raw_pulls, list):
-        print(
-            "export_pr_metadata.py: input JSON must contain a 'pulls' list or single PR object",
-            file=sys.stderr,
-        )
-        return 1
-
-    exported: list[int] = []
-    skipped_non_public: list[int] = []
-    output_root = Path(opts["output_dir"]) if opts["output_dir"] else None
-
-    for pr_doc in raw_pulls:
-        if not isinstance(pr_doc, dict) or "number" not in pr_doc:
-            continue
-        number = int(pr_doc["number"])
-        if opts["number"] is not None and number != opts["number"]:
-            continue
-        if not is_public_record(pr_doc, default_visibility):
-            skipped_non_public.append(number)
-            continue
-        manifest = build_manifest(
-            repo=repo,
-            pr_doc=pr_doc,
-            default_visibility=default_visibility,
+    try:
+        summary = export_pr_metadata(
+            repo=opts["repo"],
+            snapshot=snapshot,
+            output_dir=opts["output_dir"],
+            number=opts["number"],
+            visibility=opts["visibility"],
             source_provenance=opts["source_provenance"],
-            completeness_override=opts["completeness"],
+            completeness=opts["completeness"],
             stale_after_seconds=opts["stale_after_seconds"],
             generated_at=opts["generated_at"],
+            dry_run=opts["dry_run"],
         )
-        if not opts["dry_run"] and output_root is not None:
-            dest = output_root / owner / name / "pulls-meta" / f"{number}.json"
-            write_json_atomic(dest, manifest)
-        exported.append(number)
+    except ValueError as exc:
+        print(f"export_pr_metadata.py: {exc}", file=sys.stderr)
+        return 1
 
-    summary = {
-        "ok": True,
-        "repo": repo,
-        "dry_run": opts["dry_run"],
-        "exported_count": len(exported),
-        "exported_numbers": exported,
-        "skipped_non_public_count": len(skipped_non_public),
-        "skipped_non_public_numbers": skipped_non_public,
-        "generated_at": opts["generated_at"],
-    }
     print(json.dumps(summary))
     return 0
 
