@@ -526,3 +526,20 @@ test("R6 F3 stepSingleFrame works on paused adapters, runFrameWithBreakpoints ha
   assert.equal(handleDebuggerShortcut({ key: "F10", target: { tagName: "TEXTAREA" } }, handlers), false);
   assert.deepEqual(fired, ["pause", "pause", "frame", "instr"]);
 });
+
+test("R7 M4: pokeAdapterMemory treats boolean false from adapter.writeMemory as a rejected read-only write", () => {
+  const romAdapter = {
+    getDebugState: () => ({ memorySize: 0x10000 }),
+    writeMemory: (addr, _byte) => addr >= 0xc000,
+  };
+  const rejected = pokeAdapterMemory(romAdapter, "0x0000", "0xAB", 0x10000);
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.readOnly, true);
+  assert.match(rejected.reason, /rejected|read-only/i);
+
+  const accepted = pokeAdapterMemory(romAdapter, "0xC000", "0xAB", 0x10000);
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.address, 0xc000);
+  assert.equal(accepted.byte, 0xab);
+});
+

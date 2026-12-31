@@ -4,6 +4,8 @@
 //! `BackupEntryKind::as_str`, `IdBundleV2Reader`, and `NodeBackupManifest`
 //! deterministic build and verification against archive entries.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::io::Cursor;
 
 use id_core::idbundle::IdBundleV2Writer;

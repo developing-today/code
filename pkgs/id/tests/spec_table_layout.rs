@@ -4,6 +4,8 @@
 //! `PRESET_NAMES` / `preset`, `encode` / `decode` roundtrips, `solve` / `hit_test`,
 //! and `IntrospectionTier` / `max_granted_tier` wildcard exclusion.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id_core::layout::{
     Breakpoint, CAP_LAYOUT_INSPECT_BACKGROUND, CAP_LAYOUT_INSPECT_PAGE, CAP_LAYOUT_INSPECT_PAGES,
     CAP_LAYOUT_SELF, IntrospectionTier, PRESET_NAMES, Rect, decode, encode, hit_test,

@@ -145,6 +145,13 @@ export function pokeAdapterMemory(adapter, rawAddr, rawByte, memorySize = 0xffff
   }
   try {
     const res = writeFn(addrRes.address, byteRes.byte);
+    if (res === false) {
+      return {
+        ok: false,
+        readOnly: true,
+        reason: "Memory write rejected by adapter (read-only or invalid address).",
+      };
+    }
     if (res && res.ok === false) {
       return {
         ok: false,

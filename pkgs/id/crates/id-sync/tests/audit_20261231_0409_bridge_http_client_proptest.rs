@@ -2,6 +2,8 @@
 //! URL normalization, `Debug` key redaction, `challenge`, `heads` nonce handoff and
 //! single proof-refusal retry, and `push` / `push_for_batch` local `BridgeLimits` bounds.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::VecDeque;
 
 use ed25519_dalek::SigningKey;

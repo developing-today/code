@@ -157,8 +157,16 @@ import {
 } from "./pm-mcp";
 
 import { handleManagedMcp, managedBearer } from "./managed-mcp";
-import { deviceAuthorizationEndpoint, deviceAuthorizeGet, deviceAuthorizePost } from "./device-auth";
+import {
+  approveDeviceCodeRecord,
+  denyDeviceCodeRecord,
+  deviceAuthorizationEndpoint,
+  deviceAuthorizeGet,
+  deviceAuthorizePost,
+  lookupDeviceCodeRecord,
+} from "./device-auth";
 import { adminEnrollEndpoint } from "./admin-enroll";
+import { handleEnrollLinkProxy, type EnrollLinkBinding } from "./enroll-links-proxy";
 
 export interface Env
   extends OAuthEnv,
@@ -203,6 +211,10 @@ const BRIDGE_TOOL_CALL_TIMEOUT_MS = 30_000;
 
 export const RESERVED_TOOL_PREFIXES = [
   "fleet.",
+  "host.",
+  "pool.",
+  "agent.",
+  "pm.",
   "launchpad.",
   "id.",
   "cloudflare.",
@@ -252,7 +264,7 @@ type BridgeToolsListResult =
     };
 
 interface ProviderStatus {
-  provider: "bridge" | "fleet" | "launchpad" | "id" | "git-replica" | "atlas" | "cf" | "turso";
+  provider: "bridge" | "fleet" | "launchpad" | "id" | "git-replica" | "atlas" | "cf" | "turso" | "pm";
   status: "ok" | "degraded" | "unauthorized";
   error?: string;
   http_status?: number;
@@ -642,6 +654,13 @@ export default {
     }
     if (isGitHttpPath(path)) {
       return handleGitHttpRequest(request, env);
+    }
+    const enrollLinkResponse = await handleEnrollLinkProxy(
+      request,
+      env.PM_MANAGED_AUTHORITY as EnrollLinkBinding | undefined,
+    );
+    if (enrollLinkResponse) {
+      return enrollLinkResponse;
     }
 
     // Bare-path equivalence: / is the same door as /mcp.
@@ -1506,5 +1525,34 @@ export class McpxBootstrapEntrypoint extends WorkerEntrypoint<Env> {
         error_description: err instanceof Error ? err.message : "bootstrap mint failed",
       };
     }
+  }
+
+  async lookupDeviceCode(userCode: unknown) {
+    if (typeof userCode !== "string" || !userCode.trim()) {
+      return { ok: false as const, status: 400, error: "invalid_user_code" };
+    }
+    return lookupDeviceCodeRecord(userCode, this.env);
+  }
+
+  async approveDeviceCode(input: { user_code: unknown; approved_by: unknown; ttl_seconds?: unknown; scope?: unknown }) {
+    if (typeof input?.user_code !== "string" || typeof input?.approved_by !== "string") {
+      return { ok: false as const, status: 400, error: "invalid_request" };
+    }
+    return approveDeviceCodeRecord(
+      {
+        user_code: input.user_code,
+        approved_by: input.approved_by,
+        ttl_seconds: typeof input.ttl_seconds === "number" ? input.ttl_seconds : undefined,
+        scope: typeof input.scope === "string" ? input.scope : undefined,
+      },
+      this.env,
+    );
+  }
+
+  async denyDeviceCode(userCode: unknown) {
+    if (typeof userCode !== "string" || !userCode.trim()) {
+      return { ok: false as const, status: 400, error: "invalid_user_code" };
+    }
+    return denyDeviceCodeRecord(userCode, this.env);
   }
 }

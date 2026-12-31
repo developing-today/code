@@ -256,8 +256,8 @@ handle_roll = |model, salt| {
                 } else {
                     dice = roll_dice(model.seed, model.round, seat.name, salt, seat.count)
                     commit = commitment(salt, model.round, dice)
-                    rolled = put_seat(model, found.index, { ..seat, dice: dice, salt: salt, commit: commit })
-                    logged = { ..rolled, journal: List.append(rolled.journal, "${seat.name} committed ${commit}") }
+                    committed = put_seat(model, found.index, { ..seat, dice: dice, salt: salt, commit: commit })
+                    logged = { ..committed, journal: List.append(committed.journal, "${seat.name} committed ${commit}") }
                     if List.all(logged.seats, |s| s.count == 0 or s.commit != "") {
                         opener = seat_at(logged, logged.turn).name
                         {
@@ -499,11 +499,11 @@ drive_cpu = |model, fuel| {
         } else {
             seat = seat_at(model, index)
             salt = "cpu-${seat.name}-r${U64.to_str(model.round)}-s${U64.to_str(model.seed)}"
-            rolled = handle_roll({ ..model, viewer: seat.name }, salt)
-            if Str.starts_with(rolled.last_msg, "ERROR") {
-                { ..model, last_msg: rolled.last_msg }
+            cpu_roll = handle_roll({ ..model, viewer: seat.name }, salt)
+            if Str.starts_with(cpu_roll.last_msg, "ERROR") {
+                { ..model, last_msg: cpu_roll.last_msg }
             } else {
-                drive_cpu({ ..rolled, viewer: model.viewer }, fuel - 1)
+                drive_cpu({ ..cpu_roll, viewer: model.viewer }, fuel - 1)
             }
         }
     } else if model.phase == "bid" and model.turn != 0 {
@@ -635,14 +635,14 @@ next_alive_loop = |model, from, step| {
 ## commitments for every other seat.
 projection : Model, Str -> List(Str)
 projection = |model, viewer| List.map_with_index(model.seats, |s, i| {
-    rolled = if s.commit == "" { "not rolled" } else { "committed ${short_commit(s.commit)}" }
+    roll_status = if s.commit == "" { "not rolled" } else { "committed ${short_commit(s.commit)}" }
     mark = if model.cpu and i > 0 { " (cpu)" } else { "" }
     if s.count == 0 {
         "${s.name}: out${mark}"
     } else if s.name == viewer and s.commit != "" {
-        "${s.name}: ${U64.to_str(s.count)} dice [${dice_text(s.dice)}] ${rolled}${mark}"
+        "${s.name}: ${U64.to_str(s.count)} dice [${dice_text(s.dice)}] ${roll_status}${mark}"
     } else {
-        "${s.name}: ${U64.to_str(s.count)} dice ${rolled}${mark}"
+        "${s.name}: ${U64.to_str(s.count)} dice ${roll_status}${mark}"
     }
 })
 

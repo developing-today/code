@@ -1049,8 +1049,8 @@ parse_cards = |text| {
 run : Model, List(Str) -> Model
 run = |model, lines| List.fold(lines, model, |m, line| update(m, 1, line))
 
-cards : Str -> List(U64)
-cards = |text| parse_cards(text)
+test_cards : Str -> List(U64)
+test_cards = |text| parse_cards(text)
 
 ## The first set of three or four in a hand, or nothing.
 find_set : List(U64) -> List(U64)
@@ -1115,17 +1115,17 @@ expect List.all(RocList.indices(52), |c| parse_card(card_name(c)) == c)
 expect hand_value(parse_card("AS")) == 15 and hand_value(parse_card("KD")) == 10 and hand_value(parse_card("TC")) == 10 and hand_value(parse_card("7H")) == 7 and hand_value(parse_card("2C")) == 2
 
 # Melds: sets, runs with the ace high or low, never around the corner.
-expect valid_meld(cards("5C 5D 5S")) and valid_meld(cards("5C 5D 5S 5H")) and !(valid_meld(cards("5C 5D")))
-expect valid_meld(cards("QH KH AH")) and valid_meld(cards("AH 2H 3H")) and !(valid_meld(cards("KH AH 2H")))
-expect !(valid_meld(cards("4C 5C 6D"))) and !(valid_meld(cards("4C 5C 7C"))) and valid_meld(cards("9S TS JS QS KS"))
-expect arrange(cards("3H AH 2H")) == cards("AH 2H 3H") and arrange(cards("AH QH KH")) == cards("QH KH AH")
-expect is_low_run(cards("AD 2D 3D")) and !(is_low_run(cards("QD KD AD")))
-expect table_value(parse_card("AD"), cards("AD 2D 3D")) == 1 and table_value(parse_card("AD"), cards("QD KD AD")) == 15 and table_value(parse_card("AD"), cards("AD AC AS")) == 15
+expect valid_meld(test_cards("5C 5D 5S")) and valid_meld(test_cards("5C 5D 5S 5H")) and !(valid_meld(test_cards("5C 5D")))
+expect valid_meld(test_cards("QH KH AH")) and valid_meld(test_cards("AH 2H 3H")) and !(valid_meld(test_cards("KH AH 2H")))
+expect !(valid_meld(test_cards("4C 5C 6D"))) and !(valid_meld(test_cards("4C 5C 7C"))) and valid_meld(test_cards("9S TS JS QS KS"))
+expect arrange(test_cards("3H AH 2H")) == test_cards("AH 2H 3H") and arrange(test_cards("AH QH KH")) == test_cards("QH KH AH")
+expect is_low_run(test_cards("AD 2D 3D")) and !(is_low_run(test_cards("QD KD AD")))
+expect table_value(parse_card("AD"), test_cards("AD 2D 3D")) == 1 and table_value(parse_card("AD"), test_cards("QD KD AD")) == 15 and table_value(parse_card("AD"), test_cards("AD AC AS")) == 15
 
 # Digging into the pile needs a place for the card dug out.
-expect meldable(parse_card("7H"), cards("7C 7D 2S"), []) and meldable(parse_card("7H"), cards("5H 6H"), []) and meldable(parse_card("7H"), cards("8H 9H"), [])
-expect meldable(parse_card("AH"), cards("2H 3H"), []) and meldable(parse_card("AH"), cards("QH KH"), []) and !(meldable(parse_card("AH"), cards("KH 2H"), []))
-expect meldable(parse_card("7H"), [], [cards("4H 5H 6H")]) and !(meldable(parse_card("7H"), cards("7C 6H 9H"), [cards("2S 3S 4S")]))
+expect meldable(parse_card("7H"), test_cards("7C 7D 2S"), []) and meldable(parse_card("7H"), test_cards("5H 6H"), []) and meldable(parse_card("7H"), test_cards("8H 9H"), [])
+expect meldable(parse_card("AH"), test_cards("2H 3H"), []) and meldable(parse_card("AH"), test_cards("QH KH"), []) and !(meldable(parse_card("AH"), test_cards("KH 2H"), []))
+expect meldable(parse_card("7H"), [], [test_cards("4H 5H 6H")]) and !(meldable(parse_card("7H"), test_cards("7C 6H 9H"), [test_cards("2S 3S 4S")]))
 
 # A deal: thirteen cards each, one upcard, twenty-five in the stock, every
 # card once, and the same seed deals the same cards.
@@ -1165,19 +1165,19 @@ expect {
     m = init(7)
     base = {
         ..m,
-        pile: cards("9C 4S KD"),
+        pile: test_cards("9C 4S KD"),
         turn: 0,
-        hands: [cards("9D 9H 2S 3C 5D 6H 8C JC QS TD 7S AD 4H"), hand_of(m, 1)],
+        hands: [test_cards("9D 9H 2S 3C 5D 6H 8C JC QS TD 7S AD 4H"), hand_of(m, 1)],
     }
     dug = run(base, ["take 9C"])
     stuck = run(dug, ["discard 2S"])
     melded = run(dug, ["meld 9C 9D 9H"])
     ok = run(melded, ["discard 2S"])
-    no = run({ ..base, pile: cards("JH 4S KD") }, ["take JH"])
+    no = run({ ..base, pile: test_cards("JH 4S KD") }, ["take JH"])
     dug.last_msg == "TOOK 9C 4S KD" and dug.pile == [] and dug.must == parse_card("9C") and List.len(hand_of(dug, 0)) == 16
     and stuck.last_msg == "ERROR: must_meld_9C"
     and melded.must == none and table_points(melded, 0) == 27
-    and ok.turn == 1 and ok.pile == cards("2S")
+    and ok.turn == 1 and ok.pile == test_cards("2S")
     and no.last_msg == "ERROR: cannot_meld_JH"
 }
 
@@ -1197,16 +1197,16 @@ expect {
         ..m,
         phase: "play",
         turn: 0,
-        melds: [cards("4H 5H 6H"), cards("7C 7D 7S")],
-        owner: List.map_with_index(m.owner, |o, c| if List.contains(cards("4H 5H 6H 7C 7D 7S"), c) { 1 } else { o }),
-        hands: [cards("7H 3H KD"), hand_of(m, 1)],
+        melds: [test_cards("4H 5H 6H"), test_cards("7C 7D 7S")],
+        owner: List.map_with_index(m.owner, |o, c| if List.contains(test_cards("4H 5H 6H 7C 7D 7S"), c) { 1 } else { o }),
+        hands: [test_cards("7H 3H KD"), hand_of(m, 1)],
     }
     first = run(base, ["lay 7H"])
     chosen = run(base, ["lay 7H 2"])
     low = run(base, ["lay 3H"])
-    first.melds == [cards("4H 5H 6H 7H"), cards("7C 7D 7S")] and table_points(first, 0) == 7
-    and chosen.melds == [cards("4H 5H 6H"), cards("7C 7D 7S 7H")]
-    and low.melds == [cards("3H 4H 5H 6H"), cards("7C 7D 7S")]
+    first.melds == [test_cards("4H 5H 6H 7H"), test_cards("7C 7D 7S")] and table_points(first, 0) == 7
+    and chosen.melds == [test_cards("4H 5H 6H"), test_cards("7C 7D 7S 7H")]
+    and low.melds == [test_cards("3H 4H 5H 6H"), test_cards("7C 7D 7S")]
     and run(base, ["lay KD"]).last_msg == "ERROR: does_not_fit"
     and run(base, ["lay 7H 9"]).last_msg == "ERROR: does_not_fit"
 }
@@ -1219,9 +1219,9 @@ expect {
         ..m,
         phase: "play",
         turn: 0,
-        melds: [cards("4H 5H 6H")],
-        owner: List.map_with_index(m.owner, |o, c| if List.contains(cards("4H 5H 6H"), c) { 1 } else { o }),
-        hands: [cards("8C 8D 8S 2C"), cards("AS KS QD")],
+        melds: [test_cards("4H 5H 6H")],
+        owner: List.map_with_index(m.owner, |o, c| if List.contains(test_cards("4H 5H 6H"), c) { 1 } else { o }),
+        hands: [test_cards("8C 8D 8S 2C"), test_cards("AS KS QD")],
         scores: [10, 5],
     }
     out = run(base, ["meld 8C 8D 8S", "discard 2C"])
@@ -1232,7 +1232,7 @@ expect {
 # Reaching 500 with the higher score wins; a tie plays on.
 expect {
     m = init(7)
-    base = { ..m, phase: "play", turn: 0, hands: [cards("8C 8D 8S 2C"), cards("AS")], scores: [480, 300] }
+    base = { ..m, phase: "play", turn: 0, hands: [test_cards("8C 8D 8S 2C"), test_cards("AS")], scores: [480, 300] }
     won = run(base, ["meld 8C 8D 8S", "discard 2C"])
     tie = run({ ..base, scores: [476, 515] }, ["meld 8C 8D 8S", "discard 2C"])
     won.phase == "done" and won.winner == 0 and won.scores == [504, 285] and Str.starts_with(won.last_msg, "GAME p1 wins")
@@ -1318,8 +1318,8 @@ expect {
 # would legitimately end the round on the discard, changing the message.
 expect {
     m = init(7)
-    base = { ..m, phase: "play", turn: 0, pile: [], melds: [], hands: [cards("8C 8D 8S 2C KD"), cards("AS KS QD")], took: none, must: none }
-    variant = { ..base, stock: List.concat(List.drop_first(base.stock, 1), List.take_first(base.stock, 1)), hands: [hand_of(base, 0), cards("3C 4D 5S")] }
+    base = { ..m, phase: "play", turn: 0, pile: [], melds: [], hands: [test_cards("8C 8D 8S 2C KD"), test_cards("AS KS QD")], took: none, must: none }
+    variant = { ..base, stock: List.concat(List.drop_first(base.stock, 1), List.take_first(base.stock, 1)), hands: [hand_of(base, 0), test_cards("3C 4D 5S")] }
     cpued = run(base, ["cpu"])
     cpued_v = run(variant, ["cpu"])
     hinted = run(base, ["hint"])
@@ -1333,16 +1333,16 @@ expect {
 # pass; a meld that would strand the just-taken card is skipped instead.
 expect {
     m = init(7)
-    dig = { ..m, phase: "draw", turn: 0, pile: cards("8H 3C KD"), melds: [], hands: [cards("8C 8D 2S 5C 6D 9S JC QS TD 7S AD 4H 3D"), hand_of(m, 1)] }
+    dig = { ..m, phase: "draw", turn: 0, pile: test_cards("8H 3C KD"), melds: [], hands: [test_cards("8C 8D 2S 5C 6D 9S JC QS TD 7S AD 4H 3D"), hand_of(m, 1)] }
     cpued = run(dig, ["cpu"])
-    took_base = { ..m, phase: "play", turn: 0, pile: [], melds: [], hands: [cards("8C 8D 8S QS"), hand_of(m, 1)], took: parse_card("QS"), must: none }
+    took_base = { ..m, phase: "play", turn: 0, pile: [], melds: [], hands: [test_cards("8C 8D 8S QS"), hand_of(m, 1)], took: parse_card("QS"), must: none }
     took_cpu = run(took_base, ["cpu"])
     Str.contains(run(dig, ["hint"]).last_msg, "take 8H")
     and cpued.turn == 1 and cpued.must == none and table_points(cpued, 0) == 24
     and !(Str.contains(cpued.last_msg, "ERROR"))
     and took_cpu.turn == 1 and !(Str.contains(took_cpu.last_msg, "ERROR"))
     and (List.last(took_cpu.pile) ?? none) == parse_card("8C")
-    and find_run(cards("AH 2H 3H 9C")) == cards("AH 2H 3H")
+    and find_run(test_cards("AH 2H 3H 9C")) == test_cards("AH 2H 3H")
 }
 
 # Next rematches only after the match, the goal line names the leader,

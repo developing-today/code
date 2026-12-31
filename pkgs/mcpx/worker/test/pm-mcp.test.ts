@@ -12,17 +12,18 @@ import { handleManagedMcp } from "../src/managed-mcp";
 function makeRecordingAuthority() {
   const calls: Array<{ tool: string; args: Record<string, unknown>; tenantBindingId?: string }> = [];
   const binding: PmManagedAuthorityBinding = {
+    async exchange() {
+      return { ok: false, reason: "invalid_client" };
+    },
     async discover() {
       return {
         ok: true,
-        clientId: "pm_test_client",
-        expiresAt: Math.floor(Date.now() / 1000) + 300,
+        aliases: ["pm_projects"],
         tools: [
           {
             alias: "pm_projects",
             tool: "pm.projects.list",
             params: ["tenant"],
-            scopes: ["pm:read", "tenant:alpha"],
           },
         ],
       };

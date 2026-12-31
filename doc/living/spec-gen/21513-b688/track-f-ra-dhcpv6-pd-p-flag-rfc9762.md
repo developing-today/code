@@ -74,3 +74,11 @@ Per interface, the client MUST maintain a **P-flag prefix list** of all non-link
 - PIO bit 3 parser/serializer keeps `P` independent of `A`, `L`, `R`, and RA `M`/`O`.
 - State machine triggers `REBIND` on any non-empty P-list membership change, ignores link-local PIOs, rejects overly long delegated prefixes, and installs a loop-prevention discard route when the prefix is not assigned to another interface.
 - Absence of `P = 1` never tears down explicitly configured DHCPv6-PD.
+
+## 4. Schedule Registry Cross-Reference
+
+Recurring schedule ownership and drift governance are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (verified at `0da9bae627c5`; Surface 4 currently lists 95 of 96 scheduled workflows in `.github/workflows/`):
+
+- [`drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`): scheduled at `17 8 * * *` (UTC) with `workflow_dispatch`.
+- [`code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`): scheduled at `17 7 * * *` (UTC) with `workflow_dispatch`.
+- [`fleet-docs.yml`](../../../../.github/workflows/fleet-docs.yml) (`name: fleet docs`): scheduled at `17 7 * * *` (UTC) with `workflow_dispatch`.

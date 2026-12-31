@@ -2061,6 +2061,9 @@ function viewMore() {
   out.push(
     h("h2", {}, "Access & credentials"),
     h("a", { class: "link", href: "/settings/mcpx-clients" }, "MCPX clients", h("span", {}, "Create, rotate, revoke clients, mint OAuth bootstrap codes, and manage dynamic GitHub OIDC grants")),
+    h("a", { class: "link", href: "/settings/hosts" }, "Hosts & capabilities", h("span", {}, "Review hosts, toggle purposes/capabilities, run self-tests, and view sticky sessions")),
+    h("a", { class: "link", href: "/settings/pools" }, "Host pools", h("span", {}, "Manage required/wanted capabilities, members, and least-busy round-robin routing")),
+    h("a", { class: "link", href: "/settings/enroll" }, "Enroll host / client", h("span", {}, "Approve device codes, scan QR with camera, or create multi-arch curl shortlinks")),
     h("a", { class: "link", href: "/agent-credentials" }, "Agent credentials", h("span", {}, "Mint and revoke tenant-scoped surface C credentials")),
   );
   out.push(
