@@ -308,6 +308,51 @@ Residual risk: no test in this suite has executed yet (compile blocked
 verify-1) and own-path clippy remains unobserved until a verify run gets
 past the id-grants baseline; runtime oracles were re-checked by reading
 production as cited above. Compile/runtime proof is the parent's verify
+## Round 35 fix-forward lane B — set fix12b35-id-store-1 (PR #36034)
+
+Verify-1 run 53040259009: both stems `TEST_RC=101` (compile, no test ran) —
+`audit_195314_node_backup_pass5_proptest` 1× "invalid format string: expected
+`}`, found `a`" (test :140) and `audit_195314_note_links_pass5_proptest` 4×
+"invalid format string: expected `}`, found `.`" (test :257, :261, :265, :269).
+`CLIPPY_RC_id-store=101` on the id-grants baseline (#35382) before clippy
+reached these test targets, so own-path clippy was audited by hand.
+
+Root cause (test-side only): `prop_assert!` with no message stringifies its
+condition into the failure format string, so struct-variant pattern braces
+break it. Hoisted each `matches!` into a named bool and asserted the bool —
+the sibling convention (e.g. round-33
+`audit_graph_index_20261231_165109_proptest.rs:135-138`). No assertion
+weakened: the exact variant, guard (`actual == archive_bytes && limit ==
+small_limit`), and `..` field patterns are unchanged. No production change,
+no API widening, no local cargo run.
+
+Oracle alignment (production citations):
+- Ceiling below `archive_bytes` → `ArchiveTooLarge { actual, limit }` with the
+  target untouched: variant at
+  `pkgs/id/crates/id-store/src/node_backup/archive.rs:58-63`;
+  `restore_node_backup` verifies bounded by `options.max_archive_bytes`
+  before creating any files (`archive.rs:735-741`), and the bounded verify
+  returns `ArchiveTooLarge { actual: archive_bytes, limit: max_archive_bytes }`
+  when `archive_bytes > max_archive_bytes` (`archive.rs:658-663`).
+- The four `LinkProjectionError` struct variants are declared at
+  `pkgs/id/crates/id-store/src/note_links.rs:163-198` (`UnknownSource` :163,
+  `RevisionNotOfSource` :171, `UnknownTarget` :181, `PinNotOfTarget` :189)
+  and returned in the asserted order by `project_links`: unknown source
+  (`note_links.rs:422-425`), revision-not-of-source (:427-431), superseded
+  (non-head) links dropped before target/pin validation (:433-435), unknown
+  target (:438-441), pin-not-of-target (:444-449). Permutation-invariance
+  oracle also re-checked: edges are sorted by (source, target, surface, link
+  ID) at `note_links.rs:461-474`, independent of input order.
+
+Clippy hardening (own path, unreached by clippy): dropped a redundant
+`payload.clone()` in the node-backup round-trip test (`payload` is not used
+after seeding the sample store; pedantic `redundant_clone`). Hand audit of
+both files found no other own-path issues: no `unwrap`/`expect`/`panic`, no
+casts, no line over 100 cols, remaining clones all feed later assertions.
+
+Residual risk: neither suite has executed yet (compile blocked verify-1),
+and own-path clippy remains unobserved until a verify run gets past the
+id-grants baseline; compile/runtime/clippy proof is the parent's verify
 dispatch.
 ## Round 35 fix-forward lane B — set fix12b35-id-sync-2 (PR #36033)
 
