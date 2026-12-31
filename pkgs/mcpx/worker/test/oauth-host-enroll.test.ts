@@ -2,12 +2,20 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import worker, { McpxBootstrapEntrypoint, type Env } from "../src/index";
 import {
   CONSENT_SECURITY_HEADERS,
+  MAX_ACCESS_TOKEN_TTL_S,
   base64urlEncode,
   sha256Hex,
+  validateHostEnrollmentMetadata,
+  validateHostStringList,
   type AgentRecord,
   type TokenRecord,
 } from "../src/oauth";
-import { DEVICE_GRANT_TYPE, normalizeUserCode, type DeviceRecord } from "../src/device-auth";
+import {
+  DEVICE_GRANT_TYPE,
+  approveDeviceCodeRecord,
+  normalizeUserCode,
+  type DeviceRecord,
+} from "../src/device-auth";
 import { LAUNCHPAD_CATALOG_SCOPE } from "../src/launchpad-mcp";
 import { MemoryKV } from "./memory-kv";
 
@@ -524,5 +532,168 @@ describe("M5-A RPC & /authorize/device approval overrides (all 5 fields)", () =>
     expect(payload.expected_capabilities).toEqual(["shell", "docker"]);
     expect(payload.disallow_extra_capabilities).toBe(true);
     expect(payload.auto_pools).toEqual(["laptops", "mac-arm64"]);
+  });
+
+  it("W-2: rejects trailing and delimiting CRLF in host enrollment metadata before trimming/splitting [oracle: oauth.ts validateHostEnrollmentMetadata + validateHostStringList]", async () => {
+    stubJwksFetch();
+    const jwt = await accessJwt();
+    const { challenge } = await pkcePair();
+
+    // Direct validator checks
+    expect(validateHostEnrollmentMetadata({ hostname: "host\r\n" }).ok).toBe(false);
+    expect(validateHostEnrollmentMetadata({ hostname: "\nhost" }).ok).toBe(false);
+    expect(validateHostEnrollmentMetadata({ allow_as_host: "true\r\n" }).ok).toBe(false);
+    expect(validateHostStringList("gpu\r\ndocker", "expected_capabilities", 32).ok).toBe(false);
+    expect(validateHostStringList("gpu\ndocker", "expected_capabilities", 32).ok).toBe(false);
+    expect(validateHostStringList(["gpu\r\n"], "expected_capabilities", 32).ok).toBe(false);
+    expect(validateHostStringList(["pool-a\r\n"], "auto_pools", 16).ok).toBe(false);
+    // Space and comma separation still works without control chars
+    expect(validateHostStringList("gpu, docker", "expected_capabilities", 32)).toEqual({
+      ok: true,
+      value: ["gpu", "docker"],
+      provided: true,
+    });
+
+    // End-to-end GET /authorize rejects CRLF query params with 400
+    const regRes = await worker.fetch(
+      new Request("https://mcpx.security.cab/register", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ redirect_uris: ["http://127.0.0.1:43125/cb"] }),
+      }),
+      env,
+    );
+    const { client_id: clientId } = (await regRes.json()) as { client_id: string };
+    for (const bad of [
+      { hostname: "host\r\n" },
+      { expected_capabilities: "gpu\r\ndocker" },
+      { auto_pools: "pool1\r\npool2" },
+    ]) {
+      const u = new URL("https://mcpx.security.cab/authorize");
+      u.searchParams.set("client_id", clientId);
+      u.searchParams.set("redirect_uri", "http://127.0.0.1:43125/cb");
+      u.searchParams.set("response_type", "code");
+      u.searchParams.set("code_challenge", challenge);
+      u.searchParams.set("code_challenge_method", "S256");
+      for (const [k, v] of Object.entries(bad)) u.searchParams.set(k, v);
+      const res = await worker.fetch(new Request(u.href, { headers: { "Cf-Access-Jwt-Assertion": jwt } }), env);
+      expect(res.status, JSON.stringify(bad)).toBe(400);
+    }
+  });
+
+  it("M5-A defense-in-depth: approveDeviceCodeRecord, McpxBootstrapEntrypoint.approveDeviceCode, and POST /authorize/device reject float/out-of-bounds TTL and wildcard scopes [oracle: device-auth.ts + oauth.ts MIN..MAX_ACCESS_TOKEN_TTL_S]", async () => {
+    stubJwksFetch();
+    const jwt = await accessJwt();
+
+    const startRes = await worker.fetch(
+      new Request("https://mcpx.security.cab/oauth/device_authorization", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          seat: "strict-check-host",
+          scope: "hosts:read",
+          capabilities: ["host.*"],
+        }),
+      }),
+      env,
+    );
+    expect(startRes.status).toBe(200);
+    const start = (await startRes.json()) as { device_code: string; user_code: string };
+    const entrypoint = new McpxBootstrapEntrypoint({} as ExecutionContext, env);
+
+    // Reject float, 0, negative, NaN, Infinity, > MAX_ACCESS_TOKEN_TTL_S, and non-number TTL on both RPC & direct helper
+    const badTtls: unknown[] = [60.5, 0, -1, Number.NaN, Number.POSITIVE_INFINITY, MAX_ACCESS_TOKEN_TTL_S + 1, "3600"];
+    for (const badTtl of badTtls) {
+      const rpcRes = await entrypoint.approveDeviceCode({
+        user_code: start.user_code,
+        approved_by: "pm:owner",
+        ttl_seconds: badTtl,
+      });
+      expect(rpcRes, `rpc ttl=${String(badTtl)}`).toEqual({ ok: false, status: 400, error: "invalid_request" });
+
+      const directRes = await approveDeviceCodeRecord(
+        {
+          user_code: start.user_code,
+          approved_by: "pm:owner",
+          ttl_seconds: badTtl as number,
+        },
+        env,
+      );
+      expect(directRes, `direct ttl=${String(badTtl)}`).toEqual({ ok: false, status: 400, error: "invalid_request" });
+    }
+
+    // Reject wildcard scopes ("*", "tenant:*", "fleet:*", "mcpx *") and CRLF scope on both RPC & direct helper
+    const badScopes = ["*", "tenant:*", "fleet:*", "mcpx *", "hosts:read\r\n", ""];
+    for (const badScope of badScopes) {
+      const rpcRes = await entrypoint.approveDeviceCode({
+        user_code: start.user_code,
+        approved_by: "pm:owner",
+        scope: badScope,
+      });
+      expect(rpcRes, `rpc scope=${JSON.stringify(badScope)}`).toEqual({
+        ok: false,
+        status: 400,
+        error: "invalid_scope",
+      });
+
+      const directRes = await approveDeviceCodeRecord(
+        {
+          user_code: start.user_code,
+          approved_by: "pm:owner",
+          scope: badScope,
+        },
+        env,
+      );
+      expect(directRes, `direct scope=${JSON.stringify(badScope)}`).toEqual({
+        ok: false,
+        status: 400,
+        error: "invalid_scope",
+      });
+    }
+
+    // Also verify POST /authorize/device rejects float/over-max TTL and wildcard scopes with 400
+    const badFormOverrides: Array<Record<string, string>> = [
+      { ttl_seconds: "60.5" },
+      { ttl_seconds: String(MAX_ACCESS_TOKEN_TTL_S + 1) },
+      { ttl_seconds: "0" },
+      { scope: "*" },
+      { scope: "tenant:*" },
+      { scope: "mcpx *" },
+    ];
+    for (const formOverrides of badFormOverrides) {
+      const getPage = await worker.fetch(
+        new Request(`https://mcpx.security.cab/authorize/device?user_code=${encodeURIComponent(start.user_code)}`, {
+          headers: { "Cf-Access-Jwt-Assertion": jwt },
+        }),
+        env,
+      );
+      expect(getPage.status).toBe(200);
+      const nonce = extractNonce(await getPage.text());
+      const postRes = await worker.fetch(
+        new Request("https://mcpx.security.cab/authorize/device", {
+          method: "POST",
+          headers: {
+            "Cf-Access-Jwt-Assertion": jwt,
+            "content-type": "application/x-www-form-urlencoded",
+          },
+          body: new URLSearchParams({
+            nonce,
+            decision: "approve",
+            ...formOverrides,
+          }).toString(),
+        }),
+        env,
+      );
+      expect(postRes.status, JSON.stringify(formOverrides)).toBe(400);
+    }
+
+    // DeviceRecord must remain pending after all rejected attempts, and valid boundary TTL succeeds
+    const validRes = await entrypoint.approveDeviceCode({
+      user_code: start.user_code,
+      approved_by: "pm:owner",
+      ttl_seconds: MAX_ACCESS_TOKEN_TTL_S,
+      scope: "hosts:read",
+    });
+    expect(validRes.ok).toBe(true);
   });
 });

@@ -43,6 +43,7 @@ export const OWNER_EMAIL = "drewrypope@gmail.com";
 
 export const CODE_TTL_S = 600;
 export const PENDING_TTL_S = 600;
+export const MIN_ACCESS_TOKEN_TTL_S = 1;
 export const ACCESS_TOKEN_TTL_S = 3600;
 export const MAX_ACCESS_TOKEN_TTL_S = 24 * 3600;
 export const REFRESH_TOKEN_TTL_S = 30 * 24 * 3600;
@@ -309,15 +310,22 @@ export function validateScopes(
   raw: string | null | undefined,
   defaultToMcpx = true,
 ): { ok: true; scopes: string[]; scope: string } | { ok: false; error: string } {
-  if (raw === null || raw === undefined || raw.trim() === "") {
+  if (raw === null || raw === undefined) {
+    if (defaultToMcpx) return { ok: true, scopes: [SCOPE], scope: SCOPE };
+    return { ok: false, error: "scope is required" };
+  }
+  if (CONTROL_CHARS.test(raw)) {
+    return { ok: false, error: "scope must not contain control characters" };
+  }
+  if (raw.trim() === "") {
     if (defaultToMcpx) return { ok: true, scopes: [SCOPE], scope: SCOPE };
     return { ok: false, error: "scope is required" };
   }
   const seen = new Set<string>();
   const scopes: string[] = [];
-  for (const part of raw.trim().split(/\s+/)) {
+  for (const part of raw.trim().split(/ +/)) {
     if (!part) continue;
-    if (!isValidCanonicalScopeOrTenant(part)) {
+    if (part.includes("*") || !isValidCanonicalScopeOrTenant(part)) {
       return { ok: false, error: `unsupported scope "${part}"` };
     }
     if (!seen.has(part)) {
@@ -485,6 +493,9 @@ export function parseOptionalBooleanFlag(
     return { ok: true, value: raw, provided: true };
   }
   if (typeof raw === "string") {
+    if (CONTROL_CHARS.test(raw)) {
+      return { ok: false, error: `${fieldName} must be a boolean` };
+    }
     const lower = raw.trim().toLowerCase();
     if (!lower) return { ok: true, value: undefined, provided: false };
     if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") {
@@ -510,13 +521,16 @@ export function validateHostStringList(
   if (Array.isArray(raw)) {
     rawEntries = raw;
   } else if (typeof raw === "string") {
+    if (CONTROL_CHARS.test(raw)) {
+      return { ok: false, error: `${fieldName} entries must be 1..64 printable characters` };
+    }
     const trimmed = raw.trim();
     if (!trimmed) {
       return options?.allowEmptyStringClear
         ? { ok: true, value: [], provided: true }
         : { ok: true, value: undefined, provided: false };
     }
-    rawEntries = trimmed.split(/[,\s]+/);
+    rawEntries = trimmed.split(/[, ]+/);
   } else {
     return { ok: false, error: `${fieldName} must be an array of strings or comma-separated string` };
   }
@@ -527,9 +541,12 @@ export function validateHostStringList(
     if (typeof entry !== "string") {
       return { ok: false, error: `${fieldName} entries must be strings` };
     }
+    if (CONTROL_CHARS.test(entry)) {
+      return { ok: false, error: `${fieldName} entries must be 1..64 printable characters` };
+    }
     const trimmed = entry.trim();
     if (!trimmed) continue;
-    if (trimmed.length > 64 || CONTROL_CHARS.test(trimmed)) {
+    if (trimmed.length > 64) {
       return { ok: false, error: `${fieldName} entries must be 1..64 printable characters` };
     }
     if (!seen.has(trimmed)) {
@@ -564,8 +581,11 @@ export function validateHostEnrollmentMetadata(input: {
     if (typeof input.hostname !== "string") {
       return { ok: false, error: "hostname must be a string" };
     }
+    if (CONTROL_CHARS.test(input.hostname)) {
+      return { ok: false, error: "hostname must be 1..128 printable characters" };
+    }
     const trimmed = input.hostname.trim();
-    if (!trimmed || trimmed.length > 128 || CONTROL_CHARS.test(trimmed)) {
+    if (!trimmed || trimmed.length > 128) {
       return { ok: false, error: "hostname must be 1..128 printable characters" };
     }
     hostname = trimmed;

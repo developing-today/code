@@ -29,8 +29,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
-  attestations: write
 
 concurrency:
   group: mcpx-worker-lifecycle
@@ -78,6 +76,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: mcpx-production
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     outputs:
       deployed_commit: ${{ steps.deploy.outputs.deployed_commit || steps.rollback.outputs.deployed_commit }}
     defaults:

@@ -18,6 +18,7 @@ import {
   CONSENT_SECURITY_HEADERS,
   ISSUER,
   MAX_ACCESS_TOKEN_TTL_S,
+  MIN_ACCESS_TOKEN_TTL_S,
   REVOCATION_TTL_S,
   authorizeErrorPage,
   escapeHtml,
@@ -361,6 +362,62 @@ interface DeviceApprovalOverrideResult {
   hostOverrides: Pick<HostEnrollmentMetadata, "expected_capabilities" | "disallow_extra_capabilities" | "auto_pools">;
 }
 
+const DEVICE_APPROVAL_CONTROL_CHARS = /[\x00-\x1f\x7f]/;
+
+function validateStrictApprovalTtlSeconds(
+  raw: unknown,
+  allowStringForm: boolean,
+): { ok: true; ttl: number | undefined } | { ok: false; error: string } {
+  if (raw === undefined) {
+    return { ok: true, ttl: undefined };
+  }
+  if (allowStringForm) {
+    if (raw === null) return { ok: true, ttl: undefined };
+    if (typeof raw === "string") {
+      if (DEVICE_APPROVAL_CONTROL_CHARS.test(raw)) {
+        return {
+          ok: false,
+          error: `ttl_seconds must be an integer between ${MIN_ACCESS_TOKEN_TTL_S} and ${MAX_ACCESS_TOKEN_TTL_S}`,
+        };
+      }
+      const trimmed = raw.trim();
+      if (!trimmed) return { ok: true, ttl: undefined };
+      if (!/^[0-9]+$/.test(trimmed)) {
+        return {
+          ok: false,
+          error: `ttl_seconds must be an integer between ${MIN_ACCESS_TOKEN_TTL_S} and ${MAX_ACCESS_TOKEN_TTL_S}`,
+        };
+      }
+      const parsed = Number(trimmed);
+      if (
+        !Number.isFinite(parsed) ||
+        !Number.isInteger(parsed) ||
+        parsed < MIN_ACCESS_TOKEN_TTL_S ||
+        parsed > MAX_ACCESS_TOKEN_TTL_S
+      ) {
+        return {
+          ok: false,
+          error: `ttl_seconds must be an integer between ${MIN_ACCESS_TOKEN_TTL_S} and ${MAX_ACCESS_TOKEN_TTL_S}`,
+        };
+      }
+      return { ok: true, ttl: parsed };
+    }
+  }
+  if (
+    typeof raw !== "number" ||
+    !Number.isFinite(raw) ||
+    !Number.isInteger(raw) ||
+    raw < MIN_ACCESS_TOKEN_TTL_S ||
+    raw > MAX_ACCESS_TOKEN_TTL_S
+  ) {
+    return {
+      ok: false,
+      error: `ttl_seconds must be an integer between ${MIN_ACCESS_TOKEN_TTL_S} and ${MAX_ACCESS_TOKEN_TTL_S}`,
+    };
+  }
+  return { ok: true, ttl: raw };
+}
+
 function validateAndApplyApprovalOverrides(
   record: DeviceRecord,
   overrides: {
@@ -372,8 +429,12 @@ function validateAndApplyApprovalOverrides(
   },
   options?: { allowStringLists?: boolean },
 ): { ok: true; value: DeviceApprovalOverrideResult } | { ok: false; status: 400; error: string; description: string } {
+  const allowFormStrings = options?.allowStringLists === true;
   let effectiveScope = record.scope;
-  if (overrides.scope !== undefined && overrides.scope !== null && overrides.scope !== "") {
+  const scopeProvided = allowFormStrings
+    ? overrides.scope !== undefined && overrides.scope !== null && overrides.scope !== ""
+    : overrides.scope !== undefined;
+  if (scopeProvided) {
     if (typeof overrides.scope !== "string") {
       return { ok: false, status: 400, error: "invalid_scope", description: "scope must be a string" };
     }
@@ -401,11 +462,11 @@ function validateAndApplyApprovalOverrides(
   }
 
   let effectiveTtl = record.token_ttl_s;
-  if (overrides.ttl_seconds !== undefined && overrides.ttl_seconds !== null && overrides.ttl_seconds !== "") {
-    const ttlCheck = validateTtlSeconds(overrides.ttl_seconds, record.token_ttl_s, MAX_ACCESS_TOKEN_TTL_S);
-    if (!ttlCheck.ok) {
-      return { ok: false, status: 400, error: "invalid_request", description: ttlCheck.error };
-    }
+  const ttlCheck = validateStrictApprovalTtlSeconds(overrides.ttl_seconds, allowFormStrings);
+  if (!ttlCheck.ok) {
+    return { ok: false, status: 400, error: "invalid_request", description: ttlCheck.error };
+  }
+  if (ttlCheck.ttl !== undefined) {
     effectiveTtl = ttlCheck.ttl;
   }
 

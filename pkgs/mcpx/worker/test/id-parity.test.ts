@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker, { type Env } from "../src/index";
 import {
+  FLEET_ACTIONS_EXEC_ALLOWED_TOOLS,
   FLEET_EXEC_ALLOWED_TOOLS,
   authorizeFleetToolCall,
   fleetCapabilitiesFromToken,
+  handleFleetToolCall,
   isFleetToolPermitted,
   isForbiddenFleetTool,
 } from "../src/fleet-mcp";
@@ -195,14 +197,28 @@ describe("H-1, H-2, H-3 hidden blockade fixes and key-vault sentinel rejection",
     expect(isFleetToolPermitted(hostToken, "host.delete")).toBe(false);
   });
 
-  it("H-3: allows explicit FLEET_EXEC_ALLOWED_TOOLS & fleet.actions.exec.* while keeping arbitrary exec/shell fail-closed 403 [oracle: fleet-mcp.ts + extended-mcp-tools.ts]", () => {
+  it("H-3: allows explicit FLEET_EXEC_ALLOWED_TOOLS & canonical fleet.actions.exec.* verbs while rejecting shell/bash/eval and arbitrary exec 403 [oracle: fleet-mcp.ts + extended-mcp-tools.ts]", () => {
     expect(FLEET_EXEC_ALLOWED_TOOLS.has("host.exec")).toBe(true);
     expect(FLEET_EXEC_ALLOWED_TOOLS.has("host.commander.exec")).toBe(true);
+    expect(FLEET_ACTIONS_EXEC_ALLOWED_TOOLS.size).toBe(11);
 
     expect(isForbiddenFleetTool("host.exec")).toBe(false);
     expect(isForbiddenFleetTool("host.commander.exec")).toBe(false);
-    expect(isForbiddenFleetTool("fleet.actions.exec.open")).toBe(false);
-    expect(isForbiddenFleetTool("fleet.actions.exec.run_1")).toBe(false);
+    for (const allowedActionExec of [
+      "fleet.actions.exec.open",
+      "fleet.actions.exec.bind",
+      "fleet.actions.exec.command",
+      "fleet.actions.exec.stream",
+      "fleet.actions.exec.renew",
+      "fleet.actions.exec.extend_request",
+      "fleet.actions.exec.extend_decide",
+      "fleet.actions.exec.close",
+      "fleet.actions.exec.session_create",
+      "fleet.actions.exec.session_get",
+      "fleet.actions.exec.session_list",
+    ]) {
+      expect(isForbiddenFleetTool(allowedActionExec), allowedActionExec).toBe(false);
+    }
 
     for (const forbidden of [
       "host.shell",
@@ -212,6 +228,10 @@ describe("H-1, H-2, H-3 hidden blockade fixes and key-vault sentinel rejection",
       "host.exec.raw",
       "fleet.actions.exec.",
       "fleet.actions.exec.a.b",
+      "fleet.actions.exec.shell",
+      "fleet.actions.exec.bash",
+      "fleet.actions.exec.eval",
+      "fleet.actions.exec.run_1",
       "fleet.cmd.run",
       "host.eval",
       "host.subprocess",
@@ -586,16 +606,26 @@ describe("P1-8: Full 23-tool hosted id.* read/write + id.host.exec parity", () =
       expect(data.requests_made).toBe(2);
     }
 
-    // id.graph.walk backend="nav" fails closed 403 without id:nav:read, and 503 when unconfigured
+    // id.graph.walk backend="nav" fails closed 403 without idNavAuthorized even if id:nav:read is in grantedScopes
     const walkNavDenied = await handleIdToolCall("id.graph.walk", { id: "obj-1", backend: "nav" }, env, ctx, fetchMock);
     expect(walkNavDenied.ok).toBe(false);
     if (!walkNavDenied.ok) expect(walkNavDenied.status).toBe(403);
+
+    const walkNavScopeOnlyDenied = await handleIdToolCall(
+      "id.graph.walk",
+      { id: "obj-1", backend: "nav" },
+      env,
+      { ...ctx, grantedScopes: new Set(["id:read", "id:nav:read"]) },
+      fetchMock,
+    );
+    expect(walkNavScopeOnlyDenied.ok).toBe(false);
+    if (!walkNavScopeOnlyDenied.ok) expect(walkNavScopeOnlyDenied.status).toBe(403);
 
     const walkNavUnconfigured = await handleIdToolCall(
       "id.graph.walk",
       { id: "obj-1", backend: "nav" },
       env,
-      { ...ctx, grantedScopes: new Set(["id:read", "id:nav:read"]) },
+      { ...ctx, grantedScopes: new Set(["id:read", "id:nav:read"]), idNavAuthorized: true },
       fetchMock,
     );
     expect(walkNavUnconfigured.ok).toBe(false);
@@ -604,7 +634,7 @@ describe("P1-8: Full 23-tool hosted id.* read/write + id.host.exec parity", () =
       expect(walkNavUnconfigured.error).toBe("id_nav_unconfigured");
     }
 
-    // id.graph.walk backend="nav" succeeds via ID_NAV binding when id:nav:read is granted
+    // id.graph.walk backend="nav" succeeds via ID_NAV binding when idNavAuthorized + id:nav:read are granted
     const navBindingFetch = vi.fn(async (_u: RequestInfo | URL, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as { op: string; id: string };
       return new Response(
@@ -616,7 +646,7 @@ describe("P1-8: Full 23-tool hosted id.* read/write + id.host.exec parity", () =
       "id.graph.walk",
       { id: "obj-1", backend: "auto", direction: "out", max_depth: 2 },
       { ...env, ID_NAV: { fetch: navBindingFetch } as unknown as Fetcher, ID_NAV_SERVICE_TOKEN: "svc-nav-tok" },
-      { ...ctx, grantedScopes: new Set(["id:read", "id:nav:read"]) },
+      { ...ctx, grantedScopes: new Set(["id:read", "id:nav:read"]), idNavAuthorized: true },
       fetchMock,
     );
     expect(walkNavOk.ok).toBe(true);
@@ -1006,10 +1036,39 @@ describe("P1-8: Full 23-tool hosted id.* read/write + id.host.exec parity", () =
     expect(fleetCalls).toHaveLength(1);
     expect(fleetCalls[0]!.url).toBe("https://fleet-hosted.example.test/v1/mcp/tools/call");
     expect(fleetCalls[0]!.auth).toBe("Bearer svc_fleet_secret_tok");
+    // Oracle: pkgs/fleet/hosted-worker/src/routes/mcp-tools.ts:82-103 requires name + arguments (+ tool/args/idempotency_key)
+    expect(fleetCalls[0]!.body["name"]).toBe("host.exec");
+    expect((fleetCalls[0]!.body["arguments"] as Record<string, unknown>)["command"]).toBe(
+      "id 'backup' '--out' '/tmp/it'\\''s; $(whoami).bak'",
+    );
     expect(fleetCalls[0]!.body["tool"]).toBe("host.exec");
     expect((fleetCalls[0]!.body["args"] as Record<string, unknown>)["command"]).toBe(
       "id 'backup' '--out' '/tmp/it'\\''s; $(whoami).bak'",
     );
+    expect(typeof fleetCalls[0]!.body["idempotency_key"]).toBe("string");
+    expect((fleetCalls[0]!.body["idempotency_key"] as string).startsWith("id-host-exec-")).toBe(true);
+
+    // Explicit idempotency_key is preserved; invalid idempotency_key is rejected 400.
+    const explicitRes = await handleIdToolCall(
+      ID_HOST_EXEC_TOOL,
+      { subcommand: "status", host: "amd-01", idempotency_key: "idem-custom-42" },
+      env,
+      dualCtx,
+      fleetFetch,
+    );
+    expect(explicitRes.ok).toBe(true);
+    expect(fleetCalls[1]!.body["idempotency_key"]).toBe("idem-custom-42");
+    expect(
+      (
+        await handleIdToolCall(
+          ID_HOST_EXEC_TOOL,
+          { subcommand: "status", host: "amd-01", idempotency_key: "bad\nkey" },
+          env,
+          dualCtx,
+          fleetFetch,
+        )
+      ).ok,
+    ).toBe(false);
 
     // Managed-MCP also enforces dual scope for id.host.exec
     const authorityOnlyWrite: PmManagedAuthorityBinding = {
@@ -1032,5 +1091,510 @@ describe("P1-8: Full 23-tool hosted id.* read/write + id.host.exec parity", () =
       env,
     );
     expect(managedDenied.status).toBe(403);
+  });
+});
+
+describe("Wave 2 Rework Regression Suite (B-1..B-4, W-1, W-3, W-4, strict arg validation)", () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it("B-1 + W-1: id.graph.walk enforces OAuth id_owner_grant + exact id.nav capability on OAuth & PM-managed paths and preserves parallel id-nav edge kinds [oracle: index.ts:736-747 + managed-mcp.ts:588-593 + navigation-wire.ts:544]", async () => {
+    const kv = new MemoryKV();
+    const navCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const navBindingFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      navCalls.push({ url: String(input), body });
+      // Wire format from pkgs/id/nav-worker/src/navigation-wire.ts:544 (uses "edge", not "relation")
+      return new Response(
+        JSON.stringify({
+          result: "page",
+          items: [
+            {
+              edge: "references",
+              from: "node-a",
+              to: "node-b",
+              created_at: 1000,
+              node: { id: "node-b", kind: "file", created_at: 1000 },
+            },
+            {
+              edge: "mentions",
+              from: "node-a",
+              to: "node-b",
+              created_at: 1001,
+              node: { id: "node-b", kind: "file", created_at: 1000 },
+            },
+          ],
+          next: null,
+          truncated: null,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const a = makeFileDescriptor("lp-a.txt", "launchpad a");
+    const b = makeFileDescriptor("lp-b.txt", "launchpad b");
+    const lpFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const u = new URL(String(input instanceof URL ? input.href : input));
+      if (u.pathname === "/try/graph/api" && u.searchParams.get("node") === a.id) {
+        return new Response(
+          JSON.stringify({
+            items: [{ id: "lp-edge-1", object: { kind: "link", from: a.id, to: b.id, relation: "refs", note: "" } }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    globalThis.fetch = lpFetch as unknown as typeof fetch;
+
+    const env = makeWorkerEnv(kv, {
+      ID_NAV: { fetch: navBindingFetch } as unknown as Fetcher,
+      ID_NAV_SERVICE_TOKEN: "svc-id-nav-wave2-secret",
+    });
+
+    // 1. OAuth token missing id_owner_grant (even with id:nav:read + capabilities: ["id.nav", "id.*"])
+    await seedOAuthToken(kv, "tok-no-owner-grant", {
+      scope: "id:read id:nav:read",
+      capabilities: ["id.nav", "id.*"],
+    });
+    const noGrantNav = await worker.fetch(
+      rpcReq("tools/call", { name: "id.graph.walk", arguments: { id: a.id, backend: "nav" } }, "tok-no-owner-grant"),
+      env,
+    );
+    expect(noGrantNav.status).toBe(403);
+    expect(navCalls).toHaveLength(0);
+
+    // backend="auto" MUST fall back to Launchpad with 0 ID_NAV hits
+    const noGrantAuto = await worker.fetch(
+      rpcReq(
+        "tools/call",
+        { name: "id.graph.walk", arguments: { id: a.id, backend: "auto", max_depth: 1 } },
+        "tok-no-owner-grant",
+      ),
+      env,
+    );
+    expect(noGrantAuto.status).toBe(200);
+    const noGrantAutoJson = (await noGrantAuto.json()) as { result: { structuredContent: { backend: string } } };
+    expect(noGrantAutoJson.result.structuredContent.backend).toBe("launchpad");
+    expect(navCalls).toHaveLength(0);
+
+    // 2. OAuth token WITH id_owner_grant: true but lacking exact "id.nav" capability (only ["id.*"] or ["id.graph.walk"])
+    await seedOAuthToken(kv, "tok-wildcard-only", {
+      scope: "id:read id:nav:read",
+      capabilities: ["id.*"],
+      id_owner_grant: true,
+    });
+    const wildcardDenied = await worker.fetch(
+      rpcReq("tools/call", { name: "id.graph.walk", arguments: { id: "node-a", backend: "nav" } }, "tok-wildcard-only"),
+      env,
+    );
+    expect(wildcardDenied.status).toBe(403);
+    expect(navCalls).toHaveLength(0);
+
+    await seedOAuthToken(kv, "tok-walk-only", {
+      scope: "id:read id:nav:read",
+      capabilities: ["id.graph.walk"],
+      id_owner_grant: true,
+    });
+    const walkOnlyDenied = await worker.fetch(
+      rpcReq("tools/call", { name: "id.graph.walk", arguments: { id: "node-a", backend: "nav" } }, "tok-walk-only"),
+      env,
+    );
+    expect(walkOnlyDenied.status).toBe(403);
+    expect(navCalls).toHaveLength(0);
+
+    // 3. Direct handleIdToolCall("id.nav") without idNavAuthorized fails closed 403
+    const directNavDenied = await handleIdToolCall(
+      ID_NAV_TOOL,
+      { op: "neighbors", id: "node-a" },
+      env,
+      { clientId: CLIENT_ID, ownerVerified: true, grantedScopes: new Set([ID_NAV_SCOPE]) },
+    );
+    expect(directNavDenied.ok).toBe(false);
+    if (!directNavDenied.ok) expect(directNavDenied.status).toBe(403);
+    expect(navCalls).toHaveLength(0);
+
+    // 4. PM-managed token with scopes ["id:read", "id:nav:read"] + capabilities ["id.graph.walk"] (or ["id.*"]) fails 403 on backend="nav"
+    for (const caps of [["id.graph.walk"], ["id.*"]]) {
+      const authority: PmManagedAuthorityBinding = {
+        exchange: async () => ({ ok: false, reason: "invalid_client" }),
+        discover: async () => ({
+          ok: true,
+          aliases: ["walk"],
+          tools: [{ alias: "walk", tool: "id.graph.walk", params: [] }],
+        }),
+        authorize: async () => ({
+          ok: true,
+          clientId: CLIENT_ID,
+          alias: "walk",
+          tool: "id.graph.walk",
+          args: { id: "node-a", backend: "nav" },
+          scopes: ["id:read", "id:nav:read"],
+          capabilities: caps,
+        }),
+      };
+      const managedNavDenied = await handleManagedMcp(
+        rpcReq("tools/call", { name: "walk", arguments: { id: "node-a", backend: "nav" } }, MANAGED_TOKEN),
+        MANAGED_TOKEN,
+        authority,
+        env,
+      );
+      expect(managedNavDenied.status, `caps=${JSON.stringify(caps)}`).toBe(403);
+    }
+    expect(navCalls).toHaveLength(0);
+
+    // 5. OAuth token missing hosts:exec fails closed 403 on id.host.exec via dispatchOAuthAdapterCall evaluateMcpxAuthz
+    await seedOAuthToken(kv, "tok-id-write-no-exec", {
+      scope: "id:write",
+      capabilities: [ID_HOST_EXEC_TOOL],
+    });
+    const hostExecNoScope = await worker.fetch(
+      rpcReq("tools/call", { name: ID_HOST_EXEC_TOOL, arguments: { subcommand: "status" } }, "tok-id-write-no-exec"),
+      env,
+    );
+    expect(hostExecNoScope.status).toBe(403);
+    const hostExecNoScopeJson = (await hostExecNoScope.json()) as { error: { data: { error: string } } };
+    expect(hostExecNoScopeJson.error.data.error).toBe("insufficient_scope");
+
+    // 6. Authorized OAuth token with id_owner_grant: true + exact "id.nav" succeeds AND preserves parallel "edge" kinds (W-1)
+    await seedOAuthToken(kv, "tok-nav-authorized", {
+      scope: "id:read id:nav:read",
+      capabilities: ["id.nav", "id.graph.walk"],
+      id_owner_grant: true,
+    });
+    const authWalkRes = await worker.fetch(
+      rpcReq(
+        "tools/call",
+        { name: "id.graph.walk", arguments: { id: "node-a", backend: "nav", direction: "out", max_depth: 1 } },
+        "tok-nav-authorized",
+      ),
+      env,
+    );
+    expect(authWalkRes.status).toBe(200);
+    const authWalkJson = (await authWalkRes.json()) as {
+      result: { structuredContent: { backend: string; nodes: string[]; edges: Array<{ edge: string }> } };
+    };
+    expect(authWalkJson.result.structuredContent.backend).toBe("nav");
+    expect(authWalkJson.result.structuredContent.nodes).toEqual(expect.arrayContaining(["node-a", "node-b"]));
+    expect(authWalkJson.result.structuredContent.edges).toHaveLength(2);
+    expect(authWalkJson.result.structuredContent.edges.map((e) => e.edge).sort()).toEqual(["mentions", "references"]);
+    expect(navCalls).toHaveLength(1);
+  });
+
+  it("B-2: id.circles.post uses UUIDv4 nonce/replyTo/quote/image, 8192-byte cap, and rejects invalid runtime types on circles.post & graph.publish [oracle: pkgs/id-explorer/src/circles.mjs:18-19,181-196]", async () => {
+    const kv = new MemoryKV();
+    const env: IdAdapterEnv = {
+      OAUTH_KV: kv as unknown as KVNamespace,
+      ID_KEY_VAULT_KEK: TEST_KEK_B64,
+      LAUNCHPAD_ORIGIN,
+    };
+    const writeCtx = {
+      clientId: CLIENT_ID,
+      ownerVerified: true,
+      grantedScopes: new Set(["id:read", "id:write"]),
+    };
+    const UUID_V4_ORACLE = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u;
+    const circleId = "11111111-2222-4333-8444-5555555555ab";
+    const parentMsgId = "aaaaaaaa-bbbb-4ccc-9ddd-eeeeeeeeeeee";
+    const quoteMsgId = "22222222-3333-4444-a555-666666666666";
+    const imageId = "77777777-8888-4999-baaa-bbbbbbbbbbbb";
+    const blake3Id = `content/raw-blake3-256.${"a".repeat(64)}`;
+
+    const postedBodies: Array<Record<string, unknown>> = [];
+    const fetchMock = createLaunchpadAuthFetch(async (_url, init) => {
+      const rawBytes = init.body instanceof Uint8Array ? init.body : new TextEncoder().encode(String(init.body ?? ""));
+      postedBodies.push(JSON.parse(new TextDecoder().decode(rawBytes)) as Record<string, unknown>);
+      return new Response(JSON.stringify({ id: "99999999-aaaa-4bbb-8ccc-dddddddddddd" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    // Omitted nonce generates strict lowercase UUIDv4; UUIDv4 replyTo/quote/image are accepted
+    const okRes = await handleIdToolCall(
+      "id.circles.post",
+      {
+        circle: circleId,
+        text: "Reply with quote and image",
+        replyTo: parentMsgId,
+        quote: quoteMsgId,
+        image: imageId,
+        target: "discussion:1",
+        category: "general",
+      },
+      env,
+      writeCtx,
+      fetchMock,
+    );
+    expect(okRes.ok).toBe(true);
+    expect(postedBodies).toHaveLength(1);
+    expect(typeof postedBodies[0]!["nonce"]).toBe("string");
+    expect(UUID_V4_ORACLE.test(postedBodies[0]!["nonce"] as string)).toBe(true);
+    expect(postedBodies[0]!["replyTo"]).toBe(parentMsgId);
+    expect(postedBodies[0]!["quote"]).toBe(quoteMsgId);
+    expect(postedBodies[0]!["image"]).toBe(imageId);
+
+    // Reject BLAKE3 IDs, non-v4/uppercase UUIDs, >8192-byte text, and wrong runtime types
+    const invalidCircleCases: Array<Record<string, unknown>> = [
+      { circle: "11111111-2222-1333-8444-555555555555", text: "v1 uuid" },
+      { circle: circleId.toUpperCase(), text: "uppercase uuid" },
+      { circle: circleId, text: "bad nonce", nonce: "4U7ZhkgDsuzqAnehwdqJfY2N" },
+      { circle: circleId, text: "blake3 reply", replyTo: blake3Id },
+      { circle: circleId, text: "blake3 quote", quote: blake3Id },
+      { circle: circleId, text: "blake3 image", image: blake3Id },
+      { circle: circleId, text: "x".repeat(8193) },
+      { circle: circleId, text: "bad target type", target: 123 },
+      { circle: circleId, text: "bad category type", category: true },
+    ];
+    for (const badArgs of invalidCircleCases) {
+      const res = await handleIdToolCall("id.circles.post", badArgs, env, writeCtx, fetchMock);
+      expect(res.ok, JSON.stringify(badArgs)).toBe(false);
+      if (!res.ok) {
+        expect(res.status).toBe(400);
+        expect(res.error).toBe("invalid_args");
+      }
+    }
+
+    // id.circles.membership rejects uppercase / non-v4 circle UUID
+    const badMembership = await handleIdToolCall(
+      "id.circles.membership",
+      { op: "add", circle: circleId.toUpperCase(), member: `u-${"a".repeat(64)}` },
+      env,
+      writeCtx,
+      fetchMock,
+    );
+    expect(badMembership.ok).toBe(false);
+    if (!badMembership.ok) expect(badMembership.status).toBe(400);
+
+    // id.graph.publish rejects wrong runtime types for target/category/details instead of silently dropping them
+    for (const badPub of [
+      { room: "general", text: "hi", target: 123 },
+      { room: "general", text: "hi", category: ["ops"] },
+      { room: "general", text: "hi", details: "yes" },
+    ]) {
+      const res = await handleIdToolCall("id.graph.publish", badPub, env, writeCtx, fetchMock);
+      expect(res.ok, JSON.stringify(badPub)).toBe(false);
+      if (!res.ok) {
+        expect(res.status).toBe(400);
+        expect(res.error).toBe("invalid_args");
+      }
+    }
+    expect(postedBodies).toHaveLength(1);
+  });
+
+  it("B-3: handleFleetToolCall forwards name + arguments alongside tool + args for extended host.exec calls [oracle: pkgs/fleet/hosted-worker/src/routes/mcp-tools.ts:82-103]", async () => {
+    const fleetBodies: Array<Record<string, unknown>> = [];
+    const fleetBinding: Fetcher = {
+      fetch: vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        fleetBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        return new Response(JSON.stringify({ ok: true, data: { exit_code: 0, stdout: "ok" } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    } as unknown as Fetcher;
+
+    const outcome = await handleFleetToolCall(
+      {
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: { name: "host.exec", arguments: { host: "amd-01", command: "uname -a" } },
+      },
+      new Request(MANAGED_RESOURCE, { method: "POST" }),
+      { FLEET_HOSTED: fleetBinding, FLEET_HOSTED_SERVICE_TOKEN: "svc-fleet-tok-b3" },
+      makeToken({ scope: "hosts:exec", capabilities: ["host.exec"] }),
+      false,
+    );
+    expect(outcome.status).toBe(200);
+    expect(fleetBodies).toHaveLength(1);
+    expect(fleetBodies[0]!["name"]).toBe("host.exec");
+    expect(fleetBodies[0]!["arguments"]).toEqual({ host: "amd-01", command: "uname -a" });
+    expect(fleetBodies[0]!["tool"]).toBe("host.exec");
+    expect(fleetBodies[0]!["args"]).toEqual({ host: "amd-01", command: "uname -a" });
+  });
+
+  it("B-4: scrubs ID_NAV_SERVICE_TOKEN, FLEET_HOSTED_SERVICE_TOKEN, ID_KEY_VAULT_KEK, bearer, and session cookies in id-mcp.ts & managed-mcp.ts error paths [oracle: upstream-registry.ts scrubSecrets + index.ts:490]", async () => {
+    const kv = new MemoryKV();
+    const NAV_SECRET = "NAV_SECRET_TOKEN_987654321";
+    const FLEET_SECRET = "FLEET_SECRET_TOKEN_123456789";
+    const env: IdAdapterEnv = {
+      OAUTH_KV: kv as unknown as KVNamespace,
+      ID_KEY_VAULT_KEK: TEST_KEK_B64,
+      LAUNCHPAD_ORIGIN,
+      ID_NAV_SERVICE_TOKEN: NAV_SECRET,
+      FLEET_HOSTED_SERVICE_TOKEN: FLEET_SECRET,
+      FLEET_HOSTED_BASE: "https://fleet-hosted.example.test",
+    };
+    const writeCtx = {
+      clientId: CLIENT_ID,
+      ownerVerified: true,
+      grantedScopes: new Set(["id:read", "id:write", "hosts:exec"]),
+    };
+
+    const leakyFetch = createLaunchpadAuthFetch(async () => {
+      return new Response(
+        JSON.stringify({
+          error: `leaked ${NAV_SECRET} and ${FLEET_SECRET} and ${TEST_KEK_B64} and __Host-launchpad=session_secret_cookie_val`,
+        }),
+        { status: 500, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const pubErr = await handleIdToolCall(
+      "id.graph.publish",
+      { room: "general", text: "trigger error" },
+      env,
+      writeCtx,
+      leakyFetch,
+    );
+    expect(pubErr.ok).toBe(false);
+    if (!pubErr.ok) {
+      expect(pubErr.message).not.toContain(NAV_SECRET);
+      expect(pubErr.message).not.toContain(FLEET_SECRET);
+      expect(pubErr.message).not.toContain(TEST_KEK_B64);
+      expect(pubErr.message).not.toContain("session_secret_cookie_val");
+    }
+
+    const blobErrFetch = vi.fn(async () => {
+      throw new Error(`socket broke with ${NAV_SECRET} ${FLEET_SECRET} ${TEST_KEK_B64}`);
+    });
+    const blobErr = await handleIdToolCall(
+      "id.blob.get",
+      { id: makeFileDescriptor("err.txt", "err").id },
+      env,
+      writeCtx,
+      blobErrFetch,
+    );
+    expect(blobErr.ok).toBe(false);
+    if (!blobErr.ok) {
+      expect(blobErr.message).not.toContain(NAV_SECRET);
+      expect(blobErr.message).not.toContain(FLEET_SECRET);
+      expect(blobErr.message).not.toContain(TEST_KEK_B64);
+    }
+
+    // managed-mcp.ts scrubs env secrets AND raw pmat_* bearer token from adapter error messages
+    const authority: PmManagedAuthorityBinding = {
+      exchange: async () => ({ ok: false, reason: "invalid_client" }),
+      discover: async () => ({
+        ok: true,
+        aliases: ["id_disc"],
+        tools: [{ alias: "id_disc", tool: "id.graph.discovery", params: [] }],
+      }),
+      authorize: async () => ({
+        ok: true,
+        clientId: CLIENT_ID,
+        alias: "id_disc",
+        tool: "id.graph.discovery",
+        args: {},
+        scopes: ["id:read"],
+        capabilities: ["id.graph.discovery"],
+      }),
+    };
+    const managedRes = await handleManagedMcp(
+      rpcReq("tools/call", { name: "id_disc", arguments: {} }, MANAGED_TOKEN),
+      MANAGED_TOKEN,
+      authority,
+      env,
+      {
+        idCall: async () => ({
+          ok: false,
+          status: 502,
+          error: "id_unavailable",
+          message: `echoed ${NAV_SECRET} ${FLEET_SECRET} ${TEST_KEK_B64} ${MANAGED_TOKEN}`,
+        }),
+      },
+    );
+    expect(managedRes.status).toBe(502);
+    const managedBodyText = await managedRes.text();
+    expect(managedBodyText).not.toContain(NAV_SECRET);
+    expect(managedBodyText).not.toContain(FLEET_SECRET);
+    expect(managedBodyText).not.toContain(TEST_KEK_B64);
+    expect(managedBodyText).not.toContain(MANAGED_TOKEN);
+    expect(managedBodyText).toContain("[REDACTED]");
+  });
+
+  it("W-3 + W-4: id.blob.get accepts HTTP 200 with null body as 0-byte blob and id.blob.put omits expectedHash when parts > 64 [oracle: pkgs/id-explorer/src/graph.mjs:2989]", async () => {
+    const kv = new MemoryKV();
+    const env: IdAdapterEnv = {
+      OAUTH_KV: kv as unknown as KVNamespace,
+      ID_KEY_VAULT_KEK: TEST_KEK_B64,
+      LAUNCHPAD_ORIGIN,
+    };
+    const ctx = {
+      clientId: CLIENT_ID,
+      ownerVerified: true,
+      grantedScopes: new Set(["id:read", "id:write"]),
+    };
+    const a = makeFileDescriptor("empty.bin", "");
+
+    // W-4: HTTP 200 with null body returns ok: true, byte_length: 0
+    const nullBodyFetch = vi.fn(async () => {
+      return new Response(null, {
+        status: 200,
+        headers: { "content-length": "0", "content-type": "application/octet-stream" },
+      });
+    });
+    const emptyBlob = await handleIdToolCall("id.blob.get", { id: a.id }, env, ctx, nullBodyFetch);
+    expect(emptyBlob.ok).toBe(true);
+    if (emptyBlob.ok) {
+      expect((emptyBlob.data as { byte_length: number; base64: string }).byte_length).toBe(0);
+      expect((emptyBlob.data as { base64: string }).base64).toBe("");
+    }
+
+    // W-3: >64 parts omits expectedHash in upload=init; <=64 parts includes expectedHash
+    const initBodies: Array<Record<string, unknown>> = [];
+    const uploadFetch = createLaunchpadAuthFetch(async (url, init) => {
+      const u = new URL(url);
+      const uploadOp = u.searchParams.get("upload");
+      if (uploadOp === "init") {
+        const rawBytes = init.body instanceof Uint8Array ? init.body : new TextEncoder().encode(String(init.body ?? ""));
+        const parsed = JSON.parse(new TextDecoder().decode(rawBytes)) as Record<string, unknown>;
+        initBodies.push(parsed);
+        return new Response(
+          JSON.stringify({ uploadId: `upl-${initBodies.length}`, totalSize: parsed["totalSize"], chunkBytes: parsed["chunkBytes"] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (uploadOp === "part") {
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ id: a.id, ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    // 65 KiB / 1024 = 65 parts > 64 -> expectedHash MUST be omitted
+    const put65 = await handleIdToolCall(
+      "id.blob.put",
+      { text: "a".repeat(65 * 1024), chunk_bytes: 1024 },
+      env,
+      ctx,
+      uploadFetch,
+    );
+    expect(put65.ok).toBe(true);
+    expect("expectedHash" in initBodies[0]!).toBe(false);
+
+    // 64 KiB / 1024 = 64 parts <= 64 -> expectedHash MUST be included
+    const put64 = await handleIdToolCall(
+      "id.blob.put",
+      { text: "a".repeat(64 * 1024), chunk_bytes: 1024 },
+      env,
+      ctx,
+      uploadFetch,
+    );
+    expect(put64.ok).toBe(true);
+    expect(typeof initBodies[1]!["expectedHash"]).toBe("string");
   });
 });

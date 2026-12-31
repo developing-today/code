@@ -41,12 +41,15 @@ import {
   bootstrapExchangeEndpoint,
   bootstrapMintEndpoint,
   logoutEndpoint,
+  MAX_ACCESS_TOKEN_TTL_S,
+  MIN_ACCESS_TOKEN_TTL_S,
   mintBootstrapFromInput,
   protectedResourceMetadata,
   registerClient,
   RESOURCE,
   revokeEndpoint,
   tokenEndpoint,
+  validateScopes,
   type BootstrapMintInput,
   type BootstrapMintResult,
   type OAuthEnv,
@@ -143,6 +146,7 @@ import {
   ID_NAV_TOOL,
   ID_SCOPES,
   ID_TOOL_DEFINITIONS,
+  ID_TOOL_EXTRA_REQUIRED_SCOPES,
   ID_TOOL_REQUIRED_SCOPES,
   callIdNav,
   handleIdToolCall,
@@ -401,6 +405,10 @@ export async function dispatchOAuthAdapterCall(
   nsLabel: string,
   token?: TokenRecord,
   toolDefinitions?: ReadonlyArray<AdapterToolDefinition>,
+  options?: {
+    idNavAuthorized?: boolean;
+    extraRequiredScopes?: Readonly<Record<string, readonly string[]>>;
+  },
 ): Promise<{ status: number; message: JsonRpcMessage; extraHeaders: Record<string, string> }> {
   const reqScope = Object.hasOwn(requiredScopes, toolName) ? requiredScopes[toolName] : undefined;
   const rawArgs = msg.params?.["arguments"];
@@ -460,10 +468,11 @@ export async function dispatchOAuthAdapterCall(
     ? (["repo", "ref", "workflow", "actor"] as const).filter((k) => Object.hasOwn(schemaProps, k))
     : [];
   const effectiveArgs = applyOidcArgDefaults(sanitized.args, sanitized.oidcClaims, allowedOidcDefaults);
+  const requestedTenant = extractTenantFromArgs(effectiveArgs);
   const decision = evaluateMcpxAuthz(principal, {
     requiredScope: reqScope,
     capability: toolName,
-    tenant: extractTenantFromArgs(effectiveArgs),
+    tenant: requestedTenant,
   });
   if (!decision.allowed) {
     const errCode = decision.reason.startsWith("missing_scope:") ? "insufficient_scope" : "forbidden_capability";
@@ -473,10 +482,34 @@ export async function dispatchOAuthAdapterCall(
       message: makeRpcError(msg.id, JSONRPC_FORBIDDEN_CODE, `${nsLabel} access not granted`, errCode, 403),
     };
   }
+  const extraScopes =
+    options?.extraRequiredScopes && Object.hasOwn(options.extraRequiredScopes, toolName)
+      ? options.extraRequiredScopes[toolName]
+      : undefined;
+  if (extraScopes) {
+    for (const extraScope of extraScopes) {
+      const extraDecision = evaluateMcpxAuthz(principal, {
+        requiredScope: extraScope,
+        capability: toolName,
+        tenant: requestedTenant,
+      });
+      if (!extraDecision.allowed) {
+        const errCode = extraDecision.reason.startsWith("missing_scope:")
+          ? "insufficient_scope"
+          : "forbidden_capability";
+        return {
+          status: 403,
+          extraHeaders: { "cache-control": "no-store" },
+          message: makeRpcError(msg.id, JSONRPC_FORBIDDEN_CODE, `${nsLabel} access not granted`, errCode, 403),
+        };
+      }
+    }
+  }
   const result = await handler(toolName, effectiveArgs, env, {
     clientId,
     ownerVerified: principal.ownerVerified,
     grantedScopes: principal.scopes,
+    idNavAuthorized: options?.idNavAuthorized === true,
     authMethod: principal.authMethod,
     issuer: principal.issuer,
     oidcClaims: sanitized.oidcClaims,
@@ -1223,6 +1256,10 @@ export default {
             "id",
             auth.token,
             ID_TOOL_DEFINITIONS,
+            {
+              idNavAuthorized: hasIdNav,
+              extraRequiredScopes: ID_TOOL_EXTRA_REQUIRED_SCOPES,
+            },
           );
         }
         if (gitReplicaToolTarget(msg)) {
@@ -1551,11 +1588,20 @@ export class McpxBootstrapEntrypoint extends WorkerEntrypoint<Env> {
     if (typeof input?.user_code !== "string" || typeof input?.approved_by !== "string") {
       return { ok: false as const, status: 400, error: "invalid_request" };
     }
-    if (input.ttl_seconds !== undefined && typeof input.ttl_seconds !== "number") {
+    if (
+      input.ttl_seconds !== undefined &&
+      (typeof input.ttl_seconds !== "number" ||
+        !Number.isFinite(input.ttl_seconds) ||
+        !Number.isInteger(input.ttl_seconds) ||
+        input.ttl_seconds < MIN_ACCESS_TOKEN_TTL_S ||
+        input.ttl_seconds > MAX_ACCESS_TOKEN_TTL_S)
+    ) {
       return { ok: false as const, status: 400, error: "invalid_request" };
     }
-    if (input.scope !== undefined && typeof input.scope !== "string") {
-      return { ok: false as const, status: 400, error: "invalid_scope" };
+    if (input.scope !== undefined) {
+      if (typeof input.scope !== "string" || !validateScopes(input.scope, false).ok) {
+        return { ok: false as const, status: 400, error: "invalid_scope" };
+      }
     }
     if (
       input.expected_capabilities !== undefined &&

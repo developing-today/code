@@ -52,6 +52,13 @@ export interface AdapterCallContext {
   clientId: string;
   ownerVerified: boolean;
   grantedScopes: ReadonlySet<string>;
+  /**
+   * Explicitly verified authorization to invoke the private `id-nav` executor
+   * (requires OAuth `id_owner_grant` + `id:nav:read` + exact `"id.nav"` capability,
+   * or PM-managed `evaluateMcpxAuthz` + exact `"id.nav"` capability). Fail-closed
+   * when omitted or false.
+   */
+  idNavAuthorized?: boolean;
   authMethod?: AuthMethod;
   issuer?: string;
   oidcClaims?: OidcClaims;

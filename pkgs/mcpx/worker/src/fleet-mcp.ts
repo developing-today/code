@@ -84,7 +84,19 @@ export const FLEET_EXEC_ALLOWED_TOOLS: ReadonlySet<string> = new Set<string>([
   "host.commander.exec",
 ]);
 
-const FLEET_ACTIONS_EXEC_RE = /^fleet\.actions\.exec\.[a-z0-9_]+$/;
+export const FLEET_ACTIONS_EXEC_ALLOWED_TOOLS: ReadonlySet<string> = new Set<string>([
+  "fleet.actions.exec.open",
+  "fleet.actions.exec.bind",
+  "fleet.actions.exec.command",
+  "fleet.actions.exec.stream",
+  "fleet.actions.exec.renew",
+  "fleet.actions.exec.extend_request",
+  "fleet.actions.exec.extend_decide",
+  "fleet.actions.exec.close",
+  "fleet.actions.exec.session_create",
+  "fleet.actions.exec.session_get",
+  "fleet.actions.exec.session_list",
+]);
 const ALLOWED_FLEET_CAP_PREFIXES = ["fleet.", "host.", "pool.", "agent."] as const;
 
 export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = {
@@ -443,7 +455,7 @@ export function isForbiddenFleetTool(toolName: string): boolean {
   const normalized = normalizeToolName(toolName);
   if (!normalized) return true;
   if (FLEET_SECRETS_ALLOWED_TOOLS.has(normalized)) return false;
-  if (FLEET_EXEC_ALLOWED_TOOLS.has(normalized) || FLEET_ACTIONS_EXEC_RE.test(normalized)) return false;
+  if (FLEET_EXEC_ALLOWED_TOOLS.has(normalized) || FLEET_ACTIONS_EXEC_ALLOWED_TOOLS.has(normalized)) return false;
   return FORBIDDEN_TOOL_PATTERNS.some((re) => re.test(normalized));
 }
 
@@ -1011,8 +1023,11 @@ export async function handleFleetToolCall(
   // Strictly bind caller identity, scopes, repos, capabilities, and frozen OIDC claims from TokenRecord.
   const boundCaller = buildBoundFleetCaller(token);
 
+  const trimmedToolName = toolName.trim();
   const body: Record<string, unknown> = {
-    tool: toolName.trim(),
+    name: trimmedToolName,
+    arguments: forwardedArgs,
+    tool: trimmedToolName,
     args: forwardedArgs,
     ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
     caller: boundCaller,
