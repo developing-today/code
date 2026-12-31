@@ -39,3 +39,8 @@
 - `cargo test -p id-pcap --all-features`
 - `cargo test -p id-pcap --no-default-features`
 - `python3 scripts/docs-check/check_books.py --book id --strict-no-baseline`
+
+## Fleet Schedule & CI Cross-Reference
+
+- Canonical schedule registry: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 GitHub Actions cron workflows and Surface 7 Cloudflare Worker cron triggers audited cleanly at `380616c419ee`, zero drift).
+- Scheduled `id` and drift verification workflows: [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, cron `17 7 * * *` UTC, `workflow_dispatch`), [`id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`, cron `41 8 * * *` UTC, `workflow_dispatch`), and [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *` UTC, `workflow_dispatch`).
