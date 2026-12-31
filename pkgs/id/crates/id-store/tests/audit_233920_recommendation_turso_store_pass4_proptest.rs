@@ -347,7 +347,7 @@ proptest! {
         prop_assert!(g1 > g0 && g2 > g1);
         prop_assert_eq!(
             turso.get("snap/k1").expect("get k1").expect("k1").bytes,
-            v_committed
+            v_committed.clone()
         );
         prop_assert_eq!(
             turso.get("snap/k2").expect("get k2").expect("k2").bytes,

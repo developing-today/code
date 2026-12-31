@@ -122,10 +122,11 @@ proptest! {
             prop_assert_eq!(q.attempts(&key), Some(attempt));
             prop_assert_eq!(q.remaining_attempts(&key), Some(budget - attempt));
             // Double-claiming a Claimed job fails with WrongPhase.
-            prop_assert!(matches!(
+            let double_claim = matches!(
                 q.claim(&key),
                 Err(VectorJobError::WrongPhase { phase: JobPhase::Claimed, .. })
-            ));
+            );
+            prop_assert!(double_claim);
             let phase = q.fail(&key).expect("fail returns to queued");
             prop_assert_eq!(phase, JobPhase::Queued);
         }
@@ -165,10 +166,11 @@ proptest! {
             digest_byte,
             Some(0xAA),
         );
-        prop_assert!(matches!(
+        let lineage_mismatch = matches!(
             q.complete(&key, &wrong_ver, &verifier),
             Err(VectorJobError::LineageMismatch { .. })
-        ));
+        );
+        prop_assert!(lineage_mismatch);
         prop_assert_eq!(q.phase(&key), Some(JobPhase::Claimed));
 
         // Valid artifact succeeds and indexes the vector.
@@ -230,7 +232,7 @@ proptest! {
         q.complete(&k2, &a2, &verifier).expect("complete k2");
 
         prop_assert_eq!(q.vector_count(), 1);
-        let stored = q.vector(&content_id, &p1).expect("stored vector");
+        let stored = q.vector(&content_id, &p1).expect("stored vector").clone();
         prop_assert_eq!(stored.source_version, v2);
         prop_assert_eq!(stored.vector_digest, [d2; 32]);
 
@@ -263,7 +265,9 @@ proptest! {
         prop_assert_eq!(q.count_in_phase(JobPhase::Claimed), q.claimed_jobs().len());
         prop_assert_eq!(q.count_in_phase(JobPhase::DeadLettered), q.dead_lettered().len());
         prop_assert_eq!(q.vectors_for(&content_id).len(), 1);
-        prop_assert_eq!(EnqueueOutcome::Queued(k1.clone()).key(), &k1);
-        prop_assert_eq!(IndexOutcome::Indexed(stored.clone()).record(), stored);
+        let queued_outcome = EnqueueOutcome::Queued(k1.clone());
+        prop_assert_eq!(queued_outcome.key(), &k1);
+        let indexed_outcome = IndexOutcome::Indexed(stored.clone());
+        prop_assert_eq!(indexed_outcome.record(), &stored);
     }
 }
