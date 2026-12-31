@@ -5,6 +5,8 @@
 //! before confirmation age), and `stricter_of` contract composition conflict
 //! detection on incomparable frontiers.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id_caps::revocation_freshness::{
     FreshnessContract, FreshnessDecision, FreshnessRefusal, PolicyPosition, decide,
 };

@@ -4,6 +4,7 @@
 //! Run 91 (`014848z`) additive producer audit batch.
 //! Refs #20785, Refs #4403.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeSet;
