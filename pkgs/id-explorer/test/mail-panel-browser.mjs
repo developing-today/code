@@ -80,6 +80,61 @@ test("Chromium: one metadata-only mail panel on both shells shares explicit read
   assert.deepEqual(marks(), [{host:"id.test", data:{op:"mark",viewer,id,read:true}}]);
   await action("Close").click();
   assert.equal(await panel.count(),0);
+  // The shell scripts are stripped. Reproduce the host's Linked IDs open
+  // and close events against its real buttons and shared account dialog.
+  await page.evaluate(() => {
+    const ids = document.querySelector("#manage-ids");
+    const modal = document.querySelector("#modal");
+    ids.hidden = false;
+    ids.onclick = () => modal.showModal();
+    document.querySelector("#close").onclick = () => modal.close();
+  });
+  const beforeClose = calls.length;
+  await page.locator("#manage-ids").click();
+  assert.equal(await page.locator("[data-mail-panel]").count(), 0);
+  await page.locator("#close").click();
+  await entry.waitFor();
+  assert.deepEqual(calls.slice(beforeClose), [{host:"id.test",data:{op:"list"}}]);
+  assert.equal(await panel.count(), 0);
+  // A request can outlive the dialog. Nothing may start while sign-in
+  // or a linked-ID switch is pending, even after a visibility change.
+  await page.locator("#manage-ids").click();
+  const started = await page.evaluate(() => {
+    let count = 0;
+    const send = window.fetch;
+    window.fetch = (...args) => { count++; return send(...args); };
+    window.dispatchEvent(new Event("id-session-pending"));
+    window.dispatchEvent(new Event("id-session-pending"));
+    return new Promise(resolve => {
+      document.querySelector("#modal").addEventListener("close", () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        window.dispatchEvent(new Event("id-session-recheck"));
+        resolve(count);
+      }, {once:true});
+      document.querySelector("#close").click();
+    });
+  });
+  assert.equal(started, 0);
+  assert.equal(await page.locator("[data-mail-panel]").count(), 0);
+  await page.evaluate(() => window.dispatchEvent(new Event("id-session-recheck")));
+  await entry.waitFor();
+  assert.deepEqual(calls.slice(beforeClose + 1), [{host:"id.test",data:{op:"list"}}]);
+  // A completed switch suppresses recovery even if a concurrent attempt
+  // fails or a stale dialog closes before the host reloads.
+  await page.locator("#manage-ids").click();
+  await page.evaluate(() => {
+    for (const name of ["id-session-pending","id-session-pending","id-account-changed","id-session-recheck"])
+      window.dispatchEvent(new Event(name));
+    return new Promise(resolve => {
+      document.querySelector("#modal").addEventListener("close", () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        resolve();
+      }, {once:true});
+      document.querySelector("#close").click();
+    });
+  });
+  assert.equal(await page.locator("[data-mail-panel]").count(), 0);
+  assert.equal(calls.length, beforeClose + 2);
   await page.goto("https://pm.test/");
   await entry.click();
   await action("Mark unread").waitFor();
