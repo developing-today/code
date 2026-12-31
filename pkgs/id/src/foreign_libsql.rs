@@ -52,7 +52,7 @@ use std::time::{Duration, Instant};
 
 use id_grants::{PublicationRecord, Scope};
 use id_sync::serving_limits::{
-    FetchCap, OwnerAggregateLimits, ServingGate, ServingRefusal, ShareServingLimits,
+    FetchCap, FetchPage, OwnerAggregateLimits, ServingGate, ServingRefusal, ShareServingLimits,
 };
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1153,6 +1153,36 @@ impl PublicServing {
             gate.end_owner_fetch(context.owner);
         }
         result
+    }
+
+    /// Plan and charge one page of a public snapshot fetch under the
+    /// same share and owner limits as public reads. A capped page carries
+    /// its stable cap name and next object index; callers resume the same
+    /// snapshot cut from `resume_from` rather than treating it as complete.
+    ///
+    /// The snapshot-serving transport supplies the cut's ordered object
+    /// sizes and the prior page's resume position. This method is the
+    /// serving-boundary seam for #5800 page-and-resume; it does not fetch
+    /// or serialize the snapshot itself.
+    pub fn serve_snapshot_page(
+        &self,
+        object_sizes: &[u64],
+        from: u64,
+        context: &PublicReadContext<'_>,
+    ) -> Result<FetchPage, PublicServingError> {
+        let limits =
+            ShareServingLimits::effective(context.owner_tuned_limits, &self.platform_ceilings);
+        let mut gate = self.gate.lock().unwrap_or_else(|p| p.into_inner());
+        gate.serve_fetch(
+            context.owner,
+            context.share,
+            context.reader,
+            object_sizes,
+            from,
+            &limits,
+            context.now_ms,
+        )
+        .map_err(PublicServingError::Limit)
     }
 
     async fn serve_gated<T: Transport, C: CredentialResolver>(
@@ -4094,6 +4124,38 @@ mod tests {
             owner_tuned_limits,
             now_ms,
         }
+    }
+
+    /// Oracle: the #5800 chunk-resume contract is the ordered partition of
+    /// the snapshot cut: each page reports the next index iff objects remain,
+    /// and concatenating pages serves every object exactly once.
+    #[test]
+    fn test_public_snapshot_page_reports_cap_and_resume_position() {
+        let serving = PublicServing::new(
+            generous_owner_limits(),
+            ShareServingLimits::v1_defaults(),
+        );
+        let limits = ShareServingLimits {
+            max_objects_per_fetch: 2,
+            max_bytes_per_fetch: 1_000,
+            max_requests_per_minute: 60,
+        };
+        let context = read_context(Some(&limits), 0);
+        let sizes = [10, 20, 30];
+
+        let first = serving
+            .serve_snapshot_page(&sizes, 0, &context)
+            .expect("first snapshot page is admitted");
+        assert_eq!(first.objects, 2);
+        assert_eq!(first.capped_by, Some(FetchCap::Objects));
+        assert_eq!(first.resume_from, Some(2));
+
+        let second = serving
+            .serve_snapshot_page(&sizes, first.resume_from.unwrap(), &context)
+            .expect("resumed snapshot page is admitted");
+        assert_eq!(second.objects, 1);
+        assert_eq!(second.capped_by, None);
+        assert_eq!(second.resume_from, None);
     }
 
     /// Oracle: #14783 wiring — a public read inside every limit is
