@@ -134,6 +134,8 @@ Additional protocol constants in `id_caps::world_caps`:
 | `http.fetch`       | `MAX_HTTP_FETCH_TIMEOUT_MS`        |      `10000` | Total time budget across all hops for one `http.fetch` (ms)                               |
 | `http.fetch`       | `MAX_HTTP_FETCH_BURST`             |         `10` | Maximum `http.fetch` attempts per world per rate window                                   |
 | `http.fetch`       | `HTTP_FETCH_RATE_WINDOW_MS`        |      `60000` | `http.fetch` rate-limit window duration (ms)                                              |
+| `http.fetch`       | `MAX_HTTP_FETCH_SOURCES`           |         `64` | Maximum app-declared `http.fetch` sources (`http_fetch_url.rs`, `HttpFetchSource` with optional `capture_lifetime_ms`; expired captures return `http_fetch_capture_expired`) |
+| `purity.fetch_allow` | `fetch_policy::MAX_REDIRECT_HOPS` |          `5` | Maximum redirect hops for Level 5 declarative `[[purity.fetch_allow]]` rules (`fetch_policy.rs`; note divergence from `MAX_HTTP_FETCH_REDIRECTS = 3`, strips `CREDENTIAL_HEADERS`: `authorization`, `cookie`, `proxy-authorization`, `x-api-key`, `x-auth-token`) |
 | `notify`           | `MAX_NOTIFY_BURST`                 |          `5` | Maximum `notify` attempts per world per rate window                                       |
 | `notify`           | `NOTIFY_RATE_WINDOW_MS`            |      `60000` | `notify` rate-limit window duration (ms)                                                  |
 | `records.read`     | `RESULT_EVENT_ENVELOPE_BYTES`      |       `1024` | Envelope bytes reserved from `MAX_EVENT_BYTES` for `records.read` results                 |
@@ -420,6 +422,8 @@ serialized expression shape, not a second input format for `parse_lock_doc`.
 | `MAX_INDIRECT_HOPS` (per reference path)          |       4 |
 | `MAX_NAME_BYTES` (role, tag, or domain name)      |      64 |
 | `MAX_LOCK_DOC_BYTES` (TOML input, before parsing) |   16384 |
+
+Note: boolean capability expressions (`cap_expr.rs`, `CAP_EXPR_SCHEMA_VERSION = 1`) use separate structural bounds from `lock_expr`: `MAX_EXPR_DEPTH = 16`, `MAX_EXPR_NODES = 256`, and `MAX_OPTIONAL_CLAUSES = 64`.
 
 New names cannot be empty, have surrounding whitespace, or contain control
 characters. Previously persisted names still use length-only validation so
