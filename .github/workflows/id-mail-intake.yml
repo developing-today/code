@@ -100,7 +100,18 @@ jobs:
           test "$GITHUB_SHA" = "$REVISION"
           test "$(git rev-parse HEAD)" = "$REVISION"
           if [[ "$OPERATION" != plan ]]; then
-            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$REVISION"
+            main_tip() {
+              gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha
+            }
+            tip=$(main_tip)
+            if [[ "$tip" != "$REVISION" ]]; then
+              test "$OPERATION" = provision-empty
+              [[ "$tip" =~ ^[a-f0-9]{40}$ ]]
+              set -o pipefail
+              gh api "repos/$GITHUB_REPOSITORY/compare/$REVISION...$tip" |
+                env -u GH_TOKEN node install-revision.mjs "$tip"
+              test "$(main_tip)" = "$tip"
+            fi
           fi
       # Only a plan can use the existing census credential. No install,
       # build, upload or write operation runs with this fallback.
