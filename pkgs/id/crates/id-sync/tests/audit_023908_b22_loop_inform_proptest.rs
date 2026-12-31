@@ -13,7 +13,7 @@ use proptest::prelude::*;
 
 fn make_query(
     origin_seed: [u8; 32],
-    nonce: [u8; 16],
+    nonce: [u8; 32],
     query_digest: [u8; 32],
     scope: Vec<u8>,
     issued_at: u64,
@@ -36,7 +36,7 @@ proptest! {
     fn direct_arrival_lifecycle_and_duplicate_notice_verification(
         origin_seed in any::<[u8; 32]>(),
         peer_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
         outcome in any::<OutcomeId>(),
         scope in prop::collection::vec(any::<u8>(), 0..=24),
@@ -48,13 +48,13 @@ proptest! {
 
         // Unaddressed direct arrival is refused with no notice.
         let unaddressed = informer.arrive(&query, &[], false, now);
-        prop_assert_eq!(unaddressed, Arrival::Refused(Refusal::NotAddressed));
+        prop_assert_eq!(&unaddressed, &Arrival::Refused(Refusal::NotAddressed));
         prop_assert!(!unaddressed.should_run());
         prop_assert!(unaddressed.notice().is_none());
 
         // First addressed direct arrival runs locally.
         let first = informer.arrive(&query, &[], true, now);
-        prop_assert_eq!(first, Arrival::Run);
+        prop_assert_eq!(&first, &Arrival::Run);
         prop_assert!(first.should_run());
         prop_assert!(first.notice().is_none());
 
@@ -101,8 +101,8 @@ proptest! {
         origin_seed in any::<[u8; 32]>(),
         a_seed in any::<[u8; 32]>(),
         b_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
-        other_nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
+        other_nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
         now in 10u64..=10_000u64,
         sig_flip_idx in 0usize..64usize,
@@ -157,7 +157,7 @@ proptest! {
     fn self_grant_is_always_refused_without_notice(
         origin_seed in any::<[u8; 32]>(),
         a_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
         now in 10u64..=10_000u64,
     ) {
@@ -169,7 +169,7 @@ proptest! {
 
         let mut informer_a = LoopInformer::new(a_key, 16, 30);
         let arrival = informer_a.arrive(&query, &[self_grant], false, now + 1);
-        prop_assert_eq!(arrival, Arrival::Refused(Refusal::SelfGrant));
+        prop_assert_eq!(&arrival, &Arrival::Refused(Refusal::SelfGrant));
         prop_assert!(arrival.notice().is_none());
     }
 }
