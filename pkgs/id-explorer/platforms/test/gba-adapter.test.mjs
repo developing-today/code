@@ -3820,3 +3820,304 @@ test("Regression R7-1 (R6-2-F1): real gba_core.wasm rejected restore (-8) preser
   assert.deepEqual(stA.getFrame().rgba, stB.getFrame().rgba);
   assert.deepEqual(stA.getSramBytes(), stB.getSramBytes());
 });
+
+// ---------- 7. Round 8 PPU Modes 1/2/5, Affine BG2/BG3 & Affine OBJ Oracles ----------
+
+function emitLoadImm32(words, rd, val) {
+  const u = val >>> 0;
+  words.push(enc.movImm(rd, u & 0xff));
+  if (u & 0xff00) words.push(enc.orrImm(rd, rd, u & 0xff00));
+  if (u & 0xff0000) words.push(enc.orrImm(rd, rd, u & 0xff0000));
+  if (u & 0xff000000) words.push(enc.orrImm(rd, rd, u & 0xff000000));
+}
+
+test("GBA PPU Mode 1: regular BG0 + scaled/rotated affine BG2 with priority & save/load roundtrip", () => {
+  // Oracle: Mode 1 composites regular BG0 (prio 0) over affine BG2 (prio 1, 2x zoom PA=0x0080, PD=0x0080,
+  //         latched BG2X/BG2Y = (4.0, 0.0)), and save/load preserves latched affine reference points.
+  const backdrop = rgb555(1, 1, 2);
+  const bg0Col = rgb555(31, 0, 0);  // red (pal index 1)
+  const bg2Col = rgb555(0, 31, 0);  // green (pal index 2)
+  const bg2Col2 = rgb555(0, 0, 31); // blue (pal index 3)
+
+  const w = [];
+  emitLoadImm32(w, 0, 0x04000000); // IO base
+  emitLoadImm32(w, 1, 0x0501);     // DISPCNT: Mode 1 + BG0 (0x100) + BG2 (0x400)
+  w.push(enc.strhImm(1, 0, 0x00));
+
+  // BG0CNT (regular 4bpp): prio 0, char base 0 (0x06000000), screen base 16 (0x06008000)
+  emitLoadImm32(w, 1, 16 << 8);
+  w.push(enc.strhImm(1, 0, 0x08));
+
+  // BG2CNT (affine 8bpp): prio 1, char base 1 (0x06004000), screen base 18 (0x06009000), size 0 (128x128), no wrap
+  emitLoadImm32(w, 1, 1 | (1 << 2) | (18 << 8));
+  w.push(enc.strhImm(1, 0, 0x0c));
+
+  // BG2 affine matrix: 2x zoom -> PA = 0x0080 (0.5), PB = 0, PC = 0, PD = 0x0080 (0.5)
+  emitLoadImm32(w, 1, 0x0080);
+  w.push(enc.strhImm(1, 0, 0x20)); // BG2PA
+  emitLoadImm32(w, 1, 0x0000);
+  w.push(enc.strhImm(1, 0, 0x22)); // BG2PB
+  w.push(enc.strhImm(1, 0, 0x24)); // BG2PC
+  emitLoadImm32(w, 1, 0x0080);
+  w.push(enc.strhImm(1, 0, 0x26)); // BG2PD
+
+  // BG2X = 4.0 (0x00000400), BG2Y = 0.0
+  emitLoadImm32(w, 1, 0x00000400);
+  w.push(enc.strImm(1, 0, 0x28));
+  emitLoadImm32(w, 1, 0x00000000);
+  w.push(enc.strImm(1, 0, 0x2c));
+
+  // Palette entries 0..3
+  emitLoadImm32(w, 2, 0x05000000);
+  emitLoadImm32(w, 3, backdrop); w.push(enc.strhImm(3, 2, 0));
+  emitLoadImm32(w, 3, bg0Col);   w.push(enc.strhImm(3, 2, 2));
+  emitLoadImm32(w, 3, bg2Col);   w.push(enc.strhImm(3, 2, 4));
+  emitLoadImm32(w, 3, bg2Col2);  w.push(enc.strhImm(3, 2, 6));
+
+  // BG0 tile 1 (4bpp at 0x06000020): row 0 pixels 0..1 = color 1 (byte 0x11)
+  emitLoadImm32(w, 4, 0x06000000);
+  emitLoadImm32(w, 5, 0x0011);
+  w.push(enc.strhImm(5, 4, 32));
+  // BG0 screen base 16 (0x06008000): tile (0,0) = 1
+  emitLoadImm32(w, 4, 0x06008000);
+  emitLoadImm32(w, 5, 1);
+  w.push(enc.strhImm(5, 4, 0));
+
+  // BG2 affine tile 1 (8bpp at char base 1 + 64 = 0x06004040):
+  // pixels (4,0)=color 2 (green), (5,0)=color 3 (blue), (4,1)=color 2
+  emitLoadImm32(w, 4, 0x06004040);
+  emitLoadImm32(w, 5, 0x0302); // bytes 4=2, 5=3
+  w.push(enc.strhImm(5, 4, 4));
+  emitLoadImm32(w, 5, 0x0002); // row 1 col 4 = 2 (offset 8+4=12)
+  w.push(enc.strhImm(5, 4, 12));
+
+  // BG2 affine tilemap at screen base 18 (0x06009000): byte 0 = tile 1
+  emitLoadImm32(w, 4, 0x06009000);
+  emitLoadImm32(w, 5, 0x0001);
+  w.push(enc.strhImm(5, 4, 0));
+
+  const loopOff = 0xc0 + w.length * 4;
+  w.push(enc.b(loopOff, loopOff));
+
+  const rom = buildTestRom(w);
+  const adapter = createGbaAdapter({ coreWasmBytes });
+  assert.equal(adapter.load(rom, { cartId: "gba/mode1-affine" }).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+  const fb = adapter.getFrame().rgba;
+
+  // At (0,0): BG0 (prio 0, red) wins over affine BG2 (prio 1, green)
+  assert.deepEqual(readPixel(fb, 0, 0), bgr555ToRgbaExpected(bg0Col), "Mode 1 regular BG0 prio 0 occludes affine BG2");
+  // At (1,0): BG0 still red
+  assert.deepEqual(readPixel(fb, 1, 0), bgr555ToRgbaExpected(bg0Col));
+  // At (2,0): BG0 is transparent; affine BG2 samples tex_x = (4.0 + 2*0.5) = 5, tex_y = 0 -> bg2Col2 (blue)!
+  assert.deepEqual(readPixel(fb, 2, 0), bgr555ToRgbaExpected(bg2Col2), "Mode 1 affine BG2 2x zoom + ref X=4 -> blue at x=2");
+  // At (3,0): affine BG2 samples tex_x = floor(4.0 + 3*0.5) = 5 -> still blue (2x zoom)!
+  assert.deepEqual(readPixel(fb, 3, 0), bgr555ToRgbaExpected(bg2Col2), "Mode 1 affine BG2 2x zoom holds pixel across x=3");
+  // At (0,2): BG0 is transparent; affine BG2 samples tex_x = 4, tex_y = floor(2*0.5) = 1 -> bg2Col (green)!
+  assert.deepEqual(readPixel(fb, 0, 2), bgr555ToRgbaExpected(bg2Col), "Mode 1 affine BG2 2x vertical zoom -> green at (0,2)");
+  // Outside 128x128 with wrap=0: (250? wait x=239 -> tex_x = 4 + 119 = 123 inside; y=159, x=239 -> tile 0 = transparent -> backdrop)
+  assert.deepEqual(readPixel(fb, 200, 150), bgr555ToRgbaExpected(backdrop), "Mode 1 transparent region shows backdrop");
+
+  // Save/load roundtrip preserves Mode 1 affine output identically
+  const snap = adapter.snapshot();
+  assert.equal(snap.ok, true);
+  assert.equal(adapter.resetSameRom().ok, true);
+  assert.equal(adapter.restore(snap.envelope).ok, true);
+  const fb2 = adapter.getFrame().rgba;
+  assert.equal(sha256Hex(fb2), sha256Hex(fb), "Mode 1 save/load roundtrip matches exact RGBA hash");
+});
+
+test("GBA PPU Mode 2: dual affine BG2 + affine BG3 with 90-degree rotation & wraparound", () => {
+  // Oracle: Mode 2 renders affine BG2 (prio 0, rotated 90 deg: PA=0, PB=-256, PC=256, PD=0)
+  //         over affine BG3 (prio 1, wraparound enabled with negative ref point BG3X = -8.0).
+  const backdrop = rgb555(0, 0, 0);
+  const colBg2 = rgb555(31, 31, 0); // yellow (pal 1)
+  const colBg3 = rgb555(0, 24, 31); // cyan (pal 2)
+
+  const w = [];
+  emitLoadImm32(w, 0, 0x04000000);
+  emitLoadImm32(w, 1, 0x0c02); // Mode 2 + BG2 (0x400) + BG3 (0x800)
+  w.push(enc.strhImm(1, 0, 0x00));
+
+  // BG2CNT: prio 0, char base 0 (0x06000000), screen base 16 (0x06008000), size 0 (128x128), no wrap
+  emitLoadImm32(w, 1, (16 << 8) | 0);
+  w.push(enc.strhImm(1, 0, 0x0c));
+  // BG3CNT: prio 1, char base 0 (0x06000000), screen base 17 (0x06008800), size 0 (128x128), wrap=1 (0x2000)
+  emitLoadImm32(w, 1, 0x2000 | (17 << 8) | 1);
+  w.push(enc.strhImm(1, 0, 0x0e));
+
+  // BG2 matrix: 90-deg rotation: PA=0, PB=-1.0 (0xFF00), PC=1.0 (0x0100), PD=0; ref BG2X=3.0, BG2Y=0.0
+  // -> tex_x = 3 - y, tex_y = x! So pixel (x=2, y=1) samples tex=(2, 2)!
+  emitLoadImm32(w, 1, 0x0000); w.push(enc.strhImm(1, 0, 0x20)); // PA=0
+  emitLoadImm32(w, 1, 0xff00); w.push(enc.strhImm(1, 0, 0x22)); // PB=-1.0
+  emitLoadImm32(w, 1, 0x0100); w.push(enc.strhImm(1, 0, 0x24)); // PC=+1.0
+  emitLoadImm32(w, 1, 0x0000); w.push(enc.strhImm(1, 0, 0x26)); // PD=0
+  emitLoadImm32(w, 1, 0x00000300); w.push(enc.strImm(1, 0, 0x28)); // BG2X = 3.0
+  emitLoadImm32(w, 1, 0x00000000); w.push(enc.strImm(1, 0, 0x2c)); // BG2Y = 0.0
+
+  // BG3 matrix: identity PA=0x0100, PD=0x0100; negative 28-bit ref BG3X = -8.0 (0x0FFFF800 -> wraps to 120!)
+  emitLoadImm32(w, 1, 0x0100); w.push(enc.strhImm(1, 0, 0x30)); // PA=1.0
+  emitLoadImm32(w, 1, 0x0000); w.push(enc.strhImm(1, 0, 0x32)); // PB=0
+  emitLoadImm32(w, 1, 0x0000); w.push(enc.strhImm(1, 0, 0x34)); // PC=0
+  emitLoadImm32(w, 1, 0x0100); w.push(enc.strhImm(1, 0, 0x36)); // PD=1.0
+  emitLoadImm32(w, 1, 0x0ffff800); w.push(enc.strImm(1, 0, 0x38)); // BG3X = -8.0 (28-bit signed)
+  emitLoadImm32(w, 1, 0x00000000); w.push(enc.strImm(1, 0, 0x3c)); // BG3Y = 0.0
+
+  // Palette
+  emitLoadImm32(w, 2, 0x05000000);
+  emitLoadImm32(w, 3, backdrop); w.push(enc.strhImm(3, 2, 0));
+  emitLoadImm32(w, 3, colBg2);   w.push(enc.strhImm(3, 2, 2));
+  emitLoadImm32(w, 3, colBg3);   w.push(enc.strhImm(3, 2, 4));
+
+  // Tile 1 (BG2, at 0x06000040): pixel (2,2) -> offset 2*8+2=18 = color 1
+  emitLoadImm32(w, 4, 0x06000040);
+  emitLoadImm32(w, 5, 0x0001);
+  w.push(enc.strhImm(5, 4, 18));
+  // Tile 2 (BG3, at 0x06000080): pixel (0,0) = color 2
+  emitLoadImm32(w, 4, 0x06000080);
+  emitLoadImm32(w, 5, 0x0002);
+  w.push(enc.strhImm(5, 4, 0));
+
+  // BG2 map (0x06008000): tile (0,0) = 1
+  emitLoadImm32(w, 4, 0x06008000);
+  emitLoadImm32(w, 5, 0x0001);
+  w.push(enc.strhImm(5, 4, 0));
+  // BG3 map (0x06008800): tile (15,0) (px 120..127 -> wrapped from -8!) -> byte 15 = tile 2
+  emitLoadImm32(w, 4, 0x06008800);
+  emitLoadImm32(w, 5, 0x0200); // byte 14=0, byte 15=2
+  w.push(enc.strhImm(5, 4, 14));
+
+  const loopOff = 0xc0 + w.length * 4;
+  w.push(enc.b(loopOff, loopOff));
+
+  const m2 = loadRawCoreForOracle(buildTestRom(w));
+  m2.ex.gba_run_frame(400_000);
+  const fb = new Uint8Array(m2.ex.memory.buffer, m2.ex.gba_get_fb_ptr(), GBA_FB_BYTES);
+
+  // BG2 rotated: (x=2, y=1) -> tex_x = 3-1 = 2, tex_y = 2 -> colBg2 (yellow)
+  assert.deepEqual(readPixel(fb, 2, 1), bgr555ToRgbaExpected(colBg2), "Mode 2 rotated affine BG2 hits (2,1)");
+  // BG2 non-wrapped negative tex_x at y=5 -> transparent
+  assert.deepEqual(readPixel(fb, 2, 5), bgr555ToRgbaExpected(backdrop), "Mode 2 BG2 without wrap clips negative tex_x");
+  // BG3 wrapped negative BG3X=-8.0: at (0,0), tex_x = (-8) & 127 = 120 (tile 15, px 0) -> colBg3 (cyan)!
+  assert.deepEqual(readPixel(fb, 0, 0), bgr555ToRgbaExpected(colBg3), "Mode 2 affine BG3 negative 28-bit ref wraps to tile 15");
+});
+
+test("GBA PPU Mode 5: 160x128 BGR555 double-buffered page 0 & page 1 flip + backdrop outside", () => {
+  // Oracle: Mode 5 draws 160x128 direct BGR555 from 0x06000000 (page 0) or 0x0600A000 (page 1),
+  //         rendering palette[0] backdrop outside (x >= 160 || y >= 128).
+  const backdrop = rgb555(3, 6, 9);
+  const p0Color = rgb555(31, 10, 0);
+  const p1Color = rgb555(0, 15, 31);
+
+  const makeMode5Rom = (pageBit) => {
+    const w = [];
+    emitLoadImm32(w, 0, 0x04000000);
+    emitLoadImm32(w, 1, 0x0405 | (pageBit ? 0x0010 : 0)); // Mode 5 + BG2 + optional page 1
+    w.push(enc.strhImm(1, 0, 0x00));
+    emitLoadImm32(w, 2, 0x05000000);
+    emitLoadImm32(w, 3, backdrop);
+    w.push(enc.strhImm(3, 2, 0));
+    // Write p0Color at (10, 5) on page 0: (5*160+10)*2 = 1620 = 0x654
+    emitLoadImm32(w, 4, 0x06000654);
+    emitLoadImm32(w, 5, p0Color);
+    w.push(enc.strhImm(5, 4, 0));
+    // Write p1Color at (10, 5) on page 1: 0x0600A000 + 0x654 = 0x0600A654
+    emitLoadImm32(w, 4, 0x0600a654);
+    emitLoadImm32(w, 5, p1Color);
+    w.push(enc.strhImm(5, 4, 0));
+    const loopOff = 0xc0 + w.length * 4;
+    w.push(enc.b(loopOff, loopOff));
+    return buildTestRom(w);
+  };
+
+  const m5p0 = loadRawCoreForOracle(makeMode5Rom(0));
+  m5p0.ex.gba_run_frame(400_000);
+  const fb0 = new Uint8Array(m5p0.ex.memory.buffer, m5p0.ex.gba_get_fb_ptr(), GBA_FB_BYTES);
+  assert.deepEqual(readPixel(fb0, 10, 5), bgr555ToRgbaExpected(p0Color), "Mode 5 page 0 pixel at (10,5)");
+  assert.deepEqual(readPixel(fb0, 160, 5), bgr555ToRgbaExpected(backdrop), "Mode 5 x=160 outside 160x128 uses backdrop");
+  assert.deepEqual(readPixel(fb0, 10, 128), bgr555ToRgbaExpected(backdrop), "Mode 5 y=128 outside 160x128 uses backdrop");
+
+  const m5p1 = loadRawCoreForOracle(makeMode5Rom(1));
+  m5p1.ex.gba_run_frame(400_000);
+  const fb1 = new Uint8Array(m5p1.ex.memory.buffer, m5p1.ex.gba_get_fb_ptr(), GBA_FB_BYTES);
+  assert.deepEqual(readPixel(fb1, 10, 5), bgr555ToRgbaExpected(p1Color), "Mode 5 page 1 pixel at (10,5)");
+  assert.deepEqual(readPixel(fb1, 200, 140), bgr555ToRgbaExpected(backdrop), "Mode 5 page 1 outside uses backdrop");
+});
+
+test("GBA Affine OBJ: normal rotated sprite & double-size (0x0200) 2x scaled sprite", () => {
+  // Oracle: Affine OBJ reads PA/PB/PC/PD from OAM group (attr1 bits 9..13), transforms around
+  //         center, and with double-size flag (attr0 |= 0x0200) renders into 2*w x 2*h bounding box.
+  const bg = rgb555(0, 0, 0);
+  const spr1Col = rgb555(31, 0, 31); // magenta (OBJ pal 1)
+  const spr2Col = rgb555(31, 20, 0); // orange  (OBJ pal 2)
+
+  const w = [];
+  emitLoadImm32(w, 0, 0x04000000);
+  emitLoadImm32(w, 1, 0x1040); // Mode 0 + OBJ enable (0x1000) + 1D OBJ mapping (0x0040)
+  w.push(enc.strhImm(1, 0, 0x00));
+
+  // Palette: BG[0]=bg, OBJ[1]=spr1Col (0x05000202), OBJ[2]=spr2Col (0x05000204)
+  emitLoadImm32(w, 2, 0x05000000);
+  emitLoadImm32(w, 3, bg); w.push(enc.strhImm(3, 2, 0));
+  emitLoadImm32(w, 2, 0x05000200);
+  emitLoadImm32(w, 3, spr1Col); w.push(enc.strhImm(3, 2, 2));
+  emitLoadImm32(w, 3, spr2Col); w.push(enc.strhImm(3, 2, 4));
+
+  // OBJ tile 0 (4bpp at 0x060010000): pixel (6, 4) = color 1 (row 4 -> offset 16, col 6 -> byte 19 low nibble = 0x01)
+  emitLoadImm32(w, 4, 0x06010000);
+  emitLoadImm32(w, 5, 0x0100); // byte 18=0, byte 19=0x01
+  w.push(enc.strhImm(5, 4, 18));
+
+  // OBJ tile 1 (4bpp at 0x06010020): solid 8x8 color 2 (0x22222222 for all 8 rows)
+  emitLoadImm32(w, 4, 0x06010020);
+  emitLoadImm32(w, 5, 0x22222222);
+  for (let row = 0; row < 8; row++) {
+    w.push(enc.strImm(5, 4, row * 4));
+  }
+
+  // OAM base = 0x07000000
+  emitLoadImm32(w, 6, 0x07000000);
+
+  // Sprite 0 (normal affine 8x8 at (20, 20), group 0, tile 0):
+  // Matrix group 0: 90-deg rotation PA=0, PB=0x0100, PC=0xFF00 (-1.0), PD=0
+  // -> tex_x = dy + 4, tex_y = -dx + 4. For pixel (dx=0, dy=2) => screen (20+4+0=24, 20+4+2=26), tex=(6, 4) -> spr1Col!
+  emitLoadImm32(w, 1, 0x0100 | 20); w.push(enc.strhImm(1, 6, 0));  // attr0: Y=20, affine (0x0100), 4bpp, square
+  emitLoadImm32(w, 1, 20);          w.push(enc.strhImm(1, 6, 2));  // attr1: X=20, group 0, size 0 (8x8)
+  emitLoadImm32(w, 1, 0);           w.push(enc.strhImm(1, 6, 4));  // attr2: tile 0, prio 0
+  // Group 0 params at OAM offsets 6, 14, 22, 30
+  emitLoadImm32(w, 1, 0x0000); w.push(enc.strhImm(1, 6, 6));  // PA=0
+  emitLoadImm32(w, 1, 0x0100); w.push(enc.strhImm(1, 6, 14)); // PB=+1.0
+  emitLoadImm32(w, 1, 0xff00); w.push(enc.strhImm(1, 6, 22)); // PC=-1.0
+  emitLoadImm32(w, 1, 0x0000); w.push(enc.strhImm(1, 6, 30)); // PD=0
+
+  // Sprite 1 (double-size affine 8x8 -> 16x16 bbox at (60, 40), group 1, tile 1):
+  // Matrix group 1: 2x scale -> PA=0x0080 (0.5), PB=0, PC=0, PD=0x0080 (0.5)
+  // -> fills entire 16x16 bbox (60..75, 40..55), proving pixels beyond 8x8 (e.g. (74, 54)) render!
+  emitLoadImm32(w, 1, 0x0300 | 40);          w.push(enc.strhImm(1, 6, 8));  // attr0: Y=40, affine+double (0x0300)
+  emitLoadImm32(w, 1, (1 << 9) | 60);        w.push(enc.strhImm(1, 6, 10)); // attr1: X=60, group 1, size 0 (8x8)
+  emitLoadImm32(w, 1, 1);                    w.push(enc.strhImm(1, 6, 12)); // attr2: tile 1, prio 0
+  // Group 1 params at OAM offsets 32+6=38, 32+14=46, 32+22=54, 32+30=62
+  emitLoadImm32(w, 1, 0x0080); w.push(enc.strhImm(1, 6, 38)); // PA=0.5
+  emitLoadImm32(w, 1, 0x0000); w.push(enc.strhImm(1, 6, 46)); // PB=0
+  emitLoadImm32(w, 1, 0x0000); w.push(enc.strhImm(1, 6, 54)); // PC=0
+  emitLoadImm32(w, 1, 0x0080); w.push(enc.strhImm(1, 6, 62)); // PD=0.5
+
+  // Disable remaining sprites 2..127 (attr0 = 0x0200) - wait: default OAM is 0 (which is regular tile 0 at (0,0)!)
+  // So disable sprites 2..7 just in case, or note tile 0 is at (0,0) away from (20,20) and (60,40).
+  const loopOff = 0xc0 + w.length * 4;
+  w.push(enc.b(loopOff, loopOff));
+
+  const objTest = loadRawCoreForOracle(buildTestRom(w));
+  objTest.ex.gba_run_frame(400_000);
+  const fb = new Uint8Array(objTest.ex.memory.buffer, objTest.ex.gba_get_fb_ptr(), GBA_FB_BYTES);
+
+  // Sprite 0 rotated 90 deg: (24, 26) must be spr1Col (magenta), original unrotated (26, 24) must be bg!
+  assert.deepEqual(readPixel(fb, 24, 26), bgr555ToRgbaExpected(spr1Col), "Affine OBJ rotated 90 deg renders at (24,26)");
+  assert.deepEqual(readPixel(fb, 26, 24), bgr555ToRgbaExpected(bg), "Unrotated pixel position (26,24) is transparent");
+
+  // Sprite 1 double-size 2x scaled 8x8 -> 16x16 bbox at (60..75, 40..55):
+  assert.deepEqual(readPixel(fb, 60, 40), bgr555ToRgbaExpected(spr2Col), "Double-size affine OBJ top-left (60,40)");
+  assert.deepEqual(readPixel(fb, 74, 54), bgr555ToRgbaExpected(spr2Col), "Double-size affine OBJ extends beyond 8x8 to (74,54)");
+  assert.deepEqual(readPixel(fb, 76, 54), bgr555ToRgbaExpected(bg), "Double-size affine OBJ clips cleanly at x=76");
+});
+
