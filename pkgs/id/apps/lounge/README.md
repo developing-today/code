@@ -34,7 +34,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/lounge/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/lounge/stdio/build.sh
 ```
 
-`core/App.roc` includes 37 inline `expect` checks covering presence/capability behavior, the host-the-shift game, and the arcade challenge (including button-only win/lose runs in both games).
+`core/App.roc` includes 39 inline `expect` checks covering presence/capability behavior, the host-the-shift game, and the arcade challenge (including button-only win/lose runs in both games).
 
 ## Host-the-shift game
 
