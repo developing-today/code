@@ -238,7 +238,15 @@ fn gate_refuses_tampered_envelope_and_broken_hop_chain() -> Result<(), Box<dyn E
     assert!(matches!(env_refusal, GateRefusal::InvalidEnvelope(_)));
 
     let mut broken_chain = make_relayed(&origin_key, "integrity", 2, b"valid-body")?;
-    let bogus_hop = HopRecord::signed(&other_relay, "wrong-message-id", None, 299)?;
+    // A hop signed for a *different* message: the ID must still be
+    // well-formed (32-byte hex, chained_message.rs:341-344 — a literal
+    // "wrong-message-id" makes `HopRecord::signed` itself fail in setup),
+    // so transplant a hop signed over another envelope's real ID. The
+    // gate then verifies it against this message's ID
+    // (relay_gate.rs:376-378 -> chained_message.rs:365-378) and the
+    // signature does not verify: InvalidChain.
+    let other = make_relayed(&origin_key, "integrity", 3, b"other-body")?;
+    let bogus_hop = HopRecord::signed(&other_relay, &other.message_id()?, None, 299)?;
     broken_chain.hops.push(bogus_hop);
     let bad_chain = gate.decide(&broken_chain, 301);
     let Some(chain_refusal) = bad_chain.refusal() else {
