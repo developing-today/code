@@ -1,6 +1,14 @@
 //! Phase 16 Part 4 cross-module property-based integration tests for
 //! `store`, `store_traits`, `port_adapter`, `range`, and `stream_subscribe`
 //! (`Refs #4405`).
+//!
+//! ABI drift-audit scope (Run 224, 2026-12-31T13:10:14Z):
+//! Pure Rust property-based integration test suite covering `id-store` port
+//! adapters, ranges, and stream subscriptions; defines no `extern "C"` FFI exports,
+//! host shims, or Roc platform bindings. Audited against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and `pkgs/id/examples/roc-stdio/platform.roc`:
+//! zero ABI drift observed.
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used, missing_docs)]
 
