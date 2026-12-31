@@ -65,6 +65,19 @@ if [[ -n ${D1_GATEWAY_CF_MODULE:-} ]]; then
   mkdir -p node_modules
   ln -s "$D1_GATEWAY_CF_MODULE" node_modules/cf
 fi
+# Keep rollback independent of the upload toolchain. Resolve Vite and its
+# plugin from the locked install while retaining the Nix CLI and cf/config.
+if [[ $operation != rollback && -n ${D1_GATEWAY_CF_MODULE:-} ]]; then
+  modules="${D1_GATEWAY_MODULES:-$repo_root/pkgs/d1-gateway/worker/node_modules}"
+  mkdir -p node_modules/@cloudflare
+  for dep in vite @cloudflare/vite-plugin; do
+    if [[ ! -f "$modules/$dep/package.json" ]]; then
+      echo "d1-gateway deploy: missing locked dependency $dep; run npm ci in the Worker directory" >&2
+      exit 1
+    fi
+    ln -s "$modules/$dep" "node_modules/$dep"
+  done
+fi
 cf_bin="$(command -v cf)"
 curl_bin="$(command -v curl)"
 output_file="${GITHUB_OUTPUT:-$stage/github-output}"
