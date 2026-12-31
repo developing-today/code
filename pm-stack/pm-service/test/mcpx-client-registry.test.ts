@@ -190,3 +190,77 @@ test("setIdentity binds and clears public ID Launchpad metadata only, and reads 
   expect(cleared?.identity).toBeUndefined();
   expect((await registry.get(principal, id))?.identity).toBeUndefined();
 });
+
+test("P1-4 hostConfig persists across create/get/list/replacePolicy/setHostConfig, rejects invalid config before DB write, and supports host authentication (oracle: McpxClientHostConfigStore & authenticateHostClient)", async () => {
+  const { adapter, registry } = setup();
+  const { McpxClientHostConfigStore } = await import("../src/mcpx-host-config.ts");
+
+  // Invalid hostConfig must be rejected BEFORE inserting any row into pm_mcpx_client!
+  expect(await registry.create(principal, policy, 86400, { expectedCapabilities: ["../escape"] })).toBeNull();
+  expect(await registry.list(principal)).toEqual([]);
+
+  const initialHostConfig = {
+    allowAsHost: true,
+    expectedCapabilities: ["shell", "opencode", "shell"],
+    disallowExtraCapabilities: true,
+    autoPools: ["builders"],
+  };
+  const created = (await registry.create(principal, policy, 86400, initialHostConfig))!;
+  expect(created.client.hostConfig).toEqual({
+    allowAsHost: true,
+    expectedCapabilities: ["shell", "opencode"],
+    disallowExtraCapabilities: true,
+    autoPools: ["builders"],
+  });
+  expect((await registry.get(principal, created.client.clientId))?.hostConfig).toEqual(created.client.hostConfig);
+  expect((await registry.list(principal))?.[0]?.hostConfig).toEqual(created.client.hostConfig);
+
+  // Mirrors McpxPrivateAuthority.authenticateHostClient(): authenticate() + hostConfigStore.get()
+  const grant = await registry.authenticate(created.client.clientId, created.secret, MCPX_RESOURCE);
+  expect(grant).not.toBeNull();
+  const hostStore = new McpxClientHostConfigStore(adapter);
+  const loadedHostConfig = await hostStore.get(grant!.clientId);
+  expect(loadedHostConfig?.allowAsHost).toBe(true);
+  expect(loadedHostConfig?.autoPools).toEqual(["builders"]);
+
+  // replacePolicy with invalid hostConfig fails closed before bumping revision
+  expect(
+    await registry.replacePolicy(principal, created.client.clientId, 1, policy, { autoPools: ["bad pool"] }),
+  ).toBeNull();
+  expect((await registry.get(principal, created.client.clientId))?.revision).toBe(1);
+
+  // replacePolicy with valid hostConfig updates both policy and hostConfig
+  const patched = (await registry.replacePolicy(
+    principal,
+    created.client.clientId,
+    1,
+    { ...policy, name: "Updated Host" },
+    { allowAsHost: true, expectedCapabilities: ["shell", "builds"], disallowExtraCapabilities: false, autoPools: ["ci"] },
+  ))!;
+  expect(patched.revision).toBe(2);
+  expect(patched.hostConfig).toEqual({
+    allowAsHost: true,
+    expectedCapabilities: ["shell", "builds"],
+    disallowExtraCapabilities: false,
+    autoPools: ["ci"],
+  });
+
+  // setHostConfig updates hostConfig directly and rejects non-owners / invalid input
+  expect(
+    await registry.setHostConfig({ ...principal, roles: ["orchestrator"] }, created.client.clientId, initialHostConfig),
+  ).toBeNull();
+  expect(await registry.setHostConfig(principal, created.client.clientId, { expectedCapabilities: ["bad/cap"] })).toBeNull();
+  const disabledHost = (await registry.setHostConfig(principal, created.client.clientId, {
+    allowAsHost: false,
+    expectedCapabilities: [],
+    disallowExtraCapabilities: false,
+    autoPools: [],
+  }))!;
+  expect(disabledHost.hostConfig).toEqual({
+    allowAsHost: false,
+    expectedCapabilities: [],
+    disallowExtraCapabilities: false,
+    autoPools: [],
+  });
+  expect((await hostStore.get(created.client.clientId))?.allowAsHost).toBe(false);
+});

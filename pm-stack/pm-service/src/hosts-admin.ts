@@ -1,14 +1,17 @@
 // Owner-authenticated same-origin proxies to fleet-hosted /v1/hosts* and
-// /v1/pools* (same pattern as mcpx-oidc-admin.ts), plus device-code approval
-// proxy calling env.MCPX Service Binding RPC.
+// /v1/pools* (preferring the FLEET_HOSTED Service Binding and requiring
+// FLEET_HOSTS_TOKEN, never falling back to FLEET_SECRETS_DOOR_TOKEN), plus
+// device-code approval proxy calling env.MCPX Service Binding RPC.
 
+import { authorizePmRoute } from "./authz-gate.ts";
 import type { ResolvedPrincipal } from "./front-door.ts";
-import { mutationAllowed, response } from "./mcpx-client-admin.ts";
+import { response } from "./mcpx-client-admin.ts";
 import type { McpxPmConfiguration } from "./mcpx-client-configuration.ts";
 import type { McpxClientRegistry } from "./mcpx-client-registry.ts";
 
 const DEFAULT_FLEET_HOSTED_BASE = "https://fleet-hosted.developing-today.workers.dev";
 export const ENROLL_DEVICE_API_PATH = "/api/mcpx/enroll/device";
+const SAFE_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
 
 export interface McpxDeviceRpcBinding {
   lookupDeviceCode?(userCode: string): Promise<{ ok: boolean; status?: number; record?: unknown; error?: string }>;
@@ -17,6 +20,9 @@ export interface McpxDeviceRpcBinding {
     approved_by: string;
     ttl_seconds?: number;
     scope?: string;
+    expected_capabilities?: string[];
+    disallow_extra_capabilities?: boolean;
+    auto_pools?: string[];
   }): Promise<{ ok: boolean; status?: number; user_code?: string; agent_id?: string; error?: string }>;
   denyDeviceCode?(userCode: string): Promise<{ ok: boolean; status?: number; user_code?: string; error?: string }>;
 }
@@ -30,21 +36,57 @@ export function isHostsOrPoolsAdminPath(path: string): boolean {
   );
 }
 
+/**
+ * Body-aware same-origin CSRF validation for hosts/pools/device admin mutations:
+ * - Always requires exact `Origin`, `x-pm-mcpx-admin: 1`, and same-origin `sec-fetch-site` (when present).
+ * - Requires `content-type: application/json` for POST/PUT/PATCH (and any other method except DELETE).
+ * - Allows bodyless DELETE without `content-type`, while still rejecting any non-JSON `content-type` if sent.
+ */
+function hostsMutationAllowed(req: Request, expectedOrigin: string): boolean {
+  const secFetchSite = req.headers.get("sec-fetch-site");
+  const originOk = req.headers.get("origin") === expectedOrigin;
+  const headerOk = req.headers.get("x-pm-mcpx-admin") === "1";
+  const fetchSiteOk = !secFetchSite || secFetchSite === "same-origin";
+  if (!originOk || !headerOk || !fetchSiteOk) return false;
+
+  const rawContentType = req.headers.get("content-type");
+  const mediaType = rawContentType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (req.method === "DELETE") {
+    return rawContentType === null || rawContentType.trim() === "" || mediaType === "application/json";
+  }
+  return mediaType === "application/json";
+}
+
+function sanitizeTokenList(raw: unknown, max: number): string[] | null {
+  if (!Array.isArray(raw) || raw.length > max) return null;
+  const out = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== "string") return null;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    if (!SAFE_TOKEN_RE.test(trimmed)) return null;
+    out.add(trimmed);
+  }
+  return [...out];
+}
+
 export async function handleHostsPoolsAdmin(
   req: Request,
   principal: ResolvedPrincipal,
   registry: Pick<McpxClientRegistry, "canManage">,
   expectedOrigin: string,
-  env: Pick<McpxPmConfiguration, "FLEET_HOSTED_BASE" | "FLEET_SECRETS_DOOR_TOKEN">,
+  env: Pick<McpxPmConfiguration, "FLEET_HOSTED_BASE" | "FLEET_HOSTS_TOKEN" | "FLEET_HOSTED">,
 ): Promise<Response> {
-  if (!registry.canManage(principal)) return response({ error: "forbidden" }, 403);
+  if (!authorizePmRoute(principal, "pm:mcpx:admin", principal.bindingId).allowed || !registry.canManage(principal)) {
+    return response({ error: "forbidden" }, 403);
+  }
   const url = new URL(req.url);
   if (!isHostsOrPoolsAdminPath(url.pathname)) return response({ error: "not_found" }, 404);
-  if (req.method !== "GET" && req.method !== "HEAD" && !mutationAllowed(req, expectedOrigin)) {
+  if (req.method !== "GET" && req.method !== "HEAD" && !hostsMutationAllowed(req, expectedOrigin)) {
     return response({ error: "invalid_origin_or_header" }, 403);
   }
-  const doorToken = typeof env.FLEET_SECRETS_DOOR_TOKEN === "string" ? env.FLEET_SECRETS_DOOR_TOKEN.trim() : "";
-  if (!doorToken) return response({ error: "hosts_admin_unconfigured" }, 503);
+  const hostsToken = typeof env.FLEET_HOSTS_TOKEN === "string" ? env.FLEET_HOSTS_TOKEN.trim() : "";
+  if (!hostsToken) return response({ error: "hosts_admin_unconfigured" }, 503);
 
   const rawBase =
     typeof env.FLEET_HOSTED_BASE === "string" && env.FLEET_HOSTED_BASE.trim()
@@ -54,7 +96,7 @@ export async function handleHostsPoolsAdmin(
   const targetPath = url.pathname.replace(/^\/api\//, "/v1/");
   const upstreamUrl = `${rawBase}${targetPath}${url.search}`;
   const headers: Record<string, string> = {
-    authorization: `Bearer ${doorToken}`,
+    authorization: `Bearer ${hostsToken}`,
     accept: "application/json",
   };
   let body: string | undefined;
@@ -62,8 +104,10 @@ export async function handleHostsPoolsAdmin(
     body = await req.text();
     if (body) headers["content-type"] = "application/json";
   }
+  const doFetch = (u: string, init: RequestInit) =>
+    env.FLEET_HOSTED ? env.FLEET_HOSTED.fetch(u, init) : fetch(u, init);
   try {
-    const res = await fetch(upstreamUrl, { method: req.method, headers, body, redirect: "manual" });
+    const res = await doFetch(upstreamUrl, { method: req.method, headers, body, redirect: "manual" });
     if (res.status >= 300 && res.status < 400) return response({ error: "upstream_redirect" }, 502);
     const text = await res.text();
     return new Response(text, {
@@ -82,7 +126,9 @@ export async function handleEnrollDeviceAdmin(
   expectedOrigin: string,
   mcpx: McpxDeviceRpcBinding | undefined,
 ): Promise<Response> {
-  if (!registry.canManage(principal)) return response({ error: "forbidden" }, 403);
+  if (!authorizePmRoute(principal, "pm:mcpx:admin", principal.bindingId).allowed || !registry.canManage(principal)) {
+    return response({ error: "forbidden" }, 403);
+  }
   if (!mcpx) return response({ error: "mcpx_binding_unavailable" }, 503);
   const url = new URL(req.url);
 
@@ -95,10 +141,13 @@ export async function handleEnrollDeviceAdmin(
   }
 
   if (req.method === "POST") {
-    if (!mutationAllowed(req, expectedOrigin)) return response({ error: "invalid_origin_or_header" }, 403);
+    if (!hostsMutationAllowed(req, expectedOrigin)) return response({ error: "invalid_origin_or_header" }, 403);
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-    const code = typeof body?.user_code === "string" ? body.user_code.trim() : "";
-    const decision = body?.decision === "deny" ? "deny" : "approve";
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return response({ error: "invalid_body" }, 400);
+    }
+    const code = typeof body.user_code === "string" ? body.user_code.trim() : "";
+    const decision = body.decision === "deny" ? "deny" : "approve";
     if (!code) return response({ error: "user_code_required" }, 400);
     if (decision === "deny") {
       if (!mcpx.denyDeviceCode) return response({ error: "device_deny_unavailable" }, 503);
@@ -106,11 +155,60 @@ export async function handleEnrollDeviceAdmin(
       return response(res, res.ok ? 200 : res.status ?? 400);
     }
     if (!mcpx.approveDeviceCode) return response({ error: "device_approve_unavailable" }, 503);
+
+    let ttlSeconds: number | undefined;
+    if (body.ttl_seconds !== undefined) {
+      if (typeof body.ttl_seconds !== "number" || !Number.isSafeInteger(body.ttl_seconds) || body.ttl_seconds <= 0) {
+        return response({ error: "invalid_device_approval_params" }, 400);
+      }
+      ttlSeconds = body.ttl_seconds;
+    }
+
+    let scope: string | undefined;
+    if (body.scope !== undefined) {
+      if (typeof body.scope !== "string") {
+        return response({ error: "invalid_device_approval_params" }, 400);
+      }
+      const trimmed = body.scope.trim();
+      if (trimmed) scope = trimmed;
+    }
+
+    let expectedCapabilities: string[] | undefined;
+    if (body.expected_capabilities !== undefined) {
+      const sanitized = sanitizeTokenList(body.expected_capabilities, 32);
+      if (sanitized === null) {
+        return response({ error: "invalid_device_approval_params" }, 400);
+      }
+      expectedCapabilities = sanitized;
+    }
+
+    let disallowExtraCapabilities: boolean | undefined;
+    if (body.disallow_extra_capabilities !== undefined) {
+      if (typeof body.disallow_extra_capabilities !== "boolean") {
+        return response({ error: "invalid_device_approval_params" }, 400);
+      }
+      disallowExtraCapabilities = body.disallow_extra_capabilities;
+    }
+
+    let autoPools: string[] | undefined;
+    if (body.auto_pools !== undefined) {
+      const sanitized = sanitizeTokenList(body.auto_pools, 16);
+      if (sanitized === null) {
+        return response({ error: "invalid_device_approval_params" }, 400);
+      }
+      autoPools = sanitized;
+    }
+
     const res = await mcpx.approveDeviceCode({
       user_code: code,
       approved_by: `pm:${principal.accountId}`,
-      ttl_seconds: typeof body?.ttl_seconds === "number" ? body.ttl_seconds : undefined,
-      scope: typeof body?.scope === "string" ? body.scope : undefined,
+      ...(ttlSeconds !== undefined ? { ttl_seconds: ttlSeconds } : {}),
+      ...(scope !== undefined ? { scope } : {}),
+      ...(expectedCapabilities !== undefined ? { expected_capabilities: expectedCapabilities } : {}),
+      ...(disallowExtraCapabilities !== undefined
+        ? { disallow_extra_capabilities: disallowExtraCapabilities }
+        : {}),
+      ...(autoPools !== undefined ? { auto_pools: autoPools } : {}),
     });
     return response(res, res.ok ? 200 : res.status ?? 400);
   }

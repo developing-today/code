@@ -112,3 +112,459 @@ test("oracle: normalizeHostConfig validates allowAsHost, expectedCapabilities, d
   expect(normalizeHostConfig({ expectedCapabilities: ["../bad"] })).toBeNull();
   expect(normalizeHostConfig(null)).toBeNull();
 });
+
+test("oracle: P0-1 handleHostsPoolsAdmin requires FLEET_HOSTS_TOKEN (never falls back to FLEET_SECRETS_DOOR_TOKEN), prefers FLEET_HOSTED binding, and allows bodyless DELETE", async () => {
+  const { handleHostsPoolsAdmin } = await import("../src/hosts-admin.ts");
+  const origin = "https://pm.security.cab";
+  const originalFetch = globalThis.fetch;
+  let globalCalls = 0;
+  globalThis.fetch = (async () => {
+    globalCalls++;
+    return new Response(JSON.stringify({ ok: true, via: "global" }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  try {
+    // Missing FLEET_HOSTS_TOKEN must fail closed 503 even if FLEET_SECRETS_DOOR_TOKEN is present on env!
+    const envOnlyDoor = {
+      FLEET_HOSTED_BASE: "https://fleet.example.test",
+      FLEET_SECRETS_DOOR_TOKEN: "wrong-door-token",
+    } as unknown as Parameters<typeof handleHostsPoolsAdmin>[4];
+    const unconfigured = await handleHostsPoolsAdmin(
+      new Request(`${origin}/api/hosts`),
+      OWNER,
+      CAN_MANAGE,
+      origin,
+      envOnlyDoor,
+    );
+    expect(unconfigured.status).toBe(503);
+    expect(await unconfigured.json()).toEqual({ error: "hosts_admin_unconfigured" });
+    expect(globalCalls).toBe(0);
+
+    // Prefer FLEET_HOSTED Service Binding when present, sending Bearer FLEET_HOSTS_TOKEN
+    const bindingCalls: Array<{ url: string; method?: string; auth?: string | null; contentType?: string | null }> = [];
+    const fleetHostedBinding = {
+      fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const hdrs = new Headers(init?.headers);
+        bindingCalls.push({
+          url: String(input),
+          method: init?.method,
+          auth: hdrs.get("authorization"),
+          contentType: hdrs.get("content-type"),
+        });
+        return new Response(JSON.stringify({ ok: true, via: "service-binding" }), { status: 200 });
+      },
+    };
+    const env = {
+      FLEET_HOSTED_BASE: "https://fleet.example.test",
+      FLEET_HOSTS_TOKEN: "hosts-door-token-fixture",
+      FLEET_HOSTED: fleetHostedBinding,
+    };
+
+    const getRes = await handleHostsPoolsAdmin(new Request(`${origin}/api/hosts`), OWNER, CAN_MANAGE, origin, env);
+    expect(getRes.status).toBe(200);
+    expect(await getRes.json()).toEqual({ ok: true, via: "service-binding" });
+    expect(globalCalls).toBe(0);
+
+    // Bodyless DELETE succeeds with Origin + x-pm-mcpx-admin: 1 + same-origin sec-fetch-site
+    const delOk = await handleHostsPoolsAdmin(
+      new Request(`${origin}/api/pools/builders/members/amd-6`, {
+        method: "DELETE",
+        headers: { origin, "x-pm-mcpx-admin": "1", "sec-fetch-site": "same-origin" },
+      }),
+      OWNER,
+      CAN_MANAGE,
+      origin,
+      env,
+    );
+    expect(delOk.status).toBe(200);
+
+    // DELETE with non-JSON content-type is still rejected (403)
+    const delBadCt = await handleHostsPoolsAdmin(
+      new Request(`${origin}/api/pools/builders`, {
+        method: "DELETE",
+        headers: { origin, "x-pm-mcpx-admin": "1", "content-type": "text/plain" },
+      }),
+      OWNER,
+      CAN_MANAGE,
+      origin,
+      env,
+    );
+    expect(delBadCt.status).toBe(403);
+
+    // POST without application/json content-type is rejected (403)
+    const postBadCt = await handleHostsPoolsAdmin(
+      new Request(`${origin}/api/pools`, {
+        method: "POST",
+        headers: { origin, "x-pm-mcpx-admin": "1" },
+        body: "{}",
+      }),
+      OWNER,
+      CAN_MANAGE,
+      origin,
+      env,
+    );
+    expect(postBadCt.status).toBe(403);
+
+    // Cross-site sec-fetch-site is rejected (403)
+    const crossSite = await handleHostsPoolsAdmin(
+      new Request(`${origin}/api/pools/builders`, {
+        method: "DELETE",
+        headers: { origin, "x-pm-mcpx-admin": "1", "sec-fetch-site": "cross-site" },
+      }),
+      OWNER,
+      CAN_MANAGE,
+      origin,
+      env,
+    );
+    expect(crossSite.status).toBe(403);
+
+    expect(bindingCalls).toEqual([
+      { url: "https://fleet.example.test/v1/hosts", method: "GET", auth: "Bearer hosts-door-token-fixture", contentType: null },
+      {
+        url: "https://fleet.example.test/v1/pools/builders/members/amd-6",
+        method: "DELETE",
+        auth: "Bearer hosts-door-token-fixture",
+        contentType: null,
+      },
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("oracle: P0-1 handleEnrollDeviceAdmin validates and forwards all 5 device approval override fields to env.MCPX", async () => {
+  const { handleEnrollDeviceAdmin, ENROLL_DEVICE_API_PATH } = await import("../src/hosts-admin.ts");
+  const origin = "https://pm.security.cab";
+  const forwarded: unknown[] = [];
+  const mcpx = {
+    async approveDeviceCode(input: unknown) {
+      forwarded.push(input);
+      return { ok: true, status: 200, user_code: "ABCD-EFGH", agent_id: "agent-1" };
+    },
+  };
+
+  const okRes = await handleEnrollDeviceAdmin(
+    new Request(`${origin}${ENROLL_DEVICE_API_PATH}`, {
+      method: "POST",
+      headers: { origin, "x-pm-mcpx-admin": "1", "content-type": "application/json", "sec-fetch-site": "same-origin" },
+      body: JSON.stringify({
+        user_code: "ABCD-EFGH",
+        decision: "approve",
+        scope: "mcpx hosts:read hosts:write",
+        ttl_seconds: 86400,
+        expected_capabilities: ["shell", "opencode", "shell"],
+        disallow_extra_capabilities: true,
+        auto_pools: ["builders"],
+      }),
+    }),
+    OWNER,
+    CAN_MANAGE,
+    origin,
+    mcpx,
+  );
+  expect(okRes.status).toBe(200);
+  expect(forwarded).toEqual([
+    {
+      user_code: "ABCD-EFGH",
+      approved_by: `pm:${OWNER.accountId}`,
+      ttl_seconds: 86400,
+      scope: "mcpx hosts:read hosts:write",
+      expected_capabilities: ["shell", "opencode"],
+      disallow_extra_capabilities: true,
+      auto_pools: ["builders"],
+    },
+  ]);
+
+  // Invalid override payloads fail closed with 400 before invoking RPC
+  for (const badPayload of [
+    { user_code: "ABCD-EFGH", ttl_seconds: -5 },
+    { user_code: "ABCD-EFGH", expected_capabilities: ["../bad"] },
+    { user_code: "ABCD-EFGH", disallow_extra_capabilities: "yes" },
+    { user_code: "ABCD-EFGH", auto_pools: ["bad pool"] },
+  ]) {
+    const badRes = await handleEnrollDeviceAdmin(
+      new Request(`${origin}${ENROLL_DEVICE_API_PATH}`, {
+        method: "POST",
+        headers: { origin, "x-pm-mcpx-admin": "1", "content-type": "application/json" },
+        body: JSON.stringify(badPayload),
+      }),
+      OWNER,
+      CAN_MANAGE,
+      origin,
+      mcpx,
+    );
+    expect(badRes.status).toBe(400);
+  }
+  expect(forwarded).toHaveLength(1);
+});
+
+test("oracle: P0-2 mintManagedClientFromShortlink compiles valid catalog policy passing McpxManagedAuthority exchange/discover/authorize and writes exactly 1 created audit row with or without SQLite triggers", async () => {
+  const { Database } = await import("bun:sqlite");
+  const { mintManagedClientFromShortlink } = await import("../src/mcpx-host-config.ts");
+  const { MCPX_ADMIN_CATALOG } = await import("../src/mcpx-client-configuration.ts");
+  const { compileMcpxPolicy } = await import("../src/mcpx-client-policy.ts");
+  const { MCPX_RESOURCE, McpxClientRegistry } = await import("../src/mcpx-client-registry.ts");
+  const { McpxManagedAuthority } = await import("../src/mcpx-managed-authority.ts");
+  type D1 = import("../src/browser-oauth-storage.ts").BrowserOAuthD1Database;
+
+  const clientMigration = await Bun.file(new URL("../migrations/0002_mcpx_clients.sql", import.meta.url)).text();
+  const tokenMigration = await Bun.file(new URL("../migrations/0003_mcpx_access_tokens.sql", import.meta.url)).text();
+
+  const makeAdapter = (db: InstanceType<typeof Database>): D1 =>
+    ({
+      prepare(sql: string) {
+        return {
+          bind(...values: (string | number | null)[]) {
+            return {
+              async all<T>() {
+                return { success: true, results: db.query(sql).all(...values) as T[] };
+              },
+            };
+          },
+        };
+      },
+    }) as unknown as D1;
+
+  // 1. Trigger-backed schema (production D1 `0002_mcpx_clients.sql` + `0003_mcpx_access_tokens.sql`)
+  const now = 1_800_000_000;
+  const triggerDb = new Database(":memory:");
+  triggerDb.exec(clientMigration);
+  triggerDb.exec(tokenMigration);
+  const triggerAdapter = makeAdapter(triggerDb);
+
+  const minted = await mintManagedClientFromShortlink(
+    triggerAdapter,
+    {
+      ownerAccount: OWNER.accountId,
+      ownerBinding: OWNER.bindingId,
+      kind: "host",
+      label: "GPU\x00 Box\n01",
+      scopes: ["mcpx", "hosts:read", "unknown:scope"],
+      expectedCapabilities: ["shell", "opencode"],
+      disallowExtraCapabilities: true,
+      autoPools: ["gpu-pool"],
+      expiresAt: now + 86400,
+    },
+    now,
+  );
+  expect(minted.clientId).toMatch(/^mcpx_[0-9a-f]{32}$/);
+  expect(minted.clientSecret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(minted.hostConfig).toEqual({
+    allowAsHost: true,
+    expectedCapabilities: ["shell", "opencode"],
+    disallowExtraCapabilities: true,
+    autoPools: ["gpu-pool"],
+  });
+
+  // Stored policy MUST compile cleanly against MCPX_ADMIN_CATALOG and sanitize control chars
+  const storedRow = triggerDb
+    .query("SELECT policy_json FROM pm_mcpx_client WHERE client_id = ?")
+    .get(minted.clientId) as { policy_json: string };
+  const parsedPolicy = JSON.parse(storedRow.policy_json);
+  expect(parsedPolicy.name).toBe("GPU Box01");
+  const compiled = compileMcpxPolicy(parsedPolicy, MCPX_ADMIN_CATALOG);
+  expect(compiled).not.toBeNull();
+  expect(compiled!.scopes.has("mcpx")).toBe(true);
+  expect(compiled!.scopes.has("hosts:read")).toBe(true);
+  expect(compiled!.scopes.has("unknown:scope")).toBe(false);
+
+  // Exactly 1 'created' audit row despite SQLite trigger + idempotent INSERT
+  const triggerAudits = triggerDb
+    .query("SELECT kind, revision FROM pm_mcpx_client_audit WHERE client_id = ?")
+    .all(minted.clientId);
+  expect(triggerAudits).toEqual([{ kind: "created", revision: 1 }]);
+
+  // End-to-end McpxManagedAuthority exchange -> discover -> authorize MUST succeed!
+  const registry = new McpxClientRegistry(
+    triggerAdapter,
+    {
+      accountId: OWNER.accountId,
+      bindingId: OWNER.bindingId,
+      issuer: OWNER.issuer!,
+      providerSub: OWNER.providerSub,
+    },
+    MCPX_ADMIN_CATALOG,
+    () => now,
+  );
+  const authority = new McpxManagedAuthority(triggerAdapter, registry, MCPX_ADMIN_CATALOG, () => now);
+  const exchanged = await authority.exchange(minted.clientId, minted.clientSecret, MCPX_RESOURCE);
+  expect(exchanged.ok).toBe(true);
+  if (!exchanged.ok) throw new Error("expected exchange to succeed");
+
+  const discovered = await authority.discover(exchanged.accessToken, MCPX_RESOURCE);
+  expect(discovered.ok).toBe(true);
+  if (!discovered.ok) throw new Error("expected discover to succeed");
+  expect(discovered.aliases).toContain("host.list");
+  expect(discovered.aliases).toContain("mcpx.bridge");
+
+  const authorized = await authority.authorize(exchanged.accessToken, MCPX_RESOURCE, "host.list", {});
+  expect(authorized.ok).toBe(true);
+  if (!authorized.ok) throw new Error("expected authorize to succeed");
+  expect(authorized.tool).toBe("host.list");
+
+  // Empty/unrecognized scopes fall back to ["mcpx"] + mcpx.bridge
+  const fallbackMinted = await mintManagedClientFromShortlink(
+    triggerAdapter,
+    {
+      ownerAccount: OWNER.accountId,
+      ownerBinding: OWNER.bindingId,
+      kind: "client",
+      label: "\x07\n",
+      scopes: ["nonexistent:scope"],
+      expectedCapabilities: [],
+      disallowExtraCapabilities: false,
+      autoPools: [],
+      expiresAt: now + 86400,
+    },
+    now,
+  );
+  const fbExchanged = await authority.exchange(fallbackMinted.clientId, fallbackMinted.clientSecret, MCPX_RESOURCE);
+  expect(fbExchanged.ok).toBe(true);
+  if (!fbExchanged.ok) throw new Error("expected fallback exchange to succeed");
+  expect(fbExchanged.scopes).toEqual(["mcpx"]);
+  const fbAuthz = await authority.authorize(fbExchanged.accessToken, MCPX_RESOURCE, "mcpx.bridge", { ns: "default" });
+  expect(fbAuthz.ok).toBe(true);
+
+  // 2. Triggerless schema: still produces exactly 1 'created' audit row
+  const triggerlessDb = new Database(":memory:");
+  triggerlessDb.exec(`
+    CREATE TABLE pm_mcpx_client (
+      client_id TEXT PRIMARY KEY NOT NULL,
+      owner_account TEXT NOT NULL,
+      owner_binding TEXT NOT NULL,
+      policy_json TEXT NOT NULL,
+      secret_digest TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      changed_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      revoked_at INTEGER
+    );
+    CREATE TABLE pm_mcpx_client_audit (
+      seq INTEGER PRIMARY KEY,
+      client_id TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      alias TEXT,
+      outcome TEXT
+    );
+  `);
+  const triggerlessMinted = await mintManagedClientFromShortlink(
+    makeAdapter(triggerlessDb),
+    {
+      ownerAccount: OWNER.accountId,
+      ownerBinding: OWNER.bindingId,
+      kind: "client",
+      label: "Triggerless Client",
+      scopes: ["mcpx"],
+      expectedCapabilities: [],
+      disallowExtraCapabilities: false,
+      autoPools: [],
+      expiresAt: now + 86400,
+    },
+    now,
+  );
+  expect(
+    triggerlessDb.query("SELECT kind, revision FROM pm_mcpx_client_audit WHERE client_id = ?").all(triggerlessMinted.clientId),
+  ).toEqual([{ kind: "created", revision: 1 }]);
+
+  // Missing audit table fails closed and rolls back the client row!
+  triggerlessDb.exec("DROP TABLE pm_mcpx_client_audit");
+  await expect(
+    mintManagedClientFromShortlink(
+      makeAdapter(triggerlessDb),
+      {
+        ownerAccount: OWNER.accountId,
+        ownerBinding: OWNER.bindingId,
+        kind: "client",
+        label: "Unaudited Client",
+        scopes: ["mcpx"],
+        expectedCapabilities: [],
+        disallowExtraCapabilities: false,
+        autoPools: [],
+        expiresAt: now + 86400,
+      },
+      now,
+    ),
+  ).rejects.toThrow();
+  expect(triggerlessDb.query("SELECT client_id FROM pm_mcpx_client").all()).toHaveLength(1);
+});
+
+test("oracle: P1-1 & P0-1 handleEnrollLinksAdmin returns ISO qrMatrix on create/list and accepts bodyless DELETE", async () => {
+  const { Database } = await import("bun:sqlite");
+  const { handleEnrollLinksAdmin, ENROLL_LINKS_API_PATH } = await import("../src/enroll-links.ts");
+  type D1 = import("../src/browser-oauth-storage.ts").BrowserOAuthD1Database;
+  const origin = "https://pm.security.cab";
+
+  const db = new Database(":memory:");
+  const adapter = {
+    prepare(sql: string) {
+      return {
+        bind(...values: (string | number | null)[]) {
+          return {
+            async all<T>() {
+              return { success: true, results: db.query(sql).all(...values) as T[] };
+            },
+          };
+        },
+      };
+    },
+  } as unknown as D1;
+
+  const createRes = await handleEnrollLinksAdmin(
+    new Request(`${origin}${ENROLL_LINKS_API_PATH}`, {
+      method: "POST",
+      headers: { origin, "x-pm-mcpx-admin": "1", "content-type": "application/json", "sec-fetch-site": "same-origin" },
+      body: JSON.stringify({ slug: "qr-box-1", kind: "host", label: "QR Box" }),
+    }),
+    OWNER,
+    CAN_MANAGE,
+    adapter,
+    origin,
+  );
+  expect(createRes.status).toBe(201);
+  const createdBody = (await createRes.json()) as { link: { slug: string; qrMatrix: { size: number; modules: boolean[][] } } };
+  expect(createdBody.link.slug).toBe("qr-box-1");
+  expect(createdBody.link.qrMatrix.size).toBeGreaterThanOrEqual(21);
+  expect(createdBody.link.qrMatrix.modules.length).toBe(createdBody.link.qrMatrix.size);
+
+  const listRes = await handleEnrollLinksAdmin(
+    new Request(`${origin}${ENROLL_LINKS_API_PATH}`),
+    OWNER,
+    CAN_MANAGE,
+    adapter,
+    origin,
+  );
+  expect(listRes.status).toBe(200);
+  const listed = (await listRes.json()) as { links: Array<{ qrMatrix: { size: number; modules: boolean[][] } }> };
+  expect(listed.links).toHaveLength(1);
+  expect(listed.links[0]!.qrMatrix).toEqual(createdBody.link.qrMatrix);
+
+  // Bodyless DELETE succeeds with valid Origin + x-pm-mcpx-admin: 1 + same-origin sec-fetch-site
+  const delOk = await handleEnrollLinksAdmin(
+    new Request(`${origin}${ENROLL_LINKS_API_PATH}/qr-box-1`, {
+      method: "DELETE",
+      headers: { origin, "x-pm-mcpx-admin": "1", "sec-fetch-site": "same-origin" },
+    }),
+    OWNER,
+    CAN_MANAGE,
+    adapter,
+    origin,
+  );
+  expect(delOk.status).toBe(200);
+  expect(await delOk.json()).toEqual({ ok: true, revoked: "qr-box-1" });
+
+  // DELETE with non-JSON content-type is still rejected (403)
+  const delBadCt = await handleEnrollLinksAdmin(
+    new Request(`${origin}${ENROLL_LINKS_API_PATH}/qr-box-1`, {
+      method: "DELETE",
+      headers: { origin, "x-pm-mcpx-admin": "1", "content-type": "text/plain" },
+    }),
+    OWNER,
+    CAN_MANAGE,
+    adapter,
+    origin,
+  );
+  expect(delBadCt.status).toBe(403);
+});
