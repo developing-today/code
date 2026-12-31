@@ -52,7 +52,7 @@ This crate is the authority for which u32 means what.
   loaded back on open (#10070 item 1). It vets each write with the
   in-memory store's rules first, so refusals match, and assumes it
   is the single writer to its database.
-- `tests/` — twenty-nine integration test suites covering acceptance,
+- `tests/` — thirty integration test suites covering acceptance,
   contract, oracle, regression/scale, offline-replay guard, and Postgres
   verification:
   - Acceptance suites: `tests/acceptance.rs` (slice F1, #2317),
@@ -77,8 +77,9 @@ This crate is the authority for which u32 means what.
     `tests/currency_cloud_scale_0257z.rs`,
     `tests/currency_registry_0615z.rs`,
     `tests/currency_registry_core_1216z.rs`,
-    `tests/currency_standards_1501z.rs`, and
-    `tests/currency_standards_1723z.rs`.
+    `tests/currency_standards_1501z.rs`,
+    `tests/currency_standards_1723z.rs`, and
+    `tests/factory_grants_standards_2210z.rs`.
   - Offline-replay guard suites: `tests/offline_replay_grants_guards.rs`
     and `tests/store_offline_replay.rs`.
 
