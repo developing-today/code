@@ -205,9 +205,10 @@ proptest! {
         prop_assert_eq!(obj.get("content_id").and_then(Value::as_str), Some(signal.content_id.as_str()));
         prop_assert_eq!(obj.get("locator").and_then(Value::as_str), Some(signal.locator.as_str()));
         prop_assert_eq!(obj.get("cause").and_then(Value::as_str), Some(signal.cause.as_str()));
+        let epoch_text = signal.epoch.to_text();
         prop_assert_eq!(
             obj.get("epoch").and_then(Value::as_str),
-            Some(signal.epoch.to_text().as_str())
+            Some(epoch_text.as_str())
         );
 
         let key = signal.outbox_key();
@@ -247,10 +248,11 @@ proptest! {
         // Update with matching before succeeds; mismatched before fails.
         let mut updated_a = row_a.clone();
         updated_a.observed_at = new_observed_at;
-        prop_assert!(view.apply(&[RowChange::Updated {
+        let update = RowChange::Updated {
             before: Box::new(row_a.clone()),
             after: Box::new(updated_a.clone()),
-        }]));
+        };
+        prop_assert!(view.apply(&[update]));
         prop_assert_eq!(view.rows(), vec![updated_a.clone()]);
 
         if row_a != updated_a {
