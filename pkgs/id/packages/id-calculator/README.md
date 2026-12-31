@@ -39,6 +39,13 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-calculator/package.
 
 The [test manifest](tests/package.roc) imports [`package.roc`](package.roc) under the `calc` alias and runs [`tests/Consumer.roc`](tests/Consumer.roc) (15 `expect` assertions), complementing 66 inline `expect` assertions across `Arithmetic.roc` (20), `Input.roc` (19), `Presentation.roc` (7), `Fields.roc` (5), and `TextEntry.roc` (15) (81 total).
 
+## Host ABI & Platform Contract
+
+[`package.roc`](package.roc) declares `package [Arithmetic, Input, Presentation, Fields, TextEntry] {}` with zero host dependencies and zero runtime capability requirements (`purity = "pure"`, `permissions = []`). Downstream apps embedding `id-calculator` inherit no extra host surface or capability grants under [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), or the [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governance contract.
+
 ## Scheduled CI & Fleet Registry
 
-Tracked in [`../../../../doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) and checked by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml).
+Recurring `pkgs/id` verification schedules are tracked in the repository [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).

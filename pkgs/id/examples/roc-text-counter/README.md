@@ -34,7 +34,10 @@ with `--target=wasm32 --wasm-memory=8454144`, shrinks the output with
 for Wasmtime trap traces, targeting `<= 1 MiB`), and validates the import-free
 module with `wasm-tools validate`. The resulting module exports all 16
 [Plaza ABI v1](../roc-world/ABI.md) `plaza_*` symbols (including
-`plaza_compiler_dialect_version` and `plaza_state_codec_version`) plus `memory`.
+`plaza_compiler_dialect_version` and `plaza_state_codec_version`) plus `memory`;
+[`main.roc`](main.roc) declares `wants = |_model| "{}"` (requesting no host
+capabilities) per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+and [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol).
 
 ## Run a hosted world
 
@@ -76,3 +79,18 @@ message-size limits. A trap fails closed: that world program is marked
 unhealthy and must be reinstalled. A non-ephemeral world keeps its installed
 module and journal under `.id-worlds/lobby/`, so state survives restarts by
 deterministic replay.
+
+## Platform Boundary & Scheduled CI
+
+- **Sibling platform boundary**: Targets the 16-export Wasm32
+  [Plaza ABI v1](../roc-world/ABI.md) (`plaza_*` + `memory` via
+  [`../roc-world/platform.roc`](../roc-world/platform.roc)), distinct from
+  the 14-export browser contract in
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (`web_*`) and the
+  3-callback native `x64musl` stdio platform in
+  [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).
+- **Scheduled CI coverage**: Tracked in the
+  [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and run
+  via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+  (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with
+  `5`–`60` minute per-job timeouts).

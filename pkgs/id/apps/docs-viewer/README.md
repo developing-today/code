@@ -59,7 +59,7 @@ Declared in `app.toml` (`id = "docs-viewer"`, `name = "Docs Viewer"`, `version =
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/docs-viewer-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:119`; 15 inline `expect` checks in `core/App.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:119`; 16 inline `expect` checks in `core/App.roc`)
 
 ## Checks
 

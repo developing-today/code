@@ -33,11 +33,11 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app eight-queens
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`, `game/Game.roc:29-39`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`Game.program`, `game/Game.roc:29-39`) targeting the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports plus `memory`, including `plaza_abi_version() -> 1` and paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`, `game/Game.roc:29-39`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`Game.program`, `game/Game.roc:29-39`) targeting the Web Wasm ABI v1 (14 `web_*` exports plus `memory`, with `web_abi_version() -> 1`, 12 required and 2 optional diagnostic exports) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)
   (`wasm_bundle = "web/eight-queens-web.wasm"`).
 - **Stdio (`stdio/main.roc:12`)**: wraps `Game.program` (`game/Game.roc:29-39`) via
@@ -50,12 +50,12 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app eight-queens
   (zero runtime host subscriptions or capability requests per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
   [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
-  matching `app.toml:22-23` (`purity = "pure"`, `permissions = []`; 27 inline `expect` checks in `game/Game.roc`).
+  matching [`app.toml`](app.toml) (`app.toml:22-23`: `purity = "pure"`, `permissions = []`; 27 inline `expect` checks in `game/Game.roc`).
 
 ## Fleet Schedule & CI References
 
 Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
 
-- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
-- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
-- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences (manifest census via [`roc_app_census.py`](../../scripts/roc_app_census.py); flat `r3` patch-series handoff follows the [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)).
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC) plus manual `workflow_dispatch`.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC) plus manual `workflow_dispatch`.

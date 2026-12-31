@@ -52,7 +52,7 @@ seed 0) — including legacy challenge runs of up to nine taps.
 
 ## Manifest and capabilities
 
-In `app.toml`, `metronome-tap-tempo` (`name = "Metronome & Tap Tempo"`, `version = "0.1.0"`, `[program]` `kind = "roc-world"`, `source = "program/"`)
+In [`app.toml`](app.toml), `metronome-tap-tempo` (`name = "Metronome & Tap Tempo"`, `version = "0.1.0"`, `[program]` `kind = "roc-world"`, `source = "program/"`)
 declares `primary_genre = "calculator"`,
 `genres = ["calculator", "everyday-tool"]`, `route = "/metronome-tap-tempo"`
 (`mode = "adapter"`), `supported = ["roc-world", "roc-web-wasm", "roc-stdio",
@@ -67,11 +67,13 @@ From the repository root (remote CI is the supported verification path;
 `core/App.roc` contains 91 `expect` checks):
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/metronome-tap-tempo/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/core/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/stdio/main.roc
-python3 pkgs/id/scripts/roc_app_census.py --check --app metronome-tap-tempo
+nix develop ./pkgs/id --command roc test pkgs/id/apps/metronome-tap-tempo/core/main.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app metronome-tap-tempo
 nix develop ./pkgs/id --command bash pkgs/id/apps/metronome-tap-tempo/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/metronome-tap-tempo/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/metronome-tap-tempo/stdio/build.sh
@@ -83,7 +85,7 @@ The build scripts emit `program/metronome-tap-tempo.wasm`,
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (Wasm32 8-callback Plaza guest ABI v1: `plaza_*`, `plaza_abi_version() -> 1`, compiled to `program/metronome-tap-tempo.wasm`), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser Web Wasm ABI v1: `web_*`), and [roc-stdio/README.md](../../examples/roc-stdio/README.md) (stdio host adapter driven by [stdio_host.zig](../../examples/roc-stdio/host/src/stdio_host.zig)).
+- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (Wasm32 8-callback Plaza guest ABI v1: 16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, plus paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`, compiled to `program/metronome-tap-tempo.wasm`), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser Web Wasm ABI v1: 14 `web_*` exports + `memory`, `web_abi_version() -> 1`, 12 required + 2 optional diagnostic exports), and [roc-stdio/README.md](../../examples/roc-stdio/README.md) (stdio host adapter driven by [stdio_host.zig](../../examples/roc-stdio/host/src/stdio_host.zig)).
 - **Capabilities (`wants`) protocol**: [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) and [roc-world/ABI.md#capability-protocol](../../examples/roc-world/ABI.md#capability-protocol) — `wants` in [core/App.roc](core/App.roc) (`core/App.roc:127-128`, `wants = |_model| "{}"`, wrapped via `Panel.keep_status`) returns `"{}"` unconditionally, matching `purity = "pure"` and `permissions = []` in [app.toml](app.toml) (`app.toml:22-23`).
 - **Platform bindings**:
   - [program/main.roc](program/main.roc) — binds `App.program` (`core/App.roc:10-20`) to [roc-world/platform.roc](../../examples/roc-world/platform.roc).
@@ -94,4 +96,4 @@ The build scripts emit `program/metronome-tap-tempo.wasm`,
 
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `07:17 UTC` via `17 7 * * *`, plus `workflow_dispatch`, invoking [`roc_app_census.py`](../../scripts/roc_app_census.py)), and follows [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).

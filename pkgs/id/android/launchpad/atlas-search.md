@@ -28,3 +28,14 @@ offers a retry. Enabling the reader does not provision the server or
 retire credentials in older builds. Before real-user rollout, retire any
 previous app-scoped door credential and keep its replacement on the
 Launchpad server. The old APK build-secret instructions no longer apply.
+## Implemented constants & build wiring
+
+Verified against the Android Launchpad sources and release script:
+
+- **HTTP client bounds ([`AtlasSearch.java`](src/main/java/today/developing/id/launchpad/AtlasSearch.java)):** Targets `PATH = "/try/store/api/atlas"` with `Accept: application/vnd.launchpad.atlas+json`, `MAX_RESPONSE_BYTES = 262144` (256 KiB), `CONNECT_TIMEOUT_MS = 5000` (5 s), `READ_TIMEOUT_MS = 30000` (30 s), and `PER_SOURCE = 8`. Surface messaging lives in [`AtlasSearchScreen.java`](src/main/java/today/developing/id/launchpad/AtlasSearchScreen.java) and [`AtlasSearchActivity.java`](src/main/java/today/developing/id/launchpad/AtlasSearchActivity.java).
+- **Release script guard ([`build-release.sh`](build-release.sh)):** Explicitly unsets `LAUNCHPAD_ATLAS_DOOR_TOKEN`, `LAUNCHPAD_ATLAS_DOOR_URL`, `ORG_GRADLE_PROJECT_launchpadAtlasDoorToken`, and `ORG_GRADLE_PROJECT_launchpadAtlasDoorUrl`, then invokes Gradle `8.11.1` with `-PlaunchpadUnsignedInputs=true "-PlaunchpadAtlasSearchEnabled=$atlas_search_enabled"` across `:launchpad:verifyPrivateOfflineModules`, `:launchpad:testReleaseUnitTest`, and `:launchpad:testDebugUnitTest`.
+- **Gradle build config ([`build.gradle.kts`](build.gradle.kts)):** Exposes `BuildConfig.ATLAS_SEARCH_ENABLED` (`boolean`); the legacy compatibility fallback activates only when `launchpadAtlasSearchEnabled` is omitted and both `launchpadAtlasDoorUrl` and `launchpadAtlasDoorToken` are non-empty.
+
+## Nightly Android verification
+
+Atlas search unit suites (`AtlasSearch*Test`, `AtlasSearchScreen*Test`, `AtlasSearchSessionTest`) run nightly via [`.github/workflows/id-launchpad-android-tests.yml`](../../../../.github/workflows/id-launchpad-android-tests.yml) (daily at `07:29 UTC` / `cron: "29 7 * * *"` and manual `workflow_dispatch`, `30 min` timeout, no `pull_request` trigger per [`.github/ci-policy.md`](../../../../.github/ci-policy.md)), indexed under Surface 4 of [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md).

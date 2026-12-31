@@ -58,7 +58,7 @@ Declared in [`app.toml`](app.toml) and audited against [`game/Game.roc`](game/Ga
 - **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/delta-works"`)
 - **Host ABI bindings:** [`program/main.roc`](program/main.roc) ([`roc-world/platform.roc`](../../examples/roc-world/platform.roc), [`roc-world/ABI.md`](../../examples/roc-world/ABI.md)) and [`web/main.roc`](web/main.roc) ([`roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), bundle `web/delta-works-web.wasm`) export the 8-field `Game.program` record (`game/Game.roc:27-37`); [`stdio/main.roc`](stdio/main.roc) ([`roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), driven by [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) exports `Inspect.stdio(Game.program)` via [`id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc).
 - **Supported platforms & surface:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; `default_surface = "text"`, `line_mode = true`.
-- **Wants, purity & tests:** [`game/Game.roc`](game/Game.roc) lines 421-422 implement `wants = |_m| "{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol), matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (`app.toml:22-23`; 37 inline `expect` checks).
+- **Wants, purity & tests:** [`game/Game.roc`](game/Game.roc) lines 421-422 implement `wants = |_m| "{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (`app.toml:22-23`; 35 inline `expect` checks).
 
 ## Checks
 
@@ -69,4 +69,5 @@ nix develop ./pkgs/id --command roc test pkgs/id/apps/delta-works/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/delta-works/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/delta-works/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/delta-works/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app delta-works
 ```

@@ -57,5 +57,15 @@ termination and reauthorize that historical list before recording it.
 
 - **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../../../../../doc/fleet-schedule-registry.md)
 - **Scheduled `pkgs/id` workflows:**
-  - [`id-roc-game.yml`](../../../../../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
-  - [`id-check.yml`](../../../../../../../../.github/workflows/id-check.yml) (`41 8 * * *`)
+  - [`id-roc-game.yml`](../../../../../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`, per-job timeouts `5`–`180` min)
+  - [`id-check.yml`](../../../../../../../../.github/workflows/id-check.yml) (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`, per-job timeouts `5`–`60` min)
+- **Patch-series exchange contract:** [`doc/living/patch-series-exchange.md`](../../../../../../../../doc/living/patch-series-exchange.md)
+
+## Host ABI & Platform Contract
+
+Graph presence sessions hosted by `id-web` run alongside Roc guest worlds and browser apps executing against three living host ABI contracts:
+
+- **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](../../../../../../examples/roc-world/ABI.md), [`host.zig`](../../../../../../examples/roc-world/host/src/host.zig), and [`sandbox.rs`](../../../../../../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../../../../../../examples/roc-web-wasm/ABI.md) and [`host.zig`](../../../../../../examples/roc-web-wasm/host/src/host.zig).
+- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../../../../../../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../../../../../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../../../../../examples/roc-world/ABI.md#capability-protocol).

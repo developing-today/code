@@ -46,8 +46,23 @@ Declared in `pkgs/id/apps/sonar-hunt/app.toml` and verified against `game/Game.r
 `game/Game.roc` includes inline `expect` tests, and `test-web.mjs` provides the browser adapter smoke test. Note: if `test-web.mjs` contains a JS port of game logic (rather than only driving the wasm adapter), it will diverge from the behavior above and needs a follow-up sync — it was not edited in this pass. Build and test commands (from repository root):
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/sonar-hunt/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/sonar-hunt/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/sonar-hunt/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/sonar-hunt/stdio/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/sonar-hunt/web/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/sonar-hunt/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/sonar-hunt/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/sonar-hunt/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/sonar-hunt/stdio/build.sh
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app sonar-hunt
 ```
+
+## Manifest Drift & Census Verification
+
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) and platform entrypoints confirms zero manifest/source drift:
+
+- **Identity & routing:** `id = "sonar-hunt"`, `name = "Sonar Hunt"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/sonar-hunt"`.
+- **Platforms & purity:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sonar-hunt-web.wasm"`, `purity = "impure"`, `permissions = ["players"]`.
+- **Source anchors:** `Game.program` (`game/Game.roc:76-86`), `wants` emitting `subscribe: ["players"]` (or `[]` when `m.local_only`, `1454-1460`), `layout` (`1606-1607`), `records` (`1674-1675`), `snapshot` (`1767-1768`), `restore` (`1934-1935`), and `50` inline `expect` checks.
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app sonar-hunt` alongside the `roc check` and `roc test` commands above.

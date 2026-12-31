@@ -435,7 +435,23 @@ function sendCommands(list) {
 const drawClub = game?.family ? clubBoard(id,sendKeys) : null;
 const drawTiles = game && makeTiles(sendKeys);
 let illustrated = true, guided = true;
-const pad = game || commandPad(id);
+const dockyardActions = new Map([["solo", "Solo"], ["launch", "Launch"], ["next", "Next"]]);
+const orchardActions = {
+  a:"left", w:"up", s:"down", d:"right", x:"pane-x", z:"pane-z", p:"pair", h:"hint",
+};
+const pad = id === "glass-orchard" ? {
+  ...game,
+  hint: "Move the cursor with arrows or WASD. Place a pane with X or Z. Each hint raises the grade bar by 2. Concede forfeits the match.",
+  keys: [...game.keys.slice(0,4), ["x","Place →"], ["z","Place ↓"], ["p","Pair"], ["cpu","CPU"],
+    ["h","Hint"], ["concede","Concede"], ["next","Next"]],
+} : id === "dockyard-dash" ? {
+  ...game,
+  hint: "Solo races the CPU. Launch starts two-player. A uses WASD and X, B uses IJKL and M.",
+  keys: [...game.keys, ...dockyardActions],
+} : id === "wildfire-spread" ? {
+  ...game,
+  keys: [...game.keys, ["h","Hint −50"], ["help","Help"], ["next","Next"]],
+} : game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
 let app, catalog, meta, scorebook, cpuTimer, table, checklistLocalization, playerAudio, rhythmView, gridCanvas, touch;
 let player = 1;
@@ -1301,11 +1317,96 @@ keyPad.addEventListener("touchstart", event => {
   if (event.cancelable && event.target.closest("button[data-held]")) event.preventDefault();
 }, {passive:false});
 
+// Read allowances from the guest so paid reveals survive reload and undo.
+function syncFleetControls(view) {
+  const state = app.records();
+  const finished = state.app_result.outcome !== "in_progress";
+  const advisor = view.includes("FLEET FIVE - TACTICAL INTEL");
+  const remaining = { t: state.tacks_left, s: state.scouts_left, u: state.undos_left };
+  for (const [key, label] of game.keys) {
+    const button = keyPad.querySelector(`[data-key="${key}"]`);
+    if (!button) continue;
+    if (key === "i") {
+      button.textContent = advisor ? "Close hint" : finished ? "Hint (free)" : `Hint (${state.hints_left})`;
+      button.disabled = !advisor && !finished && !state.hints_left;
+    } else if (key === "h" || key === "l") {
+      button.textContent = view.includes("FLEET FIVE - " + label.toUpperCase()) ? "Close " + label.toLowerCase() : label;
+    } else if (key !== "m" && key !== "next") {
+      if (key in remaining) button.textContent = `${label} (${remaining[key]})`;
+      button.disabled = finished || remaining[key] === 0 || (key === "b" && !state.cargo);
+    }
+  }
+}
+
+// Read the active seat's allowance from Roc, including after a restore.
+function syncDominoHint(view) {
+  const button = keyPad.querySelector('[data-key="hint"]');
+  if (!button) return;
+  const seat = /Hints left for ([A-D]): (\d+)/.exec(view);
+  button.disabled = !seat || seat[2] === "0" || !view.includes("[hint]");
+  button.textContent = seat ? `Hint −2 (${seat[2]})` : "Hint −2";
+  button.setAttribute("aria-label", seat
+    ? `Hint, costs 2 points, ${seat[2]} left for ${seat[1]}`
+    : "Hint, costs 2 points, unavailable");
+}
+
 // Window Tax advertises V only while its accepted input path is empty.
 // Use the guest hint so rejected moves and restored games agree with keyboard input.
 function syncWindowTaxLevel(view) {
   const level = keyPad.querySelector('[data-key="v"]');
   if (level) level.disabled = !view.includes("V level before play");
+}
+
+function syncOrchardControls(view) {
+  const available = new Set(view.match(/^Buttons: (.+)$/m)?.[1].split(" | "));
+  for (const button of keyPad.querySelectorAll("button[data-key]")) {
+    const key = button.dataset.key;
+    button.hidden = !available.has(orchardActions[key] ?? key);
+    if (key === "x") button.textContent = view.includes("x down-right") ? "Place ↘" : "Place →";
+    if (key === "z") button.textContent = view.includes("z down-left") ? "Place ↙" : "Place ↓";
+  }
+}
+
+function syncWildfireControls(view) {
+  const row = view.match(/^Buttons: (.*)$/m)?.[1] ?? "";
+  for (const [key,label] of pad.keys) {
+    const button = keyPad.querySelector(`[data-key="${key}"]`);
+    if (button) button.hidden = !row.includes(`[${key === "h" ? "Hint" : label}]`);
+  }
+}
+
+function syncDockyardControls(view) {
+  // Follow the guest after a reset, rematch or restored race.
+  const row = view.split("\n").find(line => line.includes("Buttons:")) ?? "";
+  const choosing = row.includes("[solo]");
+  const twoPlayers = row.includes("[b-left]");
+  for (const button of keyPad.querySelectorAll("button[data-key]")) {
+    const key = button.dataset.key;
+    if (key === "reset") continue;
+    button.hidden = dockyardActions.has(key) ? !row.includes(`[${key}]`)
+      : choosing || (!twoPlayers && "ijklm".includes(key));
+  }
+}
+
+const castleActions = {
+  hint:"Hint −50", tick:"Tick", pause:"Pause", resume:"Resume", undo:"Undo",
+  solo:"Solo", classic:"Classic", clockwork:"Clockwork", master:"Master",
+};
+
+// The guest lists available commands on each paint, including spent limits.
+function syncCastleControls(view) {
+  const rows = view.split("\n").filter(line => line.includes("Buttons:")).join("");
+  const solo = view.includes("BLUE: CPU");
+  for (const button of keyPad.querySelectorAll("button[data-key]")) {
+    const key = button.dataset.key;
+    if (key === "reset") continue;
+    if (key.length === 1) {
+      button.hidden = !rows.includes("[left]") || (solo && "jklmi".includes(key));
+    } else {
+      button.hidden = !rows.includes(`[${key}]`);
+      if (key === "solo") button.textContent = solo ? "Two players" : "Solo";
+    }
+  }
 }
 
 // Re-parse the actions the game declares in its own text on every paint
@@ -1341,6 +1442,18 @@ function canRepeatInput() {
     !playControlsHidden(document.body) && document.body.dataset.state === "ready";
 }
 
+function syncDriftControls() {
+  $("step").hidden = true;
+  const tickButton = $("keys").querySelector('[data-key="tick"]');
+  if (tickButton) tickButton.hidden = !paused || !intervals.length;
+  const hint = $("keys").querySelector('[data-key="hint"]');
+  if (hint) {
+    const used = app.records().hints;
+    hint.textContent = `Hint ${used}/3 used, −25 pts`;
+    hint.disabled = used >= 3 || !intervals.length;
+  }
+}
+
 function controls(kind) {
   // Loading a checkpoint rebuilds the buttons. Dispose old keyboard
   // listeners and pointer owners before mounting the replacement deck.
@@ -1373,6 +1486,7 @@ function controls(kind) {
   const deck = defaultDeck({ adapted, kind, utility: isDedicatedUtility || shouldHideCommandLine(id), text: viewText });
   const deckLabels = new Map((deck?.keys ?? []).map(({key,label,name,group})=>[key,{label,name,group}]));
   const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : deck ? deck.keys.map(({key})=>key) : kind === "screen" ? screenKeys : [];
+  if (id === "crank-castle") keys.push(...Object.keys(castleActions));
   const needsResetButton = Boolean(game) && !keys.includes("reset") && !keys.includes("restart");
   const allKeys = needsResetButton ? [...keys, "reset"] : keys;
   if (id==="abyss-ledger") {
@@ -1469,7 +1583,7 @@ function controls(kind) {
     const isAddedReset = needsResetButton && i === allKeys.length - 1;
     const b = document.createElement("button");
     b.dataset.key = key;
-    b.textContent = isAddedReset ? "Reset" : (pad?.keys[i][1] || touchLabels[id]?.[i] || deckLabels.get(key)?.label || controlLabels[key] || key);
+    b.textContent = isAddedReset ? "Reset" : (pad?.keys[i]?.[1] || (id === "crank-castle" && castleActions[key]) || touchLabels[id]?.[i] || deckLabels.get(key)?.label || controlLabels[key] || key);
     if (deckLabels.has(key)) {
       b.setAttribute("aria-label", deckLabels.get(key).name);
       b.classList.add("default-deck-key");
@@ -1479,7 +1593,7 @@ function controls(kind) {
     if (id === "connect-four" && !isAddedReset && /^[0-6]$/.test(key)) {
       b.setAttribute("aria-label", "Column " + (Number(key) + 1));
     }
-    if (game?.family && !isAddedReset) b.dataset.bind=key.toUpperCase();
+    if (game?.family && !isAddedReset && !(id === "wildfire-spread" && key.length > 1) && !(id === "crown-crossing" && key === "help") && !(id === "crank-castle" && Object.hasOwn(castleActions,key))) b.dataset.bind=key.toUpperCase();
     const shortcut = key === " " ? "Space" : key;
     if (screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
     if (matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches) b.title = shortcut;
@@ -1557,6 +1671,9 @@ function controls(kind) {
   }));
   }
   $("keys").classList.toggle("lane-pads", id==="rhythm-lanes");
+  if (id === "dockyard-dash") syncDockyardControls(viewText);
+  if (id === "wildfire-spread") syncWildfireControls(viewText);
+  if (id === "glass-orchard") syncOrchardControls(viewText);
   pilot?.mount();
   quakeTerminal?.destroy(); quakeTerminal = undefined;
   document.body.classList.toggle("deck-top", deckPosition(localStorage.getItem(DECK_POSITION_KEY)) === "top");
@@ -1709,6 +1826,9 @@ function controls(kind) {
     $("keys").after(modeBar);
   }
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(app.view());
+  if (id==="domino-docks") syncDominoHint(app.view());
+  if (id==="fleet-five") syncFleetControls(app.view());
+  if (id==="drift-salvage") syncDriftControls();
   if (isDedicatedUtility || shouldHideCommandLine(id)) $("line").hidden=true;
   if (id==="pacifism") {
     for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
@@ -2034,7 +2154,9 @@ function input(text,repeating=false,computerSeat) {
     }
     join();
     if (game) {
-      const key = id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text)
+      const key = id === "dockyard-dash" && dockyardActions.has(text) ? text
+        : id === "crank-castle" && Object.hasOwn(castleActions,text) ? text
+        : id==="glass-orchard" && (text === "cpu" || text === "concede" || /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text))
         ? text : id === "loomdeep" && /^[FMBGSPCJH?NOVD]{12}$/i.test(text)
           ? text.toUpperCase() : id === "loomdeep" && /^slot (?:[0-9]|1[01])$/.test(text)
             ? text : id==="cave-copter" && (text==="thrust-on" || text==="thrust-off") ? text : gameKey(text);
@@ -2142,6 +2264,7 @@ function syncClocks() {
   if (id === "loomdeep" && !intervals.length) paused = false;
   const gameOver = (id === "pacifism" || id === "asteroids") && document.body.hasAttribute("data-flight-over");
   $("pause").hidden = $("step").hidden = intervals.length === 0;
+  if (id === "drift-salvage") syncDriftControls();
   $("pause").disabled = gameOver;
   $("step").disabled = gameOver;
   $("pause").textContent = gameOver ? "Game over" : paused ? (awaitingStart?"Start":"Resume") : "Pause";
@@ -2478,6 +2601,7 @@ function socialControls() {
     }
   }
 }
+let toolForm;
 function paint(preserve = false, steering = false) {
   if (replayActive) return surface.dataset.kind || "text";
   trail?.sourceChanged(app);
@@ -2581,7 +2705,14 @@ function paint(preserve = false, steering = false) {
   }
   surface.dataset.kind = kind;
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
+  if (id === "dockyard-dash") syncDockyardControls(view);
+  if (id === "wildfire-spread") syncWildfireControls(view);
+  if (id === "glass-orchard") syncOrchardControls(view);
+  if (id === "crank-castle") syncCastleControls(view);
+  if (id==="domino-docks") syncDominoHint(view);
+  if (id==="fleet-five") syncFleetControls(view);
   syncDeclaredDeck(view);
+  toolForm?.syncViewer?.(app.records(), preserve);
   quakeTerminal?.note(parsed.text || view);
   if (scorebook && !pair?.live) scorebook.sync(app.records());
   if (id === "basalt-borough") {
@@ -2666,6 +2797,25 @@ function paint(preserve = false, steering = false) {
         preview.append(button, feedback);
       }
     }
+    if (id === "notes-wall") {
+      surface.querySelector("[data-notes-download]")?.remove();
+      const state = app.records();
+      if (state?.export_ready && state.notes.length) {
+        const save = document.createElement("button");
+        save.type = "button";
+        save.dataset.notesDownload = "";
+        save.textContent = "Download notes.json";
+        save.addEventListener("click", () => {
+          try {
+            downloadLocalText(JSON.stringify(state.notes), "notes.json", "application/json;charset=utf-8");
+          } catch {
+            save.textContent = "Download unavailable. Copy the notes above.";
+            save.disabled = true;
+          }
+        });
+        surface.append(save);
+      }
+    }
     if (id === "contacts") {
       const card = [...surface.querySelectorAll(".sem-card")].find(
         el => el.querySelector(":scope > .sem-card-title")?.textContent === "vCard export");
@@ -2724,7 +2874,7 @@ function paint(preserve = false, steering = false) {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
     surface.style.setProperty("--columns",String(columns));
     const pre = surface.querySelector(".plain-pre");
-    if (game && id!=="river-crossing") {
+    if (game && id!=="river-crossing" && id!=="fleet-five") {
       const availableArt = drawClub ? drawClub(pre,id,game.family,illustrated,scorebook?.style())
         : id === "loomdeep" || drawTiles(pre,id,illustrated);
       if (id === "loomdeep" && illustrated) drawLoom(surface,app.records(),player,input);
@@ -3941,7 +4091,7 @@ async function start() {
   // Shared starting links open a fresh isolated run. Never autosave over
   // the player’s normal ongoing game, or resume it instead of these inputs.
   if (!replay && !cabinet) await enableRecovery(instantiate,challenge && /^\d{1,16}$/.test(challenge) ? challenge : null);
-  const toolForm = createToolForm(id, async list=>{
+  toolForm = createToolForm(id, async list=>{
     if (replayActive) return;
     const previousToolCommand=lastToolCommand;
     if (toolRestoreApps.has(id) && list.length === 1) lastToolCommand=list[0];
@@ -3959,6 +4109,11 @@ async function start() {
       if (lastCalculation) return lastCalculation;
       try {
         const snapshot=app.snapshot();
+        // Only the applied network from the guest's v1 header belongs in
+        // the form. Keep peer and endpoint commands out of activity metadata.
+        if (id==="wireguard-planner") {
+          return /^wireguard-planner 1\n(subnet (?:\d{1,3}\.){3}\d{1,3}\/\d{1,2})\n/.exec(snapshot)?.[1] ?? "";
+        }
         const value=JSON.parse(snapshot);
         if (id==="ohms-led-divider") return legacyLedFormCommand(value);
         return value?.app_id===id && typeof value.command==="string" ? value.command : "";

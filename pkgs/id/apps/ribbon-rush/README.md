@@ -48,7 +48,7 @@ Declared in `pkgs/id/apps/ribbon-rush/app.toml` and verified against `game/Game.
 
 - **Manifest & Routing:** `id = "ribbon-rush"`, `name = "Ribbon Rush"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/ribbon-rush"`), `wasm_bundle = "web/ribbon-rush-web.wasm"`.
 - **Supported Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`).
-- **Purity & Permissions:** `purity = "impure"`, `permissions = ["time.tick"]`, matching `wants` at `game/Game.roc:105` (`RocCap.beat_subscription(active, tick_ms(m))` subscribing to `time.tick` at `600` / `420` / `300` ms only when `m.turns > 0 and m.phase == "in_progress" and !m.paused and !m.show_help`; 58 inline `expect` tests).
+- **Purity & Permissions:** `purity = "impure"`, `permissions = ["time.tick"]`, matching `wants` at `game/Game.roc:105` (`RocCap.beat_subscription(active, tick_ms(m))` subscribing to `time.tick` at `600` / `420` / `300` ms only when `m.turns > 0 and m.phase == "in_progress" and !m.paused and !m.show_help`; 59 inline `expect` tests).
 - **Adapter Bindings:** `program/main.roc` and `web/main.roc` export `program = Game.program`; `stdio/main.roc` exports `program = Inspect.stdio(Game.program)`.
 
 Build and test commands (from repository root):

@@ -54,19 +54,22 @@ Canonical portable local replay codec: `snake-v1|WIDTH|HEIGHT|SEED|COMMANDS` (un
 
 ## Verification
 
-Run the consumer test suite from the repository root:
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-snake/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-snake/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-snake/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-snake/tests/package.roc
 ```
 
-- [tests/package.roc](tests/package.roc) imports this package via the `snake` alias (`package [Consumer] { snake: "../package.roc" }`).
-- [tests/Consumer.roc](tests/Consumer.roc) covers the exported API with 6 `expect` assertions.
+- [package.roc](package.roc) exports `[Snake, SnakeText, Transcript]` with `36` inline `expect` assertions (`11` in [Snake.roc](Snake.roc), `9` in [SnakeText.roc](SnakeText.roc), and `16` in [Transcript.roc](Transcript.roc)).
+- [tests/package.roc](tests/package.roc) imports this package via the `snake` alias (`package [Consumer] { snake: "../package.roc" }`) and runs [tests/Consumer.roc](tests/Consumer.roc) (`6` `expect` assertions; `42` total across package and consumer tests).
 - Companion consumer app: [snake-arena](../../apps/snake-arena/README.md).
 
 ## Scheduled CI & Fleet Registry
 
 Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
 
-- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
-- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC, plus `workflow_dispatch`.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC, plus `workflow_dispatch`.
+- [doc/living/patch-series-exchange.md](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

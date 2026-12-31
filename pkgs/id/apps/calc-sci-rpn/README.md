@@ -37,6 +37,7 @@ The design's host-backed `journal.append` / `journal.read` capability is not yet
 
 ```sh
 roc test core/main.roc
+python3 -I ../../scripts/roc_app_census.py --check --app calc-sci-rpn
 bash program/build.sh   # roc-world module for id serve
 bash web/build.sh       # standalone roc-web-wasm module
 bash stdio/build.sh     # native roc-stdio binary
@@ -45,13 +46,13 @@ printf '3 4 hypot\ndeg\n30 sin\nundo\nalg\n2 + 3 * 4\n' | ./stdio/calc-sci-rpn-s
 
 Build outputs are gitignored.
 
-### Declared Manifest (`app.toml`)
+### Declared Manifest ([`app.toml`](app.toml))
 
 - **App & Program:** `id = "calc-sci-rpn"`, `name = "Scientific RPN calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`
 - **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
 - **Web Interface:** `mode = "adapter"`, `route = "/calc-sci-rpn"`, `wasm_bundle = "web/calc-sci-rpn-web.wasm"`
-- **Purity, Permissions & Tests:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 123 inline `expect` checks in `core/App.roc`)
+- **Purity, Permissions & Tests:** `purity = "pure"`, `permissions = []` ([`app.toml`](app.toml) `app.toml:22-23`, matching [`core/App.roc`](core/App.roc) `core/App.roc:1418-1419` `wants = |_model| "{}"` and 134 inline `expect` checks in `core/App.roc`)
 
 ## Challenge mode
 
@@ -86,6 +87,14 @@ The view and stdio surface declare that `Buttons:` row verbatim for the default-
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capabilities (`wants`)**: `core/App.roc:1418-1419` returns `"{}"` (no live
   subscriptions or requests), matching `purity = "pure"` and `permissions = []`
-  in `app.toml` under the host capability contract in
-  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)
-  (123 inline `expect` checks in `core/App.roc`).
+  in [`app.toml`](app.toml) (`app.toml:22-23`) under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)
+  (134 inline `expect` checks in `core/App.roc`).
+
+## Scheduled CI coverage
+
+- [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences.
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`).
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — nightly Roc app build and contract checks (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`).
+- [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

@@ -14,6 +14,14 @@ pub struct IrohIdentity {
     secret: iroh::SecretKey,
 }
 
+impl fmt::Debug for IrohIdentity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IrohIdentity")
+            .field("endpoint_id", &self.endpoint_id().to_string())
+            .finish_non_exhaustive()
+    }
+}
+
 /// An explicitly exported iroh secret. Its bytes zeroize on drop and its
 /// debug representation is redacted.
 pub struct ExportedSecret(Zeroizing<[u8; 32]>);
@@ -73,6 +81,9 @@ impl IrohIdentity {
 
     /// Parse the native iroh secret-key string format.
     pub fn from_secret_string(value: &str) -> Result<Self, IrohIdentityError> {
+        if value.is_empty() || value.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(IrohIdentityError::InvalidSecretEncoding);
+        }
         value
             .parse::<iroh::SecretKey>()
             .map(|secret| Self { secret })
@@ -108,6 +119,12 @@ impl IrohIdentity {
         use std::fs::{self, OpenOptions, Permissions};
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
+        if secret_path.as_os_str().is_empty() || public_path.as_os_str().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "iroh output paths must not be empty",
+            ));
+        }
         if secret_path == public_path {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -137,7 +154,9 @@ impl IrohIdentity {
         let public = self.endpoint_id().to_string();
         let write_result = secret_file
             .write_all(secret.as_bytes())
+            .and_then(|()| secret_file.sync_all())
             .and_then(|()| public_file.write_all(public.as_bytes()))
+            .and_then(|()| public_file.sync_all())
             .and_then(|()| {
                 secret_file.set_permissions(Permissions::from_mode(0o600))?;
                 public_file.set_permissions(Permissions::from_mode(0o644))
@@ -250,6 +269,49 @@ mod tests {
                 & 0o777,
             0o644
         );
+        std::fs::remove_dir_all(&dir).expect("clean up test files");
+    }
+
+    #[test]
+    fn debug_representation_redacts_secret_and_parser_rejects_whitespace() {
+        let secret: [u8; 32] = std::array::from_fn(|index| (index as u8).wrapping_add(1));
+        let identity = IrohIdentity::from_secret_bytes(&secret).expect("valid secret");
+        let rendered = format!("{identity:?}");
+        assert!(rendered.contains(&identity.endpoint_id().to_string()));
+        assert!(!rendered.contains("01020304"));
+        let padded = format!(" {}\n", "00".repeat(32));
+        assert!(IrohIdentity::from_secret_string(&padded).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_files_rejects_same_path_and_never_overwrites_existing() {
+        let secret: [u8; 32] = std::array::from_fn(|index| index as u8);
+        let identity = IrohIdentity::from_secret_bytes(&secret).expect("valid secret");
+        let dir = std::env::temp_dir().join(format!(
+            "fleet-iroh-no-overwrite-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).expect("unique test directory");
+        let secret_path = dir.join("identity.secret");
+        let public_path = dir.join("identity.endpoint-id");
+
+        let same_err = identity
+            .write_files(&secret_path, &secret_path)
+            .expect_err("identical paths must fail");
+        assert_eq!(same_err.kind(), std::io::ErrorKind::InvalidInput);
+
+        identity
+            .write_files(&secret_path, &public_path)
+            .expect("first write succeeds");
+        let dup_err = identity
+            .write_files(&secret_path, &public_path)
+            .expect_err("second write must fail without overwriting");
+        assert_eq!(dup_err.kind(), std::io::ErrorKind::AlreadyExists);
         std::fs::remove_dir_all(&dir).expect("clean up test files");
     }
 

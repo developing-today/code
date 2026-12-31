@@ -12,7 +12,10 @@ million fuel per call group, 256 KiB input, and 1 MiB output caps (leaving
 [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
 [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)),
 `web_snapshot`, `web_restore`, `web_error_ptr`, and `web_error_len`
-unused), runs the guest in-process through Wasmi, and
+unused, matching [`apps/study/app.toml`](../../apps/study/app.toml)
+(`purity = "pure"`, `permissions = []`, `default_surface = "semantic"`,
+`line_mode = true`, `wasm_bundle = "web/study-web.wasm"`)), runs the
+guest in-process through Wasmi, and
 selects Slint 1.19.1's software renderer.
 Slint, its window backend, and the clipboard crate are isolated to this
 standalone example; the default ID workspace and CLI do not depend on them.
@@ -92,6 +95,29 @@ This is the software-rendered Slint comparison slice for
 claim accessibility, IME, device support, performance, or promotion over
 the existing egui/Iced presenters. No benchmark or ranking is included.
 
+## Host ABI & Platform Contract
+
+- Runs import-free `wasm32` guests via [`../roc-egui/src/guest.rs`](../roc-egui/src/guest.rs)
+  (`id_roc_web_guest`), binding 9 exports from [Web Wasm ABI v1](../roc-web-wasm/ABI.md)
+  (`memory`, `web_abi_version() -> 1`, `web_init`, `web_alloc`, `web_free`, `web_update`,
+  `web_records`, `web_view`, and `web_out_len`) out of the 14 `web_*` exports + `memory`
+  (12 required exports plus 2 optional diagnostic exports: `web_error_ptr`, `web_error_len`),
+  with 64 MiB linear memory, 500M fuel per call group, 256 KiB input, and 1 MiB output caps.
+- Leaves `web_layout`, `web_wants` (governed by
+  [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+  [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)),
+  `web_snapshot`, `web_restore`, `web_error_ptr`, and `web_error_len` unused,
+  matching [`apps/study/app.toml`](../../apps/study/app.toml) (`purity = "pure"`,
+  `permissions = []`).
+- Distinct from the 8-callback [Plaza ABI v1](../roc-world/ABI.md) (16 `plaza_*`
+  exports + `memory`, `plaza_abi_version() -> 1`, plus paired startup profile getters
+  `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
+  `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and the native `x64musl`
+  3-callback stdio platform in [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).
+
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` (including this Slint comparison slice) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` (including this Slint comparison slice and the `study-web.wasm` guest it executes) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), governed for producer patch exchanges by [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md), and runs via:
+
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts)
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`id roc game`, daily at `07:17 UTC` via `17 7 * * *`, plus `workflow_dispatch`, with `5`–`180` minute per-job timeouts)

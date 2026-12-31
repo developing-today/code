@@ -30,24 +30,42 @@ GOAL: bring the tank's nitrate down to the target ppm before your moves or water
 
 ## Manifest, Build, and Test
 
-Declared in `app.toml`:
+Declared in [`app.toml`](app.toml):
 
 - **App ID, Metadata & Route:** `id = "aquarium-stocking"`, `name = "Aquarium Stocking & Water-Change Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/aquarium-stocking"`, `wasm_bundle = "web/aquarium-stocking-web.wasm"`.
 - **Supported Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
-- **Purity & Wants:** `purity = "pure"`, `permissions = []` (`core/App.roc:126-127` returns `wants = |_model| "{}"`, conforming to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
-- **Tests & Build:** `roc test core/main.roc` (35 inline `expect` tests in `core/App.roc`, including Tank Rescue win/lose completion playthroughs via button-label commands), `roc check program/main.roc`, `roc check web/main.roc`, `roc check stdio/main.roc`, `python3 ../../scripts/roc_app_census.py --check --app aquarium-stocking`, `bash program/build.sh`, `bash web/build.sh`, `bash stdio/build.sh`, and `node test-web.mjs` (from `pkgs/id/apps/aquarium-stocking/`; all three `build.sh` wrappers reject unexpected arguments with `exit 2` and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh)).
+- **Purity & Wants:** `purity = "pure"`, `permissions = []` (`app.toml:22-23`; [`core/App.roc`](core/App.roc) `core/App.roc:126-127` returns `wants = |_model| "{}"`, conforming to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
+- **Tests & Build:** Run from the repository root inside the pinned `pkgs/id` Nix shell (35 inline `expect` tests in `core/App.roc`, including Tank Rescue win/lose completion playthroughs via button-label commands; all three `build.sh` wrappers reject unexpected arguments with `exit 2` and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh)):
+
+```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/aquarium-stocking/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/aquarium-stocking/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/aquarium-stocking/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/aquarium-stocking/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/aquarium-stocking/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/aquarium-stocking/core/main.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app aquarium-stocking
+nix develop ./pkgs/id --command bash pkgs/id/apps/aquarium-stocking/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/aquarium-stocking/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/aquarium-stocking/stdio/build.sh
+node pkgs/id/apps/aquarium-stocking/test-web.mjs
+```
 
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
   (`App.program` via `Panel.keep_status` at `core/App.roc:18-28`) targeting the
-  Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
+  Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports + `memory`,
+  `plaza_abi_version() -> 1`, plus paired profile getters
+  `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
+  `plaza_state_codec_version() -> 1` for `utf8-text-v1`) specified in
   [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
   (`App.program`, bundle `web/aquarium-stocking-web.wasm`) targeting the Web
-  Wasm ABI v1 (`web_*`, v1) specified in
+  Wasm ABI v1 (14 `web_*` exports + `memory`, `web_abi_version() -> 1`, 12 required +
+  2 optional diagnostic exports) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
@@ -57,11 +75,19 @@ Declared in `app.toml`:
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capabilities (`wants`)**: `core/App.roc:126-127` returns `"{}"` (no live
   subscriptions or capability requests), matching `purity = "pure"` and
-  `permissions = []` in `app.toml` under
+  `permissions = []` in [`app.toml`](app.toml) (`app.toml:22-23`) under
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)
   (35 inline `expect` checks in `core/App.roc`).
 
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`id roc game`, daily at `07:17 UTC` via `17 7 * * *`, plus `workflow_dispatch`), and follows [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).
+
+## Manifest Drift Audit
+
+Verified line-by-line against [`app.toml`](app.toml) (`app.toml:1-23`) and Roc sources at commit `1108a4e57a6f`:
+
+- **Identity & routing:** `id = "aquarium-stocking"`, `name = "Aquarium Stocking & Water-Change Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/aquarium-stocking"`, `wasm_bundle = "web/aquarium-stocking-web.wasm"`.
+- **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
+- **Purity, wants & tests:** `purity = "pure"`, `permissions = []` (`app.toml:22-23`) match `wants = |_model| "{}"` (`core/App.roc:126-127`) with zero host capability requests and `35` inline `expect` assertions (`core/App.roc:1406-1741`); `program/main.roc:10`, `web/main.roc:10`, and `stdio/main.roc:10` bind `App.program` / `App.stdio_program` (`core/App.roc:28`, `core/App.roc:35`) with zero code-level manifest drift.

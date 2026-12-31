@@ -59,3 +59,9 @@ This app implements the canonical host ABI contracts documented in
 - **Entrypoint bindings:** `program/main.roc` wires `App.program` for `roc-world`, `web/main.roc` wires `App.program` for `roc-web-wasm` (`web/graph-explorer-web.wasm`), and `stdio/main.roc` wires `App.stdio_program` for [`roc-stdio`](../../examples/roc-stdio/README.md).
 - **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
 - **Capability subscription (`wants`):** `core/App.roc` defines `wants = |_model| "{}"` (lines 373–374) under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), requesting no host capabilities and matching the pure manifest declaration.
+
+## Manifest Drift Audit (`app.toml`)
+
+- **Audited against `origin/main` (`c9c14a1c33ab`) on `2026-12-30T20:10:58Z`:**
+  - [`app.toml`](app.toml) parses cleanly: `id = "graph-explorer"`, `name = "Graph Explorer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/graph-explorer"`, `wasm_bundle = "web/graph-explorer-web.wasm"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
+  - [`core/App.roc`](core/App.roc) exports `program` (`core/App.roc:154`) and `stdio_program` (`core/App.roc:161`), implements `wants = |_model| "{}"` (`core/App.roc:373-374`), and contains `16` inline `expect` assertions (`core/App.roc:2584-2971`); zero code-level manifest drift observed.

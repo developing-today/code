@@ -32,16 +32,25 @@ its broader coverage, including Web Locks. Neither test establishes physical-dev
 - Drives [`../../apps/lending/web/lending-web.wasm`](../../apps/lending/app.toml)
   via `WebWasmApp` ([`desk.mjs`](desk.mjs),
   [`../roc-web-wasm/web/runtime.mjs`](../roc-web-wasm/web/runtime.mjs)) on the
-  14-export `wasm32` `web_*` contract in
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (`web_abi_version() -> 1`),
-  distinct from the 16-export Plaza ABI v1 in
-  [`../roc-world/ABI.md`](../roc-world/ABI.md).
+  `14`-export `wasm32` `web_*` contract in
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (`web_abi_version() -> 1`,
+  linear `memory`, `12` required exports + `2` optional diagnostic exports
+  `web_error_ptr`/`web_error_len`), distinct from the `16`-export Plaza ABI v1
+  in [`../roc-world/ABI.md`](../roc-world/ABI.md) (`plaza_abi_version() -> 1`,
+  paired startup profile getters `plaza_compiler_dialect_version() -> 1` for
+  `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and from
+  the native `x64musl` 3-callback [`roc-stdio`](../roc-stdio/platform.roc)
+  platform (`roc_init`, `roc_update`, `roc_view`, built via
+  `../../apps/lending/stdio/build.sh` for native CSV parity).
 - Matches [`../../apps/lending/app.toml`](../../apps/lending/app.toml)
-  (`purity = "pure"`, `permissions = []`): the guest requests no host
-  capabilities via `web_wants` (see
+  (`[program] kind = "roc-world"`, `[interfaces.web] mode = "adapter"`,
+  `route = "/lending"`, `default_surface = "semantic"`, `line_mode = true`,
+  `wasm_bundle = "web/lending-web.wasm"`, `purity = "pure"`,
+  `permissions = []`, across all 8 `supported` platforms): the guest requests
+  no host capabilities via `web_wants` (see
   [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
   [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)).
 
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), governed for producer patch exchanges by [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md), and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`id roc game`, daily at `07:17 UTC` via `17 7 * * *`, plus `workflow_dispatch`, with `5`–`180` minute per-job timeouts).

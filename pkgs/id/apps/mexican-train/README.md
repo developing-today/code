@@ -72,3 +72,9 @@ Declared in [`app.toml`](app.toml) and verified against [`core/App.roc`](core/Ap
 - **Surface & input:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/mexican-train-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at [`core/App.roc`](core/App.roc):187 per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); 35 inline `expect` checks)
 - **Adapter bindings:** `program/main.roc` and `web/main.roc` export `App.program`; `stdio/main.roc` exports `App.stdio_program`
+
+## Manifest Drift Audit (`app.toml`)
+
+- **Audited against `origin/main` (`58641938f86a`) on `2026-12-30T19:13:07Z`:**
+  - [`app.toml`](app.toml) parses cleanly: `id = "mexican-train"`, `name = "Mexican Train"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/mexican-train"`, `wasm_bundle = "web/mexican-train-web.wasm"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
+  - [`core/App.roc`](core/App.roc) exports `program` (`core/App.roc:110`) and `stdio_program` (`core/App.roc:117`), implements `wants = |_model| "{}"` (`core/App.roc:186-187`), and contains `35` inline `expect` assertions (`core/App.roc:1445-1908`); zero code-level manifest drift observed.

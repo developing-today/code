@@ -1,6 +1,6 @@
 # SemVer precedence
 
-Pure Roc parsing and precedence for exact [Semantic Versioning 2.0.0](https://semver.org/) strings. Assign the package alias `semver`, then `import semver.Semver`.
+Pure Roc parsing and precedence for exact [Semantic Versioning 2.0.0](https://semver.org/) strings. Assign the package alias `semver` (see [package.roc](package.roc)), then `import semver.Semver` ([Semver.roc](Semver.roc)).
 
 - `Semver.parse("1.2.3-rc.1+build.7")` validates the complete string and returns its precedence fields. Build metadata is not retained.
 - `Semver.compare("1.2.3-rc.1", "1.2.3")` returns `Ok(Older)`. The result distinguishes malformed left and right operands.
@@ -19,7 +19,7 @@ The consumer pins exact ordering and malformed cases.
 
 ## Single ranges
 
-`import semver.VersionRange` to evaluate one expression using
+`import semver.VersionRange` ([VersionRange.roc](VersionRange.roc)) to evaluate one expression using
 [npm-style range rules](https://github.com/npm/node-semver#ranges):
 
 - `VersionRange.highest("^1.2.3", ["1.2.3", "1.9.0", "2.0.0"])` returns `Ok(Found("1.9.0"))`.
@@ -72,12 +72,19 @@ existing list. Like `highest_any`, it retains the first input at equal
 precedence and rejects invalid input even after finding a match. It does not
 synthesize versions that are absent from the list.
 
+Run the package inline tests and consumer suite from the repository root:
+
 ```sh
-cd pkgs/id && roc test packages/id-semver/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-semver/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-semver/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-semver/tests/package.roc
 ```
 
-The [test manifest](tests/package.roc) runs `Consumer`, `RangeConsumer`,
-`SemverBoundary1533z`, `SemverRange0629z` and `VersionRange1820z`.
+The [test manifest](tests/package.roc) runs [Consumer](tests/Consumer.roc) (22 `expect` assertions),
+[RangeConsumer](tests/RangeConsumer.roc) (92), [SemverBoundary1533z](tests/SemverBoundary1533z.roc) (5),
+[SemverRange0629z](tests/SemverRange0629z.roc) (6), and [VersionRange1820z](tests/VersionRange1820z.roc) (26) — 151 consumer
+assertions alongside 92 inline `expect` assertions in [Semver.roc](Semver.roc) (62) and
+[VersionRange.roc](VersionRange.roc) (30), for 243 total.
 
 `VersionRange.explain_any(range, candidate)` reports `Matched`,
 `OutsideRange`, or `PrereleaseExcluded` for existing range expressions.
@@ -193,6 +200,25 @@ excluded }`).
   `has_match(range, candidates)`, `all_match(range, candidates)`, and
   `excluding_any(range, candidates)` (returns excluded candidates in
   input order).
+
+## Testing
+
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
+
+```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-semver/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-semver/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-semver/tests/package.roc
+```
+
+- [package.roc](package.roc) exports `[Semver, VersionRange]` with zero package dependencies and `92` inline `expect` assertions (`62` in [Semver.roc](Semver.roc) and `30` in [VersionRange.roc](VersionRange.roc)).
+- [tests/package.roc](tests/package.roc) imports this package via the `semver` alias (`package [Consumer, RangeConsumer, SemverBoundary1533z, SemverRange0629z, VersionRange1820z] { semver: "../package.roc" }`) and runs `151` consumer `expect` assertions (`22` in [tests/Consumer.roc](tests/Consumer.roc), `92` in [tests/RangeConsumer.roc](tests/RangeConsumer.roc), `5` in [tests/SemverBoundary1533z.roc](tests/SemverBoundary1533z.roc), `6` in [tests/SemverRange0629z.roc](tests/SemverRange0629z.roc), and `26` in [tests/VersionRange1820z.roc](tests/VersionRange1820z.roc)) — `243` total across package and consumer tests.
+
+## Host ABI & Platform Contract
+
+`id-semver` is a pure Roc library package declared in [`package.roc`](./package.roc) with exported modules `[Semver, VersionRange]` and an empty dependency map (`{}`). It imports no host platform, declares no runtime capabilities or `wants` manifest entries, and performs no direct host I/O.
+
+Any guest application that depends on this package remains responsible for its own `app.toml` capability declarations and host ABI wiring as specified in [`ABI.md`](../../examples/roc-world/ABI.md) and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 
 ## Scheduled CI & Fleet Registry
 

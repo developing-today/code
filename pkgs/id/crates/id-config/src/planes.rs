@@ -257,12 +257,17 @@ pub fn authorize_nanos(
     let Some(entry) = peers.iter().find(|entry| entry.peer_id == peer_id) else {
         return Err(Denial::UnknownPeer);
     };
-    let instant = |text: Option<&str>| text.and_then(parse_rfc3339);
-    if instant(entry.valid_from.as_deref()).is_some_and(|from| now < from) {
-        return Err(Denial::NotYetValid);
+    if let Some(text) = entry.valid_from.as_deref() {
+        match parse_rfc3339(text) {
+            Some(from) if now >= from => {}
+            _ => return Err(Denial::NotYetValid),
+        }
     }
-    if instant(entry.expires_at.as_deref()).is_some_and(|until| now >= until) {
-        return Err(Denial::Expired);
+    if let Some(text) = entry.expires_at.as_deref() {
+        match parse_rfc3339(text) {
+            Some(until) if now < until => {}
+            _ => return Err(Denial::Expired),
+        }
     }
     if entry.class == PeerClass::Unknown {
         return Err(Denial::UnknownClass);
@@ -366,8 +371,91 @@ impl ResolvedConfig {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    fn trusted_peer(valid_from: Option<&str>, expires_at: Option<&str>) -> PeerEntry {
+        PeerEntry {
+            peer_id: "peer-a".to_owned(),
+            class: PeerClass::FullyTrusted,
+            operations: vec![PeerOperation::SyncSend],
+            relay_granted: false,
+            scope: None,
+            policy_version: 1,
+            valid_from: valid_from.map(str::to_owned),
+            expires_at: expires_at.map(str::to_owned),
+            timeout_ms: None,
+            priority: None,
+            overrides: std::collections::BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn authorize_nanos_fails_closed_on_malformed_valid_from() {
+        let peers = [trusted_peer(Some("not-an-rfc3339-timestamp"), None)];
+        let res = authorize(&peers, "peer-a", PeerOperation::SyncSend, 1_700_000_000);
+        assert_eq!(res, Err(Denial::NotYetValid));
+    }
+
+    #[test]
+    fn authorize_nanos_fails_closed_on_malformed_expires_at() {
+        let peers = [trusted_peer(None, Some("2099-99-99T00:00:00Z"))];
+        let res = authorize(&peers, "peer-a", PeerOperation::SyncSend, 1_700_000_000);
+        assert_eq!(res, Err(Denial::Expired));
+    }
+
+    #[test]
+    fn authorize_nanos_allows_valid_window_and_enforces_boundaries() {
+        let peers = [trusted_peer(
+            Some("2025-01-01T00:00:00Z"),
+            Some("2025-01-02T00:00:00Z"),
+        )];
+        let start: i64 = 1_735_689_600;
+        let end: i64 = 1_735_776_000;
+        assert_eq!(
+            authorize(&peers, "peer-a", PeerOperation::SyncSend, start - 1),
+            Err(Denial::NotYetValid)
+        );
+        assert_eq!(
+            authorize(&peers, "peer-a", PeerOperation::SyncSend, start),
+            Ok(())
+        );
+        assert_eq!(
+            authorize(&peers, "peer-a", PeerOperation::SyncSend, end),
+            Err(Denial::Expired)
+        );
+    }
+
+    #[test]
+    fn plane_decision_helpers_report_both_planes_independently() {
+        let allowed = PlaneDecision {
+            authorization: Ok(()),
+            carrier: Some(LinkKind::Sync),
+        };
+        assert!(allowed.allowed());
+        assert!(allowed.is_authorized());
+        assert!(allowed.has_carrier());
+        assert_eq!(allowed.denial(), None);
+
+        let no_link = PlaneDecision {
+            authorization: Ok(()),
+            carrier: None,
+        };
+        assert!(!no_link.allowed());
+        assert!(no_link.is_authorized());
+        assert!(!no_link.has_carrier());
+        assert_eq!(no_link.denial(), None);
+
+        let denied = PlaneDecision {
+            authorization: Err(Denial::Expired),
+            carrier: Some(LinkKind::Sync),
+        };
+        assert!(!denied.allowed());
+        assert!(!denied.is_authorized());
+        assert!(denied.has_carrier());
+        assert_eq!(denied.denial(), Some(Denial::Expired));
+    }
 
     #[test]
     fn plane_section_roundtrips_all_planes() {

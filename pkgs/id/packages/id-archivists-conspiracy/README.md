@@ -85,11 +85,15 @@ checks all 576 complete grids.
 
 ## Manifest and consumer tests
 
-Run `roc test tests/package.roc` from this directory (or
-`roc test packages/id-archivists-conspiracy/tests/package.roc` from `pkgs/id`)
-using the pinned toolchain:
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
-- [`package.roc`](package.roc) — exports `[Case, Notebook, Seal, SealNotebook, Bell, BellNotebook]`.
+```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-archivists-conspiracy/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-archivists-conspiracy/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-archivists-conspiracy/tests/package.roc
+```
+
+- [`package.roc`](package.roc) — exports `[Case, Notebook, Seal, SealNotebook, Bell, BellNotebook]` with zero package dependencies (`0` inline `expect` assertions across all six library modules).
 - [`tests/package.roc`](tests/package.roc) — mounts `deduction: "../package.roc"` and runs 43 consumer `expect`s across six suites:
   - [`tests/Consumer.roc`](tests/Consumer.roc) (7 `expect`s)
   - [`tests/NotebookConsumer.roc`](tests/NotebookConsumer.roc) (6 `expect`s)
@@ -98,8 +102,14 @@ using the pinned toolchain:
   - [`tests/BellConsumer.roc`](tests/BellConsumer.roc) (11 `expect`s)
   - [`tests/BellNotebookConsumer.roc`](tests/BellNotebookConsumer.roc) (6 `expect`s)
 
+## Host ABI & Platform Contract
+
+- **Pure Roc library**: [`package.roc`](package.roc) declares `package [Case, Notebook, Seal, SealNotebook, Bell, BellNotebook] {}` with zero host dependencies and no `app.toml` manifest.
+- **Platform & capability boundary**: This library does not bind a host platform or request runtime capabilities; host adapters that embed it are governed by [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)), [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+
 ## Fleet Schedule & CI Governance
 
 - **Fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and recurring fleet cadences.
-- **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, `41 8 * * *`, daily `08:41 UTC` + `workflow_dispatch`, `5`–`60` minute per-job timeouts) — repository CI workflow covering `pkgs/id` checks.
+- **Roc game CI workflow**: [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`id roc game`, `17 7 * * *`, daily `07:17 UTC` + `workflow_dispatch`, `5`–`180` minute per-job timeouts) — repository CI workflow exercising Roc game apps and shared packages.
 - **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

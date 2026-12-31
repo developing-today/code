@@ -55,27 +55,34 @@ Declared in [`app.toml`](app.toml) and implemented in [`core/App.roc`](core/App.
 - **Build & test:** From the repository root:
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/holdem/core/main.roc
-nix develop ./pkgs/id --command roc test pkgs/id/apps/holdem/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/holdem/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/holdem/core/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/holdem/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/holdem/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/holdem/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/holdem/core/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/holdem/program/main.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app holdem
 nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/stdio/build.sh
-python3 -I pkgs/id/scripts/roc_app_census.py --check --app holdem
 ```
 
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`, `core/App.roc:73-83`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+  (`App.program`, `core/App.roc:73-83`) targeting the Wasm32 8-callback Plaza ABI v1
+  (16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, plus paired profile getters
+  `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
+  `plaza_state_codec_version() -> 1` for `utf8-text-v1`) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
   ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`, `core/App.roc:73-83`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`App.program`, `core/App.roc:73-83`) targeting the Web Wasm ABI v1
+  (14 `web_*` exports + `memory`, `web_abi_version() -> 1`, 12 required + 2 optional
+  diagnostic exports) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
@@ -99,3 +106,4 @@ Recurring CI checks for `pkgs/id` apps are cataloged in the [fleet schedule regi
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
 - [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`60` min).
+- Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).

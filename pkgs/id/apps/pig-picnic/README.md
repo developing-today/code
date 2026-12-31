@@ -100,7 +100,7 @@ Saves use the strict versioned `P2` format: `P2<seed+1000: 4 digits><canonical p
 
 ## Platforms, Manifest, and Build
 
-Declared in `app.toml` (`id = "pig-picnic"`, `name = "Pig Picnic"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`, `[program]` `kind = "roc-world"` from `program/`, `[interfaces.web]` `mode = "adapter"` at route `/pig-picnic`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/pig-picnic-web.wasm"`, `purity = "pure"`, `permissions = []`):
+Declared in [`app.toml`](app.toml) (`id = "pig-picnic"`, `name = "Pig Picnic"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`, `[program]` `kind = "roc-world"` from `program/`, `[interfaces.web]` `mode = "adapter"` at route `/pig-picnic`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/pig-picnic-web.wasm"`, `purity = "pure"`, `permissions = []`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (the five line-mode gateway targets share the `roc-world` program via `line_mode = true`).
 - **Host capability subscription (`wants`):** `game/Game.roc:197` returns `"{}"` (no host subscriptions or requests; `wants = |_m| "{}"`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
@@ -114,6 +114,8 @@ Declared in `app.toml` (`id = "pig-picnic"`, `name = "Pig Picnic"`, `version = "
 All three build scripts delegate to `../../scripts/build-midway.sh`. From the repository root (remote CI is the supported verification path; `game/Game.roc` contains 34 inline `expect` checks):
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pig-picnic/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pig-picnic/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/pig-picnic/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/pig-picnic/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/pig-picnic/web/build.sh
@@ -122,9 +124,16 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/pig-picnic/stdio/build.sh
 
 ## Host ABI & Platform Contracts
 
-This app targets the three canonical Roc platform bindings documented in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md):
+This app targets the three canonical Roc platform bindings documented in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and [`roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig):
 
-- **World platform (`program/main.roc`)**: exports `Game.program` for the `roc-world` host contract (`app.toml` declares `kind = "roc-world"`, `source = "program/"`, `default_surface = "text"`, `line_mode = true`).
-- **Web WASM adapter (`web/main.roc`)**: exports `Game.program` for `roc-web-wasm` (`route = "/pig-picnic"`, `mode = "adapter"`, `wasm_bundle = "web/pig-picnic-web.wasm"`).
-- **Stdio host (`stdio/main.roc`)**: exports `Inspect.stdio(Game.program)` via `midway.Inspect` (`id-midway-kit`) for `roc-stdio` line-mode terminals (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` share the same text surface).
-- **Capabilities & purity**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc:197` (`wants = |_m| "{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); no host capability requests).
+- **World platform (`program/main.roc`)**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) and exports `Game.program` (`game/Game.roc:62-72`) for the `roc-world` host contract (`app.toml` declares `kind = "roc-world"`, `source = "program/"`, `default_surface = "text"`, `line_mode = true`).
+- **Web WASM adapter (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) and exports `Game.program` (`game/Game.roc:62-72`) for `roc-web-wasm` (`route = "/pig-picnic"`, `mode = "adapter"`, `wasm_bundle = "web/pig-picnic-web.wasm"`).
+- **Stdio host (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) and exports `Inspect.stdio(Game.program)` via `midway.Inspect` (`id-midway-kit`) for `roc-stdio` line-mode terminals, driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` share the same text surface).
+- **Capabilities & purity**: `app.toml:22-23` declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc:196-197` (`wants = |_m| "{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol); no host capability requests).
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `pig-picnic` Roc Plaza dice game (`pkgs/id/apps/pig-picnic`, manifest tracked by [`roc_app_census.py`](../../scripts/roc_app_census.py)) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) (patch-series handoff follows the [Patch-Series Exchange Contract (`r3`)](../../../../doc/living/patch-series-exchange.md#the-published-folder-layout-and-lifecycle)):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

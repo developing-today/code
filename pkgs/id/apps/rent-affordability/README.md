@@ -31,11 +31,16 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/rent-affordability/stdio/build
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1
+  (16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, plus paired profile getters
+  `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
+  `plaza_state_codec_version() -> 1` for `utf8-text-v1`)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`App.program`) targeting the Web Wasm ABI v1 (14 `web_*` exports + `memory`,
+  `web_abi_version() -> 1`, 12 required + 2 optional diagnostic exports
+  `web_error_ptr` / `web_error_len`) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
@@ -49,3 +54,4 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/rent-affordability/stdio/build
   and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol);
   exports `program` (`L22`), `stdio_program` (`L29`), `layout` (`L121-122`),
   `records` (`L127-128`), `snapshot` (`L502-503`), and `restore` (`L526-527`).
+- **Manifest Census (`app.toml:22-23`)**: audited against [`../../scripts/roc_app_census.py`](../../scripts/roc_app_census.py) (`purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:87` and 47 inline `expect` checks); run `python3 pkgs/id/scripts/roc_app_census.py` from the repository root to re-verify.

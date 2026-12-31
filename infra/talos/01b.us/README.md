@@ -65,3 +65,11 @@ Kernel Command Line
 https://factory.talos.dev/image/21c55fcf357cbda853e9f91a1fa5fedf72701b1d7e8bcefe24e9cb60b58892d9/v1.9.0/cmdline-metal-amd64
 Initramfs Image
 https://factory.talos.dev/image/21c55fcf357cbda853e9f91a1fa5fedf72701b1d7e8bcefe24e9cb60b58892d9/v1.9.0/initramfs-amd64.xz
+
+## Automation & Schedule Registry
+
+Because the `01b.us` test cluster is torn down, no live cluster schedules run
+for this directory. Active repository CI and fleet delivery schedules—including
+`.github/workflows/nix-ci.yml` (`17 8 * * *`, daily 08:17 UTC) and
+`.github/workflows/fleet-delivery.yml` (`7,37 * * * *`, every 30 min UTC)—are
+tracked in the central [Fleet Schedule Registry](../../../doc/fleet-schedule-registry.md).

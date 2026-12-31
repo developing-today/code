@@ -11,10 +11,16 @@ All commands below run inside `pkgs/id/`.
 ## Enter the development shell (Nix route)
 
 ```bash
+# Inside pkgs/id/
 nix develop
+
+# Or from the repository root for one-off commands (used by CI and Fleet):
+nix develop ./pkgs/id --command cargo build --manifest-path pkgs/id/Cargo.toml
 ```
 
-The dev shell provides the full tool set the README lists: Rust 1.99.1,
+The dev shell provides the full tool set the README lists: Rust 1.99.1
+(pinned in `pkgs/id/rust-toolchain.toml`; `pkgs/id/Cargo.toml` sets
+`rust-version = "1.96"` and `edition = "2024"`),
 clippy, rustfmt, cargo-llvm-cov, cargo-audit, cargo-machete, `just`, Bun,
 TypeScript, Chromium, and Firefox. The Cargo route below needs only Rust
 for the library build, and Rust plus Bun for the web build.
@@ -32,8 +38,10 @@ just build
 `just build-lib` runs the `lib` variant of `scripts/build.sh`;
 `just build` runs the `web` variant, which builds the TypeScript frontend
 in `pkgs/id/web/` first and embeds the result in the binary. The matching
-serve recipes are `just serve-lib` (which runs
-`cargo run -- serve`) and `just serve` (which runs
+serve recipes in `pkgs/id/justfile` are `just serve-lib` (which runs
+`cargo run -- serve`), `just serve` (which builds frontend assets via the
+`web` recipe first and then invokes `serve-web`), and `just serve-web`
+(which skips asset building and runs
 `cargo run --features web -- serve --web`).
 
 The two Nix packages in `pkgs/id/flake.nix` install the same single `id`
@@ -64,7 +72,7 @@ The root package's feature table is the authority:
   includes durable world state and the Wasmtime/native execution path, and
   excludes the web UI and world SSH serving. Legacy feature aliases `world`
   and `sandbox` remain available for downstream builds.
-- `web` is a separate opt-in feature. It is not part of the default set.
+- `web = [world-state, …]` is a separate opt-in feature (it implies `world-state` in [`pkgs/id/Cargo.toml`](../../Cargo.toml)). It is not part of the default set.
 - `ssh = [world-state, …]` adds world serving over SSH.
 - `dht` adds mainline DHT address lookup. It is off in the default build.
 - `currency-poc-tb` adds the TigerBeetle client for the currency proof of
@@ -193,6 +201,18 @@ even has an `id id` command that prints the node's identity — and a
 system `id` on the `PATH` prints user and group IDs instead of the two
 lines above. If `id --version` does not print both lines, the binary on
 your `PATH` is not the one this chapter built.
+
+## Scheduled CI & Fleet Registry
+
+Automated `pkgs/id` build and check schedules are tracked in the repository's
+central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC), plus `workflow_dispatch`.
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
+- [Wants Protocol](../../crates/id-caps/WANTS_PROTOCOL.md) — capability negotiation and wants protocol.
+- [Roc World ABI](../../examples/roc-world/ABI.md) — Roc world host/guest ABI contract.
+- Toolchain and variant manifests: [`rust-toolchain.toml`](../../rust-toolchain.toml), [`Cargo.toml`](../../Cargo.toml), and [`composition/variants.toml`](../../composition/variants.toml).
 
 Next: [Quickstart](quickstart.md) runs one complete
 store, fetch, tag, and find pass against a fresh data directory.

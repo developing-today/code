@@ -36,26 +36,33 @@ Declared in `app.toml`:
 - **Build & test:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh` (and `stdio/main.roc` binds `Inspect.stdio(Game.program)` via `../../../packages/id-midway-kit/package.roc`). From the repository root:
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/ice-crown/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ice-crown/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ice-crown/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/ice-crown/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/ice-crown/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/ice-crown/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/ice-crown/game/main.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app ice-crown
 nix develop ./pkgs/id --command bash pkgs/id/apps/ice-crown/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/ice-crown/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/ice-crown/stdio/build.sh
-python3 -I pkgs/id/scripts/roc_app_census.py --check --app ice-crown
 ```
 
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`, `game/Game.roc:21-31`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+  (`Game.program`, `game/Game.roc:21-31`) targeting the Wasm32 8-callback Plaza ABI v1
+  (16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, plus paired profile getters
+  `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
+  `plaza_state_codec_version() -> 1` for `utf8-text-v1`) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
   ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`, `game/Game.roc:21-31`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`Game.program`, `game/Game.roc:21-31`) targeting the Web Wasm ABI v1
+  (14 `web_*` exports + `memory`, `web_abi_version() -> 1`, 12 required + 2 optional
+  diagnostic exports) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
@@ -76,5 +83,6 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app ice-crown
 Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
 
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
-- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
-- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC) + `workflow_dispatch`.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC) + `workflow_dispatch`.
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` exchange contract for manifest drift series.

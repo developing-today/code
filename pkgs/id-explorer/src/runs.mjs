@@ -228,6 +228,8 @@ export const runsPublicSchemaSql = [
   // Multi-board covering indexes (supports both DESC and ASC range counts without TEMP B-TREE).
   "CREATE INDEX IF NOT EXISTS runs_public_board_id_rank ON runs_public(app_id, board_id, settings_hash, score DESC, updated_at ASC) WHERE status='ended' AND score IS NOT NULL",
   "CREATE INDEX IF NOT EXISTS runs_public_board_id_all_rank ON runs_public(app_id, board_id, score DESC, updated_at ASC) WHERE status='ended' AND score IS NOT NULL",
+  // Discover distinct custom boards in board_id order, including runs without a score.
+  "CREATE INDEX IF NOT EXISTS runs_public_custom_boards ON runs_public(app_id, board_id) WHERE board_id != 'main' AND status='ended' AND replayed=1 AND trust IN ('verified','audited') AND sort_direction IN ('asc','desc')",
 ];
 
 export async function ensureRunsPublicD1(db) {

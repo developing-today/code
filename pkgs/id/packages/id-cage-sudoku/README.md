@@ -27,16 +27,19 @@ solution. Use it for pencil marks or input hints.
 
 ## Testing
 
-The package test harness lives in [`tests/package.roc`](tests/package.roc)
-(`package [Consumer] { sudoku: "../package.roc" }`) with 13 `expect` cases in
-[`tests/Consumer.roc`](tests/Consumer.roc) covering `Grid.check` (4×4 completion,
-in-progress boards, row/column/box `Duplicate`, `CageConflict`, `BadPartition`,
-`BadCage`, `UnsupportedSize`, `BadBoard`) and `Grid.candidates` (candidate hints,
-`Occupied`, `Outside`, `InvalidInput`).
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-cage-sudoku/tests/Consumer.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-cage-sudoku/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-cage-sudoku/tests/package.roc
 ```
+
+- [`package.roc`](package.roc) exports `[Grid]` (`0` inline `expect` assertions in [`Grid.roc`](Grid.roc)).
+- [`tests/package.roc`](tests/package.roc) (`package [Consumer] { sudoku: "../package.roc" }`) runs `13` `expect` cases in [`tests/Consumer.roc`](tests/Consumer.roc) covering `Grid.check` (4×4 completion, in-progress boards, row/column/box `Duplicate`, `CageConflict`, `BadPartition`, `BadCage`, `UnsupportedSize`, `BadBoard`) and `Grid.candidates` (candidate hints, `Occupied`, `Outside`, `InvalidInput`).
+
+## Host ABI & Platform Contract
+
+[`package.roc`](package.roc) declares `package [Grid] {}` with zero host dependencies and zero runtime capability requirements (`purity = "pure"`, `permissions = []`). Downstream apps that embed `id-cage-sudoku` inherit no extra host surface or capability grants under [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), or the [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governance contract.
 
 ## Scheduled CI & Fleet Registry
 

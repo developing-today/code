@@ -2,11 +2,11 @@
 
 Typed semantic UI value contracts.
 
-`package.roc` exports `EmbedSlot`, `FocusRing`, `Viewport`, `SplitPane` and `FocusTrap`, depending on `layout` (`../id-layout/package.roc`).
+[package.roc](package.roc) exports `EmbedSlot`, `FocusRing`, `Viewport`, `SplitPane` and `FocusTrap`, depending on `layout` ([../id-layout/package.roc](../id-layout/package.roc)).
 
 ## Modules
 
-### `EmbedSlot` (`EmbedSlot.roc`)
+### `EmbedSlot` ([EmbedSlot.roc](EmbedSlot.roc))
 
 Closed embed kind plus layout-aligned slot mode for semantic UI, lowering typed embed descriptions into the `Ui.EmbedSlotSpec` semantic wire shape.
 
@@ -30,28 +30,28 @@ Closed embed kind plus layout-aligned slot mode for semantic UI, lowering typed 
   - `without_cap : Spec, Str -> Spec` — Removes any matching capability string from `spec.caps`.
   - `is_valid : Spec -> Bool` — Returns `Bool.True` when `spec.app_id` and `spec.slot` are non-empty, and `spec.src` is also non-empty for `Kind.Wasm`.
 
-### `FocusRing` (`FocusRing.roc`)
+### `FocusRing` ([FocusRing.roc](FocusRing.roc))
 
 Pure keyboard, gamepad, and accessibility focus-traversal ring portable across desktop, web, Android, and TUI.
 
 - **Types**: `Item`, `State`.
 - **Functions**: `init`, `len`, `enabled_count`, `current`, `clear_focus`, `is_enabled`, `focus_id`, `next`, `prev`, `set_enabled`.
 
-### `Viewport` (`Viewport.roc`)
+### `Viewport` ([Viewport.roc](Viewport.roc))
 
 Pure cross-platform responsive viewport breakpoints (`600`, `840`, `1200` dp/px) and saturating scroll-window geometry.
 
 - **Types**: `ScrollWindow`, `VisibleRange`.
 - **Functions**: `classify_width`, `columns_for_width`, `gutter_for_width`, `max_scroll`, `clamp_scroll`, `scroll_progress_bps`, `visible_range`, `is_item_visible`.
 
-### `SplitPane` (`SplitPane.roc`)
+### `SplitPane` ([SplitPane.roc](SplitPane.roc))
 
 Pure cross-platform adaptive split-pane and master-detail divider geometry with divider thickness accounting and single-pane collapse on narrow viewports.
 
 - **Types**: `Config`.
 - **Functions**: `layout_mode`, `clamp_primary`, `primary_size`, `secondary_size`, `resize`, `snap_ratio_bps`, `toggle_collapse`.
 
-### `FocusTrap` (`FocusTrap.roc`)
+### `FocusTrap` ([FocusTrap.roc](FocusTrap.roc))
 
 Pure modal and dialog focus-trap state machine with return-focus restoration across platforms.
 
@@ -73,14 +73,18 @@ Pure modal and dialog focus-trap state machine with return-focus restoration acr
 Run with the repository-pinned Roc compiler on Fleet:
 
 ```sh
+roc test pkgs/id/packages/id-ui/package.roc
 roc test pkgs/id/packages/id-ui/tests/package.roc
 ```
 
 The [test manifest](tests/package.roc) aliases `ui: "../package.roc"` and
 `layout: "../../id-layout/package.roc"` and runs [Consumer](tests/Consumer.roc)
-(exercising the exported contracts including zero-slot refusal and focus
-restoration) and [FocusRing0014z](tests/FocusRing0014z.roc) (public focus-ring
-navigation checks).
+(15 `expect` assertions exercising the exported contracts including zero-slot
+refusal and focus restoration) and [FocusRing0014z](tests/FocusRing0014z.roc)
+(3 `expect` assertions for public focus-ring navigation checks) — 18 consumer
+assertions alongside 40 inline `expect` assertions across [EmbedSlot.roc](EmbedSlot.roc) (5),
+[FocusRing.roc](FocusRing.roc) (3), [Viewport.roc](Viewport.roc) (18),
+[SplitPane.roc](SplitPane.roc) (11), and [FocusTrap.roc](FocusTrap.roc) (3), for 58 total.
 
 ## Scheduled CI & Fleet Registry
 

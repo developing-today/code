@@ -159,3 +159,11 @@ id-tui-shell --node <node-id> --capability <cap> [--world <name>]
 | `-h`, `--help`       | none (switch) | Print usage text and exit `0`.                                                                                                                                                                  |
 
 Argument-parsing errors print the error and usage line to stderr and exit `2`; session errors exit `1`.
+
+## Canonical living specifications and CI
+
+- Native and terminal shell entrypoints: [`id-native-shell/src/main.rs`](../../crates/id-native-shell/src/main.rs) and [`id-tui-shell/src/main.rs`](../../crates/id-tui-shell/src/main.rs)
+- Capability negotiation and wants protocol: [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+- Roc world host/guest ABI contract: [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+- Scheduled workflow registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- ID CI gate (`41 8 * * *` UTC daily + `workflow_dispatch`): [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)

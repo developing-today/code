@@ -1,6 +1,6 @@
 # Dragon Inn restoration
 
-Pure zero-dependency Roc package (`package [Inn]`) implementing a
+Pure zero-dependency Roc package ([`package.roc`](package.roc), `package [Inn]`, module [`Inn.roc`](Inn.roc)) implementing a
 deterministic daily-turn loop for rebuilding a fictional inn. Use the three
 turns in each day to forage supplies, brew a batch for coins, repair the inn,
 or host a story night. Repairs spend wood and earn coins and renown; story
@@ -69,15 +69,24 @@ and the [Dragon Inn Door app](../../apps/dragon-inn-door/README.md).
 
 ## Testing
 
-Run with the repository-pinned Roc compiler on Fleet:
+Run with the repository-pinned Roc compiler from the repository root:
 
 ```sh
-roc test pkgs/id/packages/id-dragon-inn/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-dragon-inn/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-dragon-inn/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-dragon-inn/tests/package.roc
 ```
 
-The [test manifest](tests/package.roc) aliases `inn: "../package.roc"` and runs
-[Consumer](tests/Consumer.roc) (40 `expect` assertions covering daily turns,
-cellar commissions, `DI1` snapshot/restore round-trips, and refusal paths).
+- [`package.roc`](package.roc) exposes [`Inn.roc`](Inn.roc) (`0` inline `expect` assertions).
+- [`tests/package.roc`](tests/package.roc) aliases `inn: "../package.roc"` and runs
+  [`tests/Consumer.roc`](tests/Consumer.roc) (`40` `expect` assertions covering daily turns,
+  cellar commissions, `DI1` snapshot/restore round-trips, and refusal paths).
+
+## Host ABI & Platform Contract
+
+`id-dragon-inn` is a pure Roc library package declared in [`package.roc`](./package.roc) with exported modules `[Inn]` and an empty dependency map (`{}`). It imports no host platform, declares no runtime capabilities or `wants` manifest entries, and performs no direct host I/O.
+
+Any guest application that depends on this package remains responsible for its own `app.toml` capability declarations and host ABI wiring as specified in [`ABI.md`](../../examples/roc-world/ABI.md) and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 
 ## Scheduled CI & Fleet Registry
 

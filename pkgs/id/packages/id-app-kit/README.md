@@ -86,9 +86,14 @@ and submit button from the `input` object and send `set` followed by a
 space and the new text. The numeric limit counts UTF-8 bytes of the value.
 Still validate the command and the value in the update loop.
 
-Run `roc test tests/package.roc` with the pinned compiler. The
-[consumer suite](tests/package.roc) runs `Consumer` and `CampaignSave0110z`, which checks save, undo and score text across all
-four campaign statuses.
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-app-kit/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-app-kit/tests/package.roc
+```
+
+The [package manifest](package.roc) runs `43` inline `expect` assertions across five library modules (`Commands.roc` 30, `RunEnvelope.roc` 9, `Panel.roc` 2, `Settings.roc` 2, `Campaign.roc` 0), and the [consumer suite](tests/package.roc) runs `93` `expect` assertions across `Consumer` (90) and `CampaignSave0110z` (3; `136` total), checking save, undo and score text across all four campaign statuses.
 
 ## Settings and RunEnvelope
 
@@ -159,7 +164,11 @@ Each module in [`package.roc`](package.roc) (`[Campaign, Commands, Panel, Settin
   - `ScoreOffer : { app_id : Str, metric : Str, cohort : Str, score : U64 }`
   - `ScorePlan : [Pending, PrivateOnly, Offer(ScoreOffer)]`
 
-Inline `expect`s live in [`Commands.roc`](Commands.roc) (30), [`Panel.roc`](Panel.roc) (2), [`RunEnvelope.roc`](RunEnvelope.roc) (9), and [`Settings.roc`](Settings.roc) (2). The consumer package [`tests/package.roc`](tests/package.roc) mounts `kit: "../package.roc"` and `lib: "../../../examples/roc-world/package.roc"` and runs [`tests/Consumer.roc`](tests/Consumer.roc) (90 `expect`s) and [`tests/CampaignSave0110z.roc`](tests/CampaignSave0110z.roc) (3 `expect`s).
+[`package.roc`](package.roc) depends on [`../id-foundation/package.roc`](../id-foundation/package.roc) and [`../../examples/roc-world/package.roc`](../../examples/roc-world/package.roc), and carries 43 inline `expect` assertions across [`Commands.roc`](Commands.roc) (30), [`RunEnvelope.roc`](RunEnvelope.roc) (9), [`Panel.roc`](Panel.roc) (2), [`Settings.roc`](Settings.roc) (2), and [`Campaign.roc`](Campaign.roc) (0). The consumer package [`tests/package.roc`](tests/package.roc) mounts `kit: "../package.roc"` and `lib: "../../../examples/roc-world/package.roc"` and runs 93 `expect` assertions across [`tests/Consumer.roc`](tests/Consumer.roc) (90) and [`tests/CampaignSave0110z.roc`](tests/CampaignSave0110z.roc) (3) (136 total across package and consumer suites).
+
+## Host ABI & Platform Contract
+
+[`package.roc`](package.roc) declares `package [Campaign, Commands, Panel, Settings, RunEnvelope]` depending only on pure Roc packages (`../../examples/roc-world/package.roc` and `../id-foundation/package.roc`), with zero host FFI exports, zero `roc_fx_*` symbols, and zero runtime capability requirements (`purity = "pure"`, `permissions = []`). Downstream apps embedding `id-app-kit` inherit no extra host surface or capability grants under [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), or the [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governance contract.
 
 ## Scheduled CI & Fleet Registry
 

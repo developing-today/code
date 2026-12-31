@@ -25,6 +25,8 @@ Declared in `app.toml` (`id = "sale-price"`, `version = "0.1.0"`, `primary_genre
 - **Build & test:** From `pkgs/id/apps/sale-price/` inside `nix develop ./pkgs/id`:
 
 ```sh
+roc check core/App.roc
+roc check core/main.roc
 roc test core/main.roc  # 49 inline expect checks in core/App.roc
 bash program/build.sh   # outputs program/sale-price.wasm
 bash web/build.sh       # outputs web/sale-price-web.wasm
@@ -60,8 +62,9 @@ An arcade-quarter challenge mode sits alongside the calculator; with no challeng
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capability protocol (`core/App.roc:35-36`)**: returns `wants = |_model| "{}"`
-  per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching
-  [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`, 49 inline `expect` checks).
+  per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+  [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
+  matching [`app.toml`](app.toml) (lines 22–23: `purity = "pure"`, `permissions = []`, 49 inline `expect` checks).
 
 ## Manifest & Platforms
 
@@ -71,8 +74,17 @@ An arcade-quarter challenge mode sits alongside the calculator; with no challeng
 - **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
 - **Purity & permissions:** `purity = "pure"`, `permissions = []`; verified against `core/App.roc:35-36` (`wants = |_model| "{}"`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
 - **Verification commands (from repo root):**
+  - `nix develop ./pkgs/id --command roc check pkgs/id/apps/sale-price/core/App.roc`
+  - `nix develop ./pkgs/id --command roc check pkgs/id/apps/sale-price/core/main.roc`
   - `nix develop ./pkgs/id --command roc test pkgs/id/apps/sale-price/core/main.roc` (49 inline `expect` checks in `core/App.roc`)
   - `nix develop ./pkgs/id --command bash pkgs/id/apps/sale-price/program/build.sh`
   - `nix develop ./pkgs/id --command bash pkgs/id/apps/sale-price/web/build.sh`
   - `nix develop ./pkgs/id --command bash pkgs/id/apps/sale-price/stdio/build.sh`
   - `node pkgs/id/apps/sale-price/test-web.mjs`
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `sale-price` Roc Plaza calculator app (`pkgs/id/apps/sale-price`, manifest tracked by [`roc_app_census.py`](../../scripts/roc_app_census.py)) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) (patch-series handoff follows the [Patch-Series Exchange Contract (`r3`)](../../../../doc/living/patch-series-exchange.md#the-published-folder-layout-and-lifecycle)):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

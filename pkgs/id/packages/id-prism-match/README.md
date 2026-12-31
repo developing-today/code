@@ -69,19 +69,29 @@ board, returning `BadFormat` or `BadBoard` on invalid input.
 
 ## Testing
 
-Run the consumer test suite from the repository root:
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-prism-match/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-prism-match/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-prism-match/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-prism-match/tests/package.roc
 ```
 
+- [package.roc](package.roc) exports `[Runs, Turn, Cascade, Refill, Round, Hint, Shuffle, Checkpoint]` with zero package dependencies (`0` inline `expect` assertions in library modules).
 - [tests/package.roc](tests/package.roc) imports this package via the `prism` alias (`package [Consumer] { prism: "../package.roc" }`).
-- [tests/Consumer.roc](tests/Consumer.roc) exercises the exported modules with 40 `expect` assertions.
+- [tests/Consumer.roc](tests/Consumer.roc) exercises the exported modules with `40` `expect` assertions.
 - Companion consumers: [prism-match-stdio](../../examples/prism-match-stdio/README.md) and [prism-match](../../apps/prism-match/README.md).
+
+## Host ABI & Platform Contract
+
+- **Pure Roc library package:** [`package.roc`](./package.roc) declares `package [Runs, Turn, Cascade, Refill, Round, Hint, Shuffle, Checkpoint] {}` with zero package dependencies, no `app.toml` manifest, and no direct host effects.
+- **Host ABI boundary:** Runtime host entrypoints and memory/ABI contracts are owned by embedding apps and platforms documented in [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Capability & wants protocol:** Any runtime capability requests (`wants`) are negotiated by host applications under [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), never directly by this pure package.
 
 ## Scheduled CI & Fleet Registry
 
 Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
 
-- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
-- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — `id`, scheduled daily at `08:41 UTC` (`41 8 * * *`), plus `workflow_dispatch` (`5`–`60` minute per-job timeouts).
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — `id roc game`, scheduled daily at `07:17 UTC` (`17 7 * * *`), plus `workflow_dispatch` (`5`–`180` minute per-job timeouts).
+- [doc/living/patch-series-exchange.md](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

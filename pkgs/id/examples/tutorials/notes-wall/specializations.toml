@@ -23,5 +23,5 @@ kind = "local-fs-access"
 divergence = "feature-extended"
 summary = "The export action writes the pinned notes into a dedicated per-world folder on the local machine."
 affects_other_platforms = false
-other_platform_behavior = "Web, terminal, HTTP and Gemini clients see the same notes inline; export only records the request and writes no file."
+other_platform_behavior = "Launchpad offers a local JSON download. Terminal, HTTP and Gemini show notes inline only."
 requires_capabilities = ["fs.sandbox.write"]

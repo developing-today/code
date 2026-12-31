@@ -15,7 +15,7 @@ P1 (ID), P2 (Atlas) and P3 (fleet) are binaries and local systems. None of them 
 - **X8 — Supabase agent schema + coordination platform** (register §6, built 2026-10-20): one Free Supabase project (`muse-dev`, developing.today org) with separable schemas — `agent` (workers/tasks/leases/events/checkpoints; `claim_task` = SELECT FOR UPDATE SKIP LOCKED + lease + event, proven live), `ci` (GitHub CI events + `recent_failures` view, fed by a real webhook on developing-today/code), `ideas` (mirror of the idea registers), `ainventory` (benchmark workbook import). Design artifacts: `~/workspace/supabase/muse-dev/migrations/0001–0005`, `~/hatch-personal/workspace/supabase/ARCHITECTURE.md`.
 - **X7 — Supabase DIY backups + doctrine + $30 ceiling** (register §6, 2026-10-21): spend capped at $0 Free / $25 Pro / $30 total in practice; DIY backups stream Postgres → zstd → SHA-256 content-addressed keys in the R2 bucket `supabase-backups`, restore-tested (4,362 INSERTs regenerated exactly); doctrine: scripted, declarative, idempotent; no Terraform unless absolutely necessary.
 - **Goal `supabase-muse-dev-platform-backups`** owns the muse-dev project today: schemas agent/ci/ideas/ainventory, the DIY backup system, the Turso boundary, and the phased tooling cutover.
-- **Coordination home (decided 2026-11-22):** Turso `muse-meta` is the coordination home, consistent with the fleet queue's live Turso foundation. Supabase `agent` remains part of the hosted-service platform, not a competing coordination system of record.
+- **Coordination home (decided 2026-11-22; updated 2026-12-24):** Turso `muse-meta` was selected as the coordination home, consistent with the fleet queue's then-live Turso foundation. Supabase `agent` remains part of the hosted-service platform, not a competing coordination system of record. _(Post-cutover note: the live fleet queue subsequently moved to Cloudflare D1 `fleet-queue` (`c17186b0-e27f-4b0b-9429-54c1ecf2f4fb`, reached via `https://d1-gateway.developing-today.workers.dev/db/fleet-queue`) and the former live Turso `fleet-queue` database was deleted on `2026-12-24`; see [`doc/fleet/queue-turso-cutover.md`](../fleet/queue-turso-cutover.md) and `#22556`.)_
 - **Adjacent service pieces already live:** the Atlas multi-client search service design (A1.12, code#5350 — one Rust binary, CLI + serve modes, tailnet serve, per-client bearer tokens with a max sensitivity ceiling, read-only Turso token, port 18760 proposed); ID Phase 14 (F1.1 — hosted worlds, discovery/federation, local-first with a hosted backstop: "we can be the backstop"); Ask-the-ledger (A1.14, code#6266 — an edge Q&A surface over non-secret Atlas snapshots).
 
 **Gap this draft fills:** the register and REPRIORITIZATION.md (P4) both record that no single design frames these pieces as one SaaS service — the service counterpart of the ID/Atlas/fleet binaries. X8 is the ancestor platform, not that framing.
@@ -46,3 +46,11 @@ P1 (ID), P2 (Atlas) and P3 (fleet) are binaries and local systems. None of them 
 1. Should the service be designed platform-neutral from the start, with the existing Supabase project as its first deployment?
 2. Does v1 take outside users, or remain Drew/fleet-only until the three faces are proven? (This decides auth, quotas and abuse posture.)
 3. Should the service have a separate budget ceiling from the existing $30/month Supabase platform ceiling?
+
+## Scheduled CI and fleet schedule registry
+
+Any scheduled backup/restore verification or hosted-service automation introduced under this design must be registered in the canonical [Fleet Schedule Registry](../fleet-schedule-registry.md) in the same pass. Current scheduled GitHub Actions workflows covering fleet delivery, documentation, and ID checks (tracked in Surface 4 of the registry) include:
+
+- [`fleet-docs.yml`](../../.github/workflows/fleet-docs.yml) — scheduled daily at `17 7 * * *` (07:17 UTC).
+- [`fleet-delivery.yml`](../../.github/workflows/fleet-delivery.yml) — scheduled every 30 minutes at `7,37 * * * *` (:07 and :37 UTC).
+- [`id-check.yml`](../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (08:41 UTC).

@@ -23,7 +23,7 @@ Startup failures of this kind, and failures to open the store, exit with status 
 
 ## Modes
 
-The mode is detected at startup and printed in the banner as `id repl (<mode>)` using `ReplContext::mode_str()` in `crates/id-cli/src/commands/repl.rs`.
+The mode is detected at startup and printed in the banner as `id repl (<mode>)` using `ReplContext::mode_str()` over `ReplContextInner` in [`crates/id-cli/src/commands/repl.rs`](../../crates/id-cli/src/commands/repl.rs).
 
 | Banner `<mode>`  | Internal variant | Condition                                                           | Where operations run                            |
 | ---------------- | ---------------- | ------------------------------------------------------------------- | ----------------------------------------------- |
@@ -248,3 +248,10 @@ done
 ```
 
 In a local-serve (`Remote`) session, the delete line could instead be aimed at another node as `delete @NODE_ID slogan-copy.txt`; in the `Local` session shown, that spelling would be reported as unsupported for remote targeting.
+## Canonical living specifications and CI
+
+- **REPL implementation sources:** [`repl/runner.rs`](../../crates/id-cli/src/repl/runner.rs), [`repl/input.rs`](../../crates/id-cli/src/repl/input.rs), and [`commands/repl.rs`](../../crates/id-cli/src/commands/repl.rs) (`ReplContextInner`, `ReplContext::mode_str`).
+- **Wants and capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) specifies guest capability `wants` declarations, ceilings, and provider side-contracts (separate from the interactive file-store REPL).
+- **Host ABI:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary for worlds served alongside the local node store.
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC, plus `workflow_dispatch`) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `17 7 * * *` UTC, plus `workflow_dispatch`).
+- **Patch-series exchange:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs how doc and code patch series are produced, audited, and exchanged.

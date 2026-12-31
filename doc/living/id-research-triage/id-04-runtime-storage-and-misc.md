@@ -7,6 +7,13 @@
 - **Dedupe evidence**: Checked checked-in `pkgs/id/crates/` workspace layout, `pkgs/id/hosted-worker/src/storage-contract.ts`, and open issues (`#20627`, `#19977`, `#15538`, `#5955`).
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+> **Status update (`2026-12-30`, re-verified at `511eef6fc3`)**: Multiple items triaged above have landed or partially landed on `main`:
+>
+> - **Packet I4-A (`IDEA-0010`, `#22064` / `#5955`, `partially-landed`)**: `pkgs/id/crates/id-worlds/src/program_bundle.rs` (2,492 lines) pins the guest/library profile and channel identity (`PLAZA_ABI_FAMILY`, `PLAZA_ABI_VERSION`, `PLAZA_COMPILER_DIALECT`, `PLAZA_COMPILER_DIALECT_VERSION`, `PLAZA_STATE_CODEC`, `PLAZA_STATE_CODEC_VERSION`, `Viewer`, `ProgramIdentity`, `same_channel`, `BUNDLE_MAGIC`, `MAX_MANIFEST_BYTES`, `MAX_LINEAGE_DEPTH`), and `pkgs/id/crates/id-worlds/src/sandbox.rs` (6,782 lines) enforces profile compatibility and refusal semantics (`AbiRefusal`, `GuestProfileRefusal`, `GuestCall`, `CallStats`, `CallMetrics`, `RuntimeProfile`, `StrictPins`, `Sandbox`, `compile`, `compile_with_profile`, `runtime_profile`, `instantiate`, `WorldInstance`, `HibernationRefusalReason`, `HibernationRefusal`).
+> - **Packet I4-D (`IDEA-0118`, `#22177` / PR `#22578`, `landed`)**: BagIt export wrapper and fixity verification preserving internal BLAKE3 media identity landed in `pkgs/id/crates/id-store/src/node_backup/archive.rs` (909 lines; `create_node_backup`, `verify_node_backup`, `verify_node_backup_with_bagit`, `restore_node_backup`), `pkgs/id/crates/id-store/src/node_backup/tests.rs` (439 lines), `pkgs/id/crates/id-cli/src/commands/backup.rs` (604 lines), and `pkgs/id/tests/persistence_replays_backup.rs` (770 lines).
+> - **Packet I4-C (`IDEA-0145`, `#22209`, `partially-landed`)**: Restore-seam per-world memory budget charging and refusal (`WorldMemoryBudget`) landed in `pkgs/id/crates/id-caps/src/world_limits.rs` (935 lines) and is charged in `pkgs/id/crates/id-worlds/src/world/core.rs` (2,575 lines; `WorldCore`); runtime growth, program reservations, host-wide accounting, and `IDEA-0127` four-signal monitoring remain open.
+> - **Inventories & schema read-projections**: `IDEA-0136` (`#22200`) is `partially-landed` (static REPL dispatch ledger landed; non-worker web routes, Rust public types, CLI flags, and physical-device matrix remain open). Packet I4-B (`IDEA-0148`, `#22214`) remains `open-issue`, with foundational lens-migration primitives in `pkgs/id/crates/id-core/src/graph/lens_migration.rs` (415 lines; `MAX_RECORD_BYTES`, `LensRecordError`, `RoutedWrite`, `LensMigration`) and `pkgs/id/tests/spec_table_lens_migration.rs` (85 lines).
+
 ## 1. Entry Accounting Table (9 Entries)
 
 | Entry ID    | Tier | Disposition                                              | Target Packet / Existing Issue / Reason                                                                                                                                                                              |
@@ -61,14 +68,3 @@
 - **Dedupe evidence**: Checked open issues; no open issue covers BagIt archival export verification.
 - **Acceptance sketch**:
   1. Add a test generating a BagIt wrapper around a permitted snapshot and verifying both BagIt SHA-256/512 manifests and inner BLAKE3 hashes.
-     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-     | --- | --- | --- | --- |
-     | `IDEA-0010` | 1 | **Clustered -> Packet I4-A** | Pin the guest/library profile (`#5955`: ABI, compiler dialect, app identity, state codec with refusal on incompatible change). |
-     | `IDEA-0118` | 3 | **Clustered -> Packet I4-D** | BagIt export wrapper test preserving BLAKE3 media identity inside SHA-256/512 BagIt fixity manifests. |
-     | `IDEA-0121` | 3 | **Superseded / already landed** | `pkgs/id` is already split into `id-core`, `id-caps`, `id-store`, `id-events`, `id-groups`, `id-sync`, `id-worlds`, `id-directory`, `id-web`, `id-cli` behind the root facade. Mark landed in `idea-inventory.toml`. |
-     | `IDEA-0127` | 3 | **Clustered -> Packet I4-C** | Four-signal operational monitoring (latency, traffic, errors, saturation) at three boundaries without PII/identity leakage. |
-     | `IDEA-0131` | 3 | **Deduped -> open `#20627`** | Journaled region-seam handoff for worlds overlaps `#20627` (`hosted worlds v3 R1 — live world migration between hosts`). |
-     | `IDEA-0136` | 3 | **Flagged: partially superseded by `#20791` / `#17321`** | Missing inventories (web routes, CLI flags, Rust public types, physical-device matrix); ingress/web routes are now audited in `#20791`, and remaining CLI/device ledgers are housekeeping. |
-     | `IDEA-0145` | 3 | **Clustered -> Packet I4-C** | Per-world memory budget and many-world scale accounting with refusal/recovery semantics (complements `#19977`). |
-     | `IDEA-0148` | 3 | **Clustered -> Packet I4-B** | Cambria-style deterministic schema migration as read projection (preserving unedited extension fields). |
-     | `IDEA-0149` | 3 | **Superseded (largely landed) / `#15538`** | Serverless storage contracts (`journal`, `world state`, `indexes`, `#5863`) are implemented in `pkgs/id/hosted-worker/src/storage-contract.ts` and D1 rehoming is tracked in `#15538`. |

@@ -141,3 +141,23 @@ bash stdio/build.sh
 - `web/build.sh` builds, optimizes, strips, validates, and checks `wasm_size_budget` on `web/checklist-web.wasm` (`--target=wasm32 --wasm-memory=8454144`).
 - `stdio/build.sh` builds `stdio/checklist-stdio` (`--target=x64musl`).
 - Additional acceptance harnesses under `tests/`: `tests/export-vtodo.mjs` (`node tests/export-vtodo.mjs <OUTPUT_DIRECTORY>`, comparing `stdio` and `web/checklist-web.wasm` `export_vtodo` outputs), `tests/read-vtodo.py` (`python tests/read-vtodo.py <FIRST.ics> <SECOND.ics>`, validating byte-identical `VTODO` exports with `icalendar` and `vobject`), plus browser fixtures `tests/web-locale.html` and `tests/web-resume.html`.
+
+## Host ABI & Platform Contracts
+
+- **`roc-world` (`program/main.roc`):** binds `core.App.program` (`core/App.roc:98`) targeting the Plaza ABI v1 specified in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm` (`web/main.roc`):** binds `core.App.program` targeting the Web Wasm ABI v1 specified in [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **`roc-stdio` (`stdio/main.roc`):** binds `core.App` for line-mode terminal execution (see [`roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`):** `core/App.roc:150-151` returns `"{}"` (`purity = "pure"`, `permissions = ["graph", "graph.read"]` in [`app.toml`](app.toml)), conforming to [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via:
+
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+
+## Manifest Drift & Census Verification
+
+- **Manifest & source alignment**: Audited line-by-line against [`app.toml`](app.toml) (`id = "checklist"`, `version = "0.1.0"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/checklist-web.wasm"`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`), `core/App.roc` (`program` at `core/App.roc:88-98`, `stdio_program` at `core/App.roc:100-109`, `wants = |_model| "{}"` at `core/App.roc:150-151`, and 31 inline `expect` checks), and `program/` / `web/` / `stdio/` build scripts.
+- **Graph permission note**: Declaring `permissions = ["graph", "graph.read"]` alongside `purity = "pure"` and `wants = |_model| "{}"` reflects Checklist's pure `graph` / `graph export` / `"graph_records"` triple projection tracked by [`roc_app_census.py`](../../scripts/roc_app_census.py).
+- **Census & exchange contract**: Verify with `python3 pkgs/id/scripts/roc_app_census.py` inside `nix develop ./pkgs/id`; patch-series coordination follows [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md).

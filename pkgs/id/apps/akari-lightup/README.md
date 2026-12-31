@@ -1,7 +1,8 @@
 # Akari Light Up
 
 A deterministic 7 by 7 Akari (Light Up) puzzle for Plaza on `roc-world`,
-`roc-web-wasm`, and line-oriented `roc-stdio`. Place bulbs on white cells so
+`roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`,
+`roc-telnet`, and `roc-ssh` (matching [`app.toml`](app.toml)). Place bulbs on white cells so
 that every white cell is lit, no bulb shines on another bulb, and every
 numbered wall touches exactly that many bulbs. A bulb lights its own cell and
 every cell along its row and column until a wall. Solving must land within a
@@ -110,6 +111,8 @@ Declared in `app.toml` (`id = "akari-lightup"`, `version = "0.1.0"`, `primary_ge
 From the repository root (remote CI is the supported verification path):
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/akari-lightup/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/akari-lightup/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/akari-lightup/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/akari-lightup/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/akari-lightup/web/main.roc
@@ -121,7 +124,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/akari-lightup/program/build.sh
 node pkgs/id/apps/akari-lightup/test-web.mjs
 ```
 
-`test-web.mjs` is a lockstep JavaScript port of `game/Game.roc` (level,
+[`game/Game.roc`](game/Game.roc) carries 26 inline `expect` assertions (with 0 in `game/main.roc` and the three platform entrypoints). [`test-web.mjs`](test-web.mjs) is a lockstep JavaScript port of `game/Game.roc` (level,
 budget, cursor, hints, grade, buttons, messages, records, and view included):
 it plays random sessions on five seeds — bulbs, marks, cursor buttons, hints,
 resets, skips, junk, and clicks — places the hidden bulbs to win, escalates,
@@ -132,11 +135,11 @@ every command.
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program` at `game/Game.roc:69-79`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`Game.program` at `game/Game.roc:69-79`) targeting the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports plus `memory`, including `plaza_abi_version() -> 1` and paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`Game.program`) targeting the Web Wasm ABI v1 (14 `web_*` exports plus `memory`, with `web_abi_version() -> 1`, 12 required and 2 optional diagnostic exports) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
@@ -144,8 +147,11 @@ every command.
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities (`wants`)**: `game/Game.roc:69-79` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) with `wants = |_model| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` (`game/Game.roc:782-783`), conforming to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) (`purity = "pure"`, `permissions = []`).
+- **Capabilities (`wants`)**: `game/Game.roc:69-79` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) with `wants = |_model| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` (`game/Game.roc:782-783`), conforming to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) ([`app.toml`](app.toml) `app.toml:22-23`: `purity = "pure"`, `permissions = []`).
 
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) (manifest census via [`roc_app_census.py`](../../scripts/roc_app_census.py); flat `r3` patch-series handoff follows the [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)):
+
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — `id`, daily at `08:41 UTC` (`41 8 * * *`), plus `workflow_dispatch` (`5`–`60` minute per-job timeouts).
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — `id roc game`, daily at `07:17 UTC` (`17 7 * * *`), plus `workflow_dispatch` (`5`–`180` minute per-job timeouts).

@@ -166,9 +166,27 @@ The [consumer suite](tests/package.roc) exposes seven test modules:
 Run inline module `expect` checks (109 inline across [`Rle.roc`](Rle.roc) [39], [`Varint.roc`](Varint.roc) [35], [`FrameDelta.roc`](FrameDelta.roc) [14], [`ByteHeader.roc`](ByteHeader.roc) [12], and [`Checksum.roc`](Checksum.roc) [9]) and external consumer tests (103 across the 7 modules in [`tests/package.roc`](tests/package.roc); 212 total) from the repository root:
 
 ```sh
-roc test pkgs/id/packages/id-codec/package.roc
-roc test pkgs/id/packages/id-codec/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-codec/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-codec/tests/package.roc
 ```
+
+## Host ABI & Platform Contract
+
+- **Pure platform-neutral Roc library (`package.roc`):** Exports
+  `[Rle, Varint, FrameDelta, ByteHeader, Checksum]` with zero external
+  dependencies, zero host imports, zero `plaza_*` / `web_*` / `roc_*`
+  callbacks, and no `wants` capability declarations.
+- **Compatible guest platforms:** Consumable unchanged by guest programs
+  targeting [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  ([Plaza ABI v1](../../examples/roc-world/ABI.md)),
+  [`../../examples/roc-world/platform-pure.roc`](../../examples/roc-world/platform-pure.roc),
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  ([Web Wasm ABI v1](../../examples/roc-web-wasm/ABI.md)), or
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  ([`roc-stdio`](../../examples/roc-stdio/README.md)), without altering guest
+  `wants` capability negotiation
+  ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
+  [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 
 ## Scheduled CI & Fleet Registry
 

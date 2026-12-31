@@ -10,8 +10,9 @@ are out of scope.
 Run inline module `expect` checks (16 inline: 11 in [`Graph.roc`](Graph.roc), 5 in [`RunGraph.roc`](RunGraph.roc), and 0 in [`Backup.roc`](Backup.roc)) and external consumer tests (81 across the 4 modules in [`tests/package.roc`](tests/package.roc); 97 total) from the repository root with the repository-pinned Roc compiler on Fleet:
 
 ```sh
-roc test pkgs/id/packages/id-graph/package.roc
-roc test pkgs/id/packages/id-graph/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-graph/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-graph/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-graph/tests/package.roc
 ```
 
 The [consumer suite](tests/package.roc) checks typed decoded rows, invalid row
@@ -140,6 +141,11 @@ the format that [`crates/id-core/src/idbundle_v2.rs`](../../crates/id-core/src/i
   instance. Pass entries sorted by name.
 - `Backup.digest(backup_id, instances, entries)` is its `manifest_digest`.
 
+## Host ABI & Platform Contract
+
+- **Pure Roc library boundary:** [`package.roc`](package.roc) declares `package [Graph, RunGraph, Backup] { lib: "../../examples/roc-world/package.roc", hash: "../id-hash/package.roc" }` with only pure Roc sibling package dependencies (`lib` and `hash`), zero host imports, and zero runtime capabilities.
+- **Distinct from host-bound app contracts:** Unlike Wasm guests targeting [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (Plaza ABI v1) or [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (Web Wasm ABI v1), or native stdio apps targeting [`pkgs/id/examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md), this package exports no host entry points (`layout`, `records`, `snapshot`, `restore`) and declares no capability `wants` (see [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+
 ## Scheduled CI coverage
 
-Scheduled validation for `id-graph` and the `pkgs/id` workspace is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `id-graph` and the `pkgs/id` workspace is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts) alongside [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `07:17 UTC` via `17 7 * * *`, plus `workflow_dispatch`, covering Roc game apps and shared packages). Patch-series handoffs follow [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).

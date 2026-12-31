@@ -170,7 +170,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "0b9c48cdbf909676279867a8206eb13061c8c15d"
+      "lastDeployedCommit": "2e8f55370d438d85de27a21117aeb5db6e62421c"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -261,7 +261,7 @@
       "workflow": "atlas-search-worker-deploy.yml",
       "address": "https://atlas-search.developing-today.workers.dev",
       "next": "Atlas programme-owned automatic releases use an Atlas-specific 0% version stage, exact /version commit gate, and promotion; the shared generic Worker workflow is not used.",
-      "lastDeployedCommit": "0b9c48cdbf909676279867a8206eb13061c8c15d"
+      "lastDeployedCommit": "1e6d92b57de06cd28ae326e0ebadd45be91853ec"
     },
     {
       "name": "d1-gateway",
@@ -326,7 +326,7 @@
       "workflow": "pkarr-worker-auto-release.yml",
       "address": "https://pkarr.developing-today.workers.dev",
       "next": "Main merges use the pkarr-worker-auto-release.yml 0% stage and exact /version gate. The manual receipt-based workflow remains for operator recovery.",
-      "lastDeployedCommit": "0b9c48cdbf909676279867a8206eb13061c8c15d"
+      "lastDeployedCommit": "3eb3ab4e4d3d788b1380e4507fba64e673e3bf43"
     },
     {
       "name": "id-hosted-worker",

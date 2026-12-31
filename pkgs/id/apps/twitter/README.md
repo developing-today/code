@@ -4,7 +4,7 @@ Multi-platform Roc microblog feed with capped-length Unicode scalar posts, repli
 
 ## Host & Manifest Contract
 
-From `app.toml`:
+From [`app.toml`](app.toml):
 
 - **Identity:** `id = "twitter"`, `name = "Microblog"`, `version = "0.1.0"`, `primary_genre = "social"`, `genres = ["social", "collaboration"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/twitter"`
@@ -67,6 +67,8 @@ Initial reply is `READY twitter posts=0`:
 From the repository root (remote CI is the supported verification path):
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/twitter/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/twitter/core/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/twitter/core/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/twitter/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/twitter/web/main.roc
@@ -74,20 +76,20 @@ nix develop ./pkgs/id --command roc check pkgs/id/apps/twitter/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/stdio/build.sh
-python3 -I pkgs/id/scripts/roc_app_census.py --check --app twitter
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app twitter
 ```
 
 ## Host ABI & Platform Contracts
 
-`twitter` targets the host ABIs defined in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`roc-stdio/README.md`](../../examples/roc-stdio/README.md) (host [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) across three thin Roc entrypoints backed by `core/App.roc`:
+`twitter` targets the host ABIs defined in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`, and [`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (14 `web_*` exports + `memory`, `web_abi_version() -> 1`, 12 required + 2 optional diagnostic exports), and [`roc-stdio/README.md`](../../examples/roc-stdio/README.md) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view`, driven by host [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) across three thin Roc entrypoints backed by `core/App.roc`:
 
 | Target         | Entrypoint         | Platform                                      | Program Export                               |
 | -------------- | ------------------ | --------------------------------------------- | -------------------------------------------- |
-| `roc-world`    | `program/main.roc` | `../../../examples/roc-world/platform.roc`    | `App.program` (`core/App.roc:100-110`)       |
-| `roc-web-wasm` | `web/main.roc`     | `../../../examples/roc-web-wasm/platform.roc` | `App.program` (`core/App.roc:100-110`)       |
-| `roc-stdio`    | `stdio/main.roc`   | `../../../examples/roc-stdio/platform.roc`    | `App.stdio_program` (`core/App.roc:112-117`) |
+| `roc-world`    | [`program/main.roc`](program/main.roc) | [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)       | [`App.program`](core/App.roc) (`core/App.roc:100-110`)       |
+| `roc-web-wasm` | [`web/main.roc`](web/main.roc)         | [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) | [`App.program`](core/App.roc) (`core/App.roc:100-110`)       |
+| `roc-stdio`    | [`stdio/main.roc`](stdio/main.roc)     | [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)       | [`App.stdio_program`](core/App.roc) (`core/App.roc:112-117`) |
 
-- **Manifest contract (`app.toml`, `app.toml:22-23`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/twitter-web.wasm"`, `purity = "impure"`, `permissions = ["feed", "stream.post"]`.
+- **Manifest contract ([`app.toml`](app.toml), `app.toml:22-23`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/twitter-web.wasm"`, `purity = "impure"`, `permissions = ["feed", "stream.post"]`.
 - **Runtime capability declaration (`wants`, [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)):** `core/App.roc:541-547` (`wants = |model| if model.local_only { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[\"feed\"],\"requests\":[]}" }`) emits an empty `subscribe` list in offline preview mode (`local_only = true`, seed `18446744073709551615`) and otherwise subscribes to `"feed"` with no `"requests"` entries (the `"stream.post"` permission in `app.toml:22-23` is not currently requested by `wants`).
 
 ## Offline preview
@@ -96,4 +98,4 @@ Launch with seed `18446744073709551615` (U64 max) to use seed-zero rules without
 
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `07:17 UTC` via `17 7 * * *`, plus `workflow_dispatch`). Flat `r3` Drive patch-series publication and verification follow the [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md).

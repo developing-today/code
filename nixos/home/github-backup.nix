@@ -27,6 +27,7 @@
 {
   config,
   lib,
+  pkgs,
   ...
 }:
 let
@@ -54,10 +55,10 @@ in
   config = lib.mkIf cfg.enable {
     systemd.user.services = {
       github-backup-drain = netService "github-backup: drain webhook queue from the Worker and fetch" "${infra}/systemd/drain-wrapper.sh";
-      github-backup-fetch = netService "github-backup: daily fetch of all mirrors" "/usr/bin/env python3 ${infra}/bin/fetch_mirrors.py";
-      github-backup-reconcile = netService "github-backup: weekly reconciliation sweep" "/usr/bin/env python3 ${infra}/bin/reconcile.py";
+      github-backup-fetch = netService "github-backup: daily fetch of all mirrors" "${pkgs.python3}/bin/python3 ${infra}/bin/fetch_mirrors.py";
+      github-backup-reconcile = netService "github-backup: weekly reconciliation sweep" "${pkgs.python3}/bin/python3 ${infra}/bin/reconcile.py";
       github-backup-drive = lib.mkIf cfg.driveFallback (
-        netService "github-backup: verify and upload four critical cold bundles to Google Drive" "/usr/bin/env bash ${infra}/systemd/run-drive.sh"
+        netService "github-backup: verify and upload four critical cold bundles to Google Drive" "${pkgs.bash}/bin/bash ${infra}/systemd/run-drive.sh"
       );
     };
 

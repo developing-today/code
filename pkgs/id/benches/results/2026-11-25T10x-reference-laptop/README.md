@@ -39,7 +39,7 @@ against the same source revision:
 ```sh
 export ID_BENCH_STRESS_TIER=10x ID_BENCH_STRESS_SEED=22673
 export ID_BENCH_STRESS_OUT="$PWD/benches/results/2026-11-25T10x-reference-laptop/fixture"
-cargo bench --bench world_bench -- --only stress_gen
+nix develop . --command cargo bench --locked --bench world_bench -- --only stress_gen
 BENCH_BIN=$(find target/release/deps -maxdepth 1 -type f -executable \
   -name 'world_bench-*' -print -quit)
 test -n "$BENCH_BIN"
@@ -60,3 +60,11 @@ its admission wall was observed once, before a latency result was emitted.
 The fixture's generated world files are intentionally not checked in; the
 manifest plus deterministic generator recreates them, while the retained logs
 preserve the measured output.
+
+## Fleet Schedule & CI References
+
+Automated benchmark and verification schedules for `pkgs/id` are tracked in the central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-bench.yml](../../../../../.github/workflows/id-bench.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).

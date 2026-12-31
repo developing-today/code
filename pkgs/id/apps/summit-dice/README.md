@@ -60,7 +60,10 @@ This pure solo game (`id = "summit-dice"`, `version = "0.1.0"`, `primary_genre =
 Run these commands in the pinned ID build environment, starting in this app's directory:
 
 ```sh
+roc check game/Game.roc
+roc check game/main.roc
 roc test game/main.roc
+python3 ../../scripts/roc_app_census.py
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
@@ -73,4 +76,11 @@ This app targets the three canonical Roc platform bindings documented in [`roc-w
 - **World platform (`program/main.roc`)**: exports `Game.program` (`game/Game.roc:63`) for the `roc-world` host contract (`app.toml` declares `kind = "roc-world"`, `source = "program/"`, `default_surface = "text"`, `line_mode = true`).
 - **Web WASM adapter (`web/main.roc`)**: exports `Game.program` (`game/Game.roc:63`) for `roc-web-wasm` (`route = "/summit-dice"`, `mode = "adapter"`, `wasm_bundle = "web/summit-dice-web.wasm"`).
 - **Stdio host (`stdio/main.roc`)**: exports `Inspect.stdio(Game.program)` via `midway.Inspect` (`id-midway-kit`) for `roc-stdio` line-mode terminals, driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` share the same text surface).
-- **Capabilities & purity**: conforms to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `app.toml` declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc:127-128` (`wants = |_m| "{}"`; no host capability requests; 42 inline `expect` checks).
+- **Capabilities & purity**: conforms to [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) and [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); [`app.toml`](app.toml) (`app.toml:22-23`) declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc:127-128` (`wants = |_m| "{}"`; no host capability requests; 42 inline `expect` checks).
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `summit-dice` Roc Plaza dice app (`pkgs/id/apps/summit-dice`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) (manifest census via [`roc_app_census.py`](../../scripts/roc_app_census.py); patch-series handoff follows the [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

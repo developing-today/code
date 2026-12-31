@@ -21,3 +21,10 @@ A portable, evidence-preserving framework for transforming complex, rambling, or
 | [Ordering](ordering.md)           | Hard vs. soft edges, wave calculations, ready frontier dispatching, and priority tiers.               |
 | [Profile](profile.md)             | Repository adapter specification (`.agents/research-workflow.json`).                                  |
 | [Templates](templates/)           | Canonical templates for concepts, notes, receipts, decisions, and issues.                             |
+
+## Automation & Schedule Registry
+
+Recurring repository automation and fleet delivery schedules—including
+`.github/workflows/fleet-delivery.yml` (`7,37 * * * *`, every 30 min UTC) and
+`.github/workflows/nix-ci.yml` (`17 8 * * *`, daily 08:17 UTC)—are tracked in
+the central [Fleet Schedule Registry](../../doc/fleet-schedule-registry.md).

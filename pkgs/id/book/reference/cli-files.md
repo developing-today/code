@@ -453,4 +453,11 @@ $ id compact --redb --data-dir ./data --json
 
 ## Exit behaviour for this chapter
 
-All commands in this chapter follow the process-wide rules in [The id command line](cli.md): success exits 0, a handler error prints `Error: <message>` on stderr and exits 1, and a clap parse error (unknown flag, conflict, invalid value) exits 2. The multi-file commands `put` and `get` aggregate partial failures into a single exit-1 error (`some puts failed:` / `some gets failed:`) rather than exiting on the first failure.
+All commands in this chapter follow the process-wide rules in [The id command line](cli.md): success exits 0, a handler error prints `Error: <message>` on stderr and exits 1, and a clap parse error (unknown flag, conflict, invalid value) exits 2. The multi-file commands `put` ([`commands/put.rs`](../../crates/id-cli/src/commands/put.rs)) and `get` ([`commands/get.rs`](../../crates/id-cli/src/commands/get.rs)) aggregate partial failures into a single exit-1 error (`some puts failed:` / `some gets failed:`) rather than exiting on the first failure.
+## Canonical living specifications and CI
+
+- **File CLI & handler sources:** [`cli/mod.rs`](../../crates/id-cli/src/cli/mod.rs), [`commands/put.rs`](../../crates/id-cli/src/commands/put.rs), [`commands/get.rs`](../../crates/id-cli/src/commands/get.rs), [`commands/find.rs`](../../crates/id-cli/src/commands/find.rs), [`commands/list.rs`](../../crates/id-cli/src/commands/list.rs), and [`commands/compact.rs`](../../crates/id-cli/src/commands/compact.rs).
+- **Wants and capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) specifies guest capability `wants` declarations, ceilings, and provider side-contracts for file and blob access.
+- **Host ABI:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary for worlds reading or storing content-addressed blobs.
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC, plus `workflow_dispatch`) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `17 7 * * *` UTC, plus `workflow_dispatch`).
+- **Patch-series exchange:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs how doc and code patch series are produced, audited, and exchanged.

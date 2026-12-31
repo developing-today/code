@@ -38,3 +38,9 @@ a changed artifact with the old report, an unknown publisher, a stale or
 delisted listing, and an unsupported required profile) are covered in
 `crates/id-worlds/src/shell_listing/tests.rs`, and independent-verification
 cases are covered in `crates/id-worlds/src/shell_listing/tests/verification.rs`.
+
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (see the registry for live workflow totals rather than hardcoded counts).
+- [ID CI Check Workflow](../../../../../../.github/workflows/id-check.yml) — nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + manual `workflow_dispatch`, `5`–`60` minute per-job timeouts).
+- [Patch Series Exchange Contract](../../../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

@@ -1917,7 +1917,7 @@ restore = |raw| {
                     redirect_hops: RocJson.get_digits_u64_or(obj, "redirect_hops", 19, 0),
                     input_masked: RocJson.get_bool_or(obj, "input_masked", Bool.False),
                     display_echo: RocJson.get_string_or(obj, "display_echo", ""),
-                    history: json_str_list_or(obj, "history"),
+                    history: RocJson.get_strings(obj, "history"),
                     steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                     chal: decode_chal(obj),
                     seed: RocJson.get_digits_u64_or(obj, "seed", 19, 0) % 1000003,
@@ -2180,18 +2180,6 @@ utf8_char_count = |bytes| List.count_if(bytes, |b| b < 128 or b >= 192)
 
 bool_to_str : Bool -> Str
 bool_to_str = |b| if b { "true" } else { "false" }
-
-json_str_list_or : RocJson, Str -> List(Str)
-json_str_list_or = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => List.fold(items, [], |acc, it| match RocJson.as_string(it) {
-            Ok(s) => List.append(acc, s)
-            Err(_) => acc
-        })
-        Err(_) => []
-    }
-    Err(_) => []
-}
 
 # --- Inline expect tests ---
 

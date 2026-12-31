@@ -64,6 +64,10 @@ its own iroh (or paired-node) transport.
 - `tests/hw_shell_contract_1142z.rs`: capability-statement frame and
   exclusion pins (`join`/`form_result`, empty `providers_declared`,
   the four named exclusions) and `HwError::is_exclusion()` checks;
+- `tests/hw_shell_contract_fold_0829z.rs`: contract capability
+  statement (`CONTRACT_NAME`, `CONTRACT_VERSION`), initial `HwShell`
+  state, `join_frame()` / `resume_frame()` framing, and pure host-frame
+  folding invariants;
 - `tests/hw_shell_parity_0243z.rs` (#10929, #27689, #28004):
   `WireProfile::Thin` single-room occupancy, atomic presence-delta
   rollback, and display-strip budget parity checks;
@@ -76,6 +80,9 @@ its own iroh (or paired-node) transport.
 - `tests/hw_thin_profile_1105z.rs` (`S3.16`): `ThinClient` initial
   state, single-room subscribe/unsubscribe frame round-trips, and
   guard errors (`AlreadySubscribed`, `WrongRoom`, invalid room IDs);
+- `tests/hw_thin_profile_20261229_1741z.rs` (`S3.16`, #27689, #28004,
+  #10929): `ThinClient` single-room MCU client state-machine and
+  postcard-v1 thin wire codec contract checks;
 - `tests/live_wake.rs`: the behavioral check against a
   self-hosted world (in-process host): wake → presence + journal
   head → presented choice → confirm → the program records the
@@ -91,11 +98,17 @@ its own iroh (or paired-node) transport.
   single-room occupancy, clean unsubscribe, and canonical
   postcard-v1 thin wire bounds.
 
-Run inside the pkgs/id dev shell:
+Run from the repository root with the pinned `pkgs/id` dev shell:
 
 ```sh
-cargo test -p id-hw-shell
+nix develop ./pkgs/id --command cargo test --manifest-path pkgs/id/Cargo.toml -p id-hw-shell
 ```
+
+## Host ABI & Capability Boundary
+
+- **Transport-free Rust shell crate:** [`Cargo.toml`](./Cargo.toml) declares a workspace member (excluded from default members) with no `app.toml` manifest and no direct embedded transport or Roc host runtime.
+- **Host ABI boundary:** Roc world host entrypoints and ABI rules are specified in [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md); `id-hw-shell` speaks the F13.1 shell contract and `WireProfile::Thin` postcard-v1 frames via `id-wire`.
+- **Capability & wants protocol:** App capability negotiation (`wants`) is governed by [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../id-caps/WANTS_PROTOCOL.md) on host applications; this crate advertises its fixed F13.1 capability statement (`capability_statement()` in [`src/lib.rs`](./src/lib.rs)) with empty `providers_declared`.
 
 ## Nightly CI schedule
 
@@ -104,4 +117,4 @@ cargo test -p id-hw-shell
 on the nightly `41 8 * * *` (`08:41 UTC`) schedule and `workflow_dispatch`
 (`5–60 min` timeout per job). This schedule is inventoried in
 [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
-under Surface 4.
+under Surface 4. Producer patch series targeting this crate follow the flat `r3` contract in [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).

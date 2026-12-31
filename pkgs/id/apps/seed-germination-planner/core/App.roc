@@ -1274,3 +1274,9 @@ expect snapshot(restore("plan 2026-04-15 2 7 65 10 40 5 challenge 2 100 1 0 0"))
 expect snapshot(restore("plan 2026-04-15 2 7 65 10 40 5 challenge 3 100 2 0 1")) == ""
 expect snapshot(restore(snapshot(btn_round2))) == snapshot(btn_round2)
 expect snapshot(restore(snapshot(btn_round3))) == snapshot(btn_round3)
+# ABI boundary note (Refs #20792, Refs #20785): Pure Roc application module
+# (`App`) whose 8-callback `program` record matches `pkgs/id/examples/roc-world/platform.roc`
+# (`pkgs/id/examples/roc-world/ABI.md` Plaza guest ABI v1) and whose 3-callback
+# `stdio_program` record matches `pkgs/id/examples/roc-stdio/platform.roc`
+# (also distinct from `pkgs/id/examples/roc-web-wasm/ABI.md` /
+# `pkgs/id/examples/roc-web-wasm/platform.roc`); defines no direct C/WASM FFI shims.

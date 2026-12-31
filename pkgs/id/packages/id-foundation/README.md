@@ -142,3 +142,13 @@ The existing `Duration.parse` still requires three fields.
   - `JsonString.hex_digit : U8 -> U8`
   - `BitMask.pow2_acc : U64, U64 -> U64`, `BitMask.count_acc : U64, U64 -> U64`
 - **Consumer tests**: [`tests/package.roc`](tests/package.roc) mounts `foundation: "../package.roc"` and runs [`tests/Consumer.roc`](tests/Consumer.roc) (66 `expect`s) and [`tests/RangeChunk0400z.roc`](tests/RangeChunk0400z.roc) (4 `expect`s), complementing inline module `expect`s across all 28 modules.
+- **Static `expect` inventory (647 total)**: `577` inline `expect`s across the 28 exported modules plus `70` consumer `expect`s (`tests/Consumer.roc`: `66`, `tests/RangeChunk0400z.roc`: `4`).
+
+## Scheduled CI & Fleet Registry
+
+Automated checks and scheduled runs covering `pkgs/id` packages are tracked in
+the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
