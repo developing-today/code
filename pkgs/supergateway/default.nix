@@ -64,7 +64,7 @@ buildNpmPackage {
   # The lock's cross-spawn 7.1.2 bump needs npm's packument cache during
   # the offline install; fetcher v2 records it alongside the tarballs.
   npmDepsFetcherVersion = 2;
-  npmDepsHash = "sha256-i+fnZPtbcqkwfB3KaHQsEQ6CZS9CNsAHo97eImfF7l4=";
+  npmDepsHash = "sha256-49PdF/5GUV3/nhZRmc5waDCyLizyH6Do5Haiv7piXEg=";
 
   npmFlags = [
     "--ignore-scripts"

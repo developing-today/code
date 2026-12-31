@@ -98,7 +98,7 @@ buildNpmPackage {
   '';
 
   # Refreshed after the vendored lock's cross-spawn 7.1.2 update.
-  npmDepsHash = "sha256-BrHUWJ2cUm4XWJD5PQbLSEoFSKGkhnaLqdQyn4ncD3k=";
+  npmDepsHash = "sha256-mwaO/1OAvi+quBprq0yblo21vOX9fwx76cs5CJXmTF0=";
 
   npmFlags = [
     "--ignore-scripts"
