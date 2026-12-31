@@ -49,3 +49,8 @@ grep -nE 'ReservedArchiveName|parse::<u64>' pkgs/id/crates/id-sync/src/fileops.r
 
 - Core wire constants, store paths, and FileOps archive reservation rules hold cleanly against live code.
 - `SYF-05` is now resolved: `sync.md:37` explicitly documents that `fileops.rs` uses bulleted module-doc invariants (`# Semantics` and `# Name and archive contract`) rather than a numbered Rule 1–3 list.
+
+## Fleet Schedule & CI Cross-Reference
+
+- Canonical schedule registry: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Verification log L66–L297 and Surface 4 GitHub Actions schedules L732–L840 audited cleanly at `37b8cd3e298d`: 94/94 cron workflows match, zero drift).
+- Scheduled `id` and drift verification workflows: [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, cron `17 7 * * *` UTC, `workflow_dispatch`), [`id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`, cron `41 8 * * *` UTC, `workflow_dispatch`), and [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *` UTC, `workflow_dispatch`).

@@ -84,7 +84,7 @@ export interface PmManagedAuthorityBinding {
     resource: string,
     alias: string,
     args: unknown,
-  ): Promise<Denial | { ok: true; alias: string; tool: string; args: Record<string, unknown> }>;
+  ): Promise<Denial | { ok: true; clientId?: string; alias: string; tool: string; args: Record<string, unknown> }>;
 }
 
 export interface ManagedMcpEnv
@@ -407,7 +407,11 @@ function expandWildcardManagedTools(
   return out;
 }
 
-function buildSyntheticFleetToken(toolName: string, args: Record<string, unknown>): TokenRecord | null {
+function buildSyntheticFleetToken(
+  toolName: string,
+  args: Record<string, unknown>,
+  clientId = "pm-managed",
+): TokenRecord | null {
   const requiredScope = Object.hasOwn(FLEET_TOOL_REQUIRED_SCOPES, toolName)
     ? FLEET_TOOL_REQUIRED_SCOPES[toolName]
     : undefined;
@@ -416,15 +420,15 @@ function buildSyntheticFleetToken(toolName: string, args: Record<string, unknown
   const repos = repoRaw && EXACT_REPO_PATTERN.test(repoRaw) && !repoRaw.includes("..") ? [repoRaw] : [];
   const now = Math.floor(Date.now() / 1000);
   return {
-    client_id: "pm-managed",
-    agent_id: "pm-managed",
-    seat: "pm-managed",
+    client_id: clientId,
+    agent_id: clientId,
+    seat: clientId,
     resource: MANAGED_RESOURCE,
     scope: requiredScope,
     repos,
     installations: [],
     capabilities: [toolName],
-    family_id: "pm-managed",
+    family_id: clientId,
     issued_at: now,
     expires_at: now + 60,
   };
@@ -539,11 +543,13 @@ export async function handleManagedMcp(
         [LAUNCHPAD_TOOL_REQUIRED_SCOPES, launchpadCall],
         [ID_TOOL_REQUIRED_SCOPES, idCall],
       ];
+      const resolvedClientId =
+        typeof grant.clientId === "string" && grant.clientId.trim() ? grant.clientId.trim() : "pm-managed";
       for (const [scopeMap, handler] of adapterDispatch) {
         if (Object.hasOwn(scopeMap, grant.tool)) {
           const reqScope = scopeMap[grant.tool];
           const result = await handler(grant.tool, grant.args, env, {
-            clientId: "pm-managed",
+            clientId: resolvedClientId,
             ownerVerified: true,
             grantedScopes: new Set([reqScope]),
           });
@@ -557,7 +563,7 @@ export async function handleManagedMcp(
           });
         }
       }
-      const syntheticToken = buildSyntheticFleetToken(grant.tool, grant.args);
+      const syntheticToken = buildSyntheticFleetToken(grant.tool, grant.args, resolvedClientId);
       if (syntheticToken) {
         const outcome = await fleetCall(
           { jsonrpc: "2.0", id, method: "tools/call", params: { name: grant.tool, arguments: grant.args } },

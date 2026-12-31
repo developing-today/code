@@ -228,9 +228,12 @@ test("Actions grants: deploy workflows read their granted names, nothing else", 
     "name=fleet.hosted-secrets-token",
   );
   assert.equal(mcpxWrongEvent.status, 403);
-  const mcpxWrongName = await lookup(mcpxDeploy, "name=cloudflare.api-token-account-wide");
+  const mcpxWrongName = await lookup(mcpxDeploy, "name=bws.access-token");
   assert.equal(mcpxWrongName.status, 403);
   assert.equal(((await mcpxWrongName.json()) as { error: string }).error, "secret_name_denied");
+  await store.put("mcpx.id-key-vault-kek", "vault-kek-test-value");
+  assert.equal((await lookup(mcpxDeploy, "name=mcpx.id-key-vault-kek")).status, 200);
+  assert.equal((await lookup(mcpxDeploy, "name=cloudflare.api-token-account-wide")).status, 200);
 
   // id-explorer-deploy.yml reads the four android-signing entries so
   // its publish job can sign the Launchpad APK in Actions. Push and

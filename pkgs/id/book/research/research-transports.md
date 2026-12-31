@@ -14,6 +14,8 @@ The long-tail table below, written against the snapshot, lists NATS among the tr
 
 ## The answer first (original audit snapshot)
 
+> **Status update (2026-12-31, `main` at `8e0c3a05`):** Two transport items in the original audit snapshot below have advanced on `main`: (1) [`pkgs/id/contract/shell-contract.v1.json`](../../contract/shell-contract.v1.json) is now at **version 1, revision 30** declaring all four transports (`iroh`, `websocket`, `ssh-exec`, `https`), superseding the snapshot's revision 17 / 3-transport note and the 2026-12-04 revision 18 note; and (2) MCP is no longer only a translator library without a server or transport — CLI stdio server and capability policy/gateway modules have landed in [`pkgs/id/crates/id-cli/src/cli/mcp.rs`](../../crates/id-cli/src/cli/mcp.rs), [`commands/mcp/mod.rs`](../../crates/id-cli/src/commands/mcp/mod.rs), [`commands/mcp/stdio.rs`](../../crates/id-cli/src/commands/mcp/stdio.rs), and [`pkgs/id/crates/id-caps/src/mcp_policy.rs`](../../crates/id-caps/src/mcp_policy.rs) (alongside [`mcp_attach.rs`](../../crates/id-caps/src/mcp_attach.rs), [`mcp_bridge.rs`](../../crates/id-caps/src/mcp_bridge.rs), and [`mcp_gateway.rs`](../../crates/id-caps/src/mcp_gateway.rs)).
+
 ID has one world-session protocol, and it really is independent of the wire. A WebSocket-only agent can play a world today. A REST-only agent cannot hold a session, and a GraphQL-only agent has nothing to talk to. Loopback S1 measurements now exist for the shipped streaming carriers on a CI runner, plus one two-machine iroh run between two CI runners over the internet (about 31 ms per chat round trip). There is still no fleet-laptop reference baseline, so app authors should treat these numbers as one observed point, not as cross-network budgets.
 
 - **WebSocket**: fully served for worlds. `/ws/world` carries JSON shell-contract frames, including the agent-facing features (`agent_profile`, `screen_subscribe`, `semantic_diff`).
@@ -213,3 +215,10 @@ Checked against open issues on 2026-12-02. #5811 (closed) designed the HTTPS fal
 6. GraphQL (IDEA-0467) stays an inventory entry until Track C reports, so it does not start a third query surface by accident.
 
 The book's reference chapters also disagreed with the code; this pass corrected them: [The web UI](../reference/web-ui.md) now says the fallback's SSE stream is not implemented, and [WebSocket protocols](../reference/websockets.md) lists all five sockets.
+
+## Canonical living specifications and CI
+
+- **Wants and capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) is the normative specification for guest capability `wants` declarations, ceilings, and provider contracts enforced by the world runtime.
+- **Host ABI:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary between compiled world modules and the `id-worlds` host.
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC, plus `workflow_dispatch`).
+- **Patch-series exchange:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs how doc and code patch series are produced, audited, and exchanged.

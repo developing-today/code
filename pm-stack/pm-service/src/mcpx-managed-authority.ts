@@ -166,7 +166,7 @@ export class McpxManagedAuthority {
     resource: unknown,
     name: unknown,
     args: unknown,
-  ): Promise<Deny | { ok: true; alias: string; tool: string; args: Record<string, JsonValue> }> {
+  ): Promise<Deny | { ok: true; clientId: string; alias: string; tool: string; args: Record<string, JsonValue> }> {
     try {
       const authorized = await this.resolveToken(raw, resource);
       if (!authorized) return { ok: false, reason: "invalid_token" };
@@ -184,7 +184,7 @@ export class McpxManagedAuthority {
       if (!(await this.registry.recordUsage(grant, routed.alias, "allowed"))) {
         return { ok: false, reason: "not_allowed" };
       }
-      return { ...routed, args: Object.fromEntries(Object.entries(routed.args)) };
+      return { ...routed, clientId: grant.clientId, args: Object.fromEntries(Object.entries(routed.args)) };
     } catch {
       return { ok: false, reason: "unavailable" };
     }
