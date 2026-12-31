@@ -1294,11 +1294,11 @@ ai_pick = |board, rng, moves| {
     if List.is_empty(moves) {
         { move: fallback, rng: rng_drawn }
     } else if rng_drawn % 4 == 0 {
-        picked = match List.get(moves, (rng_drawn / 4) % List.len(moves)) {
+        chosen_move = match List.get(moves, (rng_drawn / 4) % List.len(moves)) {
             Ok(move) => move
             Err(_) => first_move
         }
-        { move: picked, rng: rng_drawn }
+        { move: chosen_move, rng: rng_drawn }
     } else {
         scored = List.fold(
             moves,
