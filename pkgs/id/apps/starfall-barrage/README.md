@@ -23,3 +23,11 @@ Pilot your starfighter across a 15x11 vertical arena through 3 enemy waves and a
 ## `app_result` Schema
 
 `records(model)` emits canonical `app_result` with `app_id: "starfall-barrage"`, `result_kind: "score"`, `outcome` (`"cleared"`/`"defeated"`/`"in_progress"`), `wave`, `boss_hp`, `grazes`, `enemies_destroyed`, `bombs_used`, `lives_left`, `score`, and `leaderboard_eligible`.
+
+## Living Roc Host ABI Cross-Reference
+
+Starfall Barrage targets the `roc-world`, `roc-web-wasm`, and `roc-stdio` host platforms under `pkgs/id/`, which implement the living Roc host ABI contracts audited at `851edb5ae4e0`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view`).
