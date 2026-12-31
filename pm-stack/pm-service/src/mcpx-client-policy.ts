@@ -30,6 +30,16 @@ export type Routed =
   | { ok: true; tool: string; alias: string; args: Record<string, JsonValue> }
   | { ok: false; reason: "not_allowed" | "invalid_arguments" };
 
+export const MCPX_POLICY_LIMITS = {
+  maxScopes: 64,
+  maxAliases: 256,
+  maxParams: 48,
+  maxScalarLength: 16384,
+  maxJsonDepth: 6,
+  maxJsonArrayLength: 64,
+  maxJsonObjectKeys: 64,
+} as const;
+
 const id = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/;
 const unsafe = new Set(["__proto__", "prototype", "constructor"]);
 const validId = (s: unknown): s is string => typeof s === "string" && id.test(s) && !unsafe.has(s);
@@ -37,18 +47,18 @@ const scalar = (v: unknown): v is Scalar =>
   v === null ||
   typeof v === "boolean" ||
   (typeof v === "number" && Number.isFinite(v)) ||
-  (typeof v === "string" && v.length <= 2048);
+  (typeof v === "string" && v.length <= MCPX_POLICY_LIMITS.maxScalarLength);
 function isBoundedJsonValue(v: unknown, depth = 0): v is JsonValue {
   if (scalar(v)) return true;
-  if (depth >= 4) return false;
+  if (depth >= MCPX_POLICY_LIMITS.maxJsonDepth) return false;
   if (Array.isArray(v)) {
-    if (v.length > 32) return false;
+    if (v.length > MCPX_POLICY_LIMITS.maxJsonArrayLength) return false;
     return v.every((item) => isBoundedJsonValue(item, depth + 1));
   }
   const obj = record(v);
   if (!obj) return false;
   const keys = Object.keys(obj);
-  if (keys.length > 32) return false;
+  if (keys.length > MCPX_POLICY_LIMITS.maxJsonObjectKeys) return false;
   return keys.every((key) => !unsafe.has(key) && isBoundedJsonValue(obj[key], depth + 1));
 }
 function record(v: unknown): Record<string, unknown> | null {
@@ -96,13 +106,13 @@ export function compileMcpxPolicy(raw: unknown, catalog: Catalog): Policy | null
     /[\x00-\x1f\x7f]/.test(input.name)
   )
     return null;
-  const scopes = stringSet(input.scopes, 32);
+  const scopes = stringSet(input.scopes, MCPX_POLICY_LIMITS.maxScopes);
   if (
     !scopes ||
     scopes.size === 0 ||
     !Array.isArray(input.aliases) ||
     input.aliases.length === 0 ||
-    input.aliases.length > 80
+    input.aliases.length > MCPX_POLICY_LIMITS.maxAliases
   )
     return null;
   const aliases = new Map<string, Alias>();
@@ -121,7 +131,7 @@ export function compileMcpxPolicy(raw: unknown, catalog: Catalog): Policy | null
     const target = catalog.get(a.tool);
     if (!target || !target.scopes.length || !target.scopes.every((s) => validId(s) && scopes.has(s))) return null;
     const params = record(a.params);
-    if (!params || Object.keys(params).length > 24) return null;
+    if (!params || Object.keys(params).length > MCPX_POLICY_LIMITS.maxParams) return null;
     const rules = new Map<string, Rule>();
     for (const [key, rawRule] of Object.entries(params)) {
       if (!validId(key) || !target.params.includes(key)) return null;
@@ -166,7 +176,7 @@ export function routeMcpxAlias(
   }
   const invalid = { ok: false, reason: "invalid_arguments" } as const;
   const input = args === undefined ? {} : record(args);
-  if (!input || Object.keys(input).length > 24) return invalid;
+  if (!input || Object.keys(input).length > MCPX_POLICY_LIMITS.maxParams) return invalid;
   const result: Record<string, JsonValue> = Object.create(null);
   for (const [key, value] of Object.entries(input)) {
     const rule = alias.rules.get(key);

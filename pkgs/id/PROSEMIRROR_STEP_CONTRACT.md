@@ -529,6 +529,7 @@ independent of the Worker.
 
 These are private checks only. They neither provision a live caller
 directory nor activate a production graph session service.
+
 ## Host ABI & Platform Contract
 
 Alongside collaborative document step validation in `id-web` and `id-store`, Roc guest worlds and browser apps execute against three living host ABI contracts:
@@ -537,3 +538,9 @@ Alongside collaborative document step validation in `id-web` and `id-store`, Roc
 - **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](examples/roc-web-wasm/ABI.md) and [`host.zig`](examples/roc-web-wasm/host/src/host.zig).
 - **Native stdio (`roc-stdio`):** 3-callback native `x64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
 - **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](examples/roc-world/ABI.md#capability-protocol).
+
+## Scheduled Verification & Exchange Cross-References
+
+- **Workspace CI workflow:** [`.github/workflows/id-check.yml`](../../.github/workflows/id-check.yml) runs on a daily `41 8 * * *` (`08:41 UTC`) schedule and `workflow_dispatch` (`5–60 min` per-job timeouts covering `pkgs/id` workspace verification).
+- **Fleet schedule registry:** Indexed under Surface 4 in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md).
+- **Patch-series exchange contract:** Living specification updates follow the flat `r3` exchange layout in [`doc/living/patch-series-exchange.md`](../../doc/living/patch-series-exchange.md).

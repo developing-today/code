@@ -1,14 +1,16 @@
 import type { ResolvedPrincipal } from "./front-door.ts";
-import type { McpxClientRegistry } from "./mcpx-client-registry.ts";
+import { normalizeMcpxIdentity, type McpxClientIdentity, type McpxClientRegistry } from "./mcpx-client-registry.ts";
 
 export const MCPX_CLIENT_ADMIN_PATH = "/api/mcpx/clients";
-const MAX_BODY = 40 * 1024;
-const CLIENT_PATH = /^\/api\/mcpx\/clients\/(mcpx_[a-f0-9]{32})(?:\/(audit|rotate|renew))?$/;
+const MAX_BODY = 140 * 1024;
+const CLIENT_PATH = /^\/api\/mcpx\/clients\/(mcpx_[a-f0-9]{32})(?:\/(audit|rotate|renew|identity))?$/;
+const IDENTITY_KEYS = ["id_graph_id", "id_public_key", "id_key_ref", "identity_created_at"] as const;
 type Obj = Record<string, unknown>;
 type AdminRegistry = Pick<
   McpxClientRegistry,
   "canManage" | "create" | "list" | "audit" | "rotate" | "renew" | "revoke" | "replacePolicy"
->;
+> &
+  Partial<Pick<McpxClientRegistry, "get" | "setIdentity">>;
 export const response = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
     status,
@@ -30,7 +32,7 @@ export function mutationAllowed(req: Request, origin: string): boolean {
   );
 }
 
-export async function loadBody(req: Request): Promise<Obj | null> {
+export async function loadBody(req: Request, maxBytes = MAX_BODY): Promise<Obj | null> {
   const stream = req.body?.getReader();
   if (!stream) return null;
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -41,7 +43,7 @@ export async function loadBody(req: Request): Promise<Obj | null> {
       const part = await stream.read();
       if (part.done) break;
       length += part.value.byteLength;
-      if (length > MAX_BODY) {
+      if (length > maxBytes) {
         await stream.cancel().catch(() => {});
         return null;
       }
@@ -98,11 +100,18 @@ export async function handleMcpxClientAdmin(
           ? response({ rows, next: rows.length === 100 ? rows.at(-1)?.seq : null })
           : response({ error: "invalid_cursor" }, 400);
       }
+      if (!base && !action) {
+        if ([...url.searchParams.keys()].length > 0) return response({ error: "invalid_cursor" }, 400);
+        if (!registry.get) return response({ error: "method_not_allowed" }, 405);
+        const client = await registry.get(principal, id);
+        return client ? response({ client }) : response({ error: "not_found" }, 404);
+      }
       return response({ error: "method_not_allowed" }, 405);
     }
     if (
       !(base && req.method === "POST") &&
       !((action === "rotate" || action === "renew") && req.method === "POST") &&
+      !(action === "identity" && req.method === "PUT") &&
       !(!base && !action && ["PATCH", "DELETE"].includes(req.method))
     ) {
       return response({ error: "method_not_allowed" }, 405);
@@ -116,6 +125,27 @@ export async function handleMcpxClientAdmin(
         return response({ error: "invalid_body" }, 400);
       const created = await registry.create(principal, body.policy, body.ttlSeconds as number | undefined);
       return created ? response(created, 201) : response({ error: "invalid_policy_or_ttl" }, 400);
+    }
+    if (action === "identity") {
+      if (!registry.setIdentity) return response({ error: "client_admin_unavailable" }, 503);
+      let identityInput: McpxClientIdentity | null;
+      if (only(body, ["clear"]) && body.clear === true && Object.keys(body).length === 1) {
+        identityInput = null;
+      } else {
+        if (!only(body, IDENTITY_KEYS)) return response({ error: "invalid_body" }, 400);
+        const candidate: McpxClientIdentity = {
+          id_graph_id: body.id_graph_id === undefined ? null : (body.id_graph_id as string | null),
+          id_public_key: body.id_public_key === undefined ? null : (body.id_public_key as string | null),
+          id_key_ref: body.id_key_ref === undefined ? null : (body.id_key_ref as string | null),
+          identity_created_at:
+            body.identity_created_at === undefined ? null : (body.identity_created_at as string | null),
+        };
+        const normalized = normalizeMcpxIdentity(candidate);
+        if (normalized === undefined) return response({ error: "invalid_identity" }, 400);
+        identityInput = normalized;
+      }
+      const updated = await registry.setIdentity(principal, id, identityInput);
+      return updated ? response({ client: updated }) : response({ error: "not_found" }, 404);
     }
     if (action === "renew") {
       if (!only(body, ["revision", "ttlSeconds"]) || !validRevision(body.revision) || !validRevision(body.ttlSeconds))

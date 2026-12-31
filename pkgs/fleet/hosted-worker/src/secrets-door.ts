@@ -201,6 +201,18 @@ export async function handleSecretsLookup(req: Request, _ctx: CallerContext, dep
   return json({ name, found: true, route: SECRETS_ROUTE_NAME, value });
 }
 
+/** GET /v1/secrets/list — metadata-only listing of stored secret
+ * names. Returns names and count only; never reads or returns any
+ * secret value. */
+export async function handleSecretsList(_req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
+  const store = requireStore(deps);
+  const names = await store.listNames();
+  return new Response(JSON.stringify({ route: SECRETS_ROUTE_NAME, names, count: names.length }), {
+    status: 200,
+    headers: { "content-type": "application/json", "cache-control": "no-store", pragma: "no-cache" },
+  });
+}
+
 const ACTIONS_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
 const ACTIONS_OIDC_AUDIENCE = "fleet-secrets-turso-admin";
 const ACTIONS_REPOSITORY = "developing-today/code";
@@ -314,7 +326,18 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
   {
     workflow: "mcpx-auto-release.yml",
     events: ["push", "workflow_dispatch"],
-    names: [FLEET_HOSTED_MCP_TOKEN_NAME, ID_NAV_SERVICE_TOKEN_NAME, FLEET_HOSTED_SECRETS_TOKEN_NAME],
+    names: [
+      FLEET_HOSTED_MCP_TOKEN_NAME,
+      ID_NAV_SERVICE_TOKEN_NAME,
+      FLEET_HOSTED_SECRETS_TOKEN_NAME,
+      CF_DEPLOY_TOKEN,
+      "atlas.search-worker-gate-token",
+      "atlas.search-openchamber-client-token",
+      "turso.platform-api-token-atlas-search",
+      "turso.fleet-queue-rw-token",
+      "turso.atlas-rw-token",
+      "mcpx.id-key-vault-kek",
+    ],
   },
   {
     workflow: "id-nav-auto-release.yml",
