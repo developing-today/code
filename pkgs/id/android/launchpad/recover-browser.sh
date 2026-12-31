@@ -17,7 +17,7 @@ gh api "$repo/compare/$live...$GITHUB_SHA?per_page=1" | jq -e '.status == "ahead
 gh api "$run/jobs?per_page=100" | jq -e '
     .total_count == (.jobs | length)
     and ([.jobs[] | select(.conclusion != "success") | .name] ==
-      ["android: test and package the same offline apps for the Fleet signer"])
+      ["android: test and package the same offline apps as an unsigned signing input"])
     and ([.jobs[].name] | contains(["candidate", "apps: build and check browser assets",
       "publish: release and verify the public Launchpad", "deploy: release the id-explorer Worker"]))'
 
