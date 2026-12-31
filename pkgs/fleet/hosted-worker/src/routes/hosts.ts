@@ -2,8 +2,15 @@
 // host pools, sticky sessions/history, high-frequency telemetry (external DB),
 // Desktop Commander dispatch, and agent tool execution.
 
-import type { AuthDeps, CallerContext } from "../auth.ts";
+import {
+  assertCallerTenancy,
+  authenticate,
+  authorizeRoute,
+  type AuthDeps,
+  type CallerContext,
+} from "../auth.ts";
 import { readJsonBody } from "../body.ts";
+import type { AuthenticateHostClientResult, McpxClientHostConfig } from "../config.ts";
 import { FailClosed } from "../errors.ts";
 import {
   dispatchHostAction,
@@ -37,6 +44,163 @@ function json(body: unknown, status = 200): Response {
 function caller(ctx: CallerContext | null): CallerContext {
   if (!ctx) throw new FailClosed(401, "missing_token", "hosts routes require an authenticated caller");
   return ctx;
+}
+
+export type HostAgentAuthResult =
+  | { mode: "door"; ctx: CallerContext }
+  | { mode: "host_client"; clientId: string; hostConfig: McpxClientHostConfig };
+
+interface BodyHostClientCreds {
+  clientId?: unknown;
+  clientSecret?: unknown;
+  hasClientSecret: boolean;
+}
+
+function parseStrictBasicCredentials(authHeader: string): { clientId: string; clientSecret: string } {
+  const m = /^Basic\s+(\S+)$/i.exec(authHeader.trim());
+  if (!m) {
+    throw new FailClosed(401, "invalid_client", "malformed Basic Authorization header");
+  }
+  const b64 = m[1]!;
+  if (b64.length === 0 || b64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
+    throw new FailClosed(401, "invalid_client", "invalid base64 in Basic Authorization header");
+  }
+  let decoded: string;
+  try {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new FailClosed(401, "invalid_client", "invalid base64 in Basic Authorization header");
+  }
+  const colon = decoded.indexOf(":");
+  if (colon <= 0) {
+    throw new FailClosed(401, "invalid_client", "Basic credentials must be formatted as client_id:client_secret");
+  }
+  const clientId = decoded.slice(0, colon).trim();
+  const clientSecret = decoded.slice(colon + 1);
+  if (
+    !clientId ||
+    !clientSecret ||
+    !clientSecret.trim() ||
+    /[\x00-\x1f\x7f]/.test(clientId) ||
+    /[\x00-\x1f\x7f]/.test(clientSecret)
+  ) {
+    throw new FailClosed(401, "invalid_client", "Basic credentials must contain non-empty valid client_id and client_secret");
+  }
+  return { clientId, clientSecret };
+}
+
+/**
+ * Dual authentication for host-agent endpoints ONLY:
+ *   1. Host client credentials in strict priority order:
+ *      a) X-Fleet-Client-Id + X-Fleet-Client-Secret headers
+ *      b) Authorization: Basic <base64(client_id:client_secret)>
+ *      c) (POST /v1/hosts/:id/checkin only) JSON body { client_id, client_secret }
+ *   2. Standard hosts-door Bearer authentication (when no host client creds are supplied).
+ * Fails closed on any partial, malformed, unconfigured, disallowed, or missing credential.
+ */
+async function authenticateHostAgentOrDoor(
+  req: Request,
+  deps: AuthDeps,
+  bodyCreds?: BodyHostClientCreds,
+): Promise<HostAgentAuthResult> {
+  let hostCreds: { clientId: string; clientSecret: string } | null = null;
+
+  // 1a. X-Fleet-Client-Id & X-Fleet-Client-Secret headers
+  const hasHeaderId = req.headers.has("x-fleet-client-id");
+  const hasHeaderSecret = req.headers.has("x-fleet-client-secret");
+  const headerId = req.headers.get("x-fleet-client-id")?.trim() ?? "";
+  const headerSecret = req.headers.get("x-fleet-client-secret")?.trim() ?? "";
+  if (hasHeaderId || hasHeaderSecret || headerId || headerSecret) {
+    if (
+      !headerId ||
+      !headerSecret ||
+      /[\x00-\x1f\x7f]/.test(headerId) ||
+      /[\x00-\x1f\x7f]/.test(headerSecret)
+    ) {
+      throw new FailClosed(401, "invalid_client", "both X-Fleet-Client-Id and X-Fleet-Client-Secret must be non-empty");
+    }
+    hostCreds = { clientId: headerId, clientSecret: headerSecret };
+  }
+
+  // 1b. Authorization: Basic <base64(client_id:client_secret)>
+  const authHeader = req.headers.get("authorization");
+  if (!hostCreds && authHeader && /^Basic\b/i.test(authHeader.trim())) {
+    hostCreds = parseStrictBasicCredentials(authHeader);
+  }
+
+  // 1c. Checkin body { client_id, client_secret } (when client_secret is present)
+  if (!hostCreds && bodyCreds?.hasClientSecret) {
+    const bodyId = typeof bodyCreds.clientId === "string" ? bodyCreds.clientId.trim() : "";
+    const bodySecret = typeof bodyCreds.clientSecret === "string" ? bodyCreds.clientSecret.trim() : "";
+    if (
+      !bodyId ||
+      !bodySecret ||
+      /[\x00-\x1f\x7f]/.test(bodyId) ||
+      /[\x00-\x1f\x7f]/.test(bodySecret)
+    ) {
+      throw new FailClosed(
+        401,
+        "invalid_client",
+        "body client_secret requires a valid non-empty client_id and client_secret",
+      );
+    }
+    hostCreds = { clientId: bodyId, clientSecret: bodySecret };
+  }
+
+  if (hostCreds) {
+    if (!deps.pmManagedAuthority) {
+      throw new FailClosed(
+        503,
+        "pm_authority_unconfigured",
+        "PM_MANAGED_AUTHORITY binding is not configured on this deployment; failing closed",
+      );
+    }
+    let res: AuthenticateHostClientResult;
+    try {
+      res = await deps.pmManagedAuthority.authenticateHostClient(hostCreds.clientId, hostCreds.clientSecret);
+    } catch {
+      throw new FailClosed(503, "pm_authority_unavailable", "PM managed authority RPC failed");
+    }
+    if (!res.ok) {
+      if (res.reason === "unavailable") {
+        throw new FailClosed(503, "pm_authority_unavailable", "PM managed authority is currently unavailable");
+      }
+      if (res.reason === "host_not_allowed") {
+        throw new FailClosed(403, "host_not_allowed", "client is not allowed to authenticate as a host");
+      }
+      throw new FailClosed(401, "invalid_client", "host client credentials are invalid");
+    }
+    if (res.host_config?.allowAsHost !== true) {
+      throw new FailClosed(403, "host_not_allowed", "client host_config does not allow host authentication");
+    }
+    return {
+      mode: "host_client",
+      clientId: res.client_id,
+      hostConfig: {
+        allowAsHost: true,
+        expectedCapabilities: Array.isArray(res.host_config.expectedCapabilities)
+          ? res.host_config.expectedCapabilities.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+          : [],
+        disallowExtraCapabilities: res.host_config.disallowExtraCapabilities === true,
+        autoPools: Array.isArray(res.host_config.autoPools)
+          ? res.host_config.autoPools.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+          : [],
+      },
+    };
+  }
+
+  // 2. Standard Bearer door authentication
+  if (authHeader && /^Bearer\s+/i.test(authHeader.trim())) {
+    const ctx = await authenticate(req, deps);
+    assertCallerTenancy(req, ctx);
+    authorizeRoute(ctx, "hosts");
+    return { mode: "door", ctx };
+  }
+
+  throw new FailClosed(401, "missing_token", "host-agent endpoint requires host client credentials or a Bearer token");
 }
 
 function pathSeg(pathname: string, index: number): string {
@@ -87,11 +251,12 @@ export const routes: RouteDef[] = [
     door: "hosts",
     handler: async (req, ctx, deps) => {
       caller(ctx);
-      const body = (await readJsonBody(req)) as Partial<HostCheckinInput>;
+      const raw = (await readJsonBody(req)) as Record<string, unknown>;
+      const { client_secret: _strippedSecret, ...body } = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
       if (!body?.hostname || typeof body.hostname !== "string") {
         throw new FailClosed(400, "invalid_body", "hostname is required");
       }
-      const res = await registerOrCheckinHost(hostsStoreFrom(deps), body as HostCheckinInput);
+      const res = await registerOrCheckinHost(hostsStoreFrom(deps), body as unknown as HostCheckinInput);
       return json({ ok: true, ...res }, res.created ? 201 : 200);
     },
   },
@@ -119,6 +284,7 @@ export const routes: RouteDef[] = [
         session_id: typeof body.session_id === "string" ? body.session_id : undefined,
         capability: typeof body.capability === "string" ? body.capability : "shell",
         purpose: "shell",
+        action: "exec",
         tool_name: "host.exec",
         transport_kind: typeof body.transport_kind === "string" ? (body.transport_kind as HostTransportKind) : undefined,
         payload: {
@@ -295,14 +461,103 @@ export const routes: RouteDef[] = [
     path: "/v1/hosts/:id/checkin",
     match: (p) => HOST_ACTION_RE.test(p) && p.endsWith("/checkin"),
     door: "hosts",
-    handler: async (req, ctx, deps) => {
-      caller(ctx);
+    public: true,
+    handler: async (req, _ctx, deps) => {
       const id = pathSeg(new URL(req.url).pathname, 3);
-      const body = (await readJsonBody(req)) as Partial<HostCheckinInput>;
-      const res = await registerOrCheckinHost(hostsStoreFrom(deps), {
-        ...body,
-        host_id: body.host_id ?? (id === "auto" ? undefined : id),
-        hostname: body.hostname ?? id,
+      let parsedBody: unknown;
+      let bodyParseError: FailClosed | null = null;
+      try {
+        parsedBody = await readJsonBody(req);
+      } catch (err) {
+        if (err instanceof FailClosed && err.status === 413) {
+          throw err;
+        }
+        bodyParseError = err instanceof FailClosed ? err : new FailClosed(400, "invalid_body", "request body is not valid JSON");
+      }
+
+      const rawObj =
+        parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody)
+          ? (parsedBody as Record<string, unknown>)
+          : null;
+      const bodyCreds: BodyHostClientCreds | undefined = rawObj
+        ? {
+            clientId: rawObj.client_id,
+            clientSecret: rawObj.client_secret,
+            hasClientSecret:
+              Object.prototype.hasOwnProperty.call(rawObj, "client_secret") &&
+              rawObj.client_secret !== undefined &&
+              rawObj.client_secret !== null,
+          }
+        : undefined;
+
+      // Authenticate before surfacing body parse errors so unauthenticated empty requests fail closed with 401.
+      const auth = await authenticateHostAgentOrDoor(req, deps, bodyCreds);
+      if (bodyParseError) throw bodyParseError;
+      if (!rawObj) throw new FailClosed(400, "invalid_body", "checkin body must be a JSON object");
+
+      // NEVER store, log, or echo client_secret anywhere.
+      const { client_secret: _strippedSecret, ...cleanRecord } = rawObj;
+      const cleanBody = cleanRecord as Partial<HostCheckinInput>;
+      const store = hostsStoreFrom(deps);
+
+      if (auth.mode === "host_client") {
+        const explicitTarget =
+          typeof cleanBody.host_id === "string" && cleanBody.host_id.trim()
+            ? cleanBody.host_id.trim()
+            : id === "auto"
+              ? undefined
+              : id;
+        if (explicitTarget) {
+          const existingBySlug = await store.getHost(sanitizeSlug(explicitTarget, "host"));
+          const existingByName = await store.findHostByName(explicitTarget);
+          if (
+            (existingBySlug && existingBySlug.client_id !== auth.clientId) ||
+            (existingByName && existingByName.client_id !== auth.clientId)
+          ) {
+            throw new FailClosed(
+              403,
+              "host_client_mismatch",
+              `host '${explicitTarget}' is owned by a different client`,
+            );
+          }
+        }
+
+        const hostname =
+          typeof cleanBody.hostname === "string" && cleanBody.hostname.trim()
+            ? cleanBody.hostname.trim()
+            : id !== "auto"
+              ? id
+              : "";
+        if (!hostname) {
+          throw new FailClosed(400, "invalid_body", "hostname is required for auto checkin");
+        }
+
+        const bodyExpected = Array.isArray(cleanBody.expected_capabilities)
+          ? cleanBody.expected_capabilities.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+          : [];
+        const authoritativeDisallowExtra =
+          auth.hostConfig.disallowExtraCapabilities || Boolean(cleanBody.disallow_extra_capabilities);
+        const authoritativeExpected =
+          auth.hostConfig.disallowExtraCapabilities && auth.hostConfig.expectedCapabilities.length > 0
+            ? [...auth.hostConfig.expectedCapabilities]
+            : [...new Set([...auth.hostConfig.expectedCapabilities, ...bodyExpected])];
+
+        const res = await registerOrCheckinHost(store, {
+          ...cleanBody,
+          host_id: explicitTarget,
+          hostname,
+          client_id: auth.clientId,
+          expected_capabilities: authoritativeExpected,
+          disallow_extra_capabilities: authoritativeDisallowExtra,
+          auto_pools: [...auth.hostConfig.autoPools],
+        });
+        return json({ ok: true, ...res }, res.created ? 201 : 200);
+      }
+
+      const res = await registerOrCheckinHost(store, {
+        ...cleanBody,
+        host_id: cleanBody.host_id ?? (id === "auto" ? undefined : id),
+        hostname: cleanBody.hostname ?? id,
       });
       return json({ ok: true, ...res }, res.created ? 201 : 200);
     },
@@ -312,11 +567,15 @@ export const routes: RouteDef[] = [
     path: "/v1/hosts/:id/desired-config",
     match: (p) => HOST_ACTION_RE.test(p) && p.endsWith("/desired-config"),
     door: "hosts",
-    handler: async (req, ctx, deps) => {
-      caller(ctx);
+    public: true,
+    handler: async (req, _ctx, deps) => {
+      const auth = await authenticateHostAgentOrDoor(req, deps);
       const id = pathSeg(new URL(req.url).pathname, 3);
       const host = await hostsStoreFrom(deps).findHostByName(id);
       if (!host) throw new FailClosed(404, "host_not_found", `host '${id}' not found`);
+      if (auth.mode === "host_client" && host.client_id !== auth.clientId) {
+        throw new FailClosed(403, "host_client_mismatch", `host '${host.host_id}' is not owned by this client`);
+      }
       return json({
         ok: true,
         host_id: host.host_id,
@@ -356,6 +615,7 @@ export const routes: RouteDef[] = [
       const body = (await readJsonBody(req)) as Record<string, unknown>;
       const res = await dispatchHostAction(deps, {
         host: id,
+        action: "configure",
         tool_name: "host.configure",
         transport_kind: typeof body.transport_kind === "string" ? (body.transport_kind as HostTransportKind) : undefined,
         payload: {
@@ -372,28 +632,41 @@ export const routes: RouteDef[] = [
     path: "/v1/hosts/:id/telemetry",
     match: (p) => HOST_ACTION_RE.test(p) && p.endsWith("/telemetry"),
     door: "hosts",
-    handler: async (req, ctx, deps) => {
-      caller(ctx);
+    public: true,
+    handler: async (req, _ctx, deps) => {
+      const auth = await authenticateHostAgentOrDoor(req, deps);
       const id = pathSeg(new URL(req.url).pathname, 3);
+      const store = hostsStoreFrom(deps);
+      const existing = await store.findHostByName(id);
+      if (auth.mode === "host_client") {
+        if (!existing) throw new FailClosed(404, "host_not_found", `host '${id}' not found`);
+        if (existing.client_id !== auth.clientId) {
+          throw new FailClosed(403, "host_client_mismatch", `host '${existing.host_id}' is not owned by this client`);
+        }
+      }
       const body = (await readJsonBody(req)) as Partial<HostTelemetrySnapshot>;
+      const canonicalHostId = existing?.host_id ?? id;
       const telemetryStore = telemetryStoreFrom(deps);
       const snapshot: HostTelemetrySnapshot = {
         ...body,
-        host_id: id,
-        hostname: typeof body.hostname === "string" ? body.hostname : id,
+        host_id: canonicalHostId,
+        hostname: typeof body.hostname === "string" ? body.hostname : existing?.hostname ?? canonicalHostId,
         captured_at: typeof body.captured_at === "string" ? body.captured_at : new Date().toISOString(),
       };
       await telemetryStore.ingest(snapshot);
       // Update low-write host online/last_seen only when status changed or first seen.
-      const store = hostsStoreFrom(deps);
-      const existing = await store.getHost(id);
       if (existing && existing.status !== "online") {
         existing.status = "online";
         existing.last_seen_at = snapshot.captured_at;
         existing.updated_at = snapshot.captured_at;
         await store.upsertHost(existing);
       }
-      return json({ ok: true, host_id: id, telemetry_backend: telemetryStore.backend, captured_at: snapshot.captured_at });
+      return json({
+        ok: true,
+        host_id: canonicalHostId,
+        telemetry_backend: telemetryStore.backend,
+        captured_at: snapshot.captured_at,
+      });
     },
   },
   {
@@ -595,6 +868,7 @@ export const routes: RouteDef[] = [
         ok: true,
         selected_host_id: sel.host.host_id,
         score: sel.score,
+        rr_cursor: sel.rr_cursor,
         strategy: sel.strategy,
         candidates: sel.candidates,
       });

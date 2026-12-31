@@ -59,11 +59,332 @@ async function resolveSecretHeader(deps: AuthDeps, secretName: string | undefine
   }
 }
 
-async function probeTransport(
+export async function buildTransportAuthHeaders(
+  deps: AuthDeps,
+  transport: HostTransport,
+  baseHeaders: Record<string, string> = {},
+): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { ...baseHeaders };
+  const accessId = await resolveSecretHeader(deps, transport.access_client_id_secret);
+  const accessSecret = await resolveSecretHeader(deps, transport.access_client_secret_secret);
+  if (accessId && accessSecret) {
+    headers["CF-Access-Client-Id"] = accessId;
+    headers["CF-Access-Client-Secret"] = accessSecret;
+  }
+  const bearer = await resolveSecretHeader(deps, transport.bearer_secret);
+  if (bearer) {
+    headers["authorization"] = `Bearer ${bearer}`;
+  }
+  return headers;
+}
+
+const SAFE_TARGET_ADDR_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,252}$/;
+const SAFE_SSH_USER_RE = /^[a-z_][a-z0-9._-]{0,31}$/i;
+
+type ValidatedRelayTarget =
+  | { ok: true; kind: "tailscale_relay"; targetAddress: string; port: number }
+  | { ok: true; kind: "ssh_relay"; sshHost: string; sshUser: string; sshPort: number }
+  | { ok: false; detail: string };
+
+function validatePort(raw: unknown, defaultPort: number): { ok: true; port: number } | { ok: false; detail: string } {
+  if (raw === undefined || raw === null) {
+    return { ok: true, port: defaultPort };
+  }
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1 || raw > 65535) {
+    return { ok: false, detail: `invalid port '${String(raw)}' (must be an integer in 1..65535)` };
+  }
+  return { ok: true, port: raw };
+}
+
+function validateRelayTarget(transport: HostTransport): ValidatedRelayTarget {
+  if (transport.kind === "tailscale_relay") {
+    const targetAddress = typeof transport.target_address === "string" ? transport.target_address.trim() : "";
+    if (!targetAddress) {
+      return { ok: false, detail: `tailscale_relay '${transport.id}' missing target_address` };
+    }
+    if (!SAFE_TARGET_ADDR_RE.test(targetAddress)) {
+      return {
+        ok: false,
+        detail: `tailscale_relay '${transport.id}' rejected unsafe target_address '${targetAddress.slice(0, 64)}'`,
+      };
+    }
+    const portCheck = validatePort(transport.port, 4799);
+    if (!portCheck.ok) {
+      return { ok: false, detail: `tailscale_relay '${transport.id}' has ${portCheck.detail}` };
+    }
+    return { ok: true, kind: "tailscale_relay", targetAddress, port: portCheck.port };
+  }
+
+  if (transport.kind === "ssh_relay") {
+    const sshHost = typeof transport.ssh_host === "string" ? transport.ssh_host.trim() : "";
+    if (!sshHost) {
+      return { ok: false, detail: `ssh_relay '${transport.id}' missing ssh_host` };
+    }
+    if (!SAFE_TARGET_ADDR_RE.test(sshHost)) {
+      return {
+        ok: false,
+        detail: `ssh_relay '${transport.id}' rejected unsafe ssh_host '${sshHost.slice(0, 64)}'`,
+      };
+    }
+    const sshUser = transport.ssh_user !== undefined ? String(transport.ssh_user).trim() : "user";
+    if (!SAFE_SSH_USER_RE.test(sshUser)) {
+      return {
+        ok: false,
+        detail: `ssh_relay '${transport.id}' rejected unsafe ssh_user '${sshUser.slice(0, 32)}'`,
+      };
+    }
+    const rawPort = transport.ssh_port !== undefined ? transport.ssh_port : transport.port;
+    const portCheck = validatePort(rawPort, 22);
+    if (!portCheck.ok) {
+      return { ok: false, detail: `ssh_relay '${transport.id}' has ${portCheck.detail}` };
+    }
+    return { ok: true, kind: "ssh_relay", sshHost, sshUser, sshPort: portCheck.port };
+  }
+
+  return { ok: false, detail: `transport '${transport.id}' is not a relay transport` };
+}
+
+function isValidHttpUrl(raw: string | undefined): raw is string {
+  if (!raw || typeof raw !== "string") return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function pickDirectRelayTransport(relayHost: HostRecord): HostTransport | null {
+  const enabled = relayHost.transports.filter((t) => t.enabled).sort((a, b) => a.priority - b.priority);
+  const tunnel = enabled.find((t) => t.kind === "cloudflare_tunnel" && isValidHttpUrl(t.url));
+  if (tunnel) return tunnel;
+  const commander = enabled.find((t) => t.kind === "desktop_commander" && isValidHttpUrl(t.url));
+  if (commander) return commander;
+  return null;
+}
+
+async function detectRelayChainCycle(
+  store: HostsStore,
+  host: HostRecord,
+  visited: Set<string>,
+  chain: string[],
+): Promise<string | null> {
+  const enabledRelays = host.transports
+    .filter((t) => t.enabled && (t.kind === "tailscale_relay" || t.kind === "ssh_relay") && t.relay_host_id?.trim())
+    .sort((a, b) => a.priority - b.priority);
+  for (const rel of enabledRelays) {
+    const nextHost = await store.findHostByName(rel.relay_host_id!.trim());
+    if (!nextHost) continue;
+    if (visited.has(nextHost.host_id)) {
+      return [...chain, nextHost.host_id].join(" -> ");
+    }
+    const nextVisited = new Set(visited);
+    nextVisited.add(nextHost.host_id);
+    const cycle = await detectRelayChainCycle(store, nextHost, nextVisited, [...chain, nextHost.host_id]);
+    if (cycle) return cycle;
+  }
+  return null;
+}
+
+export type ResolvedRelayHop =
+  | { ok: true; relayHost: HostRecord; relayTransport: HostTransport & { url: string } }
+  | { ok: false; errorCode: string; detail: string };
+
+export async function resolveRelayHop(
+  store: HostsStore,
+  transport: HostTransport,
+  visitedRelayIds: Set<string>,
+): Promise<ResolvedRelayHop> {
+  const relayHostId = typeof transport.relay_host_id === "string" ? transport.relay_host_id.trim() : "";
+  if (!relayHostId) {
+    return {
+      ok: false,
+      errorCode: "relay_host_unconfigured",
+      detail: `${transport.kind} '${transport.id}' has no relay_host_id configured`,
+    };
+  }
+  const relayHost = await store.findHostByName(relayHostId);
+  if (!relayHost) {
+    return {
+      ok: false,
+      errorCode: "relay_host_not_found",
+      detail: `relay host '${relayHostId}' for ${transport.kind} '${transport.id}' was not found`,
+    };
+  }
+  if (visitedRelayIds.has(relayHost.host_id)) {
+    return {
+      ok: false,
+      errorCode: "relay_cycle_detected",
+      detail: `relay cycle detected: host '${relayHost.host_id}' is already in the relay chain`,
+    };
+  }
+  if (!relayHost.enabled) {
+    return {
+      ok: false,
+      errorCode: "relay_host_disabled",
+      detail: `relay host '${relayHost.host_id}' is disabled`,
+    };
+  }
+  if (relayHost.status === "offline") {
+    return {
+      ok: false,
+      errorCode: "relay_host_offline",
+      detail: `relay host '${relayHost.host_id}' is offline`,
+    };
+  }
+  if (!relayHost.purposes.relay) {
+    return {
+      ok: false,
+      errorCode: "relay_purpose_disabled",
+      detail: `relay host '${relayHost.host_id}' has relay purpose disabled`,
+    };
+  }
+
+  const relayTransport = pickDirectRelayTransport(relayHost);
+  if (!relayTransport || !isValidHttpUrl(relayTransport.url)) {
+    const nextVisited = new Set(visitedRelayIds);
+    nextVisited.add(relayHost.host_id);
+    const cyclePath = await detectRelayChainCycle(store, relayHost, nextVisited, [...visitedRelayIds, relayHost.host_id]);
+    if (cyclePath) {
+      return {
+        ok: false,
+        errorCode: "relay_cycle_detected",
+        detail: `relay cycle detected (${cyclePath})`,
+      };
+    }
+    return {
+      ok: false,
+      errorCode: "relay_transport_unconfigured",
+      detail: `relay host '${relayHost.host_id}' has no enabled cloudflare_tunnel or desktop_commander transport with a valid http(s) URL`,
+    };
+  }
+
+  return {
+    ok: true,
+    relayHost,
+    relayTransport: relayTransport as HostTransport & { url: string },
+  };
+}
+
+function utf8ToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(bin);
+}
+
+function parseJsonOrSse(text: string): unknown {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    // Handle streamable-HTTP SSE responses (`data: {...}`).
+    const lines = trimmed.split(/\r?\n/);
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i]!.trim();
+      if (line.startsWith("data:")) {
+        const payload = line.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+        try {
+          return JSON.parse(payload);
+        } catch {
+          // continue searching earlier data lines
+        }
+      }
+    }
+    return null;
+  }
+}
+
+function inspectDesktopCommanderRpcResponse(
+  res: Response,
+  text: string,
+): { ok: boolean; errorCode: string | null; detail: string; result: unknown } {
+  const parsed = parseJsonOrSse(text);
+  const result = parsed ?? { raw: text.slice(0, 4096) };
+  if (!res.ok) {
+    return {
+      ok: false,
+      errorCode: `relay_http_${res.status}`,
+      detail: `desktop_commander relay returned HTTP ${res.status}`,
+      result,
+    };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      errorCode: "relay_invalid_jsonrpc",
+      detail: "desktop_commander relay returned non-JSON-RPC payload",
+      result,
+    };
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (obj.error !== undefined && obj.error !== null) {
+    const errObj = typeof obj.error === "object" && !Array.isArray(obj.error) ? (obj.error as Record<string, unknown>) : null;
+    const msg = typeof errObj?.message === "string" ? errObj.message : JSON.stringify(obj.error);
+    return {
+      ok: false,
+      errorCode: "relay_rpc_error",
+      detail: `desktop_commander relay JSON-RPC error: ${msg}`,
+      result,
+    };
+  }
+  const rpcResult =
+    obj.result && typeof obj.result === "object" && !Array.isArray(obj.result)
+      ? (obj.result as Record<string, unknown>)
+      : null;
+  if (rpcResult) {
+    if (rpcResult.isError === true) {
+      let errText = "desktop_commander tool returned isError=true";
+      if (Array.isArray(rpcResult.content)) {
+        const parts = rpcResult.content
+          .map((c) => (c && typeof c === "object" && typeof (c as Record<string, unknown>).text === "string" ? String((c as Record<string, unknown>).text) : ""))
+          .filter(Boolean);
+        if (parts.length > 0) errText = parts.join(" | ").slice(0, 512);
+      }
+      return {
+        ok: false,
+        errorCode: "relay_tool_error",
+        detail: errText,
+        result,
+      };
+    }
+    const exitCode =
+      typeof rpcResult.exitCode === "number"
+        ? rpcResult.exitCode
+        : typeof rpcResult.exit_code === "number"
+          ? rpcResult.exit_code
+          : null;
+    if (exitCode !== null && exitCode !== 0) {
+      return {
+        ok: false,
+        errorCode: "relay_nonzero_exit",
+        detail: `desktop_commander relay command exited with code ${exitCode}`,
+        result,
+      };
+    }
+    if (rpcResult.ok === false) {
+      return {
+        ok: false,
+        errorCode: "relay_execution_failed",
+        detail: typeof rpcResult.detail === "string" ? rpcResult.detail : "desktop_commander relay reported ok=false",
+        result,
+      };
+    }
+  }
+  return { ok: true, errorCode: null, detail: "desktop_commander relay succeeded", result };
+}
+
+export async function probeTransport(
   transport: HostTransport,
   deps: AuthDeps,
   fetchFn: typeof fetch,
   timeoutMs = 6000,
+  host?: HostRecord,
+  visitedRelayIds?: Set<string>,
 ): Promise<{ ok: boolean; latency_ms: number; detail: string }> {
   const start = Date.now();
   try {
@@ -71,17 +392,7 @@ async function probeTransport(
       if (!transport.url) {
         return { ok: false, latency_ms: 0, detail: `transport '${transport.id}' has no url configured` };
       }
-      const headers: Record<string, string> = { "user-agent": "fleet-hosted-selftest" };
-      const accessId = await resolveSecretHeader(deps, transport.access_client_id_secret);
-      const accessSecret = await resolveSecretHeader(deps, transport.access_client_secret_secret);
-      if (accessId && accessSecret) {
-        headers["CF-Access-Client-Id"] = accessId;
-        headers["CF-Access-Client-Secret"] = accessSecret;
-      }
-      const bearer = await resolveSecretHeader(deps, transport.bearer_secret);
-      if (bearer) {
-        headers["authorization"] = `Bearer ${bearer}`;
-      }
+      const headers = await buildTransportAuthHeaders(deps, transport, { "user-agent": "fleet-hosted-selftest" });
       const probeUrl =
         transport.kind === "desktop_commander"
           ? transport.url
@@ -119,39 +430,116 @@ async function probeTransport(
       return { ok: false, latency_ms: latency, detail: `${transport.kind} returned HTTP ${res.status}` };
     }
 
-    if (transport.kind === "tailscale_relay") {
-      if (!transport.target_address) {
-        return { ok: false, latency_ms: 0, detail: `tailscale_relay '${transport.id}' missing target_address` };
+    if (transport.kind === "tailscale_relay" || transport.kind === "ssh_relay") {
+      const target = validateRelayTarget(transport);
+      if (!target.ok) {
+        return { ok: false, latency_ms: Date.now() - start, detail: target.detail };
       }
-      if (!transport.relay_host_id) {
-        return {
-          ok: false,
-          latency_ms: 0,
-          detail: `tailscale_relay '${transport.id}' has no relay_host_id configured (pick an online host with Tailscale)`,
-        };
+      const visited = new Set<string>(visitedRelayIds ?? []);
+      if (host) visited.add(host.host_id);
+      const hop = await resolveRelayHop(hostsStoreFrom(deps), transport, visited);
+      if (!hop.ok) {
+        return { ok: false, latency_ms: Date.now() - start, detail: hop.detail };
       }
-      return {
-        ok: true,
-        latency_ms: Date.now() - start,
-        detail: `tailscale_relay configured via '${transport.relay_host_id}' -> ${transport.target_address}:${transport.port ?? 22}`,
-      };
-    }
 
-    if (transport.kind === "ssh_relay") {
-      if (!transport.ssh_host) {
-        return { ok: false, latency_ms: 0, detail: `ssh_relay '${transport.id}' missing ssh_host` };
+      if (hop.relayTransport.kind === "cloudflare_tunnel") {
+        const headers = await buildTransportAuthHeaders(deps, hop.relayTransport, {
+          "content-type": "application/json",
+          "user-agent": "fleet-hosted-selftest",
+        });
+        const probeBody =
+          target.kind === "tailscale_relay"
+            ? {
+                mode: transport.kind,
+                target_host_id: host?.host_id ?? null,
+                target_address: target.targetAddress,
+                port: target.port,
+              }
+            : {
+                mode: transport.kind,
+                target_host_id: host?.host_id ?? null,
+                target_address: target.sshHost,
+                port: target.sshPort,
+                ssh_user: target.sshUser,
+                ssh_host: target.sshHost,
+                ssh_port: target.sshPort,
+              };
+        const res = await fetchFn(`${hop.relayTransport.url.replace(/\/+$/, "")}/v1/relay/probe`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(probeBody),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        const latency = Date.now() - start;
+        const text = await res.text();
+        const parsed = parseJsonOrSse(text);
+        const parsedObj =
+          parsed && typeof parsed === "object" && !Array.isArray(parsed)
+            ? (parsed as Record<string, unknown>)
+            : null;
+        if (!res.ok) {
+          const detail =
+            typeof parsedObj?.detail === "string"
+              ? parsedObj.detail
+              : typeof parsedObj?.error === "string"
+                ? parsedObj.error
+                : `${transport.kind} relay probe via '${hop.relayHost.host_id}' returned HTTP ${res.status}`;
+          return { ok: false, latency_ms: latency, detail };
+        }
+        if (parsedObj && parsedObj.ok === false) {
+          const detail =
+            typeof parsedObj.detail === "string"
+              ? parsedObj.detail
+              : typeof parsedObj.error === "string"
+                ? parsedObj.error
+                : `${transport.kind} relay probe via '${hop.relayHost.host_id}' reported ok=false`;
+          return { ok: false, latency_ms: latency, detail };
+        }
+        const okDetail =
+          typeof parsedObj?.detail === "string"
+            ? parsedObj.detail
+            : `${transport.kind} reachable via '${hop.relayHost.host_id}' (HTTP ${res.status})`;
+        return { ok: true, latency_ms: latency, detail: okDetail };
       }
-      if (!transport.relay_host_id) {
+
+      // desktop_commander relay probe via JSON-RPC start_process with bounded non-interactive command.
+      const headers = await buildTransportAuthHeaders(deps, hop.relayTransport, {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "user-agent": "fleet-hosted-selftest",
+      });
+      const command =
+        target.kind === "tailscale_relay"
+          ? `tailscale ping -c 1 --timeout=5s ${target.targetAddress}`
+          : `ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -p ${target.sshPort} ${target.sshUser}@${target.sshHost} true`;
+      const res = await fetchFn(hop.relayTransport.url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "start_process",
+            arguments: { command, timeout_ms: 10000 },
+          },
+        }),
+        signal: AbortSignal.timeout(Math.max(timeoutMs, 12_000)),
+      });
+      const latency = Date.now() - start;
+      const text = await res.text();
+      const inspected = inspectDesktopCommanderRpcResponse(res, text);
+      if (!inspected.ok) {
         return {
           ok: false,
-          latency_ms: 0,
-          detail: `ssh_relay '${transport.id}' has no relay_host_id configured (pick an online relay host with SSH)`,
+          latency_ms: latency,
+          detail: `${transport.kind} probe via desktop_commander '${hop.relayHost.host_id}' failed: ${inspected.detail}`,
         };
       }
       return {
         ok: true,
-        latency_ms: Date.now() - start,
-        detail: `ssh_relay configured via '${transport.relay_host_id}' -> ${transport.ssh_user ?? "user"}@${transport.ssh_host}:${transport.ssh_port ?? 22}`,
+        latency_ms: latency,
+        detail: `${transport.kind} probe succeeded via desktop_commander on '${hop.relayHost.host_id}'`,
       };
     }
 
@@ -221,7 +609,7 @@ export async function runCapabilitySelfTest(
       continue;
     }
 
-    const probe = await probeTransport(transport, deps, fetchFn);
+    const probe = await probeTransport(transport, deps, fetchFn, 6000, host, new Set<string>([host.host_id]));
     capState.last_selftest_at = testedAt;
     capState.last_selftest_ok = probe.ok;
     capState.last_selftest_detail = probe.detail;
@@ -247,6 +635,7 @@ export interface DispatchHostActionInput {
   session_id?: string;
   capability?: string;
   purpose?: HostPurpose;
+  action?: "exec" | "configure";
   tool_name: string;
   transport_kind?: HostTransportKind;
   payload: Record<string, unknown>;
@@ -348,13 +737,11 @@ export async function dispatchHostAction(
 
   try {
     if (transport.kind === "desktop_commander" && transport.url) {
-      const headers: Record<string, string> = {
+      const headers = await buildTransportAuthHeaders(deps, transport, {
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
         "user-agent": "fleet-hosted",
-      };
-      const bearer = await resolveSecretHeader(deps, transport.bearer_secret);
-      if (bearer) headers["authorization"] = `Bearer ${bearer}`;
+      });
       const res = await fetchFn(transport.url, {
         method: "POST",
         headers,
@@ -378,18 +765,10 @@ export async function dispatchHostAction(
         result = { raw: text.slice(0, 4096) };
       }
     } else if (transport.kind === "cloudflare_tunnel" && transport.url) {
-      const headers: Record<string, string> = {
+      const headers = await buildTransportAuthHeaders(deps, transport, {
         "content-type": "application/json",
         "user-agent": "fleet-hosted",
-      };
-      const accessId = await resolveSecretHeader(deps, transport.access_client_id_secret);
-      const accessSecret = await resolveSecretHeader(deps, transport.access_client_secret_secret);
-      if (accessId && accessSecret) {
-        headers["CF-Access-Client-Id"] = accessId;
-        headers["CF-Access-Client-Secret"] = accessSecret;
-      }
-      const bearer = await resolveSecretHeader(deps, transport.bearer_secret);
-      if (bearer) headers["authorization"] = `Bearer ${bearer}`;
+      });
       const endpointPath = String(input.payload.endpoint_path ?? "/v1/dispatch");
       const res = await fetchFn(`${transport.url.replace(/\/+$/, "")}${endpointPath}`, {
         method: "POST",
@@ -406,39 +785,122 @@ export async function dispatchHostAction(
         result = { raw: text.slice(0, 4096) };
       }
     } else if (transport.kind === "tailscale_relay" || transport.kind === "ssh_relay") {
-      const relayHost = transport.relay_host_id ? await store.getHost(transport.relay_host_id) : null;
-      if (!relayHost || !relayHost.enabled || relayHost.status === "offline") {
+      const target = validateRelayTarget(transport);
+      if (!target.ok) {
         ok = false;
-        errorCode = "relay_host_unavailable";
-        result = {
-          message: `Relay host '${transport.relay_host_id ?? "unset"}' for ${transport.kind} is offline or not configured.`,
-        };
+        errorCode = "invalid_relay_target";
+        result = { message: target.detail };
       } else {
-        // Forward to the relay host's Cloudflare Tunnel or Desktop Commander door.
-        const relayTransport = pickHostTransport(relayHost, "cloudflare_tunnel") ?? pickHostTransport(relayHost);
-        if (!relayTransport || !relayTransport.url) {
+        const hop = await resolveRelayHop(store, transport, new Set<string>([host.host_id]));
+        if (!hop.ok) {
           ok = false;
-          errorCode = "relay_transport_unconfigured";
-          result = { message: `Relay host '${relayHost.host_id}' has no reachable HTTP/MCP transport.` };
+          errorCode = hop.errorCode;
+          result = { message: hop.detail };
         } else {
-          const res = await fetchFn(`${relayTransport.url.replace(/\/+$/, "")}/v1/relay`, {
-            method: "POST",
-            headers: { "content-type": "application/json", "user-agent": "fleet-hosted" },
-            body: JSON.stringify({
-              mode: transport.kind,
-              target_host_id: host.host_id,
-              target_address: transport.target_address ?? transport.ssh_host,
-              port: transport.port ?? transport.ssh_port ?? 22,
-              ssh_user: transport.ssh_user,
-              payload: input.payload,
-            }),
-            signal: AbortSignal.timeout(30_000),
-          });
-          ok = res.ok;
-          if (!ok) errorCode = `relay_http_${res.status}`;
-          result = await res.json().catch(() => ({ status: res.status }));
+          const safeAction: "exec" | "configure" =
+            input.action === "configure" ||
+            input.tool_name === "host.configure" ||
+            input.payload.endpoint_path === "/v1/configure"
+              ? "configure"
+              : "exec";
+
+          if (hop.relayTransport.kind === "cloudflare_tunnel") {
+            const headers = await buildTransportAuthHeaders(deps, hop.relayTransport, {
+              "content-type": "application/json",
+              "user-agent": "fleet-hosted",
+            });
+            const relayBody =
+              target.kind === "tailscale_relay"
+                ? {
+                    mode: transport.kind,
+                    target_host_id: host.host_id,
+                    target_address: target.targetAddress,
+                    port: target.port,
+                    action: safeAction,
+                    capability: input.capability ?? null,
+                    payload: input.payload,
+                  }
+                : {
+                    mode: transport.kind,
+                    target_host_id: host.host_id,
+                    target_address: target.sshHost,
+                    port: target.sshPort,
+                    ssh_user: target.sshUser,
+                    ssh_host: target.sshHost,
+                    ssh_port: target.sshPort,
+                    action: safeAction,
+                    capability: input.capability ?? null,
+                    payload: input.payload,
+                  };
+            const res = await fetchFn(`${hop.relayTransport.url.replace(/\/+$/, "")}/v1/relay`, {
+              method: "POST",
+              headers,
+              body: JSON.stringify(relayBody),
+              signal: AbortSignal.timeout(30_000),
+            });
+            const text = await res.text();
+            const parsed = parseJsonOrSse(text);
+            result = parsed ?? { status: res.status, raw: text.slice(0, 4096) };
+            const parsedObj =
+              parsed && typeof parsed === "object" && !Array.isArray(parsed)
+                ? (parsed as Record<string, unknown>)
+                : null;
+            if (!res.ok) {
+              ok = false;
+              errorCode = `relay_http_${res.status}`;
+            } else if (parsedObj && parsedObj.ok === false) {
+              ok = false;
+              errorCode =
+                typeof parsedObj.error === "string" && parsedObj.error.trim()
+                  ? parsedObj.error.trim()
+                  : "relay_execution_failed";
+            } else {
+              ok = true;
+            }
+          } else {
+            // desktop_commander relay: base64-encode JSON payload cleanly (zero raw payload shell interpolation).
+            const headers = await buildTransportAuthHeaders(deps, hop.relayTransport, {
+              "content-type": "application/json",
+              accept: "application/json, text/event-stream",
+              "user-agent": "fleet-hosted",
+            });
+            const payloadB64 = utf8ToBase64(JSON.stringify(input.payload));
+            let command: string;
+            if (target.kind === "tailscale_relay") {
+              const endpointPath = safeAction === "configure" ? "/v1/configure" : "/v1/exec";
+              const urlHost = target.targetAddress.includes(":")
+                ? `[${target.targetAddress}]`
+                : target.targetAddress;
+              command = `printf '%s' '${payloadB64}' | base64 -d | curl -fsS --max-time 25 -X POST -H 'content-type: application/json' --data-binary @- http://${urlHost}:${target.port}${endpointPath}`;
+            } else {
+              command = `printf '%s' '${payloadB64}' | base64 -d | ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -p ${target.sshPort} ${target.sshUser}@${target.sshHost} fleet host relay-apply --action ${safeAction}`;
+            }
+            const res = await fetchFn(hop.relayTransport.url, {
+              method: "POST",
+              headers,
+              body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "tools/call",
+                params: {
+                  name: "start_process",
+                  arguments: { command, timeout_ms: 30000 },
+                },
+              }),
+              signal: AbortSignal.timeout(35_000),
+            });
+            const text = await res.text();
+            const inspected = inspectDesktopCommanderRpcResponse(res, text);
+            ok = inspected.ok;
+            errorCode = inspected.errorCode;
+            result = inspected.ok ? inspected.result : { detail: inspected.detail, response: inspected.result };
+          }
         }
       }
+    } else {
+      ok = false;
+      errorCode = "transport_unconfigured";
+      result = { message: `Transport '${transport.id}' (${transport.kind}) is missing required configuration.` };
     }
   } catch (err) {
     ok = false;

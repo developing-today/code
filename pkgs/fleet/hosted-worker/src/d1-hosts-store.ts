@@ -191,6 +191,19 @@ export class D1HostsStore implements HostsStore {
     return res.changes > 0;
   }
 
+  async advancePoolCursor(poolId: string): Promise<number> {
+    await this.ready();
+    const rows = await this.queryRows<{ cursor: number }>(
+      `UPDATE fleet_host_pools
+       SET record_json = json_set(record_json, '$.rr_cursor', COALESCE(CAST(json_extract(record_json, '$.rr_cursor') AS INTEGER), 0) + 1)
+       WHERE pool_id = ?
+       RETURNING CAST(json_extract(record_json, '$.rr_cursor') AS INTEGER) AS cursor`,
+      poolId,
+    );
+    const next = Number(rows[0]?.cursor ?? 1);
+    return Math.max(0, next - 1);
+  }
+
   async listSessions(limit = 50): Promise<HostSessionRecord[]> {
     await this.ready();
     const bounded = Math.max(1, Math.min(limit, 200));

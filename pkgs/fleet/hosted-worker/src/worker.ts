@@ -287,6 +287,7 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     mcpAuditStore: resolvedMcpAuditStore,
     hostsStore: resolvedHostsStore,
     hostTelemetryStore: resolvedHostTelemetryStore,
+    ...(env.PM_MANAGED_AUTHORITY ? { pmManagedAuthority: env.PM_MANAGED_AUTHORITY } : {}),
     queueRecords: resolvedQueueRecords,
     queueStore: resolvedQueueStore,
     githubComments: githubWriter,

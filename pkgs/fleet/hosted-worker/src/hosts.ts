@@ -108,6 +108,7 @@ export interface HostPool {
   selection_strategy: "least_busy_rr";
   auto_enroll: boolean;
   max_session_age_sec: number;
+  rr_cursor?: number;
   members: PoolMember[];
   created_at: string;
   updated_at: string;
@@ -157,6 +158,7 @@ export interface HostsStore {
   getPool(poolId: string): Promise<HostPool | null>;
   upsertPool(pool: HostPool): Promise<HostPool>;
   deletePool(poolId: string): Promise<boolean>;
+  advancePoolCursor(poolId: string): Promise<number>;
 
   listSessions(limit?: number): Promise<HostSessionRecord[]>;
   getSession(sessionId: string): Promise<HostSessionRecord | null>;
@@ -390,8 +392,8 @@ export async function registerOrCheckinHost(
     }
   } else {
     const byId = existingHosts.find((h) => h.host_id === cleanHostname);
-    if (byId && clientId && byId.client_id && byId.client_id !== clientId) {
-      hostId = `${cleanHostname}-${shortHash(`${clientId}:${nowIso}`)}`;
+    if (byId && ((clientId && byId.client_id !== clientId) || byId.instance_id)) {
+      hostId = `${cleanHostname}-${shortHash(`${clientId ?? ""}:${nowIso}`)}`;
       deduplicated = true;
     } else if (byId) {
       existing = byId;
@@ -421,13 +423,20 @@ export async function registerOrCheckinHost(
   for (const [capName, patch] of Object.entries(incomingCaps)) {
     const isExpected = expectedSet.has(capName);
     const alreadyExists = Object.prototype.hasOwnProperty.call(capabilities, capName);
-    if (disallowExtra && expectedCaps.length > 0 && !isExpected && !alreadyExists) {
+    if (disallowExtra && expectedCaps.length > 0 && !isExpected) {
       warnings.push({
         code: "extra_capability_disallowed",
         capability: capName,
         message: `Capability '${capName}' was reported by ${hostId} but is disallowed by client policy.`,
         at: nowIso,
       });
+      if (alreadyExists && capabilities[capName]) {
+        capabilities[capName] = {
+          ...capabilities[capName]!,
+          enabled: false,
+          present: patch.present ?? capabilities[capName]!.present,
+        };
+      }
       continue;
     }
     const prev = capabilities[capName];
@@ -442,6 +451,23 @@ export async function registerOrCheckinHost(
       last_selftest_detail: prev?.last_selftest_detail ?? null,
       last_selftest_latency_ms: prev?.last_selftest_latency_ms ?? null,
     };
+  }
+
+  // Retroactively disable any previously-recorded extra capabilities when policy disallows extras.
+  if (disallowExtra && expectedCaps.length > 0) {
+    for (const [capName, state] of Object.entries(capabilities)) {
+      if (!expectedSet.has(capName) && state.enabled) {
+        capabilities[capName] = { ...state, enabled: false };
+        if (!warnings.some((w) => w.code === "extra_capability_disallowed" && w.capability === capName)) {
+          warnings.push({
+            code: "extra_capability_disallowed",
+            capability: capName,
+            message: `Capability '${capName}' on ${hostId} was disabled because it is disallowed by client policy.`,
+            at: nowIso,
+          });
+        }
+      }
+    }
   }
 
   // Validate expected capabilities are present.
@@ -578,7 +604,14 @@ export interface PoolSelectionCandidate {
 }
 
 export type PoolSelectionResult =
-  | { ok: true; host: HostRecord; score: number; candidates: PoolSelectionCandidate[]; strategy: "least_busy_rr" }
+  | {
+      ok: true;
+      host: HostRecord;
+      score: number;
+      rr_cursor: number;
+      candidates: PoolSelectionCandidate[];
+      strategy: "least_busy_rr";
+    }
   | {
       ok: false;
       status: number;
@@ -589,7 +622,35 @@ export type PoolSelectionResult =
       candidates?: PoolSelectionCandidate[];
     };
 
-const rrCursorByPool = new Map<string, number>();
+function cryptoRandomIndex(bound: number, randomFn?: () => number): number {
+  if (bound <= 1) return 0;
+  if (randomFn) {
+    const v = randomFn();
+    const clamped = Number.isFinite(v) ? Math.min(Math.max(v, 0), 1 - Number.EPSILON) : 0;
+    return Math.floor(clamped * bound);
+  }
+  // Unbiased rejection sampling over Uint32 range [0, 2^32) backed by crypto.getRandomValues.
+  const maxRange = 0x1_0000_0000;
+  const limit = maxRange - (maxRange % bound);
+  const buf = new Uint32Array(1);
+  while (true) {
+    crypto.getRandomValues(buf);
+    const sample = buf[0]!;
+    if (sample < limit) {
+      return sample % bound;
+    }
+  }
+}
+
+function shuffleTieGroupInPlace<T>(items: T[], start: number, end: number, randomFn?: () => number): void {
+  for (let i = end - 1; i > start; i--) {
+    const offset = cryptoRandomIndex(i - start + 1, randomFn);
+    const j = start + offset;
+    const tmp = items[i]!;
+    items[i] = items[j]!;
+    items[j] = tmp;
+  }
+}
 
 export function computeHostLoadScore(
   host: HostRecord,
@@ -620,7 +681,13 @@ export async function selectHostFromPool(
   store: HostsStore,
   telemetryStore: HostTelemetryStore,
   poolId: string,
-  opts: { capability?: string; purpose?: HostPurpose; excludeHostIds?: readonly string[]; advanceCursor?: boolean } = {},
+  opts: {
+    capability?: string;
+    purpose?: HostPurpose;
+    excludeHostIds?: readonly string[];
+    advanceCursor?: boolean;
+    randomFn?: () => number;
+  } = {},
 ): Promise<PoolSelectionResult> {
   const pool = await store.getPool(poolId);
   if (!pool) {
@@ -709,20 +776,37 @@ export async function selectHostFromPool(
     },
   );
 
+  // Sort ascending by score, then shuffle each equal-score tie group using
+  // unbiased Fisher-Yates backed by crypto.getRandomValues (eliminating alphabetical bias).
   scored.sort((a, b) => a.candidate.score - b.candidate.score || a.host.host_id.localeCompare(b.host.host_id));
+  for (let groupStart = 0; groupStart < scored.length; ) {
+    const groupScore = scored[groupStart]!.candidate.score;
+    let groupEnd = groupStart + 1;
+    while (groupEnd < scored.length && scored[groupEnd]!.candidate.score === groupScore) {
+      groupEnd++;
+    }
+    if (groupEnd - groupStart > 1) {
+      shuffleTieGroupInPlace(scored, groupStart, groupEnd, opts.randomFn);
+    }
+    groupStart = groupEnd;
+  }
+
   const minScore = scored[0]!.candidate.score;
   const band = scored.filter((s) => s.candidate.score <= minScore + LEAST_BUSY_BAND);
 
-  const cursor = rrCursorByPool.get(poolId) ?? 0;
+  const cursor =
+    opts.advanceCursor !== false
+      ? await store.advancePoolCursor(poolId)
+      : typeof pool.rr_cursor === "number" && Number.isFinite(pool.rr_cursor) && pool.rr_cursor >= 0
+        ? Math.floor(pool.rr_cursor)
+        : 0;
   const picked = band[cursor % band.length]!;
-  if (opts.advanceCursor !== false) {
-    rrCursorByPool.set(poolId, (cursor + 1) % Math.max(band.length, 1));
-  }
 
   return {
     ok: true,
     host: picked.host,
     score: picked.candidate.score,
+    rr_cursor: cursor,
     candidates: scored.map((s) => s.candidate),
     strategy: "least_busy_rr",
   };
@@ -812,6 +896,17 @@ export class MemoryHostsStore implements HostsStore {
 
   async deletePool(poolId: string): Promise<boolean> {
     return this.pools.delete(poolId);
+  }
+
+  async advancePoolCursor(poolId: string): Promise<number> {
+    const pool = this.pools.get(poolId);
+    if (!pool) return 0;
+    const current =
+      typeof pool.rr_cursor === "number" && Number.isFinite(pool.rr_cursor) && pool.rr_cursor >= 0
+        ? Math.floor(pool.rr_cursor)
+        : 0;
+    pool.rr_cursor = current + 1;
+    return current;
   }
 
   async listSessions(limit = 50): Promise<HostSessionRecord[]> {
