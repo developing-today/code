@@ -32,13 +32,23 @@ accepting repeatable `--list <file or dir>` and optional repeatable
 [--occupancy X]`, `search [Q] [--tag T] [--occupancy X]` and `detail
 <world_id or prefix>`. The read-only HTTP routes (#18467) ship in
 [`crates/id-web/src/registry.rs`](../../crates/id-web/src/registry.rs)
-(`RegistryService`, `RegistryCounters`, `ANSWER_MAX_AGE = "public, max-age=60"`)
-and answer the same view under `/api/registry` (`worlds`, `worlds/{world}`,
-`lists` and `counters`), with [`registry_view.rs`](../../crates/id-sync/src/registry_view.rs)
-setting `SHORT_ID_CHARS = 12` for truncated `world_id` labels. An operator serves them with `id serve --web
---registry-list <file or dir>`, adding `--registry-key <hex>` to serve only
-lists signed by chosen registries. Every list is verified when the server
-starts, and a list that does not verify stops the start.
+(`RegistryService`, `RegistryCounters`, `ListsAnswer`, `DetailRefusal`,
+`ANSWER_MAX_AGE = "public, max-age=60"`) and answer the same view under
+`/api/registry/worlds` (`?q=&tag=&occupancy=`), `/api/registry/worlds/{world}`,
+`/api/registry/lists` (`{ now, lists, refused }`), and `/api/registry/counters`
+(`{ browse, search, detail, lists }`), with
+[`registry_view.rs`](../../crates/id-sync/src/registry_view.rs) setting
+`SHORT_ID_CHARS = 12` for truncated `world_id` labels. Successful `worlds`,
+`worlds/{world}`, and `lists` responses set `Cache-Control: public, max-age=60`,
+while `/api/registry/counters` is served uncached; when no lists are wired in,
+all four routes return `404 Not Found`. On `GET /api/registry/worlds/{world}`,
+lookup refusals return uncached `DetailRefusal` JSON (`{ error }` plus `matches`
+when ambiguous) with `400 Bad Request` (`DetailError::NotHex`), `404 Not Found`
+(`DetailError::NotFound`), or `409 Conflict` (`DetailError::Ambiguous`). An
+operator serves them with `id serve --web --registry-list <file or dir>`, adding
+`--registry-key <hex>` to serve only lists signed by chosen registries. Every
+list is verified when the server starts, and a list that does not verify stops
+the start.
 
 ## The views (design §9)
 

@@ -1,6 +1,6 @@
 # Roc app conventions
 
-Source: `pkgs/id/apps/*/` (the 382 packaged apps), `pkgs/id/packages/id-app-kit/`, `pkgs/id/packages/id-midway-kit/`, `pkgs/id/packages/id-utility-kit/` and `pkgs/id/scripts/roc-check-apps.sh` — provenance only; this chapter is complete without following it.
+Source: `pkgs/id/apps/*/` (the 387 packaged apps), `pkgs/id/packages/id-app-kit/`, `pkgs/id/packages/id-midway-kit/`, `pkgs/id/packages/id-utility-kit/` and `pkgs/id/scripts/roc-check-apps.sh` — provenance only; this chapter is complete without following it.
 
 Every packaged Roc app under `pkgs/id/apps/` has the same shape. Its rules
 live in one platform-agnostic package. Each host gets a thin `main.roc`, and

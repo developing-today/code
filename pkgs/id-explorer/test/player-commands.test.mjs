@@ -229,3 +229,15 @@ test("oracle: Orbit direction plus fire is one gamepad edge and releases do not 
   assert.deepEqual(right.pressed,["right-fire"]);
   assert.deepEqual(gamepadCommands("orbit",padWith([2,15])),commands("orbit","right-fire"));
 });
+
+test("Signal Circuit arrows and pad use guest commands and preserve typed placements", () => {
+  const id = "signal-circuit";
+  for (const [letter, direction] of [["w","Up"],["a","Left"],["s","Down"],["d","Right"]]) {
+    for (const key of [letter, "Arrow"+direction, direction.toLowerCase()]) {
+      assert.deepEqual(commands(id,key), [direction.toLowerCase()]);
+    }
+  }
+  const keys = commandPad(id).keys.map(([key]) => key);
+  assert.deepEqual(keys, ["up","left","down","right","wire","not","and","or","xor","rot","del","run"]);
+  for (const key of [...keys, "put 3 2 NOT e", "truth"]) assert.deepEqual(commands(id,key), [key]);
+});

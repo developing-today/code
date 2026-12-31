@@ -1599,6 +1599,20 @@ export function createMakeCodeArcadeAdapter(arg = MAKECODE_ARCADE_SYSTEM_DESCRIP
       const view = sliceWasmBytes(core, fbIdxPtr + start, end - start);
       return view ? new NativeUint8Array(view) : new NativeUint8Array(0);
     },
+    writeMemory(offset, byte) {
+      if (!loaded || !core) return false;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset < 0 || offset >= ARCADE_PIXELS) return false;
+      try {
+        const fbIdxPtr = core.exports.makecode_get_fb_idx_ptr() >>> 0;
+        const view = sliceWasmBytes(core, fbIdxPtr + offset, 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
+    },
     getVramSnapshot() {
       if (loaded && core) {
         syncFramebufferFromCore();
