@@ -2,6 +2,8 @@
 //! empty initialization, admission-order version persistence, report upsert/remove/re-put,
 //! corrupted index rejection, and missing-content failure detection.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 

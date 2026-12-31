@@ -9,6 +9,8 @@
 //! - `moderator_report` sorting (concerns first, then rank descending).
 //! - `conflicts` filtering preserving input order.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeMap;
 
 use ed25519_dalek::SigningKey;

@@ -64,6 +64,12 @@ export interface DeviceRecord {
   repos: string[];
   installations: string[];
   capabilities: string[];
+  enrollment_kind?: "host" | "client";
+  hostname?: string;
+  allow_as_host?: boolean;
+  expected_capabilities?: string[];
+  disallow_extra_capabilities?: boolean;
+  auto_pools?: string[];
   token_ttl_s: number;
   user_code: string;
   created_at: number;
@@ -171,6 +177,17 @@ export async function deviceAuthorizationEndpoint(request: Request, env: OAuthEn
   const userCode = generateUserCode();
   const normalizedUserCode = normalizeUserCode(userCode);
 
+  const enrollmentKind = body.enrollment_kind === "host" ? "host" : body.enrollment_kind === "client" ? "client" : undefined;
+  const hostname = typeof body.hostname === "string" && body.hostname.trim() ? body.hostname.trim().slice(0, 128) : undefined;
+  const allowAsHost = body.allow_as_host === true || enrollmentKind === "host";
+  const expectedCapabilities = Array.isArray(body.expected_capabilities)
+    ? body.expected_capabilities.filter((x): x is string => typeof x === "string" && x.trim().length > 0).slice(0, 32)
+    : undefined;
+  const disallowExtraCapabilities = body.disallow_extra_capabilities === true;
+  const autoPools = Array.isArray(body.auto_pools)
+    ? body.auto_pools.filter((x): x is string => typeof x === "string" && x.trim().length > 0).slice(0, 16)
+    : undefined;
+
   const record: DeviceRecord = {
     status: "pending",
     client_id: clientId,
@@ -181,6 +198,12 @@ export async function deviceAuthorizationEndpoint(request: Request, env: OAuthEn
     repos: reposResult.repos,
     installations: installationsResult.installations,
     capabilities: capabilitiesResult.capabilities,
+    ...(enrollmentKind ? { enrollment_kind: enrollmentKind } : {}),
+    ...(hostname ? { hostname } : {}),
+    ...(allowAsHost ? { allow_as_host: true } : {}),
+    ...(expectedCapabilities && expectedCapabilities.length > 0 ? { expected_capabilities: expectedCapabilities } : {}),
+    ...(disallowExtraCapabilities ? { disallow_extra_capabilities: true } : {}),
+    ...(autoPools && autoPools.length > 0 ? { auto_pools: autoPools } : {}),
     token_ttl_s: ttlResult.ttl,
     user_code: userCode,
     created_at: now,
@@ -195,13 +218,24 @@ export async function deviceAuthorizationEndpoint(request: Request, env: OAuthEn
     expirationTtl: DEVICE_CODE_TTL_S,
   });
 
-  const verificationUri = `${ISSUER}/authorize/device`;
+  // Always advertise PM Web / Android APK App Link URI alongside mcpx fallback.
+  // Use PM URI as primary for host enrollment or explicit prefer_pm_uri; keep
+  // mcpx URI as primary for legacy RFC 8628 clients.
+  const pmVerificationUri = "https://pm.security.cab/settings/enroll";
+  const pmVerificationUriComplete = `${pmVerificationUri}?user_code=${encodeURIComponent(userCode)}`;
+  const mcpxVerificationUri = `${ISSUER}/authorize/device`;
+  const mcpxVerificationUriComplete = `${mcpxVerificationUri}?user_code=${encodeURIComponent(userCode)}`;
+  const usePmPrimary = enrollmentKind === "host" || body.prefer_pm_uri === true;
   return json(
     {
       device_code: deviceCode,
       user_code: userCode,
-      verification_uri: verificationUri,
-      verification_uri_complete: `${verificationUri}?user_code=${encodeURIComponent(userCode)}`,
+      verification_uri: usePmPrimary ? pmVerificationUri : mcpxVerificationUri,
+      verification_uri_complete: usePmPrimary ? pmVerificationUriComplete : mcpxVerificationUriComplete,
+      pm_verification_uri: pmVerificationUri,
+      pm_verification_uri_complete: pmVerificationUriComplete,
+      mcpx_verification_uri: mcpxVerificationUri,
+      mcpx_verification_uri_complete: mcpxVerificationUriComplete,
       expires_in: DEVICE_CODE_TTL_S,
       interval: DEVICE_POLL_INTERVAL_S,
     },
@@ -453,4 +487,103 @@ export async function deviceTokenExchange(form: FormData, env: OAuthEnv): Promis
   await env.OAUTH_KV.put(deviceKey, JSON.stringify(record), { expirationTtl: REVOCATION_TTL_S });
 
   return json(payload, 200, { "cache-control": "no-store" });
+}
+
+export async function lookupDeviceCodeRecord(
+  userCode: string,
+  env: OAuthEnv,
+): Promise<{ ok: true; record: Omit<DeviceRecord, "approved_by"> } | { ok: false; status: number; error: string }> {
+  const normalized = normalizeUserCode(userCode);
+  if (!normalized) return { ok: false, status: 400, error: "invalid_user_code" };
+  const deviceHash = await env.OAUTH_KV.get(`dev_user:${normalized}`);
+  if (!deviceHash) return { ok: false, status: 404, error: "not_found" };
+  const record = await env.OAUTH_KV.get<DeviceRecord>(`dev_code:${deviceHash}`, "json");
+  if (!record) return { ok: false, status: 404, error: "not_found" };
+  const now = Math.floor(Date.now() / 1000);
+  if (record.status === "pending" && record.expires_at <= now) {
+    return { ok: false, status: 410, error: "expired" };
+  }
+  const { approved_by: _ignored, ...safe } = record;
+  return { ok: true, record: safe };
+}
+
+export async function approveDeviceCodeRecord(
+  input: { user_code: string; approved_by: string; ttl_seconds?: number; scope?: string },
+  env: OAuthEnv,
+): Promise<{ ok: true; user_code: string; agent_id: string; status: "approved" } | { ok: false; status: number; error: string }> {
+  const normalized = normalizeUserCode(input.user_code);
+  if (!normalized) return { ok: false, status: 400, error: "invalid_user_code" };
+  const deviceHash = await env.OAUTH_KV.get(`dev_user:${normalized}`);
+  if (!deviceHash) return { ok: false, status: 404, error: "not_found" };
+  const deviceKey = `dev_code:${deviceHash}`;
+  const record = await env.OAUTH_KV.get<DeviceRecord>(deviceKey, "json");
+  if (!record) return { ok: false, status: 404, error: "not_found" };
+  const now = Math.floor(Date.now() / 1000);
+  if (record.status !== "pending") return { ok: false, status: 409, error: `already_${record.status}` };
+  if (record.expires_at <= now) return { ok: false, status: 410, error: "expired" };
+
+  const scope = input.scope?.trim() || record.scope;
+  const ttlResult = validateTtlSeconds(input.ttl_seconds ?? record.token_ttl_s, record.token_ttl_s, MAX_ACCESS_TOKEN_TTL_S);
+  const ttl = ttlResult.ok ? ttlResult.ttl : record.token_ttl_s;
+
+  const minted = await mintTokenFamily(env, {
+    client_id: record.client_id,
+    seat: record.seat,
+    agent_id: record.agent_id,
+    resource: record.resource,
+    scope,
+    repos: record.repos,
+    installations: record.installations,
+    capabilities: record.capabilities,
+    token_ttl_s: ttl,
+    enrollment_method: "hosted-approval",
+    launchpad_owner_grant: hasLaunchpadGrantPair(scope, record.capabilities) ? true : undefined,
+    id_owner_grant: hasIdGrantPair(scope, record.capabilities) ? true : undefined,
+  });
+
+  await writeEnrollmentAudit(env, {
+    agent_id: minted.agent_id,
+    family_id: minted.family_id,
+    client_id: record.client_id,
+    seat: record.seat,
+    method: "hosted-approval",
+    authorized_by: input.approved_by,
+    authorized_at: now,
+    resource: record.resource,
+    scope,
+    repos: record.repos,
+    installations: record.installations,
+    capabilities: record.capabilities,
+    token_ttl_s: minted.token_ttl_s,
+  });
+
+  await env.OAUTH_KV.put(`dev_pickup:${deviceHash}`, JSON.stringify(minted.payload), {
+    expirationTtl: DEVICE_PICKUP_TTL_S,
+  });
+  record.status = "approved";
+  record.approved_at = now;
+  record.approved_by = input.approved_by;
+  record.pickup_expires_at = now + DEVICE_PICKUP_TTL_S;
+  record.minted_agent_id = minted.agent_id;
+  record.minted_family_id = minted.family_id;
+  await env.OAUTH_KV.put(deviceKey, JSON.stringify(record), { expirationTtl: REVOCATION_TTL_S });
+  return { ok: true, user_code: record.user_code, agent_id: minted.agent_id, status: "approved" };
+}
+
+export async function denyDeviceCodeRecord(
+  userCode: string,
+  env: OAuthEnv,
+): Promise<{ ok: true; user_code: string; status: "denied" } | { ok: false; status: number; error: string }> {
+  const normalized = normalizeUserCode(userCode);
+  if (!normalized) return { ok: false, status: 400, error: "invalid_user_code" };
+  const deviceHash = await env.OAUTH_KV.get(`dev_user:${normalized}`);
+  if (!deviceHash) return { ok: false, status: 404, error: "not_found" };
+  const deviceKey = `dev_code:${deviceHash}`;
+  const record = await env.OAUTH_KV.get<DeviceRecord>(deviceKey, "json");
+  if (!record) return { ok: false, status: 404, error: "not_found" };
+  if (record.status !== "pending") return { ok: false, status: 409, error: `already_${record.status}` };
+  record.status = "denied";
+  record.denied_at = Math.floor(Date.now() / 1000);
+  await env.OAUTH_KV.put(deviceKey, JSON.stringify(record), { expirationTtl: REVOCATION_TTL_S });
+  return { ok: true, user_code: record.user_code, status: "denied" };
 }

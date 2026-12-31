@@ -54,7 +54,7 @@ Declared in [`app.toml`](app.toml) and implemented in [`core/App.roc`](core/App.
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop` ([`core/App.roc`](core/App.roc) includes 42 inline `expect` tests):
+From `pkgs/id`, inside `nix develop` ([`core/App.roc`](core/App.roc) includes 39 inline `expect` tests):
 
 ```sh
 roc test apps/liars-dice/core/main.roc

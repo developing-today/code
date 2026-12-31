@@ -12,7 +12,7 @@
 //! - out-of-order children are held until parents arrive, foreign-object and self-parent links
 //!   fail closed, unrelated objects stay unaffected, and replayed event IDs are refused
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::{Signer as _, SigningKey};
 use id_sync::federation::slices::b07_conflict_report::{

@@ -4,6 +4,8 @@
 //! - `CapLedger::is_granted`, `set_allowed` filtering, `decide` delegation, and `grant_on_use` durability
 //! - `loc_watch_reading_event` across all `LocationSource` variants and `loc_watch_revocation_event` wire shape
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use id_caps::world_caps::{

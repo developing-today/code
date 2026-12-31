@@ -1233,6 +1233,22 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
       const end = Math.min(totalSize, start + len);
       return new Uint8Array(active.memory.buffer).slice(start, end);
     },
+    writeMemory(offset, byte) {
+      if (
+        !loaded ||
+        !active ||
+        !active.memory ||
+        !active.memory.buffer ||
+        active.memory.buffer.detached
+      ) {
+        return false;
+      }
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      const totalSize = active.memory.buffer.byteLength;
+      if (offset < 0 || offset >= totalSize) return false;
+      new Uint8Array(active.memory.buffer)[offset] = byte & 0xff;
+      return true;
+    },
     getVramSnapshot() {
       if (!loaded || !active) {
         return { width: MW8_WIDTH, height: MW8_HEIGHT, pixels: new Uint8Array(0), palette: [] };

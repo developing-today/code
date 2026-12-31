@@ -3,7 +3,7 @@ import { stageResistorActivity } from "./saves.mjs";
 // services, navigation targets and player IDs are all chosen by this host.
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
-import { formInput, toolbarForm, wireCalculator, wireEnvelope } from "./forms.mjs";
+import { sheetsEditor, formInput, toolbarForm, wireCalculator, wireEnvelope } from "./forms.mjs";
 import { readLocalPdf } from "./saves.mjs";
 import { renderChecklist, confirmTaskSave, forgetTaskDrafts } from "./checklist.mjs";
 import { loadChecklistLocalization } from "./checklist-localization.mjs";
@@ -31,7 +31,7 @@ import { installPacifism, pacifismReplay } from "./club/pacifism.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
 import { connectActivity, decodeActivity } from "./activity.mjs";
-import { installSaves, portable, stageCopy, stageChip8Activity, stageSubnetActivity, contactsVCard, downloadLocalText } from "./saves.mjs";
+import { installSaves, portable, stageCopy, stageChecklistActivity, stageChip8Activity, stageSubnetActivity, contactsVCard, downloadLocalText } from "./saves.mjs";
 import { installProgress, progressOwner, deviceOwner, gameBackupEnabled, signedInDevice } from "./progress.mjs";
 import * as runtimeApi from "./runtime.mjs";
 import * as rendererApi from "./renderer.mjs";
@@ -2402,6 +2402,7 @@ function settle() {
 }
 
 let wireDraft;
+const syncSheets = sheetsEditor();
 function submit(payload) {
   if(id==="awg-wire-drop" && payload?.form_id==="calculate" && payload.kind==="submit"){
     wireDraft=payload.values;
@@ -2729,11 +2730,7 @@ function paint(preserve = false, steering = false) {
   }
   surface.classList.toggle("wrap-lines",id === "bridge" || id === "codenames");
   socialControls();
-  if (id === "sheets" && !preserve) {
-    const expr = surface.querySelector('[name="expr"]');
-    // The original A1 example sums A1:A3, which includes itself.
-    if (expr && expr.value === "=sum(A1:A3)") expr.value = "40";
-  }
+  if (id === "sheets") syncSheets(surface, app.records());
   if (id === "instagram") {
     const upload = surface.querySelector('[data-action="upload_media"]');
     if (upload) upload.textContent = "Write a local caption";
@@ -3476,6 +3473,8 @@ async function enableRecovery(instantiate,challenge) {
       ({candidate:next,legacyCommand:legacyToolCommand}=await stageSubnetActivity(value.state,instantiate));
     } else if (id==="chip8" && value.version==="0.1.0") {
       next=await stageChip8Activity(value.state,instantiate);
+    } else if (id==="checklist" && value.version==="0.1.0") {
+      next=await stageChecklistActivity(value.state,instantiate);
     } else {
       next=await stageCopy(value.state,instantiate);
     }
@@ -4494,6 +4493,7 @@ async function start() {
       container: document.body,
       title: meta.title || id,
       license: appLicense,
+      licenseUrl: meta.licenseUrl || undefined,
       author: appAuthor,
       copyright: appCopyright,
       sourceUrl: appTrueSourceUrl || undefined,

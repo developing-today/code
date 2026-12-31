@@ -30,3 +30,11 @@
 
 1. **Three full external-importer crates (`id-import-atproto`, `id-import-notion`, `id-bridge-irc`) are completely absent from `pkgs/id/tests/operation-path-inventory.md`** and write externally-originated data (including live network streams via ATProto Jetstream/Firehose and IRC bridge lines) without passing through `AdmissionPipeline` (`pkgs/id/crates/id-store/src/admission.rs`).
 2. **`src/hosted_ingest.rs :: ingest_import` directly explains why `P-ING-05` remains `partial`**: `hosted_ingest.rs` accepts a `VerifiedImport` token directly from `hosted_export::verify_import` rather than requiring an `AdmissionReceipt` minted by `HostedImportAdmission::admit_import`.
+
+## Schedule Registry Cross-Reference
+
+Recurring schedule ownership and drift governance are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (verified at `0da9bae627c5`; Surface 4 currently lists 95 of 96 scheduled workflows in `.github/workflows/`):
+
+- [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`): scheduled at `17 8 * * *` (UTC) with `workflow_dispatch`.
+- [`id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`): scheduled at `41 8 * * *` (UTC) with `workflow_dispatch`.
+- [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`): scheduled at `17 7 * * *` (UTC) with `workflow_dispatch`.

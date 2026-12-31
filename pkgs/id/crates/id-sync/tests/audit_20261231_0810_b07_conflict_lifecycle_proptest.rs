@@ -3,6 +3,8 @@
 //! invariance, `ConflictStore` divergence/supersession/resolution/expiry lifecycle,
 //! and self-parent rejection.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use ed25519_dalek::SigningKey;
 use id_sync::federation::slices::b07_conflict_report::{
     ConflictStore, IngestError, ReportStatus, RetentionPolicy, VersionHeader, conflict_key,
