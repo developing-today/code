@@ -153,18 +153,27 @@ jobs:
             extra_args+=(--extra-substituters "file://$RUNNER_TEMP/nightly-deps-cache?trusted=1")
           fi
           if [ "$DEPS_CACHE_HIT" != "true" ]; then
-            mapfile -t dep_paths < <(
+            dep_out="$(
               nix build "${extra_args[@]}" \
                 "./pkgs/id#packages.x86_64-linux.id-web-unchecked-deps" \
                 "./pkgs/id#packages.x86_64-linux.check-cargo-vendor-dir" \
                 --no-link --print-out-paths -L
-            )
+            )"
+            dep_paths=()
+            if [ -n "$dep_out" ]; then
+              mapfile -t dep_paths <<< "$dep_out"
+            fi
+            if [ "${#dep_paths[@]}" -eq 0 ]; then
+              echo "::error::nix build for nightly-deps-cache produced zero output paths"
+              exit 1
+            fi
             deps_stage="$RUNNER_TEMP/nightly-deps-cache.staging"
             rm -rf "$deps_stage"
             mkdir -p "$deps_stage"
             nix copy --to "file://$deps_stage?compression=zstd" "${dep_paths[@]}"
-            if ! find "$deps_stage" -maxdepth 1 -name '*.narinfo' | grep -q .; then
-              echo "::error::nix copy for nightly-deps-cache produced zero .narinfo files"
+            narinfo_count="$(find "$deps_stage" -maxdepth 1 -name '*.narinfo' | wc -l)"
+            if [ ! -f "$deps_stage/nix-cache-info" ] || [ "$narinfo_count" -eq 0 ]; then
+              echo "::error::nix copy for nightly-deps-cache produced missing nix-cache-info or zero .narinfo files"
               rm -rf "$deps_stage"
               exit 1
             fi
@@ -172,18 +181,27 @@ jobs:
             mv "$deps_stage" "$RUNNER_TEMP/nightly-deps-cache"
             du -sh "$RUNNER_TEMP/nightly-deps-cache"
           fi
-          mapfile -t out_paths < <(
+          out_text="$(
             nix build "${extra_args[@]}" \
               "./pkgs/id#packages.x86_64-linux.id-web-unchecked" \
               "./pkgs/id#packages.x86_64-linux.signed-world-e2e-fixture" \
               --no-link --print-out-paths -L
-          )
+          )"
+          out_paths=()
+          if [ -n "$out_text" ]; then
+            mapfile -t out_paths <<< "$out_text"
+          fi
+          if [ "${#out_paths[@]}" -eq 0 ]; then
+            echo "::error::nix build for nightly-nix-cache produced zero output paths"
+            exit 1
+          fi
           out_stage="$RUNNER_TEMP/nightly-nix-cache.staging"
           rm -rf "$out_stage"
           mkdir -p "$out_stage"
           nix copy --to "file://$out_stage?compression=zstd" "${out_paths[@]}"
-          if ! find "$out_stage" -maxdepth 1 -name '*.narinfo' | grep -q .; then
-            echo "::error::nix copy for nightly-nix-cache produced zero .narinfo files"
+          narinfo_count="$(find "$out_stage" -maxdepth 1 -name '*.narinfo' | wc -l)"
+          if [ ! -f "$out_stage/nix-cache-info" ] || [ "$narinfo_count" -eq 0 ]; then
+            echo "::error::nix copy for nightly-nix-cache produced missing nix-cache-info or zero .narinfo files"
             rm -rf "$out_stage"
             exit 1
           fi
@@ -196,15 +214,17 @@ jobs:
         if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
         run: |
           set -euo pipefail
-          if [ -d "$RUNNER_TEMP/nightly-nix-cache" ] \
-            && [ -f "$RUNNER_TEMP/nightly-nix-cache/nix-cache-info" ] \
-            && find "$RUNNER_TEMP/nightly-nix-cache" -maxdepth 1 -name '*.narinfo' | grep -q .; then
-            narinfo_count="$(find "$RUNNER_TEMP/nightly-nix-cache" -maxdepth 1 -name '*.narinfo' | wc -l)"
+          cache_dir="$RUNNER_TEMP/nightly-nix-cache"
+          narinfo_count=0
+          if [ -d "$cache_dir" ]; then
+            narinfo_count="$(find "$cache_dir" -maxdepth 1 -name '*.narinfo' | wc -l)"
+          fi
+          if [ -f "$cache_dir/nix-cache-info" ] && [ "$narinfo_count" -gt 0 ]; then
             echo "Verified local nightly Nix cache (${narinfo_count} .narinfo files)."
             echo "valid=true" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::local nightly Nix cache missing or has zero .narinfo files; skipping artifact upload"
-            rm -rf "$RUNNER_TEMP/nightly-nix-cache"
+            rm -rf "$cache_dir"
             echo "valid=false" >> "$GITHUB_OUTPUT"
           fi
 
