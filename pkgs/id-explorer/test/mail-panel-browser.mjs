@@ -80,6 +80,34 @@ test("Chromium: one metadata-only mail panel on both shells shares explicit read
   assert.deepEqual(marks(), [{host:"id.test", data:{op:"mark",viewer,id,read:true}}]);
   await action("Close").click();
   assert.equal(await panel.count(),0);
+  // The shell scripts are stripped. Reproduce the host's Linked IDs open
+  // and close events against its real buttons and shared account dialog.
+  await page.evaluate(() => {
+    const ids = document.querySelector("#manage-ids");
+    const modal = document.querySelector("#modal");
+    ids.hidden = false;
+    ids.onclick = () => modal.showModal();
+    document.querySelector("#close").onclick = () => modal.close();
+  });
+  const beforeClose = calls.length;
+  await page.locator("#manage-ids").click();
+  assert.equal(await entry.count(), 0);
+  await page.locator("#close").click();
+  await entry.waitFor();
+  assert.deepEqual(calls.slice(beforeClose), [{host:"id.test",data:{op:"list"}}]);
+  assert.equal(await panel.count(), 0);
+  // An auth change while the account dialog is open cancels that recheck.
+  await page.locator("#manage-ids").click();
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("logout"));
+    const modal = document.querySelector("#modal");
+    return new Promise(resolve => {
+      modal.addEventListener("close", () => resolve(), {once:true});
+      document.querySelector("#close").click();
+    });
+  });
+  assert.equal(await entry.count(), 0);
+  assert.equal(calls.length, beforeClose + 1);
   await page.goto("https://pm.test/");
   await entry.click();
   await action("Mark unread").waitFor();

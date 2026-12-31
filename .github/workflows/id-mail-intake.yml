@@ -1,6 +1,12 @@
 name: ID private mail intake
 # No automatic deployment. The check job has no account credentials.
 on:
+  # The PM release can only request credential-free verification.
+  workflow_call:
+    inputs:
+      revision:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       operation:
@@ -40,8 +46,21 @@ jobs:
         id: mail
         run: bash pkgs/id-explorer/mail-private/check.sh
 
+      - name: Verify the public MXroute pairs and the isolated relay
+        if: github.event_name == 'push'
+        working-directory: pkgs/id-explorer/mail-private
+        run: |
+          node --input-type=module <<'JS'
+          import { resolveMx } from "node:dns/promises";
+          import { checkMX } from "./infrastructure.mjs";
+          await checkMX(resolveMx);
+          console.log("Both MXroute pairs and the isolated relay match the reviewed inventory.");
+          JS
+
   infrastructure:
-    if: github.repository == 'developing-today/code' && github.ref == 'refs/heads/main' && inputs.operation != 'check'
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'developing-today/code' &&
+      github.ref == 'refs/heads/main' && inputs.operation != '' && inputs.operation != 'check'
     needs: check
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -72,14 +91,17 @@ jobs:
           ../node_modules/.bin/cf build
           ../node_modules/.bin/cf workers versions create --worker id-mail-intake --prebuilt --dry-run
           ../node_modules/.bin/cf workers triggers deploy --worker id-mail-intake --prebuilt --dry-run
-      - name: Refuse a superseded release
+      - name: Verify the checked revision and refuse superseded writes
         env:
           GH_TOKEN: ${{ github.token }}
+          OPERATION: ${{ inputs.operation }}
           REVISION: ${{ inputs.revision }}
         run: |
           test "$GITHUB_SHA" = "$REVISION"
           test "$(git rev-parse HEAD)" = "$REVISION"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$REVISION"
+          if [[ "$OPERATION" != plan ]]; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$REVISION"
+          fi
       - name: Compare remote state or apply the reviewed operation
         env:
           REVISION: ${{ inputs.revision }}

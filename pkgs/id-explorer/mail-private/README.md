@@ -138,7 +138,9 @@ warning on a receipt or affects later resets.
 ## Release only through GitHub Actions
 
 Use [ID private mail intake](../../../.github/workflows/id-mail-intake.yml)
-on an exact commit. The release job accepts the current main SHA only.
+on an exact commit. Every write requires the current main SHA immediately
+before execution. A read-only plan stays pinned to the main revision
+checked out at dispatch even if main advances while checks run.
 Keep production environments restricted to protected main. Review the
 [declared resources](infrastructure.mjs), [MXroute adapter](mxroute.mjs)
 and [release operations](release.mjs) in the same PR. No local release,
@@ -147,7 +149,10 @@ dashboard edits, direct DNS writes or broad forwarding.
 1. **check** runs the mail suites, PM type check, Chromium acceptance
    and both off and active `cf` dry runs. No provider credential is used.
    For a workflow new to the default branch, run these same commands by
-   Fleet on the PR head before merging.
+   Fleet on the PR head before merging. The PM release also calls the
+   credential-free check after changes to the shared panel or PM mail
+   integration, then compares the public MX records. This call cannot
+   select an infrastructure operation or activate mail.
 2. **plan** reads the MX records, the security.cab rule inventory and both
    storage policies. Use the `id-mail-plan` environment. Set
    `CLOUDFLARE_ACCOUNT_ID` and read-only `ID_MAIL_CLOUDFLARE_TOKEN`.

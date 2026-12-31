@@ -25,7 +25,8 @@ const script = String.raw`
     return node;
   }
 
-  let viewer, pending, dialog, list, refreshTimer;
+  const accountTools = document.querySelector("dialog#modal");
+  let viewer, pending, dialog, list, refreshTimer, managingIDs = false;
   const entry = button("Mail notifications", open);
   entry.dataset.mailPanel = "";
   entry.setAttribute("aria-haspopup", "dialog");
@@ -46,6 +47,7 @@ const script = String.raw`
     dialog = list = null;
   }
   function forget() {
+    managingIDs = false;
     dismiss();
     entry.remove();
     viewer = null;
@@ -149,11 +151,23 @@ const script = String.raw`
     if (event.key === "id.launchpad.auth-changed" || event.key === null) forget();
   });
   window.addEventListener("pageshow", event => { if (event.persisted && !document.hidden) refresh(); });
-  document.addEventListener("visibilitychange", () => { if (document.hidden) forget(); else refresh(); });
+  document.addEventListener("visibilitychange", () => {
+    if (managingIDs && accountTools?.open) return;
+    if (document.hidden) forget(); else refresh();
+  });
   for (const name of ["id-account-changed", "signout", "logout"]) window.addEventListener(name, forget);
   document.addEventListener("click", event => {
-    if (event.target.closest?.("#account, #manage-ids, a[href='/cdn-cgi/access/logout']")) forget();
+    if (!event.target.closest?.("#account, #manage-ids, a[href='/cdn-cgi/access/logout']")) return;
+    forget();
+    managingIDs = !!accountTools && !!event.target.closest("#manage-ids");
   }, true);
+  // ID reuses this dialog for publishing. Only recheck after Linked IDs,
+  // and never retain the former viewer or revive a signed-out session.
+  accountTools?.addEventListener("close", () => {
+    if (!managingIDs || accountTools.open) return;
+    managingIDs = false;
+    if (!document.hidden) refresh();
+  });
   if (!document.hidden) refresh();
 })();
 `;
