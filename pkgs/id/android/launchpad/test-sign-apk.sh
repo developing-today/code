@@ -7,13 +7,17 @@
 #     real build-tools/35.0.0 and build-tools/37.0.0 jars:
 #       * 35.0.0: "Number of signers: 1" + "Signer #1 certificate SHA-1 digest: <40-hex>"
 #       * 37.0.0: "Number of signers: 1" + "V3.0 Signer: certificate SHA-1 digest: <40-hex>"
-#                 (and V2 Signer / V3.1 Signer / minSdkVersion parenthetical forms)
+#                 (and V2 Signer / V3.1 Signer / V3.2 Hybrid Classical & PQC Signer /
+#                  minSdkVersion parenthetical forms / "Source Stamp Signer:")
 #   - Security invariant oracle: sign-apk.sh MUST execute end-to-end, require exactly
-#     one signer (rejecting 0, 2, duplicate count, or Signer #2+), require exact normalized
-#     40-hex SHA-1 match against the pinned Launchpad release certificate fingerprint
-#     (aff403ebe31a9f6955fbaeee8511e2921923d8fb), never confuse public-key or SourceStamp
-#     digests for the signer certificate digest, reject prefix/truncated/extra-char/malformed
-#     digests, and dump full apksigner verification output to stderr on failure.
+#     one signer (rejecting 0, 2, duplicate count, or Signer #2+ including V3.2 Hybrid
+#     Classical/PQC Signer #2+), require exact normalized 40-hex SHA-1 match against the
+#     pinned Launchpad release certificate fingerprint
+#     (aff403ebe31a9f6955fbaeee8511e2921923d8fb), never confuse public-key, DN-injected,
+#     or SourceStamp / "Source Stamp Signer:" digests for the signer certificate digest,
+#     reject prefix/truncated/extra-char/malformed digests, print signer SHA-1/SHA-256
+#     summary lines on stdout on pass, and dump full apksigner verification output to
+#     stderr on failure.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -166,6 +170,17 @@ run_case() {
       cat "$stdout_file" >&2
       exit 1
     fi
+    if ! grep -Eq 'certificate[[:space:]]+(SHA-1[[:space:]]+digest|\(SHA-1[[:space:]]+digest\)):' "$stdout_file"; then
+      echo "FAIL [$name]: expected certificate SHA-1 summary line on stdout" >&2
+      cat "$stdout_file" >&2
+      exit 1
+    fi
+    if grep -Eq 'certificate[[:space:]]+SHA-256[[:space:]]+digest:' "$vfile" &&
+      ! grep -Eq 'certificate[[:space:]]+SHA-256[[:space:]]+digest:' "$stdout_file"; then
+      echo "FAIL [$name]: expected certificate SHA-256 summary line on stdout" >&2
+      cat "$stdout_file" >&2
+      exit 1
+    fi
   else
     if [[ $rc -eq 0 ]]; then
       echo "FAIL [$name]: expected FAIL (rc!=0), got rc=0" >&2
@@ -280,9 +295,22 @@ Number of signers: 1
 Signer #1 certificate (SHA-1 digest): $EXPECTED_FP_COLON_LOWER
 "
 
+# 8. apksigner 37 V3.2 Hybrid Classical + Hybrid PQC Signer format (both SHA-256 and SHA-1 summary)
+run_case "apksigner 37 V3.2 Hybrid Classical and PQC signers" PASS "" \
+"Verifies
+Verified using v3.2 scheme (APK Signature Scheme v3.2): true
+Number of signers: 1
+V3.2 Hybrid Classical Signer: (minSdkVersion=37, maxSdkVersion=2147483647) certificate DN: CN=Launchpad
+V3.2 Hybrid Classical Signer: (minSdkVersion=37, maxSdkVersion=2147483647) certificate SHA-256 digest: 03dedbdd4358433ab8fc2dc2b867ad59cd49d820bc22cc159ebcfd1aaacf8b4f
+V3.2 Hybrid Classical Signer: (minSdkVersion=37, maxSdkVersion=2147483647) certificate SHA-1 digest: $EXPECTED_FP
+V3.2 Hybrid PQC Signer: (minSdkVersion=37, maxSdkVersion=2147483647) certificate DN: CN=Launchpad
+V3.2 Hybrid PQC Signer: (minSdkVersion=37, maxSdkVersion=2147483647) certificate SHA-256 digest: 03dedbdd4358433ab8fc2dc2b867ad59cd49d820bc22cc159ebcfd1aaacf8b4f
+V3.2 Hybrid PQC Signer: (minSdkVersion=37, maxSdkVersion=2147483647) certificate SHA-1 digest: $EXPECTED_FP
+"
+
 # --- FAIL CASES ---
 
-# 8. Wrong SHA-1 digest (must fail and dump verify diagnostics)
+# 9. Wrong SHA-1 digest (must fail and dump verify diagnostics)
 run_case "wrong SHA-1 digest rejected with diagnostics" FAIL "$WRONG_FP" \
 "Verifies
 Verified using v3 scheme (APK Signature Scheme v3): true
@@ -290,14 +318,14 @@ Number of signers: 1
 V3.0 Signer: certificate SHA-1 digest: $WRONG_FP
 "
 
-# 9. Zero signers
+# 10. Zero signers
 run_case "0 signers rejected" FAIL "Number of signers: 0" \
 "Verifies
 Number of signers: 0
 V3.0 Signer: certificate SHA-1 digest: $EXPECTED_FP
 "
 
-# 10. Two signers
+# 11. Two signers
 run_case "2 signers rejected" FAIL "Number of signers: 2" \
 "Verifies
 Number of signers: 2
@@ -305,7 +333,7 @@ Signer #1 certificate SHA-1 digest: $EXPECTED_FP
 Signer #2 certificate SHA-1 digest: $WRONG_FP
 "
 
-# 11. Spoofed Number of signers: 1 with Signer #2 line present
+# 12. Spoofed Number of signers: 1 with Signer #2 line present
 run_case "spoofed single signer with Signer #2 rejected" FAIL "Signer #2" \
 "Verifies
 Number of signers: 1
@@ -313,7 +341,7 @@ Signer #1 certificate SHA-1 digest: $EXPECTED_FP
 Signer #2 certificate SHA-1 digest: $EXPECTED_FP
 "
 
-# 12. Duplicate Number of signers lines
+# 13. Duplicate Number of signers lines
 run_case "duplicate Number of signers lines rejected" FAIL "Expected a single signer." \
 "Verifies
 Number of signers: 1
@@ -321,54 +349,92 @@ Number of signers: 1
 V3.0 Signer: certificate SHA-1 digest: $EXPECTED_FP
 "
 
-# 13. Truncated (39-char) prefix SHA-1 digest
+# 14. Truncated (39-char) prefix SHA-1 digest
 run_case "truncated 39-hex SHA-1 rejected" FAIL "Wrong signing certificate." \
 "Verifies
 Number of signers: 1
 V3.0 Signer: certificate SHA-1 digest: ${EXPECTED_FP%?}
 "
 
-# 14. Extra-character (41-char) SHA-1 digest
+# 15. Extra-character (41-char) SHA-1 digest
 run_case "extra-char 41-hex SHA-1 rejected" FAIL "Wrong signing certificate." \
 "Verifies
 Number of signers: 1
 V3.0 Signer: certificate SHA-1 digest: ${EXPECTED_FP}0
 "
 
-# 15. Prefix + trailing junk token on SHA-1 line
+# 16. Prefix + trailing junk token on SHA-1 line
 run_case "SHA-1 with trailing garbage rejected" FAIL "Wrong signing certificate." \
 "Verifies
 Number of signers: 1
 Signer #1 certificate SHA-1 digest: $EXPECTED_FP extra
 "
 
-# 16. Malformed colon placement
+# 17. Malformed colon placement
 run_case "malformed colon placement rejected" FAIL "Wrong signing certificate." \
 "Verifies
 Number of signers: 1
 Signer #1 certificate SHA-1 digest: a:ff403ebe31a9f6955fbaeee8511e2921923d8fb
 "
 
-# 17. Missing signer certificate SHA-1 (only public key SHA-1 matches expected!)
+# 18. Missing signer certificate SHA-1 (only public key SHA-1 matches expected!)
 run_case "public key SHA-1 cannot spoof certificate SHA-1" FAIL "Wrong signing certificate." \
 "Verifies
 Number of signers: 1
 V3.0 Signer: public key SHA-1 digest: $EXPECTED_FP
 "
 
-# 18. Missing signer certificate SHA-1 (only SourceStamp SHA-1 matches expected!)
+# 19. Missing signer certificate SHA-1 (only SourceStamp SHA-1 matches expected!)
 run_case "SourceStamp SHA-1 cannot spoof signer certificate SHA-1" FAIL "Wrong signing certificate." \
 "Verifies
 Number of signers: 1
 SourceStamp certificate SHA-1 digest: $EXPECTED_FP
 "
 
-# 19. Second signer cert SHA-1 mismatch in same output (e.g. mixed V2/V3 cert mismatch)
+# 20. Second signer cert SHA-1 mismatch in same output (e.g. mixed V2/V3 cert mismatch)
 run_case "mixed good + bad cert SHA-1 lines rejected" FAIL "$WRONG_FP" \
 "Verifies
 Number of signers: 1
 V3.0 Signer: certificate SHA-1 digest: $EXPECTED_FP
 V2 Signer: certificate SHA-1 digest: $WRONG_FP
+"
+
+# 21. Synthetic V3.2 Hybrid Classical Signer #2 spoof rejected even with Number of signers: 1
+run_case "V3.2 Hybrid Classical Signer #2 spoof rejected" FAIL "Expected a single signer." \
+"Verifies
+Number of signers: 1
+V3.0 Signer: certificate SHA-1 digest: $EXPECTED_FP
+V3.2 Hybrid Classical Signer #2: certificate SHA-1 digest: $WRONG_FP
+"
+
+# 22. Synthetic V3.2 Hybrid PQC Signer #2 spoof rejected even with Number of signers: 1
+run_case "V3.2 Hybrid PQC Signer #2 spoof rejected" FAIL "Expected a single signer." \
+"Verifies
+Number of signers: 1
+V3.0 Signer: certificate SHA-1 digest: $EXPECTED_FP
+V3.2 Hybrid PQC Signer #2: certificate SHA-1 digest: $WRONG_FP
+"
+
+# 23. DN injection spoof alone (no real certificate SHA-1 digest line) rejected
+run_case "DN injection spoof rejected (no real cert digest)" FAIL "Wrong signing certificate." \
+"Verifies
+Number of signers: 1
+V3.0 Signer: certificate DN: CN=Evil certificate SHA-1 digest: $EXPECTED_FP
+"
+
+# 24. DN injection spoof paired with wrong real certificate SHA-1 digest rejected
+run_case "DN injection spoof with wrong real cert digest rejected" FAIL "$WRONG_FP" \
+"Verifies
+Number of signers: 1
+V3.0 Signer: certificate DN: CN=Evil certificate SHA-1 digest: $EXPECTED_FP
+V3.0 Signer: certificate SHA-1 digest: $WRONG_FP
+"
+
+# 25. apksigner 37 Source Stamp Signer spoof rejected
+run_case "apksigner 37 Source Stamp Signer spoof rejected" FAIL "Wrong signing certificate." \
+"Verifies
+Number of signers: 1
+Source Stamp Signer: certificate SHA-1 digest: $EXPECTED_FP
 "
 
 echo "PASS: test-sign-apk.sh ($pass_count/$pass_count cases passed)"

@@ -128,7 +128,7 @@ verify_apksigner_output() {
   fi
 
   # 2. Defense in depth: reject any Signer #2+ lines even if signer count was spoofed.
-  if grep -Eqi '^[[:space:]]*(V[0-9]+(\.[0-9]+)?[[:space:]]+)?Signer[[:space:]]*#([2-9]|[1-9][0-9]+)\b' "$verified_file"; then
+  if grep -Eqi '^[[:space:]]*(V[0-9]+(\.[0-9]+)?[[:space:]]+)?(Hybrid[[:space:]]+(Classical|PQC)[[:space:]]+)?Signer[[:space:]]*#([2-9]|[1-9][0-9]+)\b' "$verified_file"; then
     dump_verified
     fail 'Expected a single signer.'
   fi
