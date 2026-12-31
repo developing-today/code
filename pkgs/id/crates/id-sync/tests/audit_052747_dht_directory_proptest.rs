@@ -66,10 +66,13 @@ proptest! {
         extra_len in 65usize..96,
         bad_char in prop::sample::select(vec!['A', 'Z', ' ', '/', ':', '.', '?', '#']),
     ) {
-        prop_assert!(validate(&format!("{bad_kind}:{good_name}")).is_err());
+        let bad_kind_selector = format!("{bad_kind}:{good_name}");
+        prop_assert!(validate(&bad_kind_selector).is_err());
         prop_assert!(validate(&good_name).is_err());
-        prop_assert!(validate(&format!("{good_kind}:{}", "x".repeat(extra_len))).is_err());
-        prop_assert!(validate(&format!("{good_kind}:{good_name}{bad_char}")).is_err());
+        let overlong_selector = format!("{good_kind}:{}", "x".repeat(extra_len));
+        prop_assert!(validate(&overlong_selector).is_err());
+        let bad_char_selector = format!("{good_kind}:{good_name}{bad_char}");
+        prop_assert!(validate(&bad_char_selector).is_err());
     }
 
     /// `Directory::new` accepts 1..=32 valid selectors and rejects 33+ selectors
