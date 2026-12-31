@@ -19,7 +19,7 @@ use proptest::prelude::*;
 fn test_spec(name: &str, version: u32) -> ProgramSpec<'_> {
     ProgramSpec {
         name,
-        version,
+        version: u64::from(version),
         licence: None,
         description: None,
         categories: &[],

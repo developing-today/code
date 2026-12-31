@@ -157,7 +157,12 @@ proptest! {
             let key = format!("a-{suffix}");
             if ledger.pin("alice", key.clone(), bytes, 10_000, 0).is_ok() {
                 ledger.note_hit(&key, hit);
-                alice_map.insert(key, (hit, bytes));
+                // Production: renewal replaces bytes but preserves last_hit,
+                // and note_hit only ever raises it (world_cache_pins.rs
+                // pin/note_hit) — the model tracks max-hit, latest bytes.
+                let entry = alice_map.entry(key).or_insert((0, bytes));
+                entry.0 = entry.0.max(hit);
+                entry.1 = bytes;
             }
         }
 
