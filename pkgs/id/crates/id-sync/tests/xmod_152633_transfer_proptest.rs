@@ -85,9 +85,11 @@ proptest! {
         prop_assert_eq!(receipt.clone(), receipt);
 
         let dbg = format!("{receipt:?}");
+        let source_dbg = format!("{source_name:?}");
+        let dest_dbg = format!("{dest_name:?}");
         prop_assert!(dbg.contains("TransferReceipt"));
-        prop_assert!(dbg.contains(&format!("{source_name:?}")));
-        prop_assert!(dbg.contains(&format!("{dest_name:?}")));
+        prop_assert!(dbg.contains(&source_dbg));
+        prop_assert!(dbg.contains(&dest_dbg));
 
         if hash_bytes != other_hash_bytes {
             let mut mutated = receipt.clone();
