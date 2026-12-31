@@ -54,17 +54,20 @@ export const MCPX_CANONICAL_SCOPES = [
   "id:nav:read",
   "id:read",
   "id:write",
+  // PM Read API scope (shared with PM_CANONICAL_SCOPES)
+  "pm:read",
 ] as const;
 
 export type McpxCanonicalScope = (typeof MCPX_CANONICAL_SCOPES)[number];
 
-export const PM_CANONICAL_SCOPES = [
-  "pm:read",
+const PM_NON_MCPX_SCOPES = [
   "pm:write",
   "pm:mcpx:admin",
   "pm:agent-credentials:admin",
   "pm:oidc:admin",
 ] as const;
+
+export const PM_CANONICAL_SCOPES = ["pm:read", ...PM_NON_MCPX_SCOPES] as const;
 
 export type PmCanonicalScope = (typeof PM_CANONICAL_SCOPES)[number];
 
@@ -82,7 +85,7 @@ export type IdWorldCanonicalScope = (typeof ID_WORLD_CANONICAL_SCOPES)[number];
 
 export const ALL_AUTHZ_SCOPES = [
   ...MCPX_CANONICAL_SCOPES,
-  ...PM_CANONICAL_SCOPES,
+  ...PM_NON_MCPX_SCOPES,
   ...ID_WORLD_CANONICAL_SCOPES,
 ] as const;
 
@@ -781,6 +784,9 @@ const FLEET_QUEUE_ADMIN_TOOLS = new Set([
   "fleet.queue.repair",
   "fleet.queue.lane",
   "fleet.sync.queue_github",
+  "fleet.sync.project",
+  "fleet.ingestion.sweep",
+  "fleet.ingestion.backfill",
 ]);
 
 const FLEET_PR_WRITE_TOOLS = new Set([
@@ -797,8 +803,8 @@ const FLEET_PR_WRITE_TOOLS = new Set([
 
 /**
  * Derive canonical MCPX scopes from granted tool names/patterns when a grant omits
- * explicit `scopes`. Covers all 29 canonical MCPX scopes (including all 15 `fleet:*`
- * scopes for `fleet.*` and all 29 for `*`).
+ * explicit `scopes`. Covers all 30 canonical MCPX scopes (including all 15 `fleet:*`
+ * scopes for `fleet.*` and all 30 for `*`).
  */
 export function deriveScopesFromToolPatterns(patterns: readonly string[]): string[] {
   const scopes = new Set<string>();
@@ -818,7 +824,7 @@ export function deriveScopesFromToolPatterns(patterns: readonly string[]): strin
       scopes.add("fleet:issue:write");
     } else if (FLEET_QUEUE_ADMIN_TOOLS.has(t) || t.startsWith("fleet.queue.admin.")) {
       scopes.add("fleet:queue:admin");
-    } else if (t.startsWith("fleet.queue.")) {
+    } else if (t.startsWith("fleet.queue.") || t === "fleet.sessions.open" || t === "fleet.sessions.close") {
       scopes.add("fleet:queue");
     } else if (
       t.startsWith("fleet.test.") ||
@@ -826,7 +832,12 @@ export function deriveScopesFromToolPatterns(patterns: readonly string[]): strin
       t.startsWith("fleet.actions.")
     ) {
       scopes.add("fleet:test");
-    } else if (t === "fleet.secrets.list" || t === "fleet.secrets.exists" || t.startsWith("fleet.secrets.meta")) {
+    } else if (
+      t === "fleet.secrets.list" ||
+      t === "fleet.secrets.exists" ||
+      t === "fleet.secrets.sync_status" ||
+      t.startsWith("fleet.secrets.meta")
+    ) {
       scopes.add("fleet:secrets:meta");
     } else if (t === "fleet.secrets.sync" || t.startsWith("fleet.secrets.")) {
       scopes.add("fleet:secrets:write");
@@ -892,6 +903,14 @@ export function deriveScopesFromToolPatterns(patterns: readonly string[]): strin
       scopes.add("id:read");
       if (/(create|update|delete|put|set|write)/i.test(t)) {
         scopes.add("id:write");
+      }
+    } else if (t === "pm.*") {
+      scopes.add("pm:read");
+      scopes.add("pm:write");
+    } else if (t.startsWith("pm.")) {
+      scopes.add("pm:read");
+      if (/(create|update|delete|put|set|write)/i.test(t)) {
+        scopes.add("pm:write");
       }
     } else if (t === "mcpx.bridge" || t.startsWith("mcpx.")) {
       scopes.add("mcpx");

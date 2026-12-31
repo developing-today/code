@@ -11,6 +11,7 @@ import {
   LAUNCHPAD_TOOL_DEFINITIONS,
   LAUNCHPAD_TOOL_REQUIRED_SCOPES,
 } from "../../../pkgs/mcpx/worker/src/launchpad-mcp.ts";
+import { PM_TOOL_DEFINITIONS, PM_TOOL_REQUIRED_SCOPES } from "../../../pkgs/mcpx/worker/src/pm-mcp.ts";
 import { TURSO_TOOL_DEFINITIONS, TURSO_TOOL_REQUIRED_SCOPES } from "../../../pkgs/mcpx/worker/src/turso-mcp.ts";
 import { MCPX_ADMIN_CATALOG } from "../src/mcpx-client-configuration.ts";
 
@@ -70,6 +71,7 @@ test("MCPX_ADMIN_CATALOG has exact tool-name and scope parity with backend adapt
   addAdapter(TURSO_TOOL_DEFINITIONS, TURSO_TOOL_REQUIRED_SCOPES);
   addAdapter(LAUNCHPAD_TOOL_DEFINITIONS, LAUNCHPAD_TOOL_REQUIRED_SCOPES);
   addAdapter([ID_NAV_SCHEMA, ID_WHOAMI_SCHEMA], ID_TOOL_REQUIRED_SCOPES);
+  addAdapter(PM_TOOL_DEFINITIONS, PM_TOOL_REQUIRED_SCOPES);
 
   const missingFromCatalog = [...expected.keys()].filter((name) => !MCPX_ADMIN_CATALOG.has(name)).sort();
   const phantomInCatalog = [...MCPX_ADMIN_CATALOG.keys()].filter((name) => !expected.has(name)).sort();

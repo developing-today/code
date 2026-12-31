@@ -17,7 +17,7 @@ export type CanonicalScope = McpxCanonicalScope;
 export const ALL_CANONICAL_SCOPE_SET: ReadonlySet<string> = new Set<string>(ALL_CANONICAL_SCOPES);
 
 /**
- * Validate a scope string against the 29 canonical MCPX scopes or a concrete
+ * Validate a scope string against the 30 canonical MCPX scopes or a concrete
  * `tenant:<id>` scope. Rejects `..`, whitespace, wildcards, and malformed
  * `tenant:` strings. Rejects `tenant:*` unless `allowWildcardTenant` is
  * explicitly true (owner/admin cross-tenant grants only).
@@ -157,6 +157,13 @@ export const UPSTREAM_REGISTRY: readonly UpstreamRegistryEntry[] = [
     scopes: ["id:nav:read", "id:read", "id:write"],
     description: "ID nav and identity metadata (backed by encrypted Ed25519 vault).",
   },
+  {
+    namespace: "pm",
+    prefix: "pm.",
+    kind: "native-adapter",
+    scopes: ["pm:read"],
+    description: "PM Read API (byte-for-byte identical to pm.security.cab/api/*.json).",
+  },
 ] as const;
 
 export function findUpstreamByToolName(toolName: string): UpstreamRegistryEntry | undefined {
@@ -290,8 +297,9 @@ const NAMESPACE_CAPABILITY_PATTERNS: readonly RegExp[] = [
   /^turso(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
   /^launchpad(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
   /^id(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
+  /^pm(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
 ];
-const BARE_NAMESPACE_NAMES = new Set(["fleet", "git", "atlas", "cf", "turso", "launchpad", "id"]);
+const BARE_NAMESPACE_NAMES = new Set(["fleet", "git", "atlas", "cf", "turso", "launchpad", "id", "pm"]);
 
 export function isValidCanonicalCapability(cap: string): boolean {
   if (!cap || cap === "*" || cap === "ns:*" || cap.includes("..")) return false;
