@@ -1,6 +1,14 @@
 //! Residency oracle: unapproved evidence source refusal.
 //!
 //! Refs #10192
+//!
+//! ABI drift-audit scope (Run 223, 2026-12-31T12:06:40Z):
+//! Pure Rust residency oracle test suite covering untrusted evidence source denial
+//! in `id_core::residency`; defines no `extern "C"` FFI exports, host shims, or Roc
+//! platform bindings. Audited against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and `pkgs/id/examples/roc-stdio/platform.roc`:
+//! zero ABI drift observed.
 
 use id_core::residency::{
     Decision, DenyReason, Evidence, EvidenceVerifier, Hop, Jurisdiction, Plane, Policy, ResourceId,
