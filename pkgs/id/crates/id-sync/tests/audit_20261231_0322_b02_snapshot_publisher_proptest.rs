@@ -79,7 +79,7 @@ proptest! {
         let pub_default = B02SnapshotPublisher::with_default_ttl();
         let pub_explicit = B02SnapshotPublisher::new(B02_SNAPSHOT_DEFAULT_TTL_MS)
             .map_err(|err| TestCaseError::fail(format!("default TTL rejected: {err}")))?;
-        prop_assert_eq!(pub_default, pub_explicit);
+        prop_assert_eq!(&pub_default, &pub_explicit);
         prop_assert!(pub_default.refresh_due(now_ms));
     }
 
