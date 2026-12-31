@@ -56,7 +56,7 @@ proptest! {
 
         // First direct arrival executes.
         let first = informer.arrive(&query, &[], true, now);
-        prop_assert_eq!(first, Arrival::Run);
+        prop_assert_eq!(&first, &Arrival::Run);
         prop_assert!(first.should_run());
         prop_assert!(first.notice().is_none());
 
@@ -178,19 +178,19 @@ proptest! {
 
         // Unaddressed direct arrival.
         let not_addr = informer.arrive(&query, &[], false, now);
-        prop_assert_eq!(not_addr, Arrival::Refused(Refusal::NotAddressed));
+        prop_assert_eq!(&not_addr, &Arrival::Refused(Refusal::NotAddressed));
         prop_assert!(not_addr.notice().is_none());
 
         // Chain granted to peer_b instead of peer_a.
         let g_wrong = RelayGrant::issue(&origin_key, &query, None, peer_b_pk, expires_at);
         let wrong_holder = informer.arrive(&query, &[g_wrong], false, now);
-        prop_assert_eq!(wrong_holder, Arrival::Refused(Refusal::NotAddressed));
+        prop_assert_eq!(&wrong_holder, &Arrival::Refused(Refusal::NotAddressed));
         prop_assert!(wrong_holder.notice().is_none());
 
         // Self-grant (peer_a grants peer_a).
         let g_self = RelayGrant::issue(&peer_a_key, &query, None, peer_a_pk, expires_at);
         let self_grant = informer.arrive(&query, &[g_self], false, now);
-        prop_assert_eq!(self_grant, Arrival::Refused(Refusal::SelfGrant));
+        prop_assert_eq!(&self_grant, &Arrival::Refused(Refusal::SelfGrant));
         prop_assert!(self_grant.notice().is_none());
 
         // Expired at arrival time.
@@ -209,7 +209,7 @@ proptest! {
         prop_assert_eq!(informer.arrive(&query, &[], true, now), Arrival::Run);
         let q2 = make_query(&origin_key, nonce_byte.wrapping_add(1), issued_at, 100, 4);
         let full = informer.arrive(&q2, &[], true, now);
-        prop_assert_eq!(full, Arrival::Refused(Refusal::LedgerFull));
+        prop_assert_eq!(&full, &Arrival::Refused(Refusal::LedgerFull));
         prop_assert!(full.notice().is_none());
     }
 
@@ -239,7 +239,8 @@ proptest! {
         // At peer_a, [g1, g2] is a loop.
         let mut informer_a = LoopInformer::new(peer_a_key, 16, 60);
         let at_a = informer_a.arrive(&query, &[g1.clone(), g2.clone()], false, now);
-        prop_assert!(matches!(at_a, Arrival::Loop { .. }));
+        let at_a_is_loop = matches!(at_a, Arrival::Loop { .. });
+        prop_assert!(at_a_is_loop);
 
         // At peer_c, [g1, g2, g3] revisits peer_a (not peer_c), so peer_c runs it.
         let mut informer_c = LoopInformer::new(peer_c_key, 16, 60);
