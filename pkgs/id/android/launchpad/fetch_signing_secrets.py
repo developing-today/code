@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import urllib.error
 import urllib.request
 
 NAMES = (
@@ -32,9 +33,29 @@ def require(ok, message):
 
 
 def get_json(url, token):
-    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.loads(response.read())
+    # An explicit User-Agent: the default Python-urllib agent is
+    # refused at the Cloudflare edge in front of the door (run
+    # 52898386829 got a bare 403 before the Worker ran), while the
+    # curl-based door clients pass.
+    request = urllib.request.Request(url, headers={
+        "Authorization": f"Bearer {token}",
+        "User-Agent": "id-launchpad-publish (GitHub Actions)",
+        "Accept": "application/json",
+    })
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        # Surface the door's error code (never a value) so a grant
+        # denial is distinguishable from an edge refusal.
+        detail = ""
+        try:
+            payload = json.loads(error.read())
+            if isinstance(payload, dict) and isinstance(payload.get("error"), str):
+                detail = f": {payload['error']}"
+        except (ValueError, OSError):
+            pass
+        raise ValueError(f"Secrets Door request failed with HTTP {error.code}{detail}") from error
 
 
 def parse_entries(payload):

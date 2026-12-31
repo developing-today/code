@@ -39,7 +39,7 @@ The table comes from counting, not sampling: the app places dice on faces from t
 
 ## Manifest and platforms
 
-`app.toml` declares `id = "dice-notation-lab"`, `name = "Dice Notation & Probability Lab"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "calculator"]`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/dice-notation-lab` (`mode = "adapter"`):
+[`app.toml`](app.toml) declares `id = "dice-notation-lab"`, `name = "Dice Notation & Probability Lab"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "calculator"]`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/dice-notation-lab` (`mode = "adapter"`):
 
 - **Supported platforms (8):** `roc-world` (`program/main.roc` -> `program/dice-notation-lab.wasm`), `roc-web-wasm` (`web/main.roc` -> `web/dice-notation-lab-web.wasm`), `roc-stdio` (`stdio/main.roc` -> `stdio/dice-notation-lab-stdio`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & execution:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc:35-36` implements `wants = |_model| "{}"`)
@@ -55,26 +55,36 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/dice-notation-lab/program/buil
 nix develop ./pkgs/id --command bash pkgs/id/apps/dice-notation-lab/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/dice-notation-lab/stdio/build.sh
 node pkgs/id/apps/dice-notation-lab/test-web.mjs
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app dice-notation-lab
 ```
 
 ## Host ABI & Platform Contracts
 
-- **World (`program/main.roc`)**: binds
+- **World ([`program/main.roc`](program/main.roc))**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`App.program` at `core/App.roc:21`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **Web (`web/main.roc`)**: binds
+- **Web ([`web/main.roc`](web/main.roc))**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`App.program` at `core/App.roc:21`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
-- **Stdio (`stdio/main.roc`)**: binds
+- **Stdio ([`stdio/main.roc`](stdio/main.roc))**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`App.stdio_program` at `core/App.roc:28`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities & `wants` protocol (`core/App.roc:35-36`)**: defines
+- **Capabilities & `wants` protocol ([`core/App.roc`](core/App.roc), lines `35-36`)**: defines
   `wants = |_model| "{}"` under
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   (no host subscriptions or capability requests), matching `purity = "pure"`
-  and `permissions = []` in `app.toml`.
+  and `permissions = []` in [`app.toml`](app.toml).
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` apps are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` exchange contract for manifest drift series.
