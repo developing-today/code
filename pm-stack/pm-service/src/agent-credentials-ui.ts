@@ -64,10 +64,11 @@ const PAGE = `<!doctype html>
     match the name that service expects
     <input name="audience" required>
   </label>
-  <label>Lifetime in days (optional, up to 30; leave blank for the
-    default)
-    <input name="ttlDays" type="number" min="1" max="30" step="1">
+  <label>Lifetime in days (optional, up to 365; over 30 days increases
+    exposure — leave blank for the default)
+    <input name="ttlDays" type="number" min="1" max="365" step="1">
   </label>
+  <p id="ttl-warn" role="alert" hidden>Warning: lifetimes over 30 days increase exposure if this credential leaks.</p>
   <button type="submit">Create login</button>
 </form>
 <pre id="mint-result" aria-live="polite"></pre>
@@ -146,6 +147,13 @@ async function loadAudit() {
 }
 document.getElementById("refresh").addEventListener("click", () => { loadList(); loadAudit(); });
 loadList(); loadAudit();
+const ttlInput = document.querySelector('input[name="ttlDays"]');
+const ttlWarn = document.getElementById("ttl-warn");
+function updateTtlWarn() {
+  if (!ttlInput || !ttlWarn) return;
+  ttlWarn.hidden = !(Number(ttlInput.value) > 30);
+}
+if (ttlInput) ttlInput.addEventListener("input", updateTtlWarn);
 document.getElementById("mint-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = new FormData(event.target);
@@ -154,7 +162,13 @@ document.getElementById("mint-form").addEventListener("submit", async (event) =>
     audience: String(form.get("audience") || ""),
   };
   const ttlDays = form.get("ttlDays");
-  if (ttlDays) body.ttlSec = Number(ttlDays) * 86400;
+  if (ttlDays) {
+    const days = Number(ttlDays);
+    if (days > 30 && !confirm("This login will stay valid for " + days + " days (over 30 days). Create this long-lived login?")) {
+      return;
+    }
+    body.ttlSec = days * 86400;
+  }
   const res = await fetch("/api/agent-credentials", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -173,6 +187,7 @@ document.getElementById("mint-form").addEventListener("submit", async (event) =>
       "secret: " + data.secret,
   );
   event.target.reset();
+  updateTtlWarn();
   loadList(); loadAudit();
 });
 document.getElementById("revoke-form").addEventListener("submit", async (event) => {

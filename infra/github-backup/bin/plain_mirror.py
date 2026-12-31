@@ -37,6 +37,7 @@ GIT_TIMEOUT_SECONDS = 1800
 # refs it rejects are named in the failure.
 PUSH_ATTEMPTS = 3
 PUSH_RETRY_DELAY_SECONDS = (5, 20)
+REF_PUSH_BATCH_SIZE = 50
 TRANSIENT_PUSH_MARKERS = (
     "Internal Server Error",
     "remote rejected",
@@ -44,6 +45,9 @@ TRANSIENT_PUSH_MARKERS = (
     "Connection timed out",
     "Operation timed out",
     "timed out",
+    "HTTP 500",
+    "error: 500",
+    "RPC failed",
     "502",
     "503",
 )
@@ -62,32 +66,83 @@ def _push_once(source, destination, refspecs, *, prune=False):
     _git(args)
 
 
-def _push_ref_by_ref(source, destination, expected, *, prune=False):
-    """Push every ref individually; return the refs that still fail.
+def _default_branch_ref(source, expected):
+    """Identify default branch ref to push first so shared history lands in one push."""
+    if os.path.isdir(source):
+        try:
+            sym = _git(["--git-dir", source, "symbolic-ref", "HEAD"])
+            if sym in expected:
+                return sym
+        except RuntimeError:
+            pass
+    for candidate in ("refs/heads/main", "refs/heads/master"):
+        if candidate in expected:
+            return candidate
+    return None
 
-    Refs the destination already holds at the expected oid are
-    skipped. With prune, destination-only refs are deleted one by
-    one. A ref that fails even alone is a genuinely rejected ref
-    (the #25769 poison-ref shape), not collateral of a bulk failure.
+
+def _push_batch_with_bisect(source, destination, items, refspec_fn, failed, label_fn=None):
+    """Push a batch of refs, recursively bisecting down to single refs on error."""
+    if not items:
+        return
+    try:
+        _push_once(source, destination, [refspec_fn(item) for item in items])
+        return
+    except RuntimeError:
+        if len(items) == 1:
+            failed.append(label_fn(items[0]) if label_fn else items[0])
+            return
+    mid = len(items) // 2
+    _push_batch_with_bisect(
+        source, destination, items[:mid], refspec_fn, failed, label_fn=label_fn
+    )
+    _push_batch_with_bisect(
+        source, destination, items[mid:], refspec_fn, failed, label_fn=label_fn
+    )
+
+
+def _push_ref_by_ref(
+    source, destination, expected, *, prune=False, batch_size=REF_PUSH_BATCH_SIZE
+):
+    """Push default branch first, then remaining refs in bisected batches.
+
+    Refs the destination already holds at the expected oid are skipped.
+    Pushing the default branch first lands shared history in one <2 GB push,
+    after which remaining refs transfer incrementally in bounded batches
+    (bisecting down to 1 ref on any size or poison-ref rejection).
+    With prune, destination-only refs are deleted in bounded bisected batches.
     """
     try:
         current = _refs(destination, remote=True)
     except RuntimeError:
         current = {}
     failed = []
-    for ref in sorted(expected):
-        if current.get(ref) == expected[ref]:
-            continue
+    pending = [ref for ref in sorted(expected) if current.get(ref) != expected[ref]]
+    default_ref = _default_branch_ref(source, expected)
+    if default_ref and default_ref in pending:
+        pending.remove(default_ref)
         try:
-            _push_once(source, destination, [f"+{ref}:{ref}"])
+            _push_once(source, destination, [f"+{default_ref}:{default_ref}"])
         except RuntimeError:
-            failed.append(ref)
+            failed.append(default_ref)
+    step = max(1, int(batch_size))
+    for idx in range(0, len(pending), step):
+        batch = pending[idx : idx + step]
+        _push_batch_with_bisect(
+            source, destination, batch, lambda ref: f"+{ref}:{ref}", failed
+        )
     if prune:
-        for ref in sorted(set(current) - set(expected)):
-            try:
-                _push_once(source, destination, [f":{ref}"])
-            except RuntimeError:
-                failed.append(f"{ref} (delete)")
+        to_delete = sorted(set(current) - set(expected))
+        for idx in range(0, len(to_delete), step):
+            batch = to_delete[idx : idx + step]
+            _push_batch_with_bisect(
+                source,
+                destination,
+                batch,
+                lambda ref: f":{ref}",
+                failed,
+                label_fn=lambda ref: f"{ref} (delete)",
+            )
     return failed
 
 

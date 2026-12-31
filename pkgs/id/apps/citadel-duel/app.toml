@@ -1,0 +1,25 @@
+[app]
+id = "citadel-duel"
+name = "Citadel Duel"
+version = "0.1.0"
+description = "Best-of-5 tactical melee arena duel against scaled AI champions with stamina dashes, lunges, telegraphed guard-parry ripostes, pillar knockbacks, and Elo/KDA match telemetry."
+primary_genre = "arena"
+genres = ["arena", "tactics", "action", "fighting"]
+topics = ["arcade", "strategy"]
+tags = ["duel", "arena", "elo", "kda", "parry", "tactical", "deterministic"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/citadel-duel"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/citadel-duel-web.wasm"
+purity = "pure"
+permissions = []

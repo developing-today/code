@@ -29,6 +29,21 @@ export const HOSTED_VERSION = "0.1.0";
 export const SERVICE_NAME = "fleet-hosted";
 export const DEFAULT_AUDIENCE = "fleet-hosted";
 
+export interface McpxClientHostConfig {
+  allowAsHost: boolean;
+  expectedCapabilities: string[];
+  disallowExtraCapabilities: boolean;
+  autoPools: string[];
+}
+
+export type AuthenticateHostClientResult =
+  | { ok: true; client_id: string; host_config: McpxClientHostConfig }
+  | { ok: false; reason: "unavailable" | "invalid_client" | "host_not_allowed" };
+
+export interface PmManagedAuthorityBinding {
+  authenticateHostClient(clientId: unknown, secret: unknown): Promise<AuthenticateHostClientResult>;
+}
+
 export interface HostedEnv {
   /** Deployed commit (#15793): stamped per deploy as the VERSION
    * var by cf-worker-versions-release.yml (`--var VERSION:<sha>` on
@@ -284,6 +299,13 @@ export interface HostedEnv {
    * value: wrangler.toml declares it; local dev and tests inject
    * their own or none (and fall back to public fetch). */
   DECISION_EVENTS?: { fetch(request: Request): Promise<Response> };
+  /** PM-service private authority RPC binding (P1-4): authenticates host
+   * client credentials (client_id + client_secret) and returns authoritative
+   * hostConfig (allowAsHost, expectedCapabilities, disallowExtraCapabilities,
+   * autoPools). */
+  PM_MANAGED_AUTHORITY?: PmManagedAuthorityBinding;
+  /** MCPX Worker service binding (McpxBootstrapEntrypoint). */
+  MCPX?: { fetch(request: Request): Promise<Response> };
   /** The secrets door's Cloudflare-side store (#17180): a KV
    * namespace binding holding the by-name secret entries the sync
    * path keeps current from the vaults. A binding, not a value:

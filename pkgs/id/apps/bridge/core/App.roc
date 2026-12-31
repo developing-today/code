@@ -701,6 +701,20 @@ deck_commitment_valid = |m|
 
 records : Model -> Str
 records = |m| {
+    ar_complete = hand_complete(m)
+    ar_passed_out = m.auction_closed and m.highest_contract == 0
+    ar_outcome = if ar_complete {
+        if m.score_ns > m.score_ew { "ns_wins" } else if m.score_ew > m.score_ns { "ew_wins" } else { "completed" }
+    } else if ar_passed_out {
+        "draw"
+    } else {
+        "in_progress"
+    }
+    ar_score = if m.cpu { m.score_ns } else if m.score_ns >= m.score_ew { m.score_ns } else { m.score_ew }
+    ar_eligible = deck_commitment_valid(m)
+    ar_tricks_ns = side_tricks(m, 0)
+    ar_tricks_ew = side_tricks(m, 1)
+    ar_summary = "Bridge hand ${U64.to_str(m.hand_no)} NS ${U64.to_str(m.score_ns)} - EW ${U64.to_str(m.score_ew)}"
     before_reveal = [
     { key: "game", value: RocJson.String("bridge") },
     { key: "hand", value: RocJson.Number(U64.to_str(m.hand_no)) },
@@ -712,7 +726,7 @@ records = |m| {
     { key: "auction_closed", value: RocJson.Bool(m.auction_closed) },
     { key: "declarer", value: RocJson.String(if m.declarer < 4 { seat_name(m.declarer) } else { "" }) },
     { key: "play_turn", value: RocJson.String(if m.auction_closed and m.highest_contract > 0 and List.len(m.played_cards) < 52 { seat_name(turn_actor(m, m.play_turn)) } else { "" }) },
-    { key: "hand_complete", value: RocJson.Bool(hand_complete(m)) },
+    { key: "hand_complete", value: RocJson.Bool(ar_complete) },
     { key: "trick_cards", value: RocJson.Array(List.map(m.trick_cards, |card| RocJson.String(card_name(card)))) },
     { key: "trick_players", value: RocJson.Array(List.map(m.trick_players, |seat| RocJson.String(seat_name(seat)))) },
     { key: "played_cards", value: RocJson.Array(List.map(m.played_cards, |card| RocJson.String(card_name(card)))) },
@@ -724,11 +738,28 @@ records = |m| {
     { key: "cpu", value: RocJson.Bool(m.cpu) },
     { key: "vulnerability", value: RocJson.String(vul_text(m.hand_no)) },
     { key: "tricks_needed", value: RocJson.Number(U64.to_str(tricks_needed(m.highest_contract))) },
+    {
+        key: "app_result",
+        value: RocJson.Object([
+            { key: "app_id", value: RocJson.String("bridge") },
+            { key: "result_kind", value: RocJson.String("match") },
+            { key: "players", value: RocJson.Array([RocJson.String("NS"), RocJson.String("EW")]) },
+            { key: "score", value: RocJson.Number(U64.to_str(ar_score)) },
+            { key: "outcome", value: RocJson.String(ar_outcome) },
+            { key: "leaderboard_eligible", value: RocJson.Bool(ar_eligible) },
+            { key: "hand", value: RocJson.Number(U64.to_str(m.hand_no)) },
+            { key: "score_ns", value: RocJson.Number(U64.to_str(m.score_ns)) },
+            { key: "score_ew", value: RocJson.Number(U64.to_str(m.score_ew)) },
+            { key: "tricks_ns", value: RocJson.Number(U64.to_str(ar_tricks_ns)) },
+            { key: "tricks_ew", value: RocJson.Number(U64.to_str(ar_tricks_ew)) },
+            { key: "summary", value: RocJson.String(ar_summary) },
+        ]),
+    },
     ]
-    reveal = if hand_complete(m) {
+    reveal = if ar_complete {
         [
             { key: "revealed_deck", value: RocJson.Array(List.map(m.deck, |card| RocJson.String(card_name(card)))) },
-            { key: "reveal_commitment_valid", value: RocJson.Bool(deck_commitment_valid(m)) },
+            { key: "reveal_commitment_valid", value: RocJson.Bool(ar_eligible) },
         ]
     } else {
         []
@@ -1253,4 +1284,16 @@ expect {
 expect {
     weak = { ..init(17), viewer: "spectator", hands: [[], [], [51, 50, 49, 48, 39, 0, 1, 2, 13, 14, 15, 26, 27], []] }
     Str.contains(update(weak, 0, "hint").last_msg, "HINT:")
+}
+
+expect {
+    ar_init_rec = records(init(1))
+    ar_done_rec = records({ ..init(1), played_cards: RocList.indices(52), score_ns: 120, score_ew: 0 })
+    Str.contains(ar_init_rec, "\"app_result\"")
+    and Str.contains(ar_init_rec, "\"app_id\":\"bridge\"")
+    and Str.contains(ar_init_rec, "\"result_kind\":\"match\"")
+    and Str.contains(ar_init_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_init_rec, "\"leaderboard_eligible\":true")
+    and Str.contains(ar_done_rec, "\"outcome\":\"ns_wins\"")
+    and Str.contains(ar_done_rec, "\"score\":120")
 }

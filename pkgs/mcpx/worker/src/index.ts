@@ -41,12 +41,15 @@ import {
   bootstrapExchangeEndpoint,
   bootstrapMintEndpoint,
   logoutEndpoint,
+  MAX_ACCESS_TOKEN_TTL_S,
+  MIN_ACCESS_TOKEN_TTL_S,
   mintBootstrapFromInput,
   protectedResourceMetadata,
   registerClient,
   RESOURCE,
   revokeEndpoint,
   tokenEndpoint,
+  validateScopes,
   type BootstrapMintInput,
   type BootstrapMintResult,
   type OAuthEnv,
@@ -137,11 +140,13 @@ import {
   type LaunchpadEnv,
 } from "./launchpad-mcp";
 import {
+  ID_HOST_EXEC_TOOL,
   ID_NAV_SCHEMA,
   ID_NAV_SCOPE,
   ID_NAV_TOOL,
   ID_SCOPES,
   ID_TOOL_DEFINITIONS,
+  ID_TOOL_EXTRA_REQUIRED_SCOPES,
   ID_TOOL_REQUIRED_SCOPES,
   callIdNav,
   handleIdToolCall,
@@ -400,6 +405,10 @@ export async function dispatchOAuthAdapterCall(
   nsLabel: string,
   token?: TokenRecord,
   toolDefinitions?: ReadonlyArray<AdapterToolDefinition>,
+  options?: {
+    idNavAuthorized?: boolean;
+    extraRequiredScopes?: Readonly<Record<string, readonly string[]>>;
+  },
 ): Promise<{ status: number; message: JsonRpcMessage; extraHeaders: Record<string, string> }> {
   const reqScope = Object.hasOwn(requiredScopes, toolName) ? requiredScopes[toolName] : undefined;
   const rawArgs = msg.params?.["arguments"];
@@ -459,10 +468,11 @@ export async function dispatchOAuthAdapterCall(
     ? (["repo", "ref", "workflow", "actor"] as const).filter((k) => Object.hasOwn(schemaProps, k))
     : [];
   const effectiveArgs = applyOidcArgDefaults(sanitized.args, sanitized.oidcClaims, allowedOidcDefaults);
+  const requestedTenant = extractTenantFromArgs(effectiveArgs);
   const decision = evaluateMcpxAuthz(principal, {
     requiredScope: reqScope,
     capability: toolName,
-    tenant: extractTenantFromArgs(effectiveArgs),
+    tenant: requestedTenant,
   });
   if (!decision.allowed) {
     const errCode = decision.reason.startsWith("missing_scope:") ? "insufficient_scope" : "forbidden_capability";
@@ -472,10 +482,34 @@ export async function dispatchOAuthAdapterCall(
       message: makeRpcError(msg.id, JSONRPC_FORBIDDEN_CODE, `${nsLabel} access not granted`, errCode, 403),
     };
   }
+  const extraScopes =
+    options?.extraRequiredScopes && Object.hasOwn(options.extraRequiredScopes, toolName)
+      ? options.extraRequiredScopes[toolName]
+      : undefined;
+  if (extraScopes) {
+    for (const extraScope of extraScopes) {
+      const extraDecision = evaluateMcpxAuthz(principal, {
+        requiredScope: extraScope,
+        capability: toolName,
+        tenant: requestedTenant,
+      });
+      if (!extraDecision.allowed) {
+        const errCode = extraDecision.reason.startsWith("missing_scope:")
+          ? "insufficient_scope"
+          : "forbidden_capability";
+        return {
+          status: 403,
+          extraHeaders: { "cache-control": "no-store" },
+          message: makeRpcError(msg.id, JSONRPC_FORBIDDEN_CODE, `${nsLabel} access not granted`, errCode, 403),
+        };
+      }
+    }
+  }
   const result = await handler(toolName, effectiveArgs, env, {
     clientId,
     ownerVerified: principal.ownerVerified,
     grantedScopes: principal.scopes,
+    idNavAuthorized: options?.idNavAuthorized === true,
     authMethod: principal.authMethod,
     issuer: principal.issuer,
     oidcClaims: sanitized.oidcClaims,
@@ -925,13 +959,17 @@ export default {
               hasLaunchpad ? new Set([LAUNCHPAD_CATALOG_TOOL]) : undefined,
             )
           : [];
+        const idSkipNames = new Set<string>([ID_NAV_TOOL]);
+        if (!tokenScopes.has("hosts:exec")) {
+          idSkipNames.add(ID_HOST_EXEC_TOOL);
+        }
         const idApiSchemas = hasIdApi
           ? filterAdapterSchemas(
               ID_TOOL_DEFINITIONS,
               ID_TOOL_REQUIRED_SCOPES,
               tokenScopes,
               auth.token.capabilities,
-              hasIdNav ? new Set([ID_NAV_TOOL]) : undefined,
+              idSkipNames,
             )
           : [];
         const pmSchemas = hasPm
@@ -1218,6 +1256,10 @@ export default {
             "id",
             auth.token,
             ID_TOOL_DEFINITIONS,
+            {
+              idNavAuthorized: hasIdNav,
+              extraRequiredScopes: ID_TOOL_EXTRA_REQUIRED_SCOPES,
+            },
           );
         }
         if (gitReplicaToolTarget(msg)) {
@@ -1534,16 +1576,61 @@ export class McpxBootstrapEntrypoint extends WorkerEntrypoint<Env> {
     return lookupDeviceCodeRecord(userCode, this.env);
   }
 
-  async approveDeviceCode(input: { user_code: unknown; approved_by: unknown; ttl_seconds?: unknown; scope?: unknown }) {
+  async approveDeviceCode(input: {
+    user_code: unknown;
+    approved_by: unknown;
+    ttl_seconds?: unknown;
+    scope?: unknown;
+    expected_capabilities?: unknown;
+    disallow_extra_capabilities?: unknown;
+    auto_pools?: unknown;
+  }) {
     if (typeof input?.user_code !== "string" || typeof input?.approved_by !== "string") {
+      return { ok: false as const, status: 400, error: "invalid_request" };
+    }
+    if (
+      input.ttl_seconds !== undefined &&
+      (typeof input.ttl_seconds !== "number" ||
+        !Number.isFinite(input.ttl_seconds) ||
+        !Number.isInteger(input.ttl_seconds) ||
+        input.ttl_seconds < MIN_ACCESS_TOKEN_TTL_S ||
+        input.ttl_seconds > MAX_ACCESS_TOKEN_TTL_S)
+    ) {
+      return { ok: false as const, status: 400, error: "invalid_request" };
+    }
+    if (input.scope !== undefined) {
+      if (typeof input.scope !== "string" || !validateScopes(input.scope, false).ok) {
+        return { ok: false as const, status: 400, error: "invalid_scope" };
+      }
+    }
+    if (
+      input.expected_capabilities !== undefined &&
+      (!Array.isArray(input.expected_capabilities) ||
+        !input.expected_capabilities.every((item) => typeof item === "string"))
+    ) {
+      return { ok: false as const, status: 400, error: "invalid_request" };
+    }
+    if (
+      input.disallow_extra_capabilities !== undefined &&
+      typeof input.disallow_extra_capabilities !== "boolean"
+    ) {
+      return { ok: false as const, status: 400, error: "invalid_request" };
+    }
+    if (
+      input.auto_pools !== undefined &&
+      (!Array.isArray(input.auto_pools) || !input.auto_pools.every((item) => typeof item === "string"))
+    ) {
       return { ok: false as const, status: 400, error: "invalid_request" };
     }
     return approveDeviceCodeRecord(
       {
         user_code: input.user_code,
         approved_by: input.approved_by,
-        ttl_seconds: typeof input.ttl_seconds === "number" ? input.ttl_seconds : undefined,
-        scope: typeof input.scope === "string" ? input.scope : undefined,
+        ttl_seconds: input.ttl_seconds,
+        scope: input.scope,
+        expected_capabilities: input.expected_capabilities as string[] | undefined,
+        disallow_extra_capabilities: input.disallow_extra_capabilities,
+        auto_pools: input.auto_pools as string[] | undefined,
       },
       this.env,
     );

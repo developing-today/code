@@ -124,10 +124,19 @@ function utf8Bytes(text: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
+const FORBIDDEN_SHARED_CLIENT_IDS = new Set(["pm-managed"]);
+
 function validateClientId(clientId: string): string {
   const trimmed = typeof clientId === "string" ? clientId.trim() : "";
   if (!trimmed || trimmed.length > MAX_CLIENT_ID_LEN || CONTROL_CHAR_RE.test(trimmed)) {
     throw new IdKeyVaultError("invalid_client_id", 400, "A valid non-empty clientId is required.");
+  }
+  if (FORBIDDEN_SHARED_CLIENT_IDS.has(trimmed.toLowerCase())) {
+    throw new IdKeyVaultError(
+      "invalid_client_id",
+      400,
+      'Shared sentinel clientId "pm-managed" is forbidden for per-client Ed25519 key custody.',
+    );
   }
   return trimmed;
 }

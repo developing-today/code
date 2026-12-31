@@ -14,6 +14,7 @@ import {
   ID_NAV_SCOPE,
   ID_NAV_TOOL,
   ID_TOOL_DEFINITIONS,
+  ID_TOOL_EXTRA_REQUIRED_SCOPES,
   ID_TOOL_REQUIRED_SCOPES,
   callIdNav,
   handleIdToolCall,
@@ -57,7 +58,13 @@ import {
   handleTursoToolCall,
   type TursoEnv,
 } from "./turso-mcp";
-import { ALL_CANONICAL_SCOPE_SET, type AdapterCallContext, type AdapterCallResult, type AdapterToolDefinition } from "./upstream-registry";
+import {
+  ALL_CANONICAL_SCOPE_SET,
+  scrubSecrets,
+  type AdapterCallContext,
+  type AdapterCallResult,
+  type AdapterToolDefinition,
+} from "./upstream-registry";
 import { sanitizeAndInjectOidcClaims } from "../../../hosted-primitives/src/authz";
 import {
   evaluateMcpxAuthz,
@@ -533,8 +540,10 @@ export async function handleManagedMcp(
         return authorityFailure(id, grant.reason);
       }
       if (grant.alias !== params.name || !record(grant.args)) return authorityFailure(id, "not_allowed");
-      const resolvedClientId =
-        typeof grant.clientId === "string" && grant.clientId.trim() ? grant.clientId.trim() : "pm-managed";
+      const trimmedClientId = typeof grant.clientId === "string" ? grant.clientId.trim() : "";
+      const explicitClientId =
+        trimmedClientId && trimmedClientId.toLowerCase() !== "pm-managed" ? trimmedClientId : null;
+      const resolvedClientId = explicitClientId ?? "pm-managed";
       const requestedTenant = extractTenantFromArgs(grant.args);
       if (grant.tool === LAUNCHPAD_CATALOG_TOOL) {
         const principal = principalFromManagedGrant(
@@ -587,7 +596,9 @@ export async function handleManagedMcp(
           capability: ID_NAV_TOOL,
           tenant: requestedTenant,
         });
-        if (!decision.allowed) return authorityFailure(id, "not_allowed");
+        if (!decision.allowed || !principal.capabilities.includes(ID_NAV_TOOL)) {
+          return authorityFailure(id, "not_allowed");
+        }
         const result = await idNav(
           {
             ownerVerified: principal.ownerVerified,
@@ -628,10 +639,21 @@ export async function handleManagedMcp(
       ];
       for (const [scopeMap, handler] of adapterDispatch) {
         if (Object.hasOwn(scopeMap, grant.tool)) {
+          const requiresIsolatedClientId =
+            scopeMap === LAUNCHPAD_TOOL_REQUIRED_SCOPES || scopeMap === ID_TOOL_REQUIRED_SCOPES;
+          if (requiresIsolatedClientId && !explicitClientId) {
+            return rpcError(
+              id,
+              -32004,
+              "Per-client managed identity (clientId) is required for ID and Launchpad operations.",
+              "forbidden_capability",
+              403,
+            );
+          }
           const reqScope = scopeMap[grant.tool];
           const principal = principalFromManagedGrant(
             {
-              clientId: resolvedClientId,
+              clientId: requiresIsolatedClientId ? explicitClientId! : resolvedClientId,
               tool: grant.tool,
               scopes: grant.scopes,
               requiredScope: reqScope,
@@ -648,21 +670,44 @@ export async function handleManagedMcp(
             tenant: requestedTenant,
           });
           if (!decision.allowed) return authorityFailure(id, "not_allowed");
+          const extraScopes = Object.hasOwn(ID_TOOL_EXTRA_REQUIRED_SCOPES, grant.tool)
+            ? ID_TOOL_EXTRA_REQUIRED_SCOPES[grant.tool]
+            : undefined;
+          if (extraScopes) {
+            for (const extraScope of extraScopes) {
+              const extraDecision = evaluateMcpxAuthz(principal, {
+                requiredScope: extraScope,
+                capability: grant.tool,
+                tenant: requestedTenant,
+              });
+              if (!extraDecision.allowed) return authorityFailure(id, "not_allowed");
+            }
+          }
           const sanitized = sanitizeAndInjectOidcClaims(grant.args, principal.verifiedClaims);
           if (!sanitized.ok) {
             return rpcError(id, -32004, sanitized.message, sanitized.error, 403);
           }
+          const idNavAuthorized =
+            scopeMap === ID_TOOL_REQUIRED_SCOPES &&
+            principal.capabilities.includes(ID_NAV_TOOL) &&
+            evaluateMcpxAuthz(principal, {
+              requiredScope: ID_NAV_SCOPE,
+              capability: ID_NAV_TOOL,
+              tenant: requestedTenant,
+            }).allowed;
           const result = await handler(grant.tool, sanitized.args, env, {
             clientId: principal.principalId,
             ownerVerified: principal.ownerVerified,
             grantedScopes: principal.scopes,
+            idNavAuthorized,
             authMethod: principal.authMethod,
             issuer: principal.issuer,
             oidcClaims: sanitized.oidcClaims,
           });
           if (!result.ok) {
             const code = result.status === 403 ? -32004 : result.status === 400 ? -32602 : -32000;
-            return rpcError(id, code, result.message, result.error, result.status);
+            const safeMessage = scrubSecrets(result.message, env as Record<string, unknown>, [bearer]);
+            return rpcError(id, code, safeMessage, result.error, result.status);
           }
           return rpc(id, {
             structuredContent: result.data,
