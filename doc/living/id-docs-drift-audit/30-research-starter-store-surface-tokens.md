@@ -34,3 +34,8 @@ test -f pkgs/id/browser/src/indexeddb_store.ts && test -f pkgs/id/browser/test/i
 
 - Completes `pkgs/id/book/research/` (48/48) and the full `pkgs/id/book/` drift audit (129/129 chapters across 30 slices).
 - `research/surface-coverage.md:12,14` drifted on workspace package count (17 vs 39) and shell-contract revision/frame count (rev 15 / 78 frames vs rev 30 / 103 frames).
+
+## Fleet Schedule & Drift-Governance Cross-References
+
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Fields contract L54–L65 per `#4988`; Surface 4 GitHub Actions schedules L732–L840 verified 94/94 against `.github/workflows/*.yml`).
+- **Scheduled drift & docs verification workflows**: [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`), [`.github/workflows/id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, cron `17 7 * * *`, `workflow_dispatch`).
