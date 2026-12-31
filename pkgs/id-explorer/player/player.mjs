@@ -3,7 +3,7 @@ import { stageResistorActivity } from "./saves.mjs";
 // services, navigation targets and player IDs are all chosen by this host.
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
-import { formInput, toolbarForm, wireCalculator, wireEnvelope } from "./forms.mjs";
+import { sheetsEditor, formInput, toolbarForm, wireCalculator, wireEnvelope } from "./forms.mjs";
 import { readLocalPdf } from "./saves.mjs";
 import { renderChecklist, confirmTaskSave, forgetTaskDrafts } from "./checklist.mjs";
 import { loadChecklistLocalization } from "./checklist-localization.mjs";
@@ -2402,6 +2402,7 @@ function settle() {
 }
 
 let wireDraft;
+const syncSheets = sheetsEditor();
 function submit(payload) {
   if(id==="awg-wire-drop" && payload?.form_id==="calculate" && payload.kind==="submit"){
     wireDraft=payload.values;
@@ -2729,11 +2730,7 @@ function paint(preserve = false, steering = false) {
   }
   surface.classList.toggle("wrap-lines",id === "bridge" || id === "codenames");
   socialControls();
-  if (id === "sheets" && !preserve) {
-    const expr = surface.querySelector('[name="expr"]');
-    // The original A1 example sums A1:A3, which includes itself.
-    if (expr && expr.value === "=sum(A1:A3)") expr.value = "40";
-  }
+  if (id === "sheets") syncSheets(surface, app.records());
   if (id === "instagram") {
     const upload = surface.querySelector('[data-action="upload_media"]');
     if (upload) upload.textContent = "Write a local caption";
