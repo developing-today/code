@@ -107,6 +107,11 @@ grep -q '^build-lib ' "$ZIG_LOG" || {
   echo "FAIL: zig build-lib was not invoked" >&2
   exit 1
 }
+# Oracle: Roc x64musl links static-PIE executables, so libhost.a must be built with -fPIC.
+grep -q '^build-lib .*-fPIC' "$ZIG_LOG" || {
+  echo "FAIL: zig build-lib was not invoked with -fPIC" >&2
+  exit 1
+}
 [ -s "$WORK/targets/x64musl/libhost.a" ] || {
   echo "FAIL: expected non-empty libhost.a" >&2
   exit 1

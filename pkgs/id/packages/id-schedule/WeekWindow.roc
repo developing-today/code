@@ -163,14 +163,14 @@ WeekWindow := {}.{
         } }
     }
 
-    Range := { start : U64, stop : U64 }.{
-        is_eq : Range, Range -> Bool
+    Interval := { start : U64, stop : U64 }.{
+        is_eq : Interval, Interval -> Bool
         is_eq = |a, b| a.start == b.start and a.stop == b.stop
     }
 
     ## Sorted disjoint open intervals in one Monday-origin week.
     ## Split wraparound coverage at minute zero rather than using circular ranges.
-    open_ranges : List(Window) -> Try(List(Range), ManyFailure)
+    open_ranges : List(Window) -> Try(List(Interval), ManyFailure)
     open_ranges = |windows| match combined(windows, { day: 0, minute: 0 }) {
         Err(reason) => Err(reason)
         Ok(_) => {
@@ -196,11 +196,11 @@ WeekWindow := {}.{
 
     ## Closed intervals in one Monday-origin week, as the complement of
     ## open_ranges. Full week coverage has no closed intervals.
-    closed_ranges : List(Window) -> Try(List(Range), ManyFailure)
+    closed_ranges : List(Window) -> Try(List(Interval), ManyFailure)
     closed_ranges = |windows| match open_ranges(windows) {
         Err(reason) => Err(reason)
         Ok(open_intervals) => {
-            initial : { cursor : U64, gaps : List(Range) }
+            initial : { cursor : U64, gaps : List(Interval) }
             initial = { cursor: 0, gaps: [] }
             final = List.fold(open_intervals, initial, |state, interval| {
                 gaps = if state.cursor < interval.start {
@@ -264,7 +264,7 @@ WeekWindow := {}.{
     }
 }
 
-longest_in_ranges : List(WeekWindow.Range) -> WeekWindow.Span
+longest_in_ranges : List(WeekWindow.Interval) -> WeekWindow.Span
 longest_in_ranges = |ranges| {
     best = List.fold(ranges, { start: 0.U64, length: 0.U64 }, |current, range|
         longer_span(current, { start: range.start, length: range.stop - range.start }))

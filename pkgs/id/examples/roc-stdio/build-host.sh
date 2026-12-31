@@ -27,11 +27,15 @@ else
   scratch="$(mktemp -d)"
   trap 'rm -rf "$scratch"' EXIT
   printf 'int main(void){return 0;}\n' >"$scratch/tiny.c"
-  zig_link_out="$("$ZIG" cc -v -s -target x86_64-linux-musl -static "$scratch/tiny.c" -o "$scratch/tiny" 2>&1)"
+  zig_link_out="$("$ZIG" cc -v -s -target x86_64-linux-musl -static-pie -fPIE "$scratch/tiny.c" -o "$scratch/tiny" 2>&1)"
   for piece in crt1.o libc.a libzigc.a libcompiler_rt.a; do
-    found="$(printf '%s\n' "$zig_link_out" | tr ' \t' '\n' | grep "/${piece}\$" | head -1 || true)"
+    src_piece="$piece"
+    if [ "$piece" = "crt1.o" ]; then
+      src_piece="rcrt1.o"
+    fi
+    found="$(printf '%s\n' "$zig_link_out" | tr ' \t' '\n' | grep "/${src_piece}\$" | head -1 || true)"
     if [ -z "$found" ] || [ ! -f "$found" ]; then
-      echo "could not stage $piece from zig cc -v output (set MUSL_PIECES=<dir>)" >&2
+      echo "could not stage $piece (from $src_piece) from zig cc -v output (set MUSL_PIECES=<dir>)" >&2
       exit 1
     fi
     cp "$found" "$TARGET_DIR/$piece"
