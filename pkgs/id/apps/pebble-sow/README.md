@@ -37,7 +37,7 @@ Version `P1` saves in `game/Game.roc` are even-length ASCII strings from 4 to 10
 
 ## Platforms and capabilities
 
-Declared in `app.toml`:
+Declared in [`app.toml`](app.toml):
 
 - App: `id = "pebble-sow"`, `name = "Pebble Sow"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program] kind = "roc-world"` (`source = "program/"`)
 - Route: `/pebble-sow` (`[interfaces.web]`, `mode = "adapter"`)
@@ -59,7 +59,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/pebble-sow/stdio/build.sh
 
 ## Host ABI & Platform Contracts
 
-- **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` (`game/Game.roc:27-37`) with `wants = |_m| "{}"` (`game/Game.roc:504-505`), matching `app.toml:22-23` (`purity = "pure"`, `permissions = []`) under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol) (61 inline `expect` checks in `game/Game.roc`).
+- **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` (`game/Game.roc:27-37`) with `wants = |_m| "{}"` (`game/Game.roc:504-505`), matching `app.toml:22-23` (`purity = "pure"`, `permissions = []`) under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (61 inline `expect` checks in `game/Game.roc`).
 - **Host adapters:** `program/main.roc` binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`Game.program`, [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md), `plaza_*` v1); `web/main.roc` binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`Game.program`, [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), `web_*` v1, bundle `web/pebble-sow-web.wasm`); `stdio/main.roc` binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`Inspect.stdio(Game.program)` via `id-midway-kit`, [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md), `roc_init`/`roc_update`/`roc_view`, driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)).
 - **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/pebble-sow"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) serve the same deterministic `text` surface (`line_mode = true`).
 
