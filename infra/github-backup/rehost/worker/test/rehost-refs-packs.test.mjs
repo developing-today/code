@@ -19,6 +19,7 @@ import worker from "../src/index.js";
 import {
   buildAdvertisement,
   classifyRef,
+  collectMatchedDeltaBases,
   computePackBytes,
   eligibleRefs,
   isSafeGenerationId,
@@ -1114,4 +1115,89 @@ test("real Git stateless-RPC v0 multi-POST fetch (>16 commits) negotiates delta 
   assert.ok(postCount >= 2, `expected multi-POST negotiation (>16 commits), got ${postCount}`);
   assert.deepEqual(requestedPacks, ["packs/delta.pack"]);
 });
+
+test("knownOids excludes ineligible non-tombstoned HEAD, collectMatchedDeltaBases ignores unsafe pack keys, and index.js requires safe integer pack.size", async () => {
+  // Oracle (Challenger Minor #1 + Reviewer Rec #2 & #3):
+  // 1. When head_ref is marked visibility="private" / eligible=false WITHOUT a tombstone,
+  //    BOTH buildAdvertisement() and knownOids() MUST exclude doc.head.
+  // 2. collectMatchedDeltaBases() MUST ignore delta packs with unsafe keys (e.g. ../evil.pack).
+  // 3. uploadPack() MUST reject non-safe-integer pack.size (e.g. 12.5 or MAX_SAFE_INTEGER+2)
+  //    when deciding whether to use FixedLengthStream / content-length.
+  const privateHeadOid = "f".repeat(40);
+  const publicOtherOid = "e".repeat(40);
+  const ineligibleHeadDoc = {
+    version: 1,
+    repo: REPO,
+    head_ref: "refs/heads/main",
+    head: privateHeadOid,
+    pack: "packs/base.pack",
+    refs: [
+      { name: "refs/heads/main", oid: privateHeadOid, peeled: null, visibility: "private", eligible: false },
+      { name: "refs/heads/public", oid: publicOtherOid, peeled: null, visibility: "public", eligible: true },
+    ],
+  };
+  const adv = buildAdvertisement(ineligibleHeadDoc);
+  assert.equal(adv.includes(privateHeadOid), false);
+  const known = knownOids(ineligibleHeadDoc);
+  assert.equal(known.has(privateHeadOid), false);
+  assert.equal(known.has(publicOtherOid), true);
+
+  const unsafePackDoc = {
+    packs: [
+      { key: "../escape.pack", kind: "delta", base_oids: [OID_TAG], covers_oids: [OID_MAIN] },
+      { key: "packs/safe-delta.pack", kind: "delta", base_oids: [publicOtherOid], covers_oids: [OID_MAIN] },
+    ],
+  };
+  assert.deepEqual(
+    collectMatchedDeltaBases(unsafePackDoc, [OID_TAG, publicOtherOid]),
+    [publicOtherOid],
+  );
+
+  // Non-integer pack.size must NOT set content-length or invoke FixedLengthStream.
+  const flsCalled = [];
+  const prevFls = globalThis.FixedLengthStream;
+  globalThis.FixedLengthStream = class FakeFixedLengthStream extends TransformStream {
+    constructor(n) {
+      super();
+      flsCalled.push(n);
+    }
+  };
+  try {
+    const chunk = new TextEncoder().encode("PACKDATA");
+    const doc = {
+      version: 1,
+      repo: REPO,
+      head_ref: "refs/heads/main",
+      head: OID_MAIN,
+      pack: "packs/base.pack",
+      refs: [{ name: "refs/heads/main", oid: OID_MAIN, peeled: null }],
+    };
+    for (const badSize of [12.5, Number.MAX_SAFE_INTEGER + 2, -1]) {
+      const r2 = {
+        async get(key) {
+          if (key === `${REPO}/refs.json`) return { async json() { return doc; } };
+          return {
+            size: badSize,
+            body: new ReadableStream({ start(c) { c.enqueue(chunk); c.close(); } }),
+          };
+        },
+      };
+      const res = await worker.fetch(
+        new Request(`https://git.security.cab/${REPO}/git-upload-pack`, {
+          method: "POST",
+          body: makeUploadPackBody([OID_MAIN]),
+        }),
+        { REHOST: r2 },
+      );
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("content-length"), null);
+      assert.equal(await res.text(), `${pktLine("NAK\n")}PACKDATA`);
+    }
+    assert.deepEqual(flsCalled, []);
+  } finally {
+    if (prevFls === undefined) delete globalThis.FixedLengthStream;
+    else globalThis.FixedLengthStream = prevFls;
+  }
+});
+
 

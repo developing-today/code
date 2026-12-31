@@ -718,6 +718,141 @@ class VerifyRehostClonesTests(unittest.TestCase):
                     self.assertFalse(os.path.exists(root))
                     git.assert_not_called()
 
+    def test_verify_api_pulls_rejects_source_unavailable_and_respects_publish_summary(self):
+        # Oracle (Reviewer B2 + Challenger BLOCKING-2 + Minor #2):
+        # 1. verify_api_pulls MUST reject source="unavailable" even when all local
+        #    PRs have body=None.
+        # 2. verify_api_pulls_meta MUST sample from publish_summary["pulls_meta_exported_numbers"]
+        #    when present so a locally-present-but-unpublished manifest (e.g. deleted fork #999)
+        #    does NOT fail verification.
+        # 3. When publish_summary signals purge_all_pulls_meta=True / pulls_json_purged=True,
+        #    verify_api_pulls verifies source=="unavailable" & pulls==[] and verify_api_pulls_meta
+        #    returns [] without querying purged PR endpoints.
+        state = {
+            "pulls_source": "unavailable",
+            "pulls_list": [],
+            "queried_meta_paths": [],
+        }
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path.startswith("/api/v1/org/repo/pulls?"):
+                    payload = {
+                        "ok": True,
+                        "repo": "org/repo",
+                        "generated_at": "2026-12-31T12:00:00Z",
+                        "stale": False,
+                        "source": state["pulls_source"],
+                        "pulls": state["pulls_list"],
+                    }
+                elif self.path.startswith("/api/v1/org/repo/pulls/42/"):
+                    state["queried_meta_paths"].append(self.path)
+                    payload = {
+                        "ok": True,
+                        "repo": "org/repo",
+                        "number": 42,
+                        "source": "pulls_meta_manifest",
+                        "completeness": "complete",
+                        "stale": False,
+                    }
+                elif self.path.startswith("/api/v1/org/repo/pulls/999/"):
+                    state["queried_meta_paths"].append(self.path)
+                    payload = {
+                        "ok": True,
+                        "repo": "org/repo",
+                        "number": 999,
+                        "source": "unavailable",
+                        "completeness": "unavailable",
+                        "stale": True,
+                    }
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, _fmt, *_args):
+                pass
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        base_url = f"http://127.0.0.1:{srv.server_address[1]}"
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(srv.server_close)
+
+        # 1. Even with all body=None PRs, source="unavailable" MUST fail closed!
+        with self.assertRaisesRegex(RuntimeError, "source mismatch"):
+            verify_rehost_clones.verify_api_pulls(
+                base_url,
+                "org/repo",
+                [{"number": 1, "head_repo": "org/repo", "visibility": "public", "body": None}],
+            )
+
+        # 2. Local pulls-meta-dir has BOTH 42.json and unpublished deleted-fork 999.json:
+        #    publish_summary["pulls_meta_exported_numbers"] = [42] -> ONLY 42 is queried!
+        with tempfile.TemporaryDirectory() as tmp:
+            local_meta = os.path.join(tmp, "org", "repo", "pulls-meta")
+            os.makedirs(local_meta, exist_ok=True)
+            for num in (42, 999):
+                with open(os.path.join(local_meta, f"{num}.json"), "w", encoding="utf-8") as fh:
+                    json.dump({"number": num, "visibility": "public"}, fh)
+
+            sampled = verify_rehost_clones.verify_api_pulls_meta(
+                base_url,
+                "org/repo",
+                tmp,
+                publish_summary={"repo": "org/repo", "pulls_meta_exported_numbers": [42]},
+            )
+            self.assertEqual(sampled, [42])
+            self.assertFalse(any("/999/" in p for p in state["queried_meta_paths"]))
+
+            # When nothing was exported (e.g., only deleted fork #999 existed locally):
+            state["queried_meta_paths"].clear()
+            sampled_empty = verify_rehost_clones.verify_api_pulls_meta(
+                base_url,
+                "org/repo",
+                tmp,
+                publish_summary={"repo": "org/repo", "pulls_meta_exported_numbers": []},
+            )
+            self.assertEqual(sampled_empty, [])
+            self.assertEqual(state["queried_meta_paths"], [])
+
+            # 3. Repo became non-public (purge_all_pulls_meta=True / pulls_json_purged=True):
+            purge_summary = {
+                "repo": "org/repo",
+                "purge_all_pulls_meta": True,
+                "pulls_json_purged": True,
+                "pulls_meta_exported_numbers": [],
+            }
+            doc = verify_rehost_clones.verify_api_pulls(
+                base_url,
+                "org/repo",
+                [{"number": 42, "head_repo": "org/repo", "visibility": "public", "body": "secret"}],
+                publish_summary=purge_summary,
+            )
+            self.assertEqual(doc["source"], "unavailable")
+            self.assertEqual(
+                verify_rehost_clones.verify_api_pulls_meta(
+                    base_url, "org/repo", tmp, publish_summary=purge_summary
+                ),
+                [],
+            )
+            # And if stale pulls were STILL served after purge, verify_api_pulls fails closed!
+            state["pulls_source"] = "pulls_manifest"
+            state["pulls_list"] = [{"number": 42, "body": "leaked"}]
+            with self.assertRaisesRegex(RuntimeError, "unavailable/empty"):
+                verify_rehost_clones.verify_api_pulls(
+                    base_url,
+                    "org/repo",
+                    [{"number": 42, "head_repo": "org/repo", "visibility": "public", "body": "secret"}],
+                    publish_summary=purge_summary,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

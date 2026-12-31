@@ -216,7 +216,9 @@ export function collectMatchedDeltaBases(doc, haves) {
   }
   const deltaBases = new Set();
   for (const pack of doc.packs) {
-    if (!pack || typeof pack !== "object" || pack.kind !== "delta") continue;
+    if (!pack || typeof pack !== "object" || pack.kind !== "delta" || !isSafePackKey(pack.key)) {
+      continue;
+    }
     if (Array.isArray(pack.base_oids)) {
       for (const oid of pack.base_oids) {
         if (typeof oid === "string" && oid) deltaBases.add(oid);
@@ -335,12 +337,18 @@ export function parseUploadPackRequest(text) {
 
 /** Every object id a client may legitimately want from this repo. */
 export function knownOids(doc) {
-  const tombstones = buildTombstoneSet(doc);
+  const refs = eligibleRefs(doc);
+  const eligibleByRef = new Set(refs.map((ref) => ref.name));
   const set = new Set();
-  if (typeof doc?.head === "string" && doc.head && !(doc.head_ref && tombstones.has(doc.head_ref))) {
+  if (
+    typeof doc?.head === "string" &&
+    doc.head &&
+    doc?.head_ref &&
+    eligibleByRef.has(doc.head_ref)
+  ) {
     set.add(doc.head);
   }
-  for (const ref of eligibleRefs(doc)) {
+  for (const ref of refs) {
     set.add(ref.oid);
     if (ref.peeled) set.add(ref.peeled);
   }

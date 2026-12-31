@@ -327,6 +327,23 @@ class RehostPublishAllDailyGuardTests(unittest.TestCase):
         with redirect_stderr(StringIO()):
             self.assertEqual(rehost_publish_all.main(["--bogus-flag"]), 2)
 
+    def test_rehost_publish_all_strict_cli_rejects_invalid_bucket_before_side_effects(self):
+        # Oracle (#3352 / Reviewer B3): invalid --bucket exits 2 naming --bucket
+        # BEFORE reading plan.json or calling rclone.
+        import rehost_publish_all
+
+        for bad_bucket in ("../evil", "", "bad/bucket", "bad bucket"):
+            with self.subTest(bad_bucket=bad_bucket):
+                err = StringIO()
+                with (
+                    patch.object(rehost_publish_all, "run_all") as mock_run_all,
+                    redirect_stderr(err),
+                ):
+                    rc = rehost_publish_all.main(["--bucket", bad_bucket])
+                self.assertEqual(rc, 2)
+                self.assertIn("--bucket", err.getvalue())
+                mock_run_all.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

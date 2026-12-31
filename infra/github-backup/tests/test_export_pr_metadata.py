@@ -49,6 +49,9 @@ class ExportPrMetadataTests(unittest.TestCase):
                 ["--repo"],
                 ["--repo", "--dry-run"],
                 ["--repo=", "--input-json", "x.json", "--dry-run"],
+                ["--repo", "", "--input-json", "x.json", "--dry-run"],
+                ["--repo", "o/r", "--input-json", "", "--dry-run"],
+                ["--repo", "o/r", "--input-json", "x.json", "--dry-run", "--source-provenance", ""],
                 ["--dry-run=true", "--repo", "o/r", "--input-json", "x.json"],
                 ["--repo", "bad-repo", "--input-json", "x.json", "--dry-run"],
                 ["--repo", "../evil", "--input-json", "x.json", "--dry-run"],
@@ -398,6 +401,109 @@ class ExportPrMetadataTests(unittest.TestCase):
                             self.assertIsNone(r["body"])
                     for chk in doc["checks"]:
                         self.assertEqual(chk["head_sha"], pr_sha)
+
+    def test_contradictory_private_true_with_visibility_public_fails_closed(self):
+        # Oracle (#32402 / Reviewer B1): private: True ALWAYS wins over
+        # visibility: "public" (both on snapshot and CLI override), exporting 0 manifests.
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            for vis_override in (None, "public"):
+                with self.subTest(vis_override=vis_override):
+                    summary = export_pr_metadata.export_pr_metadata(
+                        repo="owner/secret",
+                        snapshot={
+                            "private": True,
+                            "visibility": "public",
+                            "pulls": [
+                                {"number": 1, "visibility": "public", "head_sha": SHA_A}
+                            ],
+                        },
+                        output_dir=out_dir,
+                        visibility=vis_override,
+                    )
+                    self.assertEqual(summary["exported_count"], 0)
+                    self.assertEqual(summary["skipped_non_public_numbers"], [1])
+                    self.assertFalse((out_dir / "owner" / "secret").exists())
+
+    def test_direct_export_sanitizes_signed_urls_actions_hosts_backticks_and_emails(self):
+        # Oracle (#32402 / Reviewer B1 + Challenger BLOCKING-4): standalone
+        # export_pr_metadata redacts signed URLs, *.actions.githubusercontent.com,
+        # backtick/brace-wrapped forbidden hosts, mailto:, and raw emails while
+        # preserving safe GitHub URLs and non-email @version pins.
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            summary = export_pr_metadata.export_pr_metadata(
+                repo="owner/repo",
+                snapshot={
+                    "visibility": "public",
+                    "pulls": [
+                        {
+                            "number": 7,
+                            "head_sha": SHA_A,
+                            "comments": [
+                                {
+                                    "id": 10,
+                                    "kind": "issue",
+                                    "body": (
+                                        "See https://s3.amazonaws.com/x?X-Amz-Signature=leak1 "
+                                        "and `https://objects.githubusercontent.com` "
+                                        "and {https://pipelinesghubeus23.actions.githubusercontent.com/log} "
+                                        "and https://results-receiver.actions.githubusercontent.com/r "
+                                        "contact alice.secret@corp.internal or mailto:bob@private.org. "
+                                        "Keep https://github.com/owner/repo/pull/7 and actions/checkout@v4.1.0."
+                                    ),
+                                    "html_url": "https://pipelinesghubeus23.actions.githubusercontent.com/bad",
+                                }
+                            ],
+                            "reviews": [
+                                {
+                                    "id": 20,
+                                    "state": "COMMENTED",
+                                    "body": "Email dev@internal.corp or https://example.com/a?sig=topsecret",
+                                    "html_url": "https://example.com/r?token=leakedtok",
+                                }
+                            ],
+                            "checks": [
+                                {
+                                    "id": "c-1",
+                                    "source": "check_run",
+                                    "name": "ci",
+                                    "head_sha": SHA_A,
+                                    "summary": "Logs at https://github.com/owner/repo/actions/runs/5/logs by ops@corp.internal",
+                                    "details_url": "https://pipelines.actions.githubusercontent.com/abc",
+                                }
+                            ],
+                        }
+                    ],
+                },
+                output_dir=out_dir,
+            )
+            self.assertEqual(summary["exported_numbers"], [7])
+            dest = out_dir / "owner" / "repo" / "pulls-meta" / "7.json"
+            doc = json.loads(dest.read_text(encoding="utf-8"))
+            raw = json.dumps(doc)
+            for forbidden in (
+                "leak1",
+                "objects.githubusercontent.com",
+                "pipelinesghubeus23.actions.githubusercontent.com",
+                "results-receiver.actions.githubusercontent.com",
+                "alice.secret@corp.internal",
+                "bob@private.org",
+                "dev@internal.corp",
+                "topsecret",
+                "leakedtok",
+                "ops@corp.internal",
+                "pipelines.actions.githubusercontent.com",
+                "/actions/runs/5/logs",
+            ):
+                self.assertNotIn(forbidden, raw)
+            self.assertIn("https://github.com/owner/repo/pull/7", doc["comments"][0]["body"])
+            self.assertIn("actions/checkout@v4.1.0", doc["comments"][0]["body"])
+            self.assertIn("`[redacted-url]`", doc["comments"][0]["body"])
+            self.assertIn("[redacted-email]", doc["comments"][0]["body"])
+            self.assertIsNone(doc["comments"][0]["html_url"])
+            self.assertIsNone(doc["reviews"][0]["html_url"])
+            self.assertIsNone(doc["checks"][0]["details_url"])
 
 
 if __name__ == "__main__":

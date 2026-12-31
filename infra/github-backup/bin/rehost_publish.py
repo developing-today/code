@@ -50,6 +50,7 @@ import time
 from datetime import datetime, timezone
 
 import bundle_cold
+import export_pr_metadata
 from ghb_common import backup_root, load_plan, mirror_path, valid_mirror
 
 BUCKET_PART = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
@@ -456,7 +457,12 @@ def normalize_pulls_for_publish(
         verdict = classify_pull_entry(
             entry, repo=repo, allowed_fork_owners=allowed_fork_owners
         )
-        if verdict["fork"] and verdict["visibility"] == "private":
+        if (
+            verdict["visibility"] in ("private", "internal", "restricted")
+            or entry.get("private") is True
+            or entry.get("head_repo_private") is True
+            or entry.get("is_private_fork") is True
+        ):
             continue
         labels = entry.get("labels")
         if isinstance(labels, list):
@@ -495,15 +501,16 @@ def normalize_pulls_for_publish(
             and isinstance(raw_body, str)
             and explicit_body_available is not False
         ):
-            body_value = raw_body
+            body_value = export_pr_metadata.sanitize_text(raw_body)
             body_available = True
         else:
             body_value = None
             body_available = False
+        sanitized_title = export_pr_metadata.sanitize_text(str(entry.get("title") or ""))
         out.append(
             {
                 "number": entry["number"],
-                "title": str(entry.get("title") or ""),
+                "title": sanitized_title if isinstance(sanitized_title, str) else "",
                 "body": body_value,
                 "body_available": body_available,
                 "state": str(entry.get("state") or "open"),
@@ -520,7 +527,7 @@ def normalize_pulls_for_publish(
                 "base_ref": str(entry.get("base_ref") or base_obj.get("ref") or ""),
                 "labels": norm_labels,
                 "author": author,
-                "html_url": str(entry.get("html_url") or ""),
+                "html_url": export_pr_metadata.sanitize_url(entry.get("html_url")),
                 "gh_updated_at": str(
                     entry.get("gh_updated_at") or entry.get("updated_at") or ""
                 ),
@@ -645,29 +652,49 @@ def _sync_pulls_meta_to_r2(
 
     if pulls_meta_dir is not None:
         owner, name = repo.split("/", 1)
+        real_root = os.path.realpath(pulls_meta_dir)
         local_meta_dir = os.path.join(pulls_meta_dir, owner, name, "pulls-meta")
-        if os.path.isdir(local_meta_dir):
-            for filename in sorted(os.listdir(local_meta_dir)):
-                match = PULL_META_FILE_RE.fullmatch(filename)
-                if not match:
-                    continue
-                pr_num = int(match.group(1))
-                local_file = os.path.join(local_meta_dir, filename)
-                if not os.path.isfile(local_file):
-                    continue
-                if pr_num in purge_numbers or not _validate_pull_meta_manifest(
-                    local_file, repo, pr_num
-                ):
-                    purge_numbers.add(pr_num)
-                    continue
-                _upload_and_verify_bytes(
-                    bucket,
-                    f"{prefix}/pulls-meta/{filename}",
-                    local_file,
-                    staging,
-                    f"pulls-meta-{pr_num}",
+        if os.path.isdir(local_meta_dir) and not os.path.islink(local_meta_dir):
+            real_meta_dir = os.path.realpath(local_meta_dir)
+            try:
+                dir_contained = (
+                    os.path.commonpath([real_root, real_meta_dir]) == real_root
                 )
-                exported_numbers.append(pr_num)
+            except ValueError:
+                dir_contained = False
+            if dir_contained:
+                for filename in sorted(os.listdir(local_meta_dir)):
+                    match = PULL_META_FILE_RE.fullmatch(filename)
+                    if not match:
+                        continue
+                    pr_num = int(match.group(1))
+                    local_file = os.path.join(local_meta_dir, filename)
+                    if os.path.islink(local_file) or not os.path.isfile(local_file):
+                        continue
+                    real_file = os.path.realpath(local_file)
+                    try:
+                        file_contained = (
+                            os.path.commonpath([real_meta_dir, real_file])
+                            == real_meta_dir
+                            and real_file != real_meta_dir
+                        )
+                    except ValueError:
+                        file_contained = False
+                    if not file_contained:
+                        continue
+                    if pr_num in purge_numbers or not _validate_pull_meta_manifest(
+                        local_file, repo, pr_num
+                    ):
+                        purge_numbers.add(pr_num)
+                        continue
+                    _upload_and_verify_bytes(
+                        bucket,
+                        f"{prefix}/pulls-meta/{filename}",
+                        local_file,
+                        staging,
+                        f"pulls-meta-{pr_num}",
+                    )
+                    exported_numbers.append(pr_num)
 
     if purge_numbers:
         listing = _lsf_optional(bucket, f"{prefix}/pulls-meta/")
@@ -1330,8 +1357,22 @@ def publish_repo(
             bucket, manifest_key, manifest_path, staging, "generation-manifest"
         )
 
+        purge_all_pulls = bool(
+            isinstance(pulls_meta_summary, dict)
+            and pulls_meta_summary.get("purge_all_pulls_meta") is True
+        )
+        pulls_json_purged = False
+
         # 2. Optional pulls.json snapshot uploaded and verified before commit point.
-        if pulls_metadata is not None:
+        # When repo visibility became non-public (`purge_all_pulls_meta: True`),
+        # skip uploading pulls.json and purge any stale `<prefix>/pulls.json`
+        # from R2 BEFORE refs.json commits.
+        if purge_all_pulls:
+            existing_root = _lsf_optional(bucket, f"{prefix}/")
+            if "pulls.json" in (line.strip() for line in existing_root.splitlines()):
+                _run(["rclone", "deletefile", _remote(bucket, f"{prefix}/pulls.json")])
+            pulls_json_purged = True
+        elif pulls_metadata is not None:
             pulls_doc = normalize_pulls_for_publish(
                 pulls_metadata,
                 repo=repo,
@@ -1387,6 +1428,8 @@ def publish_repo(
             "excluded_pull_refs_count": len(excluded_pull_refs),
             "pulls_meta_uploaded_count": len(pulls_meta_exported_numbers),
             "pulls_meta_exported_numbers": pulls_meta_exported_numbers,
+            "pulls_json_purged": pulls_json_purged,
+            "purge_all_pulls_meta": purge_all_pulls,
             "tombstones": tombstones,
             "source_provenance": source_provenance,
             "stale_after_seconds": stale_after_seconds,
@@ -1498,7 +1541,7 @@ def _parser():
 def _validate_args(args):
     parts = args.repo.split("/")
     if len(parts) != 2 or not all(
-        bundle_cold.REPO_PART.fullmatch(part) for part in parts
+        bundle_cold.REPO_PART.fullmatch(part) and ".." not in part for part in parts
     ):
         raise ValueError("--repo must be OWNER/REPO using safe path components")
     if not BUCKET_PART.fullmatch(args.bucket):
@@ -1610,6 +1653,8 @@ def main(argv=None):
             "excluded_pull_refs_count": doc["excluded_pull_refs_count"],
             "pulls_meta_uploaded_count": doc.get("pulls_meta_uploaded_count", 0),
             "pulls_meta_exported_numbers": doc.get("pulls_meta_exported_numbers", []),
+            "pulls_json_purged": doc.get("pulls_json_purged", False),
+            "purge_all_pulls_meta": doc.get("purge_all_pulls_meta", False),
             "tombstones_count": len(doc["tombstones"]),
             "source_provenance": doc["source_provenance"],
             "generated_at": doc["generated_at"],

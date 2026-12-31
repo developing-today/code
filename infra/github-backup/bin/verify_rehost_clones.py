@@ -300,13 +300,42 @@ def _public_pr_body_numbers(pulls_metadata, *, repo, allowed_fork_owners):
 
 
 def verify_api_pulls(
-    base_url, repo, pulls_metadata, *, allowed_fork_owners=None
+    base_url,
+    repo,
+    pulls_metadata,
+    *,
+    allowed_fork_owners=None,
+    publish_summary=None,
 ):
     """Validate /api/v1/<owner>/<repo>/pulls?limit=5 freshness and PR body parity."""
     url = f"{base_url.rstrip('/')}/api/v1/{repo}/pulls?limit=5"
     doc = _fetch_json_api(url, f"pulls API for {repo}")
     if doc.get("ok") is not True:
         raise RuntimeError(f"pulls API ok != true for {repo}: {doc!r}")
+
+    summary_matches = (
+        isinstance(publish_summary, dict)
+        and publish_summary.get("repo") in (None, repo)
+    )
+    purged = bool(
+        summary_matches
+        and (
+            publish_summary.get("purge_all_pulls_meta") is True
+            or publish_summary.get("pulls_json_purged") is True
+        )
+    )
+    if purged:
+        if doc.get("source") != "unavailable" or doc.get("pulls") != []:
+            raise RuntimeError(
+                f"pulls API must be unavailable/empty after non-public purge for {repo}: {doc!r}"
+            )
+        return doc
+
+    if doc.get("source") != "pulls_manifest":
+        raise RuntimeError(
+            f"pulls API source mismatch for {repo}: "
+            f"expected 'pulls_manifest', got {doc.get('source')!r}"
+        )
     if doc.get("stale") is not False:
         raise RuntimeError(
             f"pulls API stale != false for {repo}: {doc.get('stale')!r}"
@@ -359,6 +388,8 @@ def verify_api_pulls(
 
 
 def _discover_exported_pull_meta_numbers(pulls_meta_dir, repo):
+    if not pulls_meta_dir:
+        return []
     owner, name = repo.split("/", 1)
     meta_dir = os.path.join(pulls_meta_dir, owner, name, "pulls-meta")
     if not os.path.isdir(meta_dir):
@@ -371,9 +402,37 @@ def _discover_exported_pull_meta_numbers(pulls_meta_dir, repo):
     return sorted(nums, reverse=True)
 
 
-def verify_api_pulls_meta(base_url, repo, pulls_meta_dir, *, max_samples=MAX_PULLS_META_API_SAMPLES):
+def verify_api_pulls_meta(
+    base_url,
+    repo,
+    pulls_meta_dir,
+    *,
+    max_samples=MAX_PULLS_META_API_SAMPLES,
+    publish_summary=None,
+):
     """Verify /pulls/<N>/{comments,reviews,checks} for up to 3 exported PR manifests."""
-    exported_nums = _discover_exported_pull_meta_numbers(pulls_meta_dir, repo)
+    summary_matches = (
+        isinstance(publish_summary, dict)
+        and publish_summary.get("repo") in (None, repo)
+    )
+    if summary_matches and (
+        publish_summary.get("purge_all_pulls_meta") is True
+        or publish_summary.get("pulls_json_purged") is True
+    ):
+        return []
+    if summary_matches and isinstance(
+        publish_summary.get("pulls_meta_exported_numbers"), list
+    ):
+        exported_nums = sorted(
+            {
+                int(n)
+                for n in publish_summary["pulls_meta_exported_numbers"]
+                if isinstance(n, int) and not isinstance(n, bool) and n > 0
+            },
+            reverse=True,
+        )
+    else:
+        exported_nums = _discover_exported_pull_meta_numbers(pulls_meta_dir, repo)
     sampled = exported_nums[:max_samples]
     for num in sampled:
         for sub in ("comments", "reviews", "checks"):
@@ -894,9 +953,15 @@ def verify_repo(
                 repo,
                 pulls_metadata,
                 allowed_fork_owners=allowed_fork_owners,
+                publish_summary=publish_summary,
             )
         if pulls_meta_dir is not None:
-            sampled = verify_api_pulls_meta(base_url, repo, pulls_meta_dir)
+            sampled = verify_api_pulls_meta(
+                base_url,
+                repo,
+                pulls_meta_dir,
+                publish_summary=publish_summary,
+            )
             if report is not None:
                 report["pulls_meta_api_checked_numbers"] = sampled
 

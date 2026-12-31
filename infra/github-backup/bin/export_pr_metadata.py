@@ -44,17 +44,120 @@ import os
 import re
 import sys
 import tempfile
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
 REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
 HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+URL_IN_TEXT_RE = re.compile(r"https?://[^\s<>\"'`\)\}\]]+")
+MAILTO_IN_TEXT_RE = re.compile(r"mailto:[^\s<>\"'`\)\}\]]+", re.IGNORECASE)
+EMAIL_IN_TEXT_RE = re.compile(
+    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?![A-Za-z0-9_-])"
+)
+
+FORBIDDEN_URL_HOSTS = (
+    "actions.githubusercontent.com",
+    "pipelines.actions.githubusercontent.com",
+    "objects.githubusercontent.com",
+)
+FORBIDDEN_URL_HOST_SUFFIXES = (
+    ".actions.githubusercontent.com",
+    ".blob.core.windows.net",
+)
+FORBIDDEN_URL_PATH_RE = re.compile(
+    r"(/actions/(?:runs|jobs)/[^/]+/logs(?:/|$)|/actions/artifacts/[^/]+/zip(?:/|$))",
+    re.IGNORECASE,
+)
+SIGNED_QUERY_KEYS = frozenset(
+    {
+        "x-amz-signature",
+        "x-amz-credential",
+        "x-amz-security-token",
+        "x-amz-algorithm",
+        "sig",
+        "signature",
+        "se",
+        "sp",
+        "sv",
+        "sr",
+        "token",
+        "access_token",
+        "auth",
+        "apikey",
+        "api_key",
+        "key",
+        "jwt",
+        "bearer",
+    }
+)
 
 
 def _is_valid_repo(repo: Any) -> bool:
     if not isinstance(repo, str) or not REPO_RE.fullmatch(repo):
         return False
     return all(".." not in part for part in repo.split("/", 1))
+
+
+def is_forbidden_url(url: str) -> bool:
+    """Return True if URL points to Actions logs/blobs or carries signed/secret params."""
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except ValueError:
+        return True
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return True
+    if parsed.username or parsed.password:
+        return True
+    host = (parsed.hostname or "").lower()
+    if host in FORBIDDEN_URL_HOSTS or any(
+        host.endswith(suffix) for suffix in FORBIDDEN_URL_HOST_SUFFIXES
+    ):
+        return True
+    if FORBIDDEN_URL_PATH_RE.search(parsed.path or ""):
+        return True
+    if parsed.query:
+        for key, _val in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True):
+            if key.strip().lower() in SIGNED_QUERY_KEYS:
+                return True
+    return False
+
+
+def sanitize_url(url: Any) -> str | None:
+    if not isinstance(url, str):
+        return None
+    cleaned = url.strip()
+    if not cleaned:
+        return None
+    if is_forbidden_url(cleaned):
+        return None
+    return cleaned
+
+
+def sanitize_text(text: Any) -> str | None:
+    if not isinstance(text, str):
+        return None
+
+    def _replace_url(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        trimmed = raw.rstrip(".,;:!?")
+        suffix = raw[len(trimmed) :]
+        if not trimmed or is_forbidden_url(trimmed):
+            return "[redacted-url]" + suffix
+        return raw
+
+    def _replace_mailto(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        trimmed = raw.rstrip(".,;:!?")
+        suffix = raw[len(trimmed) :]
+        return "[redacted-email]" + suffix
+
+    redacted = URL_IN_TEXT_RE.sub(_replace_url, text)
+    redacted = MAILTO_IN_TEXT_RE.sub(_replace_mailto, redacted)
+    redacted = EMAIL_IN_TEXT_RE.sub("[redacted-email]", redacted)
+    return redacted
+
+
 VALID_VISIBILITIES = {"public", "private", "internal"}
 VALID_COMPLETENESS = {"complete", "partial", "unavailable"}
 MAX_SUMMARY_LEN = 4096
@@ -118,6 +221,8 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
             if i + 1 >= len(argv):
                 raise UsageError(f"Option {flag!r} requires a value")
             value = argv[i + 1]
+            if value == "":
+                raise UsageError(f"Option {flag!r} requires a non-empty value")
             if value.startswith("-") and value != "-":
                 raise UsageError(
                     f"Option {flag!r} requires a value, got flag {value!r}"
@@ -213,9 +318,9 @@ def normalize_comment(raw: dict[str, Any]) -> dict[str, Any]:
     item: dict[str, Any] = {
         "id": raw.get("id", raw.get("comment_id")),
         "kind": kind,
-        "body": None if deleted else raw.get("body"),
+        "body": None if deleted else sanitize_text(raw.get("body")),
         "author": raw.get("author"),
-        "html_url": raw.get("html_url"),
+        "html_url": sanitize_url(raw.get("html_url")),
         "created_at": created_at,
         "updated_at": updated_at,
         "edited": edited,
@@ -254,10 +359,10 @@ def normalize_review(raw: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": raw.get("id", raw.get("review_id")),
         "state": state.upper() if isinstance(state, str) else None,
-        "body": None if deleted else raw.get("body"),
+        "body": None if deleted else sanitize_text(raw.get("body")),
         "author": raw.get("author"),
         "commit_id": raw.get("commit_id"),
-        "html_url": raw.get("html_url"),
+        "html_url": sanitize_url(raw.get("html_url")),
         "submitted_at": submitted_at,
         "dismissed_at": raw.get("dismissed_at"),
         "edited": edited,
@@ -276,7 +381,7 @@ def normalize_check(raw: dict[str, Any], head_sha: str | None) -> dict[str, Any]
             return None
     else:
         sha = head_sha
-    summary = raw.get("summary")
+    summary = sanitize_text(raw.get("summary"))
     if isinstance(summary, str) and len(summary) > MAX_SUMMARY_LEN:
         summary = summary[:MAX_SUMMARY_LEN]
     return {
@@ -287,7 +392,7 @@ def normalize_check(raw: dict[str, Any], head_sha: str | None) -> dict[str, Any]
         "status": raw.get("status"),
         "conclusion": raw.get("conclusion"),
         "summary": summary if isinstance(summary, str) else None,
-        "details_url": raw.get("details_url"),
+        "details_url": sanitize_url(raw.get("details_url")),
         "started_at": raw.get("started_at"),
         "completed_at": raw.get("completed_at"),
         "updated_at": raw.get("updated_at") or raw.get("gh_updated_at"),
@@ -410,9 +515,17 @@ def export_pr_metadata(
         dt.datetime.fromisoformat(str(generated_at).replace("Z", "+00:00"))
 
     owner, name = repo.split("/", 1)
-    default_visibility = visibility or snapshot.get("visibility")
-    if default_visibility is None and isinstance(snapshot.get("private"), bool):
-        default_visibility = "private" if snapshot["private"] else "public"
+    snap_vis = snapshot.get("visibility")
+    if snapshot.get("private") is True:
+        default_visibility = "private"
+    elif visibility is not None and visibility != "public":
+        default_visibility = visibility
+    elif snap_vis is not None and snap_vis != "public":
+        default_visibility = snap_vis
+    else:
+        default_visibility = visibility or snap_vis
+        if default_visibility is None and snapshot.get("private") is False:
+            default_visibility = "public"
 
     raw_pulls = snapshot.get("pulls")
     if raw_pulls is None and "number" in snapshot:

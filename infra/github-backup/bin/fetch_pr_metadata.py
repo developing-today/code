@@ -56,11 +56,20 @@ from pathlib import Path
 from typing import Any
 
 import export_pr_metadata
+from export_pr_metadata import (
+    FORBIDDEN_URL_HOSTS,
+    FORBIDDEN_URL_HOST_SUFFIXES,
+    FORBIDDEN_URL_PATH_RE,
+    SIGNED_QUERY_KEYS,
+    URL_IN_TEXT_RE,
+    is_forbidden_url,
+    sanitize_text,
+    sanitize_url,
+)
 
 REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
 HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 ENV_VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-URL_IN_TEXT_RE = re.compile(r"https?://[^\s<>\"'\)\]]+")
 
 
 def _is_valid_repo(repo: Any) -> bool:
@@ -68,43 +77,9 @@ def _is_valid_repo(repo: Any) -> bool:
         return False
     return all(".." not in part for part in repo.split("/", 1))
 
+
 HTTP_TIMEOUT_SECONDS = 30
 DEFAULT_API_BASE = "https://api.github.com"
-
-FORBIDDEN_URL_HOSTS = (
-    "pipelines.actions.githubusercontent.com",
-    "objects.githubusercontent.com",
-)
-FORBIDDEN_URL_HOST_SUFFIXES = (
-    ".pipelines.actions.githubusercontent.com",
-    ".blob.core.windows.net",
-)
-FORBIDDEN_URL_PATH_RE = re.compile(
-    r"(/actions/(?:runs|jobs)/[^/]+/logs(?:/|$)|/actions/artifacts/[^/]+/zip(?:/|$))",
-    re.IGNORECASE,
-)
-SIGNED_QUERY_KEYS = frozenset(
-    {
-        "x-amz-signature",
-        "x-amz-credential",
-        "x-amz-security-token",
-        "x-amz-algorithm",
-        "sig",
-        "signature",
-        "se",
-        "sp",
-        "sv",
-        "sr",
-        "token",
-        "access_token",
-        "auth",
-        "apikey",
-        "api_key",
-        "key",
-        "jwt",
-        "bearer",
-    }
-)
 
 BOOL_FLAGS = {"--dry-run", "--help", "-h"}
 VALUE_OPTIONS = {
@@ -169,6 +144,8 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
             if i + 1 >= len(argv):
                 raise UsageError(f"Option {flag!r} requires a value")
             value = argv[i + 1]
+            if value == "":
+                raise UsageError(f"Option {flag!r} requires a non-empty value")
             if value.startswith("-") and value != "-":
                 raise UsageError(
                     f"Option {flag!r} requires a value, got flag {value!r}"
@@ -231,56 +208,6 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
     return opts
 
 
-def is_forbidden_url(url: str) -> bool:
-    """Return True if URL points to Actions logs/blobs or carries signed/secret params."""
-    try:
-        parsed = urllib.parse.urlparse(url)
-    except ValueError:
-        return True
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        return True
-    if parsed.username or parsed.password:
-        return True
-    host = (parsed.hostname or "").lower()
-    if host in FORBIDDEN_URL_HOSTS or any(
-        host.endswith(suffix) for suffix in FORBIDDEN_URL_HOST_SUFFIXES
-    ):
-        return True
-    if FORBIDDEN_URL_PATH_RE.search(parsed.path or ""):
-        return True
-    if parsed.query:
-        for key, _val in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True):
-            if key.strip().lower() in SIGNED_QUERY_KEYS:
-                return True
-    return False
-
-
-def sanitize_url(url: Any) -> str | None:
-    if not isinstance(url, str):
-        return None
-    cleaned = url.strip()
-    if not cleaned:
-        return None
-    if is_forbidden_url(cleaned):
-        return None
-    return cleaned
-
-
-def sanitize_text(text: Any) -> str | None:
-    if not isinstance(text, str):
-        return None
-
-    def _replace(match: re.Match[str]) -> str:
-        raw = match.group(0)
-        trimmed = raw.rstrip(".,;:")
-        suffix = raw[len(trimmed) :]
-        if is_forbidden_url(trimmed):
-            return "[redacted-url]" + suffix
-        return raw
-
-    return URL_IN_TEXT_RE.sub(_replace, text)
-
-
 def _is_public_pull_input(entry: dict[str, Any]) -> bool:
     if (
         entry.get("private") is True
@@ -288,18 +215,52 @@ def _is_public_pull_input(entry: dict[str, Any]) -> bool:
         or entry.get("is_private_fork") is True
     ):
         return False
-    vis = entry.get("visibility")
-    if vis is not None and str(vis).strip().lower() != "public":
-        return False
+
     head = entry.get("head")
-    if isinstance(head, dict):
-        head_repo = head.get("repo")
-        if isinstance(head_repo, dict):
-            if head_repo.get("private") is True:
-                return False
-            hvis = head_repo.get("visibility")
-            if hvis is not None and str(hvis).strip().lower() != "public":
-                return False
+    head_repo_obj: dict[str, Any] | None = None
+    if isinstance(head, dict) and "repo" in head:
+        hr = head.get("repo")
+        if not isinstance(hr, dict):
+            return False
+        head_repo_obj = hr
+        if hr.get("private") is True:
+            return False
+        hvis = hr.get("visibility")
+        if hvis is not None and str(hvis).strip().lower() != "public":
+            return False
+
+    base = entry.get("base")
+    if isinstance(base, dict) and isinstance(base.get("repo"), dict):
+        br = base["repo"]
+        if br.get("private") is True:
+            return False
+        bvis = br.get("visibility")
+        if bvis is not None and str(bvis).strip().lower() != "public":
+            return False
+
+    # Align fail-closed with rehost_publish.classify_pull_entry: missing or null
+    # head_repo (e.g. deleted fork) cannot be proven public.
+    if "head_repo" in entry:
+        raw_head_repo = entry.get("head_repo")
+        if not isinstance(raw_head_repo, str) or not raw_head_repo.strip():
+            return False
+        head_repo_name: str | None = raw_head_repo.strip()
+    elif isinstance(head_repo_obj, dict):
+        full_name = head_repo_obj.get("full_name")
+        if not isinstance(full_name, str) or not full_name.strip():
+            return False
+        head_repo_name = full_name.strip()
+    else:
+        head_repo_name = None
+
+    if not head_repo_name:
+        return False
+
+    vis = entry.get("visibility")
+    if vis is None and isinstance(head_repo_obj, dict):
+        vis = head_repo_obj.get("visibility")
+    if not isinstance(vis, str) or vis.strip().lower() != "public":
+        return False
     return True
 
 
@@ -314,22 +275,73 @@ def _extract_head_sha(entry: dict[str, Any]) -> str | None:
     return None
 
 
-def _parse_next_link(link_header: str, allowed_prefix: str) -> str | None:
+def _allowed_prefixes(
+    api_root: str, repo: str, repo_id: int | None, suffix: str
+) -> tuple[str, ...]:
+    prefixes = [f"{api_root}/repos/{repo}/{suffix}"]
+    if repo_id is not None:
+        prefixes.append(f"{api_root}/repositories/{repo_id}/{suffix}")
+    return tuple(prefixes)
+
+
+def _parse_next_link(
+    link_header: str, allowed_prefixes: str | tuple[str, ...] | list[str]
+) -> tuple[str | None, bool]:
+    """Parse Link rel="next", returning (next_url, rejected_next).
+
+    Accepts exact prefix or prefix + "?" against any entry in `allowed_prefixes`.
+    If a rel="next" header entry is present but malformed or outside the allowlist,
+    returns (None, True) so callers refuse to follow it AND record partial completeness.
+    """
     if not link_header:
-        return None
+        return None, False
+    prefixes = (
+        (allowed_prefixes,)
+        if isinstance(allowed_prefixes, str)
+        else tuple(allowed_prefixes)
+    )
+    saw_rejected_next = False
     for part in link_header.split(","):
         if re.search(
             r';\s*rel\s*=\s*(?:"next"|next)(?=\s*(?:;|$))', part, re.IGNORECASE
         ):
             match = re.search(r"<([^>]+)>", part)
             if not match:
+                saw_rejected_next = True
                 continue
-            candidate = match.group(1)
-            if candidate == allowed_prefix or candidate.startswith(
-                allowed_prefix + "?"
+            candidate = match.group(1).strip()
+            if any(
+                candidate == prefix or candidate.startswith(prefix + "?")
+                for prefix in prefixes
             ):
-                return candidate
-    return None
+                return candidate, False
+            saw_rejected_next = True
+    return None, saw_rejected_next
+
+
+class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse any HTTP redirect that leaves the configured API origin."""
+
+    def __init__(self, allowed_scheme: str, allowed_netloc: str):
+        super().__init__()
+        self._allowed_scheme = allowed_scheme.lower()
+        self._allowed_netloc = allowed_netloc.lower()
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        parsed = urllib.parse.urlparse(resolved)
+        if (
+            parsed.scheme.lower() != self._allowed_scheme
+            or parsed.netloc.lower() != self._allowed_netloc
+        ):
+            raise urllib.error.HTTPError(
+                req.full_url,
+                code,
+                f"Refused cross-origin redirect to {parsed.scheme}://{parsed.netloc}",
+                headers,
+                fp,
+            )
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
 
 
 class GitHubRestClient:
@@ -339,42 +351,91 @@ class GitHubRestClient:
         self.api_base = api_base.rstrip("/")
         self.timeout = timeout
         self.rate_limit_remaining: int | None = None
+        self.unauth_rate_limit_remaining: int | None = None
+        self.last_pages_fetched: int = 0
+        self._token = token
         self._headers = {
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": "fleet-github-backup-rehost-sync",
         }
-        if token:
-            self._headers["Authorization"] = f"Bearer {token}"
+        parsed_base = urllib.parse.urlparse(self.api_base)
+        self._opener = urllib.request.build_opener(
+            _SameOriginRedirectHandler(parsed_base.scheme, parsed_base.netloc)
+        )
 
-    def _update_rate_limit(self, headers: Any) -> None:
+    def _update_rate_limit(self, headers: Any, *, unauth_fallback: bool = False) -> None:
         if headers is None:
             return
         raw = headers.get("X-RateLimit-Remaining")
         if raw is None:
             return
         try:
-            self.rate_limit_remaining = int(str(raw).strip())
+            val = int(str(raw).strip())
         except ValueError:
-            pass
+            return
+        if unauth_fallback:
+            self.unauth_rate_limit_remaining = val
+        else:
+            self.rate_limit_remaining = val
+
+    def _open_json(
+        self, url: str, *, include_auth: bool, unauth_fallback: bool = False
+    ) -> tuple[Any, str]:
+        req = urllib.request.Request(url, headers=dict(self._headers))
+        if include_auth and self._token:
+            # Never carry Authorization across redirects even on same-origin 3xx.
+            req.add_unredirected_header("Authorization", f"Bearer {self._token}")
+        with self._opener.open(req, timeout=self.timeout) as resp:
+            self._update_rate_limit(resp.headers, unauth_fallback=unauth_fallback)
+            link = resp.headers.get("Link") or ""
+            data = json.load(resp)
+            return data, link
 
     def get_json(self, url: str) -> tuple[Any, str]:
-        req = urllib.request.Request(url, headers=self._headers)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                self._update_rate_limit(resp.headers)
-                link = resp.headers.get("Link") or ""
-                data = json.load(resp)
-                return data, link
+            return self._open_json(url, include_auth=bool(self._token))
         except urllib.error.HTTPError as exc:
             self._update_rate_limit(exc.headers)
+            remaining = (
+                str(exc.headers.get("X-RateLimit-Remaining")).strip()
+                if exc.headers is not None
+                and exc.headers.get("X-RateLimit-Remaining") is not None
+                else None
+            )
+            retry_after = (
+                exc.headers.get("Retry-After") if exc.headers is not None else None
+            )
+            # Safe public-only fallback: if an authenticated call returns a
+            # non-rate-limit HTTP 403 (e.g., github.token with `checks: none`
+            # hitting /check-runs or reading another public fleet repo), retry
+            # ONCE without Authorization. Strictly fail-closed for private repos
+            # because unauthenticated GitHub REST returns 404 on private repos.
+            if (
+                exc.code == 403
+                and self._token
+                and remaining != "0"
+                and not retry_after
+                and (
+                    self.unauth_rate_limit_remaining is None
+                    or self.unauth_rate_limit_remaining > 1
+                )
+            ):
+                try:
+                    return self._open_json(
+                        url, include_auth=False, unauth_fallback=True
+                    )
+                except urllib.error.HTTPError as retry_exc:
+                    self._update_rate_limit(retry_exc.headers, unauth_fallback=True)
+                    raise
             raise
 
     def fetch_paginated(
         self,
         endpoint_url: str,
         *,
-        allowed_prefix: str,
+        allowed_prefix: str | None = None,
+        allowed_prefixes: tuple[str, ...] | list[str] | None = None,
         max_pages: int,
         items_key: str | None = None,
     ) -> tuple[list[dict[str, Any]], bool, bool, dict[str, Any] | None]:
@@ -385,6 +446,12 @@ class GitHubRestClient:
         first_envelope: dict[str, Any] | None = None
         url: str | None = endpoint_url
         pages = 0
+        self.last_pages_fetched = 0
+        prefixes = (
+            tuple(allowed_prefixes)
+            if allowed_prefixes is not None
+            else ((allowed_prefix,) if allowed_prefix is not None else ())
+        )
 
         while url:
             if pages >= max_pages:
@@ -396,7 +463,6 @@ class GitHubRestClient:
                 had_error = True
                 break
 
-            pages += 1
             if items_key is None:
                 if not isinstance(payload, list):
                     had_error = True
@@ -414,8 +480,13 @@ class GitHubRestClient:
                     break
                 batch = [x for x in raw_batch if isinstance(x, dict)]
 
+            pages += 1
+            self.last_pages_fetched = pages
             items.extend(batch)
-            next_url = _parse_next_link(link, allowed_prefix)
+            next_url, rejected_next = _parse_next_link(link, prefixes)
+            if rejected_next:
+                had_error = True
+                break
             if not next_url:
                 break
             if pages >= max_pages:
@@ -624,6 +695,7 @@ def fetch_and_export_pr_metadata(
             "exported_numbers": [],
             "complete_numbers": [],
             "partial_numbers": [],
+            "failed_pr_numbers": [],
             "skipped_non_public_count": len(all_nums),
             "skipped_non_public_numbers": all_nums,
             "rate_limit_remaining": rest.rate_limit_remaining,
@@ -631,10 +703,20 @@ def fetch_and_export_pr_metadata(
             "generated_at": generated_at,
         }
 
+    raw_repo_id = repo_info.get("id")
+    repo_id = (
+        raw_repo_id
+        if isinstance(raw_repo_id, int)
+        and not isinstance(raw_repo_id, bool)
+        and raw_repo_id > 0
+        else None
+    )
+
     selected, skipped_non_public = select_public_prs(pulls, max_prs=max_prs)
     fetched_pr_docs: list[dict[str, Any]] = []
     complete_numbers: list[int] = []
     partial_numbers: list[int] = []
+    failed_pr_numbers: list[int] = []
     rate_limit_stopped = False
 
     for entry in selected:
@@ -649,34 +731,43 @@ def fetch_and_export_pr_metadata(
         head_sha = _extract_head_sha(entry)
         truncated_any = False
         error_any = False
+        succeeded_endpoints = 0
 
         # 1. Issue comments
-        issue_prefix = f"{api_root}/repos/{repo}/issues/{number}/comments"
+        issue_suffix = f"issues/{number}/comments"
         issue_raw, trunc, err, _env = rest.fetch_paginated(
-            f"{issue_prefix}?per_page=100",
-            allowed_prefix=issue_prefix,
+            f"{api_root}/repos/{repo}/{issue_suffix}?per_page=100",
+            allowed_prefixes=_allowed_prefixes(api_root, repo, repo_id, issue_suffix),
             max_pages=max_pages_per_resource,
         )
+        if rest.last_pages_fetched > 0:
+            succeeded_endpoints += 1
         truncated_any = truncated_any or trunc
         error_any = error_any or err
 
         # 2. Inline pull review comments
-        review_comments_prefix = f"{api_root}/repos/{repo}/pulls/{number}/comments"
+        review_comments_suffix = f"pulls/{number}/comments"
         review_comments_raw, trunc, err, _env = rest.fetch_paginated(
-            f"{review_comments_prefix}?per_page=100",
-            allowed_prefix=review_comments_prefix,
+            f"{api_root}/repos/{repo}/{review_comments_suffix}?per_page=100",
+            allowed_prefixes=_allowed_prefixes(
+                api_root, repo, repo_id, review_comments_suffix
+            ),
             max_pages=max_pages_per_resource,
         )
+        if rest.last_pages_fetched > 0:
+            succeeded_endpoints += 1
         truncated_any = truncated_any or trunc
         error_any = error_any or err
 
         # 3. Pull reviews
-        reviews_prefix = f"{api_root}/repos/{repo}/pulls/{number}/reviews"
+        reviews_suffix = f"pulls/{number}/reviews"
         reviews_raw, trunc, err, _env = rest.fetch_paginated(
-            f"{reviews_prefix}?per_page=100",
-            allowed_prefix=reviews_prefix,
+            f"{api_root}/repos/{repo}/{reviews_suffix}?per_page=100",
+            allowed_prefixes=_allowed_prefixes(api_root, repo, repo_id, reviews_suffix),
             max_pages=max_pages_per_resource,
         )
+        if rest.last_pages_fetched > 0:
+            succeeded_endpoints += 1
         truncated_any = truncated_any or trunc
         error_any = error_any or err
 
@@ -685,29 +776,40 @@ def fetch_and_export_pr_metadata(
         statuses_raw: list[dict[str, Any]] = []
         status_sha = head_sha
         if head_sha:
-            cr_prefix = f"{api_root}/repos/{repo}/commits/{head_sha}/check-runs"
+            cr_suffix = f"commits/{head_sha}/check-runs"
             check_runs_raw, trunc, err, _env = rest.fetch_paginated(
-                f"{cr_prefix}?per_page=100",
-                allowed_prefix=cr_prefix,
+                f"{api_root}/repos/{repo}/{cr_suffix}?per_page=100",
+                allowed_prefixes=_allowed_prefixes(api_root, repo, repo_id, cr_suffix),
                 max_pages=max_pages_per_resource,
                 items_key="check_runs",
             )
+            if rest.last_pages_fetched > 0:
+                succeeded_endpoints += 1
             truncated_any = truncated_any or trunc
             error_any = error_any or err
 
-            st_prefix = f"{api_root}/repos/{repo}/commits/{head_sha}/status"
+            st_suffix = f"commits/{head_sha}/status"
             statuses_raw, trunc, err, st_env = rest.fetch_paginated(
-                f"{st_prefix}?per_page=100",
-                allowed_prefix=st_prefix,
+                f"{api_root}/repos/{repo}/{st_suffix}?per_page=100",
+                allowed_prefixes=_allowed_prefixes(api_root, repo, repo_id, st_suffix),
                 max_pages=max_pages_per_resource,
                 items_key="statuses",
             )
+            if rest.last_pages_fetched > 0:
+                succeeded_endpoints += 1
             truncated_any = truncated_any or trunc
             error_any = error_any or err
             if isinstance(st_env, dict) and isinstance(st_env.get("sha"), str):
                 status_sha = st_env["sha"].lower()
         else:
             error_any = True
+
+        # Do NOT export an empty "partial" manifest when 0 endpoints succeeded
+        # (e.g., deleted PR returning 404 everywhere or total GitHub 500 outage)
+        # so existing R2 manifests are never overwritten with empty arrays.
+        if succeeded_endpoints == 0:
+            failed_pr_numbers.append(number)
+            continue
 
         completeness = "complete" if (not truncated_any and not error_any) else "partial"
         if completeness == "complete":
@@ -764,6 +866,7 @@ def fetch_and_export_pr_metadata(
         "exported_numbers": export_summary["exported_numbers"],
         "complete_numbers": complete_numbers,
         "partial_numbers": partial_numbers,
+        "failed_pr_numbers": failed_pr_numbers,
         "skipped_non_public_count": len(combined_skipped),
         "skipped_non_public_numbers": combined_skipped,
         "rate_limit_remaining": rest.rate_limit_remaining,

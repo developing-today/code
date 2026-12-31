@@ -189,6 +189,12 @@ def main(argv=None):
         args = _parser().parse_args(argv)
     except SystemExit as exc:
         return int(exc.code or 0)
+    if not rehost_publish.BUCKET_PART.fullmatch(args.bucket):
+        print(
+            "github-backup: invalid argument: --bucket must be a safe R2 bucket name",
+            file=sys.stderr,
+        )
+        return 2
     root = (
         os.path.abspath(os.path.expanduser(args.root)) if args.root else backup_root()
     )

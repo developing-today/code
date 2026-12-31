@@ -246,9 +246,12 @@ async function uploadPack(request, env, ctx, owner, repo) {
       ? pktLine(`ACK ${matchedBases[matchedBases.length - 1]}\n`)
       : pktLine("NAK\n");
   const prefixBytes = new TextEncoder().encode(prefixText);
-  const hasPackSize =
-    typeof pack.size === "number" && Number.isFinite(pack.size) && pack.size >= 0;
-  const totalBytes = hasPackSize ? prefixBytes.byteLength + pack.size : null;
+  const hasPackSize = Number.isSafeInteger(pack.size) && pack.size >= 0;
+  const candidateTotalBytes = hasPackSize ? prefixBytes.byteLength + pack.size : null;
+  const totalBytes =
+    candidateTotalBytes !== null && Number.isSafeInteger(candidateTotalBytes)
+      ? candidateTotalBytes
+      : null;
   const { readable, writable } =
     totalBytes !== null && typeof globalThis.FixedLengthStream === "function"
       ? new globalThis.FixedLengthStream(totalBytes)
