@@ -7,6 +7,8 @@
 //!
 //! Refs #10234, #18437, #4405.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::collections::BTreeSet;
 
 use id_store::graph_index::{
@@ -20,7 +22,7 @@ use id_store::graph_index::{
 use proptest::prelude::*;
 use tempfile::tempdir;
 
-fn id_from(seed: u8, tag: u8) -> [u8; 32] {
+const fn id_from(seed: u8, tag: u8) -> [u8; 32] {
     let mut out = [0u8; 32];
     out[0] = tag;
     out[31] = seed;
@@ -130,10 +132,11 @@ proptest! {
         // Short value must fail closed with Corrupt on willow_3d.
         let short_val = vec![0u8; bad_val_len];
         let short_res = decode_willow_3d(&w_key, &short_val);
-        prop_assert!(matches!(
+        let is_willow_corrupt = matches!(
             short_res,
             Err(IndexError::Corrupt { table: "willow_3d", .. })
-        ));
+        );
+        prop_assert!(is_willow_corrupt);
 
         let ret = RetractionEntry {
             graph,
@@ -424,10 +427,11 @@ proptest! {
             summary_bytes: Vec::new(),
         };
         let cap_res = idx.append_type_time([oversized]);
-        prop_assert!(matches!(
+        let is_type_tag_too_large = matches!(
             cap_res,
             Err(IndexError::ValueTooLarge { field: "type_tag", .. })
-        ));
+        );
+        prop_assert!(is_type_tag_too_large);
     }
 
     #[test]
@@ -502,10 +506,11 @@ proptest! {
             auth_ref: [0u8; 32],
         };
         let cap_res = idx.append_willow_3d([too_long]);
-        prop_assert!(matches!(
+        let is_willow_path_too_large = matches!(
             cap_res,
             Err(IndexError::ValueTooLarge { field: "willow_path", .. })
-        ));
+        );
+        prop_assert!(is_willow_path_too_large);
     }
 
     #[test]
