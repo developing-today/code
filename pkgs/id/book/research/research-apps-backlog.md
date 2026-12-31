@@ -32,3 +32,11 @@ The REST records of all six open direct children had empty GitHub assignee lists
 These are source-reviewed journeys and proposed oracles. The saved implementation issue records establish their homes. A current claim/approval check is still required for any implementation action. This review did not run the app suite or change any service.
 
 [All 35 direct children from the REST response](evidence/program-children.json)
+
+## Living Roc Host ABI Cross-Reference
+
+Product journeys covering playable Roc apps, hosted worlds, and Wasm/stdio host parity under `pkgs/id/` must stay aligned with the living Roc host ABI contracts audited at `20771b70d47f`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view`).
