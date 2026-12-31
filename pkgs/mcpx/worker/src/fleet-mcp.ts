@@ -79,6 +79,14 @@ const FLEET_SECRETS_ALLOWED_TOOLS = new Set<string>([
   "fleet.secrets.sync",
 ]);
 
+export const FLEET_EXEC_ALLOWED_TOOLS: ReadonlySet<string> = new Set<string>([
+  "host.exec",
+  "host.commander.exec",
+]);
+
+const FLEET_ACTIONS_EXEC_RE = /^fleet\.actions\.exec\.[a-z0-9_]+$/;
+const ALLOWED_FLEET_CAP_PREFIXES = ["fleet.", "host.", "pool.", "agent."] as const;
+
 export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = {
   // fleet:read (31)
   "fleet.enrollment.status": "fleet:read",
@@ -435,6 +443,7 @@ export function isForbiddenFleetTool(toolName: string): boolean {
   const normalized = normalizeToolName(toolName);
   if (!normalized) return true;
   if (FLEET_SECRETS_ALLOWED_TOOLS.has(normalized)) return false;
+  if (FLEET_EXEC_ALLOWED_TOOLS.has(normalized) || FLEET_ACTIONS_EXEC_RE.test(normalized)) return false;
   return FORBIDDEN_TOOL_PATTERNS.some((re) => re.test(normalized));
 }
 
@@ -498,7 +507,9 @@ export function fleetCapabilitiesFromToken(token: TokenRecord): string[] {
     if (typeof cap !== "string") continue;
     const trimmed = cap.trim();
     if (!trimmed || trimmed === "*" || trimmed === "ns:*") continue;
-    if (trimmed !== "fleet.*" && !trimmed.startsWith("fleet.")) continue;
+    if (!ALLOWED_FLEET_CAP_PREFIXES.some((prefix) => trimmed.startsWith(prefix) && trimmed.length > prefix.length)) {
+      continue;
+    }
     if (!seen.has(trimmed)) {
       seen.add(trimmed);
       out.push(trimmed);

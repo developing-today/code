@@ -184,7 +184,8 @@ export const UPSTREAM_REGISTRY: readonly UpstreamRegistryEntry[] = [
     prefix: "id.",
     kind: "native-adapter",
     scopes: ["id:nav:read", "id:read", "id:write"],
-    description: "ID nav and identity metadata (backed by encrypted Ed25519 vault).",
+    description:
+      "Full hosted ID graph read/write API, off-AMD id.nav navigation, per-client Ed25519 sign/verify vault, publications/catalog/replays, circles, and host-routed id.host.exec.",
   },
   {
     namespace: "pm",
@@ -320,6 +321,9 @@ export function scrubJsonSecrets(
 const CAPABILITY_NS_PATTERN = /^ns:[A-Za-z0-9_-]{1,64}$/;
 const NAMESPACE_CAPABILITY_PATTERNS: readonly RegExp[] = [
   /^fleet(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
+  /^host(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
+  /^pool(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
+  /^agent(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
   /^git(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
   /^atlas(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
   /^cf(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
@@ -328,7 +332,19 @@ const NAMESPACE_CAPABILITY_PATTERNS: readonly RegExp[] = [
   /^id(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
   /^pm(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
 ];
-const BARE_NAMESPACE_NAMES = new Set(["fleet", "git", "atlas", "cf", "turso", "launchpad", "id", "pm"]);
+const BARE_NAMESPACE_NAMES = new Set([
+  "fleet",
+  "host",
+  "pool",
+  "agent",
+  "git",
+  "atlas",
+  "cf",
+  "turso",
+  "launchpad",
+  "id",
+  "pm",
+]);
 
 export function isValidCanonicalCapability(cap: string): boolean {
   if (!cap || cap === "*" || cap === "ns:*" || cap.includes("..")) return false;

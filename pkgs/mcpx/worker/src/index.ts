@@ -137,6 +137,7 @@ import {
   type LaunchpadEnv,
 } from "./launchpad-mcp";
 import {
+  ID_HOST_EXEC_TOOL,
   ID_NAV_SCHEMA,
   ID_NAV_SCOPE,
   ID_NAV_TOOL,
@@ -925,13 +926,17 @@ export default {
               hasLaunchpad ? new Set([LAUNCHPAD_CATALOG_TOOL]) : undefined,
             )
           : [];
+        const idSkipNames = new Set<string>([ID_NAV_TOOL]);
+        if (!tokenScopes.has("hosts:exec")) {
+          idSkipNames.add(ID_HOST_EXEC_TOOL);
+        }
         const idApiSchemas = hasIdApi
           ? filterAdapterSchemas(
               ID_TOOL_DEFINITIONS,
               ID_TOOL_REQUIRED_SCOPES,
               tokenScopes,
               auth.token.capabilities,
-              hasIdNav ? new Set([ID_NAV_TOOL]) : undefined,
+              idSkipNames,
             )
           : [];
         const pmSchemas = hasPm
@@ -1534,16 +1539,52 @@ export class McpxBootstrapEntrypoint extends WorkerEntrypoint<Env> {
     return lookupDeviceCodeRecord(userCode, this.env);
   }
 
-  async approveDeviceCode(input: { user_code: unknown; approved_by: unknown; ttl_seconds?: unknown; scope?: unknown }) {
+  async approveDeviceCode(input: {
+    user_code: unknown;
+    approved_by: unknown;
+    ttl_seconds?: unknown;
+    scope?: unknown;
+    expected_capabilities?: unknown;
+    disallow_extra_capabilities?: unknown;
+    auto_pools?: unknown;
+  }) {
     if (typeof input?.user_code !== "string" || typeof input?.approved_by !== "string") {
+      return { ok: false as const, status: 400, error: "invalid_request" };
+    }
+    if (input.ttl_seconds !== undefined && typeof input.ttl_seconds !== "number") {
+      return { ok: false as const, status: 400, error: "invalid_request" };
+    }
+    if (input.scope !== undefined && typeof input.scope !== "string") {
+      return { ok: false as const, status: 400, error: "invalid_scope" };
+    }
+    if (
+      input.expected_capabilities !== undefined &&
+      (!Array.isArray(input.expected_capabilities) ||
+        !input.expected_capabilities.every((item) => typeof item === "string"))
+    ) {
+      return { ok: false as const, status: 400, error: "invalid_request" };
+    }
+    if (
+      input.disallow_extra_capabilities !== undefined &&
+      typeof input.disallow_extra_capabilities !== "boolean"
+    ) {
+      return { ok: false as const, status: 400, error: "invalid_request" };
+    }
+    if (
+      input.auto_pools !== undefined &&
+      (!Array.isArray(input.auto_pools) || !input.auto_pools.every((item) => typeof item === "string"))
+    ) {
       return { ok: false as const, status: 400, error: "invalid_request" };
     }
     return approveDeviceCodeRecord(
       {
         user_code: input.user_code,
         approved_by: input.approved_by,
-        ttl_seconds: typeof input.ttl_seconds === "number" ? input.ttl_seconds : undefined,
-        scope: typeof input.scope === "string" ? input.scope : undefined,
+        ttl_seconds: input.ttl_seconds,
+        scope: input.scope,
+        expected_capabilities: input.expected_capabilities as string[] | undefined,
+        disallow_extra_capabilities: input.disallow_extra_capabilities,
+        auto_pools: input.auto_pools as string[] | undefined,
       },
       this.env,
     );
