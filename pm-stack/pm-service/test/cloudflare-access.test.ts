@@ -711,7 +711,7 @@ describe("pm-service worker Access JWT integration", () => {
       oauthOpts,
     );
     expect(pageRes.status).toBe(200);
-    expect(await pageRes.text()).toContain("Private MCPX clients");
+    expect(await pageRes.text()).toContain("Every kind of MCPX client in one place");
 
     const listRes = await handlePmServiceFetch(
       new Request(`${ORIGIN}/api/mcpx/clients`, { headers: { "cf-access-jwt-assertion": jwt } }),
