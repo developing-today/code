@@ -221,6 +221,7 @@ export const FLEET_TOOLS_REQUIRING_REPO: ReadonlySet<string> = new Set<string>([
   "fleet.repo.checks.list",
   "fleet.repo.issues.comments.list",
   "fleet.repo.issues.graph",
+  "fleet.repo.labels.list",
   "fleet.queue.enqueue",
   "fleet.queue.claim",
   "fleet.test.dispatch",
