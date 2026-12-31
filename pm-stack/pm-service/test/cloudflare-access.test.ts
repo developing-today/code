@@ -93,7 +93,7 @@ class FakeTenancyDb implements D1DatabaseLike {
           return { success: true, results: [] as T[] };
         }
         if (sql.includes("FROM role_grant")) {
-          const [bindingId, _scope, accountId] = bound;
+          const [bindingId, _scope, _canonicalScope, accountId] = bound;
           if (bindingId === OWNER_BINDING && accountId === OWNER_ACCOUNT) {
             return { success: true, results: db.roles.map((role) => ({ role })) as T[] };
           }

@@ -599,3 +599,87 @@ test("dynamic OIDC grants: org wildcard, workflow, ref, read/write modes, and re
   assert.equal(await deleteDynamicOidcGrant(store, "devtoday-org-read"), true);
   assert.deepEqual(await loadDynamicOidcGrants(store), []);
 });
+
+test("OIDC MCP grant oracle: mode=mcp allows empty names with tools/scopes, derives scopes, and matches workflow claims", async () => {
+  const { deriveScopesFromTools, matchesDynamicOidcGrantForMcp, parseDynamicOidcGrant } = await import(
+    "../src/secrets-door.ts"
+  );
+  const grant = parseDynamicOidcGrant({
+    id: "devtoday-ci-mcp",
+    repo: "developing-today/*",
+    workflow: "ci.yml",
+    ref: "refs/heads/*",
+    events: ["push", "workflow_dispatch"],
+    mode: "mcp",
+    tools: ["fleet.repo.git.push", "fleet.repo.patch.apply", "cf.zones.list"],
+  });
+  assert.equal(grant.mode, "mcp");
+  assert.deepEqual(grant.names, []);
+  const derived = deriveScopesFromTools(grant.tools ?? []);
+  assert.equal(derived.includes("fleet:pr:write"), true);
+  assert.equal(derived.includes("cf:read"), true);
+
+  assert.equal(
+    matchesDynamicOidcGrantForMcp(grant, {
+      repository: "developing-today/code",
+      workflow_ref: "developing-today/code/.github/workflows/ci.yml@refs/heads/feat/x",
+      ref: "refs/heads/feat/x",
+      event_name: "push",
+    }),
+    true,
+  );
+  assert.equal(
+    matchesDynamicOidcGrantForMcp(grant, {
+      repository: "other-org/code",
+      workflow_ref: "other-org/code/.github/workflows/ci.yml@refs/heads/main",
+      ref: "refs/heads/main",
+      event_name: "push",
+    }),
+    false,
+  );
+  assert.throws(
+    () =>
+      parseDynamicOidcGrant({
+        id: "empty-mcp",
+        repo: "developing-today/code",
+        workflow: "ci.yml",
+        ref: "refs/heads/main",
+        events: ["push"],
+        mode: "mcp",
+      }),
+    /mcp grants require at least one tool or scope/,
+  );
+});
+
+test("canonical authz parity oracle: FLEET_SCOPES matches FLEET_CANONICAL_SCOPES and deriveScopesFromTools covers all 29 MCPX scopes", async () => {
+  const { FLEET_CANONICAL_SCOPES, MCPX_CANONICAL_SCOPES } = await import(
+    "../../../hosted-primitives/src/authz.ts"
+  );
+  const { FLEET_SCOPES } = await import("../src/mcp-tools.ts");
+  const { deriveScopesFromTools } = await import("../src/secrets-door.ts");
+
+  assert.deepEqual([...FLEET_SCOPES], [...FLEET_CANONICAL_SCOPES]);
+
+  const allDerived = new Set(deriveScopesFromTools(["*"]));
+  for (const scope of MCPX_CANONICAL_SCOPES) {
+    assert.equal(allDerived.has(scope), true, `deriveScopesFromTools(['*']) missing ${scope}`);
+  }
+  assert.equal(allDerived.size, MCPX_CANONICAL_SCOPES.length);
+
+  const fleetDerived = new Set(deriveScopesFromTools(["fleet.*"]));
+  assert.deepEqual(fleetDerived, new Set(FLEET_SCOPES));
+
+  // Regression checks for the 12 scopes previously omitted by deriveScopesFromTools.
+  assert.equal(deriveScopesFromTools(["fleet.queue.cancel"]).includes("fleet:queue:admin"), true);
+  assert.equal(deriveScopesFromTools(["fleet.secrets.list"]).includes("fleet:secrets:meta"), true);
+  assert.equal(deriveScopesFromTools(["fleet.bridge.send"]).includes("fleet:bridge"), true);
+  assert.equal(deriveScopesFromTools(["fleet.kv.pipeline"]).includes("fleet:kv"), true);
+  assert.equal(deriveScopesFromTools(["fleet.decisions.feed"]).includes("fleet:decisions"), true);
+  assert.equal(deriveScopesFromTools(["fleet.feed.get"]).includes("fleet:feed"), true);
+  assert.equal(deriveScopesFromTools(["fleet.repo.milestones.create"]).includes("fleet:github:admin"), true);
+  assert.equal(deriveScopesFromTools(["launchpad.catalog.search"]).includes("launchpad:catalog:read"), true);
+  assert.equal(deriveScopesFromTools(["launchpad.app.publish"]).includes("launchpad:write"), true);
+  assert.equal(deriveScopesFromTools(["id.nav"]).includes("id:nav:read"), true);
+  assert.equal(deriveScopesFromTools(["id.record.write"]).includes("id:write"), true);
+  assert.equal(deriveScopesFromTools(["atlas.admin.reindex"]).includes("atlas:admin"), true);
+});
