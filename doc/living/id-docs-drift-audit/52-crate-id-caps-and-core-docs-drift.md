@@ -1,9 +1,11 @@
 # ID Docs Drift Audit -- Slice 52: Crates `id-caps` and `id-core` Module Docs
 
-- **Snapshot commit**: `5fcf846e23eb504d43f5d20c0ae797739c33fb94`
-- **Generated (UTC)**: `2026-12-29T06:44:00Z`
+- **Snapshot commit**: `19fb77cc32ffff53e292d35e0d2389910a15a9d8` (initial snapshot `5fcf846e23eb504d43f5d20c0ae797739c33fb94`)
+- **Generated (UTC)**: `2026-12-31T18:38:00Z` (originally `2026-12-29T06:44:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
+
+> **Status update (`19fb77cc32`, 2026-12-31 UTC):** Re-audited statically against `19fb77cc32ffff53e292d35e0d2389910a15a9d8` (`compiled_by_producer: false`). Corrected prior `ca0b9e32f4` note on `CC-07`: `pkgs/id/crates/id-core/src/lib.rs:20-23` still lists only 9 primitives (`abuse` through `signed_envelope`) and omits `hash_profile` from the `id-caps` dependency list (`hash_profile` appears only in `## Module map`). All five drifts (`CC-01`, `CC-02`, `CC-03`, `CC-06`, `CC-07`) remain open; live tallies remain **4 holds | 5 drifted | 0 unverifiable**.
 
 ## Coverage Statement
 
@@ -28,10 +30,10 @@
 | `CC-07` | `pkgs/id/crates/id-core/src/lib.rs:20-23`         | `id-caps` depends on `id-core` for 9 listed leaf primitives (`abuse` through `signed_envelope`).                                                                                                  | `pkgs/id/crates/id-caps/src/pinned_deps.rs:31` also imports `id_core::hash_profile::ProfileDispatch` (10 `id_core::*` modules total).                                                                                                                                                                                                                                                                                                            | **drifted** | Add `hash_profile` to the `id-caps` dependency list in `id-core/src/lib.rs:20-23`.        |
 | `CC-08` | `pkgs/id/crates/id-core/src/lib.rs:59-61`         | Feature- and test-gated modules are `petname`, `screen_codec`, `world_presentation` (`world-state`), `qr` (`qr`), and `test_forgeries` (`any(test, feature = "test-utils")`).                     | `pkgs/id/crates/id-core/src/lib.rs:182-194` matches all 5 `#[cfg(...)] pub mod` gates verbatim.                                                                                                                                                                                                                                                                                                                                                  | **holds**   | None                                                                                      |
 | `CC-09` | `pkgs/id/crates/id-core/src/lib.rs:11-12,196-264` | Root exports `Refusal` (5 variants), `KEY_FILE`, `CLIENT_KEY_FILE`, `SERVE_LOCK`, `is_node_id`, and `src/bin/` helpers (`id-atlas-notes`, `id-graph-export`, `id-graph-sign-names`).              | `pkgs/id/crates/id-core/src/lib.rs:198-264` and `pkgs/id/crates/id-core/src/bin/` match verbatim.                                                                                                                                                                                                                                                                                                                                                | **holds**   | None                                                                                      |
+
 ## Current-main verification and living-spec pointers
 
-Verified at `ca0b9e32f4ec75919bbdecf3b97982027bc5e447` (2026-12-31 UTC; live tallies: **5** holds | **4** drifted | **0** unverifiable):
+Verified at `19fb77cc32ffff53e292d35e0d2389910a15a9d8` (2026-12-31 UTC; live tallies: **4** holds | **5** drifted | **0** unverifiable):
 
-- **`CC-07` resolved (`holds`)**: [`pkgs/id/crates/id-core/src/lib.rs`](../../../pkgs/id/crates/id-core/src/lib.rs) crate docs now include `hash_profile` in the `id-caps` dependency list.
-- **Remaining drifts**: `CC-01` ([`pkgs/id/crates/id-caps/Cargo.toml`](../../../pkgs/id/crates/id-caps/Cargo.toml) lines 10–12 still cite `json_unique only`), `CC-02`/`CC-03` ([`pkgs/id/crates/id-caps/src/lib.rs`](../../../pkgs/id/crates/id-caps/src/lib.rs) still omits `hash_profile` and 6 of 81 `pub mod` items), and `CC-06` (`id-core/src/lib.rs` still omits `diagnostic_envelope` and siblings from its `## Module map` across 122 `pub mod` items) remain open.
+- **Open drifts (`CC-01`, `CC-02`, `CC-03`, `CC-06`, `CC-07`)**: [`pkgs/id/crates/id-caps/Cargo.toml`](../../../pkgs/id/crates/id-caps/Cargo.toml) lines 10–12 still cite `json_unique only`; [`pkgs/id/crates/id-caps/src/lib.rs`](../../../pkgs/id/crates/id-caps/src/lib.rs) still omits `hash_profile` and 6 of 81 `pub mod` items; and [`pkgs/id/crates/id-core/src/lib.rs`](../../../pkgs/id/crates/id-core/src/lib.rs) still omits `hash_profile` from its `id-caps` dependency list (lines 20–23) and 11 of 122 `pub mod` items from `## Module map`.
 - **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).
