@@ -67,6 +67,10 @@ binding = "MCPX"
 service = "mcpx"
 entrypoint = "McpxBootstrapEntrypoint"
 
+[[services]]
+binding = "FLEET_HOSTED"
+service = "fleet-hosted"
+
 [vars]
 # The PM schema is per-tenant. Never authorize a second tenant merely
 # because it uses the same jurisdiction as a configured Worker binding.

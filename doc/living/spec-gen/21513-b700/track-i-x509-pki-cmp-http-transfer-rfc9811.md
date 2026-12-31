@@ -55,3 +55,8 @@ CAs MAY push four announcement `PKIBody` tags via HTTP `POST` to directory/repos
   - Do not allow HTTP-layer headers or status metadata to mutate CMP transaction state; CMP carries its own integrity/authentication, while HTTPS/TLS (RFC 9110 / RFC 8446) or IPsec (RFC 7296) is recommended to protect metadata confidentiality and authenticate the RA/CA before the first CMP message.
   - Do not rely on unauthenticated `201`/`202` announcement responses as authoritative delivery proofs.
 - **Mapping to `developing-today/code`**: Defines the exact HTTP/HTTPS endpoint routing (`/.well-known/cmp/p/<profile>/<op>`), `application/pkixcmp` content-type validation, and `200`/`201`/`202`/`4xx`/`5xx` body-forwarding rules for `fleet` and `id` PKI enrollment gateways.
+
+## 4. Related Living Specifications
+
+- [`fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) — Surface 3 (1 retired Jules entry, 0 orphaned repo files) and companion Surface 4 (95/96 scheduled workflows matched) statically audited at `7ac01f6bd25a` (`compiled_by_producer: false`).
+- [`patch-series-exchange.md`](../../patch-series-exchange.md) — Flat `r3` producer exchange contract.
