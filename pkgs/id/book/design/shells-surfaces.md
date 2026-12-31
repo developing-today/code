@@ -2,7 +2,7 @@
 
 This chapter is design. It describes the shell and client-surface system as designed in the programme's design archive: 43 records homed here in the survey of the archive for this book (tracking issue #13332; programme tracker #13240). A shell is a client program that speaks the shell contract to a world host, renders the host's frames, and sends the client's frames back. The design rule that runs through all 43 records is that shells differ in presentation and input, and do not differ in authority: every shell speaks the same contract, and no shell gets a private frame vocabulary. Where a behaviour in this chapter has not shipped, the text says so; the final section states what exists today.
 
-Related chapters: [Design: worlds and the guest runtime](worlds-runtime.md), [Design: capabilities and providers](capabilities-providers.md), [Shells: terminal, web, native and hardware](../concepts/shells.md).
+Related chapters: [Design: worlds and the guest runtime](worlds-runtime.md), [Design: capabilities and providers](capabilities-providers.md), [Shells: terminal, browser, native, hardware, TUI and Android](../concepts/shells.md).
 
 ## The shell contract is the centre of the design
 
