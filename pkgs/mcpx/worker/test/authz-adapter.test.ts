@@ -33,6 +33,11 @@ import { authorizeFleetToolCall } from "../src/fleet-mcp";
 import { handleGitHttpRequest, type GitHttpEnv } from "../src/git-http";
 import { handleOidcExchange } from "../src/oidc-exchange";
 import { sha256Hex, validateScopes, type TokenRecord } from "../src/oauth";
+import { dispatchOAuthAdapterCall, type Env } from "../src/index";
+import { LAUNCHPAD_TOOL_DEFINITIONS, LAUNCHPAD_TOOL_REQUIRED_SCOPES } from "../src/launchpad-mcp";
+import { ID_TOOL_DEFINITIONS, ID_TOOL_REQUIRED_SCOPES } from "../src/id-mcp";
+import { ATLAS_TOOL_DEFINITIONS, ATLAS_TOOL_REQUIRED_SCOPES } from "../src/atlas-mcp";
+import { GIT_REPLICA_TOOL_DEFINITIONS, GIT_REPLICA_TOOL_REQUIRED_SCOPES } from "../src/git-replica-mcp";
 
 function makeToken(overrides: Partial<TokenRecord> = {}): TokenRecord {
   const now = Math.floor(Date.now() / 1000);
@@ -367,4 +372,111 @@ describe("MCPX unified AuthZ adapter (authz-adapter.ts)", () => {
     );
     expect(validRes.status).toBe(200);
   });
+
+  it("oracle: dispatchOAuthAdapterCall does not inject repo/ref/workflow/actor into strict-schema adapters while preserving frozen ctx.oidcClaims", async () => {
+    const oidcClaims = {
+      iss: "https://token.actions.githubusercontent.com",
+      repository: "developing-today/code",
+      ref: "refs/heads/feat/oidc",
+      head_ref: "feat/oidc",
+      workflow: "CI",
+      actor: "github-actions[bot]",
+      run_id: "9001",
+      custom_claim: "preserved",
+    };
+    const oidcToken = makeToken({
+      client_id: "gha-oidc:developing-today/code",
+      scope: "launchpad:catalog:read launchpad:read id:nav:read id:read atlas:read atlas:admin git:replica:read",
+      capabilities: [],
+      enrollment_method: "gha-oidc",
+      oidc_issuer: "https://token.actions.githubusercontent.com",
+      oidc_claims: oidcClaims,
+    });
+    const env = {} as Env;
+    const scrub = (s: string) => s;
+    const atlasTool =
+      ATLAS_TOOL_DEFINITIONS.find((d) => Object.keys((d.inputSchema["properties"] as object) ?? {}).length === 0)
+        ?.name ?? ATLAS_TOOL_DEFINITIONS[0]!.name;
+
+    const strictCases = [
+      {
+        ns: "launchpad",
+        tool: LAUNCHPAD_TOOL_DEFINITIONS[0]!.name,
+        requiredScopes: LAUNCHPAD_TOOL_REQUIRED_SCOPES,
+        defs: LAUNCHPAD_TOOL_DEFINITIONS,
+        scope: LAUNCHPAD_TOOL_REQUIRED_SCOPES[LAUNCHPAD_TOOL_DEFINITIONS[0]!.name]!,
+      },
+      {
+        ns: "id",
+        tool: ID_TOOL_DEFINITIONS[0]!.name,
+        requiredScopes: ID_TOOL_REQUIRED_SCOPES,
+        defs: ID_TOOL_DEFINITIONS,
+        scope: ID_TOOL_REQUIRED_SCOPES[ID_TOOL_DEFINITIONS[0]!.name]!,
+      },
+      {
+        ns: "atlas",
+        tool: atlasTool,
+        requiredScopes: ATLAS_TOOL_REQUIRED_SCOPES,
+        defs: ATLAS_TOOL_DEFINITIONS,
+        scope: ATLAS_TOOL_REQUIRED_SCOPES[atlasTool]!,
+      },
+    ];
+
+    for (const c of strictCases) {
+      let seenArgs: Record<string, unknown> | undefined;
+      let seenClaims: Record<string, unknown> | undefined;
+      const outcome = await dispatchOAuthAdapterCall(
+        { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: c.tool, arguments: {} } },
+        c.tool,
+        c.requiredScopes,
+        async (_name, args, _env, ctx) => {
+          seenArgs = args;
+          seenClaims = ctx.oidcClaims;
+          return { ok: true, data: { ok: true } };
+        },
+        env,
+        new Set([c.scope]),
+        [],
+        oidcToken.client_id,
+        true,
+        scrub,
+        c.ns,
+        oidcToken,
+        c.defs,
+      );
+      expect(outcome.status, `${c.ns}:${c.tool}`).toBe(200);
+      expect(seenArgs).toEqual({});
+      expect(seenClaims?.["run_id"]).toBe("9001");
+      expect(seenClaims?.["custom_claim"]).toBe("preserved");
+      expect(Object.isFrozen(seenClaims)).toBe(true);
+    }
+
+    // Adapter tool that declares `repo` in inputSchema.properties DOES receive `repo` defaulted (and NOT ref/workflow/actor)
+    let replicaArgs: Record<string, unknown> | undefined;
+    let replicaClaims: Record<string, unknown> | undefined;
+    const replicaOutcome = await dispatchOAuthAdapterCall(
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "git.replica.status", arguments: {} } },
+      "git.replica.status",
+      GIT_REPLICA_TOOL_REQUIRED_SCOPES,
+      async (_name, args, _env, ctx) => {
+        replicaArgs = args;
+        replicaClaims = ctx.oidcClaims;
+        return { ok: true, data: { ok: true } };
+      },
+      env,
+      new Set(["git:replica:read"]),
+      [],
+      oidcToken.client_id,
+      true,
+      scrub,
+      "git.replica",
+      oidcToken,
+      GIT_REPLICA_TOOL_DEFINITIONS,
+    );
+    expect(replicaOutcome.status).toBe(200);
+    expect(replicaArgs).toEqual({ repo: "developing-today/code" });
+    expect(replicaClaims?.["run_id"]).toBe("9001");
+    expect(Object.isFrozen(replicaClaims)).toBe(true);
+  });
 });
+

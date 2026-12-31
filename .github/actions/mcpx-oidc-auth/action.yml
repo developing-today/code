@@ -34,6 +34,24 @@ outputs:
   git-url:
     description: Git Smart HTTP remote URL for the current repository.
     value: ${{ steps.exchange.outputs.git-url }}
+  repository:
+    description: Verified repository claim from the OIDC exchange response.
+    value: ${{ steps.exchange.outputs.repository }}
+  ref:
+    description: Verified ref/head_ref claim from the OIDC exchange response.
+    value: ${{ steps.exchange.outputs.ref }}
+  workflow:
+    description: Verified workflow claim from the OIDC exchange response.
+    value: ${{ steps.exchange.outputs.workflow }}
+  actor:
+    description: Verified actor claim from the OIDC exchange response.
+    value: ${{ steps.exchange.outputs.actor }}
+  run-id:
+    description: Verified run_id claim from the OIDC exchange response.
+    value: ${{ steps.exchange.outputs.run-id }}
+  sha:
+    description: Verified sha claim from the OIDC exchange response.
+    value: ${{ steps.exchange.outputs.sha }}
 runs:
   using: composite
   steps:
@@ -95,12 +113,24 @@ runs:
         SCOPE="$(jq -r '.scope // ""' "${TMP_RESP}")"
         MCP_URL="$(jq -r '.mcp_url // ""' "${TMP_RESP}")"
         GIT_URL="$(jq -r '.git_url // ""' "${TMP_RESP}")"
+        CLAIM_REPO="$(jq -r '.repository // .oidc_claims.repository // ""' "${TMP_RESP}")"
+        CLAIM_REF="$(jq -r '.ref // .oidc_claims.head_ref // .oidc_claims.ref // ""' "${TMP_RESP}")"
+        CLAIM_WORKFLOW="$(jq -r '.workflow // .oidc_claims.workflow // .oidc_claims.workflow_ref // ""' "${TMP_RESP}")"
+        CLAIM_ACTOR="$(jq -r '.actor // .oidc_claims.actor // ""' "${TMP_RESP}")"
+        CLAIM_RUN_ID="$(jq -r '.run_id // .oidc_claims.run_id // ""' "${TMP_RESP}")"
+        CLAIM_SHA="$(jq -r '.sha // .oidc_claims.sha // ""' "${TMP_RESP}")"
 
         {
           echo "token=${TOKEN}"
           echo "scope=${SCOPE}"
           echo "mcp-url=${MCP_URL}"
           echo "git-url=${GIT_URL}"
+          echo "repository=${CLAIM_REPO}"
+          echo "ref=${CLAIM_REF}"
+          echo "workflow=${CLAIM_WORKFLOW}"
+          echo "actor=${CLAIM_ACTOR}"
+          echo "run-id=${CLAIM_RUN_ID}"
+          echo "sha=${CLAIM_SHA}"
         } >> "${GITHUB_OUTPUT}"
 
         if [ "${INPUT_EXPORT_ENV}" = "true" ]; then

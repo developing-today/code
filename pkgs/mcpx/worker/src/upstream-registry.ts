@@ -5,7 +5,9 @@ import {
   MCPX_CANONICAL_SCOPES,
   isTenantScope,
   isWildcardTenantScope,
+  type AuthMethod,
   type McpxCanonicalScope,
+  type OidcClaims,
 } from "../../../hosted-primitives/src/authz";
 
 export const ALL_CANONICAL_SCOPES = MCPX_CANONICAL_SCOPES;
@@ -50,6 +52,9 @@ export interface AdapterCallContext {
   clientId: string;
   ownerVerified: boolean;
   grantedScopes: ReadonlySet<string>;
+  authMethod?: AuthMethod;
+  issuer?: string;
+  oidcClaims?: OidcClaims;
 }
 
 export type AdapterCallResult =
