@@ -192,5 +192,158 @@ class RehostPublishTests(unittest.TestCase):
         self.assertNotIn(os.path.basename(first["pack"]), packs)
 
 
+class RehostPublishAllDailyGuardTests(unittest.TestCase):
+    def test_should_preserve_live_sync_truth_table(self):
+        # Oracle: daily github-hosted-daily preserves github-hosted-sync when
+        # age < 24h OR head == local_head, and republishes when absent, daily,
+        # or >24h old AND behind local_head.
+        from datetime import datetime, timedelta, timezone
+        import rehost_publish_all
+
+        now = datetime(2026, 12, 31, 12, 0, 0, tzinfo=timezone.utc)
+        fresh_ts = (now - timedelta(hours=2)).isoformat().replace("+00:00", "Z")
+        stale_ts = (now - timedelta(hours=30)).isoformat().replace("+00:00", "Z")
+
+        # Fresh live sync, even if local_head advanced -> preserve
+        self.assertTrue(
+            rehost_publish_all.should_preserve_live_sync(
+                {
+                    "source_provenance": "github-hosted-sync",
+                    "head": "a" * 40,
+                    "generated_at": fresh_ts,
+                },
+                "b" * 40,
+                now_dt=now,
+            )
+        )
+        # Quiet repo: >24h old live sync, but HEAD unchanged -> preserve (never wipe pull_refs!)
+        self.assertTrue(
+            rehost_publish_all.should_preserve_live_sync(
+                {
+                    "source_provenance": "github-hosted-sync",
+                    "head": "a" * 40,
+                    "generated_at": stale_ts,
+                },
+                "a" * 40,
+                now_dt=now,
+            )
+        )
+        # Stale >24h live sync AND behind local_head -> republish via daily safety net
+        self.assertFalse(
+            rehost_publish_all.should_preserve_live_sync(
+                {
+                    "source_provenance": "github-hosted-sync",
+                    "head": "a" * 40,
+                    "generated_at": stale_ts,
+                },
+                "b" * 40,
+                now_dt=now,
+            )
+        )
+        # Previous generation was github-hosted-daily -> republish
+        self.assertFalse(
+            rehost_publish_all.should_preserve_live_sync(
+                {
+                    "source_provenance": "github-hosted-daily",
+                    "head": "a" * 40,
+                    "generated_at": fresh_ts,
+                },
+                "a" * 40,
+                now_dt=now,
+            )
+        )
+        # Unpublished (None) -> publish
+        self.assertFalse(
+            rehost_publish_all.should_preserve_live_sync(None, "a" * 40, now_dt=now)
+        )
+
+    def test_run_all_preserves_live_sync_and_writes_marker_unless_forced(self):
+        # Oracle: run_all skips publish_repo for repos with fresh github-hosted-sync,
+        # writes rehost-preserved-sync.json, and overwrites when --force-overwrite-live-sync is set.
+        from datetime import datetime, timezone
+        import rehost_publish_all
+
+        with tempfile.TemporaryDirectory() as root:
+            plan = [{"repo": r} for r in rehost_publish_all.FLEET_REPOS]
+            with open(os.path.join(root, "plan.json"), "w", encoding="utf-8") as fh:
+                json.dump(plan, fh)
+            now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            live_sync_doc = {
+                "source_provenance": "github-hosted-sync",
+                "generation_id": "20261231T100000Z-11111111-0009",
+                "head": "1" * 40,
+                "head_ref": "refs/heads/main",
+                "generated_at": now_iso,
+                "pull_refs_count": 12,
+                "incremental": True,
+            }
+            published = []
+
+            def fake_prev(_bucket, prefix, _staging):
+                if prefix == "developing-today/code":
+                    return live_sync_doc
+                return None
+
+            def fake_pub(repo, _root, _bucket):
+                published.append(repo)
+                return {"head": "2" * 40}
+
+            with (
+                patch.object(rehost_publish, "_read_previous_doc", side_effect=fake_prev),
+                patch.object(rehost_publish_all, "_read_local_head", return_value="1" * 40),
+                patch.object(rehost_publish, "publish_repo", side_effect=fake_pub),
+            ):
+                rc = rehost_publish_all.run_all(root, "fleet-git-rehost")
+            self.assertEqual(rc, 0)
+            self.assertNotIn("developing-today/code", published)
+            self.assertEqual(len(published), len(rehost_publish_all.FLEET_REPOS) - 1)
+            marker = os.path.join(root, rehost_publish_all.PRESERVED_SYNC_FILENAME)
+            self.assertTrue(os.path.isfile(marker))
+            with open(marker, encoding="utf-8") as fh:
+                preserved = json.load(fh)
+            self.assertEqual(
+                preserved["developing-today/code"]["generation_id"],
+                "20261231T100000Z-11111111-0009",
+            )
+
+            # With --force-overwrite-live-sync: all 4 repos publish and marker is removed.
+            published.clear()
+            with (
+                patch.object(rehost_publish, "_read_previous_doc", side_effect=fake_prev),
+                patch.object(rehost_publish_all, "_read_local_head", return_value="1" * 40),
+                patch.object(rehost_publish, "publish_repo", side_effect=fake_pub),
+            ):
+                rc_forced = rehost_publish_all.main(
+                    ["--root", root, "--bucket", "fleet-git-rehost", "--force-overwrite-live-sync"]
+                )
+            self.assertEqual(rc_forced, 0)
+            self.assertEqual(published, list(rehost_publish_all.FLEET_REPOS))
+            self.assertFalse(os.path.exists(marker))
+
+    def test_rehost_publish_all_strict_cli_rejects_unknown_flag(self):
+        # Oracle (#3352): unknown CLI flags exit 2 before reading plan.
+        import rehost_publish_all
+
+        with redirect_stderr(StringIO()):
+            self.assertEqual(rehost_publish_all.main(["--bogus-flag"]), 2)
+
+    def test_rehost_publish_all_strict_cli_rejects_invalid_bucket_before_side_effects(self):
+        # Oracle (#3352 / Reviewer B3): invalid --bucket exits 2 naming --bucket
+        # BEFORE reading plan.json or calling rclone.
+        import rehost_publish_all
+
+        for bad_bucket in ("../evil", "", "bad/bucket", "bad bucket"):
+            with self.subTest(bad_bucket=bad_bucket):
+                err = StringIO()
+                with (
+                    patch.object(rehost_publish_all, "run_all") as mock_run_all,
+                    redirect_stderr(err),
+                ):
+                    rc = rehost_publish_all.main(["--bucket", bad_bucket])
+                self.assertEqual(rc, 2)
+                self.assertIn("--bucket", err.getvalue())
+                mock_run_all.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

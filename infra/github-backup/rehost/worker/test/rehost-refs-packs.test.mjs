@@ -19,6 +19,7 @@ import worker from "../src/index.js";
 import {
   buildAdvertisement,
   classifyRef,
+  collectMatchedDeltaBases,
   computePackBytes,
   eligibleRefs,
   isSafeGenerationId,
@@ -891,3 +892,312 @@ test("buildAdvertisement suppresses HEAD and symref=HEAD when head_ref is inelig
     assert.equal(adv.includes(OID_PR_SAME), true, `${tc.label}: eligible other ref missing`);
   }
 });
+
+test("uploadPack zero-copy streaming supports FixedLengthStream, ctx.waitUntil, TransformStream fallback, and early cancel", async () => {
+  // Oracle: uploadPack pipes multi-chunk pack bodies with exact prefix + pack bytes
+  // (using FixedLengthStream when available + pack.size is finite, registering pump
+  // with ctx.waitUntil, and cancelling pack.body cleanly on early consumer abort).
+  const chunk1 = new TextEncoder().encode("PACK-CHUNK-1-");
+  const chunk2 = new TextEncoder().encode("PACK-CHUNK-2-END");
+  const totalPackLen = chunk1.byteLength + chunk2.byteLength;
+  const expectedPrefix = pktLine("NAK\n");
+
+  const doc = {
+    version: 1,
+    repo: REPO,
+    head_ref: "refs/heads/main",
+    head: OID_MAIN,
+    pack: "packs/base.pack",
+    refs: [{ name: "refs/heads/main", oid: OID_MAIN, peeled: null }],
+  };
+
+  function makeChunkedR2(onCancel = null) {
+    return {
+      async get(key) {
+        if (key === `${REPO}/refs.json`) return { async json() { return doc; } };
+        if (key === `${REPO}/packs/base.pack`) {
+          return {
+            size: totalPackLen,
+            body: new ReadableStream({
+              start(controller) {
+                controller.enqueue(chunk1);
+                controller.enqueue(chunk2);
+                controller.close();
+              },
+              cancel(reason) {
+                if (onCancel) onCancel(reason);
+              },
+            }),
+          };
+        }
+        return null;
+      },
+    };
+  }
+
+  // 1. TransformStream fallback (default Node 22 environment without FixedLengthStream)
+  const waitUntilPromises = [];
+  const resFallback = await worker.fetch(
+    new Request(`https://git.security.cab/${REPO}/git-upload-pack`, {
+      method: "POST",
+      body: makeUploadPackBody([OID_MAIN]),
+    }),
+    { REHOST: makeChunkedR2() },
+    { waitUntil(p) { waitUntilPromises.push(p); } },
+  );
+  assert.equal(resFallback.status, 200);
+  assert.equal(
+    resFallback.headers.get("content-length"),
+    String(expectedPrefix.length + totalPackLen),
+  );
+  assert.equal(await resFallback.text(), `${expectedPrefix}PACK-CHUNK-1-PACK-CHUNK-2-END`);
+  assert.equal(waitUntilPromises.length, 1);
+  await waitUntilPromises[0];
+
+  // 2. Simulated Cloudflare Workers FixedLengthStream
+  const flsLengths = [];
+  const prevFls = globalThis.FixedLengthStream;
+  globalThis.FixedLengthStream = class FakeFixedLengthStream extends TransformStream {
+    constructor(expectedLen) {
+      super();
+      flsLengths.push(expectedLen);
+    }
+  };
+  try {
+    const flsWaitUntil = [];
+    const resFls = await worker.fetch(
+      new Request(`https://git.security.cab/${REPO}/git-upload-pack`, {
+        method: "POST",
+        body: makeUploadPackBody([OID_MAIN]),
+      }),
+      { REHOST: makeChunkedR2() },
+      { waitUntil(p) { flsWaitUntil.push(p); } },
+    );
+    assert.equal(resFls.status, 200);
+    assert.equal(await resFls.text(), `${expectedPrefix}PACK-CHUNK-1-PACK-CHUNK-2-END`);
+    assert.deepEqual(flsLengths, [expectedPrefix.length + totalPackLen]);
+    assert.equal(flsWaitUntil.length, 1);
+    await flsWaitUntil[0];
+  } finally {
+    if (prevFls === undefined) delete globalThis.FixedLengthStream;
+    else globalThis.FixedLengthStream = prevFls;
+  }
+
+  // 3. Early consumer cancellation (like bounded 20-byte header probe) cancels pack.body cleanly
+  let cancelled = false;
+  const cancelWaitUntil = [];
+  const slowR2 = {
+    async get(key) {
+      if (key === `${REPO}/refs.json`) return { async json() { return doc; } };
+      return {
+        size: 1024 * 1024,
+        body: new ReadableStream({
+          pull(controller) {
+            controller.enqueue(new Uint8Array(64));
+          },
+          cancel() {
+            cancelled = true;
+          },
+        }),
+      };
+    },
+  };
+  const resCancel = await worker.fetch(
+    new Request(`https://git.security.cab/${REPO}/git-upload-pack`, {
+      method: "POST",
+      body: makeUploadPackBody([OID_MAIN]),
+    }),
+    { REHOST: slowR2 },
+    { waitUntil(p) { cancelWaitUntil.push(p); } },
+  );
+  const reader = resCancel.body.getReader();
+  const first = await reader.read();
+  assert.equal(first.done, false);
+  await reader.cancel();
+  await cancelWaitUntil[0];
+  assert.equal(cancelled, true);
+});
+
+test("real Git stateless-RPC v0 multi-POST fetch (>16 commits) negotiates delta via multi_ack_detailed", { timeout: 30_000 }, async (t) => {
+  // Oracle: a real Git client with 24 local commits (> INITIAL_FLUSH=16) sends
+  // multiple POSTs where POST #1 has done=false; the Worker must reply with
+  // ACK <base> common/ready + NAK (no premature PACK!) so POST #2 selects the
+  // delta pack and `git fetch` succeeds with exact HEAD parity.
+  const root = mkdtempSync(join(tmpdir(), "rehost-multipost-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const source = join(root, "source");
+  mkdirSync(source);
+  const gitClient = promisify(execFile);
+  const runGitClient = async (...args) => {
+    const { stdout } = await gitClient("git", args, { encoding: "utf8", timeout: 15_000 });
+    return stdout.trim();
+  };
+  const git = (...args) => execFileSync("git", ["-C", source, ...args], { encoding: "utf8" }).trim();
+  git("init", "-b", "main");
+  git("config", "user.name", "rehost-test");
+  git("config", "user.email", "rehost-test@example.invalid");
+  for (let i = 1; i <= 24; i += 1) {
+    writeFileSync(join(source, "n.txt"), `commit ${i}\n`);
+    git("add", "n.txt");
+    git("commit", "-m", `c${i}`);
+  }
+  const baseOid = git("rev-parse", "HEAD");
+  const client = join(root, "client");
+  execFileSync("git", ["clone", "--quiet", `file://${source}`, client], { encoding: "utf8" });
+
+  writeFileSync(join(source, "n.txt"), "commit 25\n");
+  git("commit", "-am", "c25");
+  const head = git("rev-parse", "HEAD");
+
+  const fullPack = execFileSync("git", ["-C", source, "pack-objects", "--revs", "--delta-base-offset", "--stdout"], {
+    input: `${head}\n`,
+  });
+  const deltaPack = execFileSync("git", ["-C", source, "pack-objects", "--revs", "--delta-base-offset", "--stdout"], {
+    input: `${head}\n^${baseOid}\n`,
+  });
+  const doc = {
+    version: 1,
+    repo: REPO,
+    generation_id: "gen-20261231-25",
+    head_ref: "refs/heads/main",
+    head,
+    pack: "packs/full.pack",
+    packs: [
+      { key: "packs/full.pack", kind: "full", bytes: fullPack.length, covers_oids: [head] },
+      { key: "packs/delta.pack", kind: "delta", bytes: deltaPack.length, base_oids: [baseOid], covers_oids: [head] },
+    ],
+    refs: [{ name: "refs/heads/main", oid: head, peeled: null }],
+  };
+  const requestedPacks = [];
+  let postCount = 0;
+  const r2 = {
+    async get(key) {
+      if (key === `${REPO}/refs.json`) return { async json() { return doc; } };
+      const packKey = key.slice(`${REPO}/`.length);
+      requestedPacks.push(packKey);
+      const bytes = packKey === "packs/delta.pack" ? deltaPack : packKey === "packs/full.pack" ? fullPack : null;
+      return bytes
+        ? {
+            size: bytes.length,
+            body: new ReadableStream({ start(c) { c.enqueue(bytes); c.close(); } }),
+          }
+        : null;
+    },
+  };
+
+  const server = createServer(async (req, res) => {
+    try {
+      const chunks = [];
+      for await (const ch of req) chunks.push(ch);
+      if (req.method === "POST" && req.url.endsWith("/git-upload-pack")) postCount += 1;
+      const request = new Request(`http://127.0.0.1:${server.address().port}${req.url}`, {
+        method: req.method,
+        headers: req.headers,
+        ...(chunks.length ? { body: Buffer.concat(chunks), duplex: "half" } : {}),
+      });
+      const response = await worker.fetch(request, { REHOST: r2 });
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      res.end(Buffer.from(await response.arrayBuffer()));
+    } catch (error) {
+      res.writeHead(500, { "content-type": "text/plain" });
+      res.end(String(error));
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => {
+    server.close(resolve);
+    server.closeAllConnections();
+  }));
+  const remote = `http://127.0.0.1:${server.address().port}/${REPO}`;
+
+  await runGitClient("-C", client, "fetch", remote, "refs/heads/main:refs/remotes/rehost/main");
+  assert.equal(await runGitClient("-C", client, "rev-parse", "refs/remotes/rehost/main"), head);
+  assert.ok(postCount >= 2, `expected multi-POST negotiation (>16 commits), got ${postCount}`);
+  assert.deepEqual(requestedPacks, ["packs/delta.pack"]);
+});
+
+test("knownOids excludes ineligible non-tombstoned HEAD, collectMatchedDeltaBases ignores unsafe pack keys, and index.js requires safe integer pack.size", async () => {
+  // Oracle (Challenger Minor #1 + Reviewer Rec #2 & #3):
+  // 1. When head_ref is marked visibility="private" / eligible=false WITHOUT a tombstone,
+  //    BOTH buildAdvertisement() and knownOids() MUST exclude doc.head.
+  // 2. collectMatchedDeltaBases() MUST ignore delta packs with unsafe keys (e.g. ../evil.pack).
+  // 3. uploadPack() MUST reject non-safe-integer pack.size (e.g. 12.5 or MAX_SAFE_INTEGER+2)
+  //    when deciding whether to use FixedLengthStream / content-length.
+  const privateHeadOid = "f".repeat(40);
+  const publicOtherOid = "e".repeat(40);
+  const ineligibleHeadDoc = {
+    version: 1,
+    repo: REPO,
+    head_ref: "refs/heads/main",
+    head: privateHeadOid,
+    pack: "packs/base.pack",
+    refs: [
+      { name: "refs/heads/main", oid: privateHeadOid, peeled: null, visibility: "private", eligible: false },
+      { name: "refs/heads/public", oid: publicOtherOid, peeled: null, visibility: "public", eligible: true },
+    ],
+  };
+  const adv = buildAdvertisement(ineligibleHeadDoc);
+  assert.equal(adv.includes(privateHeadOid), false);
+  const known = knownOids(ineligibleHeadDoc);
+  assert.equal(known.has(privateHeadOid), false);
+  assert.equal(known.has(publicOtherOid), true);
+
+  const unsafePackDoc = {
+    packs: [
+      { key: "../escape.pack", kind: "delta", base_oids: [OID_TAG], covers_oids: [OID_MAIN] },
+      { key: "packs/safe-delta.pack", kind: "delta", base_oids: [publicOtherOid], covers_oids: [OID_MAIN] },
+    ],
+  };
+  assert.deepEqual(
+    collectMatchedDeltaBases(unsafePackDoc, [OID_TAG, publicOtherOid]),
+    [publicOtherOid],
+  );
+
+  // Non-integer pack.size must NOT set content-length or invoke FixedLengthStream.
+  const flsCalled = [];
+  const prevFls = globalThis.FixedLengthStream;
+  globalThis.FixedLengthStream = class FakeFixedLengthStream extends TransformStream {
+    constructor(n) {
+      super();
+      flsCalled.push(n);
+    }
+  };
+  try {
+    const chunk = new TextEncoder().encode("PACKDATA");
+    const doc = {
+      version: 1,
+      repo: REPO,
+      head_ref: "refs/heads/main",
+      head: OID_MAIN,
+      pack: "packs/base.pack",
+      refs: [{ name: "refs/heads/main", oid: OID_MAIN, peeled: null }],
+    };
+    for (const badSize of [12.5, Number.MAX_SAFE_INTEGER + 2, -1]) {
+      const r2 = {
+        async get(key) {
+          if (key === `${REPO}/refs.json`) return { async json() { return doc; } };
+          return {
+            size: badSize,
+            body: new ReadableStream({ start(c) { c.enqueue(chunk); c.close(); } }),
+          };
+        },
+      };
+      const res = await worker.fetch(
+        new Request(`https://git.security.cab/${REPO}/git-upload-pack`, {
+          method: "POST",
+          body: makeUploadPackBody([OID_MAIN]),
+        }),
+        { REHOST: r2 },
+      );
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("content-length"), null);
+      assert.equal(await res.text(), `${pktLine("NAK\n")}PACKDATA`);
+    }
+    assert.deepEqual(flsCalled, []);
+  } finally {
+    if (prevFls === undefined) delete globalThis.FixedLengthStream;
+    else globalThis.FixedLengthStream = prevFls;
+  }
+});
+
+
