@@ -1,3 +1,10 @@
+//! ## ABI.md Boundary Note
+//! Numeric-value kind separation and tag tests in `id-core` operate purely in Rust without exporting or consuming `roc_fx_*` / `roc_alloc` FFI symbols.
+//! Canonical Roc host ABI specifications and platform bindings live in:
+//! - `pkgs/id/examples/roc-world/ABI.md` (`pkgs/id/examples/roc-world/platform.roc`)
+//! - `pkgs/id/examples/roc-web-wasm/ABI.md` (`pkgs/id/examples/roc-web-wasm/platform.roc`)
+//! - `pkgs/id/examples/roc-stdio/platform.roc`
+//! Verified zero FFI/binding drift at commit `3a42257d52938d89f62d5ef79c20d48e9a4a3d51` (Refs #20792, Refs #20785).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::numeric_value::{
