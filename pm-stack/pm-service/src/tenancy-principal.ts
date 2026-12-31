@@ -6,7 +6,7 @@ import {
 import { ROLES, type Role } from "./front-door.ts";
 import type { D1DatabaseLike } from "./tenant-store/d1.ts";
 
-export type IdentityDoor = "github" | "google" | "microsoft" | "devtoday";
+export type IdentityDoor = "github" | "google" | "microsoft" | "devtoday" | "cf-access";
 
 export interface LivePrincipalResolvers {
   resolveAccountId(providerSub: string): Promise<string | null>;

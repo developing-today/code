@@ -137,6 +137,10 @@ export interface TokenRecord {
   expires_at: number;
   revoked_at?: number;
   token_ttl_s?: number;
+  /** Full verified OIDC JWT claims (immutable, never caller-supplied). */
+  oidc_claims?: Readonly<Record<string, unknown>>;
+  /** Verified OIDC issuer URL (e.g. https://token.actions.githubusercontent.com). */
+  oidc_issuer?: string;
   // Legacy pre-M4 field compatibility.
   exp?: number;
 }

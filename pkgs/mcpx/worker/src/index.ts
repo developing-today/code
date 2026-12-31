@@ -32,6 +32,7 @@
 // proxy/filter layer; every other query parameter passes through.
 
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { applyOidcArgDefaults, sanitizeAndInjectOidcClaims } from "../../../hosted-primitives/src/authz";
 import {
   authenticateAccessToken,
   authorizationServerMetadata,
@@ -412,10 +413,24 @@ async function dispatchOAuthAdapterCall(
       message: makeRpcError(msg.id, JSONRPC_FORBIDDEN_CODE, `${nsLabel} access not granted`, "forbidden_capability", 403),
     };
   }
+  const sanitized = sanitizeAndInjectOidcClaims(argsObj, principal.verifiedClaims);
+  if (!sanitized.ok) {
+    return {
+      status: 403,
+      extraHeaders: { "cache-control": "no-store" },
+      message: makeRpcError(msg.id, JSONRPC_FORBIDDEN_CODE, sanitized.message, sanitized.error, 403),
+    };
+  }
+  const effectiveArgs = applyOidcArgDefaults(sanitized.args, sanitized.oidcClaims, [
+    "repo",
+    "ref",
+    "workflow",
+    "actor",
+  ]);
   const decision = evaluateMcpxAuthz(principal, {
     requiredScope: reqScope,
     capability: toolName,
-    tenant: extractTenantFromArgs(argsObj),
+    tenant: extractTenantFromArgs(effectiveArgs),
   });
   if (!decision.allowed) {
     const errCode = decision.reason.startsWith("missing_scope:") ? "insufficient_scope" : "forbidden_capability";
@@ -425,10 +440,13 @@ async function dispatchOAuthAdapterCall(
       message: makeRpcError(msg.id, JSONRPC_FORBIDDEN_CODE, `${nsLabel} access not granted`, errCode, 403),
     };
   }
-  const result = await handler(toolName, argsObj, env, {
+  const result = await handler(toolName, effectiveArgs, env, {
     clientId,
     ownerVerified: principal.ownerVerified,
     grantedScopes: principal.scopes,
+    authMethod: principal.authMethod,
+    issuer: principal.issuer,
+    oidcClaims: sanitized.oidcClaims,
   });
   if (!result.ok) {
     const rpcCode =

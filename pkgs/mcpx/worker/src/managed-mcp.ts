@@ -619,6 +619,9 @@ export async function handleManagedMcp(
             clientId: principal.principalId,
             ownerVerified: principal.ownerVerified,
             grantedScopes: principal.scopes,
+            authMethod: principal.authMethod,
+            issuer: principal.issuer,
+            oidcClaims: principal.verifiedClaims,
           });
           if (!result.ok) {
             const code = result.status === 403 ? -32004 : result.status === 400 ? -32602 : -32000;
