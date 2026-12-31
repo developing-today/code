@@ -99,7 +99,7 @@ Grounding for this chapter is the archive itself. The 408 records exist as files
 | 229 | `2026-11-08T23-17-06Z_design_id_setup_ceremony`                                   | 2026-11-08 | Native ID creation & setup ceremony — decision record                                                  |
 | 283 | `2026-11-09T07-20-00Z_design_atlas_id_publication`                                | 2026-11-09 | Atlas → ID-graph publication format: corpus objects + provenance/lineage relations as ID-graph objects |
 | 284 | `2026-11-09_audit_3068-phase3-closing.md`                                         | 2026-11-09 | Phase 3 closing audit — parsed-shape contract (#3068 / #3069)                                          |
-| 321 | `2026-11-11T03-19-54Z_refactor_markdown_module_split`                             | 2026-11-11 | Refactor record: split of `pkgs/id/src/web/markdown.rs` (#4704)                                        |
+| 321 | `2026-11-11T03-19-54Z_refactor_markdown_module_split`                             | 2026-11-11 | Refactor record: split of `pkgs/id/src/web/markdown.rs` (#4704; now [`pkgs/id/crates/id-web/src/markdown.rs`](../../crates/id-web/src/markdown.rs)) |
 | 337 | `2026-11-13T00-41-00Z_design_id-atlas-primitives-federation-namespaces`           | 2026-11-13 | Design (proto): ID/Atlas extensible primitives, federation, namespaces                                 |
 | 338 | `2026-11-13T03-40-00Z_design_id-atlas-summit`                                     | 2026-11-13 | Summit decisions, defaults and owner questions                                                         |
 | 341 | `2026-11-13T10-15-00Z_design_scaling_technique_comparisons`                       | 2026-11-13 | Scaling-technique comparisons — design decision record                                                 |
@@ -551,3 +551,9 @@ Grounding for this chapter is the archive itself. The 408 records exist as files
 | 402 | `2026-11-23T12-06-42Z_design_id_program_investigation_prompt` | 2026-11-23 | ID Program — Full Investigation, Design Completion & Build-Out Prompt |
 
 Index ends. Row count check: 32 + 20 + 44 + 56 + 39 + 11 + 30 + 43 + 6 + 26 + 31 + 26 + 24 + 20 = 408 records, each listed exactly once.
+
+## Canonical living specifications and CI
+
+- **Capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+- **Host ABIs:** Plaza Host ABI v1 in [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md), Web Wasm ABI v1 in [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and native stdio in [`pkgs/id/examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)

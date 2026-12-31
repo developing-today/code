@@ -169,6 +169,10 @@ jobs:
     name: "image: build and push the id-explorer container image"
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
     outputs:
       cloudflare-ready: ${{ steps.gate.outputs.ready }}
     steps:
@@ -197,11 +201,11 @@ jobs:
 
       - name: Set up Docker Buildx
         if: steps.gate.outputs.ready == 'true'
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build the image
         if: steps.gate.outputs.ready == 'true'
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: pkgs/id-explorer/Dockerfile
@@ -211,6 +215,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Push the image to the Cloudflare registry
+        id: push
         if: steps.gate.outputs.ready == 'true'
         run: |
           set -euo pipefail
@@ -226,6 +231,21 @@ jobs:
           image="registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/id-explorer:$IMAGE_TAG"
           docker tag "id-explorer:$IMAGE_TAG" "$image"
           docker push "$image"
+          digest="$(docker inspect --format='{{index .RepoDigests 0}}' "$image" | sed 's/.*@//')"
+          echo "name=registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/id-explorer" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Attest and generate SBOM for id-explorer image
+        if: steps.gate.outputs.ready == 'true' && steps.push.outputs.digest != ''
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-name: ${{ steps.push.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-format: spdx-json
+          sbom-source: dir:.
+          sbom-output-dir: sboms/id-explorer-image
+          upload-sbom-artifact: "true"
+          sbom-artifact-name: id-explorer-image-sbom-${{ github.sha }}
 
   browser-modules:
     needs: candidate
@@ -336,6 +356,10 @@ jobs:
     runs-on: ubuntu-latest
     # #28909 measured 33 minutes for a single app before the remaining catalog.
     timeout-minutes: 120
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -386,6 +410,24 @@ jobs:
             (cd ../id && python3 scripts/roc-kit.py build apps/seed-germination-planner --target web)
             PLAYWRIGHT_CORE="$PWD/node_modules/playwright-core/index.mjs" node ../id/scripts/test_roc_kit_web.mjs --seed-germination ../id/apps/seed-germination-planner/dist/seed-germination-planner.html
           '
+
+      - name: Generate Roc app provenance graph operations
+        run: |
+          set -euo pipefail
+          python3 pkgs/id/scripts/roc_graph_attach.py \
+            --apps-dir pkgs/id/apps \
+            --wasm-dir pkgs/id-explorer/built/try/player/apps \
+            --out-ops pkgs/id-explorer/built/roc-provenance-graph-ops.json \
+            --out-catalog pkgs/id-explorer/built/packaged-provenance.json
+
+      - name: Attest and generate SBOM for Roc provenance graph artifact
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-path: |
+            pkgs/id-explorer/built/roc-provenance-graph-ops.json
+            pkgs/id-explorer/built/packaged-provenance.json
+          sbom-format: cyclonedx-json
+          sbom-output-dir: pkgs/id-explorer/built/sboms
 
       - name: Share the verified browser assets with both publishers
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -719,6 +761,8 @@ jobs:
     permissions:
       actions: read
       contents: read
+      attestations: write
+      id-token: write
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -763,6 +807,17 @@ jobs:
           RECOVERED_WEB: ${{ steps.recovery.outputs.live }}
           # Only the session reader is selectable. Door credentials stay on the server.
           LAUNCHPAD_ATLAS_SEARCH_ENABLED: ${{ vars.LAUNCHPAD_ATLAS_SEARCH_ENABLED || 'false' }}
+
+      - name: Attest and generate SBOM for unsigned Launchpad signing input
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-path: |
+            pkgs/id/android/launchpad/build/release-input/release-unsigned.apk
+            pkgs/id/android/launchpad/build/release-input/id-launchpad-web.tar.gz
+          sbom-format: cyclonedx-json
+          sbom-output-dir: sboms/id-launchpad-android-input
+          upload-sbom-artifact: "true"
+          sbom-artifact-name: id-launchpad-android-input-sboms-${{ github.sha }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

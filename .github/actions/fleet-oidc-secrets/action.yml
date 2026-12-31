@@ -44,14 +44,29 @@ runs:
         echo "::add-mask::${OIDC_JWT}"
 
         BASE="${INPUT_FLEET_URL%/}"
-        CLEAN_NAMES="$(echo "${INPUT_NAMES}" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | paste -sd',' -)"
-        NAMES_ENC="$(jq -rn --arg v "${CLEAN_NAMES}" '$v|@uri')"
+        QUERY=""
+        while IFS= read -r RAW_NAME; do
+          SNAME="$(echo "${RAW_NAME}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          if [ -z "${SNAME}" ]; then
+            continue
+          fi
+          SNAME_ENC="$(jq -rn --arg v "${SNAME}" '$v|@uri')"
+          if [ -z "${QUERY}" ]; then
+            QUERY="name=${SNAME_ENC}"
+          else
+            QUERY="${QUERY}&name=${SNAME_ENC}"
+          fi
+        done < <(echo "${INPUT_NAMES}" | tr ',' '\n')
+        if [ -z "${QUERY}" ]; then
+          echo "::error::No secret names provided in inputs.names."
+          exit 1
+        fi
 
         TMP_RESP="$(mktemp)"
         trap 'rm -f "${TMP_RESP}"' EXIT
         HTTP_CODE="$(curl -sS -o "${TMP_RESP}" -w "%{http_code}" \
           -H "Authorization: Bearer ${OIDC_JWT}" \
-          "${BASE}/v1/secrets/actions/lookup?names=${NAMES_ENC}")"
+          "${BASE}/v1/secrets/actions/lookup?${QUERY}")"
         if [ "${HTTP_CODE}" -lt 200 ] || [ "${HTTP_CODE}" -ge 300 ]; then
           echo "::error::Fleet Secrets lookup failed (HTTP ${HTTP_CODE}): $(cat "${TMP_RESP}")"
           exit 1

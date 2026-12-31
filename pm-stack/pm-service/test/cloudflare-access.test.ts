@@ -93,7 +93,7 @@ class FakeTenancyDb implements D1DatabaseLike {
           return { success: true, results: [] as T[] };
         }
         if (sql.includes("FROM role_grant")) {
-          const [bindingId, _scope, accountId] = bound;
+          const [bindingId, _scope, _canonicalScope, accountId] = bound;
           if (bindingId === OWNER_BINDING && accountId === OWNER_ACCOUNT) {
             return { success: true, results: db.roles.map((role) => ({ role })) as T[] };
           }
@@ -249,10 +249,14 @@ describe("authenticateCloudflareAccess", () => {
       accountId: OWNER_ACCOUNT,
       bindingId: OWNER_BINDING,
       roles: ["owner"],
-      providerSub: OWNER_SUB,
+      providerSub: "cf-sub-1",
+      linkedGoogleSub: OWNER_SUB,
       tokenId: "cf-jti-1",
-      issuer: GOOGLE_ISSUER,
+      issuer: ACCESS_ISS,
+      authMethod: "cf-access",
     });
+    expect(viaHeader?.issuer).not.toBe(GOOGLE_ISSUER);
+    expect(viaHeader?.authMethod).toBe("cf-access");
 
     const viaCookie = await authenticateCloudflareAccess(
       new Request(`${ORIGIN}/settings/mcpx-clients`, {
@@ -262,7 +266,9 @@ describe("authenticateCloudflareAccess", () => {
       { fetchImpl, nowMs: () => NOW_MS, tenantPin: env.BROWSER_OAUTH!.tenantPin },
     );
     expect(viaCookie?.accountId).toBe(OWNER_ACCOUNT);
-    expect(viaCookie?.issuer).toBe(GOOGLE_ISSUER);
+    expect(viaCookie?.issuer).toBe(ACCESS_ISS);
+    expect(viaCookie?.authMethod).toBe("cf-access");
+    expect(viaCookie?.linkedGoogleSub).toBe(OWNER_SUB);
     expect(getCalls()).toBe(1); // cached across requests
   });
 

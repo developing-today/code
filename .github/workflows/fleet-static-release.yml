@@ -39,6 +39,8 @@ on:
 
 permissions:
   contents: write
+  attestations: write
+  id-token: write
 
 concurrency:
   group: fleet-static-release-${{ github.ref }}
@@ -126,3 +128,33 @@ jobs:
             grep -E '^(tag|sha256)=' publish.out || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Download published fleet-static binary for attestation
+        if: steps.current.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.current.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/fleet-static"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --dir "$RUNNER_TEMP/fleet-static" \
+            --pattern fleet-x86_64-linux-musl --clobber
+
+      - name: Attest and generate SBOM for fleet-x86_64-linux-musl
+        if: steps.current.outputs.publish == 'true'
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-path: ${{ runner.temp }}/fleet-static/fleet-x86_64-linux-musl
+          sbom-format: cyclonedx-json
+          sbom-output-dir: ${{ runner.temp }}/fleet-static/sboms
+
+      - name: Upload SBOM asset to fleet-static release
+        if: steps.current.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.current.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --clobber "$RUNNER_TEMP/fleet-static/sboms/fleet-x86_64-linux-musl.cdx.json"

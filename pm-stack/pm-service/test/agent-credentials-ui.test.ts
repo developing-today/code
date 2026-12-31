@@ -156,4 +156,33 @@ describe("agent credentials issuance UI (#18169, H4 slice of #14262)", () => {
     expect(response.status).toBe(200);
     expect(await response.text()).toContain("Revoke a login");
   });
+
+  test("oracle: enforces nonce-bound CSP, nosniff, no-referrer, zero innerHTML/storage, and pagehide secret clearing", async () => {
+    const handler = createAgentCredentialsUiHandler();
+    const page = handler(new Request(`https://pm.example.test${AGENT_CREDENTIALS_UI_PATH}`))!;
+    expect(page.status).toBe(200);
+    expect(page.headers.get("cache-control")).toBe("no-store");
+    expect(page.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(page.headers.get("referrer-policy")).toBe("no-referrer");
+
+    const html = await page.text();
+    const script = /<script nonce="([a-f0-9]+)">([\s\S]*?)<\/script>/.exec(html);
+    expect(script).not.toBeNull();
+    const csp = page.headers.get("content-security-policy") ?? "";
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain(`script-src 'nonce-${script![1]}'`);
+    expect(csp).toContain(`style-src 'nonce-${script![1]}'`);
+    expect(csp).toContain("connect-src 'self'");
+    expect(csp).toContain("base-uri 'none'");
+    expect(csp).toContain("form-action 'none'");
+    expect(csp).toContain("frame-ancestors 'none'");
+
+    const js = script![2];
+    expect(() => new Function(js)).not.toThrow();
+    expect(js).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+    expect(js).not.toMatch(/localStorage|sessionStorage|indexedDB/);
+    expect(js).toContain('window.addEventListener("pagehide", hideSecrets)');
+    expect(js).toContain("mint-result");
+    expect(js).toContain("revoke-result");
+  });
 });

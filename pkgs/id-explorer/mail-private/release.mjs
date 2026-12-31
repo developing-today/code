@@ -7,7 +7,7 @@ import { validPersonID } from "../src/linked-ids.mjs";
 import { resolveMx } from "node:dns/promises";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { account, zone, worker, guard, archiveState, checkMX, reconcileRules } from "./infrastructure.mjs";
+import { account, zone, worker, guard, archiveState, checkMX, reconcileRules, desired, buckets } from "./infrastructure.mjs";
 
 const [mode, ...extra] = process.argv.slice(2);
 if (extra.length || !["plan","bootstrap","activate","pause","suspend-readers","forward-today","forward-com"].includes(mode)) {
@@ -185,6 +185,10 @@ async function main() {
     /^[a-f0-9]{40}$/.test(env.GITHUB_SHA) && env.GITHUB_SHA === env.REVISION &&
     env.CLOUDFLARE_ACCOUNT_ID === account && env.CLOUDFLARE_API_TOKEN?.trim() &&
     env.ID_MAIL_MODE === (active ? "read-only-v1" : "off"));
+  if (env.ID_MAIL_FIRST_INSTALL !== undefined) {
+    guard(env.ID_MAIL_FIRST_INSTALL === "true" && mode === "bootstrap" &&
+      !Object.keys(env).some(key => /^(MAIL_|MXROUTE_)/.test(key)));
+  }
   if (mode === "plan") return plan();
   const disabled = {MAIL_REVIEW_ACTORS:"[]", MAIL_POLICY:"{}", MAIL_TODAY:"disabled",
     MAIL_COM:"disabled", MAIL_RECEIPT_TOKEN:"disabled"};
@@ -205,13 +209,25 @@ async function main() {
   stage = "unchanged public MX and isolated relay";
   await checkMX(resolveMx);
   const missingRules = await checkRouting();
+  if (env.ID_MAIL_FIRST_INSTALL) {
+    stage = "first install requires absent relay rules and archives";
+    guard(missingRules === desired.length && await archiveState(api) === buckets.length);
+    stage = "deployed reader schemas";
+    await verifyReaders();
+  }
   stage = "private archive protection";
   const missingStores = await archiveState(api, mode === "bootstrap");
   console.log("Missing before run:",missingStores,"archives and",missingRules,"literal rules");
 
   if (mode === "bootstrap") {
+    if (env.ID_MAIL_FIRST_INSTALL) guard(missingStores === buckets.length);
     guard(await archiveState(api) === 0);
-    return promote(disabled, null);
+    stage = "disabled Worker installation";
+    await promote(disabled, null);
+    stage = "unchanged public MX and relay rules after installation";
+    await checkMX(resolveMx);
+    guard(await reconcileRules(api) === missingRules);
+    return;
   }
   guard(missingStores === 0);
   stage = "operator and provider review";

@@ -53,26 +53,18 @@ import {
 import { checkedSessionId, getOwnedSession, sessionRecordJson } from "./sessions.ts";
 import { importStampVerifyKeys } from "./stamp-sig.ts";
 import { flowSyncDepsFrom, parseFlowSyncRequest, runFlowSync } from "./sync.ts";
+import {
+  FLEET_CANONICAL_SCOPES,
+  applyOidcArgDefaults,
+  freezeOidcClaims,
+  sanitizeAndInjectOidcClaims,
+  type FleetCanonicalScope,
+  type OidcClaims,
+} from "../../../hosted-primitives/src/authz.ts";
 
-export const FLEET_SCOPES = [
-  "fleet:read",
-  "fleet:queue",
-  "fleet:queue:admin",
-  "fleet:test",
-  "fleet:issue:write",
-  "fleet:pr:write",
-  "fleet:pr:merge",
-  "fleet:secrets:meta",
-  "fleet:secrets:write",
-  "fleet:oidc:admin",
-  "fleet:bridge",
-  "fleet:kv",
-  "fleet:decisions",
-  "fleet:feed",
-  "fleet:github:admin",
-] as const;
+export const FLEET_SCOPES = FLEET_CANONICAL_SCOPES;
 
-export type FleetScope = (typeof FLEET_SCOPES)[number];
+export type FleetScope = FleetCanonicalScope;
 
 export interface EffectiveMcpCaller {
   agentId: string;
@@ -81,6 +73,8 @@ export interface EffectiveMcpCaller {
   scopes: string[];
   repos: string[];
   capabilities: string[];
+  oidcIssuer?: string;
+  oidcClaims?: OidcClaims;
 }
 
 export interface FleetToolDef {
@@ -2070,6 +2064,9 @@ export function resolveEffectiveCaller(
     capabilities?: string[];
   } = {};
 
+  let oidcIssuer: string | undefined;
+  let oidcClaims: OidcClaims | undefined;
+
   if (bodyCaller !== undefined) {
     if (!isRecord(bodyCaller)) {
       throw new FailClosed(400, "invalid_caller", "caller must be a JSON object");
@@ -2085,6 +2082,18 @@ export function resolveEffectiveCaller(
       repos: parseStringArrayField(bodyCaller["repos"], "repos"),
       capabilities: parseStringArrayField(bodyCaller["capabilities"], "capabilities"),
     };
+    if (ctx.kind === "service") {
+      if (typeof bodyCaller["oidc_issuer"] === "string" && bodyCaller["oidc_issuer"].trim()) {
+        oidcIssuer = bodyCaller["oidc_issuer"].trim();
+      }
+      const rawClaims = bodyCaller["oidc_claims"];
+      if (rawClaims !== undefined) {
+        if (!isRecord(rawClaims)) {
+          throw new FailClosed(400, "invalid_caller", "caller.oidc_claims must be a JSON object");
+        }
+        oidcClaims = freezeOidcClaims(rawClaims);
+      }
+    }
   }
 
   let base: McpServicePolicy | null = null;
@@ -2166,6 +2175,8 @@ export function resolveEffectiveCaller(
     scopes,
     repos,
     capabilities,
+    ...(oidcIssuer ? { oidcIssuer } : {}),
+    ...(oidcClaims ? { oidcClaims } : {}),
   };
 }
 
@@ -2582,10 +2593,20 @@ export async function callFleetTool(
     );
   }
 
-  const argsRaw = rawBody["args"] ?? {};
-  if (!isRecord(argsRaw)) {
+  const rawArgsInput = rawBody["args"] ?? {};
+  if (!isRecord(rawArgsInput)) {
     throw new FailClosed(400, "invalid_args", "args must be a JSON object");
   }
+
+  const sanitized = sanitizeAndInjectOidcClaims(rawArgsInput, caller.oidcClaims);
+  if (!sanitized.ok) {
+    throw new FailClosed(403, sanitized.error, sanitized.message);
+  }
+  const toolProps = isRecord(tool.inputSchema["properties"]) ? tool.inputSchema["properties"] : undefined;
+  const allowedOidcDefaults = (["repo", "ref", "workflow", "actor"] as const).filter((k) =>
+    k === "repo" ? tool.requiresRepo : toolProps !== undefined && Object.hasOwn(toolProps, k),
+  );
+  const argsRaw = applyOidcArgDefaults(sanitized.args, sanitized.oidcClaims, allowedOidcDefaults);
 
   if (tool.mutating && argsRaw["source"] === "mirror") {
     throw new FailClosed(400, "invalid_args", "mutating tools cannot execute against the read-only mirror");

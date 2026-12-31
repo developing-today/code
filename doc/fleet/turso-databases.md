@@ -23,7 +23,11 @@ producer flip for what should have been a metadata operation. Create it right th
 first time.
 
 This is not a queue-specific convention. It applies to every fleet Turso
-database: the queue core, `agent.events`, and anything created from now on. The
+database (`agent.events` and any new Turso database created from now on;
+note that the live `fleet-queue` core cut over to Cloudflare D1
+`c17186b0-e27f-4b0b-9429-54c1ecf2f4fb` via `d1-gateway`, and the former
+live Turso `fleet-queue` database was deleted on 2026-12-24 — see
+[queue-turso-cutover.md](queue-turso-cutover.md) and #22556). The
 rule was first written down in the queue cutover context
 ([queue-turso-cutover.md](queue-turso-cutover.md), "What exists"), where the
 first `muse-queue` instance had to be destroyed and recreated as `fleet-queue`
@@ -110,9 +114,10 @@ for downtime on the producer side.
    with `turso db list` — `TYPE` must read `Turso`.
 
 5. **Repoint every producer.** Update each consumer's connection URL and token
-   (the new database has its own token; mint it and vault it in BWS). Producers
-   for the queue are listed in
-   [queue-turso-cutover.md](queue-turso-cutover.md); for `agent.events`, in
+   (the new database has its own token; mint it and vault it in BWS). Historical
+   Turso producer records for `fleet-queue` (now on Cloudflare D1; former Turso
+   DB deleted 2026-12-24) are in
+   [queue-turso-cutover.md](queue-turso-cutover.md), and for `agent.events` in
    [agent-events-turso.md](agent-events-turso.md).
 
 6. **Confirm.** Run a live read against the new database from each producer
@@ -134,6 +139,6 @@ for downtime on the producer side.
   issue for this rule and the conversion debt.
 - [#6619](https://github.com/developing-today/code/issues/6619) — the 2026-11-07
   fleet-wide DB audit and migration program.
-- [queue-turso-cutover.md](queue-turso-cutover.md) — queue core on Turso (#6741).
+- [queue-turso-cutover.md](queue-turso-cutover.md) — historical queue core Turso cutover (#6741; live queue now on Cloudflare D1, #22556).
 - [agent-events-turso.md](agent-events-turso.md) — `agent.events` Turso sink
   (#5690).

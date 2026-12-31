@@ -1999,3 +1999,75 @@ test("git-http route oracle: /v1/git/* enforces auth, scope, capability, and ref
   }),
 );
 
+test(
+  "oracle: gha-oidc call to repo-less fleet.* tool does not spuriously inject repo or fail isRepoAllowed, while requiresRepo tool defaults repo",
+  withDb(async (d1) => {
+    const { deps } = await makeMcpEnv(d1);
+    const oidcClaims = {
+      iss: "https://token.actions.githubusercontent.com",
+      repository: ALLOWED_REPO,
+      ref: "refs/heads/feat/oidc-scoped",
+      head_ref: "feat/oidc-scoped",
+      workflow: "CI",
+      actor: "github-actions[bot]",
+      run_id: "777",
+    };
+
+    // Repo-less tool (requiresRepo: false) with empty caller.repos must NOT inject repo or fail 403
+    const statusRes = await dispatch(
+      callReq({
+        tool: "fleet.enrollment.status",
+        args: {},
+        caller: {
+          agent_id: "gha-oidc:repoless",
+          seat: "gha-oidc",
+          scopes: ["fleet:read"],
+          repos: [],
+          capabilities: ["fleet.enrollment.status"],
+          oidc_issuer: "https://token.actions.githubusercontent.com",
+          oidc_claims: oidcClaims,
+        },
+      }),
+      deps,
+    );
+    assert.equal(statusRes.status, 200);
+
+    // requiresRepo: true tool DOES default missing repo from oidc_claims.repository and succeeds when allowed
+    const branchesRes = await dispatch(
+      callReq({
+        tool: "fleet.repo.branches.list",
+        args: {},
+        caller: {
+          agent_id: "gha-oidc:repo",
+          seat: "gha-oidc",
+          scopes: ["fleet:read"],
+          repos: [ALLOWED_REPO],
+          capabilities: ["fleet.repo.branches.list"],
+          oidc_issuer: "https://token.actions.githubusercontent.com",
+          oidc_claims: oidcClaims,
+        },
+      }),
+      deps,
+    );
+    assert.equal(branchesRes.status, 200);
+
+    // requiresRepo: true tool with empty caller.repos still fails closed (403) because defaulted repo is checked
+    const branchesDenied = await dispatch(
+      callReq({
+        tool: "fleet.repo.branches.list",
+        args: {},
+        caller: {
+          agent_id: "gha-oidc:repo-denied",
+          seat: "gha-oidc",
+          scopes: ["fleet:read"],
+          repos: [],
+          capabilities: ["fleet.repo.branches.list"],
+          oidc_issuer: "https://token.actions.githubusercontent.com",
+          oidc_claims: oidcClaims,
+        },
+      }),
+      deps,
+    );
+    assert.equal(branchesDenied.status, 403);
+  }),
+);

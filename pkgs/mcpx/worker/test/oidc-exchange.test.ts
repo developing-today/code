@@ -63,8 +63,30 @@ describe("mcpx OIDC token exchange (oidc-exchange.ts)", () => {
           return new Response(
             JSON.stringify({
               ok: true,
+              issuer: "https://token.actions.githubusercontent.com",
+              sub: "repo:developing-today/code:ref:refs/heads/feat/oidc",
               repository: "developing-today/code",
+              ref: "refs/heads/feat/oidc",
+              workflow_ref: "developing-today/code/.github/workflows/ci.yml@refs/heads/feat/oidc",
+              event_name: "push",
               run_id: "998877",
+              actor: "octocat",
+              oidc_claims: {
+                iss: "https://token.actions.githubusercontent.com",
+                jti: "jti-123",
+                sub: "repo:developing-today/code:ref:refs/heads/feat/oidc",
+                aud: "https://mcpx.security.cab",
+                repository: "developing-today/code",
+                ref: "refs/heads/feat/oidc",
+                head_ref: "feat/oidc",
+                sha: "deadbeef01234567",
+                workflow: "CI",
+                workflow_ref: "developing-today/code/.github/workflows/ci.yml@refs/heads/feat/oidc",
+                run_id: "998877",
+                run_attempt: "2",
+                actor: "octocat",
+                custom_org_claim: "preserved-value",
+              },
               grant_ids: ["devtoday-ci-mcp"],
               scopes: ["fleet:pr:write", "fleet:read"],
               tools: ["fleet.repo.git.push", "fleet.repo.patch.apply"],
@@ -98,13 +120,22 @@ describe("mcpx OIDC token exchange (oidc-exchange.ts)", () => {
     expect(body.scope).toBe("fleet:pr:write fleet:read");
     expect(body.git_url).toBe("https://mcpx.security.cab/git/developing-today/code.git");
     expect(body.access_token).toBeTruthy();
+    expect(body.oidc_issuer).toBe("https://token.actions.githubusercontent.com");
+    expect(body.repository).toBe("developing-today/code");
+    expect(body.ref).toBe("feat/oidc");
+    expect(body.workflow).toBe("CI");
+    expect(body.actor).toBe("octocat");
+    expect(body.run_id).toBe("998877");
+    expect(body.sha).toBe("deadbeef01234567");
+    expect(body.oidc_claims.custom_org_claim).toBe("preserved-value");
+    expect(body.oidc_claims.run_attempt).toBe("2");
 
     // Stored under SHA-256 hash, never plaintext
     const hash = await sha256Hex(body.access_token);
     expect(kv.store.has(`at:${hash}`)).toBe(true);
     expect(kv.store.has(`at:${body.access_token}`)).toBe(false);
 
-    // Accepted by standard authenticateAccessToken
+    // Accepted by standard authenticateAccessToken with full oidc_claims preserved verbatim
     const auth = await authenticateAccessToken(
       new Request("https://mcpx.security.cab/mcp", {
         headers: { authorization: `Bearer ${body.access_token}` },
@@ -116,6 +147,11 @@ describe("mcpx OIDC token exchange (oidc-exchange.ts)", () => {
       expect(auth.token.enrollment_method).toBe("gha-oidc");
       expect(auth.token.repos).toEqual(["developing-today/code"]);
       expect(auth.token.capabilities).toEqual(["fleet.repo.git.push", "fleet.repo.patch.apply"]);
+      expect(auth.token.oidc_issuer).toBe("https://token.actions.githubusercontent.com");
+      expect(auth.token.oidc_claims?.jti).toBe("jti-123");
+      expect(auth.token.oidc_claims?.sha).toBe("deadbeef01234567");
+      expect(auth.token.oidc_claims?.run_attempt).toBe("2");
+      expect(auth.token.oidc_claims?.custom_org_claim).toBe("preserved-value");
     }
   });
 
