@@ -125,7 +125,8 @@ proptest! {
 
         let formatted = format_telnet_view(&raw, true);
         prop_assert!(!formatted.contains('\x1b'));
-        prop_assert!(!formatted.contains('\u{009b}'));
+        let has_csi = formatted.contains('\u{009b}');
+        prop_assert!(!has_csi);
         prop_assert!(formatted.ends_with("\r\n"));
         let stripped_lines: Vec<&str> = formatted.split("\r\n").collect();
         // Trailing "\r\n" yields one empty segment at the end.

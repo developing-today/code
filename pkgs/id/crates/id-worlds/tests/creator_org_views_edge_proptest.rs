@@ -198,8 +198,8 @@ proptest! {
 
         // Unavailable schedule serializes with null value and reason.
         prop_assert_eq!(
-            view.announcements,
-            Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
+            &view.announcements,
+            &Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
         );
         let json_str = match view.to_json() {
             Ok(s) => s,
@@ -210,8 +210,8 @@ proptest! {
             Err(err) => return Err(TestCaseError::fail(format!("parse json: {err}"))),
         };
         prop_assert_eq!(check_schema_version(&parsed), Ok(ORG_VIEW_SCHEMA_VERSION));
-        prop_assert_eq!(parsed["announcements"]["value"], serde_json::Value::Null);
-        prop_assert_eq!(parsed["announcements"]["reason"], "schedule_not_loaded");
+        prop_assert_eq!(&parsed["announcements"]["value"], &serde_json::Value::Null);
+        prop_assert_eq!(parsed["announcements"]["reason"].clone(), "schedule_not_loaded");
     }
 
     #[test]
@@ -314,7 +314,8 @@ proptest! {
 
         // Text rendering includes schema version and rebuilt status without panicking.
         let text = view.to_text();
-        prop_assert!(text.contains(&format!("schema {ORG_VIEW_SCHEMA_VERSION}")));
+        let schema_marker = format!("schema {ORG_VIEW_SCHEMA_VERSION}");
+        prop_assert!(text.contains(&schema_marker));
         prop_assert!(text.contains("rebuilt (the stored index was stale"));
         let _ = NoDelivery;
     }
