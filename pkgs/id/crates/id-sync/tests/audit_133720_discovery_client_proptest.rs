@@ -97,7 +97,7 @@ proptest! {
             .with_relay_required(relay_req)
             .with_facts_required(facts_req);
 
-        prop_assert_eq!(updated.subscribed_registries, cfg.subscribed_registries);
+        prop_assert_eq!(&updated.subscribed_registries, &cfg.subscribed_registries);
         prop_assert_eq!(updated.relay_required, relay_req);
         prop_assert_eq!(updated.facts_required, facts_req);
         prop_assert_eq!(
