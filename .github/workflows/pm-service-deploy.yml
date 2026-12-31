@@ -161,6 +161,13 @@ jobs:
           bunx wrangler versions deploy "${ROLLBACK_VERSION}@100" --yes \
             --message "rollback from workflow run ${GITHUB_RUN_ID}"
           echo "Put pm-service back to version ${ROLLBACK_VERSION}." >> "$GITHUB_STEP_SUMMARY"
+      - name: Apply D1 migrations to pm-auth (PM_AUTH_DB)
+        if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version == ''
+        working-directory: pm-stack/pm-service
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          bunx wrangler d1 migrations apply PM_AUTH_DB --remote
       - name: Stand the Worker up if it does not exist yet
         id: standup
         if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version == ''
