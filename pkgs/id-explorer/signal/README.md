@@ -22,3 +22,10 @@ CHROME_BIN=$(command -v chromium) node --experimental-transform-types signal/bro
 ```
 
 The model checks use a separate connected-components oracle. Browser checks cover the tutorial, controls, undo, restart, shared links, saved bests, layout, network isolation and all three canvas previews. Ship only `index.html`, `style.css`, `app.mjs`, `model.mjs` and `preview.mjs`.
+
+## Module API (`model.mjs` and `preview.mjs`)
+
+- **Constants (`model.mjs`)**: `lastBoard` (`999999`) and `arms` (`[1, 2, 4, 8]` for North, East, South, West bitmasks).
+- **URL & board helpers (`model.mjs`)**: `address(search)` parses `?board=` (`1..lastBoard`) and `?dock=` (via `haven/address.mjs` `dockNumber`), falling back independently to `1`; `rotate(mask)` rotates a 4-bit wire mask clockwise; `neighbor(i, dir, size)` returns the adjacent cell index or `-1` at grid edges.
+- **Game state & solver (`model.mjs`)**: `puzzle(board)` validates `1..lastBoard` (throwing `RangeError` otherwise), selects grid size (`3` for `1..3`, `4` for `4..10`, `5` for `11..21`, `6` for `22..999999`), and returns `{ board, size, source, tiles, goal, turns, history }`; `powered({ tiles, source, size })` returns the `Set` of energized cell indices; `hint(game)` returns `{ i, turns }` toward `goal` or `null` when solved; `turn(game, i)` rotates one tile clockwise and appends to `history` (capped at `1,024` entries); `undo(game)` pops the last move and rotates three times clockwise.
+- **Canvas preview (`preview.mjs`)**: `preview(index, width)` renders deterministic board preview artwork at the requested width.
