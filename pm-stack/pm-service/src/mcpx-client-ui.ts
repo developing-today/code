@@ -73,6 +73,11 @@ const SCOPE_DESCRIPTIONS: Record<(typeof MCPX_CANONICAL_SCOPES)[number], string>
   "fleet:decisions": "List, read, and record Fleet decisions",
   "fleet:feed": "Read Fleet feed, sessions, and stamps",
   "fleet:github:admin": "Labels, releases, compare, tree, search, workflows, and rate limit",
+  "fleet:dispatch": "Check and invoke hosted Fleet dispatch and dispatch-test services",
+  "fleet:orgs": "List and sync GitHub organizations visible to the Fleet App pool",
+  "fleet:deploy": "Inspect deployable unit registry and plan affected deployments",
+  "fleet:cert": "Inspect PKI algorithms, profiles, and certificate verification",
+  "fleet:remote": "Inspect and manage Fleet remote targets backed by the host registry",
   "git:replica:read": "Fast read-only access to the git.security.cab mirror",
   "atlas:read": "Search Atlas index via upstream MCP proxy",
   "atlas:admin": "Inspect/purge Atlas cache and retained items",
@@ -87,6 +92,14 @@ const SCOPE_DESCRIPTIONS: Record<(typeof MCPX_CANONICAL_SCOPES)[number], string>
   "id:read": "Inspect ID identity (whoami), profiles, and graph edges",
   "id:write": "Write ID graph edges",
   "pm:read": "Read PM boards, items, search, sessions, discussions, conflicts, roadmap, releases, events, quota, program, overview, and queue projections",
+  "hosts:read": "List/inspect registered hosts, telemetry, and sticky session histories",
+  "hosts:write": "Register/check in hosts, toggle purposes/capabilities, ingest telemetry, and close sessions",
+  "hosts:exec": "Run capability self-tests, shell commands, and Desktop Commander tools on hosts or pools",
+  "hosts:admin": "Delete hosts and push remote configuration/repairs across transports",
+  "pools:read": "List/inspect host pools and preview least-busy round-robin selection",
+  "pools:write": "Create/delete host pools and manage pool membership",
+  "agents:read": "List coding agent models, sessions, and messages on hosts or pools",
+  "agents:run": "Run, prompt, and interrupt coding agent sessions on hosts or pools",
 };
 
 const PRIVATE_SCOPES_JSON = JSON.stringify(
