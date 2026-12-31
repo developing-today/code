@@ -31,7 +31,7 @@ function deriveNamespacesFromScopes(scopes: readonly string[]): string[] {
     if (s.startsWith("fleet:")) ns.add("fleet");
     else if (s.startsWith("launchpad:")) ns.add("launchpad");
     else if (s.startsWith("id:")) ns.add("id");
-    else if (s.startsWith("git:replica:")) ns.add("git_replica");
+    else if (s.startsWith("git:replica:")) ns.add("git.replica");
     else if (s.startsWith("atlas:")) ns.add("atlas");
     else if (s.startsWith("cf:")) ns.add("cf");
     else if (s.startsWith("turso:")) ns.add("turso");

@@ -1,48 +1,43 @@
 // Declarative upstream registry, canonical scopes, adapter contract, and
 // centralized secret-scrubbing helper for the unified MCPX front door.
 
-export const ALL_CANONICAL_SCOPES = [
-  "mcpx",
-  // Fleet hosted scopes
-  "fleet:read",
-  "fleet:queue",
-  "fleet:queue:admin",
-  "fleet:test",
-  "fleet:issue:write",
-  "fleet:pr:write",
-  "fleet:pr:merge",
-  "fleet:secrets:meta",
-  "fleet:secrets:write",
-  "fleet:oidc:admin",
-  "fleet:bridge",
-  "fleet:kv",
-  "fleet:decisions",
-  "fleet:feed",
-  "fleet:github:admin",
-  // Git replica (git.security.cab) read-only scope
-  "git:replica:read",
-  // Atlas Search MCP + admin scopes
-  "atlas:read",
-  "atlas:admin",
-  // Cloudflare API v4 scopes
-  "cf:read",
-  "cf:write",
-  // Turso Platform + Hrana + d1-gateway scopes
-  "turso:read",
-  "turso:write",
-  // ID Launchpad scopes
-  "launchpad:catalog:read",
-  "launchpad:read",
-  "launchpad:write",
-  // ID Graph / Nav scopes
-  "id:nav:read",
-  "id:read",
-  "id:write",
-] as const;
+import {
+  MCPX_CANONICAL_SCOPES,
+  isTenantScope,
+  isWildcardTenantScope,
+  type McpxCanonicalScope,
+} from "../../../hosted-primitives/src/authz";
 
-export type CanonicalScope = (typeof ALL_CANONICAL_SCOPES)[number];
+export const ALL_CANONICAL_SCOPES = MCPX_CANONICAL_SCOPES;
+
+export type CanonicalScope = McpxCanonicalScope;
 
 export const ALL_CANONICAL_SCOPE_SET: ReadonlySet<string> = new Set<string>(ALL_CANONICAL_SCOPES);
+
+/**
+ * Validate a scope string against the 29 canonical MCPX scopes or a concrete
+ * `tenant:<id>` scope. Rejects `..`, whitespace, wildcards, and malformed
+ * `tenant:` strings. Rejects `tenant:*` unless `allowWildcardTenant` is
+ * explicitly true (owner/admin cross-tenant grants only).
+ */
+export function isValidCanonicalScopeOrTenant(
+  scope: string,
+  options?: { allowWildcardTenant?: boolean },
+): boolean {
+  if (!scope || /\s/.test(scope) || scope.includes("..") || scope === "*") {
+    return false;
+  }
+  if (ALL_CANONICAL_SCOPE_SET.has(scope)) {
+    return true;
+  }
+  if (isWildcardTenantScope(scope)) {
+    return options?.allowWildcardTenant === true;
+  }
+  if (isTenantScope(scope)) {
+    return true;
+  }
+  return false;
+}
 
 export interface AdapterToolDefinition {
   name: string;
