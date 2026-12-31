@@ -235,9 +235,45 @@ test("read-only mail inventory continues across denied resources and never print
 
 test("the census fallback is confined to the fixed plan command", () => {
   const workflow = readFileSync(new URL("../../../.github/workflows/id-mail-intake.yml",import.meta.url),"utf8");
-  const [plan, apply] = workflow.split("- name: Apply the reviewed operation");
+  const [plan, remaining] = workflow.split("- name: Provision empty archives");
+  const [install, apply] = remaining.split("- name: Apply the reviewed operation");
   assert.match(plan,/if: inputs.operation == 'plan'\s+env:[\s\S]*secrets.ID_MAIL_CLOUDFLARE_TOKEN \|\| secrets.CLOUDFLARE_API_TOKEN[\s\S]*run: node release.mjs plan/);
-  assert.match(apply,/if: inputs.operation != 'plan'/);
+  assert.match(install,/if: inputs.operation == 'provision-empty'/);
+  assert.match(install,/ID_MAIL_FIRST_INSTALL: "true"/);
+  assert.match(install,/run: node release.mjs bootstrap\s*$/);
+  assert.deepEqual([...install.matchAll(/secrets\.([A-Z_]+)/g)].map(m => m[1]),
+    ["CLOUDFLARE_ACCOUNT_ID","CLOUDFLARE_API_TOKEN"]);
+  assert.match(apply,/if: inputs.operation != 'plan' && inputs.operation != 'provision-empty'/);
   assert.match(apply,/CLOUDFLARE_API_TOKEN: \$\{\{ secrets.ID_MAIL_CLOUDFLARE_TOKEN \}\}/);
   assert.doesNotMatch(apply,/secrets\.CLOUDFLARE_API_TOKEN/);
+});
+
+test("first install refuses a live Worker, a different operation, or private credentials before writes", () => {
+  const fixture = `
+    globalThis.fetch = async (url, options) => {
+      console.log(options.method, new URL(url).pathname.split("/").slice(-2).join("/"));
+      return Response.json({success:true, result:{bindings:[]}});
+    };
+  `;
+  const revision = "b".repeat(40);
+  const release = fileURLToPath(new URL("../mail-private/release.mjs",import.meta.url));
+  for (const [mode,extra,expected] of [
+    ["bootstrap", {}, "GET id-mail-intake/settings"],
+    ["bootstrap", {MAIL_TODAY:"unexpected"}, ""],
+    ["bootstrap", {MXROUTE_API_KEY:"unexpected"}, ""],
+    ["suspend-readers", {}, ""],
+    ["activate", {ID_MAIL_MODE:"read-only-v1"}, ""],
+  ]) {
+    const result = spawnSync(process.execPath,[
+      "--import", "data:text/javascript," + encodeURIComponent(fixture), release, mode,
+    ], {encoding:"utf8", timeout:10000, env:{
+      GITHUB_ACTIONS:"true", GITHUB_EVENT_NAME:"workflow_dispatch",
+      GITHUB_REPOSITORY:"developing-today/code", GITHUB_REF:"refs/heads/main",
+      GITHUB_SHA:revision, REVISION:revision, ID_MAIL_MODE:"off", ID_MAIL_FIRST_INSTALL:"true",
+      CLOUDFLARE_ACCOUNT_ID:account, CLOUDFLARE_API_TOKEN:"fixture", ...extra,
+    }});
+    assert.equal(result.status,1);
+    assert.equal(result.stdout.trim(),expected);
+    assert.match(result.stderr,/Private mail release stopped/);
+  }
 });
