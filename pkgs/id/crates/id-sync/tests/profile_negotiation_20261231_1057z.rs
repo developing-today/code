@@ -6,7 +6,7 @@
 
 use id_sync::profile_negotiation::{
     CAP_FULL_REPLICA, CAP_KNOWN_MASK, CAP_QOS_METADATA, CAP_SYNC_STATE, EXT_CHUNK_META,
-    EXT_WIRE_PROFILE, FrameMetadata, InterestScope, MAX_ROOM_ID_LEN, NegotiationConfig,
+    EXT_QOS_TIER, EXT_SYNC_STATE, EXT_WIRE_PROFILE, FrameMetadata, InterestScope, MAX_ROOM_ID_LEN, NegotiationConfig,
     NegotiationError, ProfileSession, QosTier, ReceivedFrame, SessionRole, SessionState, SyncState,
     WireProfile, validate_room_id,
 };
@@ -359,9 +359,17 @@ fn legacy_v1_admission_blocks_profile_tlvs_and_fragmentation() -> TestResult {
     ));
 
     let mut with_profile_tlv = plain_v1.clone();
+    // Complete profile metadata (a lone profile TLV is partial metadata and
+    // fails earlier as InvalidMetadata in FrameMetadata::from_frame).
     with_profile_tlv
         .extensions
         .push((EXT_WIRE_PROFILE, vec![WireProfile::Server.wire()]));
+    with_profile_tlv
+        .extensions
+        .push((EXT_QOS_TIER, vec![QosTier::StateReliable.wire()]));
+    with_profile_tlv
+        .extensions
+        .push((EXT_SYNC_STATE, vec![SyncState::Live.wire()]));
     let escalated_bytes = with_profile_tlv.encode()?;
     assert!(matches!(
         legacy_session.receive_data_bytes(&escalated_bytes),

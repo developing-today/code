@@ -34,7 +34,7 @@ fn hop_status_predicates_partition_answers_policy_and_partial_absences() {
 }
 
 #[test]
-fn local_only_fanout_stays_complete_with_no_remote_provenance() {
+fn local_only_fanout_has_no_completeness_claim_or_remote_provenance() {
     let collector = FanoutCollector::new(
         "peer-local".to_owned(),
         vec!["local-1".to_owned(), "local-2".to_owned()],
@@ -48,7 +48,9 @@ fn local_only_fanout_stays_complete_with_no_remote_provenance() {
 
     let answer = collector.finish();
     assert!(answer.is_local_only());
-    assert!(answer.is_complete());
+    // Local-only answers carry no completeness claim (fanout_answer.rs:127-148).
+    assert_eq!(answer.completeness, None);
+    assert!(!answer.is_complete());
     assert!(!answer.is_partial());
     assert_eq!(answer.unanswered_count(), 0);
     assert_eq!(answer.results, vec!["local-1".to_owned(), "local-2".to_owned()]);
