@@ -127,6 +127,7 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
           <option value="pr_write">Issues &amp; PRs (create, comment, review, merge)</option>
           <option value="queue_test">Fleet queue &amp; tests (enqueue, status, dispatch)</option>
           <option value="id_nav">ID graph navigation (read-only)</option>
+          <option value="bridge">Laptop Bridge &amp; Desktop Commander</option>
         </select>
       </div>
     </div>
@@ -140,8 +141,8 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
     </div>
     <div id="policy-custom-pills" class="badges"></div>
 
-    <h3 style="margin-top:1rem">2. Select allowed tools &amp; parameter rules</h3>
-    <p class="quiet">Enable only the tools this client should call. Selecting a tool automatically adds its required scope.</p>
+    <h3 style="margin-top:1rem">2. Review or customize allowed tools</h3>
+    <p class="quiet">Checking a scope in Step 1 automatically enables its tools here — expand or uncheck any tool below to narrow access.</p>
     <div id="tool-builder"></div>
 
     <div class="review-box" aria-live="polite">
@@ -268,6 +269,7 @@ const PRIVATE_SCOPES = [
   { id: "fleet:pr:merge", desc: "Merge authorized pull requests with expected_head_sha guard" },
   { id: "launchpad:catalog:read", desc: "Search the Launchpad app catalog" },
   { id: "id:nav:read", desc: "Read ID graph navigation endpoints" },
+  { id: "mcpx", desc: "Access the laptop MCPX bridge & connected Desktop Commander targets" },
 ];
 const ALL_MCPX_SCOPES = [
   { id: "fleet:read", desc: "Read repos, branches, PRs, issues, commits, files, checks" },
@@ -313,6 +315,9 @@ const CATALOG_TOOLS = [
   { tool: "fleet.repo.commits.list", label: "List commits", scope: "fleet:read", defaultAlias: "commits_list", kind: "generic", params: ["repo", "sha", "path", "page", "per_page", "limit"], hasRepo: true },
   { tool: "fleet.repo.commits.get", label: "Get commit", scope: "fleet:read", defaultAlias: "commit_get", kind: "generic", params: ["repo", "ref"], hasRepo: true },
   { tool: "fleet.repo.file.get", label: "Read repository file", scope: "fleet:read", defaultAlias: "file_get", kind: "generic", params: ["repo", "path", "ref", "max_bytes"], hasRepo: true },
+  { tool: "fleet.repo.branch.create", label: "Create feature branch", scope: "fleet:pr:write", defaultAlias: "branch_create", kind: "generic", params: ["repo", "branch", "from_sha", "idempotency_key"], hasRepo: true },
+  { tool: "fleet.repo.file.put", label: "Push file to feature branch", scope: "fleet:pr:write", defaultAlias: "file_put", kind: "generic", params: ["repo", "path", "branch", "message", "content", "sha", "idempotency_key"], hasRepo: true },
+  { tool: "mcpx.bridge", label: "Laptop Bridge & Desktop Commander targets", scope: "mcpx", defaultAlias: "mcpx_bridge", kind: "generic", params: ["ns"], hasRepo: false },
   { tool: "fleet.queue.enqueue", label: "Enqueue Fleet task", scope: "fleet:queue", defaultAlias: "queue_enqueue", kind: "generic", params: ["repo", "queue", "packet", "dry_run", "platform", "metadata"], hasRepo: true },
   { tool: "fleet.queue.claim", label: "Claim Fleet task", scope: "fleet:queue", defaultAlias: "queue_claim", kind: "generic", params: ["repo", "worker", "lane", "queue", "task_id", "filter", "lease_seconds", "count"], hasRepo: true },
   { tool: "fleet.queue.status", label: "Fleet queue status", scope: "fleet:queue", defaultAlias: "queue_status", kind: "generic", params: ["repo", "queue", "task_id"], hasRepo: false },
@@ -335,6 +340,7 @@ const CATALOG_TOOLS = [
 const presets = {
   catalog: { scopes: ["launchpad:catalog:read"], tools: { "launchpad.catalog.search": { enabled: true, alias: "catalog_search", limit: 5 } } },
   id_nav: { scopes: ["id:nav:read"], tools: { "id.nav": { enabled: true, alias: "id_nav" } } },
+  bridge: { scopes: ["mcpx"], tools: { "mcpx.bridge": { enabled: true, alias: "mcpx_bridge" } } },
   branches: { scopes: ["fleet:read"], tools: { "fleet.repo.branches.list": { enabled: true, alias: "code_branches", repo: "developing-today/code", limit: 20 } } },
   pulls: { scopes: ["fleet:read"], tools: { "fleet.repo.pulls.list": { enabled: true, alias: "code_pulls", repo: "developing-today/code", states: ["open", "closed"], limit: 20 } } },
   repo_read: {
@@ -350,6 +356,8 @@ const presets = {
     scopes: ["fleet:read", "fleet:issue:write", "fleet:pr:write", "fleet:pr:merge"],
     tools: {
       "fleet.repo.pulls.get": { enabled: true, alias: "pr_get", repo: "developing-today/code" },
+      "fleet.repo.branch.create": { enabled: true, alias: "branch_create", repo: "developing-today/code" },
+      "fleet.repo.file.put": { enabled: true, alias: "file_put", repo: "developing-today/code" },
       "fleet.issue.create": { enabled: true, alias: "issue_create", repo: "developing-today/code" },
       "fleet.issue.comment": { enabled: true, alias: "issue_comment", repo: "developing-today/code" },
       "fleet.pr.create": { enabled: true, alias: "pr_create", repo: "developing-today/code" },
@@ -804,7 +812,28 @@ async function audit(next = false) {
   auditBefore = data.next; el("more-audit").hidden = !auditBefore;
 }
 
-buildScopeCards("policy-scope-list", PRIVATE_SCOPES, "ps", () => syncPolicyFromBuilder());
+buildScopeCards("policy-scope-list", PRIVATE_SCOPES, "ps", (event) => {
+  const cb = event && event.target;
+  if (cb && typeof cb.value === "string") {
+    const matching = CATALOG_TOOLS.filter(t => t.scope === cb.value);
+    if (cb.checked) {
+      const anyChecked = matching.some(t => toolControls[t.tool] && toolControls[t.tool].cb.checked);
+      if (!anyChecked) {
+        for (const t of matching) {
+          const ctrl = toolControls[t.tool];
+          if (ctrl) { ctrl.cb.checked = true; ctrl.fields.hidden = false; }
+        }
+      }
+    } else {
+      for (const t of matching) {
+        const ctrl = toolControls[t.tool];
+        if (ctrl) { ctrl.cb.checked = false; ctrl.fields.hidden = true; }
+      }
+    }
+    rawDirty = false;
+  }
+  syncPolicyFromBuilder();
+});
 buildScopeCards("boot-scope-list", ALL_MCPX_SCOPES, "bs", () => syncBootstrapFromBuilder());
 buildToolCards();
 
@@ -901,6 +930,7 @@ el("bootstrap-form").addEventListener("submit", event => {
       if (scopeList.some(s => s.startsWith("fleet:"))) caps.push("fleet.*");
       if (scopeList.includes("launchpad:catalog:read")) caps.push("launchpad.catalog.search");
       if (scopeList.includes("id:nav:read")) caps.push("id.nav");
+      if (scopeList.includes("mcpx")) caps.push("mcpx:bridge:*");
       if (caps.length) payload.capabilities = caps;
     }
     const repos = el("boot-repos").value.split(",").map(x => x.trim()).filter(Boolean);

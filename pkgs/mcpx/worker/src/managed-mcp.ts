@@ -17,6 +17,7 @@ import {
 import type { TokenRecord } from "./oauth";
 
 export const MANAGED_RESOURCE = "https://mcpx.security.cab/mcp";
+export const MCPX_BRIDGE_TOOL = "mcpx.bridge";
 const ACCESS = /^pmat_[A-Za-z0-9_-]{43}$/;
 const ALIAS = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/;
 const CLIENT = /^mcpx_[a-f0-9]{32}$/;
@@ -51,6 +52,8 @@ export interface ManagedMcpDeps {
   search?: typeof searchLaunchpadCatalog;
   idNav?: typeof callIdNav;
   fleetCall?: typeof handleFleetToolCall;
+  listBridgeTools?: (request: Request, env: ManagedMcpEnv, msg: Record<string, unknown>) => Promise<Record<string, unknown>[] | null>;
+  proxyBridge?: (request: Request, env: ManagedMcpEnv, rawBody: string) => Promise<Response>;
 }
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -111,7 +114,7 @@ export async function readManagedEnabledTokenForm(request: Request): Promise<For
   }
 }
 
-function parseRequestedManagedScopes(raw: FormDataEntryValue | null): { ok: true; scopes?: string[] } | { ok: false } {
+function parseRequestedManagedScopes(raw: unknown): { ok: true; scopes?: string[] } | { ok: false } {
   if (raw === null) return { ok: true, scopes: undefined };
   if (typeof raw !== "string") return { ok: false };
   const trimmed = raw.trim();
@@ -321,7 +324,20 @@ export async function handleManagedMcp(
         return rpcError(id, -32602, "Expected a named tool alias and its arguments.", "invalid_params", 400);
       }
       const grant = await authority.authorize(bearer, MANAGED_RESOURCE, params.name, params.arguments);
-      if (!grant.ok) return authorityFailure(id, grant.reason);
+      if (!grant.ok) {
+        if (grant.reason === "not_allowed" && resolvedDeps.proxyBridge) {
+          const disc = await authority.discover(bearer, MANAGED_RESOURCE);
+          const bridgeEntry =
+            disc.ok && Array.isArray(disc.tools) ? disc.tools.find((t) => t.tool === MCPX_BRIDGE_TOOL) : undefined;
+          if (bridgeEntry && ALIAS.test(bridgeEntry.alias)) {
+            const bridgeGrant = await authority.authorize(bearer, MANAGED_RESOURCE, bridgeEntry.alias, {});
+            if (bridgeGrant.ok && bridgeGrant.tool === MCPX_BRIDGE_TOOL) {
+              return resolvedDeps.proxyBridge(request, env, text ?? "");
+            }
+          }
+        }
+        return authorityFailure(id, grant.reason);
+      }
       if (grant.alias !== params.name || !record(grant.args)) return authorityFailure(id, "not_allowed");
       if (grant.tool === LAUNCHPAD_CATALOG_TOOL) {
         // Independent canonical Launchpad schema validation and fixed endpoint.
@@ -386,6 +402,19 @@ export async function handleManagedMcp(
         const built = buildManagedToolSchema(entry);
         return built ? [built] : [];
       });
+      const hasBridgeAlias = grant.tools.some((entry) => entry.tool === MCPX_BRIDGE_TOOL);
+      if (hasBridgeAlias && resolvedDeps.listBridgeTools) {
+        const bridgeTools = await resolvedDeps.listBridgeTools(request, env, message).catch(() => null);
+        if (Array.isArray(bridgeTools)) {
+          const seen = new Set(tools.map((t) => String(t["name"] ?? "")));
+          for (const bt of bridgeTools) {
+            const name = typeof bt["name"] === "string" ? bt["name"] : "";
+            if (!name || seen.has(name)) continue;
+            seen.add(name);
+            tools.push(bt);
+          }
+        }
+      }
       return rpc(id, { tools });
     }
     return rpcError(id, -32601, "Method not available for managed clients.", "method_not_found", 404);

@@ -300,6 +300,45 @@ const FLEET_TOOLS: readonly FleetToolDef[] = [
     },
   },
   {
+    name: "fleet.repo.branch.create",
+    description:
+      "Create a feature branch from an existing commit SHA through the hosted GitHub App pool (refuses main/master; idempotency_key required).",
+    scope: "fleet:pr:write",
+    mutating: true,
+    requiresRepo: true,
+    inputSchema: {
+      type: "object",
+      required: ["repo", "branch", "from_sha"],
+      properties: {
+        repo: { type: "string" },
+        branch: { type: "string" },
+        from_sha: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.repo.file.put",
+    description:
+      "Create or update a file on a feature branch through the hosted GitHub App pool (refuses main/master; idempotency_key required).",
+    scope: "fleet:pr:write",
+    mutating: true,
+    requiresRepo: true,
+    inputSchema: {
+      type: "object",
+      required: ["repo", "path", "branch", "message", "content"],
+      properties: {
+        repo: { type: "string" },
+        path: { type: "string" },
+        branch: { type: "string" },
+        message: { type: "string" },
+        content: { type: "string" },
+        sha: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "fleet.repo.pulls.comments.list",
     description: "List pull request review comments (paginated, read-only mirror fallback on GitHub outage).",
     scope: "fleet:read",
@@ -2570,6 +2609,55 @@ async function executeTool(
         readOnlyMode: false,
         identity: identityFromGitHub(res.identity),
         data: res,
+      });
+    }
+
+    case "fleet.repo.branch.create": {
+      const gh = requireGitHubMcp(deps);
+      const branch = requireNonEmptyString(args, "branch").replace(/^refs\/heads\//, "");
+      if (branch === "main" || branch === "master" || branch.includes("..") || branch.startsWith("/")) {
+        throw new FailClosed(400, "invalid_args", "branch must be a valid non-default branch name");
+      }
+      const fromSha = requireNonEmptyString(args, "from_sha");
+      const created = await gh.createBranch(repo!, { branch, fromSha });
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "github_live",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: identityFromGitHub(),
+        headSha: created.sha,
+        data: created,
+      });
+    }
+
+    case "fleet.repo.file.put": {
+      const gh = requireGitHubMcp(deps);
+      const path = requireNonEmptyString(args, "path").replace(/^\/+/, "");
+      const branch = requireNonEmptyString(args, "branch").replace(/^refs\/heads\//, "");
+      if (branch === "main" || branch === "master" || branch.includes("..") || branch.startsWith("/")) {
+        throw new FailClosed(400, "invalid_args", "branch must be a valid non-default branch name");
+      }
+      const message = requireNonEmptyString(args, "message");
+      if (typeof args["content"] !== "string") {
+        throw new FailClosed(400, "invalid_args", "args.content must be a string");
+      }
+      const sha = typeof args["sha"] === "string" && args["sha"].trim() ? args["sha"].trim() : undefined;
+      const updated = await gh.putFile(repo!, { path, branch, message, content: args["content"], sha });
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "github_live",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: identityFromGitHub(),
+        headSha: updated.commitSha,
+        data: updated,
       });
     }
 
