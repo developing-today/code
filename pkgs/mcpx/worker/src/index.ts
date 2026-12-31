@@ -741,9 +741,14 @@ export default {
       !anyTursoTarget
     ) {
       if (!hasBridge) {
-        return json({ error: "insufficient_scope", error_description: 'token lacks "mcpx" or "fleet:*" scope' }, 403, {
-          "cache-control": "no-store",
-        });
+        return json(
+          {
+            error: "insufficient_scope",
+            error_description: 'token lacks "mcpx" bridge scope or a canonical hosted namespace scope',
+          },
+          403,
+          { "cache-control": "no-store" },
+        );
       }
       if (bridgeCredsMissing(env)) {
         return json({ error: "bridge credentials are not configured" }, 500);

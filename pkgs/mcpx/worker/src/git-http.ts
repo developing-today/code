@@ -141,13 +141,14 @@ export async function handleGitHttpRequest(request: Request, env: GitHttpEnv): P
       requiredScope,
       capability: targetTool,
       repo,
+      requireRepoAllowlist: true,
       tenant: requestedTenant,
     });
     if (!decision.allowed) {
       return jsonError(403, "forbidden_capability", `managed token denied for ${targetTool} on ${repo}: ${decision.reason}`);
     }
     delegatedScopes = [...principal.scopes];
-    allowedRepos = principal.repos.length > 0 ? [...principal.repos] : [repo];
+    allowedRepos = [...principal.repos];
     capabilities = [...principal.capabilities];
   } else {
     // Synthesize a Bearer request so we reuse the standard OAuth access-token verifier.
