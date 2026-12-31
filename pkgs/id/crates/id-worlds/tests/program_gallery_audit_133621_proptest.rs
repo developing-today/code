@@ -332,7 +332,7 @@ proptest! {
             return Err(TestCaseError::fail("author_page failed"));
         };
         prop_assert_eq!(page.author, author_hex);
-        prop_assert_eq!(page.operator_tags, vec![tag.clone()]);
+        prop_assert_eq!(page.operator_tags, vec![tag]);
         prop_assert_eq!(page.records.len(), 1);
         for rec in &page.records {
             let Ok(manifest) = rec.verify() else {
@@ -468,7 +468,13 @@ fn boundary_active_operator_tombstone_blocks_key_revocation_and_admission_ops() 
     let operator = signing_key(52);
     let op_hex = key_hex(&operator);
 
-    let bundle = make_bundle(&author, "locked-game", 1, "Will be tombstoned.", &["arcade"])?;
+    let bundle = make_bundle(
+        &author,
+        "locked-game",
+        1,
+        "Will be tombstoned.",
+        &["arcade"],
+    )?;
     let hash = bundle.manifest().content_hash.clone();
 
     let mut gallery = Gallery::new(Registry::in_memory(AdmitAll));
@@ -544,7 +550,7 @@ fn boundary_active_operator_tombstone_blocks_key_revocation_and_admission_ops() 
 
 #[test]
 fn boundary_query_length_author_page_validation_and_unknown_hash_errors() -> Result<(), String> {
-    let gallery = Gallery::new(Registry::in_memory(AdmitAll));
+    let mut gallery = Gallery::new(Registry::in_memory(AdmitAll));
 
     // Exact MAX_QUERY_BYTES succeeds; MAX_QUERY_BYTES + 1 fails with QueryTooLong.
     let exact = gallery
@@ -571,9 +577,7 @@ fn boundary_query_length_author_page_validation_and_unknown_hash_errors() -> Res
     // Invalid author keys are rejected; canonical unknown key yields empty AuthorPage.
     for bad_key in ["", "not-hex", &"AB".repeat(32)] {
         if !matches!(gallery.author_page(bad_key), Err(OperatorError::AuthorKey)) {
-            return Err(format!(
-                "expected OperatorError::AuthorKey for {bad_key:?}"
-            ));
+            return Err(format!("expected OperatorError::AuthorKey for {bad_key:?}"));
         }
     }
     let valid_unknown = "cd".repeat(32);
