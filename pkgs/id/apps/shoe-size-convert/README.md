@@ -69,6 +69,7 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app shoe-size-convert
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
   - `purity = "pure"`, `permissions = []` (`app.toml:22-23`).
   - `wants` (`core/App.roc:67-68`, covered by 41 inline `expect` tests in `core/App.roc`) returns `"{}"` unconditionally (`wants = |_model| "{}"`, wrapped via `Panel.keep_status`), matching `purity = "pure"` and `permissions = []` in `app.toml:22-23` with zero runtime ABI drift.
+
 ## Fleet Schedule & CI References
 
 Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:

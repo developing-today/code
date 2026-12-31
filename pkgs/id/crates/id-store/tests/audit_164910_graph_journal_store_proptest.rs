@@ -11,9 +11,9 @@ use id_core::canonical_cbor::{Value, encode_canonical};
 use id_core::content_id::raw_content_id;
 use id_core::graph::journal::{
     CheckpointTrustPolicy, JournalCheckpointPolicy, JournalEntry, JournalError, JournalGenesis,
-    JournalHighWater, JournalMode, JournalPayload, JournalScope, JournalStatus,
-    OpenedJournalEntry, OpenedJournalGenesis, WriterSetSpec, advance_chain_acc,
-    expected_skip_target, genesis_chain_acc,
+    JournalHighWater, JournalMode, JournalPayload, JournalScope, JournalStatus, OpenedJournalEntry,
+    OpenedJournalGenesis, WriterSetSpec, advance_chain_acc, expected_skip_target,
+    genesis_chain_acc,
 };
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
 use id_store::graph_journal_store::{GraphJournalStore, GraphJournalStoreError, IngestOutcome};

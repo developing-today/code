@@ -42,7 +42,10 @@ fn offline_replay_overwrites_stale_tmp_from_prior_crashed_attempt()
     let path = dir.path().join("state.bin");
     let tmp = dir.path().join("state.bin.tmp");
 
-    fs::write(&tmp, b"stale-partial-write-from-crash-with-extra-trailing-bytes")?;
+    fs::write(
+        &tmp,
+        b"stale-partial-write-from-crash-with-extra-trailing-bytes",
+    )?;
     write_durable(&path, &tmp, b"clean-v2")?;
 
     assert_eq!(fs::read(&path)?, b"clean-v2");

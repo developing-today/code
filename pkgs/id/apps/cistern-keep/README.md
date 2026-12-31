@@ -76,6 +76,7 @@ Recurring CI verification covering the `cistern-keep` Roc Plaza strategy app (`p
 
 - [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
 - [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
+
 ## Manifest Drift Audit
 
 Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (1,061 lines), platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`), and Midway build wrappers (`program/build.sh`, `web/build.sh`, `stdio/build.sh` -> `../../../scripts/build-midway.sh`) at base commit `c2e4bce883b8` confirms **zero manifest/source drift**:

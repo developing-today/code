@@ -67,7 +67,8 @@ fn scope_by_name_and_decode_key_hex_match_section_5_1() {
 #[test]
 fn canonical_toml_example_serializes_to_documented_json_and_enforces_parse_refusals()
 -> Result<(), Box<dyn std::error::Error>> {
-    let toml_doc = "[lock.speak]\nall-of = [{ role = \"member\" }, { not = { tag = \"muted\" } }]\n";
+    let toml_doc =
+        "[lock.speak]\nall-of = [{ role = \"member\" }, { not = { tag = \"muted\" } }]\n";
     let locks = parse_lock_doc(toml_doc)?;
     let speak = locks.get(&Verb::Speak);
     assert!(speak.is_some());

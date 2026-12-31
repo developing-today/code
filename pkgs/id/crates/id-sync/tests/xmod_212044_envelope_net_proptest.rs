@@ -87,8 +87,7 @@ fn build_signed_unit(
 }
 
 fn quic_tier() -> Result<u8, String> {
-    carrier::security_tier_of("quic")
-        .ok_or_else(|| "quic carrier missing from registry".to_owned())
+    carrier::security_tier_of("quic").ok_or_else(|| "quic carrier missing from registry".to_owned())
 }
 
 #[test]

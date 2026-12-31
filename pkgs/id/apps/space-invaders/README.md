@@ -120,6 +120,7 @@ Buttons [Left] [Right] [Fire] [Pause] [Next] [Reset] / text left/right/fire/paus
 - **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program` (`game/Game.roc:68`); `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) provides a custom line-oriented `program = { init, update, view }` adapter translating `left`, `right`, `fire`, `tick`, and `next` alongside `records`/`state`, `reset`, and `quit`.
 - **Capability declarations:** `app.toml` declares `purity = "impure"` and `permissions = ["time.tick"]`, matching `game/Game.roc:759-766` (`wants` returns `{"v":1,"subscribe":["time.tick:500"],"requests":[]}`, checked by the inline `expect` at `game/Game.roc:1079`).
 - **Build scripts & outputs:** `program/build.sh` builds, optimizes, strips, and validates `program/space-invaders.wasm`; `web/build.sh` builds and validates `web/space-invaders-web.wasm` (checked via `wasm_size_budget space-invaders space-invaders-web.wasm`); `stdio/build.sh` builds the native `stdio/space-invaders-stdio` binary.
+
 ## `app.toml` Manifest Drift Audit
 
 - **Audit timestamp:** `2026-12-31T08:58:45Z` / `2026-12-31T02:58:45-06:00` (base commit `9a8b46087cbdbc8a413aa1f911cad5c0e6705d3d`; model: `Gemini` generic runtime name)

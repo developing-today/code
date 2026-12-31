@@ -27,7 +27,9 @@ fn site_metadata_helpers_and_full_head_emission() -> Result<(), MetadataError> {
     assert!(head.contains("content=\"Quote &quot;test&quot; &amp; &#39;single&#39;\""));
     assert!(head.contains("<link rel=\"canonical\" href=\"https://example.org/app\">"));
     assert!(head.contains("<meta property=\"og:type\" content=\"article\">"));
-    assert!(head.contains("<meta property=\"og:image\" content=\"http://cdn.example.org/card.png\">"));
+    assert!(
+        head.contains("<meta property=\"og:image\" content=\"http://cdn.example.org/card.png\">")
+    );
     assert!(head.contains("type=\"application/atom+xml\""));
     assert!(head.contains("href=\"/app/feed.atom\""));
     Ok(())
@@ -107,7 +109,10 @@ fn anonymous_access_is_fail_closed_and_enforces_precedence() {
     assert!(policy.allows_read_route("/native/feed"));
     assert!(!policy.allows_read_route("/native/admin"));
 
-    assert_eq!(policy.authorize("/native/status", GuestAction::Read), Ok(()));
+    assert_eq!(
+        policy.authorize("/native/status", GuestAction::Read),
+        Ok(())
+    );
     assert_eq!(policy.authorize("/native/feed", GuestAction::Read), Ok(()));
 
     // Write is refused with ExceedsCeiling even on undeclared routes.
@@ -127,6 +132,9 @@ fn anonymous_access_is_fail_closed_and_enforces_precedence() {
         policy.authorize("/native/admin", GuestAction::Read),
         Err(AnonymousError::RouteNotDeclared)
     );
-    assert_eq!(AnonymousError::RouteNotDeclared.class(), "route_not_declared");
+    assert_eq!(
+        AnonymousError::RouteNotDeclared.class(),
+        "route_not_declared"
+    );
     assert!(!AnonymousError::RouteNotDeclared.to_string().is_empty());
 }

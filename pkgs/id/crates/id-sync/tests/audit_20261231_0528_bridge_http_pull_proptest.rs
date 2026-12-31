@@ -7,9 +7,7 @@ use std::collections::VecDeque;
 
 use ed25519_dalek::SigningKey;
 use id_sync::bridge::{BridgeLimits, Head, encode_batch};
-use id_sync::bridge_http::{
-    BridgeHttp, BridgeHttpClient, HttpRequest, HttpResponse, PullPosition,
-};
+use id_sync::bridge_http::{BridgeHttp, BridgeHttpClient, HttpRequest, HttpResponse, PullPosition};
 use proptest::prelude::*;
 
 struct MockHttp {

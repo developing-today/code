@@ -131,6 +131,7 @@ Measure the same deterministic input trace on each host. Record guest execution 
 ## Application fixtures
 
 [The machine-readable specifications](evidence/app-fixtures.json) define the six proposed applications and 13 acceptance cases. They contain preconditions, actions and independent expected states for future implementation.
+
 ## Current-main status and living-spec pointers
 
 Against current `main`, direct inspection confirms:

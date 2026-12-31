@@ -65,7 +65,11 @@ struct FailingStorage {
 }
 
 impl ObjectStorage for FailingStorage {
-    fn get(&mut self, _tenant: TenantId, _key: &ObjectKey) -> Result<Option<Vec<u8>>, StorageError> {
+    fn get(
+        &mut self,
+        _tenant: TenantId,
+        _key: &ObjectKey,
+    ) -> Result<Option<Vec<u8>>, StorageError> {
         self.calls = self.calls.saturating_add(1);
         Err(StorageError::Unavailable(self.reason.clone()))
     }

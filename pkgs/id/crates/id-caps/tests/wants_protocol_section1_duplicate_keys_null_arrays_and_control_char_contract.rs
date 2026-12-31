@@ -22,7 +22,10 @@ fn duplicate_json_keys_are_rejected_at_top_level_request_and_nested_args() {
         r#"{"requests": [{"id": "r0", "id": "r1", "cap": "time.now"}]}"#,
         r#"{"requests": [{"id": "r0", "cap": "chat.say", "args": {"text": "a", "text": "b"}}]}"#,
     ] {
-        assert!(parse_wants(dup).is_err(), "expected duplicate-key error for {dup}");
+        assert!(
+            parse_wants(dup).is_err(),
+            "expected duplicate-key error for {dup}"
+        );
     }
 }
 
@@ -63,7 +66,11 @@ fn request_id_rejects_control_chars_and_duplicates_while_cap_and_subscribe_allow
     // By spec §1, `subscribe` specs and `request.cap` check byte length only at parse time.
     let doc = r#"{"subscribe":["sub\tctrl"],"requests":[{"id":"ok-1","cap":"cap\nctrl"}]}"#;
     let wants = parse_wants(doc)?;
-    assert!(wants.subscribe.contains(&Subscription::Unknown("sub\tctrl".to_owned())));
+    assert!(
+        wants
+            .subscribe
+            .contains(&Subscription::Unknown("sub\tctrl".to_owned()))
+    );
     assert_eq!(wants.requests.len(), 1);
     assert_eq!(wants.requests[0].cap, "cap\nctrl");
     Ok(())

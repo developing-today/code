@@ -418,7 +418,17 @@ export const CABINET_REGISTRY = Object.freeze([
   "canopy-courier",
   "echo-bats",
   "sundial-sprint",
-  "warehouse-sim"
+  "warehouse-sim",
+  "dos",
+  "genesis",
+  "n64",
+  "psx",
+  "snes",
+  "gravity-flip",
+  "hex-pulse",
+  "mirror-vault",
+  "signal-circuit",
+  "well-plunge"
 ]);
 export const CABINET_INDEX = Object.freeze(
   Object.fromEntries(CABINET_REGISTRY.map((id, index) => [id, index]))

@@ -19,7 +19,7 @@ unset CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN CF_API_TOKEN CF_API_KEY ID_MAIL
   bun test test/mail-notifications.test.ts
 )
 cd pkgs/id-explorer
-npm install --ignore-scripts --no-audit --no-fund
+bash mail-private/prepare.sh
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then
   echo "lock_digest=$(sha256sum package-lock.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 fi
@@ -28,6 +28,9 @@ CHROME_BIN="${CHROME_BIN:-$(command -v google-chrome)}" node --experimental-tran
 cd mail-private
 node --check release.mjs
 for mode in off read-only-v1; do
-  ID_MAIL_MODE="$mode" ../node_modules/.bin/cf workers versions create --worker id-mail-intake --dry-run
-  ID_MAIL_MODE="$mode" ../node_modules/.bin/cf workers triggers deploy --worker id-mail-intake --dry-run
+  echo "Checking private Worker mode $mode"
+  export ID_MAIL_MODE="$mode"
+  ../node_modules/.bin/cf build
+  ../node_modules/.bin/cf workers versions create --worker id-mail-intake --prebuilt --dry-run
+  ../node_modules/.bin/cf workers triggers deploy --worker id-mail-intake --prebuilt --dry-run
 done

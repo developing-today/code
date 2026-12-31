@@ -111,7 +111,7 @@ test("Contract #1/#2/#3: descriptor, manifest, and adapter contract", () => {
   assert.equal(createAdapter, createNesAdapter);
   const descRes = validateSystemDescriptor(NES_SYSTEM_DESCRIPTOR);
   assert.equal(descRes.ok, true, descRes.errors?.join("; "));
-  assert.equal(NES_SYSTEM_DESCRIPTOR.capabilities.audio, "none");
+  assert.equal(NES_SYSTEM_DESCRIPTOR.capabilities.audio, "pcm");
   assert.equal(NES_SYSTEM_DESCRIPTOR.capabilities.stepMode, "instruction");
   assert.equal(NES_SYSTEM_DESCRIPTOR.status, "experimental");
 

@@ -35,7 +35,12 @@ fn h(seed: u8) -> Hash {
     Hash::digest([seed])
 }
 
-fn make_record(id: u8, author_seed: u8, after: Vec<Hash>, backlink: Option<Hash>) -> Result<ChatRecord, TestCaseError> {
+fn make_record(
+    id: u8,
+    author_seed: u8,
+    after: Vec<Hash>,
+    backlink: Option<Hash>,
+) -> Result<ChatRecord, TestCaseError> {
     let message = ChatMessage::new(&format!("msg-{id}"), Vec::new()).map_err(err_case)?;
     Ok(ChatRecord {
         id: h(id),

@@ -50,13 +50,7 @@ fn arb_value() -> impl Strategy<Value = Option<String>> {
 
 fn arb_unique_id_claims() -> impl Strategy<Value = Vec<Claim>> {
     prop::collection::vec(
-        (
-            0u8..=4u8,
-            0u8..=4u8,
-            "[a-z]{1,6}",
-            arb_value(),
-            arb_scope(),
-        ),
+        (0u8..=4u8, 0u8..=4u8, "[a-z]{1,6}", arb_value(), arb_scope()),
         0..=24,
     )
     .prop_map(|rows| {

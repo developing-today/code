@@ -38,6 +38,7 @@ If an APK has already shipped, fix forward with a higher code and version. Andro
 If only Android failed on the original main push, merge the Android fix first. In **id-explorer deploy**, select main and enter the original numeric run ID under **recover_android_run** before its browser artifact expires. Leave that field empty for a normal deployment.
 
 The retry checks that the same web revision is still live, the browser artifact belongs to that run and matches its digest, and the fixed revision descends from it. It records the two revisions in the run summary. It runs the usual Android tests, byte comparisons, version check and signing handoff. It cannot change the live Workers. If the site has already advanced or the artifact expired, use the normal build.
+
 ## Host ABI & Platform Contract
 
 The browser catalog packaged into both Launchpad web deployments and Android release tarballs runs Roc guests against the living host ABI contracts:

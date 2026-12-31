@@ -98,10 +98,7 @@ fn section_3_unknown_cap_bucket_aggregation_and_set_allowed_filtering() {
         "time.now".to_owned(),
         "future.unregistered.cap".to_owned(),
     ]));
-    assert_eq!(
-        ledger.allowed(),
-        &BTreeSet::from(["time.now".to_owned()])
-    );
+    assert_eq!(ledger.allowed(), &BTreeSet::from(["time.now".to_owned()]));
 
     // The ledger was constructed with granted = {"*"}: "*" is the wildcard
     // grant shorthand, not a granted cap name, so the invariant is that

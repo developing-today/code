@@ -4,9 +4,7 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 
-use id_bridge_irc::line::{
-    Line, LineError, MAX_CHANNEL_LEN, MAX_LINE_BYTES, MAX_NICK_LEN, parse,
-};
+use id_bridge_irc::line::{Line, LineError, MAX_CHANNEL_LEN, MAX_LINE_BYTES, MAX_NICK_LEN, parse};
 
 #[test]
 fn parse_and_to_wire_line_roundtrip_tags_prefix_and_trailing() -> Result<(), Box<dyn Error>> {
@@ -43,8 +41,14 @@ fn line_parse_and_wire_reject_empty_missing_command_controls_and_oversize() {
     assert_eq!(parse("\r\n"), Err(LineError::Empty));
     assert_eq!(parse(":alice!u@host"), Err(LineError::NoCommand));
     assert_eq!(parse("@tag=1 "), Err(LineError::NoCommand));
-    assert_eq!(parse("PRIVMSG #roc :bad\0nul"), Err(LineError::ControlCharacter));
-    assert_eq!(parse("PRIVMSG #roc :bad\rinline"), Err(LineError::ControlCharacter));
+    assert_eq!(
+        parse("PRIVMSG #roc :bad\0nul"),
+        Err(LineError::ControlCharacter)
+    );
+    assert_eq!(
+        parse("PRIVMSG #roc :bad\rinline"),
+        Err(LineError::ControlCharacter)
+    );
 
     let too_long = format!("PRIVMSG #roc :{}", "a".repeat(MAX_LINE_BYTES));
     assert!(matches!(parse(&too_long), Err(LineError::TooLong(_))));

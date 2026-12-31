@@ -28,6 +28,7 @@ offers a retry. Enabling the reader does not provision the server or
 retire credentials in older builds. Before real-user rollout, retire any
 previous app-scoped door credential and keep its replacement on the
 Launchpad server. The old APK build-secret instructions no longer apply.
+
 ## Implemented constants & build wiring
 
 Verified against the Android Launchpad sources and release script:

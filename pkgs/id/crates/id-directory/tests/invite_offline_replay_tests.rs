@@ -19,7 +19,11 @@ fn test_round_trip_canonicalization_is_idempotent_across_url_and_https_path() ->
     let raw_name = "  Ada & Lin + 50% /?=#: \u{1f980}  ";
     let trimmed_name = "Ada & Lin + 50% /?=#: \u{1f980}";
 
-    let invite = Invite::new(&format!("  {KEY_UPPER} "), &format!(" {NODE_UPPER}  "), raw_name)?;
+    let invite = Invite::new(
+        &format!("  {KEY_UPPER} "),
+        &format!(" {NODE_UPPER}  "),
+        raw_name,
+    )?;
     assert_eq!(invite.key, KEY_LOWER);
     assert_eq!(invite.node, NODE_LOWER);
     assert_eq!(invite.name, trimmed_name);

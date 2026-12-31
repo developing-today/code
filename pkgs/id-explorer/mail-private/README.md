@@ -138,7 +138,9 @@ warning on a receipt or affects later resets.
 ## Release only through GitHub Actions
 
 Use [ID private mail intake](../../../.github/workflows/id-mail-intake.yml)
-on an exact commit. The release job accepts the current main SHA only.
+on an exact commit. Every write requires the current main SHA immediately
+before execution. A read-only plan stays pinned to the main revision
+checked out at dispatch even if main advances while checks run.
 Keep production environments restricted to protected main. Review the
 [declared resources](infrastructure.mjs), [MXroute adapter](mxroute.mjs)
 and [release operations](release.mjs) in the same PR. No local release,
@@ -147,10 +149,20 @@ dashboard edits, direct DNS writes or broad forwarding.
 1. **check** runs the mail suites, PM type check, Chromium acceptance
    and both off and active `cf` dry runs. No provider credential is used.
    For a workflow new to the default branch, run these same commands by
-   Fleet on the PR head before merging.
+   Fleet on the PR head before merging. The PM release also calls the
+   credential-free check after changes to the shared panel or PM mail
+   integration, then compares the public MX records. This post-deployment
+   check runs separately from PM publication. It cannot select an
+   infrastructure operation or activate mail. Both the check and the
+   protected release use `prepare.sh` to make the parent application's
+   manifest and Wrangler install visible in the private build directory.
 2. **plan** reads the MX records, the security.cab rule inventory and both
    storage policies. Use the `id-mail-plan` environment. Set
-   `CLOUDFLARE_ACCOUNT_ID` and read-only `ID_MAIL_CLOUDFLARE_TOKEN`.
+   `CLOUDFLARE_ACCOUNT_ID` and prefer a read-only `ID_MAIL_CLOUDFLARE_TOKEN`.
+   If the latter is absent, only the plan step may use the existing
+   `CLOUDFLARE_API_TOKEN` used by the deployment census. The plan reports
+   routing, storage, reader schemas and private Worker identity separately.
+   Any failed check fails the plan. No write can inherit the plan's fallback.
    To include the MXroute readback, configure `MXROUTE_SERVER`,
    `MXROUTE_USERNAME` and `MXROUTE_API_KEY`. A skipped MXroute check
    leaves that part unverified. No production job changes a public MX.
@@ -160,6 +172,16 @@ dashboard edits, direct DNS writes or broad forwarding.
    An existing unsafe bucket or existing Worker blocks first installation.
    The initial Worker has disabled bindings and no trigger. Confirm both
    indefinite locks and complete the separate restore and capacity review.
+
+   **provision-empty** is a separate, explicitly selected first-install
+   operation in the same production environment. It uses the repository's
+   existing Worker release identity and passes no mail or MXroute secrets.
+   It can only run the disabled bootstrap on the verified main revision.
+   It requires both relay rules, both buckets and the private Worker to be
+   absent and both deployed readers to match. After a partial installation,
+   run **plan** and review the inventory before continuing with the scoped
+   **bootstrap** operation. The repository credential cannot be selected
+   for activation, forwarding, upgrades or access changes.
 4. Deploy the two reviewed readers through the existing ID Explorer and
    PM edge GitHub Actions releases. Verify the serving versions. Configure
    the five private Worker secrets above and the two reader secrets below

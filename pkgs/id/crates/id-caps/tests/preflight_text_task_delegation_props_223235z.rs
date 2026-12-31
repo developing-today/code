@@ -12,9 +12,7 @@ use id_caps::cap_agreement::PreflightRefusal;
 use id_caps::cap_expr::{ShortfallNode, ShortfallReason};
 use id_caps::preflight::{DeclaredSide, OfferedSide, ScannedSide, preflight};
 use id_caps::preflight_text::{render_compatibility, render_refusal};
-use id_caps::task_delegation::{
-    Assignee, DELEGATION_STATES, TaskDelegation, delegation_board,
-};
+use id_caps::task_delegation::{Assignee, DELEGATION_STATES, TaskDelegation, delegation_board};
 use proptest::prelude::*;
 
 fn cap_set_strategy() -> impl Strategy<Value = BTreeSet<String>> {

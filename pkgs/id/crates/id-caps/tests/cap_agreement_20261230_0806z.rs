@@ -39,7 +39,15 @@ fn pure_satisfied_outcome(release_digest: &str) -> EvalOutcome {
 fn from_outcome_rejects_empty_identifiers_and_unsatisfied_outcomes() {
     let ok = pure_satisfied_outcome("sha256:rel-1");
     assert_eq!(
-        SessionCapabilityAgreement::from_outcome("   ", "sha256:rel-1", "android", &ok, vec![], None, 1),
+        SessionCapabilityAgreement::from_outcome(
+            "   ",
+            "sha256:rel-1",
+            "android",
+            &ok,
+            vec![],
+            None,
+            1
+        ),
         Err(SessionAgreementError::EmptyField { field: "world_id" })
     );
     assert_eq!(
@@ -49,7 +57,15 @@ fn from_outcome_rejects_empty_identifiers_and_unsatisfied_outcomes() {
         })
     );
     assert_eq!(
-        SessionCapabilityAgreement::from_outcome("world-1", "sha256:rel-1", " ", &ok, vec![], None, 1),
+        SessionCapabilityAgreement::from_outcome(
+            "world-1",
+            "sha256:rel-1",
+            " ",
+            &ok,
+            vec![],
+            None,
+            1
+        ),
         Err(SessionAgreementError::EmptyField {
             field: "client_platform",
         })

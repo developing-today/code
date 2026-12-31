@@ -669,3 +669,198 @@ button:disabled {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Built-In Interactive User Controller Pad */
+.controller-pad-wrap {
+  margin: 0 0 0.85rem;
+}
+
+.cpad-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #111824;
+  user-select: none;
+  touch-action: none;
+}
+
+.cpad-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.cpad-title {
+  font-size: 0.9rem;
+  color: var(--accent);
+}
+
+.cpad-gamepad-badge {
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  color: var(--muted);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
+.cpad-shoulders {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.cpad-gamepad-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+}
+
+.cpad-dpad {
+  display: grid;
+  grid-template-columns: repeat(3, 46px);
+  grid-template-rows: repeat(3, 46px);
+  gap: 4px;
+}
+
+.cpad-dpad-up {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.cpad-dpad-left {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.cpad-dpad-right {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.cpad-dpad-down {
+  grid-column: 2;
+  grid-row: 3;
+}
+
+.cpad-system-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+}
+
+.cpad-face-btns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(52px, auto));
+  gap: 0.45rem;
+}
+
+.cpad-hex-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(54px, 1fr));
+  gap: 0.4rem;
+  max-width: 320px;
+}
+
+.cpad-text-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.cpad-btn,
+.cpad-pill {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1rem;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.35rem 0.55rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-weight: 600;
+  touch-action: none;
+}
+
+.cpad-face-btn {
+  border-radius: 999px;
+}
+
+.cpad-btn[data-pressed="true"] {
+  background: var(--accent-strong);
+  border-color: var(--accent);
+  color: #ffffff;
+  transform: translateY(1px);
+}
+
+.cpad-btn-label {
+  font-size: 0.9rem;
+  line-height: 1.1;
+}
+
+.cpad-btn-hint {
+  font-size: 0.68rem;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.cpad-btn[data-pressed="true"] .cpad-btn-hint {
+  color: #e0f2fe;
+}
+
+.cpad-legend {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+/* Global Catalog Scope Tabs & Pagination */
+.catalog-scope-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0 0 0.6rem;
+}
+
+.scope-tab {
+  min-height: 38px;
+  padding: 0.3rem 0.7rem;
+  font-size: 0.86rem;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.scope-tab[aria-selected="true"] {
+  background: var(--accent-strong);
+  border-color: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.cart-badge[data-kind="roc-app"] {
+  border-color: #a855f7;
+  background: #2e1065;
+  color: #f3e8ff;
+}
+
+.catalog-pagination {
+  display: flex;
+  justify-content: center;
+  margin-top: 0.65rem;
+}
+

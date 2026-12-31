@@ -162,7 +162,10 @@ fn offline_replay_history_tracks_delist_relist_and_contested_status() {
         .find(|h| h.registry_key == reg_key_bytes(1))
         .expect("reg1 history");
     assert!(r1_hist.relisted());
-    assert!(matches!(r1_hist.current(), Some(HistoryState::Listed { .. })));
+    assert!(matches!(
+        r1_hist.current(),
+        Some(HistoryState::Listed { .. })
+    ));
     assert_eq!(r1_hist.events.len(), 3);
 }
 

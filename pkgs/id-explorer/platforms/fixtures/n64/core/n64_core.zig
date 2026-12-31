@@ -27,9 +27,13 @@ pub const PIF_RAM_SIZE: usize = 64;
 pub const CYCLES_PER_FRAME: u32 = 300_000;
 pub const MAX_ALLOWED_FUEL: u32 = 1_000_000;
 
+pub const AUDIO_SAMPLE_RATE: u32 = 44_100;
+pub const AUDIO_FRAMES_PER_FRAME: usize = 735;
+pub const AI_NTSC_CLOCK: u64 = 48_681_812;
+
 pub const STATE_MAGIC: u32 = 0x4E36_3431; // "N641"
 pub const STATE_VERSION: u32 = 1;
-pub const STATE_HEADER_LEN: usize = 256;
+pub const STATE_HEADER_LEN: usize = 320;
 pub const STATE_LEN: usize = STATE_HEADER_LEN + RDRAM_SIZE + PIF_RAM_SIZE;
 
 // Error codes (returned negated from i32 exports, stored positive in last_error)
@@ -51,6 +55,8 @@ var rom_buf: [ROM_CAP]u8 align(4) = [_]u8{0} ** ROM_CAP;
 var rdram: [RDRAM_SIZE]u8 align(4) = [_]u8{0} ** RDRAM_SIZE;
 var fb_rgba: [FB_LEN]u8 align(4) = [_]u8{0} ** FB_LEN;
 var pif_ram: [PIF_RAM_SIZE]u8 align(4) = [_]u8{0} ** PIF_RAM_SIZE;
+var audio_pcm: [AUDIO_FRAMES_PER_FRAME * 2]i16 align(4) = [_]i16{0} ** (AUDIO_FRAMES_PER_FRAME * 2);
+var audio_frames_ready: u32 = 0;
 var state_buf: [STATE_LEN]u8 align(4) = [_]u8{0} ** STATE_LEN;
 
 // Core machine state
@@ -82,6 +88,22 @@ var vi_regs_extra: [10]u32 = [_]u32{0} ** 10;
 // SI MMIO & Controller 1 state
 var si_dram_addr: u32 = 0;
 var input_mask: u32 = 0;
+
+// AI (Audio Interface) MMIO & 2-entry DMA FIFO state
+var ai_dram_addr: u32 = 0;
+var ai_control: u32 = 0;
+var ai_dacrate: u32 = 0;
+var ai_bitrate: u32 = 0;
+var ai_irq: u32 = 0;
+var ai_fifo_addr: [2]u32 = [_]u32{ 0, 0 };
+var ai_fifo_len: [2]u32 = [_]u32{ 0, 0 };
+var ai_fifo_count: u32 = 0;
+var ai_phase_fp: u32 = 0;
+var ai_cur_l: i16 = 0;
+var ai_cur_r: i16 = 0;
+var ai_next_l: i16 = 0;
+var ai_next_r: i16 = 0;
+var ai_has_sample: bool = false;
 
 // Execution counters & status
 var total_cycles: u64 = 0;
@@ -253,6 +275,24 @@ fn busRead32(vaddr: u32) u32 {
             },
         };
     }
+    // AI (Audio Interface) MMIO: 0x04500000..0x04500017
+    if (paddr >= 0x0450_0000 and paddr < 0x0450_0018) {
+        return switch (paddr - 0x0450_0000) {
+            0x00 => ai_dram_addr,
+            0x04 => if (ai_fifo_count > 0) ai_fifo_len[0] else 0,
+            0x08 => ai_control,
+            0x0C => blk: {
+                var status: u32 = 0;
+                if (ai_fifo_count > 0) status |= 0x4000_0000; // AI_BUSY
+                if (ai_fifo_count >= 2) status |= 0x8000_0001; // AI_FULL
+                if ((ai_control & 1) != 0) status |= 0x0200_0000; // DMA enabled
+                break :blk status;
+            },
+            0x10 => ai_dacrate,
+            0x14 => ai_bitrate,
+            else => 0,
+        };
+    }
     // SI MMIO: 0x04800000..0x0480001B
     if (paddr >= 0x0480_0000 and paddr < 0x0480_001C) {
         return switch (paddr - 0x0480_0000) {
@@ -313,6 +353,26 @@ fn busWrite32(vaddr: u32, val: u32) void {
                 const idx = (off - 0x14) >> 2;
                 if (idx < vi_regs_extra.len) vi_regs_extra[idx] = val;
             },
+        }
+        return;
+    }
+    // AI (Audio Interface) MMIO: 0x04500000..0x04500017
+    if (paddr >= 0x0450_0000 and paddr < 0x0450_0018) {
+        switch (paddr - 0x0450_0000) {
+            0x00 => ai_dram_addr = val & 0x00FF_FFFC,
+            0x04 => {
+                const len_bytes = val & 0x0003_FFFC;
+                if (len_bytes > 0 and ai_fifo_count < 2) {
+                    ai_fifo_addr[ai_fifo_count] = ai_dram_addr;
+                    ai_fifo_len[ai_fifo_count] = len_bytes;
+                    ai_fifo_count += 1;
+                }
+            },
+            0x08 => ai_control = val & 1,
+            0x0C => ai_irq = 0, // Writing AI_STATUS clears AI interrupt
+            0x10 => ai_dacrate = val & 0x3FFF,
+            0x14 => ai_bitrate = val & 0x0F,
+            else => {},
         }
         return;
     }
@@ -418,6 +478,113 @@ fn renderViFramebuffer() void {
     }
 
     if (changed) frame_dirty = true;
+}
+
+// ---------- AI (Audio Interface) Synthesis ----------
+
+const StereoSample = struct { l: i16, r: i16 };
+
+fn aiPopStereoSample() ?StereoSample {
+    while (ai_fifo_count > 0 and ai_fifo_len[0] < 4) {
+        if (ai_fifo_count == 2) {
+            ai_fifo_addr[0] = ai_fifo_addr[1];
+            ai_fifo_len[0] = ai_fifo_len[1];
+            ai_fifo_addr[1] = 0;
+            ai_fifo_len[1] = 0;
+            ai_fifo_count = 1;
+        } else {
+            ai_fifo_addr[0] = 0;
+            ai_fifo_len[0] = 0;
+            ai_fifo_count = 0;
+        }
+    }
+    if (ai_fifo_count == 0) return null;
+
+    const phys: usize = @intCast(ai_fifo_addr[0] & RDRAM_MASK);
+    var l: i16 = 0;
+    var r: i16 = 0;
+    if (phys + 3 < RDRAM_SIZE) {
+        l = @bitCast(readBe16Slice(&rdram, phys));
+        r = @bitCast(readBe16Slice(&rdram, phys + 2));
+    }
+
+    ai_fifo_addr[0] = (ai_fifo_addr[0] +% 4) & 0x00FF_FFFF;
+    ai_fifo_len[0] -= 4;
+    if (ai_fifo_len[0] < 4) {
+        ai_irq = 1;
+        if (ai_fifo_count == 2) {
+            ai_fifo_addr[0] = ai_fifo_addr[1];
+            ai_fifo_len[0] = ai_fifo_len[1];
+            ai_fifo_addr[1] = 0;
+            ai_fifo_len[1] = 0;
+            ai_fifo_count = 1;
+        } else {
+            ai_fifo_addr[0] = 0;
+            ai_fifo_len[0] = 0;
+            ai_fifo_count = 0;
+        }
+    }
+    return StereoSample{ .l = l, .r = r };
+}
+
+fn synthesizeAudioFrame() void {
+    audio_frames_ready = @intCast(AUDIO_FRAMES_PER_FRAME);
+
+    if ((ai_control & 1) == 0 or (ai_fifo_count == 0 and !ai_has_sample) or ai_dacrate == 0) {
+        @memset(&audio_pcm, 0);
+        return;
+    }
+
+    var src_rate: u64 = AI_NTSC_CLOCK / (@as(u64, ai_dacrate) + 1);
+    if (src_rate < 1000) src_rate = 1000;
+    if (src_rate > 192_000) src_rate = 192_000;
+    const step_fp: u32 = @intCast((src_rate << 16) / @as(u64, AUDIO_SAMPLE_RATE));
+
+    var i: usize = 0;
+    while (i < AUDIO_FRAMES_PER_FRAME) : (i += 1) {
+        if (!ai_has_sample) {
+            if (aiPopStereoSample()) |first| {
+                ai_cur_l = first.l;
+                ai_cur_r = first.r;
+                if (aiPopStereoSample()) |second| {
+                    ai_next_l = second.l;
+                    ai_next_r = second.r;
+                } else {
+                    ai_next_l = first.l;
+                    ai_next_r = first.r;
+                }
+                ai_has_sample = true;
+                ai_phase_fp = 0;
+            } else {
+                audio_pcm[i * 2] = 0;
+                audio_pcm[i * 2 + 1] = 0;
+                continue;
+            }
+        }
+
+        const frac: i32 = @intCast(ai_phase_fp & 0xFFFF);
+        const dl: i32 = @as(i32, ai_next_l) - @as(i32, ai_cur_l);
+        const dr: i32 = @as(i32, ai_next_r) - @as(i32, ai_cur_r);
+        const out_l: i32 = @as(i32, ai_cur_l) + ((dl * frac) >> 16);
+        const out_r: i32 = @as(i32, ai_cur_r) + ((dr * frac) >> 16);
+        audio_pcm[i * 2] = @intCast(@max(-32768, @min(32767, out_l)));
+        audio_pcm[i * 2 + 1] = @intCast(@max(-32768, @min(32767, out_r)));
+
+        ai_phase_fp +%= step_fp;
+        while (ai_phase_fp >= 0x10000) {
+            ai_phase_fp -= 0x10000;
+            ai_cur_l = ai_next_l;
+            ai_cur_r = ai_next_r;
+            if (aiPopStereoSample()) |next_s| {
+                ai_next_l = next_s.l;
+                ai_next_r = next_s.r;
+            } else {
+                ai_has_sample = false;
+                ai_phase_fp = 0;
+                break;
+            }
+        }
+    }
 }
 
 // ---------- MIPS R4300i CPU Execution ----------
@@ -778,6 +945,23 @@ fn resetMachineState() void {
     @memset(&vi_regs_extra, 0);
 
     si_dram_addr = 0;
+    ai_dram_addr = 0;
+    ai_control = 0;
+    ai_dacrate = 0;
+    ai_bitrate = 0;
+    ai_irq = 0;
+    ai_fifo_addr = [_]u32{ 0, 0 };
+    ai_fifo_len = [_]u32{ 0, 0 };
+    ai_fifo_count = 0;
+    ai_phase_fp = 0;
+    ai_cur_l = 0;
+    ai_cur_r = 0;
+    ai_next_l = 0;
+    ai_next_r = 0;
+    ai_has_sample = false;
+    @memset(&audio_pcm, 0);
+    audio_frames_ready = 0;
+
     total_cycles = 0;
     frame_cycles = 0;
     frame_count = 0;
@@ -893,6 +1077,7 @@ export fn n64_run_frame(max_fuel_in: u32) i32 {
 
     if (halted) {
         renderViFramebuffer();
+        synthesizeAudioFrame();
         frame_count +%= 1;
         return 0;
     }
@@ -902,6 +1087,7 @@ export fn n64_run_frame(max_fuel_in: u32) i32 {
         const rc = stepOneInstruction();
         if (rc < 0) {
             renderViFramebuffer();
+            synthesizeAudioFrame();
             return rc;
         }
         executed_cycles +%= @intCast(rc);
@@ -912,6 +1098,7 @@ export fn n64_run_frame(max_fuel_in: u32) i32 {
     }
 
     renderViFramebuffer();
+    synthesizeAudioFrame();
     frame_count +%= 1;
     return 0;
 }
@@ -986,6 +1173,34 @@ export fn n64_save_state() u32 {
     writeLe32State(off, if (halted) 1 else 0);
     off += 4;
     writeLe32State(off, last_error);
+    off += 4;
+    writeLe32State(off, ai_dram_addr);
+    off += 4;
+    writeLe32State(off, ai_control);
+    off += 4;
+    writeLe32State(off, ai_dacrate);
+    off += 4;
+    writeLe32State(off, ai_bitrate);
+    off += 4;
+    writeLe32State(off, ai_irq);
+    off += 4;
+    writeLe32State(off, ai_fifo_count);
+    off += 4;
+    writeLe32State(off, ai_fifo_addr[0]);
+    off += 4;
+    writeLe32State(off, ai_fifo_addr[1]);
+    off += 4;
+    writeLe32State(off, ai_fifo_len[0]);
+    off += 4;
+    writeLe32State(off, ai_fifo_len[1]);
+    off += 4;
+    writeLe32State(off, ai_phase_fp);
+    off += 4;
+    writeLe32State(off, (@as(u32, @as(u16, @bitCast(ai_cur_l))) << 16) | @as(u32, @as(u16, @bitCast(ai_cur_r))));
+    off += 4;
+    writeLe32State(off, (@as(u32, @as(u16, @bitCast(ai_next_l))) << 16) | @as(u32, @as(u16, @bitCast(ai_next_r))));
+    off += 4;
+    writeLe32State(off, if (ai_has_sample) 1 else 0);
 
     @memcpy(state_buf[STATE_HEADER_LEN .. STATE_HEADER_LEN + RDRAM_SIZE], &rdram);
     @memcpy(state_buf[STATE_HEADER_LEN + RDRAM_SIZE .. STATE_LEN], &pif_ram);
@@ -1096,6 +1311,40 @@ export fn n64_load_state(len: u32) i32 {
     halted = s_halted_raw != 0;
     off += 4;
     last_error = readLe32State(off);
+    off += 4;
+    ai_dram_addr = readLe32State(off) & 0x00FF_FFFC;
+    off += 4;
+    ai_control = readLe32State(off) & 1;
+    off += 4;
+    ai_dacrate = readLe32State(off) & 0x3FFF;
+    off += 4;
+    ai_bitrate = readLe32State(off) & 0x0F;
+    off += 4;
+    ai_irq = readLe32State(off) & 1;
+    off += 4;
+    ai_fifo_count = @min(readLe32State(off), 2);
+    off += 4;
+    ai_fifo_addr[0] = readLe32State(off) & 0x00FF_FFFC;
+    off += 4;
+    ai_fifo_addr[1] = readLe32State(off) & 0x00FF_FFFC;
+    off += 4;
+    ai_fifo_len[0] = readLe32State(off) & 0x0003_FFFC;
+    off += 4;
+    ai_fifo_len[1] = readLe32State(off) & 0x0003_FFFC;
+    off += 4;
+    ai_phase_fp = readLe32State(off);
+    off += 4;
+    const cur_packed = readLe32State(off);
+    off += 4;
+    ai_cur_l = @bitCast(@as(u16, @truncate(cur_packed >> 16)));
+    ai_cur_r = @bitCast(@as(u16, @truncate(cur_packed)));
+    const next_packed = readLe32State(off);
+    off += 4;
+    ai_next_l = @bitCast(@as(u16, @truncate(next_packed >> 16)));
+    ai_next_r = @bitCast(@as(u16, @truncate(next_packed)));
+    ai_has_sample = readLe32State(off) != 0;
+    @memset(&audio_pcm, 0);
+    audio_frames_ready = 0;
 
     @memcpy(&rdram, state_buf[STATE_HEADER_LEN .. STATE_HEADER_LEN + RDRAM_SIZE]);
     @memcpy(&pif_ram, state_buf[STATE_HEADER_LEN + RDRAM_SIZE .. STATE_LEN]);
@@ -1217,4 +1466,16 @@ export fn n64_get_budget_misses() u32 {
 
 export fn n64_get_frame_dirty() u32 {
     return if (frame_dirty) 1 else 0;
+}
+
+export fn n64_get_audio_ptr() u32 {
+    return @intCast(@intFromPtr(&audio_pcm));
+}
+
+export fn n64_get_audio_len() u32 {
+    return audio_frames_ready;
+}
+
+export fn n64_get_audio_sample_rate() u32 {
+    return AUDIO_SAMPLE_RATE;
 }

@@ -47,9 +47,7 @@ fn server_list_rejects_empty_and_disallowed_ipv4_classes() {
     assert!(ServerList::new(vec![]).is_err());
     assert!(ServerList::new(vec![SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 6882)]).is_err());
     assert!(ServerList::new(vec![SocketAddrV4::new(Ipv4Addr::BROADCAST, 6882)]).is_err());
-    assert!(
-        ServerList::new(vec![SocketAddrV4::new(Ipv4Addr::new(224, 0, 0, 1), 6882)]).is_err()
-    );
+    assert!(ServerList::new(vec![SocketAddrV4::new(Ipv4Addr::new(224, 0, 0, 1), 6882)]).is_err());
 }
 
 proptest! {

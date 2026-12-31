@@ -16,21 +16,39 @@ fn result_set_merges_provenance_refuses_conflicts_and_hashes_canonically() {
     let peer1 = [0x11; 32];
     let peer2 = [0x22; 32];
 
-    assert_eq!(set_a.register(id1, body1, peer1, b"proof-1".to_vec()), Registration::New);
-    assert_eq!(set_a.register(id1, body1, peer2, b"proof-2".to_vec()), Registration::Merged);
+    assert_eq!(
+        set_a.register(id1, body1, peer1, b"proof-1".to_vec()),
+        Registration::New
+    );
+    assert_eq!(
+        set_a.register(id1, body1, peer2, b"proof-2".to_vec()),
+        Registration::Merged
+    );
     assert_eq!(
         set_a.register(id1, [0xff; 32], peer2, b"bad-body".to_vec()),
         Registration::ConflictingBody
     );
-    assert_eq!(set_a.register(id2, body2, peer1, b"proof-3".to_vec()), Registration::New);
+    assert_eq!(
+        set_a.register(id2, body2, peer1, b"proof-3".to_vec()),
+        Registration::New
+    );
 
     // Registering in opposite order yields the exact same canonical digest.
-    assert_eq!(set_b.register(id2, body2, peer1, b"proof-3".to_vec()), Registration::New);
+    assert_eq!(
+        set_b.register(id2, body2, peer1, b"proof-3".to_vec()),
+        Registration::New
+    );
     // First sight of id1 in set_b is New (production register: unseen id
     // inserts and returns New, b21_result_dedup.rs:192-203); the second
     // responder for the same id/body merges.
-    assert_eq!(set_b.register(id1, body1, peer2, b"proof-2".to_vec()), Registration::New);
-    assert_eq!(set_b.register(id1, body1, peer1, b"proof-1".to_vec()), Registration::Merged);
+    assert_eq!(
+        set_b.register(id1, body1, peer2, b"proof-2".to_vec()),
+        Registration::New
+    );
+    assert_eq!(
+        set_b.register(id1, body1, peer1, b"proof-1".to_vec()),
+        Registration::Merged
+    );
 
     assert_eq!(set_a.len(), 2);
     assert_eq!(set_a.total_provenance_count(), 3);
@@ -118,7 +136,10 @@ fn coordinator_short_circuits_reauthorizes_evicts_and_bounds_capacity() -> Resul
         coord.observe(req1, [77u8; 32], 100, 30),
         ShortCircuit::ResultEvicted { reservation: res1 }
     );
-    assert_eq!(coord.observe(req1, [77u8; 32], 100, 100), ShortCircuit::Expired);
+    assert_eq!(
+        coord.observe(req1, [77u8; 32], 100, 100),
+        ShortCircuit::Expired
+    );
 
     // Capacity bound refuses new work when full of unexpired items, then admits after expiry.
     let req2 = [11u8; 32];
@@ -129,7 +150,10 @@ fn coordinator_short_circuits_reauthorizes_evicts_and_bounds_capacity() -> Resul
             reservation: [21u8; 32]
         }
     );
-    assert_eq!(coord.observe(req3, [22u8; 32], 150, 30), ShortCircuit::LedgerFull);
+    assert_eq!(
+        coord.observe(req3, [22u8; 32], 150, 30),
+        ShortCircuit::LedgerFull
+    );
 
     // At now=100, req1 and req2 are expired so observe prunes them and admits req3.
     assert_eq!(

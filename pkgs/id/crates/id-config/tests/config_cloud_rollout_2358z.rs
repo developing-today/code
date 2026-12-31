@@ -69,7 +69,11 @@ fn resolved_digest_is_order_invariant_and_64_hex_lowercase() -> Result<(), Box<d
     let dig_b = resolved_digest(&res_b)?;
 
     assert_eq!(dig_a.len(), 64);
-    assert!(dig_a.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    assert!(
+        dig_a
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    );
     assert_eq!(dig_a, dig_b);
     Ok(())
 }

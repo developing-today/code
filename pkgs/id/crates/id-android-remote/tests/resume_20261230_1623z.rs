@@ -60,12 +60,9 @@ fn resume_exhausted_display_format() {
 #[tokio::test(start_paused = true)]
 async fn resume_with_backoff_empty_budget_fails_immediately() {
     let mut attempts_seen = Vec::new();
-    let result = resume_with_backoff::<u32, _, _>(
-        &[],
-        |n| attempts_seen.push(n),
-        |_| async { Ok(42) },
-    )
-    .await;
+    let result =
+        resume_with_backoff::<u32, _, _>(&[], |n| attempts_seen.push(n), |_| async { Ok(42) })
+            .await;
 
     assert!(attempts_seen.is_empty());
     assert_eq!(

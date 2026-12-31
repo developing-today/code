@@ -5,8 +5,8 @@
 
 use id_worlds::program_bundle::ProgramIdentity;
 use id_worlds::program_publish_state::{
-    ProgramPublishFact, ProgramPublishState, RECORD_KEY_PREFIX, fact_in, parse_fact,
-    record_fact, record_key, state_in,
+    ProgramPublishFact, ProgramPublishState, RECORD_KEY_PREFIX, fact_in, parse_fact, record_fact,
+    record_key, state_in,
 };
 use id_worlds::world::Records;
 use proptest::prelude::*;

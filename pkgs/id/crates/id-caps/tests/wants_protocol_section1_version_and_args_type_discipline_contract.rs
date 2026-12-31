@@ -24,7 +24,10 @@ fn parse_wants_enforces_version_field_discipline() -> TestResult {
         r#"{"v": true}"#,
         r#"{"v": null}"#,
     ] {
-        assert!(parse_wants(bad).is_err(), "expected version error for {bad}");
+        assert!(
+            parse_wants(bad).is_err(),
+            "expected version error for {bad}"
+        );
     }
     Ok(())
 }
@@ -51,7 +54,10 @@ fn parse_wants_enforces_request_args_object_or_null_discipline() -> TestResult {
         r#"{"requests": [{"id": "a", "cap": "time.now", "args": [1, 2]}]}"#,
         r#"{"requests": [{"id": "b", "cap": "time.now", "args": false}]}"#,
     ] {
-        assert!(parse_wants(bad).is_err(), "expected args type error for {bad}");
+        assert!(
+            parse_wants(bad).is_err(),
+            "expected args type error for {bad}"
+        );
     }
     Ok(())
 }

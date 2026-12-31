@@ -200,6 +200,8 @@ fn u64_max_wire_boundaries_roundtrip_cleanly() -> Result<(), Box<dyn std::error:
     assert_eq!(resp_back, resp);
 
     assert!(from_slice_without_duplicate_keys::<RegistryRequest>(br#"{"op":"unknown"}"#).is_err());
-    assert!(from_slice_without_duplicate_keys::<RegistryResponse>(br#"{"status":"unknown"}"#).is_err());
+    assert!(
+        from_slice_without_duplicate_keys::<RegistryResponse>(br#"{"status":"unknown"}"#).is_err()
+    );
     Ok(())
 }

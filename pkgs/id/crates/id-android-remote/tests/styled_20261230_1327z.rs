@@ -80,7 +80,9 @@ fn styled_rows_coalesces_matching_runs_and_sanitizes_line_breaks() {
 #[test]
 fn styled_rows_returns_none_for_invalid_surfaces_and_malformed_cells() {
     assert_eq!(
-        styled_rows(&json!({"kind": "text", "width": 1, "height": 1, "cells": [cell("a", 0, 0, false)]})),
+        styled_rows(
+            &json!({"kind": "text", "width": 1, "height": 1, "cells": [cell("a", 0, 0, false)]})
+        ),
         None
     );
     assert_eq!(
@@ -88,15 +90,21 @@ fn styled_rows_returns_none_for_invalid_surfaces_and_malformed_cells() {
         None
     );
     assert_eq!(
-        styled_rows(&json!({"kind": "screen", "width": 2, "height": 1, "cells": [cell("a", 0, 0, false)]})),
+        styled_rows(
+            &json!({"kind": "screen", "width": 2, "height": 1, "cells": [cell("a", 0, 0, false)]})
+        ),
         None
     );
     assert_eq!(
-        styled_rows(&json!({"kind": "screen", "width": 1, "height": 1, "cells": [cell("a", 256, 0, false)]})),
+        styled_rows(
+            &json!({"kind": "screen", "width": 1, "height": 1, "cells": [cell("a", 256, 0, false)]})
+        ),
         None
     );
     assert_eq!(
-        styled_rows(&json!({"kind": "screen", "width": 1, "height": 1, "cells": [{"symbol": "a", "fg": 0, "bg": 0}]})),
+        styled_rows(
+            &json!({"kind": "screen", "width": 1, "height": 1, "cells": [{"symbol": "a", "fg": 0, "bg": 0}]})
+        ),
         None
     );
 }

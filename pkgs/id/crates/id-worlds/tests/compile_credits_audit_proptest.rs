@@ -7,9 +7,7 @@
 
 #![allow(missing_docs)]
 
-use id_worlds::compile_credits::{
-    Admission, BucketLimits, CompileResult, CreditLedger, DAY_SECS,
-};
+use id_worlds::compile_credits::{Admission, BucketLimits, CompileResult, CreditLedger, DAY_SECS};
 use proptest::prelude::*;
 
 fn arb_author() -> impl Strategy<Value = String> {

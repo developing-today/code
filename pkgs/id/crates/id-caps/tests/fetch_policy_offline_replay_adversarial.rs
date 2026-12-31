@@ -200,7 +200,10 @@ fn offline_replay_ssrf_and_dns_rebinding_checks_block_host_network_addresses() {
     ];
     for url in blocked_urls {
         assert!(
-            matches!(policy.admit("GET", url), Err(FetchRefusal::PrivateAddress(_))),
+            matches!(
+                policy.admit("GET", url),
+                Err(FetchRefusal::PrivateAddress(_))
+            ),
             "expected PrivateAddress refusal for {url}"
         );
     }
@@ -230,7 +233,9 @@ fn offline_replay_ssrf_and_dns_rebinding_checks_block_host_network_addresses() {
         Ipv4Addr::new(93, 184, 216, 34)
     )));
     assert!(!resolved_address_is_host_network(IpAddr::V6(
-        Ipv6Addr::new(0x2606, 0x2800, 0x0220, 0x0001, 0x0248, 0x1893, 0x25c8, 0x1946)
+        Ipv6Addr::new(
+            0x2606, 0x2800, 0x0220, 0x0001, 0x0248, 0x1893, 0x25c8, 0x1946
+        )
     )));
 }
 
@@ -267,10 +272,7 @@ fn offline_replay_redirect_chain_enforces_hop_limit_downgrade_and_ssrf_per_hop()
         hop_chain.follow(&policy, &loc).unwrap();
         assert_eq!(hop_chain.hops(), step);
     }
-    assert_eq!(
-        hop_chain.current(),
-        "https://api.example.com/v1/data/5"
-    );
+    assert_eq!(hop_chain.current(), "https://api.example.com/v1/data/5");
     assert_eq!(
         hop_chain.follow(&policy, "/v1/data/6"),
         Err(FetchRefusal::TooManyRedirects)
@@ -283,7 +285,11 @@ fn offline_replay_path_prefix_segment_boundary_and_method_scheme_enforcement() {
         .expect("valid policy");
 
     // Exact prefix and child segment are admitted.
-    assert!(policy.admit("GET", "https://api.example.com/v1/data").is_ok());
+    assert!(
+        policy
+            .admit("GET", "https://api.example.com/v1/data")
+            .is_ok()
+    );
     assert!(
         policy
             .admit("GET", "https://api.example.com/v1/data/nested/item")

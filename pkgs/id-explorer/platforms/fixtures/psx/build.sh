@@ -51,6 +51,9 @@ zig build-exe "${HERE}/core/psx_core.zig" \
   --export=psx_get_fuel_used \
   --export=psx_get_budget_misses \
   --export=psx_get_frame_dirty \
+  --export=psx_get_audio_ptr \
+  --export=psx_get_audio_len \
+  --export=psx_get_audio_sample_rate \
   -femit-bin="${HERE}/core/psx_core.wasm"
 
 node "${HERE}/build_fixtures.mjs"

@@ -17,8 +17,8 @@ use id_caps::cap_expr::{
 };
 use id_caps::lease_policy::{
     DomainLeasePolicy, LeaseCheckContext, LeasePolicyError, LeasePolicyTable,
-    MAX_POLICY_BATCH_SIZE, MAX_POLICY_RENEWAL_DELEGATION_DEPTH, MAX_POLICY_TTL_MS,
-    OwnershipScope, PolicyViolation,
+    MAX_POLICY_BATCH_SIZE, MAX_POLICY_RENEWAL_DELEGATION_DEPTH, MAX_POLICY_TTL_MS, OwnershipScope,
+    PolicyViolation,
 };
 use id_caps::session_synth::PreflightManifestError;
 use id_caps::session_synth::platforms::{BuiltinSurface, default_surface_identity};
@@ -30,10 +30,7 @@ use id_core::jini_lease::{
 };
 use proptest::prelude::*;
 
-const LOCAL_SCOPES: &[OwnershipScope] = &[
-    OwnershipScope::LocalOwner,
-    OwnershipScope::LocalPetname,
-];
+const LOCAL_SCOPES: &[OwnershipScope] = &[OwnershipScope::LocalOwner, OwnershipScope::LocalPetname];
 
 const LEASE_ELIGIBLE_SCOPES: &[OwnershipScope] = &[
     OwnershipScope::DelegatedCapability,
@@ -89,23 +86,21 @@ fn arb_valid_domain_policy() -> impl Strategy<Value = DomainLeasePolicy> {
         0u8..=MAX_POLICY_RENEWAL_DELEGATION_DEPTH,
         1usize..=MAX_POLICY_BATCH_SIZE,
     )
-        .prop_map(
-            |(margin, min_extra, def_extra, max_extra, depth, batch)| {
-                let min_ttl_ms = margin + min_extra;
-                let default_ttl_ms = min_ttl_ms + def_extra;
-                let max_ttl_ms = (default_ttl_ms + max_extra).min(MAX_POLICY_TTL_MS);
-                let default_ttl_ms = default_ttl_ms.min(max_ttl_ms);
-                let min_ttl_ms = min_ttl_ms.min(default_ttl_ms);
-                DomainLeasePolicy {
-                    min_ttl_ms,
-                    default_ttl_ms,
-                    max_ttl_ms,
-                    min_renewal_margin_ms: margin.min(min_ttl_ms - 1).max(1),
-                    max_renewal_delegation_depth: depth,
-                    max_batch_size: batch,
-                }
-            },
-        )
+        .prop_map(|(margin, min_extra, def_extra, max_extra, depth, batch)| {
+            let min_ttl_ms = margin + min_extra;
+            let default_ttl_ms = min_ttl_ms + def_extra;
+            let max_ttl_ms = (default_ttl_ms + max_extra).min(MAX_POLICY_TTL_MS);
+            let default_ttl_ms = default_ttl_ms.min(max_ttl_ms);
+            let min_ttl_ms = min_ttl_ms.min(default_ttl_ms);
+            DomainLeasePolicy {
+                min_ttl_ms,
+                default_ttl_ms,
+                max_ttl_ms,
+                min_renewal_margin_ms: margin.min(min_ttl_ms - 1).max(1),
+                max_renewal_delegation_depth: depth,
+                max_batch_size: batch,
+            }
+        })
         .prop_filter("strict margin < min_ttl", |p| {
             p.min_renewal_margin_ms > 0 && p.min_renewal_margin_ms < p.min_ttl_ms
         })

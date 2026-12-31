@@ -14,9 +14,7 @@
 //!   validation in `pull_backup`.
 
 use id_caps::lease_policy::{LeasePolicyError, OwnershipScope};
-use id_core::game_persistence::{
-    GamePersistenceError, InstancePersistencePolicy, ReplayHeader,
-};
+use id_core::game_persistence::{GamePersistenceError, InstancePersistencePolicy, ReplayHeader};
 use id_store::instance_persistence::GamePersistenceStore;
 use id_worlds::instance_persistence::{
     AutoSaveScheduler, HostedBackupSyncClient, ReplayRecorder, WorldPersistenceError,

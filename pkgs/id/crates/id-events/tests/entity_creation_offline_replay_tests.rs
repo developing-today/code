@@ -86,7 +86,16 @@ fn offline_replay_same_idempotency_key_and_bytes_is_idempotent_without_duplicati
     let mut creator = EntityCreator::new(sample_registry());
     let cap = global_cap();
     let pol = policy(AppendMode::Open, 1);
-    let sub = submission("ent-1", "note", 1, &["title", "body"], b"signed-v1", "idem-1", 1, true);
+    let sub = submission(
+        "ent-1",
+        "note",
+        1,
+        &["title", "body"],
+        b"signed-v1",
+        "idem-1",
+        1,
+        true,
+    );
 
     assert_eq!(
         creator.create_entity(sub.clone(), &cap, pol.clone()),
@@ -106,14 +115,32 @@ fn offline_replay_idempotency_key_reuse_with_different_bytes_or_id_conflicts() {
     let cap = global_cap();
     let pol = policy(AppendMode::Open, 1);
 
-    let orig = submission("ent-1", "note", 1, &["title"], b"bytes-a", "idem-1", 1, true);
+    let orig = submission(
+        "ent-1",
+        "note",
+        1,
+        &["title"],
+        b"bytes-a",
+        "idem-1",
+        1,
+        true,
+    );
     assert_eq!(
         creator.create_entity(orig, &cap, pol.clone()),
         Ok(AdmissionOutcome::Accepted)
     );
 
     // Same idempotency key, different signed bytes -> IdempotencyConflict.
-    let diff_bytes = submission("ent-1", "note", 1, &["title"], b"bytes-b", "idem-1", 1, true);
+    let diff_bytes = submission(
+        "ent-1",
+        "note",
+        1,
+        &["title"],
+        b"bytes-b",
+        "idem-1",
+        1,
+        true,
+    );
     let err_bytes = creator
         .create_entity(diff_bytes, &cap, pol.clone())
         .unwrap_err();
@@ -124,17 +151,39 @@ fn offline_replay_idempotency_key_reuse_with_different_bytes_or_id_conflicts() {
     assert_eq!(err_bytes.class(), "idempotency_conflict");
 
     // Same idempotency key, different entity ID -> IdempotencyConflict.
-    let diff_id = submission("ent-2", "note", 1, &["title"], b"bytes-a", "idem-1", 1, true);
+    let diff_id = submission(
+        "ent-2",
+        "note",
+        1,
+        &["title"],
+        b"bytes-a",
+        "idem-1",
+        1,
+        true,
+    );
     assert_eq!(
         creator.create_entity(diff_id, &cap, pol.clone()),
-        Err(EntityCreateError::Admission(AdmissionError::IdempotencyConflict))
+        Err(EntityCreateError::Admission(
+            AdmissionError::IdempotencyConflict
+        ))
     );
 
     // Same entity ID with a brand-new idempotency key -> IdempotencyConflict.
-    let dup_id = submission("ent-1", "note", 1, &["title"], b"bytes-a", "idem-2", 1, true);
+    let dup_id = submission(
+        "ent-1",
+        "note",
+        1,
+        &["title"],
+        b"bytes-a",
+        "idem-2",
+        1,
+        true,
+    );
     assert_eq!(
         creator.create_entity(dup_id, &cap, pol),
-        Err(EntityCreateError::Admission(AdmissionError::IdempotencyConflict))
+        Err(EntityCreateError::Admission(
+            AdmissionError::IdempotencyConflict
+        ))
     );
     assert_eq!(creator.accepted().len(), 1);
 }
@@ -146,14 +195,32 @@ fn offline_replay_stage_precedence_runs_capability_epoch_schema_before_admission
     let pol = policy(AppendMode::Open, 5);
 
     // Violates all 4 stages: no cap, stale epoch 3, unknown schema, invalid signature.
-    let bad_all = submission("ent-stage", "unknown_type", 1, &[], b"raw", "idem-stage", 3, false);
+    let bad_all = submission(
+        "ent-stage",
+        "unknown_type",
+        1,
+        &[],
+        b"raw",
+        "idem-stage",
+        3,
+        false,
+    );
     let e1 = creator
         .create_entity(bad_all, &empty_cap, pol.clone())
         .unwrap_err();
     assert_eq!(e1.class(), "capability_refused");
 
     // Fix capability -> epoch fence must fail next.
-    let bad_epoch = submission("ent-stage", "unknown_type", 1, &[], b"raw", "idem-stage", 3, false);
+    let bad_epoch = submission(
+        "ent-stage",
+        "unknown_type",
+        1,
+        &[],
+        b"raw",
+        "idem-stage",
+        3,
+        false,
+    );
     let e2 = creator
         .create_entity(bad_epoch, &global_cap(), pol.clone())
         .unwrap_err();
@@ -167,14 +234,32 @@ fn offline_replay_stage_precedence_runs_capability_epoch_schema_before_admission
     assert_eq!(e2.class(), "stale_epoch");
 
     // Fix epoch -> schema check must fail next.
-    let bad_schema = submission("ent-stage", "unknown_type", 1, &[], b"raw", "idem-stage", 5, false);
+    let bad_schema = submission(
+        "ent-stage",
+        "unknown_type",
+        1,
+        &[],
+        b"raw",
+        "idem-stage",
+        5,
+        false,
+    );
     let e3 = creator
         .create_entity(bad_schema, &global_cap(), pol.clone())
         .unwrap_err();
     assert_eq!(e3.class(), "unknown_schema");
 
     // Fix schema -> admission invalid signature fails last.
-    let bad_sig = submission("ent-stage", "note", 1, &["title"], b"raw", "idem-stage", 5, false);
+    let bad_sig = submission(
+        "ent-stage",
+        "note",
+        1,
+        &["title"],
+        b"raw",
+        "idem-stage",
+        5,
+        false,
+    );
     let e4 = creator
         .create_entity(bad_sig, &global_cap(), pol.clone())
         .unwrap_err();
@@ -187,7 +272,16 @@ fn offline_replay_stage_precedence_runs_capability_epoch_schema_before_admission
     // None of the 4 rejected stages may poison the idempotency key or mutate state.
     assert!(creator.accepted().is_empty());
     assert_eq!(creator.pending_count(), 0);
-    let valid = submission("ent-stage", "note", 1, &["title"], b"raw", "idem-stage", 5, true);
+    let valid = submission(
+        "ent-stage",
+        "note",
+        1,
+        &["title"],
+        b"raw",
+        "idem-stage",
+        5,
+        true,
+    );
     assert_eq!(
         creator.create_entity(valid, &global_cap(), pol),
         Ok(AdmissionOutcome::Accepted)
@@ -202,7 +296,9 @@ fn offline_replay_schema_taxonomy_refusals_never_poison_idempotency_keys() {
     let pol = policy(AppendMode::Open, 1);
 
     let bad_ver = submission("ent-s", "note", 99, &["title"], b"b", "idem-s", 1, true);
-    let err_ver = creator.create_entity(bad_ver, &cap, pol.clone()).unwrap_err();
+    let err_ver = creator
+        .create_entity(bad_ver, &cap, pol.clone())
+        .unwrap_err();
     assert_eq!(
         err_ver,
         EntityCreateError::Schema(SchemaError::UnsupportedVersion {
@@ -226,7 +322,16 @@ fn offline_replay_schema_taxonomy_refusals_never_poison_idempotency_keys() {
     );
     assert_eq!(err_req.class(), "missing_required_field");
 
-    let unexpected = submission("ent-s", "note", 1, &["title", "evil"], b"b", "idem-s", 1, true);
+    let unexpected = submission(
+        "ent-s",
+        "note",
+        1,
+        &["title", "evil"],
+        b"b",
+        "idem-s",
+        1,
+        true,
+    );
     let err_unexp = creator
         .create_entity(unexpected, &cap, pol.clone())
         .unwrap_err();
@@ -253,7 +358,16 @@ fn offline_replay_moderated_and_closed_modes_preserve_pending_replay_idempotency
     let cap = global_cap();
     let moderated = policy(AppendMode::Moderated, 1);
 
-    let sub = submission("ent-mod", "note", 1, &["title"], b"mod-bytes", "idem-mod", 1, true);
+    let sub = submission(
+        "ent-mod",
+        "note",
+        1,
+        &["title"],
+        b"mod-bytes",
+        "idem-mod",
+        1,
+        true,
+    );
     let first = creator
         .create_entity(sub.clone(), &cap, moderated.clone())
         .unwrap();
@@ -268,7 +382,16 @@ fn offline_replay_moderated_and_closed_modes_preserve_pending_replay_idempotency
 
     // Closed mode rejects new submissions cleanly.
     let closed = policy(AppendMode::Closed, 1);
-    let new_sub = submission("ent-closed", "note", 1, &["title"], b"c", "idem-closed", 1, true);
+    let new_sub = submission(
+        "ent-closed",
+        "note",
+        1,
+        &["title"],
+        b"c",
+        "idem-closed",
+        1,
+        true,
+    );
     let err = creator.create_entity(new_sub, &cap, closed).unwrap_err();
     assert_eq!(err, EntityCreateError::Admission(AdmissionError::Closed));
     assert_eq!(err.class(), "closed");
@@ -324,7 +447,16 @@ fn offline_replay_cross_type_idempotency_key_and_bytes_reuse_characterization() 
     let cap = global_cap();
     let pol = policy(AppendMode::Open, 1);
 
-    let note_sub = submission("ent-x", "note", 1, &["title"], b"shared-bytes", "idem-x", 1, true);
+    let note_sub = submission(
+        "ent-x",
+        "note",
+        1,
+        &["title"],
+        b"shared-bytes",
+        "idem-x",
+        1,
+        true,
+    );
     assert_eq!(
         creator.create_entity(note_sub, &cap, pol.clone()),
         Ok(AdmissionOutcome::Accepted)
@@ -333,7 +465,16 @@ fn offline_replay_cross_type_idempotency_key_and_bytes_reuse_characterization() 
     // Characterizes current behavior: entity_type is not bound into AppendAdmission's
     // idempotency record, so reusing (id, idempotency_key, bytes) under a different
     // valid entity_type returns Accepted rather than IdempotencyConflict.
-    let task_sub = submission("ent-x", "task", 1, &["title"], b"shared-bytes", "idem-x", 1, true);
+    let task_sub = submission(
+        "ent-x",
+        "task",
+        1,
+        &["title"],
+        b"shared-bytes",
+        "idem-x",
+        1,
+        true,
+    );
     assert_eq!(
         creator.create_entity(task_sub, &cap, pol),
         Ok(AdmissionOutcome::Accepted)

@@ -74,7 +74,16 @@ fn policy_strategy() -> impl Strategy<Value = PeerPolicy> {
         prop::option::of(0u64..=10_000u64),
     )
         .prop_map(
-            |(peer_id, class, operations, relay_granted, scope, policy_version, valid_from, expires_at)| {
+            |(
+                peer_id,
+                class,
+                operations,
+                relay_granted,
+                scope,
+                policy_version,
+                valid_from,
+                expires_at,
+            )| {
                 PeerPolicy {
                     peer_id,
                     class,

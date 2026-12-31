@@ -6,7 +6,7 @@
 // - Strict iNES 1.0 / NES 2.0 header parser & mapper allowlist {0, 2, 3}
 // - Real Ricoh 2A03 (MOS 6502 without decimal mode) CPU, 2C02 PPU (256x240 RGBA8888),
 //   standard 8-button controller shift register ($4016/$4017), 8 KiB battery SRAM ($6000-$7FFF)
-// - Audio (APU) is honestly omitted in v1 (capabilities.audio = "none")
+// - Ricoh 2A03 5-channel APU (Pulse 1/2, Triangle, Noise, DMC) 44.1 kHz stereo PCM (capabilities.audio = "pcm")
 // - True instruction-level stepping (stepMode: "instruction", instructionStep: true)
 // - Atomic id.vm-save/v1 snapshot/restore with identity isolation
 // - Low-cardinality privacy-safe diagnostics passing validateDiagnostics()
@@ -152,7 +152,7 @@ export const NES_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "iNES 1.0 / NES 2.0 homebrew ROM (.nes)",
     scope:
-      "Clean-room Zig WASM 2A03/2C02 homebrew subset (256x240 RGBA8888, mappers 0/2/3 only, no trainer, APU audio omitted). Runs supported NES homebrew ROMs only; not an ID/Roc app platform.",
+      "Clean-room Zig WASM 2A03/2C02 homebrew subset (256x240 RGBA8888, mappers 0/2/3 only, no trainer, 2A03 5-channel APU 44.1 kHz stereo PCM). Runs supported NES homebrew ROMs only; not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/nes.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/nes.mjs",
@@ -171,7 +171,7 @@ export const NES_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "rgba8888",
     input: ["gamepad-8"],
     stepMode: "instruction",
-    audio: "none",
+    audio: "pcm",
     save: true,
     resetSameRom: true,
   },
@@ -1910,7 +1910,18 @@ export function createNesAdapter(options = {}) {
       }
       let check;
       try {
-        check = validateSaveEnvelope(envelope, {
+        const rawEnvelope =
+          envelope !== null &&
+          typeof envelope === "object" &&
+          !Array.isArray(envelope) &&
+          envelope.ok === true &&
+          envelope.envelope !== null &&
+          typeof envelope.envelope === "object" &&
+          !Object.prototype.hasOwnProperty.call(envelope, "schema") &&
+          Object.keys(envelope).length === 2
+            ? envelope.envelope
+            : envelope;
+        check = validateSaveEnvelope(rawEnvelope, {
           systemId: descriptor.systemId,
           profileId: descriptor.profileId,
           sha256: loadedSha256,
@@ -2440,6 +2451,31 @@ export function createNesAdapter(options = {}) {
         width: NES_WIDTH,
         height: NES_HEIGHT,
         pixels: loaded ? new NativeUint8Array(rgbaOut) : new NativeUint8Array(0),
+      };
+    },
+    getAudioPcm() {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return null;
+      }
+      const ex = core.exports;
+      if (
+        typeof ex.nes_get_audio_len !== "function" ||
+        typeof ex.nes_get_audio_ptr !== "function" ||
+        typeof ex.nes_get_audio_sample_rate !== "function"
+      ) {
+        return null;
+      }
+      const len = ex.nes_get_audio_len() >>> 0;
+      if (len === 0) return null;
+      const ptr = ex.nes_get_audio_ptr() >>> 0;
+      const sampleRate = ex.nes_get_audio_sample_rate() >>> 0;
+      const byteLen = len * 4;
+      const memBuf = core.memory.buffer;
+      if (ptr + byteLen > memBuf.byteLength || (ptr & 1) !== 0) return null;
+      return {
+        sampleRate,
+        channels: 2,
+        samples: new Int16Array(memBuf, ptr, len * 2).slice(),
       };
     },
   });

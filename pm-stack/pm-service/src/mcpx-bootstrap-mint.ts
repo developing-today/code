@@ -1,3 +1,8 @@
+import {
+  ALL_AUTHZ_SCOPE_SET,
+  isTenantScope,
+  isWildcardTenantScope,
+} from "../../../pkgs/hosted-primitives/src/authz.ts";
 import type { ResolvedPrincipal } from "./front-door.ts";
 import { loadBody, mutationAllowed, response } from "./mcpx-client-admin.ts";
 import type { McpxClientRegistry } from "./mcpx-client-registry.ts";
@@ -70,7 +75,15 @@ function parseBootstrapMintInput(body: Record<string, unknown>): BootstrapMintIn
 
   if (body.scope !== undefined) {
     if (typeof body.scope !== "string") return null;
-    input.scope = body.scope;
+    const tokens = body.scope.trim().split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return null;
+    for (const token of tokens) {
+      if (token === "*" || isWildcardTenantScope(token)) return null;
+      const validCanonical = ALL_AUTHZ_SCOPE_SET.has(token);
+      const validTenant = isTenantScope(token);
+      if (!validCanonical && !validTenant) return null;
+    }
+    input.scope = tokens.join(" ");
   }
   if (body.client_id !== undefined) {
     if (typeof body.client_id !== "string") return null;

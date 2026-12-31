@@ -65,7 +65,10 @@ fn issue_duplicate_and_split_narrowing_preserve_balance_conservation() {
         expires_at_ms: 5_000,
         revoked: false,
     };
-    assert_eq!(ledger.split(orphan, 100, 1_000), Err(BudgetRefusal::Widening));
+    assert_eq!(
+        ledger.split(orphan, 100, 1_000),
+        Err(BudgetRefusal::Widening)
+    );
 
     let wrong_payer = BudgetGrant {
         grant_id: "g-wrong-payer".to_owned(),
@@ -169,7 +172,10 @@ fn issue_duplicate_and_split_narrowing_preserve_balance_conservation() {
 #[test]
 fn ancestor_revocation_cascades_to_descendant_splits_and_reservations() {
     let mut ledger = FuelLedger::new();
-    assert_eq!(ledger.issue(root_grant("g-root", None, 20_000), 1_000), Ok(()));
+    assert_eq!(
+        ledger.issue(root_grant("g-root", None, 20_000), 1_000),
+        Ok(())
+    );
 
     let child = BudgetGrant {
         grant_id: "g-child".to_owned(),
@@ -183,7 +189,10 @@ fn ancestor_revocation_cascades_to_descendant_splits_and_reservations() {
     assert_eq!(ledger.split(child, 500, 1_000), Ok(()));
 
     let quote = sample_quote("q-open", 100, 50, 25, 12_000);
-    assert_eq!(ledger.reserve("inv-before-revoke", "g-child", &quote, 1_500), Ok(()));
+    assert_eq!(
+        ledger.reserve("inv-before-revoke", "g-child", &quote, 1_500),
+        Ok(())
+    );
     assert!(ledger.has_open_reservation("inv-before-revoke"));
 
     // Revoking root blocks new reservations and splits on child, while unknown grant fails cleanly.
@@ -293,7 +302,10 @@ fn reserve_validation_idempotency_and_conflict_boundaries() {
 #[test]
 fn settle_covers_succeeded_trapped_not_started_idempotency_and_over_reserve() {
     let mut ledger = FuelLedger::new();
-    assert_eq!(ledger.issue(root_grant("g-main", None, 10_000), 500), Ok(()));
+    assert_eq!(
+        ledger.issue(root_grant("g-main", None, 10_000), 500),
+        Ok(())
+    );
 
     let q_succ = sample_quote("q-succ", 100, 50, 40, 9_000);
     let q_trap = sample_quote("q-trap", 100, 50, 35, 9_000);

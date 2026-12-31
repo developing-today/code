@@ -49,12 +49,8 @@ fn str_set(items: &[&str]) -> BTreeSet<String> {
 
 #[test]
 fn offline_replay_validation_rejects_zero_version_empty_enforcement_and_blank_identities() {
-    let err = BoundaryDeclaration::new(make_body(
-        ScopeRef::Server("srv-1".to_owned()),
-        true,
-        &[],
-    ))
-    .unwrap_err();
+    let err = BoundaryDeclaration::new(make_body(ScopeRef::Server("srv-1".to_owned()), true, &[]))
+        .unwrap_err();
     assert_eq!(err, DeclarationError::EnabledWithoutEnforcement);
 
     let mut zero_ver = make_body(
@@ -101,8 +97,7 @@ fn offline_replay_validation_rejects_zero_version_empty_enforcement_and_blank_id
     assert!(!default_decl.is_enabled());
     assert!(default_decl.body.enforcement.is_empty());
     let json = serde_json::to_string(&default_decl).expect("serialize default");
-    let decoded: BoundaryDeclaration =
-        serde_json::from_str(&json).expect("deserialize default");
+    let decoded: BoundaryDeclaration = serde_json::from_str(&json).expect("deserialize default");
     assert_eq!(decoded, default_decl);
 }
 
@@ -312,12 +307,14 @@ fn offline_replay_effective_three_way_narrowing_severity_assurance_and_sources()
     };
     let user_decl = BoundaryDeclaration::new(user_body).expect("user");
 
-    let eff =
-        effective(Some(&server_decl), Some(&world_decl), Some(&user_decl)).expect("composes");
+    let eff = effective(Some(&server_decl), Some(&world_decl), Some(&user_decl)).expect("composes");
     assert_eq!(eff.capability, Some(CapabilityKind::Residency));
     assert_eq!(eff.enforcement, BTreeSet::from([EnforcementPoint::Login]));
     assert_eq!(eff.failure, Some(FailureBehaviour::Quarantine));
-    assert_eq!(eff.minimum_assurance, Some(AssuranceLevel::ProviderVerified));
+    assert_eq!(
+        eff.minimum_assurance,
+        Some(AssuranceLevel::ProviderVerified)
+    );
     assert_eq!(eff.accepted_sources, str_set(&["prov-b"]));
 
     // Verify EvidenceRequirement::accepts semantics on unrestricted vs restricted sets.

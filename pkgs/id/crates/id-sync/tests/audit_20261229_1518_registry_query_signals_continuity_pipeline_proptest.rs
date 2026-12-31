@@ -6,13 +6,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;
-use id_sync::announcement::{
-    Announcement, Occupancy, SignedAnnouncement, Subject, Visibility,
-};
+use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
 use id_sync::registry::Registry;
-use id_sync::registry_query::{
-    attributed_search, fresh_search, list_freshness, staleness_bound,
-};
+use id_sync::registry_query::{attributed_search, fresh_search, list_freshness, staleness_bound};
 use id_sync::registry_signals::{HistoryState, SignalLists};
 use proptest::prelude::*;
 

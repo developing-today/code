@@ -6,9 +6,7 @@
 //! completeness, `finish` vs. `finish_at_limit`, hop-order result/provenance
 //! preservation, and `FanoutAnswer` serde roundtrip / `deny_unknown_fields`.
 
-use id_sync::fanout_answer::{
-    Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus,
-};
+use id_sync::fanout_answer::{Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus};
 use proptest::prelude::*;
 
 fn arb_peer() -> impl Strategy<Value = String> {

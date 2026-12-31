@@ -174,7 +174,10 @@ fn platform_context_grant_and_require_enforce_explicit_passing() {
 
     // http.fetch is in the platform ceiling, but was not granted to this context.
     let not_granted = ctx.require("http.fetch").unwrap_err();
-    assert_eq!(not_granted, ContextError::NotGranted("http.fetch".to_owned()));
+    assert_eq!(
+        not_granted,
+        ContextError::NotGranted("http.fetch".to_owned())
+    );
     assert_eq!(
         not_granted.to_string(),
         "http.fetch was not passed in this context"
@@ -212,8 +215,8 @@ fn platform_context_grant_and_require_enforce_explicit_passing() {
 fn platform_context_narrow_is_monotonic_and_never_widens() {
     let table = sample_table();
     let v11 = PlatformTarget::new("roc-core", ver(1, 1));
-    let root = PlatformContext::grant(&table, v11.clone(), ["kv.get", "kv.set", "time.now"])
-        .unwrap();
+    let root =
+        PlatformContext::grant(&table, v11.clone(), ["kv.get", "kv.set", "time.now"]).unwrap();
 
     let child = root.narrow(["kv.get", "time.now"]).unwrap();
     assert_eq!(child.target(), &v11);

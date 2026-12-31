@@ -1771,3 +1771,231 @@ test(
   }),
 );
 
+test("git-push MCP oracle: commit.create (base64 + create_branch_from), commits.push, patch.apply (overlay + dry_run + 409), git.push (bundle + pack + main guard)", () =>
+  withDb(async (d1) => {
+    const { deps, gh } = await makeMcpEnv(d1);
+    gh.seedFile(ALLOWED_REPO, {
+      path: "README.md",
+      ref: "main",
+      content: "line1\nline2\n",
+      sha: "f".repeat(40),
+      size: 12,
+    });
+
+    const caller = {
+      agent_id: "agt_git_push",
+      seat: "seat-git",
+      scopes: ["fleet:read", "fleet:pr:write"],
+      repos: [ALLOWED_REPO],
+      capabilities: [
+        "fleet.repo.commit.create",
+        "fleet.repo.commits.push",
+        "fleet.repo.patch.apply",
+        "fleet.repo.git.push",
+      ],
+    };
+
+    const call = (tool: string, args: Record<string, unknown>, idempotencyKey: string) =>
+      dispatch(callReq({ caller, tool, args, idempotency_key: idempotencyKey }), deps);
+
+    // 1. commit.create with base64 + mode + create_branch_from
+    const cRes = await call(
+      "fleet.repo.commit.create",
+      {
+        repo: ALLOWED_REPO,
+        branch: "feat/new-branch",
+        create_branch_from: "main",
+        message: "Add binary and script",
+        author: { name: "Bot", email: "bot@example.com" },
+        files: [
+          { path: "bin/run.sh", content: "#!/bin/sh\necho ok\n", mode: "100755" },
+          { path: "data/raw.bin", content: btoa("hello"), encoding: "base64" },
+        ],
+      },
+      "gp-commit-1",
+    );
+    assert.equal(cRes.status, 200);
+    const cBody = (await cRes.json()) as { data: { createdBranch: boolean; branch: string; commitSha: string } };
+    assert.equal(cBody.data.createdBranch, true);
+    assert.equal(cBody.data.branch, "feat/new-branch");
+
+    // 2. commits.push refuses main
+    const mainRefuse = await call(
+      "fleet.repo.commits.push",
+      {
+        repo: ALLOWED_REPO,
+        branch: "main",
+        commits: [{ message: "bad", files: [{ path: "a.txt", content: "x" }] }],
+      },
+      "gp-commits-main",
+    );
+    assert.equal(mainRefuse.status, 400);
+
+    // 3. commits.push chains 2 commits
+    const pRes = await call(
+      "fleet.repo.commits.push",
+      {
+        repo: ALLOWED_REPO,
+        branch: "feat/multi",
+        create_branch_from: "main",
+        commits: [
+          { message: "first", files: [{ path: "a.txt", content: "1\n" }] },
+          { message: "second", files: [{ path: "a.txt", content: "2\n" }] },
+        ],
+      },
+      "gp-commits-1",
+    );
+    assert.equal(pRes.status, 200);
+    const pBody = (await pRes.json()) as { data: { commits: Array<{ commitSha: string; parentSha: string }> } };
+    assert.equal(pBody.data.commits.length, 2);
+    assert.equal(pBody.data.commits[1]!.parentSha, pBody.data.commits[0]!.commitSha);
+
+    // 4. patch.apply multi-commit mbox with overlay (commit 2 edits commit 1's output)
+    const mbox = [
+      "From 1111111111111111111111111111111111111111 Mon Sep 17 00:00:00 2001",
+      "From: Alice <alice@example.com>",
+      "Subject: [PATCH 1/2] Update line2",
+      "",
+      "---",
+      "diff --git a/README.md b/README.md",
+      "--- a/README.md",
+      "+++ b/README.md",
+      "@@ -1,2 +1,2 @@",
+      " line1",
+      "-line2",
+      "+line2-v1",
+      "-- ",
+      "2.45.0",
+      "",
+      "From 2222222222222222222222222222222222222222 Mon Sep 17 00:00:00 2001",
+      "From: Alice <alice@example.com>",
+      "Subject: [PATCH 2/2] Update line2 again",
+      "",
+      "---",
+      "diff --git a/README.md b/README.md",
+      "--- a/README.md",
+      "+++ b/README.md",
+      "@@ -1,2 +1,2 @@",
+      " line1",
+      "-line2-v1",
+      "+line2-v2",
+      "-- ",
+      "2.45.0",
+    ].join("\n");
+
+    const dryRes = await call(
+      "fleet.repo.patch.apply",
+      { repo: ALLOWED_REPO, branch: "feat/patch", create_branch_from: "main", patch: mbox, dry_run: true },
+      "gp-patch-dry",
+    );
+    assert.equal(dryRes.status, 200);
+    const dryBody = (await dryRes.json()) as { data: { dry_run: boolean; commit_count: number } };
+    assert.equal(dryBody.data.dry_run, true);
+    assert.equal(dryBody.data.commit_count, 2);
+
+    const patchRes = await call(
+      "fleet.repo.patch.apply",
+      { repo: ALLOWED_REPO, branch: "feat/patch", create_branch_from: "main", patch: mbox },
+      "gp-patch-apply",
+    );
+    assert.equal(patchRes.status, 200);
+    const patchBody = (await patchRes.json()) as { data: { commitSha?: string; commits: unknown[] } };
+    assert.equal(patchBody.data.commits.length, 2);
+
+    // 5. patch.apply returns 409 on context mismatch
+    const badPatch = [
+      "diff --git a/README.md b/README.md",
+      "--- a/README.md",
+      "+++ b/README.md",
+      "@@ -1,2 +1,2 @@",
+      " line1",
+      "-does-not-match",
+      "+replacement",
+    ].join("\n");
+    const badPatchRes = await call(
+      "fleet.repo.patch.apply",
+      { repo: ALLOWED_REPO, branch: "feat/patch-bad", create_branch_from: "main", patch: badPatch },
+      "gp-patch-bad",
+    );
+    assert.equal(badPatchRes.status, 409);
+
+    // 6. git.push with v2 git bundle and target_branch remap
+    const shaNew = "5".repeat(40);
+    const packStr = "PACK\x00\x00\x00\x02\x00\x00\x00\x00";
+    const bundleB64 = btoa(`# v2 git bundle\n${shaNew} refs/heads/local\n\n${packStr}`);
+    const bRes = await call(
+      "fleet.repo.git.push",
+      { repo: ALLOWED_REPO, bundle_base64: bundleB64, target_branch: "feat/from-bundle" },
+      "gp-bundle-1",
+    );
+    assert.equal(bRes.status, 200);
+
+    // 7. git.push refuses main
+    const bMainRes = await call(
+      "fleet.repo.git.push",
+      { repo: ALLOWED_REPO, bundle_base64: bundleB64, target_branch: "main" },
+      "gp-bundle-main",
+    );
+    assert.equal(bMainRes.status, 400);
+  }),
+);
+
+test("git-http route oracle: /v1/git/* enforces auth, scope, capability, and refuses protected refs", () =>
+  withDb(async (d1) => {
+    const { deps } = await makeMcpEnv(d1);
+
+    // Unauthenticated 401
+    const unauth = await dispatch(
+      new Request(`https://fleet-hosted.internal/v1/git/${ALLOWED_REPO}/info/refs?service=git-upload-pack`),
+      deps,
+    );
+    assert.equal(unauth.status, 401);
+
+    // Authorized info/refs upload-pack
+    const infoOk = await dispatch(
+      bearerReq(
+        `/v1/git/${ALLOWED_REPO}/info/refs?service=git-upload-pack&scopes=fleet:read&repos=${ALLOWED_REPO}`,
+        MCP_SERVICE_TOKEN,
+      ),
+      deps,
+    );
+    assert.equal(infoOk.status, 200);
+
+    // Missing fleet:pr:write scope -> 403 for receive-pack
+    const noScope = await dispatch(
+      bearerReq(
+        `/v1/git/${ALLOWED_REPO}/info/refs?service=git-receive-pack&scopes=fleet:read&repos=${ALLOWED_REPO}`,
+        MCP_SERVICE_TOKEN,
+      ),
+      deps,
+    );
+    assert.equal(noScope.status, 403);
+
+    // Receive-pack targeting refs/heads/main -> 403 forbidden_ref
+    const cmdLine = `${"0".repeat(40)} ${"1".repeat(40)} refs/heads/main\0report-status\n`;
+    const pktBody = `${(cmdLine.length + 4).toString(16).padStart(4, "0")}${cmdLine}0000`;
+    const mainPush = await dispatch(
+      bearerReq(
+        `/v1/git/${ALLOWED_REPO}/git-receive-pack?scopes=fleet:pr:write&repos=${ALLOWED_REPO}&capabilities=fleet.repo.git.push`,
+        MCP_SERVICE_TOKEN,
+        { method: "POST", body: pktBody },
+      ),
+      deps,
+    );
+    assert.equal(mainPush.status, 403);
+
+    // Receive-pack targeting refs/heads/feat/ok -> 200
+    const featLine = `${"0".repeat(40)} ${"1".repeat(40)} refs/heads/feat/ok\0report-status\n`;
+    const featBody = `${(featLine.length + 4).toString(16).padStart(4, "0")}${featLine}0000`;
+    const featPush = await dispatch(
+      bearerReq(
+        `/v1/git/${ALLOWED_REPO}/git-receive-pack?scopes=fleet:pr:write&repos=${ALLOWED_REPO}&capabilities=fleet.repo.git.push`,
+        MCP_SERVICE_TOKEN,
+        { method: "POST", body: featBody },
+      ),
+      deps,
+    );
+    assert.equal(featPush.status, 200);
+  }),
+);
+

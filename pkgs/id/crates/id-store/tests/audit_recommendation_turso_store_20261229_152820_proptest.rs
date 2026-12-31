@@ -4,9 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use id_core::id_shape::DIGEST_BYTES;
-use id_store::recommendation_store::{
-    MemoryBackend, RecordBackend, StoreError, Versioned,
-};
+use id_store::recommendation_store::{MemoryBackend, RecordBackend, StoreError, Versioned};
 
 /// `pages_prefix` is `pub(crate)` (src/recommendation_store.rs:631), so
 /// the test pins the storage key layout it builds on: `tenant_space` is
@@ -223,26 +221,33 @@ impl PipelineTransport for InMemorySqliteTransport {
 
 #[derive(Debug, Clone)]
 enum Op {
-    Put { key: String, bytes: Vec<u8>, use_current_gen: bool },
-    Delete { key: String, use_current_gen: bool },
+    Put {
+        key: String,
+        bytes: Vec<u8>,
+        use_current_gen: bool,
+    },
+    Delete {
+        key: String,
+        use_current_gen: bool,
+    },
 }
 
 fn key_strategy() -> impl Strategy<Value = String> {
-    prop_oneof![
-        "[a-z]{1,4}/[a-z0-9]{1,6}",
-        "rec/v1/aa/s/[a-z0-9]{1,6}",
-    ]
+    prop_oneof!["[a-z]{1,4}/[a-z0-9]{1,6}", "rec/v1/aa/s/[a-z0-9]{1,6}",]
 }
 
 fn op_strategy() -> impl Strategy<Value = Op> {
     prop_oneof![
-        (key_strategy(), prop::collection::vec(any::<u8>(), 0..48), any::<bool>()).prop_map(
-            |(key, bytes, use_current_gen)| Op::Put {
+        (
+            key_strategy(),
+            prop::collection::vec(any::<u8>(), 0..48),
+            any::<bool>()
+        )
+            .prop_map(|(key, bytes, use_current_gen)| Op::Put {
                 key,
                 bytes,
                 use_current_gen,
-            },
-        ),
+            },),
         (key_strategy(), any::<bool>()).prop_map(|(key, use_current_gen)| Op::Delete {
             key,
             use_current_gen,

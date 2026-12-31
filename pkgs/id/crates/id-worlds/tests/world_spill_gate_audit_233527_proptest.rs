@@ -9,9 +9,7 @@ use id_core::residency::{
     Evidence, EvidenceVerifier, Hop, Jurisdiction, Plane, Policy, ResourceId, Scope,
 };
 use id_worlds::world::spill_gate::{SpillDecision, SpillDeny, dispatch_spill, evaluate_spill};
-use id_worlds::world::{
-    LeaseTransitionKind, WriteLease, WriteLeaseHistory, WriteLeaseTransition,
-};
+use id_worlds::world::{LeaseTransitionKind, WriteLease, WriteLeaseHistory, WriteLeaseTransition};
 use proptest::prelude::*;
 
 struct AuditVerifier {

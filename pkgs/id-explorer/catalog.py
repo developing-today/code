@@ -796,6 +796,7 @@ def validate_vendored_cartridges_index(doc: object) -> None:
         )
 
     seen_ids: set[str] = set()
+    seen_sys_sha: dict[tuple[str, str], str] = {}
     computed_counts: dict[str, int] = {}
     for idx, row in enumerate(cartridges):
         if not isinstance(row, dict):
@@ -872,6 +873,33 @@ def validate_vendored_cartridges_index(doc: object) -> None:
             raise ValueError(
                 f"vendored-cartridges.json {cid}: sha256 must be 64-char lowercase hex"
             )
+        sys_sha_key = (system_id, sha256)
+        if sys_sha_key in seen_sys_sha:
+            raise ValueError(
+                f"vendored-cartridges.json duplicate (systemId, sha256) for {cid!r}: "
+                f"matches {seen_sys_sha[sys_sha_key]!r} ({sha256})"
+            )
+        seen_sys_sha[sys_sha_key] = cid
+
+        if "duplicateSources" in row:
+            dup_sources = row.get("duplicateSources")
+            if (
+                not isinstance(dup_sources, list)
+                or not dup_sources
+                or not all(isinstance(s, str) and s.strip() for s in dup_sources)
+            ):
+                raise ValueError(
+                    f"vendored-cartridges.json {cid}: duplicateSources must be a non-empty array of strings"
+                )
+            self_ref = f"{source_id}:{cid}"
+            if self_ref in dup_sources:
+                raise ValueError(
+                    f"vendored-cartridges.json {cid}: duplicateSources must not reference itself ({self_ref!r})"
+                )
+            if len(dup_sources) != len(set(dup_sources)):
+                raise ValueError(
+                    f"vendored-cartridges.json {cid}: duplicateSources must not contain duplicate entries"
+                )
 
         rel_path = _validate_safe_rel_path(
             row.get("relPath"), f"vendored-cartridges.json:{cid}.relPath"
@@ -921,8 +949,7 @@ def build_vendored_cartridges_index(repo_root: Path) -> dict:
         if isinstance(rec, dict) and rec.get("kind") == "cartridge"
     )
 
-    cartridges: list[dict[str, object]] = []
-    counts: dict[str, int] = {}
+    raw_cartridges: list[dict[str, object]] = []
     for source_id in sorted(lock_sources.keys()):
         rec = lock_sources[source_id]
         if not isinstance(rec, dict) or rec.get("kind") == "vm":
@@ -963,8 +990,36 @@ def build_vendored_cartridges_index(repo_root: Path) -> dict:
                 "relPath": rel_path,
                 "ext": ext,
             }
-            cartridges.append(row)
-            counts[sys_id] = counts.get(sys_id, 0) + 1
+            raw_cartridges.append(row)
+
+    # Deduplicate exact-byte (systemId, sha256) entries deterministically:
+    # prefer mirrored copies first, then lexicographically first cartridgeId.
+    raw_cartridges.sort(
+        key=lambda r: (
+            str(r["systemId"]),
+            0 if r["mirrored"] else 1,
+            str(r["cartridgeId"]),
+        )
+    )
+    canonical_by_key: dict[tuple[str, str], dict[str, object]] = {}
+    dup_sources_by_key: dict[tuple[str, str], list[str]] = {}
+    for row in raw_cartridges:
+        dedup_key = (str(row["systemId"]), str(row["sha256"]))
+        if dedup_key not in canonical_by_key:
+            canonical_by_key[dedup_key] = row
+        else:
+            dup_ref = f"{row['sourceId']}:{row['cartridgeId']}"
+            dup_sources_by_key.setdefault(dedup_key, []).append(dup_ref)
+
+    cartridges: list[dict[str, object]] = []
+    counts: dict[str, int] = {}
+    for dedup_key, row in canonical_by_key.items():
+        dups = dup_sources_by_key.get(dedup_key)
+        if dups:
+            row["duplicateSources"] = sorted(set(dups))
+        cartridges.append(row)
+        sys_id = str(row["systemId"])
+        counts[sys_id] = counts.get(sys_id, 0) + 1
 
     cartridges.sort(key=lambda r: (str(r["systemId"]), str(r["cartridgeId"])))
     counts_by_system = dict(sorted(counts.items()))

@@ -2,6 +2,7 @@
  * Private PM control-plane API for a trusted MCPX service binding.
  * Never route these methods from PM's public fetch handler.
  */
+import { MAX_AUTHZ_SCOPES } from "../../../pkgs/hosted-primitives/src/authz.ts";
 import { digestSecret } from "./agent-credentials.ts";
 import type { BrowserOAuthD1Database, BrowserOAuthD1Statement } from "./browser-oauth-storage.ts";
 import { MCPX_RESOURCE, type ManagedGrant, type McpxClientRegistry } from "./mcpx-client-registry.ts";
@@ -41,7 +42,7 @@ function parseScopes(value: unknown): Set<string> | null {
   if (
     !Array.isArray(value) ||
     !value.length ||
-    value.length > 32 ||
+    value.length > MAX_AUTHZ_SCOPES ||
     !value.every((x): x is string => typeof x === "string" && SCOPE.test(x))
   )
     return null;

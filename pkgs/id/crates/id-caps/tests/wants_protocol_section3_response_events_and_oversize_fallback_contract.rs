@@ -9,9 +9,7 @@
 //!
 //! Refs #2341, #31813.
 
-use id_caps::world_caps::{
-    CapError, MAX_EVENT_BYTES, result_event, subscription_refused_event,
-};
+use id_caps::world_caps::{CapError, MAX_EVENT_BYTES, result_event, subscription_refused_event};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

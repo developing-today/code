@@ -77,10 +77,8 @@ fn arb_part_selector() -> impl Strategy<Value = PartSelector> {
                 end: start.saturating_add(delta),
             }
         ),
-        (arb_identifier(), arb_identifier()).prop_map(|(part_id, block_id)| PartSelector::Block {
-            part_id,
-            block_id,
-        }),
+        (arb_identifier(), arb_identifier())
+            .prop_map(|(part_id, block_id)| PartSelector::Block { part_id, block_id }),
         (
             proptest::option::of(arb_identifier()),
             arb_identifier(),

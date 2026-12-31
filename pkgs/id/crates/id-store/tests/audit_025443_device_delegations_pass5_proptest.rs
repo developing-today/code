@@ -14,8 +14,16 @@ use proptest::prelude::*;
 
 #[derive(Clone, Debug)]
 enum Op {
-    Add { device: String, signer: String, account: String },
-    Revoke { device: String, signer: String, account: String },
+    Add {
+        device: String,
+        signer: String,
+        account: String,
+    },
+    Revoke {
+        device: String,
+        signer: String,
+        account: String,
+    },
     RemoveAccount,
 }
 

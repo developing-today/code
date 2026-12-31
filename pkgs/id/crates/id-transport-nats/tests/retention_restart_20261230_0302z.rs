@@ -54,7 +54,8 @@ fn payload_over_max_msg_size_refuses_without_mutating_stream() -> Result<(), Por
 }
 
 #[test]
-fn age_retention_evicts_expired_records_and_consumers_resume_at_first_retained() -> Result<(), PortError> {
+fn age_retention_evicts_expired_records_and_consumers_resume_at_first_retained()
+-> Result<(), PortError> {
     let mut cfg = StreamConfig::new("aged", "aged.>");
     cfg.max_age_ms = Some(100);
     let mut stream = NatsStream::new(cfg, "tenant:cloud-scale");

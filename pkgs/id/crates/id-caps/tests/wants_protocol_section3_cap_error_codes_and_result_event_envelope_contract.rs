@@ -3,9 +3,7 @@
 //! all 7 standardized advisory constructors, `result_event` exact-boundary
 //! `MAX_EVENT_BYTES` fallback, and `subscription_refused_event` non-truncation.
 
-use id_caps::world_caps::{
-    CapError, MAX_EVENT_BYTES, result_event, subscription_refused_event,
-};
+use id_caps::world_caps::{CapError, MAX_EVENT_BYTES, result_event, subscription_refused_event};
 use serde_json::{Value, json};
 
 #[test]
@@ -29,11 +27,31 @@ fn all_seven_base_cap_error_codes_match_section3_wire_table() {
 #[test]
 fn all_six_custom_reason_constructors_preserve_wire_code_and_reason() {
     let cases = [
-        (CapError::denied_with("custom_denied"), "cap_denied", "custom_denied"),
-        (CapError::unknown_with("custom_unknown"), "unknown_cap", "custom_unknown"),
-        (CapError::bad_args_with("custom_bad_args"), "bad_args", "custom_bad_args"),
-        (CapError::failed_with("custom_failed"), "failed", "custom_failed"),
-        (CapError::actor_denied_with("restarted"), "actor_denied", "restarted"),
+        (
+            CapError::denied_with("custom_denied"),
+            "cap_denied",
+            "custom_denied",
+        ),
+        (
+            CapError::unknown_with("custom_unknown"),
+            "unknown_cap",
+            "custom_unknown",
+        ),
+        (
+            CapError::bad_args_with("custom_bad_args"),
+            "bad_args",
+            "custom_bad_args",
+        ),
+        (
+            CapError::failed_with("custom_failed"),
+            "failed",
+            "custom_failed",
+        ),
+        (
+            CapError::actor_denied_with("restarted"),
+            "actor_denied",
+            "restarted",
+        ),
         (
             CapError::outside_ceiling_with("custom_ceiling"),
             "outside_ceiling",
@@ -56,7 +74,11 @@ fn all_seven_standardized_advisory_constructors_match_section3_table() {
             "device_lacks_affordance",
         ),
         (CapError::asr_unavailable(), "failed", "asr_unavailable"),
-        (CapError::consent_required(), "cap_denied", "consent_required"),
+        (
+            CapError::consent_required(),
+            "cap_denied",
+            "consent_required",
+        ),
         (
             CapError::isolation_boundary_violation(),
             "cap_denied",
@@ -89,7 +111,9 @@ fn result_event_envelopes_and_exact_max_event_bytes_boundary() {
     let ok_raw = result_event("req-1", Ok(json!({"now": 1_700_000_000u64})));
     assert_eq!(
         serde_json::from_str::<Value>(&ok_raw).ok(),
-        Some(json!({"cap": "result", "id": "req-1", "ok": true, "value": {"now": 1_700_000_000u64}}))
+        Some(
+            json!({"cap": "result", "id": "req-1", "ok": true, "value": {"now": 1_700_000_000u64}})
+        )
     );
 
     // Failure without reason omits "reason"
