@@ -75,3 +75,11 @@ Build pipelines:
 - `program/build.sh` builds `program/set-daily.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, and `wasm-tools validate`.
 - `web/build.sh` builds `web/set-daily-web.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`, and enforces `wasm_size_budget set-daily set-daily-web.wasm` via `../../../examples/wasm-size-budget.sh`.
 - `stdio/build.sh` builds `stdio/set-daily-stdio` (`--target=x64musl`).
+## Manifest Drift Audit
+
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (996 lines), platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`), and build scripts (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) at base commit `c2e4bce883b8` confirms **zero manifest/source drift**:
+
+- **Identity & routing:** `id = "set-daily"`, `name = "Set Daily"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/set-daily"`.
+- **Platforms & bundle:** `supported` matches all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, and `wasm_bundle = "web/set-daily-web.wasm"` matches `web/build.sh`.
+- **Purity, capabilities & source anchors:** `purity = "pure"` and `permissions = []` match `wants = |_model| "{}"` (`core/App.roc:226-227`), with `App.program` (`53-59`), `App.stdio_program` (`66`), `layout` (`553-554`), `records` (`601-623`, emitting `"app_id": "set-daily"`), `snapshot` (`642`), `restore` (`660`), and `21` inline `expect` checks (`740-984`).
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app set-daily` alongside the `roc test` and build commands above.
