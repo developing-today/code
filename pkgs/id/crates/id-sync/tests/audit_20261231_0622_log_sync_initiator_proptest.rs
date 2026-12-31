@@ -1,12 +1,14 @@
+#![allow(clippy::expect_used)]
+
 //! Property-based tests for `id_sync::log_sync::Initiator`:
-//! constructor equivalence, unbootstrapped peer estimates selecting `SyncMethod::LogSync`,
+//! constructor equivalence, unbootstrapped peer estimates selecting `SyncMethod::Log`,
 //! `note_local_writes` persistence, and `SyncHistory` serialization round-trips.
 
 use id_core::sync_history::SyncHistory;
 use id_core::sync_method::{SyncMethod, choose};
 use id_sync::log_sync::Initiator;
 use iroh::SecretKey;
-use iroh_blobs::Hash;
+use p2panda_core::Hash;
 use proptest::prelude::*;
 
 proptest! {
@@ -27,7 +29,7 @@ proptest! {
 
         prop_assert_eq!(est.chains, chains);
         prop_assert_eq!(est.last_completed_sync_ms, None);
-        prop_assert_eq!(choose(&est), SyncMethod::LogSync);
+        prop_assert_eq!(choose(&est), SyncMethod::Log);
     }
 
     #[test]
@@ -42,8 +44,8 @@ proptest! {
         let peer = SecretKey::from_bytes(&peer_seed).public();
 
         let mut initiator = Initiator::new();
-        for count in &writes {
-            initiator.note_local_writes(topic, *count);
+        for &count in &writes {
+            initiator.note_local_writes(topic, count);
         }
 
         let before = initiator.estimate(topic, peer, chains, now_ms);
