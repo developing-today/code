@@ -8,6 +8,7 @@ use proptest::prelude::*;
 
 fn ident_strategy() -> impl Strategy<Value = String> {
     proptest::string::string_regex("[a-z][a-z0-9_-]{1,16}")
+        .map(|s| s.boxed())
         .unwrap_or_else(|_| Just("id-1".to_owned()).boxed())
 }
 
@@ -31,7 +32,12 @@ fn setup_dispatch(entity_id: &str, owner: &str, class_name: &str) -> AttachmentD
     dispatch
 }
 
-fn make_offer(library_id: &str, major: u64, minor: u64, patch: u64) -> Result<LibraryOffer, TestCaseError> {
+fn make_offer(
+    library_id: &str,
+    major: u64,
+    minor: u64,
+    patch: u64,
+) -> Result<LibraryOffer, TestCaseError> {
     let version = LibraryVersion::parse(&format!("{major}.{minor}.{patch}"))
         .map_err(|err| TestCaseError::fail(format!("version parse failed: {err:?}")))?;
     Ok(LibraryOffer {
@@ -57,8 +63,8 @@ proptest! {
 
         let err = dispatch.resolve_invocation(&entity_id, &library_id);
         prop_assert_eq!(
-            err,
-            Err(InvocationRefusal::NotAttached {
+            &err,
+            &Err(InvocationRefusal::NotAttached {
                 entity_id: entity_id.clone(),
                 library_id: library_id.clone(),
             })

@@ -10,6 +10,7 @@ use proptest::prelude::*;
 
 fn slug_strategy() -> impl Strategy<Value = String> {
     proptest::string::string_regex("[a-z][a-z0-9_-]{1,14}")
+        .map(|s| s.boxed())
         .unwrap_or_else(|_| Just("arcade".to_owned()).boxed())
 }
 
@@ -38,7 +39,8 @@ proptest! {
         now_ms in 0u64..100_000u64,
     ) {
         let mut orch = InstancePoolOrchestrator::new("node-local", InstancePoolConfig::default());
-        let spawn_err = orch.spawn_local_instance(&app_id, None, HostingShape::SoloLan, None, now_ms);
+        let spawn_err =
+            orch.spawn_local_instance(&app_id, None, HostingShape::SoloLan, None, now_ms);
         prop_assert_eq!(spawn_err, Err(PoolError::UnregisteredApp(app_id.clone())));
 
         let route_err = orch.route_participant(&app_id, ParticipantRole::Player, 0, 1_000, now_ms);
@@ -163,7 +165,13 @@ proptest! {
         };
 
         let second = orch
-            .route_participant(&app_id, ParticipantRole::Player, 0, 1_000, now_ms.saturating_add(10))
+            .route_participant(
+                &app_id,
+                ParticipantRole::Player,
+                0,
+                1_000,
+                now_ms.saturating_add(10),
+            )
             .map_err(|err| TestCaseError::fail(format!("second route failed: {err}")))?;
         match second {
             RouteTarget::LocalInstance { instance_id, .. } => {
