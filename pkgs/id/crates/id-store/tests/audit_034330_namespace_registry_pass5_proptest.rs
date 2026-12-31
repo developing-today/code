@@ -114,10 +114,11 @@ proptest! {
             (Value::Text("audit".to_owned()), Value::Array(Vec::new())),
             (Value::Text("leases".to_owned()), Value::Array(vec![orphan_lease])),
         ]);
-        prop_assert!(matches!(
+        let matched_1 = matches!(
             RegistryState::from_value(&bad_v2),
             Err(RegistryStateError::Invalid { field: "leases", .. })
-        ));
+        );
+        prop_assert!(matched_1);
 
         // Unsupported version must reject.
         let bad_ver = sorted_cbor_map(vec![
@@ -128,10 +129,11 @@ proptest! {
             (Value::Text("definitions".to_owned()), Value::Array(Vec::new())),
             (Value::Text("audit".to_owned()), Value::Array(Vec::new())),
         ]);
-        prop_assert!(matches!(
+        let matched_2 = matches!(
             RegistryState::from_value(&bad_ver),
             Err(RegistryStateError::UnsupportedVersion { version: 99 })
-        ));
+        );
+        prop_assert!(matched_2);
     }
 
     #[test]
@@ -150,22 +152,25 @@ proptest! {
 
         let g1 = state.create(&auth, &admin, 0, def).map_err(err_case)?;
         // Renew before any lease exists fails with NoLease atomically.
-        prop_assert!(matches!(
+        let matched_3 = matches!(
             state.renew_lease(&auth, &admin, g1, &ns_id, now, term1),
             Err(RegistryStateError::NoLease { .. })
-        ));
+        );
+        prop_assert!(matched_3);
         prop_assert_eq!(state.generation(), g1);
 
         // Zero-term grant fails atomically.
-        prop_assert!(matches!(
+        let matched_4 = matches!(
             state.grant_lease(&auth, &admin, g1, &ns_id, now, 0),
             Err(RegistryStateError::Invalid { field: "lease_term", .. })
-        ));
+        );
+        prop_assert!(matched_4);
         prop_assert_eq!(state.generation(), g1);
 
         let g2 = state.grant_lease(&auth, &admin, g1, &ns_id, now, term1).map_err(err_case)?;
         let first_expiry = now + term1;
-        prop_assert_eq!(state.lease(&ns_id), Some(LeaseRecord { expires_at: first_expiry }));
+        let expected_lease = Some(LeaseRecord { expires_at: first_expiry });
+        prop_assert_eq!(state.lease(&ns_id), expected_lease);
         prop_assert_eq!(
             LeaseRecord { expires_at: first_expiry }.remaining_ttl_ms(now),
             Some(term1 * 1_000)
@@ -182,30 +187,34 @@ proptest! {
 
         // Duplicate grant while live fails with LeaseLive.
         let early_now = now + advance;
-        prop_assert!(matches!(
+        let matched_5 = matches!(
             state.grant_lease(&auth, &admin, g2, &ns_id, early_now, term2),
             Err(RegistryStateError::LeaseLive { expires_at, .. }) if expires_at == first_expiry
-        ));
+        );
+        prop_assert!(matched_5);
 
         // Early renewal extends from `first_expiry`, never from `early_now`.
         let g3 = state
             .renew_lease(&auth, &admin, g2, &ns_id, early_now, term2)
             .map_err(err_case)?;
         let second_expiry = first_expiry + term2;
-        prop_assert_eq!(state.lease(&ns_id), Some(LeaseRecord { expires_at: second_expiry }));
+        let expected_lease = Some(LeaseRecord { expires_at: second_expiry });
+        prop_assert_eq!(state.lease(&ns_id), expected_lease);
         prop_assert!(state.is_live(&ns_id, second_expiry - 1));
         prop_assert!(!state.is_live(&ns_id, second_expiry));
-        prop_assert!(matches!(
+        let matched_6 = matches!(
             state.resolve_live(&ns_id, second_expiry),
             Err(RegistryStateError::LeaseExpired { expires_at, now: at, .. })
                 if expires_at == second_expiry && at == second_expiry
-        ));
+        );
+        prop_assert!(matched_6);
 
         // Renewal at or after expiry fails; re-grant after expiry succeeds.
-        prop_assert!(matches!(
+        let matched_7 = matches!(
             state.renew_lease(&auth, &admin, g3, &ns_id, second_expiry, term1),
             Err(RegistryStateError::LeaseExpired { .. })
-        ));
+        );
+        prop_assert!(matched_7);
         let g4 = state
             .grant_lease(&auth, &admin, g3, &ns_id, second_expiry, term1)
             .map_err(err_case)?;
@@ -240,19 +249,21 @@ proptest! {
         prop_assert_eq!(cache.len(), 1);
 
         // Same generation on a different registry must fail validate with Invalid.
-        prop_assert!(matches!(
+        let matched_8 = matches!(
             cache.validate(&handle_state, &ctx_srv),
             Err(RegistryStateError::Invalid { field: "resolution_context", .. })
-        ));
+        );
+        prop_assert!(matched_8);
 
         // Mutating server_state invalidates the old generation and refreshes on resolve.
         let def_2 = build_def(&ns_name, CoreKind::Content, "h2", v2, "redb").map_err(err_case)?;
         let g2 = server_state.update(&auth, &admin, g1, def_2).map_err(err_case)?;
-        prop_assert!(matches!(
+        let matched_9 = matches!(
             cache.validate(&server_state, &ctx_srv),
             Err(RegistryStateError::GenerationConflict { expected, actual })
                 if expected == g1 && actual == g2
-        ));
+        );
+        prop_assert!(matched_9);
         let refreshed = cache.resolve(&server_state, authority.clone(), &ns_id).map_err(err_case)?;
         prop_assert_eq!(refreshed.registry_generation(), g2);
         prop_assert_eq!(refreshed.schema_version(), v2);
@@ -279,25 +290,28 @@ proptest! {
         let ns_id = def.namespace.clone();
 
         // Unauthorized caller with wrong expected generation still gets Unauthorized first.
-        prop_assert!(matches!(
+        let matched_10 = matches!(
             state.create(&auth, &reader, wrong_gen, def.clone()),
             Err(RegistryStateError::Unauthorized { mutation: MutationKind::Create, .. })
-        ));
+        );
+        prop_assert!(matched_10);
         prop_assert_eq!(state.generation(), 0);
         prop_assert!(state.audit_log().is_empty());
 
         let g1 = state.create(&auth, &admin, 0, def).map_err(err_case)?;
         let bad_core = build_def(&ns_name, CoreKind::Array, "h1", 2, "redb").map_err(err_case)?;
-        prop_assert!(matches!(
+        let matched_11 = matches!(
             state.update(&auth, &admin, g1, bad_core),
             Err(RegistryStateError::CoreChange { expected: CoreKind::Content, found: CoreKind::Array, .. })
-        ));
+        );
+        prop_assert!(matched_11);
 
         let bad_profile = build_def(&ns_name, CoreKind::Content, "h1", 2, "indexeddb").map_err(err_case)?;
-        prop_assert!(matches!(
+        let matched_12 = matches!(
             state.update(&auth, &admin, g1, bad_profile),
             Err(RegistryStateError::StoreProfileChange { .. })
-        ));
+        );
+        prop_assert!(matched_12);
         prop_assert_eq!(state.generation(), g1);
         prop_assert_eq!(state.audit_log().len(), 1);
 
