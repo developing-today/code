@@ -1,24 +1,28 @@
-// Usage: node release.mjs plan|bootstrap|activate|pause
+// Usage: node release.mjs plan|bootstrap|activate|pause|forward-today|forward-com
 // GitHub Actions only. Read-only plan, private storage bootstrap, checked
 // release, or disable collection. No extra flags, URLs, refs or resource names.
+import { mxroute, reconcileCopies } from "./mxroute.mjs";
+import { reviewedGrants } from "../src/mail/grants.mjs";
+import { validPersonID } from "../src/linked-ids.mjs";
 import { resolveMx } from "node:dns/promises";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { account, zone, worker, guard, archiveState, checkMX, reconcileRules } from "./infrastructure.mjs";
 
 const [mode, ...extra] = process.argv.slice(2);
-if (extra.length || !["plan","bootstrap","activate","pause"].includes(mode)) {
-  console.error("usage: node release.mjs plan|bootstrap|activate|pause");
+if (extra.length || !["plan","bootstrap","activate","pause","forward-today","forward-com"].includes(mode)) {
+  console.error("usage: node release.mjs plan|bootstrap|activate|pause|forward-today|forward-com");
   process.exit(2);
 }
 const env = process.env;
 const root = "/accounts/" + account + "/workers/scripts/";
-const active = mode === "activate";
+const selected = ({"forward-today":"dmca@developing.today","forward-com":"dmca@developing-today.com"})[mode];
+const active = mode === "activate" || Boolean(selected);
 const tag = "mail-" + env.GITHUB_RUN_ID + "-" + env.GITHUB_RUN_ATTEMPT;
 let stage = "release environment";
 
 async function api(path, method = "GET", body, optional = false) {
-  guard(mode !== "plan" || method === "GET");
+  guard((mode !== "plan" && !selected) || method === "GET");
   const response = await fetch("https://api.cloudflare.com/client/v4" + path, {
     method, redirect:"error", signal:AbortSignal.timeout(20000),
     headers:{ "content-type":"application/json", authorization:"Bearer " + env.CLOUDFLARE_API_TOKEN },
@@ -64,6 +68,39 @@ async function checkSchedule() {
   guard(Array.isArray(rows) && (active ? rows.length === 1 && rows[0].cron === "*/2 * * * *" : rows.length === 0));
 }
 
+async function verifyReaders() {
+  for (const name of ["id-launchpad","pm-console-edge"]) {
+    const {bindings} = (await api(root + name + "/settings")).result;
+    const value = key => bindings.find(b => b.name === key && b.type === "plain_text")?.text;
+    guard(value("MAIL_NOTICES_SCHEMA") === "receipts-v1" && /^[a-f0-9]{12}(?:[a-f0-9]{28})?$/.test(value("VERSION")));
+    if (name === "id-launchpad") {
+      guard(value("RUN_ISSUER_ORIGIN") === "https://id-launchpad.developing-today.workers.dev");
+    } else {
+      guard(value("PUBLIC_HOST") === "pm.security.cab" &&
+        bindings.some(b => b.name === "ID_LAUNCHPAD" && b.type === "service" && b.service === "id-launchpad"));
+    }
+    if (selected) {
+      const required = name === "id-launchpad" ?
+        ["MAIL_RECEIPT_TOKEN","MAIL_PM_READER_TOKEN","MAIL_NOTIFICATION_GRANTS"] : ["MAIL_PM_READER_TOKEN"];
+      guard(required.every(key => bindings.some(b => b.name === key && b.type === "secret_text")));
+    }
+  }
+}
+
+async function verifyWorker(id) {
+  const {resources} = (await api(root + worker + "/versions/" + id)).result;
+  const find = name => resources.bindings.find(b => b.name === name);
+  guard(find("MAIL_ENABLED")?.text === env.ID_MAIL_MODE);
+  guard(find("ORIGINALS")?.bucket_name === "id-mail-intake-originals" &&
+    find("RECOVERY")?.bucket_name === "id-mail-intake-recovery");
+  guard(find("CATALOG")?.script_name === "id-launchpad" && find("CATALOG")?.class_name === "PublicLaunchpad" &&
+    find("MAILBOXES")?.class_name === "Mailbox");
+  for (const name of ["MAIL_TODAY","MAIL_COM","MAIL_POLICY","MAIL_REVIEW_ACTORS","MAIL_RECEIPT_TOKEN"])
+    guard(find(name)?.type === "secret_text");
+  const subdomain = (await api(root + worker + "/subdomain")).result;
+  guard(subdomain.enabled === false && subdomain.previews_enabled === false);
+}
+
 async function promote(secrets) {
   const previous = mode === "bootstrap" ? null : await head();
   const dir = mkdtempSync(env.RUNNER_TEMP + "/id-mail-");
@@ -85,6 +122,7 @@ async function promote(secrets) {
     v.annotations?.["workers/message"] === env.GITHUB_SHA);
   guard(found.length === 1 && /^[a-f0-9-]{36}$/.test(found[0].id));
   const id = found[0].id;
+  await verifyWorker(id);
   if (previous) {
     guard(await head() === previous);
     cf("workers","deployments","create","--worker",worker,"--strategy","percentage",
@@ -115,7 +153,12 @@ async function main() {
   stage = "private archive protection";
   const missingStores = await archiveState(api, mode === "bootstrap");
   console.log("Missing before run:",missingStores,"archives and",missingRules,"literal rules");
-  if (mode === "plan") return;
+  if (mode === "plan") {
+    stage = "MXroute read-only inventory";
+    if (env.MXROUTE_API_KEY) console.log("Missing MXroute forwarders:", await reconcileCopies(mxroute(env)));
+    else console.log("MXroute inventory not checked. No provider credential configured.");
+    return;
+  }
   if (mode === "bootstrap") {
     guard(await archiveState(api) === 0);
     return promote(disabled);
@@ -125,18 +168,33 @@ async function main() {
   const {policy} = await import("../src/mail/feed.mjs");
   const reviewed = policy({...env,MAIL_ENABLED:env.ID_MAIL_MODE, ORIGINALS:{}, RECOVERY:{}}, Date.now);
   guard(reviewed.sources.every(s => s.retainLocalCopy === true && s.forwarderReviewed === true));
+  await verifyReaders();
+  if (selected) {
+    stage = "existing intake and reviewed local-copy behavior";
+    guard(missingRules === 0);
+    await verifyWorker(await head());
+    await checkSchedule();
+    const source = reviewed.sources.find(s => s.address === selected);
+    guard(source.hostname === env.MXROUTE_SERVER &&
+      /^[a-zA-Z0-9_-]{12,128}$/.test(source.dualDeliveryReview ?? "") &&
+      source.unchangedDomainFiltering === true && source.noCatchAllImpact === true);
+    stage = "selected MXroute forwarder";
+    await checkMX(resolveMx);
+    const remaining = await reconcileCopies(mxroute(env),selected);
+    await checkMX(resolveMx);
+    guard(await reconcileRules(api) === 0);
+    console.log("Provider rule inventory verified. Remaining forwarders:",remaining);
+    console.log("Check actual external delivery and unaffected mail separately.");
+    return;
+  }
   const keys = [env.MAIL_TODAY,env.MAIL_COM,env.MAIL_RECEIPT_TOKEN,env.MAIL_PM_READER_TOKEN];
   guard(keys.every(v => v?.trim()) && new Set(keys).size === keys.length &&
     keys.slice(2).every(v => /^[!-~]{32,512}$/.test(v)));
-  const grants = JSON.parse(env.MAIL_NOTIFICATION_GRANTS);
   const actors = JSON.parse(env.MAIL_REVIEW_ACTORS);
-  guard(Array.isArray(actors) && Array.isArray(grants) && grants.length > 0 && grants.length <= 128 &&
-    grants.every(g => actors.includes(g.actor) && g.issuer && g.subject && Number.isSafeInteger(g.expiresAt) &&
-      g.expiresAt > Date.now()));
+  guard(Array.isArray(actors) && actors.every(validPersonID));
+  guard(reviewedGrants(env).every(g => g.expiresAt > Date.now()));
   stage = "PM and ID bindings";
   await head();
-  const edge = (await api(root + "pm-console-edge/settings")).result;
-  guard(edge.bindings.some(b => b.name === "ID_LAUNCHPAD" && b.type === "service" && b.service === "id-launchpad"));
   await patch("id-launchpad", ["MAIL_RECEIPT_TOKEN","MAIL_PM_READER_TOKEN","MAIL_NOTIFICATION_GRANTS"]);
   await patch("pm-console-edge", ["MAIL_PM_READER_TOKEN"]);
   stage = "private Worker upload";

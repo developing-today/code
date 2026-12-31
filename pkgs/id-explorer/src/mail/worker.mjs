@@ -61,8 +61,9 @@ export default {
   fetch() { return new Response(null, { status: 404 }); },
   async email(message, env) {
     const address = routedMailbox(message.to);
-    if (!address || env.MAIL_ENABLED !== "read-only-v1")
-      return message.setReject("Recipient unavailable");
+    if (!address) return message.setReject("Recipient unavailable");
+    // A pause leaves the originals on MXroute for the next reconciliation.
+    if (env.MAIL_ENABLED === "off") return;
     try {
       policy(env, Date.now);
       await env.MAILBOXES.get(env.MAILBOXES.idFromName(address)).wake(address);

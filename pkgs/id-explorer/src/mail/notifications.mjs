@@ -1,7 +1,7 @@
 // Two authenticated origins, one private receipt ledger. This projection
 // cannot fetch evidence, assert delivery, or perform a moderation action.
 import { readBoundedJson } from "../bounded-body.mjs";
-import { validPersonID } from "../linked-ids.mjs";
+import { resolveGrant } from "./grants.mjs";
 import { graphRecord, stableId } from "../namespace-registry.mjs";
 import { activeAccount, initializeControl } from "../namespace-state.mjs";
 
@@ -12,7 +12,6 @@ const headers = { "cache-control":"private, no-store", "x-content-type-options":
 const refuse = () => new Response(null, {status:404, headers});
 const pmHeaders = ["x-pm-review-token","x-mail-issuer","x-mail-subject"];
 const token = value => typeof value === "string" && /^[!-~]{32,512}$/.test(value);
-const principal = value => typeof value === "string" && /^[!-~]{1,128}$/.test(value);
 const identifier = value => typeof value === "string" && stableId.test(value);
 function requireValue(value) {
   if (!value) throw Error("Mail notifications unavailable");
@@ -56,29 +55,6 @@ async function pmIdentity(request, env) {
   const hash = value => crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   requireValue(crypto.subtle.timingSafeEqual(await hash(expected), await hash(supplied)));
   return { issuer:request.headers.get("x-mail-issuer"), subject:request.headers.get("x-mail-subject") };
-}
-
-// Both bindings must refer to the same reviewed person. No implicit
-// identity match by email, certificate, local nickname, or PM admin role.
-function resolveGrant(env, session, pm) {
-  const grants = JSON.parse(env.MAIL_NOTIFICATION_GRANTS);
-  requireValue(Array.isArray(grants) && grants.length > 0 && grants.length <= 128);
-  const actors = new Set(), subjects = new Set();
-  let found;
-  for (const entry of grants) {
-    requireValue(exact(entry,["actor","issuer","subject","expiresAt"]));
-    const {actor, issuer, subject, expiresAt} = entry;
-    const pair = JSON.stringify([issuer,subject]);
-    requireValue(validPersonID(actor) && principal(issuer) && principal(subject) &&
-      !["tailscale-serve","loopback"].includes(issuer) && Number.isSafeInteger(expiresAt) &&
-      !subjects.has(pair) && !actors.has(actor));
-    actors.add(actor);
-    subjects.add(pair);
-    if (pm ? issuer === pm.issuer && subject === pm.subject : actor === session?.id && actor === session.root)
-      found = entry;
-  }
-  requireValue(found && found.expiresAt > Date.now());
-  return found;
 }
 
 const receipts = `FROM notification_events e

@@ -19,6 +19,7 @@
   "observability": { "enabled": true },
   "vars": {
     "PUBLIC_HOST": "pm.security.cab",
+    "MAIL_NOTICES_SCHEMA": "receipts-v1",
     // CF-5a: the read pages use DECISION_EVENTS_SECRET server-side only.
     "DECISION_PAGES": "on",
     "LEDGER_PAGES": "on",
