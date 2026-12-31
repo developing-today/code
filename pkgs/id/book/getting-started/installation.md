@@ -72,7 +72,7 @@ The root package's feature table is the authority:
   includes durable world state and the Wasmtime/native execution path, and
   excludes the web UI and world SSH serving. Legacy feature aliases `world`
   and `sandbox` remain available for downstream builds.
-- `web` is a separate opt-in feature. It is not part of the default set.
+- `web = [world-state, …]` is a separate opt-in feature (it implies `world-state` in [`pkgs/id/Cargo.toml`](../../Cargo.toml)). It is not part of the default set.
 - `ssh = [world-state, …]` adds world serving over SSH.
 - `dht` adds mainline DHT address lookup. It is off in the default build.
 - `currency-poc-tb` adds the TigerBeetle client for the currency proof of
@@ -210,6 +210,9 @@ central schedule registry and GitHub Actions workflows:
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC), plus `workflow_dispatch`.
 - [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
+- [Wants Protocol](../../crates/id-caps/WANTS_PROTOCOL.md) — capability negotiation and wants protocol.
+- [Roc World ABI](../../examples/roc-world/ABI.md) — Roc world host/guest ABI contract.
+- Toolchain and variant manifests: [`rust-toolchain.toml`](../../rust-toolchain.toml), [`Cargo.toml`](../../Cargo.toml), and [`composition/variants.toml`](../../composition/variants.toml).
 
 Next: [Quickstart](quickstart.md) runs one complete
 store, fetch, tag, and find pass against a fresh data directory.
