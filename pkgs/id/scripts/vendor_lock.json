@@ -2467,10 +2467,10 @@
       "id": "gb-rgbds-roms",
       "kind": "cartridge",
       "systemId": "gb",
-      "upstreamUrl": "https://github.com/gbdev/rgbds/tree/ab8a81ce4f2698207204908ab3592670f6e2c940",
-      "upstreamRevision": "ab8a81ce4f2698207204908ab3592670f6e2c940",
-      "vendorUrl": "https://github.com/developing-today-vendored/rgbds/tree/ab8a81ce4f2698207204908ab3592670f6e2c940",
-      "vendorRevision": "ab8a81ce4f2698207204908ab3592670f6e2c940",
+      "upstreamUrl": "https://github.com/gbdev/rgbds/tree/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff",
+      "upstreamRevision": "f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff",
+      "vendorUrl": "https://github.com/developing-today-vendored/rgbds/tree/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff",
+      "vendorRevision": "f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff",
       "mirrored": true,
       "declaredSpdx": "MIT",
       "detectedSpdx": "MIT",
@@ -2486,8 +2486,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "fd916781f4df6325bc70e9b1adfe2154f7c85475d79657e3cb68bb6b792c0aa0",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/color.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/color.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/color.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/color.gb"
         },
         {
           "cartridgeId": "gb/compatible",
@@ -2497,8 +2497,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "93f82e2d2a0767996ae77fdb63f54572cc3ceaa5bd406df52271aadb36c12694",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/compatible.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/compatible.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/compatible.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/compatible.gb"
         },
         {
           "cartridgeId": "gb/custom-logo",
@@ -2508,8 +2508,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "8ccaec09ceb5281bffdd792239e1287a497cbbd7f7a1c818a27cc5cea5381f85",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/custom-logo.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/custom-logo.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/custom-logo.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/custom-logo.gb"
         },
         {
           "cartridgeId": "gb/deprecated-overwrite",
@@ -2519,8 +2519,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "db4b29521ef7619dba72c9a6f4872a6956aeced9af2940cd2503c70e1c98a24d",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/deprecated-overwrite.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/deprecated-overwrite.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/deprecated-overwrite.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/deprecated-overwrite.gb"
         },
         {
           "cartridgeId": "gb/disable-warnings",
@@ -2530,8 +2530,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "d3be45ec6094bf5bd63a83ca5f8fee680497d114450efdc7c51c2a7e8817a5fe",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/disable-warnings.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/disable-warnings.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/disable-warnings.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/disable-warnings.gb"
         },
         {
           "cartridgeId": "gb/dollar-hex",
@@ -2541,8 +2541,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "7583d081ad3baa81f70bb41a0c74dd6c54a34bdcf78faf600b91f8b7ec4e183c",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/dollar-hex.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/dollar-hex.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/dollar-hex.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/dollar-hex.gb"
         },
         {
           "cartridgeId": "gb/empty",
@@ -2552,8 +2552,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/empty.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/empty.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/empty.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/empty.gb"
         },
         {
           "cartridgeId": "gb/fix-override",
@@ -2563,8 +2563,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "3980e7cb95bcff424ac692189d5cd9eb92ad35848036892923b14d39fd9dac7c",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/fix-override.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/fix-override.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/fix-override.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/fix-override.gb"
         },
         {
           "cartridgeId": "gb/gameid",
@@ -2574,8 +2574,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "2a57ddf5cd6df848a62f6911487029615e563e75585ef1dbf248be9c2754000b",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/gameid.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/gameid.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/gameid.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/gameid.gb"
         },
         {
           "cartridgeId": "gb/gameid-trunc",
@@ -2585,8 +2585,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "8dcbad162d324385b23b9c85a1fb4bb5ec07bcb79794d183d6f2d0f0ed7537d0",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/gameid-trunc.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/gameid-trunc.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/gameid-trunc.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/gameid-trunc.gb"
         },
         {
           "cartridgeId": "gb/global",
@@ -2596,8 +2596,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "8eea6348d271f6584407beeb0d880c0e2fd38bc0fea6b6206da277b09f4129ca",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/global.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/global.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/global.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/global.gb"
         },
         {
           "cartridgeId": "gb/global-large",
@@ -2607,8 +2607,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "847d86631db78b4055a16dc72c7b75e79bc5762360e992012cbc3f4ae9619e1e",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/global-large.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/global-large.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/global-large.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/global-large.gb"
         },
         {
           "cartridgeId": "gb/global-larger",
@@ -2618,8 +2618,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "369bf34e3f32bcf98081eec597f8fdaec715acc1d1bed54f5fc0976267248d4d",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/global-larger.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/global-larger.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/global-larger.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/global-larger.gb"
         },
         {
           "cartridgeId": "gb/global-trash",
@@ -2629,8 +2629,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "9263a20d34533b69405bcaed1731fc767b2d6f6c36f24716d630837ac3cca971",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/global-trash.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/global-trash.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/global-trash.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/global-trash.gb"
         },
         {
           "cartridgeId": "gb/header",
@@ -2640,8 +2640,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "397d67c48bde24d6f6ff213d8a1176364a37c29c86a7be01b3fca7a85e0f73f5",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/header.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/header.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/header.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/header.gb"
         },
         {
           "cartridgeId": "gb/header-edit",
@@ -2651,8 +2651,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "9435897efa4d939e6608b8dda127082ebda5a47cc0d7ee0e1450af47e5303ee2",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/header-edit.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/header-edit.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/header-edit.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/header-edit.gb"
         },
         {
           "cartridgeId": "gb/header-trash",
@@ -2662,8 +2662,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "8dd4a40ad49b0a10e0fa2ba8ef01cc7883063a9473a74acc59a3f26376199618",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/header-trash.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/header-trash.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/header-trash.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/header-trash.gb"
         },
         {
           "cartridgeId": "gb/jp",
@@ -2673,8 +2673,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "ec8e9be514d29d60796d28198e36200d5aeee0992b2a97021fe213b40071252f",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/jp.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/jp.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/jp.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/jp.gb"
         },
         {
           "cartridgeId": "gb/logo",
@@ -2684,8 +2684,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "196314fe3253cfa20f7cdfaaa60a83585cf61494df139694f22d4be2decde0f4",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/logo.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/logo.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/logo.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/logo.gb"
         },
         {
           "cartridgeId": "gb/logo-trash",
@@ -2695,8 +2695,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "e4aeabf6ea8124d8c5dca80dbaa2d4941da2c85d1835a08357de9cfcc9edde65",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/logo-trash.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/logo-trash.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/logo-trash.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/logo-trash.gb"
         },
         {
           "cartridgeId": "gb/mbc",
@@ -2706,8 +2706,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "97f770cc12efb6fb97a791e36f72b0f3560c2b7938b919583c7294e3b6ca9760",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc.gb"
         },
         {
           "cartridgeId": "gb/mbc-bandai-tama5",
@@ -2717,8 +2717,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "3acc4ca03dff47b585927008a7fec11491be558b2e24fd9852937b33f4a8e905",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-bandai-tama5.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-bandai-tama5.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-bandai-tama5.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-bandai-tama5.gb"
         },
         {
           "cartridgeId": "gb/mbc-huc1-ram-battery",
@@ -2728,8 +2728,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "e2ee9171ef0ff0382ebb8cc3c222bf2878612e58ce152d3fc803d055dc321289",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-huc1-ram-battery.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-huc1-ram-battery.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-huc1-ram-battery.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-huc1-ram-battery.gb"
         },
         {
           "cartridgeId": "gb/mbc-huc3",
@@ -2739,8 +2739,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "d2119c58a5bb08ebefffd0a979f765405bba13c912e68928e294afa3fcca0aa9",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-huc3.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-huc3.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-huc3.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-huc3.gb"
         },
         {
           "cartridgeId": "gb/mbc-mbc1",
@@ -2750,8 +2750,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "cb27df354bd4df734f6fcdb86214b6512045f67854c3d984a7392f2dae09cb7b",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc1.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc1.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc1.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc1.gb"
         },
         {
           "cartridgeId": "gb/mbc-mbc1-ram",
@@ -2761,8 +2761,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "9cec07583b635c6a95902762f11d0d68d04c9f3056674c8ab98654d1f1f398eb",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc1-ram.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc1-ram.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc1-ram.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc1-ram.gb"
         },
         {
           "cartridgeId": "gb/mbc-mbc1-ram-battery",
@@ -2772,8 +2772,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "3b4eb60e21c57057c7d49f6570931b5b7b264c0092552619a554d1c4d015eac9",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc1-ram-battery.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc1-ram-battery.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc1-ram-battery.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc1-ram-battery.gb"
         },
         {
           "cartridgeId": "gb/mbc-mbc2",
@@ -2783,8 +2783,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "6d8be3137118cd2f00798792d10cdb3da647b6aa6562f0aeb0152207bec9727f",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc2.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc2.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc2.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc2.gb"
         },
         {
           "cartridgeId": "gb/mbc-mbc2-battery",
@@ -2794,8 +2794,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "619a2869f8857d9385e18161b297809672eeb99ea36216db13f032ee478d3c68",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc2-battery.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc2-battery.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc2-battery.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc2-battery.gb"
         },
         {
           "cartridgeId": "gb/mbc-mbc3",
@@ -2805,8 +2805,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "651912b61566a55b1d434648c609134fd15b7593280eeea23063b9b503fd51c5",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc3.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc3.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc3.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc3.gb"
         },
         {
           "cartridgeId": "gb/mbc-mbc3-ram",
@@ -2816,8 +2816,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "133d025c071cf542f8559a0077429eb07a3ed88f28b611ede45a0121f98399c9",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc3-ram.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc3-ram.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc3-ram.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc3-ram.gb"
         },
         {
           "cartridgeId": "gb/mbc-mbc3-ram-battery",
@@ -2827,8 +2827,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "c11a797df477e047f65b219e49da9d6aeb4c1c3af3cd0ca163c38fb68022ec8d",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc3-ram-battery.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc3-ram-battery.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc3-ram-battery.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc3-ram-battery.gb"
         },
         {
           "cartridgeId": "gb/mbc-mbc3-timer",
@@ -2838,8 +2838,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "d7921d7d5f679e068eb640776cddc707d0d43973d69a05354cfff57451b4ee55",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc3-timer.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc3-timer.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc3-timer.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc3-timer.gb"
         },
         {
           "cartridgeId": "gb/mbc-mbc3-timer-battery",
@@ -2849,8 +2849,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "d7921d7d5f679e068eb640776cddc707d0d43973d69a05354cfff57451b4ee55",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc3-timer-battery.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc3-timer-battery.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc3-timer-battery.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc3-timer-battery.gb"
         },
         {
           "cartridgeId": "gb/mbc-mbc3-timer-ram-battery",
@@ -2860,8 +2860,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "c01e72265ae80493d5e4359ac640003fbd2ee424f51e7de133bd97bcd0abed58",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc3-timer-ram-battery.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc3-timer-ram-battery.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc3-timer-ram-battery.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc3-timer-ram-battery.gb"
         },
         {
           "cartridgeId": "gb/mbc-mbc5",
@@ -2871,8 +2871,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "3c7f32a786c6069e67653a9b944d5734443fe8841fb3b1b5d760f30a61ec3d19",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc5.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc5.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc5.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc5.gb"
         },
         {
           "cartridgeId": "gb/mbc-mbc5-ram",
@@ -2882,8 +2882,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "925554b7f2dd6947173e84907746b1788ca4e645cee6fba9d800238a16bccff9",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc5-ram.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc5-ram.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc5-ram.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc5-ram.gb"
         },
         {
           "cartridgeId": "gb/mbc-mbc5-ram-battery",
@@ -2893,8 +2893,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "516f1b34af1450f2e5691b89cdd3b7acf12f613add12948e1f24571183430556",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc5-ram-battery.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc5-ram-battery.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc5-ram-battery.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc5-ram-battery.gb"
         },
         {
           "cartridgeId": "gb/mbc-mbc5-rumble",
@@ -2904,8 +2904,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "c5f834965984dde2d8b39d5bb55144bcf4f8ea94e2c0bf0c3252d8f21974d4a6",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc5-rumble.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc5-rumble.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc5-rumble.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc5-rumble.gb"
         },
         {
           "cartridgeId": "gb/mbc-mbc5-rumble-ram",
@@ -2915,8 +2915,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "74b7edc818348495aa00e2cdc18234ae48c6fd5d125f5846068bc3adf2db5f4e",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc5-rumble-ram.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc5-rumble-ram.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc5-rumble-ram.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc5-rumble-ram.gb"
         },
         {
           "cartridgeId": "gb/mbc-mbc5-rumble-ram-battery",
@@ -2926,8 +2926,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "807f049ce300978de2f8c627c496c4f224886e0a02360fbf0bb5fe394f115730",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc5-rumble-ram-battery.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc5-rumble-ram-battery.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc5-rumble-ram-battery.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc5-rumble-ram-battery.gb"
         },
         {
           "cartridgeId": "gb/mbc-mbc6",
@@ -2937,8 +2937,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "e6074e159c2a2f72b6b226caca8c91eb581b8167be50855ca48f02238418b9b0",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc6.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc6.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc6.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc6.gb"
         },
         {
           "cartridgeId": "gb/mbc-mbc7-sensor-rumble-ram-battery",
@@ -2948,8 +2948,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "892716f3e918093930738d5fadaaec03b0762f9b451ec4f1661d00e6c1344182",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc7-sensor-rumble-ram-battery.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mbc7-sensor-rumble-ram-battery.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc7-sensor-rumble-ram-battery.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mbc7-sensor-rumble-ram-battery.gb"
         },
         {
           "cartridgeId": "gb/mbc-mmm01",
@@ -2959,8 +2959,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "72028210d6c446a246e41bdcdc6920cd33197d36a2be472f9b07fe9c86414cd0",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mmm01.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mmm01.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mmm01.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mmm01.gb"
         },
         {
           "cartridgeId": "gb/mbc-mmm01-ram",
@@ -2970,8 +2970,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "1ddbe823c0e149f1f110f5ade223cbc19651b57281cf994babec6aa08f6e6808",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mmm01-ram.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mmm01-ram.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mmm01-ram.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mmm01-ram.gb"
         },
         {
           "cartridgeId": "gb/mbc-mmm01-ram-battery",
@@ -2981,8 +2981,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "6041ea06232380254303bcb69e286af7167c94181af5720da0e5ddb5c65ce1d9",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mmm01-ram-battery.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-mmm01-ram-battery.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mmm01-ram-battery.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-mmm01-ram-battery.gb"
         },
         {
           "cartridgeId": "gb/mbc-pocket-camera",
@@ -2992,8 +2992,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "98db61fbea5cd7bf925ef31a518bd145dd1c038a2a9d9425b60e8d42543e5769",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-pocket-camera.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-pocket-camera.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-pocket-camera.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-pocket-camera.gb"
         },
         {
           "cartridgeId": "gb/mbc-rom",
@@ -3003,8 +3003,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "52a3e0804d93dc525ec3c67ef8ac5b01756ecf0513e36f3c19435e4c82cb5d29",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-rom.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-rom.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-rom.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-rom.gb"
         },
         {
           "cartridgeId": "gb/mbc-rom-only",
@@ -3014,8 +3014,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "52a3e0804d93dc525ec3c67ef8ac5b01756ecf0513e36f3c19435e4c82cb5d29",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-rom-only.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-rom-only.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-rom-only.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-rom-only.gb"
         },
         {
           "cartridgeId": "gb/mbc-rom-ram",
@@ -3025,8 +3025,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "e18d1ceaf21ac7401b5bc407ebed2917ea179f5f24dd268b75390a474dd9fb60",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-rom-ram.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-rom-ram.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-rom-ram.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-rom-ram.gb"
         },
         {
           "cartridgeId": "gb/mbc-rom-ram-battery",
@@ -3036,8 +3036,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "16d8bafb7b2a68c232919bb6bce77a828baa7ebb8dc17262f00479192148aa03",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-rom-ram-battery.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-rom-ram-battery.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-rom-ram-battery.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-rom-ram-battery.gb"
         },
         {
           "cartridgeId": "gb/mbc-tama5",
@@ -3047,8 +3047,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "3acc4ca03dff47b585927008a7fec11491be558b2e24fd9852937b33f4a8e905",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-tama5.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbc-tama5.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-tama5.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbc-tama5.gb"
         },
         {
           "cartridgeId": "gb/mbcless-ram",
@@ -3058,8 +3058,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "307a74487421742d6935ae44bf60d705286d941c55fda74c2424e1a0b2024b35",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbcless-ram.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/mbcless-ram.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbcless-ram.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/mbcless-ram.gb"
         },
         {
           "cartridgeId": "gb/new-lic",
@@ -3069,8 +3069,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "c29efa345d8ed0072d23c5e05761e8d1fc45ee34fff609a0ac9daf62c3cd8cb2",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/new-lic.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/new-lic.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/new-lic.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/new-lic.gb"
         },
         {
           "cartridgeId": "gb/new-lic-trunc",
@@ -3080,8 +3080,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "85e336e56b14b2a2166d68c5fef895ec5a6d09975e23f45f84c93ff98706e7cb",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/new-lic-trunc.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/new-lic-trunc.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/new-lic-trunc.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/new-lic-trunc.gb"
         },
         {
           "cartridgeId": "gb/noop",
@@ -3091,8 +3091,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "63a3bb885b1bc384913a7d5874a127c6f4fe8fbc5a42e80dfcd2231a987e8dc4",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/noop.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/noop.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/noop.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/noop.gb"
         },
         {
           "cartridgeId": "gb/old-lic",
@@ -3102,8 +3102,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "46826562b2cad2e03df6403fa0d6daf4bd89a7fe6bdfb244b6d0fada4044b4f1",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/old-lic.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/old-lic.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/old-lic.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/old-lic.gb"
         },
         {
           "cartridgeId": "gb/old-lic-hex",
@@ -3113,8 +3113,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "886859674b2f552d8b167679e70d065cf34b5028532c20a7131a33d1bac19ba4",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/old-lic-hex.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/old-lic-hex.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/old-lic-hex.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/old-lic-hex.gb"
         },
         {
           "cartridgeId": "gb/padding",
@@ -3124,8 +3124,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "b0ee55301f6ea7bc4d7ea408724875875cdeda59e607a6ccd49a29e31690d0e6",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/padding.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/padding.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/padding.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/padding.gb"
         },
         {
           "cartridgeId": "gb/padding-bigperfect",
@@ -3135,8 +3135,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "1776ceed1659bc5f12a86b2088130501819aa09d909defe0ac5adcb34737170a",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/padding-bigperfect.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/padding-bigperfect.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/padding-bigperfect.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/padding-bigperfect.gb"
         },
         {
           "cartridgeId": "gb/padding-imperfect",
@@ -3146,8 +3146,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "bd71ce299b6a7a815a6dffdaaf41c178527e55618fe3bd119d0058103a77e47b",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/padding-imperfect.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/padding-imperfect.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/padding-imperfect.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/padding-imperfect.gb"
         },
         {
           "cartridgeId": "gb/padding-large",
@@ -3157,8 +3157,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "2e8dcfbd8ddcfc9b76da9dd515c020451333c9eb8ded0710d2b320144d46a4fc",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/padding-large.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/padding-large.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/padding-large.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/padding-large.gb"
         },
         {
           "cartridgeId": "gb/padding-larger",
@@ -3168,8 +3168,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "15066a06c90c0c3c1da555bd3ce01ec9da8f42a639ca0a82d147124607c3c0f2",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/padding-larger.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/padding-larger.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/padding-larger.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/padding-larger.gb"
         },
         {
           "cartridgeId": "gb/padding-perfect",
@@ -3179,8 +3179,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "5a452faf50d6ccda8df03e30ef92862afe79269b17d4aa7ce02a5b02adda47da",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/padding-perfect.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/padding-perfect.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/padding-perfect.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/padding-perfect.gb"
         },
         {
           "cartridgeId": "gb/padding-rom0",
@@ -3190,8 +3190,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "ed4fd8b225a6e7a5309d2590f5975ba8c9058c22dfce0cdf9f0e257405830e1a",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/padding-rom0.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/padding-rom0.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/padding-rom0.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/padding-rom0.gb"
         },
         {
           "cartridgeId": "gb/ram",
@@ -3201,8 +3201,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "2d4fabfda79542a9278d183af74dba8df6bc2867a8f8000de0899daa56dc119d",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/ram.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/ram.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/ram.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/ram.gb"
         },
         {
           "cartridgeId": "gb/ramful-mbc",
@@ -3212,8 +3212,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "3a3538e04f9de819e2e73be4deca481df2f7fb0bb49c9d5f5a80d9a546ce871a",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/ramful-mbc.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/ramful-mbc.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/ramful-mbc.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/ramful-mbc.gb"
         },
         {
           "cartridgeId": "gb/ramful-mbc-2-kb",
@@ -3223,8 +3223,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "ea366f7d40903e66c248267cc9eddc13118e1870b433ba882db39ddab1c4b50f",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/ramful-mbc-2-kb.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/ramful-mbc-2-kb.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/ramful-mbc-2-kb.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/ramful-mbc-2-kb.gb"
         },
         {
           "cartridgeId": "gb/ramful-mbc-no-ram",
@@ -3234,8 +3234,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "d3be45ec6094bf5bd63a83ca5f8fee680497d114450efdc7c51c2a7e8817a5fe",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/ramful-mbc-no-ram.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/ramful-mbc-no-ram.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/ramful-mbc-no-ram.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/ramful-mbc-no-ram.gb"
         },
         {
           "cartridgeId": "gb/ramless-mbc",
@@ -3245,8 +3245,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "c184665c00a1496bf803f7cd0ab0a7340f501a5a44decc95b8f4cae7b5bb5ea2",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/ramless-mbc.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/ramless-mbc.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/ramless-mbc.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/ramless-mbc.gb"
         },
         {
           "cartridgeId": "gb/rom-ram-not-2-kb",
@@ -3256,8 +3256,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "84a685508e5ae2c67e380f5a972e39664c4e3582fe261b6f77848051d6b0e045",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/rom-ram-not-2-kb.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/rom-ram-not-2-kb.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/rom-ram-not-2-kb.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/rom-ram-not-2-kb.gb"
         },
         {
           "cartridgeId": "gb/sgb",
@@ -3267,8 +3267,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "77ae3eaa1c00c6f4afa3efa180b48c190b1ac9d680ecb945fb4c08a64f0173d4",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/sgb.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/sgb.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/sgb.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/sgb.gb"
         },
         {
           "cartridgeId": "gb/test-link-fragment-align-base-out",
@@ -3278,8 +3278,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "15978ced26faab38dee569325c90d799645ef2bed9c7c5ad63388ed5dd525c36",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/fragment-align/base/out.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/fragment-align/base/out.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/fragment-align/base/out.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/fragment-align/base/out.gb"
         },
         {
           "cartridgeId": "gb/test-link-fragment-align-org-out",
@@ -3289,8 +3289,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "15978ced26faab38dee569325c90d799645ef2bed9c7c5ad63388ed5dd525c36",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/fragment-align/org/out.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/fragment-align/org/out.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/fragment-align/org/out.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/fragment-align/org/out.gb"
         },
         {
           "cartridgeId": "gb/test-link-fragment-align-org-rev-out",
@@ -3300,8 +3300,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "7360431cf08252611a5271db5a4aec95f85befa803b8312587ccf914849ef62b",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/fragment-align/org-rev/out.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/fragment-align/org-rev/out.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/fragment-align/org-rev/out.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/fragment-align/org-rev/out.gb"
         },
         {
           "cartridgeId": "gb/test-link-overlay-smaller-32k-out",
@@ -3311,8 +3311,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "e65b2920869bb984de89fe7b5e5af4f677066537fcf4c1dfdef4104dc6497540",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/overlay/smaller-32k/out.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/overlay/smaller-32k/out.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/overlay/smaller-32k/out.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/overlay/smaller-32k/out.gb"
         },
         {
           "cartridgeId": "gb/test-link-overlay-smaller-32k-overlay",
@@ -3322,8 +3322,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "8e326df5b0b5bbf1299eee3d05f0c4e0f631b13190640f90f8144054969924f7",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/overlay/smaller-32k/overlay.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/overlay/smaller-32k/overlay.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/overlay/smaller-32k/overlay.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/overlay/smaller-32k/overlay.gb"
         },
         {
           "cartridgeId": "gb/test-link-overlay-smaller-out",
@@ -3333,8 +3333,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "7038d53b07a31b81d1c23d6f6307da7c173ad4b7d13a5f469ff8c832c8506938",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/overlay/smaller/out.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/overlay/smaller/out.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/overlay/smaller/out.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/overlay/smaller/out.gb"
         },
         {
           "cartridgeId": "gb/test-link-overlay-smaller-overlay",
@@ -3344,8 +3344,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "65f4304a6ba6dbbb48c26ef7836a45dd5fd2bb043eed31f5015003f1ac59c388",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/overlay/smaller/overlay.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/overlay/smaller/overlay.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/overlay/smaller/overlay.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/overlay/smaller/overlay.gb"
         },
         {
           "cartridgeId": "gb/test-link-overlay-tiny-out",
@@ -3355,8 +3355,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "6939996a3d5affd88c9df81809d365639abe664978f9893658fc4977520bed6c",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/overlay/tiny/out.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/overlay/tiny/out.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/overlay/tiny/out.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/overlay/tiny/out.gb"
         },
         {
           "cartridgeId": "gb/test-link-overlay-tiny-overlay",
@@ -3366,8 +3366,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "bfa5a24faa8ddf576edcc46f4f05e2459ee4a383b8dc14ff7dba0056b9c59ed0",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/overlay/tiny/overlay.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/overlay/tiny/overlay.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/overlay/tiny/overlay.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/overlay/tiny/overlay.gb"
         },
         {
           "cartridgeId": "gb/test-link-overlay-unfixed-overlay",
@@ -3377,8 +3377,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "111ce3c2a38d83a2e4706bde4abddd509d7f8248116c6832b06745bdc349e09f",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/overlay/unfixed/overlay.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/overlay/unfixed/overlay.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/overlay/unfixed/overlay.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/overlay/unfixed/overlay.gb"
         },
         {
           "cartridgeId": "gb/test-link-pipeline-out",
@@ -3388,8 +3388,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "4a6cf528b844e3a7ab993b33e817df810a9dd736a7e378d44dab05af26b8cfff",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/pipeline/out.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/link/pipeline/out.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/pipeline/out.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/link/pipeline/out.gb"
         },
         {
           "cartridgeId": "gb/title",
@@ -3399,8 +3399,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "974741a8c16f2cb78f75c025dfbe4ecb77e0c4275711edcb3b4f63f3a1fc7172",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/title.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/title.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/title.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/title.gb"
         },
         {
           "cartridgeId": "gb/title-color-trunc",
@@ -3410,8 +3410,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "abda6f05f64193631ce0b693489a7191886efbeda1185bab963dd018655ab740",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/title-color-trunc.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/title-color-trunc.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/title-color-trunc.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/title-color-trunc.gb"
         },
         {
           "cartridgeId": "gb/title-color-trunc-rev",
@@ -3421,8 +3421,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "abda6f05f64193631ce0b693489a7191886efbeda1185bab963dd018655ab740",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/title-color-trunc-rev.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/title-color-trunc-rev.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/title-color-trunc-rev.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/title-color-trunc-rev.gb"
         },
         {
           "cartridgeId": "gb/title-compat-trunc",
@@ -3432,8 +3432,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "be20b2c9fcda3b8a6681a39b4a4b568236c2a9e329c11b002059685586c41fb8",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/title-compat-trunc.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/title-compat-trunc.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/title-compat-trunc.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/title-compat-trunc.gb"
         },
         {
           "cartridgeId": "gb/title-compat-trunc-rev",
@@ -3443,8 +3443,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "be20b2c9fcda3b8a6681a39b4a4b568236c2a9e329c11b002059685586c41fb8",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/title-compat-trunc-rev.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/title-compat-trunc-rev.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/title-compat-trunc-rev.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/title-compat-trunc-rev.gb"
         },
         {
           "cartridgeId": "gb/title-gameid-trunc",
@@ -3454,8 +3454,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "55dfd77c958b6b24ad0f770a126d54af1ebb594e9324327bd00df896db8b748c",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/title-gameid-trunc.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/title-gameid-trunc.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/title-gameid-trunc.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/title-gameid-trunc.gb"
         },
         {
           "cartridgeId": "gb/title-gameid-trunc-rev",
@@ -3465,8 +3465,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "55dfd77c958b6b24ad0f770a126d54af1ebb594e9324327bd00df896db8b748c",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/title-gameid-trunc-rev.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/title-gameid-trunc-rev.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/title-gameid-trunc-rev.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/title-gameid-trunc-rev.gb"
         },
         {
           "cartridgeId": "gb/title-pad",
@@ -3476,8 +3476,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "95cb74b2ad28df6c8cdf0f4affd8bc214ca2d568e2298bc06e7b0f9521361642",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/title-pad.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/title-pad.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/title-pad.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/title-pad.gb"
         },
         {
           "cartridgeId": "gb/title-trunc",
@@ -3487,8 +3487,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "376a2cbd8994939304b3fd22bcfe5b539fa96060b5766961f2c8209af9fd22b7",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/title-trunc.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/title-trunc.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/title-trunc.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/title-trunc.gb"
         },
         {
           "cartridgeId": "gb/tpp1-features",
@@ -3498,8 +3498,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "a16646881be85bf37f6e24c40ea1505d9e8dca6c121abe88fb70e8283e6a80f8",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/tpp1-features.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/tpp1-features.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/tpp1-features.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/tpp1-features.gb"
         },
         {
           "cartridgeId": "gb/tpp1-nonjap",
@@ -3509,8 +3509,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "463f7a094a636e36f5c8cbbe9f2736e75d4c2aba830402aca7baf84540e8f43d",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/tpp1-nonjap.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/tpp1-nonjap.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/tpp1-nonjap.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/tpp1-nonjap.gb"
         },
         {
           "cartridgeId": "gb/tpp1-rumble",
@@ -3520,8 +3520,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "00b935c56cdafc2d04739db24e9e11e35a937236185b8c45d6dba9f8394c1e3c",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/tpp1-rumble.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/tpp1-rumble.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/tpp1-rumble.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/tpp1-rumble.gb"
         },
         {
           "cartridgeId": "gb/verify",
@@ -3531,8 +3531,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "db4b29521ef7619dba72c9a6f4872a6956aeced9af2940cd2503c70e1c98a24d",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/verify.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/verify.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/verify.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/verify.gb"
         },
         {
           "cartridgeId": "gb/verify-pad",
@@ -3542,8 +3542,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "cd1b846173878c3644b0cfafd43f99895b670251690dee5b6dd123b7062eb858",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/verify-pad.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/verify-pad.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/verify-pad.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/verify-pad.gb"
         },
         {
           "cartridgeId": "gb/verify-trash",
@@ -3553,8 +3553,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "75d4405cb60413cabd6557175a466c9e3f85a97757f1a7ea6c53b2c6a17e001d",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/verify-trash.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/verify-trash.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/verify-trash.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/verify-trash.gb"
         },
         {
           "cartridgeId": "gb/version",
@@ -3564,8 +3564,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "fe0284759009bc259f59cf6b706d39d7ba4361baafead25a7bbd7d246821a472",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/version.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/version.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/version.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/version.gb"
         },
         {
           "cartridgeId": "gb/warning-as-error",
@@ -3575,8 +3575,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "fe0284759009bc259f59cf6b706d39d7ba4361baafead25a7bbd7d246821a472",
-          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/warning-as-error.gb",
-          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/ab8a81ce4f2698207204908ab3592670f6e2c940/test/fix/warning-as-error.gb"
+          "upstreamUrl": "https://github.com/gbdev/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/warning-as-error.gb",
+          "vendorUrl": "https://github.com/developing-today-vendored/rgbds/blob/f5e755404fb61a9a4301aa4bf0cc6e94e4a7f6ff/test/fix/warning-as-error.gb"
         }
       ]
     },
@@ -5648,7 +5648,7 @@
       "upstreamRevision": "8cd798e8bea5356b7d36dedefba4776d2d86533f",
       "vendorUrl": "https://github.com/developing-today-vendored/glulx-androidif/tree/8cd798e8bea5356b7d36dedefba4776d2d86533f",
       "vendorRevision": "8cd798e8bea5356b7d36dedefba4776d2d86533f",
-      "mirrored": false,
+      "mirrored": true,
       "declaredSpdx": "MIT",
       "detectedSpdx": "MIT",
       "licenseState": "declared",
@@ -5793,7 +5793,7 @@
       "upstreamRevision": "fd093de9fa07ebb789945822f63c611f6bc5601c",
       "vendorUrl": "https://github.com/developing-today-vendored/glulx-hitotoki/tree/fd093de9fa07ebb789945822f63c611f6bc5601c",
       "vendorRevision": "fd093de9fa07ebb789945822f63c611f6bc5601c",
-      "mirrored": false,
+      "mirrored": true,
       "declaredSpdx": "MIT",
       "detectedSpdx": "MIT",
       "licenseState": "declared",
@@ -5821,7 +5821,7 @@
       "upstreamRevision": "bdfd1c8b5c9d84ef650e904304e2e4d1d064669e",
       "vendorUrl": "https://github.com/developing-today-vendored/glulx-i7-zork/tree/bdfd1c8b5c9d84ef650e904304e2e4d1d064669e",
       "vendorRevision": "bdfd1c8b5c9d84ef650e904304e2e4d1d064669e",
-      "mirrored": false,
+      "mirrored": true,
       "declaredSpdx": "MIT",
       "detectedSpdx": "MIT",
       "licenseState": "declared",
@@ -5972,7 +5972,7 @@
       "upstreamRevision": "bcb4052e6de36a4389e666acd374832cfab1a042",
       "vendorUrl": "https://github.com/developing-today-vendored/glulx-textworld-coin/tree/bcb4052e6de36a4389e666acd374832cfab1a042",
       "vendorRevision": "bcb4052e6de36a4389e666acd374832cfab1a042",
-      "mirrored": false,
+      "mirrored": true,
       "declaredSpdx": "MIT",
       "detectedSpdx": "MIT",
       "licenseState": "declared",
@@ -11944,10 +11944,10 @@
       "id": "psx-nugget",
       "kind": "cartridge",
       "systemId": "psx",
-      "upstreamUrl": "https://github.com/pcsx-redux/nugget/tree/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa",
-      "upstreamRevision": "9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa",
-      "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/tree/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa",
-      "vendorRevision": "9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa",
+      "upstreamUrl": "https://github.com/pcsx-redux/nugget/tree/cbca032537e4bde59c2a78da7e03ce285239bccd",
+      "upstreamRevision": "cbca032537e4bde59c2a78da7e03ce285239bccd",
+      "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/tree/cbca032537e4bde59c2a78da7e03ce285239bccd",
+      "vendorRevision": "cbca032537e4bde59c2a78da7e03ce285239bccd",
       "mirrored": true,
       "declaredSpdx": "MIT",
       "detectedSpdx": "MIT",
@@ -11963,8 +11963,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "a214dbd002ca8bc22399e42b0da82f9e61fd81e1db9ba11b0995e99f62257fad",
-          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/crc32/Makefile",
-          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/crc32/Makefile"
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/crc32/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/crc32/Makefile"
         },
         {
           "cartridgeId": "psx/cube",
@@ -11974,8 +11974,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "203c82cca4868a3ff94c7fff71f84b2259b5944865a9de8729ee6fbd58ceec2e",
-          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/examples/cube/Makefile",
-          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/examples/cube/Makefile"
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/examples/cube/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/examples/cube/Makefile"
         },
         {
           "cartridgeId": "psx/cxxhello",
@@ -11985,8 +11985,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "cfcf039e93b62dd3285ad2556b3e80ba7cf7f4d5760d2c7c76146dad6211210c",
-          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/examples/cxxhello/Makefile",
-          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/examples/cxxhello/Makefile"
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/examples/cxxhello/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/examples/cxxhello/Makefile"
         },
         {
           "cartridgeId": "psx/helloworld",
@@ -11996,8 +11996,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "e167a073818a8e659dde43df1bb952bf84af2ee3a7b4a6d1b219d720fa0feb6f",
-          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/examples/helloworld/Makefile",
-          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/examples/helloworld/Makefile"
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/examples/helloworld/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/examples/helloworld/Makefile"
         },
         {
           "cartridgeId": "psx/keynote",
@@ -12007,8 +12007,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "4587eb9aba82289317346fc4424f42d682009f2807ca9bb4a394edd0f934696a",
-          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/examples/keynote/Makefile",
-          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/examples/keynote/Makefile"
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/examples/keynote/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/examples/keynote/Makefile"
         },
         {
           "cartridgeId": "psx/modplayer",
@@ -12018,8 +12018,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "af924afa9e5a3698cd9e57020eef398f7430be44fd175a8fcacdd005c8be5413",
-          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/modplayer/Makefile",
-          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/modplayer/Makefile"
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/modplayer/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/modplayer/Makefile"
         },
         {
           "cartridgeId": "psx/monitor-tests-chainreset",
@@ -12029,8 +12029,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "cf75676e7789422048bde65f64a453fa05788340a9481120ed042da6140e5432",
-          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/chainreset/Makefile",
-          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/chainreset/Makefile"
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/chainreset/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/chainreset/Makefile"
         },
         {
           "cartridgeId": "psx/monitor-tests-cksum",
@@ -12040,8 +12040,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "c5d114676a529996908392d8f852a6b0fbed8567b6e0a11851f33f2fd4946d06",
-          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/cksum/Makefile",
-          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/cksum/Makefile"
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/cksum/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/cksum/Makefile"
         },
         {
           "cartridgeId": "psx/monitor-tests-farmjob",
@@ -12051,8 +12051,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "95e6524a33eb588b3b69d4b865f87667ba44b706d46badccef5e92a6f50bc182",
-          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/farmjob/Makefile",
-          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/farmjob/Makefile"
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/farmjob/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/farmjob/Makefile"
         },
         {
           "cartridgeId": "psx/monitor-tests-linkrate",
@@ -12062,8 +12062,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "8231bdbd26ef3d26533e15718b24c591fb0d762cc266b99521ee5b9e3127821d",
-          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/linkrate/Makefile",
-          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/linkrate/Makefile"
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/linkrate/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/linkrate/Makefile"
         },
         {
           "cartridgeId": "psx/monitor-tests-loadjob",
@@ -12073,8 +12073,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "bd9afc6ce6650e868b0e3b2ba98012a92f4dd6f253abd0657c7c462fdb8560a9",
-          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/loadjob/Makefile",
-          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/loadjob/Makefile"
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/loadjob/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/loadjob/Makefile"
         },
         {
           "cartridgeId": "psx/monitor-tests-lz4bench",
@@ -12084,8 +12084,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "8d51274147441028ac43dbc56ecb94ca5b3902347947ba1ea58cbb130d95c535",
-          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/lz4bench/Makefile",
-          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/lz4bench/Makefile"
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/lz4bench/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/lz4bench/Makefile"
         },
         {
           "cartridgeId": "psx/monitor-tests-pipe",
@@ -12095,8 +12095,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "8da868c6841d61b6b948e5c1297f919ff73188b99498e31459916b0060f93129",
-          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/pipe/Makefile",
-          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/pipe/Makefile"
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/pipe/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/pipe/Makefile"
         },
         {
           "cartridgeId": "psx/monitor-tests-siolines",
@@ -12106,8 +12106,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "981a2fecc9de62f2865059cadd8c49b72162810adbd15f17b64c806144c69c6f",
-          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/siolines/Makefile",
-          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/siolines/Makefile"
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/siolines/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/siolines/Makefile"
         },
         {
           "cartridgeId": "psx/monitor-tests-spinirq",
@@ -12117,8 +12117,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "39d683336eb93a581a2b2321d52fff571f9743e864965c6be8df05c070cce8c9",
-          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/spinirq/Makefile",
-          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/spinirq/Makefile"
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/spinirq/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/spinirq/Makefile"
         },
         {
           "cartridgeId": "psx/monitor-tests-ttystall",
@@ -12128,8 +12128,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "9a21b598be767f75261b7010805aad43819ac5c2f3207853be2894b977a47edc",
-          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/ttystall/Makefile",
-          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/monitor/tests/ttystall/Makefile"
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/ttystall/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/monitor/tests/ttystall/Makefile"
         },
         {
           "cartridgeId": "psx/scratchstack",
@@ -12139,8 +12139,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "2d14de877b8c4ad0082ccbaeac205088d73f3dbd925e38533ebb188faef20d6e",
-          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/examples/scratchstack/Makefile",
-          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/9c0c9346a2cf3934d0b435101c7a1c54aa16b9aa/examples/scratchstack/Makefile"
+          "upstreamUrl": "https://github.com/pcsx-redux/nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/examples/scratchstack/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-nugget/blob/cbca032537e4bde59c2a78da7e03ce285239bccd/examples/scratchstack/Makefile"
         }
       ]
     },
@@ -12176,10 +12176,10 @@
       "id": "psx-psxsplash",
       "kind": "cartridge",
       "systemId": "psx",
-      "upstreamUrl": "https://github.com/psxsplash/psxsplash/tree/5efe5eb1e34418b90ac26691c65f9f07a4472b08",
-      "upstreamRevision": "5efe5eb1e34418b90ac26691c65f9f07a4472b08",
-      "vendorUrl": "https://github.com/developing-today-vendored/psx-psxsplash/tree/5efe5eb1e34418b90ac26691c65f9f07a4472b08",
-      "vendorRevision": "5efe5eb1e34418b90ac26691c65f9f07a4472b08",
+      "upstreamUrl": "https://github.com/psxsplash/psxsplash/tree/7879ce2bf7fa2893c7c946baf4fbbc8a80ac2b03",
+      "upstreamRevision": "7879ce2bf7fa2893c7c946baf4fbbc8a80ac2b03",
+      "vendorUrl": "https://github.com/developing-today-vendored/psx-psxsplash/tree/7879ce2bf7fa2893c7c946baf4fbbc8a80ac2b03",
+      "vendorRevision": "7879ce2bf7fa2893c7c946baf4fbbc8a80ac2b03",
       "mirrored": true,
       "declaredSpdx": "MIT",
       "detectedSpdx": "MIT",
@@ -12195,8 +12195,8 @@
           "spdx": "MIT",
           "licenseState": "declared",
           "sha256": "3a0940a6bc0066d6786daa1221d30f73c79e3c75e6edd89a3db61fb8a50b105d",
-          "upstreamUrl": "https://github.com/psxsplash/psxsplash/blob/5efe5eb1e34418b90ac26691c65f9f07a4472b08/Makefile",
-          "vendorUrl": "https://github.com/developing-today-vendored/psx-psxsplash/blob/5efe5eb1e34418b90ac26691c65f9f07a4472b08/Makefile"
+          "upstreamUrl": "https://github.com/psxsplash/psxsplash/blob/7879ce2bf7fa2893c7c946baf4fbbc8a80ac2b03/Makefile",
+          "vendorUrl": "https://github.com/developing-today-vendored/psx-psxsplash/blob/7879ce2bf7fa2893c7c946baf4fbbc8a80ac2b03/Makefile"
         }
       ]
     },
@@ -16936,10 +16936,10 @@
       "id": "vm-ares",
       "kind": "vm",
       "systemId": "multi",
-      "upstreamUrl": "https://github.com/ares-emulator/ares/tree/49419c7d7a1244480740b7b5f9e928c4a126398f",
-      "upstreamRevision": "49419c7d7a1244480740b7b5f9e928c4a126398f",
-      "vendorUrl": "https://github.com/developing-today-vendored/ares/tree/49419c7d7a1244480740b7b5f9e928c4a126398f",
-      "vendorRevision": "49419c7d7a1244480740b7b5f9e928c4a126398f",
+      "upstreamUrl": "https://github.com/ares-emulator/ares/tree/6925524f48444ff7bb637d6c4ce92a09e349de05",
+      "upstreamRevision": "6925524f48444ff7bb637d6c4ce92a09e349de05",
+      "vendorUrl": "https://github.com/developing-today-vendored/ares/tree/6925524f48444ff7bb637d6c4ce92a09e349de05",
+      "vendorRevision": "6925524f48444ff7bb637d6c4ce92a09e349de05",
       "mirrored": true,
       "declaredSpdx": "ISC",
       "detectedSpdx": "NOASSERTION",
@@ -16972,7 +16972,7 @@
       "upstreamRevision": "ea667ad79aa28409f034b1fd6da7304e1844750d",
       "vendorUrl": "https://github.com/developing-today-vendored/SameBoy/tree/ea667ad79aa28409f034b1fd6da7304e1844750d",
       "vendorRevision": "ea667ad79aa28409f034b1fd6da7304e1844750d",
-      "mirrored": false,
+      "mirrored": true,
       "declaredSpdx": "MIT",
       "detectedSpdx": "NOASSERTION",
       "licenseState": "declared",
@@ -16988,7 +16988,7 @@
       "upstreamRevision": "ea667ad79aa28409f034b1fd6da7304e1844750d",
       "vendorUrl": "https://github.com/developing-today-vendored/SameBoy/tree/ea667ad79aa28409f034b1fd6da7304e1844750d",
       "vendorRevision": "ea667ad79aa28409f034b1fd6da7304e1844750d",
-      "mirrored": false,
+      "mirrored": true,
       "declaredSpdx": "MIT",
       "detectedSpdx": "NOASSERTION",
       "licenseState": "declared",
@@ -17020,7 +17020,7 @@
       "upstreamRevision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
       "vendorUrl": "https://github.com/developing-today-vendored/ifvms.js/tree/6ac63e6b61144d4353a168df16c4ad5c22526f88",
       "vendorRevision": "6ac63e6b61144d4353a168df16c4ad5c22526f88",
-      "mirrored": false,
+      "mirrored": true,
       "declaredSpdx": "MIT",
       "detectedSpdx": "MIT",
       "licenseState": "declared",
@@ -17100,7 +17100,7 @@
       "upstreamRevision": "6925524f48444ff7bb637d6c4ce92a09e349de05",
       "vendorUrl": "https://github.com/developing-today-vendored/ares/tree/6925524f48444ff7bb637d6c4ce92a09e349de05",
       "vendorRevision": "6925524f48444ff7bb637d6c4ce92a09e349de05",
-      "mirrored": false,
+      "mirrored": true,
       "declaredSpdx": "ISC",
       "detectedSpdx": "NOASSERTION",
       "licenseState": "declared",
@@ -17196,7 +17196,7 @@
       "upstreamRevision": "c40cef7797143a37ae57dc771cd32899e02191f9",
       "vendorUrl": "https://github.com/developing-today-vendored/SkyEmu/tree/c40cef7797143a37ae57dc771cd32899e02191f9",
       "vendorRevision": "c40cef7797143a37ae57dc771cd32899e02191f9",
-      "mirrored": false,
+      "mirrored": true,
       "declaredSpdx": "MIT",
       "detectedSpdx": "MIT",
       "licenseState": "declared",
@@ -17228,7 +17228,7 @@
       "upstreamRevision": "a76eb4a155ba96ebcc9ea5cd83b73bcce42825bc",
       "vendorUrl": "https://github.com/developing-today-vendored/tetanes/tree/a76eb4a155ba96ebcc9ea5cd83b73bcce42825bc",
       "vendorRevision": "a76eb4a155ba96ebcc9ea5cd83b73bcce42825bc",
-      "mirrored": false,
+      "mirrored": true,
       "declaredSpdx": "Apache-2.0",
       "detectedSpdx": "Apache-2.0",
       "licenseState": "declared",
@@ -17292,7 +17292,7 @@
       "upstreamRevision": "2752f5452402316c1416a7febaa7393bef698e94",
       "vendorUrl": "https://github.com/developing-today-vendored/vircon32-ComputerSoftware/tree/2752f5452402316c1416a7febaa7393bef698e94",
       "vendorRevision": "2752f5452402316c1416a7febaa7393bef698e94",
-      "mirrored": false,
+      "mirrored": true,
       "declaredSpdx": "BSD-3-Clause",
       "detectedSpdx": "NOASSERTION",
       "licenseState": "declared",
