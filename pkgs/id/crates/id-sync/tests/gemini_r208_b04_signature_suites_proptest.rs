@@ -246,7 +246,7 @@ proptest! {
         let Err(err) = SuiteRegistry::v1().verify(&unknown_wire, &pk) else {
             return Err(TestCaseError::fail("unknown suite must be rejected"));
         };
-        prop_assert_eq!(err, SuiteError::UnknownSuite(unknown_suite));
+        prop_assert_eq!(&err, &SuiteError::UnknownSuite(unknown_suite));
         prop_assert!(err.is_policy_rejection());
         prop_assert_eq!(err.label(), "unknown_suite");
 
@@ -269,8 +269,8 @@ proptest! {
             return Err(TestCaseError::fail("disallowed suite must be rejected"));
         };
         prop_assert_eq!(
-            disallowed_err,
-            SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1)
+            &disallowed_err,
+            &SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1)
         );
         prop_assert!(disallowed_err.is_policy_rejection());
         prop_assert_eq!(disallowed_err.label(), "disallowed_suite");
@@ -351,7 +351,7 @@ proptest! {
         let Err(err) = SuiteRegistry::v1().verify(&wire, &pk) else {
             return Err(TestCaseError::fail("missing required field must fail"));
         };
-        prop_assert_eq!(err, SuiteError::MissingField(missing));
+        prop_assert_eq!(&err, &SuiteError::MissingField(missing));
         prop_assert_eq!(err.label(), "missing_field");
         prop_assert!(!err.is_policy_rejection());
     }

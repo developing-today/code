@@ -61,7 +61,7 @@ proptest! {
             payload_digest,
             issued_at,
         };
-        let res = guard.admit(&null_event, now);
+        let res = guard.admit(null_event, now);
         let Err(err) = res else {
             return Err(TestCaseError::fail("null event_id must be rejected"));
         };
@@ -100,7 +100,7 @@ proptest! {
             issued_at: now1,
         };
         let admitted = guard
-            .admit(&first, now1)
+            .admit(first, now1)
             .map_err(|e| TestCaseError::fail(format!("first admit should succeed: {e}")))?;
         prop_assert_eq!(admitted.event_id, event_id1);
         prop_assert_eq!(guard.highest_now(), Some(now1));
@@ -110,7 +110,7 @@ proptest! {
             payload_digest: payload2,
             issued_at: now0,
         };
-        let Err(err) = guard.admit(&second, now0) else {
+        let Err(err) = guard.admit(second, now0) else {
             return Err(TestCaseError::fail("clock regression must be rejected"));
         };
         prop_assert_eq!(
@@ -146,7 +146,7 @@ proptest! {
             issued_at,
         };
 
-        let result = guard.admit(&event, now);
+        let result = guard.admit(event, now);
         if issued_at > now.saturating_add(max_future_skew) {
             prop_assert_eq!(
                 result,
@@ -199,11 +199,11 @@ proptest! {
             issued_at: now1,
         };
         let _ = guard
-            .admit(&first, now1)
+            .admit(first, now1)
             .map_err(|e| TestCaseError::fail(format!("initial admit failed: {e}")))?;
 
         let now2 = now1.saturating_add(advance);
-        let replay = guard.admit(&first, now2);
+        let replay = guard.admit(first, now2);
         prop_assert_eq!(
             replay,
             Err(ReplayError::Replay {
@@ -223,7 +223,7 @@ proptest! {
         };
         prop_assert_ne!(conflicting.binding(), first.binding());
 
-        let conflict_res = guard.admit(&conflicting, now2);
+        let conflict_res = guard.admit(conflicting, now2);
         prop_assert_eq!(
             conflict_res,
             Err(ReplayError::BindingConflict {
@@ -260,7 +260,7 @@ proptest! {
                 issued_at: base_now,
             };
             let _ = guard
-                .admit(&ev, base_now)
+                .admit(ev, base_now)
                 .map_err(|e| TestCaseError::fail(format!("fill admit {idx} failed: {e}")))?;
         }
 
@@ -273,7 +273,7 @@ proptest! {
             payload_digest: [0x11; 32],
             issued_at: base_now,
         };
-        let Err(sat_err) = guard.admit(&overflow_event, base_now) else {
+        let Err(sat_err) = guard.admit(overflow_event, base_now) else {
             return Err(TestCaseError::fail("saturated guard must reject new event"));
         };
         prop_assert_eq!(sat_err, ReplayError::LedgerSaturated { capacity });
@@ -287,7 +287,7 @@ proptest! {
             issued_at: after_expiry,
         };
         let admitted = guard
-            .admit(&fresh_after, after_expiry)
+            .admit(fresh_after, after_expiry)
             .map_err(|e| TestCaseError::fail(format!("post-expiry admit failed: {e}")))?;
         prop_assert_eq!(admitted.event_id, [0xFD; 32]);
         prop_assert_eq!(guard.ledger_len(), 1);
@@ -313,7 +313,7 @@ proptest! {
             issued_at: now,
         };
         prop_assert_eq!(
-            guard.admit(&ev, now),
+            guard.admit(ev, now),
             Err(ReplayError::LedgerSaturated { capacity: 0 })
         );
     }
