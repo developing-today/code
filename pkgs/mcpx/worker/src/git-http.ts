@@ -13,11 +13,11 @@
 
 import { capabilityCovers, parseScopeSet } from "./filter";
 import { resolveFleetUpstream, scrubSecrets, type FleetHostedEnv } from "./fleet-mcp";
-import { MANAGED_RESOURCE, type ManagedAuthority } from "./managed-mcp";
+import { MANAGED_RESOURCE, type PmManagedAuthorityBinding } from "./managed-mcp";
 import { authenticateAccessToken, type OAuthEnv } from "./oauth";
 
 export interface GitHttpEnv extends OAuthEnv, FleetHostedEnv {
-  PM_MANAGED_AUTHORITY?: ManagedAuthority;
+  PM_MANAGED_AUTHORITY?: PmManagedAuthorityBinding;
 }
 
 const GIT_ROUTE_RE = /^\/git\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/;
