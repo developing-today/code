@@ -423,10 +423,10 @@ jobs:
           nix build --no-link -L --keep-going "${targets[@]}"
           echo "All ${#checks[@]} lint, static, and web checks passed."
 
-  # Warm shared Crane dev/test cargoArtifacts once into a local Nix binary
-  # cache (actions/cache across runs + uncompressed workflow artifact within a
-  # run) so parallel Rust checks substitute id-check-deps-deps directly without
-  # hitting Magic Nix Cache HTTP 418 throttling.
+  # Warm shared Crane dev/test cargoArtifacts, vendored crates, webDist, and
+  # rocWasmHost once into a local Nix binary cache (actions/cache across runs +
+  # trimmed workflow artifact within a run) so parallel checks substitute them
+  # directly without hitting Magic Nix Cache HTTP 418 throttling.
   warmup-cargo-deps:
     name: "warmup: shared Crane cargoArtifacts"
     needs: [guard, preflight]
@@ -439,7 +439,7 @@ jobs:
         id: cargo-artifacts-cache
         with:
           path: ${{ runner.temp }}/cargo-nix-cache
-          key: id-check-cargo-nix-cache-v1-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock') }}
+          key: id-check-cargo-nix-cache-v3-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/nix/**', 'pkgs/id/web/bun.lock') }}
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         if: steps.cargo-artifacts-cache.outputs.cache-hit != 'true'
         with:
@@ -448,17 +448,64 @@ jobs:
             fallback = true
             max-jobs = 1
             cores = 0
-      - name: Warm shared check-cargo-artifacts into local Nix cache
+      - name: Warm shared check-cargo-artifacts & prebuilt assets into local Nix cache
         if: steps.cargo-artifacts-cache.outputs.cache-hit != 'true'
         timeout-minutes: 30
         continue-on-error: true
         run: |
           set -euo pipefail
-          out_path="$(nix build "./pkgs/id#packages.x86_64-linux.check-cargo-artifacts" --no-link --print-out-paths -L | tail -n 1)"
+          built_out="$(
+            nix build \
+              "./pkgs/id#packages.x86_64-linux.check-cargo-artifacts" \
+              "./pkgs/id#packages.x86_64-linux.check-cargo-vendor-dir" \
+              "./pkgs/id#packages.x86_64-linux.id-web-dist" \
+              "./pkgs/id#packages.x86_64-linux.id-roc-world-host-wasm" \
+              --no-link --print-out-paths -L
+          )"
+          built_paths=()
+          if [ -n "$built_out" ]; then
+            mapfile -t built_paths <<< "$built_out"
+          fi
+          if [ "${#built_paths[@]}" -eq 0 ]; then
+            echo "::error::nix build produced zero output paths"
+            exit 1
+          fi
+          stage_dir="$RUNNER_TEMP/cargo-nix-cache.staging"
+          rm -rf "$stage_dir"
+          mkdir -p "$stage_dir"
+          # Copy full closures with zstd compression into a staging directory
+          # so the file:// binary cache is referentially valid (Nix rejects
+          # --no-recursive when store paths have runtime references absent from
+          # the target cache) and never publishes a partial/0-.narinfo cache.
+          nix copy --to "file://$stage_dir?compression=zstd" "${built_paths[@]}"
+          narinfo_count="$(find "$stage_dir" -maxdepth 1 -name '*.narinfo' | wc -l)"
+          if [ ! -f "$stage_dir/nix-cache-info" ] || [ "$narinfo_count" -eq 0 ]; then
+            echo "::error::nix copy produced missing nix-cache-info or zero .narinfo files"
+            rm -rf "$stage_dir"
+            exit 1
+          fi
           rm -rf "$RUNNER_TEMP/cargo-nix-cache"
-          mkdir -p "$RUNNER_TEMP/cargo-nix-cache"
-          nix copy --to "file://$RUNNER_TEMP/cargo-nix-cache?compression=none" "$out_path"
+          mv "$stage_dir" "$RUNNER_TEMP/cargo-nix-cache"
+          du -sh "$RUNNER_TEMP/cargo-nix-cache"
+      - name: Verify local Nix cache before upload
+        id: verify-cargo-nix-cache
+        run: |
+          set -euo pipefail
+          cache_dir="$RUNNER_TEMP/cargo-nix-cache"
+          narinfo_count=0
+          if [ -d "$cache_dir" ]; then
+            narinfo_count="$(find "$cache_dir" -maxdepth 1 -name '*.narinfo' | wc -l)"
+          fi
+          if [ -f "$cache_dir/nix-cache-info" ] && [ "$narinfo_count" -gt 0 ]; then
+            echo "Verified local Nix cache (${narinfo_count} .narinfo files)."
+            echo "valid=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::local Nix cache missing or has zero .narinfo files; skipping artifact upload"
+            rm -rf "$cache_dir"
+            echo "valid=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.verify-cargo-nix-cache.outputs.valid == 'true'
         continue-on-error: true
         with:
           name: id-check-cargo-nix-cache
@@ -473,7 +520,8 @@ jobs:
   # into crash-gate-sampled, and clippy-{native-shell,bevy-bridge,bevy-presenter}
   # are deduplicated into their paired test-* checks).
   #
-  # max-parallel is 16 so the 23 checks complete in 2 waves.
+  # max-parallel is 23 so all 23 checks run in 1 wave without wave-2 queueing
+  # (magic-nix-cache-action is removed below, so GHA Cache API is not throttled).
   # Each single-check runner uses max-jobs = 1 and cores = 0 so rustc/nextest
   # can use all 4 vCPUs for its derivation.
   check-matrix:
@@ -484,7 +532,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 16
+      max-parallel: 23
       matrix:
         check: ${{ fromJson(needs.guard.outputs.matrix_checks) }}
     steps:
@@ -496,13 +544,8 @@ jobs:
             fallback = true
             max-jobs = 1
             cores = 0
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        continue-on-error: true
-        with:
-          use-flakehub: false
-          use-gha-cache: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: matrix.check != 'release' && matrix.check != 'crash-gate-sampled' && matrix.check != 'test-rust-examples' && matrix.check != 'roc-test'
+        if: matrix.check != 'roc-test'
         continue-on-error: true
         with:
           name: id-check-cargo-nix-cache
