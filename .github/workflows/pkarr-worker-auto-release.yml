@@ -65,7 +65,7 @@ jobs:
           cp -R -- src "$release/src"
           cd "$release"
           npm ci --ignore-scripts --no-audit --no-fund
-          test "$(./node_modules/.bin/cf --version)" = 1.3.0
+          test "$(./node_modules/.bin/cf --version)" = 1.4.0
           ./node_modules/.bin/cf -q build
           jq -e '.buildContext == {"isPreview":false}' .cloudflare/output/v1/config.json > /dev/null
           jq -e '.name == "pkarr"' .cloudflare/output/v1/workers/default/worker.config.json > /dev/null

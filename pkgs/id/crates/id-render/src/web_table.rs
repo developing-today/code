@@ -530,14 +530,16 @@ mod tests {
                 row.property,
                 row.token
             );
-            let spec = lookup_dimension(row.property)
-                .unwrap_or_else(|| panic!("unknown dimension {}", row.property));
-            assert!(
-                spec.tokens.contains(&row.token),
-                "role token {} not in v1 dimension {}",
-                row.token,
-                row.property
-            );
+            let spec = lookup_dimension(row.property);
+            assert!(spec.is_some(), "unknown dimension {}", row.property);
+            if let Some(spec) = spec {
+                assert!(
+                    spec.tokens.contains(&row.token),
+                    "role token {} not in v1 dimension {}",
+                    row.token,
+                    row.property
+                );
+            }
             assert_eq!(role_row(row.property, row.token), Some(row));
         }
     }

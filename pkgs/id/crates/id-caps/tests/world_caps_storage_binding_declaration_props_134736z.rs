@@ -2,6 +2,8 @@
 //!
 //! Producer batch `20261223-134736z` (Refs #4403, Refs #25105).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use ed25519_dalek::SigningKey;
 use id_caps::declaration::{
     CURRENT_FORMAT_VERSION, CapabilityEntry, ContractVersion, DeclarationScope, DeclaredBound,

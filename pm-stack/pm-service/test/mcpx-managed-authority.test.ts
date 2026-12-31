@@ -168,9 +168,9 @@ test("active concurrent grants are capped and audit storage failure denies invok
   });
 });
 
-test("oracle: MAX_AUTHZ_SCOPES (64) allows 33-64 scope clients and rejects 65", async () => {
+test("oracle: MAX_AUTHZ_SCOPES (96) allows up to 96 scope clients and rejects 97", async () => {
   const { MAX_AUTHZ_SCOPES } = await import("../../../pkgs/hosted-primitives/src/authz.ts");
-  expect(MAX_AUTHZ_SCOPES).toBe(64);
+  expect(MAX_AUTHZ_SCOPES).toBe(96);
   const manyScopes = Array.from({ length: 40 }, (_, i) => `svc:read:${i}`);
   const exactMaxScopes = Array.from({ length: MAX_AUTHZ_SCOPES }, (_, i) => `svc:read:${i}`);
   const overMaxScopes = Array.from({ length: MAX_AUTHZ_SCOPES + 1 }, (_, i) => `svc:read:${i}`);
@@ -211,7 +211,7 @@ test("oracle: MAX_AUTHZ_SCOPES (64) allows 33-64 scope clients and rejects 65", 
   const client64 = (await registry.create(owner, makePolicy(exactMaxScopes), 900))!;
   const ex64 = await authority.exchange(client64.client.clientId, client64.secret, MCPX_RESOURCE, exactMaxScopes);
   expect(ex64.ok).toBe(true);
-  if (ex64.ok) expect(ex64.scopes).toHaveLength(64);
+  if (ex64.ok) expect(ex64.scopes).toHaveLength(MAX_AUTHZ_SCOPES);
 
   const ex65 = await authority.exchange(client64.client.clientId, client64.secret, MCPX_RESOURCE, overMaxScopes);
   expect(ex65).toEqual({ ok: false, reason: "invalid_scope" });

@@ -714,8 +714,8 @@ tally = |model| "solved ${U64.to_str(model.solved)}, lost ${U64.to_str(model.los
 ## The lines anyone may see: the pearls, the lines drawn and the tally.
 projection : Model -> List(Str)
 projection = |model| {
-    drawn = List.len(List.keep_if(all_edges(model), |k| has_edge(model, k)))
-    state = if model.phase == "done" { "solved; say next for another puzzle" } else if model.phase == "lost" { "lost; say reset to retry or next to skip" } else { "${U64.to_str(drawn)} lines drawn" }
+    drawn_count = List.len(List.keep_if(all_edges(model), |k| has_edge(model, k)))
+    state = if model.phase == "done" { "solved; say next for another puzzle" } else if model.phase == "lost" { "lost; say reset to retry or next to skip" } else { "${U64.to_str(drawn_count)} lines drawn" }
     goal = "GOAL: one loop through every pearl (white o straight with a turn beside it; black * turns with straight runs beside it); solve puzzle ${U64.to_str(model.puzzle)}"
     danger = "DANGER: a branch or a closed wrong loop is a strike (${U64.to_str(model.strikes)}/${U64.to_str(strike_limit(model))} loses); hints ${U64.to_str(model.hints_puzzle)}/${U64.to_str(hint_limit(model))}; undo/reset never refund hints or strikes"
     List.concat(List.concat([goal, danger, "puzzle ${U64.to_str(model.puzzle)}: ${state}", "tally: ${tally(model)} score=${U64.to_str(score(model))}"], grid_lines(model)), ["[Hint] [Check] [Undo] [Reset] [Next]"])
