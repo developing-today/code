@@ -129,3 +129,10 @@ The label census and source archive were read independently. Latest issue-commen
 [media]: https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/crates/id-store/src/media.rs
 [blob]: https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/crates/id-worlds/src/blob_gate.rs
 [attach]: https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/doc/knowledge-layer-attachments-media-5844.md
+## Current-main status and living-spec pointers
+
+The survey above preserves the November 23, 2026 baseline at `4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a`. Against current `main`:
+
+- **Media bounds and streaming ceiling**: [`pkgs/id/crates/id-store/src/media.rs`](../../crates/id-store/src/media.rs) enforces `MAX_MEDIA_BYTES` (`256 * 1024 * 1024`, 256 MiB), `GC_GRACE_MS` (30 days in milliseconds), `MAX_STREAM_FRAME_BYTES` (`64 * 1024`, 64 KiB), and a cumulative stream `ceiling` defaulting to `MAX_MEDIA_BYTES` (with `.with_ceiling(...)` clamping so callers can only tighten it).
+- **Verified in-tree lifecycle modules**: [`keyset.rs`](../../crates/id-directory/src/keyset.rs), [`backup.rs`](../../src/backup.rs), [`recovery.rs`](../../crates/id-directory/src/recovery.rs), [`directory_auth.rs`](../../crates/id-directory/src/directory_auth.rs), [`blob_gate.rs`](../../crates/id-worlds/src/blob_gate.rs), and [`scripts/diagnostic_envelope.py`](../../../../scripts/diagnostic_envelope.py) remain at their referenced paths.
+- **Canonical living specifications**: Verify capability grants against [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), guest ABI contracts against [`ABI.md`](../../examples/roc-world/ABI.md), schedule ownership in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md), and nightly CI coverage in [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml).
