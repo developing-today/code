@@ -216,19 +216,20 @@ proptest! {
         prop_assert_eq!(registry_offer(&list2, &id_b), Offer::Absent);
 
         // Unfiltered search merges duplicate world_a keeping highest seq and sorts by name.
-        let all = search(&[list1.clone(), list2.clone()], "", BASE_NOW);
+        let lists = [list1, list2];
+        let all = search(&lists, "", BASE_NOW);
         prop_assert_eq!(all.len(), 2);
         prop_assert_eq!(all[0].announcement.announcement.world_id, id_a);
         prop_assert_eq!(all[0].announcement.announcement.seq, seq_low + seq_delta);
         prop_assert_eq!(all[1].announcement.announcement.world_id, id_b);
 
         // Case-insensitive tag match finds only Alpha Harbor.
-        let by_tag = search(&[list1.clone(), list2.clone()], "  SAIL ", BASE_NOW);
+        let by_tag = search(&lists, "  SAIL ", BASE_NOW);
         prop_assert_eq!(by_tag.len(), 1);
         prop_assert_eq!(by_tag[0].announcement.announcement.world_id, id_a);
 
         // Occupancy filter matches exact equality only.
-        let filtered = search_filtered(&[list1, list2], "", Some(occ_a), BASE_NOW);
+        let filtered = search_filtered(&lists, "", Some(occ_a), BASE_NOW);
         let expected_count = if occ_a == occ_b { 2 } else { 1 };
         prop_assert_eq!(filtered.len(), expected_count);
         for entry in filtered {

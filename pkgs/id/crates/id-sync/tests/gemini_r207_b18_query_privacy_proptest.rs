@@ -199,7 +199,7 @@ proptest! {
     ) {
         prop_assume!(allowed_peer != denied_peer);
         let expires_at = now.saturating_add(ttl);
-        let req_id = RequestId::from_bytes(req_bytes);
+        let req_id = RequestId(req_bytes);
 
         let mut fields = minimal_fields();
         if disclose_limit {
@@ -306,7 +306,7 @@ proptest! {
         .map_err(|err| TestCaseError::fail(format!("policy failed: {err:?}")))?;
 
         let query = Query {
-            request_id: RequestId::from_bytes(req_bytes),
+            request_id: RequestId(req_bytes),
             origin,
             scope: b"scope".to_vec(),
             terms: b"terms".to_vec(),
