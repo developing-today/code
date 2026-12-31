@@ -543,7 +543,13 @@
                 ++ pkgs.lib.optionals needsCargoSetup (
                   checkCargoNativeBuildInputs ++ [ pkgs.rustPlatform.cargoSetupHook ]
                 )
-                ++ pkgs.lib.optionals useSharedCargoArtifacts [ craneLib.inheritCargoArtifactsHook ]
+                ++ pkgs.lib.optionals useSharedCargoArtifacts [
+                  # Standalone stdenv checks supply the tools Crane normally
+                  # adds in mkCargoDerivation for target.tar.zst extraction.
+                  craneLib.inheritCargoArtifactsHook
+                  (pkgs.lib.getBin pkgs.zstd)
+                  pkgs.gnutar
+                ]
                 ++ pkgs.lib.optionals installWebDeps (checkWebNativeBuildInputs ++ [ bun2nixPkg.hook ])
                 ++ pkgs.lib.optionals compileRocWorldHost checkRocNativeBuildInputs
                 ++ extraNativeBuildInputs;
