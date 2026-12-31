@@ -64,3 +64,10 @@ bash pkgs/id/apps/volt-vault/stdio/build.sh
   conforming to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
   matching `purity = "impure"` and `permissions = ["time.tick"]` in `app.toml`.
+
+## Manifest Drift Audit
+
+- **Audit Anchor:** `80265d82966c` (`origin/main`)
+- **Manifest (`app.toml`):** `id = "volt-vault"`, `name = "Volt Vault"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres` = [`arcade`, `platform`, `action`], `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/volt-vault"`), `[platforms]` (3 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/volt-vault-web.wasm"`, `purity = "impure"`, `permissions = ["time.tick"]`).
+- **Source Verification:** `game/Game.roc` (1837 lines) exports `program` (`L75-85`), defines `wants` (`L119-129`, `RocCap.beat_subscription(active, raw_ms)` emitting `time.tick:<raw_ms>`), and contains 120 inline `expect` assertions (`L1549-1837`). Entrypoints `program/main.roc:L10` (`Game.program`), `web/main.roc:L10` (`Game.program`), and `stdio/main.roc:L12` (`Inspect.stdio(Game.program)`) match the manifest.
+- **Drift Status:** No code-level manifest drift detected (static producer audit; `compiled_by_producer: false`).
