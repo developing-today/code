@@ -313,7 +313,7 @@
       "workflow": "fleet-git-rehost-deploy.yml",
       "address": "https://git.security.cab",
       "next": "Main pushes under infra/github-backup/rehost/worker/ use the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. The separate backup publisher continues to refresh R2 packs. Roll back via the shared workflow_dispatch.",
-      "lastDeployedCommit": "c4f8b234ace020e4e54aa9c9d152644980f4b4c2"
+      "lastDeployedCommit": "a8cf337ceef4ae34e1debab4d51f5a15c5d281ef"
     },
     {
       "name": "pkarr",
