@@ -166,10 +166,10 @@ wants = |_model| "{}"
 ## A card is `suit * 6 + rank`: suits clubs, diamonds, spades, hearts, and
 ## ranks nine, jack, queen, king, ten, ace. The deck holds each card twice.
 suit : U64 -> U64
-suit = |card| card / 6
+suit = |value| value / 6
 
 rank : U64 -> U64
-rank = |card| card % 6
+rank = |value| value % 6
 
 card : U64, U64 -> U64
 card = |st, rk| st * 6 + rk
@@ -213,15 +213,15 @@ index_of = |bytes, b| List.fold(RocList.indices(List.len(bytes)), List.len(bytes
 
 ## Cards in suit and rank order, duplicates kept.
 sort_cards : List(U64) -> List(U64)
-sort_cards = |cards| List.fold(RocList.indices(24), [], |acc, c| List.concat(acc, List.keep_if(cards, |x| x == c)))
+sort_cards = |hand| List.fold(RocList.indices(24), [], |acc, c| List.concat(acc, List.keep_if(hand, |x| x == c)))
 
 count_of : List(U64), U64 -> U64
-count_of = |cards, c| List.len(List.keep_if(cards, |x| x == c))
+count_of = |hand, c| List.len(List.keep_if(hand, |x| x == c))
 
 ## The list without one copy of `c`.
 remove_one : List(U64), U64 -> List(U64)
-remove_one = |cards, c| {
-    done = List.fold(cards, { gone: Bool.False, out: [] }, |acc, x| if !(acc.gone) and x == c { { gone: Bool.True, out: acc.out } } else { { gone: acc.gone, out: List.append(acc.out, x) } })
+remove_one = |hand, c| {
+    done = List.fold(hand, { gone: Bool.False, out: [] }, |acc, x| if !(acc.gone) and x == c { { gone: Bool.True, out: acc.out } } else { { gone: acc.gone, out: List.append(acc.out, x) } })
     done.out
 }
 
@@ -236,7 +236,7 @@ shuffled : U64, U64 -> List(U64)
 shuffled = |seed, hand_no| Cards.draw_order(deck, Rng.step(seed * 2654435761 + hand_no * 40503 + 1234)).deck
 
 hand_text : List(U64) -> Str
-hand_text = |cards| if List.is_empty(cards) { "(empty)" } else { Str.join_with(List.map(cards, card_name), " ") }
+hand_text = |hand| if List.is_empty(hand) { "(empty)" } else { Str.join_with(List.map(hand, card_name), " ") }
 
 # --- Meld ------------------------------------------------------------------------
 

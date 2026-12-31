@@ -1205,9 +1205,9 @@ il_dst : DstRule
 il_dst = { save: 60, smon: 3, sweek: 4, sday: 3, stime: 1560, emon: 10, eweek: 5, eday: 6, etime: 120 }
 
 zone_of : Str, Bool, U64, U64, DstRule -> Zone
-zone_of = |name, east, std, since, rule| {
+zone_of = |name, is_east, std, since, rule| {
     name: name,
-    east: east,
+    east: is_east,
     std: std,
     save: rule.save,
     smon: rule.smon,
