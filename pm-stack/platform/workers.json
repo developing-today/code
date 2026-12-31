@@ -248,7 +248,7 @@
       "workflow": "drive-door-deploy.yml",
       "address": "https://drive-door.developing-today.workers.dev",
       "next": "Main pushes touching pkgs/fleet/drive-door use the CF-1 versions build, health gate, and promotion path; manual workflow_dispatch remains the rollback surface. Caller provisioning installs the CALLER_TOKEN_SHA256 table; Drive routes answer 503 until the Google service-account key lands from the vault.",
-      "lastDeployedCommit": "7b35ad55ced35949364342de0d2df3f3d473bca6"
+      "lastDeployedCommit": "ce8c2d8a898c834bf1619ac690942fadce93ac98"
     },
     {
       "name": "atlas-search",
