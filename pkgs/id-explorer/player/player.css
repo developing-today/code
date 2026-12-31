@@ -2589,6 +2589,14 @@ body[data-cabinet="play"] #controls #keys button {
 body[data-cabinet="play"] #controls #keys .direction-pad button {
   min-height: 0;
 }
+/* Signal Circuit keeps movement in one row above the gate controls. */
+#controls #keys:has([data-key="xor"]):has([data-key="rot"]) {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+#controls #keys:has([data-key="xor"]):has([data-key="rot"]) button {
+  min-height: 44px;
+}
 /* Bubble Keep's declared Jump/Bubble pad also exists when the guest is
    presented outside the curated Midway registry. Select the actual pad. */
 #controls #keys:has(> [data-key="jump"]):has(> [data-key="bubble"]) {

@@ -889,6 +889,34 @@ async function exercise() {
   ]) {
     await open(id);
     const entry = page.locator('form[data-form-id="'+form+'"]');
+    if (id === "sheets") {
+      const expr = entry.locator('[name="expr"]');
+      const address = entry.locator('[name="cell"]');
+      const select = id => page.locator("#surface").getByRole("button", {name:id, exact:true}).press("Enter");
+      assert.equal(await expr.inputValue(), "10");
+      await expr.selectText();
+      await expr.pressSequentially("11");
+      assert.match(await entry.innerText(), /Unsaved draft/);
+      await select("B1");
+      assert.equal(await expr.inputValue(), "=sum(A1:A3)");
+      assert.equal((await records()).values.A1, 10);
+      await select("A1");
+      assert.equal(await expr.inputValue(), "11");
+      await entry.getByRole("button", {name:"Set Cell"}).press("Enter");
+      assert.equal(await expr.inputValue(), "11");
+      assert.doesNotMatch(await entry.innerText(), /Unsaved draft/);
+      assert.equal((await records()).values.B1, 61);
+      assert.equal((await records()).values.B2, 91.5);
+      await address.fill("B2");
+      assert.equal(await expr.inputValue(), "=round(B1 * 1.5, 2)");
+      assert.match(await entry.innerText(), /Value: 91\.5/);
+      await page.reload();
+      await expr.waitFor();
+      assert.equal(await expr.inputValue(), "11");
+      await select("B1");
+      assert.equal(await expr.inputValue(), "=sum(A1:A3)");
+      assert.equal((await records()).values.B1, 61);
+    }
     for (const [key,value] of Object.entries(values)) await entry.locator('[name="'+key+'"]').fill(value);
     await entry.locator("button").first().tap();
     assert.ok(check(await records()),id+" form · "+await page.textContent("#records"));

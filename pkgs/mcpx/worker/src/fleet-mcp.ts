@@ -67,7 +67,7 @@ const FLEET_SECRETS_ALLOWED_TOOLS = new Set<string>([
 ]);
 
 export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = {
-  // fleet:read (28)
+  // fleet:read (31)
   "fleet.enrollment.status": "fleet:read",
   "fleet.replica.repos": "fleet:read",
   "fleet.repo.branches.list": "fleet:read",
@@ -96,6 +96,9 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "fleet.github.rate_limit": "fleet:read",
   "fleet.query": "fleet:read",
   "fleet.sessions.resolve": "fleet:read",
+  "fleet.sessions.resume": "fleet:read",
+  "fleet.ingestion.backfill.runs": "fleet:read",
+  "fleet.ingestion.divergence": "fleet:read",
   // fleet:pr:write (11)
   "fleet.repo.branch.create": "fleet:pr:write",
   "fleet.repo.file.put": "fleet:pr:write",
@@ -118,7 +121,7 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "fleet.issue.assignees.set": "fleet:issue:write",
   // fleet:github:admin (1)
   "fleet.repo.milestones.create": "fleet:github:admin",
-  // fleet:queue (30)
+  // fleet:queue (32)
   "fleet.queue.enqueue": "fleet:queue",
   "fleet.queue.claim": "fleet:queue",
   "fleet.queue.status": "fleet:queue",
@@ -149,14 +152,19 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "fleet.queue.unblock": "fleet:queue",
   "fleet.queue.fail": "fleet:queue",
   "fleet.queue.complete": "fleet:queue",
-  // fleet:queue:admin (6)
+  "fleet.sessions.open": "fleet:queue",
+  "fleet.sessions.close": "fleet:queue",
+  // fleet:queue:admin (9)
   "fleet.queue.cancel": "fleet:queue:admin",
   "fleet.queue.revive": "fleet:queue:admin",
   "fleet.queue.reprioritize": "fleet:queue:admin",
   "fleet.queue.repair": "fleet:queue:admin",
   "fleet.queue.lane": "fleet:queue:admin",
   "fleet.sync.queue_github": "fleet:queue:admin",
-  // fleet:secrets:meta (2 hosted + 1 legacy alias kept for test compat)
+  "fleet.sync.project": "fleet:queue:admin",
+  "fleet.ingestion.sweep": "fleet:queue:admin",
+  "fleet.ingestion.backfill": "fleet:queue:admin",
+  // fleet:secrets:meta (3)
   "fleet.secrets.list": "fleet:secrets:meta",
   "fleet.secrets.exists": "fleet:secrets:meta",
   "fleet.secrets.sync_status": "fleet:secrets:meta",
@@ -176,21 +184,29 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "fleet.actions.runs.list": "fleet:test",
   "fleet.actions.runs.rerun": "fleet:test",
   "fleet.actions.runs.cancel": "fleet:test",
-  // fleet:decisions (4)
+  // fleet:decisions (9)
   "fleet.decisions.sets.list": "fleet:decisions",
   "fleet.decisions.sets.get": "fleet:decisions",
+  "fleet.decisions.sets.create": "fleet:decisions",
+  "fleet.decisions.sets.retire": "fleet:decisions",
+  "fleet.decisions.import": "fleet:decisions",
+  "fleet.decisions.draft.get": "fleet:decisions",
+  "fleet.decisions.draft.put": "fleet:decisions",
   "fleet.decisions.drafts.list": "fleet:decisions",
   "fleet.decisions.feed": "fleet:decisions",
-  // fleet:feed (3)
+  // fleet:feed (4)
   "fleet.feed.get": "fleet:feed",
   "fleet.feed.health": "fleet:feed",
+  "fleet.feed.publish": "fleet:feed",
   "fleet.feed.ainventory_sources": "fleet:feed",
   // fleet:bridge (3)
   "fleet.bridge.agents": "fleet:bridge",
   "fleet.bridge.messages": "fleet:bridge",
   "fleet.bridge.send": "fleet:bridge",
-  // fleet:kv (1)
+  // fleet:kv (3)
   "fleet.kv.pipeline": "fleet:kv",
+  "fleet.kv.memberships": "fleet:kv",
+  "fleet.kv.namespace_owners": "fleet:kv",
 };
 
 /**

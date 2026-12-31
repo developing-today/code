@@ -148,6 +148,13 @@ import {
   type IdAdapterEnv,
   type IdNavEnv,
 } from "./id-mcp";
+import {
+  PM_SCOPES,
+  PM_TOOL_DEFINITIONS,
+  PM_TOOL_REQUIRED_SCOPES,
+  handlePmToolCall,
+  isPmToolName,
+} from "./pm-mcp";
 
 import { handleManagedMcp, managedBearer } from "./managed-mcp";
 import { deviceAuthorizationEndpoint, deviceAuthorizeGet, deviceAuthorizePost } from "./device-auth";
@@ -334,6 +341,11 @@ function cfToolTarget(message: JsonRpcMessage): boolean {
 function tursoToolTarget(message: JsonRpcMessage): boolean {
   const name = message.params?.name;
   return message.method === "tools/call" && typeof name === "string" && normalizeToolName(name).startsWith("turso.");
+}
+
+function pmToolTarget(message: JsonRpcMessage): boolean {
+  const name = message.params?.name;
+  return message.method === "tools/call" && isPmToolName(name);
 }
 
 function filterAdapterSchemas(
@@ -714,10 +726,11 @@ export default {
       idNavGrant.scopes.includes(ID_NAV_SCOPE) &&
       idNavGrant.capabilities.includes(ID_NAV_TOOL);
     const hasIdApi = !hasNsParam && (tokenScopes.has(ID_SCOPES.READ) || tokenScopes.has(ID_SCOPES.WRITE));
+    const hasPm = !hasNsParam && PM_SCOPES.some((s) => tokenScopes.has(s));
     const hasAnyLaunchpad = hasLaunchpad || hasLaunchpadApi;
     const hasAnyId = hasIdNav || hasIdApi;
     const hasHostedNamespace =
-      hasFleet || hasAnyLaunchpad || hasAnyId || hasGitReplica || hasAtlas || hasCf || hasTurso;
+      hasFleet || hasAnyLaunchpad || hasAnyId || hasGitReplica || hasAtlas || hasCf || hasTurso || hasPm;
 
     let selector: FilterSelector | null = null;
     if (hasBridge || hasNsParam) {
@@ -754,6 +767,7 @@ export default {
     const anyAtlasTarget = parsed ? parsed.messages.some(atlasToolTarget) : false;
     const anyCfTarget = parsed ? parsed.messages.some(cfToolTarget) : false;
     const anyTursoTarget = parsed ? parsed.messages.some(tursoToolTarget) : false;
+    const anyPmTarget = parsed ? parsed.messages.some(pmToolTarget) : false;
 
     // Pure legacy bridge path (no local tool scope or targeted local tool).
     if (
@@ -764,7 +778,8 @@ export default {
       !anyGitReplicaTarget &&
       !anyAtlasTarget &&
       !anyCfTarget &&
-      !anyTursoTarget
+      !anyTursoTarget &&
+      !anyPmTarget
     ) {
       if (!hasBridge) {
         return json(
@@ -900,6 +915,9 @@ export default {
               hasIdNav ? new Set([ID_NAV_TOOL]) : undefined,
             )
           : [];
+        const pmSchemas = hasPm
+          ? filterAdapterSchemas(PM_TOOL_DEFINITIONS, PM_TOOL_REQUIRED_SCOPES, tokenScopes, auth.token.capabilities)
+          : [];
         const hostedSchemas: McpToolSchema[] = [
           ...(fleetRes?.ok ? fleetRes.tools : []),
           ...(hasLaunchpad ? [LAUNCHPAD_CATALOG_SCHEMA] : []),
@@ -910,8 +928,9 @@ export default {
           ...atlasSchemas,
           ...cfSchemas,
           ...tursoSchemas,
+          ...pmSchemas,
         ];
-        const hasAnyAdapter = hasAnyLaunchpad || hasAnyId || hasGitReplica || hasAtlas || hasCf || hasTurso;
+        const hasAnyAdapter = hasAnyLaunchpad || hasAnyId || hasGitReplica || hasAtlas || hasCf || hasTurso || hasPm;
 
         const buildFleetProviderStatus = (): ProviderStatus | null => {
           if (!hasFleet || !fleetRes) return null;
@@ -931,6 +950,7 @@ export default {
           if (hasAtlas) providers.push({ provider: "atlas", status: "ok" });
           if (hasCf) providers.push({ provider: "cf", status: "ok" });
           if (hasTurso) providers.push({ provider: "turso", status: "ok" });
+          if (hasPm) providers.push({ provider: "pm", status: "ok" });
         };
 
         if (!hasBridge) {
@@ -1251,6 +1271,24 @@ export default {
             "turso",
             auth.token,
             TURSO_TOOL_DEFINITIONS,
+          );
+        }
+        if (pmToolTarget(msg)) {
+          const toolName = typeof msg.params?.["name"] === "string" ? msg.params["name"].trim() : "";
+          return dispatchOAuthAdapterCall(
+            msg,
+            toolName,
+            PM_TOOL_REQUIRED_SCOPES,
+            handlePmToolCall,
+            env,
+            tokenScopes,
+            auth.token.capabilities,
+            auth.token.client_id,
+            auth.source === "oauth" || auth.source === "machine_bearer",
+            scrub,
+            "pm",
+            auth.token,
+            PM_TOOL_DEFINITIONS,
           );
         }
         if (messageTargetsFleet(msg)) {

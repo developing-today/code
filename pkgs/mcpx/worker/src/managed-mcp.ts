@@ -21,6 +21,12 @@ import {
   type IdNavEnv,
 } from "./id-mcp";
 import {
+  PM_TOOL_DEFINITIONS,
+  PM_TOOL_REQUIRED_SCOPES,
+  handlePmToolCall,
+  type PmAdapterEnv,
+} from "./pm-mcp";
+import {
   FLEET_TOOL_REQUIRED_SCOPES,
   MCP_TOOLS_CAPABILITY,
   handleFleetToolCall,
@@ -105,6 +111,14 @@ export interface PmManagedAuthorityBinding {
         expiresAt?: number;
       }
   >;
+  readPmApi?(
+    tool: string,
+    args: Record<string, unknown>,
+    tenantBindingId?: string,
+  ): Promise<
+    | { ok: true; status: number; data: unknown }
+    | { ok: false; status?: number; error?: string; reason?: string; message?: string }
+  >;
 }
 
 export interface ManagedMcpEnv
@@ -115,7 +129,8 @@ export interface ManagedMcpEnv
     AtlasEnv,
     CfEnv,
     TursoEnv,
-    LaunchpadEnv {}
+    LaunchpadEnv,
+    PmAdapterEnv {}
 
 type AdapterCallFn = (
   toolName: string,
@@ -134,6 +149,7 @@ export interface ManagedMcpDeps {
   tursoCall?: AdapterCallFn;
   launchpadCall?: AdapterCallFn;
   idCall?: AdapterCallFn;
+  pmCall?: AdapterCallFn;
   listBridgeTools?: (
     request: Request,
     env: ManagedMcpEnv,
@@ -317,6 +333,7 @@ const ALL_ADAPTER_TOOL_DEFS: ReadonlyArray<AdapterToolDefinition> = [
   ...TURSO_TOOL_DEFINITIONS,
   ...LAUNCHPAD_TOOL_DEFINITIONS,
   ...ID_TOOL_DEFINITIONS,
+  ...PM_TOOL_DEFINITIONS,
 ];
 
 const ALL_ADAPTER_TOOL_DEF_MAP: ReadonlyMap<string, AdapterToolDefinition> = new Map(
@@ -330,6 +347,7 @@ const ALL_ADAPTER_REQUIRED_SCOPES: Readonly<Record<string, string>> = {
   ...TURSO_TOOL_REQUIRED_SCOPES,
   ...LAUNCHPAD_TOOL_REQUIRED_SCOPES,
   ...ID_TOOL_REQUIRED_SCOPES,
+  ...PM_TOOL_REQUIRED_SCOPES,
 };
 
 function buildAdapterToolSchema(
@@ -461,6 +479,7 @@ export async function handleManagedMcp(
   const tursoCall: AdapterCallFn = resolvedDeps.tursoCall ?? handleTursoToolCall;
   const launchpadCall: AdapterCallFn = resolvedDeps.launchpadCall ?? handleLaunchpadToolCall;
   const idCall: AdapterCallFn = resolvedDeps.idCall ?? handleIdToolCall;
+  const pmCall: AdapterCallFn = resolvedDeps.pmCall ?? handlePmToolCall;
 
   if (!authority || !ACCESS.test(bearer)) return rpcError(null, -32001, "Invalid managed token.", "invalid_token", 401);
   if (new URL(request.url).search)
@@ -593,6 +612,19 @@ export async function handleManagedMcp(
         [TURSO_TOOL_REQUIRED_SCOPES, tursoCall],
         [LAUNCHPAD_TOOL_REQUIRED_SCOPES, launchpadCall],
         [ID_TOOL_REQUIRED_SCOPES, idCall],
+        [
+          PM_TOOL_REQUIRED_SCOPES,
+          (tool, args, e, ctx) =>
+            pmCall(
+              tool,
+              args,
+              {
+                ...(e as ManagedMcpEnv),
+                PM_MANAGED_AUTHORITY: (e as ManagedMcpEnv).PM_MANAGED_AUTHORITY ?? authority,
+              },
+              ctx,
+            ),
+        ],
       ];
       for (const [scopeMap, handler] of adapterDispatch) {
         if (Object.hasOwn(scopeMap, grant.tool)) {

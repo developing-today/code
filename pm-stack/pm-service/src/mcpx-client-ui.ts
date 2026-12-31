@@ -86,6 +86,7 @@ const SCOPE_DESCRIPTIONS: Record<(typeof MCPX_CANONICAL_SCOPES)[number], string>
   "id:nav:read": "Read ID graph navigation endpoints",
   "id:read": "Inspect ID identity (whoami), profiles, and graph edges",
   "id:write": "Write ID graph edges",
+  "pm:read": "Read PM boards, items, search, sessions, discussions, conflicts, roadmap, releases, events, quota, program, overview, and queue projections",
 };
 
 const PRIVATE_SCOPES_JSON = JSON.stringify(
