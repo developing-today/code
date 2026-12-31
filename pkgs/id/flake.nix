@@ -138,7 +138,11 @@
           version = "0.1.0";
           src = ./.;
           strictDeps = true;
-          cargoVendorDir = cargoDeps;
+          cargoLock = ./Cargo.lock;
+          outputHashes = {
+            "git+https://github.com/dezren39/p2panda?rev=4a8a7ea4b6e0da187108fba9a0085e0f9679aded#4a8a7ea4b6e0da187108fba9a0085e0f9679aded" =
+              "sha256-9QbbXbjFMwsGKCYV6BIPOnOqLegGFexDvoph79yNpOQ=";
+          };
           CARGO_PROFILE = "";
           CARGO_INCREMENTAL = "0";
           CARGO_PROFILE_TEST_DEBUG = "line-tables-only";
