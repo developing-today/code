@@ -4405,9 +4405,9 @@ async function executeTool(
         throw new FailClosed(503, "metadata_store_not_configured", "metadata store is not configured");
       }
       const filter = parseQueryFilter(args);
-      const verifyKeys = deps.config.stampVerifyKeysJson
-        ? await importStampVerifyKeys(deps.config.stampVerifyKeysJson)
-        : undefined;
+      const verifyKeys = deps.config.stamp.verifyKeys
+        ? await importStampVerifyKeys(deps.config.stamp.verifyKeys)
+        : null;
       const result = await runMetadataQuery(
         {
           store: deps.metadataStore,
@@ -4468,7 +4468,7 @@ async function executeTool(
       if (!deps.bridge) {
         throw new FailClosed(503, "bridge_not_configured", "bridge surface is not configured");
       }
-      const order = args["order"] === "oldest" ? "oldest" : "newest";
+      const order = args["order"] === "oldest" ? "asc" : "desc";
       const data = await deps.bridge.messages({
         ...(args["limit"] !== undefined ? { limit: requirePositiveInt(args, "limit") } : {}),
         order,
@@ -4533,7 +4533,7 @@ async function executeTool(
         throw new FailClosed(400, "invalid_args", "args.payload must be a JSON object");
       }
       const request = parseFlowSyncRequest(args["payload"]);
-      const data = await runFlowSync(engine, request);
+      const data = await runFlowSync(engine, caller.bindingId, request);
       return buildEnvelope({
         ok: true,
         tool,
@@ -4593,7 +4593,8 @@ async function executeTool(
       const number = requirePositiveInt(args, "number");
       const add = validateStringArray(args["add"], "add") ?? [];
       const remove = validateStringArray(args["remove"], "remove") ?? [];
-      const protectedRemoved = remove.filter((l) => (PROTECTED_LABELS as readonly string[]).includes(l));
+      const lowerProtected = new Set(PROTECTED_LABELS.map((l) => l.trim().toLowerCase()));
+      const protectedRemoved = remove.filter((l) => lowerProtected.has(l.trim().toLowerCase()));
       if (protectedRemoved.length > 0 && !caller.scopes.includes("fleet:github:admin")) {
         throw new FailClosed(
           403,

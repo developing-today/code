@@ -1759,10 +1759,10 @@ export class FixtureGitHubWriter
       throw new FailClosed(400, "invalid_args", "from_sha must be a 40-char hex SHA");
     }
     const ref = `refs/heads/${input.branch}`;
-    const list = this.branchesByRepo.get(repo) ?? [];
+    const list = this.branches.get(repo) ?? [];
     if (!list.some((b) => b.name === input.branch)) {
-      list.push({ name: input.branch, commitSha: input.fromSha, protected: false });
-      this.branchesByRepo.set(repo, list);
+      list.push({ name: input.branch, sha: input.fromSha, protected: false });
+      this.branches.set(repo, list);
     }
     return {
       ref,
@@ -1797,18 +1797,18 @@ export class FixtureGitHubWriter
     },
   ): Promise<{ branch: string; commitSha: string; treeSha: string; parentSha: string; htmlUrl: string }> {
     validateRepoName(repo);
-    const list = this.branchesByRepo.get(repo) ?? [];
+    const list = this.branches.get(repo) ?? [];
     const existing = list.find((b) => b.name === input.branch);
-    const parentSha = existing?.commitSha ?? "0".repeat(40);
+    const parentSha = existing?.sha ?? "0".repeat(40);
     if (input.expectedHeadSha && input.expectedHeadSha.toLowerCase() !== parentSha.toLowerCase()) {
       throw new FailClosed(409, "head_sha_mismatch", `expected ${input.expectedHeadSha}, actual ${parentSha}`);
     }
     const commitSha = "3".repeat(40);
     const treeSha = "4".repeat(40);
-    if (existing) existing.commitSha = commitSha;
+    if (existing) existing.sha = commitSha;
     else {
-      list.push({ name: input.branch, commitSha, protected: false });
-      this.branchesByRepo.set(repo, list);
+      list.push({ name: input.branch, sha: commitSha, protected: false });
+      this.branches.set(repo, list);
     }
     return {
       branch: input.branch,
@@ -1821,11 +1821,11 @@ export class FixtureGitHubWriter
 
   async deleteBranch(repo: string, branch: string): Promise<{ ref: string; deleted: true }> {
     validateRepoName(repo);
-    const list = this.branchesByRepo.get(repo) ?? [];
+    const list = this.branches.get(repo) ?? [];
     const idx = list.findIndex((b) => b.name === branch);
     if (idx < 0) throw new FailClosed(404, "branch_not_found", `branch ${branch} not found in ${repo}`);
     list.splice(idx, 1);
-    this.branchesByRepo.set(repo, list);
+    this.branches.set(repo, list);
     return { ref: `refs/heads/${branch}`, deleted: true };
   }
 
