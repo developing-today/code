@@ -82,7 +82,7 @@ proptest! {
             replaced,
         };
 
-        prop_assert_eq!(receipt.clone(), receipt);
+        prop_assert_eq!(receipt.clone(), receipt.clone());
 
         let dbg = format!("{receipt:?}");
         let source_dbg = format!("{source_name:?}");
@@ -94,7 +94,7 @@ proptest! {
         if hash_bytes != other_hash_bytes {
             let mut mutated = receipt.clone();
             mutated.hash = Hash::from_bytes(other_hash_bytes);
-            prop_assert_ne!(mutated, receipt);
+            prop_assert_ne!(mutated, receipt.clone());
         }
 
         if dest_bytes != other_dest_bytes {
@@ -102,13 +102,13 @@ proptest! {
             if other_dest != dest {
                 let mut mutated = receipt.clone();
                 mutated.dest = other_dest;
-                prop_assert_ne!(mutated, receipt);
+                prop_assert_ne!(mutated, receipt.clone());
             }
         }
 
         let mut flipped_present = receipt.clone();
         flipped_present.already_present = !already_present;
-        prop_assert_ne!(flipped_present, receipt);
+        prop_assert_ne!(flipped_present, receipt.clone());
 
         let mut flipped_replaced = receipt.clone();
         flipped_replaced.replaced = !replaced;
