@@ -231,6 +231,52 @@ test("Actions grants: deploy workflows read their granted names, nothing else", 
   const mcpxWrongName = await lookup(mcpxDeploy, "name=cloudflare.api-token-account-wide");
   assert.equal(mcpxWrongName.status, 403);
   assert.equal(((await mcpxWrongName.json()) as { error: string }).error, "secret_name_denied");
+
+  // id-explorer-deploy.yml reads the four android-signing entries so
+  // its publish job can sign the Launchpad APK in Actions. Push and
+  // workflow_dispatch on main only; the release event (tag ref) and
+  // every other name stay denied.
+  for (const name of [
+    "android-signing.key-alias",
+    "android-signing.keystore-base64",
+    "android-signing.keystore-password",
+    "android-signing.key-password",
+  ]) {
+    await store.put(name, `value-for-${name}`);
+  }
+  const signingQuery = [
+    "android-signing.key-alias",
+    "android-signing.keystore-base64",
+    "android-signing.keystore-password",
+    "android-signing.key-password",
+  ]
+    .map((name) => `name=${name}`)
+    .join("&");
+  const explorerDeploy = await asWorkflow("id-explorer-deploy.yml", "push");
+  const signingRead = await lookup(explorerDeploy, signingQuery);
+  assert.equal(signingRead.status, 200);
+  const signingBody = (await signingRead.json()) as {
+    entries: { name: string; found: boolean; value?: string }[];
+  };
+  assert.equal(signingBody.entries.length, 4);
+  for (const entry of signingBody.entries) {
+    assert.equal(entry.found, true);
+    assert.equal(entry.value, `value-for-${entry.name}`);
+  }
+  const explorerDispatch = await asWorkflow("id-explorer-deploy.yml", "workflow_dispatch");
+  assert.equal((await lookup(explorerDispatch, signingQuery)).status, 200);
+  // The pre-existing Cloudflare grant on the same workflow still reads.
+  assert.equal((await lookup(explorerDeploy, "name=cloudflare.api-token-account-wide")).status, 200);
+  for (const event of ["release", "schedule"]) {
+    const wrongEvent = await lookup(
+      await asWorkflow("id-explorer-deploy.yml", event),
+      signingQuery,
+    );
+    assert.equal(wrongEvent.status, 403);
+  }
+  const explorerWrongName = await lookup(explorerDeploy, "name=fleet.hosted-secrets-token");
+  assert.equal(explorerWrongName.status, 403);
+  assert.equal(((await explorerWrongName.json()) as { error: string }).error, "secret_name_denied");
 });
 
 test("Actions grants: vendor-sync.yml reads github-cli.hosts-yml on workflow_dispatch and schedule only", async () => {
