@@ -251,3 +251,40 @@ test("handleMcpxOidcAdmin proxies valid GET, PUT, and DELETE requests", async ()
     { url: "https://fleet.example.test/v1/oidc/grants?id=ci-read", method: "DELETE", auth: "Bearer door-token-fixture", body: undefined, redirect: "manual" },
   ]);
 });
+
+// Oracle: P0-1 service binding preference — when env.FLEET_HOSTED is bound,
+// handleMcpxOidcAdmin routes through env.FLEET_HOSTED.fetch instead of global fetch.
+test("handleMcpxOidcAdmin prefers env.FLEET_HOSTED service binding over global fetch", async () => {
+  let globalCalled = false;
+  globalThis.fetch = (async () => {
+    globalCalled = true;
+    return new Response("{}");
+  }) as unknown as typeof fetch;
+
+  const bindingCalls: Array<{ url: string; method?: string; auth?: string | null }> = [];
+  const res = await handleMcpxOidcAdmin(
+    new Request(`${ORIGIN}${MCPX_OIDC_GRANTS_PATH}`),
+    PRINCIPAL,
+    makeRegistry(true),
+    ORIGIN,
+    {
+      ...makeEnv(),
+      FLEET_HOSTED: {
+        fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+          bindingCalls.push({
+            url: String(input),
+            method: init?.method,
+            auth: new Headers(init?.headers).get("authorization"),
+          });
+          return new Response(JSON.stringify({ ok: true, via: "service-binding" }), { status: 200 });
+        },
+      },
+    },
+  );
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ ok: true, via: "service-binding" });
+  expect(globalCalled).toBe(false);
+  expect(bindingCalls).toEqual([
+    { url: "https://fleet.example.test/v1/oidc/grants", method: "GET", auth: "Bearer door-token-fixture" },
+  ]);
+});

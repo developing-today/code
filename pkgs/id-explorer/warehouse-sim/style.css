@@ -10,6 +10,8 @@
   --accent: #6dffad;
   --accent-strong: #179c63;
   --warn: #ffca55;
+  --contested: #f97316;
+  --contested-border: #9a3412;
   --radius: 8px;
 }
 
@@ -129,6 +131,18 @@ body {
 
 .stat-label {
   color: var(--muted);
+}
+
+.stat-pill-contested {
+  border-color: var(--contested-border);
+}
+
+#stat-contested {
+  color: var(--contested);
+}
+
+.layer-contested-label {
+  color: #fdba74;
 }
 
 .sim-layout {

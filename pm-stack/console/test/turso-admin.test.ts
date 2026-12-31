@@ -5,7 +5,9 @@
 // never in the Worker/console, the workflow's outcome is visible, and
 // a failed workflow is a failure, not a silent no-op. The token-name
 // scan's oracle is the repository itself: the organisation token's
-// secret name may appear only in the one workflow file.
+// secret name may appear only in explicitly allowlisted Fleet OIDC
+// workflows (pm-turso-admin.yml and fleet-hosted-deploy.yml) plus the
+// console source constant reference.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -192,17 +194,33 @@ test("cleanup-test accepts only a named throwaway database, its exact confirmati
 });
 
 test("the organisation token comes from the scoped Fleet OIDC lookup", () => {
+  const FLEET_HOSTED_DEPLOY_WORKFLOW = "fleet-hosted-deploy.yml";
+  const fleetHostedWorkflow = readFileSync(join(ROOT, ".github", "workflows", FLEET_HOSTED_DEPLOY_WORKFLOW), "utf8");
+
   expect(WORKFLOW).toContain(TURSO_ORG_TOKEN_SECRET);
   expect(WORKFLOW).toContain("id-token: write");
   expect(WORKFLOW).toContain("fleet-secrets-turso-admin");
   expect(WORKFLOW).not.toContain("secrets.TURSO_PLATFORM_API_TOKEN");
+
+  // M4-A (#35999) legitimately uses Fleet OIDC (`id-token: write` + `fleet-secrets-turso-admin`)
+  // in fleet-hosted-deploy.yml to idempotently provision `fleet-host-telemetry` (P3-1) without
+  // ever reading a raw `secrets.TURSO_PLATFORM_API_TOKEN` GitHub secret.
+  expect(fleetHostedWorkflow).toContain(TURSO_ORG_TOKEN_SECRET);
+  expect(fleetHostedWorkflow).toContain("id-token: write");
+  expect(fleetHostedWorkflow).toContain("fleet-secrets-turso-admin");
+  expect(fleetHostedWorkflow).not.toContain("secrets.TURSO_PLATFORM_API_TOKEN");
+
   const tracked = Bun.spawnSync(["git", "ls-files", "--", ".github/workflows", "pm-stack/console"], { cwd: ROOT })
     .stdout.toString()
     .split("\n")
     .filter(Boolean);
   const holders = tracked.filter((f) => readFileSync(join(ROOT, f), "utf8").includes(TURSO_ORG_TOKEN_SECRET));
   expect(holders.sort()).toEqual(
-    [`.github/workflows/${TURSO_ADMIN_WORKFLOW}`, "pm-stack/console/src/turso-admin.ts"].sort(),
+    [
+      `.github/workflows/${TURSO_ADMIN_WORKFLOW}`,
+      `.github/workflows/${FLEET_HOSTED_DEPLOY_WORKFLOW}`,
+      "pm-stack/console/src/turso-admin.ts",
+    ].sort(),
   );
   // The console names it (documentation of the split) but never reads a secret value.
   const consoleSrc = tracked

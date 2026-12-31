@@ -72,6 +72,12 @@ const IO_DISPSTAT: usize = 0x004;
 const IO_VCOUNT: usize = 0x006;
 const IO_BG0CNT: usize = 0x008;
 const IO_BG0HOFS: usize = 0x010;
+const IO_BG2PA: usize = 0x020;
+const IO_BG2X: usize = 0x028;
+const IO_BG2Y: usize = 0x02C;
+const IO_BG3PA: usize = 0x030;
+const IO_BG3X: usize = 0x038;
+const IO_BG3Y: usize = 0x03C;
 const IO_KEYINPUT: usize = 0x130;
 const IO_IE: usize = 0x200;
 const IO_IF: usize = 0x202;
@@ -779,10 +785,16 @@ var dma_cnt_l: [4]u16 = [_]u16{0} ** 4;
 var dma_cnt_h: [4]u16 = [_]u16{0} ** 4;
 var dma_in_progress: bool = false;
 
-// Mode-0 line composition helper buffers (static, zero stack bloat)
+// Mode-0/1/2 line composition helper buffers (static, zero stack bloat)
 var bg_prio_buf: [FB_W]u8 = [_]u8{4} ** FB_W;
 var obj_line_color: [FB_W]u16 = [_]u16{0} ** FB_W;
 var obj_line_prio: [FB_W]u8 = [_]u8{4} ** FB_W;
+
+// Latched 28-bit signed internal reference point registers for affine BG2 & BG3 (19.8 fixed-point)
+var bg2x_int: i32 = 0;
+var bg2y_int: i32 = 0;
+var bg3x_int: i32 = 0;
+var bg3y_int: i32 = 0;
 
 // ---------- Helpers ----------
 
@@ -1204,6 +1216,21 @@ fn runDma(ch: usize) void {
     }
 }
 
+fn readRefPoint28(off: usize) i32 {
+    const raw: u32 = le32(&io_regs, off) & 0x0FFF_FFFF;
+    if ((raw & 0x0800_0000) != 0) {
+        return @bitCast(raw | 0xF000_0000);
+    }
+    return @bitCast(raw);
+}
+
+fn reloadAffineRefs() void {
+    bg2x_int = readRefPoint28(IO_BG2X);
+    bg2y_int = readRefPoint28(IO_BG2Y);
+    bg3x_int = readRefPoint28(IO_BG3X);
+    bg3y_int = readRefPoint28(IO_BG3Y);
+}
+
 fn writeIo16(off: usize, val: u16) void {
     switch (off) {
         IO_DISPSTAT => {
@@ -1213,6 +1240,22 @@ fn writeIo16(off: usize, val: u16) void {
         },
         IO_VCOUNT => {}, // read-only
         IO_KEYINPUT => {}, // read-only
+        IO_BG2X, IO_BG2X + 2 => {
+            putLe16(&io_regs, off, val);
+            bg2x_int = readRefPoint28(IO_BG2X);
+        },
+        IO_BG2Y, IO_BG2Y + 2 => {
+            putLe16(&io_regs, off, val);
+            bg2y_int = readRefPoint28(IO_BG2Y);
+        },
+        IO_BG3X, IO_BG3X + 2 => {
+            putLe16(&io_regs, off, val);
+            bg3x_int = readRefPoint28(IO_BG3X);
+        },
+        IO_BG3Y, IO_BG3Y + 2 => {
+            putLe16(&io_regs, off, val);
+            bg3y_int = readRefPoint28(IO_BG3Y);
+        },
         IO_IF => {
             // Write-1-to-clear!
             const cur = le16(&io_regs, IO_IF);
@@ -1437,6 +1480,35 @@ inline fn writePixel(idx: usize, rgba: [4]u8, changed: *bool) void {
     }
 }
 
+inline fn sampleObjPixel(
+    mapping_1d: bool,
+    is_8bpp: bool,
+    base_tile: usize,
+    pal_bank: usize,
+    tiles_w: usize,
+    tx: usize,
+    ty: usize,
+    px: usize,
+    py: usize,
+) usize {
+    const bt: usize = if (is_8bpp and !mapping_1d) (base_tile & 0x3FE) else base_tile;
+    const tile_num: usize = if (mapping_1d)
+        bt + (ty * tiles_w + tx) * (if (is_8bpp) @as(usize, 2) else @as(usize, 1))
+    else
+        bt + ty * 32 + tx * (if (is_8bpp) @as(usize, 2) else @as(usize, 1));
+
+    if (is_8bpp) {
+        const off = 0x10000 + tile_num * 32 + py * 8 + px;
+        if (off >= VRAM_LEN) return 0;
+        return vram[off];
+    }
+    const off = 0x10000 + tile_num * 32 + py * 4 + px / 2;
+    if (off >= VRAM_LEN) return 0;
+    const b = vram[off];
+    const n: usize = if ((px & 1) == 0) (b & 0x0F) else (b >> 4);
+    return if (n == 0) 0 else pal_bank * 16 + n;
+}
+
 fn renderObjLine(y: usize, dispcnt: u16) void {
     @memset(&obj_line_prio, 4);
     if ((dispcnt & 0x1000) == 0) return;
@@ -1458,9 +1530,10 @@ fn renderObjLine(y: usize, dispcnt: u16) void {
         const attr0 = le16(&oam, i * 8);
         const attr1 = le16(&oam, i * 8 + 2);
         const attr2 = le16(&oam, i * 8 + 4);
-        // Skip disabled or affine sprites in compact renderer
+        // Attribute 0 bits 8..9: 0=regular, 1=affine, 2=disabled, 3=affine double-size
         if ((attr0 & 0x0300) == 0x0200) continue;
-        if ((attr0 & 0x0100) != 0) continue;
+        const obj_mode = (attr0 >> 10) & 3;
+        if (obj_mode >= 2) continue; // OBJ window / prohibited
 
         const shape = (attr0 >> 14) & 3;
         const size_idx = (attr1 >> 14) & 3;
@@ -1468,58 +1541,187 @@ fn renderObjLine(y: usize, dispcnt: u16) void {
         const sw = sizes_w[shape][size_idx];
         const sh = sizes_h[shape][size_idx];
 
+        const is_affine = (attr0 & 0x0100) != 0;
+        const is_double = is_affine and ((attr0 & 0x0200) != 0);
+        const box_w: i32 = if (is_double) @as(i32, sw) * 2 else @as(i32, sw);
+        const box_h: i32 = if (is_double) @as(i32, sh) * 2 else @as(i32, sh);
+
         var oy: i32 = @intCast(attr0 & 0xFF);
         if (oy >= 160) oy -= 256;
         const yi: i32 = @intCast(y);
-        if (yi < oy or yi >= oy + @as(i32, sh)) continue;
+        if (yi < oy or yi >= oy + box_h) continue;
 
         var ox: i32 = @intCast(attr1 & 0x1FF);
         if (ox >= 240) ox -= 512;
 
         const prio: u8 = @intCast((attr2 >> 10) & 3);
         const is_8bpp = (attr0 & 0x2000) != 0;
-        const hflip = (attr1 & 0x1000) != 0;
-        const vflip = (attr1 & 0x2000) != 0;
-        const base_tile = attr2 & 0x03FF;
-        const pal_bank = (attr2 >> 12) & 0x0F;
+        const base_tile: usize = attr2 & 0x03FF;
+        const pal_bank: usize = (attr2 >> 12) & 0x0F;
+        const tiles_w: usize = sw / 8;
 
-        const ly: u16 = @intCast(yi - oy);
-        const sy: u16 = if (vflip) (sh - 1 - ly) else ly;
-        const ty = sy / 8;
-        const py = sy % 8;
-        const tiles_w = sw / 8;
+        if (is_affine) {
+            const group: usize = (attr1 >> 9) & 0x1F;
+            const pa: i32 = @as(i16, @bitCast(le16(&oam, group * 32 + 6)));
+            const pb: i32 = @as(i16, @bitCast(le16(&oam, group * 32 + 14)));
+            const pc: i32 = @as(i16, @bitCast(le16(&oam, group * 32 + 22)));
+            const pd: i32 = @as(i16, @bitCast(le16(&oam, group * 32 + 30)));
 
-        var lx: u16 = 0;
-        while (lx < sw) : (lx += 1) {
-            const screen_x = ox + @as(i32, lx);
-            if (screen_x < 0 or screen_x >= FB_W) continue;
-            const sx_u: usize = @intCast(screen_x);
-            if (prio >= obj_line_prio[sx_u]) continue;
+            const half_bw: i32 = box_w >> 1;
+            const half_bh: i32 = box_h >> 1;
+            const half_sw: i32 = @as(i32, sw) >> 1;
+            const half_sh: i32 = @as(i32, sh) >> 1;
+            const dy: i32 = (yi - oy) - half_bh;
 
-            const sxl = if (hflip) (sw - 1 - lx) else lx;
-            const tx = sxl / 8;
-            const px = sxl % 8;
+            var lx: i32 = 0;
+            while (lx < box_w) : (lx += 1) {
+                const screen_x = ox + lx;
+                if (screen_x < 0 or screen_x >= FB_W) continue;
+                const sx_u: usize = @intCast(screen_x);
+                if (prio >= obj_line_prio[sx_u]) continue;
 
-            const tile_num: usize = if (mapping_1d)
-                base_tile + (ty * tiles_w + tx) * (if (is_8bpp) @as(usize, 2) else @as(usize, 1))
-            else
-                base_tile + ty * 32 + tx * (if (is_8bpp) @as(usize, 2) else @as(usize, 1));
+                const dx: i32 = lx - half_bw;
+                const tex_x: i32 = ((pa * dx + pb * dy) >> 8) + half_sw;
+                const tex_y: i32 = ((pc * dx + pd * dy) >> 8) + half_sh;
+                if (tex_x < 0 or tex_x >= @as(i32, sw) or tex_y < 0 or tex_y >= @as(i32, sh)) continue;
 
-            const color_idx: usize = if (is_8bpp) blk: {
-                const off = 0x10000 + tile_num * 32 + py * 8 + px;
-                if (off >= VRAM_LEN) break :blk 0;
-                break :blk vram[off];
-            } else blk: {
-                const off = 0x10000 + tile_num * 32 + py * 4 + px / 2;
-                if (off >= VRAM_LEN) break :blk 0;
-                const b = vram[off];
-                const n = if ((px & 1) == 0) (b & 0x0F) else (b >> 4);
-                break :blk if (n == 0) 0 else @as(usize, pal_bank) * 16 + n;
-            };
-            if (color_idx == 0) continue;
-            obj_line_prio[sx_u] = prio;
-            obj_line_color[sx_u] = le16(&pal_ram, 0x200 + color_idx * 2);
+                const tx: usize = @as(usize, @intCast(tex_x)) >> 3;
+                const px: usize = @as(usize, @intCast(tex_x)) & 7;
+                const ty: usize = @as(usize, @intCast(tex_y)) >> 3;
+                const py: usize = @as(usize, @intCast(tex_y)) & 7;
+
+                const color_idx = sampleObjPixel(mapping_1d, is_8bpp, base_tile, pal_bank, tiles_w, tx, ty, px, py);
+                if (color_idx == 0) continue;
+                obj_line_prio[sx_u] = prio;
+                obj_line_color[sx_u] = le16(&pal_ram, 0x200 + color_idx * 2);
+            }
+        } else {
+            const hflip = (attr1 & 0x1000) != 0;
+            const vflip = (attr1 & 0x2000) != 0;
+            const ly: u16 = @intCast(yi - oy);
+            const sy: u16 = if (vflip) (sh - 1 - ly) else ly;
+            const ty: usize = sy / 8;
+            const py: usize = sy % 8;
+
+            var lx: u16 = 0;
+            while (lx < sw) : (lx += 1) {
+                const screen_x = ox + @as(i32, lx);
+                if (screen_x < 0 or screen_x >= FB_W) continue;
+                const sx_u: usize = @intCast(screen_x);
+                if (prio >= obj_line_prio[sx_u]) continue;
+
+                const sxl = if (hflip) (sw - 1 - lx) else lx;
+                const tx: usize = sxl / 8;
+                const px: usize = sxl % 8;
+
+                const color_idx = sampleObjPixel(mapping_1d, is_8bpp, base_tile, pal_bank, tiles_w, tx, ty, px, py);
+                if (color_idx == 0) continue;
+                obj_line_prio[sx_u] = prio;
+                obj_line_color[sx_u] = le16(&pal_ram, 0x200 + color_idx * 2);
+            }
         }
+    }
+}
+
+fn renderRegularBgLine(y: usize, bidx: usize, cnt: u16, hofs: u32, vofs: u32, prio_level: u8, row_col: *[FB_W]u16) void {
+    const char_base: usize = @as(usize, (cnt >> 2) & 3) * 0x4000;
+    const is_8bpp = (cnt & 0x0080) != 0;
+    const screen_base: usize = @as(usize, (cnt >> 8) & 0x1F) * 0x0800;
+    const screen_size = (cnt >> 14) & 3;
+    const map_w: usize = if ((screen_size & 1) != 0) 512 else 256;
+    const map_h: usize = if ((screen_size & 2) != 0) 512 else 256;
+    _ = bidx;
+
+    const wy = (y + vofs) % map_h;
+    const ty = wy / 8;
+    const py = wy % 8;
+
+    var x: usize = 0;
+    while (x < FB_W) : (x += 1) {
+        const wx = (x + hofs) % map_w;
+        const tx = wx / 8;
+        const px = wx % 8;
+
+        var sblock: usize = 0;
+        if (tx >= 32) sblock += 1;
+        if (ty >= 32) sblock += if (screen_size == 3) @as(usize, 2) else @as(usize, 1);
+
+        const entry_off = screen_base + sblock * 0x800 + ((ty & 31) * 32 + (tx & 31)) * 2;
+        if (entry_off + 1 >= VRAM_LEN) continue;
+        const entry = le16(&vram, entry_off);
+        const tile_num: usize = entry & 0x03FF;
+        const hflip = (entry & 0x0400) != 0;
+        const vflip = (entry & 0x0800) != 0;
+        const pal_bank: usize = (entry >> 12) & 0x0F;
+
+        const fpx = if (hflip) (7 - px) else px;
+        const fpy = if (vflip) (7 - py) else py;
+
+        const cidx: usize = if (is_8bpp) blk: {
+            const off = char_base + tile_num * 64 + fpy * 8 + fpx;
+            if (off >= VRAM_LEN) break :blk 0;
+            break :blk vram[off];
+        } else blk: {
+            const off = char_base + tile_num * 32 + fpy * 4 + fpx / 2;
+            if (off >= VRAM_LEN) break :blk 0;
+            const bv = vram[off];
+            const n: usize = if ((fpx & 1) == 0) (bv & 0x0F) else (bv >> 4);
+            break :blk if (n == 0) 0 else pal_bank * 16 + n;
+        };
+        if (cidx == 0) continue;
+        row_col[x] = le16(&pal_ram, cidx * 2);
+        bg_prio_buf[x] = prio_level;
+    }
+}
+
+fn renderAffineBgLine(
+    cnt: u16,
+    ref_x: i32,
+    ref_y: i32,
+    pa: i32,
+    pc: i32,
+    prio_level: u8,
+    row_col: *[FB_W]u16,
+) void {
+    const char_base: usize = @as(usize, (cnt >> 2) & 3) * 0x4000;
+    const screen_base: usize = @as(usize, (cnt >> 8) & 0x1F) * 0x0800;
+    const wrap = (cnt & 0x2000) != 0;
+    const screen_size: u5 = @intCast((cnt >> 14) & 3);
+    const map_tiles: i32 = @as(i32, 16) << screen_size; // 16, 32, 64, 128
+    const map_px: i32 = map_tiles * 8; // 128, 256, 512, 1024
+    const map_mask: i32 = map_px - 1;
+    const map_tiles_u: usize = @intCast(map_tiles);
+
+    var cur_x: i32 = ref_x;
+    var cur_y: i32 = ref_y;
+    var x: usize = 0;
+    while (x < FB_W) : (x += 1) {
+        var tex_x: i32 = cur_x >> 8;
+        var tex_y: i32 = cur_y >> 8;
+        cur_x +%= pa;
+        cur_y +%= pc;
+
+        if (wrap) {
+            tex_x &= map_mask;
+            tex_y &= map_mask;
+        } else if (tex_x < 0 or tex_x >= map_px or tex_y < 0 or tex_y >= map_px) {
+            continue;
+        }
+
+        const tx: usize = @as(usize, @intCast(tex_x)) >> 3;
+        const ty: usize = @as(usize, @intCast(tex_y)) >> 3;
+        const px: usize = @as(usize, @intCast(tex_x)) & 7;
+        const py: usize = @as(usize, @intCast(tex_y)) & 7;
+
+        const map_off = screen_base + ty * map_tiles_u + tx;
+        if (map_off >= VRAM_LEN) continue;
+        const tile_num: usize = vram[map_off];
+        const pix_off = char_base + tile_num * 64 + py * 8 + px;
+        if (pix_off >= VRAM_LEN) continue;
+        const cidx: usize = vram[pix_off];
+        if (cidx == 0) continue;
+        row_col[x] = le16(&pal_ram, cidx * 2);
+        bg_prio_buf[x] = prio_level;
     }
 }
 
@@ -1583,13 +1785,36 @@ fn renderFrame() void {
                 }
             }
         },
-        else => {
-            // Mode 0 (and fallback for unsupported modes): tiled BG0..BG3 + OBJ
+        5 => {
+            // Mode 5: 160x128 direct 15-bit BGR555 double-buffered bitmap (page 0 0x00000, page 1 0x0A000)
+            const page_off: usize = if ((dispcnt & 0x0010) != 0) 0xA000 else 0;
+            const bg2_enabled = (dispcnt & 0x0400) != 0;
+            const obj_enabled = (dispcnt & 0x1000) != 0;
+            const bg2_prio: u8 = @intCast(le16(&io_regs, IO_BG0CNT + 4) & 3);
             const backdrop = le16(&pal_ram, 0);
-            var backdrop_rgba: [4]u8 = undefined;
-            bgr555ToRgba(backdrop, &backdrop_rgba);
 
-            // Precompute BG order back-to-front (priority 3->0, bg 3->0)
+            var y: usize = 0;
+            while (y < FB_H) : (y += 1) {
+                if (obj_enabled) renderObjLine(y, dispcnt);
+                var x: usize = 0;
+                while (x < FB_W) : (x += 1) {
+                    const in_bmp = bg2_enabled and x < 160 and y < 128;
+                    const bg_col: u16 = if (in_bmp) le16(&vram, page_off + (y * 160 + x) * 2) else backdrop;
+                    const bg_p: u8 = if (in_bmp) bg2_prio else 4;
+                    const c: u16 = if (obj_enabled and obj_line_prio[x] < 4 and obj_line_prio[x] <= bg_p)
+                        obj_line_color[x]
+                    else
+                        bg_col;
+                    bgr555ToRgba(c, &rgba);
+                    writePixel((y * FB_W + x) * 4, rgba, &changed);
+                }
+            }
+        },
+        else => {
+            // Modes 0, 1, 2: Tiled & Affine BG0..BG3 + OBJ
+            // Mode 0: BG0-3 regular; Mode 1: BG0-1 regular, BG2 affine; Mode 2: BG2-3 affine
+            const backdrop = le16(&pal_ram, 0);
+
             var bg_cnt: [4]u16 = undefined;
             var bg_hofs: [4]u32 = undefined;
             var bg_vofs: [4]u32 = undefined;
@@ -1600,6 +1825,20 @@ fn renderFrame() void {
                 bg_vofs[b] = le16(&io_regs, IO_BG0HOFS + b * 4 + 2) & 0x1FF;
             }
 
+            const pa2: i32 = @as(i16, @bitCast(le16(&io_regs, IO_BG2PA + 0)));
+            const pb2: i32 = @as(i16, @bitCast(le16(&io_regs, IO_BG2PA + 2)));
+            const pc2: i32 = @as(i16, @bitCast(le16(&io_regs, IO_BG2PA + 4)));
+            const pd2: i32 = @as(i16, @bitCast(le16(&io_regs, IO_BG2PA + 6)));
+            const pa3: i32 = @as(i16, @bitCast(le16(&io_regs, IO_BG3PA + 0)));
+            const pb3: i32 = @as(i16, @bitCast(le16(&io_regs, IO_BG3PA + 2)));
+            const pc3: i32 = @as(i16, @bitCast(le16(&io_regs, IO_BG3PA + 4)));
+            const pd3: i32 = @as(i16, @bitCast(le16(&io_regs, IO_BG3PA + 6)));
+
+            var rx2: i32 = bg2x_int;
+            var ry2: i32 = bg2y_int;
+            var rx3: i32 = bg3x_int;
+            var ry3: i32 = bg3y_int;
+
             var y: usize = 0;
             while (y < FB_H) : (y += 1) {
                 @memset(&bg_prio_buf, 4);
@@ -1607,61 +1846,37 @@ fn renderFrame() void {
 
                 var prio_level: i32 = 3;
                 while (prio_level >= 0) : (prio_level -= 1) {
+                    const p_u8: u8 = @intCast(prio_level);
                     var bi: i32 = 3;
                     while (bi >= 0) : (bi -= 1) {
                         const bidx: usize = @intCast(bi);
                         if ((dispcnt & (@as(u16, 1) << @intCast(8 + bidx))) == 0) continue;
                         if (@as(i32, bg_cnt[bidx] & 3) != prio_level) continue;
 
-                        const char_base: usize = @as(usize, (bg_cnt[bidx] >> 2) & 3) * 0x4000;
-                        const is_8bpp = (bg_cnt[bidx] & 0x0080) != 0;
-                        const screen_base: usize = @as(usize, (bg_cnt[bidx] >> 8) & 0x1F) * 0x0800;
-                        const screen_size = (bg_cnt[bidx] >> 14) & 3;
-                        const map_w: usize = if ((screen_size & 1) != 0) 512 else 256;
-                        const map_h: usize = if ((screen_size & 2) != 0) 512 else 256;
-
-                        const wy = (y + bg_vofs[bidx]) % map_h;
-                        const ty = wy / 8;
-                        const py = wy % 8;
-
-                        var x: usize = 0;
-                        while (x < FB_W) : (x += 1) {
-                            const wx = (x + bg_hofs[bidx]) % map_w;
-                            const tx = wx / 8;
-                            const px = wx % 8;
-
-                            var sblock: usize = 0;
-                            if (tx >= 32) sblock += 1;
-                            if (ty >= 32) sblock += if (screen_size == 3) @as(usize, 2) else @as(usize, 1);
-
-                            const entry_off = screen_base + sblock * 0x800 + ((ty & 31) * 32 + (tx & 31)) * 2;
-                            if (entry_off + 1 >= VRAM_LEN) continue;
-                            const entry = le16(&vram, entry_off);
-                            const tile_num: usize = entry & 0x03FF;
-                            const hflip = (entry & 0x0400) != 0;
-                            const vflip = (entry & 0x0800) != 0;
-                            const pal_bank: usize = (entry >> 12) & 0x0F;
-
-                            const fpx = if (hflip) (7 - px) else px;
-                            const fpy = if (vflip) (7 - py) else py;
-
-                            const cidx: usize = if (is_8bpp) blk: {
-                                const off = char_base + tile_num * 64 + fpy * 8 + fpx;
-                                if (off >= VRAM_LEN) break :blk 0;
-                                break :blk vram[off];
-                            } else blk: {
-                                const off = char_base + tile_num * 32 + fpy * 4 + fpx / 2;
-                                if (off >= VRAM_LEN) break :blk 0;
-                                const bv = vram[off];
-                                const n: usize = if ((fpx & 1) == 0) (bv & 0x0F) else (bv >> 4);
-                                break :blk if (n == 0) 0 else pal_bank * 16 + n;
-                            };
-                            if (cidx == 0) continue;
-                            row_col[x] = le16(&pal_ram, cidx * 2);
-                            bg_prio_buf[x] = @intCast(prio_level);
+                        if (mode == 1) {
+                            if (bidx == 3) continue;
+                            if (bidx == 2) {
+                                renderAffineBgLine(bg_cnt[2], rx2, ry2, pa2, pc2, p_u8, &row_col);
+                            } else {
+                                renderRegularBgLine(y, bidx, bg_cnt[bidx], bg_hofs[bidx], bg_vofs[bidx], p_u8, &row_col);
+                            }
+                        } else if (mode == 2) {
+                            if (bidx < 2) continue;
+                            if (bidx == 2) {
+                                renderAffineBgLine(bg_cnt[2], rx2, ry2, pa2, pc2, p_u8, &row_col);
+                            } else {
+                                renderAffineBgLine(bg_cnt[3], rx3, ry3, pa3, pc3, p_u8, &row_col);
+                            }
+                        } else {
+                            renderRegularBgLine(y, bidx, bg_cnt[bidx], bg_hofs[bidx], bg_vofs[bidx], p_u8, &row_col);
                         }
                     }
                 }
+
+                rx2 +%= pb2;
+                ry2 +%= pd2;
+                rx3 +%= pb3;
+                ry3 +%= pd3;
 
                 renderObjLine(y, dispcnt);
                 var x: usize = 0;
@@ -1717,6 +1932,7 @@ fn advanceCycles(cyc: u32) void {
             rendered_this_frame = true;
         } else if (vcount == 0) {
             stat &= ~@as(u16, 0x0001);
+            reloadAffineRefs();
         }
         // V-Count match
         const lyc = (stat >> 8) & 0xFF;
@@ -2941,6 +3157,10 @@ fn saveStateInternal() u32 {
         putLe32(&state_buf, 244 + bi * 4, fiq_r8_12[bi]);
         putLe32(&state_buf, 264 + bi * 4, usr_r8_12[bi]);
     }
+    putLe32(&state_buf, 284, @bitCast(bg2x_int));
+    putLe32(&state_buf, 288, @bitCast(bg2y_int));
+    putLe32(&state_buf, 292, @bitCast(bg3x_int));
+    putLe32(&state_buf, 296, @bitCast(bg3y_int));
 
     var off: usize = STATE_HEADER_LEN;
     @memcpy(state_buf[off .. off + EWRAM_LEN], &ewram);
@@ -3036,8 +3256,16 @@ export fn gba_reset() void {
     regs[14] = 0;
     regs[15] = ROM_BASE;
 
-    // Post-boot IO defaults: DISPCNT forced blank (0x0080), KEYINPUT active-low all released (0x03FF).
+    // Post-boot IO defaults: DISPCNT forced blank (0x0080), identity affine matrices, KEYINPUT active-low (0x03FF).
     putLe16(&io_regs, IO_DISPCNT, 0x0080);
+    putLe16(&io_regs, IO_BG2PA, 0x0100);
+    putLe16(&io_regs, IO_BG2PA + 6, 0x0100);
+    putLe16(&io_regs, IO_BG3PA, 0x0100);
+    putLe16(&io_regs, IO_BG3PA + 6, 0x0100);
+    bg2x_int = 0;
+    bg2y_int = 0;
+    bg3x_int = 0;
+    bg3y_int = 0;
     key_state_active_low = 0x03FF;
     putLe16(&io_regs, IO_KEYINPUT, 0x03FF);
 
@@ -3326,6 +3554,10 @@ export fn gba_load_state(len: u32) i32 {
         fiq_r8_12[bi] = le32(&state_buf, 244 + bi * 4);
         usr_r8_12[bi] = le32(&state_buf, 264 + bi * 4);
     }
+    bg2x_int = @bitCast(le32(&state_buf, 284));
+    bg2y_int = @bitCast(le32(&state_buf, 288));
+    bg3x_int = @bitCast(le32(&state_buf, 292));
+    bg3y_int = @bitCast(le32(&state_buf, 296));
 
     var off: usize = STATE_HEADER_LEN;
     @memcpy(&ewram, state_buf[off .. off + EWRAM_LEN]);

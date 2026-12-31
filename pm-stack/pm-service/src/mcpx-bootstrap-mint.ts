@@ -3,6 +3,7 @@ import {
   isTenantScope,
   isWildcardTenantScope,
 } from "../../../pkgs/hosted-primitives/src/authz.ts";
+import { authorizePmRoute } from "./authz-gate.ts";
 import type { ResolvedPrincipal } from "./front-door.ts";
 import { loadBody, mutationAllowed, response } from "./mcpx-client-admin.ts";
 import type { McpxClientRegistry } from "./mcpx-client-registry.ts";
@@ -126,7 +127,13 @@ export async function handleMcpxBootstrapMint(
   mcpx?: McpxBootstrapBinding,
 ): Promise<Response> {
   const url = new URL(req.url);
-  if (url.origin !== expectedOrigin || !registry.canManage(principal)) return response({ error: "forbidden" }, 403);
+  if (
+    url.origin !== expectedOrigin ||
+    !authorizePmRoute(principal, "pm:mcpx:admin", principal.bindingId).allowed ||
+    !registry.canManage(principal)
+  ) {
+    return response({ error: "forbidden" }, 403);
+  }
   if (req.method !== "POST") return response({ error: "method_not_allowed" }, 405);
   if (url.search || !mutationAllowed(req, expectedOrigin)) {
     return response({ error: "invalid_origin_or_media_type" }, 403);
