@@ -94,6 +94,24 @@ import {
 } from "./mcpx-client-configuration.ts";
 import { MCPX_CLIENT_PAGE, renderMcpxClientPage } from "./mcpx-client-ui.ts";
 import { authenticateCloudflareAccess, type CloudflareAccessEnvironment } from "./cloudflare-access.ts";
+import {
+  EnrollLinksStore,
+  handleEnrollLinksAdmin,
+  isEnrollLinksAdminPath,
+  matchPublicEnrollLinkPath,
+  renderMultiArchInstallerScript,
+} from "./enroll-links.ts";
+import {
+  ENROLL_DEVICE_API_PATH,
+  handleEnrollDeviceAdmin,
+  handleHostsPoolsAdmin,
+  isHostsOrPoolsAdminPath,
+  type McpxDeviceRpcBinding,
+} from "./hosts-admin.ts";
+import { HOSTS_PAGE, renderHostsPage } from "./hosts-ui.ts";
+import { POOLS_PAGE, renderPoolsPage } from "./pools-ui.ts";
+import { ENROLL_PAGE, renderEnrollPage } from "./enroll-ui.ts";
+import { cspHeaders, generatePageNonce, renderSimpleQrMatrixSvg } from "./qr-svg.ts";
 
 export { BoardDO };
 
@@ -364,7 +382,13 @@ export async function handlePmServiceFetch(
   };
   if (
     path === MCPX_CLIENT_PAGE ||
+    path === HOSTS_PAGE ||
+    path === POOLS_PAGE ||
+    path === ENROLL_PAGE ||
     isMcpxClientAdminPath(path) ||
+    isEnrollLinksAdminPath(path) ||
+    isHostsOrPoolsAdminPath(path) ||
+    path === ENROLL_DEVICE_API_PATH ||
     path === MCPX_BOOTSTRAP_MINT_PATH ||
     path === MCPX_OIDC_GRANTS_PATH
   ) {
@@ -380,6 +404,27 @@ export async function handlePmServiceFetch(
         }),
       );
     }
+    if (path === HOSTS_PAGE) {
+      return withSessionCookie(renderHostsPage(req, principal, registry, PM_MCPX_ORIGIN));
+    }
+    if (path === POOLS_PAGE) {
+      return withSessionCookie(renderPoolsPage(req, principal, registry, PM_MCPX_ORIGIN));
+    }
+    if (path === ENROLL_PAGE) {
+      return withSessionCookie(renderEnrollPage(req, principal, registry, PM_MCPX_ORIGIN));
+    }
+    if (isHostsOrPoolsAdminPath(path)) {
+      return withSessionCookie(await handleHostsPoolsAdmin(req, principal, registry, PM_MCPX_ORIGIN, env));
+    }
+    if (isEnrollLinksAdminPath(path)) {
+      if (!env.PM_AUTH_DB) return withSessionCookie(json({ error: "enroll_links_unavailable" }, 503));
+      return withSessionCookie(await handleEnrollLinksAdmin(req, principal, registry, env.PM_AUTH_DB, PM_MCPX_ORIGIN));
+    }
+    if (path === ENROLL_DEVICE_API_PATH) {
+      return withSessionCookie(
+        await handleEnrollDeviceAdmin(req, principal, registry, PM_MCPX_ORIGIN, env.MCPX as McpxDeviceRpcBinding | undefined),
+      );
+    }
     return withSessionCookie(
       path === MCPX_CLIENT_PAGE
         ? renderMcpxClientPage(req, principal, registry, PM_MCPX_ORIGIN)
@@ -389,6 +434,15 @@ export async function handlePmServiceFetch(
             ? await handleMcpxOidcAdmin(req, principal, registry, PM_MCPX_ORIGIN, env)
             : await handleMcpxClientAdmin(req, principal, registry, PM_MCPX_ORIGIN),
     );
+  }
+  const publicEnrollMatch = matchPublicEnrollLinkPath(path);
+  if (publicEnrollMatch && env.PM_AUTH_DB) {
+    const store = new EnrollLinksStore(env.PM_AUTH_DB);
+    const link = await store.getBySlug(publicEnrollMatch.slug);
+    if (!link) return withSessionCookie(json({ error: "not_found" }, 404));
+    const nonce = generatePageNonce();
+    const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Enroll ${link.slug}</title><style nonce="${nonce}">body{font:1rem system-ui,sans-serif;max-width:42rem;margin:2rem auto;padding:0 1rem}pre{background:#8882;padding:.75rem;border-radius:.5rem;overflow:auto}</style><body><h1>Enroll: ${link.label.replace(/[<>&]/g, "")}</h1><p>Kind: <strong>${link.kind}</strong> · Slug: <code>${link.slug}</code></p><p>Run this command on your machine:</p><pre>${link.curlCommand}</pre>${renderSimpleQrMatrixSvg(link.browserUrl)}<p><a href="/settings/enroll">Manage enrollment links</a></p></body></html>`;
+    return withSessionCookie(new Response(html, { status: 200, headers: cspHeaders(nonce) }));
   }
   const uiPage = createAgentCredentialsUiHandler()(req);
   if (uiPage) return withSessionCookie(uiPage);

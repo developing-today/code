@@ -200,9 +200,19 @@ runs:
             if not subject_paths:
                 print(f"::error::No files matched subject-path: {raw_spec}", file=sys.stderr)
                 sys.exit(1)
+            from collections import Counter
+            import hashlib, re
+            basename_counts = Counter(Path(s).name for s in subject_paths)
             for s in subject_paths:
                 p = Path(s)
-                sbom_path = out_dir / f"{p.name}.{ext}"
+                if basename_counts[p.name] == 1:
+                    sbom_name = f"{p.name}.{ext}"
+                else:
+                    rel = s.replace("\\", "/").lstrip("./")
+                    sanitized = re.sub(r"[^A-Za-z0-9._-]+", "_", rel)
+                    digest8 = hashlib.sha256(rel.encode("utf-8")).hexdigest()[:8]
+                    sbom_name = f"{sanitized}__{digest8}.{ext}"
+                sbom_path = out_dir / sbom_name
                 target = source_override or f"file:{s}"
                 subprocess.run(["syft", target, "-o", f"{fmt}={sbom_path}"], check=True)
                 generated.append(sbom_path)

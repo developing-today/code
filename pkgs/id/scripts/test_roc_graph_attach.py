@@ -96,6 +96,28 @@ class RocGraphAttachTests(unittest.TestCase):
                 tool.main(bad)
             self.assertEqual(ctx.exception.code, 2)
 
+    def test_source_date_epoch_determinism(self):
+        # Oracle: SOURCE_DATE_EPOCH produces deterministic UTC ISO timestamp and byte-identical outputs.
+        import os
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            apps_dir = root / "apps"
+            app = apps_dir / "alpha"
+            app.mkdir(parents=True)
+            (app / "app.toml").write_text('[app]\nid = "alpha"\nversion = "1.0.0"\n', encoding="utf-8")
+            ops1, cat1 = root / "ops1.json", root / "cat1.json"
+            ops2, cat2 = root / "ops2.json", root / "cat2.json"
+            with mock.patch.dict(os.environ, {"SOURCE_DATE_EPOCH": "1700000000"}):
+                with redirect_stdout(StringIO()):
+                    self.assertEqual(tool.main(["--apps-dir", str(apps_dir), "--out-ops", str(ops1), "--out-catalog", str(cat1), "--compiler-pin", "0.0.1-test"]), 0)
+                    self.assertEqual(tool.main(["--apps-dir", str(apps_dir), "--out-ops", str(ops2), "--out-catalog", str(cat2), "--compiler-pin", "0.0.1-test"]), 0)
+            self.assertEqual(ops1.read_bytes(), ops2.read_bytes())
+            self.assertEqual(cat1.read_bytes(), cat2.read_bytes())
+            cat = json.loads(cat1.read_text(encoding="utf-8"))
+            self.assertEqual(cat["apps"]["alpha"]["record"]["at"], "2023-11-14T22:13:20Z")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -969,6 +969,11 @@ export async function startLaunchpadServer(t, opts = {}) {
       }
 
       // Virtualized build-time store/player/showcase assets (zero baseline 404 console noise).
+      if (pathname === "/private/mail-panel.js") {
+        res.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+        res.end("/* virtualized mail-panel.js */\n");
+        return;
+      }
       if (pathname === "/try/store/runtime.mjs") {
         res.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
         res.end(LAUNCHPAD_RUNTIME_STUB);

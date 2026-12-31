@@ -1129,6 +1129,21 @@ export function createZmachineAdapter(arg = ZMACHINE_SYSTEM_DESCRIPTOR) {
       if (!memView) return new Uint8Array(0);
       return memView.slice(start, end);
     },
+    writeMemory(offset, byte) {
+      if (!loaded || !core) return false;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      const totalSize = core.exports.zmachine_get_mem_len() >>> 0;
+      if (offset < 0 || offset >= totalSize) return false;
+      try {
+        const memPtr = core.exports.zmachine_get_mem_ptr() >>> 0;
+        const view = sliceWasmBytes(core, memPtr + offset, 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
+    },
     getVramSnapshot() {
       if (loaded && core) {
         syncFramebufferFromCore();

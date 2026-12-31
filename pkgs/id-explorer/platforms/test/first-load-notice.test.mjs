@@ -475,3 +475,140 @@ test("showSuperFirstLoadNotice gamepad polling is edge-triggered: button held on
   assert.equal(doneCount, 1);
   assert.equal(win.pendingRafCount(), 0);
 });
+
+test("showSuperFirstLoadNotice and showWebNoticeToast render clickable licenseUrl links (explicit, commit-pinned default, SPDX default) and reject unsafe URLs (oracle: Round 7 G2A)", () => {
+  const sha = "e".repeat(40);
+  const dtSourceUrl = `https://github.com/developing-today/code/tree/${sha}/pkgs/id/apps/chess`;
+  const externalSourceUrl = `https://github.com/JohnEarnest/chip8Archive/tree/${sha}`;
+  const explicitLicenseUrl = "https://opensource.org/licenses/MIT";
+
+  // 1. Explicit licenseUrl in both Super splash and web toast
+  {
+    const { doc, win, container } = makeMockDom();
+    const handle = showSuperFirstLoadNotice({
+      container,
+      document: doc,
+      window: win,
+      storage: makeMemoryStorage(),
+      title: "Chess",
+      license: "MIT",
+      licenseUrl: explicitLicenseUrl,
+      sourceUrl: dtSourceUrl,
+      autoDismissMs: 60000,
+    });
+    const licLink = findAll(handle.element, (n) => n.getAttribute?.("data-notice-link") === "license")[0];
+    assert.ok(licLink, "expected <a data-notice-link='license'> in Super splash");
+    assert.equal(licLink.tagName, "A");
+    assert.equal(licLink.getAttribute("href"), explicitLicenseUrl);
+    assert.equal(licLink.getAttribute("target"), "_blank");
+    assert.equal(licLink.getAttribute("rel"), "noopener noreferrer");
+    assert.equal(licLink.textContent, "MIT");
+
+    // Clicking the license link itself should not prematurely dismiss the overlay
+    win.dispatch("pointerdown", { type: "pointerdown", target: licLink });
+    assert.equal(handle.dismissed, false);
+
+    // Pressing any key still dismisses immediately
+    win.dispatch("keydown", { type: "keydown", target: licLink });
+    assert.equal(handle.dismissed, true);
+  }
+
+  {
+    const { doc, container } = makeMockDom();
+    const handle = showWebNoticeToast({
+      container,
+      document: doc,
+      storage: makeMemoryStorage(),
+      title: "Chess",
+      license: "MIT",
+      licenseUrl: explicitLicenseUrl,
+      sourceUrl: dtSourceUrl,
+      autoDismissMs: 60000,
+    });
+    const licLink = findAll(handle.element, (n) => n.getAttribute?.("data-notice-link") === "license")[0];
+    assert.ok(licLink, "expected <a data-notice-link='license'> in web toast");
+    assert.equal(licLink.getAttribute("href"), explicitLicenseUrl);
+    const creditsBtn = findAll(handle.element, (n) => n.getAttribute?.("data-action") === "open-notices")[0];
+    assert.ok(creditsBtn, "Credits & Licenses button must remain present");
+    handle.dismiss();
+  }
+
+  // 2. Derived commit-pinned license URL when sourceUrl is developing-today/code
+  {
+    const { doc, win, container } = makeMockDom();
+    const handle = showSuperFirstLoadNotice({
+      container,
+      document: doc,
+      window: win,
+      storage: makeMemoryStorage(),
+      title: "Chess",
+      license: "MIT OR Apache-2.0",
+      sourceUrl: dtSourceUrl,
+      autoDismissMs: 60000,
+    });
+    const licLink = findAll(handle.element, (n) => n.getAttribute?.("data-notice-link") === "license")[0];
+    assert.ok(licLink);
+    assert.equal(
+      licLink.getAttribute("href"),
+      `https://github.com/developing-today/code/blob/${sha}/LICENSE-MIT`,
+    );
+    handle.dismiss();
+  }
+
+  // 3. Derived SPDX URL when sourceUrl is external or absent
+  {
+    const { doc, container } = makeMockDom();
+    const handle = showWebNoticeToast({
+      container,
+      document: doc,
+      storage: makeMemoryStorage(),
+      title: "Octojam",
+      license: "CC0-1.0",
+      sourceUrl: externalSourceUrl,
+      autoDismissMs: 60000,
+    });
+    const licLink = findAll(handle.element, (n) => n.getAttribute?.("data-notice-link") === "license")[0];
+    assert.ok(licLink);
+    assert.equal(licLink.getAttribute("href"), "https://spdx.org/licenses/CC0-1.0.html");
+    handle.dismiss();
+  }
+
+  // 4. Reject javascript: and data: in licenseUrl (no license anchor rendered)
+  for (const badUrl of ["javascript:alert(1)", "data:text/html,<script>alert(1)</script>"]) {
+    const domSuper = makeMockDom();
+    const hSuper = showSuperFirstLoadNotice({
+      container: domSuper.container,
+      document: domSuper.doc,
+      window: domSuper.win,
+      storage: makeMemoryStorage(),
+      title: "Bad License URL",
+      license: "MIT",
+      licenseUrl: badUrl,
+      autoDismissMs: 60000,
+    });
+    assert.equal(
+      findAll(hSuper.element, (n) => n.getAttribute?.("data-notice-link") === "license").length,
+      0,
+      `Super splash must reject ${badUrl}`,
+    );
+    hSuper.dismiss();
+
+    const domToast = makeMockDom();
+    const hToast = showWebNoticeToast({
+      container: domToast.container,
+      document: domToast.doc,
+      storage: makeMemoryStorage(),
+      title: "Bad License URL",
+      license: "MIT",
+      licenseUrl: badUrl,
+      autoDismissMs: 60000,
+    });
+    assert.equal(
+      findAll(hToast.element, (n) => n.getAttribute?.("data-notice-link") === "license").length,
+      0,
+      `Web toast must reject ${badUrl}`,
+    );
+    hToast.dismiss();
+  }
+});
+

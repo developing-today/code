@@ -39,6 +39,12 @@ export function commandPad(id) {
       keys:[["step","Step"],["frame","Run 4"],["sample","Load example"],...[..."123c456d789ea0bf"].map(k=>[k,k.toUpperCase()])],
       hint:"Run 4 moves the sample square. Step runs one instruction. A keypad tap holds that key for one instruction. Paste ROM hex below to load a program.",
     };
+    case "signal-circuit": return {
+      keys:[["up","Up"],["left","Left"],["down","Down"],["right","Right"],
+        ["wire","Wire"],["not","NOT"],["and","AND"],["or","OR"],["xor","XOR"],
+        ["rot","Rotate"],["del","Delete"],["run","Run"]],
+      hint:"Move with arrows or WASD. Place a wire or gate, then Run to check the truth table.",
+    };
     case "bubble-keep": return {
       // Explicit tokens for the guest's legend, never arbitrary painted text.
       keys:[["left","Left"],["right","Right"],["jump","Jump"],["bubble","Bubble"],
@@ -307,6 +313,10 @@ export function commands(id, token, records) {
     if (key === "wait" || key === "w") return ["wait"];
     if (key === "reset" || key === "r") return ["reset"];
     return [];
+  }
+  if (id === "signal-circuit") {
+    const direction = directions.find(([letter, arrow]) => key === letter || key === arrow);
+    return [direction ? direction[1].slice("arrow".length) : token];
   }
   if (id === "bubble-keep") {
     // Keyboard and controller arrows go through the same guest actions.
