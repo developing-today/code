@@ -64,3 +64,8 @@ RFC 9801 defines new SRv6 headend and endpoint behaviors for Layer 1 bit-stream 
 - Verify default `1024`-byte payload and `64`-byte minimum floor with symmetric VPWS configuration.
 - Confirm RTP timestamp clock selection switches cleanly from `125 MHz` (`<= 200 Gbps`) to `250 MHz` (`> 200 Gbps`).
 - Verify `BIT-EMU` (`147`) and `End.DX1` (`158-160`) code points match IANA assignments.
+
+## 6. Related Living Specifications
+
+- [`fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) — Surface 7 Cloudflare Worker cron triggers statically audited at `82fc60566434` (17/17 entries matched; `compiled_by_producer: false`).
+- [`patch-series-exchange.md`](../../patch-series-exchange.md) — Flat `r3` producer exchange contract.
