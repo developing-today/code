@@ -85,7 +85,7 @@ on:
       - "!pkgs/id-explorer/player/**/*.test.mjs"
       - "!pkgs/id-explorer/super/**/*.test.mjs"
       - "!pkgs/id-explorer/test/**/*.test.mjs"
-      - "!**/*.md"
+      # Keep Markdown elsewhere, including staged services, community and ROM fixtures.
 
 # Keep the active build and only the latest pending main push. Each build
 # compiles the full catalog, so a newer main already includes earlier fixes.
