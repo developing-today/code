@@ -15,7 +15,7 @@ Display rules shared by `tag list` and `tag search`:
 - A non-UTF-8 value is displayed as `<binary N bytes>` by default, where `N` is the byte count.
 - `--hex` displays a non-UTF-8 value as hex (`0x...`) instead.
 - `--binary` displays a non-UTF-8 value as lossy text instead.
-- Values are truncated at 256 bytes by default; `--no-truncate` disables the truncation.
+- Values are truncated at 256 bytes (`TAG_DISPLAY_MAX_BYTES` in [`crates/id-store/src/tags.rs`](../../crates/id-store/src/tags.rs), formatted via `TagDisplayOptions` in [`crates/id-cli/src/commands/tag.rs`](../../crates/id-cli/src/commands/tag.rs)) by default; `--no-truncate` disables the truncation.
 
 ## `tag set`
 
@@ -188,3 +188,10 @@ Failure shapes: running `tag search` with no query term is a clap error (exit 2)
 ## Exit behaviour for this chapter
 
 All commands in this chapter follow the process-wide rules in [The id command line](cli.md): success exits 0, a handler error prints `Error: <message>` on stderr and exits 1, and a clap parse error (missing required argument, conflicting value sources) exits 2.
+## Canonical living specifications and CI
+
+- **Tag CLI & store sources:** [`cli/tag.rs`](../../crates/id-cli/src/cli/tag.rs) (`TagCommand`), [`cli/mod.rs`](../../crates/id-cli/src/cli/mod.rs) (`Command::Tag` aliases `["label", "link"]`, `Command::MigrateTags`), [`commands/tag.rs`](../../crates/id-cli/src/commands/tag.rs) (`TagDisplayOptions`, `hex_decode`, `MetaClient::open`), and [`id-store/src/tags.rs`](../../crates/id-store/src/tags.rs) (`TAG_DISPLAY_MAX_BYTES = 256`).
+- **Wants and capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) specifies guest capability `wants` declarations and provider side-contracts for metadata/tag access.
+- **Host ABI:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary for worlds reading or attaching file metadata.
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC, plus `workflow_dispatch`) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `17 7 * * *` UTC, plus `workflow_dispatch`).
+- **Patch-series exchange:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs how doc and code patch series are produced, audited, and exchanged.
