@@ -32,3 +32,17 @@ expect {
         and hint.label == "Grace Hopper"
         and hint.detail == "A ship in port is safe."
 }
+
+expect {
+    q = QotdApi.quote_for_date("2026-12-31")
+    rec = QotdApi.to_graph_record(q)
+    QotdApi.parse_quote_ref(q.uri) == Ok("2026-12-31")
+        and QotdApi.parse_quote_ref("qotd:2026-12-31") == Ok("2026-12-31")
+        and QotdApi.parse_quote_ref("invalid") == Err(InvalidQuoteRef)
+        and List.len(QotdApi.default_quotes) == 10
+        and QotdApi.quote_for_date_from([], "2026-12-31", 0).author == q.author
+        and Str.contains(rec, "id.qotd/v1:daily:2026-12-31\ttype\t\"daily\"")
+        and Str.contains(rec, "\tauthor\t")
+        and Str.contains(rec, "\ttransclude\t")
+}
+

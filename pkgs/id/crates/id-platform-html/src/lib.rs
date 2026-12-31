@@ -251,9 +251,11 @@ impl HtmlPlatformState {
     }
 }
 
-/// Build an Axum [`Router`] serving registered apps natively at `/native/{app}`,
-/// allowlisted `roc-web-wasm` embed assets at `/static/roc-web-wasm/{file}`,
-/// and an index page at `/`.
+/// Build an Axum [`Router`] serving registered apps natively.
+///
+/// Exposes `/native/{app}`, allowlisted `roc-web-wasm` embed assets at
+/// `/static/roc-web-wasm/{file}`, the semantic table enhancer at
+/// `/try/tables/table-enhance.mjs`, and an index page at `/`.
 pub fn html_platform_router(state: HtmlPlatformState) -> Router {
     Router::new()
         .route("/", get(index_handler))
@@ -261,6 +263,10 @@ pub fn html_platform_router(state: HtmlPlatformState) -> Router {
         .route(
             "/static/roc-web-wasm/{file}",
             get(static_roc_web_wasm_handler),
+        )
+        .route(
+            "/try/tables/table-enhance.mjs",
+            get(static_table_enhance_handler),
         )
         .with_state(state)
 }
@@ -289,7 +295,7 @@ async fn index_handler(State(state): State<HtmlPlatformState>) -> Html<String> {
         })
         .collect();
     let doc = SemanticDoc {
-        title: "roc-html Apps".to_owned(),
+        title: "Native HTML Apps".to_owned(),
         root: SemanticDocNode::Element {
             kind: "page".to_owned(),
             attrs: BTreeMap::from([("title".to_owned(), "Native HTML Apps".to_owned())]),
@@ -403,6 +409,26 @@ async fn static_roc_web_wasm_handler(Path(file): Path<String>) -> Response {
             (header::CACHE_CONTROL, "no-cache"),
         ],
         body,
+    )
+        .into_response()
+}
+
+/// Serve the repo-published semantic table enhancement module embedded at
+/// compile time for pages containing `data-table-caps`.
+async fn static_table_enhance_handler() -> Response {
+    const TABLE_ENHANCE_MJS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../id-explorer/tables/table-enhance.mjs"
+    ));
+
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        TABLE_ENHANCE_MJS,
     )
         .into_response()
 }
@@ -783,5 +809,104 @@ mod tests {
             1,
             "{caps_html}"
         );
+    }
+
+    #[tokio::test]
+    async fn serves_table_enhance_script_clean_title_and_semantic_table_structure() {
+        struct TableDriver;
+
+        impl HtmlAppDriver for TableDriver {
+            fn view(&self) -> String {
+                r#"{"kind":"semantic","version":2,"title":"Leaderboard","root":{"kind":"page","children":[{"kind":"table","attrs":{"title":"Scores","sortable":true,"resizable":true,"default-sort":"Score:desc"},"children":[{"kind":"row","children":[{"kind":"cell","attrs":{"kind":"header"},"text":"Player"},{"kind":"cell","attrs":{"kind":"header"},"text":"Score"}]},{"kind":"row","children":[{"kind":"cell","text":"Ada"},{"kind":"cell","text":"10"}]},{"kind":"row","children":[{"kind":"cell","text":"Grace"},{"kind":"cell","text":"42"}]}]}]},"actions":[]}"#
+                    .to_owned()
+            }
+
+            fn handle_input(&self, _input: &str) -> String {
+                self.view()
+            }
+        }
+
+        let state = HtmlPlatformState::new();
+        state.register("scores", Arc::new(TableDriver));
+        let app = html_platform_router(state);
+
+        // 1. Index uses clean "Native HTML Apps" title (no "roc-html" user-facing title).
+        let index_resp = app
+            .clone()
+            .oneshot(Request::get("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(index_resp.status(), StatusCode::OK);
+        let index_body = String::from_utf8(
+            to_bytes(index_resp.into_body(), 1024 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(
+            index_body.contains("<title>Native HTML Apps</title>"),
+            "{index_body}"
+        );
+        assert!(!index_body.contains("roc-html Apps"), "{index_body}");
+
+        // 2. GET /try/tables/table-enhance.mjs returns 200 OK with JS headers & module source.
+        let js_resp = app
+            .clone()
+            .oneshot(
+                Request::get("/try/tables/table-enhance.mjs")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(js_resp.status(), StatusCode::OK);
+        assert_eq!(
+            js_resp
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("text/javascript; charset=utf-8")
+        );
+        assert_eq!(
+            js_resp
+                .headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+        let js_body = String::from_utf8(
+            to_bytes(js_resp.into_body(), 1024 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(js_body.contains("export function enhanceTable"), "{js_body}");
+
+        // 3. Semantic table renders <thead>, <tbody>, data-table-caps, default sort, and script tag.
+        let page_resp = app
+            .oneshot(Request::get("/native/scores").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(page_resp.status(), StatusCode::OK);
+        let html = String::from_utf8(
+            to_bytes(page_resp.into_body(), 1024 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(html.contains("data-table-caps=\"sortable resizable\""), "{html}");
+        assert!(html.contains("data-default-sort=\"Score:desc\""), "{html}");
+        assert!(
+            html.contains("<thead><tr><th scope=\"col\">Player</th><th scope=\"col\">Score</th></tr></thead>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<tbody><tr><td>Grace</td><td>42</td></tr><tr><td>Ada</td><td>10</td></tr></tbody>"),
+            "{html}"
+        );
+        assert!(html.contains(TABLE_ENHANCE_SCRIPT_TAG), "{html}");
     }
 }

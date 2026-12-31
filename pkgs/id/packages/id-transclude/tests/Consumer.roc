@@ -74,3 +74,68 @@ expect {
     }
     ok_res and cyc_res and depth_res
 }
+
+expect {
+    # Re-pinning an already-pinned embed ![[target|sha=old]] produces exactly one updated sha=new.
+    tpl = "Doc: ![[note:arch|sha=old]]"
+    refs = [
+        {
+            ref: "note:arch",
+            target_sha: "new",
+            args: [{ key: "sha", value: "old" }, { key: "date", value: "2026-12-31" }],
+            content: "Arch v2",
+        },
+    ]
+    live = Transclude.instantiate(tpl, "2026-12-31", "v1", refs)
+    pinned = Transclude.pin_snapshot(live)
+    re_live = Transclude.instantiate(pinned.source_body, "2027-01-01", "v1", [{ ref: "note:arch", target_sha: "newer", args: [{ key: "date", value: "2027-01-01" }], content: "Arch v3" }])
+    re_pinned = Transclude.pin_snapshot(re_live)
+    live.rendered_body == "Doc: Arch v2"
+        and pinned.source_body == "Doc: @ref(target=\"note:arch\", date=\"2026-12-31\", sha=\"new\")"
+        and !Str.contains(pinned.source_body, "sha=\"old\"")
+        and re_pinned.source_body == "Doc: @ref(target=\"note:arch\", date=\"2026-12-31\", sha=\"newer\")"
+        and !Str.contains(re_pinned.source_body, "sha=\"new\"")
+}
+
+expect {
+    # resolve_local_entries & resolve_for_body build real BLAKE3 ResolvedRefs from app records.
+    entries = [
+        { ref_id: "id.vault/v1:note:arch", content: "Core architecture", updated_date: "2026-12-31" },
+        { ref_id: "id.qotd/v1:daily:quote", content: "Simplicity is prerequisite for reliability.", updated_date: "2026-12-31" },
+        { ref_id: "id.vault/v1:note:unused", content: "Unreferenced note", updated_date: "2026-12-31" },
+    ]
+    all_resolved = Transclude.resolve_local_entries(entries)
+    tpl = "Top: @ref(target=\"id.qotd/v1:daily:quote\", date=\"2026-12-31\")\nRef: ![[id.vault/v1:note:arch]]"
+    scoped = Transclude.resolve_for_body(tpl, entries)
+    snap = Transclude.instantiate(tpl, "2026-12-31", "v1", scoped)
+    pinned = Transclude.pin_snapshot(snap)
+    List.len(all_resolved) == 3
+        and List.len(scoped) == 2
+        and Str.contains(snap.rendered_body, "Simplicity is prerequisite for reliability.")
+        and Str.contains(snap.rendered_body, "Core architecture")
+        and Str.contains(pinned.source_body, "sha=\"")
+}
+
+expect {
+    # Regression: multi-ref re-pinning and escaped-before-live directives across @ref and ![[...]].
+    multi_tpl = "A=@ref(target=\"qotd\", mode=\"short\", sha=\"old1\") B=@ref(target=\"qotd\", mode=\"full\", sha=\"old2\")"
+    ref_short = { ref: "qotd", target_sha: "sha_short_new", args: [{ key: "mode", value: "short" }], content: "SHORT" }
+    ref_full = { ref: "qotd", target_sha: "sha_full_new", args: [{ key: "mode", value: "full" }], content: "FULL" }
+    multi_snap = Transclude.instantiate(multi_tpl, "2026-12-31", "v1", [ref_short, ref_full])
+    multi_pin = Transclude.pin_snapshot(multi_snap)
+
+    live_ref = [{ ref: "quote:today", target_sha: "sha_live", args: [], content: "LIVE_QUOTE" }]
+    esc_at_snap = Transclude.instantiate("Example \\@ref(target=\"quote:today\") -> Live @ref(target=\"quote:today\")", "2026-12-31", "v1", live_ref)
+    esc_at_pin = Transclude.pin_snapshot(esc_at_snap)
+    esc_emb_snap = Transclude.instantiate("Example \\![[quote:today]] -> Live ![[quote:today]]", "2026-12-31", "v1", live_ref)
+    esc_emb_pin = Transclude.pin_snapshot(esc_emb_snap)
+
+    multi_snap.rendered_body == "A=SHORT B=FULL"
+        and multi_pin.source_body == "A=@ref(target=\"qotd\", mode=\"short\", sha=\"sha_short_new\") B=@ref(target=\"qotd\", mode=\"full\", sha=\"sha_full_new\")"
+        and esc_at_snap.rendered_body == "Example \\@ref(target=\"quote:today\") -> Live LIVE_QUOTE"
+        and esc_at_pin.source_body == "Example \\@ref(target=\"quote:today\") -> Live @ref(target=\"quote:today\", sha=\"sha_live\")"
+        and esc_emb_snap.rendered_body == "Example \\![[quote:today]] -> Live LIVE_QUOTE"
+        and esc_emb_pin.source_body == "Example \\![[quote:today]] -> Live @ref(target=\"quote:today\", sha=\"sha_live\")"
+}
+
+

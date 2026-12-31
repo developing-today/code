@@ -20,4 +20,4 @@ default_surface = "semantic"
 line_mode = true
 wasm_bundle = "web/issue-board-web.wasm"
 purity = "impure"
-permissions = ["issues", "graph", "graph.read", "layout.self", "hints.suggest", "graph.query", "activity.recent", "search.atlas"]
+permissions = ["issues", "graph.get", "graph.query", "layout.self", "hints.suggest", "activity.recent", "search.atlas"]

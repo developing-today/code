@@ -61,7 +61,7 @@ fn production_catalog_has_ninety_host_entries_and_platform_slice_at_28_through_4
         .iter()
         .filter(|e| e.kind == ProviderKind::PlatformModule)
         .count();
-    assert_eq!(runtime_count, 88);
+    assert_eq!(runtime_count, 90);
     assert_eq!(platform_count, 13);
 }
 

@@ -1,3 +1,4 @@
+import foundation.JsonString
 import foundation.Slug
 
 ## Commonly published internal/shared primitives for ID apps.
@@ -141,6 +142,14 @@ Primitives := {}.{
             bytes_to_str(List.sublist(bytes, { start, len: end - start }))
         }
     }
+
+    ## Quote text as an RFC 8259 JSON string literal via `id-foundation`.
+    json_quote : Str -> Str
+    json_quote = |text| JsonString.quote(text)
+
+    ## Format a single tab-delimited ID-graph triple line (`subject\tpredicate\tvalue_json`).
+    graph_triple : Str, Str, Str -> Str
+    graph_triple = |subject, predicate, obj_json| "${subject}\t${predicate}\t${obj_json}"
 }
 
 extract_refs_at : List(U8), U64, U64, List(Str) -> List(Str)
@@ -288,4 +297,9 @@ expect {
 expect {
     refs = Primitives.extract_refs("See [[issue:ID-1]] and ![[note:daily]] plus \\[[escaped]] and [[]]")
     refs == ["issue:ID-1", "note:daily"]
+}
+
+expect {
+    Primitives.json_quote("hello \"world\"") == "\"hello \\\"world\\\"\""
+        and Primitives.graph_triple("id.vault/v1:note:a", "type", Primitives.json_quote("note")) == "id.vault/v1:note:a\ttype\t\"note\""
 }

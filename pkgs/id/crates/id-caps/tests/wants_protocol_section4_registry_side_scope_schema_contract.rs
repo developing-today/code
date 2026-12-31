@@ -140,14 +140,14 @@ fn section_4_required_scope_partition_across_production_and_client_entries() -> 
     }
 
     let expected_chat_write = BTreeSet::from(["chat.say"]);
-    let expected_chat_read = BTreeSet::from(["chat.history"]);
+    let expected_chat_read = BTreeSet::from(["chat.history", "chat"]);
     check_eq(&chat_write, &expected_chat_write, "RequiredScope::Chat set")?;
     check_eq(
         &chat_read,
         &expected_chat_read,
         "RequiredScope::ChatRead set",
     )?;
-    check_eq(&join_count, &90, "production RequiredScope::Join count")?;
+    check_eq(&join_count, &100, "production RequiredScope::Join count")?;
 
     check_eq(
         &CLIENT_CATALOG_ENTRIES.len(),

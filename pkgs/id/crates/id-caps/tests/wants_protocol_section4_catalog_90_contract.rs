@@ -80,7 +80,7 @@ fn production_and_client_catalog_counts_and_kind_breakdown_match_section_4() -> 
         }
     }
 
-    check_eq(&requests, &76usize, "ProviderKind::Request count")?;
+    check_eq(&requests, &78usize, "ProviderKind::Request count")?;
     check_eq(&subscriptions, &11usize, "ProviderKind::Subscription count")?;
     check_eq(&events, &1usize, "ProviderKind::Event count")?;
     check_eq(
@@ -90,8 +90,8 @@ fn production_and_client_catalog_counts_and_kind_breakdown_match_section_4() -> 
     )?;
     check_eq(
         &(requests + subscriptions + events),
-        &88usize,
-        "runtime providers count (76 + 11 + 1)",
+        &90usize,
+        "runtime providers count (78 + 11 + 1)",
     )?;
 
     let client_names: Vec<&str> = CLIENT_CATALOG_ENTRIES.iter().map(|e| e.name).collect();

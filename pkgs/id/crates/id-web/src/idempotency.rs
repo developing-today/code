@@ -21,7 +21,7 @@
 //! - Keys are scoped: the same key on a different route is a
 //!   different request. The scope string is the caller's route
 //!   identity (method + path template is a sound choice).
-//! - A request fingerprint is the SHA-256 of the request body. A
+//! - A request fingerprint is the BLAKE3-256 of the request body. A
 //!   replay must match the fingerprint of the recorded request.
 //! - A key is *in progress* between [`IdempotencyStore::begin`] and
 //!   [`IdempotencyStore::complete`]; a concurrent duplicate of an
@@ -35,8 +35,6 @@
 //! case by case.
 
 use std::collections::{HashMap, VecDeque};
-
-use sha2::{Digest as _, Sha256};
 
 /// The longest key the draft permits (255 characters).
 pub const MAX_KEY_LENGTH: usize = 255;
@@ -267,9 +265,7 @@ impl IdempotencyStore {
     }
 
     fn fingerprint(request_body: &[u8]) -> [u8; 32] {
-        let mut hasher = Sha256::new();
-        hasher.update(request_body);
-        hasher.finalize().into()
+        *iroh_blobs::Hash::new(request_body).as_bytes()
     }
 
     /// Register the start of a request under `key` in `scope`, or

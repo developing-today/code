@@ -89,8 +89,8 @@ fn section_4_production_catalog_included_and_excluded_exact_counts() {
         }
     }
 
-    assert_eq!(runtime_included, 24);
-    assert_eq!(runtime_excluded, 53);
+    assert_eq!(runtime_included, 25);
+    assert_eq!(runtime_excluded, 65);
     assert_eq!(platform_included, 12);
     assert_eq!(platform_excluded, 1);
 

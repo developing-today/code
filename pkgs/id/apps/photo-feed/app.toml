@@ -20,4 +20,4 @@ default_surface = "semantic"
 line_mode = true
 wasm_bundle = "web/photo-feed-web.wasm"
 purity = "impure"
-permissions = ["media", "media.put"]
+permissions = ["media", "blob.put"]

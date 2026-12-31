@@ -66,7 +66,7 @@ fn section4_production_catalog_platform_module_slice_and_kind_partition() {
     assert_eq!(platform_count, 13);
     assert_eq!(
         request_count + subscription_names.len() + event_names.len(),
-        88
+        90
     );
     assert_eq!(
         subscription_names,

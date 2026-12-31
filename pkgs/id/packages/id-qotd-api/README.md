@@ -5,15 +5,16 @@ Public pure-Roc contract for `qotd` (Quote of the Day), enabling cross-app refer
 ## Exported module
 
 - `QotdApi`:
-  - Types: `QuoteRef`, `QuoteEntry`
-  - `daily_index`: deterministic daily selection via `Primitives.hash_seed`
-  - `to_uri`: canonical `id.qotd/v1:daily:<date_seed>` URI
-  - `make_ref`: typed `QuoteRef` constructor
+  - Types: `QuoteRef`, `QuoteEntry`, `QuoteItem`
+  - `default_quotes`, `daily_index`, `quote_for_date`, `quote_for_date_from`: deterministic daily quote selection via `Primitives.hash_seed`
+  - `to_uri`, `parse_quote_ref`, `make_ref`: canonical `id.qotd/v1:daily:<date_seed>` URI helpers
   - `to_transclude_ref`: emit live `@ref(target="id.qotd/v1:daily:quote", date="...")`
+  - `to_graph_record`: emit newline-delimited ID-graph triples for a quote entry
   - `to_hint`: build an `AutoHints.Hint` item
 
 ## Test
 
 ```sh
+roc test --no-cache pkgs/id/packages/id-qotd-api/package.roc
 roc test --no-cache pkgs/id/packages/id-qotd-api/tests/package.roc
 ```

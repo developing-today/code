@@ -51,7 +51,7 @@ fn production_catalog_partitions_77_runtime_and_13_platform_modules_at_exact_ind
         .count();
     let runtime_count = PRODUCTION_CATALOG_ENTRIES.len() - platform_count;
     assert_eq!(platform_count, 13);
-    assert_eq!(runtime_count, 88);
+    assert_eq!(runtime_count, 90);
 }
 
 #[test]

@@ -147,7 +147,7 @@ fn platform_modules_occupy_contiguous_indices_28_through_40_with_only_audio_out_
             }
         })
         .count();
-    assert_eq!(runtime_count, 88);
+    assert_eq!(runtime_count, 90);
 }
 
 #[test]

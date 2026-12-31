@@ -34,12 +34,26 @@ expect {
 }
 
 expect {
-    ref = {
-        surface: SocialApi.Surface.Irc,
-        kind: "channel",
-        id: "general",
-        uri: SocialApi.ref_uri(SocialApi.Surface.Irc, "channel", "general"),
-    }
+    ref = SocialApi.make_ref(SocialApi.Surface.Irc, "channel", "general")
     hint = SocialApi.to_hint(ref, "#general", "live", AutoHints.Source.Activity)
-    hint.ref == "irc:channel:general" and hint.label == "#general" and hint.detail == "live"
+    rec = SocialApi.to_graph_record(ref, "#general", "live")
+    hint.ref == "irc:channel:general"
+        and hint.label == "#general"
+        and hint.detail == "live"
+        and SocialApi.thread_uri("t-1") == "id.forums/v1:thread:t-1"
+        and SocialApi.post_uri("p-1") == "id.microblog/v1:post:p-1"
+        and SocialApi.channel_uri("general") == "id.irc/v1:channel:general"
+        and SocialApi.photo_uri("ph-1") == "id.photo-feed/v1:photo:ph-1"
+        and (match SocialApi.parse_shorthand_ref("post:p-1") {
+            Ok(sr) => sr.uri == "id.microblog/v1:post:p-1"
+            Err(_) => Bool.False
+        })
+        and (match SocialApi.parse_shorthand_ref("instagram:photo:ph-1") {
+            Ok(sr) => sr.uri == "id.photo-feed/v1:photo:ph-1"
+            Err(_) => Bool.False
+        })
+        and Str.contains(rec, "id.irc/v1:channel:general\ttype\t\"channel\"")
+        and Str.contains(rec, "\tsurface\t\"irc\"")
+        and Str.contains(rec, "\ttitle\t\"#general\"")
 }
+

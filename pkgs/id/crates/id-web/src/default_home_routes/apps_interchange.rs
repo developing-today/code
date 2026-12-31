@@ -332,7 +332,7 @@ async fn api_interchange_export(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("anon");
-    let profile = req.profile.as_deref().unwrap_or("obsidian");
+    let profile = req.profile.as_deref().unwrap_or("vault");
     let server_deny = Value::String("deny".to_owned());
     let scope_ids: Option<HashSet<&str>> = req
         .object_ids

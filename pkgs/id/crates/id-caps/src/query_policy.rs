@@ -10,7 +10,6 @@ use std::collections::HashMap;
 
 use id_core::graph::query::{DisclosureProfile, GraphReadPolicy};
 use id_core::signed_envelope::LogicalGraphId;
-use sha2::{Digest as _, Sha256};
 
 /// Data sensitivity and requester clearance, ordered S0 through S3 (#5817).
 /// This is not a provider manifest's effect/risk classification.
@@ -165,11 +164,11 @@ impl GraphReadPolicy for ClassifiedGraphPolicy<'_> {
     }
 
     fn authority_generation(&self) -> u64 {
-        let mut hash = Sha256::new();
+        let mut hash = blake3::Hasher::new();
         hash.update(b"id/classified-graph-policy/v1\0");
-        hash.update(self.authority.authority_generation().to_be_bytes());
-        hash.update([self.clearance as u8]);
-        hash.update([match self.origin {
+        hash.update(&self.authority.authority_generation().to_be_bytes());
+        hash.update(&[self.clearance as u8]);
+        hash.update(&[match self.origin {
             QueryOrigin::Local => 0,
             QueryOrigin::Remote => 1,
         }]);
@@ -180,14 +179,14 @@ impl GraphReadPolicy for ClassifiedGraphPolicy<'_> {
         let mut entries: Vec<(&LogicalGraphId, &QuerySensitivity)> =
             self.classifications.iter().collect();
         entries.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
-        hash.update((entries.len() as u64).to_be_bytes());
+        hash.update(&(entries.len() as u64).to_be_bytes());
         for (graph, sensitivity) in entries {
             hash.update(graph.as_bytes());
-            hash.update([*sensitivity as u8]);
+            hash.update(&[*sensitivity as u8]);
         }
         let digest = hash.finalize();
         let mut generation = [0_u8; 8];
-        generation.copy_from_slice(&digest[..8]);
+        generation.copy_from_slice(&digest.as_bytes()[..8]);
         u64::from_be_bytes(generation)
     }
 

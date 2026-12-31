@@ -30,9 +30,9 @@ use id_caps::world_caps::{
 
 #[test]
 fn production_catalog_layout_counts_scopes_and_sensor_set() -> Result<(), String> {
-    if PRODUCTION_CATALOG_ENTRIES.len() != 101 {
+    if PRODUCTION_CATALOG_ENTRIES.len() != 103 {
         return Err(format!(
-            "expected 101 PRODUCTION_CATALOG_ENTRIES, got {}",
+            "expected 103 PRODUCTION_CATALOG_ENTRIES, got {}",
             PRODUCTION_CATALOG_ENTRIES.len()
         ));
     }
@@ -88,9 +88,9 @@ fn production_catalog_layout_counts_scopes_and_sensor_set() -> Result<(), String
         }
     }
 
-    if runtime_count != 88 {
+    if runtime_count != 90 {
         return Err(format!(
-            "expected 88 runtime providers, got {runtime_count}"
+            "expected 90 runtime providers, got {runtime_count}"
         ));
     }
     let expected_pm_indices: Vec<usize> = (28..=40).collect();

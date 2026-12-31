@@ -8,6 +8,10 @@ fn narrow(sym: &str) -> ScreenCell {
         fg: 0,
         bg: 0,
         bold: false,
+        italic: false,
+        strike: false,
+        dim: false,
+        opacity: None,
         columns: 1,
         token: None,
     }
@@ -20,6 +24,10 @@ fn screen_fit_clamps_zero_and_blanks_split_wide_glyph() {
         fg: 7,
         bg: 0,
         bold: true,
+        italic: false,
+        strike: false,
+        dim: false,
+        opacity: None,
         columns: 2,
         token: None,
     };
@@ -28,6 +36,10 @@ fn screen_fit_clamps_zero_and_blanks_split_wide_glyph() {
         fg: 7,
         bg: 0,
         bold: true,
+        italic: false,
+        strike: false,
+        dim: false,
+        opacity: None,
         columns: 0,
         token: None,
     };

@@ -39,7 +39,7 @@ fn production_catalog_90_partition_and_platform_module_slice_28_to_40() {
         .iter()
         .filter(|entry| entry.kind == ProviderKind::PlatformModule)
         .count();
-    assert_eq!(runtime_count, 88);
+    assert_eq!(runtime_count, 90);
     assert_eq!(module_count, 13);
 
     assert_eq!(

@@ -26,11 +26,21 @@ expect {
 expect {
     issue = {
         key: "ID-42",
-        title: "Add transclude engine",
+        title: "Add transclude engine [[note:arch]]",
         status: IssueBoardApi.Status.Review,
         board_id: "core",
         uri: IssueBoardApi.issue_uri("ID-42"),
     }
     hint = IssueBoardApi.to_hint(issue, AutoHints.Source.Board)
-    hint.ref == "issue:ID-42" and hint.label == "Add transclude engine" and hint.detail == "review"
+    rec = IssueBoardApi.to_graph_record(issue)
+    hint.ref == "issue:ID-42"
+        and hint.label == "Add transclude engine [[note:arch]]"
+        and hint.detail == "review"
+        and IssueBoardApi.wikilink("ID-42") == "[[issue:ID-42]]"
+        and IssueBoardApi.parse_board_ref("id.jira/v1:board:core") == Ok("core")
+        and IssueBoardApi.parse_board_ref("board:core") == Ok("core")
+        and Str.contains(rec, "id.issue-board/v1:issue:ID-42\ttype\t\"issue\"")
+        and Str.contains(rec, "\tboard\t\"id.issue-board/v1:board:core\"")
+        and Str.contains(rec, "\tlinks_to\t\"note:arch\"")
 }
+

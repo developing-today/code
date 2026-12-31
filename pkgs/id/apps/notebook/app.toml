@@ -20,4 +20,4 @@ default_surface = "semantic"
 line_mode = true
 wasm_bundle = "web/notebook-web.wasm"
 purity = "impure"
-permissions = ["exec.python", "graph", "graph.read"]
+permissions = ["exec.python", "graph.get", "graph.query"]

@@ -251,15 +251,16 @@ outside `is_known`, including `"*"`):
    `granted`).
 7. Otherwise → `Deny(CapError::denied())`.
 
-## 4. Production Catalog (`PRODUCTION_CATALOG_ENTRIES`: 101 entries)
+## 4. Production Catalog (`PRODUCTION_CATALOG_ENTRIES`: 103 entries)
 
-Total: **88 runtime providers** (requests, subscriptions, events) +
-**13 `PlatformModule`s**. Note: the tables below group entries by
+Total: **90 runtime providers** (`78` Request, `11` Subscription, `1` Event) +
+**13 `PlatformModule`s** (`103` production host entries + `2` client providers in
+`CLIENT_CATALOG_ENTRIES` = **105** total). Note: the tables below group entries by
 `ProviderKind` for readability; in `PRODUCTION_CATALOG_ENTRIES`
 (`world_caps/catalog.rs`), the 13 `PlatformModule` entries appear at slice
 indices `28..=40` between `speech.synthesize` and `layout.self`.
 
-### 4.1 Runtime providers (88)
+### 4.1 Runtime providers (90)
 
 | Capability                  | Kind         | Default ceiling   |
 | --------------------------- | ------------ | ----------------- |
@@ -351,6 +352,8 @@ indices `28..=40` between `speech.synthesize` and `layout.self`.
 | `issues`                    | Subscription | Excluded          |
 | `media`                     | Subscription | Excluded          |
 | `notes`                     | Subscription | Excluded          |
+| `terminal.sandboxed`        | Request      | Included          |
+| `terminal.direct`           | Request      | Excluded          |
 
 ### 4.2 Platform modules (13)
 
@@ -501,7 +504,20 @@ present with `atlas: None`).
 | `activity.recent` | `{"limit"?:<u64>,"since_ms"?:<u64>,"app"?:<str>}` | `{"events":[{"ts_ms":<u64>,"app":<str>,"ref":<str>,"device"?:<str>,"summary":<str>}]}` | Read-authority-filtered recent cross-device activity entries sourced from server activity mirrors (`GRAPH_HISTORY` / local store). |
 | `search.atlas`    | `{"query":<str>,"limit"?:<u64>,"unit"?:<str>}` | `{"hits":[{"ref":<str>,"title":<str>,"snippet":<str>,"source":<str>}],"available":<bool>}` | Queries the Atlas Search index (when available). If no Atlas Search backend is attached, returns `{"hits":[],"available":false}` rather than failing hard. |
 
-### 6.3 Cross-app reference syntax
+### 6.3 Terminal capabilities (`terminal.sandboxed` and `terminal.direct`)
+
+Two host request capabilities are registered in `PRODUCTION_CATALOG_ENTRIES`
+(`world_caps/catalog.rs`) for world-integrated terminal access:
+
+| Capability | Default ceiling | Purity | Request `args` | Success `value` (JSON object) |
+| --- | --- | --- | --- | --- |
+| `terminal.sandboxed` | `Included` | `L4GraphContained` / `Impure(ExternalIo)` | `{}` (empty JSON object or `null`) | `{"mode":"sandboxed","world":<world_id>,"scopes":["commands","view"],"escalation_required":false}` |
+| `terminal.direct` | `Excluded` | `UnscopedImpure` / `Impure(CrossAppBridge)` | `{}` (empty JSON object or `null`) | `{"mode":"direct","world":<world_id>,"scopes":["commands","view","chat","forums","notifications","settings","graph"],"granted":true}` |
+
+- **Argument validation**: Both capabilities declare `ArgumentSchema::JsonObject(NO_ARGUMENTS)` under `COMMON_REQUEST_BOUNDS`. Empty (`null`) or JSON object arguments are accepted; any non-object, non-null `args` value is refused with `CapError::bad_args_with("args_must_be_object")`.
+- **Explicit non-wildcard grant enforcement for `terminal.direct`**: Because `terminal.direct` exposes cross-surface user controls (`chat`, `forums`, `notifications`, `settings`, `graph`), `WorldActor` enforces **both** ceiling admission (`server_caps` / `ledger.allowed().contains("terminal.direct")`) **and** an explicit non-wildcard grant (`ledger.granted().contains("terminal.direct")`). Neither a wildcard grant (`"*"`) nor `grant_on_use == true` may authorize or silently mint `terminal.direct`; any request lacking an explicit `"terminal.direct"` grant fails closed with `CapError::consent_required()` (`error: "cap_denied"`, `reason: "consent_required"`).
+
+### 6.4 Cross-app reference syntax
 
 Apps emitting graph triples (`subject<TAB>predicate<TAB>json`) or Markdown
 bodies use a uniform double-bracket reference syntax:
@@ -517,7 +533,7 @@ string (for example `"issue:ID-1"` or `"page:home"`), allowing
 `cross_app_vault_page_join` to join notes with project board issues and
 workspace pages under the caller's read policy.
 
-### 6.4 App record subscriptions (`boards`, `chat`, `feed`, `issues`, `media`, `notes`)
+### 6.5 App record subscriptions (`boards`, `chat`, `feed`, `issues`, `media`, `notes`)
 
 Six app-surface subscription providers are registered in `catalog.rs` with
 `ProviderKind::Subscription`, `DefaultCeiling::Excluded`,

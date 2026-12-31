@@ -22,7 +22,7 @@ use std::fmt::Write as _;
 use super::composite::{slot_is_false, slot_is_true, term_preference, title_or};
 use super::{
     GopherLowerOptions, SemanticDocNode, lower_gemini_node, lower_gopher_node,
-    sanitize_gopher_field, strip_ctrl,
+    sanitize_gemtext_plain_line, sanitize_gopher_field, sanitize_route_segment, strip_ctrl,
 };
 
 /// A `menu-item`'s label: its text, else its `label` attribute, else its
@@ -69,6 +69,7 @@ pub(super) fn lower_gopher_composite(
     text: Option<&str>,
     children: &[SemanticDocNode],
     opts: &GopherLowerOptions,
+    base_selector: &str,
     host: &str,
     port: u16,
     out: &mut String,
@@ -105,7 +106,7 @@ pub(super) fn lower_gopher_composite(
                 info(out, &format!("< {label} >{suffix}"));
             } else {
                 let selector = route(
-                    &opts.base_selector,
+                    base_selector,
                     "action",
                     &sanitize_gopher_field(action),
                 );
@@ -179,7 +180,7 @@ pub(super) fn lower_gopher_composite(
             if !slot_is_true(attrs.get("disabled-when")) {
                 let bind = attrs.get("bind").map_or("preference", String::as_str);
                 let label = attrs.get("label").map_or(bind, String::as_str);
-                let selector = route(&opts.base_selector, "input", &sanitize_gopher_field(bind));
+                let selector = route(base_selector, "input", &sanitize_gopher_field(bind));
                 let _ = write!(
                     out,
                     "7Set {}\t{selector}\t{host}\t{port}\r\n",
@@ -207,7 +208,7 @@ pub(super) fn lower_gemini_composite(
         if let Some(t) = text
             && !t.trim().is_empty()
         {
-            let _ = writeln!(body, "{}", strip_ctrl(t));
+            let _ = writeln!(body, "{}", sanitize_gemtext_plain_line(t));
         }
         for child in children {
             lower_gemini_node(child, base_route, body, prompts);
@@ -236,7 +237,7 @@ pub(super) fn lower_gemini_composite(
                 let suffix = if disabled { " (disabled)" } else { "" };
                 let _ = writeln!(body, "* {label}{suffix}");
             } else {
-                let target = route(base_route, "action", &strip_ctrl(action));
+                let target = route(base_route, "action", &sanitize_route_segment(action));
                 let _ = writeln!(body, "=> {target} {label}");
             }
         }
@@ -256,7 +257,7 @@ pub(super) fn lower_gemini_composite(
             if let Some(t) = text
                 && !t.trim().is_empty()
             {
-                let _ = writeln!(body, "{}", strip_ctrl(t));
+                let _ = writeln!(body, "{}", sanitize_gemtext_plain_line(t));
             }
             let mut index = 0_usize;
             for child in children {
@@ -276,7 +277,7 @@ pub(super) fn lower_gemini_composite(
                         if let Some(t) = tab_text
                             && !t.trim().is_empty()
                         {
-                            let _ = writeln!(body, "{}", strip_ctrl(t));
+                            let _ = writeln!(body, "{}", sanitize_gemtext_plain_line(t));
                         }
                         for grandchild in tab_children {
                             lower_gemini_node(grandchild, base_route, body, prompts);
@@ -304,7 +305,7 @@ pub(super) fn lower_gemini_composite(
                 let _ = writeln!(body, "* {line}");
             } else {
                 let bind = attrs.get("bind").map_or("preference", String::as_str);
-                let target = route(base_route, "input", &strip_ctrl(bind));
+                let target = route(base_route, "input", &sanitize_route_segment(bind));
                 prompts.push((target.clone(), line.clone(), false));
                 let _ = writeln!(body, "=> {target} Set: {line}");
             }

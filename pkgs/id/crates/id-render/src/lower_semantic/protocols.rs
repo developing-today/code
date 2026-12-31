@@ -270,6 +270,7 @@ fn lower_gopher_node_inner(
                     text.as_deref(),
                     children,
                     opts,
+                    base_selector,
                     host,
                     port,
                     out,

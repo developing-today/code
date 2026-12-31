@@ -726,3 +726,74 @@ fn stripped_preformatted_comments_do_not_change_semantic_source() {
     assert_eq!(duplicate(&annotated), 1);
     assert_eq!(duplicate(&reindented), 0);
 }
+
+#[test]
+fn lint_flags_raw_js_bypass_attempts_and_accepts_manifest_entry() {
+    let allowlisted = r#"<document version="1"><page title="Scores"><raw kind="js" src="/try/tables/table-enhance.mjs"></raw></page></document>"#;
+    let clean_report = lint(allowlisted, &standard_plans());
+    assert!(
+        clean_report
+            .diagnostics
+            .iter()
+            .all(|d| d.rule != id_render::tooling::RULE_RAW_JS_IMPURITY
+                && d.severity != Severity::Error),
+        "allowlisted manifest JS should lint cleanly: {clean_report:?}"
+    );
+
+    for bypass in [
+        r#"<document version="1"><page title="Bad"><raw kind="js" src="https://evil.example/?table-enhance.mjs"></raw></page></document>"#,
+        "<document version=\"1\"><page title=\"Bad\"><raw kind=\"js\">// id-safe-js: table-enhance.mjs\nalert(1)</raw></page></document>",
+        r#"<document version="1"><page title="Bad"><raw kind="html"><script>alert(1)</script></raw></page></document>"#,
+    ] {
+        let report = lint(bypass, &standard_plans());
+        assert!(
+            report.diagnostics.iter().any(|d| {
+                d.rule == id_render::tooling::RULE_RAW_JS_IMPURITY
+                    && d.severity == Severity::Warning
+            }),
+            "expected raw-js-impurity lint warning for {bypass}: {report:?}"
+        );
+    }
+}
+
+#[test]
+fn lint_flags_raw_html_event_handlers_and_dangerous_uris_without_false_positives() {
+    for payload in [
+        r#"<img src="x" onerror="alert(1)">"#,
+        r#"<svg onload="alert(1)">"#,
+        r#"<a href="javascript:alert(1)">click</a>"#,
+        r#"<a href="data:text/html,<script>alert(1)</script>">click</a>"#,
+        r#"<a href="  vbscript:msgbox(1)">click</a>"#,
+    ] {
+        let src = format!(
+            r#"<document version="1"><page title="Bad"><raw kind="html">{payload}</raw></page></document>"#
+        );
+        let report = lint(&src, &standard_plans());
+        assert!(
+            report.diagnostics.iter().any(|d| {
+                d.rule == id_render::tooling::RULE_RAW_JS_IMPURITY
+                    && d.severity == Severity::Warning
+            }),
+            "expected raw-js-impurity lint warning for {payload}: {report:?}"
+        );
+    }
+
+    for benign in [
+        r#"<div class="card" data-option="one"><b>OK</b></div>"#,
+        r#"<form action="/submit"><button data-action="save">Go</button></form>"#,
+        r#"<p>action=1 button=2 onerror=3 in prose</p>"#,
+    ] {
+        let src = format!(
+            r#"<document version="1"><page title="Clean"><raw kind="html">{benign}</raw></page></document>"#
+        );
+        let report = lint(&src, &standard_plans());
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .all(|d| d.rule != id_render::tooling::RULE_RAW_JS_IMPURITY
+                    && d.severity != Severity::Error),
+            "benign raw html must not trigger false-positive raw-js-impurity for {benign}: {report:?}"
+        );
+    }
+}

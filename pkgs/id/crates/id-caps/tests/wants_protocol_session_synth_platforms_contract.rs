@@ -13,6 +13,10 @@ use id_caps::declaration::ContractVersion;
 use id_caps::platform_declaration::{
     PLATFORM_FORMAT_VERSION, RESERVED_EXTENSIONS, validate_platform_declaration,
 };
+use id_caps::session_synth::platforms::{
+    android_platform_declaration, bevy_platform_declaration, godot_platform_declaration,
+    hw_shell_platform_declaration,
+};
 use id_caps::session_synth::{
     BuiltinSurface, all_builtin_surface_declarations, cli_terminal_platform_declaration,
     default_surface_identity, gemini_surface_platform_declaration, gopher_platform_declaration,
@@ -30,6 +34,10 @@ fn builtin_surface_all_canonical_names_and_manifest_aliases_are_bijective() {
         (BuiltinSurface::Gemini, "gemini", "roc-gemini"),
         (BuiltinSurface::Gopher, "gopher", "roc-gopher"),
         (BuiltinSurface::WorldSession, "world_session", "roc-world"),
+        (BuiltinSurface::Bevy, "bevy", "id-bevy-presenter"),
+        (BuiltinSurface::Godot, "godot", "id-godot-presenter"),
+        (BuiltinSurface::Android, "android", "id-android-launchpad"),
+        (BuiltinSurface::HwShell, "hw_shell", "id-hw-shell"),
     ];
 
     assert_eq!(BuiltinSurface::ALL.len(), expected.len());
@@ -151,6 +159,30 @@ fn surface_declarations_match_standalone_constructors_and_platform_strings() {
             world_session_platform_declaration(identity, epoch, issued_at),
             "world_session",
             38_usize,
+        ),
+        (
+            BuiltinSurface::Bevy,
+            bevy_platform_declaration(identity, epoch, issued_at),
+            "bevy",
+            8_usize,
+        ),
+        (
+            BuiltinSurface::Godot,
+            godot_platform_declaration(identity, epoch, issued_at),
+            "godot",
+            5_usize,
+        ),
+        (
+            BuiltinSurface::Android,
+            android_platform_declaration(identity, epoch, issued_at),
+            "android",
+            7_usize,
+        ),
+        (
+            BuiltinSurface::HwShell,
+            hw_shell_platform_declaration(identity, epoch, issued_at),
+            "hw_shell",
+            5_usize,
         ),
     ];
 

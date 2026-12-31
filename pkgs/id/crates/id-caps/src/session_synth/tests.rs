@@ -107,7 +107,7 @@ fn base_manifest(
 fn all_six_builtin_surfaces_pass_validation_and_core_conformance_kit() {
     let identity = test_identity(42);
     let decls = all_builtin_surface_declarations(identity, 1, 1_700_000_000);
-    assert_eq!(decls.len(), 6);
+    assert_eq!(decls.len(), 10);
 
     for decl in &decls {
         validate_platform_declaration(decl, None)
@@ -133,7 +133,7 @@ fn all_six_builtin_surfaces_pass_validation_and_core_conformance_kit() {
 
     let reports =
         verify_all_builtin_surfaces_conformance(identity, 1, 1_700_000_000, &PROVIDER_REGISTRY);
-    assert_eq!(reports.len(), 6);
+    assert_eq!(reports.len(), 10);
     assert!(
         reports
             .iter()

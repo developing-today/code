@@ -479,6 +479,45 @@ impl GraphIndex {
         })
     }
 
+    /// Opens an in-memory graph index backed by [`redb::backends::InMemoryBackend`]
+    /// and initializes all required tables as an empty index.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IndexError::Storage`] if the in-memory database cannot be
+    /// initialized.
+    pub fn open_in_memory() -> Result<Self, IndexError> {
+        let db = Database::builder()
+            .create_with_backend(redb::backends::InMemoryBackend::new())
+            .map_err(storage)?;
+        let index = Self { db };
+        let _ = index.rebuild(std::iter::empty())?;
+        Ok(index)
+    }
+
+    /// Opens or creates the index file at `path`, initializing empty tables via
+    /// [`GraphIndex::rebuild`] when the file has no tables yet
+    /// ([`IndexError::Unavailable`]).
+    ///
+    /// Existing initialized indexes are returned untouched; schema or corruption
+    /// errors are propagated without overwriting existing data.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IndexError::UnsupportedSchema`], [`IndexError::Corrupt`], or
+    /// [`IndexError::Storage`].
+    pub fn open_or_init(path: impl AsRef<Path>) -> Result<Self, IndexError> {
+        let index = Self::open(path)?;
+        match index.state() {
+            Ok(_) => Ok(index),
+            Err(IndexError::Unavailable(_)) => {
+                let _ = index.rebuild(std::iter::empty())?;
+                Ok(index)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
     /// Reads the primary triple-index count and XOR digest from metadata.
     ///
     /// # Errors
@@ -1354,4 +1393,89 @@ pub(super) fn decode_frontier(bytes: &[u8]) -> Result<GraphFrontier, IndexError>
                 .map_err(|_| corrupt("graph_frontiers", "epoch"))?,
         ),
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod open_helpers_tests {
+    use super::*;
+
+    fn sample_triple(graph: [u8; 32], subject: &[u8], predicate: &[u8], object: &[u8]) -> IndexedTriple {
+        IndexedTriple {
+            graph,
+            subject: subject.to_vec(),
+            predicate: predicate.to_vec(),
+            object: object.to_vec(),
+            key: AssertionKey {
+                record: [0xAB; 32],
+                index: 0,
+            },
+        }
+    }
+
+    #[test]
+    fn open_in_memory_starts_initialized_and_supports_append_scan_verify() {
+        let index = GraphIndex::open_in_memory().expect("open_in_memory");
+        assert_eq!(index.state().expect("state").count, 0);
+        assert_eq!(index.verify().expect("verify").count, 0);
+
+        let graph = [0x11; 32];
+        let triple = sample_triple(graph, b"id.vault/v1:note:n1", b"title", b"\"Hello\"");
+        let after = index.append([triple.clone()]).expect("append");
+        assert_eq!(after.count, 1);
+
+        let page = index
+            .scan(
+                &Pattern {
+                    graph,
+                    subject: None,
+                    predicate: None,
+                    object: None,
+                },
+                None,
+                10,
+            )
+            .expect("scan");
+        assert_eq!(page.rows, vec![triple]);
+        assert_eq!(index.verify().expect("verify after append").count, 1);
+    }
+
+    #[test]
+    fn open_or_init_initializes_fresh_file_and_preserves_existing_data_on_reopen() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("graph-index.redb");
+
+        let graph = [0x22; 32];
+        let triple = sample_triple(
+            graph,
+            b"id.issue-board/v1:issue:ID-99",
+            b"title",
+            b"\"Persist me\"",
+        );
+
+        {
+            let index = GraphIndex::open_or_init(&path).expect("first open_or_init");
+            assert_eq!(index.state().expect("initial state").count, 0);
+            let state = index.append([triple.clone()]).expect("append");
+            assert_eq!(state.count, 1);
+        }
+
+        // Reopening an already initialized index must preserve its rows rather than rebuilding empty.
+        let reopened = GraphIndex::open_or_init(&path).expect("second open_or_init");
+        assert_eq!(reopened.state().expect("reopened state").count, 1);
+        let page = reopened
+            .scan(
+                &Pattern {
+                    graph,
+                    subject: None,
+                    predicate: None,
+                    object: None,
+                },
+                None,
+                10,
+            )
+            .expect("scan after reopen");
+        assert_eq!(page.rows, vec![triple]);
+        assert_eq!(reopened.verify().expect("verify after reopen").count, 1);
+    }
 }

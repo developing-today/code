@@ -187,10 +187,11 @@ fn lower_menu(
     out: &mut String,
 ) {
     let label = title_or(attrs, "Menu");
+    let action_route = opts.safe_action_route();
     let _ = write!(
         out,
         "<form class=\"id-menu\" method=\"post\" action=\"{}\"><menu aria-label=\"{}\">",
-        escape_html(&opts.options.action_route),
+        escape_html(&action_route),
         escape_html(label)
     );
     if let Some(t) = text {
@@ -491,7 +492,7 @@ pub(super) fn lower_term_composite(
                 return;
             }
             let t = title("Dialog");
-            if opts.ansi {
+            if opts.ansi && opts.unicode {
                 lines.push(format!("{pad}╔═ {t} ═╗"));
             } else {
                 lines.push(format!("{pad}+= {t} =+"));
@@ -499,7 +500,7 @@ pub(super) fn lower_term_composite(
             body(lines, links);
             lines.push(format!(
                 "{pad}{}",
-                if opts.ansi {
+                if opts.ansi && opts.unicode {
                     "╚═══╝"
                 } else {
                     "+===+"
@@ -528,7 +529,11 @@ pub(super) fn lower_term_composite(
             body(lines, links);
         }
         "sidebar" => {
-            let marker = if opts.ansi { "▌" } else { "|" };
+            let marker = if opts.ansi && opts.unicode {
+                "▌"
+            } else {
+                "|"
+            };
             lines.push(format!("{pad}{marker} {}", title("Sidebar")));
             body(lines, links);
         }
@@ -587,7 +592,7 @@ pub(super) fn lower_term_composite(
         }
         "master-detail" => {
             let t = title("Details");
-            if opts.ansi {
+            if opts.ansi && opts.unicode {
                 lines.push(format!("{pad}┌─ {t} ─┐"));
             } else {
                 lines.push(format!("{pad}+- {t} -+"));
@@ -929,7 +934,15 @@ mod tests {
             root: node,
             actions: vec![],
         };
-        lower_semantic_terminal(&doc, TerminalLowerOptions { width: 40, ansi }).text
+        lower_semantic_terminal(
+            &doc,
+            TerminalLowerOptions {
+                width: 40,
+                ansi,
+                unicode: true,
+            },
+        )
+        .text
     }
 
     #[test]

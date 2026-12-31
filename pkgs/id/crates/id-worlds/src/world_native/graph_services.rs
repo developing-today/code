@@ -8,6 +8,8 @@
 //! returned item is filtered through the caller's [`GraphReadPolicy`].
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::path::Path;
 use std::sync::Arc;
 
 use id_caps::world_caps::CapError;
@@ -17,8 +19,11 @@ use id_store::app_graph_sync::{
     FlagshipApp, app_graph_id, cross_app_obsidian_bookmark_join, cross_app_vault_issue_join,
     cross_app_vault_page_join, query_cross_app_links,
 };
-use id_store::graph_index::{GraphIndex, Pattern};
+use id_store::graph_index::{GraphIndex, IndexError, Pattern};
 use serde_json::{Value, json};
+
+/// Default filename for a durable world's local [`GraphIndex`] redb file.
+pub const WORLD_GRAPH_INDEX_FILE: &str = "graph-index.redb";
 
 /// Default bounded page/result limit for graph, hint, activity, and search requests.
 pub const DEFAULT_HOST_LIMIT: usize = 16;
@@ -170,7 +175,15 @@ impl AtlasSearchBackend for GraphIndexAtlasBackend {
                     let pred = String::from_utf8_lossy(&triple.predicate).into_owned();
                     if !matches!(
                         pred.as_str(),
-                        "title" | "body" | "text" | "description" | "summary" | "tags" | "status"
+                        "title"
+                            | "label"
+                            | "detail"
+                            | "body"
+                            | "text"
+                            | "description"
+                            | "summary"
+                            | "tags"
+                            | "status"
                     ) {
                         continue;
                     }
@@ -196,6 +209,7 @@ impl AtlasSearchBackend for GraphIndexAtlasBackend {
                 let ref_id = GraphHostServices::ref_from_subject(&subj).unwrap_or_else(|| subj.clone());
                 let title = fields
                     .get("title")
+                    .or_else(|| fields.get("label"))
                     .and_then(|v| v.first())
                     .cloned()
                     .unwrap_or_else(|| ref_id.clone());
@@ -203,7 +217,16 @@ impl AtlasSearchBackend for GraphIndexAtlasBackend {
                 let mut haystack_parts: Vec<&str> = Vec::new();
                 haystack_parts.push(ref_id.as_str());
                 haystack_parts.push(title.as_str());
-                for key in ["body", "text", "description", "summary", "tags", "status"] {
+                for key in [
+                    "label",
+                    "detail",
+                    "body",
+                    "text",
+                    "description",
+                    "summary",
+                    "tags",
+                    "status",
+                ] {
                     if let Some(vals) = fields.get(key) {
                         for v in vals {
                             haystack_parts.push(v.as_str());
@@ -245,7 +268,15 @@ impl AtlasSearchBackend for GraphIndexAtlasBackend {
                     continue;
                 }
 
-                let snippet = ["summary", "description", "body", "text", "status", "tags"]
+                let snippet = [
+                    "summary",
+                    "description",
+                    "detail",
+                    "body",
+                    "text",
+                    "status",
+                    "tags",
+                ]
                     .into_iter()
                     .find_map(|key| {
                         fields
@@ -278,6 +309,44 @@ impl AtlasSearchBackend for GraphIndexAtlasBackend {
     }
 }
 
+/// Namespace-scoped [`GraphReadPolicy`] admitting all [`FlagshipApp::ALL`]
+/// graphs derived for a single world namespace and failing closed for every
+/// graph outside that namespace.
+#[derive(Debug, Clone)]
+pub struct WorldNamespaceReadPolicy {
+    namespace: String,
+    allowed_graphs: BTreeSet<[u8; 32]>,
+}
+
+impl WorldNamespaceReadPolicy {
+    /// Construct a read policy permitting all [`FlagshipApp::ALL`] graphs for
+    /// `namespace` and denying any logical graph outside that set.
+    #[must_use]
+    pub fn new(namespace: impl Into<String>) -> Self {
+        let namespace = namespace.into();
+        let allowed_graphs = FlagshipApp::ALL
+            .into_iter()
+            .map(|app| *app_graph_id(app, &namespace).as_bytes())
+            .collect();
+        Self {
+            namespace,
+            allowed_graphs,
+        }
+    }
+
+    /// World namespace admitted by this policy.
+    #[must_use]
+    pub fn namespace(&self) -> &str {
+        &self.namespace
+    }
+}
+
+impl GraphReadPolicy for WorldNamespaceReadPolicy {
+    fn may_read(&self, graph: &LogicalGraphId) -> bool {
+        self.allowed_graphs.contains(graph.as_bytes())
+    }
+}
+
 /// Host-installed owned backing state for `WANTS_PROTOCOL.md` §6.2 requests
 /// (`graph.query`, `hints.suggest`, `activity.recent`, `search.atlas`).
 ///
@@ -297,6 +366,17 @@ pub struct OwnedGraphHostServices {
     pub activity: Vec<ActivityEntry>,
     /// Optional Atlas Search backend (`None` degrades cleanly to empty + `available: false`).
     pub atlas: Option<Arc<dyn AtlasSearchBackend + Send + Sync>>,
+}
+
+impl fmt::Debug for OwnedGraphHostServices {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OwnedGraphHostServices")
+            .field("namespace", &self.namespace)
+            .field("cached_len", &self.cached.len())
+            .field("activity_len", &self.activity.len())
+            .field("atlas_attached", &self.atlas.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl OwnedGraphHostServices {
@@ -322,6 +402,52 @@ impl OwnedGraphHostServices {
             activity,
             atlas: Some(atlas),
         }
+    }
+
+    /// Construct durable [`OwnedGraphHostServices`] rooted at `dir` for
+    /// `namespace`, opening or initializing `dir.join(WORLD_GRAPH_INDEX_FILE)`
+    /// under [`WorldNamespaceReadPolicy`] with [`GraphIndexAtlasBackend`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IndexError`] if the redb index file cannot be opened or
+    /// initialized.
+    pub fn for_world_dir(
+        dir: impl AsRef<Path>,
+        namespace: impl Into<String>,
+    ) -> Result<Self, IndexError> {
+        let namespace = namespace.into();
+        let index_path = dir.as_ref().join(WORLD_GRAPH_INDEX_FILE);
+        let index = Arc::new(GraphIndex::open_or_init(&index_path)?);
+        let policy = Arc::new(WorldNamespaceReadPolicy::new(namespace.clone()));
+        Ok(Self::with_graph_index_atlas(
+            index,
+            policy,
+            namespace,
+            Vec::new(),
+            Vec::new(),
+        ))
+    }
+
+    /// Construct ephemeral in-memory [`OwnedGraphHostServices`] for
+    /// `namespace`, backed by [`GraphIndex::open_in_memory`],
+    /// [`WorldNamespaceReadPolicy`], and [`GraphIndexAtlasBackend`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IndexError`] if the in-memory graph index cannot be
+    /// initialized.
+    pub fn for_ephemeral_world(namespace: impl Into<String>) -> Result<Self, IndexError> {
+        let namespace = namespace.into();
+        let index = Arc::new(GraphIndex::open_in_memory()?);
+        let policy = Arc::new(WorldNamespaceReadPolicy::new(namespace.clone()));
+        Ok(Self::with_graph_index_atlas(
+            index,
+            policy,
+            namespace,
+            Vec::new(),
+            Vec::new(),
+        ))
     }
 }
 
@@ -1251,5 +1377,204 @@ mod tests {
         .expect("search.atlas policy filtered");
         assert_eq!(denied["available"], true);
         assert_eq!(denied["hits"].as_array().expect("hits").len(), 0);
+    }
+
+    #[test]
+    fn world_namespace_read_policy_permits_flagship_apps_and_fails_closed_outside() {
+        let policy = WorldNamespaceReadPolicy::new("world-alpha");
+        assert_eq!(policy.namespace(), "world-alpha");
+        for app in FlagshipApp::ALL {
+            assert!(
+                policy.may_read(&app_graph_id(app, "world-alpha")),
+                "expected policy to permit {} in world-alpha",
+                app.as_str()
+            );
+            assert!(
+                !policy.may_read(&app_graph_id(app, "world-beta")),
+                "expected policy to deny {} in foreign namespace world-beta",
+                app.as_str()
+            );
+        }
+        assert!(
+            !policy.may_read(&LogicalGraphId::new([0xEE; 32])),
+            "expected policy to deny arbitrary logical graph IDs"
+        );
+    }
+
+    #[test]
+    fn owned_graph_host_services_ephemeral_and_world_dir_wire_atlas_and_persist() {
+        use id_store::app_graph_sync::{
+            ReplicaSnapshot, apply_reconciled_to_index_and_bridge, parse_app_graph_records,
+            reconcile_app_snapshots,
+        };
+        use id_store::graph_live_sub::GraphLiveSubBridge;
+
+        let granted = BTreeSet::from([
+            "graph.query".to_owned(),
+            "hints.suggest".to_owned(),
+            "activity.recent".to_owned(),
+            "search.atlas".to_owned(),
+        ]);
+
+        // 1. Ephemeral in-memory world starts ready with Atlas available.
+        let eph = OwnedGraphHostServices::for_ephemeral_world("eph-world")
+            .expect("for_ephemeral_world");
+        let eph_borrowed = GraphHostServices {
+            index: &eph.index,
+            policy: &*eph.policy,
+            namespace: &eph.namespace,
+            cached: &eph.cached,
+            activity: &eph.activity,
+            atlas: eph.atlas.as_deref().map(|b| b as &dyn AtlasSearchBackend),
+        };
+        let atlas_empty =
+            dispatch_host_graph_request("search.atlas", &json!({"query": "anything"}), &granted, &eph_borrowed)
+                .expect("ephemeral search.atlas");
+        assert_eq!(atlas_empty["available"], true);
+        assert_eq!(atlas_empty["hits"].as_array().expect("hits").len(), 0);
+
+        // 2. Durable world directory creates graph-index.redb and persists indexed triples across reopen.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ns = "durable-world";
+        let issue_gid = app_graph_id(FlagshipApp::Issues, ns);
+        let foreign_gid = app_graph_id(FlagshipApp::Issues, "other-world");
+        {
+            let durable =
+                OwnedGraphHostServices::for_world_dir(dir.path(), ns).expect("for_world_dir");
+            assert!(dir.path().join(WORLD_GRAPH_INDEX_FILE).is_file());
+            let mut bridge = GraphLiveSubBridge::new(id_core::graph::live_sub::HostConfig {
+                store_epoch: 1,
+                retention: 64,
+                ring_cap: 16,
+            });
+            for (i, (gid, raw)) in [
+                (
+                    issue_gid,
+                    "id.issue-board/v1:issue:ID-101\ttitle\t\"Live Production Graph\"\n",
+                ),
+                (
+                    foreign_gid,
+                    "id.issue-board/v1:issue:ID-999\ttitle\t\"Foreign Secret Graph\"\n",
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let triples = parse_app_graph_records(FlagshipApp::Issues, raw).expect("triples");
+                let reconciled = reconcile_app_snapshots(
+                    FlagshipApp::Issues,
+                    &ReplicaSnapshot {
+                        replica_id: "r1".to_owned(),
+                        logical_clock: 1,
+                        triples,
+                    },
+                    &ReplicaSnapshot {
+                        replica_id: "r1".to_owned(),
+                        logical_clock: 1,
+                        triples: vec![],
+                    },
+                );
+                apply_reconciled_to_index_and_bridge(
+                    &durable.index,
+                    &mut bridge,
+                    [i as u8 + 1; 32],
+                    gid,
+                    1,
+                    &[],
+                    &reconciled,
+                )
+                .expect("apply");
+            }
+        }
+
+        // Reopen durable dir and verify persisted data is queryable and foreign namespace stays hidden.
+        let reopened = OwnedGraphHostServices::for_world_dir(dir.path(), ns)
+            .expect("reopen for_world_dir");
+        let borrowed = GraphHostServices {
+            index: &reopened.index,
+            policy: &*reopened.policy,
+            namespace: &reopened.namespace,
+            cached: &reopened.cached,
+            activity: &reopened.activity,
+            atlas: reopened
+                .atlas
+                .as_deref()
+                .map(|b| b as &dyn AtlasSearchBackend),
+        };
+        let search = dispatch_host_graph_request(
+            "search.atlas",
+            &json!({"query": "Graph", "limit": 10}),
+            &granted,
+            &borrowed,
+        )
+        .expect("reopened search.atlas");
+        assert_eq!(search["available"], true);
+        let hits = search["hits"].as_array().expect("hits");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["ref"], "issue:ID-101");
+
+        let query = dispatch_host_graph_request(
+            "graph.query",
+            &json!({"app": "issue-board", "limit": 10}),
+            &granted,
+            &borrowed,
+        )
+        .expect("reopened graph.query");
+        assert_eq!(query["rows"].as_array().expect("rows").len(), 1);
+        assert_eq!(query["rows"][0]["subject"], "id.issue-board/v1:issue:ID-101");
+    }
+
+    #[test]
+    fn graph_index_atlas_backend_indexes_productivity_label_and_detail_predicates() {
+        let ns = "ws-prod-atlas";
+        let services = OwnedGraphHostServices::for_ephemeral_world(ns).expect("ephemeral");
+        let gid = app_graph_id(FlagshipApp::Workspace, ns);
+        let mut bridge = GraphLiveSubBridge::new(id_core::graph::live_sub::HostConfig {
+            store_epoch: 1,
+            retention: 64,
+            ring_cap: 16,
+        });
+        let triples = parse_app_graph_records(
+            FlagshipApp::Workspace,
+            concat!(
+                "id.workspace-pages/v1:todo:42\tlabel\t\"Quarterly Budget Review\"\n",
+                "id.workspace-pages/v1:todo:42\tdetail\t\"Reconcile cloud compute invoices\"\n",
+            ),
+        )
+        .expect("productivity triples");
+        let reconciled = reconcile_app_snapshots(
+            FlagshipApp::Workspace,
+            &ReplicaSnapshot {
+                replica_id: "r1".to_owned(),
+                logical_clock: 1,
+                triples,
+            },
+            &ReplicaSnapshot {
+                replica_id: "r1".to_owned(),
+                logical_clock: 1,
+                triples: vec![],
+            },
+        );
+        apply_reconciled_to_index_and_bridge(
+            &services.index,
+            &mut bridge,
+            [9u8; 32],
+            gid,
+            1,
+            &[],
+            &reconciled,
+        )
+        .expect("apply");
+
+        let atlas = services.atlas.as_deref().expect("atlas backend");
+        let by_label = atlas.search("Quarterly Budget", None, 10);
+        assert_eq!(by_label.len(), 1, "label predicate must be searchable: {by_label:?}");
+        assert_eq!(by_label[0].title, "Quarterly Budget Review");
+        assert_eq!(by_label[0].snippet, "Reconcile cloud compute invoices");
+
+        let by_detail = atlas.search("compute invoices", None, 10);
+        assert_eq!(by_detail.len(), 1, "detail predicate must be searchable: {by_detail:?}");
+        assert_eq!(by_detail[0].title, "Quarterly Budget Review");
+        assert_eq!(by_detail[0].snippet, "Reconcile cloud compute invoices");
     }
 }

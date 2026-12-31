@@ -33,12 +33,28 @@ expect {
 }
 
 expect {
-    ref = {
-        domain: ProductivityApi.Domain.CalPersonal,
-        kind: "event",
-        id: "standup",
-        uri: ProductivityApi.ref_uri(ProductivityApi.Domain.CalPersonal, "standup"),
-    }
+    ref = ProductivityApi.make_ref(ProductivityApi.Domain.CalPersonal, "standup")
     hint = ProductivityApi.to_hint(ref, "Daily Standup", "09:30", AutoHints.Source.Cache)
-    hint.ref == "cal-personal:standup" and hint.label == "Daily Standup" and hint.detail == "09:30"
+    rec = ProductivityApi.to_graph_record(ref, "Daily Standup", "09:30")
+    hint.ref == "cal-personal:standup"
+        and hint.label == "Daily Standup"
+        and hint.detail == "09:30"
+        and ProductivityApi.item_uri(ProductivityApi.Domain.Bookmarks, "b1") == "id.bookmarks/v1:bookmark:b1"
+        and ProductivityApi.contact_uri("ada") == "id.contacts/v1:contact:ada"
+        and ProductivityApi.bookmark_uri("b1") == "id.bookmarks/v1:bookmark:b1"
+        and ProductivityApi.checklist_uri("c1") == "id.checklist/v1:item:c1"
+        and ProductivityApi.timer_uri("t1") == "id.timers/v1:timer:t1"
+        and ProductivityApi.event_uri("standup") == "id.cal-personal/v1:event:standup"
+        and (match ProductivityApi.parse_shorthand_ref("bookmark:b1") {
+            Ok(sr) => sr.uri == "id.bookmarks/v1:bookmark:b1"
+            Err(_) => Bool.False
+        })
+        and (match ProductivityApi.parse_shorthand_ref("timers:t1") {
+            Ok(sr) => sr.uri == "id.timers/v1:timer:t1"
+            Err(_) => Bool.False
+        })
+        and Str.contains(rec, "id.cal-personal/v1:event:standup\ttype\t\"event\"")
+        and Str.contains(rec, "\tdomain\t\"cal-personal\"")
+        and Str.contains(rec, "\tlabel\t\"Daily Standup\"")
 }
+

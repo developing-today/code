@@ -111,6 +111,7 @@ fn section_4_production_catalog_has_unique_names_host_side_and_exact_excluded_ce
         "media",
         "notes",
         "stream.post",
+        "terminal.direct",
         "timer.delay",
         "timer.sound",
         "ws.close",

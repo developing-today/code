@@ -167,6 +167,16 @@ fn representative_providers_match_declared_purity_tiers() {
             PurityClass::Impure(ImpurityKind::ExternalIo),
             PurityLevel::UnscopedImpure,
         ),
+        (
+            "terminal.sandboxed",
+            PurityClass::Impure(ImpurityKind::ExternalIo),
+            PurityLevel::L4GraphContained,
+        ),
+        (
+            "terminal.direct",
+            PurityClass::Impure(ImpurityKind::CrossAppBridge),
+            PurityLevel::UnscopedImpure,
+        ),
     ];
 
     for (name, expected_class, expected_level) in cases {

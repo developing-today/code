@@ -99,6 +99,9 @@ pub struct TerminalLowerOptions {
     pub width: usize,
     /// When `false`, emits zero ANSI escape bytes (`0x1B`) for line/text mode.
     pub ansi: bool,
+    /// When `true`, allows Unicode box-drawing and block glyphs; when `false`,
+    /// restricts rendered chrome and degraded widgets to ASCII.
+    pub unicode: bool,
 }
 
 impl Default for TerminalLowerOptions {
@@ -106,6 +109,7 @@ impl Default for TerminalLowerOptions {
         Self {
             width: 80,
             ansi: true,
+            unicode: true,
         }
     }
 }
@@ -281,7 +285,10 @@ fn strip_ansi_impl(s: &str, single_line: bool) -> String {
                     }
                 }
                 '\t' => out.push_str(if single_line { " " } else { "    " }),
-                c if c.is_control() || c == '\u{2028}' || c == '\u{2029}' => {}
+                c if c.is_control()
+                    || is_directional_formatting(c)
+                    || c == '\u{2028}'
+                    || c == '\u{2029}' => {}
                 c => out.push(c),
             },
             AnsiState::Esc => match ch {
@@ -787,6 +794,9 @@ impl<'a> HtmlLowerContext<'a> {
             format!("id-tab-group-{slug}-{count}")
         }
     }
+    fn safe_action_route(&self) -> String {
+        sanitize_url(&self.options.action_route).unwrap_or_else(|| "/".to_owned())
+    }
 }
 
 /// Lower a [`SemanticDoc`] into native semantic HTML5 + ARIA **without WASM**
@@ -798,8 +808,10 @@ impl<'a> HtmlLowerContext<'a> {
 #[must_use]
 pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String {
     let mut body = String::new();
-    lower_html_node(&doc.root, &mut HtmlLowerContext::new(opts), &mut body);
+    let mut ctx = HtmlLowerContext::new(opts);
+    lower_html_node(&doc.root, &mut ctx, &mut body);
     if !doc.actions.is_empty() {
+        let safe_action = ctx.safe_action_route();
         body.push_str("<nav class=\"id-actions\" aria-label=\"Actions\">");
         for act in &doc.actions {
             // An empty/whitespace/control-only label would leave the
@@ -813,7 +825,7 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
                 body,
                 "<form method=\"post\" action=\"{}\" class=\"id-action-form\">\
                  <button type=\"submit\" name=\"action\" value=\"{}\">{}</button></form>",
-                escape_html(&opts.action_route),
+                escape_html(&safe_action),
                 escape_html(&act.action),
                 escape_html(label),
             );
@@ -1037,24 +1049,20 @@ fn lower_html_node(node: &SemanticDocNode, opts: &mut HtmlLowerContext<'_>, out:
                 out.push_str("</a>");
             }
             "form" => {
+                let default_action = opts.safe_action_route();
                 let (action, logical_action) = match attr(attrs, "action") {
                     Some(u)
                         if u.starts_with('/')
                             || u.starts_with("http://")
                             || u.starts_with("https://") =>
                     {
-                        (
-                            sanitize_url(u).unwrap_or_else(|| opts.options.action_route.clone()),
-                            None,
-                        )
+                        (sanitize_url(u).unwrap_or(default_action), None)
                     }
                     Some(u) if u.contains(':') && sanitize_url(u).is_none() => {
-                        (opts.options.action_route.clone(), None)
+                        (default_action, None)
                     }
-                    Some(logical) if !logical.is_empty() => {
-                        (opts.options.action_route.clone(), Some(logical))
-                    }
-                    _ => (opts.options.action_route.clone(), None),
+                    Some(logical) if !logical.is_empty() => (default_action, Some(logical)),
+                    _ => (default_action, None),
                 };
                 let open = logical_action.map_or_else(
                     || format!(" method=\"post\" action=\"{}\"", escape_html_attr(&action)),
@@ -1152,7 +1160,10 @@ fn lower_html_node(node: &SemanticDocNode, opts: &mut HtmlLowerContext<'_>, out:
                 let src = attrs
                     .get("src")
                     .and_then(|s| sanitize_url(s))
-                    .unwrap_or_else(|| format!("/apps/{app_id}/{app_id}-web.wasm"));
+                    .unwrap_or_else(|| {
+                        let safe_app = sanitize_route_segment(app_id);
+                        format!("/apps/{safe_app}/{safe_app}-web.wasm")
+                    });
                 let fallback = attrs
                     .get("fallback")
                     .map(String::as_str)
@@ -1248,9 +1259,21 @@ fn lower_html_node(node: &SemanticDocNode, opts: &mut HtmlLowerContext<'_>, out:
                 if let Some(title) = attr(attrs, "title") {
                     let _ = write!(out, "<caption>{}</caption>", escape_html(title));
                 }
-                for child in sort_table_rows(children, table_caps.default_sort.as_deref()) {
+                let sorted = sort_table_rows(children, table_caps.default_sort.as_deref());
+                let (header_rows, body_rows): (Vec<_>, Vec<_>) =
+                    sorted.into_iter().partition(|child| is_header_row(child));
+                if !header_rows.is_empty() {
+                    out.push_str("<thead>");
+                    for child in header_rows {
+                        lower_html_node(child, opts, out);
+                    }
+                    out.push_str("</thead>");
+                }
+                out.push_str("<tbody>");
+                for child in body_rows {
                     lower_html_node(child, opts, out);
                 }
+                out.push_str("</tbody>");
                 out.push_str("</table>");
             }
             "row" => write_html_wrapped("tr", "", None, children, opts, out),
@@ -1691,11 +1714,9 @@ fn sparkline_polyline(points: &[f64], lo: f64, hi: f64) -> String {
 
 fn strip_ctrl(s: &str) -> String {
     // Terminal/Gopher/Gemini text goes through here, not escape_html:
-    // BiDi embedding/override/isolate controls are format characters,
-    // not is_control(), so they need the same explicit strip (#22028).
-    s.chars()
-        .filter(|&c| (!c.is_control() || c == ' ') && !is_directional_formatting(c))
-        .collect()
+    // strip full ANSI CSI/OSC/DCS/C1 escape sequences, control characters,
+    // and BiDi embedding/override/isolate formatting characters (#22028).
+    strip_ansi_and_ctrl(s)
 }
 
 /// Lower a [`SemanticDoc`] into terminal TUI or escape-free plain text.
@@ -1711,7 +1732,7 @@ pub fn lower_semantic_terminal(
 ) -> TerminalLowerOutput {
     let mut out_lines = Vec::new();
     let mut links = Vec::new();
-    let rule = "─".repeat(opts.width.clamp(16, 120));
+    let rule = if opts.unicode { "─" } else { "-" }.repeat(opts.width.clamp(16, 120));
 
     if !doc.title.trim().is_empty() {
         let title = strip_ansi_and_ctrl(&doc.title);
@@ -1723,7 +1744,12 @@ pub fn lower_semantic_terminal(
             out_lines.push("-".repeat(opts.width.clamp(16, 80)));
         }
     }
-    let root = crate::semantic_v2::degrade_cow(&doc.root, crate::semantic_v2::Charset::Unicode);
+    let charset = if opts.unicode {
+        crate::semantic_v2::Charset::Unicode
+    } else {
+        crate::semantic_v2::Charset::Ascii
+    };
+    let root = crate::semantic_v2::degrade_cow(&doc.root, charset);
     lower_term_node(&root, 0, opts, &mut links, &mut out_lines);
     if !doc.actions.is_empty() {
         let labels: Vec<String> = doc
@@ -2024,7 +2050,7 @@ fn lower_term_node(
             }
             "panel" | "card" => {
                 let title = strip_ansi_and_ctrl(attr_or(attrs, "title", kind));
-                out_lines.push(if opts.ansi {
+                out_lines.push(if opts.ansi && opts.unicode {
                     format!("{pad}┌─ {title} ─┐")
                 } else {
                     format!("{pad}+- {title} -+")
@@ -2701,6 +2727,7 @@ mod tests {
             TerminalLowerOptions {
                 width: 80,
                 ansi: false,
+                unicode: true,
             },
         );
         assert!(!plain.text.contains('\x1b'));
@@ -2931,6 +2958,7 @@ mod tests {
             TerminalLowerOptions {
                 width: 80,
                 ansi: false,
+                unicode: true,
             },
         )
         .text;
@@ -3319,6 +3347,7 @@ mod tests {
             TerminalLowerOptions {
                 width: 80,
                 ansi: false,
+                unicode: true,
             },
         )
         .text;
@@ -3386,6 +3415,7 @@ mod tests {
             TerminalLowerOptions {
                 width: 80,
                 ansi: true,
+                unicode: true,
             },
         )
         .text;
@@ -3398,6 +3428,7 @@ mod tests {
             TerminalLowerOptions {
                 width: 80,
                 ansi: false,
+                unicode: true,
             },
         )
         .text;
@@ -3461,16 +3492,43 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("data-default-sort=\"Score:desc\""), "{html}");
+        assert!(
+            html.contains("<thead><tr><th scope=\"col\">Name</th><th scope=\"col\">Score</th></tr></thead>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<tbody><tr><td>Grace</td><td>42</td></tr><tr><td>Ada</td><td>10</td></tr><tr><td>Lin</td><td>7</td></tr></tbody>"),
+            "{html}"
+        );
         let pos_grace = html.find("Grace").unwrap();
         let pos_ada = html.find("Ada").unwrap();
         let pos_lin = html.find("Lin").unwrap();
         assert!(pos_grace < pos_ada && pos_ada < pos_lin, "{html}");
+
+        // Headerless table omits <thead> and still wraps data rows in <tbody>.
+        let data_only_doc = SemanticDoc {
+            title: "Rows".into(),
+            actions: vec![],
+            root: SemanticDocNode::Element {
+                kind: "table".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![row("Ada", "10", false)],
+            },
+        };
+        let data_only_html = lower_semantic_html(&data_only_doc, &HtmlLowerOptions::default());
+        assert!(!data_only_html.contains("<thead>"), "{data_only_html}");
+        assert!(
+            data_only_html.contains("<tbody><tr><td>Ada</td><td>10</td></tr></tbody>"),
+            "{data_only_html}"
+        );
 
         let plain = lower_semantic_terminal(
             &doc,
             TerminalLowerOptions {
                 width: 80,
                 ansi: false,
+                unicode: true,
             },
         )
         .text;
@@ -3484,5 +3542,117 @@ mod tests {
 
         let gemini = lower_semantic_gemini(&doc, "/g").body;
         assert!(gemini.find("Grace").unwrap() < gemini.find("Ada").unwrap());
+    }
+
+    #[test]
+    fn terminal_lowering_honors_unicode_false_ascii_only() {
+        let doc = SemanticDoc {
+            title: "Status".into(),
+            actions: vec![],
+            root: SemanticDocNode::Element {
+                kind: "page".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![
+                    SemanticDocNode::Element {
+                        kind: "panel".into(),
+                        attrs: BTreeMap::from([("title".into(), "Box".into())]),
+                        text: Some("inside".into()),
+                        children: vec![],
+                    },
+                    SemanticDocNode::Element {
+                        kind: "dialog".into(),
+                        attrs: BTreeMap::from([
+                            ("title".into(), "Confirm".into()),
+                            ("show".into(), "true".into()),
+                        ]),
+                        text: Some("Proceed?".into()),
+                        children: vec![],
+                    },
+                    SemanticDocNode::Element {
+                        kind: "sidebar".into(),
+                        attrs: BTreeMap::from([("title".into(), "Nav".into())]),
+                        text: None,
+                        children: vec![],
+                    },
+                    SemanticDocNode::Element {
+                        kind: "master-detail".into(),
+                        attrs: BTreeMap::from([("title".into(), "Inbox".into())]),
+                        text: None,
+                        children: vec![],
+                    },
+                    v2_el(
+                        "meter",
+                        &[
+                            ("label", "Disk"),
+                            ("value", "3"),
+                            ("max", "10"),
+                            ("unit", "GB"),
+                        ],
+                        None,
+                        vec![],
+                    ),
+                    v2_el(
+                        "sparkline",
+                        &[("title", "Load"), ("points", "1,4,2,8"), ("unit", "ms")],
+                        None,
+                        vec![],
+                    ),
+                ],
+            },
+        };
+
+        let ansi_ascii = lower_semantic_terminal(
+            &doc,
+            TerminalLowerOptions {
+                width: 40,
+                ansi: true,
+                unicode: false,
+            },
+        )
+        .text;
+        assert!(
+            ansi_ascii.is_ascii(),
+            "unicode=false output must be strictly ASCII: {ansi_ascii:?}"
+        );
+        assert!(ansi_ascii.contains("----------------------------------------"), "{ansi_ascii}");
+        assert!(ansi_ascii.contains("+- Box -+"), "{ansi_ascii}");
+        assert!(ansi_ascii.contains("+= Confirm =+"), "{ansi_ascii}");
+        assert!(ansi_ascii.contains("+===+"), "{ansi_ascii}");
+        assert!(ansi_ascii.contains("| Nav"), "{ansi_ascii}");
+        assert!(ansi_ascii.contains("+- Inbox -+"), "{ansi_ascii}");
+        assert!(ansi_ascii.contains("Disk: [###-------] 3/10 GB (30%)"), "{ansi_ascii}");
+        assert!(ansi_ascii.contains("Load: _-.# (min 1, max 8, last 8 ms)"), "{ansi_ascii}");
+        assert!(!ansi_ascii.contains('─'), "{ansi_ascii}");
+        assert!(!ansi_ascii.contains('┌'), "{ansi_ascii}");
+        assert!(!ansi_ascii.contains('╔'), "{ansi_ascii}");
+        assert!(!ansi_ascii.contains('▌'), "{ansi_ascii}");
+
+        let plain_ascii = lower_semantic_terminal(
+            &doc,
+            TerminalLowerOptions {
+                width: 40,
+                ansi: false,
+                unicode: false,
+            },
+        )
+        .text;
+        assert!(plain_ascii.is_ascii(), "{plain_ascii:?}");
+        assert!(!plain_ascii.contains('\x1b'), "{plain_ascii:?}");
+        assert!(plain_ascii.contains("Disk: [###-------] 3/10 GB (30%)"), "{plain_ascii}");
+
+        let ansi_unicode = lower_semantic_terminal(
+            &doc,
+            TerminalLowerOptions {
+                width: 40,
+                ansi: true,
+                unicode: true,
+            },
+        )
+        .text;
+        assert!(ansi_unicode.contains('─'), "{ansi_unicode}");
+        assert!(ansi_unicode.contains("┌─ Box ─┐"), "{ansi_unicode}");
+        assert!(ansi_unicode.contains("╔═ Confirm ═╗"), "{ansi_unicode}");
+        assert!(ansi_unicode.contains("Disk: [███░░░░░░░] 3/10 GB (30%)"), "{ansi_unicode}");
     }
 }

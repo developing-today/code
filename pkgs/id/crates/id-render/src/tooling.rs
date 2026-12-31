@@ -595,7 +595,8 @@ fn lint_walk(el: &Element, path: &str, diagnostics: &mut Vec<Diagnostic>) {
             }
         }
         let src = el.attr("src").unwrap_or("");
-        if !crate::compose::is_allowlisted_js(src, &body) {
+        let integrity = el.attr("integrity").unwrap_or("");
+        if !crate::compose::is_allowlisted_js(src, integrity, &body) {
             diagnostics.push(Diagnostic {
                 severity: Severity::Warning,
                 rule: RULE_RAW_JS_IMPURITY,
@@ -608,6 +609,7 @@ fn lint_walk(el: &Element, path: &str, diagnostics: &mut Vec<Diagnostic>) {
                 element_path: Some(path.to_string()),
             });
         }
+        return;
     }
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for child in &el.children {
@@ -623,10 +625,9 @@ fn lint_walk(el: &Element, path: &str, diagnostics: &mut Vec<Diagnostic>) {
                 lint_walk(child_el, &child_path, diagnostics);
             }
             Node::Raw(raw)
-                if (raw.kind == "js"
+                if raw.kind == "js"
                     || (raw.kind == "html"
-                        && raw.content.to_ascii_lowercase().contains("<script")))
-                    && !crate::compose::is_allowlisted_js("", &raw.content) =>
+                        && crate::compose::raw_html_contains_untrusted_js(&raw.content)) =>
             {
                 diagnostics.push(Diagnostic {
                     severity: Severity::Warning,

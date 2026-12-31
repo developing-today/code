@@ -20,4 +20,4 @@ default_surface = "semantic"
 line_mode = true
 wasm_bundle = "web/workspace-pages-web.wasm"
 purity = "impure"
-permissions = ["notes", "graph", "graph.read", "layout.self", "hints.suggest", "graph.query", "activity.recent", "search.atlas"]
+permissions = ["notes", "graph.get", "graph.query", "layout.self", "hints.suggest", "activity.recent", "search.atlas"]

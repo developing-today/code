@@ -62,6 +62,12 @@ Transclude := {}.{
         MaxDepthExceeded(U64),
     ].{}
 
+    LocalEntry : {
+        ref_id : Str,
+        content : Str,
+        updated_date : Str,
+    }
+
     ## Hash arbitrary UTF-8 content to a 64-char lowercase BLAKE3 hex digest.
     digest_str : Str -> Str
     digest_str = |text| Blake3.hash_str(text)
@@ -79,7 +85,14 @@ Transclude := {}.{
     format_directive : Directive -> Str
     format_directive = |d| match d.kind {
         DirectiveKind.Wikilink => "[[${d.target}]]"
-        DirectiveKind.Embed => "![[${d.target}]]"
+        DirectiveKind.Embed =>
+            if List.is_empty(d.args) {
+                "![[${d.target}]]"
+            } else {
+                embed_sorted = sort_args(List.drop_if(d.args, |a| a.key == "target"))
+                embed_parts = List.map(embed_sorted, |a| "${a.key}=${a.value}")
+                "![[${d.target}|${Str.join_with(embed_parts, "|")}]]"
+            }
         DirectiveKind.AtRef => {
             target_part = "target=\"${escape_quoted(d.target)}\""
             sorted = sort_args(List.drop_if(d.args, |a| a.key == "target"))
@@ -195,6 +208,61 @@ Transclude := {}.{
             Ok({})
         }
     }
+
+    ## Build deterministic `List(ResolvedRef)` from local app entries
+    ## (`{ ref_id, content, updated_date }`) so Roc apps can pass real resolved
+    ## references into `instantiate` / `reopen` / `pin_snapshot` instead of `[]`.
+    ## Skips entries with empty `ref_id`. Computes `target_sha` via BLAKE3 over
+    ## `updated_date` + `content` and attaches `date` arg when `updated_date` is non-empty.
+    resolve_local_entries : List(LocalEntry) -> List(ResolvedRef)
+    resolve_local_entries = |entries| {
+        List.fold(entries, [], |acc, entry| {
+            clean_id = trim_ascii(entry.ref_id)
+            if clean_id == "" {
+                acc
+            } else {
+                clean_date = trim_ascii(entry.updated_date)
+                hash_input =
+                    if clean_date == "" {
+                        entry.content
+                    } else {
+                        "${clean_date}\n${entry.content}"
+                    }
+                args =
+                    if clean_date == "" {
+                        []
+                    } else {
+                        [{ key: "date", value: clean_date }]
+                    }
+                resolved = {
+                    ref: clean_id,
+                    target_sha: Blake3.hash_str(hash_input),
+                    args,
+                    content: entry.content,
+                }
+                List.append(acc, resolved)
+            }
+        })
+    }
+
+    ## Filter `resolve_local_entries(entries)` to only entries referenced by
+    ## `@ref(...)` or `![[...]]` directives in `body`.
+    resolve_for_body : Str, List(LocalEntry) -> List(ResolvedRef)
+    resolve_for_body = |body, entries| match parse_directives(body) {
+        Err(_) => resolve_local_entries(entries)
+        Ok(dirs) => {
+            wanted_targets = List.fold(dirs, [], |acc, dir| match dir.kind {
+                DirectiveKind.Wikilink => acc
+                DirectiveKind.AtRef => List.append(acc, dir.target)
+                DirectiveKind.Embed => List.append(acc, dir.target)
+            })
+            matching = List.keep_if(entries, |entry| {
+                cid = trim_ascii(entry.ref_id)
+                cid != "" and List.any(wanted_targets, |wt| wt == cid)
+            })
+            resolve_local_entries(matching)
+        }
+    }
 }
 
 # --- Parsing helpers ---
@@ -205,7 +273,7 @@ parse_scan = |bytes, i, len, acc| {
         Ok(acc)
     } else if starts_with_bytes(bytes, i, [64, 114, 101, 102, 40]) {
         # "@ref("
-        if i > 0 and byte_at(bytes, i - 1) == 92 {
+        if is_escaped_at(bytes, i) {
             parse_scan(bytes, i + 5, len, acc)
         } else {
             match find_at_ref_close(bytes, i + 5, len, Bool.False) {
@@ -222,26 +290,24 @@ parse_scan = |bytes, i, len, acc| {
         }
     } else if starts_with_bytes(bytes, i, [33, 91, 91]) {
         # "![["
-        if i > 0 and byte_at(bytes, i - 1) == 92 {
+        if is_escaped_at(bytes, i) {
             parse_scan(bytes, i + 3, len, acc)
         } else {
             match find_close_brackets(bytes, i + 3, len) {
                 Err(_) => Err(Transclude.ParseError.UnclosedDirective(slice_str(bytes, i, len - i)))
                 Ok(close_idx) => {
                     raw = slice_str(bytes, i, close_idx + 2 - i)
-                    target = trim_ascii(slice_str(bytes, i + 3, close_idx - (i + 3)))
-                    if target == "" {
-                        Err(Transclude.ParseError.MissingTarget(raw))
-                    } else {
-                        dir = { kind: Transclude.DirectiveKind.Embed, target, args: [], raw }
-                        parse_scan(bytes, close_idx + 2, len, List.append(acc, dir))
+                    inner = slice_str(bytes, i + 3, close_idx - (i + 3))
+                    match parse_embed_inner(inner, raw) {
+                        Err(err) => Err(err)
+                        Ok(dir) => parse_scan(bytes, close_idx + 2, len, List.append(acc, dir))
                     }
                 }
             }
         }
     } else if starts_with_bytes(bytes, i, [91, 91]) {
         # "[["
-        if i > 0 and byte_at(bytes, i - 1) == 92 {
+        if is_escaped_at(bytes, i) {
             parse_scan(bytes, i + 2, len, acc)
         } else {
             match find_close_brackets(bytes, i + 2, len) {
@@ -442,7 +508,7 @@ canonicalize_scan = |bytes, i, len, acc| {
         Ok(acc)
     } else if starts_with_bytes(bytes, i, [64, 114, 101, 102, 40]) {
         # "@ref("
-        if i > 0 and byte_at(bytes, i - 1) == 92 {
+        if is_escaped_at(bytes, i) {
             canonicalize_scan(bytes, i + 5, len, List.concat(acc, List.sublist(bytes, { start: i, len: 5 })))
         } else {
             match find_at_ref_close(bytes, i + 5, len, Bool.False) {
@@ -462,7 +528,7 @@ canonicalize_scan = |bytes, i, len, acc| {
         }
     } else if starts_with_bytes(bytes, i, [33, 91, 91]) {
         # "![["
-        if i > 0 and byte_at(bytes, i - 1) == 92 {
+        if is_escaped_at(bytes, i) {
             canonicalize_scan(bytes, i + 3, len, List.concat(acc, List.sublist(bytes, { start: i, len: 3 })))
         } else {
             match find_close_brackets(bytes, i + 3, len) {
@@ -475,7 +541,7 @@ canonicalize_scan = |bytes, i, len, acc| {
         }
     } else if starts_with_bytes(bytes, i, [91, 91]) {
         # "[["
-        if i > 0 and byte_at(bytes, i - 1) == 92 {
+        if is_escaped_at(bytes, i) {
             canonicalize_scan(bytes, i + 2, len, List.concat(acc, List.sublist(bytes, { start: i, len: 2 })))
         } else {
             match find_close_brackets(bytes, i + 2, len) {
@@ -499,11 +565,11 @@ render_body = |source_body, refs| match Transclude.parse_directives(source_body)
     Ok(dirs) => List.fold(dirs, source_body, |acc, d| match d.kind {
         Transclude.DirectiveKind.Wikilink => acc
         Transclude.DirectiveKind.AtRef => match find_resolved(refs, d.target, d.args) {
-            Ok(r) => Str.replace_first(acc, d.raw, r.content)
+            Ok(r) => replace_first_unescaped(acc, d.raw, r.content)
             Err(_) => acc
         }
         Transclude.DirectiveKind.Embed => match find_resolved(refs, d.target, d.args) {
-            Ok(r) => Str.replace_first(acc, d.raw, r.content)
+            Ok(r) => replace_first_unescaped(acc, d.raw, r.content)
             Err(_) => acc
         }
     })
@@ -524,42 +590,148 @@ pin_directives_in_body = |source_body, refs| match Transclude.parse_directives(s
                     args: pinned_args,
                     raw: d.raw,
                 }
-                Str.replace_first(acc, d.raw, Transclude.format_directive(pinned_dir))
+                replace_first_unescaped(acc, d.raw, Transclude.format_directive(pinned_dir))
             }
             Err(_) => acc
         }
         Transclude.DirectiveKind.Embed => match find_resolved(refs, d.target, d.args) {
             Ok(r) => {
+                r_base = List.drop_if(r.args, |a| a.key == "sha")
+                d_base = List.drop_if(d.args, |a| a.key == "sha")
+                merged_args = merge_embed_args(d_base, r_base)
                 pinned_dir = {
                     kind: Transclude.DirectiveKind.AtRef,
                     target: d.target,
-                    args: List.append(r.args, { key: "sha", value: r.target_sha }),
+                    args: List.append(merged_args, { key: "sha", value: r.target_sha }),
                     raw: d.raw,
                 }
-                Str.replace_first(acc, d.raw, Transclude.format_directive(pinned_dir))
+                replace_first_unescaped(acc, d.raw, Transclude.format_directive(pinned_dir))
             }
             Err(_) => acc
         }
     })
 }
 
+replace_first_unescaped : Str, Str, Str -> Str
+replace_first_unescaped = |text, needle, replacement| {
+    hay = Str.to_utf8(text)
+    pat = Str.to_utf8(needle)
+    hay_len = List.len(hay)
+    pat_len = List.len(pat)
+    if pat_len == 0 or pat_len > hay_len {
+        text
+    } else {
+        match find_unescaped_index(hay, pat, 0, hay_len, pat_len) {
+            Err(_) => text
+            Ok(idx) => {
+                before = slice_str(hay, 0, idx)
+                after = slice_str(hay, idx + pat_len, hay_len - (idx + pat_len))
+                "${before}${replacement}${after}"
+            }
+        }
+    }
+}
+
+find_unescaped_index : List(U8), List(U8), U64, U64, U64 -> Try(U64, [NotFound])
+find_unescaped_index = |hay, pat, i, hay_len, pat_len| {
+    if i + pat_len > hay_len {
+        Err(NotFound)
+    } else if bytes_match(hay, i, pat, 0, pat_len) and !is_escaped_at(hay, i) {
+        Ok(i)
+    } else {
+        find_unescaped_index(hay, pat, i + 1, hay_len, pat_len)
+    }
+}
+
+is_escaped_at : List(U8), U64 -> Bool
+is_escaped_at = |bytes, idx| count_preceding_backslashes(bytes, idx, 0) % 2 == 1
+
+count_preceding_backslashes : List(U8), U64, U64 -> U64
+count_preceding_backslashes = |bytes, idx, acc| {
+    if idx == 0 {
+        acc
+    } else if byte_at(bytes, idx - 1) == 92 {
+        count_preceding_backslashes(bytes, idx - 1, acc + 1)
+    } else {
+        acc
+    }
+}
+
+parse_embed_inner : Str, Str -> Try(Transclude.Directive, Transclude.ParseError)
+parse_embed_inner = |inner, raw| {
+    segments = Str.split_on(inner, "|")
+    match segments {
+        [] => Err(Transclude.ParseError.MissingTarget(raw))
+        [first_seg, .. as rest_segs] => {
+            target = trim_ascii(first_seg)
+            if target == "" {
+                Err(Transclude.ParseError.MissingTarget(raw))
+            } else {
+                parsed_args = List.fold(rest_segs, [], |acc_args, seg| {
+                    clean_seg = trim_ascii(seg)
+                    if clean_seg == "" {
+                        acc_args
+                    } else {
+                        match Str.split_first(clean_seg, "=") {
+                            Ok({ before: k_raw, after: v_raw }) => {
+                                key = trim_ascii(k_raw)
+                                val_raw = trim_ascii(v_raw)
+                                if key == "" or !is_valid_key(key) or val_raw == "" {
+                                    acc_args
+                                } else {
+                                    val_clean = match parse_arg_value(val_raw) {
+                                        Ok(parsed_v) => parsed_v
+                                        Err(_) => val_raw
+                                    }
+                                    List.append(acc_args, { key, value: val_clean })
+                                }
+                            }
+                            Err(_) => List.append(acc_args, { key: "alias", value: clean_seg })
+                        }
+                    }
+                })
+                Ok({
+                    kind: Transclude.DirectiveKind.Embed,
+                    target,
+                    args: Transclude.sort_args(parsed_args),
+                    raw,
+                })
+            }
+        }
+    }
+}
+
+merge_embed_args : List(Transclude.Arg), List(Transclude.Arg) -> List(Transclude.Arg)
+merge_embed_args = |dir_args, ref_args| {
+    only_in_dir = List.drop_if(dir_args, |da| List.any(ref_args, |ra| ra.key == da.key))
+    List.concat(only_in_dir, ref_args)
+}
+
+strip_sha_args : List(Transclude.Arg) -> List(Transclude.Arg)
+strip_sha_args = |args| List.drop_if(args, |a| a.key == "sha")
+
 find_resolved : List(Transclude.ResolvedRef), Str, List(Transclude.Arg) -> Try(Transclude.ResolvedRef, [NotFound])
 find_resolved = |refs, target, args| {
-    target_key = canonical_args_key(args)
-    match find_resolved_exact(refs, target, target_key) {
+    match find_resolved_exact(refs, target, args) {
         Ok(found) => Ok(found)
         Err(_) => find_resolved_by_ref(refs, target)
     }
 }
 
-find_resolved_exact : List(Transclude.ResolvedRef), Str, Str -> Try(Transclude.ResolvedRef, [NotFound])
-find_resolved_exact = |refs, target, args_key| match refs {
+find_resolved_exact : List(Transclude.ResolvedRef), Str, List(Transclude.Arg) -> Try(Transclude.ResolvedRef, [NotFound])
+find_resolved_exact = |refs, target, args| {
+    target_key = canonical_args_key(strip_sha_args(args))
+    find_resolved_exact_key(refs, target, target_key)
+}
+
+find_resolved_exact_key : List(Transclude.ResolvedRef), Str, Str -> Try(Transclude.ResolvedRef, [NotFound])
+find_resolved_exact_key = |refs, target, args_key| match refs {
     [] => Err(NotFound)
     [first, .. as rest] =>
-        if first.ref == target and canonical_args_key(first.args) == args_key {
+        if first.ref == target and canonical_args_key(strip_sha_args(first.args)) == args_key {
             Ok(first)
         } else {
-            find_resolved_exact(rest, target, args_key)
+            find_resolved_exact_key(rest, target, args_key)
         }
 }
 
@@ -935,4 +1107,100 @@ expect {
         })
         and pinned.source_body == "A=@ref(target=\"qotd\", mode=\"short\", sha=\"sha_short\") B=@ref(target=\"qotd\", mode=\"full\", sha=\"sha_full\")"
 }
+
+expect {
+    # Re-pinning an already-pinned embed ![[target|sha=old]] (and an embed whose
+    # ResolvedRef.args already contains sha=old) emits exactly one updated sha=new.
+    tpl_pipe = "Intro ![[target|sha=old]]"
+    tpl_mode = "Intro ![[target|mode=short|sha=old]]"
+    tpl_plain = "Intro ![[target]]"
+    ref_new = {
+        ref: "target",
+        target_sha: "new",
+        args: [{ key: "sha", value: "old" }],
+        content: "Fresh content",
+    }
+    p_pipe = Transclude.pin_snapshot(Transclude.instantiate(tpl_pipe, "2026-12-31", "v1", [ref_new]))
+    p_mode = Transclude.pin_snapshot(Transclude.instantiate(tpl_mode, "2026-12-31", "v1", [ref_new]))
+    p_plain = Transclude.pin_snapshot(Transclude.instantiate(tpl_plain, "2026-12-31", "v1", [ref_new]))
+    p_pipe.source_body == "Intro @ref(target=\"target\", sha=\"new\")"
+        and p_mode.source_body == "Intro @ref(target=\"target\", mode=\"short\", sha=\"new\")"
+        and p_plain.source_body == "Intro @ref(target=\"target\", sha=\"new\")"
+        and !Str.contains(p_pipe.source_body, "sha=\"old\"")
+        and List.len(Str.split_on(p_pipe.source_body, "sha=")) == 2
+        and List.len(Str.split_on(p_plain.source_body, "sha=")) == 2
+}
+
+expect {
+    # resolve_local_entries builds deterministic BLAKE3 ResolvedRefs and daily rollover updates SHA.
+    day1 = Transclude.resolve_local_entries([
+        { ref_id: "id.vault/v1:note:alpha", content: "Alpha body", updated_date: "2026-12-31" },
+        { ref_id: "  ", content: "Ignored empty ref_id", updated_date: "2026-12-31" },
+        { ref_id: "id.qotd/v1:daily:quote", content: "Quote day 1", updated_date: "2026-12-31" },
+    ])
+    day2 = Transclude.resolve_local_entries([
+        { ref_id: "id.vault/v1:note:alpha", content: "Alpha body", updated_date: "2026-12-31" },
+        { ref_id: "id.qotd/v1:daily:quote", content: "Quote day 2", updated_date: "2027-01-01" },
+    ])
+    tpl = "Banner: @ref(target=\"id.qotd/v1:daily:quote\")\nNote: ![[id.vault/v1:note:alpha]]"
+    s1 = Transclude.instantiate(tpl, "2026-12-31", "v1", day1)
+    s2 = Transclude.reopen(s1, "2027-01-01", day2)
+    scoped = Transclude.resolve_for_body("Only ![[id.vault/v1:note:alpha]]", [
+        { ref_id: "id.vault/v1:note:alpha", content: "Alpha body", updated_date: "2026-12-31" },
+        { ref_id: "id.vault/v1:note:other", content: "Other body", updated_date: "2026-12-31" },
+    ])
+    List.len(day1) == 2
+        and List.len(scoped) == 1
+        and s1.rendered_body == "Banner: Quote day 1\nNote: Alpha body"
+        and s2.rendered_body == "Banner: Quote day 2\nNote: Alpha body"
+        and s1.manifest.instantiation_sha != s2.manifest.instantiation_sha
+}
+
+expect {
+    # Multi-ref re-pinning strips sha from both directive and resolved-ref args so
+    # each parameterized directive matches its own ref instead of falling back to first.
+    tpl = "A=@ref(target=\"qotd\", mode=\"short\", sha=\"old1\") B=@ref(target=\"qotd\", mode=\"full\", sha=\"old2\")"
+    ref_short = { ref: "qotd", target_sha: "sha_short_new", args: [{ key: "mode", value: "short" }], content: "SHORT" }
+    ref_full = { ref: "qotd", target_sha: "sha_full_new", args: [{ key: "mode", value: "full" }], content: "FULL" }
+    snap_sf = Transclude.instantiate(tpl, "2026-12-31", "v1", [ref_short, ref_full])
+    snap_fs = Transclude.instantiate(tpl, "2026-12-31", "v1", [ref_full, ref_short])
+    pinned_sf = Transclude.pin_snapshot(snap_sf)
+    pinned_fs = Transclude.pin_snapshot(snap_fs)
+    ref_short_stale = { ref: "qotd", target_sha: "sha_short_v3", args: [{ key: "mode", value: "short" }, { key: "sha", value: "older_s" }], content: "SHORT3" }
+    ref_full_stale = { ref: "qotd", target_sha: "sha_full_v3", args: [{ key: "mode", value: "full" }, { key: "sha", value: "older_f" }], content: "FULL3" }
+    snap_stale = Transclude.instantiate(tpl, "2026-12-31", "v1", [ref_full_stale, ref_short_stale])
+    pinned_stale = Transclude.pin_snapshot(snap_stale)
+    expected_pinned = "A=@ref(target=\"qotd\", mode=\"short\", sha=\"sha_short_new\") B=@ref(target=\"qotd\", mode=\"full\", sha=\"sha_full_new\")"
+    snap_sf.rendered_body == "A=SHORT B=FULL"
+        and snap_fs.rendered_body == "A=SHORT B=FULL"
+        and pinned_sf.source_body == expected_pinned
+        and pinned_fs.source_body == expected_pinned
+        and snap_stale.rendered_body == "A=SHORT3 B=FULL3"
+        and pinned_stale.source_body == "A=@ref(target=\"qotd\", mode=\"short\", sha=\"sha_short_v3\") B=@ref(target=\"qotd\", mode=\"full\", sha=\"sha_full_v3\")"
+}
+
+expect {
+    # Escaped directives preceding identical live directives stay literal while ONLY
+    # the live directive is rendered and pinned (for both @ref(...) and ![[...]]).
+    ref_live = [{ ref: "quote:today", target_sha: "sha_live", args: [], content: "LIVE_QUOTE" }]
+    at_tpl = "Example \\@ref(target=\"quote:today\") -> Live @ref(target=\"quote:today\")"
+    at_snap = Transclude.instantiate(at_tpl, "2026-12-31", "v1", ref_live)
+    at_pin = Transclude.pin_snapshot(at_snap)
+    emb_tpl = "Example \\![[quote:today]] -> Live ![[quote:today]]"
+    emb_snap = Transclude.instantiate(emb_tpl, "2026-12-31", "v1", ref_live)
+    emb_pin = Transclude.pin_snapshot(emb_snap)
+    # Odd (3) backslashes remain escaped; even (2) backslashes denote literal backslash + live directive.
+    triple_tpl = "Esc \\\\\\@ref(target=\"quote:today\") -> Live @ref(target=\"quote:today\")"
+    triple_snap = Transclude.instantiate(triple_tpl, "2026-12-31", "v1", ref_live)
+    double_tpl = "Slash \\\\@ref(target=\"quote:today\")"
+    double_snap = Transclude.instantiate(double_tpl, "2026-12-31", "v1", ref_live)
+    at_snap.rendered_body == "Example \\@ref(target=\"quote:today\") -> Live LIVE_QUOTE"
+        and at_pin.source_body == "Example \\@ref(target=\"quote:today\") -> Live @ref(target=\"quote:today\", sha=\"sha_live\")"
+        and emb_snap.rendered_body == "Example \\![[quote:today]] -> Live LIVE_QUOTE"
+        and emb_pin.source_body == "Example \\![[quote:today]] -> Live @ref(target=\"quote:today\", sha=\"sha_live\")"
+        and triple_snap.rendered_body == "Esc \\\\\\@ref(target=\"quote:today\") -> Live LIVE_QUOTE"
+        and double_snap.rendered_body == "Slash \\\\LIVE_QUOTE"
+}
+
+
 

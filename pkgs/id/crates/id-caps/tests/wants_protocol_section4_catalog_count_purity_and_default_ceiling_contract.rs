@@ -54,7 +54,7 @@ fn production_catalog_has_ninety_entries_and_platform_modules_at_slice_28_to_40(
         }
     }
 
-    assert_eq!(runtime_count, 88);
+    assert_eq!(runtime_count, 90);
     assert_eq!(platform_indices.len(), 13);
     let expected_indices: Vec<usize> = (28..=40).collect();
     assert_eq!(platform_indices, expected_indices);

@@ -927,7 +927,7 @@ async fn obsidian_editor_page(
   saveBtn.addEventListener('click', function () {{\n\
     var text = input.value;\n\
     saveStatus.textContent = 'saving';\n\
-    fetch('/api/obsidian/notes/' + encodeURIComponent(docId), {{\n\
+    fetch('/api/vault/notes/' + encodeURIComponent(docId), {{\n\
       method: 'POST',\n\
       headers: {{ 'content-type': 'application/json' }},\n\
       body: JSON.stringify({{ content: text }})\n\

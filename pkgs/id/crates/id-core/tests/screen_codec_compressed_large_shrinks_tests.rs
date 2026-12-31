@@ -20,6 +20,10 @@ fn repetitive_large_frame_compresses_smaller_and_roundtrips() {
             fg: 7,
             bg: 0,
             bold: false,
+            italic: false,
+            strike: false,
+            dim: false,
+            opacity: None,
             columns: 1,
             token: Some(StyleToken::Muted),
         };

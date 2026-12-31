@@ -77,6 +77,7 @@ fn single_semantic_doc_lowers_cleanly_across_html_terminal_gopher_and_gemini() -
         TerminalLowerOptions {
             width: 80,
             ansi: false,
+            unicode: true,
         },
     );
     if term.text.as_bytes().contains(&0x1B)

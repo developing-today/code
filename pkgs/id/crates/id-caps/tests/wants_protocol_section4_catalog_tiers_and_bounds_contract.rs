@@ -52,7 +52,7 @@ fn section4_production_catalog_layout_and_counts_match_spec() {
         .iter()
         .filter(|entry| entry.kind == ProviderKind::PlatformModule)
         .count();
-    assert_eq!(runtime_count, 88);
+    assert_eq!(runtime_count, 90);
     assert_eq!(platform_count, 13);
 
     assert_eq!(PRODUCTION_CATALOG_ENTRIES[27].name, "speech.synthesize");

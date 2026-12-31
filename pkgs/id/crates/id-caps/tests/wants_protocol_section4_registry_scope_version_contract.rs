@@ -62,15 +62,15 @@ fn section4_provider_registry_views_preserve_legacy_catalog_prefix_and_uniquenes
     let ordered = PROVIDER_REGISTRY.ordered_names();
     assert!(ordered.len() >= 103);
 
-    // First 90 entries in PROVIDER_REGISTRY must match legacy CATALOG verbatim.
-    let Some(host_prefix) = ordered.get(..101) else {
-        return Err("ordered_names must contain at least 90 host entries");
+    // First 103 entries in PROVIDER_REGISTRY must match legacy CATALOG verbatim.
+    let Some(host_prefix) = ordered.get(..103) else {
+        return Err("ordered_names must contain at least 103 host entries");
     };
     assert_eq!(host_prefix, CATALOG);
 
-    // Immediately after the 90 production entries come the 2 client providers.
-    let Some(client_segment) = ordered.get(101..103) else {
-        return Err("ordered_names must include the 2 client entries at 90..92");
+    // Immediately after the 103 production entries come the 2 client providers.
+    let Some(client_segment) = ordered.get(103..105) else {
+        return Err("ordered_names must include the 2 client entries at 103..105");
     };
     assert_eq!(client_segment, &[CLIENT_FILE_READ_NAME, CLIENT_NOTIFY_NAME]);
 
@@ -98,7 +98,7 @@ fn section4_default_ceiling_counts_and_scoped_sub_registries() {
     assert!(default_ceiling_from(CLIENT_CATALOG_ENTRIES).is_empty());
 
     // Process-wide default ceiling matches the production default ceiling exactly:
-    // 24 runtime providers + 12 PlatformModules (AudioOut excluded) = 36 entries.
+    // 25 runtime providers + 12 PlatformModules (AudioOut excluded) = 37 entries.
     let global_ceiling = default_ceiling_names();
     assert_eq!(global_ceiling, prod_registry.default_ceiling_names());
     assert_eq!(
@@ -130,7 +130,7 @@ fn section4_default_ceiling_counts_and_scoped_sub_registries() {
         }
     }
 
-    assert_eq!(included_runtime, 24);
+    assert_eq!(included_runtime, 25);
     assert_eq!(included_platform_modules, 12);
     assert!(!global_ceiling.contains("AudioOut"));
     assert!(!global_ceiling.contains(CLIENT_FILE_READ_NAME));

@@ -550,7 +550,7 @@ async fn api_twitter_timeline(
     let tw = sf.twitter.read().unwrap_or_else(PoisonError::into_inner);
     let items = sorted_twitter_items(&tw.posts, query.hashtag.as_deref());
     let freshness_token = issue_freshness_token_json(
-        "twitter:timeline",
+        "microblog:timeline",
         tw.seq,
         0,
         state.default_home.carrier_signing_key(),
@@ -577,8 +577,19 @@ async fn api_twitter_poll(
     let sf = &state.default_home.routes_state().social_feed;
     let tw = sf.twitter.read().unwrap_or_else(PoisonError::into_inner);
     let vk = state.default_home.carrier_signing_key().verifying_key();
+    let expected_view = if req
+        .token
+        .as_ref()
+        .and_then(|t| t.get("view_id"))
+        .and_then(Value::as_str)
+        == Some("twitter:timeline")
+    {
+        "twitter:timeline"
+    } else {
+        "microblog:timeline"
+    };
     let (verdict, verified_frontier) =
-        verify_freshness_token_json(req.token.as_ref(), "twitter:timeline", tw.seq, 0, &vk);
+        verify_freshness_token_json(req.token.as_ref(), expected_view, tw.seq, 0, &vk);
     match verdict {
         FreshnessVerdict::NothingNew => json_nosniff(
             StatusCode::OK,
@@ -1092,7 +1103,7 @@ async fn api_instagram_feed_reply(
         let reply = json!({
             "id": reply_id,
             "verb": "reply",
-            "source_app": req.source_app.unwrap_or_else(|| "instagram".to_owned()),
+            "source_app": req.source_app.unwrap_or_else(|| "photo-feed".to_owned()),
             "author": req.author.unwrap_or_else(|| "anon".to_owned()),
             "body": req.body,
         });

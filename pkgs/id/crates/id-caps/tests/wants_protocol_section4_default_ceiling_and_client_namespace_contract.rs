@@ -28,7 +28,7 @@ fn production_catalog_has_90_entries_77_runtime_and_13_platform_modules() {
         .iter()
         .filter(|m| m.kind != ProviderKind::PlatformModule)
         .count();
-    assert_eq!(runtime_count, 88);
+    assert_eq!(runtime_count, 90);
 
     let slice_28_to_40: Vec<&str> = PRODUCTION_CATALOG_ENTRIES[28..=40]
         .iter()
@@ -83,6 +83,7 @@ fn default_ceiling_exact_36_member_partition_excludes_sensors_and_audio_out() {
         "speech.synthesize",
         "layout.self",
         "embed.slot",
+        "terminal.sandboxed",
         "Key",
         "Screen",
         "RocJson",
@@ -100,7 +101,7 @@ fn default_ceiling_exact_36_member_partition_excludes_sensors_and_audio_out() {
     .map(str::to_owned)
     .collect();
 
-    assert_eq!(expected_included.len(), 36);
+    assert_eq!(expected_included.len(), 37);
     let actual_included = default_ceiling_names();
     assert_eq!(actual_included, expected_included);
 
