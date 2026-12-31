@@ -37,7 +37,7 @@ const NON_WRANGLER_GENERATORS: readonly { file: string; dir: string; namePattern
     namePattern: /BEDAWAY_WORKER_NAME\|\|'([^']+)'/,
   },
   {
-    file: "nixos/services/id-mail/worker/config.json",
+    file: "nixos/services/id-mail/worker/worker-config.json",
     dir: "nixos/services/id-mail/worker",
     namePattern: /"retire"\s*:\s*\[\s*"([^"]+)"\s*\]/,
   },
@@ -62,6 +62,7 @@ test("the list reads whole: every entry is well formed, and no name is there twi
   expect(listed.checked).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 });
 
+// Oracle: tracked repo wrangler files and non-wrangler generator configs match workers.json 1:1.
 test("every Worker in the repository is in the list, under its own name and directory", () => {
   expect(tracked.length).toBeGreaterThan(10);
   const inRepo = new Map<string, string[]>();
@@ -89,6 +90,7 @@ test("every Worker in the repository is in the list, under its own name and dire
   }
 });
 
+// Oracle: each Actions-deployed workflow exists, allows workflow_dispatch, references the Worker's path, and invokes a real deploy driver.
 test("a Worker said to be deployed from Actions has a workflow that deploys it and can be started by hand", () => {
   const fromActions = listed.workers.filter((w) => w.deploy === "actions");
   expect(fromActions.length).toBeGreaterThan(0);
@@ -108,13 +110,28 @@ test("a Worker said to be deployed from Actions has a workflow that deploys it a
       expect(shared).toContain("cf-worker-version-release.sh");
       continue;
     }
-    // A deploy runs wrangler, native `cf workers versions create`, uploads a
+    // A deploy runs wrangler, native `cf workers versions create`, the shared
+    // `.github/scripts/cf-worker-version-release.sh` driver, uploads a
     // version, or runs the Worker's own deploy entry point: its flake deploy
     // app (`nix run .#<name>-deploy`, as message-bridge does) or its
     // package's upload/deploy script (`npm run upload`, as voice-line does).
+    const invokesSharedReleaseScript =
+      /(?:bash\s+[^\n]*|\.\/)\.github\/scripts\/cf-worker-version-release\.sh\b/.test(workflow);
+    if (invokesSharedReleaseScript) {
+      const releaseScriptPath = join(ROOT, ".github/scripts/cf-worker-version-release.sh");
+      expect([w.name, existsSync(releaseScriptPath)]).toEqual([w.name, true]);
+      const releaseScript = readFileSync(releaseScriptPath, "utf8");
+      expect(releaseScript).toContain("workers versions create");
+      expect(releaseScript).toContain("workers deployments create");
+      const escapedWorkerName = w.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      expect([
+        w.name,
+        new RegExp(`--worker\\s+["']?${escapedWorkerName}["']?(?:\\s|$)`).test(workflow),
+      ]).toEqual([w.name, true]);
+    }
     expect([
       w.name,
-      /wrangler|cf workers versions create|upload-version|nix run [^\n]*#[\w-]+-deploy|(?:npm|bun) run (?:upload|deploy)\b/.test(
+      /wrangler|cf workers versions create|(?:bash\s+[^\n]*|\.\/)\.github\/scripts\/cf-worker-version-release\.sh\b|upload-version|nix run [^\n]*#[\w-]+-deploy|(?:npm|bun) run (?:upload|deploy)\b/.test(
         workflow,
       ),
     ]).toEqual([w.name, true]);
