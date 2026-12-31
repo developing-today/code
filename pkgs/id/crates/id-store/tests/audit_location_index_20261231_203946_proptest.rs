@@ -54,7 +54,7 @@ fn arb_tombstone_kind() -> impl Strategy<Value = TombstoneKind> {
     prop_oneof![Just(TombstoneKind::Stale), Just(TombstoneKind::Delete)]
 }
 
-fn make_envelope_id(digest: [u8; 32]) -> EnvelopeId {
+const fn make_envelope_id(digest: [u8; 32]) -> EnvelopeId {
     EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, digest))
 }
 
@@ -72,25 +72,30 @@ proptest! {
         let too_long = "x".repeat(MAX_LABEL_BYTES.saturating_add(extra_len));
         let max_valid = "y".repeat(MAX_LABEL_BYTES);
 
-        prop_assert!(matches!(
+        let is_empty_namespace_field = matches!(
             LocationIndex::new("", &tenant),
             Err(LocationIndexError::Field { field: "namespace", .. })
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(is_empty_namespace_field);
+        let is_empty_tenant_field = matches!(
             LocationIndex::new(&ns, ""),
             Err(LocationIndexError::Field { field: "tenant_scope", .. })
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(is_empty_tenant_field);
+        let is_long_namespace_field = matches!(
             LocationIndex::new(&too_long, &tenant),
             Err(LocationIndexError::Field { field: "namespace", .. })
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(is_long_namespace_field);
+        let is_long_tenant_field = matches!(
             LocationIndex::new(&ns, &too_long),
             Err(LocationIndexError::Field { field: "tenant_scope", .. })
-        ));
+        );
+        prop_assert!(is_long_tenant_field);
 
-        let at_limit = LocationIndex::new(&max_valid, &max_valid)
-            .map_err(|err| TestCaseError::fail(format!("max-len LocationIndex::new failed: {err}")))?;
+        let at_limit = LocationIndex::new(&max_valid, &max_valid).map_err(|err| {
+            TestCaseError::fail(format!("max-len LocationIndex::new failed: {err}"))
+        })?;
         prop_assert_eq!(at_limit.namespace_id(), max_valid.as_str());
         prop_assert_eq!(at_limit.tenant_scope(), max_valid.as_str());
         prop_assert!(at_limit.is_empty());
@@ -104,7 +109,9 @@ proptest! {
             last_tombstone_basis: None,
             last_tombstone_sequence: None,
         };
-        prop_assert!(LocationIndex::from_entries(&ns, &tenant, bad_head_1, None, Vec::new()).is_err());
+        prop_assert!(
+            LocationIndex::from_entries(&ns, &tenant, bad_head_1, None, Vec::new()).is_err()
+        );
 
         let bad_head_2 = ScopeCursor {
             head_generation: None,
@@ -112,7 +119,9 @@ proptest! {
             last_tombstone_basis: None,
             last_tombstone_sequence: None,
         };
-        prop_assert!(LocationIndex::from_entries(&ns, &tenant, bad_head_2, None, Vec::new()).is_err());
+        prop_assert!(
+            LocationIndex::from_entries(&ns, &tenant, bad_head_2, None, Vec::new()).is_err()
+        );
 
         // Unpaired tombstone basis / sequence must be rejected.
         let bad_tomb_1 = ScopeCursor {
@@ -121,7 +130,9 @@ proptest! {
             last_tombstone_basis: Some(tomb_basis),
             last_tombstone_sequence: None,
         };
-        prop_assert!(LocationIndex::from_entries(&ns, &tenant, bad_tomb_1, None, Vec::new()).is_err());
+        prop_assert!(
+            LocationIndex::from_entries(&ns, &tenant, bad_tomb_1, None, Vec::new()).is_err()
+        );
 
         let bad_tomb_2 = ScopeCursor {
             head_generation: Some(head_gen),
@@ -129,7 +140,9 @@ proptest! {
             last_tombstone_basis: None,
             last_tombstone_sequence: Some(tomb_seq),
         };
-        prop_assert!(LocationIndex::from_entries(&ns, &tenant, bad_tomb_2, None, Vec::new()).is_err());
+        prop_assert!(
+            LocationIndex::from_entries(&ns, &tenant, bad_tomb_2, None, Vec::new()).is_err()
+        );
     }
 
     #[test]
@@ -264,10 +277,11 @@ proptest! {
         // Non-array LOCATIONS_VIEW_KEY is rejected.
         let mut bad_view = BTreeMap::new();
         bad_view.insert(LOCATIONS_VIEW_KEY.to_owned(), Value::Null);
-        prop_assert!(matches!(
+        let is_locations_field = matches!(
             decode_assertions(&bad_view),
             Err(LocationIndexError::Field { field: "locations", .. })
-        ));
+        );
+        prop_assert!(is_locations_field);
     }
 
     #[test]
@@ -394,10 +408,11 @@ proptest! {
         let mut empty = LocationIndex::new(&ns, &tenant)
             .map_err(|err| TestCaseError::fail(format!("LocationIndex::new failed: {err}")))?;
         let t_delete = make_tomb(&ns, head_gen, seq1, TombstoneKind::Delete)?;
-        prop_assert!(matches!(
+        let is_basis_ahead_no_head = matches!(
             empty.apply_tombstone(&t_delete),
             Err(LocationIndexError::BasisAhead { head: None, .. })
-        ));
+        );
+        prop_assert!(is_basis_ahead_no_head);
 
         // Seeded index at head_gen.
         let cursor = ScopeCursor {
@@ -419,10 +434,11 @@ proptest! {
 
         // Basis ahead of head_gen must be rejected with BasisAhead.
         let t_ahead = make_tomb(&ns, head_gen.saturating_add(1), seq1, TombstoneKind::Delete)?;
-        prop_assert!(matches!(
+        let is_basis_ahead_of_head = matches!(
             index.apply_tombstone(&t_ahead),
             Err(LocationIndexError::BasisAhead { head: Some(_), .. })
-        ));
+        );
+        prop_assert!(is_basis_ahead_of_head);
 
         // Apply Delete tombstone at (head_gen, seq1).
         index

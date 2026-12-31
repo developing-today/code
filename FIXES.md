@@ -393,3 +393,80 @@ lines in the retention test to rustfmt shape.
 Residual risk: the suite has never executed (compile blocked verify-1) and
 own-path clippy remains unobserved until a verify run gets past the id-grants
 baseline; compile/runtime proof is the parent's verify dispatch.
+## Round 36 fix-forward lane B — set fix12b36-id-store-2 (PR #36060)
+
+Verify-1 run 53052364682: both stems `TEST_RC=101` (compile, no test ran) —
+`audit_location_index_20261231_203946_proptest` 7× "invalid format string"
+(test :75, :79, :83, :87, :267, :397, :422) and
+`audit_thread_text_20261231_214626_proptest` 1× E0382 use of moved value
+(test :225). `CLIPPY_RC_id-store=101` on the id-grants baseline (#35382,
+6 errors) before clippy reached these test targets, so own-path clippy was
+audited by hand. Test-side fixes only; no production change, no API
+widening, no assertion weakened, no local cargo run.
+
+Root causes and fixes:
+- `prop_assert!` with no message stringifies its condition into the failure
+  format string, so the struct-variant pattern braces in
+  `LocationIndexError::Field { field: .. }` /
+  `BasisAhead { head: .. }` broke it. Hoisted each of the seven `matches!`
+  into a named bool and asserted the bool — the sibling convention (round-35
+  `audit_195314_note_links_pass5_proptest.rs:257-277`). The exact variant,
+  `field` value, `head: None` / `head: Some(_)` patterns, and `..` are
+  unchanged.
+- E0382: `prop_assert_eq!(parsed, Ok(command.clone()))` moved `parsed`,
+  which the following `if let Ok(round_tripped) = parsed` then used. Fixed
+  by comparing by reference, `prop_assert_eq!(parsed.as_ref(), Ok(&command))`
+  — the same exact oracle (parse of the noisy line is exactly `command`),
+  no clone, and `parsed` stays alive for the canonical re-format assertion.
+
+Oracle alignment (production citations):
+- Scope labels: `LocationIndex::new` checks `"namespace"` then
+  `"tenant_scope"` (`pkgs/id/crates/id-store/src/location_index.rs:716-724`);
+  `check_label` returns `Field { field, .. }` for empty and for
+  `len > MAX_LABEL_BYTES` (`location_index.rs:1505-1519`, constant 256 at
+  :86), so empty/over-long labels name exactly the asserted field and a
+  256-byte label is accepted. Unpaired cursor halves are rejected by
+  `from_entries` (`location_index.rs:1199-1210`).
+- Non-array locations view: `decode_assertions` returns
+  `Field { field: "locations", .. }` when the present
+  `LOCATIONS_VIEW_KEY` value is not an array
+  (`location_index.rs:1337-1342`); an absent key yields empty (:1334-1336).
+- Tombstone fold: `apply_tombstone` verifies and scope-checks first
+  (`location_index.rs:928-930`), then `BasisAhead { head: None }` with no
+  folded head (:931-936) and `BasisAhead { head: Some(head) }` when
+  `basis_generation > head_generation` (:937-942); replay at the same order
+  is `OutOfOrder` (:944-948), and a later `Stale` tombstone does not
+  resurrect a `Deleted` entry (:953).
+- Thread text: `parse_command` tokenizes with `split_whitespace`
+  (`pkgs/id/crates/id-store/src/thread_text.rs:103-104`, so the padded,
+  tab-joined, upper-case-hex line parses to the same command; hex decoding
+  is case-insensitive) and runs `event.check()` before returning
+  (`thread_text.rs:181-183`); `format_command` likewise checks first
+  (`thread_text.rs:194-199`). Oversized/non-NFC hints therefore surface as
+  `ThreadTextError::Event` via `ChatLink::check`
+  (`pkgs/id/crates/id-store/src/chat.rs:117-130`, `MAX_HINT_BYTES` 128 at
+  chat.rs:60), while empty/whitespace hints are `Syntax` from `blob_text`
+  (`thread_text.rs:357-366`) and `parse_blob` (`thread_text.rs:408-412`).
+  `USAGE` is the seven asserted command forms (`thread_text.rs:87-94`).
+
+Latent-error / clippy hand audit (pedantic+nursery warn, `-D warnings`,
+`crates/id-store/Cargo.toml` `[lints.clippy]`): rustc reported only the
+errors above for each target and type-checked the rest, so no second
+compile error hides behind them; the remaining `prop_assert!(matches!(..))`
+sites use tuple variants (`UnsupportedSuite(_)`, `Event(_)`, `Syntax(_)`)
+with no braces and are safe. Hardening while here: `make_envelope_id` is
+now `const fn` (both callees are const — `ContentId::new`,
+`pkgs/id/crates/id-core/src/id_shape.rs:404`; `EnvelopeId::from_content_id`,
+`pkgs/id/crates/id-core/src/signed_envelope.rs:118`; nursery
+`missing_const_for_fn`), inlined the one positional format argument
+(`{formatted:?}`; pedantic `uninlined_format_args`), derived `Debug` on
+`AllowAll`/`DenyThread` (`missing_debug_implementations`), and rewrapped
+the five >100-column lines in the location-index file. Remaining clones
+all feed later assertions/uses; no `unwrap`/`expect`/`panic`, no casts.
+
+Residual risk: neither suite has executed yet (compile blocked verify-1)
+and own-path clippy remains unobserved until a verify run gets past the
+id-grants baseline; runtime oracles were re-checked by reading production
+as cited above. Compile/runtime/clippy proof is the parent's verify
+dispatch.
+

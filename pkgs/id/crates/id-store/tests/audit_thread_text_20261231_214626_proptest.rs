@@ -108,6 +108,7 @@ fn uppercase_hex_tokens_only(line: &str) -> String {
         .join("  \t ")
 }
 
+#[derive(Debug)]
 struct AllowAll;
 
 impl ThreadAuthority for AllowAll {
@@ -119,6 +120,7 @@ impl ThreadAuthority for AllowAll {
     }
 }
 
+#[derive(Debug)]
 struct DenyThread {
     denied: Hash,
 }
@@ -205,7 +207,7 @@ proptest! {
     #[test]
     fn prop_format_parse_round_trip_and_canonical_idempotence(command in arb_command()) {
         let formatted = format_command(&command);
-        prop_assert!(formatted.is_ok(), "valid command failed format_command: {:?}", formatted);
+        prop_assert!(formatted.is_ok(), "valid command failed format_command: {formatted:?}");
         if let Ok(line) = formatted {
             prop_assert!(!line.contains('\n'));
             prop_assert!(!line.contains('\r'));
@@ -221,7 +223,7 @@ proptest! {
         if let Ok(canonical) = format_command(&command) {
             let noisy = format!(" \t {} \n ", uppercase_hex_tokens_only(&canonical));
             let parsed = parse_command(&noisy);
-            prop_assert_eq!(parsed, Ok(command.clone()));
+            prop_assert_eq!(parsed.as_ref(), Ok(&command));
             if let Ok(round_tripped) = parsed {
                 prop_assert_eq!(format_command(&round_tripped), Ok(canonical));
             }
