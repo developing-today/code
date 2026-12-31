@@ -139,8 +139,7 @@ fn section3_result_event_oversized_fallback_vs_subscription_refused_event()
 }
 
 #[test]
-fn section3_loc_watch_events_and_cap_ledger_precedence()
--> Result<(), Box<dyn std::error::Error>> {
+fn section3_loc_watch_events_and_cap_ledger_precedence() -> Result<(), Box<dyn std::error::Error>> {
     let reading = LocationReading {
         lat: 44.5802,
         lon: -91.2265,

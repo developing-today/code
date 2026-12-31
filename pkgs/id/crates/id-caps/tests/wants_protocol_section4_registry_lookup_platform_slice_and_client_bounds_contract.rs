@@ -128,10 +128,12 @@ fn section4_client_catalog_segment_registry_lookup_and_response_bounds() {
     assert_eq!(MAX_CLIENT_FILE_READ_BYTES, 32_768);
     assert_eq!(MAX_CLIENT_NOTIFY_RESPONSE_BYTES, 1024);
 
-    assert!(CATALOG_ENTRIES.len() >= PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len());
+    assert!(
+        CATALOG_ENTRIES.len() >= PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len()
+    );
 
-    let client_segment = &CATALOG_ENTRIES
-        [PRODUCTION_CATALOG_ENTRIES.len()..PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len()];
+    let client_segment = &CATALOG_ENTRIES[PRODUCTION_CATALOG_ENTRIES.len()
+        ..PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len()];
     assert_eq!(client_segment.len(), 2);
     assert_eq!(client_segment[0].name, CLIENT_FILE_READ_NAME);
     assert_eq!(client_segment[1].name, CLIENT_NOTIFY_NAME);

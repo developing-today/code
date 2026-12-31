@@ -25,9 +25,7 @@ fn from_toml_parses_empty_and_valid_pins_and_rejects_malformed_inputs() -> TestR
 
     let json_id = digest_of(b"roc-json-v1")?;
     let math_id = digest_of(b"roc-math-v1")?;
-    let toml_text = format!(
-        "[dependencies.pinned]\njson = \"{json_id}\"\nmath = \"{math_id}\"\n"
-    );
+    let toml_text = format!("[dependencies.pinned]\njson = \"{json_id}\"\nmath = \"{math_id}\"\n");
     let parsed = PinnedDeps::from_toml(&toml_text)?;
     assert_eq!(parsed.pins().len(), 2);
     assert_eq!(parsed.pins().get("json"), Some(&json_id));
@@ -94,10 +92,7 @@ fn verify_checks_missing_and_mismatched_bytes_and_isolates_dep_read() -> TestRes
     let other_id = digest_of(other_bytes)?;
     let prog_id = digest_of(b"app-program-v1")?;
 
-    let deps = PinnedDeps::new([
-        ("json".to_owned(), json_id),
-        ("math".to_owned(), math_id),
-    ])?;
+    let deps = PinnedDeps::new([("json".to_owned(), json_id), ("math".to_owned(), math_id)])?;
     let dispatch = ProfileDispatch::default();
 
     // Missing dependency refuses whole closure.

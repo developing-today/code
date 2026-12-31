@@ -44,14 +44,7 @@ fn arb_triples(graph_byte: u8) -> impl Strategy<Value = Vec<IndexedTriple>> {
         rows.into_iter()
             .enumerate()
             .map(|(i, (rec, idx, s, p, o))| {
-                make_triple(
-                    graph_byte,
-                    rec.wrapping_add(i as u8),
-                    idx,
-                    &s,
-                    &p,
-                    &o,
-                )
+                make_triple(graph_byte, rec.wrapping_add(i as u8), idx, &s, &p, &o)
             })
             .collect()
     })

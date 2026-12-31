@@ -5,9 +5,7 @@
 //!
 //! Refs #32081, Refs #15022, Refs #812.
 
-use id_android_remote::directory::{
-    HostDirectory, ListedWorld, MAX_LISTED_WORLDS, host_directory,
-};
+use id_android_remote::directory::{HostDirectory, ListedWorld, MAX_LISTED_WORLDS, host_directory};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -93,8 +91,14 @@ fn host_directory_empty_and_json_shape() -> TestResult {
     assert_eq!(empty.default, "main");
 
     let json = serde_json::to_value(&empty)?;
-    assert_eq!(json.get("default").and_then(serde_json::Value::as_str), Some("main"));
-    assert_eq!(json.get("more").and_then(serde_json::Value::as_bool), Some(false));
+    assert_eq!(
+        json.get("default").and_then(serde_json::Value::as_str),
+        Some("main")
+    );
+    assert_eq!(
+        json.get("more").and_then(serde_json::Value::as_bool),
+        Some(false)
+    );
     let worlds = json
         .get("worlds")
         .and_then(serde_json::Value::as_array)

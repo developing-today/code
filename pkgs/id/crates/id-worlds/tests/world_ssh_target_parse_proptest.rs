@@ -17,11 +17,7 @@ fn safe_host_strategy() -> impl Strategy<Value = String> {
 }
 
 fn ipv6_literal_strategy() -> impl Strategy<Value = String> {
-    (
-        "[0-9a-f]{1,4}",
-        "[0-9a-f]{1,4}",
-        "[0-9a-f]{1,4}",
-    )
+    ("[0-9a-f]{1,4}", "[0-9a-f]{1,4}", "[0-9a-f]{1,4}")
         .prop_map(|(a, b, c)| format!("{a}:{b}::{c}"))
 }
 

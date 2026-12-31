@@ -9,7 +9,9 @@ use id_caps::library_gate::{
     GateInputs, GateOutcome, GateSubreason, IMPORT_REQUIREMENT_UNMET, check_import,
 };
 use id_caps::library_manifest::{BuildMode, LibraryKind, LibraryManifest, PlatformRequirement};
-use id_caps::library_resolution::{CheckedSurface, ImportSource, ResolutionOutcome, ResolutionRecord};
+use id_caps::library_resolution::{
+    CheckedSurface, ImportSource, ResolutionOutcome, ResolutionRecord,
+};
 use id_caps::world_caps::{PRODUCTION_CATALOG_ENTRIES, PROVIDER_REGISTRY};
 use proptest::prelude::*;
 

@@ -234,8 +234,14 @@ proptest! {
 #[test]
 fn boundary_listing_refusal_codes_and_display() {
     let refusals = [
-        (ListingRefusal::Announcement("expired".to_owned()), "listing.announcement"),
-        (ListingRefusal::UnlistedInRegistry, "listing.unlisted_in_registry"),
+        (
+            ListingRefusal::Announcement("expired".to_owned()),
+            "listing.announcement",
+        ),
+        (
+            ListingRefusal::UnlistedInRegistry,
+            "listing.unlisted_in_registry",
+        ),
         (ListingRefusal::FactsMissing, "listing.facts_missing"),
         (ListingRefusal::FactsMismatch, "listing.facts_mismatch"),
         (ListingRefusal::FactsSignature, "listing.facts_signature"),

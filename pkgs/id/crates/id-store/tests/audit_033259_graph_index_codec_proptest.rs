@@ -11,10 +11,10 @@
 //! - Fail-closed corruption rejection on malformed bytes, oversized fields, and wrong value sizes.
 
 use id_store::graph_index::{
-    AssertionKey, AuthorSeqEntry, IndexError, IndexedTriple, MAX_SUMMARY_BYTES,
-    MAX_TYPE_TAG_BYTES, MAX_WILLOW_PATH_BYTES, Order, Pattern, RetractionEntry, TypeTimeEntry,
-    WILLOW_VALUE_BYTES, WillowEntry, author_seq_key, decode_author_seq, decode_retraction,
-    decode_row, decode_type_time, decode_willow_3d, plan, retraction_key, row_key, type_time_key,
+    AssertionKey, AuthorSeqEntry, IndexError, IndexedTriple, MAX_SUMMARY_BYTES, MAX_TYPE_TAG_BYTES,
+    MAX_WILLOW_PATH_BYTES, Order, Pattern, RetractionEntry, TypeTimeEntry, WILLOW_VALUE_BYTES,
+    WillowEntry, author_seq_key, decode_author_seq, decode_retraction, decode_row,
+    decode_type_time, decode_willow_3d, plan, retraction_key, row_key, type_time_key,
     willow_3d_key, willow_3d_value,
 };
 use proptest::prelude::*;
@@ -115,14 +115,20 @@ fn arb_willow_entry() -> impl Strategy<Value = WillowEntry> {
 }
 
 fn arb_retraction_entry() -> impl Strategy<Value = RetractionEntry> {
-    (arb_id32(), arb_id32(), prop::option::of(any::<u32>()), arb_id32()).prop_map(
-        |(graph, target_record, target_index, retraction_record)| RetractionEntry {
-            graph,
-            target_record,
-            target_index,
-            retraction_record,
-        },
+    (
+        arb_id32(),
+        arb_id32(),
+        prop::option::of(any::<u32>()),
+        arb_id32(),
     )
+        .prop_map(
+            |(graph, target_record, target_index, retraction_record)| RetractionEntry {
+                graph,
+                target_record,
+                target_index,
+                retraction_record,
+            },
+        )
 }
 
 proptest! {

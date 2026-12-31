@@ -298,6 +298,7 @@ Route: `/ws/stream`. Implementation: `crates/id-web/src/default_home/stream_ui.r
 | Client → server | (post payload)  | Authenticated `StreamPostPayload` JSON (`kind` defaulting to `"chat"`, `body`, and optional `reply_to`, `app_id`, `result_kind`, `outcome`). Persistence failures answer `{"type":"error","error":"persistence_failed"}`. |
 | Server → client | `entry`         | `entry`: one newly appended stream entry broadcast to subscribed sockets.                                                                                                                                                 |
 | Server → client | `lagged`        | `skipped`: count of missed broadcast entries when a slow client falls behind the broadcast ring, immediately followed by a fresh `snapshot` frame (#21546).                                                               |
+
 ## Canonical living specifications and CI
 
 - **Wants and capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) is the normative specification for declared capability wants, ceilings, and refusal semantics enforced behind `/ws/world`.

@@ -7,7 +7,7 @@ import { validPersonID } from "../src/linked-ids.mjs";
 import { resolveMx } from "node:dns/promises";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { account, zone, worker, guard, archiveState, checkMX, reconcileRules } from "./infrastructure.mjs";
+import { account, zone, worker, guard, archiveState, checkMX, reconcileRules, desired, buckets } from "./infrastructure.mjs";
 
 const [mode, ...extra] = process.argv.slice(2);
 if (extra.length || !["plan","bootstrap","activate","pause","suspend-readers","forward-today","forward-com"].includes(mode)) {
@@ -28,6 +28,10 @@ async function api(path, method = "GET", body, optional = false) {
     headers:{ "content-type":"application/json", authorization:"Bearer " + env.CLOUDFLARE_API_TOKEN },
     body:body === undefined ? undefined : JSON.stringify(body),
   });
+  if (!response.ok && !(optional && response.status === 404)) {
+    // Keep provider payloads and request details out of the public job log.
+    throw Object.assign(new Error("Provider request failed"), {status:response.status});
+  }
   const data = await response.json();
   if (optional && response.status === 404 && data.success === false) return null;
   guard(response.ok && data.success === true);
@@ -137,12 +141,55 @@ async function promote(secrets, previous) {
   console.log("Verified private Worker version", id, "with scheduled collection", active ? "enabled" : "disabled");
 }
 
+async function checkRouting() {
+  const target = (await api("/zones/" + zone)).result;
+  guard(target.name === "security.cab" && target.account.id === account);
+  return reconcileRules(api);
+}
+
+async function plan() {
+  // Inventory independent resources even if a permission is missing. The
+  // aggregate fails on any error and never proceeds to a write operation.
+  let failed = false;
+  async function inspect(label, read) {
+    try {
+      const result = await read();
+      console.log(label, result === undefined ? "verified" : result);
+    } catch (error) {
+      failed = true;
+      const status = error?.status;
+      console.error(label, Number.isInteger(status) && status >= 400 && status < 600
+        ? "HTTP " + status : "verification failed");
+    }
+  }
+  await inspect("Public MX records", () => checkMX(resolveMx));
+  await inspect("Missing literal relay rules", checkRouting);
+  await inspect("Missing private archives", () => archiveState(api));
+  await inspect("Deployed PM and ID reader schemas", verifyReaders);
+  await inspect("Private mail Worker", async () => {
+    if (!await api(root + worker + "/settings", "GET", undefined, true)) return "not installed";
+    await verifyWorker(await head(), null);
+    return "installed, identity verified";
+  });
+  if (env.MXROUTE_API_KEY) {
+    await inspect("Missing MXroute forwarders", () => reconcileCopies(mxroute(env)));
+  } else {
+    console.log("MXroute inventory not checked. No provider credential configured.");
+  }
+  if (failed) process.exitCode = 1;
+}
+
 async function main() {
   guard(env.GITHUB_ACTIONS === "true" && env.GITHUB_EVENT_NAME === "workflow_dispatch" &&
     env.GITHUB_REPOSITORY === "developing-today/code" && env.GITHUB_REF === "refs/heads/main" &&
     /^[a-f0-9]{40}$/.test(env.GITHUB_SHA) && env.GITHUB_SHA === env.REVISION &&
     env.CLOUDFLARE_ACCOUNT_ID === account && env.CLOUDFLARE_API_TOKEN?.trim() &&
     env.ID_MAIL_MODE === (active ? "read-only-v1" : "off"));
+  if (env.ID_MAIL_FIRST_INSTALL !== undefined) {
+    guard(env.ID_MAIL_FIRST_INSTALL === "true" && mode === "bootstrap" &&
+      !Object.keys(env).some(key => /^(MAIL_|MXROUTE_)/.test(key)));
+  }
+  if (mode === "plan") return plan();
   const disabled = {MAIL_REVIEW_ACTORS:"[]", MAIL_POLICY:"{}", MAIL_TODAY:"disabled",
     MAIL_COM:"disabled", MAIL_RECEIPT_TOKEN:"disabled"};
   if (mode === "suspend-readers") {
@@ -153,7 +200,7 @@ async function main() {
   let prior;
   if (mode === "bootstrap") {
     guard(!await api(root + worker + "/settings","GET",undefined,true));
-  } else if (mode !== "plan") {
+  } else {
     prior = await head();
     await verifyWorker(prior, selected ? "read-only-v1" : null);
     if (mode === "pause") return promote(disabled, prior);
@@ -161,21 +208,26 @@ async function main() {
 
   stage = "unchanged public MX and isolated relay";
   await checkMX(resolveMx);
-  const target = (await api("/zones/" + zone)).result;
-  guard(target.name === "security.cab" && target.account.id === account);
-  const missingRules = await reconcileRules(api);
+  const missingRules = await checkRouting();
+  if (env.ID_MAIL_FIRST_INSTALL) {
+    stage = "first install requires absent relay rules and archives";
+    guard(missingRules === desired.length && await archiveState(api) === buckets.length);
+    stage = "deployed reader schemas";
+    await verifyReaders();
+  }
   stage = "private archive protection";
   const missingStores = await archiveState(api, mode === "bootstrap");
   console.log("Missing before run:",missingStores,"archives and",missingRules,"literal rules");
-  if (mode === "plan") {
-    stage = "MXroute read-only inventory";
-    if (env.MXROUTE_API_KEY) console.log("Missing MXroute forwarders:", await reconcileCopies(mxroute(env)));
-    else console.log("MXroute inventory not checked. No provider credential configured.");
-    return;
-  }
+
   if (mode === "bootstrap") {
+    if (env.ID_MAIL_FIRST_INSTALL) guard(missingStores === buckets.length);
     guard(await archiveState(api) === 0);
-    return promote(disabled, null);
+    stage = "disabled Worker installation";
+    await promote(disabled, null);
+    stage = "unchanged public MX and relay rules after installation";
+    await checkMX(resolveMx);
+    guard(await reconcileRules(api) === missingRules);
+    return;
   }
   guard(missingStores === 0);
   stage = "operator and provider review";

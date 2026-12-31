@@ -47,6 +47,7 @@ Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game
 - **Platforms & purity:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/bomber-arena-web.wasm"`, `purity = "impure"`, `permissions = ["time.tick"]`.
 - **Source anchors:** `Game.program` (`game/Game.roc:60-70`), `wants` via `RocCap.beat_subscription` (`622-623`), `layout` (`801-802`), `records` (`804-805`), `snapshot` (`850-851`), `restore` (`853-854`), and `44` inline `expect` checks.
 - **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app bomber-arena` alongside the `roc check` and `roc test` commands above.
+
 ## `app.toml` Manifest Drift Audit
 
 - **Audit timestamp:** `2026-12-31T07:03:16Z` / `2026-12-31T01:03:16-06:00` (base commit `add19d45c13c16ecfbf74714e78abe1a17db550d`; model: `Gemini` generic runtime name)

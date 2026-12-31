@@ -108,7 +108,9 @@ fn deserializing_orphaned_reenrolment_without_removal_wedges_recovery_pinning_ga
     rec.record_removal(removal("mgr-1", "delayed removal"));
     assert_eq!(rec.step(), RecoveryStep::Recovered);
     assert_eq!(
-        rec.reenrolment.as_ref().map(|r| r.new_device_key_id.as_str()),
+        rec.reenrolment
+            .as_ref()
+            .map(|r| r.new_device_key_id.as_str()),
         Some("orphan-key")
     );
 }
@@ -129,7 +131,9 @@ fn deserializing_forked_key_reenrolment_bypasses_guard_pinning_gap() {
     let rec: ForkRecovery = serde_json::from_value(bypassed).unwrap();
     assert_eq!(rec.step(), RecoveryStep::Recovered);
     assert_eq!(
-        rec.reenrolment.as_ref().map(|r| r.new_device_key_id.as_str()),
+        rec.reenrolment
+            .as_ref()
+            .map(|r| r.new_device_key_id.as_str()),
         Some(rec.proof.device_key_id.as_str())
     );
 }

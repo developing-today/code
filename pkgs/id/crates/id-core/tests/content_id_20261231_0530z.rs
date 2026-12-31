@@ -8,7 +8,8 @@ use id_core::content_id::{
 use id_core::id_shape::{ContentId, DIGEST_BYTES, HashProfile, ParsePolicy};
 
 #[test]
-fn raw_content_id_round_trips_through_profiled_and_iroh_legacy_forms() -> Result<(), ContentIdError> {
+fn raw_content_id_round_trips_through_profiled_and_iroh_legacy_forms() -> Result<(), ContentIdError>
+{
     let payload = b"id-core content identity payload";
     let id = raw_content_id(payload);
     assert_eq!(id.profile(), IROH_PROFILE);
@@ -65,7 +66,11 @@ fn content_id_rejects_profile_mismatch_bad_lengths_and_disallowed_policies() {
 
     // Wrong byte length or non-64/52 legacy text fails closed without panicking.
     let short_bytes = parse_legacy_bytes(&[0u8; 31], ParsePolicy::ALL);
-    assert!(short_bytes.as_ref().is_err_and(|e| e.class() == "malformed"));
+    assert!(
+        short_bytes
+            .as_ref()
+            .is_err_and(|e| e.class() == "malformed")
+    );
 
     let bad_len = parse_content_text("abcd", ContentTextForm::IrohLegacy, ParsePolicy::ALL);
     assert!(bad_len.as_ref().is_err_and(|e| e.class() == "malformed"));
@@ -73,7 +78,9 @@ fn content_id_rejects_profile_mismatch_bad_lengths_and_disallowed_policies() {
     // Policy excluding raw-blake3-256 refuses legacy forms.
     let atlas_only = ParsePolicy::only(HashProfile::AtlasChunkSha256Utf8);
     let denied = parse_legacy_bytes(&[0u8; DIGEST_BYTES], atlas_only);
-    assert!(denied
-        .as_ref()
-        .is_err_and(|e| e.class() == "unsupported_profile"));
+    assert!(
+        denied
+            .as_ref()
+            .is_err_and(|e| e.class() == "unsupported_profile")
+    );
 }

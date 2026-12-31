@@ -189,7 +189,14 @@ fn key_atom_matches_secondary_account_keys_and_scope_none_fails_closed() {
     // Primary agent key passes.
     assert!(evaluate(&LockExpr::Key(AGENT_A_HEX.to_owned()), &facts, &NoLocks).admitted);
     // Secondary account key (case-insensitive uppercase hex) also passes.
-    assert!(evaluate(&LockExpr::Key(AGENT_B_HEX_UPPER.to_owned()), &facts, &NoLocks).admitted);
+    assert!(
+        evaluate(
+            &LockExpr::Key(AGENT_B_HEX_UPPER.to_owned()),
+            &facts,
+            &NoLocks
+        )
+        .admitted
+    );
 
     // Scope atom fails closed when AdmissionFacts.scopes is None.
     assert_eq!(scope_by_name("join"), Some(WorldScopes::JOIN));
@@ -236,7 +243,10 @@ fn validation_precedence_and_stored_vs_new_name_rules() {
 
     // Empty and over-length names are rejected by both validators.
     let too_long = role_expr(&"a".repeat(MAX_NAME_BYTES + 1));
-    assert_eq!(validate_stored_lock(&role_expr("")), Err(LockError::BadName));
+    assert_eq!(
+        validate_stored_lock(&role_expr("")),
+        Err(LockError::BadName)
+    );
     assert_eq!(validate_stored_lock(&too_long), Err(LockError::BadName));
 }
 

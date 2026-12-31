@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signer as _, SigningKey};
 use id_sync::replay::{
-    ALPN, DEFAULT_MAX_CONCURRENT_SLOTS, MAX_BYTES, PAGE, Progress, Replica, ReplayGraph, Trust,
+    ALPN, DEFAULT_MAX_CONCURRENT_SLOTS, MAX_BYTES, PAGE, Progress, ReplayGraph, Replica, Trust,
     check_id,
 };
 use iroh_base::SecretKey;

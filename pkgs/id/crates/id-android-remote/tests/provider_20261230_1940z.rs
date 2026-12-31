@@ -111,10 +111,7 @@ fn malformed_expired_unavailable_and_forbidden_content_refusals() {
             notify_request("", CLIENT_NOTIFY, json!({}), 5000),
             REFUSAL_MALFORMED,
         ),
-        (
-            notify_request("n1", "", json!({}), 5000),
-            REFUSAL_MALFORMED,
-        ),
+        (notify_request("n1", "", json!({}), 5000), REFUSAL_MALFORMED),
         (
             notify_request("n2", CLIENT_NOTIFY, json!({}), 0),
             REFUSAL_EXPIRED,
@@ -173,7 +170,12 @@ fn rate_limit_enforces_per_minute_bound_and_resets_after_window() {
             start_ms + u64::from(i),
         );
         assert_eq!(reply["ok"], json!(true));
-        assert_eq!(hint, Some(NotifyHint { head: Some(u64::from(i)) }));
+        assert_eq!(
+            hint,
+            Some(NotifyHint {
+                head: Some(u64::from(i))
+            })
+        );
     }
 
     // Next hint within the 60-second window is rate-limited.

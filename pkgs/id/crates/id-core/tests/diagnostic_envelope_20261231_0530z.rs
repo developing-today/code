@@ -21,7 +21,8 @@ fn base_record() -> BTreeMap<String, String> {
 }
 
 #[test]
-fn from_record_drops_non_allowlisted_fields_buckets_time_and_exports_json() -> Result<(), EnvelopeError> {
+fn from_record_drops_non_allowlisted_fields_buckets_time_and_exports_json()
+-> Result<(), EnvelopeError> {
     assert_eq!(ALLOWLIST.len(), 5);
     assert_eq!(BUCKET_SECS, 3_600);
     assert_eq!(bucket(7_259), 7_200);
@@ -53,9 +54,18 @@ fn from_record_drops_non_allowlisted_fields_buckets_time_and_exports_json() -> R
     );
 
     let exported = built.envelope.to_json();
-    assert_eq!(exported.get("operation_category").and_then(|v| v.as_str()), Some("sync"));
-    assert_eq!(exported.get("app_version").and_then(|v| v.as_str()), Some("1.4.2"));
-    assert_eq!(exported.get("time_bucket").and_then(|v| v.as_u64()), Some(7_200));
+    assert_eq!(
+        exported.get("operation_category").and_then(|v| v.as_str()),
+        Some("sync")
+    );
+    assert_eq!(
+        exported.get("app_version").and_then(|v| v.as_str()),
+        Some("1.4.2")
+    );
+    assert_eq!(
+        exported.get("time_bucket").and_then(|v| v.as_u64()),
+        Some(7_200)
+    );
     assert!(exported.get("bearer_grant").is_none());
     assert!(exported.get("resource_name").is_none());
     assert_eq!(
@@ -116,13 +126,15 @@ fn aggregate_suppresses_small_cells_below_floor() -> Result<(), EnvelopeError> {
     let mut rare = base_record();
     rare.insert(String::from("outcome"), String::from("timeout"));
     for _ in 0..(SMALL_CELL_FLOOR - 1) {
-        envelopes.push(
-            DiagnosticEnvelope::from_record(&rare, DiagnosticCounts::default())?.envelope,
-        );
+        envelopes
+            .push(DiagnosticEnvelope::from_record(&rare, DiagnosticCounts::default())?.envelope);
     }
 
     let agg = aggregate(&envelopes, SMALL_CELL_FLOOR);
-    assert_eq!(agg.get(&(Category::Sync, Outcome::Ok)), Some(&SMALL_CELL_FLOOR));
+    assert_eq!(
+        agg.get(&(Category::Sync, Outcome::Ok)),
+        Some(&SMALL_CELL_FLOOR)
+    );
     assert!(!agg.contains_key(&(Category::Sync, Outcome::Timeout)));
     assert_eq!(agg.len(), 1);
     Ok(())

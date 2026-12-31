@@ -56,7 +56,10 @@ fn unsubscribed_client_rejects_confirm_unsubscribe_and_inbound_frames() -> Resul
             sync_state: ThinSyncState::Live as u8,
         },
     ))?;
-    assert_eq!(client.apply_frame(&head_bytes), Err(ThinError::NotSubscribed));
+    assert_eq!(
+        client.apply_frame(&head_bytes),
+        Err(ThinError::NotSubscribed)
+    );
     Ok(())
 }
 
@@ -120,7 +123,8 @@ fn subscribe_snapshot_confirm_and_unsubscribe_reset_state_cleanly() -> Result<()
 }
 
 #[test]
-fn presence_delta_enforces_capacity_idempotent_rejoin_and_atomic_rollback() -> Result<(), ThinError> {
+fn presence_delta_enforces_capacity_idempotent_rejoin_and_atomic_rollback() -> Result<(), ThinError>
+{
     let mut client = ThinClient::new();
     let _sub = client.subscribe([1; 32], "cap-room", 1_000)?;
 

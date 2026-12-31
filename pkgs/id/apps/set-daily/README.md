@@ -75,6 +75,7 @@ Build pipelines:
 - `program/build.sh` builds `program/set-daily.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, and `wasm-tools validate`.
 - `web/build.sh` builds `web/set-daily-web.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`, and enforces `wasm_size_budget set-daily set-daily-web.wasm` via `../../../examples/wasm-size-budget.sh`.
 - `stdio/build.sh` builds `stdio/set-daily-stdio` (`--target=x64musl`).
+
 ## Manifest Drift Audit
 
 Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (996 lines), platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`), and build scripts (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) at base commit `c2e4bce883b8` confirms **zero manifest/source drift**:

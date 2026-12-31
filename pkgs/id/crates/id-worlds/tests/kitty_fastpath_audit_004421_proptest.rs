@@ -237,7 +237,10 @@ fn boundary_sync_reply_keyboard_flags_and_virtual_placement() {
         Some(SyncSupport::NotRecognised)
     );
     assert_eq!(parse_sync_reply(b"\x1b[?2026;1$y"), Some(SyncSupport::Set));
-    assert_eq!(parse_sync_reply(b"\x1b[?2026;2$y"), Some(SyncSupport::Reset));
+    assert_eq!(
+        parse_sync_reply(b"\x1b[?2026;2$y"),
+        Some(SyncSupport::Reset)
+    );
     assert_eq!(
         parse_sync_reply(b"\x1b[?2026;3$y"),
         Some(SyncSupport::PermanentlySet)
@@ -249,11 +252,9 @@ fn boundary_sync_reply_keyboard_flags_and_virtual_placement() {
     assert!(parse_sync_reply(b"\x1b[?2026;5$y").is_none());
     assert!(parse_sync_reply(b"\x1b[?2027;1$y").is_none());
 
-    if let (Some(id), Some(cols), Some(rows)) = (
-        NonZeroU32::new(9),
-        NonZeroU32::new(4),
-        NonZeroU32::new(2),
-    ) {
+    if let (Some(id), Some(cols), Some(rows)) =
+        (NonZeroU32::new(9), NonZeroU32::new(4), NonZeroU32::new(2))
+    {
         assert_eq!(
             encode_placeholder_query(id),
             "\x1b_Ga=q,i=9,e=T,U=1,C=1\x1b\\"

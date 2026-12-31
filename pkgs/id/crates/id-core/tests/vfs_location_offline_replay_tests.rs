@@ -15,8 +15,7 @@ use serde_json::{Map, Value, json};
 
 const VALID_CID_BLAKE3: &str =
     "content/raw-blake3-256.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-const VALID_CID_SHA256: &str =
-    "content/atlas-chunk-sha256-utf8.fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+const VALID_CID_SHA256: &str = "content/atlas-chunk-sha256-utf8.fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
 
 fn valid_fields() -> Map<String, Value> {
     let mut map = Map::new();
@@ -296,7 +295,10 @@ fn offline_replay_pins_label_c0_rejection_and_bidi_override_boundary() {
 
     // Over-length label (> MAX_LABEL_BYTES) blocks projection.
     let mut long_fields = valid_fields();
-    long_fields.insert(String::from("namespace"), json!("a".repeat(MAX_LABEL_BYTES + 1)));
+    long_fields.insert(
+        String::from("namespace"),
+        json!("a".repeat(MAX_LABEL_BYTES + 1)),
+    );
     let long_proj = project(&wrap_record(long_fields));
     assert!(!long_proj.projectable);
     assert_eq!(long_proj.reports[0].path, "namespace");

@@ -32,7 +32,9 @@ impl StubVfsTransport {
 impl PipelineTransport for StubVfsTransport {
     fn pipeline(&self, body: &[u8]) -> Result<Vec<u8>, TursoError> {
         if self.fail_all {
-            return Err(TursoError::Transport("injected transport failure".to_owned()));
+            return Err(TursoError::Transport(
+                "injected transport failure".to_owned(),
+            ));
         }
         let Ok(text) = std::str::from_utf8(body) else {
             return Err(TursoError::Protocol("non-utf8 request".to_owned()));

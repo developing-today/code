@@ -13,7 +13,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;
-use id_worlds::safety_report::{HostedScope, ReportFact, ReportLog, ReportReason, ReportTarget, SignedReport};
+use id_worlds::safety_report::{
+    HostedScope, ReportFact, ReportLog, ReportReason, ReportTarget, SignedReport,
+};
 use id_worlds::safety_review_queue::{
     CLOSURES_FILE, ClosureDecision, ClosureFact, ClosureLog, MAX_CLOSURE_BYTES,
     MAX_CLOSURE_NOTE_BYTES, Moderators, QueueError, QueueItems, QueuePolicy, ReviewQueue,
@@ -29,8 +31,12 @@ fn key(seed: u8) -> SigningKey {
 
 fn hosted_scope() -> HostedScope {
     let mut scope = HostedScope::new();
-    scope.host("alpha-world", &Records::new()).expect("host alpha-world");
-    scope.host("beta-world", &Records::new()).expect("host beta-world");
+    scope
+        .host("alpha-world", &Records::new())
+        .expect("host alpha-world");
+    scope
+        .host("beta-world", &Records::new())
+        .expect("host beta-world");
     scope
 }
 
@@ -100,7 +106,10 @@ fn offline_replay_signed_closure_rejects_oversized_duplicate_keys_unknown_fields
         closure: unknown_field_payload,
         signature: valid.signature.clone(),
     };
-    assert!(matches!(unknown_field.verify(), Err(QueueError::Malformed(_))));
+    assert!(matches!(
+        unknown_field.verify(),
+        Err(QueueError::Malformed(_))
+    ));
 
     // 4. Uppercase hex report_id, oversized note, and forbidden control characters fail closed.
     let upper_id = "AB".repeat(32);
@@ -110,12 +119,24 @@ fn offline_replay_signed_closure_rejects_oversized_duplicate_keys_unknown_fields
     ));
     let long_note = "x".repeat(MAX_CLOSURE_NOTE_BYTES + 1);
     assert!(matches!(
-        SignedClosure::sign(&report_id, ClosureDecision::Actioned, &long_note, BASE_MS, &mod_key),
+        SignedClosure::sign(
+            &report_id,
+            ClosureDecision::Actioned,
+            &long_note,
+            BASE_MS,
+            &mod_key
+        ),
         Err(QueueError::Malformed(_))
     ));
     for bad_note in ["cr\rnot-allowed", "nul\0byte", "esc\x1bseq"] {
         assert!(matches!(
-            SignedClosure::sign(&report_id, ClosureDecision::Actioned, bad_note, BASE_MS, &mod_key),
+            SignedClosure::sign(
+                &report_id,
+                ClosureDecision::Actioned,
+                bad_note,
+                BASE_MS,
+                &mod_key
+            ),
             Err(QueueError::Malformed(_))
         ));
     }
@@ -143,8 +164,24 @@ fn offline_replay_closure_log_load_enforces_strict_sequence_and_outer_json_hygie
     // Build two genuine ClosureFacts on disk.
     let src_dir = tempfile::tempdir().expect("src tempdir");
     let mut reports = ReportLog::new();
-    let r1 = file_report(&mut reports, 1, "alpha-world", ReportReason::Spam, "a", BASE_MS - 20, None);
-    let r2 = file_report(&mut reports, 2, "alpha-world", ReportReason::Abuse, "b", BASE_MS - 10, None);
+    let r1 = file_report(
+        &mut reports,
+        1,
+        "alpha-world",
+        ReportReason::Spam,
+        "a",
+        BASE_MS - 20,
+        None,
+    );
+    let r2 = file_report(
+        &mut reports,
+        2,
+        "alpha-world",
+        ReportReason::Abuse,
+        "b",
+        BASE_MS - 10,
+        None,
+    );
     let mut closures = ClosureLog::new();
     let f1 = closures
         .close(
@@ -178,46 +215,78 @@ fn offline_replay_closure_log_load_enforces_strict_sequence_and_outer_json_hygie
     )
     .expect("write blank-padded log");
     assert_eq!(
-        ClosureLog::load(blank_dir.path()).expect("load blank-padded").len(),
+        ClosureLog::load(blank_dir.path())
+            .expect("load blank-padded")
+            .len(),
         2
     );
 
     // Sequence starting at 0 fails closed.
-    let seq0 = ClosureFact { sequence: 0, ..f1.clone() };
+    let seq0 = ClosureFact {
+        sequence: 0,
+        ..f1.clone()
+    };
     let dir0 = tempfile::tempdir().expect("dir0");
     std::fs::write(
         dir0.path().join(CLOSURES_FILE),
         format!("{}\n", serde_json::to_string(&seq0).expect("ser seq0")),
     )
     .expect("write seq0");
-    assert!(matches!(ClosureLog::load(dir0.path()), Err(QueueError::Malformed(_))));
+    assert!(matches!(
+        ClosureLog::load(dir0.path()),
+        Err(QueueError::Malformed(_))
+    ));
 
     // Gap (1 then 3) fails closed.
-    let seq3 = ClosureFact { sequence: 3, ..f2.clone() };
+    let seq3 = ClosureFact {
+        sequence: 3,
+        ..f2.clone()
+    };
     let dir_gap = tempfile::tempdir().expect("dir_gap");
     std::fs::write(
         dir_gap.path().join(CLOSURES_FILE),
-        format!("{l1}\n{}\n", serde_json::to_string(&seq3).expect("ser seq3")),
+        format!(
+            "{l1}\n{}\n",
+            serde_json::to_string(&seq3).expect("ser seq3")
+        ),
     )
     .expect("write gap");
-    assert!(matches!(ClosureLog::load(dir_gap.path()), Err(QueueError::Malformed(_))));
+    assert!(matches!(
+        ClosureLog::load(dir_gap.path()),
+        Err(QueueError::Malformed(_))
+    ));
 
     // Swapped sequence order (2 then 1) fails closed.
     let dir_swap = tempfile::tempdir().expect("dir_swap");
-    std::fs::write(dir_swap.path().join(CLOSURES_FILE), format!("{l2}\n{l1}\n")).expect("write swap");
-    assert!(matches!(ClosureLog::load(dir_swap.path()), Err(QueueError::Malformed(_))));
+    std::fs::write(dir_swap.path().join(CLOSURES_FILE), format!("{l2}\n{l1}\n"))
+        .expect("write swap");
+    assert!(matches!(
+        ClosureLog::load(dir_swap.path()),
+        Err(QueueError::Malformed(_))
+    ));
 
     // Outer duplicate JSON key on ClosureFact fails closed.
     let dup_outer = l1.replacen("\"sequence\":1", "\"sequence\":1,\"sequence\":1", 1);
     let dir_dup = tempfile::tempdir().expect("dir_dup");
-    std::fs::write(dir_dup.path().join(CLOSURES_FILE), format!("{dup_outer}\n")).expect("write dup_outer");
-    assert!(matches!(ClosureLog::load(dir_dup.path()), Err(QueueError::Malformed(_))));
+    std::fs::write(dir_dup.path().join(CLOSURES_FILE), format!("{dup_outer}\n"))
+        .expect("write dup_outer");
+    assert!(matches!(
+        ClosureLog::load(dir_dup.path()),
+        Err(QueueError::Malformed(_))
+    ));
 
     // Outer unknown field on ClosureFact fails closed via deny_unknown_fields.
     let extra_outer = l1.replacen("\"sequence\":1", "\"sequence\":1,\"injected\":true", 1);
     let dir_extra = tempfile::tempdir().expect("dir_extra");
-    std::fs::write(dir_extra.path().join(CLOSURES_FILE), format!("{extra_outer}\n")).expect("write extra_outer");
-    assert!(matches!(ClosureLog::load(dir_extra.path()), Err(QueueError::Malformed(_))));
+    std::fs::write(
+        dir_extra.path().join(CLOSURES_FILE),
+        format!("{extra_outer}\n"),
+    )
+    .expect("write extra_outer");
+    assert!(matches!(
+        ClosureLog::load(dir_extra.path()),
+        Err(QueueError::Malformed(_))
+    ));
 }
 
 #[test]
@@ -229,8 +298,14 @@ fn offline_replay_closure_log_load_rejects_duplicate_report_closure_even_with_va
     let f1 = ClosureFact {
         sequence: 1,
         logged_at_ms: BASE_MS,
-        signed: SignedClosure::sign(&report_id, ClosureDecision::Actioned, "first", BASE_MS, &mod_a)
-            .expect("sign f1"),
+        signed: SignedClosure::sign(
+            &report_id,
+            ClosureDecision::Actioned,
+            "first",
+            BASE_MS,
+            &mod_a,
+        )
+        .expect("sign f1"),
     };
     let f2 = ClosureFact {
         sequence: 2,
@@ -292,8 +367,14 @@ fn offline_replay_moderator_rotation_preserves_history_while_blocking_new_closur
     let mut closures = ClosureLog::new();
     closures
         .close(
-            SignedClosure::sign(&r1.id, ClosureDecision::Actioned, "handled", BASE_MS, &mod_old)
-                .expect("sign r1"),
+            SignedClosure::sign(
+                &r1.id,
+                ClosureDecision::Actioned,
+                "handled",
+                BASE_MS,
+                &mod_old,
+            )
+            .expect("sign r1"),
             &old_auth,
             &reports,
             BASE_MS,
@@ -307,8 +388,12 @@ fn offline_replay_moderator_rotation_preserves_history_while_blocking_new_closur
     // Reloading from disk and rebuilding the queue still accepts r1's historical closure.
     let mut reloaded_closures = ClosureLog::load(dir.path()).expect("reload closures");
     let reloaded_reports = ReportLog::load(dir.path()).expect("reload reports");
-    let queue = ReviewQueue::rebuild(&reloaded_reports, &reloaded_closures, &QueuePolicy::default())
-        .expect("rebuild after rotation");
+    let queue = ReviewQueue::rebuild(
+        &reloaded_reports,
+        &reloaded_closures,
+        &QueuePolicy::default(),
+    )
+    .expect("rebuild after rotation");
     assert_eq!(queue.closed().len(), 1);
     assert_eq!(queue.closed()[0].fact.id, r1.id);
     assert_eq!(queue.open().len(), 1);
@@ -319,17 +404,34 @@ fn offline_replay_moderator_rotation_preserves_history_while_blocking_new_closur
         SignedClosure::sign(&r2.id, ClosureDecision::NoAction, "", BASE_MS + 5, &mod_old)
             .expect("sign revoked attempt");
     assert!(matches!(
-        reloaded_closures.close(revoked_attempt, &new_auth, &reloaded_reports, BASE_MS + 5, Some(dir.path())),
+        reloaded_closures.close(
+            revoked_attempt,
+            &new_auth,
+            &reloaded_reports,
+            BASE_MS + 5,
+            Some(dir.path())
+        ),
         Err(QueueError::NotModerator(_))
     ));
     assert_eq!(reloaded_closures.len(), 1);
 
     // Active mod_new closes r2 cleanly.
-    let valid_new =
-        SignedClosure::sign(&r2.id, ClosureDecision::Duplicate, "", BASE_MS + 6, &mod_new)
-            .expect("sign new mod closure");
+    let valid_new = SignedClosure::sign(
+        &r2.id,
+        ClosureDecision::Duplicate,
+        "",
+        BASE_MS + 6,
+        &mod_new,
+    )
+    .expect("sign new mod closure");
     let fact2 = reloaded_closures
-        .close(valid_new, &new_auth, &reloaded_reports, BASE_MS + 6, Some(dir.path()))
+        .close(
+            valid_new,
+            &new_auth,
+            &reloaded_reports,
+            BASE_MS + 6,
+            Some(dir.path()),
+        )
         .expect("new moderator closes r2");
     assert_eq!(fact2.sequence, 2);
 }
@@ -341,7 +443,15 @@ fn offline_replay_close_failure_atomicity_including_storage_error() {
     let auth = Moderators::new([mod_key.verifying_key()]);
 
     let mut reports = ReportLog::new();
-    let r1 = file_report(&mut reports, 1, "alpha-world", ReportReason::Other, "", BASE_MS - 10, None);
+    let r1 = file_report(
+        &mut reports,
+        1,
+        "alpha-world",
+        ReportReason::Other,
+        "",
+        BASE_MS - 10,
+        None,
+    );
     let mut closures = ClosureLog::new();
 
     // 1. Storage failure: create a directory at closures.jsonl so opening it as a file fails.
@@ -353,24 +463,40 @@ fn offline_replay_close_failure_atomicity_including_storage_error() {
         SignedClosure::sign(&r1.id, ClosureDecision::Actioned, "note", BASE_MS, &mod_key)
             .expect("sign valid closure");
     assert!(matches!(
-        closures.close(valid_signed.clone(), &auth, &reports, BASE_MS, Some(broken_dir.path())),
+        closures.close(
+            valid_signed.clone(),
+            &auth,
+            &reports,
+            BASE_MS,
+            Some(broken_dir.path())
+        ),
         Err(QueueError::Storage(_))
     ));
     assert!(closures.is_empty());
     assert!(closures.closure_of(&r1.id).is_none());
 
     // 2. Non-moderator and unknown report leave log untouched.
-    let stranger =
-        SignedClosure::sign(&r1.id, ClosureDecision::NoAction, "", BASE_MS, &stranger_key)
-            .expect("sign stranger");
+    let stranger = SignedClosure::sign(
+        &r1.id,
+        ClosureDecision::NoAction,
+        "",
+        BASE_MS,
+        &stranger_key,
+    )
+    .expect("sign stranger");
     assert!(matches!(
         closures.close(stranger, &auth, &reports, BASE_MS, None),
         Err(QueueError::NotModerator(_))
     ));
 
-    let unknown =
-        SignedClosure::sign(&"ef".repeat(32), ClosureDecision::NoAction, "", BASE_MS, &mod_key)
-            .expect("sign unknown");
+    let unknown = SignedClosure::sign(
+        &"ef".repeat(32),
+        ClosureDecision::NoAction,
+        "",
+        BASE_MS,
+        &mod_key,
+    )
+    .expect("sign unknown");
     assert!(matches!(
         closures.close(unknown, &auth, &reports, BASE_MS, None),
         Err(QueueError::UnknownReport(_))
@@ -383,8 +509,14 @@ fn offline_replay_close_failure_atomicity_including_storage_error() {
         .expect("close r1");
     assert_eq!(closed.sequence, 1);
 
-    let dup = SignedClosure::sign(&r1.id, ClosureDecision::Duplicate, "", BASE_MS + 1, &mod_key)
-        .expect("sign dup");
+    let dup = SignedClosure::sign(
+        &r1.id,
+        ClosureDecision::Duplicate,
+        "",
+        BASE_MS + 1,
+        &mod_key,
+    )
+    .expect("sign dup");
     assert_eq!(
         closures.close(dup, &auth, &reports, BASE_MS + 1, None),
         Err(QueueError::AlreadyClosed(r1.id))
@@ -393,7 +525,8 @@ fn offline_replay_close_failure_atomicity_including_storage_error() {
 }
 
 #[test]
-fn offline_replay_queue_ordering_ignores_free_text_and_handles_unlisted_reasons_and_closure_order() {
+fn offline_replay_queue_ordering_ignores_free_text_and_handles_unlisted_reasons_and_closure_order()
+{
     let mod_key = key(80);
     let auth = Moderators::new([mod_key.verifying_key()]);
 
@@ -443,7 +576,11 @@ fn offline_replay_queue_ordering_ignores_free_text_and_handles_unlisted_reasons_
     };
     let q_open = ReviewQueue::rebuild(&reports, &ClosureLog::new(), &sparse_policy)
         .expect("rebuild sparse policy");
-    let open_ids: Vec<&str> = q_open.open().iter().map(|item| item.fact.id.as_str()).collect();
+    let open_ids: Vec<&str> = q_open
+        .open()
+        .iter()
+        .map(|item| item.fact.id.as_str())
+        .collect();
     assert_eq!(
         open_ids,
         vec![
@@ -459,8 +596,14 @@ fn offline_replay_queue_ordering_ignores_free_text_and_handles_unlisted_reasons_
     let mut closures = ClosureLog::new();
     closures
         .close(
-            SignedClosure::sign(&abuse_late.id, ClosureDecision::Actioned, "", BASE_MS, &mod_key)
-                .expect("sign abuse_late"),
+            SignedClosure::sign(
+                &abuse_late.id,
+                ClosureDecision::Actioned,
+                "",
+                BASE_MS,
+                &mod_key,
+            )
+            .expect("sign abuse_late"),
             &auth,
             &reports,
             BASE_MS,
@@ -469,8 +612,14 @@ fn offline_replay_queue_ordering_ignores_free_text_and_handles_unlisted_reasons_
         .expect("close abuse_late");
     closures
         .close(
-            SignedClosure::sign(&other_early.id, ClosureDecision::NoAction, "", BASE_MS + 1, &mod_key)
-                .expect("sign other_early"),
+            SignedClosure::sign(
+                &other_early.id,
+                ClosureDecision::NoAction,
+                "",
+                BASE_MS + 1,
+                &mod_key,
+            )
+            .expect("sign other_early"),
             &auth,
             &reports,
             BASE_MS + 1,
@@ -480,8 +629,15 @@ fn offline_replay_queue_ordering_ignores_free_text_and_handles_unlisted_reasons_
 
     let q_closed = ReviewQueue::rebuild(&reports, &closures, &QueuePolicy::default())
         .expect("rebuild with closures");
-    let closed_ids: Vec<&str> = q_closed.closed().iter().map(|item| item.fact.id.as_str()).collect();
-    assert_eq!(closed_ids, vec![abuse_late.id.as_str(), other_early.id.as_str()]);
+    let closed_ids: Vec<&str> = q_closed
+        .closed()
+        .iter()
+        .map(|item| item.fact.id.as_str())
+        .collect();
+    assert_eq!(
+        closed_ids,
+        vec![abuse_late.id.as_str(), other_early.id.as_str()]
+    );
     assert_eq!(q_closed.open().len(), 2);
 }
 
@@ -516,8 +672,14 @@ fn offline_replay_clock_skew_and_non_monotonic_timestamps_preserve_sequence_orde
     let mut closures = ClosureLog::new();
     let c1 = closures
         .close(
-            SignedClosure::sign(&r2.id, ClosureDecision::Actioned, "skewed future", u64::MAX, &mod_key)
-                .expect("sign skewed future"),
+            SignedClosure::sign(
+                &r2.id,
+                ClosureDecision::Actioned,
+                "skewed future",
+                u64::MAX,
+                &mod_key,
+            )
+            .expect("sign skewed future"),
             &auth,
             &reports,
             BASE_MS + 999_999,
@@ -526,8 +688,14 @@ fn offline_replay_clock_skew_and_non_monotonic_timestamps_preserve_sequence_orde
         .expect("close r2 first");
     let c2 = closures
         .close(
-            SignedClosure::sign(&r1.id, ClosureDecision::NoAction, "skewed past", 0, &mod_key)
-                .expect("sign skewed past"),
+            SignedClosure::sign(
+                &r1.id,
+                ClosureDecision::NoAction,
+                "skewed past",
+                0,
+                &mod_key,
+            )
+            .expect("sign skewed past"),
             &auth,
             &reports,
             1,
@@ -541,13 +709,35 @@ fn offline_replay_clock_skew_and_non_monotonic_timestamps_preserve_sequence_orde
     // never by skewed decided_at_ms or logged_at_ms.
     let reloaded_reports = ReportLog::load(dir.path()).expect("reload reports");
     let reloaded_closures = ClosureLog::load(dir.path()).expect("reload closures");
-    let queue = ReviewQueue::rebuild(&reloaded_reports, &reloaded_closures, &QueuePolicy::default())
-        .expect("rebuild skewed");
+    let queue = ReviewQueue::rebuild(
+        &reloaded_reports,
+        &reloaded_closures,
+        &QueuePolicy::default(),
+    )
+    .expect("rebuild skewed");
     assert!(queue.open().is_empty());
-    let closed_ids: Vec<&str> = queue.closed().iter().map(|item| item.fact.id.as_str()).collect();
+    let closed_ids: Vec<&str> = queue
+        .closed()
+        .iter()
+        .map(|item| item.fact.id.as_str())
+        .collect();
     assert_eq!(closed_ids, vec![r2.id.as_str(), r1.id.as_str()]);
-    assert_eq!(queue.closed()[0].closure.as_ref().expect("c0").decided_at_ms, u64::MAX);
-    assert_eq!(queue.closed()[1].closure.as_ref().expect("c1").decided_at_ms, 0);
+    assert_eq!(
+        queue.closed()[0]
+            .closure
+            .as_ref()
+            .expect("c0")
+            .decided_at_ms,
+        u64::MAX
+    );
+    assert_eq!(
+        queue.closed()[1]
+            .closure
+            .as_ref()
+            .expect("c1")
+            .decided_at_ms,
+        0
+    );
 }
 
 #[test]
@@ -569,15 +759,29 @@ fn offline_replay_composite_queue_items_and_orphan_closure_isolation() {
     };
 
     let mut reports = ReportLog::new();
-    let r1 = file_report(&mut reports, 1, "alpha-world", ReportReason::Spam, "", BASE_MS - 10, None);
+    let r1 = file_report(
+        &mut reports,
+        1,
+        "alpha-world",
+        ReportReason::Spam,
+        "",
+        BASE_MS - 10,
+        None,
+    );
     let composite = (&reports, &extra_items);
 
     let mut closures = ClosureLog::new();
     // Closing an item known only to the second half of the tuple succeeds.
     let ext_fact = closures
         .close(
-            SignedClosure::sign(&external_id, ClosureDecision::Actioned, "appeal", BASE_MS, &mod_key)
-                .expect("sign external"),
+            SignedClosure::sign(
+                &external_id,
+                ClosureDecision::Actioned,
+                "appeal",
+                BASE_MS,
+                &mod_key,
+            )
+            .expect("sign external"),
             &auth,
             &composite,
             BASE_MS,
@@ -587,8 +791,14 @@ fn offline_replay_composite_queue_items_and_orphan_closure_isolation() {
     assert_eq!(ext_fact.sequence, 1);
 
     // Unknown ID absent from both halves fails closed.
-    let unknown = SignedClosure::sign(&"22".repeat(32), ClosureDecision::NoAction, "", BASE_MS, &mod_key)
-        .expect("sign unknown");
+    let unknown = SignedClosure::sign(
+        &"22".repeat(32),
+        ClosureDecision::NoAction,
+        "",
+        BASE_MS,
+        &mod_key,
+    )
+    .expect("sign unknown");
     assert!(matches!(
         closures.close(unknown, &auth, &composite, BASE_MS, None),
         Err(QueueError::UnknownReport(_))

@@ -12,7 +12,9 @@ use id_sync::registry_query::{
     Standing, attributed_search, fresh_search, list_freshness, staleness_bound,
 };
 use id_sync::registry_signals::{HistoryState, SignalLists};
-use id_sync::registry_view::{RegistryFilter, SHORT_ID_CHARS, StandingView, normalized_name, query};
+use id_sync::registry_view::{
+    RegistryFilter, SHORT_ID_CHARS, StandingView, normalized_name, query,
+};
 use proptest::prelude::*;
 
 const BASE_NOW: u64 = 1_763_500_000;

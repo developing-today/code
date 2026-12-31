@@ -65,12 +65,9 @@ async fn resume_with_backoff_recovers_on_third_attempt_and_reports_exhaustion() 
     assert_eq!(attempts_seen, vec![1, 2, 3]);
     assert_eq!(started.elapsed(), RESUME_BACKOFF.iter().sum::<Duration>());
 
-    let empty_err = resume_with_backoff::<(), _, _>(
-        &[],
-        |_| {},
-        |_| async { Err(anyhow!("should not run")) },
-    )
-    .await;
+    let empty_err =
+        resume_with_backoff::<(), _, _>(&[], |_| {}, |_| async { Err(anyhow!("should not run")) })
+            .await;
     assert_eq!(
         empty_err,
         Err(ResumeExhausted {

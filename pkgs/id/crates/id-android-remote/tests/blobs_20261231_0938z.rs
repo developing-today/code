@@ -22,10 +22,7 @@ fn blob_hash_is_deterministic_64_char_lowercase_hex_and_content_sensitive() {
     assert_eq!(h1, h2);
     assert_ne!(h1, h3);
     assert_eq!(h1.len(), 64);
-    assert!(
-        h1.bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    );
+    assert!(h1.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
 }
 
 #[test]

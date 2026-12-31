@@ -30,7 +30,11 @@ fn key_id(seed: u8) -> String {
     hex_encode(&key(seed).verifying_key().to_bytes())
 }
 
-fn signed_envelope(origin_seed: u8, group: &str, sequence: u64) -> Result<ChainedEnvelope, Box<dyn std::error::Error>> {
+fn signed_envelope(
+    origin_seed: u8,
+    group: &str,
+    sequence: u64,
+) -> Result<ChainedEnvelope, Box<dyn std::error::Error>> {
     let env = ChainedEnvelope::signed(
         &key(origin_seed),
         group,

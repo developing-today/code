@@ -321,7 +321,10 @@ fn boundary_refusal_codes_display_debug_and_conversions() {
             GateRefusal::InvalidEnvelope("bad".to_owned()),
             "invalid_envelope",
         ),
-        (GateRefusal::InvalidChain("broken".to_owned()), "invalid_chain"),
+        (
+            GateRefusal::InvalidChain("broken".to_owned()),
+            "invalid_chain",
+        ),
         (
             GateRefusal::NotAuthorized {
                 origin: "orig".to_owned(),

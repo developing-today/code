@@ -46,9 +46,9 @@ fn integers_and_decimals_order_by_sign_effective_length_and_left_aligned_digits(
         dec(-125, -2), // -1.25
         dec(-12, -1),  // -1.2
         dec(0, 0),
-        dec(12, -1),   // 1.2
-        dec(125, -2),  // 1.25
-        dec(13, -1),   // 1.3
+        dec(12, -1),  // 1.2
+        dec(125, -2), // 1.25
+        dec(13, -1),  // 1.3
         dec(1, 1_000_000_000),
         dec(2, 1_000_000_000),
     ];
@@ -69,23 +69,14 @@ fn integers_and_decimals_order_by_sign_effective_length_and_left_aligned_digits(
 
 #[test]
 fn binary_floats_compare_huge_exponents_without_materialization() -> TestResult {
-    let neg_big = NumericValue::binary_float(
-        true,
-        &BigInt::from_u64(5),
-        &BigInt::from_i64(1_000_000_000),
-    )?;
-    let neg_small = NumericValue::binary_float(
-        true,
-        &BigInt::from_u64(3),
-        &BigInt::from_i64(1_000_000_000),
-    )?;
+    let neg_big =
+        NumericValue::binary_float(true, &BigInt::from_u64(5), &BigInt::from_i64(1_000_000_000))?;
+    let neg_small =
+        NumericValue::binary_float(true, &BigInt::from_u64(3), &BigInt::from_i64(1_000_000_000))?;
     let zero = NumericValue::from_f64(0.0)?;
     // 5 * 2^999_999_999 = 2.5 * 2^1_000_000_000 < 3 * 2^1_000_000_000.
-    let pos_lower = NumericValue::binary_float(
-        false,
-        &BigInt::from_u64(5),
-        &BigInt::from_i64(999_999_999),
-    )?;
+    let pos_lower =
+        NumericValue::binary_float(false, &BigInt::from_u64(5), &BigInt::from_i64(999_999_999))?;
     let pos_higher = NumericValue::binary_float(
         false,
         &BigInt::from_u64(3),

@@ -57,7 +57,7 @@ export const GENESIS_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Sega Genesis / Mega Drive homebrew ROM (.md, .bin, .gen)",
     scope:
-      "Clean-room Zig WASM Motorola 68000 + VDP homebrew subset (320x224 9-bit CRAM, 64 KiB 68K RAM, 64 KiB VRAM, Plane A/B 4bpp tiles, Level 6 VBlank IRQ, Joypad 1 TH-muxed input, zero proprietary Sega TMSS/BIOS bytes, audio omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM Motorola 68000 + VDP + SN76489 PSG + YM2612 OPN2 FM/DAC homebrew subset (320x224 9-bit CRAM, 64 KiB 68K RAM, 64 KiB VRAM, Plane A/B 4bpp tiles, Level 6 VBlank IRQ, Joypad 1 TH-muxed input, zero proprietary Sega TMSS/BIOS bytes). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/genesis.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/genesis.mjs",
@@ -76,7 +76,7 @@ export const GENESIS_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "rgba8888",
     input: ["gamepad-8"],
     stepMode: "instruction",
-    audio: "none",
+    audio: "pcm",
     save: true,
     resetSameRom: true,
   },
@@ -1350,6 +1350,31 @@ export function createGenesisAdapter(arg = GENESIS_SYSTEM_DESCRIPTOR) {
         rgba: new Uint8Array(rgbaOut),
         dirty,
       };
+    },
+
+    getAudioPcm() {
+      if (
+        !loaded ||
+        !core ||
+        typeof core.exports.genesis_get_audio_ptr !== "function" ||
+        typeof core.exports.genesis_get_audio_len !== "function" ||
+        typeof core.exports.genesis_get_audio_sample_rate !== "function"
+      ) {
+        return null;
+      }
+      const frames = core.exports.genesis_get_audio_len() >>> 0;
+      if (frames === 0) return null;
+      const ptr = core.exports.genesis_get_audio_ptr() >>> 0;
+      const sampleRate = core.exports.genesis_get_audio_sample_rate() >>> 0;
+      const sampleCount = frames * 2;
+      const bytes = sliceWasmBytes(core, ptr, sampleCount * 2);
+      if (!bytes) return null;
+      const samples = new Int16Array(sampleCount);
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let i = 0; i < sampleCount; i += 1) {
+        samples[i] = dv.getInt16(i * 2, true);
+      }
+      return { sampleRate, channels: 2, samples };
     },
 
     pause() {

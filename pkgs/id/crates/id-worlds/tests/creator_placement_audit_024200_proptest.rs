@@ -266,7 +266,13 @@ fn boundary_epoch_zero_u64_max_and_exact_day_thresholds() {
 
 #[test]
 fn boundary_serde_deny_unknown_fields_on_placement_types() -> serde_json::Result<()> {
-    let facts = make_facts(0, vec![DAY_MS], vec![String::from("w1")], vec![String::from("w1")], false);
+    let facts = make_facts(
+        0,
+        vec![DAY_MS],
+        vec![String::from("w1")],
+        vec![String::from("w1")],
+        false,
+    );
     let signals = compute_signals(&facts, DAY_MS);
 
     let mut facts_val = serde_json::to_value(&facts)?;

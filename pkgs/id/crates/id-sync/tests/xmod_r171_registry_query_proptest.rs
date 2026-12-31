@@ -609,5 +609,9 @@ fn empty_list_staleness_bound_and_error_trait() {
         bound: MAX_LIFETIME_SECONDS,
     };
     let dyn_err: &dyn std::error::Error = &err;
-    assert!(dyn_err.to_string().contains("refusing to serve a stale copy"));
+    assert!(
+        dyn_err
+            .to_string()
+            .contains("refusing to serve a stale copy")
+    );
 }

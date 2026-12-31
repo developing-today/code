@@ -1,10 +1,10 @@
 //! Cross-platform parity tests for `id-platform-html` SiteMetadata head rendering,
 //! AnonymousAccess spectator policy enforcement, and HTML5 view escaping.
 
+use id_platform_html::render_view_to_html;
 use id_platform_html::site_equivalents::{
     AnonymousAccess, AnonymousError, GuestAction, MetadataError, SiteMetadata,
 };
-use id_platform_html::render_view_to_html;
 
 #[test]
 fn site_metadata_renders_escaped_head_and_rejects_empty_title_or_unsafe_urls() {
@@ -54,16 +54,17 @@ fn anonymous_access_defaults_closed_and_enforces_read_only_spectator_routes() {
     );
     assert_eq!(AnonymousError::NotEnabled.class(), "not_enabled");
 
-    let spectator = AnonymousAccess::spectator([
-        "/native/weather".to_owned(),
-        "/native/status".to_owned(),
-    ]);
+    let spectator =
+        AnonymousAccess::spectator(["/native/weather".to_owned(), "/native/status".to_owned()]);
     assert!(spectator.is_enabled());
     assert_eq!(spectator.route_count(), 2);
     assert!(spectator.allows_read_route("/native/weather"));
     assert!(!spectator.allows_read_route("/native/private"));
 
-    assert_eq!(spectator.authorize("/native/weather", GuestAction::Read), Ok(()));
+    assert_eq!(
+        spectator.authorize("/native/weather", GuestAction::Read),
+        Ok(())
+    );
     assert_eq!(
         spectator.authorize("/native/weather", GuestAction::Write),
         Err(AnonymousError::ExceedsCeiling)
@@ -73,7 +74,10 @@ fn anonymous_access_defaults_closed_and_enforces_read_only_spectator_routes() {
         spectator.authorize("/native/private", GuestAction::Read),
         Err(AnonymousError::RouteNotDeclared)
     );
-    assert_eq!(AnonymousError::RouteNotDeclared.class(), "route_not_declared");
+    assert_eq!(
+        AnonymousError::RouteNotDeclared.class(),
+        "route_not_declared"
+    );
 }
 
 #[test]

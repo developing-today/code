@@ -25,12 +25,12 @@ fn address_strategy() -> impl Strategy<Value = ArrayAddress> {
     prop::collection::vec(slot_strategy(), 0..=3).prop_map(ArrayAddress::new)
 }
 
-fn unique_rows_strategy(
-    min_len: usize,
-    max_len: usize,
-) -> impl Strategy<Value = Vec<QueryRow>> {
+fn unique_rows_strategy(min_len: usize, max_len: usize) -> impl Strategy<Value = Vec<QueryRow>> {
     prop::collection::vec(
-        (address_strategy(), prop::collection::vec(any::<u8>(), 0..=16)),
+        (
+            address_strategy(),
+            prop::collection::vec(any::<u8>(), 0..=16),
+        ),
         min_len..=max_len,
     )
     .prop_map(|pairs| {

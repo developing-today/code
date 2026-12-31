@@ -5,17 +5,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;
-use id_sync::profile_negotiation::{
-    NegotiationConfig, ProfileSession, SessionRole, WireProfile,
-};
+use id_sync::profile_negotiation::{NegotiationConfig, ProfileSession, SessionRole, WireProfile};
 use id_sync::server_profile::{
     BackpressureCredit, BulkSyncSession, BulkSyncState, ChunkReassembler, FlowController,
     GpuCommitLedger, ReassemblerLimits, ServerProfileError, chunk_payload, sign_gpu_commit,
     verify_gpu_commit,
 };
-use id_sync::wire_frame::{
-    ErrorCode, FrameError, FrameKind, FrameV1, SCHEMA_MAJOR, carrier,
-};
+use id_sync::wire_frame::{ErrorCode, FrameError, FrameKind, FrameV1, SCHEMA_MAJOR, carrier};
 use proptest::prelude::*;
 
 fn arb_frame_kind() -> impl Strategy<Value = FrameKind> {

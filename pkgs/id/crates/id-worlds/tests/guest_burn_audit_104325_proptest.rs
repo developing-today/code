@@ -277,7 +277,10 @@ fn multi_key_shared_account_aggregation_and_debug_format() {
     assert_eq!(mid.utilization_permille(), 500);
     assert_eq!(mid.keys.get("world-1").map(|k| k.in_flight), Some(1));
     assert_eq!(mid.keys.get("world-2").map(|k| k.in_flight), Some(1));
-    assert_eq!(mid.accounts.get("acct-shared").map(|a| a.in_flight), Some(2));
+    assert_eq!(
+        mid.accounts.get("acct-shared").map(|a| a.in_flight),
+        Some(2)
+    );
 
     permit_one.settle(1_250);
     permit_two.settle(3_750);
@@ -290,5 +293,8 @@ fn multi_key_shared_account_aggregation_and_debug_format() {
         done.accounts.get("acct-shared").map(|a| a.settled_fuel),
         Some(5_000)
     );
-    assert_eq!(done.accounts.get("acct-shared").map(|a| a.admitted), Some(2));
+    assert_eq!(
+        done.accounts.get("acct-shared").map(|a| a.admitted),
+        Some(2)
+    );
 }

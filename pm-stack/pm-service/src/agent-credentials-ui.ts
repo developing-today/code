@@ -167,9 +167,9 @@ document.getElementById("mint-form").addEventListener("submit", async (event) =>
   }
   show(
     "mint-result",
-    "Login created. Copy the secret now — it is shown exactly once and never stored.\n" +
-      "credential id: " + data.credential.jti + "\n" +
-      "tenant: " + data.credential.tenantId + "\n" +
+    "Login created. Copy the secret now — it is shown exactly once and never stored.\\n" +
+      "credential id: " + data.credential.jti + "\\n" +
+      "tenant: " + data.credential.tenantId + "\\n" +
       "secret: " + data.secret,
   );
   event.target.reset();
@@ -194,9 +194,24 @@ document.getElementById("revoke-form").addEventListener("submit", async (event) 
 </html>
 `;
 
+function buildPage(nonce?: string): string {
+  const scriptTag = nonce ? `<script nonce="${nonce}">` : "<script>";
+  return PAGE.replace("<script>", scriptTag).replace(
+    "</script>",
+    `function hideSecrets() {
+  const mint = document.getElementById("mint-result");
+  const revoke = document.getElementById("revoke-result");
+  if (mint) mint.textContent = "";
+  if (revoke) revoke.textContent = "";
+}
+window.addEventListener("pagehide", hideSecrets);
+</script>`,
+  );
+}
+
 /** Render the issuance page. Pure: no store, no token, no clock. */
-export function renderAgentCredentialsPage(): string {
-  return PAGE;
+export function renderAgentCredentialsPage(nonce?: string): string {
+  return buildPage(nonce);
 }
 
 /**
@@ -208,9 +223,21 @@ export function createAgentCredentialsUiHandler(): (req: Request) => Response | 
   return (req: Request): Response | null => {
     const path = new URL(req.url).pathname;
     if (req.method !== "GET" || path !== AGENT_CREDENTIALS_UI_PATH) return null;
-    return new Response(PAGE, {
+    const nonce = crypto.randomUUID().replace(/-/g, "");
+    return new Response(buildPage(nonce), {
       status: 200,
-      headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
+        "content-security-policy":
+          "default-src 'none'; script-src 'nonce-" +
+          nonce +
+          "'; style-src 'nonce-" +
+          nonce +
+          "'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      },
     });
   };
 }

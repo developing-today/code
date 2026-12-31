@@ -96,8 +96,7 @@ fn section1_max_args_bytes_measured_on_compact_reserialized_json() {
 
     // One byte over MAX_ARGS_BYTES in compact form fails.
     let over_val = "x".repeat(MAX_ARGS_BYTES - 7);
-    let over_compact = format!(
-        r#"{{"requests":[{{"id":"r0","cap":"kv.set","args":{{"p":"{over_val}"}}}}]}}"#
-    );
+    let over_compact =
+        format!(r#"{{"requests":[{{"id":"r0","cap":"kv.set","args":{{"p":"{over_val}"}}}}]}}"#);
     assert!(parse_wants(&over_compact).is_err());
 }

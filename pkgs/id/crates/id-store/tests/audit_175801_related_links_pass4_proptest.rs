@@ -54,10 +54,7 @@ fn arb_target() -> impl Strategy<Value = LinkTarget> {
 }
 
 fn arb_open_relation() -> impl Strategy<Value = String> {
-    prop_oneof![
-        "[a-z][a-z0-9_-]{0,16}",
-        "[A-Z][a-zA-Z0-9:./_-]{0,16}",
-    ]
+    prop_oneof!["[a-z][a-z0-9_-]{0,16}", "[A-Z][a-zA-Z0-9:./_-]{0,16}",]
 }
 
 fn arb_link() -> impl Strategy<Value = RelatedLink> {

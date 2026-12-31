@@ -90,9 +90,7 @@ fn make_node(
     default_world: &str,
     signing_key: Option<SigningKey>,
 ) -> Result<(NodeControl, Arc<HostLifecycle>), TestCaseError> {
-    let host = Arc::new(
-        HostLifecycle::open(root).map_err(|e| TestCaseError::fail(e.to_string()))?,
-    );
+    let host = Arc::new(HostLifecycle::open(root).map_err(|e| TestCaseError::fail(e.to_string()))?);
     let opener = Arc::new(HostedOpener::new(
         RootOpener {
             root: root.to_path_buf(),

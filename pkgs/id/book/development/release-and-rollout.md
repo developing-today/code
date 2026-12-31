@@ -71,6 +71,7 @@ Separate from `pkgs/id/hosted-worker/`, the pre-release Launchpad sandbox in `pk
 ## This book's own release
 
 This book ships as the `.#id-docs` Nix build. Its build gate runs on `main` in `.github/workflows/id-docs.yml`, which builds only and never deploys; the actual GitHub Pages deployment is performed by a combined deploy that stages every book in the repository together, because one Pages deployment replaces the whole site. Both halves are specified in [Deploying this book](../operations/deploying-this-book.md), and the maintenance contract that keeps the book true between releases is [Keeping this book current](keeping-this-book-current.md).
+
 ## Host ABI & Platform Contract
 
 Guest modules shipped with `id-web`, `id-native-shell`, `id-tui-shell`, and Android shells are content-verified against three living Roc platform contracts:

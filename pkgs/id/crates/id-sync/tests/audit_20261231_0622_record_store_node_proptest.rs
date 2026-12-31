@@ -21,10 +21,7 @@ struct MemBlobs {
 
 impl MemBlobs {
     fn clear(&self) {
-        self.blobs
-            .lock()
-            .expect("lock mem blobs")
-            .clear();
+        self.blobs.lock().expect("lock mem blobs").clear();
     }
 }
 
@@ -63,7 +60,12 @@ fn block_on<F: std::future::Future>(fut: F) -> F::Output {
         .block_on(fut)
 }
 
-fn sample_version(event_id: [u8; 32], payload: Vec<u8>, source: String, admitted_at: u64) -> VersionRecord {
+fn sample_version(
+    event_id: [u8; 32],
+    payload: Vec<u8>,
+    source: String,
+    admitted_at: u64,
+) -> VersionRecord {
     let digest = payload_digest(&payload);
     VersionRecord {
         envelope: Envelope {

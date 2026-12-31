@@ -34,7 +34,10 @@ const fn owner_limits(
 #[test]
 fn share_limits_defaults_effective_clamping_and_validation() {
     let defaults = ShareServingLimits::v1_defaults();
-    assert_eq!(defaults.max_objects_per_fetch, DEFAULT_MAX_OBJECTS_PER_FETCH);
+    assert_eq!(
+        defaults.max_objects_per_fetch,
+        DEFAULT_MAX_OBJECTS_PER_FETCH
+    );
     assert_eq!(defaults.max_bytes_per_fetch, DEFAULT_MAX_BYTES_PER_FETCH);
     assert_eq!(
         defaults.max_requests_per_minute,
@@ -155,12 +158,21 @@ fn rate_limiter_window_rollover_refusal_isolation_and_pruning() {
     let lim = share_limits(10, 1_000, 2);
 
     assert_eq!(limiter.tracked_windows(), 0);
-    assert_eq!(limiter.remaining_requests("share-a", "reader-1", &lim, 1_000), 2);
+    assert_eq!(
+        limiter.remaining_requests("share-a", "reader-1", &lim, 1_000),
+        2
+    );
 
     assert_eq!(limiter.check("share-a", "reader-1", &lim, 1_000), Ok(()));
-    assert_eq!(limiter.remaining_requests("share-a", "reader-1", &lim, 1_000), 1);
+    assert_eq!(
+        limiter.remaining_requests("share-a", "reader-1", &lim, 1_000),
+        1
+    );
     assert_eq!(limiter.check("share-a", "reader-1", &lim, 10_000), Ok(()));
-    assert_eq!(limiter.remaining_requests("share-a", "reader-1", &lim, 10_000), 0);
+    assert_eq!(
+        limiter.remaining_requests("share-a", "reader-1", &lim, 10_000),
+        0
+    );
 
     let refused = limiter.check("share-a", "reader-1", &lim, 25_000);
     assert_eq!(
@@ -181,7 +193,10 @@ fn rate_limiter_window_rollover_refusal_isolation_and_pruning() {
 
     // At window rollover (1_000 + RATE_WINDOW_MS), reader-1 resets while reader-2 is still active.
     let rollover = 1_000 + RATE_WINDOW_MS;
-    assert_eq!(limiter.remaining_requests("share-a", "reader-1", &lim, rollover), 2);
+    assert_eq!(
+        limiter.remaining_requests("share-a", "reader-1", &lim, rollover),
+        2
+    );
     limiter.prune(rollover);
     assert_eq!(limiter.tracked_windows(), 1);
     assert_eq!(limiter.check("share-a", "reader-1", &lim, rollover), Ok(()));
@@ -251,15 +266,29 @@ fn serving_gate_preserves_rate_slot_on_aggregate_refusal_and_serde_wire_vocab() 
         5_000,
     );
     assert_eq!(refused, Err(ServingRefusal::OwnerAggregateExceeded));
-    assert_eq!(gate.remaining_requests("share-1", "reader-x", &share_lim, 5_000), 1);
+    assert_eq!(
+        gate.remaining_requests("share-1", "reader-x", &share_lim, 5_000),
+        1
+    );
     assert_eq!(gate.tracked_rate_windows(), 0);
     assert_eq!(gate.tracked_owner_windows(), 1);
     assert_eq!(gate.owner_remaining_budget("owner-a", 5_000), (2, 100));
 
     // A smaller fetch from the same reader now succeeds using the preserved rate slot.
-    let admitted = gate.serve_fetch("owner-a", "share-1", "reader-x", &[40, 40], 0, &share_lim, 5_000);
+    let admitted = gate.serve_fetch(
+        "owner-a",
+        "share-1",
+        "reader-x",
+        &[40, 40],
+        0,
+        &share_lim,
+        5_000,
+    );
     assert!(admitted.is_ok());
-    assert_eq!(gate.remaining_requests("share-1", "reader-x", &share_lim, 5_000), 0);
+    assert_eq!(
+        gate.remaining_requests("share-1", "reader-x", &share_lim, 5_000),
+        0
+    );
     assert_eq!(gate.owner_remaining_budget("owner-a", 5_000), (0, 20));
     assert_eq!(gate.tracked_rate_windows(), 1);
 

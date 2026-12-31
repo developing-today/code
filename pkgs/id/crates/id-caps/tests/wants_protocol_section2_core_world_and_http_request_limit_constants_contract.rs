@@ -54,7 +54,10 @@ fn section_2_2_world_caps_and_client_limits_match_spec_and_invariants() {
     assert_eq!(MAX_SCHEDULE_ID_BYTES, 64);
     assert_eq!(MAX_SCHEDULE_HORIZON_DAYS, 30);
     assert_eq!(MAX_SCHEDULE_HORIZON_MS, 2_592_000_000);
-    assert_eq!(MAX_SCHEDULE_HORIZON_MS, MAX_SCHEDULE_HORIZON_DAYS * 86_400_000);
+    assert_eq!(
+        MAX_SCHEDULE_HORIZON_MS,
+        MAX_SCHEDULE_HORIZON_DAYS * 86_400_000
+    );
     assert_eq!(MAX_SCHEDULE_FIRES_PER_WAKEUP, 64);
     assert_eq!(MAX_SCHEDULE_RECURRENCES, 1_024);
 
@@ -102,7 +105,10 @@ fn section_2_2_http_request_and_ws_net_limits_match_spec_and_invariants() {
     assert_eq!(MAX_HTTP_REQUEST_BODY_BYTES, 4_096);
     assert_eq!(MAX_HTTP_REQUEST_BODY_BYTES, MAX_ARGS_BYTES / 2);
     assert_eq!(MAX_HTTP_REQUEST_RESPONSE_BYTES, 32_768);
-    assert_eq!(MAX_HTTP_REQUEST_RESPONSE_BYTES, MAX_HTTP_FETCH_RESPONSE_BYTES);
+    assert_eq!(
+        MAX_HTTP_REQUEST_RESPONSE_BYTES,
+        MAX_HTTP_FETCH_RESPONSE_BYTES
+    );
     assert_eq!(MAX_HTTP_RESPONSE_HEADERS, 32);
     assert_eq!(MAX_HTTP_RESPONSE_HEADER_VALUE_BYTES, 2_048);
     assert_eq!(MAX_HOST_HEADER_BINDINGS, 64);

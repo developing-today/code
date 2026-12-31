@@ -33,7 +33,11 @@ fn sign_raw_blob(blob: Vec<u8>, key: &SigningKey) -> SignedSnapshot {
 }
 
 fn arb_bindings() -> impl Strategy<Value = BTreeMap<String, Vec<u8>>> {
-    prop::collection::btree_map("[a-z0-9_-]{1,12}", prop::collection::vec(any::<u8>(), 0..=24), 0..=8)
+    prop::collection::btree_map(
+        "[a-z0-9_-]{1,12}",
+        prop::collection::vec(any::<u8>(), 0..=24),
+        0..=8,
+    )
 }
 
 proptest! {

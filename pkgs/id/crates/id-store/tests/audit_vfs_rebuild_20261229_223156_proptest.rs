@@ -96,7 +96,10 @@ impl AuditItem {
                         text_val("digest"),
                         Value::Bytes(self.content.digest().to_vec()),
                     ),
-                    (text_val("profile"), text_val(self.content.profile().token())),
+                    (
+                        text_val("profile"),
+                        text_val(self.content.profile().token()),
+                    ),
                 ]),
             ),
             ("locator", text_val(&self.locator)),
@@ -105,7 +108,12 @@ impl AuditItem {
             ("signer", text_val(SIGNER)),
             ("tenant_scope", text_val(TENANT)),
         ];
-        entries.sort_by(|left, right| left.0.len().cmp(&right.0.len()).then_with(|| left.0.cmp(right.0)));
+        entries.sort_by(|left, right| {
+            left.0
+                .len()
+                .cmp(&right.0.len())
+                .then_with(|| left.0.cmp(right.0))
+        });
         Value::Map(entries.into_iter().map(|(k, v)| (text_val(k), v)).collect())
     }
 }
@@ -120,7 +128,13 @@ struct AuditHarness {
     next_sequence: u64,
     pending: Vec<ManifestRecord>,
     previous: Option<PreviousManifest>,
-    sealed: Vec<(EpochKey, ManifestBody, Vec<VfsRow>, ProjectionSummary, ManifestCursor)>,
+    sealed: Vec<(
+        EpochKey,
+        ManifestBody,
+        Vec<VfsRow>,
+        ProjectionSummary,
+        ManifestCursor,
+    )>,
 }
 
 impl AuditHarness {
