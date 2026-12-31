@@ -49,7 +49,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
-      THRESHOLD_HOURS: ${{ github.event_name == 'workflow_dispatch' && inputs.threshold_hours || '2' }}
+      THRESHOLD_HOURS: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.threshold_hours) || '2' }}
     steps:
       - name: Sweep stale queued and in-progress runs older than the threshold
         run: |
@@ -59,10 +59,10 @@ jobs:
           threshold_hours="${THRESHOLD_HOURS:-2}"
           dry_run="${DRY_RUN:-false}"
           cutoff=$(python3 -I -c '
-          import datetime, sys
+          import datetime, math, sys
           hours = float(sys.argv[1])
-          if hours < 0:
-              raise SystemExit("threshold_hours must be non-negative")
+          if not math.isfinite(hours) or hours < 0:
+              raise SystemExit("threshold_hours must be a finite non-negative number")
           dt = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)
           print(dt.strftime("%Y-%m-%dT%H:%M:%SZ"))
           ' "$threshold_hours")
@@ -74,27 +74,31 @@ jobs:
           # BEFORE cancelling any: cancelling while paginating shifts pages and
           # skips runs (found live in the inaugural sweep, task 16678).
           candidates=$(mktemp)
-          trap 'rm -f "$candidates"' EXIT
+          api_err=$(mktemp)
+          trap 'rm -f "$candidates" "$api_err"' EXIT
           declare -A heads=()
           skipped_self=0
           kept=0
+          fs=$'\x1f'
 
-          jq_filter='.workflow_runs[] | [
-            (.id | tostring),
-            (.status // "unknown"),
-            (.run_started_at // .created_at // "__EMPTY__"),
-            (.created_at // "__EMPTY__"),
-            (if (.head_branch // "") == "" then "__EMPTY__" else .head_branch end),
-            (if (.head_sha // "") == "" then "__EMPTY__" else .head_sha end),
-            (if (.head_repository.full_name // "") == "" then "__EMPTY__" else .head_repository.full_name end),
-            ((.name // "unnamed") | gsub("[\t\r\n]+"; " "))
-          ] | @tsv'
+          jq_filter='(.workflow_runs // [])[] | [
+            (if (.id // "") == "" then "__EMPTY__" else (.id | tostring | gsub("[\t\r\n\u001f]+"; "")) end),
+            (if (.status // "") == "" then "unknown" else (.status | tostring | gsub("[\t\r\n\u001f]+"; " ")) end),
+            (if (.run_started_at // "") != "" then .run_started_at elif (.created_at // "") != "" then .created_at else "__EMPTY__" end | tostring | gsub("[\t\r\n\u001f]+"; " ")),
+            (if (.created_at // "") == "" then "__EMPTY__" else (.created_at | tostring | gsub("[\t\r\n\u001f]+"; " ")) end),
+            (if (.head_branch // "") == "" then "__EMPTY__" else (.head_branch | tostring | gsub("[\r\n\u001f]+"; " ")) end),
+            (if (.head_sha // "") == "" then "__EMPTY__" else (.head_sha | tostring | gsub("[\t\r\n\u001f]+"; " ")) end),
+            (if (.head_repository.full_name // "") == "" then "__EMPTY__" else (.head_repository.full_name | tostring | gsub("[\t\r\n\u001f]+"; " ")) end),
+            (if (.name // "") == "" then "unnamed" else (.name | tostring | gsub("[\t\r\n\u001f]+"; " ")) end)
+          ] | join("\u001f")'
 
           for query_status in queued in_progress; do
             runs=$(gh api --paginate "repos/$repo/actions/runs?status=${query_status}&per_page=100" --jq "$jq_filter")
             [ -z "$runs" ] && continue
-            while IFS=$'\t' read -r id run_status effective_time created_at branch sha head_repo wname; do
-              [ -z "$id" ] && continue
+            while IFS="$fs" read -r id run_status effective_time created_at branch sha head_repo wname; do
+              if [ -z "$id" ] || [ "$id" = "__EMPTY__" ]; then
+                continue
+              fi
               if [ -n "$self_run_id" ] && [ "$id" = "$self_run_id" ]; then
                 echo "- skip run $id ($wname, $run_status): current sweeper run" >> "$summary"
                 skipped_self=$((skipped_self + 1))
@@ -116,9 +120,8 @@ jobs:
 
               if [ "$query_status" = "in_progress" ]; then
                 if [ "$is_stale" = "true" ]; then
-                  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-                    "$id" "$run_status" "$effective_time" "$branch_label" "$sha" "$wname" \
-                    "in_progress >= ${threshold_hours}h" >> "$candidates"
+                  printf '%s\n' \
+                    "${id}${fs}${run_status}${fs}${effective_time}${fs}${branch_label}${fs}${sha}${fs}${wname}${fs}in_progress >= ${threshold_hours}h" >> "$candidates"
                 else
                   echo "- keep run $id ($wname, in_progress, $branch_label @ $sha, started $effective_time): younger than ${threshold_hours}h" >> "$summary"
                   kept=$((kept + 1))
@@ -134,27 +137,45 @@ jobs:
               elif [ "$head_repo" = "__EMPTY__" ] || [ "$head_repo" = "$repo" ]; then
                 if [ -z "${heads[$branch]+x}" ]; then
                   encoded_branch=$(jq -rn --arg b "$branch" '$b | @uri')
-                  heads[$branch]=$(gh api "repos/$repo/branches/$encoded_branch" --jq '.commit.sha' 2>/dev/null || echo "MISSING")
+                  if branch_sha=$(gh api "repos/$repo/branches/$encoded_branch" --jq '.commit.sha' 2>"$api_err"); then
+                    if [ -n "$branch_sha" ] && [ "$branch_sha" != "null" ]; then
+                      heads[$branch]="$branch_sha"
+                    else
+                      echo "::warning::Branch lookup returned empty SHA for ${branch}; skipping superseded check for this branch"
+                      heads[$branch]="ERROR"
+                    fi
+                  elif grep -qE 'HTTP 404|"status"[[:space:]]*:[[:space:]]*"404"|Branch not found|Not Found' "$api_err" \
+                    || printf '%s' "$branch_sha" | grep -qE 'HTTP 404|"status"[[:space:]]*:[[:space:]]*"404"|Branch not found|Not Found'; then
+                    heads[$branch]="MISSING"
+                  else
+                    branch_err=$(printf '%s %s' "$branch_sha" "$(cat "$api_err")" | tr '\r\n' '  ')
+                    echo "::warning::Branch lookup failed for ${branch} (${branch_err}); skipping superseded check for this branch"
+                    heads[$branch]="ERROR"
+                  fi
                 fi
-                if [ "${heads[$branch]}" != "$sha" ]; then
+                if [ "${heads[$branch]}" != "ERROR" ] && [ "${heads[$branch]}" != "$sha" ]; then
                   is_superseded=true
                 fi
               fi
 
               if [ "$is_stale" = "true" ] && [ "$is_superseded" = "true" ]; then
                 reason="queued >= ${threshold_hours}h and superseded"
-                printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-                  "$id" "$run_status" "$effective_time" "$branch_label" "$sha" "$wname" "$reason" >> "$candidates"
+                printf '%s\n' \
+                  "${id}${fs}${run_status}${fs}${effective_time}${fs}${branch_label}${fs}${sha}${fs}${wname}${fs}${reason}" >> "$candidates"
               elif [ "$is_stale" = "true" ]; then
                 reason="queued >= ${threshold_hours}h"
-                printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-                  "$id" "$run_status" "$effective_time" "$branch_label" "$sha" "$wname" "$reason" >> "$candidates"
+                printf '%s\n' \
+                  "${id}${fs}${run_status}${fs}${effective_time}${fs}${branch_label}${fs}${sha}${fs}${wname}${fs}${reason}" >> "$candidates"
               elif [ "$is_superseded" = "true" ]; then
                 reason="queued and superseded"
-                printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-                  "$id" "$run_status" "$effective_time" "$branch_label" "$sha" "$wname" "$reason" >> "$candidates"
+                printf '%s\n' \
+                  "${id}${fs}${run_status}${fs}${effective_time}${fs}${branch_label}${fs}${sha}${fs}${wname}${fs}${reason}" >> "$candidates"
               else
-                echo "- keep run $id ($wname, queued, $branch_label @ $sha, since $effective_time): younger than ${threshold_hours}h and still branch head" >> "$summary"
+                if [ "$branch" != "__EMPTY__" ] && [ "${heads[$branch]:-}" = "ERROR" ]; then
+                  echo "- keep run $id ($wname, queued, $branch_label @ $sha, since $effective_time): younger than ${threshold_hours}h (branch lookup unavailable)" >> "$summary"
+                else
+                  echo "- keep run $id ($wname, queued, $branch_label @ $sha, since $effective_time): younger than ${threshold_hours}h and still branch head" >> "$summary"
+                fi
                 kept=$((kept + 1))
               fi
             done <<< "$runs"
@@ -165,8 +186,10 @@ jobs:
           ghost=0
           failed=0
           total=0
-          while IFS=$'\t' read -r id run_status effective_time branch_label sha wname reason; do
-            [ -z "$id" ] && continue
+          while IFS="$fs" read -r id run_status effective_time branch_label sha wname reason; do
+            if [ -z "$id" ] || [ "$id" = "__EMPTY__" ]; then
+              continue
+            fi
             total=$((total + 1))
             jobs=$(gh api "repos/$repo/actions/runs/$id/jobs?per_page=1" --jq '.total_count' 2>/dev/null || echo "?")
             if [ "$dry_run" = "true" ]; then
