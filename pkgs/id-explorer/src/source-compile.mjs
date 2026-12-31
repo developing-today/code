@@ -16,7 +16,10 @@
 import { codepointOrder, digest } from "../graph/pack.mjs";
 import { sha256Hex } from "../platforms/sha256.mjs";
 import { checkSpdxPolicy } from "../platforms/system-registry.mjs";
-import { compileCartridgeSource } from "../platforms/cartridge-compiler.mjs";
+import {
+  admitCartridgeIsolatedBuild,
+  compileCartridgeSource,
+} from "../platforms/cartridge-compiler.mjs";
 import {
   admitRocBuild,
   createRocSourcePlan,
@@ -35,13 +38,246 @@ export const MAX_SOURCE_FILES = 128;
 export const MAX_SOURCE_TOTAL_BYTES = 4 << 20; // 4 MiB
 export const MAX_LICENSE_FILES = 16;
 export const MAX_LICENSE_FILE_BYTES = 256 << 10; // 256 KiB
+export const MAX_ROC_ARTIFACT_BYTES = 8 << 20; // 8 MiB
+export const DEFAULT_PROOF_MAX_SKEW_MS = 60_000;
+export const ROC_SOURCE_PLAN_SCHEMA = "id.roc.source-plan/v1";
 export const ALLOWED_TARGET_KINDS = Object.freeze(["cartridge", "roc"]);
+
+const MAX_PROOF_RECORD_BYTES = 1 << 20; // 1 MiB
+const HEX_64_RE = /^[0-9a-f]{64}$/;
+const HEX_128_RE = /^[0-9a-f]{128}$/;
+const WASM_V1_HEADER = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
 
 const GITHUB_URL_REPO_RE = /^\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)(?:\/(?:tree|blob|commit)\/([0-9a-f]{40})(?:\/.*)?)?\/?$/;
 const RAW_GITHUB_URL_REPO_RE = /^\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/([0-9a-f]{40})\/.+$/;
 
 function httpError(status, message, code = "invalid_request") {
   return Object.assign(new Error(message), { status, code });
+}
+
+function unhex(text) {
+  const out = new Uint8Array(text.length / 2);
+  for (let i = 0; i < out.length; i += 1) {
+    out[i] = Number.parseInt(text.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function hasWasmV1Header(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength < 8) return false;
+  for (let i = 0; i < 8; i += 1) {
+    if (bytes[i] !== WASM_V1_HEADER[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Construct the deterministic canonical UTF-8 proof statement for an
+ * `id.roc.source-plan/v1` isolated build proof.
+ */
+export function buildRocSourcePlanProofStatement(plan, artifactBytes, at, isolate = null) {
+  if (
+    !plan ||
+    typeof plan !== "object" ||
+    plan.schema !== ROC_SOURCE_PLAN_SCHEMA ||
+    typeof plan.planKey !== "string" ||
+    !HEX_64_RE.test(plan.planKey) ||
+    typeof plan.entry !== "string" ||
+    plan.entry.length === 0 ||
+    !Array.isArray(plan.files) ||
+    plan.files.length === 0
+  ) {
+    throw httpError(400, "Invalid Roc source plan for proof statement", "invalid_roc_plan");
+  }
+  if (!(artifactBytes instanceof Uint8Array) || artifactBytes.byteLength === 0) {
+    throw httpError(400, "artifactBytes must be a non-empty Uint8Array", "invalid_artifact_bytes");
+  }
+  if (!Number.isSafeInteger(at) || at <= 0) {
+    throw httpError(400, "at must be a positive safe integer timestamp", "invalid_proof_timestamp");
+  }
+
+  let normalizedIsolate = null;
+  if (isolate !== null && isolate !== undefined && isolate !== "") {
+    if (typeof isolate !== "string" || !HEX_64_RE.test(isolate)) {
+      throw httpError(400, "isolate must be a 64-hex SHA-256 digest", "invalid_isolate");
+    }
+    normalizedIsolate = isolate;
+  }
+
+  const normalizedFiles = plan.files
+    .map((f) => ({
+      path: String(f.path),
+      sizeBytes: Number(f.sizeBytes),
+      sha256: String(f.sha256),
+      ...(typeof f.blake3 === "string" ? { blake3: f.blake3 } : {}),
+    }))
+    .sort((a, b) => codepointOrder(a.path, b.path));
+  const sourceHash = sha256Hex(utf8Encode.encode(JSON.stringify(normalizedFiles)));
+
+  return JSON.stringify({
+    schema: ROC_SOURCE_PLAN_SCHEMA,
+    planKey: plan.planKey,
+    app: plan.app ?? "roc-app",
+    profile: plan.profile,
+    abi: plan.abi,
+    entry: plan.entry,
+    ...(normalizedIsolate ? { isolate: normalizedIsolate } : {}),
+    sourceHash,
+    files: normalizedFiles,
+    artifactSha256: sha256Hex(artifactBytes),
+    sizeBytes: artifactBytes.byteLength,
+    at,
+  });
+}
+
+async function verifyRocSourcePlanProof({
+  plan,
+  proof,
+  fallbackArtifactBytes = null,
+  service = null,
+  options = {},
+}) {
+  const builderHex = typeof service?.builder === "string" ? service.builder : "";
+  if (!HEX_64_RE.test(builderHex)) {
+    throw httpError(400, "service.builder must be a 64-hex Ed25519 public key", "missing_builder_key");
+  }
+  if (!proof || typeof proof !== "object" || Array.isArray(proof)) {
+    throw httpError(400, "buildProof must be an object", "invalid_proof_format");
+  }
+
+  if (proof.builder !== undefined && proof.builder !== null) {
+    if (typeof proof.builder !== "string" || proof.builder !== builderHex) {
+      throw httpError(400, "Proof builder key does not match configured service.builder", "builder_mismatch");
+    }
+  }
+
+  let serviceIsolate = null;
+  const rawServiceIsolate = service?.isolate;
+  if (rawServiceIsolate !== undefined && rawServiceIsolate !== null && rawServiceIsolate !== "") {
+    if (typeof rawServiceIsolate !== "string" || !HEX_64_RE.test(rawServiceIsolate)) {
+      throw httpError(400, "service.isolate must be a 64-hex SHA-256 digest", "invalid_service_isolate");
+    }
+    serviceIsolate = rawServiceIsolate;
+    if (typeof proof.isolate !== "string" || proof.isolate !== serviceIsolate) {
+      throw httpError(400, "Proof isolate does not match configured service.isolate", "isolate_mismatch");
+    }
+  }
+
+  let proofIsolate = null;
+  const rawProofIsolate = proof.isolate;
+  if (rawProofIsolate !== undefined && rawProofIsolate !== null && rawProofIsolate !== "") {
+    if (typeof rawProofIsolate !== "string" || !HEX_64_RE.test(rawProofIsolate)) {
+      throw httpError(400, "buildProof.isolate must be a 64-hex SHA-256 digest", "invalid_proof_isolate");
+    }
+    proofIsolate = rawProofIsolate;
+  }
+
+  const expectedIsolate = serviceIsolate ?? proofIsolate ?? null;
+
+  let rawBytes = null;
+  if (proof.artifactBytes instanceof Uint8Array) {
+    rawBytes = proof.artifactBytes;
+  } else if (proof.bytes instanceof Uint8Array) {
+    rawBytes = proof.bytes;
+  } else if (typeof proof.base64 === "string") {
+    rawBytes = decodeBase64(proof.base64, "buildProof.base64");
+  } else if (typeof proof.artifactBase64 === "string") {
+    rawBytes = decodeBase64(proof.artifactBase64, "buildProof.artifactBase64");
+  } else if (fallbackArtifactBytes instanceof Uint8Array) {
+    rawBytes = fallbackArtifactBytes;
+  }
+
+  if (!(rawBytes instanceof Uint8Array) || rawBytes.byteLength === 0) {
+    throw httpError(400, "Roc build proof requires non-empty WebAssembly artifact bytes", "missing_artifact_bytes");
+  }
+  if (rawBytes.byteLength > MAX_ROC_ARTIFACT_BYTES) {
+    throw httpError(
+      400,
+      `Roc artifact size ${rawBytes.byteLength} exceeds ${MAX_ROC_ARTIFACT_BYTES} bytes`,
+      "artifact_too_large",
+    );
+  }
+  if (!hasWasmV1Header(rawBytes)) {
+    throw httpError(400, "Roc compiled artifact must start with WebAssembly 1.0 magic header", "invalid_wasm_magic");
+  }
+
+  const bytes = new Uint8Array(rawBytes);
+
+  if (typeof proof.signature !== "string" || !HEX_128_RE.test(proof.signature)) {
+    throw httpError(400, "buildProof.signature must be a 128-hex Ed25519 signature", "invalid_proof_format");
+  }
+
+  let at;
+  let hasRecord = false;
+  if (proof.record !== undefined && proof.record !== null) {
+    if (typeof proof.record !== "string" || proof.record.length === 0 || proof.record.length > MAX_PROOF_RECORD_BYTES) {
+      throw httpError(400, "buildProof.record must be a non-empty JSON string within 1 MiB", "invalid_proof_record");
+    }
+    let parsedRecord;
+    try {
+      parsedRecord = JSON.parse(proof.record);
+    } catch {
+      throw httpError(400, "buildProof.record is not valid JSON", "invalid_proof_record");
+    }
+    if (!parsedRecord || typeof parsedRecord !== "object" || parsedRecord.schema !== ROC_SOURCE_PLAN_SCHEMA) {
+      throw httpError(400, "buildProof.record has invalid schema", "invalid_proof_record");
+    }
+    if (proof.at !== undefined && proof.at !== null && proof.at !== parsedRecord.at) {
+      throw httpError(400, "buildProof.at does not match buildProof.record timestamp", "proof_mismatch");
+    }
+    at = parsedRecord.at;
+    hasRecord = true;
+  } else {
+    at = proof.at;
+  }
+
+  if (!Number.isSafeInteger(at) || at <= 0) {
+    throw httpError(400, "Proof timestamp 'at' must be a positive safe integer", "invalid_proof_timestamp");
+  }
+
+  const nowMs = typeof options?.now === "number" && Number.isFinite(options.now)
+    ? options.now
+    : Date.now();
+  const maxSkewMs = typeof options?.maxSkewMs === "number" && Number.isFinite(options.maxSkewMs) && options.maxSkewMs >= 0
+    ? options.maxSkewMs
+    : DEFAULT_PROOF_MAX_SKEW_MS;
+  if (Math.abs(nowMs - at) > maxSkewMs) {
+    throw httpError(400, "Proof timestamp is outside allowed clock skew", "proof_expired");
+  }
+
+  const expectedStatement = buildRocSourcePlanProofStatement(plan, bytes, at, expectedIsolate);
+  if (hasRecord && proof.record !== expectedStatement) {
+    throw httpError(
+      400,
+      "buildProof.record does not match canonical Roc source plan and artifact bytes",
+      "proof_mismatch",
+    );
+  }
+
+  let validSig = false;
+  try {
+    const pubKey = await crypto.subtle.importKey("raw", unhex(builderHex), "Ed25519", false, ["verify"]);
+    validSig = await crypto.subtle.verify(
+      "Ed25519",
+      pubKey,
+      unhex(proof.signature),
+      utf8Encode.encode(expectedStatement),
+    );
+  } catch {
+    validSig = false;
+  }
+  if (!validSig) {
+    throw httpError(400, "Ed25519 builder signature verification failed", "invalid_proof_signature");
+  }
+
+  return {
+    bytes,
+    at,
+    record: expectedStatement,
+    signature: proof.signature,
+    builder: builderHex,
+    ...(expectedIsolate ? { isolate: expectedIsolate } : {}),
+  };
 }
 
 export function isSafeSourcePath(path) {
@@ -474,11 +710,18 @@ export async function compileSource({
   let resolvedProfile = typeof profile === "string" ? profile : (profile?.id ?? null);
   let compilerName = null;
   let admission = null;
+  let proofVerified = false;
 
-  // Normalize proof bytes if caller passed base64 over JSON
+  // Normalize proof bytes if caller passed base64 / artifactBase64 / artifactBytes over JSON
   let normalizedProof = buildProof;
-  if (buildProof && typeof buildProof === "object" && !(buildProof.bytes instanceof Uint8Array) && typeof buildProof.base64 === "string") {
-    normalizedProof = { ...buildProof, bytes: decodeBase64(buildProof.base64, "buildProof.base64") };
+  if (buildProof && typeof buildProof === "object" && !(buildProof.bytes instanceof Uint8Array)) {
+    if (buildProof.artifactBytes instanceof Uint8Array) {
+      normalizedProof = { ...buildProof, bytes: buildProof.artifactBytes };
+    } else if (typeof buildProof.base64 === "string") {
+      normalizedProof = { ...buildProof, bytes: decodeBase64(buildProof.base64, "buildProof.base64") };
+    } else if (typeof buildProof.artifactBase64 === "string") {
+      normalizedProof = { ...buildProof, bytes: decodeBase64(buildProof.artifactBase64, "buildProof.artifactBase64") };
+    }
   }
 
   if (targetKind === "cartridge") {
@@ -499,12 +742,91 @@ export async function compileSource({
     });
 
     if (res.status === "isolated-build-required") {
-      ok = false;
-      status = "isolated-build-required";
-      compilerMode = "isolated-plan";
-      buildPlan = res.buildPlan;
-      resolvedProfile = res.profileId ?? resolvedProfile;
-      compilerName = res.buildPlan?.toolchain?.id ?? `isolated-${resolvedSystemId}`;
+      if (
+        !normalizedProof &&
+        service &&
+        typeof service.remoteCompile === "function" &&
+        typeof service.builder === "string" &&
+        HEX_64_RE.test(service.builder)
+      ) {
+        let remoteProof;
+        try {
+          remoteProof = await service.remoteCompile({
+            targetKind: "cartridge",
+            systemId: resolvedSystemId,
+            entry: res.buildPlan?.entry ?? entry ?? normalizedFiles[0].path,
+            files: normalizedFiles,
+            plan: res.buildPlan,
+          });
+        } catch (err) {
+          if (err && typeof err.status === "number" && typeof err.code === "string") throw err;
+          throw httpError(502, err instanceof Error ? err.message : String(err), "remote_compile_failed");
+        }
+        if (!remoteProof || typeof remoteProof !== "object") {
+          throw httpError(502, "Remote compile service returned invalid proof", "remote_compile_invalid_response");
+        }
+        if (
+          remoteProof.builder !== undefined &&
+          remoteProof.builder !== null &&
+          remoteProof.builder !== service.builder
+        ) {
+          throw httpError(400, "Remote proof builder key does not match service.builder", "builder_mismatch");
+        }
+        if (
+          typeof service.isolate === "string" &&
+          service.isolate.length > 0 &&
+          remoteProof.isolate !== undefined &&
+          remoteProof.isolate !== null &&
+          remoteProof.isolate !== service.isolate
+        ) {
+          throw httpError(400, "Remote proof isolate does not match service.isolate", "isolate_mismatch");
+        }
+        let normalizedRemoteProof = remoteProof;
+        if (!(remoteProof.bytes instanceof Uint8Array)) {
+          if (remoteProof.artifactBytes instanceof Uint8Array) {
+            normalizedRemoteProof = { ...remoteProof, bytes: remoteProof.artifactBytes };
+          } else if (typeof remoteProof.base64 === "string") {
+            normalizedRemoteProof = { ...remoteProof, bytes: decodeBase64(remoteProof.base64, "remoteProof.base64") };
+          } else if (typeof remoteProof.artifactBase64 === "string") {
+            normalizedRemoteProof = { ...remoteProof, bytes: decodeBase64(remoteProof.artifactBase64, "remoteProof.artifactBase64") };
+          }
+        }
+        const admitted = await admitCartridgeIsolatedBuild({
+          systemId: resolvedSystemId,
+          files: normalizedFiles,
+          entry,
+          options,
+          service,
+          proof: normalizedRemoteProof,
+          artifactBytes: normalizedRemoteProof.bytes ?? null,
+          verifyProof,
+        });
+        if (!admitted.ok) {
+          throw httpError(
+            400,
+            admitted.reason || `Remote ${resolvedSystemId} build proof failed verification`,
+            admitted.code || "invalid_proof_signature",
+          );
+        }
+        ok = true;
+        status = "compiled";
+        compilerMode = admitted.compilerMode || "isolated-proof";
+        compiledBytes = admitted.artifactBytes;
+        compiledSha256 = admitted.artifactSha256;
+        artifactFilename = admitted.artifactFilename || `${resolvedSystemId}.bin`;
+        buildPlan = admitted.buildPlan || res.buildPlan;
+        resolvedProfile = admitted.profileId ?? resolvedProfile;
+        compilerName = admitted.buildPlan?.toolchain?.id ?? `isolated-proof-${resolvedSystemId}`;
+        proofVerified = true;
+        admission = admitted.buildProof || null;
+      } else {
+        ok = false;
+        status = "isolated-build-required";
+        compilerMode = "isolated-plan";
+        buildPlan = res.buildPlan;
+        resolvedProfile = res.profileId ?? resolvedProfile;
+        compilerName = res.buildPlan?.toolchain?.id ?? `isolated-${resolvedSystemId}`;
+      }
     } else if (!res.ok) {
       throw httpError(400, res.reason || `Failed to compile ${resolvedSystemId} cartridge`, res.code || "compile_error");
     } else {
@@ -517,6 +839,10 @@ export async function compileSource({
       buildPlan = res.buildPlan || null;
       resolvedProfile = res.profileId ?? resolvedProfile;
       compilerName = res.buildPlan?.toolchain?.id ?? `${compilerMode}-${resolvedSystemId}`;
+      if (compilerMode === "isolated-proof") {
+        proofVerified = true;
+        admission = res.buildProof || null;
+      }
     }
   } else {
     // targetKind === "roc" — strictly preserve #32439 (never execute `roc` in-process)
@@ -534,6 +860,7 @@ export async function compileSource({
             ? service.profile
             : (service.profile?.id ?? resolvedProfile ?? "roc-web-wasm");
           compilerName = `roc-isolated:${service.compiler || "verified"}`;
+          proofVerified = true;
           admission = {
             record: admitted.record,
             build: admitted.build,
@@ -566,11 +893,62 @@ export async function compileSource({
       } catch (err) {
         throw httpError(400, err instanceof Error ? err.message : String(err), "roc_plan_failed");
       }
-      ok = false;
-      status = "isolated-build-required";
-      compilerMode = "isolated-plan";
-      resolvedProfile = buildPlan.profile;
-      compilerName = `roc-isolated:${buildPlan.abi}`;
+
+      let rocProof = normalizedProof;
+      if (!rocProof && service && typeof service.remoteCompile === "function") {
+        if (typeof service.builder !== "string" || !HEX_64_RE.test(service.builder)) {
+          throw httpError(400, "service.builder must be a 64-hex Ed25519 public key", "missing_builder_key");
+        }
+        try {
+          rocProof = await service.remoteCompile({
+            targetKind: "roc",
+            systemId: null,
+            entry: buildPlan.entry,
+            files: normalizedFiles,
+            plan: buildPlan,
+            ...(service.isolate ? { isolate: service.isolate } : {}),
+          });
+        } catch (err) {
+          if (err && typeof err.status === "number" && typeof err.code === "string") throw err;
+          throw httpError(502, err instanceof Error ? err.message : String(err), "remote_compile_failed");
+        }
+        if (!rocProof || typeof rocProof !== "object") {
+          throw httpError(502, "Remote compile service returned invalid proof", "remote_compile_invalid_response");
+        }
+      }
+
+      if (rocProof) {
+        const verified = await verifyRocSourcePlanProof({
+          plan: buildPlan,
+          proof: rocProof,
+          fallbackArtifactBytes: artifactBytes,
+          service,
+          options,
+        });
+        ok = true;
+        status = "compiled";
+        compilerMode = "isolated-proof";
+        compiledBytes = verified.bytes;
+        compiledSha256 = sha256Hex(verified.bytes);
+        artifactFilename = "app.wasm";
+        resolvedProfile = buildPlan.profile;
+        compilerName = `roc-isolated:${buildPlan.abi}`;
+        proofVerified = true;
+        admission = {
+          schema: ROC_SOURCE_PLAN_SCHEMA,
+          builder: verified.builder,
+          ...(verified.isolate ? { isolate: verified.isolate } : {}),
+          at: verified.at,
+          record: verified.record,
+          signature: verified.signature,
+        };
+      } else {
+        ok = false;
+        status = "isolated-build-required";
+        compilerMode = "isolated-plan";
+        resolvedProfile = buildPlan.profile;
+        compilerName = `roc-isolated:${buildPlan.abi}`;
+      }
     }
   }
 
@@ -632,14 +1010,19 @@ export async function compileSource({
     ...(resolvedProfile ? { profile: resolvedProfile } : {}),
     ...(compiledBytes
       ? {
+          compiled: true,
+          ...(proofVerified ? { proofVerified: true } : {}),
           artifactBytes: compiledBytes,
           artifactBase64: encodeBase64(compiledBytes),
           artifactSha256: compiledSha256,
           artifactFilename,
           artifactSize: compiledBytes.byteLength,
+          filename: artifactFilename,
+          sha256: compiledSha256,
+          size: compiledBytes.byteLength,
         }
       : {}),
-    ...(buildPlan ? { buildPlan } : {}),
+    ...(buildPlan ? { buildPlan, plan: buildPlan } : {}),
     ...(admission ? { admission } : {}),
     graphPack: graph.packBytes,
     graphIds: graph.ids,

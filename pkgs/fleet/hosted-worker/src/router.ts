@@ -15,7 +15,11 @@
 // 503 unconfigured, 401 unverified) — plus the decisions door's
 // set pages (#18224): a page's authority is its per-set token,
 // which its handlers check themselves (403, showing nothing,
-// without it). Every other route requires
+// without it) — plus the three host-agent endpoints
+// (/v1/hosts/:id/{checkin,desired-config,telemetry}) which enforce
+// dual auth (PM_MANAGED_AUTHORITY host client credentials OR
+// standard hosts-door Bearer auth) fail-closed in routes/hosts.ts.
+// Every other route requires
 // auth, including unknown paths' absence: an unmatched path is a
 // plain 404 and advertises nothing about the doors.
 

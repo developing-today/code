@@ -67,6 +67,9 @@ test("the owner page is no-store, nonce bound, and has a parseable secret-handli
   expect(html).toContain('id="boot-repos"');
   expect(html).toContain('id="boot-ttl"');
   expect(html).toContain('max="900" value="300"');
+  expect(html).toContain('id="agent-days" type="number" min="1" max="365"');
+  expect(html).toContain('id="agent-days-warn" class="warn-banner" role="alert"');
+  expect(script[2]).toContain("days > 30");
   expect(html).toContain("Client activity");
 
   // Verify showBootstrapSecret formats unix epoch seconds rather than rendering a raw number.

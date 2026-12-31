@@ -611,7 +611,8 @@ export async function callExtendedHostPoolAgentTool(
     }
     case "host.create":
     case "host.checkin": {
-      const res = await registerOrCheckinHost(store, args as unknown as HostCheckinInput);
+      const { client_secret: _strippedSecret, ...cleanArgs } = args;
+      const res = await registerOrCheckinHost(store, cleanArgs as unknown as HostCheckinInput);
       return { status: res.created ? 201 : 200, body: { ok: true, ...res } };
     }
     case "host.update": {
@@ -689,6 +690,7 @@ export async function callExtendedHostPoolAgentTool(
     case "host.configure": {
       return dispatchHostAction(deps, {
         host: String(args.host ?? ""),
+        action: "configure",
         tool_name: "host.configure",
         transport_kind: typeof args.transport_kind === "string" ? (args.transport_kind as HostTransportKind) : undefined,
         payload: { endpoint_path: "/v1/configure", config_patch: args.config_patch ?? {}, repair: args.repair === true },
@@ -732,6 +734,7 @@ export async function callExtendedHostPoolAgentTool(
         session_id: typeof args.session_id === "string" ? args.session_id : undefined,
         capability: "shell",
         purpose: "shell",
+        action: "exec",
         tool_name: "host.exec",
         transport_kind: typeof args.transport_kind === "string" ? (args.transport_kind as HostTransportKind) : undefined,
         payload: { endpoint_path: "/v1/exec", command: args.command, cwd: args.cwd, timeout_sec: args.timeout_sec },
@@ -858,7 +861,14 @@ export async function callExtendedHostPoolAgentTool(
       if (!sel.ok) return { status: sel.status, body: { ...sel } };
       return {
         status: 200,
-        body: { ok: true, selected_host_id: sel.host.host_id, score: sel.score, strategy: sel.strategy, candidates: sel.candidates },
+        body: {
+          ok: true,
+          selected_host_id: sel.host.host_id,
+          score: sel.score,
+          rr_cursor: sel.rr_cursor,
+          strategy: sel.strategy,
+          candidates: sel.candidates,
+        },
       };
     }
 

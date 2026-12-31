@@ -474,10 +474,82 @@ class PlainMirrorTests(unittest.TestCase):
                 plain_mirror.sync_mirror(root, destination)
 
     def test_cli_rejects_abbreviated_options_before_loading_plan(self):
+        # Oracle (#3352): abbreviated CLI options exit 2 before reading backup plan.
         with mock.patch.object(plain_mirror, "backup_root") as backup_root:
             with self.assertRaises(SystemExit):
                 plain_mirror.main(["--rep", "developing-today/code"])
             backup_root.assert_not_called()
+
+    def test_push_treats_http_500_and_rpc_failed_as_transient_and_falls_back(self):
+        # Oracle (run 52963104836): HTTP 500 / error: 500 / RPC failed on a >2 GB
+        # bulk push are transient and recover via _push_ref_by_ref instead of raising.
+        for err_msg in (
+            "git push failed: error: RPC failed; HTTP 500 curl 22 The requested URL returned error: 500",
+            "git push failed: error: 500 Internal error",
+            "git push failed: error: RPC failed; curl 55 Send failure",
+        ):
+            with self.subTest(err_msg=err_msg):
+                pushed_calls = []
+
+                def fake_git(args):
+                    pushed_calls.append(args)
+                    if any("*" in a for a in args):
+                        raise RuntimeError(err_msg)
+                    return ""
+
+                with (
+                    mock.patch.object(plain_mirror, "_git", side_effect=fake_git),
+                    mock.patch.object(plain_mirror, "_refs", return_value={}),
+                    mock.patch.object(plain_mirror.time, "sleep"),
+                ):
+                    plain_mirror._push(
+                        "/source.git",
+                        "https://github.com/developing-today/code-mirror.git",
+                        {"refs/heads/main": "a", "refs/heads/feat": "b"},
+                    )
+                non_bulk = [c for c in pushed_calls if not any("*" in a for a in c)]
+                self.assertGreaterEqual(len(non_bulk), 1)
+                self.assertEqual(non_bulk[0][-1], "+refs/heads/main:refs/heads/main")
+
+    def test_push_ref_by_ref_pushes_main_first_then_batches_and_bisects_poison(self):
+        # Oracle: _push_ref_by_ref pushes default branch (refs/heads/main) FIRST
+        # so shared history lands in one push, then pushes remaining refs in
+        # bounded batches and recursively bisects a failing batch down to the
+        # single poison ref while landing every healthy ref.
+        expected = {"refs/heads/main": "0" * 40}
+        for i in range(1, 10):
+            expected[f"refs/heads/b-{i:02d}"] = f"{i:040x}"
+        expected["refs/heads/b-06"] = "6" * 40
+
+        seen_batches = []
+        landed = set()
+
+        def fake_git(args):
+            refspecs = [a for a in args if a.startswith("+")]
+            seen_batches.append(refspecs)
+            if any("b-06" in r for r in refspecs):
+                raise RuntimeError("git push failed: error: RPC failed; HTTP 500")
+            for r in refspecs:
+                landed.add(r.split(":", 1)[1])
+            return ""
+
+        with (
+            mock.patch.object(plain_mirror, "_git", side_effect=fake_git),
+            mock.patch.object(plain_mirror, "_refs", return_value={}),
+        ):
+            failed = plain_mirror._push_ref_by_ref(
+                "/nonexistent.git",
+                "https://github.com/developing-today/code-mirror.git",
+                expected,
+                batch_size=4,
+            )
+
+        self.assertEqual(seen_batches[0], ["+refs/heads/main:refs/heads/main"])
+        # Batch 1 (b-01..b-04) lands in one batch of 4!
+        self.assertEqual(len(seen_batches[1]), 4)
+        self.assertEqual(failed, ["refs/heads/b-06"])
+        expected_landed = set(expected.keys()) - {"refs/heads/b-06"}
+        self.assertEqual(landed, expected_landed)
 
 
 if __name__ == "__main__":
