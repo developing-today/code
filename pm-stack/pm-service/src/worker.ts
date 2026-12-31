@@ -70,6 +70,7 @@ import type { BrowserOAuthD1Database } from "./browser-oauth-storage.ts";
 import type { AgentCredentialStore } from "./agent-credential-store.ts";
 import type { AgentFrontDoorDeps } from "./agent-front-door.ts";
 import type { AccessTokenClaims, AgentCredentialDeps } from "./agent-credentials.ts";
+import { authorizePmRoute } from "./authz-gate.ts";
 import type { ResolvedPrincipal } from "./front-door.ts";
 import {
   createBrowserOAuthComposition,
@@ -331,9 +332,10 @@ export async function handlePmServiceFetch(
   }
   let principal: ResolvedPrincipal;
   if (auth.ok) {
-    // Fail closed on the resolved principal (#12832): a session that
-    // resolves to no binding, or to no live roles, reaches no PM handler.
-    if (auth.principal.bindingId === "" || auth.principal.roles.length === 0) {
+    // Fail closed on the resolved principal (#12832 / P2-3): a session that
+    // resolves to no binding, no live roles, or fails canonical `evaluateAuthz`
+    // for `pm:read` + `tenant:<bindingId>` reaches no PM handler.
+    if (!authorizePmRoute(auth.principal, "pm:read", auth.principal.bindingId).allowed) {
       return json({ error: "forbidden" }, 403);
     }
     principal = auth.principal;
@@ -357,7 +359,7 @@ export async function handlePmServiceFetch(
       }
       return json({ error: "unauthenticated" }, 401);
     }
-    if (accessPrincipal.bindingId === "" || accessPrincipal.roles.length === 0) {
+    if (!authorizePmRoute(accessPrincipal, "pm:read", accessPrincipal.bindingId).allowed) {
       return json({ error: "forbidden" }, 403);
     }
     principal = accessPrincipal;
