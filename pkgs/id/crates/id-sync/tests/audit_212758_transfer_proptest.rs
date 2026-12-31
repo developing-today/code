@@ -77,8 +77,9 @@ proptest! {
         prop_assert!(label
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b == b'_'));
+        let receipt_debug = format!("{receipt:?}");
+        prop_assert!(!receipt_debug.is_empty());
         prop_assert_eq!(receipt.clone(), receipt);
-        prop_assert!(!format!("{receipt:?}").is_empty());
     }
 
     #[test]

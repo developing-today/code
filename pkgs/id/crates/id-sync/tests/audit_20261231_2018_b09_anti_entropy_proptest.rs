@@ -116,21 +116,21 @@ proptest! {
         prop_assert!(ex_scope.is_quiet());
         prop_assert_eq!(ex_scope.total_sent(), 0);
         prop_assert_eq!(ex_scope.total_withheld(), 1);
-        prop_assert_eq!(ex_scope.forward.offer.withheld, vec![(ev_id, Exclusion::OutsideScope)]);
+        prop_assert_eq!(ex_scope.forward.offer.withheld.as_slice(), &[(ev_id, Exclusion::OutsideScope)]);
         prop_assert!(beta.inventory().is_empty());
 
         // 2. Wrong trust domain => TenantBoundary withheld, nothing sent.
         let wrong_tenant_cfg = SyncScopeConfig::new("other", "team-b");
         let ex_tenant = reconcile(&mut alpha, &mut beta, &wrong_tenant_cfg, admitted_at);
         prop_assert!(ex_tenant.is_quiet());
-        prop_assert_eq!(ex_tenant.forward.offer.withheld, vec![(ev_id, Exclusion::TenantBoundary)]);
+        prop_assert_eq!(ex_tenant.forward.offer.withheld.as_slice(), &[(ev_id, Exclusion::TenantBoundary)]);
         prop_assert!(beta.inventory().is_empty());
 
         // 3. Past retention boundary => ExpiredRetention withheld, nothing sent.
         let expired_cfg = SyncScopeConfig::new("other", "team-a").with_retention(retention);
         let ex_expired = reconcile(&mut alpha, &mut beta, &expired_cfg, admitted_at + retention);
         prop_assert!(ex_expired.is_quiet());
-        prop_assert_eq!(ex_expired.forward.offer.withheld, vec![(ev_id, Exclusion::ExpiredRetention)]);
+        prop_assert_eq!(ex_expired.forward.offer.withheld.as_slice(), &[(ev_id, Exclusion::ExpiredRetention)]);
         prop_assert!(beta.inventory().is_empty());
     }
 
@@ -172,7 +172,7 @@ proptest! {
         prop_assert!(second.is_quiet());
         prop_assert_eq!(second.total_sent(), 0);
         prop_assert_eq!(second.forward.offer.refused_count(), 1);
-        prop_assert_eq!(second.forward.offer.refused_by_remote, vec![ev_id]);
+        prop_assert_eq!(second.forward.offer.refused_by_remote.as_slice(), &[ev_id]);
         prop_assert_eq!(second.diverged_object_count(), 1);
     }
 

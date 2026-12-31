@@ -165,7 +165,7 @@ proptest! {
     ) {
         // `verify_chain` requires `grant.hop_index < max_hops` (1-based), so
         // valid chains have `actual_depth <= max_hops - 1`.
-        let actual_depth = depth.min((max_hops - 1) as usize);
+        let actual_depth = depth.min(usize::try_from(max_hops - 1).unwrap());
         let origin_key = key_from_seed(origin_seed);
         let binding = make_binding(query_digest, scope.clone(), issued_at, ttl, max_hops);
         let query = OriginQuery::sign(&origin_key, nonce, binding.clone());
@@ -203,7 +203,7 @@ proptest! {
 
         let gp = verify_chain(&query, &grants, now).unwrap();
         prop_assert_eq!(gp.depth(), actual_depth);
-        prop_assert_eq!(gp.relays, relay_pks);
+        prop_assert_eq!(gp.relays.as_slice(), relay_pks.as_slice());
         prop_assert_eq!(gp.remaining_hops, expected_remaining);
         prop_assert_eq!(gp.can_forward(), expected_remaining > 0);
 

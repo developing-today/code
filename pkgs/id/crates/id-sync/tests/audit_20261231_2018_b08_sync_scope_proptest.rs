@@ -229,9 +229,10 @@ proptest! {
         prop_assert!(plan.retire_local.contains(&id_in_scope));
         // Cross-tenant live record MUST NOT be retired by remote tombstone.
         prop_assert!(!plan.retire_local.contains(&id_other_tenant));
-        prop_assert!(plan.divergence.iter().any(|d| {
+        let tenant_boundary_divergence = plan.divergence.iter().any(|d| {
             d.record_id == id_other_tenant && d.kind == DivergenceKind::TenantBoundary
-        }));
+        });
+        prop_assert!(tenant_boundary_divergence);
         // Local tombstone pushes tombstone to remote live record, never content.
         prop_assert!(plan.push_tombstones.contains(&id_local_tomb));
         prop_assert!(!plan.push_content.contains(&id_local_tomb));
@@ -289,7 +290,7 @@ proptest! {
         let mut local = Vec::new();
         for i in 0..count {
             // First occurrence is valid live; duplicate has different digest and should be ignored.
-            local.push(ScopedRecord::live(format!("live-{i:02}"), "notes", "team-a", "first", admitted_at + i as u64));
+            local.push(ScopedRecord::live(format!("live-{i:02}"), "notes", "team-a", "first", admitted_at + u64::try_from(i).unwrap()));
             local.push(ScopedRecord::live(format!("live-{i:02}"), "notes", "team-a", "second", admitted_at + 999));
         }
         let (kept, held) = within_capacity(&local, &cfg, admitted_at + 100);
@@ -301,7 +302,7 @@ proptest! {
         local_with_tomb.push(ScopedRecord::tombstone("tomb-00", "notes", "team-a", admitted_at));
         let plan = plan_exchange(&cfg, &local_with_tomb, &[], Some(&policy), &gate, admitted_at + 100);
         prop_assert!(plan.push_content.is_empty());
-        prop_assert_eq!(plan.push_tombstones, vec!["tomb-00".to_owned()]);
+        prop_assert_eq!(plan.push_tombstones.as_slice(), &["tomb-00".to_owned()]);
         prop_assert_eq!(plan.pending_transfer_count(), 1);
         prop_assert_eq!(plan.tolerated_divergence_count(), count);
         prop_assert_eq!(plan.actionable_divergence_count(), 0);
