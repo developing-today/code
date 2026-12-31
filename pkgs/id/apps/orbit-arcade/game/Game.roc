@@ -174,7 +174,7 @@ meta_cap : U64
 meta_cap = 20
 
 meta_path : Str, U64 -> Str
-meta_path = |mark, count| Str.join_with(List.repeat(mark, count), "")
+meta_path = |symbol, count| Str.join_with(List.repeat(symbol, count), "")
 
 ## Reset reshuffles to the next seed at the same level and adds one
 ## debt (-25 pts), so neither memorising one sky nor cycling seeds
