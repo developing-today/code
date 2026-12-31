@@ -161,10 +161,11 @@ proptest! {
                 author: author.clone(),
                 role,
             };
-            prop_assert!(matches!(
+            let wrong_role_refused = matches!(
                 serve(&dashboard, Some(&wrong_role), &opt_out),
                 Err(EndpointError::WrongRole { role: r }) if r == role
-            ));
+            );
+            prop_assert!(wrong_role_refused);
         }
 
         let foreign = CallerAuth {

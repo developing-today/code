@@ -217,10 +217,11 @@ proptest! {
 
         let mut inconsistent = valid.clone();
         inconsistent.interface_hash = "00".repeat(32);
-        prop_assert!(matches!(
+        let inconsistent_refused = matches!(
             check_activation(&binding, &inconsistent),
             Err(ActivationRefusal::InconsistentInterface { .. })
-        ));
+        );
+        prop_assert!(inconsistent_refused);
 
         let other_iface = FunctionInterface::new(
             func_a,
@@ -232,10 +233,11 @@ proptest! {
             grants,
         );
         let mismatched = make_candidate(other_iface);
-        prop_assert!(matches!(
+        let mismatch_refused = matches!(
             check_activation(&binding, &mismatched),
             Err(ActivationRefusal::InterfaceMismatch { .. })
-        ));
+        );
+        prop_assert!(mismatch_refused);
     }
 
     #[test]
