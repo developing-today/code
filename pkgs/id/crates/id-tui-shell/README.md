@@ -83,7 +83,7 @@ cargo test -p id-tui-shell   # full TUI shell, default-view, and world-mux test 
   and `JoinCapability` across layout/page switches and resizes
   (`restart_count == 0`). `tests/world_mux.rs` (gated on `required-features =
 ["world-mux"]`) exercises the multiplexer.
-- **Full integration test suite — landed (35 suites)**: `tests/app.rs`,
+- **Full integration test suite — landed (36 suites)**: `tests/app.rs`,
   `tests/app_contract.rs`, `tests/behavioral.rs`, `tests/blob_path.rs`,
   `tests/capability_statement.rs`, `tests/default_view_contract.rs`,
   `tests/form.rs`, `tests/form_contract.rs`, `tests/frames_and_session.rs`,
@@ -94,7 +94,8 @@ cargo test -p id-tui-shell   # full TUI shell, default-view, and world-mux test 
   `tests/render_contract.rs`, `tests/session_contract.rs`,
   `tests/suite_session.rs`, `tests/term.rs`, `tests/term_contract.rs`,
   `tests/tui_keys_focus_20261229_1835z.rs`, `tests/tui_keys_frames_0532z.rs`,
-  `tests/tui_shell_keys_1545z.rs`, `tests/tui_shell_keys_and_frames_1028z.rs`,
+  `tests/tui_shell_form_parity_1921z.rs`, `tests/tui_shell_keys_1545z.rs`,
+  `tests/tui_shell_keys_and_frames_1028z.rs`,
   `tests/tui_shell_keys_focus_0737z.rs`, `tests/tui_shell_parity_0243z.rs`,
   `tests/tui_shell_parity_0624z.rs`, `tests/tui_shell_parity_1245z.rs`,
   `tests/tui_shell_parity_1443z.rs`, `tests/tui_shell_parity_1530z.rs`,
