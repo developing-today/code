@@ -259,7 +259,7 @@ proptest! {
                 Err(err) => return Err(TestCaseError::fail(format!("deliver eval: {err}"))),
             };
             prop_assert_eq!(delivered, vec![EvaluationOutcome::Delivered { id: id.clone() }]);
-            prop_assert_eq!(channel.delivered, vec![id.clone()]);
+            prop_assert_eq!(&channel.delivered, &vec![id.clone()]);
 
             let idle = match log.evaluate(eval_at + 30, &worlds, &mut channel, None) {
                 Ok(o) => o,
