@@ -72,9 +72,9 @@ mod governance_grant_tests;
 #[cfg(test)]
 mod membership_tests;
 
+pub use actor::AuditRecord;
 pub(crate) use actor::{
-    AUDIT_TRACE_TARGET, AuditRecord, WorldActor, WorldCommand, emit_audit_record,
-    next_audit_correlation_id,
+    AUDIT_TRACE_TARGET, WorldActor, WorldCommand, emit_audit_record, next_audit_correlation_id,
 };
 pub use admission_lease::{
     ADMISSION_LEASE_DOMAIN, ADMISSION_LEASE_VERSION, AdmissionLease, AdmissionLeaseError,
