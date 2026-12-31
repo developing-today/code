@@ -118,7 +118,8 @@ impl ObjectTier for MemObjectTier {
 }
 
 #[tokio::test]
-async fn write_through_uploads_immediately_and_recovers_after_outage() -> Result<(), anyhow::Error> {
+async fn write_through_uploads_immediately_and_recovers_after_outage() -> Result<(), anyhow::Error>
+{
     let remote = MemObjectTier::default();
     let local = MemLocal::default();
     let tiers = TieredBlobs::new(local, remote, WritePolicy::WriteThrough);

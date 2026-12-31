@@ -50,7 +50,10 @@ fn section2_ws_connect_defaults_and_protocol_limits_are_enforced() {
     );
     assert!(err.is_err());
     if let Err(cap_err) = err {
-        assert_eq!(cap_err.reason().map(String::as_str), Some("too_many_protocols"));
+        assert_eq!(
+            cap_err.reason().map(String::as_str),
+            Some("too_many_protocols")
+        );
     }
 
     let proto_at_cap = "p".repeat(MAX_WS_PROTOCOL_BYTES);
@@ -60,18 +63,24 @@ fn section2_ws_connect_defaults_and_protocol_limits_are_enforced() {
     );
 
     let proto_over_cap = "p".repeat(MAX_WS_PROTOCOL_BYTES + 1);
-    let proto_err = validate_ws_connect(
-        &json!({"url": "wss://example.com/ws", "protocols": [proto_over_cap]}),
-    );
+    let proto_err =
+        validate_ws_connect(&json!({"url": "wss://example.com/ws", "protocols": [proto_over_cap]}));
     assert!(proto_err.is_err());
     if let Err(cap_err) = proto_err {
-        assert_eq!(cap_err.reason().map(String::as_str), Some("protocol_invalid"));
+        assert_eq!(
+            cap_err.reason().map(String::as_str),
+            Some("protocol_invalid")
+        );
     }
 }
 
 #[test]
 fn section2_ws_message_cap_and_idle_timeout_boundaries_are_enforced() {
-    for valid_cap in [1, DEFAULT_WS_CLIENT_MESSAGE_BYTES, MAX_WS_CLIENT_MESSAGE_BYTES] {
+    for valid_cap in [
+        1,
+        DEFAULT_WS_CLIENT_MESSAGE_BYTES,
+        MAX_WS_CLIENT_MESSAGE_BYTES,
+    ] {
         assert!(
             validate_ws_connect(&json!({
                 "url": "wss://example.com/ws",
@@ -95,7 +104,11 @@ fn section2_ws_message_cap_and_idle_timeout_boundaries_are_enforced() {
         }
     }
 
-    for valid_ms in [MIN_WS_IDLE_TIMEOUT_MS, DEFAULT_WS_IDLE_TIMEOUT_MS, MAX_WS_IDLE_TIMEOUT_MS] {
+    for valid_ms in [
+        MIN_WS_IDLE_TIMEOUT_MS,
+        DEFAULT_WS_IDLE_TIMEOUT_MS,
+        MAX_WS_IDLE_TIMEOUT_MS,
+    ] {
         assert!(
             validate_ws_connect(&json!({
                 "url": "wss://example.com/ws",
@@ -132,7 +145,10 @@ fn section2_ws_send_and_net_send_payload_caps_are_enforced() {
     let ws_err = validate_ws_send(&json!({"socket": 1, "text": ws_over_cap}));
     assert!(ws_err.is_err());
     if let Err(cap_err) = ws_err {
-        assert_eq!(cap_err.reason().map(String::as_str), Some("message_too_large"));
+        assert_eq!(
+            cap_err.reason().map(String::as_str),
+            Some("message_too_large")
+        );
     }
 
     let net_ok = "A".repeat((MAX_NET_SEND_BYTES / 3) * 4);
@@ -142,6 +158,9 @@ fn section2_ws_send_and_net_send_payload_caps_are_enforced() {
     let net_err = validate_net_send(&json!({"socket": 1, "data": net_over}));
     assert!(net_err.is_err());
     if let Err(cap_err) = net_err {
-        assert_eq!(cap_err.reason().map(String::as_str), Some("message_too_large"));
+        assert_eq!(
+            cap_err.reason().map(String::as_str),
+            Some("message_too_large")
+        );
     }
 }

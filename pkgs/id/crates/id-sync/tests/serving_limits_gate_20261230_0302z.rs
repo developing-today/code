@@ -19,7 +19,12 @@ const fn share_limits(objects: u64, bytes: u64, rpm: u32) -> ShareServingLimits 
     }
 }
 
-const fn owner_limits(objects: u64, bytes: u64, window_ms: u64, concurrent: u32) -> OwnerAggregateLimits {
+const fn owner_limits(
+    objects: u64,
+    bytes: u64,
+    window_ms: u64,
+    concurrent: u32,
+) -> OwnerAggregateLimits {
     OwnerAggregateLimits {
         max_objects_per_window: objects,
         max_bytes_per_window: bytes,
@@ -31,9 +36,15 @@ const fn owner_limits(objects: u64, bytes: u64, window_ms: u64, concurrent: u32)
 #[test]
 fn share_and_owner_limits_validate_nonzero_and_clamp_to_ceilings() {
     let defaults = ShareServingLimits::v1_defaults();
-    assert_eq!(defaults.max_objects_per_fetch, DEFAULT_MAX_OBJECTS_PER_FETCH);
+    assert_eq!(
+        defaults.max_objects_per_fetch,
+        DEFAULT_MAX_OBJECTS_PER_FETCH
+    );
     assert_eq!(defaults.max_bytes_per_fetch, DEFAULT_MAX_BYTES_PER_FETCH);
-    assert_eq!(defaults.max_requests_per_minute, DEFAULT_MAX_REQUESTS_PER_MINUTE);
+    assert_eq!(
+        defaults.max_requests_per_minute,
+        DEFAULT_MAX_REQUESTS_PER_MINUTE
+    );
     assert_eq!(defaults.validate(), Ok(()));
 
     assert_eq!(
@@ -100,18 +111,27 @@ fn serving_gate_enforces_layered_admission_concurrency_and_pruning() -> Result<(
     let p1 = gate.serve_fetch("owner-1", "share-a", "reader-1", &sizes, 0, &lim, 1_000)?;
     assert_eq!(p1.objects, 2);
     assert_eq!(gate.owner_remaining_budget("owner-1", 1_000), (1, 300));
-    assert_eq!(gate.remaining_requests("share-a", "reader-1", &lim, 1_000), 1);
+    assert_eq!(
+        gate.remaining_requests("share-a", "reader-1", &lim, 1_000),
+        1
+    );
 
     // Second fetch needs 2 objects, exceeding remaining 1 object -> aggregate refusal,
     // which must NOT consume the reader's remaining rate slot.
     let agg_err = gate.serve_fetch("owner-1", "share-a", "reader-1", &sizes, 2, &lim, 1_500);
     assert_eq!(agg_err, Err(ServingRefusal::OwnerAggregateExceeded));
-    assert_eq!(gate.remaining_requests("share-a", "reader-1", &lim, 1_500), 1);
+    assert_eq!(
+        gate.remaining_requests("share-a", "reader-1", &lim, 1_500),
+        1
+    );
 
     // A 1-object fetch fits the aggregate budget and consumes the second rate slot.
     let p_small = gate.serve_fetch("owner-1", "share-a", "reader-1", &[50], 0, &lim, 2_000)?;
     assert_eq!(p_small.objects, 1);
-    assert_eq!(gate.remaining_requests("share-a", "reader-1", &lim, 2_000), 0);
+    assert_eq!(
+        gate.remaining_requests("share-a", "reader-1", &lim, 2_000),
+        0
+    );
 
     // Third fetch in the same window is rate-limited with exact retry_after_ms.
     let rl_err = gate.serve_fetch("owner-1", "share-a", "reader-1", &[50], 0, &lim, 2_500);

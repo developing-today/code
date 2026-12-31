@@ -17,8 +17,13 @@ fn chat_frame_trims_valid_messages_and_rejects_invalid_inputs()
     assert_eq!(max_frame["text"], exact_max);
 
     assert!(chat_frame("   ").is_err());
-    assert!(chat_frame("line1
-line2").is_err());
+    assert!(
+        chat_frame(
+            "line1
+line2"
+        )
+        .is_err()
+    );
     assert!(chat_frame("bellchar").is_err());
 
     let too_long = "b".repeat(MAX_CHAT_BYTES + 1);

@@ -85,16 +85,24 @@ fn sync_step_strategy() -> impl Strategy<Value = SyncStep> {
         world_set_strategy(),
         world_set_strategy(),
     )
-        .prop_map(|(policy_kind, endpoint_worlds, served, public_worlds)| SyncStep {
-            policy_kind,
-            endpoint_worlds,
-            served,
-            public_worlds,
-        })
+        .prop_map(
+            |(policy_kind, endpoint_worlds, served, public_worlds)| SyncStep {
+                policy_kind,
+                endpoint_worlds,
+                served,
+                public_worlds,
+            },
+        )
 }
 
 fn valid_addr_strategy() -> impl Strategy<Value = SocketAddrV4> {
-    (1u8..=223u8, any::<u8>(), any::<u8>(), 1u8..=254u8, 1u16..=u16::MAX)
+    (
+        1u8..=223u8,
+        any::<u8>(),
+        any::<u8>(),
+        1u8..=254u8,
+        1u16..=u16::MAX,
+    )
         .prop_map(|(a, b, c, d, port)| SocketAddrV4::new(Ipv4Addr::new(a, b, c, d), port))
 }
 

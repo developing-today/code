@@ -32,7 +32,11 @@ fn arb_policy() -> impl Strategy<Value = SnapshotPolicy> {
             MIN_SNAPSHOT_INTERVAL_SECS..=86_400u64,
         ],
         0u32..=12u32,
-        prop_oneof![Just(None), Just(Some(0u64)), (1u64..=86_400u64).prop_map(Some)],
+        prop_oneof![
+            Just(None),
+            Just(Some(0u64)),
+            (1u64..=86_400u64).prop_map(Some)
+        ],
     )
         .prop_map(|(every_secs, keep, max_age_secs)| SnapshotPolicy {
             every_secs,

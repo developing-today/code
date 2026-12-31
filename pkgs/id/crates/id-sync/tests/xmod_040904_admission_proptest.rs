@@ -17,7 +17,9 @@ use id_store::admission::{
     Reauthorizer,
 };
 use id_store::chain::{ChainExt, Event, sign};
-use id_sync::admission::{BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission, SYNC_DOMAIN, SyncAdmission};
+use id_sync::admission::{
+    BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission, SYNC_DOMAIN, SyncAdmission,
+};
 use id_sync::federation::slices::b02_key_revocation::{
     RevocationReason, RevocationRecord, RevocationRegistry, RevocationSubject,
 };
@@ -75,7 +77,12 @@ fn make_chain_event(seed: u8) -> Option<Event> {
     sign(&key, 0, None, None, ext).ok()
 }
 
-fn make_envelope(domain: &str, signer_id: &str, key: [u8; 32], payload: Vec<u8>) -> Option<Envelope> {
+fn make_envelope(
+    domain: &str,
+    signer_id: &str,
+    key: [u8; 32],
+    payload: Vec<u8>,
+) -> Option<Envelope> {
     let payload_id = PayloadId::of(HashProfile::RawBlake3_256, &payload).ok()?;
     let payload_length = u64::try_from(payload.len()).unwrap_or(u64::MAX);
     let body = Body {

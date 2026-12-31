@@ -87,7 +87,12 @@ fn diamond_closure_merges_unpinned_into_pinned_and_sorts_requirements() {
         vec![req("records.read", None), req("net.fetch", Some(1))],
         &["h-leaf"],
     );
-    reg.insert("h-right", "right", vec![req("clock.now", None)], &["h-leaf"]);
+    reg.insert(
+        "h-right",
+        "right",
+        vec![req("clock.now", None)],
+        &["h-leaf"],
+    );
     reg.insert("h-root", "root", Vec::new(), &["h-left", "h-right"]);
 
     let request = ImportRequest {

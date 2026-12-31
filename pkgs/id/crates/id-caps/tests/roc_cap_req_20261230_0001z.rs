@@ -79,7 +79,8 @@ fn empty_surface_omits_pair_under_l1_pure_and_fails_closed_under_impure() -> Res
 }
 
 #[test]
-fn optional_clauses_merge_into_request_surface_and_reject_choice_expressions() -> Result<(), String> {
+fn optional_clauses_merge_into_request_surface_and_reject_choice_expressions() -> Result<(), String>
+{
     let mut with_optional = make_doc(&["time.now"]);
     with_optional.optional.push(OptionalClause {
         id: String::from("rng"),

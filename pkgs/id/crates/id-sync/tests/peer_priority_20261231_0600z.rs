@@ -9,7 +9,12 @@ use id_sync::federation::slices::b15_peer_priority::{
 use id_sync::federation::slices::b20_request_identity::RequestId;
 use id_sync::federation::slices::b31_peer_classes::{PeerClass, PeerPolicy};
 
-fn policy(peer_id: &str, class: PeerClass, valid_from: Option<u64>, expires_at: Option<u64>) -> PeerPolicy {
+fn policy(
+    peer_id: &str,
+    class: PeerClass,
+    valid_from: Option<u64>,
+    expires_at: Option<u64>,
+) -> PeerPolicy {
     PeerPolicy {
         peer_id: String::from(peer_id),
         class,
@@ -26,23 +31,70 @@ fn policy(peer_id: &str, class: PeerClass, valid_from: Option<u64>, expires_at: 
 fn plan_orders_by_priority_filters_ineligible_and_applies_routing_advice() {
     let req = RequestId([5u8; 32]);
     let remotes = vec![
-        RemoteEntry { peer_id: String::from("p-second"), priority: 10 },
-        RemoteEntry { peer_id: String::from("p-first"), priority: 5 },
-        RemoteEntry { peer_id: String::from("p-tie"), priority: 10 },
-        RemoteEntry { peer_id: String::from("p-first"), priority: 1 },
-        RemoteEntry { peer_id: String::from("p-no-policy"), priority: 1 },
-        RemoteEntry { peer_id: String::from("p-expired"), priority: 1 },
-        RemoteEntry { peer_id: String::from("p-send-only"), priority: 1 },
-        RemoteEntry { peer_id: String::from("p-disabled"), priority: 1 },
+        RemoteEntry {
+            peer_id: String::from("p-second"),
+            priority: 10,
+        },
+        RemoteEntry {
+            peer_id: String::from("p-first"),
+            priority: 5,
+        },
+        RemoteEntry {
+            peer_id: String::from("p-tie"),
+            priority: 10,
+        },
+        RemoteEntry {
+            peer_id: String::from("p-first"),
+            priority: 1,
+        },
+        RemoteEntry {
+            peer_id: String::from("p-no-policy"),
+            priority: 1,
+        },
+        RemoteEntry {
+            peer_id: String::from("p-expired"),
+            priority: 1,
+        },
+        RemoteEntry {
+            peer_id: String::from("p-send-only"),
+            priority: 1,
+        },
+        RemoteEntry {
+            peer_id: String::from("p-disabled"),
+            priority: 1,
+        },
     ];
 
     let mut policies = BTreeMap::new();
-    policies.insert(String::from("p-first"), policy("p-first", PeerClass::FullyTrusted, Some(0), Some(1_000)));
-    policies.insert(String::from("p-second"), policy("p-second", PeerClass::AcceptSignedFrom, Some(0), Some(1_000)));
-    policies.insert(String::from("p-tie"), policy("p-tie", PeerClass::FullyTrusted, Some(0), Some(1_000)));
-    policies.insert(String::from("p-expired"), policy("p-expired", PeerClass::FullyTrusted, Some(0), Some(50)));
-    policies.insert(String::from("p-send-only"), policy("p-send-only", PeerClass::SendOnly, Some(0), Some(1_000)));
-    policies.insert(String::from("p-disabled"), policy("p-disabled", PeerClass::FullyTrusted, Some(0), Some(1_000)));
+    policies.insert(
+        String::from("p-first"),
+        policy("p-first", PeerClass::FullyTrusted, Some(0), Some(1_000)),
+    );
+    policies.insert(
+        String::from("p-second"),
+        policy(
+            "p-second",
+            PeerClass::AcceptSignedFrom,
+            Some(0),
+            Some(1_000),
+        ),
+    );
+    policies.insert(
+        String::from("p-tie"),
+        policy("p-tie", PeerClass::FullyTrusted, Some(0), Some(1_000)),
+    );
+    policies.insert(
+        String::from("p-expired"),
+        policy("p-expired", PeerClass::FullyTrusted, Some(0), Some(50)),
+    );
+    policies.insert(
+        String::from("p-send-only"),
+        policy("p-send-only", PeerClass::SendOnly, Some(0), Some(1_000)),
+    );
+    policies.insert(
+        String::from("p-disabled"),
+        policy("p-disabled", PeerClass::FullyTrusted, Some(0), Some(1_000)),
+    );
 
     let mut disabled = BTreeSet::new();
     disabled.insert(String::from("p-disabled"));
@@ -73,13 +125,25 @@ fn plan_orders_by_priority_filters_ineligible_and_applies_routing_advice() {
 fn search_enforces_local_first_dedup_limit_and_deadline_gaps() -> Result<(), SearchError> {
     let req = RequestId([6u8; 32]);
     let remotes = vec![
-        RemoteEntry { peer_id: String::from("r1"), priority: 1 },
-        RemoteEntry { peer_id: String::from("r2"), priority: 2 },
-        RemoteEntry { peer_id: String::from("r3"), priority: 3 },
+        RemoteEntry {
+            peer_id: String::from("r1"),
+            priority: 1,
+        },
+        RemoteEntry {
+            peer_id: String::from("r2"),
+            priority: 2,
+        },
+        RemoteEntry {
+            peer_id: String::from("r3"),
+            priority: 3,
+        },
     ];
     let mut policies = BTreeMap::new();
     for id in ["r1", "r2", "r3"] {
-        policies.insert(String::from(id), policy(id, PeerClass::FullyTrusted, None, None));
+        policies.insert(
+            String::from(id),
+            policy(id, PeerClass::FullyTrusted, None, None),
+        );
     }
     let p = plan(req, &remotes, &policies, &BTreeSet::new(), None, 10);
 
@@ -89,7 +153,10 @@ fn search_enforces_local_first_dedup_limit_and_deadline_gaps() -> Result<(), Sea
     let res_a = [0x11; 32];
     let res_b = [0x22; 32];
     search.record_local(Answer::Found(BTreeSet::from([res_a])))?;
-    assert_eq!(search.record_local(Answer::NotFound), Err(SearchError::LocalAlreadyAnswered));
+    assert_eq!(
+        search.record_local(Answer::NotFound),
+        Err(SearchError::LocalAlreadyAnswered)
+    );
 
     assert_eq!(search.next(15)?, Next::Ask(String::from("r1")));
     assert_eq!(
@@ -112,7 +179,10 @@ fn search_enforces_local_first_dedup_limit_and_deadline_gaps() -> Result<(), Sea
     assert_eq!(out.not_asked, vec![String::from("r3")]);
     assert_eq!(
         out.results.get(&res_a),
-        Some(&BTreeSet::from([Source::Local, Source::Remote(String::from("r1"))]))
+        Some(&BTreeSet::from([
+            Source::Local,
+            Source::Remote(String::from("r1"))
+        ]))
     );
 
     // Deadline expiry while r1 is pending records r1 in failed_at.
@@ -123,7 +193,10 @@ fn search_enforces_local_first_dedup_limit_and_deadline_gaps() -> Result<(), Sea
     let timed_out = timed.outcome();
     assert!(timed_out.local_not_found);
     assert_eq!(timed_out.failed_at, vec![String::from("r1")]);
-    assert_eq!(timed_out.not_asked, vec![String::from("r2"), String::from("r3")]);
+    assert_eq!(
+        timed_out.not_asked,
+        vec![String::from("r2"), String::from("r3")]
+    );
 
     Ok(())
 }

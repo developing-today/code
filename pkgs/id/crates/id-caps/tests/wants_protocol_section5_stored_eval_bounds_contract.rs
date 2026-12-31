@@ -34,7 +34,13 @@ fn make_lock_ref(domain: &str, verb: Verb) -> LockRef {
 #[test]
 fn validate_stored_lock_allows_legacy_whitespace_and_controls_but_enforces_length_and_other_rules()
 {
-    let legacy_names = [" member", "member ", "mem\nber", "mem\tber", "mem\u{0000}ber"];
+    let legacy_names = [
+        " member",
+        "member ",
+        "mem\nber",
+        "mem\tber",
+        "mem\u{0000}ber",
+    ];
 
     for name in legacy_names {
         for expr in [
@@ -254,7 +260,8 @@ fn evaluate_enforces_missing_ref_hop_limit_scopes_none_and_case_insensitive_keys
     let five_dec = evaluate(&four_hops, &facts, &resolver);
     assert!(!five_dec.admitted, "5th indirect hop must evaluate false");
 
-    let five_with_sibling = LockExpr::AnyOf(vec![four_hops, LockExpr::Role(String::from("member"))]);
+    let five_with_sibling =
+        LockExpr::AnyOf(vec![four_hops, LockExpr::Role(String::from("member"))]);
     let sibling_dec = evaluate(&five_with_sibling, &facts, &resolver);
     assert!(
         sibling_dec.admitted,

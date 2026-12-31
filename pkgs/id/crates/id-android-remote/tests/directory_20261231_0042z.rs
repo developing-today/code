@@ -1,8 +1,6 @@
 //! Integration tests for `id_android_remote::directory` (Refs #32081).
 
-use id_android_remote::directory::{
-    HostDirectory, ListedWorld, MAX_LISTED_WORLDS, host_directory,
-};
+use id_android_remote::directory::{HostDirectory, ListedWorld, MAX_LISTED_WORLDS, host_directory};
 
 #[test]
 fn host_directory_preserves_order_and_marks_default_world() {

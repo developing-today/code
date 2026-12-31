@@ -8,7 +8,9 @@ use std::fmt::Write as _;
 
 use id_core::membership::AuthId;
 use id_core::waiting::{AuthorKey, WaitingLimits};
-use id_events::event_store::{EventStore, MAX_ROSTER_CACHE_ENTRIES, MAX_ROSTER_CACHE_PAYLOAD_BYTES};
+use id_events::event_store::{
+    EventStore, MAX_ROSTER_CACHE_ENTRIES, MAX_ROSTER_CACHE_PAYLOAD_BYTES,
+};
 use id_store::chain::{ChainExt, Event, sign};
 use id_store::store_traits::SharedEventStore;
 use id_sync::graph_frontier::GraphFrontier;

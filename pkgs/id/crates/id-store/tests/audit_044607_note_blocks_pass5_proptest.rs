@@ -38,7 +38,11 @@ fn kind_strategy() -> impl Strategy<Value = BlockKind> {
         prop::option::of("[a-z]{1,8}/[a-z]{1,8}")
             .prop_map(|media_type| BlockKind::AttachmentRef { media_type }),
         Just(BlockKind::Table),
-        (any::<[u8; 32]>(), prop::option::of(any::<[u8; 32]>()), prop::option::of("[a-z0-9]{1,8}"))
+        (
+            any::<[u8; 32]>(),
+            prop::option::of(any::<[u8; 32]>()),
+            prop::option::of("[a-z0-9]{1,8}")
+        )
             .prop_map(|(n, r, b)| BlockKind::Transclusion {
                 target_note: Hash::from_bytes(n),
                 pinned_revision: r.map(Hash::from_bytes),

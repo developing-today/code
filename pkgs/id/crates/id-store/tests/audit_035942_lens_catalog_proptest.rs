@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use futures_lite::future::block_on;
 use id_core::id_shape::{ContentId, HashProfile};
-use id_core::schema_lens::{RenameLens, SchemaStep, SchemaPlan};
+use id_core::schema_lens::{RenameLens, SchemaPlan, SchemaStep};
 use id_core::schema_lens_graph::GraphError;
 use id_store::content_store::BlobBackend;
 use id_store::lens_catalog::{CATALOG_VERSION, CatalogError, LensCatalog};

@@ -54,9 +54,8 @@ fn arb_hex32() -> impl Strategy<Value = String> {
 
 fn arb_content() -> impl Strategy<Value = ChainedContent> {
     prop_oneof![
-        prop::collection::vec(any::<u8>(), 0..=256).prop_map(|bytes| ChainedContent::Inline {
-            bytes
-        }),
+        prop::collection::vec(any::<u8>(), 0..=256)
+            .prop_map(|bytes| ChainedContent::Inline { bytes }),
         (arb_hex32(), any::<u64>()).prop_map(|(hash, size)| ChainedContent::Blob { hash, size }),
     ]
 }

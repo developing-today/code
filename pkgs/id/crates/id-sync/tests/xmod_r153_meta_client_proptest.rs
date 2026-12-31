@@ -11,7 +11,9 @@ use anyhow::Result;
 use id_sync::meta_client::{
     MAX_RESPONSE_BYTES, META_RESPONSE_TIMEOUT, MetaRequester, capped_response_error, expect_ok,
 };
-use id_sync::protocol::{FindMatch, ListEntry, MatchKind, MetaRequest, MetaResponse, decode_meta_exact};
+use id_sync::protocol::{
+    FindMatch, ListEntry, MatchKind, MetaRequest, MetaResponse, decode_meta_exact,
+};
 use iroh::endpoint::ReadToEndError;
 use iroh_blobs::Hash;
 use proptest::prelude::*;

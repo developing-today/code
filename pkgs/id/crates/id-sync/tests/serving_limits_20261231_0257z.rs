@@ -9,9 +9,15 @@ use id_sync::serving_limits::{
 #[test]
 fn share_and_owner_limits_validate_and_clamp_to_platform_ceilings() {
     let defaults = ShareServingLimits::v1_defaults();
-    assert_eq!(defaults.max_objects_per_fetch, DEFAULT_MAX_OBJECTS_PER_FETCH);
+    assert_eq!(
+        defaults.max_objects_per_fetch,
+        DEFAULT_MAX_OBJECTS_PER_FETCH
+    );
     assert_eq!(defaults.max_bytes_per_fetch, DEFAULT_MAX_BYTES_PER_FETCH);
-    assert_eq!(defaults.max_requests_per_minute, DEFAULT_MAX_REQUESTS_PER_MINUTE);
+    assert_eq!(
+        defaults.max_requests_per_minute,
+        DEFAULT_MAX_REQUESTS_PER_MINUTE
+    );
     assert_eq!(defaults.validate(), Ok(()));
 
     let ceilings = ShareServingLimits {

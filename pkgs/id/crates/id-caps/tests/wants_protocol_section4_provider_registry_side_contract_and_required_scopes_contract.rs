@@ -144,7 +144,8 @@ fn required_scope_assignments_match_section4_catalog_contract() {
             non_join.insert(entry.name);
         }
     }
-    let expected_non_join: BTreeSet<&'static str> = ["chat.say", "chat.history"].into_iter().collect();
+    let expected_non_join: BTreeSet<&'static str> =
+        ["chat.say", "chat.history"].into_iter().collect();
     assert_eq!(non_join, expected_non_join);
 
     for entry in CLIENT_CATALOG_ENTRIES {
@@ -201,12 +202,16 @@ fn production_kind_partition_platform_module_slice_and_default_ceiling_isolation
     // Client response bounds match Section 4.3 table.
     assert_eq!(MAX_CLIENT_FILE_READ_BYTES, 32_768);
     assert_eq!(MAX_CLIENT_NOTIFY_RESPONSE_BYTES, 1024);
-    assert!(CLIENT_FILE_READ_MANIFEST
-        .bounds
-        .contains(&ProviderBound::ResponseBytes(MAX_CLIENT_FILE_READ_BYTES)));
-    assert!(CLIENT_NOTIFY_MANIFEST
-        .bounds
-        .contains(&ProviderBound::ResponseBytes(
-            MAX_CLIENT_NOTIFY_RESPONSE_BYTES
-        )));
+    assert!(
+        CLIENT_FILE_READ_MANIFEST
+            .bounds
+            .contains(&ProviderBound::ResponseBytes(MAX_CLIENT_FILE_READ_BYTES))
+    );
+    assert!(
+        CLIENT_NOTIFY_MANIFEST
+            .bounds
+            .contains(&ProviderBound::ResponseBytes(
+                MAX_CLIENT_NOTIFY_RESPONSE_BYTES
+            ))
+    );
 }

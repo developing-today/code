@@ -275,7 +275,12 @@ fn multi_hop_same_plane_fails_closed_when_any_hop_is_compromised() {
 
     let mut evs = all_plane_evidence(500);
     // Add a second Transport hop that is expired; the first valid Transport hop must not mask it.
-    evs.push(make_evidence(Plane::Transport, "eu-relay-1", 100, "ser-stale"));
+    evs.push(make_evidence(
+        Plane::Transport,
+        "eu-relay-1",
+        100,
+        "ser-stale",
+    ));
     let hops = hops_from_evidence(&evs);
     assert_eq!(
         evaluate(&scope, &hops, 250, &verifier),
@@ -284,7 +289,12 @@ fn multi_hop_same_plane_fails_closed_when_any_hop_is_compromised() {
 
     // Replace the second Transport hop with a fresh but non-allowlisted relay.
     evs.pop();
-    evs.push(make_evidence(Plane::Transport, "rogue-relay", 500, "ser-rogue"));
+    evs.push(make_evidence(
+        Plane::Transport,
+        "rogue-relay",
+        500,
+        "ser-rogue",
+    ));
     let hops = hops_from_evidence(&evs);
     assert_eq!(
         evaluate(&scope, &hops, 250, &verifier),
@@ -325,7 +335,16 @@ fn evaluate_declared_enforces_subject_isolation_and_assurance_before_placement()
     // Storage claim whose placement evidence is also expired.
     let mut claims: Vec<SubjectEvidence> = Plane::ALL
         .iter()
-        .map(|p| make_claim("bob", *p, "eu-node-1", AssuranceLevel::ProviderVerified, 1_000, "bob-1"))
+        .map(|p| {
+            make_claim(
+                "bob",
+                *p,
+                "eu-node-1",
+                AssuranceLevel::ProviderVerified,
+                1_000,
+                "bob-1",
+            )
+        })
         .collect();
     claims.push(make_claim(
         "alice",

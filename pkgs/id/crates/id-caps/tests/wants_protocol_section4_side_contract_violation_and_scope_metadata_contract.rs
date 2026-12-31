@@ -9,8 +9,8 @@
 //! Refs #2341, #31813.
 
 use id_caps::world_caps::{
-    ArgumentSchema, CATALOG_ENTRIES, CLIENT_FILE_READ_MANIFEST, DefaultCeiling,
-    PROVIDER_REGISTRY, ProviderKind, ProviderManifest, ProviderSide, RequiredScope,
+    ArgumentSchema, CATALOG_ENTRIES, CLIENT_FILE_READ_MANIFEST, DefaultCeiling, PROVIDER_REGISTRY,
+    ProviderKind, ProviderManifest, ProviderSide, RequiredScope,
 };
 
 #[test]

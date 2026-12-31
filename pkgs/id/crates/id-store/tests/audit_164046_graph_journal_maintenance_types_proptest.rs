@@ -10,8 +10,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::graph::journal::JournalId;
-use id_core::id_shape::{ContentId, HashProfile};
 use id_core::graph::journal_handover::HandoverId;
+use id_core::id_shape::{ContentId, HashProfile};
 use id_store::graph_journal_maintenance::{
     HandoverOutcome, JournalMaintenanceError, JournalPinReason, JournalRetentionPin,
     MAX_RETENTION_PIN_ID_BYTES,

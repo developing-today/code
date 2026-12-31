@@ -2,10 +2,10 @@
 //! (`MergeChange`, `MergeAuthority`, `DocumentLog::save_verified_merge` fail-closed
 //! signer, witness-receipt, and document-state invariants).
 
-use p2panda_core::SigningKey;
 use id_store::collab_graph::witness::NoteWitness;
 use id_store::collab_graph::witness::merge::MergeAuthority;
 use id_store::collab_graph::{Descriptor, DocumentLog, MergeChange};
+use p2panda_core::SigningKey;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use tempfile::tempdir;

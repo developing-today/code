@@ -65,29 +65,44 @@ fn open_mode_accepts_eligible_signers_and_queues_ineligible_with_idempotent_repl
 
     // Eligible member is accepted immediately in Open mode.
     assert_eq!(
-        adm.submit(submission("s1", "k1", b"hello", "bob", true), members_only.clone()),
+        adm.submit(
+            submission("s1", "k1", b"hello", "bob", true),
+            members_only.clone()
+        ),
         Ok(AdmissionOutcome::Accepted)
     );
     assert_eq!(adm.accepted(), &[String::from("s1")]);
 
     // Identical replay returns Accepted; altered bytes conflict.
     assert_eq!(
-        adm.submit(submission("s1", "k1", b"hello", "bob", true), members_only.clone()),
+        adm.submit(
+            submission("s1", "k1", b"hello", "bob", true),
+            members_only.clone()
+        ),
         Ok(AdmissionOutcome::Accepted)
     );
     assert_eq!(
-        adm.submit(submission("s1", "k1", b"tampered", "bob", true), members_only.clone()),
+        adm.submit(
+            submission("s1", "k1", b"tampered", "bob", true),
+            members_only.clone()
+        ),
         Err(AdmissionError::IdempotencyConflict)
     );
 
     // Non-member in Members-only Open mode enters pending queue.
     assert_eq!(
-        adm.submit(submission("s2", "k2", b"queued", "carol", true), members_only.clone()),
+        adm.submit(
+            submission("s2", "k2", b"queued", "carol", true),
+            members_only.clone()
+        ),
         Ok(AdmissionOutcome::Pending(PendingId::from("s2")))
     );
     // Identical replay while pending returns Pending(PendingId).
     assert_eq!(
-        adm.submit(submission("s2", "k2", b"queued", "carol", true), members_only),
+        adm.submit(
+            submission("s2", "k2", b"queued", "carol", true),
+            members_only
+        ),
         Ok(AdmissionOutcome::Pending(PendingId::from("s2")))
     );
 }
@@ -117,7 +132,10 @@ fn approval_rechecks_live_revocation_and_membership_before_appending() {
     assert_eq!(adm.approve("p1", &pol), Err(AdmissionError::NotEligible));
 
     // Approving missing ID returns NotFound.
-    assert_eq!(adm.approve("unknown-id", &pol), Err(AdmissionError::NotFound));
+    assert_eq!(
+        adm.approve("unknown-id", &pol),
+        Err(AdmissionError::NotFound)
+    );
 
     // Approving eligible alice moves p2 into accepted order and clears it from pending.
     assert_eq!(adm.approve("p2", &pol), Ok(()));

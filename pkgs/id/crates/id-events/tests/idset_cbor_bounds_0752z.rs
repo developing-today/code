@@ -3,9 +3,9 @@
 
 use id_core::waiting::AuthorKey;
 use id_events::idset::{
-    Entry, Excludes, MAX_BODY_BYTES, MAX_ENTRIES, MAX_SCOPE_BYTES, MAX_VIEW_FRONTIER,
-    RESCIND_KIND, VERSION, VIEW_KIND, WRITER_KIND, WriterSet, decode_writer_body,
-    encode_writer_body, is_rescind_kind, is_view_kind, is_writer_kind,
+    Entry, Excludes, MAX_BODY_BYTES, MAX_ENTRIES, MAX_SCOPE_BYTES, MAX_VIEW_FRONTIER, RESCIND_KIND,
+    VERSION, VIEW_KIND, WRITER_KIND, WriterSet, decode_writer_body, encode_writer_body,
+    is_rescind_kind, is_view_kind, is_writer_kind,
 };
 
 #[test]

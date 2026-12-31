@@ -110,7 +110,10 @@ fn rate_limiter_enforces_window_refusal_headroom_and_pruning() {
 
     // After the window expires, pruning drops the window and headroom resets.
     let after_window = 1_000 + RATE_WINDOW_MS;
-    assert_eq!(limiter.remaining_requests("s1", "r1", &limits, after_window), 2);
+    assert_eq!(
+        limiter.remaining_requests("s1", "r1", &limits, after_window),
+        2
+    );
     limiter.prune(after_window);
     assert_eq!(limiter.tracked_windows(), 0);
 }

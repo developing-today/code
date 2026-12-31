@@ -84,6 +84,7 @@ Ask, and record the answer in the change: does this command belong in the REPL t
 ## 6. The book, in the same change
 
 Update the reference chapter that covers the family — the top-level map is [The id command line](../reference/cli.md), and each family has its own chapter in the reference section — plus this chapter if the change alters the pattern it teaches, plus any chapter that states a default the new command changes. A new flag with an environment fallback also updates [Configuration and environment](../reference/configuration.md). The full contract, including the two build gates that enforce the book's own completeness, is [Keeping this book current](keeping-this-book-current.md).
+
 ## Canonical living specifications and CI
 
 - **CLI & REPL sources:** [`cli/mod.rs`](../../crates/id-cli/src/cli/mod.rs), [`commands/mod.rs`](../../crates/id-cli/src/commands/mod.rs), [`src/main.rs`](../../src/main.rs), and [`repl/runner.rs`](../../crates/id-cli/src/repl/runner.rs).

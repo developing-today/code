@@ -32,12 +32,14 @@ fn pipeline_strategy() -> BoxedStrategy<PipelineIdentity> {
         prop_oneof![Just("rev-a"), Just("rev-b")],
         prop_oneof![Just("prep-1"), Just("prep-2")],
     )
-        .prop_map(|(provider, model, model_revision, preprocess_revision)| PipelineIdentity {
-            provider: provider.to_owned(),
-            model: model.to_owned(),
-            model_revision: model_revision.to_owned(),
-            preprocess_revision: preprocess_revision.to_owned(),
-        })
+        .prop_map(
+            |(provider, model, model_revision, preprocess_revision)| PipelineIdentity {
+                provider: provider.to_owned(),
+                model: model.to_owned(),
+                model_revision: model_revision.to_owned(),
+                preprocess_revision: preprocess_revision.to_owned(),
+            },
+        )
         .boxed()
 }
 

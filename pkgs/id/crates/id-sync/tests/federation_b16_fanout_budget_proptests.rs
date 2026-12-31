@@ -242,7 +242,11 @@ proptest! {
     }
 }
 
-fn limits_for(scopes: &[Scope], work_cap: u64, bytes_cap: u64) -> BTreeMap<(Scope, Dimension), u64> {
+fn limits_for(
+    scopes: &[Scope],
+    work_cap: u64,
+    bytes_cap: u64,
+) -> BTreeMap<(Scope, Dimension), u64> {
     let mut m = BTreeMap::new();
     for scope in scopes {
         m.insert((scope.clone(), Dimension::Work), work_cap);
@@ -258,7 +262,12 @@ fn vec_wb(work: u64, bytes: u64) -> Vector {
     v
 }
 
-fn make_limits(tenant: &str, peers: u64, work: u64, bytes: u64) -> BTreeMap<(Scope, Dimension), u64> {
+fn make_limits(
+    tenant: &str,
+    peers: u64,
+    work: u64,
+    bytes: u64,
+) -> BTreeMap<(Scope, Dimension), u64> {
     let mut limits = BTreeMap::new();
     for scope in [Scope::Node, Scope::Tenant(tenant.to_owned())] {
         limits.insert((scope.clone(), Dimension::PeerSlots), peers);

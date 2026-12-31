@@ -372,20 +372,25 @@ fn empty_template_source_serializes_as_empty_object_and_roundtrips() -> Result<(
         return Err("empty TemplateSource failed JSON round-trip".to_owned());
     }
     if !stripped_entries(&source).is_empty() || !retained_entries(&source).is_empty() {
-        return Err("empty TemplateSource should have empty stripped and retained lists".to_owned());
+        return Err(
+            "empty TemplateSource should have empty stripped and retained lists".to_owned(),
+        );
     }
 
     let exported = export_template(&source).map_err(|e| e.to_string())?;
     let mut imported = import_template(&exported, "world-empty", &[]).map_err(|e| e.to_string())?;
     let resolved = imported.resolve_gaps(&[]).map_err(|e| e.to_string())?;
     if resolved != 0 || !imported.installs.is_empty() || !imported.gaps.is_empty() {
-        return Err("empty template import should have zero installs, gaps, and resolved count".to_owned());
+        return Err(
+            "empty template import should have zero installs, gaps, and resolved count".to_owned(),
+        );
     }
     Ok(())
 }
 
 #[test]
-fn journal_projection_refuses_non_created_first_entry_and_non_bundle_provenance() -> Result<(), String> {
+fn journal_projection_refuses_non_created_first_entry_and_non_bundle_provenance()
+-> Result<(), String> {
     // Created at index 1 (not index 0) still fails with MissingHeader.
     let displaced_header = vec![
         JournalEntry::KvSet {

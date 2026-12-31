@@ -53,17 +53,17 @@ python3 -I ../../scripts/roc_app_census.py --check --app capacitor-code
 
 Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), platform entrypoints, and build scripts:
 
-| Field | Declared value | Verified source |
-| --- | --- | --- |
-| `[app].id` / `name` / `version` | `capacitor-code` / `Capacitor and Inductor Code Decoder` / `0.1.0` | `app.toml:2-4`, `core/App.roc:81-82` (`title`, `app_id`) |
-| `[app].description` | Decode three-digit capacitor codes, EIA tolerance letters and printed inductor codes into capacitance and inductance with units. | `app.toml:5` |
-| `[app].primary_genre` / `genres` | `calculator` / `["calculator", "everyday-tool"]` | `app.toml:6-7` |
-| `[program].kind` / `source` | `roc-world` / `program/` | `app.toml:10-11`, [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) (`capacitor-code.wasm`) |
-| `[interfaces.web].mode` / `route` | `adapter` / `/capacitor-code` | `app.toml:14-15`, [`web/main.roc`](web/main.roc) |
-| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `app.toml:18` (8 platforms) |
-| `[platforms].default_surface` / `line_mode` | `semantic` / `true` | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc), [`stdio/build.sh`](stdio/build.sh) (`capacitor-code-stdio`) |
-| `[platforms].wasm_bundle` | `web/capacitor-code-web.wasm` | `app.toml:21`, [`web/build.sh`](web/build.sh) (`--output=capacitor-code-web.wasm`) |
-| `[platforms].purity` / `permissions` | `pure` / `[]` | `app.toml:22-23`, `wants = |_model| "{}"` at `core/App.roc:31-32` (`27` inline `expect` checks) |
+| Field                                       | Declared value                                                                                                                   | Verified source                                                                                                          |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `[app].id` / `name` / `version`             | `capacitor-code` / `Capacitor and Inductor Code Decoder` / `0.1.0`                                                               | `app.toml:2-4`, `core/App.roc:81-82` (`title`, `app_id`)                                                                 |
+| `[app].description`                         | Decode three-digit capacitor codes, EIA tolerance letters and printed inductor codes into capacitance and inductance with units. | `app.toml:5`                                                                                                             |
+| `[app].primary_genre` / `genres`            | `calculator` / `["calculator", "everyday-tool"]`                                                                                 | `app.toml:6-7`                                                                                                           |
+| `[program].kind` / `source`                 | `roc-world` / `program/`                                                                                                         | `app.toml:10-11`, [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) (`capacitor-code.wasm`) |
+| `[interfaces.web].mode` / `route`           | `adapter` / `/capacitor-code`                                                                                                    | `app.toml:14-15`, [`web/main.roc`](web/main.roc)                                                                         |
+| `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`                        | `app.toml:18` (8 platforms)                                                                                              |
+| `[platforms].default_surface` / `line_mode` | `semantic` / `true`                                                                                                              | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc), [`stdio/build.sh`](stdio/build.sh) (`capacitor-code-stdio`)        |
+| `[platforms].wasm_bundle`                   | `web/capacitor-code-web.wasm`                                                                                                    | `app.toml:21`, [`web/build.sh`](web/build.sh) (`--output=capacitor-code-web.wasm`)                                       |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                                    | `app.toml:22-23`, `wants =                                                                                               | _model | "{}"`at`core/App.roc:31-32` (`27`inline`expect` checks) |
 
 ## Host ABI & Platform Contracts
 

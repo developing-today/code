@@ -32,7 +32,10 @@ fn is_sensor_cap_matches_loc_speech_and_background_layout_only() {
         "layout.inspect",
         "location.position",
     ] {
-        assert!(!is_sensor_cap(non_sensor), "expected {non_sensor} not to be a sensor cap");
+        assert!(
+            !is_sensor_cap(non_sensor),
+            "expected {non_sensor} not to be a sensor cap"
+        );
     }
 
     let catalog_sensors: Vec<&str> = PRODUCTION_CATALOG_ENTRIES

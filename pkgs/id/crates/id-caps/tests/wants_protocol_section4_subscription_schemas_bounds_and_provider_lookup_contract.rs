@@ -156,7 +156,8 @@ fn provider_registry_lookup_ordering_uniqueness_and_default_ceiling_invariants()
 }
 
 #[test]
-fn validate_ceiling_names_accepts_known_host_and_client_entries_and_rejects_unknown() -> Result<()> {
+fn validate_ceiling_names_accepts_known_host_and_client_entries_and_rejects_unknown() -> Result<()>
+{
     let valid = vec![
         String::from("time.now"),
         String::from("AudioOut"),

@@ -67,7 +67,12 @@ fn evaluate_embed_isolates_and_integrate_unifies() {
     let impure_child = CapabilityProfile::from_names(&registry, &set(&["custom.net"]));
 
     // Embed keeps parent pure, child isolated, and forbids direct IPC.
-    let embed = evaluate(CompositionMode::Embed, &pure_parent, &impure_child, &registry);
+    let embed = evaluate(
+        CompositionMode::Embed,
+        &pure_parent,
+        &impure_child,
+        &registry,
+    );
     assert!(embed.is_isolated());
     assert!(!embed.is_unified());
     assert!(!embed.allow_direct_ipc);
