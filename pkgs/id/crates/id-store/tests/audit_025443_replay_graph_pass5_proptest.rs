@@ -129,9 +129,10 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("put1 failed: {err}")))?;
         prop_assert_eq!(ev1.trust, Trust::Pinned);
         prop_assert_eq!(ev1.size, bytes1.len());
-        prop_assert!(graph
+        let contains_ev1 = graph
             .contains(&ev1.id)
-            .map_err(|err| TestCaseError::fail(format!("contains failed: {err}")))?);
+            .map_err(|err| TestCaseError::fail(format!("contains failed: {err}")))?;
+        prop_assert!(contains_ev1);
 
         // Idempotent duplicate put with matching expected ID succeeds.
         let ev1_dup = graph
