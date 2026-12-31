@@ -191,7 +191,7 @@ proptest! {
             .map_err(|e| TestCaseError::fail(format!("allocate failed: {e:?}")))?;
         prop_assert_eq!(child_grant.deadline, deadline);
         prop_assert_eq!(child_grant.request_id, RequestId(req_bytes));
-        prop_assert_eq!(child_grant.vector, child_vec.clone());
+        prop_assert_eq!(&child_grant.vector, &child_vec);
 
         // Retry with identical allocation is idempotent.
         let retry_grant = alloc
