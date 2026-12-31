@@ -158,7 +158,11 @@ dashboard edits, direct DNS writes or broad forwarding.
    manifest and Wrangler install visible in the private build directory.
 2. **plan** reads the MX records, the security.cab rule inventory and both
    storage policies. Use the `id-mail-plan` environment. Set
-   `CLOUDFLARE_ACCOUNT_ID` and read-only `ID_MAIL_CLOUDFLARE_TOKEN`.
+   `CLOUDFLARE_ACCOUNT_ID` and prefer a read-only `ID_MAIL_CLOUDFLARE_TOKEN`.
+   If the latter is absent, only the plan step may use the existing
+   `CLOUDFLARE_API_TOKEN` used by the deployment census. The plan reports
+   routing, storage, reader schemas and private Worker identity separately.
+   Any failed check fails the plan. No write uses the fallback credential.
    To include the MXroute readback, configure `MXROUTE_SERVER`,
    `MXROUTE_USERNAME` and `MXROUTE_API_KEY`. A skipped MXroute check
    leaves that part unverified. No production job changes a public MX.
