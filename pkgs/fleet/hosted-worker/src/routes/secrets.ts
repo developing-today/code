@@ -10,6 +10,7 @@ import { FailClosed } from "../errors.ts";
 import {
   handleActionsSecretsLookup,
   handleActionsSecretsSync,
+  handleSecretsList,
   handleSecretsLookup,
   handleSecretsSync,
 } from "../secrets-door.ts";
@@ -36,6 +37,12 @@ export const routes: RouteDef[] = [
     door: "secrets",
     public: true,
     handler: (req: Request, _ctx: CallerContext | null, deps: AuthDeps) => handleActionsSecretsSync(req, deps),
+  },
+  {
+    method: "GET",
+    path: "/v1/secrets/list",
+    door: "secrets",
+    handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) => handleSecretsList(req, caller(ctx), deps),
   },
   {
     method: "GET",
