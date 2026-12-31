@@ -11,11 +11,57 @@
 //   - Enforces strict argument schema validation, request timeout, and bounded
 //     UTF-8 JSON response size.
 
+import { getOrCreateClientIdentity, IdKeyVaultError, type IdKeyVaultEnv } from "./id-key-vault";
+
 export const ID_NAV_TOOL = "id.nav";
 export const ID_NAV_SCOPE = "id:nav:read";
+export const ID_WHOAMI_TOOL = "id.whoami";
 export const ID_NAV_OPS = ["neighbors", "backlinks", "threads-for-object", "history-for-object", "path"] as const;
 
+export const ID_SCOPES = {
+  NAV_READ: ID_NAV_SCOPE,
+  READ: "id:read",
+  WRITE: "id:write",
+} as const;
+
+export type IdScope = (typeof ID_SCOPES)[keyof typeof ID_SCOPES];
+
 export type IdNavOp = (typeof ID_NAV_OPS)[number];
+
+export interface IdAdapterEnv extends IdNavEnv, IdKeyVaultEnv {}
+
+export interface AdapterCallContext {
+  clientId: string;
+  ownerVerified: boolean;
+  grantedScopes: ReadonlySet<string>;
+}
+
+export type AdapterCallResult =
+  | { ok: true; data: unknown }
+  | { ok: false; status: number; error: string; message: string };
+
+export interface AdapterToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  readOnly: boolean;
+}
+
+export const ID_TOOL_REQUIRED_SCOPES: Readonly<Record<string, IdScope>> = {
+  [ID_NAV_TOOL]: ID_SCOPES.NAV_READ,
+  [ID_WHOAMI_TOOL]: ID_SCOPES.READ,
+};
+
+export const ID_WHOAMI_SCHEMA = {
+  name: ID_WHOAMI_TOOL,
+  description:
+    "Return the caller's auto-provisioned Ed25519 ID identity (u-<64hex> public_id, public_hex, key_version, created_at). Never exposes private keys or session cookies.",
+  inputSchema: {
+    type: "object",
+    properties: {},
+    additionalProperties: false,
+  },
+};
 
 export const ID_NAV_SCHEMA = {
   name: ID_NAV_TOOL,
@@ -197,4 +243,98 @@ export async function callIdNav(
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export const ID_TOOL_DEFINITIONS: ReadonlyArray<AdapterToolDefinition> = [
+  {
+    name: ID_NAV_TOOL,
+    description: ID_NAV_SCHEMA.description,
+    inputSchema: ID_NAV_SCHEMA.inputSchema,
+    readOnly: true,
+  },
+  {
+    name: ID_WHOAMI_TOOL,
+    description: ID_WHOAMI_SCHEMA.description,
+    inputSchema: ID_WHOAMI_SCHEMA.inputSchema,
+    readOnly: true,
+  },
+];
+
+export async function handleIdToolCall(
+  toolName: string,
+  args: Record<string, unknown>,
+  env: unknown,
+  context: AdapterCallContext,
+  fetchNav: FetchNav = (url, init) => fetch(url, init),
+): Promise<AdapterCallResult> {
+  const requiredScope = ID_TOOL_REQUIRED_SCOPES[toolName];
+  if (!requiredScope) {
+    return { ok: false, status: 404, error: "unknown_tool", message: `Unknown ID tool: ${toolName}` };
+  }
+  if (!context?.ownerVerified || !context.grantedScopes.has(requiredScope)) {
+    return {
+      ok: false,
+      status: 403,
+      error: "forbidden_capability",
+      message: `Tool ${toolName} requires verified owner and scope ${requiredScope}.`,
+    };
+  }
+  if (!record(args)) {
+    return { ok: false, status: 400, error: "invalid_args", message: "Arguments must be a JSON object." };
+  }
+
+  const adapterEnv = (record(env) ? env : {}) as IdAdapterEnv;
+
+  if (toolName === ID_NAV_TOOL) {
+    const result = await callIdNav(
+      {
+        ownerVerified: context.ownerVerified,
+        scopes: [...context.grantedScopes],
+        capabilities: [ID_NAV_TOOL],
+      },
+      args,
+      adapterEnv,
+      fetchNav,
+    );
+    if (result.ok) return { ok: true, data: result.data };
+    const status =
+      result.error === "invalid_args"
+        ? 400
+        : result.error === "forbidden_capability"
+          ? 403
+          : result.error === "id_nav_unconfigured"
+            ? 503
+            : 502;
+    return {
+      ok: false,
+      status,
+      error: result.error,
+      message: `id.nav failed: ${result.error}`,
+    };
+  }
+
+  if (toolName === ID_WHOAMI_TOOL) {
+    if (Object.keys(args).length > 0) {
+      return { ok: false, status: 400, error: "invalid_args", message: "id.whoami takes no arguments." };
+    }
+    if (!adapterEnv.OAUTH_KV || !adapterEnv.ID_KEY_VAULT_KEK) {
+      return {
+        ok: false,
+        status: 503,
+        error: "id_unconfigured",
+        message: "id.whoami requires OAUTH_KV and ID_KEY_VAULT_KEK.",
+      };
+    }
+    try {
+      const identity = await getOrCreateClientIdentity(context.clientId, adapterEnv);
+      return { ok: true, data: identity };
+    } catch (err) {
+      if (err instanceof IdKeyVaultError) {
+        return { ok: false, status: err.status, error: err.code, message: err.message };
+      }
+      return { ok: false, status: 502, error: "id_unavailable", message: "Failed to resolve caller identity." };
+    }
+  }
+
+  return { ok: false, status: 404, error: "unknown_tool", message: `Unknown ID tool: ${toolName}` };
 }
