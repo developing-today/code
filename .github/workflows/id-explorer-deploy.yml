@@ -615,6 +615,22 @@ jobs:
             echo "::notice::Optional S4.12 secret R2_SIGNED_URL_SECRET is configured out-of-band via wrangler secret put (if provisioned, #27686)."
           fi
 
+      - name: Build Launchpad deploy provenance bundle
+        if: steps.order.outputs.publish == 'true'
+        working-directory: pkgs/id-explorer
+        env:
+          DT_REPO_URL: https://git.security.cab/developing-today/code.git
+        run: |
+          set -euo pipefail
+          node scripts/build-deploy-provenance.mjs \
+            --commit "$GITHUB_SHA" \
+            --dt-repo-url "${DT_REPO_URL:-https://git.security.cab/developing-today/code.git}" \
+            --out-pack built/try/provenance/deploy.pack \
+            --out-json built/try/provenance/deploy.json \
+            --deployed-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          test -s built/try/provenance/deploy.pack
+          test -s built/try/provenance/deploy.json
+
       - name: Enable the community store and private package storage
         id: launchpad
         if: steps.order.outputs.publish == 'true'
@@ -671,41 +687,130 @@ jobs:
         run: |
           set -euo pipefail
           node --input-type=module -e '
-            import { buildRepoCommitGraph } from "./src/provenance-graph.mjs";
-            const sha = process.env.GITHUB_SHA;
-            const dtRepoUrl = process.env.DT_REPO_URL;
-            const graph = buildRepoCommitGraph({
-              repo: { fullName: "developing-today/code" },
-              dtRepoUrl,
-              commitSha: sha,
-              deploy: { worker: "id-launchpad", deployedAt: new Date().toISOString() },
-            });
+            import { appendFileSync } from "node:fs";
+            const sha = (process.env.GITHUB_SHA || "").trim();
+            if (!/^[0-9a-f]{40}$/.test(sha)) {
+              console.error(`::error::Invalid GITHUB_SHA for deploy provenance verification: "${sha}"`);
+              process.exit(1);
+            }
+            const dtRepoUrl = process.env.DT_REPO_URL || "https://git.security.cab/developing-today/code.git";
+            const endpoint = "https://id-launchpad.developing-today.workers.dev/try/provenance/deploy";
+            const delays = [0, 2, 5, 10, 15, 30];
+            const isNonEmpty = (v) => typeof v === "string" && v.trim().length > 0;
+            const validatePayload = (data) => {
+              if (!data || typeof data !== "object" || Array.isArray(data)) return "response body is not a JSON object";
+              if (data.ok !== true) return `expected ok === true, got ${JSON.stringify(data.ok)}`;
+              if (data.persisted !== true) return `expected persisted === true, got ${JSON.stringify(data.persisted)}`;
+              if (data.commitSha !== sha) return `commitSha mismatch: expected ${sha}, got ${JSON.stringify(data.commitSha)}`;
+              const ids = data.ids;
+              if (!ids || typeof ids !== "object" || Array.isArray(ids)) return "missing ids object";
+              for (const field of ["repoId", "githubRepoId", "dtRepoId", "commitId", "deployId"]) {
+                if (!isNonEmpty(ids[field])) return `missing or empty ids.${field}`;
+              }
+              const spdxList = Array.isArray(ids.spdxIds)
+                ? ids.spdxIds.filter(isNonEmpty)
+                : (ids.spdxIds && typeof ids.spdxIds === "object"
+                    ? Object.entries(ids.spdxIds).filter(([k, v]) => isNonEmpty(k) && isNonEmpty(v))
+                    : []);
+              if (spdxList.length < 2) return `expected at least 2 ids.spdxIds entries, got ${spdxList.length}`;
+              if (!Array.isArray(ids.licenseFileIds) || ids.licenseFileIds.length < 2) {
+                return `expected ids.licenseFileIds.length >= 2, got ${Array.isArray(ids.licenseFileIds) ? ids.licenseFileIds.length : typeof ids.licenseFileIds}`;
+              }
+              for (let i = 0; i < ids.licenseFileIds.length; i += 1) {
+                const entry = ids.licenseFileIds[i];
+                const valid = isNonEmpty(entry) || (entry && typeof entry === "object" && isNonEmpty(entry.id) && isNonEmpty(entry.hash));
+                if (!valid) return `invalid ids.licenseFileIds[${i}] entry`;
+              }
+              return null;
+            };
+            let verified = null;
+            let lastReason = "no attempts executed";
+            for (let attempt = 0; attempt < delays.length; attempt += 1) {
+              const delay = delays[attempt];
+              if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay * 1000));
+              try {
+                const res = await fetch(endpoint, {
+                  method: "GET",
+                  cache: "no-store",
+                  headers: { accept: "application/json" },
+                });
+                const text = await res.text();
+                if (res.status !== 200) {
+                  lastReason = `HTTP ${res.status}: ${text.slice(0, 200)}`;
+                } else {
+                  let data;
+                  try {
+                    data = JSON.parse(text);
+                  } catch (parseErr) {
+                    lastReason = `invalid JSON: ${parseErr.message}`;
+                    data = null;
+                  }
+                  if (data !== null) {
+                    const err = validatePayload(data);
+                    if (!err) {
+                      verified = data;
+                      break;
+                    }
+                    lastReason = err;
+                  }
+                }
+              } catch (fetchErr) {
+                lastReason = `fetch error: ${fetchErr.message}`;
+              }
+              console.error(`Deploy provenance attempt ${attempt + 1}/${delays.length} failed: ${lastReason}`);
+            }
+            if (!verified) {
+              console.error(`::error::Live D1 deploy provenance verification failed for ${sha}: ${lastReason}`);
+              process.exit(1);
+            }
             const receipt = {
-              schema: "id.deploy-provenance-graph/v1",
+              schema: "id.deploy-provenance-live-receipt/v1",
+              endpoint,
               worker: "id-launchpad",
-              commitSha: sha,
+              ok: verified.ok,
+              persisted: verified.persisted,
+              commitSha: verified.commitSha,
               dtRepoUrl,
-              objectCount: graph.objects.size,
-              blobCount: graph.blobs.size,
               ids: {
-                repoId: graph.ids.repoId,
-                githubRepoId: graph.ids.githubRepoId,
-                dtRepoId: graph.ids.dtRepoId,
-                commitId: graph.ids.commitId,
-                deployId: graph.ids.deployId,
+                repoId: verified.ids.repoId,
+                githubRepoId: verified.ids.githubRepoId,
+                dtRepoId: verified.ids.dtRepoId,
+                commitId: verified.ids.commitId,
+                deployId: verified.ids.deployId,
+                spdxIds: verified.ids.spdxIds,
+                licenseFileIds: verified.ids.licenseFileIds,
               },
             };
             console.log(JSON.stringify(receipt, null, 2));
+            const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+            if (summaryPath) {
+              const spdxSummary = Array.isArray(receipt.ids.spdxIds)
+                ? receipt.ids.spdxIds.join(", ")
+                : Object.entries(receipt.ids.spdxIds).map(([k, v]) => `${k}=${v}`).join(", ");
+              const licenseSummary = receipt.ids.licenseFileIds
+                .map((item) => (typeof item === "string" ? item : `${item.filename || "license"}=${item.id} (${item.hash})`))
+                .join(", ");
+              appendFileSync(
+                summaryPath,
+                [
+                  "### Launchpad Deploy Provenance (Live D1 Verified)",
+                  `- Endpoint: \`${endpoint}\``,
+                  `- Persisted: \`${receipt.persisted}\``,
+                  `- Commit: \`${receipt.commitSha}\``,
+                  `- Deploy ID: \`${receipt.ids.deployId}\``,
+                  `- Commit ID: \`${receipt.ids.commitId}\``,
+                  `- Repo: \`developing-today/code\` (\`${receipt.ids.repoId}\`)`,
+                  `- GitHub Repo ID: \`${receipt.ids.githubRepoId}\``,
+                  `- DT Repo: \`${dtRepoUrl}\` (\`${receipt.ids.dtRepoId}\`)`,
+                  `- SPDX IDs: \`${spdxSummary}\``,
+                  `- License File IDs: \`${licenseSummary}\``,
+                  "",
+                ].join("\n"),
+                "utf8",
+              );
+            }
           '
           python3 catalog.py --provenance-json --dt-repo-url "$DT_REPO_URL" > /tmp/catalog-provenance.json
-          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-            {
-              echo "### Launchpad Deploy Provenance"
-              echo "- Commit: \`${GITHUB_SHA}\`"
-              echo "- Repo: \`developing-today/code\` (\`https://github.com/developing-today/code\`)"
-              echo "- DT Repo: \`${DT_REPO_URL}\`"
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
 
   deploy:
     name: "deploy: release the id-explorer Worker"
