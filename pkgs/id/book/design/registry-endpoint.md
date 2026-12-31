@@ -30,9 +30,12 @@ reason. The `id registry` CLI (#18468) prints it, as lines or with `--json`,
 accepting repeatable `--list <file or dir>` and optional repeatable
 `--registry-key <hex>`: `id registry --list <file or dir> browse
 [--occupancy X]`, `search [Q] [--tag T] [--occupancy X]` and `detail
-<world_id or prefix>`. The read-only HTTP routes (#18467)
-answer the same view under `/api/registry` (`worlds`, `worlds/{world}`,
-`lists` and `counters`). An operator serves them with `id serve --web
+<world_id or prefix>`. The read-only HTTP routes (#18467) ship in
+[`crates/id-web/src/registry.rs`](../../crates/id-web/src/registry.rs)
+(`RegistryService`, `RegistryCounters`, `ANSWER_MAX_AGE = "public, max-age=60"`)
+and answer the same view under `/api/registry` (`worlds`, `worlds/{world}`,
+`lists` and `counters`), with [`registry_view.rs`](../../crates/id-sync/src/registry_view.rs)
+setting `SHORT_ID_CHARS = 12` for truncated `world_id` labels. An operator serves them with `id serve --web
 --registry-list <file or dir>`, adding `--registry-key <hex>` to serve only
 lists signed by chosen registries. Every list is verified when the server
 starts, and a list that does not verify stops the start.
@@ -167,3 +170,9 @@ These apply to the page, the JSON and the CLI alike:
 - Rate limits, abuse response and fair scheduling (#1067) are the hosted
   operation's concern. They govern how the instance runs, never what a
   query returns.
+## Canonical living specifications and CI
+
+- **Separate registry surfaces:** The public world discovery endpoint (`/api/registry` in [`id-web/src/registry.rs`](../../crates/id-web/src/registry.rs)) is distinct from the Iroh program registry (`/id-program-registry/1` in [`program_registry_net.rs`](../../crates/id-worlds/src/program_registry_net.rs)) and the capability `PROVIDER_REGISTRY` catalog in [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (§4).
+- **Host ABI:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary for worlds listed through discovery.
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC, plus `workflow_dispatch`).
+- **Patch-series exchange:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs how doc and code patch series are produced, audited, and exchanged.

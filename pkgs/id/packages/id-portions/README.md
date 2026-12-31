@@ -43,8 +43,8 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-portions/package.ro
 
 - **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
 - **Scheduled `pkgs/id` workflows:**
-  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC, plus `workflow_dispatch`)
-  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC, plus `workflow_dispatch`)
+  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`id roc game`, daily at `07:17 UTC` via `17 7 * * *`, plus `workflow_dispatch`; `5`–`180` minute per-job timeouts)
+  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`; `5`–`60` minute per-job timeouts)
 - **Patch-series exchange contract:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)
 
 ## Plaza, Web Wasm, and Stdio ABI Cross-References

@@ -9,7 +9,7 @@ Default `id` 5-region workspace home view (`id_default_home`) with responsive `X
 - **Web Interface**: `mode = "adapter"`, `route = "/default-view"`, `wasm_bundle = "web/default-view-web.wasm"`
 - **Supported Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input**: `default_surface = "semantic"`, `line_mode = true`
-- **Purity & Permissions**: `[platforms].purity = "pure"`, `permissions = ["layout.self"]` (zero `RocCap`, zero `plaza_wants`; `roc-web-wasm` exports `wants = |_model| "{}"` at `core/App.roc:143-144`; `"layout.self"` appears only as layout metadata `caps: ["layout.self"]` at `core/App.roc:950`)
+- **Purity & Permissions**: `[platforms].purity = "pure"`, `permissions = ["layout.self"]` (zero `RocCap`, zero `plaza_wants`; `roc-web-wasm` exports `wants = |_model| "{}"` at `core/App.roc:143-144`; `"layout.self"` appears only as layout metadata `caps: ["layout.self"]` at `core/App.roc:953`)
 
 ## Workspace Regions
 
@@ -51,7 +51,7 @@ Default `id` 5-region workspace home view (`id_default_home`) with responsive `X
 
 ## Adapters & Build
 
-All adapters wrap the shared pure package in `core/App.roc` (`core/main.roc`, 14 inline `expect` tests (challenge win/lose/grade/escalation, verbatim buttons, exploit regressions, forged/legacy restore)):
+All adapters wrap the shared pure package in `core/App.roc` (`core/main.roc`, 15 inline `expect` tests (challenge win/lose/grade/escalation, verbatim buttons, exploit regressions, forged/legacy restore)):
 
 - `program/main.roc` — pure `roc-world` entrypoint (`platform-pure.roc`, `App.program_pure`)
 - `web/main.roc` — `roc-web-wasm` entrypoint (`App.program`, builds `web/default-view-web.wasm`)
@@ -89,5 +89,5 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/default-view/stdio/build.sh
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
   [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
   matching `purity = "pure"` in `app.toml` (`permissions = ["layout.self"]`
-  is declared only for layout metadata; 14 inline `expect` checks in
+  is declared only for layout metadata; 15 inline `expect` checks in
   `core/App.roc`).
