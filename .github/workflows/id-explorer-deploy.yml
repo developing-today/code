@@ -85,6 +85,7 @@ on:
       - "!pkgs/id-explorer/player/**/*.test.mjs"
       - "!pkgs/id-explorer/super/**/*.test.mjs"
       - "!pkgs/id-explorer/test/**/*.test.mjs"
+      - "!**/*.md"
 
 # Keep the active build and only the latest pending main push. Each build
 # compiles the full catalog, so a newer main already includes earlier fixes.
@@ -232,15 +233,90 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 8
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       # Bound a stalled checkout separately from long Roc compiles.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 5
-      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - name: Compute deterministic shard input hash
+        id: shard-hash
+        working-directory: pkgs/id-explorer
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          cwd = Path.cwd()
+          sys.path.insert(0, str(cwd))
+          import browser_shards
+
+          shard = int(os.environ["SHARD"])
+          repo = cwd.parent.parent
+          names = browser_shards.groups(browser_shards.ROOT)[shard]
+
+          h = hashlib.sha256()
+          h.update(b"roc-web-wasm-v1\0")
+          h.update(json.dumps(names).encode() + b"\0")
+
+          def add_file(path: Path) -> None:
+              rel = path.relative_to(repo).as_posix()
+              h.update(rel.encode() + b"\0")
+              h.update(path.read_bytes() + b"\0")
+
+          static_files = [
+              repo / "pkgs/id/flake.lock",
+              repo / "pkgs/id/nix/roc.nix",
+              repo / "pkgs/id/nix/roc-version",
+              repo / "pkgs/id/examples/roc-toolchain.sh",
+              repo / "pkgs/id/examples/wasm-size-budget.sh",
+              repo / "pkgs/id/examples/wasm-size-budgets.txt",
+              repo / "pkgs/id-explorer/starter-tools.nix",
+              repo / "pkgs/id-explorer/browser_shards.py",
+              repo / "pkgs/id-explorer/test/checkpoint-replays.mjs",
+          ]
+          for f in static_files:
+              if f.is_file():
+                  add_file(f)
+
+          def add_dir(base: Path, skip_rel_prefixes: tuple[str, ...] = ()) -> None:
+              if not base.is_dir():
+                  return
+              for path in sorted(base.rglob("*")):
+                  if not path.is_file() or path.is_symlink():
+                      continue
+                  rel = path.relative_to(base).as_posix()
+                  if any(rel == p or rel.startswith(p + "/") for p in skip_rel_prefixes):
+                      continue
+                  add_file(path)
+
+          add_dir(repo / "pkgs/id/packages")
+          add_dir(repo / "pkgs/id/examples/roc-web-wasm", ("web/apps",))
+          for name in names:
+              add_dir(repo / "pkgs/id/apps" / name, (f"web/{name}-web.wasm",))
+
+          digest = h.hexdigest()[:32]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"hash={digest}\n")
+          print(f"shard={shard} apps={len(names)} hash={digest}")
+          PY
+      - name: Restore cached browser modules for this shard
+        id: wasm-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: pkgs/id-explorer/roc-output
+          key: roc-web-wasm-v1-shard-${{ matrix.shard }}-${{ steps.shard-hash.outputs.hash }}
+      - if: steps.wasm-cache.outputs.cache-hit != 'true'
+        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
       - name: Compile browser modules
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
         working-directory: pkgs/id-explorer
         env:
           # Warn on an app up to twice its size ceiling instead of failing.
@@ -280,35 +356,36 @@ jobs:
         with:
           pattern: roc-web-*
           path: pkgs/id-explorer/roc-inputs
-      - name: Build and check browser apps before releasing the Worker
+      - name: Build and check browser apps and Seed Germination Planner fixture
         working-directory: pkgs/id-explorer
         run: |
           set -euo pipefail
           python3 catalog.py --write
-          nix-shell starter-tools.nix --run 'ID_BROWSER_SHARDS=1 bash build-starter.sh'
-          node test/large-guest-replay.mjs
           npm install --no-save --no-audit --no-fund playwright-core@1.63.0
-          nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node --experimental-transform-types test/checklist-localization-browser.mjs'
-          ID_CANDIDATE_SHA="$(git rev-parse HEAD)" nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/unit-price-browser.mjs'
-          nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/pages-browser.mjs'
-          nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN=$(command -v chromium) node --experimental-transform-types test/tool-restore-browser.mjs'
-          LIVE_WASM=built/try/live/driftline.wasm node --test test/live-room.test.mjs test/live-session.test.mjs
-          for file in party.mjs party-engine.mjs party.css journeys.mjs journeys.css \
-            vale-game.mjs vale-land.mjs vale-rules.mjs vale-peers.mjs vale-walk.mjs vale-art.mjs vale.css \
-            vale-look.mjs vale-look.css vale-bonds.mjs vale-plots.mjs vale-social.mjs vale-circuit.mjs; do
-            cmp "realms/$file" "built/try/realms/$file"
-          done
-          node test/party-engine.mjs
-          node test/vale-cloud.mjs
-          node test/store-worker.mjs
-          node ../id/examples/roc-web-wasm/test/portions.mjs
-
-      - name: Build and check Seed Germination Planner browser fixture
-        working-directory: pkgs/id-explorer
-        run: |
-          set -euo pipefail
-          nix-shell starter-tools.nix --run 'cd ../id && python3 scripts/roc-kit.py build apps/seed-germination-planner --target web'
-          PLAYWRIGHT_CORE="$PWD/node_modules/playwright-core/index.mjs" nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node ../id/scripts/test_roc_kit_web.mjs --seed-germination ../id/apps/seed-germination-planner/dist/seed-germination-planner.html'
+          # Single nix-shell evaluation for starter build, Chromium browser checks,
+          # and Seed Germination Planner fixture (replaces 7 serial nix-shell calls).
+          nix-shell starter-tools.nix --arg browser true --run '
+            set -euo pipefail
+            ID_BROWSER_SHARDS=1 bash build-starter.sh
+            node test/large-guest-replay.mjs
+            export CHROME_BIN="$(command -v chromium)"
+            node --experimental-transform-types test/checklist-localization-browser.mjs
+            ID_CANDIDATE_SHA="$(git rev-parse HEAD)" node test/unit-price-browser.mjs
+            node test/pages-browser.mjs
+            node --experimental-transform-types test/tool-restore-browser.mjs
+            LIVE_WASM=built/try/live/driftline.wasm node --test test/live-room.test.mjs test/live-session.test.mjs
+            for file in party.mjs party-engine.mjs party.css journeys.mjs journeys.css \
+              vale-game.mjs vale-land.mjs vale-rules.mjs vale-peers.mjs vale-walk.mjs vale-art.mjs vale.css \
+              vale-look.mjs vale-look.css vale-bonds.mjs vale-plots.mjs vale-social.mjs vale-circuit.mjs; do
+              cmp "realms/$file" "built/try/realms/$file"
+            done
+            node test/party-engine.mjs
+            node test/vale-cloud.mjs
+            node test/store-worker.mjs
+            node ../id/examples/roc-web-wasm/test/portions.mjs
+            (cd ../id && python3 scripts/roc-kit.py build apps/seed-germination-planner --target web)
+            PLAYWRIGHT_CORE="$PWD/node_modules/playwright-core/index.mjs" node ../id/scripts/test_roc_kit_web.mjs --seed-germination ../id/apps/seed-germination-planner/dist/seed-germination-planner.html
+          '
 
       - name: Share the verified browser assets with both publishers
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -12,6 +12,8 @@ export const ALL_CANONICAL_SCOPES = [
   "fleet:pr:write",
   "fleet:pr:merge",
   "fleet:secrets:meta",
+  "fleet:secrets:write",
+  "fleet:oidc:admin",
   "fleet:bridge",
   "fleet:kv",
   "fleet:decisions",

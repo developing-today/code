@@ -46,6 +46,8 @@ export const FLEET_SCOPES = [
   "fleet:pr:write",
   "fleet:pr:merge",
   "fleet:secrets:meta",
+  "fleet:secrets:write",
+  "fleet:oidc:admin",
   "fleet:bridge",
   "fleet:kv",
   "fleet:decisions",
@@ -850,6 +852,80 @@ const FLEET_TOOLS: readonly FleetToolDef[] = [
       type: "object",
       required: ["name"],
       properties: { name: { type: "string", description: "Secret name matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$." } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.secrets.sync",
+    description:
+      "Write or rotate named secrets in the Fleet Secrets Door (write-only; returns written names only, never echoes values).",
+    scope: "fleet:secrets:write",
+    mutating: true,
+    requiresRepo: false,
+    inputSchema: {
+      type: "object",
+      required: ["entries"],
+      properties: {
+        entries: {
+          type: "array",
+          minItems: 1,
+          maxItems: 50,
+          items: {
+            type: "object",
+            required: ["name", "value"],
+            properties: {
+              name: { type: "string" },
+              value: { type: "string" },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.oidc.grants.list",
+    description: "List all static and dynamic GitHub Actions OIDC grants managed by the Fleet Secrets Door.",
+    scope: "fleet:oidc:admin",
+    mutating: false,
+    requiresRepo: false,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "fleet.oidc.grants.upsert",
+    description:
+      "Create or update a dynamic GitHub Actions OIDC grant (supports org wildcards owner/*, repo, workflow, ref, events, mode, secret names, and mapped MCP tools).",
+    scope: "fleet:oidc:admin",
+    mutating: true,
+    requiresRepo: false,
+    inputSchema: {
+      type: "object",
+      required: ["id", "repo", "workflow", "events", "mode", "names"],
+      properties: {
+        id: { type: "string" },
+        repo: { type: "string" },
+        workflow: { type: "string" },
+        ref: { type: "string" },
+        events: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 16 },
+        mode: { type: "string", enum: ["read", "write"] },
+        names: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 64 },
+        tools: { type: "array", items: { type: "string" }, maxItems: 64 },
+        description: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.oidc.grants.delete",
+    description: "Delete a dynamic GitHub Actions OIDC grant by id.",
+    scope: "fleet:oidc:admin",
+    mutating: true,
+    requiresRepo: false,
+    inputSchema: {
+      type: "object",
+      required: ["id"],
+      properties: { id: { type: "string" } },
       additionalProperties: false,
     },
   },
@@ -1686,7 +1762,7 @@ const UNTRUSTED_CALLER_HEADERS = [
   "x-mcp-capabilities",
 ] as const;
 
-const SECRET_META_TOOL_ALLOWLIST = new Set(["fleet.secrets.list", "fleet.secrets.exists"]);
+const SECRET_META_TOOL_ALLOWLIST = new Set(["fleet.secrets.list", "fleet.secrets.exists", "fleet.secrets.sync"]);
 const LABEL_WRITE_TOOL_ALLOWLIST = new Set(["fleet.issue.labels.update"]);
 
 const FORBIDDEN_TOOL_PATTERNS: readonly RegExp[] = [
@@ -3957,6 +4033,111 @@ async function executeTool(
         readOnlyMode: true,
         identity: serviceIdentity(caller),
         data: { name, exists },
+      });
+    }
+
+    case "fleet.secrets.sync": {
+      if (!deps.secretsStore) {
+        throw new FailClosed(
+          503,
+          "secrets_store_not_configured",
+          "this deployment has no secrets store wired; failing closed",
+        );
+      }
+      const rawEntries = args["entries"];
+      if (!Array.isArray(rawEntries) || rawEntries.length === 0 || rawEntries.length > 50) {
+        throw new FailClosed(400, "invalid_args", "args.entries must be an array of 1 to 50 {name, value} entries");
+      }
+      const written: string[] = [];
+      for (const entry of rawEntries) {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+          throw new FailClosed(400, "invalid_args", "each entry must be an object with name and value");
+        }
+        const rec = entry as Record<string, unknown>;
+        const name = checkedSecretName(rec["name"]);
+        if (typeof rec["value"] !== "string" || rec["value"].length === 0) {
+          throw new FailClosed(400, "invalid_args", `entry ${name} requires a non-empty string value`);
+        }
+        await deps.secretsStore.put(name, rec["value"]);
+        written.push(name);
+      }
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "secrets_meta",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: serviceIdentity(caller),
+        data: { written, count: written.length },
+      });
+    }
+
+    case "fleet.oidc.grants.list": {
+      if (!deps.secretsStore) {
+        throw new FailClosed(
+          503,
+          "secrets_store_not_configured",
+          "this deployment has no secrets store wired; failing closed",
+        );
+      }
+      const dynamic = await loadDynamicOidcGrants(deps.secretsStore);
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "secrets_meta",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: true,
+        identity: serviceIdentity(caller),
+        data: { dynamic, count: dynamic.length },
+      });
+    }
+
+    case "fleet.oidc.grants.upsert": {
+      if (!deps.secretsStore) {
+        throw new FailClosed(
+          503,
+          "secrets_store_not_configured",
+          "this deployment has no secrets store wired; failing closed",
+        );
+      }
+      const grant = await upsertDynamicOidcGrant(deps.secretsStore, args);
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "secrets_meta",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: serviceIdentity(caller),
+        data: { grant },
+      });
+    }
+
+    case "fleet.oidc.grants.delete": {
+      if (!deps.secretsStore) {
+        throw new FailClosed(
+          503,
+          "secrets_store_not_configured",
+          "this deployment has no secrets store wired; failing closed",
+        );
+      }
+      const id = requireNonEmptyString(args, "id");
+      const deleted = await deleteDynamicOidcGrant(deps.secretsStore, id);
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "secrets_meta",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: serviceIdentity(caller),
+        data: { id, deleted },
       });
     }
 

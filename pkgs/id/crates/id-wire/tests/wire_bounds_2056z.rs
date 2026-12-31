@@ -1,5 +1,13 @@
 //! Golden vector round-trips, identifier hygiene, MCU payload limits,
 //! and cursor canonicality contract tests for `id-wire` (Refs #27689).
+//!
+//! ABI drift-audit scope (Run 219, 2026-12-31T08:32:16Z):
+//! Pure Rust integration test suite covering `id-wire` golden vectors, identifier
+//! hygiene, MCU payload bounds, and cursor canonicality; defines no `extern "C"`
+//! FFI exports, host shims, or Roc platform bindings. Audited against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`: zero ABI drift observed.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

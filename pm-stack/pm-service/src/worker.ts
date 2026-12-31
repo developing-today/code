@@ -85,6 +85,7 @@ import {
 } from "./collector/events-source.ts";
 
 import { handleMcpxClientAdmin, isMcpxClientAdminPath } from "./mcpx-client-admin.ts";
+import { handleMcpxOidcAdmin, MCPX_OIDC_GRANTS_PATH } from "./mcpx-oidc-admin.ts";
 import { handleMcpxBootstrapMint, MCPX_BOOTSTRAP_MINT_PATH, type McpxBootstrapBinding } from "./mcpx-bootstrap-mint.ts";
 import {
   configuredMcpxRegistryForPrincipal,
@@ -361,7 +362,12 @@ export async function handlePmServiceFetch(
       headers,
     });
   };
-  if (path === MCPX_CLIENT_PAGE || isMcpxClientAdminPath(path) || path === MCPX_BOOTSTRAP_MINT_PATH) {
+  if (
+    path === MCPX_CLIENT_PAGE ||
+    isMcpxClientAdminPath(path) ||
+    path === MCPX_BOOTSTRAP_MINT_PATH ||
+    path === MCPX_OIDC_GRANTS_PATH
+  ) {
     const registry = configuredMcpxRegistryForPrincipal(env, principal);
     if (!registry) {
       return withSessionCookie(
@@ -379,7 +385,9 @@ export async function handlePmServiceFetch(
         ? renderMcpxClientPage(req, principal, registry, PM_MCPX_ORIGIN)
         : path === MCPX_BOOTSTRAP_MINT_PATH
           ? await handleMcpxBootstrapMint(req, principal, registry, PM_MCPX_ORIGIN, env.MCPX)
-          : await handleMcpxClientAdmin(req, principal, registry, PM_MCPX_ORIGIN),
+          : path === MCPX_OIDC_GRANTS_PATH
+            ? await handleMcpxOidcAdmin(req, principal, registry, PM_MCPX_ORIGIN, env)
+            : await handleMcpxClientAdmin(req, principal, registry, PM_MCPX_ORIGIN),
     );
   }
   const uiPage = createAgentCredentialsUiHandler()(req);

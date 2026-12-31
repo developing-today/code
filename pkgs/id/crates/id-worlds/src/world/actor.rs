@@ -27,32 +27,32 @@ pub(crate) const AUDIT_TRACE_TARGET: &str = "id::audit";
 
 /// One structured audit event. `parameters` contains only non-secret action data.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AuditRecord {
+pub struct AuditRecord {
     /// Independent audit-record schema version.
-    pub(crate) schema_version: u8,
+    pub schema_version: u8,
     /// Unix timestamp in milliseconds.
-    pub(crate) timestamp_ms: u64,
+    pub timestamp_ms: u64,
     /// World that processed the action.
-    pub(crate) world_id: String,
+    pub world_id: String,
     /// Public authority or non-secret actor identity.
-    pub(crate) actor: String,
+    pub actor: String,
     /// Stable command or provider-use name.
-    pub(crate) action: String,
+    pub action: String,
     /// Safe, essential parameters for replay or review.
-    pub(crate) parameters: serde_json::Value,
+    pub parameters: serde_json::Value,
     /// `accepted`, `refused`, or a provider-use decision.
-    pub(crate) outcome: String,
+    pub outcome: String,
     /// What the action acted on: the world for administrative commands,
     /// the capability for provider use, the named world (or `hub`) for
     /// session admin frames. Added in schema version 2 (#1063); absent
     /// (empty) in version-1 records.
     #[serde(default)]
-    pub(crate) target: String,
+    pub target: String,
     /// Correlation id tying this record to the frame or command that
     /// produced it; unique and monotonic per process. Added in schema
     /// version 2 (#1063); absent (empty) in version-1 records.
     #[serde(default)]
-    pub(crate) correlation_id: String,
+    pub correlation_id: String,
 }
 
 /// Monotonic sequence behind audit correlation ids, shared by the
