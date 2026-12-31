@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Property-based audit suite for `id_store::migration_record` (Pass 5 Batch 14, 2026-12-31T15:57:59Z).
 //!
 //! Covers:
@@ -93,8 +95,10 @@ proptest! {
         )
         .map_err(|err| TestCaseError::fail(format!("valid MigrationRecord::new failed: {err}")))?;
 
-        prop_assert_eq!(record.original_digest.as_str(), digest_hex(&orig_bytes).as_str());
-        prop_assert_eq!(record.result_digest.as_str(), digest_hex(&res_bytes).as_str());
+        let expected_original_digest = digest_hex(&orig_bytes);
+        let expected_result_digest = digest_hex(&res_bytes);
+        prop_assert_eq!(record.original_digest.as_str(), expected_original_digest.as_str());
+        prop_assert_eq!(record.result_digest.as_str(), expected_result_digest.as_str());
         prop_assert!(record.traces_result(&record.result_digest));
         prop_assert!(!record.traces_result("0000"));
         prop_assert!(record.properties.windows(2).all(|w| w[0].name < w[1].name));

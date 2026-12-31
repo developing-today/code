@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Property-based audit tests for `id_store::graph_gc`.
 //!
 //! Covers fenced two-phase `ReferenceIndex` GC planning/execution and
@@ -10,8 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use id_store::graph_gc::{
     BlobGcBarrierError, BlobGcDeletionOutcome, BlobGcError, BlobGcInventoryEntry, BlobGcPin,
-    BlobGcStorage, BlobObjectId, GcError, MAX_GC_LABEL_BYTES, MAX_PEER_REPLICA_ID_BYTES,
-    PHYSICAL_DELETION_ENABLED, PartitionGcBarrier, PeerReplicaId, PinHoldReason, PlanAction,
+    BlobGcStorage, BlobObjectId, GcError, KeepReason, MAX_GC_LABEL_BYTES,
+    MAX_PEER_REPLICA_ID_BYTES, PHYSICAL_DELETION_ENABLED, PartitionGcBarrier, PeerReplicaId,
+    PinHoldReason, PlanAction,
     ReferenceIndex, RetentionPolicy, execute_blob_gc_sweep, execute_planned_blob_gc_sweep,
     plan_blob_gc_sweep,
 };
@@ -53,9 +56,9 @@ impl BlobGcStorage for MemBlobStore {
             .iter()
             .map(|(blob_id, content_id)| {
                 let payload = payloads.get(content_id);
-                let payload_bytes = payload
-                    .map(|bytes| u64::try_from(bytes.len()).unwrap_or(u64::MAX))
-                    .unwrap_or(0);
+                let payload_bytes = payload.map_or(0, |bytes| {
+                    u64::try_from(bytes.len()).unwrap_or(u64::MAX)
+                });
                 BlobGcInventoryEntry {
                     blob_id: *blob_id,
                     content_id: *content_id,
@@ -119,7 +122,7 @@ impl BlobGcStorage for MemBlobStore {
     }
 }
 
-fn id_from_seed(seed: u8, tag: u8) -> [u8; 32] {
+const fn id_from_seed(seed: u8, tag: u8) -> [u8; 32] {
     let mut bytes = [0u8; 32];
     bytes[0] = tag;
     bytes[31] = seed;
@@ -249,7 +252,7 @@ proptest! {
             let entry = pinned_plan.entries.iter().find(|e| e.object == obj);
             prop_assert!(entry.is_some());
             if let Some(row) = entry {
-                prop_assert_eq!(row.action, PlanAction::Keep(id_store::graph_gc::KeepReason::RetainedByPolicy));
+                prop_assert_eq!(row.action, PlanAction::Keep(KeepReason::RetainedByPolicy));
             }
         }
 
@@ -602,9 +605,11 @@ proptest! {
             let content = id_from_seed(seed, 0xF1);
             store.put(blob, content, Some(vec![seed; 32]));
             if i % 2 == 0 {
-                prop_assert!(barrier.add_live_reference(blob, format!("ref-{i}")).is_ok());
+                let label = format!("ref-{i}");
+                prop_assert!(barrier.add_live_reference(blob, label).is_ok());
             } else {
-                prop_assert!(barrier.add_explicit_pin(blob, format!("pin-{i}")).is_ok());
+                let label = format!("pin-{i}");
+                prop_assert!(barrier.add_explicit_pin(blob, label).is_ok());
             }
         }
 

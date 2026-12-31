@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Property-based audit suite for `id_store::namespace_stack` (Pass 5 Batch 14, 2026-12-31T15:57:59Z).
 //!
 //! Covers:
@@ -12,7 +14,7 @@ use ed25519_dalek::SigningKey;
 use id_core::graph::namespace_binding::{
     BindingComparison, BindingMode, LogicalObjectId, NamespaceBinding, OpenedNamespaceBinding,
 };
-use id_core::id_shape::ContentId;
+use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
 use id_store::name_candidates::{ComparisonProfile, NamePath};
 use id_store::namespace_binding_resolution::BindingUpstream;
@@ -33,7 +35,9 @@ fn allow(seeds: &[u8]) -> BTreeSet<[u8; 32]> {
 }
 
 fn env_id(tag: u8) -> EnvelopeId {
-    EnvelopeId::from_content_id(ContentId::of_bytes(&[tag]))
+    let content_id = ContentId::of_bytes(HashProfile::RawBlake3_256, &[tag])
+        .expect("raw-blake3-256 digest of any bytes succeeds");
+    EnvelopeId::from_content_id(content_id)
 }
 
 fn sign_binding(
@@ -112,16 +116,20 @@ proptest! {
         // Different target or version under same key returns ConflictingPin
         let conflict_target =
             PinnedBuildEntry::new(path_exact.clone(), LogicalObjectId::new([t2; 32]), env_id(v1));
-        prop_assert!(matches!(
-            manifest.insert(conflict_target),
+        let conflict_target_res = manifest.insert(conflict_target);
+        let is_conflicting_pin = matches!(
+            conflict_target_res,
             Err(NamespaceStackError::ConflictingPin { .. })
-        ));
+        );
+        prop_assert!(is_conflicting_pin);
         let conflict_ver =
             PinnedBuildEntry::new(path_exact, LogicalObjectId::new([t1; 32]), env_id(v2));
-        prop_assert!(matches!(
-            manifest.insert(conflict_ver),
+        let conflict_ver_res = manifest.insert(conflict_ver);
+        let is_conflicting_pin = matches!(
+            conflict_ver_res,
             Err(NamespaceStackError::ConflictingPin { .. })
-        ));
+        );
+        prop_assert!(is_conflicting_pin);
 
         // Querying or inserting under mismatched ComparisonProfile returns ProfileMismatch
         prop_assert_eq!(
@@ -329,12 +337,15 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("inspect_channel_updates failed: {err}")))?;
         prop_assert_eq!(reports.len(), 1);
         match mode {
-            0 => prop_assert_eq!(reports[0].channel_update, ChannelUpdateStatus::NoChannelBinding),
-            1 => prop_assert_eq!(reports[0].channel_update, ChannelUpdateStatus::UpToDate),
-            _ => prop_assert!(matches!(
-                reports[0].channel_update,
-                ChannelUpdateStatus::UpdateAvailable(_)
-            )),
+            0 => prop_assert_eq!(&reports[0].channel_update, ChannelUpdateStatus::NoChannelBinding),
+            1 => prop_assert_eq!(&reports[0].channel_update, ChannelUpdateStatus::UpToDate),
+            _ => {
+                let is_update_available = matches!(
+                    reports[0].channel_update,
+                    ChannelUpdateStatus::UpdateAvailable(_)
+                );
+                prop_assert!(is_update_available);
+            }
         }
 
         // Verify distinct, stable labels across all StackTier and StackSource variants

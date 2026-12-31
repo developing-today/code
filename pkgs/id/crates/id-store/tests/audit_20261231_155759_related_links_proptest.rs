@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Property-based audit suite for `id_store::related_links` (Pass 5 Batch 14, 2026-12-31T15:57:59Z).
 //!
 //! Covers:
@@ -9,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use id_core::canonical_cbor::Value;
-use id_core::id_shape::ContentId;
+use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::EnvelopeId;
 use id_store::related_links::{
     LINKS_VIEW_KEY, LinkError, LinkTarget, MAX_PATH_REF_BYTES, PathComparison, PathRef,
@@ -28,12 +30,17 @@ fn arb_valid_path_ref() -> impl Strategy<Value = PathRef> {
     })
 }
 
+fn content_id(bytes: &[u8]) -> ContentId {
+    ContentId::of_bytes(HashProfile::RawBlake3_256, bytes)
+        .expect("raw-blake3-256 digest of any bytes succeeds")
+}
+
 fn arb_link_target() -> impl Strategy<Value = LinkTarget> {
     prop_oneof![
         prop::collection::vec(any::<u8>(), 1..16)
-            .prop_map(|bytes| LinkTarget::ContentRef(ContentId::of_bytes(&bytes))),
+            .prop_map(|bytes| LinkTarget::ContentRef(content_id(&bytes))),
         prop::collection::vec(any::<u8>(), 1..16).prop_map(|bytes| {
-            LinkTarget::SnapshotRef(EnvelopeId::from_content_id(ContentId::of_bytes(&bytes)))
+            LinkTarget::SnapshotRef(EnvelopeId::from_content_id(content_id(&bytes)))
         }),
         arb_valid_path_ref().prop_map(LinkTarget::PathRef),
     ]
@@ -69,7 +76,8 @@ proptest! {
         // Leading slash rejected
         let leading = format!("/{raw}");
         let err_lead = PathRef::new(&leading);
-        prop_assert!(matches!(err_lead, Err(LinkError::InvalidPathRef { .. })));
+        let is_invalid_path_ref = matches!(err_lead, Err(LinkError::InvalidPathRef { .. }));
+        prop_assert!(is_invalid_path_ref);
         if let Err(err) = err_lead {
             prop_assert_eq!(err.class(), "invalid_path_ref");
         }
@@ -77,13 +85,15 @@ proptest! {
         // Empty segment, `.`, and `..` rejected
         for bad in ["", "a//b", "a/", "./a", "a/./b", "../a", "a/../b"] {
             let res = PathRef::new(bad);
-            prop_assert!(matches!(res, Err(LinkError::InvalidPathRef { .. })));
+            let is_invalid_path_ref = matches!(res, Err(LinkError::InvalidPathRef { .. }));
+            prop_assert!(is_invalid_path_ref);
         }
 
         // Oversize path rejected with resource_limit
         let oversize = "a".repeat(MAX_PATH_REF_BYTES + extra_bytes);
         let err_over = PathRef::new(&oversize);
-        prop_assert!(matches!(err_over, Err(LinkError::ResourceLimit { .. })));
+        let is_resource_limit = matches!(err_over, Err(LinkError::ResourceLimit { .. }));
+        prop_assert!(is_resource_limit);
         if let Err(err) = err_over {
             prop_assert_eq!(err.class(), "resource_limit");
         }
@@ -112,7 +122,7 @@ proptest! {
         let target_val = link.target.to_value();
         let target_back = LinkTarget::from_value(&target_val)
             .map_err(|err| TestCaseError::fail(format!("LinkTarget::from_value failed: {err}")))?;
-        prop_assert_eq!(target_back, link.target);
+        prop_assert_eq!(&target_back, &link.target);
 
         let bytes_a = link
             .target
@@ -135,7 +145,7 @@ proptest! {
             Value::Text(bad_kind.clone()),
         )]);
         let err = LinkTarget::from_value(&bad_target);
-        prop_assert_eq!(err, Err(LinkError::UnsupportedTargetKind { kind: bad_kind }));
+        prop_assert_eq!(&err, Err(LinkError::UnsupportedTargetKind { kind: bad_kind }));
         if let Err(e) = err {
             prop_assert_eq!(e.class(), "unsupported_target_kind");
         }
