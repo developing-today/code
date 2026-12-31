@@ -30,4 +30,5 @@ None. All 8 checked claims in `id-import-atproto` hold against `HEAD` at `a767c4
 
 - [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
 - [`roc-world/ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md)
-- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
+- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 GitHub Actions schedules L732–L841 audited at `9844a8a7c7f3`: 95/96 scheduled workflows match with 0 cron mismatches; [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) with cron `17 7 * * *` remains unregistered while the registry is locked)
+- Scheduled drift/docs verification workflows: [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC) and [`.github/workflows/code-book-docs.yml`](../../../.github/workflows/code-book-docs.yml) (`17 7 * * *` UTC)
