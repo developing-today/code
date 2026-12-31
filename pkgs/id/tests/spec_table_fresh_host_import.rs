@@ -103,7 +103,11 @@ fn fresh_host_import_refusal_table() {
     let Ok(no_manifest) = IdBundleV1::pack(
         "b-no-manifest",
         "author",
-        vec![("other.txt".to_owned(), "text/plain".to_owned(), b"hi".to_vec())],
+        vec![(
+            "other.txt".to_owned(),
+            "text/plain".to_owned(),
+            b"hi".to_vec(),
+        )],
     ) else {
         panic!("pack");
     };
@@ -199,7 +203,10 @@ fn fresh_host_import_refusal_table() {
         required_capabilities: set_of(&["storage", "zebra", "alpha"]),
         ..PortableManifest::default()
     };
-    let cap_bundle = pack_bundle(&cap_manifest, vec![(chain_entry_name(0), link0_bytes.clone())]);
+    let cap_bundle = pack_bundle(
+        &cap_manifest,
+        vec![(chain_entry_name(0), link0_bytes.clone())],
+    );
     assert_eq!(
         plan_fresh_host_import(&cap_bundle, &host_full),
         Err(FreshImportRefusal::MissingCapabilities {

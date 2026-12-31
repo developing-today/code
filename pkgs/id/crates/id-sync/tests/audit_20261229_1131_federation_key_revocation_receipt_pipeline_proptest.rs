@@ -41,7 +41,12 @@ const POLICY: [u8; 32] = [0xAA; 32];
 const AUTHZ: [u8; 32] = [0xBB; 32];
 const RETENTION_POLICY: [u8; 32] = [0xCC; 32];
 
-fn make_ctx(receipt_seed: u8, recipient_key: [u8; 32], valid_from: u64, valid_until: u64) -> ReceiptContext {
+fn make_ctx(
+    receipt_seed: u8,
+    recipient_key: [u8; 32],
+    valid_from: u64,
+    valid_until: u64,
+) -> ReceiptContext {
     ReceiptContext {
         receipt_id: [receipt_seed; 32],
         recipient_key,

@@ -55,15 +55,15 @@ fn arb_thin_message() -> impl Strategy<Value = ThinMessage> {
         prop::collection::vec(arb_id(), 0..=4),
         prop::collection::vec(any::<u8>(), 0..=24),
     )
-        .prop_map(
-            |(room_id, epoch, head_seq, presence, resume_token)| ThinMessage::SnapshotJoin {
+        .prop_map(|(room_id, epoch, head_seq, presence, resume_token)| {
+            ThinMessage::SnapshotJoin {
                 room_id,
                 epoch,
                 head_seq,
                 presence,
                 resume_token,
-            },
-        );
+            }
+        });
 
     let delta = (
         arb_id(),
@@ -73,16 +73,16 @@ fn arb_thin_message() -> impl Strategy<Value = ThinMessage> {
         prop::collection::vec(arb_id(), 0..=3),
         0_u8..=2_u8,
     )
-        .prop_map(
-            |(room_id, epoch, seq, joined, left, sync_state)| ThinMessage::PresenceDelta {
+        .prop_map(|(room_id, epoch, seq, joined, left, sync_state)| {
+            ThinMessage::PresenceDelta {
                 room_id,
                 epoch,
                 seq,
                 joined,
                 left,
                 sync_state,
-            },
-        );
+            }
+        });
 
     let head = (arb_id(), any::<u64>(), any::<u64>(), 0_u8..=2_u8).prop_map(
         |(room_id, epoch, head_seq, sync_state)| ThinMessage::JournalHead {

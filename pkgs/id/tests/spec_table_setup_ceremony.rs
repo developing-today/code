@@ -124,7 +124,9 @@ fn ceremony_happy_path_stage_table_and_already_created() {
         })
     );
     assert_eq!(
-        ceremony.prove_transcription("AAAA-AAAA-AAAA-AAAA-AAAA").err(),
+        ceremony
+            .prove_transcription("AAAA-AAAA-AAAA-AAAA-AAAA")
+            .err(),
         Some(CeremonyError::OutOfOrder {
             step: "prove_transcription",
             stage: CeremonyStage::KeyHeld,

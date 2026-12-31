@@ -9,7 +9,10 @@ use id_sync::receive_budget::{ReceiveBudget, ReceiveHeadroomMetrics, ReceivePaus
 use proptest::prelude::*;
 
 fn pause_strategy() -> impl Strategy<Value = ReceivePause> {
-    prop_oneof![Just(ReceivePause::ObjectLimit), Just(ReceivePause::ByteLimit)]
+    prop_oneof![
+        Just(ReceivePause::ObjectLimit),
+        Just(ReceivePause::ByteLimit)
+    ]
 }
 
 fn freshness_refusal_strategy() -> impl Strategy<Value = FreshnessRefusal> {

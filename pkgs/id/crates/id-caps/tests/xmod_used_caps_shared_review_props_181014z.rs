@@ -31,9 +31,7 @@ use id_caps::work_surfaces::{
     BoardDefinition, ConflictModel, DocumentDefinition, ItemDraft, SurfaceActor, SurfaceId,
     WorkSurfaces,
 };
-use id_caps::world_caps::{
-    PROVIDER_REGISTRY, PurityLevel, UNKNOWN_CAP_USAGE_KEY, WANTS_VERSION,
-};
+use id_caps::world_caps::{PROVIDER_REGISTRY, PurityLevel, UNKNOWN_CAP_USAGE_KEY, WANTS_VERSION};
 use proptest::prelude::*;
 
 const WORLD: &str = "studio";
@@ -89,7 +87,11 @@ fn setup_world() -> Option<(RoleRegistry, WorkSurfaces)> {
         (3_u8, "archivist-editor"),
         (5_u8, "observer"),
     ] {
-        if registry.grant(role, agent_id(byte), OWNER, T0).decision.is_err() {
+        if registry
+            .grant(role, agent_id(byte), OWNER, T0)
+            .decision
+            .is_err()
+        {
             return None;
         }
     }

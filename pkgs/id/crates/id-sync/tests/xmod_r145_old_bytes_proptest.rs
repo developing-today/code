@@ -13,14 +13,8 @@ fn build_signed_artifact_bytes(
     title: &str,
 ) -> Option<Vec<u8>> {
     let key = SigningKey::from_bytes(&seed);
-    let artifact = SignedArtifact::sign(
-        &key,
-        seq,
-        "",
-        kind,
-        serde_json::json!({ "title": title }),
-    )
-    .ok()?;
+    let artifact =
+        SignedArtifact::sign(&key, seq, "", kind, serde_json::json!({ "title": title })).ok()?;
     serde_json::to_vec(&artifact).ok()
 }
 

@@ -70,10 +70,13 @@ loads `suite.json` as an external manifest and checks the declared cases in
 an incompatible contract pin, and broken frame continuity must each fail.
 The golden manifest passes. These checks cover the checker; they do not turn
 the independent behavior references above into observed runtime results.
+
+Current checked-in `suite.json` pin (`id-shell-conformance-suite`, `version = 1`): `contract.version = 1`, `contract.revision = 30`, covering 3 shells (`external-example-join-read-act`, `external-example-reconnect`, and `external-example-stale-state-and-handoff`).
+
 ## Fleet Schedule & CI References
 
-- [Fleet Schedule Registry](../../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
-- [ID CI Check Workflow](../../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [Fleet Schedule Registry](../../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`95` scheduled workflows across `188` workflow files on `main`).
+- [ID CI Check Workflow](../../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks (daily cron `41 8 * * *` / `08:41 UTC` plus `workflow_dispatch`, job timeouts `5`–`60` min).
 - [Patch Series Exchange Contract](../../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
 
 ## Plaza, Web Wasm, and Stdio ABI Cross-References

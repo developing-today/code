@@ -73,7 +73,16 @@ fn arb_policy() -> impl Strategy<Value = PeerPolicy> {
         any::<Option<u64>>(),
     )
         .prop_map(
-            |(peer_id, class, operations, relay_granted, scope, policy_version, valid_from, expires_at)| {
+            |(
+                peer_id,
+                class,
+                operations,
+                relay_granted,
+                scope,
+                policy_version,
+                valid_from,
+                expires_at,
+            )| {
                 PeerPolicy {
                     peer_id,
                     class,

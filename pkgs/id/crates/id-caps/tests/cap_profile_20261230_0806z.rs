@@ -19,8 +19,8 @@ fn two_registered_caps() -> (&'static str, &'static str) {
 }
 
 #[test]
-fn cap_name_parse_enforces_registry_membership_and_rejects_test_probe() -> Result<(), CapProfileError>
-{
+fn cap_name_parse_enforces_registry_membership_and_rejects_test_probe()
+-> Result<(), CapProfileError> {
     assert_eq!(
         CapName::parse("RegistryProbe"),
         Err(CapProfileError::TestOnlyCapability)
@@ -81,7 +81,10 @@ fn typed_cap_profile_roundtrips_doc_and_computes_typed_diffs() -> Result<(), Cap
 
     let required_only: BTreeSet<CapName> = [cap_a].into_iter().collect();
     assert_eq!(expanded.required_names(), required_only);
-    assert_eq!(expanded.required_names_not_in(&base_profile), BTreeSet::new());
+    assert_eq!(
+        expanded.required_names_not_in(&base_profile),
+        BTreeSet::new()
+    );
 
     if cap_a != cap_b {
         let added = expanded.names_not_in(&base_profile);

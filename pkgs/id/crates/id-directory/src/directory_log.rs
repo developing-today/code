@@ -240,9 +240,8 @@ pub fn load(text: &str) -> Loaded {
             continue;
         }
         let number = index + 1;
-        match id_core::json_unique::from_slice_without_duplicate_keys::<LogRecord>(
-            line.as_bytes(),
-        ) {
+        match id_core::json_unique::from_slice_without_duplicate_keys::<LogRecord>(line.as_bytes())
+        {
             Ok(record) => {
                 if let Err(error) = loaded.log.insert(record) {
                     loaded.skipped.push(Skipped {

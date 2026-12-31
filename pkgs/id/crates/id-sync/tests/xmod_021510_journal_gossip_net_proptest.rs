@@ -15,8 +15,8 @@ use id_core::graph::journal_reconcile::WriterKeyFence;
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::EnvelopeId;
 use id_sync::journal_gossip_net::{
-    ExchangeTally, GossipState, JOURNAL_GOSSIP_ALPN, JournalGossipProtocol,
-    MAX_MESSAGES_PER_TURN, MAX_TURNS, answer_exchange, open_exchange,
+    ExchangeTally, GossipState, JOURNAL_GOSSIP_ALPN, JournalGossipProtocol, MAX_MESSAGES_PER_TURN,
+    MAX_TURNS, answer_exchange, open_exchange,
 };
 use proptest::prelude::*;
 

@@ -83,7 +83,11 @@ fn dispatch_selector_root_ipv6_apps_search_doc_and_custom_driver() {
     // Built-in /doc/1 is dot-stuffed plain text.
     let doc1 = reg.dispatch_selector("/doc/1", "localhost", 7070);
     let doc1_plain = unstuff_gopher_text(&doc1);
-    assert!(doc1_plain.as_deref().is_some_and(|s| s.contains(".leading-dot")));
+    assert!(
+        doc1_plain
+            .as_deref()
+            .is_some_and(|s| s.contains(".leading-dot"))
+    );
 
     // Type-7 search filters registered apps case-insensitively.
     let search_hit = reg.dispatch_selector("/search\tARC", "localhost", 7070);

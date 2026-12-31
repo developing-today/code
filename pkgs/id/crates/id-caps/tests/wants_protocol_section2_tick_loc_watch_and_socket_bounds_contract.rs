@@ -10,9 +10,8 @@
 
 use id_caps::http_request::{
     HTTP_REQUEST_CAP, MAX_HOST_HEADER_BINDINGS, MAX_HTTP_REQUEST_BODY_BYTES,
-    MAX_HTTP_REQUEST_HEADERS, MAX_HTTP_REQUEST_HEADER_VALUE_BYTES,
-    MAX_HTTP_REQUEST_RESPONSE_BYTES, MAX_HTTP_RESPONSE_HEADERS,
-    MAX_HTTP_RESPONSE_HEADER_VALUE_BYTES, MAX_SECRET_NAME_BYTES,
+    MAX_HTTP_REQUEST_HEADER_VALUE_BYTES, MAX_HTTP_REQUEST_HEADERS, MAX_HTTP_REQUEST_RESPONSE_BYTES,
+    MAX_HTTP_RESPONSE_HEADER_VALUE_BYTES, MAX_HTTP_RESPONSE_HEADERS, MAX_SECRET_NAME_BYTES,
 };
 use id_caps::world_caps::{
     CLIENT_PROVIDER_NAMESPACE, MAX_ARGS_BYTES, MAX_HTTP_FETCH_RESPONSE_BYTES, MAX_LOC_WATCHES,
@@ -23,17 +22,20 @@ use id_caps::ws_connect::{
     DEFAULT_WS_CLIENT_MESSAGE_BYTES, DEFAULT_WS_IDLE_TIMEOUT_MS, MAX_NET_READ_CHUNK_BYTES,
     MAX_NET_SEND_BYTES, MAX_OUTBOUND_SOCKETS_PER_WORLD, MAX_WS_CLIENT_MESSAGE_BYTES,
     MAX_WS_CONNECT_PROTOCOLS, MAX_WS_IDLE_TIMEOUT_MS, MAX_WS_PROTOCOL_BYTES,
-    MIN_WS_IDLE_TIMEOUT_MS, NET_CLOSE_CAP, NET_SEND_CAP, WS_CLOSE_CAP, WS_CONNECT_CAP,
-    WS_SEND_CAP,
+    MIN_WS_IDLE_TIMEOUT_MS, NET_CLOSE_CAP, NET_SEND_CAP, WS_CLOSE_CAP, WS_CONNECT_CAP, WS_SEND_CAP,
 };
 
 #[test]
 fn section2_tick_interval_limit_is_enforced_at_parse_time() {
     assert_eq!(MAX_TICK_INTERVALS, 4);
 
-    let at_cap = r#"{"subscribe":["time.tick:1000","time.tick:2000","time.tick:3000","time.tick:4000"]}"#;
+    let at_cap =
+        r#"{"subscribe":["time.tick:1000","time.tick:2000","time.tick:3000","time.tick:4000"]}"#;
     let parsed = parse_wants(at_cap);
-    assert!(parsed.is_ok(), "exactly MAX_TICK_INTERVALS ticks must parse");
+    assert!(
+        parsed.is_ok(),
+        "exactly MAX_TICK_INTERVALS ticks must parse"
+    );
     if let Ok(wants) = parsed {
         assert_eq!(wants.subscribe.len(), MAX_TICK_INTERVALS);
         assert!(wants.subscribe.contains(&Subscription::Tick(1000)));
@@ -81,7 +83,8 @@ fn section2_loc_watch_count_and_interval_floor_are_enforced() {
         Subscription::Unknown(String::from("loc.watch:4999"))
     );
 
-    let at_cap = r#"{"subscribe":["loc.watch","loc.watch:6000","loc.watch:7000","loc.watch:8000"]}"#;
+    let at_cap =
+        r#"{"subscribe":["loc.watch","loc.watch:6000","loc.watch:7000","loc.watch:8000"]}"#;
     let parsed = parse_wants(at_cap);
     assert!(parsed.is_ok(), "exactly MAX_LOC_WATCHES entries must parse");
     if let Ok(wants) = parsed {
@@ -108,7 +111,10 @@ fn section2_protocol_strings_and_socket_http_ordering_invariants_hold() {
     assert_eq!(NET_CLOSE_CAP, "net.close");
 
     assert_eq!(MAX_HTTP_REQUEST_BODY_BYTES, MAX_ARGS_BYTES / 2);
-    assert_eq!(MAX_HTTP_REQUEST_RESPONSE_BYTES, MAX_HTTP_FETCH_RESPONSE_BYTES);
+    assert_eq!(
+        MAX_HTTP_REQUEST_RESPONSE_BYTES,
+        MAX_HTTP_FETCH_RESPONSE_BYTES
+    );
     assert_eq!(MAX_HOST_HEADER_BINDINGS, 64);
     assert_eq!(MAX_SECRET_NAME_BYTES, 64);
     assert_eq!(MAX_WS_CONNECT_PROTOCOLS, 8);

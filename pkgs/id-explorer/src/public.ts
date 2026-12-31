@@ -42,6 +42,8 @@ import { hasOverride, withTarget } from "../community/target.mjs";
 import { androidPresenters, validClientId } from "./google.mjs";
 import { accountSignInAllowed } from "./account-login-policy.mjs";
 import { PublisherAccounts } from "./identity.mjs";
+import { mailPanelScript } from "./mail/panel.mjs";
+import { catalogNotifications, notificationPath, routeNotifications } from "./mail/notifications.mjs";
 import { catalogMail, mailReceiptPath } from "./mail/catalog.mjs";
 import { primaryMaintenance, primaryMaintenancePath, scheduledPrimary } from "./namespace-maintenance.mjs";
 import { internalPrimary, operatorClaim } from "./namespace-registry.mjs";
@@ -214,6 +216,8 @@ interface QueueLike<T = unknown> {
 
 interface Env {
   MAIL_RECEIPT_TOKEN?: string;
+  MAIL_PM_READER_TOKEN?: string;
+  MAIL_NOTIFICATION_GRANTS?: string;
   PRIMARY_NAMESPACE_MIGRATION?: string;
   SUPER_WORLD?: DurableObjectNamespace;
   STORE: DurableObjectNamespace;
@@ -700,6 +704,10 @@ export class PublicLaunchpad {
   }
   async fetch(request: Request) {
     const { pathname: path, origin } = new URL(request.url);
+    if (path === notificationPath)
+      return catalogNotifications(request, this.env, this.state, this.accounts, (actor: string) =>
+        this.admitGraph("mail-notifications:" + actor, 60),
+      );
     if (path === mailReceiptPath) return this.receiveMailReceipt(request);
     if (path === primaryMaintenancePath) return this.maintainPrimaries(request);
     if (path === internalPrimary) return operatorClaim(request, this.env, this.accounts.namespaces);
@@ -1034,6 +1042,8 @@ export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
     const reqStart = performance.now();
     const url = new URL(request.url);
+    if (url.pathname === "/private/mail-panel.js" && request.method === "GET") return mailPanelScript();
+    if (url.pathname === notificationPath) return routeNotifications(request, env);
     if (url.pathname === mailReceiptPath || url.pathname === internalPrimary || url.pathname === primaryMaintenancePath)
       return new Response(null, { status: 404 });
     let catalogMs: number | undefined;

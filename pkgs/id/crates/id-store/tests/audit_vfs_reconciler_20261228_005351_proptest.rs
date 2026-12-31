@@ -30,7 +30,12 @@ fn build_snapshot_chain(count: usize, seed_ts: u64) -> Vec<FoldRecord> {
     let mut producer = Producer::new();
     let mut out = Vec::with_capacity(count);
     for idx in 0..count {
-        let entry = located(idx, idx % 3, seed_ts.saturating_add(idx as u64), idx % 2 == 0);
+        let entry = located(
+            idx,
+            idx % 3,
+            seed_ts.saturating_add(idx as u64),
+            idx % 2 == 0,
+        );
         out.push(producer.snapshot(std::slice::from_ref(&entry)));
     }
     out

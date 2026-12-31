@@ -21,7 +21,10 @@ fn build_decl(quota: u64) -> Result<CuratorDeclaration, Box<dyn Error>> {
 
 #[test]
 fn declaration_parses_valid_tables_and_rejects_invalid_configs() -> Result<(), Box<dyn Error>> {
-    assert_eq!(CuratorDeclaration::from_app_toml("[app]\nid = \"plain\"\n")?, None);
+    assert_eq!(
+        CuratorDeclaration::from_app_toml("[app]\nid = \"plain\"\n")?,
+        None
+    );
 
     let full = build_decl(10)?;
     assert_eq!(full.rights, CreationRights::ALL);
@@ -36,9 +39,8 @@ fn declaration_parses_valid_tables_and_rejects_invalid_configs() -> Result<(), B
     assert!(!full.admits(&wider_cap));
 
     // Page-only declaration grants OBJECTS right only.
-    let page_only_toml = format!(
-        "[curator]\nnamespace = \"gemini/pages\"\nkinds = [\"{PAGE_KIND}\"]\nquota = 3\n"
-    );
+    let page_only_toml =
+        format!("[curator]\nnamespace = \"gemini/pages\"\nkinds = [\"{PAGE_KIND}\"]\nquota = 3\n");
     let Some(page_only) = CuratorDeclaration::from_app_toml(&page_only_toml)? else {
         return Err("expected page-only declaration".into());
     };
@@ -94,8 +96,8 @@ fn outline_ignores_preformatted_blocks_strips_controls_and_caps_title_len() {
 }
 
 #[test]
-fn file_capture_validates_inputs_and_reports_visible_quota_exhaustion()
--> Result<(), Box<dyn Error>> {
+fn file_capture_validates_inputs_and_reports_visible_quota_exhaustion() -> Result<(), Box<dyn Error>>
+{
     let decl = build_decl(2)?;
     let cap = CreationCap::issue(decl.grant(5_000, 7))?;
     let mut ledger = CreationLedger::default();
@@ -117,7 +119,13 @@ fn file_capture_validates_inputs_and_reports_visible_quota_exhaustion()
 
     // Invalid UTF-8 rejected before drawing quota.
     assert_eq!(
-        file_capture(&mut ledger, &cap, "gemini://example.org/bin", &[0xFF, 0xFE], 1_000),
+        file_capture(
+            &mut ledger,
+            &cap,
+            "gemini://example.org/bin",
+            &[0xFF, 0xFE],
+            1_000
+        ),
         Err(CurationError::NotUtf8)
     );
 

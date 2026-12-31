@@ -6,8 +6,8 @@ use std::error::Error;
 
 use id_pg::{
     CollectionAllowlist, ColumnDecl, CountPref, Direction, Feature, FilterExpr, FilterLeaf,
-    FilterOp, Method, OrderKey, Pagination, Query, Refusal, RefusalCode, Target, Translator,
-    Value, effective_ordering,
+    FilterOp, Method, OrderKey, Pagination, Query, Refusal, RefusalCode, Target, Translator, Value,
+    effective_ordering,
 };
 
 fn telemetry_collection(max_limit: Option<u32>) -> CollectionAllowlist {

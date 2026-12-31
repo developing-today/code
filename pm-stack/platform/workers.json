@@ -105,7 +105,7 @@
       "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
       "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "e8735d9c970a97dd7881b2816e3869555513c53c"
+      "lastDeployedCommit": "17ea85e6efd18917e8fd4b2722a35bf57fc49420"
     },
     {
       "name": "github-ci",
@@ -170,7 +170,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "e8735d9c970a97dd7881b2816e3869555513c53c"
+      "lastDeployedCommit": "3ef479206935cc88e0bfedec2f1d60eba45e7adf"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -351,7 +351,7 @@
       "deploy": "actions",
       "workflow": "id-nav-auto-release.yml",
       "address": "https://id-nav.developing-today.workers.dev",
-      "next": "Main pushes under pkgs/id/nav-worker/ run typecheck/tests, upload the merge SHA with the ID_NAV_SERVICE_TOKEN fetched from the Fleet Secrets Door, verify the secret and SNAPSHOTS bindings at 0%, promote only after /version matches, and record the deployed commit. The first deploy is the workflow's confirmed bootstrap operation; manual deploy/rollback is through id-nav-auto-release.yml with explicit confirmation.",
+      "next": "Main pushes under pkgs/id/nav-worker/ run typecheck/tests, upload the merge SHA with ID_NAV_SERVICE_TOKEN from Fleet Secrets Door, verify secret and SNAPSHOTS bindings at 0%, promote after /version matches, and record the deployed commit. First deploy bootstraps via workflow; manual deploy/rollback uses id-nav-auto-release.yml with explicit confirmation.",
       "lastDeployedCommit": "0b9c48cdbf909676279867a8206eb13061c8c15d"
     },
     {

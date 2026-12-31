@@ -116,3 +116,12 @@ Recurring CI verification covering the `traffic-jam` Roc Plaza puzzle app (`pkgs
 
 - [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
 - [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
+
+## Manifest Drift Audit
+
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (1,065 lines), platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`), build scripts (`program/build.sh`, `web/build.sh`, `stdio/build.sh`), and [`test-web.mjs`](test-web.mjs) at base commit `c2e4bce883b8` confirms **zero manifest/source drift**:
+
+- **Identity & routing:** `id = "traffic-jam"`, `name = "Traffic Jam"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/traffic-jam"`.
+- **Platforms & bundle:** `supported` matches all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/traffic-jam-web.wasm"` matches `web/build.sh`.
+- **Purity, capabilities & source anchors:** `purity = "pure"` and `permissions = []` match `wants = |_model| "{}"` (`game/Game.roc:710-711`), with `Game.program` (`59-69`), `Game.stdio_program` (`70-75`), `layout` (`707-708`), `records` (`724-755`, emitting `"app_id": "traffic-jam"`), `snapshot` (`777`), `restore` (`805`), and `40` inline `expect` checks (`876-1061`).
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app traffic-jam` alongside the `roc check`, `roc test`, and `node pkgs/id/apps/traffic-jam/test-web.mjs` commands above.

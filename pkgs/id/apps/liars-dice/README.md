@@ -64,6 +64,7 @@ bash apps/liars-dice/stdio/build.sh
 # From the repository root:
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app liars-dice
 ```
+
 ## Host ABI & Platform Contracts
 
 This app targets three Roc platform bindings with zero runtime ABI drift against [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`, `default_surface = "semantic"`, `line_mode = true`):

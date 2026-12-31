@@ -127,6 +127,7 @@ and governed for producer patch exchanges by
 [`doc/living/patch-series-exchange.md`](../../../doc/living/patch-series-exchange.md)).
 To keep nightly runner costs bounded, the `firmware-host` job is gated to
 `github.event_name == 'workflow_dispatch'`.
+
 ## Host ABI & Platform Contract
 
 `id-firmware` shares the `id-caps` manifest and wire-bound contracts with `pkgs/id` hosts that execute Roc guests against three living host ABI contracts:

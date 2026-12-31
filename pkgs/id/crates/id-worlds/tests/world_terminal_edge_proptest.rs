@@ -7,8 +7,7 @@
 
 use id_worlds::world_terminal::{
     DisplayMode, MAX_GRAPHICS_PIXELS, MAX_SIXEL_COLORS, PresentationTier, PresenterCounters,
-    ProbeOutcome, TerminalProfile, TextDelta, TierPresenter,
-    encode_kitty_graphics, encode_sixel,
+    ProbeOutcome, TerminalProfile, TextDelta, TierPresenter, encode_kitty_graphics, encode_sixel,
 };
 use proptest::prelude::*;
 

@@ -120,7 +120,14 @@ fn offline_replay_digest_determinism_and_serde_deny_unknown_fields() {
     );
 
     // Mutating any resolved field must change the digest.
-    let doc_c = build_doc("cfg-digest", 8, 2048, "metadata", "hot", r#"["id/2", "id/3"]"#);
+    let doc_c = build_doc(
+        "cfg-digest",
+        8,
+        2048,
+        "metadata",
+        "hot",
+        r#"["id/2", "id/3"]"#,
+    );
     let digest_c = resolved_digest(&doc_c.resolve().expect("resolve doc_c")).expect("digest_c");
     assert_ne!(digest_a, digest_c);
 
@@ -489,7 +496,9 @@ fn offline_replay_rollback_partitions_effects_and_preserves_compensation_order()
     let e_irrev_2 = sample_effect("r2-irrev-2", false, Some("drain-queue-2"));
 
     for eff in [&e_rev_a, &e_irrev_1, &e_irrev_none, &e_rev_b, &e_irrev_2] {
-        rollout.record_effect(eff.clone()).expect("record rev 2 effect");
+        rollout
+            .record_effect(eff.clone())
+            .expect("record rev 2 effect");
     }
     assert_eq!(rollout.active_effect_count(), 5);
 
@@ -568,7 +577,10 @@ fn offline_replay_identical_operation_traces_produce_bit_identical_outcomes() {
         let mut machine = Rollout::new();
 
         machine
-            .stage(&build_doc("cfg-trace", 1, 1024, "metadata", "cold", r#"["id/2"]"#), &set)
+            .stage(
+                &build_doc("cfg-trace", 1, 1024, "metadata", "cold", r#"["id/2"]"#),
+                &set,
+            )
             .expect("stage 1");
         machine.commit().expect("commit 1");
         machine
@@ -576,7 +588,10 @@ fn offline_replay_identical_operation_traces_produce_bit_identical_outcomes() {
             .expect("t1-a");
 
         machine
-            .stage(&build_doc("cfg-trace", 2, 2048, "full", "warm", r#"["id/2"]"#), &set)
+            .stage(
+                &build_doc("cfg-trace", 2, 2048, "full", "warm", r#"["id/2"]"#),
+                &set,
+            )
             .expect("stage 2");
         machine.commit().expect("commit 2");
         machine
@@ -585,11 +600,17 @@ fn offline_replay_identical_operation_traces_produce_bit_identical_outcomes() {
 
         // Stage rev 3, abort, then commit rev 3.
         machine
-            .stage(&build_doc("cfg-trace", 3, 4096, "full", "hot", r#"["id/2"]"#), &set)
+            .stage(
+                &build_doc("cfg-trace", 3, 4096, "full", "hot", r#"["id/2"]"#),
+                &set,
+            )
             .expect("stage 3a");
         let _aborted = machine.abort_staged();
         machine
-            .stage(&build_doc("cfg-trace", 3, 4096, "full", "hot", r#"["id/2"]"#), &set)
+            .stage(
+                &build_doc("cfg-trace", 3, 4096, "full", "hot", r#"["id/2"]"#),
+                &set,
+            )
             .expect("stage 3b");
         machine.commit().expect("commit 3");
         machine

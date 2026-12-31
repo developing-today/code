@@ -26,6 +26,7 @@ import { buildHealthDocument, versionAnswer } from "./health.ts";
 import { routes as bridgeRoutes } from "./routes/bridge.ts";
 import { DECISIONS_ROUTES as decisionsRoutes } from "./routes/decisions.ts";
 import { routes as feedRoutes } from "./routes/feed.ts";
+import { routes as gitHttpRoutes } from "./routes/git-http.ts";
 import { routes as actionsExecRoutes } from "./routes/actions-exec.ts";
 import { routes as ainventoryRoutes } from "./routes/ainventory.ts";
 import { routes as ingestionRoutes } from "./routes/ingestion.ts";
@@ -99,6 +100,7 @@ export const ROUTES: RouteDef[] = [
   ...actionsExecRoutes,
   ...ainventoryRoutes,
   ...mcpToolsRoutes,
+  ...gitHttpRoutes,
 ];
 
 export async function dispatch(req: Request, deps: AuthDeps): Promise<Response> {

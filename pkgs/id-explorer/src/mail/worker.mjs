@@ -1,5 +1,6 @@
-// Private Worker. No HTTP, public submission, forwarding or sender-facing
-// reply endpoint. Cron receives the two fixed mailboxes, never an address.
+// No public HTTP route. An exact relay envelope may wake the same mailbox
+// collector that runs on cron. Nothing from the forwarded body is retained.
+import { reserveWake, routedMailbox } from "./routes.mjs";
 import { connect } from "cloudflare:sockets";
 import { DurableObject } from "cloudflare:workers";
 import { poll, policy } from "./feed.mjs";
@@ -38,6 +39,12 @@ export class Mailbox extends DurableObject {
     return evidenceStream(this.env.ORIGINALS, row, part, allowed, audit);
   }
 
+  async wake(address) {
+    valid(addresses.includes(address) && this.ctx.id.equals(this.env.MAILBOXES.idFromName(address)));
+    if (this.#running || !reserveWake(this.ctx.storage.sql, Date.now())) return;
+    await this.collect(address);
+  }
+
   async collect(address) {
     valid(addresses.includes(address) && this.ctx.id.equals(this.env.MAILBOXES.idFromName(address)));
     if (this.#running) return { busy: true };
@@ -52,6 +59,19 @@ export class Mailbox extends DurableObject {
 
 export default {
   fetch() { return new Response(null, { status: 404 }); },
+  async email(message, env) {
+    const address = routedMailbox(message.to);
+    if (!address) return message.setReject("Recipient unavailable");
+    // A pause leaves the originals on MXroute for the next reconciliation.
+    if (env.MAIL_ENABLED === "off") return;
+    try {
+      policy(env, Date.now);
+      await env.MAILBOXES.get(env.MAILBOXES.idFromName(address)).wake(address);
+    } catch {
+      // The MXroute original remains queued for scheduled reconciliation.
+      throw Error("Private mail wake failed");
+    }
+  },
   async scheduled(_event, env) {
     if (env.MAIL_ENABLED === undefined || env.MAIL_ENABLED === "off") return;
     try {

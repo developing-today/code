@@ -18,7 +18,9 @@ fn resume_backoff_schedule_and_drop_classification_match_android_contract() -> R
             Duration::from_millis(2_000),
         ]
     {
-        return Err(format!("unexpected RESUME_BACKOFF schedule: {RESUME_BACKOFF:?}"));
+        return Err(format!(
+            "unexpected RESUME_BACKOFF schedule: {RESUME_BACKOFF:?}"
+        ));
     }
 
     for kind in [
@@ -80,8 +82,8 @@ fn ime_text_key_and_surface_grid_framing_enforce_exact_bounds() -> Result<(), St
     if text_frame("").is_ok() {
         return Err("empty IME text_frame must fail closed".to_owned());
     }
-    let ok_text = text_frame("hello-roc")
-        .map_err(|e| format!("non-empty text_frame failed: {e}"))?;
+    let ok_text =
+        text_frame("hello-roc").map_err(|e| format!("non-empty text_frame failed: {e}"))?;
     // Runtime adjudication (lane C r2): production's text_frame emits a
     // "paste" frame on current main, pinned by text_input.rs's own unit
     // test against the shell-contract.v1.json paste oracle; this series
@@ -97,7 +99,9 @@ fn ime_text_key_and_surface_grid_framing_enforce_exact_bounds() -> Result<(), St
         (80, MAX_GRID_ROWS + 1),
     ] {
         if resize_frame(cols, rows).is_ok() {
-            return Err(format!("out-of-bounds resize_frame({cols}, {rows}) was accepted"));
+            return Err(format!(
+                "out-of-bounds resize_frame({cols}, {rows}) was accepted"
+            ));
         }
     }
     let ok_resize = resize_frame(MAX_GRID_COLUMNS, MAX_GRID_ROWS)

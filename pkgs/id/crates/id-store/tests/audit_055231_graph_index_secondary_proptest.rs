@@ -50,13 +50,7 @@ fn make_author_seq(graph: [u8; 32], author_pk: [u8; 32], seq: u64, idx: u32) -> 
     }
 }
 
-fn make_willow(
-    ns: [u8; 32],
-    sub: [u8; 32],
-    path: &[u8],
-    ts: u64,
-    rec_byte: u8,
-) -> WillowEntry {
+fn make_willow(ns: [u8; 32], sub: [u8; 32], path: &[u8], ts: u64, rec_byte: u8) -> WillowEntry {
     let mut record = [0_u8; 32];
     record[0] = rec_byte;
     record[1..9].copy_from_slice(&ts.to_be_bytes());

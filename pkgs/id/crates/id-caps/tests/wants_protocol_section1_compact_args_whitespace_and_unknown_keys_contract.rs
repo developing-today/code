@@ -28,9 +28,8 @@ fn compact_args_limit_ignores_input_whitespace_but_enforces_exact_compact_ceilin
     assert_eq!(compact.len(), MAX_ARGS_BYTES);
 
     let over_val = "v".repeat(MAX_ARGS_BYTES - overhead + 1);
-    let doc_over = format!(
-        r#"{{"requests":[{{"id":"r0","cap":"chat.say","args":{{"a":"{over_val}"}}}}]}}"#
-    );
+    let doc_over =
+        format!(r#"{{"requests":[{{"id":"r0","cap":"chat.say","args":{{"a":"{over_val}"}}}}]}}"#);
     assert!(parse_wants(&doc_over).is_err());
 }
 
@@ -59,7 +58,10 @@ fn unknown_keys_are_ignored_while_duplicate_keys_anywhere_are_rejected() {
         r#"{"requests":[{"id":"r0","id":"r0","cap":"chat.say"}]}"#,
         r#"{"requests":[{"id":"r0","cap":"chat.say","args":{"k":1,"k":2}}]}"#,
     ] {
-        assert!(parse_wants(dup_doc).is_err(), "duplicate key must fail: {dup_doc}");
+        assert!(
+            parse_wants(dup_doc).is_err(),
+            "duplicate key must fail: {dup_doc}"
+        );
     }
 }
 
@@ -95,8 +97,16 @@ fn post_dedup_tick_and_loc_watch_limits_and_unknown_non_counting() {
     assert!(parsed.subscribe.contains(&Subscription::LocWatch(5_000)));
     assert_eq!(Subscription::Tick(100).spec(), "time.tick:100");
     assert_eq!(Subscription::LocWatch(5_000).spec(), "loc.watch:5000");
-    assert!(parsed.subscribe.contains(&Subscription::Unknown("time.tick:0".to_owned())));
-    assert!(parsed.subscribe.contains(&Subscription::Unknown("loc.watch:4999".to_owned())));
+    assert!(
+        parsed
+            .subscribe
+            .contains(&Subscription::Unknown("time.tick:0".to_owned()))
+    );
+    assert!(
+        parsed
+            .subscribe
+            .contains(&Subscription::Unknown("loc.watch:4999".to_owned()))
+    );
 
     let five_ticks = r#"{"subscribe":["time.tick:100","time.tick:200","time.tick:300","time.tick:400","time.tick:500"]}"#;
     assert!(parse_wants(five_ticks).is_err());

@@ -96,7 +96,6 @@ export interface DriverState {
   wrapped: boolean;
 }
 
-
 export interface MeterDriverSummary {
   day: string;
   processed: number;
@@ -136,7 +135,6 @@ export interface MeterRollupSummary {
   max_log_head: number;
   budget_steps: Record<string, number>;
 }
-
 
 interface ListStatement {
   bind(...values: Array<string | number | null>): ListStatement;

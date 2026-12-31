@@ -81,10 +81,19 @@ fn shared_capability_parses_invite_and_rejects_malformed_frames() -> Result<()> 
         }
     );
 
-    assert!(shared_capability(&json!({"type": "view", "capability": "x", "display_name": "Ada"})).is_err());
-    assert!(shared_capability(&json!({"type": "invite", "capability": "", "display_name": "Ada"})).is_err());
+    assert!(
+        shared_capability(&json!({"type": "view", "capability": "x", "display_name": "Ada"}))
+            .is_err()
+    );
+    assert!(
+        shared_capability(&json!({"type": "invite", "capability": "", "display_name": "Ada"}))
+            .is_err()
+    );
     assert!(shared_capability(&json!({"type": "invite", "display_name": "Ada"})).is_err());
     assert!(shared_capability(&json!({"type": "invite", "capability": "x"})).is_err());
-    assert!(shared_capability(&json!({"type": "invite", "capability": 123, "display_name": "Ada"})).is_err());
+    assert!(
+        shared_capability(&json!({"type": "invite", "capability": 123, "display_name": "Ada"}))
+            .is_err()
+    );
     Ok(())
 }

@@ -66,7 +66,14 @@ fn decode_key_hex_case_insensitivity_bad_key_and_facts_matching() {
     let mut member_facts = AdmissionFacts::default();
     member_facts.members.insert(expected);
     assert!(evaluate(&LockExpr::Member(upper), &member_facts, &NoLocks).admitted);
-    assert!(!evaluate(&LockExpr::Member(lower), &AdmissionFacts::default(), &NoLocks).admitted);
+    assert!(
+        !evaluate(
+            &LockExpr::Member(lower),
+            &AdmissionFacts::default(),
+            &NoLocks
+        )
+        .admitted
+    );
 }
 
 #[test]

@@ -10,7 +10,10 @@ fn canonical_cbor_round_trips_all_value_kinds_and_sorts_map_keys() -> Result<(),
         (Value::Text("zz".to_owned()), Value::Bool(true)),
         (Value::Text("a".to_owned()), Value::UInt(42)),
         (Value::Text("neg".to_owned()), Value::Int(-7)),
-        (Value::Text("bin".to_owned()), Value::Bytes(vec![0xde, 0xad])),
+        (
+            Value::Text("bin".to_owned()),
+            Value::Bytes(vec![0xde, 0xad]),
+        ),
         (Value::Text("nil".to_owned()), Value::Null),
         (
             Value::Text("arr".to_owned()),
@@ -30,7 +33,10 @@ fn canonical_cbor_round_trips_all_value_kinds_and_sorts_map_keys() -> Result<(),
     );
     assert!(decoded.get_text("nil").is_some_and(Value::is_null));
     assert_eq!(
-        decoded.get_text("arr").and_then(Value::as_array).map(<[Value]>::len),
+        decoded
+            .get_text("arr")
+            .and_then(Value::as_array)
+            .map(<[Value]>::len),
         Some(2)
     );
     assert_eq!(decoded.get_text("missing"), None);
@@ -43,11 +49,17 @@ fn canonical_cbor_round_trips_all_value_kinds_and_sorts_map_keys() -> Result<(),
 #[test]
 fn canonical_cbor_rejects_non_canonical_wire_forms_and_validates_records() {
     // Non-shortest integer (0x18 0x05 instead of 0x05).
-    assert_eq!(decode_canonical(&[0x18, 0x05]), Err(CborError::NonShortestForm));
+    assert_eq!(
+        decode_canonical(&[0x18, 0x05]),
+        Err(CborError::NonShortestForm)
+    );
     assert_eq!(CborError::NonShortestForm.code(), "non_shortest_form");
 
     // Indefinite-length array (0x9f 0xff).
-    assert_eq!(decode_canonical(&[0x9f, 0xff]), Err(CborError::IndefiniteLength));
+    assert_eq!(
+        decode_canonical(&[0x9f, 0xff]),
+        Err(CborError::IndefiniteLength)
+    );
     assert_eq!(CborError::IndefiniteLength.code(), "indefinite_length");
 
     // Float (0xf9 0x00 0x00) is unsupported in the closed profile.
@@ -57,7 +69,10 @@ fn canonical_cbor_rejects_non_canonical_wire_forms_and_validates_records() {
     ));
 
     // Trailing bytes after a complete integer (0x01 0x02).
-    assert_eq!(decode_canonical(&[0x01, 0x02]), Err(CborError::TrailingBytes));
+    assert_eq!(
+        decode_canonical(&[0x01, 0x02]),
+        Err(CborError::TrailingBytes)
+    );
     assert_eq!(CborError::TrailingBytes.code(), "trailing_bytes");
 
     // Out-of-order map keys ({2: 0, 1: 0} => 0xa2 0x02 0x00 0x01 0x00).
@@ -89,7 +104,10 @@ fn canonical_cbor_rejects_non_canonical_wire_forms_and_validates_records() {
 
     let bad_crit = Value::Map(vec![
         (Value::Text("version".to_owned()), Value::UInt(1)),
-        (Value::Text("policy".to_owned()), Value::Text("strict".to_owned())),
+        (
+            Value::Text("policy".to_owned()),
+            Value::Text("strict".to_owned()),
+        ),
     ]);
     assert_eq!(
         validate_record(&bad_crit, &spec),

@@ -12,7 +12,13 @@ fn cap_set(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
-fn make_offer(lib_id: &str, major: u64, minor: u64, patch: u64, reqs: &[&str]) -> Option<LibraryOffer> {
+fn make_offer(
+    lib_id: &str,
+    major: u64,
+    minor: u64,
+    patch: u64,
+    reqs: &[&str],
+) -> Option<LibraryOffer> {
     let version = LibraryVersion::parse(&format!("{major}.{minor}.{patch}")).ok()?;
     Some(LibraryOffer {
         library_id: lib_id.to_owned(),
@@ -25,10 +31,8 @@ fn make_offer(lib_id: &str, major: u64, minor: u64, patch: u64, reqs: &[&str]) -
 fn make_multi_entity_dispatch() -> AttachmentDispatch {
     let mut attach_capable = BTreeMap::new();
     attach_capable.insert("genre".to_owned(), cap_set(&["author-a"]));
-    let mut dispatch = AttachmentDispatch::new(
-        cap_set(&["chat.say", "records.read"]),
-        attach_capable,
-    );
+    let mut dispatch =
+        AttachmentDispatch::new(cap_set(&["chat.say", "records.read"]), attach_capable);
     for (eid, owner) in [("entity-1", "owner-1"), ("entity-2", "owner-2")] {
         dispatch.register_entity(EntityRecord {
             entity_id: eid.to_owned(),

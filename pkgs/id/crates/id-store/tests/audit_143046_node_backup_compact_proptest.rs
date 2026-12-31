@@ -25,7 +25,9 @@ fn create_populated_redb(
     entries: &BTreeMap<String, Vec<u8>>,
 ) -> Result<(), TestCaseError> {
     let db = Database::create(path).map_err(|e| TestCaseError::fail(e.to_string()))?;
-    let tx = db.begin_write().map_err(|e| TestCaseError::fail(e.to_string()))?;
+    let tx = db
+        .begin_write()
+        .map_err(|e| TestCaseError::fail(e.to_string()))?;
     {
         let mut tbl = tx
             .open_table(KV)
@@ -35,21 +37,21 @@ fn create_populated_redb(
                 .map_err(|e| TestCaseError::fail(e.to_string()))?;
         }
     }
-    tx.commit().map_err(|e| TestCaseError::fail(e.to_string()))?;
+    tx.commit()
+        .map_err(|e| TestCaseError::fail(e.to_string()))?;
     Ok(())
 }
 
 fn read_all_kv(path: &std::path::Path) -> Result<BTreeMap<String, Vec<u8>>, TestCaseError> {
     let db = Database::open(path).map_err(|e| TestCaseError::fail(e.to_string()))?;
-    let tx = db.begin_read().map_err(|e| TestCaseError::fail(e.to_string()))?;
+    let tx = db
+        .begin_read()
+        .map_err(|e| TestCaseError::fail(e.to_string()))?;
     let tbl = tx
         .open_table(KV)
         .map_err(|e| TestCaseError::fail(e.to_string()))?;
     let mut out = BTreeMap::new();
-    for item in tbl
-        .iter()
-        .map_err(|e| TestCaseError::fail(e.to_string()))?
-    {
+    for item in tbl.iter().map_err(|e| TestCaseError::fail(e.to_string()))? {
         let (k, v) = item.map_err(|e| TestCaseError::fail(e.to_string()))?;
         out.insert(k.value().to_owned(), v.value().to_vec());
     }

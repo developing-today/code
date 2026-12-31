@@ -52,6 +52,8 @@ pub fn render_page(title: &str, content: &str, scripts: &str, assets: &AssetUrls
 
     html.push_str("<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"sneak\">\n<head>\n");
     html.push_str("    <meta charset=\"UTF-8\">\n");
+    html.push_str("    <link rel=\"icon\" type=\"image/png\" href=\"/assets/mark-green.png\">\n");
+    html.push_str("    <link rel=\"apple-touch-icon\" href=\"/assets/mark-green.png\">\n");
     html.push_str(
         "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n",
     );
@@ -719,6 +721,8 @@ pub fn render_editor_page_mode(
 
     html.push_str("<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"sneak\">\n<head>\n");
     html.push_str("    <meta charset=\"UTF-8\">\n");
+    html.push_str("    <link rel=\"icon\" type=\"image/png\" href=\"/assets/mark-green.png\">\n");
+    html.push_str("    <link rel=\"apple-touch-icon\" href=\"/assets/mark-green.png\">\n");
     html.push_str(
         "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n",
     );
@@ -1278,6 +1282,8 @@ fn render_program_shell(title: &str, content: &str, assets: &AssetUrls) -> Strin
     let mut html = String::with_capacity(4096);
     html.push_str("<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"sneak\">\n<head>\n");
     html.push_str("    <meta charset=\"UTF-8\">\n");
+    html.push_str("    <link rel=\"icon\" type=\"image/png\" href=\"/assets/mark-green.png\">\n");
+    html.push_str("    <link rel=\"apple-touch-icon\" href=\"/assets/mark-green.png\">\n");
     html.push_str(
         "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n",
     );

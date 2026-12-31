@@ -12,7 +12,11 @@ use serde_json::{Map, Value, json};
 #[test]
 fn records_frame_trims_valid_bounds_and_rejects_control_or_overlong_inputs() {
     let exact_prefix = "p".repeat(MAX_PREFIX_BYTES);
-    match records_frame("cap.records", Some(exact_prefix.as_str()), Some("  cursor/1  ")) {
+    match records_frame(
+        "cap.records",
+        Some(exact_prefix.as_str()),
+        Some("  cursor/1  "),
+    ) {
         Ok(frame) => {
             assert_eq!(frame["type"], json!("records"));
             assert_eq!(frame["capability"], json!("cap.records"));
@@ -25,7 +29,10 @@ fn records_frame_trims_valid_bounds_and_rejects_control_or_overlong_inputs() {
     // Blank prefix and after are omitted cleanly.
     match records_frame("cap.records", Some("   "), Some("\t ")) {
         Ok(frame) => {
-            assert_eq!(frame, json!({"type": "records", "capability": "cap.records"}));
+            assert_eq!(
+                frame,
+                json!({"type": "records", "capability": "cap.records"})
+            );
         }
         Err(err) => assert!(false, "blank optional fields should succeed: {err}"),
     }
@@ -109,6 +116,18 @@ fn records_page_caps_rows_truncates_long_values_and_rejects_malformed_frames() {
 
     // Missing sequence, negative sequence, or non-object records must fail.
     assert!(records_page(&json!({"type": "records", "records": {}}), None).is_err());
-    assert!(records_page(&json!({"type": "records", "sequence": -1, "records": {}}), None).is_err());
-    assert!(records_page(&json!({"type": "records", "sequence": 1, "records": []}), None).is_err());
+    assert!(
+        records_page(
+            &json!({"type": "records", "sequence": -1, "records": {}}),
+            None
+        )
+        .is_err()
+    );
+    assert!(
+        records_page(
+            &json!({"type": "records", "sequence": 1, "records": []}),
+            None
+        )
+        .is_err()
+    );
 }

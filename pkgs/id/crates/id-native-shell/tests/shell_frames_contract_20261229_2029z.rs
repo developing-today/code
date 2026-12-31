@@ -84,7 +84,13 @@ fn resize_frame_enforces_inclusive_bounds_and_formats_error() -> Result<(), Box<
         (10, MAX_RESIZE_HEIGHT + 1),
     ] {
         let err = resize_frame(w, h);
-        assert_eq!(err, Err(FrameError::ResizeOutOfRange { width: w, height: h }));
+        assert_eq!(
+            err,
+            Err(FrameError::ResizeOutOfRange {
+                width: w,
+                height: h
+            })
+        );
         if let Err(e) = err {
             assert!(!format!("{e}").is_empty());
         }

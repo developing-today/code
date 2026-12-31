@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use id_sync::federation::slices::b07_conflict_report::{
-    VERSION_DOMAIN, RetentionPolicy, VersionHeader, conflict_key, policy_digest,
+    RetentionPolicy, VERSION_DOMAIN, VersionHeader, conflict_key, policy_digest,
 };
 use id_sync::federation::slices::b32_ingest_gate::FreshnessWindow;
 use proptest::prelude::*;

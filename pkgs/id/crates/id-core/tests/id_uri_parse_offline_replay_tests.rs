@@ -156,7 +156,10 @@ fn offline_replay_path_structure_dot_segments_utf8_and_critical_version_shape() 
 #[test]
 fn offline_replay_array_slot_canonical_encoding_and_null_vs_empty_bytes() {
     let empty_arr = parse("id://r/ns/v1/array").expect("empty array");
-    assert_eq!(empty_arr.target(), &UriTarget::Array(ArrayAddress::new(Vec::new())));
+    assert_eq!(
+        empty_arr.target(),
+        &UriTarget::Array(ArrayAddress::new(Vec::new()))
+    );
     assert_eq!(empty_arr.format(), "id://r/ns/v1/array");
 
     let canonical = "id://r/ns/v1/array/~/b./b.abc-._~/b.%00%2F%FF";
@@ -228,7 +231,9 @@ fn offline_replay_content_id_profile_and_lowercase_64_hex_strictness() {
         format!("{}g", "0".repeat(63)),
     ] {
         assert_eq!(
-            parse(&format!("id://r/ns/v1/content/{CONTENT_PROFILE}.{bad_digest}")),
+            parse(&format!(
+                "id://r/ns/v1/content/{CONTENT_PROFILE}.{bad_digest}"
+            )),
             Err(UriParseError::InvalidDigestText),
             "digest={bad_digest}"
         );
@@ -274,7 +279,11 @@ fn offline_replay_id_uri_v1_constructor_validation_and_display_equivalence() {
     assert_eq!(uri.format(), "id://resolver_1/team%2Falpha/v1/array/~/b.ok");
 
     assert_eq!(
-        IdUriV1::new("BadAlias", "ns", UriTarget::Array(ArrayAddress::new(Vec::new()))),
+        IdUriV1::new(
+            "BadAlias",
+            "ns",
+            UriTarget::Array(ArrayAddress::new(Vec::new()))
+        ),
         Err(UriParseError::InvalidResolverAlias)
     );
     assert_eq!(
@@ -305,7 +314,10 @@ fn offline_replay_error_class_names_and_display_match_reference_contract() {
             UriParseError::QueryOrFragmentNotInV1,
             "query_or_fragment_not_in_v1",
         ),
-        (UriParseError::InvalidResolverAlias, "invalid_resolver_alias"),
+        (
+            UriParseError::InvalidResolverAlias,
+            "invalid_resolver_alias",
+        ),
         (UriParseError::PathMustBeAbsolute, "path_must_be_absolute"),
         (
             UriParseError::EmptyOrMissingPathComponent,
@@ -319,7 +331,10 @@ fn offline_replay_error_class_names_and_display_match_reference_contract() {
             UriParseError::RawNonUnreservedComponentByte,
             "raw_non_unreserved_component_byte",
         ),
-        (UriParseError::InvalidNamespaceUtf8, "invalid_namespace_utf8"),
+        (
+            UriParseError::InvalidNamespaceUtf8,
+            "invalid_namespace_utf8",
+        ),
         (
             UriParseError::InvalidNamespaceComponent,
             "invalid_namespace_component",
@@ -328,12 +343,18 @@ fn offline_replay_error_class_names_and_display_match_reference_contract() {
             UriParseError::UnsupportedCriticalVersion,
             "unsupported_critical_version",
         ),
-        (UriParseError::UnknownCriticalShape, "unknown_critical_shape"),
+        (
+            UriParseError::UnknownCriticalShape,
+            "unknown_critical_shape",
+        ),
         (
             UriParseError::InvalidArraySlotToken,
             "invalid_array_slot_token",
         ),
-        (UriParseError::NoncanonicalByteSlot, "noncanonical_byte_slot"),
+        (
+            UriParseError::NoncanonicalByteSlot,
+            "noncanonical_byte_slot",
+        ),
         (UriParseError::InvalidContentToken, "invalid_content_token"),
         (
             UriParseError::UnsupportedHashProfile,

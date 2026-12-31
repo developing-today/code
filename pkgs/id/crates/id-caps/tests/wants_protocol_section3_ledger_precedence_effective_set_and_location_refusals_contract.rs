@@ -184,7 +184,10 @@ fn decide_for_usage_aggregation_and_wire_refusal_envelopes() -> Result<()> {
     assert_eq!(actor_res, Decision::Deny(CapError::actor_denied()));
     assert!(!ledger.granted().contains("time.now"));
     assert_eq!(
-        ledger.usage().get("time.now").map(|u| (u.allowed, u.denied)),
+        ledger
+            .usage()
+            .get("time.now")
+            .map(|u| (u.allowed, u.denied)),
         Some((0, 1))
     );
 

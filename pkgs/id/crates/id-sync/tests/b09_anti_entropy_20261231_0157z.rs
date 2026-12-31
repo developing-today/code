@@ -77,15 +77,15 @@ fn inventory_queries_and_summary_counts_reflect_held_objects() {
     // objects() iterates ascending regardless of insertion order.
     let ordered_objects: Vec<[u8; 32]> = inventory.objects().copied().collect();
     assert_eq!(ordered_objects, vec![obj1, obj2]);
-    assert_eq!(
-        inventory.versions(&obj1),
-        Some(&BTreeSet::from([e1, e2]))
-    );
+    assert_eq!(inventory.versions(&obj1), Some(&BTreeSet::from([e1, e2])));
     assert!(inventory.versions(&id32(0x99)).is_none());
 
     let summary = inventory.summary();
     assert_eq!(summary.len(), 2);
-    assert_eq!(summary[&obj1], object_digest(&obj1, &BTreeSet::from([e1, e2])));
+    assert_eq!(
+        summary[&obj1],
+        object_digest(&obj1, &BTreeSet::from([e1, e2]))
+    );
 }
 
 #[test]
