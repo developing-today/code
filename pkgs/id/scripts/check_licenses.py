@@ -36,9 +36,10 @@ import hashlib
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urlparse, urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_NOTICES_DIR = REPO_ROOT / "pkgs" / "id-explorer" / "platforms" / "notices"
@@ -73,16 +74,23 @@ SHIPPABLE_LICENSE_STATES = frozenset({"declared", "detected"})
 
 COMMIT_SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 URL_SHA40_SEGMENT_RE = re.compile(r"/([0-9a-f]{40})(?:/|$)")
+GITHUB_BLOB_COMMIT_PATH_RE = re.compile(
+    r"^/[^/]+/[^/]+/blob/([0-9a-f]{40})/(?:[^/]+/)*[^/]+$"
+)
 GITHUB_COMMIT_PATH_RE = re.compile(
-    r"^/[^/]+/[^/]+/(?:tree|blob|commit)/([0-9a-f]{40})(?:/.*)?$"
+    r"^/[^/]+/[^/]+/(?:tree|commit)/([0-9a-f]{40})(?:/.*)?$"
+    r"|^/[^/]+/[^/]+/blob/([0-9a-f]{40})/(?:[^/]+/)*[^/]+$"
 )
 RAW_GITHUB_COMMIT_PATH_RE = re.compile(
-    r"^/[^/]+/[^/]+/([0-9a-f]{40})/.+$"
+    r"^/[^/]+/[^/]+/([0-9a-f]{40})/(?:[^/]+/)*[^/]+$"
 )
 FORBIDDEN_REF_PATH_RE = re.compile(
     r"/(?:refs/(?:heads|tags)/|(?:tree|blob|raw|commits)/(?:main|master|HEAD)(?:/|$))",
     re.IGNORECASE,
 )
+FORBIDDEN_URL_CHARS_RE = re.compile(r"""[\s\x00-\x1f\x7f\\"'<>]""")
+INVALID_PCT_RE = re.compile(r"%(?![0-9A-Fa-f]{2})")
+MAX_URL_DECODE_ROUNDS = 4
 
 REQUIRED_FIELDS = (
     "schema",
@@ -268,59 +276,137 @@ def classify_license_state(declared_spdx: str | None, detected_spdx: str | None)
     return "disagreement"
 
 
+def _has_control_or_format_char(value: str) -> bool:
+    return any(
+        ord(ch) < 0x20
+        or ord(ch) == 0x7F
+        or unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp")
+        for ch in value
+    )
+
+
+def _validate_url_segment_iteratively(
+    raw_seg: str,
+    field_name: str,
+    label: str,
+    url: str,
+) -> None:
+    cur = raw_seg
+    for _round in range(MAX_URL_DECODE_ROUNDS + 1):
+        if _has_control_or_format_char(cur):
+            raise PolicyError(
+                f"{label}: field {field_name!r} must not contain control or format characters ({url!r})"
+            )
+        if any(
+            ch in ('"', "'", "<", ">") or (ch != " " and ch.isspace())
+            for ch in cur
+        ):
+            raise PolicyError(
+                f"{label}: field {field_name!r} must not contain forbidden delimiter or whitespace characters ({url!r})"
+            )
+        if cur in (".", "..") or "/" in cur or "\\" in cur:
+            raise PolicyError(
+                f"{label}: field {field_name!r} must not contain dot or encoded separator path segments ({url!r})"
+            )
+        if "%" not in cur:
+            return
+        if INVALID_PCT_RE.search(cur):
+            raise PolicyError(
+                f"{label}: field {field_name!r} contains invalid percent-encoding ({url!r})"
+            )
+        try:
+            next_val = unquote(cur, errors="strict")
+        except UnicodeDecodeError as exc:
+            raise PolicyError(
+                f"{label}: field {field_name!r} contains invalid UTF-8 percent-encoding ({url!r})"
+            ) from exc
+        if next_val == cur:
+            return
+        cur = next_val
+    raise PolicyError(
+        f"{label}: field {field_name!r} contains excessively nested percent-encoding ({url!r})"
+    )
+
+
 def validate_commit_pinned_url(
     url: str,
     expected_sha: str | None,
     field_name: str,
     label: str,
+    *,
+    require_blob: bool = False,
+    require_vendor_org: str | None = None,
 ) -> str:
-    """Validate an http/https URL pinned to a 40-char lowercase hex commit SHA."""
+    """Validate an https:// URL pinned to a 40-char lowercase hex commit SHA."""
     if not _is_nonempty_str(url):
         raise PolicyError(f"{label}: field {field_name!r} must be a non-empty string")
-    if CONTROL_CHAR_RE.search(url):
+    if FORBIDDEN_URL_CHARS_RE.search(url) or _has_control_or_format_char(url):
         raise PolicyError(
-            f"{label}: field {field_name!r} must not contain newlines or control characters"
+            f"{label}: field {field_name!r} contains forbidden whitespace, control, quote, angle-bracket, or backslash characters ({url!r})"
         )
-    cleaned = url.strip()
-    parsed = urlparse(cleaned)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc or not parsed.hostname:
+    if "?" in url or "#" in url:
         raise PolicyError(
-            f"{label}: field {field_name!r} must be a valid http:// or https:// URL"
+            f"{label}: field {field_name!r} must not contain a query string or fragment ({url!r})"
+        )
+    parsed = urlsplit(url)
+    if parsed.scheme.lower() != "https" or not parsed.netloc or not parsed.hostname:
+        raise PolicyError(
+            f"{label}: field {field_name!r} must be a valid https:// URL ({url!r})"
         )
     if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
         raise PolicyError(
-            f"{label}: field {field_name!r} must not contain userinfo ({cleaned!r})"
+            f"{label}: field {field_name!r} must not contain userinfo ({url!r})"
         )
-    host = (parsed.hostname or "").lower()
-    if host.endswith("."):
+    if ":" in parsed.netloc:
         raise PolicyError(
-            f"{label}: field {field_name!r} hostname must not end with a trailing dot ({cleaned!r})"
+            f"{label}: field {field_name!r} must not specify a port ({url!r})"
+        )
+    host = parsed.hostname.lower()
+    if host.endswith(".") or parsed.netloc.lower() != host:
+        raise PolicyError(
+            f"{label}: field {field_name!r} hostname must be canonical without trailing dot or port ({url!r})"
+        )
+    if parsed.query or parsed.fragment:
+        raise PolicyError(
+            f"{label}: field {field_name!r} must not contain a query string or fragment ({url!r})"
+        )
+    if "//" in parsed.path:
+        raise PolicyError(
+            f"{label}: field {field_name!r} must not contain empty path segments ({url!r})"
         )
     for seg in parsed.path.split("/"):
-        decoded = unquote(seg)
-        decoded_twice = unquote(decoded)
-        for candidate in (seg, decoded, decoded_twice):
-            if (
-                candidate in (".", "..")
-                or "/" in candidate
-                or "\\" in candidate
-                or any(ord(c) < 0x20 or ord(c) == 0x7F for c in candidate)
-            ):
-                raise PolicyError(
-                    f"{label}: field {field_name!r} must not contain dot or encoded separator path segments ({cleaned!r})"
-                )
+        _validate_url_segment_iteratively(seg, field_name, label, url)
     if FORBIDDEN_REF_PATH_RE.search(parsed.path):
         raise PolicyError(
             f"{label}: field {field_name!r} must not reference a branch or tag ({parsed.path!r})"
         )
-    if host in ("github.com", "www.github.com"):
+    if require_vendor_org is not None:
+        if host not in ("github.com", "www.github.com") or not parsed.path.startswith(
+            f"/{require_vendor_org}/"
+        ):
+            raise PolicyError(
+                f"{label}: field {field_name!r} must be a GitHub URL under /{require_vendor_org}/ ({url!r})"
+            )
+    if require_blob:
+        if host not in ("github.com", "www.github.com"):
+            raise PolicyError(
+                f"{label}: field {field_name!r} must be a commit-pinned GitHub blob URL ({url!r})"
+            )
+        blob_match = GITHUB_BLOB_COMMIT_PATH_RE.fullmatch(parsed.path)
+        if not blob_match:
+            raise PolicyError(
+                f"{label}: field {field_name!r} must be a commit-pinned GitHub blob URL under "
+                f"/<owner>/<repo>/blob/<sha>/<file> ({parsed.path!r})"
+            )
+        embedded_sha = blob_match.group(1)
+    elif host in ("github.com", "www.github.com"):
         gh_match = GITHUB_COMMIT_PATH_RE.fullmatch(parsed.path)
         if not gh_match:
             raise PolicyError(
                 f"{label}: field {field_name!r} GitHub URL must pin a 40-character lowercase "
                 f"hex commit SHA under /<owner>/<repo>/(tree|blob|commit)/<sha> ({parsed.path!r})"
             )
-        embedded_sha = gh_match.group(1)
+        embedded_sha = gh_match.group(1) or gh_match.group(2)
     elif host == "raw.githubusercontent.com":
         raw_match = RAW_GITHUB_COMMIT_PATH_RE.fullmatch(parsed.path)
         if not raw_match:
@@ -346,7 +432,7 @@ def validate_commit_pinned_url(
                 f"{label}: field {field_name!r} commit SHA {embedded_sha!r} does not match "
                 f"revision {expected_sha!r}"
             )
-    return cleaned
+    return url
 
 
 def resolve_license_text(entry: dict[str, Any], label: str, repo_root: Path) -> str:
@@ -414,11 +500,56 @@ def validate_notice(
                 f"{label}: field {header_field!r} must not contain newlines or control characters"
             )
 
-    parsed_url = urlparse(entry["upstreamUrl"].strip())
-    if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
-        raise PolicyError(
-            f"{label}: field 'upstreamUrl' must be a valid http:// or https:// URL"
+    revision = entry["revision"].strip()
+    is_sha40_rev = bool(COMMIT_SHA40_RE.match(revision))
+    raw_up_url = entry["upstreamUrl"]
+    if is_sha40_rev:
+        upstream_url = validate_commit_pinned_url(
+            raw_up_url,
+            expected_sha=revision,
+            field_name="upstreamUrl",
+            label=label,
         )
+        up_host = (urlsplit(upstream_url).hostname or "").lower()
+    else:
+        if FORBIDDEN_URL_CHARS_RE.search(raw_up_url) or _has_control_or_format_char(raw_up_url):
+            raise PolicyError(
+                f"{label}: field 'upstreamUrl' contains forbidden characters ({raw_up_url!r})"
+            )
+        parsed_url = urlsplit(raw_up_url)
+        if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc or not parsed_url.hostname:
+            raise PolicyError(
+                f"{label}: field 'upstreamUrl' must be a valid http:// or https:// URL"
+            )
+        if parsed_url.username is not None or parsed_url.password is not None or "@" in parsed_url.netloc:
+            raise PolicyError(
+                f"{label}: field 'upstreamUrl' must not contain userinfo ({raw_up_url!r})"
+            )
+        if "//" in parsed_url.path:
+            raise PolicyError(
+                f"{label}: field 'upstreamUrl' must not contain empty path segments ({raw_up_url!r})"
+            )
+        for seg in parsed_url.path.split("/"):
+            _validate_url_segment_iteratively(seg, "upstreamUrl", label, raw_up_url)
+        up_host = parsed_url.hostname.lower()
+        if up_host in ("github.com", "www.github.com", "raw.githubusercontent.com"):
+            if parsed_url.scheme.lower() != "https":
+                raise PolicyError(
+                    f"{label}: field 'upstreamUrl' GitHub URL must use https:// ({raw_up_url!r})"
+                )
+            if ":" in parsed_url.netloc or up_host.endswith(".") or parsed_url.netloc.lower() != up_host:
+                raise PolicyError(
+                    f"{label}: field 'upstreamUrl' GitHub host must be canonical without port ({raw_up_url!r})"
+                )
+            if parsed_url.query or parsed_url.fragment or "?" in raw_up_url or "#" in raw_up_url:
+                raise PolicyError(
+                    f"{label}: field 'upstreamUrl' GitHub URL must not contain query or fragment ({raw_up_url!r})"
+                )
+            if FORBIDDEN_REF_PATH_RE.search(parsed_url.path):
+                raise PolicyError(
+                    f"{label}: field 'upstreamUrl' must not reference a mutable GitHub branch or tag ({raw_up_url!r})"
+                )
+        upstream_url = raw_up_url
 
     if entry["commercialUse"] is not True:
         raise PolicyError(f"{label}: commercialUse must be strictly true")
@@ -538,6 +669,10 @@ def validate_notice(
                 f"{label}: field 'vendorRevision' must be a 40-character lowercase hex commit SHA"
             )
         vendor_rev = raw_vrev.strip()
+        if is_sha40_rev and vendor_rev != revision:
+            raise PolicyError(
+                f"{label}: field 'vendorRevision' ({vendor_rev!r}) does not match 'revision' ({revision!r})"
+            )
 
     vendor_url = ""
     if "vendorUrl" in entry and entry["vendorUrl"] is not None:
@@ -550,6 +685,21 @@ def validate_notice(
             expected_sha=vendor_rev,
             field_name="vendorUrl",
             label=label,
+            require_vendor_org="developing-today-vendored",
+        )
+
+    license_url = ""
+    if "licenseUrl" in entry and entry["licenseUrl"] is not None:
+        license_url = validate_commit_pinned_url(
+            entry["licenseUrl"],
+            expected_sha=(revision if is_sha40_rev else None),
+            field_name="licenseUrl",
+            label=label,
+            require_blob=True,
+        )
+    elif is_sha40_rev and up_host in ("github.com", "www.github.com"):
+        raise PolicyError(
+            f"{label}: commit-pinned GitHub notice must provide a commit-pinned 'licenseUrl'"
         )
 
     license_text = resolve_license_text(entry, label, repo_root)
@@ -560,10 +710,11 @@ def validate_notice(
         "component": entry["component"].strip(),
         "spdx": spdx.strip(),
         "licenseState": license_state,
-        "upstreamUrl": entry["upstreamUrl"].strip(),
-        "revision": entry["revision"].strip(),
+        "upstreamUrl": upstream_url,
+        "revision": revision,
         "vendorUrl": vendor_url,
         "vendorRevision": vendor_rev,
+        "licenseUrl": license_url,
         "attribution": entry["attribution"].strip(),
         "evidence": entry["evidence"].strip(),
         "commercialUse": True,

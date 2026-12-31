@@ -70,8 +70,10 @@ export const ZMACHINE_SYSTEM_DESCRIPTOR = deepFreeze({
   },
   license: {
     spdx: "MIT",
-    upstreamUrl: "https://inform-fiction.org/zmachine/standards/z1point1/",
-    revision: "clean-room-spec-v1",
+    upstreamUrl: "https://github.com/curiousdannii/ifvms.js/tree/6ac63e6b61144d4353a168df16c4ad5c22526f88",
+    revision: "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+    vendorUrl: "https://github.com/developing-today-vendored/ifvms.js/tree/6ac63e6b61144d4353a168df16c4ad5c22526f88",
+    licenseUrl: "https://github.com/curiousdannii/ifvms.js/blob/6ac63e6b61144d4353a168df16c4ad5c22526f88/LICENSE",
     noticesPath: "pkgs/id-explorer/platforms/notices/zmachine.json",
   },
   cabinetRoute: "/try/system/zmachine/",
