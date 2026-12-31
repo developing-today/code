@@ -226,27 +226,23 @@ proptest! {
             return Ok(());
         };
         let mut reg1 = RevocationRegistry::new();
-        prop_assert!(
-            reg1.apply_revocation(RevocationRecord {
+        let applied = reg1.apply_revocation(RevocationRecord {
                 record_id: "rev-key".to_owned(),
                 subject: RevocationSubject::Key(key_bytes),
                 effective_from,
                 effective_until: None,
                 reason: RevocationReason::KeyCompromise,
                 recorded_at: 0,
-            })
-            .is_ok()
-        );
+            }).is_ok();
+            prop_assert!(applied);
         let adm1 = make_sync_admission(Arc::new(Mutex::new(reg1)));
         let Ok(op1) = OperationId::new("op-rev-key") else {
             prop_assert!(false, "failed to construct op_id");
             return Ok(());
         };
         let res1 = adm1.admit(&mut store1, op1, &envelope, &context, now_ms);
-        prop_assert!(matches!(
-            res1,
-            Err(LifecycleRejection::Gate(AdmissionRejection::Policy { .. }))
-        ));
+        let res1_is_policy = matches!(res1, Err(LifecycleRejection::Gate(AdmissionRejection::Policy { .. })));
+        prop_assert!(res1_is_policy);
 
         // Case 2: Disabled presenting peer.
         let Ok(dir2) = tempfile::tempdir() else {
@@ -258,27 +254,23 @@ proptest! {
             return Ok(());
         };
         let mut reg2 = RevocationRegistry::new();
-        prop_assert!(
-            reg2.apply_revocation(RevocationRecord {
+        let applied = reg2.apply_revocation(RevocationRecord {
                 record_id: "dis-peer".to_owned(),
                 subject: RevocationSubject::Peer("peer-x".to_owned()),
                 effective_from,
                 effective_until: None,
                 reason: RevocationReason::PeerCompromise,
                 recorded_at: 0,
-            })
-            .is_ok()
-        );
+            }).is_ok();
+            prop_assert!(applied);
         let adm2 = make_sync_admission(Arc::new(Mutex::new(reg2)));
         let Ok(op2) = OperationId::new("op-dis-peer") else {
             prop_assert!(false, "failed to construct op_id");
             return Ok(());
         };
         let res2 = adm2.admit(&mut store2, op2, &envelope, &context, now_ms);
-        prop_assert!(matches!(
-            res2,
-            Err(LifecycleRejection::Gate(AdmissionRejection::Policy { .. }))
-        ));
+        let res2_is_policy = matches!(res2, Err(LifecycleRejection::Gate(AdmissionRejection::Policy { .. })));
+        prop_assert!(res2_is_policy);
     }
 
     #[test]
@@ -315,18 +307,15 @@ proptest! {
         };
 
         let mut registry = RevocationRegistry::new();
-        prop_assert!(
-            registry
-                .apply_revocation(RevocationRecord {
+        let applied = registry.apply_revocation(RevocationRecord {
                     record_id: "rev-author".to_owned(),
                     subject: RevocationSubject::Key(author_bytes),
                     effective_from,
                     effective_until: None,
                     reason: RevocationReason::KeyCompromise,
                     recorded_at: 0,
-                })
-                .is_ok()
-        );
+                }).is_ok();
+            prop_assert!(applied);
         let admission = make_sync_admission(Arc::new(Mutex::new(registry)));
         let Ok(op_id) = OperationId::new("op-rev-author") else {
             prop_assert!(false, "failed to construct op_id");
@@ -334,9 +323,7 @@ proptest! {
         };
         let now_ms = effective_from.saturating_add(offset);
         let res = admission.admit(&mut store, op_id, &envelope, &context, now_ms);
-        prop_assert!(matches!(
-            res,
-            Err(LifecycleRejection::Gate(AdmissionRejection::Policy { .. }))
-        ));
+        let res_is_policy = matches!(res, Err(LifecycleRejection::Gate(AdmissionRejection::Policy { .. })));
+        prop_assert!(res_is_policy);
     }
 }
