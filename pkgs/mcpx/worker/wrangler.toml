@@ -74,3 +74,7 @@ id = "11eb93dc9fa24087ae57b12483dc6172"
 binding = "PM_MANAGED_AUTHORITY"
 service = "pm-service"
 entrypoint = "McpxPrivateAuthority"
+
+[[services]]
+binding = "ID_NAV"
+service = "id-nav"
