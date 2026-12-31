@@ -528,7 +528,7 @@ export async function deleteDynamicOidcGrant(store: SecretsStore, id: string): P
   return true;
 }
 
-function listAllOidcGrantsPayload(dynamic: DynamicOidcGrant[]) {
+export function listAllOidcGrantsPayload(dynamic: DynamicOidcGrant[]) {
   return {
     route: SECRETS_ROUTE_NAME,
     static_read: ACTIONS_GRANTS.map((g) => ({
