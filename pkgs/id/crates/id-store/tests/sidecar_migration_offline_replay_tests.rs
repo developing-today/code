@@ -253,7 +253,7 @@ fn genesis_and_idempotent_replay_across_permuted_legacy_documents() -> Result<()
             ensure!(source_digest == digest_1);
             ensure!(head.generation == 0);
             ensure!(snapshot.body.generation == 0);
-            ensure!(snapshot.body.previous_snapshot_id.is_none());
+            ensure!(snapshot.body.parent_snapshot_id.is_none());
             snapshot.verify(&ProfileDispatch::default())?;
             (snapshot, head)
         }
@@ -313,7 +313,7 @@ fn cas_generation_advancement_and_previous_snapshot_chaining() -> Result<()> {
     };
     ensure!(head1.generation == 1);
     ensure!(snap1.body.generation == 1);
-    ensure!(snap1.body.previous_snapshot_id == Some(head0.snapshot_id));
+    ensure!(snap1.body.parent_snapshot_id == Some(head0.snapshot_id));
     snap1.verify(&ProfileDispatch::default())?;
 
     let (snap2, head2) = match migrate(&s2, "chain.txt", &params, Some((&head1, &snap1)), &key)? {
@@ -322,7 +322,7 @@ fn cas_generation_advancement_and_previous_snapshot_chaining() -> Result<()> {
     };
     ensure!(head2.generation == 2);
     ensure!(snap2.body.generation == 2);
-    ensure!(snap2.body.previous_snapshot_id == Some(head1.snapshot_id));
+    ensure!(snap2.body.parent_snapshot_id == Some(head1.snapshot_id));
     snap2.verify(&ProfileDispatch::default())?;
 
     Ok(())
@@ -399,9 +399,11 @@ fn tampered_current_snapshot_signature_or_payload_is_refused() -> Result<()> {
 
     // Tamper payload byte -> verify fails before AlreadyMigrated or Advanced.
     let mut bad_payload = snap0;
-    if let Some(first) = bad_payload.payload.first_mut() {
-        *first ^= 0x01;
-    }
+    let first = bad_payload
+        .raw_payload_bytes
+        .first_mut()
+        .ok_or_else(|| anyhow!("genesis payload must be non-empty"))?;
+    *first ^= 0x01;
     ensure!(migrate(&s0, "tamper.txt", &params, Some((&head0, &bad_payload)), &key).is_err());
 
     Ok(())
