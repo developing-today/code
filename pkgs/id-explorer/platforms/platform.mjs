@@ -424,6 +424,23 @@ async function main() {
     $("#native").hidden = false;
     $("#native pre").textContent = profile.command;
   }
+  const limSection = $("#limitations");
+  const limBody = $("#limitations-body");
+  if (limSection && limBody && Array.isArray(profile.limitations) && profile.limitations.length) {
+    limBody.replaceChildren(...profile.limitations.map((item) => {
+      const tr = document.createElement("tr");
+      for (const text of [item.area, item.level, item.summary]) {
+        const td = document.createElement("td");
+        td.textContent = String(text ?? "");
+        tr.append(td);
+      }
+      return tr;
+    }));
+    limSection.hidden = false;
+    import("../tables/table-enhance.mjs")
+      .then((m) => m.enhanceAllTables?.(limSection))
+      .catch(() => {});
+  }
   if (["world","protocol"].includes(profile.type)) await plaza(profile);
   else if (profile.type === "trail") await trail(profile);
   else await webGuest(profile);

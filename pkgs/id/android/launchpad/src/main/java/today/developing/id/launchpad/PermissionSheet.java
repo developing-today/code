@@ -45,8 +45,26 @@ final class PermissionSheet {
     static String label(JSONObject row) throws JSONException {
         String key = text(row, "key", 128);
         if ("time.tick".equals(key)) return "Receive clock ticks";
+        if ("terminal.sandboxed".equals(key)) return "Use sandboxed terminal commands";
+        if ("terminal.direct".equals(key)) {
+            return "Direct terminal access (chat, forums, notifications, commands)";
+        }
         require(key.matches("content/raw-blake3-256\\.[a-f0-9]{64}"));
         return "Read graph object " + key;
+    }
+
+    static String terminalWarning(String key) {
+        if ("terminal.direct".equals(key)) {
+            return "Warning: Direct terminal access lets this app invoke Uber terminal commands, "
+                    + "including chat, forums, notifications, activity, and settings on your behalf. "
+                    + "It is optional and only enabled after you opt in under Settings and approve "
+                    + "this Launchpad prompt.";
+        }
+        if ("terminal.sandboxed".equals(key)) {
+            return "Sandboxed terminal access is limited to this app's local commands and output. "
+                    + "It cannot access your chat, forums, notifications, or account settings.";
+        }
+        return "";
     }
 
     private static long count(JSONObject row, String field, long max) throws JSONException {

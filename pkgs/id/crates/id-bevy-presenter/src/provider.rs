@@ -98,6 +98,18 @@ pub fn device_manifest(width: u32, height: u32) -> DeviceManifest {
     }
 }
 
+/// Honest v1 [`PlatformDeclaration`] for the Bevy presenter surface, backed by
+/// verified `id_caps::world_caps` catalog entries and all
+/// [`id_caps::platform_declaration::RESERVED_EXTENSIONS`].
+#[must_use]
+pub fn platform_declaration(
+    identity: id_caps::declaration::ProviderIdentity,
+    epoch: u64,
+    issued_at: u64,
+) -> id_caps::platform_declaration::PlatformDeclaration {
+    id_caps::session_synth::platforms::bevy_platform_declaration(identity, epoch, issued_at)
+}
+
 /// Which surfaces the world has granted this presenter.
 #[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
 pub struct SurfaceGrants {
@@ -325,5 +337,20 @@ mod tests {
             render_only.missing(),
             vec![Surface::Input, Surface::AudioOut]
         );
+    }
+
+    #[test]
+    fn platform_declaration_is_valid_and_conformant() {
+        let id = id_caps::session_synth::platforms::default_surface_identity(
+            id_caps::session_synth::platforms::BuiltinSurface::Bevy,
+        );
+        let decl = platform_declaration(id, 1, 100);
+        assert_eq!(decl.platform, "bevy");
+        assert!(
+            id_caps::platform_declaration::validate_platform_declaration(&decl, &PROVIDER_REGISTRY)
+                .is_ok()
+        );
+        let report = id_caps::conformance_kit::run_core_conformance_kit(&decl, &PROVIDER_REGISTRY);
+        assert_eq!(report.failed, 0, "{report:?}");
     }
 }

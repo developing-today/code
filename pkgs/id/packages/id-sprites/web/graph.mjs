@@ -158,3 +158,135 @@ export function coreGraph({
     },
   }
 }
+
+// Binary media attachments (PNG / SVG / GIF / tilesets) pinned by SHA-256 or BLAKE3.
+export const MEDIA_ATTACHMENT_RELATION = 'id.sprite.media/v1'
+export const MAX_MEDIA_BYTES = 4 << 20
+export const ALLOWED_MEDIA_MIME_TYPES = Object.freeze([
+  'image/png',
+  'image/svg+xml',
+  'image/gif',
+  'image/webp',
+  'application/x-id-tileset+json',
+])
+const mediaMimeSet = new Set(ALLOWED_MEDIA_MIME_TYPES)
+const blake3Key = /^blake3:[a-f0-9]{64}$/
+const anyMediaDigestKey = /^(?:sha256|blake3):[a-f0-9]{64}$/
+const mediaKinds = new Set(['sprite', 'tileset', 'icon', 'cabinet', 'demo'])
+
+function bytesToBase64(bytes) {
+  let binary = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  return btoa(binary)
+}
+
+function base64ToBytes(b64) {
+  checkGraph(typeof b64 === 'string' && b64.length > 0, 'Invalid base64 media payload')
+  const binary = atob(b64)
+  const out = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i)
+  return out
+}
+
+async function sha256Digest(bytes) {
+  checkGraph(globalThis.crypto?.subtle, 'Sprite graph requires Web Crypto')
+  const hash = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes))
+  return 'sha256:' + Array.from(hash, n => n.toString(16).padStart(2, '0')).join('')
+}
+
+/**
+ * Builds a validated, content-addressed binary media attachment descriptor for
+ * PNG, SVG, GIF, WebP, or tileset assets used by CLI/DOS-like and web views.
+ * Always computes a SHA-256 digest over the raw bytes; optionally records an
+ * external `blake3:<64 hex>` pin produced by native ID / host tooling.
+ */
+export async function createMediaAttachmentDescriptor(
+  name,
+  bytes,
+  {
+    mimeType,
+    kind = 'sprite',
+    tileSize = null,
+    blake3 = null,
+    maxBytes = MAX_MEDIA_BYTES,
+  } = {},
+) {
+  label(name)
+  checkGraph(!anyMediaDigestKey.test(name), 'Give the media attachment a name')
+  checkGraph(bytes instanceof Uint8Array && bytes.length > 0 && bytes.length <= maxBytes,
+    'Media attachment bytes must be a non-empty Uint8Array within size limit')
+  checkGraph(typeof mimeType === 'string' && mediaMimeSet.has(mimeType),
+    `Unsupported media MIME type: ${mimeType}`)
+  checkGraph(mediaKinds.has(kind), `Unsupported media kind: ${kind}`)
+  if (tileSize !== null) {
+    checkGraph(
+      tileSize && typeof tileSize === 'object' &&
+      Number.isInteger(tileSize.width) && tileSize.width > 0 && tileSize.width <= 4096 &&
+      Number.isInteger(tileSize.height) && tileSize.height > 0 && tileSize.height <= 4096,
+      'Invalid tileset tileSize',
+    )
+  }
+  const sha256 = await sha256Digest(bytes)
+  let blake3Pin = null
+  if (blake3 !== null && blake3 !== undefined) {
+    const normalized = blake3.startsWith('blake3:') ? blake3 : `blake3:${blake3}`
+    checkGraph(blake3Key.test(normalized), 'Invalid BLAKE3 digest')
+    blake3Pin = normalized
+  }
+  return Object.freeze({
+    schema: MEDIA_ATTACHMENT_RELATION,
+    name,
+    kind,
+    mimeType,
+    byteLength: bytes.length,
+    sha256,
+    ...(blake3Pin ? { blake3: blake3Pin } : {}),
+    ...(tileSize ? { tileSize: Object.freeze({ width: tileSize.width, height: tileSize.height }) } : {}),
+    encoding: 'base64',
+    data: bytesToBase64(bytes),
+  })
+}
+
+/** Produce an inert graph proposal for a binary media attachment descriptor. */
+export async function mediaGraphPlan(name, bytes, options = {}) {
+  const descriptor = await createMediaAttachmentDescriptor(name, bytes, options)
+  const text = JSON.stringify(descriptor)
+  const envelopeDigest = await sha256Digest(utf8.encode(text))
+  return {
+    digest: descriptor.blake3 ?? descriptor.sha256,
+    envelopeDigest,
+    descriptor,
+    operations: [
+      { op: 'document', label: name, format: 'text', text: name },
+      { op: 'document', label: descriptor.sha256, format: 'json', text },
+      { op: 'link', from: '$0', relation: MEDIA_ATTACHMENT_RELATION, to: '$1' },
+    ],
+  }
+}
+
+/** Validate a media attachment descriptor and return its verified raw bytes. */
+export async function resolveMediaAttachment(descriptor, expectedDigest = null) {
+  checkGraph(descriptor && typeof descriptor === 'object' && descriptor.schema === MEDIA_ATTACHMENT_RELATION,
+    'Invalid media attachment descriptor')
+  checkGraph(mediaMimeSet.has(descriptor.mimeType), 'Unsupported media MIME type')
+  checkGraph(digestKey.test(descriptor.sha256), 'Invalid SHA-256 digest on descriptor')
+  if (descriptor.blake3 !== undefined) {
+    checkGraph(blake3Key.test(descriptor.blake3), 'Invalid BLAKE3 digest on descriptor')
+  }
+  const bytes = base64ToBytes(descriptor.data)
+  checkGraph(bytes.length === descriptor.byteLength, 'Media byte length mismatch')
+  const actualSha = await sha256Digest(bytes)
+  checkGraph(actualSha === descriptor.sha256, 'Media SHA-256 mismatch')
+  if (expectedDigest !== null && expectedDigest !== undefined) {
+    checkGraph(anyMediaDigestKey.test(expectedDigest), 'Invalid expected media digest')
+    const matched = expectedDigest.startsWith('blake3:')
+      ? descriptor.blake3 === expectedDigest
+      : actualSha === expectedDigest
+    checkGraph(matched, 'Media digest pin mismatch')
+  }
+  return { bytes, mimeType: descriptor.mimeType, sha256: actualSha, blake3: descriptor.blake3 ?? null }
+}
+

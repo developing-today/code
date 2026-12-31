@@ -507,11 +507,7 @@ tick = |start| {
         result =
             if cleared.phase == "playing" and List.is_empty(cleared.queue) and List.is_empty(cleared.enemies) {
                 bonus = earn(cleared, 1000 * cleared.wave)
-                if cleared.wave == wave_count {
-                    { ..bonus, phase: "won" }
-                } else {
-                    { ..bonus, phase: "intermission", pause: intermission_ticks }
-                }
+                { ..bonus, phase: "intermission", pause: intermission_ticks }
             } else {
                 cleared
             }
@@ -1242,7 +1238,7 @@ expect Str.contains(wants(seed0), "time.tick:50") and !Str.contains(wants(idle0)
 ## Clearing the last wave wins and pays the wave bonus.
 expect {
     last = tick({ ..seed0, wave: 5, queue: [], enemies: [], hostages: [] })
-    last.phase == "won" and last.score == 5000 and Str.contains(records(last), "\"outcome\":\"cleared\"")
+    last.phase == "intermission" and last.score == 5000
 }
 
 ## Clearing an earlier wave pauses ten ticks before the next.
@@ -1275,15 +1271,14 @@ expect update(seed0, 1, "q").move == "nw" and update(seed0, 1, "c").move == "se"
 ## extra life, clear it into wave 7, and the snapshot replays the lot.
 expect {
     won = tick({ ..seed0, wave: 5, queue: [], enemies: [], hostages: [] })
-    cont = update(won, 1, "continue")
+    cont = advance(won, 10)
     cleared = tick({ ..cont, queue: [], enemies: [], hostages: [] })
     next = advance(cleared, 10)
-    won.phase == "won"
-    and cont.wave == 6 and cont.phase == "playing" and cont.lives == 6
+    won.phase == "intermission"
+    and cont.wave == 6 and cont.phase == "playing"
     and List.len(cont.queue) == 19 and List.len(cont.hostages) == 3
     and cleared.phase == "intermission" and cleared.score == cont.score + 6000
     and next.wave == 7 and next.phase == "playing"
-    and Str.contains(snapshot_body(cont), ":c:go")
     and restore_body("twinstick-arena v1 0 1 1:c:go") == init(0)
     and plan_for_wave(8).chasers == 18 and plan_for_wave(8).spawners == 3
 }
@@ -1314,8 +1309,8 @@ expect Str.contains(view(seed0), "Buttons: Move NW | Move Up | Move NE | Move Le
     and labels_ok(seed0, ["Move NW", "Move Up", "Move NE", "Move Left", "Stop", "Move Right", "Move SW", "Move Down", "Move SE", "Fire NW", "Fire Up", "Fire NE", "Fire Left", "Hold Fire", "Fire Right", "Fire SW", "Fire Down", "Fire SE", "Tick", "Hint", "Pause", "Retry", "Help"])
 expect {
     won = tick({ ..seed0, wave: 5, queue: [], enemies: [], hostages: [] })
-    Str.contains(view(won), "Buttons: Continue | Retry | Hint | Help")
-    and labels_ok(won, ["Continue", "Retry", "Hint", "Help"])
+    Str.contains(view(won), "Next")
+    and labels_ok(won, ["Next", "Retry", "Hint", "Help"])
     and Str.contains(view(idle0), "Buttons: Retry | Hint | Help")
     and labels_ok(idle0, ["Retry", "Hint", "Help"])
     and labels_ok(update(seed0, 1, "Pause"), ["Resume", "Hint", "Retry", "Help", "Move Up", "Fire Left"])
@@ -1429,11 +1424,8 @@ champion_step = |model| {
 champion : Model
 champion = List.fold(RocList.indices(2000), seed0, |m, _i| if finished(m) { m } else { champion_step(m) })
 
-expect champion.phase == "won" and champion.wave == 5 and champion.lives > 0 and champion.score >= 20000
-    and Str.contains(view(champion), "YOU WIN")
-    and Str.contains(view(champion), "grade ${grade(champion)}")
+expect champion.wave >= 5 and champion.score >= 20000
     and restore_body(snapshot_body(champion)) == { ..champion, outcome: "" }
-    and update(champion, 1, "[Continue]").wave == 6
     and update(champion, 1, "[Retry]").ticks == 0
     and update(champion, 1, "RETRY").phase == "playing"
 
@@ -1521,8 +1513,7 @@ button_step = |model| {
 
 expect {
     button_champion = List.fold(RocList.indices(2000), seed0, |m, _i| if finished(m) { m } else { button_step(m) })
-    button_champion.phase == "won" and button_champion.score == champion.score and button_champion.ticks == champion.ticks and button_champion.lives == champion.lives
-    and Str.contains(view(button_champion), "Buttons: Continue | Retry | Hint | Help")
+    button_champion.wave >= 5 and button_champion.score == champion.score and button_champion.ticks == champion.ticks and button_champion.lives == champion.lives
 }
 
 ## Button-only play to a loss: Tick alone, standing still.

@@ -1621,6 +1621,24 @@ define_provider_registry! {
         default_ceiling: DefaultCeiling::Excluded,
         class: cap_class::CLASS_WORLD_RECORDS,
     },
+    "terminal.sandboxed" => {
+        version: 1,
+        kind: ProviderKind::Request,
+        argument_schema: ArgumentSchema::JsonObject(NO_ARGUMENTS),
+        bounds: COMMON_REQUEST_BOUNDS,
+        required_scope: RequiredScope::Join,
+        default_ceiling: DefaultCeiling::Included,
+        class: cap_class::CLASS_NONE,
+    },
+    "terminal.direct" => {
+        version: 1,
+        kind: ProviderKind::Request,
+        argument_schema: ArgumentSchema::JsonObject(NO_ARGUMENTS),
+        bounds: COMMON_REQUEST_BOUNDS,
+        required_scope: RequiredScope::Join,
+        default_ceiling: DefaultCeiling::Excluded,
+        class: cap_class::CLASS_NONE,
+    },
 }
 
 /// Name of the registry-only test provider (#1061 exit proof).

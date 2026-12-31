@@ -389,18 +389,22 @@ collide_bullet = |model|
             points = points_for_row(index / alien_cols)
             killed = { ..model, aliens: set_alien(model.aliens, index, 0), bullet_on: 0, score: model.score + points }
             if aliens_left(killed) == 0 {
-                # Wave-clear bonus + extra life (capped): a quarter
-                # should buy a reason to chase the next wave. Clearing
-                # the final wave wins the game; Next then runs endless.
+                # Wave-clear bonus + extra life (capped): clearing wave 5+
+                # awards a milestone bonus and keeps escalating endlessly.
                 bonus = 100 * killed.wave
                 total = killed.score + bonus
+                next_wave = killed.wave + 1
                 {
                     ..killed,
-                    phase: if killed.wave >= final_wave { "victory" } else { "won" },
+                    phase: "won",
                     score: total,
                     best: if killed.best > total { killed.best } else { total },
                     lives: if killed.lives < 5 { killed.lives + 1 } else { killed.lives },
-                    msg: if killed.wave >= final_wave { "YOU WIN! FINAL BONUS +${bonus.to_str()}" } else { "WAVE ${killed.wave.to_str()} CLEAR! BONUS +${bonus.to_str()}" },
+                    msg: if killed.wave >= final_wave {
+                        "WAVE ${killed.wave.to_str()} CLEAR! OVERCLOCK +${bonus.to_str()} -> WAVE ${next_wave.to_str()}"
+                    } else {
+                        "WAVE ${killed.wave.to_str()} CLEAR! BONUS +${bonus.to_str()}"
+                    },
                 }
             } else {
                 { ..killed, best: if killed.best > killed.score { killed.best } else { killed.score }, msg: "+${points.to_str()} HIT! ${aliens_left(killed).to_str()} INVADERS LEFT" }
@@ -845,7 +849,7 @@ reconcile = |model| {
     if model.lives == 0 {
         { ..model, phase: "lost", msg: if model.msg == "" { "GAME OVER - ENTER TO RETRY" } else { model.msg } }
     } else if extent.count == 0 and (model.phase == "playing" or model.phase == "paused") {
-        { ..model, phase: if model.wave >= final_wave { "victory" } else { "won" }, msg: if model.msg == "" { "WAVE CLEAR! ENTER = NEXT WAVE" } else { model.msg } }
+        { ..model, phase: "won", msg: if model.msg == "" { "WAVE CLEAR! ENTER = NEXT WAVE" } else { model.msg } }
     } else if (model.phase == "playing" or model.phase == "paused") and model.oy + extent.max_row >= player_row {
         { ..model, lives: 0, phase: "lost", msg: "THEY LANDED! GAME OVER - ENTER RETRY" }
     } else {
@@ -1131,8 +1135,8 @@ final_shot = List.fold(
     |model, event| update(model, 0, event),
 )
 
-expect final_shot.phase == "victory" and final_shot.score == 1530 and final_shot.lives == 3 and final_shot.best == 1530
-expect Str.contains(final_shot.msg, "YOU WIN")
+expect final_shot.phase == "won" and final_shot.score == 1530 and final_shot.lives == 3 and final_shot.best == 1530
+expect Str.contains(final_shot.msg, "OVERCLOCK")
 expect {
     endless = update(final_shot, 0, "next")
     endless.phase == "playing" and endless.wave == 6 and endless.score == 1530 and aliens_left(endless) == 32

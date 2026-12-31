@@ -38,6 +38,7 @@ import * as rendererApi from "./renderer.mjs";
 import * as liveSessionApi from "./live-session.mjs";
 import { WebWasmApp, computeWasmSha256, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers } from "./runtime.mjs";
 import { RunSession } from "./live-session.mjs";
+import { bindSidebarToggle } from "../src/ui-layout-prefs.mjs";
 import {
   createLocalRunStore,
   createRunSyncClient,
@@ -2590,6 +2591,22 @@ function commitFreshRun() {
   progress?.changed();
   progress?.flush();
 }
+function showPacifismToast(message) {
+  const host = document.body?.hasAttribute("data-pacifism-full") ? (document.querySelector("main") || document.body) : null;
+  if (!host) return;
+  let toast = document.getElementById("pacifism-inline-toast");
+  if (!toast) {
+    toast = document.createElement("div");
+    toast.id = "pacifism-inline-toast";
+    toast.className = "pacifism-inline-toast";
+    toast.setAttribute("role", "alert");
+    host.append(toast);
+  }
+  toast.textContent = message;
+  toast.hidden = false;
+  clearTimeout(showPacifismToast._timer);
+  showPacifismToast._timer = setTimeout(() => { if (toast) toast.hidden = true; }, 4500);
+}
 async function newPacifismRun(event) {
   if (replayActive || locked || restoring || pair?.live || document.body.dataset.state!=="ready") return;
   cancelHold();
@@ -2597,7 +2614,11 @@ async function newPacifismRun(event) {
   syncClocks();
   try {
     if (progress && !await progress.preserveBeforeNewRun(!awaitingStart)) {
-      if (!locked) $("status").textContent="Could not keep the current run. Your game is unchanged.";
+      const msg = "Could not keep the current run. Your game is unchanged.";
+      if (!locked) {
+        $("status").textContent = msg;
+        showPacifismToast(msg);
+      }
       return;
     }
     await finishAndArchiveRun("new_run");
@@ -2606,11 +2627,12 @@ async function newPacifismRun(event) {
     syncClocks();
   }
   if (locked || pair?.live) return;
-  paused=awaitingStart=true;
+  document.body.removeAttribute("data-flight-over");
+  paused=awaitingStart=false;
   suppressAppHook = true;
   try {
     app.update(1, event);
-    startFreshRunSession({ seed: currentSeed, paused: true, bootstrap: [{ seat: 1, text: event }] });
+    startFreshRunSession({ seed: currentSeed, paused: false, bootstrap: [{ seat: 1, text: event }] });
   } finally {
     suppressAppHook = false;
   }
@@ -5226,5 +5248,11 @@ window.addEventListener("pagehide",e=>{
   if (!e.persisted) { playerAudio?.destroy(); table?.cancel(); clearTimers(); }
 });
 bindSessionFilters(document.body, document.querySelectorAll("#session-tabs button[data-session-tab]"), () => cancelHold());
+bindSidebarToggle({
+  sidebar: document.getElementById("player-room-sidebar"),
+  closeButton: document.getElementById("player-sidebar-close"),
+  reopenButton: document.getElementById("player-sidebar-reopen"),
+  key: "player",
+});
 window.addEventListener("pagehide",()=>{ playerPresence?.stop(); });
 start().catch(fail);

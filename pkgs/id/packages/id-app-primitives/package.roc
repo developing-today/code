@@ -2,4 +2,4 @@
 ## Intended for internal platform reuse so apps call the real functions
 ## (URI canonicalization, legacy alias mapping, daily seed hashing, slugging,
 ## and safe wikilink extraction) instead of half-reimplementing them.
-package [Primitives] { foundation: "../id-foundation/package.roc" }
+package [Primitives, OptionalCap] { foundation: "../id-foundation/package.roc" }

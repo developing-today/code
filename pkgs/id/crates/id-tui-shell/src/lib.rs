@@ -34,6 +34,7 @@ pub mod render;
 #[allow(clippy::missing_const_for_fn)]
 pub mod session;
 pub mod term;
+pub mod term_caps;
 #[cfg(feature = "world-mux")]
 pub mod world_mux;
 

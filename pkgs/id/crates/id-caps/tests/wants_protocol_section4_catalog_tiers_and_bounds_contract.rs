@@ -41,7 +41,7 @@ const SENSOR_CAP_NAMES: [&str; 5] = [
 
 #[test]
 fn section4_production_catalog_layout_and_counts_match_spec() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 101);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 103);
     assert_eq!(CATALOG.len(), PRODUCTION_CATALOG_ENTRIES.len());
 
     let runtime_count = PRODUCTION_CATALOG_ENTRIES

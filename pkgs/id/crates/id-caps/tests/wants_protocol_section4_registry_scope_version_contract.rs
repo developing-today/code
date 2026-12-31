@@ -11,7 +11,7 @@ use id_caps::world_caps::{
 
 #[test]
 fn section4_required_scope_partition_and_uniform_manifest_version() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 101);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 103);
     assert_eq!(CLIENT_CATALOG_ENTRIES.len(), 2);
 
     let mut chat_scope = Vec::new();
@@ -39,7 +39,7 @@ fn section4_required_scope_partition_and_uniform_manifest_version() {
 
     assert_eq!(chat_scope, vec!["chat.say"]);
     assert_eq!(chat_read_scope, vec!["chat.history", "chat"]);
-    assert_eq!(join_scope_count, 98);
+    assert_eq!(join_scope_count, 100);
 
     for entry in CLIENT_CATALOG_ENTRIES {
         assert_eq!(
@@ -57,7 +57,7 @@ fn section4_required_scope_partition_and_uniform_manifest_version() {
 fn section4_provider_registry_views_preserve_legacy_catalog_prefix_and_uniqueness()
 -> Result<(), &'static str> {
     assert_eq!(PROVIDER_REGISTRY.entries(), CATALOG_ENTRIES);
-    assert_eq!(CATALOG.len(), 101);
+    assert_eq!(CATALOG.len(), 103);
 
     let ordered = PROVIDER_REGISTRY.ordered_names();
     assert!(ordered.len() >= 103);
@@ -105,7 +105,7 @@ fn section4_default_ceiling_counts_and_scoped_sub_registries() {
         global_ceiling,
         default_ceiling_from(PRODUCTION_CATALOG_ENTRIES)
     );
-    assert_eq!(global_ceiling.len(), 36);
+    assert_eq!(global_ceiling.len(), 37);
 
     let mut included_runtime = 0usize;
     let mut included_platform_modules = 0usize;

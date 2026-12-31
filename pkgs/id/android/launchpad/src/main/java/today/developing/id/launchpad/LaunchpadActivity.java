@@ -377,7 +377,7 @@ public final class LaunchpadActivity extends Activity {
             clearQuery.setVisibility(term.isEmpty() ? View.GONE : View.VISIBLE);
         }
         if (heroCard != null) {
-            boolean showHero = term.trim().isEmpty() && ("All".equals(filter) || "Featured".equals(filter));
+            boolean showHero = term.trim().isEmpty();
             heroCard.setVisibility(showHero ? View.VISIBLE : View.GONE);
         }
         if (sortButton != null) {
@@ -583,12 +583,14 @@ public final class LaunchpadActivity extends Activity {
                 content.addView(badges, margin(5));
                 row.addView(content, flex());
 
-                Button info = button("•••", () -> {}, false);
+                Button info = button("ⓘ\nDetails", () -> {}, false);
+                info.setTextSize(10.5f);
+                info.setMaxLines(2);
                 info.setBackground(rippleCard(LIGHT, BORDER, 0));
-                info.setMinWidth(dp(48));
-                info.setMinimumWidth(dp(48));
-                info.setPadding(0, 0, 0, 0);
-                LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(dp(48), dp(48));
+                info.setMinWidth(dp(56));
+                info.setMinimumWidth(dp(56));
+                info.setPadding(dp(4), dp(2), dp(4), dp(2));
+                LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(WRAP_CONTENT, dp(48));
                 infoLp.setMarginStart(dp(4));
                 row.addView(info, infoLp);
 
@@ -766,6 +768,7 @@ public final class LaunchpadActivity extends Activity {
         more.addView(button("Store", () -> hosted(target.url()), false), flex());
         body.addView(more, margin(8));
         group(body, "Platforms", Catalog.platformLabels(x));
+        group(body, "Non-web access", Catalog.nonWebPlatformSummary(x));
         group(body, "Required", Catalog.values(x, "required"));
         group(body, "Optional", Catalog.values(x, "optional"));
         group(body, "Compatibility", x.optString("degraded"));
@@ -832,14 +835,14 @@ public final class LaunchpadActivity extends Activity {
         LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(44), dp(44));
         iconLp.setMarginEnd(dp(12));
         card.addView(icon, iconLp);
-        CatalogIcons.bindPath(this, icon, "try/store/cabinet-icons/super.svg", "SA", 0xff0d9488, dp(44));
+        CatalogIcons.bindPath(this, icon, "try/store/cabinet-icons/super.svg", "S", 0xff0d9488, dp(44));
 
         LinearLayout text = stack();
         LinearLayout top = row();
-        TextView heading = label("Super Arcade", 16, INK);
+        TextView heading = label("Super", 16, INK);
         heading.setTypeface(Typeface.DEFAULT_BOLD);
         top.addView(heading);
-        TextView badge = badgePill("LIVE HUB", NIGHT, MINT);
+        TextView badge = badgePill("PINNED · LIVE HUB", NIGHT, MINT);
         LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
         badgeLp.setMarginStart(dp(8));
         top.addView(badge, badgeLp);

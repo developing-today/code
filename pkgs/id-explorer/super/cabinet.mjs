@@ -213,6 +213,45 @@ export function resolveCabinetImageChain(game,origin){
   return out
 }
 
+export function resolveCabinetMediaTiers(game,origin){
+  const safe=u=>safeCabinetImageUrl(u,origin)
+  const obj=game&&typeof game==='object'?game:null
+  const id=obj&&typeof obj.id==='string'?obj.id.trim():''
+  const iconFallback=VALID_CABINET_ID_RE.test(id)?`/try/store/cabinet-icons/${id}.svg`:null
+  const thumb32=safe(obj?.thumb32??obj?.media?.thumb32)||null
+  const mid64=safe(obj?.mid64??obj?.media?.mid64)||null
+  const hi128=safe(obj?.hi128??obj?.media?.hi128)||safe(obj?.image)||null
+  const demoGif=safe(obj?.demoGif??obj?.media?.demoGif)||null
+  const demoMp4=safe(obj?.demoMp4??obj?.media?.demoMp4)||null
+  const rawFrames=Array.isArray(obj?.demoFrames??obj?.media?.demoFrames)?(obj?.demoFrames??obj?.media?.demoFrames):[]
+  const demoFrames=rawFrames.map(safe).filter(Boolean)
+  const cabinetIcon=safe(obj?.cabinetIcon)||iconFallback
+  const genreFallback=genreCabinetIconUrl(resolvePrimaryGenre(obj))
+  const defaultFallback=genreCabinetIconUrl('default')
+  const progressiveChain=[]
+  const push=u=>{if(u&&!progressiveChain.includes(u))progressiveChain.push(u)}
+  push(thumb32)
+  push(mid64)
+  push(hi128)
+  push(demoGif)
+  for(const f of demoFrames)push(f)
+  push(cabinetIcon)
+  push(genreFallback)
+  push(defaultFallback)
+  return {
+    thumb32,
+    mid64,
+    hi128,
+    demoGif,
+    demoMp4,
+    demoFrames,
+    cabinetIcon,
+    genreFallback,
+    defaultFallback,
+    progressiveChain,
+  }
+}
+
 const GENERATED_CABINET_SVG_RE=/^\/try\/store\/cabinet-icons\/(?:genres\/)?[^/]+\.svg$/i
 
 export function cabinetScreenSourceRect(url,naturalWidth,naturalHeight,destWidth=40,destHeight=29){
@@ -930,7 +969,8 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   dialog?.addEventListener?.('close',onDialogCloseDuck)
   const header=dialog.querySelector('header'),exit=header.querySelector('#exit')
   let disposed=false,owned=false
-  const iconChain=activeGame?resolveCabinetImageChain(activeGame,globalThis.location?.origin):[]
+  const mediaTiers=activeGame?resolveCabinetMediaTiers(activeGame,globalThis.location?.origin):null
+  const iconChain=mediaTiers?mediaTiers.progressiveChain:[]
   let headerIcon=null
   if(iconChain.length&&typeof document?.createElement==='function'&&header?.insertBefore){
     headerIcon=document.createElement('img')
@@ -940,7 +980,8 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     headerIcon.width=24
     headerIcon.height=24
     headerIcon.decoding='async'
-    let iconIdx=0
+    const firstFallback=mediaTiers.thumb32||mediaTiers.mid64||mediaTiers.hi128||mediaTiers.cabinetIcon||mediaTiers.genreFallback||mediaTiers.defaultFallback
+    let iconIdx=Math.max(0,iconChain.indexOf(firstFallback))
     headerIcon.onerror=()=>{
       if(disposed){headerIcon.onerror=null;return}
       iconIdx+=1
@@ -951,7 +992,15 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
         headerIcon.hidden=true
       }
     }
-    headerIcon.src=iconChain[0]
+    headerIcon.src=iconChain[iconIdx]
+    const upgradeUrl=mediaTiers.demoGif||mediaTiers.hi128||mediaTiers.mid64
+    if(upgradeUrl&&upgradeUrl!==iconChain[iconIdx]&&typeof Image==='function'){
+      const loader=new Image()
+      loader.onload=()=>{
+        if(!disposed&&headerIcon&&!headerIcon.hidden)headerIcon.src=upgradeUrl
+      }
+      loader.src=upgradeUrl
+    }
   }
   const menu=document.createElement('button')
   menu.type='button'
@@ -1494,6 +1543,55 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       detachFrame=null
     })
   }
+  let permissionBanner=null
+  function closePermissionBanner(){
+    permissionBanner?.remove()
+    permissionBanner=null
+  }
+  function replyDirectTerminal(decision){
+    closePermissionBanner()
+    try{
+      frame?.contentWindow?.postMessage(
+        {type:'id-terminal-direct-result',status:decision==='deny'?'deny':'grant',lifetime:decision},
+        globalThis.location?.origin
+      )
+    }catch{}
+  }
+  function showDirectTerminalPrompt(reason=''){
+    closePermissionBanner()
+    if(nativeCabinet())document.exitFullscreen?.().catch(()=>{})
+    const host=document.body||dialog
+    const banner=document.createElement('div')
+    banner.id='direct-terminal-prompt'
+    banner.className='launchpad-system-prompt'
+    banner.setAttribute('role','alertdialog')
+    banner.setAttribute('aria-modal','true')
+    banner.setAttribute('aria-label','Launchpad system permission request: Direct Terminal access')
+    const titleEl=document.createElement('strong')
+    titleEl.textContent='LAUNCHPAD SYSTEM · Direct Terminal Access Request'
+    const bodyEl=document.createElement('p')
+    const appTitle=activeGame?.title||activeGame?.id||'This app'
+    bodyEl.textContent=`${appTitle} requests optional direct terminal access (chat, forums, notifications, settings, graph).${reason?' Reason: '+String(reason).slice(0,180):''}`
+    const btnRow=document.createElement('div')
+    btnRow.className='launchpad-system-prompt-actions'
+    const makeBtn=(label,decision,cls)=>{
+      const b=document.createElement('button')
+      b.type='button'
+      b.textContent=label
+      if(cls)b.className=cls
+      b.onclick=()=>replyDirectTerminal(decision)
+      return b
+    }
+    btnRow.append(
+      makeBtn('Allow once','once','prompt-allow-once'),
+      makeBtn('Allow session','session','prompt-allow-session'),
+      makeBtn('Deny','deny','prompt-deny'),
+    )
+    banner.append(titleEl,bodyEl,btnRow)
+    host.append(banner)
+    permissionBanner=banner
+    api.onClose(closePermissionBanner)
+  }
   const onCabinetMessage=e=>{
     if(disposed||!frame)return
     if(!e.origin||e.origin==='null'||e.origin!==globalThis.location?.origin)return
@@ -1501,6 +1599,13 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     if(e.data?.type==='id-cabinet-close')api.close()
     else if(e.data?.type==='id-cabinet-back-arm')backCapture.arm()
     else if(e.data?.type==='id-cabinet-back-disarm')backCapture.disarm()
+    else if(e.data?.type==='id-terminal-direct-request'){
+      if(!api.directTerminalEnabled?.()){
+        replyDirectTerminal('deny')
+        return
+      }
+      showDirectTerminalPrompt(e.data?.reason)
+    }
   }
   if(frame&&globalThis.addEventListener)globalThis.addEventListener('message',onCabinetMessage)
   // A real user gesture ends any consecutive-capture run: the cap only

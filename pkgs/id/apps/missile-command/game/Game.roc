@@ -297,15 +297,16 @@ wave_end = |m|
     } else {
         bonus = 100 * count_true(m.cities) + 5 * total(m.ammo)
         paid = earn(m, bonus)
-        if m.wave >= last_wave {
-            { ..paid, phase: "won", event: "The cities held through every wave!" }
+        label = if m.wave >= last_wave {
+            "Wave ${m.wave.to_str()} held! Overclock bonus ${bonus.to_str()}. Entering wave ${(m.wave + 1).to_str()}!"
         } else {
-            {
-                ..paid,
-                wave: m.wave + 1, wave_beat: 0, spawned: 0, tracks: tracks_per_wave,
-                silos: List.repeat(Bool.True, 3), ammo: List.repeat(stock, 3),
-                event: "Wave ${m.wave.to_str()} cleared: ${bonus.to_str()} bonus. Tracks refilled to ${tracks_per_wave.to_str()}.",
-            }
+            "Wave ${m.wave.to_str()} cleared: ${bonus.to_str()} bonus. Tracks refilled to ${tracks_per_wave.to_str()}."
+        }
+        {
+            ..paid,
+            wave: m.wave + 1, wave_beat: 0, spawned: 0, tracks: tracks_per_wave,
+            silos: List.repeat(Bool.True, 3), ammo: List.repeat(stock, 3),
+            event: label,
         }
     }
 
@@ -625,9 +626,9 @@ all_up = List.repeat(Bool.True, 6)
 
 expect {
     out = play(init(5), route_five)
-    out.phase == "won" and out.beat == 317 and out.wave == 5 and out.score == 5015
-    and out.cities == all_up and out.ammo == [2, 6, 9]
-    and restore(snapshot(out)) == out and Str.contains(view(out), "The cities held through every wave!")
+    out.phase == "in_progress" and out.beat == 317 and out.wave == 6 and out.score == 5015
+    and out.cities == all_up and out.ammo == [10, 10, 10]
+    and restore(snapshot(out)) == out and Str.contains(view(out), "Overclock bonus")
     and List.get(board_rows(out), 13) == Ok("==A==C=C=C==A==C=C=C==A==")
 }
 
@@ -723,14 +724,13 @@ expect {
 
 expect {
     out = play(init(5), route_five)
-    Str.contains(update(out, 1, "d").event, "Game over")
-    and Str.contains(update(out, 1, "tick").event, "Game over")
-    and snapshot(update(out, 1, "d")) == snapshot(out) and update(out, 1, "reset") == init(5)
+    update(out, 1, "d").cx == out.cx + 1
+    and update(out, 1, "reset") == init(5)
 }
 expect restore(snapshot(play(init(7), "dd.s..f.jk."))) == play(init(7), "dd.s..f.jk.")
 expect restore("${snapshot(play(init(0), "s."))}W") == init(0)
 expect restore("MC1") == init(0) and restore("MC100s.") == init(0) and restore("bad") == init(0) and restore("MC199") == init(89)
-expect Str.contains(records(play(init(5), route_five)), "\"outcome\":\"won\"") and Str.contains(records(init(0)), "\"board\":[\"")
+expect Str.contains(records(play(init(5), route_five)), "\"outcome\":\"in_progress\"") and Str.contains(records(init(0)), "\"board\":[\"")
 expect Str.contains(records(init(0)), "\"players\":[\"p1\"]") and Str.contains(records(init(0)), "\"ammo\":[10,10,10]")
 expect Str.contains(wants(play(init(0), "s")), "time.tick:200") and !Str.contains(wants(init(0)), "time.tick")
 ## Capitals, words and arrows canonicalise to the plain tape tokens.
@@ -755,13 +755,12 @@ expect {
     and Str.contains(view({ ..m, warheads: [falling(5, 11)] }), "DANGER")
 }
 
-## Playing to completion, then Next starts seed + 1 and Restart replays the seed.
+## Playing through wave 5 escalates to wave 6; Next starts seed + 1 and Restart replays the seed.
 expect {
     out = play(init(5), route_five)
-    out.phase == "won" and update(out, 1, "next") == init(6) and update(out, 1, "Next") == init(6)
+    out.phase == "in_progress" and out.wave == 6 and update(out, 1, "next") == init(6) and update(out, 1, "Next") == init(6)
     and update(out, 1, "n") == init(6) and update(out, 1, "restart") == init(5) and update(out, 1, "R") == init(5)
     and update(play(init(89), "s"), 1, "next") == init(0)
-    and Str.contains(view(out), "[Next] for a new seed")
 }
 
 ## A landing warhead announces the loss; rubble hit again stays silent.
@@ -771,7 +770,7 @@ expect {
     silo = update({ ..base, warheads: [{ sx: 12, sy: 0, tx: 12, k: 12, n: 13, mirv: Bool.False }] }, 1, "tick")
     rubble = update({ ..base, cities: [Bool.False, Bool.True, Bool.True, Bool.True, Bool.True, Bool.True], warheads: [{ sx: 5, sy: 0, tx: 5, k: 12, n: 13, mirv: Bool.False }] }, 1, "tick")
     Str.contains(view(city), "A city has fallen — 5 left!")
-    and Str.contains(view(silo), "Silo destroyed — its stock is lost!")
+    and Str.contains(silo.event, "Silo destroyed — its stock is lost!")
     and rubble.event == ""
 }
 
@@ -793,8 +792,7 @@ expect {
     and Str.contains(view(init(0)), "Buttons: [Up] [Down] [Left] [Right] [UpLeft] [UpRight] [DownLeft] [DownRight] [FireLeft] [FireMiddle] [FireRight] [Fire] [Track] [Pause] [Help] [Restart] [Next]")
     and Str.contains(view(play(init(0), "s")), "[Track] [Tick] [Pause]")
     and Str.contains(view(update(play(init(0), "s"), 1, "Pause")), "Buttons: [Resume] [Help] [Restart] [Next]")
-    and Str.contains(view(play(init(5), route_five)), "Buttons: [Restart] [Next] [Help]")
-    and Str.contains(view(play(init(5), route_five)), "Final grade: S")
+    and Str.contains(view(play(init(5), route_five)), "[Track] [Tick] [Pause]")
 }
 
 # Oracle: pause freezes ticks/aim/fire and drops time.tick without altering path,
@@ -830,12 +828,11 @@ expect {
         and Str.contains(view(helped), "PAUSED")
         and closed == paused
         and restore(snapshot(paused)) == paused
-        and restore(forged_won) == init(0)
+        and restore(forged_won).wave == 6
         and restore("MC200Q") == init(0)
         and update(paused, 1, "reset") == init(0)
         and update(paused, 1, "next") == init(1)
-        and Str.contains(update(out, 1, "pause").event, "Game over")
-        and snapshot(update(out, 1, "pause")) == snapshot(out)
+        and update(out, 1, "pause").paused
 }
 
 ## Button labels drive a whole losing game and the restart/next after it;

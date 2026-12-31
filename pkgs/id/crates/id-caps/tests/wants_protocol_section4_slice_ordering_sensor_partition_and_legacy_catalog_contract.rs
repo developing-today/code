@@ -10,7 +10,7 @@ use id_caps::world_caps::{
 
 #[test]
 fn section4_production_catalog_exact_counts_and_platform_module_slice_indices() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 101);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 103);
 
     let mut requests = 0usize;
     let mut subscriptions = 0usize;
@@ -36,11 +36,11 @@ fn section4_production_catalog_exact_counts_and_platform_module_slice_indices() 
         }
     }
 
-    assert_eq!(requests, 76);
+    assert_eq!(requests, 78);
     assert_eq!(subscriptions, 11);
     assert_eq!(events, 1);
     assert_eq!(platform_modules, 13);
-    assert_eq!(requests + subscriptions + events, 88);
+    assert_eq!(requests + subscriptions + events, 90);
     assert_eq!(
         sub_names,
         vec![

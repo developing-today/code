@@ -34,17 +34,29 @@ pub enum BuiltinSurface {
     Gopher,
     /// Hosted `/id-world/1` session surface (`roc-world`).
     WorldSession,
+    /// Native Bevy presenter surface (`id-bevy-presenter`).
+    Bevy,
+    /// Native Godot presenter surface (`presenters/godot`).
+    Godot,
+    /// Android Launchpad / remote surface (`id-android-remote` / `android/launchpad`).
+    Android,
+    /// Hardware shell surface (`id-hw-shell`).
+    HwShell,
 }
 
 impl BuiltinSurface {
-    /// All six built-in surface variants in canonical order.
-    pub const ALL: [Self; 6] = [
+    /// All ten built-in surface variants in canonical order.
+    pub const ALL: [Self; 10] = [
         Self::WebHtml,
         Self::WebWasm,
         Self::CliTerminal,
         Self::Gemini,
         Self::Gopher,
         Self::WorldSession,
+        Self::Bevy,
+        Self::Godot,
+        Self::Android,
+        Self::HwShell,
     ];
 
     /// Canonical `snake_case` surface name.
@@ -57,6 +69,10 @@ impl BuiltinSurface {
             Self::Gemini => "gemini",
             Self::Gopher => "gopher",
             Self::WorldSession => "world_session",
+            Self::Bevy => "bevy",
+            Self::Godot => "godot",
+            Self::Android => "android",
+            Self::HwShell => "hw_shell",
         }
     }
 
@@ -70,13 +86,34 @@ impl BuiltinSurface {
             Self::Gemini => "roc-gemini",
             Self::Gopher => "roc-gopher",
             Self::WorldSession => "roc-world",
+            Self::Bevy => "id-bevy-presenter",
+            Self::Godot => "id-godot-presenter",
+            Self::Android => "id-android-launchpad",
+            Self::HwShell => "id-hw-shell",
         }
     }
 
+    /// Whether this surface is a core Roc app execution platform (as opposed
+    /// to a native presenter / host shell).
+    #[must_use]
+    pub const fn is_roc_app_platform(self) -> bool {
+        matches!(
+            self,
+            Self::WebHtml
+                | Self::WebWasm
+                | Self::CliTerminal
+                | Self::Gemini
+                | Self::Gopher
+                | Self::WorldSession
+        )
+    }
+
     /// Parse either a canonical built-in surface name (`web_html`, `web_wasm`,
-    /// `cli_terminal`, `gemini`, `gopher`, `world_session`) or an `app.toml`
-    /// platform alias (`roc-html`, `roc-web-wasm`, `roc-stdio`, `roc-gemini`,
-    /// `roc-gopher`, `roc-world`, `roc-ssh`, `roc-telnet`).
+    /// `cli_terminal`, `gemini`, `gopher`, `world_session`, `bevy`, `godot`,
+    /// `android`, `hw_shell`) or an `app.toml` / presenter alias (`roc-html`,
+    /// `roc-web-wasm`, `roc-stdio`, `roc-gemini`, `roc-gopher`, `roc-world`,
+    /// `roc-ssh`, `roc-telnet`, `id-bevy-presenter`, `id-godot-presenter`,
+    /// `id-android-launchpad`, `id-hw-shell`).
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
         match name {
@@ -86,6 +123,10 @@ impl BuiltinSurface {
             "gemini" | "roc-gemini" => Some(Self::Gemini),
             "gopher" | "roc-gopher" => Some(Self::Gopher),
             "world_session" | "roc-world" => Some(Self::WorldSession),
+            "bevy" | "id-bevy-presenter" => Some(Self::Bevy),
+            "godot" | "id-godot-presenter" => Some(Self::Godot),
+            "android" | "id-android-launchpad" => Some(Self::Android),
+            "hw_shell" | "id-hw-shell" => Some(Self::HwShell),
             _ => None,
         }
     }
@@ -105,6 +146,10 @@ impl BuiltinSurface {
             Self::Gemini => gemini_surface_platform_declaration(identity, epoch, issued_at),
             Self::Gopher => gopher_platform_declaration(identity, epoch, issued_at),
             Self::WorldSession => world_session_platform_declaration(identity, epoch, issued_at),
+            Self::Bevy => bevy_platform_declaration(identity, epoch, issued_at),
+            Self::Godot => godot_platform_declaration(identity, epoch, issued_at),
+            Self::Android => android_platform_declaration(identity, epoch, issued_at),
+            Self::HwShell => hw_shell_platform_declaration(identity, epoch, issued_at),
         }
     }
 }
@@ -132,6 +177,14 @@ pub fn platform_aliases_match(client_platform: &str, target_platform: &str) -> b
             | ("roc-gopher", "gopher")
             | ("world_session", "roc-world")
             | ("roc-world", "world_session")
+            | ("bevy", "id-bevy-presenter")
+            | ("id-bevy-presenter", "bevy")
+            | ("godot", "id-godot-presenter")
+            | ("id-godot-presenter", "godot")
+            | ("android", "id-android-launchpad")
+            | ("id-android-launchpad", "android")
+            | ("hw_shell", "id-hw-shell")
+            | ("id-hw-shell", "hw_shell")
     )
 }
 
@@ -434,7 +487,127 @@ pub fn world_session_platform_declaration(
     }
 }
 
-/// Construct all 6 built-in surface [`PlatformDeclaration`]s in canonical order.
+/// Honest v1 [`PlatformDeclaration`] for the Bevy native presenter surface
+/// (`bevy` / `id-bevy-presenter`).
+///
+/// Mirrors the presenter's three `DeviceManifest` surfaces (`Screen`, `Key`,
+/// `AudioOut`) plus semantic UI/text/layout basics.
+#[must_use]
+pub fn bevy_platform_declaration(
+    identity: ProviderIdentity,
+    epoch: u64,
+    issued_at: u64,
+) -> PlatformDeclaration {
+    PlatformDeclaration {
+        format_version: PLATFORM_FORMAT_VERSION,
+        platform: "bevy".to_owned(),
+        identity,
+        epoch,
+        version: ContractVersion { major: 1, minor: 0 },
+        issued_at,
+        expires_at: None,
+        components: owned_list(&[
+            "bevy-presenter",
+            "bevy-bridge",
+            "device-manifest-v1",
+            "shell-contract-client",
+        ]),
+        offered_capabilities: owned_list(&[
+            "Screen",
+            "Key",
+            "AudioOut",
+            "Ui",
+            "Line",
+            "RocJson",
+            "RocText",
+            "layout.self",
+        ]),
+        reserved_extensions: reserved_extensions_owned(),
+    }
+}
+
+/// Honest v1 [`PlatformDeclaration`] for the Godot presenter surface
+/// (`godot` / `id-godot-presenter`).
+///
+/// Currently a read-only visual baseline connecting over the shell WebSocket.
+#[must_use]
+pub fn godot_platform_declaration(
+    identity: ProviderIdentity,
+    epoch: u64,
+    issued_at: u64,
+) -> PlatformDeclaration {
+    PlatformDeclaration {
+        format_version: PLATFORM_FORMAT_VERSION,
+        platform: "godot".to_owned(),
+        identity,
+        epoch,
+        version: ContractVersion { major: 1, minor: 0 },
+        issued_at,
+        expires_at: None,
+        components: owned_list(&["godot-presenter", "ws-sketch-client"]),
+        offered_capabilities: owned_list(&["Screen", "Ui", "Line", "RocJson", "RocText"]),
+        reserved_extensions: reserved_extensions_owned(),
+    }
+}
+
+/// Honest v1 [`PlatformDeclaration`] for the Android Launchpad / remote surface
+/// (`android` / `id-android-launchpad`).
+#[must_use]
+pub fn android_platform_declaration(
+    identity: ProviderIdentity,
+    epoch: u64,
+    issued_at: u64,
+) -> PlatformDeclaration {
+    PlatformDeclaration {
+        format_version: PLATFORM_FORMAT_VERSION,
+        platform: "android".to_owned(),
+        identity,
+        epoch,
+        version: ContractVersion { major: 1, minor: 0 },
+        issued_at,
+        expires_at: None,
+        components: owned_list(&[
+            "android-launchpad",
+            "android-remote",
+            "webview-host",
+            "preflight-client",
+        ]),
+        offered_capabilities: owned_list(&[
+            "Screen",
+            "Key",
+            "Ui",
+            "Line",
+            "RocJson",
+            "RocText",
+            "layout.self",
+        ]),
+        reserved_extensions: reserved_extensions_owned(),
+    }
+}
+
+/// Honest v1 [`PlatformDeclaration`] for the hardware shell surface
+/// (`hw_shell` / `id-hw-shell`).
+#[must_use]
+pub fn hw_shell_platform_declaration(
+    identity: ProviderIdentity,
+    epoch: u64,
+    issued_at: u64,
+) -> PlatformDeclaration {
+    PlatformDeclaration {
+        format_version: PLATFORM_FORMAT_VERSION,
+        platform: "hw_shell".to_owned(),
+        identity,
+        epoch,
+        version: ContractVersion { major: 1, minor: 0 },
+        issued_at,
+        expires_at: None,
+        components: owned_list(&["hw-shell-driver", "device-manifest-v1"]),
+        offered_capabilities: owned_list(&["Screen", "Key", "AudioOut", "Line", "RocText"]),
+        reserved_extensions: reserved_extensions_owned(),
+    }
+}
+
+/// Construct all built-in surface [`PlatformDeclaration`]s in canonical order.
 #[must_use]
 pub fn all_builtin_surface_declarations(
     identity: ProviderIdentity,
@@ -447,7 +620,7 @@ pub fn all_builtin_surface_declarations(
         .collect()
 }
 
-/// Run [`run_core_conformance_kit`] across all 6 built-in surface declarations.
+/// Run [`run_core_conformance_kit`] across all built-in surface declarations.
 #[must_use]
 pub fn verify_all_builtin_surfaces_conformance(
     identity: ProviderIdentity,

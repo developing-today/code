@@ -57,6 +57,9 @@ Model : {
     paused : Bool,
     level : U64,
     notice : Str,
+    format : Str,
+    aspect : Str,
+    scale : Str,
 }
 
 Game := {}.{
@@ -81,6 +84,9 @@ arena_w = 3000
 arena_h : I64
 arena_h = 2000
 
+spawn_pad : I64
+spawn_pad = 300
+
 step_size : I64
 step_size = 100
 
@@ -95,6 +101,18 @@ chaser_hit_r = 45
 
 blast_r_sq : I64
 blast_r_sq = 650 * 650
+
+valid_aspect : Str -> Str
+valid_aspect = |a|
+    if a == "16:9" or a == "9:16" or a == "1:1" { a } else { "3:2" }
+
+valid_scale : Str -> Str
+valid_scale = |s|
+    if s == "compact" or s == "large" { s } else { "standard" }
+
+valid_format : Str -> Str
+valid_format = |f|
+    if f == "quarter" { "quarter" } else { "endless" }
 
 init : U64 -> Model
 init = |seed| {
@@ -125,6 +143,9 @@ init = |seed| {
         paused: Bool.False,
         level: 1,
         notice: "",
+        format: "endless",
+        aspect: "3:2",
+        scale: "standard",
     }
 }
 
@@ -217,12 +238,19 @@ start_run = |model, seed, level| {
         pilot: model.pilot,
         theme: model.theme,
         level: clamp_level(level),
+        format: model.format,
+        aspect: model.aspect,
+        scale: model.scale,
     }
 }
 
-# Replay this quarter: same seed, same level, same opening.
+# Explicit reset: rotate seed, reset level/score/multiplier/kills/ticks/paused.
 restart : Model -> Model
-restart = |model| start_run(model, model.seed, model.level)
+restart = |model| start_run(model, model.seed + 1, 1)
+
+# Replay the exact same quarter/seed/level for reproducible practice.
+replay_quarter : Model -> Model
+replay_quarter = |model| start_run(model, model.seed, model.level)
 
 # Next/rematch escalates instead of replaying: fresh seed, one quarter
 # up (higher goal, extra opening chaser, faster spawns and chasers in
@@ -283,9 +311,20 @@ update = |model, pid, ev| {
                         Ok(RocJson.String(name)) => name
                         Ok(_) => ""
                     }
+                    raw_format = RocJson.get_string_or(event, "format", "endless")
+                    raw_aspect = RocJson.get_string_or(event, "aspect", model.aspect)
+                    raw_scale = RocJson.get_string_or(event, "scale", model.scale)
+                    keep_seed = RocJson.get_bool_or(event, "replay", Bool.False)
                     if (rule == "classic" or rule == "safe") and (curve == "legacy" or curve == "ramp-v1") {
-                        fresh = restart(model)
-                        { ..fresh, walls: rule, curve: curve }
+                        fresh = if keep_seed { replay_quarter(model) } else { restart(model) }
+                        {
+                            ..fresh,
+                            walls: rule,
+                            curve: curve,
+                            format: valid_format(raw_format),
+                            aspect: valid_aspect(raw_aspect),
+                            scale: valid_scale(raw_scale),
+                        }
                     } else { model }
                 } else if pid == 0 and RocJson.get_string_or(event, "cap", "") == "time.tick" {
                     tick(model)
@@ -320,7 +359,9 @@ handle_input = |model, ev| {
         change_pilot(model)
     } else if is_alias(trimmed, ["v", "V", "theme", "Theme", "THEME", "palette", "Palette", "PALETTE"]) {
         cycle_theme(model)
-    } else if is_alias(trimmed, ["r", "R", "restart", "Restart", "RESTART", "reset", "Reset", "RESET", "replay", "Replay", "REPLAY"]) {
+    } else if is_alias(trimmed, ["replay", "Replay", "REPLAY", "replay_quarter"]) {
+        replay_quarter(model)
+    } else if is_alias(trimmed, ["r", "R", "restart", "Restart", "RESTART", "reset", "Reset", "RESET"]) {
         restart(model)
     } else if is_alias(trimmed, ["n", "N", "next", "Next", "NEXT", "rematch", "Rematch", "REMATCH", "again", "Again", "AGAIN"]) {
         next_run(model)
@@ -426,13 +467,36 @@ contact = |model| {
     } else {
         scored = resolve_gates(model)
         # Hazards above outrank the goal: dying on the winning press
-        # is still a loss. A legacy endless save already past the
-        # goal clears its quarter on the next contact, not on load.
-        if scored.score >= goal_score(scored.level) {
+        # is still a loss. In endless mode, never terminate with "won";
+        # escalate level smoothly with score instead.
+        if scored.format == "quarter" and scored.score >= goal_score(scored.level) {
             { ..scored, phase: "won", notice: "Quarter clear!" }
+        } else if scored.format == "endless" {
+            next_lvl = 1 + scored.score / 5000
+            if next_lvl > scored.level {
+                { ..scored, level: next_lvl, notice: "Wave ${next_lvl.to_str()}!" }
+            } else {
+                scored
+            }
         } else {
             scored
         }
+    }
+}
+
+spawn_outside : U64 -> Chaser
+spawn_outside = |r| {
+    side = r % 4
+    span_x = ((r / 4) % 31).to_i64_wrap() * 100
+    span_y = ((r / 4) % 21).to_i64_wrap() * 100
+    if side == 0 {
+        { x: 0 - spawn_pad, y: clamp_i64(span_y, 0, arena_h) }
+    } else if side == 1 {
+        { x: arena_w + spawn_pad, y: clamp_i64(span_y, 0, arena_h) }
+    } else if side == 2 {
+        { x: clamp_i64(span_x, 0, arena_w), y: 0 - spawn_pad }
+    } else {
+        { x: clamp_i64(span_x, 0, arena_w), y: arena_h + spawn_pad }
     }
 }
 
@@ -446,19 +510,24 @@ tick = |model|
             { ..after_gates, ticks: after_gates.ticks + 1 }
         } else {
             next_ticks = after_gates.ticks + 1
-            # Quarter escalation on top of the curve: +3 chase speed
-            # per quarter. Quarter 1 keeps the legacy speed exactly.
-            level = clamp_level(after_gates.level)
-            speed = chaser_speed(after_gates.curve, next_ticks) + (level - 1).to_i64_wrap() * 3
+            is_endless = after_gates.format == "endless"
+            level = if is_endless { after_gates.level } else { clamp_level(after_gates.level) }
+            ramp_bonus = if is_endless { (next_ticks / 240).to_i64_wrap() } else { 0 }
+            raw_speed = chaser_speed(after_gates.curve, next_ticks) + (level - 1).to_i64_wrap() * 3 + ramp_bonus
+            speed = if is_endless and raw_speed > 58 { 58 } else { raw_speed }
             moved_chasers = List.map(after_gates.chasers, |c| move_chaser(c, after_gates.px, after_gates.py, after_gates.mode, speed))
             r1 = Rng.step(after_gates.rng)
             base_delay = spawn_delay(after_gates.curve, next_ticks)
-            delay = if level >= 4 { 2 } else if level >= 2 and base_delay > 3 { base_delay - 1 } else { base_delay }
+            delay = if level >= 4 or (is_endless and next_ticks > 360) { 2 } else if level >= 2 and base_delay > 3 { base_delay - 1 } else { base_delay }
+            max_chasers = if is_endless {
+                cap = 15 + level + next_ticks / 120
+                if cap > 48 { 48 } else { cap }
+            } else {
+                15 + level
+            }
             spawned =
-                if next_ticks % delay == 0 and List.len(moved_chasers) < 15 + level {
-                    cx = ((r1 % 28) * 100 + 100).to_i64_wrap()
-                    cy = if (r1 / 28) % 2 == 0 { 100 } else { arena_h - 100 }
-                    List.append(moved_chasers, { x: cx, y: cy })
+                if next_ticks % delay == 0 and List.len(moved_chasers) < max_chasers {
+                    List.append(moved_chasers, spawn_outside(r1))
                 } else {
                     moved_chasers
                 }
@@ -539,25 +608,41 @@ spawn_delay = |curve, ticks| {
     else { 8 }
 }
 
+# Smooth fixed-point vector pursuit allowing chasers to drift in from outside
+# the visible arena margin [-spawn_pad, arena_w + spawn_pad].
 move_chaser : Chaser, I64, I64, Str, I64 -> Chaser
 move_chaser = |c, px, py, mode, speed| {
     dx = px - c.x
     dy = py - c.y
+    dist_sq = dx * dx + dy * dy
     dir_sign =
-        if mode == "shepard" and dx * dx + dy * dy < 400 * 400 {
+        if mode == "shepard" and dist_sq < 400 * 400 {
             -1
         } else {
             1
         }
-    sx = if dx > 0 { speed * dir_sign } else if dx < 0 { (0 - speed) * dir_sign } else { 0 }
-    sy = if dy > 0 { speed * dir_sign } else if dy < 0 { (0 - speed) * dir_sign } else { 0 }
+    len = isqrt(dist_sq)
+    sx = if len > 0 { dx * speed * dir_sign / len } else { 0 }
+    sy = if len > 0 { dy * speed * dir_sign / len } else { 0 }
     {
-        x: clamp_i64(c.x + sx, 0, arena_w - 50),
-        y: clamp_i64(c.y + sy, 0, arena_h - 50),
+        x: clamp_i64(c.x + sx, 0 - spawn_pad, arena_w + spawn_pad),
+        y: clamp_i64(c.y + sy, 0 - spawn_pad, arena_h + spawn_pad),
     }
 }
 
 # --- fixed-point helpers ---------------------------------------------------
+
+isqrt_loop : I64, I64 -> I64
+isqrt_loop = |n, g| {
+    next = (g + n / g) / 2
+    if next >= g { g } else { isqrt_loop(n, next) }
+}
+
+isqrt : I64 -> I64
+isqrt = |n|
+    if n <= 0 { 0 }
+    else if n < 4 { 1 }
+    else { isqrt_loop(n, n / 2) }
 
 clamp_i64 : I64, I64, I64 -> I64
 clamp_i64 = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
@@ -597,9 +682,13 @@ layout = |model, width, height| {
         Screen.put_text(with_p1, p2x, p2y, "o", { fg: post_color, bg: 0, bold: Bool.True })
     })
     s2 = List.fold(model.chasers, s1, |scr, c| {
-        cx = (c.x / 100).to_u64_wrap()
-        cy = 1 + (c.y / 100).to_u64_wrap()
-        Screen.put_text(scr, cx, cy, "*", { fg: 201, bg: 0, bold: Bool.False })
+        if c.x >= 0 and c.x < arena_w and c.y >= 0 and c.y < arena_h {
+            cx = (c.x / 100).to_u64_wrap()
+            cy = 1 + (c.y / 100).to_u64_wrap()
+            Screen.put_text(scr, cx, cy, "*", { fg: 201, bg: 0, bold: Bool.False })
+        } else {
+            scr
+        }
     })
     px_col = (model.px / 100).to_u64_wrap()
     py_row = 1 + (model.py / 100).to_u64_wrap()
@@ -687,6 +776,9 @@ records = |model| {
     initial = [
         { key: "action", value: RocJson.String("pacifism.start") },
         { key: "walls", value: RocJson.String(model.walls) },
+        { key: "aspect", value: RocJson.String(model.aspect) },
+        { key: "scale", value: RocJson.String(model.scale) },
+        { key: "format", value: RocJson.String(model.format) },
     ]
     run_initial = if model.curve == "ramp-v1" {
         List.append(initial, { key: "curve", value: RocJson.String(model.curve) })
@@ -698,6 +790,10 @@ records = |model| {
             { key: "initial", value: RocJson.Object(run_initial) },
             { key: "arena_w", value: RocJson.Number(arena_w.to_str()) },
             { key: "arena_h", value: RocJson.Number(arena_h.to_str()) },
+            { key: "spawn_pad", value: RocJson.Number(spawn_pad.to_str()) },
+            { key: "aspect", value: RocJson.String(model.aspect) },
+            { key: "scale", value: RocJson.String(model.scale) },
+            { key: "format", value: RocJson.String(model.format) },
             { key: "px", value: RocJson.Number(model.px.to_str()) },
             { key: "py", value: RocJson.Number(model.py.to_str()) },
             { key: "mode", value: RocJson.String(model.mode) },
@@ -705,7 +801,7 @@ records = |model| {
             { key: "score", value: RocJson.Number(model.score.to_str()) },
             { key: "multiplier", value: RocJson.Number(model.multiplier.to_str()) },
             { key: "kills", value: RocJson.Number(model.kills.to_str()) },
-            { key: "level", value: RocJson.Number(clamp_level(model.level).to_str()) },
+            { key: "level", value: RocJson.Number((if model.format == "endless" { model.level } else { clamp_level(model.level) }).to_str()) },
             { key: "goal", value: RocJson.Number(goal_score(model.level).to_str()) },
             { key: "goal_left", value: RocJson.Number(goal_left(model).to_str()) },
             { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
@@ -770,13 +866,22 @@ snapshot = |model| {
         List.append(with_curve, { key: "paused", value: RocJson.Bool(Bool.True) })
     } else { with_curve }
     # Quarter 1 with no notice is the legacy checkpoint, byte-identical.
-    with_level = if clamp_level(model.level) > 1 {
-        List.append(with_pause, { key: "level", value: RocJson.Number(clamp_level(model.level).to_str()) })
+    with_level = if (if model.format == "endless" { model.level } else { clamp_level(model.level) }) > 1 {
+        List.append(with_pause, { key: "level", value: RocJson.Number(model.level.to_str()) })
     } else { with_pause }
     with_notice = if model.notice != "" {
         List.append(with_level, { key: "notice", value: RocJson.String(model.notice) })
     } else { with_level }
-    encode_or_crash(RocJson.Object(with_notice))
+    with_format = if model.format == "endless" {
+        List.append(with_notice, { key: "format", value: RocJson.String(model.format) })
+    } else { with_notice }
+    with_aspect = if model.aspect != "3:2" {
+        List.append(with_format, { key: "aspect", value: RocJson.String(model.aspect) })
+    } else { with_format }
+    with_scale = if model.scale != "standard" {
+        List.append(with_aspect, { key: "scale", value: RocJson.String(model.scale) })
+    } else { with_aspect }
+    encode_or_crash(RocJson.Object(with_scale))
 }
 
 gate_json : Gate -> RocJson
@@ -808,6 +913,8 @@ restore = |text|
                 mode = if raw_mode == "shepard" { "shepard" } else { "pacifism" }
                 raw_phase = RocJson.get_string_or(doc, "phase", "")
                 phase = if raw_phase == "lost" { "lost" } else if raw_phase == "won" { "won" } else { "playing" }
+                raw_format = RocJson.get_string_or(doc, "format", "quarter")
+                format = if raw_format == "endless" { "endless" } else { "quarter" }
                 # Legacy checkpoints have neither field: quarter 1, no notice.
                 raw_notice = RocJson.get_string_or(doc, "notice", "")
                 notice = if Str.count_utf8_bytes(raw_notice) <= 32 { raw_notice } else { "" }
@@ -821,6 +928,7 @@ restore = |text|
                         Ok(c) => List.append(acc, c)
                         Err(_) => acc
                     })
+                raw_level = u64_field(doc, "level", 1)
                 restored = {
                     skin_patch: "",
                     seed: u64_field(doc, "seed", fresh.seed),
@@ -840,8 +948,11 @@ restore = |text|
                     pilot: restored_pilot(fresh.pilot, pilot_name),
                     theme: if List.any(Sprites.themes, |name| name == palette_name) { palette_name } else { fresh.theme },
                     paused: RocJson.get_bool_or(doc, "paused", Bool.False),
-                    level: clamp_level(u64_field(doc, "level", 1)),
+                    level: if format == "endless" { (if raw_level < 1 { 1 } else { raw_level }) } else { clamp_level(raw_level) },
                     notice: notice,
+                    format: format,
+                    aspect: valid_aspect(RocJson.get_string_or(doc, "aspect", "3:2")),
+                    scale: valid_scale(RocJson.get_string_or(doc, "scale", "standard")),
                 }
                 install_skin(restored, RocJson.get_string_or(doc, "skin_patch", ""))
             }
@@ -873,8 +984,8 @@ parse_chaser = |item|
                 Err({})
             } else {
                 Ok({
-                    x: clamp_i64(parse_i64(List.get(arr, 0) ?? RocJson.Null, 0), 0, arena_w),
-                    y: clamp_i64(parse_i64(List.get(arr, 1) ?? RocJson.Null, 0), 0, arena_h),
+                    x: clamp_i64(parse_i64(List.get(arr, 0) ?? RocJson.Null, 0), 0 - spawn_pad, arena_w + spawn_pad),
+                    y: clamp_i64(parse_i64(List.get(arr, 1) ?? RocJson.Null, 0), 0 - spawn_pad, arena_h + spawn_pad),
                 })
             }
     }
@@ -1006,7 +1117,7 @@ start_action = |event| match RocJson.get(event, "action") {
 }
 
 expect {
-    rule = "{\"action\":\"pacifism.start\",\"walls\":\"safe\"}"
+    rule = "{\"action\":\"pacifism.start\",\"walls\":\"safe\",\"replay\":true}"
     base = init(888)
     safe = update(base, 1, rule)
     at_post = { ..safe, px: 1500, py: 800 }
@@ -1017,30 +1128,32 @@ expect {
     and contact(at_chaser).phase == "lost"
     and scored.score == p_gate.score and scored.kills == p_gate.kills
     and restore(snapshot(scored)) == scored
-    and update(scored, 1, "restart") == safe
+    and update(scored, 1, "replay") == safe
+    and update(scored, 1, "restart").seed == 889
     and update(p_gate, 1, rule) == safe
     and update(base, 1, "{\"action\":null,\"cap\":\"pacifism.start\",\"walls\":\"safe\"}") == base
     and update(base, 1, "{\"action\":\"\",\"cap\":\"pacifism.start\",\"walls\":\"safe\"}") == base
     and update(base, 0, rule) == base
-    and update(base, 1, "{\"cap\":\"pacifism.start\",\"walls\":\"safe\"}") == safe
+    and update(base, 1, "{\"cap\":\"pacifism.start\",\"walls\":\"safe\",\"replay\":true}") == safe
     and update(base, 1, "{\"action\":\"unknown\",\"cap\":\"pacifism.start\",\"walls\":\"safe\"}") == base
     and update(scored, 1, "{\"cap\":\"pacifism.start\",\"walls\":\"unknown\"}") == scored
-    and update(scored, 1, "{\"cap\":\"pacifism.start\",\"walls\":\"classic\"}") == base
+    and update(scored, 1, "{\"cap\":\"pacifism.start\",\"walls\":\"classic\",\"replay\":true}") == base
 }
 
 # Replay profile stays with the checkpoint, not the current browser default.
 expect {
     initial = init(888)
-    gentle = update(initial, 1, "{\"action\":\"pacifism.start\",\"walls\":\"safe\",\"curve\":\"ramp-v1\"}")
+    gentle = update(initial, 1, "{\"action\":\"pacifism.start\",\"walls\":\"safe\",\"curve\":\"ramp-v1\",\"replay\":true}")
     early = tick(gentle)
     legacy_early = tick(initial)
     lead = List.first(early.chasers) ?? { x: 0, y: 0 }
     legacy_lead = List.first(legacy_early.chasers) ?? { x: 0, y: 0 }
     gentle.curve == "ramp-v1" and gentle.walls == "safe"
-    and lead.x == 1686 and legacy_lead.x == 1665
+    and lead.x == 1687 and legacy_lead.x == 1666
     and Str.contains(records(gentle), "ramp-v1")
     and restore(snapshot(gentle)) == gentle
-    and update(gentle, 1, "restart") == gentle
+    and update(gentle, 1, "replay") == gentle
+    and update(gentle, 1, "restart").seed == 889
     and !Str.contains(snapshot(initial), "curve")
 }
 
@@ -1077,41 +1190,60 @@ expect {
     and Str.contains(view(start), "[Pause p]")
 }
 
-# Arcade quarter: the opening gate alone cannot clear the goal, a
-# second score can, Enter/rematch escalates (goal, opening chasers,
-# chase speed, spawn delay), r replays the same quarter, and legacy
-# checkpoints without level/notice load as quarter 1.
+# Arcade quarter (legacy format) & endless mode:
+# In legacy quarter format, goal clears the quarter; replay preserves seed/level.
+# In endless mode (default), clearing goal advances wave without phase="won",
+# explicit restart rotates seed and resets level to 1, unpaused.
 expect {
     start = init(888)
-    gated = List.fold(List.repeat("d", 5), start, |m, k| update(m, 1, k))
-    won = List.fold(List.repeat("d", 5), { ..start, score: 1000 }, |m, k| update(m, 1, k))
-    rematch = update(start, 1, "Rematch")
+    q_start = { ..start, format: "quarter" }
+    gated = List.fold(List.repeat("d", 5), q_start, |m, k| update(m, 1, k))
+    won = List.fold(List.repeat("d", 5), { ..q_start, score: 1000 }, |m, k| update(m, 1, k))
+    endless_high = List.fold(List.repeat("d", 5), { ..start, score: 4000 }, |m, k| update(m, 1, k))
+    rematch = update(q_start, 1, "Rematch")
     quarter2 = update(won, 1, "enter")
-    replay = update(won, 1, "r")
+    replay = update(won, 1, "replay")
+    reset = update(rematch, 1, "restart")
     legacy = restore("{\"v\":1,\"seed\":888,\"rng\":888,\"px\":1000,\"py\":1000,\"gates\":[],\"chasers\":[],\"mode\":\"pacifism\",\"phase\":\"playing\",\"score\":5000,\"multiplier\":1,\"kills\":0,\"ticks\":0,\"pilot\":\"hero/pilot\",\"skin_patch\":\"\",\"theme\":\"grove\"}")
     fast = tick({ ..rematch, gates: [], chasers: [{ x: 1700, y: 900 }] })
     lead = List.first(fast.chasers) ?? { x: 0, y: 0 }
     spawn2 = tick({ ..rematch, gates: [], chasers: [], ticks: 2 })
+    spawned_c = List.first(spawn2.chasers) ?? { x: 1500, y: 1000 }
+    outside = spawned_c.x < 0 or spawned_c.x > arena_w or spawned_c.y < 0 or spawned_c.y > arena_h
     gated.phase == "playing" and goal_left(gated) == 750 and Str.contains(gated.notice, "Gate +2250")
     and won.phase == "won" and won.score == 3250 and goal_left(won) == 0
     and Str.contains(view(won), "QUARTER CLEAR") and Str.contains(view(won), "[Enter]")
     and Str.contains(records(won), "3000")
+    and endless_high.phase == "playing" and endless_high.level >= 2
     and rematch.seed == 889 and rematch.level == 2 and goal_score(rematch.level) == 5000
     and List.len(rematch.chasers) == 5
     and quarter2.level == 2 and quarter2.seed == 889 and quarter2.score == 0
     and replay.level == 1 and replay.seed == 888 and replay.phase == "playing"
-    and update(rematch, 1, "restart").level == 2
-    and List.len(update(rematch, 1, "restart").chasers) == 5
+    and reset.level == 1 and reset.seed == 890 and !reset.paused and reset.score == 0 and reset.kills == 0
+    and update(rematch, 1, "replay").level == 2
+    and List.len(update(rematch, 1, "replay").chasers) == 5
     and update(rematch, 1, "next").level == 3
     and List.len(update(rematch, 1, "next").chasers) == 6
-    and lead.x == 1662
-    and spawn2.ticks == 3 and List.len(spawn2.chasers) == 1
+    and lead.x == 1663
+    and spawn2.ticks == 3 and List.len(spawn2.chasers) == 1 and outside
     and spawn2.notice == "New chaser inbound!"
     and legacy.level == 1 and legacy.notice == "" and legacy.phase == "playing"
+    and legacy.format == "quarter"
     and legacy.score == 5000 and contact(legacy).phase == "won"
     and !Str.contains(snapshot(start), "level") and !Str.contains(snapshot(start), "notice")
     and restore(snapshot(rematch)) == rematch and restore(snapshot(won)) == won
     and restore(snapshot(gated)) == gated
+}
+
+# Discrete aspect ratio & scale persist in records/snapshot/restore.
+expect {
+    base = init(888)
+    wide = update(base, 1, "{\"action\":\"pacifism.start\",\"walls\":\"classic\",\"aspect\":\"9:16\",\"scale\":\"large\"}")
+    wide.aspect == "9:16" and wide.scale == "large" and wide.format == "endless"
+    and wide.seed == 889 and wide.level == 1 and !wide.paused
+    and Str.contains(records(wide), "9:16") and Str.contains(records(wide), "large")
+    and restore(snapshot(wide)) == wide
+    and !Str.contains(snapshot(base), "aspect") and !Str.contains(snapshot(base), "scale")
 }
 
 # Aliases canonicalise in any casing, paused buttons work, unknown

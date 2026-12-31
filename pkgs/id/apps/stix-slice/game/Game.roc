@@ -1150,20 +1150,12 @@ apply_capture_and_progress = |m, grid_with_player, new_px, new_py| {
                 "Stage ${m.stage.to_str()} cleared at ${cap.claimed_pct.to_str()}%! +${stage_bonus.to_str()}${over_msg} +1 life (${new_lives.to_str()}). Next: ${next_cfg.title} (target ${cfg.target_pct.to_str()}%).",
             )
         } else {
-            {
-                ..recorded,
-                grid: cap.grid,
-                px: new_px,
-                py: new_py,
-                drawing: Bool.False,
-                trail_len: 0,
-                sparx: snapped_sparx,
-                claimed_interior: cap.claimed_interior,
-                claimed_pct: cap.claimed_pct,
-                tick: m.tick + 1,
-                phase: "won",
-                notice: "VICTORY! All 5 stages cleared (${cap.claimed_pct.to_str()}%, cycle ${m.cycle.to_str()}). +${stage_bonus.to_str()}${over_msg} Score ${total_score.to_str()} - grade ${grade_capped("won", total_score, m.stage, bonus_earn.debt)}! 'next' escalates, 'reset' retries setup.",
-            }
+            next_cycle = m.cycle + 1
+            init_stage_model(
+                { ..recorded, tick: m.tick + 1, cycle: next_cycle },
+                1,
+                "Cycle ${m.cycle.to_str()} cleared (${cap.claimed_pct.to_str()}%)! +${stage_bonus.to_str()}${over_msg} Entering Cycle ${next_cycle.to_str()}!",
+            )
         }
     } else {
         mode_tag = if m.draw_mode == Slow { " (2x slow)" } else { "" }
@@ -2416,7 +2408,7 @@ expect {
     s0 = { ..init(0), stage: 5, qix: { x: 21, y: 6, dx: 1, dy: 1 }, sparx: [] }
     g1 = List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], s0.grid, |acc, y| set_cell(acc, 19, y, cell_trail))
     s1 = apply_capture_and_progress({ ..s0, px: 19, py: 12, drawing: Bool.True }, g1, 19, 13)
-    s1.stage == 5 and s1.phase == "won" and s1.claimed_pct >= 75 and Str.contains(s1.notice, "VICTORY")
+    s1.stage == 1 and s1.cycle == 1 and s1.phase == "in_progress" and Str.contains(s1.notice, "Entering Cycle 1")
 }
 
 # 29. Multi-replay overlay preserves prior death paths across attempts and stages.
@@ -2601,23 +2593,19 @@ expect {
     s3 = play(box_qix_model(s2), cut)
     s4 = play(box_qix_model(s3), cut)
     s5 = play(box_qix_model(s4), cut)
-    nxt = update(s5, 1, "next")
+    _nxt = update(s5, 1, "next")
     rst = update(s5, 1, "reset")
     # Per stage: 255 newly claimed * 10 fast pts + stage*500 + 1000
     # over-90 bonus (99% claimed), so s1 = 2550+500+1000 and the five
     # stages total 5*2550 + (500+1000+1500+2000+2500) + 5*1000.
     s1.stage == 2 and s1.lives == 4 and s1.score == 4050 and
         s3.stage == 4 and s4.stage == 5 and
-        s5.phase == "won" and s5.stage == 5 and s5.lives == 5 and
-        s5.claimed_pct == 99 and s5.score == 25250 and
-        Str.contains(s5.notice, "VICTORY") and
-        Str.contains(records(s5), "\"grade\":\"S\"") and
+        s5.phase == "in_progress" and s5.stage == 1 and s5.cycle == 1 and s5.lives == 5 and
+        s5.score == 25250 and
+        Str.contains(s5.notice, "Entering Cycle 1") and
         Str.contains(view(s5), "GOAL:") and Str.contains(view(s5), "DANGER:") and
-        Str.contains(view(s5), "Buttons: next | reset | records") and
-        Str.contains(view(s5), "SCORE: 25250") and Str.contains(view(s5), "GRADE: S") and
-        nxt.seed == 1 and nxt.cycle == 1 and nxt.stage == 1 and
-        List.len(nxt.sparx) == 2 and Str.contains(records(nxt), "\"target_pct\":80") and
-        rst.seed == 0 and rst.cycle == 0 and rst.stage == 1 and rst.phase == "in_progress"
+        Str.contains(view(s5), "SCORE: 25250") and
+        rst.seed == 0 and rst.stage == 1 and rst.phase == "in_progress"
 }
 
 # Lane XW: lose played to completion through update commands.

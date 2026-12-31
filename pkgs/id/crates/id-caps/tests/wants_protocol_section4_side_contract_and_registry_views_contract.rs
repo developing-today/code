@@ -95,7 +95,7 @@ fn section_4_production_catalog_included_and_excluded_exact_counts() {
     assert_eq!(platform_excluded, 1);
 
     let prod_defaults = default_ceiling_from(PRODUCTION_CATALOG_ENTRIES);
-    assert_eq!(prod_defaults.len(), 36);
+    assert_eq!(prod_defaults.len(), 37);
     assert!(prod_defaults.contains("time.now"));
     assert!(prod_defaults.contains("embed.slot"));
     assert!(prod_defaults.contains("Pdf"));

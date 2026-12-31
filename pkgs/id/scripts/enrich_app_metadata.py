@@ -27,6 +27,8 @@ CENSUS_JSON = REPO_ROOT / "doc" / "roc-arcade-program" / "CENSUS.json"
 OUT_JSON = REPO_ROOT / "pkgs" / "id-explorer" / "src" / "app-metadata.json"
 STORE_DIR = REPO_ROOT / "pkgs" / "id-explorer" / "store"
 SCREENSHOTS_DIR = STORE_DIR / "screenshots"
+DEMOS_DIR = STORE_DIR / "demos"
+CABINET_ICONS_DIR = STORE_DIR / "cabinet-icons"
 
 FEATURED_IDS = {
     "echo-spire", "abyss-ledger", "guildhall-frontier", "core-arena",
@@ -1109,26 +1111,90 @@ def classify_app(app_id: str, manifest: dict[str, Any], census_row: dict[str, An
     }
     if (SCREENSHOTS_DIR / f"{app_id}.png").is_file():
         entry["screenshot"] = f"/try/store/screenshots/{app_id}.png"
+    entry.update(resolve_app_media_fields(app_id, primary_genre))
     validate_entry_taxonomy(app_id, entry)
     return entry
+
+
+def resolve_app_media_fields(
+    app_id: str,
+    primary_genre: str,
+    store_dir: Path = STORE_DIR,
+) -> dict[str, Any]:
+    """Resolve optional moving-demo and progressive media tier paths gated on file existence."""
+    media: dict[str, Any] = {}
+    demos_dir = store_dir / "demos"
+    icons_dir = store_dir / "cabinet-icons"
+
+    demo_gif = demos_dir / f"{app_id}.gif"
+    if demo_gif.is_file() and demo_gif.stat().st_size > 0:
+        media["demoGif"] = f"/try/store/demos/{app_id}.gif"
+
+    demo_mp4 = demos_dir / f"{app_id}.mp4"
+    if demo_mp4.is_file() and demo_mp4.stat().st_size > 0:
+        media["demoMp4"] = f"/try/store/demos/{app_id}.mp4"
+
+    frames_dir = demos_dir / app_id
+    if frames_dir.is_dir():
+        frames = sorted(
+            f for f in frames_dir.iterdir()
+            if f.is_file() and f.stat().st_size > 0 and f.suffix.lower() in {".png", ".webp", ".svg", ".gif"}
+        )
+        if frames:
+            media["demoFrames"] = [f"/try/store/demos/{app_id}/{f.name}" for f in frames]
+
+    tiers: dict[str, str] = {}
+    for tier_key, suffix in (("thumb32", "32.png"), ("mid64", "64.png"), ("hi128", "128.png")):
+        candidate = icons_dir / f"{app_id}-{suffix}"
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            tiers[tier_key] = f"/try/store/cabinet-icons/{candidate.name}"
+    cabinet_svg = icons_dir / f"{app_id}.svg"
+    if cabinet_svg.is_file() and cabinet_svg.stat().st_size > 0:
+        tiers["cabinet"] = f"/try/store/cabinet-icons/{cabinet_svg.name}"
+    genre_svg = icons_dir / "genres" / f"{primary_genre}.svg"
+    default_svg = icons_dir / "genres" / "default.svg"
+    if genre_svg.is_file() and genre_svg.stat().st_size > 0:
+        tiers["genreFallback"] = f"/try/store/cabinet-icons/genres/{primary_genre}.svg"
+    elif default_svg.is_file() and default_svg.stat().st_size > 0:
+        tiers["genreFallback"] = "/try/store/cabinet-icons/genres/default.svg"
+    if tiers:
+        media["mediaTiers"] = tiers
+    return media
+
+
+def _validate_store_asset_path(app_id: str, field: str, raw: Any, store_dir: Path) -> None:
+    if raw is None or raw == "":
+        return
+    if not isinstance(raw, str) or not raw.startswith("/try/store/") or re.search(r"[\s?#\0\\]", raw):
+        raise ValueError(f"{app_id}: unsafe {field} path {raw!r}")
+    parts = raw.split("/")[1:]
+    if any(not seg or seg in (".", "..") for seg in parts):
+        raise ValueError(f"{app_id}: invalid {field} path segment {raw!r}")
+    rel = raw[len("/try/store/") :]
+    target = store_dir / rel
+    if not target.is_file() or target.stat().st_size == 0:
+        raise ValueError(f"{app_id}: missing or empty {field} asset {target}")
 
 
 def validate_entry_assets(app_id: str, entry: dict[str, Any], store_dir: Path = STORE_DIR) -> None:
     if not store_dir.is_dir():
         return
-    for field in ("cabinetIcon", "screenshot"):
-        raw = entry.get(field)
-        if raw is None or raw == "":
-            continue
-        if not isinstance(raw, str) or not raw.startswith("/try/store/") or re.search(r"[\s?#\0\\]", raw):
-            raise ValueError(f"{app_id}: unsafe {field} path {raw!r}")
-        parts = raw.split("/")[1:]
-        if any(not seg or seg in (".", "..") for seg in parts):
-            raise ValueError(f"{app_id}: invalid {field} path segment {raw!r}")
-        rel = raw[len("/try/store/") :]
-        target = store_dir / rel
-        if not target.is_file() or target.stat().st_size == 0:
-            raise ValueError(f"{app_id}: missing or empty {field} asset {target}")
+    for field in ("cabinetIcon", "screenshot", "demoGif", "demoMp4"):
+        _validate_store_asset_path(app_id, field, entry.get(field), store_dir)
+    demo_frames = entry.get("demoFrames")
+    if isinstance(demo_frames, list):
+        for idx, frame in enumerate(demo_frames):
+            _validate_store_asset_path(app_id, f"demoFrames[{idx}]", frame, store_dir)
+    elif demo_frames is not None:
+        raise ValueError(f"{app_id}: demoFrames must be a list of /try/store/ paths")
+    media_tiers = entry.get("mediaTiers")
+    if isinstance(media_tiers, dict):
+        for tier_key, tier_path in media_tiers.items():
+            if tier_key not in ("thumb32", "mid64", "hi128", "cabinet", "genreFallback"):
+                raise ValueError(f"{app_id}: unknown mediaTiers key {tier_key!r}")
+            _validate_store_asset_path(app_id, f"mediaTiers.{tier_key}", tier_path, store_dir)
+    elif media_tiers is not None:
+        raise ValueError(f"{app_id}: mediaTiers must be a dict")
 
 
 UTILITY_KIT_IDS = {

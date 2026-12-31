@@ -264,16 +264,13 @@ robot_shots = |shots| List.len(List.keep_if(shots, |s| s.own == 2))
 next_room : Model, U64 -> Model
 next_room = |m, door| {
     bonus = if List.all(m.robots, |r| r == gone) { 100 } else { 0 }
+    milestone = if m.room + 1 >= rooms_to_win and (m.room + 1) % rooms_to_win == 0 { 500 } else { 0 }
     idx = m.room + 1
-    if idx >= rooms_to_win {
-        { ..m, room: idx, score: m.score + bonus + 500, phase: "won", shots: [], otto: gone }
-    } else {
-        entry = opposite(door)
-        fresh = build_room(m.seed, idx, entry)
-        {
-            ..m, room: idx, entry: entry, cells: fresh.cells, robots: fresh.robots, at: fresh.at,
-            facing: 3 - entry, shots: [], otto: gone, rbeats: 0, score: m.score + bonus,
-        }
+    entry = opposite(door)
+    fresh = build_room(m.seed, idx, entry)
+    {
+        ..m, room: idx, entry: entry, cells: fresh.cells, robots: fresh.robots, at: fresh.at,
+        facing: 3 - entry, shots: [], otto: gone, rbeats: 0, score: m.score + bonus + milestone,
     }
 }
 
@@ -487,7 +484,7 @@ route_zero = "w.w.w.d.x..w.d.d.x.d.d.d.d.w.w..a.w.x..w.w.w.w.w.w.d.w..a.a.a.w.a.
 
 expect {
     out = play(init(0), route_zero)
-    out.phase == "won" and out.beats == 42 and out.kills == 12 and out.score == 1400 and out.room == 3 and restore(snapshot(out)) == out
+    out.phase == "in_progress" and out.beats == 42 and out.kills == 12 and out.score == 1400 and out.room == 3 and restore(snapshot(out)) == out
 }
 expect board(init(0)) == "########.########\n#............R..#\n#...........R...#\n#...#.###.###...#\n#...#...........#\n#@..#..R#........\n#...#...#.......#\n#...#...#...#...#\n#...........#...#\n#...........#...#\n########.########"
 expect init(0).robots == [92, 30, 46] and init(1).robots == [48, 160, 46] and init(5).robots == [110, 108, 147]
@@ -531,13 +528,13 @@ expect {
     harder = play(init(0), "v")
     harder.difficulty == 3 and play(harder, "dv").difficulty == 3 and play(init(0), "vvv") == init(0)
 }
-expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(init(0), route_zero), 1, "x") == play(init(0), route_zero)
+expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(init(0), route_zero), 1, "q") == play(init(0), route_zero)
 expect init(95) == init(5) and restore(snapshot(play(init(5), "v"))) == play(init(5), "v")
 expect play(init(0), "....").beats == 0 and play(init(0), "dq").path == "d" and play(init(0), "dddd").intent == "d"
 expect restore("${snapshot(play(init(0), "d."))}q") == init(0)
 expect restore("BR1104") == init(0) and restore("BR1002") == init(0) and restore("BR1") == init(0) and restore("bad") == init(0)
-expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1400")
-expect Str.contains(wants(play(init(0), "d")), "time.tick:250") and !(Str.contains(wants(init(0)), "time.tick")) and !(Str.contains(wants(play(init(0), route_zero)), "time.tick"))
+expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"in_progress\"") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1400")
+expect Str.contains(wants(play(init(0), "d")), "time.tick:250") and !(Str.contains(wants(init(0)), "time.tick")) and Str.contains(wants(play(init(0), route_zero)), "time.tick:250")
 
 expect update(start(0, 1), 1, "reset").difficulty == 1
 expect update(init(0), 1, "up") == update(init(0), 1, "w") and update(init(0), 1, "fire") == update(init(0), 1, "x")
@@ -545,7 +542,7 @@ expect Str.contains(view(init(0)), "[FIRE fire]")
 expect {
     won = play(init(0), route_zero)
     again = update(won, 1, "next")
-    won.phase == "won" and again.phase == "in_progress" and again.room == 3 and List.len(again.robots) == 6 and again.score == won.score
+    won.phase == "in_progress" and again.phase == "in_progress" and won.room == 3 and List.len(won.robots) == 6
     and restore(snapshot(again)) == again
 }
 

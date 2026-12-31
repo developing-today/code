@@ -650,14 +650,19 @@ public final class PlayerActivity extends Activity {
         if (isFinishing() || isDestroyed() || player == null || history == null) return;
         String path = history.browserPath(player.getUrl());
         if (path == null) return;
+        String fullUrl = Catalog.ORIGIN + path;
+        String appId = CatalogRouting.extractPlayerAppId(fullUrl);
+        if (appId == null && CatalogRouting.isSuperUrl(fullUrl)) appId = CatalogRouting.SUPER_ID;
+        final String appPageUrl = appId != null ? Catalog.listingUrl(appId) : Catalog.STORE;
         AlertDialog menu = new AlertDialog.Builder(this).setTitle("Offline · Cached locally")
-                .setItems(new String[]{"Open live in Launchpad", "Open in browser", "Sound & music",
+                .setItems(new String[]{"App page", "Open live in Launchpad", "Open in browser", "Sound & music",
                                 "View settings", "Appearance"},
                         (d, which) -> {
-                            if (which == 2 && viewer != null) viewer.audioSettings(audioBridge, audio);
-                            else if (which == 3 && viewer != null) viewer.settings();
-                            else if (which == 4) HostedActivity.open(this, HostedLinks.APPEARANCE);
-                            else if (which == 0 || which == 1) handoff(path, which == 0);
+                            if (which == 0) HostedActivity.open(this, appPageUrl);
+                            else if (which == 1 || which == 2) handoff(path, which == 1);
+                            else if (which == 3 && viewer != null) viewer.audioSettings(audioBridge, audio);
+                            else if (which == 4 && viewer != null) viewer.settings();
+                            else if (which == 5) HostedActivity.open(this, HostedLinks.APPEARANCE);
                         })
                 .setNegativeButton("Cancel", null).create();
         menu.show();

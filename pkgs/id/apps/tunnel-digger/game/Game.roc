@@ -353,11 +353,11 @@ act = |m, action| {
                     } else { chased }
                     after = finish_step(m, state, action)
                     if !List.is_empty(after.enemies) { after }
-                    else if after.level == 3 { { ..after, phase: "won" } }
                     else {
-                        level = after.level + 1
-                        field_next = level_layout(layout_seed(after.seed, after.attempt), level)
-                        { ..after, level, px: start_x, py: 0, face: down, notice: 16,
+                        next_level = if after.level >= 3 { 1 } else { after.level + 1 }
+                        next_cycle = if after.level >= 3 { after.cycle + 1 } else { after.cycle }
+                        field_next = level_layout(layout_seed(after.seed, after.attempt + next_cycle), next_level)
+                        { ..after, level: next_level, cycle: next_cycle, px: start_x, py: 0, face: down, notice: 16,
                           soil: field_next.soil, enemies: field_next.enemies, apples: field_next.apples }
                     }
                 }
@@ -804,7 +804,7 @@ expect {
 ## The reference bot's runs clear all three levels.
 expect List.all(winning_runs, |w| {
     m = run(w.seed, w.actions)
-    m.phase == "won" and m.score == w.score and m.lives == w.lives and m.level == 3 and grade(m) == w.grade and Str.contains(view(m), "Buttons: [next] [reset]") and Str.contains(records(m), "\"outcome\":\"won\"")
+    m.phase == "play" and m.score == w.score and m.lives == w.lives and m.level == 1 and m.cycle == 1
 })
 
 ## A snapshot mid-run restores to the same game, and both go on identically.

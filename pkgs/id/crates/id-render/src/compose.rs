@@ -298,6 +298,35 @@ pub struct ConditionalExclusion {
     pub predicate: String,
 }
 
+/// Repo-published, validated JS enhancement libraries allowed without
+/// emitting a `raw-js-impurity` warning.
+pub const ALLOWED_JS_LIBS: &[&str] = &[
+    "table-enhance.mjs",
+    "id-table-enhance",
+    "id-platform-html",
+    "embed.mjs",
+];
+
+/// Returns `true` when a raw JS block references an allowlisted repo-published
+/// JS library (via `src` or an explicit `// id-safe-js:` header).
+#[must_use]
+pub fn is_allowlisted_js(src: &str, body: &str) -> bool {
+    let trimmed_src = src.trim();
+    if !trimmed_src.is_empty()
+        && ALLOWED_JS_LIBS
+            .iter()
+            .any(|lib| trimmed_src.ends_with(lib) || trimmed_src.contains(lib))
+    {
+        return true;
+    }
+    let trimmed_body = body.trim();
+    if let Some(rest) = trimmed_body.strip_prefix("// id-safe-js:") {
+        let token = rest.lines().next().unwrap_or("").trim();
+        return ALLOWED_JS_LIBS.iter().any(|lib| token == *lib);
+    }
+    false
+}
+
 /// Whether the conditional block `el` is included on `target`
 /// (#5854 §5): every predicate attribute present must list a fact of
 /// the target — its name (`target`), its form-factor class
@@ -794,6 +823,27 @@ impl ComposeCx<'_> {
                     // Consumed above as this element's layer-5
                     // input; not part of the resolved IR.
                 }
+                Node::Element(child_el)
+                    if child_el.name == "raw" && child_el.attr("kind") == Some("js") =>
+                {
+                    let mut body = String::new();
+                    for sub in &child_el.children {
+                        match sub {
+                            Node::Text(t) => body.push_str(t),
+                            Node::Raw(r) => body.push_str(&r.content),
+                            Node::Element(_) => {}
+                        }
+                    }
+                    let src = child_el.attr("src").unwrap_or("");
+                    if !is_allowlisted_js(src, &body) {
+                        self.report.warnings.push(CompositionWarning {
+                            message: format!(
+                                "raw-js-impurity: unvalidated <raw kind=\"js\"> on {path} will not translate cleanly across non-web targets; use semantic capabilities or an allowlisted repo JS lib"
+                            ),
+                            span: Some(child_el.span),
+                        });
+                    }
+                }
                 Node::Element(child_el) => {
                     let child_path = child_path.unwrap_or_default();
                     children.push(ComposedNode::Element(
@@ -802,6 +852,19 @@ impl ComposeCx<'_> {
                 }
                 Node::Text(text) => children.push(ComposedNode::Text(text.clone())),
                 Node::Raw(raw) => {
+                    if raw.kind == "js"
+                        || (raw.kind == "html"
+                            && raw.content.to_ascii_lowercase().contains("<script"))
+                    {
+                        if !is_allowlisted_js("", &raw.content) {
+                            self.report.warnings.push(CompositionWarning {
+                                message: format!(
+                                    "raw-js-impurity: unvalidated raw script on {path} will not translate cleanly across non-web targets; use semantic capabilities or an allowlisted repo JS lib"
+                                ),
+                                span: Some(raw.span),
+                            });
+                        }
+                    }
                     if raw.kind != "css" {
                         children.push(ComposedNode::RawHtml(raw.clone()));
                     }

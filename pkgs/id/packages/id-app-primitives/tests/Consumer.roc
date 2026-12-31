@@ -1,4 +1,5 @@
 import primitives.Primitives
+import primitives.OptionalCap
 
 Consumer := {}.{}
 
@@ -69,3 +70,27 @@ expect {
     Primitives.lower_ascii("AbC-123") == "abc-123"
         and Primitives.trim_ascii(" \t\r\nhi \t\n") == "hi"
 }
+
+expect {
+    g : [Granted(Str), Refused({ code : Str }), Unavailable]
+    g = Granted("ok")
+    r : [Granted(Str), Refused({ code : Str }), Unavailable]
+    r = Refused({ code: "denied" })
+    u : [Granted(Str), Refused({ code : Str }), Unavailable]
+    u = Unavailable
+
+    OptionalCap.with_optional(g, |v| Str.concat("got:", v), "fallback") == "got:ok"
+        and OptionalCap.with_optional(r, |v| Str.concat("got:", v), "fallback") == "fallback"
+        and OptionalCap.with_optional(u, |v| Str.concat("got:", v), "fallback") == "fallback"
+        and OptionalCap.when_granted(g, |v| v, "none") == "ok"
+        and OptionalCap.when_granted(r, |v| v, "none") == "none"
+        and OptionalCap.fallback_on_refused(g, "default") == "ok"
+        and OptionalCap.fallback_on_refused(r, "default") == "default"
+        and OptionalCap.fallback_on_refused(u, "default") == "default"
+        and OptionalCap.is_granted(g)
+        and Bool.not(OptionalCap.is_granted(r))
+        and Bool.not(OptionalCap.is_granted(u))
+        and OptionalCap.fallback_on_refused(OptionalCap.from_try(Ok("yes")), "no") == "yes"
+        and OptionalCap.fallback_on_refused(OptionalCap.from_try(Err("boom")), "no") == "no"
+}
+

@@ -14,8 +14,8 @@ use id_caps::world_caps::{
 
 #[test]
 fn production_catalog_has_90_entries_77_runtime_and_13_platform_modules() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 101);
-    assert_eq!(CATALOG.len(), 101);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 103);
+    assert_eq!(CATALOG.len(), 103);
 
     let platform_modules: Vec<&str> = PRODUCTION_CATALOG_ENTRIES
         .iter()
@@ -135,7 +135,7 @@ fn client_catalog_segment_namespace_scope_and_registry_assembly() {
         assert!(PROVIDER_REGISTRY.get(entry.name).is_some());
     }
 
-    let assembled_client_slice = &CATALOG_ENTRIES[101..103];
+    let assembled_client_slice = &CATALOG_ENTRIES[103..105];
     assert_eq!(assembled_client_slice[0].name, "client.file.read");
     assert_eq!(assembled_client_slice[1].name, "client.notify");
 }

@@ -48,7 +48,7 @@ fn production_catalog_provider_kind_and_ceiling_counts_match_section4() {
     assert_eq!(pm_inc + pm_exc, 13);
     assert_eq!(req_inc + sub_inc + evt_inc + pm_inc, 36);
     assert_eq!(req_exc + sub_exc + evt_exc + pm_exc, 65);
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 101);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 103);
 }
 
 #[test]

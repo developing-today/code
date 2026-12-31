@@ -1270,12 +1270,38 @@ if (HAS_DOM) {
         log('settings',{key:'hideFirstLoadNotice',value:cb.checked})
       }
       label.append(cb,document.createTextNode(' Hide first-load copyright & license notices'))
+      const secHeading=document.createElement('h3')
+      secHeading.textContent='Permissions'
+      const dtLabel=document.createElement('label')
+      dtLabel.className='notice-pref-toggle'
+      dtLabel.setAttribute('data-direct-terminal-toggle','')
+      const dtCb=document.createElement('input')
+      dtCb.type='checkbox'
+      dtCb.id='pref-direct-terminal'
+      dtCb.checked=Boolean(preferences.directTerminal)
+      dtCb.onchange=()=>{
+        if(dtCb.checked){
+          const ok=typeof globalThis.confirm==='function'
+            ?globalThis.confirm('Allow cabinets to request Direct Terminal access (chat, forums, notifications, settings, graph)? Each request still exits fullscreen and asks for your approval.')
+            :false
+          if(!ok){
+            dtCb.checked=false
+            return
+          }
+        }
+        preferences.directTerminal=dtCb.checked
+        save('controls',preferences)
+        log('settings',{key:'directTerminal',value:dtCb.checked})
+      }
+      dtLabel.append(dtCb,document.createTextNode(' Allow apps to ask for Direct Terminal access (requires system prompt approval)'))
       const actionBar=prefsRoot.lastElementChild
       if(actionBar&&actionBar.tagName==='DIV'){
         prefsRoot.insertBefore(heading,actionBar)
         prefsRoot.insertBefore(label,actionBar)
+        prefsRoot.insertBefore(secHeading,actionBar)
+        prefsRoot.insertBefore(dtLabel,actionBar)
       }else{
-        prefsRoot.append(heading,label)
+        prefsRoot.append(heading,label,secHeading,dtLabel)
       }
     }
   }
@@ -1906,6 +1932,75 @@ if (HAS_DOM) {
       },
     })
     api.commands=commandHost
+    api.directTerminalEnabled=()=>Boolean(preferences.directTerminal)
+    let superTerminal=null
+    if(typeof document?.body?.append==='function'){
+      const cmdBtn=$('cmd')
+      let terminalReady=null
+      const ensureTerminal=()=>{
+        if(superTerminal)return Promise.resolve(superTerminal)
+        if(terminalReady)return terminalReady
+        const uberMod='../player/'+'default-controls.mjs'
+        terminalReady=import(uberMod).then(({createTerminal,isTerminalHotkey,UBER_NAV_ITEMS})=>{
+          if(typeof createTerminal!=='function')return null
+          superTerminal=createTerminal({
+            send:raw=>{
+              const routed=commandHost.route(String(raw||''),player.game
+                ?{user:scope,scope:'game',target:player.game}
+                :{user:scope,scope:'super'})
+              if(routed?.text)$('spoken').textContent=routed.text
+              return routed?.text||''
+            },
+            view:()=>`${api.rooms.current()?.name||'Super'} · ${player.name||'Player'}${player.game?' · '+player.game:''}`,
+            title:'Cmd',
+            appId:player.game||'super',
+            navItems:UBER_NAV_ITEMS,
+            loadCatalog:()=>fetch('/try/store/api',{cache:'no-store',referrerPolicy:'no-referrer'})
+              .then(r=>r.ok?r.json():null)
+              .then(d=>Array.isArray(d?.listings)?d.listings.filter(x=>!x.hidden):[])
+              .catch(()=>[]),
+            getRecents:()=>{
+              try{
+                const raw=localStorage.getItem('id.recents/v1')
+                const parsed=raw?JSON.parse(raw):[]
+                return Array.isArray(parsed)?parsed:[]
+              }catch{return []}
+            },
+            fetchActivity:params=>fetch(`/try/graph/api?op=activity&limit=${encodeURIComponent(params?.limit??20)}`).then(r=>r.ok?r.json():[]).catch(()=>[]),
+            fetchGraph:params=>fetch(`/try/graph/api?op=query&q=${encodeURIComponent(params?.q??'')}`).then(r=>r.ok?r.json():[]).catch(()=>[]),
+            fetchAtlas:params=>fetch(`/try/graph/api?op=atlas&q=${encodeURIComponent(params?.q??'')}`).then(r=>r.ok?r.json():[]).catch(()=>[]),
+            onOpenDiscussion:(mountEl,room)=>{
+              const embedMod='../community/'+'embed.mjs'
+              return import(embedMod).then(m=>m.mountDiscussion?.(mountEl,{target:'id:app/'+(room||player.game||'super')}))
+            },
+          })
+          api.terminal=superTerminal
+          if(!globalThis.__idSuperUberHotkeyBound&&typeof isTerminalHotkey==='function'){
+            globalThis.__idSuperUberHotkeyBound=true
+            document.addEventListener?.('keydown',event=>{
+              if(!isTerminalHotkey(event)||event.defaultPrevented)return
+              if(!superTerminal)return
+              event.preventDefault()
+              superTerminal.toggle()
+            })
+          }
+          return superTerminal
+        }).catch(()=>{terminalReady=null;return null})
+        return terminalReady
+      }
+      if(cmdBtn)cmdBtn.onclick=()=>{void ensureTerminal().then(t=>t?.toggle())}
+      if(!globalThis.__idSuperUberHotkeyBound){
+        document.addEventListener?.('keydown',event=>{
+          const k=event.key
+          const isBacktick=k==='`'&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&
+            !['INPUT','TEXTAREA','SELECT'].includes(event.target?.tagName||'')&&!event.target?.isContentEditable
+          const isModK=(k==='k'||k==='K')&&(event.ctrlKey||event.metaKey)&&!event.altKey
+          if((!isBacktick&&!isModK)||event.defaultPrevented)return
+          event.preventDefault()
+          void ensureTerminal().then(t=>t?.toggle())
+        })
+      }
+    }
     // The general HUD is hidden while the composer has focus.
     const channelSelect=document.createElement('select')
     channelSelect.setAttribute('aria-label','Chat channel')

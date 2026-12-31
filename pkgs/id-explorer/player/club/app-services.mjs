@@ -13,6 +13,15 @@ export function pacifismLevel(records) {
 export function isPacifismRuleset(value) {
   return Number.isInteger(value) && value>=21 && value<=28;
 }
+const VALID_PACIFISM_ASPECTS = new Set(["3:2","16:9","9:16","1:1"]);
+const VALID_PACIFISM_SCALES = new Set(["compact","standard","large"]);
+export function pacifismCohort(records) {
+  const rawAspect = records?.aspect ?? records?.initial?.aspect ?? "3:2";
+  const rawScale = records?.scale ?? records?.initial?.scale ?? "standard";
+  const aspect = VALID_PACIFISM_ASPECTS.has(rawAspect) ? rawAspect : "3:2";
+  const scale = VALID_PACIFISM_SCALES.has(rawScale) ? rawScale : "standard";
+  return `aspect:${aspect}:scale:${scale}`;
+}
 
 function yachtComplete(record) {
   const fields=["ones","twos","threes","fours","fives","sixes","three_kind","four_kind",

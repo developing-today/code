@@ -522,7 +522,7 @@ function buildBoard(boardId, label, presetName, overrides = {}) {
   const metricsSchema = overrides.metricsSchema
     ? makeMetricsSchema({ ...preset.metricsSchema, ...overrides.metricsSchema })
     : makeMetricsSchema(preset.metricsSchema);
-  return {
+  const spec = {
     schema: BOARD_SPEC_SCHEMA,
     boardId,
     label,
@@ -533,6 +533,16 @@ function buildBoard(boardId, label, presetName, overrides = {}) {
     tiebreakers,
     metricsSchema,
   };
+  if (typeof overrides.globalComparable === "boolean") {
+    spec.globalComparable = overrides.globalComparable;
+  }
+  if (typeof overrides.scoreMultiplier === "number" && Number.isFinite(overrides.scoreMultiplier) && overrides.scoreMultiplier > 0) {
+    spec.scoreMultiplier = overrides.scoreMultiplier;
+  }
+  if (overrides.scoringMode === "faster_on_hard" || overrides.scoringMode === "multiplier") {
+    spec.scoringMode = overrides.scoringMode;
+  }
+  return spec;
 }
 
 function makeRangeLevels(count, labelPrefix, presetName, overrides = {}) {
@@ -2062,4 +2072,152 @@ export function formatMetricValue(value, metricSpec = null) {
       : Math.round(value).toLocaleString("en-US");
   }
   return precision > 0 ? value.toFixed(precision) : String(Math.round(value));
+}
+
+// Per-difficulty, per-aspect/scale, and cross-difficulty global comparability helpers.
+export const DIFFICULTY_BOARD_PREFIX = "diff:";
+export const DEFAULT_DIFFICULTY_LEVELS = Object.freeze(["easy", "normal", "hard"]);
+export const DEFAULT_ASPECT_PRESETS = Object.freeze(["1x1", "3x2", "16x9", "9x16"]);
+export const DEFAULT_SCALE_PRESETS = Object.freeze(["compact", "standard", "large"]);
+
+export const DEFAULT_DIFFICULTY_MULTIPLIERS = Object.freeze(
+  Object.assign(Object.create(null), {
+    easy: 1,
+    normal: 1,
+    hard: 1,
+  }),
+);
+
+function normalizeSlugToken(raw, fallback) {
+  if (typeof raw !== "string") return fallback;
+  const cleaned = raw.trim().toLowerCase().replace(/:/g, "x").replace(/[^a-z0-9_.-]+/g, "-").replace(/^-+|-+$/g, "");
+  return cleaned || fallback;
+}
+
+export function difficultyBoardId(difficulty = "normal") {
+  const token = normalizeSlugToken(String(difficulty ?? "normal"), "normal");
+  const candidate = `${DIFFICULTY_BOARD_PREFIX}${token}`;
+  return isValidBoardId(candidate) ? candidate : `${DIFFICULTY_BOARD_PREFIX}normal`;
+}
+
+export function aspectScaleBoardId(aspect = "3x2", scale = "standard") {
+  const a = normalizeSlugToken(String(aspect ?? "3x2"), "3x2");
+  const s = normalizeSlugToken(String(scale ?? "standard"), "standard");
+  const candidate = `aspect:${a}:scale:${s}`;
+  return isValidBoardId(candidate) ? candidate : "aspect:3x2:scale:standard";
+}
+
+export function parseBoardDimensions(boardId) {
+  if (typeof boardId !== "string" || !boardId) return { difficulty: null, aspect: null, scale: null };
+  const diffMatch = boardId.match(/^diff:([a-z0-9_.-]+)$/i);
+  if (diffMatch) return { difficulty: diffMatch[1].toLowerCase(), aspect: null, scale: null };
+  const aspectMatch = boardId.match(/^aspect:([a-z0-9_.-]+):scale:([a-z0-9_.-]+)$/i);
+  if (aspectMatch) return { difficulty: null, aspect: aspectMatch[1].toLowerCase(), scale: aspectMatch[2].toLowerCase() };
+  return { difficulty: null, aspect: null, scale: null };
+}
+
+/**
+ * Normalizes a raw score onto a global-comparable scale.
+ * Defaults to multiplier = 1 (preferring games whose harder difficulties
+ * naturally score faster via density/wave/combo bonuses). When a legacy board
+ * spec provides `scoreMultiplier`, it is applied cleanly and clamped safely.
+ */
+export function normalizeGlobalScore(rawScore, boardSpecOrMultiplier = null) {
+  if (typeof rawScore !== "number" || !Number.isFinite(rawScore)) return null;
+  let multiplier = 1;
+  if (typeof boardSpecOrMultiplier === "number" && Number.isFinite(boardSpecOrMultiplier) && boardSpecOrMultiplier > 0) {
+    multiplier = boardSpecOrMultiplier;
+  } else if (
+    boardSpecOrMultiplier &&
+    typeof boardSpecOrMultiplier === "object" &&
+    typeof boardSpecOrMultiplier.scoreMultiplier === "number" &&
+    Number.isFinite(boardSpecOrMultiplier.scoreMultiplier) &&
+    boardSpecOrMultiplier.scoreMultiplier > 0
+  ) {
+    multiplier = boardSpecOrMultiplier.scoreMultiplier;
+  }
+  const clamped = Math.min(multiplier, 100);
+  const scaled = Math.round(rawScore * clamped);
+  return Number.isFinite(scaled) ? normalizeZero(scaled) : null;
+}
+
+/**
+ * Projects entries from multiple per-difficulty / per-version / per-aspect boards
+ * (e.g., `v1/easy` and `v42/hard`) into a single comparable global ranking array.
+ * Entries whose board spec explicitly sets `globalComparable: false` are excluded.
+ */
+export function buildGlobalProjection(entries, specsByBoardId = null, options = {}) {
+  const direction = options?.direction === "asc" ? "asc" : "desc";
+  const lookupSpec = (boardId) => {
+    if (!specsByBoardId || !boardId) return null;
+    if (specsByBoardId instanceof Map) return specsByBoardId.get(boardId) ?? null;
+    if (typeof specsByBoardId === "object" && Object.hasOwn(specsByBoardId, boardId)) {
+      return specsByBoardId[boardId];
+    }
+    return null;
+  };
+  const dedupeByPlayer = options?.dedupeByPlayer !== false;
+  const projected = [];
+
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    if (!entry || typeof entry !== "object") continue;
+    const sourceBoardId = String(entry.boardId ?? entry.board_id ?? DEFAULT_BOARD_ID);
+    const spec = lookupSpec(sourceBoardId);
+    if (spec && spec.globalComparable === false) continue;
+
+    const rawScore = typeof entry.rawScore === "number" && Number.isFinite(entry.rawScore)
+      ? entry.rawScore
+      : typeof entry.score === "number" && Number.isFinite(entry.score)
+        ? entry.score
+        : null;
+    if (rawScore === null) continue;
+
+    const multiplier = typeof spec?.scoreMultiplier === "number" && Number.isFinite(spec.scoreMultiplier) && spec.scoreMultiplier > 0
+      ? spec.scoreMultiplier
+      : typeof entry.scoreMultiplier === "number" && Number.isFinite(entry.scoreMultiplier) && entry.scoreMultiplier > 0
+        ? entry.scoreMultiplier
+        : 1;
+    const globalScore = normalizeGlobalScore(rawScore, multiplier);
+    if (globalScore === null) continue;
+
+    const dims = parseBoardDimensions(sourceBoardId);
+    projected.push({
+      ...entry,
+      sourceBoardId,
+      rawScore: normalizeZero(rawScore),
+      scoreMultiplier: multiplier,
+      globalScore,
+      scoringMode: spec?.scoringMode ?? (multiplier !== 1 ? "multiplier" : "faster_on_hard"),
+      difficulty: entry.difficulty ?? dims.difficulty ?? null,
+      aspect: entry.aspect ?? dims.aspect ?? null,
+      scale: entry.scale ?? dims.scale ?? null,
+    });
+  }
+
+  projected.sort((a, b) => {
+    if (a.globalScore !== b.globalScore) {
+      return direction === "asc" ? a.globalScore - b.globalScore : b.globalScore - a.globalScore;
+    }
+    const ua = normUpdatedAt(a.updatedAt ?? a.updated_at);
+    const ub = normUpdatedAt(b.updatedAt ?? b.updated_at);
+    if (ua !== ub) return ua - ub;
+    let c = cmpStr(String(a.playerId ?? a.id ?? ""), String(b.playerId ?? b.id ?? ""));
+    if (c !== 0) return c;
+    c = cmpStr(String(a.cohort ?? ""), String(b.cohort ?? ""));
+    if (c !== 0) return c;
+    return cmpStr(String(a.sourceBoardId), String(b.sourceBoardId));
+  });
+
+  if (!dedupeByPlayer) {
+    return projected.map((row, idx) => ({ ...row, rank: idx + 1 }));
+  }
+  const seen = new Set();
+  const out = [];
+  for (const row of projected) {
+    const pid = String(row.playerId ?? row.id ?? "");
+    if (pid && seen.has(pid)) continue;
+    if (pid) seen.add(pid);
+    out.push({ ...row, rank: out.length + 1 });
+  }
+  return out;
 }

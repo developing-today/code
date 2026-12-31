@@ -245,22 +245,36 @@ public final class HostedActivity extends Activity {
         });
     }
 
+    private String currentAppPageUrl() {
+        String candidate = web != null && web.getUrl() != null ? web.getUrl() : current;
+        String appId = CatalogRouting.extractPlayerAppId(candidate);
+        if (appId == null) appId = CatalogRouting.extractListingId(candidate);
+        if (appId == null && CatalogRouting.isSuperUrl(candidate)) appId = CatalogRouting.SUPER_ID;
+        if (appId == null && current != null) {
+            appId = CatalogRouting.extractPlayerAppId(current);
+            if (appId == null) appId = CatalogRouting.extractListingId(current);
+            if (appId == null && CatalogRouting.isSuperUrl(current)) appId = CatalogRouting.SUPER_ID;
+        }
+        return appId != null ? Catalog.listingUrl(appId) : Catalog.STORE;
+    }
+
     private void more() {
         if (isFinishing() || isDestroyed() || badge == null) return;
         AlertDialog menu = new AlertDialog.Builder(this).setTitle(badge.description())
-                .setItems(new String[]{"Share a public link", "My profile", "Pages", "Appearance",
+                .setItems(new String[]{"App page", "Share a public link", "My profile", "Pages", "Appearance",
                         "Sound & music", "View settings", "Sign-in help", "Open in browser", "Close page"},
                         (dialog, which) -> {
                     switch (which) {
-                        case 0: share(); break;
-                        case 1: if (web != null) leavePage(() -> web.loadUrl(HostedLinks.PROFILE)); break;
-                        case 2: if (web != null) leavePage(() -> web.loadUrl(HostedLinks.PAGES)); break;
-                        case 3: if (web != null) leavePage(() -> web.loadUrl(HostedLinks.APPEARANCE)); break;
-                        case 4: if (viewer != null) viewer.audioSettings(audioBridge, audio); break;
-                        case 5: if (viewer != null) viewer.settings(); break;
-                        case 6: signInHelp(); break;
-                        case 7: browser(); break;
-                        case 8: leavePage(this::finish); break;
+                        case 0: if (web != null) leavePage(() -> web.loadUrl(currentAppPageUrl())); break;
+                        case 1: share(); break;
+                        case 2: if (web != null) leavePage(() -> web.loadUrl(HostedLinks.PROFILE)); break;
+                        case 3: if (web != null) leavePage(() -> web.loadUrl(HostedLinks.PAGES)); break;
+                        case 4: if (web != null) leavePage(() -> web.loadUrl(HostedLinks.APPEARANCE)); break;
+                        case 5: if (viewer != null) viewer.audioSettings(audioBridge, audio); break;
+                        case 6: if (viewer != null) viewer.settings(); break;
+                        case 7: signInHelp(); break;
+                        case 8: browser(); break;
+                        case 9: leavePage(this::finish); break;
                     }
                 }).setNegativeButton("Cancel", null).create();
         menu.show();

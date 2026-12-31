@@ -7,7 +7,26 @@ const choices={
   hand:[["left","Left"],["right","Right"]],
   feel:[["linear","Balanced"],["fine","Precision"],["fast","Quick"]],
   backdrop:[["grid","Grid"],["plain","Plain"],["contrast","High contrast"]],
+  aspect:[["auto","Auto (fit screen)"],["3:2","3:2 Classic"],["16:9","16:9 Wide"],["9:16","9:16 Phone"],["1:1","1:1 Square"]],
+  scale:[["standard","Standard"],["compact","Compact"],["large","Large"]],
 };
+export const PACIFISM_ASPECTS = ["3:2","16:9","9:16","1:1"];
+export const PACIFISM_SCALES = ["compact","standard","large"];
+export function pickBestAspect(width, height) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return "3:2";
+  const target = width / height;
+  const presets = [["16:9", 16/9], ["3:2", 3/2], ["1:1", 1], ["9:16", 9/16]];
+  let best = "3:2", bestErr = Infinity;
+  for (const [label, ratio] of presets) {
+    const err = Math.abs(Math.log(target / ratio));
+    if (err < bestErr) { bestErr = err; best = label; }
+  }
+  return best;
+}
+function resolveAspect(chosen) {
+  if (chosen && chosen !== "auto" && PACIFISM_ASPECTS.includes(chosen)) return chosen;
+  return pickBestAspect(globalThis.innerWidth, globalThis.innerHeight);
+}
 function read() {
   let saved;
   try { saved=JSON.parse(storage().getItem(storageKey)); } catch {}
@@ -109,11 +128,25 @@ export function installPacifism({current,suspend,play,redraw,cancel,replay,canLi
   actions.append(close,accept);
   dialog.append(heading,field("walls","Wall contact"),description,
     field("hand","Stick side"),field("feel","Stick response"),field("backdrop","Arena"),
+    field("aspect","Aspect ratio"),field("scale","Arena scale"),
     link,address,actions);
   let options=read();
   const curve=replay ? replay.curve : "ramp-v1";
-  const event=(walls,profile=curve)=>JSON.stringify({action:"pacifism.start",walls,...(profile ? {curve:profile} : {})});
-  const reflect=()=>{ document.body.dataset.stickSide=options.hand; };
+  const event=(walls,profile=curve,aspect=resolveAspect(options.aspect),scale=options.scale)=>
+    JSON.stringify({
+      action:"pacifism.start",
+      walls,
+      aspect,
+      scale,
+      format: replay ? "quarter" : "endless",
+      ...(profile ? {curve:profile} : {}),
+      ...(replay ? {replay:true} : {}),
+    });
+  const reflect=()=>{
+    document.body.dataset.stickSide=options.hand;
+    document.body.dataset.pacifismAspect=resolveAspect(options.aspect);
+    document.body.dataset.pacifismScale=options.scale;
+  };
   reflect();
   function describe() {
     const safe=controls.walls.value==="safe";
@@ -180,6 +213,8 @@ export function installPacifism({current,suspend,play,redraw,cancel,replay,canLi
     newEvent:()=>event(current().initial.walls),
     response:()=>options.feel,
     backdrop:()=>options.backdrop,
+    aspect:()=>resolveAspect(options.aspect),
+    scale:()=>options.scale,
     close(){ if (dialog.open) dialog.close(); exit(); },
   };
 }

@@ -12,8 +12,8 @@ use id_caps::world_caps::{
 
 #[test]
 fn section4_production_catalog_platform_module_slice_and_kind_partition() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 101);
-    assert_eq!(CATALOG.len(), 101);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 103);
+    assert_eq!(CATALOG.len(), 103);
 
     for (entry, &legacy_name) in PRODUCTION_CATALOG_ENTRIES.iter().zip(CATALOG.iter()) {
         assert_eq!(entry.name, legacy_name);

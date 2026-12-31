@@ -814,10 +814,13 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
       const dx=e.clientX-rect.left-rect.width/2, dy=e.clientY-rect.top-rect.height/2;
       const range=rect.width*0.33, distance=Math.hypot(dx,dy);
       const travel=Math.min(1,distance/range);
-      const normal=Math.max(0,(travel-.12)/.88);
+      const deadzone=0.08;
+      const normal=Math.max(0,(travel-deadzone)/(1-deadzone));
       const curve=response?.();
-      // Leave dead zone, diagonal normalization and maximum speed identical.
-      const amount=curve==="fine" ? normal*normal : curve==="fast" ? Math.sqrt(normal) : normal;
+      // Tighter deadzone with smooth radial sensitivity curve; diagonal
+      // normalization and 36-unit cap stay enforced in steerVector.
+      const smooth=normal*normal*(3-2*normal);
+      const amount=curve==="fine" ? normal*normal : curve==="fast" ? Math.sqrt(normal) : smooth;
       const scale=amount/(distance || 1);
       x=scale*dx;
       y=scale*dy;

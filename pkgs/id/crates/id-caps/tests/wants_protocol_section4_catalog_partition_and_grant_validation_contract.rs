@@ -18,7 +18,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 #[test]
 fn production_catalog_partitions_77_runtime_and_13_platform_modules_at_exact_indices() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 101);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 103);
     assert_eq!(PRODUCTION_CATALOG_ENTRIES[27].name, "speech.synthesize");
     assert_eq!(PRODUCTION_CATALOG_ENTRIES[41].name, "layout.self");
 
@@ -75,7 +75,7 @@ fn client_catalog_entries_follow_production_and_enforce_client_namespace_and_def
     assert!(
         CATALOG_ENTRIES.len() >= PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len()
     );
-    let assembled_client = &CATALOG_ENTRIES[101..103];
+    let assembled_client = &CATALOG_ENTRIES[103..105];
     assert_eq!(assembled_client[0].name, "client.file.read");
     assert_eq!(assembled_client[1].name, "client.notify");
 }

@@ -26,8 +26,8 @@ use id_caps::world_caps::{
 
 #[test]
 fn section4_production_catalog_kind_and_platform_module_slice_invariants() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 101);
-    assert_eq!(CATALOG.len(), 101);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 103);
+    assert_eq!(CATALOG.len(), 103);
 
     let mut requests = 0usize;
     let mut subscriptions = BTreeSet::new();
@@ -55,7 +55,7 @@ fn section4_production_catalog_kind_and_platform_module_slice_invariants() {
         }
     }
 
-    assert_eq!(requests, 76);
+    assert_eq!(requests, 78);
     assert_eq!(
         subscriptions,
         BTreeSet::from([
@@ -116,8 +116,8 @@ fn section4_default_ceiling_sensor_and_required_scope_partitions() {
         }
     }
 
-    assert_eq!(included.len(), 36);
-    assert_eq!(excluded_host, 65);
+    assert_eq!(included.len(), 37);
+    assert_eq!(excluded_host, 66);
     assert_eq!(default_ceiling_names(), included);
     assert_eq!(PROVIDER_REGISTRY.default_ceiling_names(), included);
     assert_eq!(

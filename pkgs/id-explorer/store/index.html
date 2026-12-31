@@ -141,8 +141,24 @@
         >Enable JavaScript and WebAssembly to use the launcher.</noscript
       >
       <div class="layout">
-        <aside>
+        <button
+          type="button"
+          id="store-sidebar-reopen"
+          class="sidebar-reopen-btn"
+          aria-label="Open catalog sidebar"
+          aria-expanded="true"
+          hidden
+        >Catalog ▸</button>
+        <aside id="store-sidebar">
           <div class="rail">
+            <button
+              type="button"
+              id="store-sidebar-close"
+              class="sidebar-close-btn"
+              aria-label="Close catalog sidebar"
+              aria-expanded="true"
+              title="Close sidebar"
+            >×</button>
             <button
               type="button"
               id="all-apps"

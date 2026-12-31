@@ -433,6 +433,189 @@ fn is_explicitly_false(val: Option<&str>) -> bool {
     })
 }
 
+/// Interactive capabilities declared on a semantic `table` element.
+///
+/// Apps declare these capabilities semantically instead of importing JS sort /
+/// resize libraries directly. Zero-JS targets deterministically apply
+/// `default_sort` at lowering time, HTML emits `data-table-caps` /
+/// `data-default-sort` hooks so the repo-published enhancer attaches
+/// automatically, and native platforms map the same flags to native controls.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TableCaps {
+    /// Column sorting requested (`sortable` or `resizeableSortedTable`).
+    pub sortable: bool,
+    /// Column resizing requested (`resizable` or `resizeableSortedTable`).
+    pub resizable: bool,
+    /// Row filtering requested (`filterable`).
+    pub filterable: bool,
+    /// Substring/full-text search requested (`searchable`).
+    pub searchable: bool,
+    /// Deterministic default sort spec (`"<col-or-index>:<asc|desc>"`).
+    pub default_sort: Option<String>,
+}
+
+impl TableCaps {
+    /// Returns `true` if any interactive table capability is requested.
+    #[must_use]
+    pub const fn any(&self) -> bool {
+        self.sortable || self.resizable || self.filterable || self.searchable
+    }
+
+    /// Space-separated capability tokens for `data-table-caps`.
+    #[must_use]
+    pub fn caps_list(&self) -> String {
+        let mut caps = Vec::new();
+        if self.sortable {
+            caps.push("sortable");
+        }
+        if self.resizable {
+            caps.push("resizable");
+        }
+        if self.filterable {
+            caps.push("filterable");
+        }
+        if self.searchable {
+            caps.push("searchable");
+        }
+        caps.join(" ")
+    }
+}
+
+/// Parse semantic table capability attributes, including the
+/// `resizeableSortedTable` shorthand alias.
+#[must_use]
+pub fn parse_table_caps(attrs: &BTreeMap<String, String>) -> TableCaps {
+    let combo = is_truthy(attrs.get("resizeableSortedTable").map(String::as_str))
+        || is_truthy(attrs.get("resizableSortedTable").map(String::as_str))
+        || attrs
+            .get("kind")
+            .is_some_and(|k| k == "resizeableSortedTable" || k == "resizableSortedTable");
+    TableCaps {
+        sortable: combo || is_truthy(attrs.get("sortable").map(String::as_str)),
+        resizable: combo || is_truthy(attrs.get("resizable").map(String::as_str)),
+        filterable: is_truthy(attrs.get("filterable").map(String::as_str)),
+        searchable: is_truthy(attrs.get("searchable").map(String::as_str)),
+        default_sort: attr_non_empty(attrs, "default-sort")
+            .or_else(|| attr_non_empty(attrs, "default_sort"))
+            .map(ToOwned::to_owned),
+    }
+}
+
+fn is_header_row(node: &SemanticDocNode) -> bool {
+    let SemanticDocNode::Element { kind, children, .. } = node else {
+        return false;
+    };
+    if kind != "row" {
+        return false;
+    }
+    children.iter().any(|c| {
+        matches!(
+            c,
+            SemanticDocNode::Element { kind, attrs, .. }
+                if kind == "cell" && attrs.get("kind").map(String::as_str) == Some("header")
+        )
+    })
+}
+
+fn row_cell_text(node: &SemanticDocNode, col_idx: usize) -> String {
+    let SemanticDocNode::Element { children, .. } = node else {
+        return String::new();
+    };
+    let Some(cell) = children
+        .iter()
+        .filter(|c| matches!(c, SemanticDocNode::Element { kind, .. } if kind == "cell"))
+        .nth(col_idx)
+    else {
+        return String::new();
+    };
+    let mut s = String::new();
+    flatten_text(cell, &mut s);
+    s.trim().to_owned()
+}
+
+fn resolve_sort_spec(children: &[SemanticDocNode], spec: &str) -> Option<(usize, bool)> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (col_token, dir_token) = match trimmed.rsplit_once(':') {
+        Some((c, d)) => (c.trim(), d.trim()),
+        None => (trimmed, "asc"),
+    };
+    let desc = dir_token.eq_ignore_ascii_case("desc");
+    if let Ok(idx) = col_token.parse::<usize>() {
+        return Some((idx, desc));
+    }
+    // Match against header cell text (case-insensitive).
+    for row in children.iter().filter(|c| is_header_row(c)) {
+        if let SemanticDocNode::Element { children: cells, .. } = row {
+            for (idx, cell) in cells
+                .iter()
+                .filter(|c| matches!(c, SemanticDocNode::Element { kind, .. } if kind == "cell"))
+                .enumerate()
+            {
+                let mut text = String::new();
+                flatten_text(cell, &mut text);
+                if text.trim().eq_ignore_ascii_case(col_token) {
+                    return Some((idx, desc));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Deterministically order a table's children according to `default_sort`.
+///
+/// Header rows stay at the top in original order; body rows are stably sorted
+/// by the selected column (numeric-aware when both values parse as finite
+/// floats, otherwise case-insensitive lexicographic order).
+#[must_use]
+pub fn sort_table_rows<'a>(
+    children: &'a [SemanticDocNode],
+    default_sort: Option<&str>,
+) -> Vec<&'a SemanticDocNode> {
+    let Some((col_idx, desc)) = default_sort.and_then(|s| resolve_sort_spec(children, s)) else {
+        return children.iter().collect();
+    };
+    let mut header_rows = Vec::new();
+    let mut body_rows = Vec::new();
+    let mut other_nodes = Vec::new();
+    for child in children {
+        if is_header_row(child) {
+            header_rows.push(child);
+        } else if matches!(child, SemanticDocNode::Element { kind, .. } if kind == "row") {
+            body_rows.push(child);
+        } else {
+            other_nodes.push(child);
+        }
+    }
+    body_rows.sort_by(|a, b| {
+        let av = row_cell_text(a, col_idx);
+        let bv = row_cell_text(b, col_idx);
+        let ord = match (av.parse::<f64>(), bv.parse::<f64>()) {
+            (Ok(an), Ok(bn)) if an.is_finite() && bn.is_finite() => an
+                .partial_cmp(&bn)
+                .unwrap_or(std::cmp::Ordering::Equal),
+            _ => av.to_ascii_lowercase().cmp(&bv.to_ascii_lowercase()),
+        };
+        if desc { ord.reverse() } else { ord }
+    });
+    let mut out = Vec::with_capacity(children.len());
+    out.extend(other_nodes);
+    out.extend(header_rows);
+    out.extend(body_rows);
+    out
+}
+
+fn parse_opacity_attr(attrs: &BTreeMap<String, String>) -> f64 {
+    attrs
+        .get("opacity")
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .map_or(0.6, |v| v.clamp(0.0, 1.0))
+}
+
 fn safe_id_slug(raw: &str, default: &str) -> String {
     let slug: String = raw
         .chars()
@@ -1053,11 +1236,21 @@ fn lower_html_node(node: &SemanticDocNode, opts: &mut HtmlLowerContext<'_>, out:
             }
             "item" => write_html_wrapped("li", "", text.as_deref(), children, opts, out),
             "table" => {
-                out.push_str("<table>");
+                let table_caps = parse_table_caps(attrs);
+                out.push_str("<table");
+                if table_caps.any() {
+                    let _ = write!(out, " data-table-caps=\"{}\"", table_caps.caps_list());
+                }
+                if let Some(ds) = table_caps.default_sort.as_deref() {
+                    let _ = write!(out, " data-default-sort=\"{}\"", escape_html(ds));
+                }
+                out.push('>');
                 if let Some(title) = attr(attrs, "title") {
                     let _ = write!(out, "<caption>{}</caption>", escape_html(title));
                 }
-                lower_html_body(None, children, opts, out);
+                for child in sort_table_rows(children, table_caps.default_sort.as_deref()) {
+                    lower_html_node(child, opts, out);
+                }
                 out.push_str("</table>");
             }
             "row" => write_html_wrapped("tr", "", None, children, opts, out),
@@ -1140,6 +1333,13 @@ fn lower_html_node(node: &SemanticDocNode, opts: &mut HtmlLowerContext<'_>, out:
                     lower_html_node(child, opts, out);
                 }
                 out.push_str("</em>");
+            }
+            "strike" => write_html_wrapped("del", "", text.as_deref(), children, opts, out),
+            "mark" => write_html_wrapped("mark", "", text.as_deref(), children, opts, out),
+            "dim" | "opacity" => {
+                let op = parse_opacity_attr(attrs);
+                let extra = format!(" class=\"id-dim\" style=\"opacity:{op:.2}\"");
+                write_html_wrapped("span", &extra, text.as_deref(), children, opts, out);
             }
             "code" | "pre" => {
                 let _ = write!(out, "<{kind}>");
@@ -1731,6 +1931,7 @@ fn lower_term_node(
                 }
             }
             "table" => {
+                let table_caps = parse_table_caps(attrs);
                 if let Some(title) = attr_non_empty(attrs, "title") {
                     let clean = strip_ansi_and_ctrl(title);
                     out_lines.push(if opts.ansi {
@@ -1739,7 +1940,7 @@ fn lower_term_node(
                         format!("{pad}Table: {clean}")
                     });
                 }
-                for child in children {
+                for child in sort_table_rows(children, table_caps.default_sort.as_deref()) {
                     lower_term_node(child, depth + 1, opts, links, out_lines);
                 }
             }
@@ -1786,7 +1987,7 @@ fn lower_term_node(
                     lower_term_node(child, depth + 1, opts, links, out_lines);
                 }
             }
-            "strong" | "emphasis" | "note" | "code" => {
+            "strong" | "emphasis" | "strike" | "mark" | "dim" | "opacity" | "note" | "code" => {
                 let mut t = String::new();
                 flatten_text(node, &mut t);
                 if !t.trim().is_empty() {
@@ -1795,6 +1996,12 @@ fn lower_term_node(
                         ("strong", false) => format!("{pad}**{t}**"),
                         ("emphasis", true) => format!("{pad}\x1b[3m{t}\x1b[0m"),
                         ("emphasis", false) => format!("{pad}_{t}_"),
+                        ("strike", true) => format!("{pad}\x1b[9m{t}\x1b[0m"),
+                        ("strike", false) => format!("{pad}~{t}~"),
+                        ("mark", true) => format!("{pad}\x1b[7m{t}\x1b[0m"),
+                        ("mark", false) => format!("{pad}[!{t}]"),
+                        ("dim" | "opacity", true) => format!("{pad}\x1b[2m{t}\x1b[0m"),
+                        ("dim" | "opacity", false) => format!("{pad}{t}"),
                         ("note", true) => format!("{pad}\x1b[2mNote: {t}\x1b[0m"),
                         ("note", false) => format!("{pad}Note: {t}"),
                         (_, true) => format!("{pad}\x1b[7m {t} \x1b[0m"),
@@ -2012,6 +2219,35 @@ fn lower_gopher_node(
                     sanitize_gopher_field(fb)
                 );
             }
+            "table" => {
+                let table_caps = parse_table_caps(attrs);
+                if let Some(title) = attr_non_empty(attrs, "title") {
+                    let _ = write!(
+                        out,
+                        "i=== {} ===\tfake\t(NULL)\t0\r\n",
+                        sanitize_gopher_field(title)
+                    );
+                }
+                for child in sort_table_rows(children, table_caps.default_sort.as_deref()) {
+                    lower_gopher_node(child, opts, host, port, out);
+                }
+            }
+            "strike" => {
+                let mut t = String::new();
+                flatten_text(node, &mut t);
+                let clean = sanitize_gopher_field(&t);
+                if !clean.trim().is_empty() {
+                    let _ = write!(out, "i~{clean}~\tfake\t(NULL)\t0\r\n");
+                }
+            }
+            "mark" => {
+                let mut t = String::new();
+                flatten_text(node, &mut t);
+                let clean = sanitize_gopher_field(&t);
+                if !clean.trim().is_empty() {
+                    let _ = write!(out, "i[!{clean}]\tfake\t(NULL)\t0\r\n");
+                }
+            }
             "divider" => out.push_str("i---\tfake\t(NULL)\t0\r\n"),
             _ => {
                 if let Some(title) = attr_non_empty(attrs, "title") {
@@ -2147,6 +2383,31 @@ fn lower_gemini_node(
                     body,
                     prompts,
                 );
+            }
+            "table" => {
+                let table_caps = parse_table_caps(attrs);
+                if let Some(title) = attr_non_empty(attrs, "title") {
+                    let _ = writeln!(body, "## {}", strip_ctrl(title));
+                }
+                for child in sort_table_rows(children, table_caps.default_sort.as_deref()) {
+                    lower_gemini_node(child, base_route, body, prompts);
+                }
+            }
+            "strike" => {
+                let mut t = String::new();
+                flatten_text(node, &mut t);
+                let clean = strip_ctrl(&t);
+                if !clean.trim().is_empty() {
+                    let _ = writeln!(body, "~{clean}~");
+                }
+            }
+            "mark" => {
+                let mut t = String::new();
+                flatten_text(node, &mut t);
+                let clean = strip_ctrl(&t);
+                if !clean.trim().is_empty() {
+                    let _ = writeln!(body, "[!{clean}]");
+                }
             }
             "embed-slot" => {
                 let app = attrs.get("app").map(String::as_str).unwrap_or("app");
@@ -3424,5 +3685,150 @@ mod tests {
         let gemini = lower_semantic_gemini(&doc, "/g").body;
         assert!(gemini.contains("Harbor Pilot: Hold steady."), "{gemini}");
         assert!(gemini.contains("[Harbor surf (loop; 35%)]"), "{gemini}");
+    }
+
+    #[test]
+    fn rich_text_markup_lowers_across_all_targets() {
+        let doc = SemanticDoc {
+            title: "Markup".into(),
+            actions: vec![],
+            root: SemanticDocNode::Element {
+                kind: "page".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![
+                    SemanticDocNode::Element {
+                        kind: "strike".into(),
+                        attrs: BTreeMap::new(),
+                        text: Some("old".into()),
+                        children: vec![],
+                    },
+                    SemanticDocNode::Element {
+                        kind: "mark".into(),
+                        attrs: BTreeMap::new(),
+                        text: Some("hot".into()),
+                        children: vec![],
+                    },
+                    SemanticDocNode::Element {
+                        kind: "dim".into(),
+                        attrs: BTreeMap::from([("opacity".into(), "0.4".into())]),
+                        text: Some("muted".into()),
+                        children: vec![],
+                    },
+                ],
+            },
+        };
+
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains("<del>old</del>"), "{html}");
+        assert!(html.contains("<mark>hot</mark>"), "{html}");
+        assert!(
+            html.contains("class=\"id-dim\" style=\"opacity:0.40\""),
+            "{html}"
+        );
+
+        let ansi = lower_semantic_terminal(
+            &doc,
+            TerminalLowerOptions {
+                width: 80,
+                ansi: true,
+            },
+        )
+        .text;
+        assert!(ansi.contains("\x1b[9mold\x1b[0m"), "{ansi}");
+        assert!(ansi.contains("\x1b[7mhot\x1b[0m"), "{ansi}");
+        assert!(ansi.contains("\x1b[2mmuted\x1b[0m"), "{ansi}");
+
+        let plain = lower_semantic_terminal(
+            &doc,
+            TerminalLowerOptions {
+                width: 80,
+                ansi: false,
+            },
+        )
+        .text;
+        assert!(!plain.contains('\x1b'));
+        assert!(plain.contains("~old~"), "{plain}");
+        assert!(plain.contains("[!hot]"), "{plain}");
+        assert!(plain.contains("muted"), "{plain}");
+
+        let gopher = lower_semantic_gopher(&doc, &GopherLowerOptions::default());
+        assert!(gopher.contains("~old~"), "{gopher}");
+        assert!(gopher.contains("[!hot]"), "{gopher}");
+
+        let gemini = lower_semantic_gemini(&doc, "/g").body;
+        assert!(gemini.contains("~old~"), "{gemini}");
+        assert!(gemini.contains("[!hot]"), "{gemini}");
+    }
+
+    #[test]
+    fn semantic_table_caps_emit_hooks_and_apply_default_sort() {
+        let cell = |txt: &str, header: bool| SemanticDocNode::Element {
+            kind: "cell".into(),
+            attrs: if header {
+                BTreeMap::from([("kind".into(), "header".into())])
+            } else {
+                BTreeMap::new()
+            },
+            text: Some(txt.into()),
+            children: vec![],
+        };
+        let row = |a: &str, b: &str, header: bool| SemanticDocNode::Element {
+            kind: "row".into(),
+            attrs: BTreeMap::new(),
+            text: None,
+            children: vec![cell(a, header), cell(b, header)],
+        };
+        let doc = SemanticDoc {
+            title: "Scores".into(),
+            actions: vec![],
+            root: SemanticDocNode::Element {
+                kind: "table".into(),
+                attrs: BTreeMap::from([
+                    ("title".into(), "Board".into()),
+                    ("resizeableSortedTable".into(), "true".into()),
+                    ("filterable".into(), "true".into()),
+                    ("searchable".into(), "true".into()),
+                    ("default-sort".into(), "Score:desc".into()),
+                ]),
+                text: None,
+                children: vec![
+                    row("Name", "Score", true),
+                    row("Ada", "10", false),
+                    row("Grace", "42", false),
+                    row("Lin", "7", false),
+                ],
+            },
+        };
+
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(
+            html.contains("data-table-caps=\"sortable resizable filterable searchable\""),
+            "{html}"
+        );
+        assert!(html.contains("data-default-sort=\"Score:desc\""), "{html}");
+        let pos_grace = html.find("Grace").unwrap();
+        let pos_ada = html.find("Ada").unwrap();
+        let pos_lin = html.find("Lin").unwrap();
+        assert!(pos_grace < pos_ada && pos_ada < pos_lin, "{html}");
+
+        let plain = lower_semantic_terminal(
+            &doc,
+            TerminalLowerOptions {
+                width: 80,
+                ansi: false,
+            },
+        )
+        .text;
+        let p_g = plain.find("Grace").unwrap();
+        let p_a = plain.find("Ada").unwrap();
+        let p_l = plain.find("Lin").unwrap();
+        assert!(p_g < p_a && p_a < p_l, "{plain}");
+
+        let gopher = lower_semantic_gopher(&doc, &GopherLowerOptions::default());
+        assert!(gopher.find("Grace").unwrap() < gopher.find("Ada").unwrap());
+
+        let gemini = lower_semantic_gemini(&doc, "/g").body;
+        assert!(gemini.find("Grace").unwrap() < gemini.find("Ada").unwrap());
     }
 }

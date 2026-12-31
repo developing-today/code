@@ -39,6 +39,7 @@ import {
 } from "./search.mjs";
 import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
 import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
+import { bindSidebarToggle } from "../src/ui-layout-prefs.mjs";
 import {
   DEFAULT_BOARD_ID,
   VERIFICATION_TIERS,
@@ -3466,7 +3467,34 @@ function browse(prefer = app.snapshot()) {
   if ($("#random-app")) $("#random-app").disabled = visible.length === 0;
   $("#count").hidden = visible.length === entries().length;
   $("#count").textContent = visible.length + (visible.length === 1 ? " release" : " releases");
-  $("#cards").replaceChildren(...visible.map(x=>{
+  const cardsContainer = $("#cards");
+  const superEntry = entries().find(item => String(item?.id || "").trim().toLowerCase() === "super");
+  const parentEl = cardsContainer?.parentNode;
+  if (parentEl && typeof document?.createElement === "function") {
+    let hero = parentEl.querySelector?.("#super-pinned-hero");
+    if (superEntry) {
+      if (!hero) {
+        hero = document.createElement("button");
+        hero.type = "button";
+        hero.id = "super-pinned-hero";
+        hero.className = "super-pinned-hero featured-card";
+        hero.dataset.id = superEntry.id;
+        hero.setAttribute("aria-label", "Super — Pinned live hub");
+        const badge = el("span", "PINNED · LIVE HUB", "super-hero-badge");
+        const titleEl = el("strong", "Super");
+        const subEl = el("small", "Enter the live hub, cabinets & shared rooms");
+        hero.append(badge, titleEl, subEl);
+        hero.onclick = () => {
+          openConversation(superEntry) || choose("select\t" + superEntry.id);
+        };
+        parentEl.insertBefore(hero, cardsContainer);
+      }
+      hero.hidden = false;
+    } else if (hero) {
+      hero.hidden = true;
+    }
+  }
+  cardsContainer.replaceChildren(...visible.map(x=>{
     const b = button("",()=>openConversation(x)||choose("select\t"+x.id));
     b.dataset.id = x.id;
     const isFeatured = featuredListing(x);
@@ -4489,6 +4517,10 @@ function show() {
       visit.className = "action-link super-link";
       actions.append(visit);
     }
+    const lbAll = link("Leaderboards", "/try/leaderboards/");
+    lbAll.id = "all-leaderboards-link";
+    lbAll.className = "action-link leaderboards-link";
+    actions.append(lbAll);
     const hasReplay = isReplayCapable(x, sessionRows(x).some(r => r.tags.includes("replay")));
     if (hasReplay) {
       const watch = link("Watch all runs", replayOverlayURL(x, true));
@@ -4501,6 +4533,27 @@ function show() {
     }
   }
   body.append(actions);
+  if (x.namespace === "id" && !isNonAppItem(x)) {
+    const nonWeb = el("section", null, "non-web-editions");
+    nonWeb.setAttribute("aria-label", "Non-web platform editions");
+    nonWeb.append(el("h2", "Access on other platforms"));
+    const list = el("ul", null, "platform-editions-list");
+    const appId = String(x.id || "").trim();
+    const editions = [
+      { label: "Terminal / SSH", href: "/try/platforms/?id=roc-ssh", cmd: `id serve --world --world-module ${appId}` },
+      { label: "Gemini", href: "/try/platforms/?id=roc-gemini", cmd: `gemini://localhost/apps/${appId}` },
+      { label: "Gopher", href: "/try/platforms/?id=roc-gopher", cmd: `gopher://localhost/1/apps/${appId}` },
+      { label: "Bevy / Desktop", href: "/try/platforms/?id=roc-egui", cmd: `id-native-shell --app ${appId}` },
+      { label: "Android Launchpad", href: "/try/platforms/?id=roc-world", cmd: `https://developing.today/try/store/?id=${encodeURIComponent(appId)}` },
+    ];
+    for (const ed of editions) {
+      const li = el("li");
+      li.append(link(ed.label, ed.href), el("code", ed.cmd));
+      list.append(li);
+    }
+    nonWeb.append(list);
+    body.append(nonWeb);
+  }
   if (privatePreview) {
     selectedRelease = new AbortController();
     const preview = el("div");
@@ -6029,4 +6082,10 @@ async function start() {
     navigator.serviceWorker.register("/try/store/sw.js", { scope: "/try/" }).catch(() => {});
   }
 }
+bindSidebarToggle({
+  sidebar: $("#store-sidebar"),
+  closeButton: $("#store-sidebar-close"),
+  reopenButton: $("#store-sidebar-reopen"),
+  key: "store",
+});
 start().catch(e=>report(new Error("Could not load Launchpad. Reload after signing in. "+e.message)));

@@ -136,8 +136,77 @@ final class Catalog {
             case "roc-ssh": return "SSH";
             case "roc-egui": return "egui";
             case "roc-iced": return "Iced";
+            case "bevy":
+            case "roc-bevy": return "Bevy";
+            case "desktop":
+            case "roc-desktop": return "Desktop";
             default: return raw;
         }
+    }
+
+    static boolean isNonWebPlatform(String raw) {
+        if (raw == null) return false;
+        switch (raw) {
+            case "roc-stdio":
+            case "roc-ssh":
+            case "roc-telnet":
+            case "roc-gemini":
+            case "roc-gopher":
+            case "bevy":
+            case "roc-bevy":
+            case "desktop":
+            case "roc-desktop":
+            case "roc-egui":
+            case "roc-iced":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    static String platformAccessInstructions(String raw) {
+        if (raw == null) return "";
+        switch (raw) {
+            case "roc-stdio":
+                return "Terminal: run locally via id CLI (id run <app> --platform stdio). Supports ASCII, Unicode tiles, and Kitty graphics where available.";
+            case "roc-ssh":
+                return "SSH: connect with ssh <host> <app> for interactive terminal play (Kitty PNG, Unicode tiles, or pure ASCII fallback).";
+            case "roc-telnet":
+                return "Telnet: connect with telnet <host> <port> for plain-text terminal compatibility.";
+            case "roc-gemini":
+                return "Gemini: open gemini://<host>/<app> in a Gemini client (Lagrange, Amfora) for lightweight gemtext.";
+            case "roc-gopher":
+                return "Gopher: open gopher://<host>/1/<app> in a Gopher client (Lynx, Bombadillo) for dynamic directory menus.";
+            case "bevy":
+            case "roc-bevy":
+                return "Bevy: run the native 2D/3D Bevy runtime build for hardware-accelerated desktop play and shared capabilities.";
+            case "desktop":
+            case "roc-desktop":
+            case "roc-egui":
+            case "roc-iced":
+                return "Desktop: install or build the native desktop shell for offline windowing, keyboard/gamepad, and native UI widgets.";
+            default:
+                return "";
+        }
+    }
+
+    static String nonWebPlatformSummary(JSONObject row) {
+        if (row == null) return "";
+        JSONArray a = row.optJSONArray("platforms");
+        if (a == null) return "";
+        java.util.LinkedHashSet<String> lines = new java.util.LinkedHashSet<>();
+        for (int i = 0; i < a.length(); i++) {
+            String raw = a.optString(i, "");
+            if (!isNonWebPlatform(raw)) continue;
+            String note = platformAccessInstructions(raw);
+            if (!note.isEmpty()) lines.add(note);
+        }
+        StringBuilder b = new StringBuilder();
+        for (String line : lines) {
+            if (b.length() > 0) b.append("\n");
+            b.append(line);
+        }
+        return b.toString();
     }
 
     static String platformLabels(JSONObject row) {

@@ -42,13 +42,13 @@ fn check_true(condition: bool, message: &str) -> Result<(), String> {
 fn production_and_client_catalog_counts_and_kind_breakdown_match_section_4() -> Result<(), String> {
     check_eq(
         &PRODUCTION_CATALOG_ENTRIES.len(),
-        &101usize,
-        "PRODUCTION_CATALOG_ENTRIES must have 101 entries",
+        &103usize,
+        "PRODUCTION_CATALOG_ENTRIES must have 103 entries",
     )?;
     check_eq(
         &CATALOG.len(),
-        &101usize,
-        "legacy CATALOG view must match 101 production entries",
+        &103usize,
+        "legacy CATALOG view must match 103 production entries",
     )?;
     check_eq(
         &CLIENT_CATALOG_ENTRIES.len(),

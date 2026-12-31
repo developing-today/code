@@ -1,7 +1,14 @@
 // Universal HiDPI 2D canvas renderer for grid/track games not covered by clubBoard or tiles.
 // Handles `slipstream-sleds` with a bespoke track canvas and extracts rectangular ASCII/JSON grids
 // for other playable puzzle/strategy boards while preserving accessible text fallback.
-import { resolveCliGameType, resolveCliSprite, drawPixelSprite } from "./cli-sprites.mjs";
+import {
+  resolveCliGameType,
+  resolveCliSprite,
+  drawPixelSprite,
+  resolveCliRenderTier,
+  resolveCliAssetSource,
+  resolveCliUnicodeTile,
+} from "./cli-sprites.mjs";
 
 const INK = "#0b1530";
 const SURFACE = "#122142";
@@ -2826,3 +2833,101 @@ function drawTabletop(root,id,r,send,state){
   root.replaceChildren(stage);
   return true;
 }
+
+export { resolveCliRenderTier, resolveCliAssetSource };
+
+const DEFAULT_DOS_ACTION_BAR = Object.freeze([
+  Object.freeze({ key: "w", label: "↑ W" }),
+  Object.freeze({ key: "a", label: "← A" }),
+  Object.freeze({ key: "s", label: "↓ S" }),
+  Object.freeze({ key: "d", label: "→ D" }),
+  Object.freeze({ key: " ", label: "Act" }),
+  Object.freeze({ key: "r", label: "Reset" }),
+]);
+
+/**
+ * Render a 2D game grid as either Dwarf Fortress-style Unicode tiles (with optional
+ * ANSI 256-color) or pure ASCII universal compatibility text inside DOS box chrome.
+ */
+export function renderDosTextGrid(rows, options = {}) {
+  const safeRows = Array.isArray(rows)
+    ? rows.map(row => Array.isArray(row) ? row : [...String(row ?? "")])
+    : [];
+  const tier = options.tier === "ascii" ? "ascii" : "unicode-tiles";
+  const ansi = tier === "unicode-tiles" && Boolean(options.ansi);
+  const gameType = options.gameType || "roguelike";
+  const title = typeof options.title === "string" ? options.title.trim() : "";
+  const width = safeRows.reduce((max, row) => Math.max(max, row.length), 0);
+  if (width === 0) return "";
+
+  const border = tier === "ascii"
+    ? { tl: "+", tr: "+", bl: "+", br: "+", h: "-", v: "|" }
+    : { tl: "╔", tr: "╗", bl: "╚", br: "╝", h: "═", v: "║" };
+
+  const headerLabel = title ? ` ${title.slice(0, Math.max(0, width - 2))} ` : "";
+  const padTotal = Math.max(0, width - headerLabel.length);
+  const padLeft = Math.floor(padTotal / 2);
+  const padRight = padTotal - padLeft;
+  const top = `${border.tl}${border.h.repeat(padLeft)}${headerLabel}${border.h.repeat(padRight)}${border.tr}`;
+  const bottom = `${border.bl}${border.h.repeat(width)}${border.br}`;
+
+  const body = safeRows.map(row => {
+    const padded = row.slice();
+    while (padded.length < width) padded.push(" ");
+    const cells = padded.map(token => {
+      const tile = resolveCliUnicodeTile(token, gameType);
+      if (tier === "ascii") return tile.ascii;
+      if (ansi && tile.fg > 0) return `\x1b[38;5;${tile.fg}m${tile.glyph}\x1b[0m`;
+      return tile.glyph;
+    }).join("");
+    return `${border.v}${cells}${border.v}`;
+  });
+
+  return [top, ...body, bottom].join("\n");
+}
+
+/**
+ * Build a unified DOS-like interactive frame specification shared between webview
+ * (`dos-canvas`) and terminal/SSH hosts (`kitty`, `unicode-tiles`, `ascii`).
+ */
+export function buildDosFrameSpec(id, rows, options = {}) {
+  const safeId = typeof id === "string" ? id : "";
+  const safeRows = Array.isArray(rows)
+    ? rows.map(row => Array.isArray(row) ? row : [...String(row ?? "")])
+    : [];
+  const gameType = options.gameType || resolveCliGameType(safeId, safeRows, options.meta);
+  const asset = resolveCliAssetSource({
+    env: options.env ?? options,
+    id: safeId,
+    rows: safeRows,
+    meta: options.meta,
+    gameType,
+    graphAssetUrl: options.graphAssetUrl,
+    hasSpriteBank: options.hasSpriteBank,
+  });
+  const textTier = asset.tier === "ascii" ? "ascii" : "unicode-tiles";
+  const textFrame = renderDosTextGrid(safeRows, {
+    tier: textTier,
+    ansi: asset.tier !== "ascii" && Boolean(options.ansi ?? (options.env?.ansi256 || options.tier === "unicode-tiles")),
+    gameType,
+    title: options.title || safeId,
+  });
+  const actionBar = Array.isArray(options.actionBar) && options.actionBar.length
+    ? options.actionBar
+    : DEFAULT_DOS_ACTION_BAR;
+
+  return {
+    id: safeId,
+    tier: asset.tier,
+    gameType,
+    assetSource: asset.source,
+    fallbackChain: asset.fallbackChain,
+    graphAssetUrl: asset.graphAssetUrl,
+    chrome: asset.tier === "ascii" ? "ascii-box" : "dos-bevel",
+    actionBar,
+    commandInput: true,
+    rows: safeRows,
+    textFrame,
+  };
+}
+

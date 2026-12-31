@@ -12,10 +12,10 @@ use id_caps::world_caps::{
 
 #[test]
 fn production_catalog_has_ninety_host_entries_and_platform_slice_at_28_through_40() {
-    assert_eq!(CATALOG.len(), 101);
-    assert!(CATALOG_ENTRIES.len() >= 103);
+    assert_eq!(CATALOG.len(), 103);
+    assert!(CATALOG_ENTRIES.len() >= 105);
 
-    let prod_slice = &CATALOG_ENTRIES[..101];
+    let prod_slice = &CATALOG_ENTRIES[..103];
     for (idx, entry) in prod_slice.iter().enumerate() {
         assert_eq!(entry.name, CATALOG[idx]);
         assert_eq!(entry.side, ProviderSide::Host);
@@ -90,8 +90,8 @@ fn default_ceiling_from_excludes_client_entries_and_sensor_providers() {
         assert!(is_known(entry.name));
     }
 
-    assert_eq!(CATALOG_ENTRIES[101].name, "client.file.read");
-    assert_eq!(CATALOG_ENTRIES[102].name, "client.notify");
+    assert_eq!(CATALOG_ENTRIES[103].name, "client.file.read");
+    assert_eq!(CATALOG_ENTRIES[104].name, "client.notify");
 
     let full_ceiling = default_ceiling_from(CATALOG_ENTRIES);
     for excluded in [

@@ -24,6 +24,14 @@ import android.widget.Toast;
 
 /** Shared online and installed viewer controls. The page gets no native JS interface. */
 final class ViewerControls {
+    static final String LAYOUT_SCHEMA = "id.ui-layout.v1";
+    static final String DOCK_TOP = "top";
+    static final String DOCK_BOTTOM = "bottom";
+    static final int MIN_CONTROL_SCALE = 75;
+    static final int MAX_CONTROL_SCALE = 150;
+    static final int DEFAULT_CONTROL_SCALE = 100;
+    static final int CONTROL_SCALE_STEP = 5;
+    static final int CONTROL_SCALE_MAX_PROGRESS = (MAX_CONTROL_SCALE - MIN_CONTROL_SCALE) / CONTROL_SCALE_STEP;
     static final int DARK_SURFACE = 0xff101922;
     static final int MIN_TEXT_SCALE = 85;
     static final int MAX_TEXT_SCALE = 150;
@@ -115,6 +123,66 @@ final class ViewerControls {
     static int textZoom(int originalZoom, int scale) {
         int base = Math.max(1, originalZoom);
         return Math.max(1, Math.round(base * clampTextScale(scale) / 100f));
+    }
+
+    /** Normalizes control dock position for id.ui-layout.v1 ("top" or "bottom"). */
+    static String normalizeControlDock(String dock) {
+        return DOCK_TOP.equals(dock) ? DOCK_TOP : DOCK_BOTTOM;
+    }
+
+    /** Clamps persisted controlScale values to the supported [75%, 150%] range. */
+    static int clampControlScale(int scale) {
+        return Math.max(MIN_CONTROL_SCALE, Math.min(MAX_CONTROL_SCALE, scale));
+    }
+
+    /** Converts a persisted controlScale percentage into a clamped SeekBar progress step. */
+    static int controlScaleProgress(int scale) {
+        return (clampControlScale(scale) - MIN_CONTROL_SCALE) / CONTROL_SCALE_STEP;
+    }
+
+    /** Converts a SeekBar progress step into a clamped controlScale percentage. */
+    static int progressToControlScale(int progress) {
+        int clamped = Math.max(0, Math.min(CONTROL_SCALE_MAX_PROGRESS, progress));
+        return MIN_CONTROL_SCALE + clamped * CONTROL_SCALE_STEP;
+    }
+
+    /** Shared layout preferences aligned with web id.ui-layout.v1 while preserving per-app custom buttons. */
+    static final class LayoutPrefs {
+        final boolean sidebarOpen;
+        final String controlDock;
+        final int controlScale;
+        final boolean leftHanded;
+        final boolean compactMode;
+
+        LayoutPrefs(boolean sidebarOpen, String controlDock, int controlScale,
+                    boolean leftHanded, boolean compactMode) {
+            this.sidebarOpen = sidebarOpen;
+            this.controlDock = normalizeControlDock(controlDock);
+            this.controlScale = clampControlScale(controlScale);
+            this.leftHanded = leftHanded;
+            this.compactMode = compactMode;
+        }
+
+        static LayoutPrefs load(SharedPreferences prefs) {
+            return new LayoutPrefs(
+                    prefs.getBoolean("sidebarOpen", true),
+                    prefs.getString("controlDock", DOCK_BOTTOM),
+                    prefs.getInt("controlScale", DEFAULT_CONTROL_SCALE),
+                    prefs.getBoolean("leftHanded", false),
+                    prefs.getBoolean("compactMode", false)
+            );
+        }
+
+        void save(SharedPreferences prefs) {
+            prefs.edit()
+                    .putString("layoutSchema", LAYOUT_SCHEMA)
+                    .putBoolean("sidebarOpen", sidebarOpen)
+                    .putString("controlDock", controlDock)
+                    .putInt("controlScale", controlScale)
+                    .putBoolean("leftHanded", leftHanded)
+                    .putBoolean("compactMode", compactMode)
+                    .apply();
+        }
     }
 
     /** Computes safe-area root padding from base padding and active insets.
@@ -388,13 +456,51 @@ final class ViewerControls {
         awake.setText("Keep screen awake in full screen");
         awake.setChecked(prefs.getBoolean("keepAwake", false));
         content.addView(awake);
+        LayoutPrefs layout = LayoutPrefs.load(prefs);
+        CheckBox dockTop = new CheckBox(host);
+        dockTop.setText("Dock control bar at top");
+        dockTop.setChecked(DOCK_TOP.equals(layout.controlDock));
+        content.addView(dockTop);
+        TextView controlLabel = new TextView(host);
+        controlLabel.setGravity(Gravity.CENTER);
+        controlLabel.setPadding(0, dp(root, 8), 0, 0);
+        controlLabel.setTextSize(14);
+        content.addView(controlLabel);
+        SeekBar controlSize = new SeekBar(host);
+        controlSize.setContentDescription("Control bar scale");
+        controlSize.setMax(CONTROL_SCALE_MAX_PROGRESS);
+        controlSize.setProgress(controlScaleProgress(layout.controlScale));
+        controlLabel.setText("Control scale · " + progressToControlScale(controlSize.getProgress()) + "%");
+        controlSize.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar slider, int value, boolean byUser) {
+                controlLabel.setText("Control scale · " + progressToControlScale(value) + "%");
+            }
+            @Override public void onStartTrackingTouch(SeekBar slider) {}
+            @Override public void onStopTrackingTouch(SeekBar slider) {}
+        });
+        content.addView(controlSize, new LinearLayout.LayoutParams(-1, dp(root, 44)));
+        CheckBox leftHanded = new CheckBox(host);
+        leftHanded.setText("Left-handed control layout");
+        leftHanded.setChecked(layout.leftHanded);
+        content.addView(leftHanded);
+        CheckBox compactMode = new CheckBox(host);
+        compactMode.setText("Compact toolbar mode");
+        compactMode.setChecked(layout.compactMode);
+        content.addView(compactMode);
+        CheckBox sidebarOpen = new CheckBox(host);
+        sidebarOpen.setText("Keep sidebar open when supported");
+        sidebarOpen.setChecked(layout.sidebarOpen);
+        content.addView(sidebarOpen);
         TextView hint = new TextView(host);
         hint.setPadding(0, dp(root, 10), 0, 0);
-        hint.setText("Applies to Live and Offline views on this device. Use Android Back to exit full screen.");
+        hint.setText("Applies to Live and Offline views on this device (schema: " + LAYOUT_SCHEMA
+                + "). Per-app custom buttons are preserved. Use Android Back to exit full screen.");
         content.addView(hint);
         AlertDialog settingsDialog = new AlertDialog.Builder(host).setTitle("View settings").setView(scroll)
                 .setNeutralButton("Reset", (dialog, which) -> {
-                    prefs.edit().remove("textScale").remove("startFull").remove("keepAwake").apply();
+                    prefs.edit().remove("textScale").remove("startFull").remove("keepAwake")
+                            .remove("layoutSchema").remove("sidebarOpen").remove("controlDock")
+                            .remove("controlScale").remove("leftHanded").remove("compactMode").apply();
                     apply();
                     restoreInitial(null);
                 })
@@ -403,6 +509,13 @@ final class ViewerControls {
                     prefs.edit().putInt("textScale", progressToTextScale(size.getProgress()))
                             .putBoolean("startFull", start.isChecked())
                             .putBoolean("keepAwake", awake.isChecked()).apply();
+                    new LayoutPrefs(
+                            sidebarOpen.isChecked(),
+                            dockTop.isChecked() ? DOCK_TOP : DOCK_BOTTOM,
+                            progressToControlScale(controlSize.getProgress()),
+                            leftHanded.isChecked(),
+                            compactMode.isChecked()
+                    ).save(prefs);
                     apply();
                     restoreInitial(null);
                 }).create();

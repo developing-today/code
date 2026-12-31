@@ -20,23 +20,37 @@ import {
   MAX_ELO_RATING,
   MIN_ELO_RATING,
   VERIFICATION_TIERS,
+  aspectScaleBoardId,
+  buildGlobalProjection,
   computeEloUpdate,
   computeKda,
   computeWinRate,
+  difficultyBoardId,
   extractPrimaryScore,
   getBoardSpec,
   isPoolExcludedScope,
   isValidAppScope,
   isValidBoardId,
   listBoardSpecs,
+  normalizeGlobalScore,
   normalizeVerificationTier,
+  parseBoardDimensions,
   validateMetrics,
   verificationTierToLegacyTrust,
 } from "./board-specs.mjs";
 export function isPoolExcluded(value, opts = { failClosedPercent: true }) {
   return isBasePoolExcluded(value, opts) || isPoolExcludedScope(value, opts);
 }
-export { POOL_EXCLUDED_IDS, VERIFICATION_TIERS, DEFAULT_VERIFIED_TIERS };
+export {
+  POOL_EXCLUDED_IDS,
+  VERIFICATION_TIERS,
+  DEFAULT_VERIFIED_TIERS,
+  aspectScaleBoardId,
+  buildGlobalProjection,
+  difficultyBoardId,
+  normalizeGlobalScore,
+  parseBoardDimensions,
+};
 
 const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
 const jsonHeaders = { ...headers, "content-type": "application/json" };
@@ -3582,3 +3596,65 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
     return Response.json({ error: "Rankings temporarily unavailable." }, { status: 503, headers });
   }
 }
+
+/**
+ * Projects `league_board_entries` across `main`, `diff:*`, and `aspect:*:scale:*`
+ * boards for a given `scope` into a single comparable global ranking using
+ * `buildGlobalProjection()`. Separate per-difficulty and per-aspect/scale boards
+ * remain independently queryable via their exact `board_id`.
+ */
+export function projectGlobalBoardEntries(query, scope, options = {}) {
+  if (!scope || !isValidAppScope(scope) || isPoolExcluded(scope)) return [];
+  if (typeof query !== "function" || !tableExists(query, "league_board_entries")) return [];
+  const rows = query(
+    `SELECT id, scope, board_id, cohort, score, metric, sort_direction, metrics_json, trust,
+            verification_tier, next_tick_assisted, adjusted, offline, run_id, updated_at
+     FROM league_board_entries
+     WHERE scope = ?`,
+    scope,
+  );
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  const specsByBoardId = new Map();
+  for (const spec of listBoardSpecs(scope)) {
+    specsByBoardId.set(spec.boardId, spec);
+  }
+  if (options?.specsByBoardId instanceof Map) {
+    for (const [k, v] of options.specsByBoardId.entries()) specsByBoardId.set(k, v);
+  } else if (options?.specsByBoardId && typeof options.specsByBoardId === "object") {
+    for (const [k, v] of Object.entries(options.specsByBoardId)) specsByBoardId.set(k, v);
+  }
+  const filtered = rows
+    .filter((r) => options?.includeOffline === true || !r.offline)
+    .filter((r) => options?.includeSelfReported === true || normalizeVerificationTier(r.verification_tier, r.trust) !== "self_reported")
+    .filter((r) => {
+      if (!options?.difficulty) return true;
+      const dims = parseBoardDimensions(r.board_id);
+      return dims.difficulty === String(options.difficulty).toLowerCase();
+    })
+    .filter((r) => {
+      if (!options?.aspect && !options?.scale) return true;
+      const dims = parseBoardDimensions(r.board_id);
+      if (options?.aspect && dims.aspect !== String(options.aspect).toLowerCase().replace(/:/g, "x")) return false;
+      if (options?.scale && dims.scale !== String(options.scale).toLowerCase()) return false;
+      return true;
+    })
+    .map((r) => ({
+      playerId: r.id,
+      scope: r.scope,
+      boardId: r.board_id,
+      cohort: r.cohort,
+      score: r.score,
+      metric: r.metric,
+      sortDirection: r.sort_direction,
+      trust: r.trust,
+      verificationTier: r.verification_tier,
+      runId: r.run_id,
+      updatedAt: r.updated_at,
+    }));
+  const mainSpec = specsByBoardId.get(DEFAULT_BOARD_ID) ?? getBoardSpec(scope, DEFAULT_BOARD_ID);
+  return buildGlobalProjection(filtered, specsByBoardId, {
+    direction: options?.direction ?? mainSpec?.direction ?? "desc",
+    dedupeByPlayer: options?.dedupeByPlayer !== false,
+  });
+}
+

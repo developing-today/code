@@ -65,7 +65,7 @@ fn wants_protocol_doc_covers_all_codes_limits_and_catalog_entries() {
         );
     }
 
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 101);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 103);
     let platform_modules = PRODUCTION_CATALOG_ENTRIES
         .iter()
         .filter(|e| e.kind == ProviderKind::PlatformModule)

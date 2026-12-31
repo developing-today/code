@@ -38,8 +38,8 @@ fn check_true(condition: bool, message: &str) -> Result<(), String> {
 fn production_catalog_counts_and_legacy_catalog_view_match_spec() -> Result<(), String> {
     check_eq(
         &PRODUCTION_CATALOG_ENTRIES.len(),
-        &101usize,
-        "PRODUCTION_CATALOG_ENTRIES must contain exactly 101 entries per WANTS_PROTOCOL.md §4",
+        &103usize,
+        "PRODUCTION_CATALOG_ENTRIES must contain exactly 103 entries per WANTS_PROTOCOL.md §4",
     )?;
     check_eq(
         &CATALOG.len(),
@@ -193,8 +193,8 @@ fn runtime_provider_counts_default_ceilings_and_sensor_cap_invariants() -> Resul
         .count();
     check_eq(
         &runtime_count,
-        &88usize,
-        "PRODUCTION_CATALOG_ENTRIES must contain exactly 88 runtime providers per WANTS_PROTOCOL.md §4.1",
+        &90usize,
+        "PRODUCTION_CATALOG_ENTRIES must contain exactly 90 runtime providers per WANTS_PROTOCOL.md §4.1",
     )?;
 
     let included: BTreeSet<String> = PRODUCTION_CATALOG_ENTRIES
@@ -208,18 +208,18 @@ fn runtime_provider_counts_default_ceilings_and_sensor_cap_invariants() -> Resul
         .count();
     check_eq(
         &included.len(),
-        &36usize,
+        &37usize,
         "Included production entries count",
     )?;
     check_eq(
         &excluded_count,
-        &65usize,
+        &66usize,
         "Excluded production entries count",
     )?;
     check_eq(
         &default_ceiling_names(),
         &included,
-        "default_ceiling_names() must equal the 36 Included production entries",
+        "default_ceiling_names() must equal the 37 Included production entries",
     )?;
 
     for sensor in [

@@ -19,7 +19,7 @@ use id_caps::world_caps::{
 
 #[test]
 fn section_4_production_catalog_has_unique_names_host_side_and_exact_excluded_ceiling_set() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 101);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 103);
 
     let mut seen = BTreeSet::new();
     let mut excluded = BTreeSet::new();
@@ -121,7 +121,7 @@ fn section_4_production_catalog_has_unique_names_host_side_and_exact_excluded_ce
     .collect();
 
     assert_eq!(excluded, expected_excluded);
-    assert_eq!(excluded.len(), 65);
+    assert_eq!(excluded.len(), 66);
 }
 
 #[test]

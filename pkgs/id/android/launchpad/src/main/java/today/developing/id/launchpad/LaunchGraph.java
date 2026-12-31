@@ -154,8 +154,12 @@ final class LaunchGraph {
                         String hostId = "roc-web-wasm".equals(value) && nodes.containsKey("listing:web-wasm")
                                 ? "web-wasm" : value;
                         Node host = nodes.get("listing:" + hostId);
-                        if (host == null || !"Platform".equals(host.kind))
+                        if (host == null || !"Platform".equals(host.kind)) {
                             host = node("target:" + value, "Target", Catalog.platformDisplayName(value));
+                            if (host.detail.isEmpty() && Catalog.isNonWebPlatform(value)) {
+                                host.detail = Catalog.platformAccessInstructions(value);
+                            }
+                        }
                         if (host != app) pair(app, "Supports", host, "Supported by");
                     } else {
                         Node cap = node("cap:" + value, "Capability", value);

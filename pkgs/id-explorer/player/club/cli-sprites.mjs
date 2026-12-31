@@ -3860,3 +3860,158 @@ export function drawPixelSprite(ctx, sprite, x, y, w, h, options = {}) {
 
   return drawn;
 }
+
+export const CLI_RENDER_TIERS = Object.freeze([
+  "dos-canvas",
+  "kitty",
+  "unicode-tiles",
+  "ascii",
+]);
+
+export const CLI_ASSET_FALLBACK_CHAIN = Object.freeze([
+  "graph-asset",
+  "cli-sprites",
+  "unicode-tiles",
+  "ascii",
+]);
+
+const VALID_GRAPH_ASSET_EXT_RE = /\.(png|svg|gif|webp|tileset\.json)(\?|#|$)/i;
+
+/**
+ * Negotiate the best rendering tier for a CLI game across web and terminal/SSH hosts.
+ * Order: dos-canvas -> kitty -> unicode-tiles -> ascii (always preserved compat mode).
+ */
+export function resolveCliRenderTier(env = {}) {
+  const requested = typeof env?.preferredTier === "string"
+    ? env.preferredTier.trim().toLowerCase()
+    : "";
+  if (CLI_RENDER_TIERS.includes(requested)) {
+    // Only honor higher tiers if the host explicitly supports or does not forbid them.
+    if (requested === "ascii") return "ascii";
+    if (requested === "unicode-tiles") return env?.asciiOnly ? "ascii" : "unicode-tiles";
+    if (requested === "kitty") {
+      if (env?.asciiOnly) return "ascii";
+      if (env?.kitty === false) return env?.unicode === false ? "ascii" : "unicode-tiles";
+      return "kitty";
+    }
+    if (requested === "dos-canvas") {
+      if (env?.asciiOnly) return "ascii";
+      if (env?.canvas === false) {
+        if (env?.kitty === true) return "kitty";
+        return env?.unicode === false ? "ascii" : "unicode-tiles";
+      }
+      return "dos-canvas";
+    }
+  }
+
+  if (env?.asciiOnly) return "ascii";
+  const hasWebCanvas = env?.canvas === true || (env?.canvas !== false && env?.platform === "web");
+  if (hasWebCanvas && env?.terminal !== true && env?.ssh !== true) {
+    return "dos-canvas";
+  }
+
+  const term = typeof env?.term === "string" ? env.term.toLowerCase() : "";
+  const termProgram = typeof env?.termProgram === "string" ? env.termProgram.toLowerCase() : "";
+  const isDumbTerm = term === "dumb" || term === "unknown";
+  if (isDumbTerm) return "ascii";
+
+  const hasKitty = env?.kitty === true
+    || Boolean(env?.kittyWindowId)
+    || term.includes("kitty")
+    || termProgram === "kitty"
+    || termProgram === "wezterm"
+    || termProgram === "ghostty";
+  if (hasKitty) return "kitty";
+
+  const hasUnicode = env?.unicode !== false && (
+    env?.unicode === true
+    || env?.utf8 === true
+    || /utf-?8/i.test(String(env?.lang ?? ""))
+    || /256color|truecolor|xterm|screen|tmux|alacritty|iterm|rxvt/i.test(term)
+    || Boolean(env?.ansi256)
+  );
+  if (hasUnicode) return "unicode-tiles";
+
+  return "ascii";
+}
+
+function isUsableGraphAsset(url) {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (/^(https?:\/\/|\/|\.\/|data:image\/(png|svg\+xml|gif|webp))/i.test(trimmed)) {
+    return /^data:image\//i.test(trimmed) || VALID_GRAPH_ASSET_EXT_RE.test(trimmed);
+  }
+  return false;
+}
+
+/**
+ * Resolve the asset source along the canonical fallback chain:
+ * custom graph PNG/SVG/GIF/tileset -> cli-sprites pixel bank -> unicode-tiles -> ascii.
+ */
+export function resolveCliAssetSource(options = {}) {
+  const tier = resolveCliRenderTier(options.env ?? options);
+  const gameType = options.gameType || resolveCliGameType(options.id || "", options.rows, options.meta);
+  const graphAssetUrl = typeof options.graphAssetUrl === "string" ? options.graphAssetUrl.trim() : "";
+  const hasGraphAsset = isUsableGraphAsset(graphAssetUrl);
+  const hasSpriteBank = Boolean(options.hasSpriteBank !== false && CLI_GAME_TYPES.includes(gameType));
+  const chain = CLI_ASSET_FALLBACK_CHAIN;
+
+  if (tier === "ascii") {
+    return { source: "ascii", tier, gameType, graphAssetUrl: null, fallbackChain: chain };
+  }
+  if (tier === "unicode-tiles") {
+    return {
+      source: "unicode-tiles",
+      tier,
+      gameType,
+      graphAssetUrl: hasGraphAsset ? graphAssetUrl : null,
+      fallbackChain: chain,
+    };
+  }
+  if (hasGraphAsset) {
+    return { source: "graph-asset", tier, gameType, graphAssetUrl, fallbackChain: chain };
+  }
+  if (hasSpriteBank) {
+    return { source: "cli-sprites", tier, gameType, graphAssetUrl: null, fallbackChain: chain };
+  }
+  return { source: "unicode-tiles", tier, gameType, graphAssetUrl: null, fallbackChain: chain };
+}
+
+export const CLI_UNICODE_TILES = Object.freeze({
+  "@": Object.freeze({ glyph: "☺", fg: 226, ascii: "@" }),
+  "#": Object.freeze({ glyph: "▓", fg: 244, ascii: "#" }),
+  ".": Object.freeze({ glyph: "·", fg: 240, ascii: "." }),
+  " ": Object.freeze({ glyph: " ", fg: 0, ascii: " " }),
+  "$": Object.freeze({ glyph: "♦", fg: 220, ascii: "$" }),
+  "*": Object.freeze({ glyph: "★", fg: 214, ascii: "*" }),
+  "~": Object.freeze({ glyph: "≈", fg: 39, ascii: "~" }),
+  "^": Object.freeze({ glyph: "▲", fg: 203, ascii: "^" }),
+  "X": Object.freeze({ glyph: "✕", fg: 196, ascii: "X" }),
+  "O": Object.freeze({ glyph: "◉", fg: 171, ascii: "O" }),
+  "o": Object.freeze({ glyph: "○", fg: 117, ascii: "o" }),
+  "=": Object.freeze({ glyph: "═", fg: 178, ascii: "=" }),
+  "|": Object.freeze({ glyph: "│", fg: 246, ascii: "|" }),
+  "-": Object.freeze({ glyph: "─", fg: 246, ascii: "-" }),
+  "+": Object.freeze({ glyph: "┼", fg: 250, ascii: "+" }),
+  ">": Object.freeze({ glyph: "▸", fg: 84, ascii: ">" }),
+  "<": Object.freeze({ glyph: "◂", fg: 84, ascii: "<" }),
+  "!": Object.freeze({ glyph: "‼", fg: 208, ascii: "!" }),
+});
+
+/**
+ * Resolve a Dwarf Fortress-style Unicode tile and ANSI 256 color for a cell token.
+ */
+export function resolveCliUnicodeTile(token, gameType = "roguelike") {
+  const ch = typeof token === "string" && token.length ? token[0] : " ";
+  const entry = CLI_UNICODE_TILES[ch];
+  if (entry) return entry;
+  // Color fallback based on game genre for unknown entity letters.
+  const fg = gameType === "space-shooter" ? 51
+    : gameType === "snake" ? 82
+    : gameType === "sokoban" ? 214
+    : 252;
+  const ascii = /[\x20-\x7e]/.test(ch) ? ch : "?";
+  return { glyph: ch, fg, ascii };
+}
+

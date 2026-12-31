@@ -2261,13 +2261,28 @@ body:has(#game-dialog[open]) {
   gap: 6px;
   background: #060b15;
 }
-[data-pacifism-full] main > :not(header, #surface, #controls),
+[data-pacifism-full] main > :not(header, #surface, #controls, #pacifism-inline-toast),
 [data-pacifism-full] #controls > :not(#keys),
 [data-pacifism-full] #keys > :not(.flight-deck),
 [data-pacifism-full] #step,
 [data-pacifism-full] #audio-toggle,
 [data-pacifism-full] #audio-settings {
   display: none;
+}
+.pacifism-inline-toast {
+  position: fixed;
+  top: max(56px, calc(env(safe-area-inset-top) + 48px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 140;
+  max-width: min(92vw, 440px);
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--accent, #ffba68);
+  background: rgba(16, 20, 34, 0.94);
+  color: #fff3d8;
+  font-size: 0.9rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 #audio-caption {
   display: inline-block;

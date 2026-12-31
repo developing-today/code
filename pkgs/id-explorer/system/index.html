@@ -280,14 +280,42 @@
         height: 20px;
         padding: 0;
       }
+      .sidebar-header-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        margin-bottom: 0.4rem;
+      }
+      .sidebar-close-btn,
+      .sidebar-reopen-btn {
+        min-width: 34px;
+        min-height: 34px;
+        padding: 0.2rem 0.55rem;
+        border-radius: 8px;
+        border: 1px solid var(--border, #72618c);
+        background: var(--surface-2, #201933);
+        color: var(--ink, #fff3d8);
+        cursor: pointer;
+        font-weight: 700;
+      }
     </style>
     <script type="module" src="/try/system/system.mjs"></script>
+    <script type="module">
+      import { bindSidebarToggle } from "/try/src/ui-layout-prefs.mjs";
+      bindSidebarToggle({
+        sidebar: document.getElementById("system-inspector-sidebar"),
+        closeButton: document.getElementById("system-sidebar-close"),
+        reopenButton: document.getElementById("system-sidebar-reopen"),
+        key: "system",
+      });
+    </script>
   </head>
   <body data-state="loading">
     <a class="skip-link" href="#main-content">Skip to main content</a>
     <header class="console-header">
       <div class="console-brand">
-        <a class="nav-link" href="/try/super/">Super Arcade</a>
+        <a class="nav-link" href="/try/super/">Super</a>
         <a class="nav-link" href="/try/store/">Launchpad</a>
         <h1 id="system-heading">Cartridge Machine Console</h1>
       </div>
@@ -540,7 +568,26 @@
         </section>
       </section>
 
-      <aside class="inspector-column">
+      <button
+        type="button"
+        id="system-sidebar-reopen"
+        class="sidebar-reopen-btn"
+        aria-label="Open inspector sidebar"
+        aria-expanded="true"
+        hidden
+      >Inspector ◂</button>
+      <aside class="inspector-column" id="system-inspector-sidebar">
+        <div class="sidebar-header-row">
+          <strong class="sidebar-title">Inspector</strong>
+          <button
+            type="button"
+            id="system-sidebar-close"
+            class="sidebar-close-btn"
+            aria-label="Close inspector sidebar"
+            aria-expanded="true"
+            title="Close sidebar"
+          >×</button>
+        </div>
         <div id="debugger-mount" class="panel-card"></div>
         <details id="leaderboard-panel" class="panel-card leaderboard-drawer">
           <summary class="dbg-summary">
