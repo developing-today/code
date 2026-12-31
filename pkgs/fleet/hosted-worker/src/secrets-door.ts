@@ -46,7 +46,7 @@ import type { AuthDeps, CallerContext } from "./auth.ts";
 import { fetchJwksDefault, validateRpToken } from "./jwt.ts";
 import { readJsonBody } from "./body.ts";
 import { FailClosed } from "./errors.ts";
-import { deriveScopesFromToolPatterns } from "../../../hosted-primitives/src/authz.ts";
+import { deriveScopesFromToolPatterns, freezeOidcClaims } from "../../../hosted-primitives/src/authz.ts";
 
 /** This door's id in service-token route scopes (src/tenancy.ts). */
 export const SECRETS_DOOR_ID = "secrets";
@@ -638,12 +638,26 @@ export async function handleActionsSecretsLookup(req: Request, deps: AuthDeps): 
     throw new FailClosed(403, "actions_identity_denied", "the GitHub Actions job is outside the secrets door policy");
   }
   const url = new URL(req.url);
-  const names = [...new Set(url.searchParams.getAll("name"))];
-  if (
-    names.length === 0 ||
-    names.some((n) => !allowedNames.has(n)) ||
-    [...url.searchParams.keys()].some((k) => k !== "name")
-  ) {
+  const requestedNames: string[] = [];
+  for (const [k, v] of url.searchParams.entries()) {
+    if (k === "name") {
+      const trimmed = v.trim();
+      if (trimmed) requestedNames.push(trimmed);
+    } else if (k === "names") {
+      for (const part of v.split(",")) {
+        const trimmed = part.trim();
+        if (trimmed) requestedNames.push(trimmed);
+      }
+    } else {
+      throw new FailClosed(
+        403,
+        "secret_name_denied",
+        "this GitHub Actions identity may read only its granted secret names",
+      );
+    }
+  }
+  const names = [...new Set(requestedNames)];
+  if (names.length === 0 || names.some((n) => !allowedNames.has(n))) {
     throw new FailClosed(
       403,
       "secret_name_denied",
@@ -967,9 +981,11 @@ export async function handleOidcVerifyForMcp(
   }
 
   const repository = typeof p.repository === "string" ? p.repository : "";
+  const fullClaims = freezeOidcClaims(p) ?? {};
   return new Response(
     JSON.stringify({
       ok: true,
+      issuer: typeof p.iss === "string" && p.iss.trim() ? p.iss : ACTIONS_OIDC_ISSUER,
       sub: typeof p.sub === "string" ? p.sub : "",
       repository,
       workflow_ref: typeof p.workflow_ref === "string" ? p.workflow_ref : "",
@@ -977,6 +993,7 @@ export async function handleOidcVerifyForMcp(
       event_name: typeof p.event_name === "string" ? p.event_name : "",
       run_id: typeof p.run_id === "string" ? p.run_id : "",
       actor: typeof p.actor === "string" ? p.actor : "",
+      oidc_claims: fullClaims,
       grant_ids: matching.map((g) => g.id),
       scopes: effectiveScopes,
       tools: effectiveTools,

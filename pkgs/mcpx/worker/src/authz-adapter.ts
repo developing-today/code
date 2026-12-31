@@ -90,6 +90,9 @@ export function principalFromTokenRecord(
     installations: Array.isArray(token.installations) ? token.installations : [],
     tokenId: token.family_id || undefined,
     expiresAt,
+    issuer: token.oidc_issuer,
+    authProvider: authMethod,
+    verifiedClaims: token.oidc_claims,
   });
 }
 

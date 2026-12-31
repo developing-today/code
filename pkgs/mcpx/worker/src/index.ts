@@ -32,6 +32,7 @@
 // proxy/filter layer; every other query parameter passes through.
 
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { applyOidcArgDefaults, sanitizeAndInjectOidcClaims } from "../../../hosted-primitives/src/authz";
 import {
   authenticateAccessToken,
   authorizationServerMetadata,
@@ -356,7 +357,7 @@ function filterAdapterSchemas(
     }));
 }
 
-async function dispatchOAuthAdapterCall(
+export async function dispatchOAuthAdapterCall(
   msg: JsonRpcMessage,
   toolName: string,
   requiredScopes: Readonly<Record<string, string>>,
@@ -374,6 +375,7 @@ async function dispatchOAuthAdapterCall(
   scrub: (text: string) => string,
   nsLabel: string,
   token?: TokenRecord,
+  toolDefinitions?: ReadonlyArray<AdapterToolDefinition>,
 ): Promise<{ status: number; message: JsonRpcMessage; extraHeaders: Record<string, string> }> {
   const reqScope = Object.hasOwn(requiredScopes, toolName) ? requiredScopes[toolName] : undefined;
   const rawArgs = msg.params?.["arguments"];
@@ -412,10 +414,31 @@ async function dispatchOAuthAdapterCall(
       message: makeRpcError(msg.id, JSONRPC_FORBIDDEN_CODE, `${nsLabel} access not granted`, "forbidden_capability", 403),
     };
   }
+  const sanitized = sanitizeAndInjectOidcClaims(argsObj, principal.verifiedClaims);
+  if (!sanitized.ok) {
+    return {
+      status: 403,
+      extraHeaders: { "cache-control": "no-store" },
+      message: makeRpcError(msg.id, JSONRPC_FORBIDDEN_CODE, sanitized.message, sanitized.error, 403),
+    };
+  }
+  const toolDef = toolDefinitions?.find((t) => t.name === toolName);
+  const schemaProps =
+    toolDef &&
+    toolDef.inputSchema &&
+    typeof toolDef.inputSchema["properties"] === "object" &&
+    toolDef.inputSchema["properties"] !== null &&
+    !Array.isArray(toolDef.inputSchema["properties"])
+      ? (toolDef.inputSchema["properties"] as Record<string, unknown>)
+      : undefined;
+  const allowedOidcDefaults = schemaProps
+    ? (["repo", "ref", "workflow", "actor"] as const).filter((k) => Object.hasOwn(schemaProps, k))
+    : [];
+  const effectiveArgs = applyOidcArgDefaults(sanitized.args, sanitized.oidcClaims, allowedOidcDefaults);
   const decision = evaluateMcpxAuthz(principal, {
     requiredScope: reqScope,
     capability: toolName,
-    tenant: extractTenantFromArgs(argsObj),
+    tenant: extractTenantFromArgs(effectiveArgs),
   });
   if (!decision.allowed) {
     const errCode = decision.reason.startsWith("missing_scope:") ? "insufficient_scope" : "forbidden_capability";
@@ -425,10 +448,13 @@ async function dispatchOAuthAdapterCall(
       message: makeRpcError(msg.id, JSONRPC_FORBIDDEN_CODE, `${nsLabel} access not granted`, errCode, 403),
     };
   }
-  const result = await handler(toolName, argsObj, env, {
+  const result = await handler(toolName, effectiveArgs, env, {
     clientId,
     ownerVerified: principal.ownerVerified,
     grantedScopes: principal.scopes,
+    authMethod: principal.authMethod,
+    issuer: principal.issuer,
+    oidcClaims: sanitized.oidcClaims,
   });
   if (!result.ok) {
     const rpcCode =
@@ -1085,6 +1111,7 @@ export default {
             scrub,
             "launchpad",
             auth.token,
+            LAUNCHPAD_TOOL_DEFINITIONS,
           );
         }
         if (idNavToolTarget(msg)) {
@@ -1151,6 +1178,7 @@ export default {
             scrub,
             "id",
             auth.token,
+            ID_TOOL_DEFINITIONS,
           );
         }
         if (gitReplicaToolTarget(msg)) {
@@ -1168,6 +1196,7 @@ export default {
             scrub,
             "git.replica",
             auth.token,
+            GIT_REPLICA_TOOL_DEFINITIONS,
           );
         }
         if (atlasToolTarget(msg)) {
@@ -1185,6 +1214,7 @@ export default {
             scrub,
             "atlas",
             auth.token,
+            ATLAS_TOOL_DEFINITIONS,
           );
         }
         if (cfToolTarget(msg)) {
@@ -1202,6 +1232,7 @@ export default {
             scrub,
             "cf",
             auth.token,
+            CF_TOOL_DEFINITIONS,
           );
         }
         if (tursoToolTarget(msg)) {
@@ -1219,6 +1250,7 @@ export default {
             scrub,
             "turso",
             auth.token,
+            TURSO_TOOL_DEFINITIONS,
           );
         }
         if (messageTargetsFleet(msg)) {
