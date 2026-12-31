@@ -101,7 +101,7 @@ machines:
       last_seen: '2026-12-24T12:54:22Z'
       status: unreachable
       checks:
-        reported_at: '2026-12-31T23:24:13Z'
+        reported_at: '2026-12-31T23:54:07Z'
         reachable:
           state: failed
           ssh: true
@@ -122,8 +122,5 @@ machines:
           reason: attach API HTTP None
           source: openchamber attach api
         last_queue_job:
-          state: ok
-          task_id: '29669'
-          queue: repo-health-code-pilot
-          worker: agent-next-24-local
-          completed_at: '2026-12-29T17:45:08Z'
+          state: unknown
+          reason: queue store unavailable
