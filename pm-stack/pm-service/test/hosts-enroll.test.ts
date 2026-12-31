@@ -93,3 +93,22 @@ test("oracle: /settings/{hosts,pools,enroll} UI pages enforce nonce CSP, zero in
   const workerSrc = readFileSync(fileURLToPath(new URL("../src/worker.ts", import.meta.url).href), "utf8");
   expect(workerSrc).not.toContain("cloudflare:workers");
 });
+
+test("oracle: normalizeHostConfig validates allowAsHost, expectedCapabilities, disallowExtraCapabilities, and autoPools", async () => {
+  const { normalizeHostConfig } = await import("../src/mcpx-host-config.ts");
+  expect(
+    normalizeHostConfig({
+      allowAsHost: true,
+      expectedCapabilities: ["shell", "opencode", "shell"],
+      disallowExtraCapabilities: true,
+      autoPools: ["builders"],
+    }),
+  ).toEqual({
+    allowAsHost: true,
+    expectedCapabilities: ["shell", "opencode"],
+    disallowExtraCapabilities: true,
+    autoPools: ["builders"],
+  });
+  expect(normalizeHostConfig({ expectedCapabilities: ["../bad"] })).toBeNull();
+  expect(normalizeHostConfig(null)).toBeNull();
+});

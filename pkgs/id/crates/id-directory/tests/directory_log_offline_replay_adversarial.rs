@@ -129,19 +129,19 @@ fn hex_to_fixed_64(hex_str: &str) -> [u8; 64] {
     assert_eq!(hex_str.len(), 128);
     let mut out = [0_u8; 64];
     for (idx, chunk) in hex_str.as_bytes().chunks_exact(2).enumerate() {
-        let hi = hex_nibble(chunk[0]);
-        let lo = hex_nibble(chunk[1]);
+        let hi = hex_nibble(chunk[0]).expect("unexpected hex byte");
+        let lo = hex_nibble(chunk[1]).expect("unexpected hex byte");
         out[idx] = (hi << 4) | lo;
     }
     out
 }
 
-fn hex_nibble(byte: u8) -> u8 {
+fn hex_nibble(byte: u8) -> Option<u8> {
     match byte {
-        b'0'..=b'9' => byte - b'0',
-        b'a'..=b'f' => byte - b'a' + 10,
-        b'A'..=b'F' => byte - b'A' + 10,
-        _ => panic!("unexpected hex byte"),
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
     }
 }
 

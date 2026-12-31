@@ -1461,5 +1461,121 @@ mod tests {
                 prop_assert_ne!(op_a, op_b);
             }
         }
+
+        proptest! {
+            #![proptest_config(ProptestConfig { cases: 32, ..ProptestConfig::default() })]
+
+            #[test]
+            fn admission_bridge_batch_commits_and_replays_idempotently(
+                author_a in 1u8..=120u8,
+                author_b in 121u8..=240u8,
+                peer_seed in 1u8..=250u8,
+                now_ms in 1u64..100_000u64,
+            ) {
+                prop_assert_eq!(SYNC_DOMAIN, "id/sync");
+                prop_assert_eq!(BRIDGE_ADMISSION_DOMAIN, "id/bridge-batch");
+
+                let dir = tempfile::tempdir().unwrap();
+                let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+                let admission = BridgeBatchAdmission::memory(
+                    "tenant-r49",
+                    Arc::new(Mutex::new(RevocationRegistry::new())),
+                );
+                let events = vec![chain_event(author_a), chain_event(author_b)];
+                let wire = bridge_wire_batch(&events);
+                let peer_key = SigningKey::from_bytes(&[peer_seed; 32]);
+                let peer_id = hex_encode(peer_key.verifying_key().as_bytes());
+                let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+                    "tenant-r49",
+                    &peer_id,
+                    "http/pull",
+                    &wire,
+                );
+
+                let first = admission
+                    .admit(&mut store, &receipt, "tenant-r49", "http/pull", &wire, now_ms)
+                    .unwrap();
+                prop_assert!(
+                    matches!(first.pipeline, PipelineOutcome::Committed { .. }),
+                    "expected Committed, got {:?}",
+                    first.pipeline
+                );
+                prop_assert_eq!(first.ingest.len(), 2);
+                prop_assert!(
+                    first
+                        .ingest
+                        .iter()
+                        .all(|o| matches!(o, Ingest::Accepted { .. })),
+                    "expected all Accepted, got {:?}",
+                    first.ingest
+                );
+
+                let replay = admission
+                    .admit(
+                        &mut store,
+                        &receipt,
+                        "tenant-r49",
+                        "http/pull",
+                        &wire,
+                        now_ms + 1,
+                    )
+                    .unwrap();
+                prop_assert!(
+                    matches!(replay.pipeline, PipelineOutcome::AlreadyCommitted { .. }),
+                    "expected AlreadyCommitted, got {:?}",
+                    replay.pipeline
+                );
+            }
+
+            #[test]
+            fn admission_bridge_batch_refuses_revoked_author_key(
+                author_seed in 1u8..=250u8,
+                effective_from in 0u64..1000u64,
+                delta in 0u64..1000u64,
+            ) {
+                let dir = tempfile::tempdir().unwrap();
+                let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+                let author_key = SigningKey::from_bytes(&[author_seed; 32]);
+                let mut rev = RevocationRegistry::new();
+                rev.apply_revocation(RevocationRecord {
+                    record_id: "rev-r49".to_owned(),
+                    subject: RevocationSubject::Key(*author_key.verifying_key().as_bytes()),
+                    effective_from,
+                    effective_until: None,
+                    reason: RevocationReason::KeyCompromise,
+                    recorded_at: 0,
+                })
+                .unwrap();
+
+                let admission =
+                    BridgeBatchAdmission::memory("tenant-r49", Arc::new(Mutex::new(rev)));
+                let event = chain_event(author_seed);
+                let wire = bridge_wire_batch(&[event]);
+                let peer_id = hex_encode(
+                    SigningKey::from_bytes(&[author_seed.wrapping_add(1); 32])
+                        .verifying_key()
+                        .as_bytes(),
+                );
+                let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+                    "tenant-r49",
+                    &peer_id,
+                    "http/pull",
+                    &wire,
+                );
+
+                let err = admission
+                    .admit(
+                        &mut store,
+                        &receipt,
+                        "tenant-r49",
+                        "http/pull",
+                        &wire,
+                        effective_from + delta,
+                    )
+                    .unwrap_err();
+                prop_assert_eq!(err.stage(), "gate");
+                prop_assert_eq!(err.class(), "policy");
+            }
+        }
     }
 }

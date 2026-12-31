@@ -3,6 +3,8 @@
 //! Covers `PREFIX`, `MAGIC`, `MAGIC_V2`, `canonical`, `cid`, `digest`, `file`,
 //! `link`, `property`, `validate`, `inventory`, `header`, and `reference_pack`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeMap;
 
 use id_core::portable_graph::{

@@ -285,10 +285,10 @@ fn offline_replay_lookup_enforces_max_path_depth_on_chained_empty_nodes() {
     let get = |cid: Cid| blocks.get(&cid).map(Vec::as_slice);
 
     let err = lookup(&get, cur, "app.bsky.feed.post/probe").unwrap_err();
-    match err {
-        Error::Mst(msg) => assert!(msg.contains("130"), "unexpected error message: {msg}"),
-        other => panic!("expected Error::Mst, got {other}"),
-    }
+    assert!(
+        matches!(&err, Error::Mst(msg) if msg.contains("130")),
+        "expected Error::Mst containing 130, got {err}"
+    );
 }
 
 #[test]

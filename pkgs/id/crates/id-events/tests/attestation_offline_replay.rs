@@ -5,6 +5,8 @@
 //! conflicting claims and single-player equivocation forks, ignored third-party
 //! or unseated-outcome claims, and duplicate-key / unknown-field JSON decoding.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id_events::attestation::{
     GenesisAgreement, MatchState, PlayerId, ResultClaim, SignError, author_id, compute_state,
     player_id, sign_claim, sign_genesis,
