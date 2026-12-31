@@ -114,6 +114,13 @@ jobs:
               raise SystemExit(f"expected cargo verify-project JSON {expected!r}, got {actual!r}")
           '
 
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: nightly-deps-cache
+        if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
+        with:
+          path: ${{ runner.temp }}/nightly-deps-cache
+          key: id-nightly-deps-cache-v1-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/flake.lock', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.nix', 'pkgs/id/nix/**') }}
+
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
         with:
@@ -137,17 +144,39 @@ jobs:
         if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
         timeout-minutes: 35
         continue-on-error: true
+        env:
+          DEPS_CACHE_HIT: ${{ steps.nightly-deps-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
+          extra_args=()
+          if [ -d "$RUNNER_TEMP/nightly-deps-cache" ] && [ -f "$RUNNER_TEMP/nightly-deps-cache/nix-cache-info" ]; then
+            extra_args+=(--extra-substituters "file://$RUNNER_TEMP/nightly-deps-cache?trusted=1")
+          fi
+          if [ "$DEPS_CACHE_HIT" != "true" ]; then
+            mapfile -t dep_paths < <(
+              nix build "${extra_args[@]}" \
+                "./pkgs/id#packages.x86_64-linux.id-web-unchecked-deps" \
+                "./pkgs/id#packages.x86_64-linux.check-cargo-vendor-dir" \
+                --no-link --print-out-paths -L
+            )
+            rm -rf "$RUNNER_TEMP/nightly-deps-cache"
+            mkdir -p "$RUNNER_TEMP/nightly-deps-cache"
+            nix copy --no-recursive --to "file://$RUNNER_TEMP/nightly-deps-cache?compression=none" "${dep_paths[0]}"
+            nix copy --to "file://$RUNNER_TEMP/nightly-deps-cache?compression=zstd" "${dep_paths[1]}"
+            du -sh "$RUNNER_TEMP/nightly-deps-cache"
+          fi
           mapfile -t out_paths < <(
-            nix build \
+            nix build "${extra_args[@]}" \
               "./pkgs/id#packages.x86_64-linux.id-web-unchecked" \
               "./pkgs/id#packages.x86_64-linux.signed-world-e2e-fixture" \
               --no-link --print-out-paths -L
           )
           rm -rf "$RUNNER_TEMP/nightly-nix-cache"
           mkdir -p "$RUNNER_TEMP/nightly-nix-cache"
-          nix copy --to "file://$RUNNER_TEMP/nightly-nix-cache" "${out_paths[@]}"
+          # Only copy the non-cache.nixos.org binary derivations (runtime deps
+          # like glibc/openssl substitute from cache.nixos.org on each runner).
+          nix copy --no-recursive --to "file://$RUNNER_TEMP/nightly-nix-cache?compression=zstd" "${out_paths[@]}"
+          du -sh "$RUNNER_TEMP/nightly-nix-cache"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
@@ -180,13 +209,10 @@ jobs:
             # throttles (HTTP 418), fall back to building from source
             # instead of hard-failing the check on the narinfo fetch.
             fallback = true
-            # #20442: the full check lost the runner ("received a shutdown
-            # signal") while several Rust workspace derivations compiled
-            # at once under max-jobs 4 / cores 0 (all 4 vCPUs each). Two
-            # builds of two cores each keep about the same CPU in use with
-            # half as many rustc processes resident.
-            max-jobs = 2
-            cores = 2
+            # id-web-unchecked and signed-world-e2e-fixture are pre-warmed via
+            # id-nightly-nix-cache; use all 4 vCPUs for fallback builds.
+            max-jobs = 4
+            cores = 4
 
       # Same store cache as the PR gate, so the nightly run starts warm
       # and unchanged derivations are not rebuilt from cold (#288).
