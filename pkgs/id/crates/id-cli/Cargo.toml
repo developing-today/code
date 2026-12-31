@@ -67,7 +67,7 @@ libc = "0.2"
 p2panda-core = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e0da187108fba9a0085e0f9679aded" }
 postcard = { version = "1", features = ["alloc"] }
 rand = "0.10"
-rpassword = "7"
+rpassword = "8"
 rustyline = "19"
 tempfile = "3"
 thiserror = "2"

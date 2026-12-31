@@ -244,7 +244,7 @@ unicode-width = "0.2"
 argon2 = "0.6"
 chacha20poly1305 = "0.11"
 zeroize = "1"
-rpassword = "7"
+rpassword = "8"
 base64 = "0.23"
 blake3 = "1"
 # Turso/libsql HTTP adapter v1 (#7577, decision record #5806): raw HTTP
@@ -313,7 +313,7 @@ rcgen = "0.14"
 # The CLI integration tests drive an SSH client against the world SSH
 # server; the server side (and its russh) lives in id-worlds since
 # step 5c, so the facade keeps russh for its tests only.
-russh = "=0.66.2"
+russh = "=0.67.1"
 proptest = "1.12"
 # Interop vectors for the canonical CBOR of event headers. Dev only.
 dcbor = "=0.25.2"
