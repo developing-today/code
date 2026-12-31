@@ -393,3 +393,71 @@ lines in the retention test to rustfmt shape.
 Residual risk: the suite has never executed (compile blocked verify-1) and
 own-path clippy remains unobserved until a verify run gets past the id-grants
 baseline; compile/runtime proof is the parent's verify dispatch.
+## Round 36 fix-forward lane B — set fix12b36-id-sync-2 (PR #36055)
+
+Verify-1 run 53052364611: all four stems `TEST_RC=101` (compile, no test
+ran) — `audit_20261231_2018_b08_sync_scope_proptest` 2 errors (invalid format
+string at test :232, E0382 partial move of `plan` at :305),
+`audit_20261231_2018_b09_anti_entropy_proptest` 1× E0382 (`second`, :176),
+`audit_20261231_2126_b17_query_grants_proptest` 2× E0382 (`gp` :208,
+`relay_pks` :237), `audit_212758_transfer_proptest` 1 error (no argument
+named `receipt`, :81). `CLIPPY_RC_id-sync=101` on the id-grants baseline
+(#35382) before clippy reached these targets, so own-path clippy was audited
+by hand. Test-side fixes only; no production code, no public API change, no
+assertion weakened, no local cargo run (CI-first).
+
+Root causes and fixes:
+- `prop_assert!` with no message stringifies its condition into the failure
+  format string, so the closure braces in b08 :232 broke it, and the captured
+  `format!("{receipt:?}")` inside `prop_assert!` in transfer :81 could not
+  capture through the macro. Hoisted both into named bindings
+  (`tenant_boundary_divergence`, `receipt_debug`) and asserted those — same
+  exact predicates.
+- `prop_assert_eq!` evaluates its operands by value, so comparing a
+  `Vec` field moved it out of the parent (`plan.push_tombstones`,
+  `second.forward.offer.refused_by_remote`, `gp.relays` + `relay_pks`).
+  Switched those three comparisons to slice equality
+  (`.as_slice()` vs `&[…]` / `relay_pks.as_slice()`) — identical exact
+  oracles, no clone, no allocation, parents stay usable for the following
+  `pending_transfer_count()` / `diverged_object_count()` / `can_forward()`
+  and `relay_pks` loop assertions.
+- Latent masked error (transfer): `prop_assert_eq!(receipt.clone(), receipt)`
+  moved `receipt`, and the following format assertion that used it again was
+  the very line the format error masked — fixing only the capture would have
+  surfaced an E0382. The hoisted `receipt_debug` assertion now runs before
+  the clone-equality, which is the last use of `receipt`.
+
+Oracle alignment (production citations):
+- b08: a remote tombstone retires local content only when the local record
+  is inside the link's bounds; otherwise divergence is
+  `excluded.divergence_kind()` (`b08_sync_scope.rs:697-707`), i.e.
+  `TenantBoundary` for the cross-tenant record. `ExchangePlan::push_tombstones`
+  is `Vec<String>` (:498) and `pending_transfer_count(&self)` sums the five
+  transfer vectors (:535-541), so exactly `["tomb-00"]` ⇒ count 1.
+- b09: `Offer::refused_by_remote` is `Vec<EventId>`
+  (`b09_anti_entropy.rs:424`), populated when `remote_refused` contains the
+  event (:366-368) instead of re-offering it; `diverged_object_count(&self)`
+  is `self.divergence.len()` (:509-511).
+- b17: `GrantPath::relays` is `Vec<PeerKey>` (`b17_query_grants.rs:381-383`),
+  built as the grants' `relay_id`s in order (:460), and
+  `can_forward(&self)` is `remaining_hops > 0` (:404-406).
+- transfer: `TransferReceipt` derives `Debug, Clone, PartialEq, Eq`
+  (`transfer.rs:72-73`), so the Debug rendering is non-empty and the
+  clone-equality oracle is exact.
+
+Clippy hardening from the hand audit (pedantic+nursery warn, `-D warnings`,
+crates/id-sync/Cargo.toml `[lints.clippy]`): the three b09
+`offer.withheld` comparisons also moved to slice equality (same
+`useless_vec` exposure as the error sites), and the two `as` casts
+(`i as u64` in b08, `(max_hops - 1) as usize` in b17) became
+`try_from(...).unwrap()` (both files already allow `unwrap_used`; values are
+bounded by the strategies, so semantics are unchanged). Remaining clones in
+all four files feed later assertions; no other `prop_assert!` brace/format
+hazards, no other move-then-borrow sites (rustc type-checked the rest of
+b09/b17 and reported only the errors above; b08's remaining sites were
+checked the same way).
+
+Residual risk: none of the four suites has executed yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run gets
+past the id-grants baseline; compile/runtime/clippy proof is the parent's
+verify dispatch.
