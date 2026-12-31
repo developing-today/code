@@ -27,13 +27,18 @@ export const FLEET_CANONICAL_SCOPES = [
   "fleet:decisions",
   "fleet:feed",
   "fleet:github:admin",
+  "fleet:dispatch",
+  "fleet:orgs",
+  "fleet:deploy",
+  "fleet:cert",
+  "fleet:remote",
 ] as const;
 
 export type FleetCanonicalScope = (typeof FLEET_CANONICAL_SCOPES)[number];
 
 export const MCPX_CANONICAL_SCOPES = [
   "mcpx",
-  // Fleet hosted scopes (15)
+  // Fleet hosted scopes (20)
   ...FLEET_CANONICAL_SCOPES,
   // Git replica (git.security.cab) read-only scope
   "git:replica:read",
@@ -56,6 +61,17 @@ export const MCPX_CANONICAL_SCOPES = [
   "id:write",
   // PM Read API scope (shared with PM_CANONICAL_SCOPES)
   "pm:read",
+  // Multi-host control plane scopes
+  "hosts:read",
+  "hosts:write",
+  "hosts:exec",
+  "hosts:admin",
+  // Host pool scopes
+  "pools:read",
+  "pools:write",
+  // Coding agent runner scopes
+  "agents:read",
+  "agents:run",
 ] as const;
 
 export type McpxCanonicalScope = (typeof MCPX_CANONICAL_SCOPES)[number];
@@ -97,7 +113,7 @@ export const ALL_AUTHZ_SCOPE_SET: ReadonlySet<string> = new Set<string>(ALL_AUTH
  * Single source of truth for the maximum number of scopes permitted in a policy
  * or token exchange (resolves PM's prior 64-vs-32 mismatch).
  */
-export const MAX_AUTHZ_SCOPES = 64;
+export const MAX_AUTHZ_SCOPES = 96;
 
 // ---------------------------------------------------------------------------
 // Tenants as Scopes
@@ -803,8 +819,8 @@ const FLEET_PR_WRITE_TOOLS = new Set([
 
 /**
  * Derive canonical MCPX scopes from granted tool names/patterns when a grant omits
- * explicit `scopes`. Covers all 30 canonical MCPX scopes (including all 15 `fleet:*`
- * scopes for `fleet.*` and all 30 for `*`).
+ * explicit `scopes`. Covers all 43 canonical MCPX scopes (including all 20 `fleet:*`
+ * scopes for `fleet.*` and all 43 for `*`).
  */
 export function deriveScopesFromToolPatterns(patterns: readonly string[]): string[] {
   const scopes = new Set<string>();
@@ -853,8 +869,73 @@ export function deriveScopesFromToolPatterns(patterns: readonly string[]): strin
       scopes.add("fleet:feed");
     } else if (t === "fleet.repo.milestones.create" || t.startsWith("fleet.github.admin.")) {
       scopes.add("fleet:github:admin");
+    } else if (t.startsWith("fleet.dispatch.") || t.startsWith("fleet.dispatch_test.")) {
+      scopes.add("fleet:dispatch");
+    } else if (t.startsWith("fleet.orgs.")) {
+      scopes.add("fleet:orgs");
+    } else if (t.startsWith("fleet.deploy.")) {
+      scopes.add("fleet:deploy");
+    } else if (t.startsWith("fleet.cert.")) {
+      scopes.add("fleet:cert");
+    } else if (t.startsWith("fleet.remote.")) {
+      scopes.add("fleet:remote");
     } else if (t.startsWith("fleet.")) {
       scopes.add("fleet:read");
+    } else if (t === "host.*") {
+      scopes.add("hosts:read");
+      scopes.add("hosts:write");
+      scopes.add("hosts:exec");
+      scopes.add("hosts:admin");
+    } else if (t.startsWith("host.")) {
+      if (
+        t === "host.exec" ||
+        t === "host.selftest" ||
+        t.startsWith("host.commander.")
+      ) {
+        scopes.add("hosts:exec");
+      } else if (
+        t === "host.delete" ||
+        t === "host.configure" ||
+        t.startsWith("host.transport.")
+      ) {
+        scopes.add("hosts:admin");
+      } else if (
+        t === "host.create" ||
+        t === "host.update" ||
+        t === "host.checkin" ||
+        t === "host.sync" ||
+        t.startsWith("host.purpose.") ||
+        t.startsWith("host.capability.") ||
+        t === "host.telemetry.ingest" ||
+        t === "host.session.close"
+      ) {
+        scopes.add("hosts:write");
+      } else {
+        scopes.add("hosts:read");
+      }
+    } else if (t === "pool.*") {
+      scopes.add("pools:read");
+      scopes.add("pools:write");
+    } else if (t.startsWith("pool.")) {
+      if (t === "pool.list" || t === "pool.get" || t === "pool.select_preview") {
+        scopes.add("pools:read");
+      } else {
+        scopes.add("pools:write");
+      }
+    } else if (t === "agent.*") {
+      scopes.add("agents:read");
+      scopes.add("agents:run");
+    } else if (t.startsWith("agent.")) {
+      if (
+        t === "agent.models" ||
+        t === "agent.session.list" ||
+        t === "agent.session.get" ||
+        t === "agent.session.messages"
+      ) {
+        scopes.add("agents:read");
+      } else {
+        scopes.add("agents:run");
+      }
     } else if (t.startsWith("git.replica.")) {
       scopes.add("git:replica:read");
     } else if (t === "atlas.*") {

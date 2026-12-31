@@ -2276,6 +2276,48 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
       }
     },
 
+    writeMemory(offset, byte) {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return false;
+      }
+      if (!Number.isInteger(offset) || !Number.isInteger(byte) || offset < 0) {
+        return false;
+      }
+      const ex = core.exports;
+      const mem = new Uint8Array(core.memory.buffer);
+      try {
+        const hasEwram = typeof ex.gba_get_ewram_ptr === "function";
+        const hasIwram = typeof ex.gba_get_iwram_ptr === "function";
+        const hasSram = typeof ex.gba_get_sram_ptr === "function";
+        const ewramPtr = hasEwram ? ex.gba_get_ewram_ptr() >>> 0 : 0;
+        const iwramPtr = hasIwram ? ex.gba_get_iwram_ptr() >>> 0 : 0;
+        const sramPtr = hasSram ? ex.gba_get_sram_ptr() >>> 0 : 0;
+        const sramLen =
+          typeof ex.gba_get_sram_len === "function" ? ex.gba_get_sram_len() >>> 0 : GBA_SRAM_BYTES;
+
+        let targetPtr = -1;
+        if (offset < GBA_EWRAM_BYTES && hasEwram) {
+          targetPtr = ewramPtr + offset;
+        } else if (offset < GBA_EWRAM_BYTES + GBA_IWRAM_BYTES && hasIwram) {
+          targetPtr = iwramPtr + (offset - GBA_EWRAM_BYTES);
+        } else if (offset < GBA_GUEST_RAM_BYTES && hasSram) {
+          const rel = offset - GBA_EWRAM_BYTES - GBA_IWRAM_BYTES;
+          if (rel < sramLen) targetPtr = sramPtr + rel;
+        } else if (offset >= 0x02000000 && offset < 0x02000000 + GBA_EWRAM_BYTES && hasEwram) {
+          targetPtr = ewramPtr + (offset - 0x02000000);
+        } else if (offset >= 0x03000000 && offset < 0x03000000 + GBA_IWRAM_BYTES && hasIwram) {
+          targetPtr = iwramPtr + (offset - 0x03000000);
+        } else if (offset >= 0x0e000000 && offset < 0x0e000000 + sramLen && hasSram) {
+          targetPtr = sramPtr + (offset - 0x0e000000);
+        }
+        if (targetPtr < 0 || targetPtr >= mem.length) return false;
+        mem[targetPtr] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
     readMemoryDomain(domain, offset, length) {
       if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
         return new Uint8Array(0);
