@@ -7,13 +7,20 @@ import {
 } from "./launchpad-mcp";
 import { ID_NAV_SCHEMA, ID_NAV_SCOPE, ID_NAV_TOOL, callIdNav, type IdNavEnv } from "./id-mcp";
 import {
-  FLEET_SCOPES,
   FLEET_TOOL_REQUIRED_SCOPES,
   MCP_TOOLS_CAPABILITY,
   handleFleetToolCall,
   negotiateProtocolVersion,
   type FleetHostedEnv,
 } from "./fleet-mcp";
+import {
+  GIT_REPLICA_TOOL_DEFINITIONS,
+  GIT_REPLICA_TOOL_REQUIRED_SCOPES,
+  handleGitReplicaToolCall,
+  type GitReplicaEnv,
+} from "./git-replica-mcp";
+import { ALL_CANONICAL_SCOPE_SET } from "./upstream-registry";
+import { capabilityCovers } from "./filter";
 import type { TokenRecord } from "./oauth";
 
 export const MANAGED_RESOURCE = "https://mcpx.security.cab/mcp";
@@ -24,8 +31,10 @@ const CLIENT = /^mcpx_[a-f0-9]{32}$/;
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
 const EXACT_REPO_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const MAX_TOKEN_FORM = 8192;
-const MAX_TOOL_BODY = 32768;
-const SUPPORTED_SCOPE_SET = new Set<string>(["mcpx", ...FLEET_SCOPES, LAUNCHPAD_CATALOG_SCOPE, ID_NAV_SCOPE]);
+export const MAX_TOOL_BODY = 262144;
+export const MAX_MANAGED_SCOPES = 64;
+export const MAX_MANAGED_TOOLS = 256;
+const SUPPORTED_SCOPE_SET = ALL_CANONICAL_SCOPE_SET;
 type Denial = { ok: false; reason: string };
 export interface PmManagedAuthorityBinding {
   exchange(
@@ -46,14 +55,25 @@ export interface PmManagedAuthorityBinding {
   ): Promise<Denial | { ok: true; alias: string; tool: string; args: Record<string, unknown> }>;
 }
 
-export interface ManagedMcpEnv extends FleetHostedEnv, IdNavEnv {}
+export interface ManagedMcpEnv extends FleetHostedEnv, IdNavEnv, GitReplicaEnv {}
 
 export interface ManagedMcpDeps {
   search?: typeof searchLaunchpadCatalog;
   idNav?: typeof callIdNav;
   fleetCall?: typeof handleFleetToolCall;
-  listBridgeTools?: (request: Request, env: ManagedMcpEnv, msg: Record<string, unknown>) => Promise<Record<string, unknown>[] | null>;
-  proxyBridge?: (request: Request, env: ManagedMcpEnv, rawBody: string) => Promise<Response>;
+  gitReplicaCall?: typeof handleGitReplicaToolCall;
+  listBridgeTools?: (
+    request: Request,
+    env: ManagedMcpEnv,
+    msg: Record<string, unknown>,
+    bridgeArgs?: Record<string, unknown>,
+  ) => Promise<Record<string, unknown>[] | null>;
+  proxyBridge?: (
+    request: Request,
+    env: ManagedMcpEnv,
+    rawBody: string,
+    bridgeArgs?: Record<string, unknown>,
+  ) => Promise<Response>;
 }
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -178,7 +198,7 @@ export async function exchangeManagedClient(
       grant.expiresIn > 300 ||
       !Array.isArray(grant.scopes) ||
       grant.scopes.length === 0 ||
-      grant.scopes.length > 32 ||
+      grant.scopes.length > MAX_MANAGED_SCOPES ||
       grant.scopes.some((s) => typeof s !== "string" || !SUPPORTED_SCOPE_SET.has(s)) ||
       (requested.scopes && grant.scopes.some((s) => !requested.scopes!.includes(s)))
     )
@@ -235,6 +255,26 @@ function buildManagedToolSchema(entry: { alias: string; tool: string; params: st
     const required = schema.inputSchema.required.filter((key) => entry.params.includes(key));
     return { ...schema, name: entry.alias, inputSchema: { ...schema.inputSchema, properties, required } };
   }
+  if (Object.hasOwn(GIT_REPLICA_TOOL_REQUIRED_SCOPES, entry.tool)) {
+    const def = GIT_REPLICA_TOOL_DEFINITIONS.find((d) => d.name === entry.tool);
+    if (!def) return null;
+    const schemaProps = (def.inputSchema["properties"] ?? {}) as Record<string, unknown>;
+    const schemaReq = Array.isArray(def.inputSchema["required"]) ? (def.inputSchema["required"] as string[]) : [];
+    const filterKeys = entry.params.length > 0;
+    const properties = filterKeys
+      ? Object.fromEntries(Object.entries(schemaProps).filter(([key]) => entry.params.includes(key)))
+      : schemaProps;
+    const required = filterKeys ? schemaReq.filter((key) => entry.params.includes(key)) : schemaReq;
+    return {
+      name: entry.alias,
+      description: def.description,
+      inputSchema: {
+        ...def.inputSchema,
+        properties,
+        ...(required.length > 0 ? { required } : {}),
+      },
+    };
+  }
   if (Object.hasOwn(FLEET_TOOL_REQUIRED_SCOPES, entry.tool)) {
     const properties = Object.fromEntries(
       entry.params.filter((key) => typeof key === "string" && ALIAS.test(key)).map((key) => [key, {}]),
@@ -250,6 +290,41 @@ function buildManagedToolSchema(entry: { alias: string; tool: string; params: st
     };
   }
   return null;
+}
+
+function expandWildcardManagedTools(
+  entries: ReadonlyArray<{ alias: string; tool: string; params: string[] }>,
+): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    if (entry.tool.endsWith(".*") && !entry.tool.includes(":")) {
+      // Expand namespace wildcards over known canonical tool definitions.
+      for (const def of GIT_REPLICA_TOOL_DEFINITIONS) {
+        if (capabilityCovers(entry.tool, def.name) && !seen.has(def.name)) {
+          seen.add(def.name);
+          out.push({ name: def.name, description: def.description, inputSchema: def.inputSchema });
+        }
+      }
+      for (const [toolName, reqScope] of Object.entries(FLEET_TOOL_REQUIRED_SCOPES)) {
+        if (capabilityCovers(entry.tool, toolName) && !seen.has(toolName)) {
+          seen.add(toolName);
+          out.push({
+            name: toolName,
+            description: `Managed tool ${toolName} (scope: ${reqScope}).`,
+            inputSchema: { type: "object", properties: {}, additionalProperties: true },
+          });
+        }
+      }
+      continue;
+    }
+    const built = buildManagedToolSchema(entry);
+    if (built && typeof built["name"] === "string" && !seen.has(built["name"])) {
+      seen.add(built["name"]);
+      out.push(built);
+    }
+  }
+  return out;
 }
 
 function buildSyntheticFleetToken(toolName: string, args: Record<string, unknown>): TokenRecord | null {
@@ -286,6 +361,7 @@ export async function handleManagedMcp(
   const search = resolvedDeps.search ?? searchLaunchpadCatalog;
   const idNav = resolvedDeps.idNav ?? callIdNav;
   const fleetCall = resolvedDeps.fleetCall ?? handleFleetToolCall;
+  const gitReplicaCall = resolvedDeps.gitReplicaCall ?? handleGitReplicaToolCall;
 
   if (!authority || !ACCESS.test(bearer)) return rpcError(null, -32001, "Invalid managed token.", "invalid_token", 401);
   if (new URL(request.url).search)
@@ -332,7 +408,7 @@ export async function handleManagedMcp(
           if (bridgeEntry && ALIAS.test(bridgeEntry.alias)) {
             const bridgeGrant = await authority.authorize(bearer, MANAGED_RESOURCE, bridgeEntry.alias, {});
             if (bridgeGrant.ok && bridgeGrant.tool === MCPX_BRIDGE_TOOL) {
-              return resolvedDeps.proxyBridge(request, env, text ?? "");
+              return resolvedDeps.proxyBridge(request, env, text ?? "", bridgeGrant.args);
             }
           }
         }
@@ -370,6 +446,22 @@ export async function handleManagedMcp(
         }
         return rpc(id, { content: [{ type: "text", text: JSON.stringify(result.data) }] });
       }
+      if (Object.hasOwn(GIT_REPLICA_TOOL_REQUIRED_SCOPES, grant.tool)) {
+        const reqScope = GIT_REPLICA_TOOL_REQUIRED_SCOPES[grant.tool];
+        const result = await gitReplicaCall(grant.tool, grant.args, env, {
+          clientId: "pm-managed",
+          ownerVerified: true,
+          grantedScopes: new Set([reqScope]),
+        });
+        if (!result.ok) {
+          const code = result.status === 403 ? -32004 : result.status === 400 ? -32602 : -32000;
+          return rpcError(id, code, result.message, result.error, result.status);
+        }
+        return rpc(id, {
+          structuredContent: result.data,
+          content: [{ type: "text", text: JSON.stringify(result.data) }],
+        });
+      }
       const syntheticToken = buildSyntheticFleetToken(grant.tool, grant.args);
       if (syntheticToken) {
         const outcome = await fleetCall(
@@ -397,14 +489,17 @@ export async function handleManagedMcp(
     }
     if (method === "ping") return rpc(id, {});
     if (method === "tools/list") {
-      if (!Array.isArray(grant.tools) || grant.tools.length > 80) return authorityFailure(id, "unavailable");
-      const tools = grant.tools.flatMap((entry) => {
-        const built = buildManagedToolSchema(entry);
-        return built ? [built] : [];
-      });
-      const hasBridgeAlias = grant.tools.some((entry) => entry.tool === MCPX_BRIDGE_TOOL);
-      if (hasBridgeAlias && resolvedDeps.listBridgeTools) {
-        const bridgeTools = await resolvedDeps.listBridgeTools(request, env, message).catch(() => null);
+      if (!Array.isArray(grant.tools) || grant.tools.length > MAX_MANAGED_TOOLS)
+        return authorityFailure(id, "unavailable");
+      const tools = expandWildcardManagedTools(grant.tools);
+      const bridgeEntry = grant.tools.find((entry) => entry.tool === MCPX_BRIDGE_TOOL);
+      if (bridgeEntry && resolvedDeps.listBridgeTools) {
+        let bridgeArgs: Record<string, unknown> | undefined;
+        if (ALIAS.test(bridgeEntry.alias)) {
+          const bg = await authority.authorize(bearer, MANAGED_RESOURCE, bridgeEntry.alias, {}).catch(() => null);
+          if (bg && bg.ok && bg.tool === MCPX_BRIDGE_TOOL) bridgeArgs = bg.args;
+        }
+        const bridgeTools = await resolvedDeps.listBridgeTools(request, env, message, bridgeArgs).catch(() => null);
         if (Array.isArray(bridgeTools)) {
           const seen = new Set(tools.map((t) => String(t["name"] ?? "")));
           for (const bt of bridgeTools) {
