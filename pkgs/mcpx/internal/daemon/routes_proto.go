@@ -1064,7 +1064,7 @@ func (s *Server) handleCallPath(w http.ResponseWriter, r *http.Request) {
 	}
 	cc := callContext(r, config.CallContext{}, r.URL.Query().Get("session"))
 	start := time.Now()
-	callCtx := withRun(withCallSettings(r.Context(), s.callSettings(r)), r.Header.Get("X-Mcpx-Run"))
+	callCtx := s.buildCallContext(r)
 	var res json.RawMessage
 	if syn, ok := s.dryRunResult(callCtx, r.PathValue("server"), r.PathValue("tool")); ok {
 		res = syn

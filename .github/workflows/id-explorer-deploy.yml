@@ -42,6 +42,10 @@ on:
       - "pkgs/id-explorer/**"
       - "pkgs/id/android/launchpad/release.properties"
       - "pkgs/id/android/launchpad/build-release.sh"
+      - "pkgs/id/android/launchpad/publish.py"
+      - "pkgs/id/android/launchpad/sign-apk.sh"
+      - "pkgs/id/android/launchpad/fetch_signing_secrets.py"
+      - "pkgs/id/android/launchpad/test_publish.py"
       - "pkgs/id/android/launchpad/verify_offline.py"
       - "pkgs/id/android/launchpad/test_verify_offline.py"
       - "pkgs/id/contract/iroh-relay-ping-hosts.v1.json"
@@ -97,7 +101,7 @@ env:
 
 jobs:
   candidate:
-    # Ignore other products, previews and the release our signing host publishes itself.
+    # Ignore other products, previews and the release our publish job creates itself.
     if: >-
       (github.event_name != 'workflow_dispatch' || !inputs.recover_android_run) &&
       (github.event_name != 'release' ||
@@ -125,8 +129,10 @@ jobs:
         id: plan
         run: bash pkgs/id/android/launchpad/release-plan.sh
 
-      - name: Verify offline Android bundle checker tests
-        run: python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_verify_offline.py'
+      - name: Verify offline Android bundle checker and publisher tests
+        run: |
+          python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_verify_offline.py'
+          python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py'
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -626,7 +632,7 @@ jobs:
         run: node deploy.mjs --json
 
   android:
-    name: "android: test and package the same offline apps for the Fleet signer"
+    name: "android: test and package the same offline apps as an unsigned signing input"
     needs: [candidate, apps, publish]
     if: >-
       !cancelled() &&
@@ -690,4 +696,54 @@ jobs:
 
       - name: Record the handoff
         run: |
-          echo 'The Fleet signing host will verify this successful run and publish the [signed Launchpad release](https://github.com/developing-today/code/releases/tag/id-launchpad-android). This workflow artifact is unsigned.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'The android-publish job signs this unsigned input and publishes the [signed Launchpad release](https://github.com/developing-today/code/releases/tag/id-launchpad-android). On a release event it is skipped and the laptop signing host is the fallback.' >> "$GITHUB_STEP_SUMMARY"
+
+  android-publish:
+    name: "android-publish: sign and release the Launchpad APK"
+    needs: [candidate, android]
+    # Signing happens here, not on the laptop: the four android-signing
+    # entries are fetched from the Secrets Door over OIDC (grant in
+    # pkgs/fleet/hosted-worker/src/secrets-door.ts), held only in a
+    # 0700 runner temp dir, and never staged as GitHub secrets. The
+    # door grant pins refs/heads/main, so release events (tag ref)
+    # skip this job and the laptop signer remains their fallback.
+    if: >-
+      !cancelled() && needs.android.result == 'success' &&
+      github.event_name != 'release' && github.ref == 'refs/heads/main'
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+    concurrency:
+      group: id-launchpad-android-publisher
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the signing entries from the Secrets Door
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/launchpad-signing"
+          python3 pkgs/id/android/launchpad/fetch_signing_secrets.py --out-dir "$dir"
+          echo "LAUNCHPAD_SIGNING_SECRETS_DIR=$dir" >> "$GITHUB_ENV"
+
+      - name: Sign and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)
+          export ANDROID_BUILD_TOOLS="${tools%/}"
+          echo "Using Android build-tools at $ANDROID_BUILD_TOOLS"
+          python3 pkgs/id/android/launchpad/publish.py \
+            --actions-run "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
+
+      - name: Shred the signing entries
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/launchpad-signing"

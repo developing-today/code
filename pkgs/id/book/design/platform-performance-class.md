@@ -144,6 +144,7 @@ The stable Gemini declaration digest and signature are pinned by the
 `existing_platform_declaration_v1_fixture_stays_byte_stable` test. Future
 changes to the sidecar's signed fields require a new evidence format version and
 domain separator.
+
 ## Host ABI & Platform Contract
 
 Signed platform performance evidence (`id.platform-performance-evidence.v1`) sits alongside the living Roc host ABI contracts without altering any v1 wire export or `PlatformDeclaration::canonical_bytes()`:
@@ -152,3 +153,5 @@ Signed platform performance evidence (`id.platform-performance-evidence.v1`) sit
 - **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../../examples/roc-web-wasm/ABI.md) and [`host.zig`](../../examples/roc-web-wasm/host/src/host.zig).
 - **Native stdio (`roc-stdio`):** 3-callback native `x64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
 - **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
+- **Measurement runner & regression test:** [`platform_performance_measure.rs`](../../crates/id-caps/examples/platform_performance_measure.rs) produces the signed sidecars and [`measured_profile_budget.rs`](../../crates/id-caps/tests/measured_profile_budget.rs) replays the retained profile evidence offline.
+- **Scheduled CI & patch-series exchange:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks scheduled workflows including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily + `workflow_dispatch`); patch bundles follow [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).

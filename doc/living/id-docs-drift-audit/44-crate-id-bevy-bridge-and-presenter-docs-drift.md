@@ -25,3 +25,12 @@
 ## Drifts to Follow Up
 
 None. All 9 checked claims across `id-bevy-bridge` and `id-bevy-presenter` hold against `HEAD` at `5ad5452046ca8044118de13b6a097f211e52209a`.
+## Schedule-registry cross-reference
+
+Recurring ID check, documentation, nightly e2e, and drift-census jobs adjacent to this crate docs-vs-code drift audit slice are tracked in [doc/fleet-schedule-registry.md](../../fleet-schedule-registry.md):
+
+- **Surface 4 (GitHub Actions schedules):**
+  - `id-check.yml` (`41 8 * * *` daily UTC + `workflow_dispatch`).
+  - `id-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+  - `id-e2e-nightly.yml` (`23 7 * * *` daily UTC + `workflow_dispatch`).
+  - `drift-census.yml` (`17 8 * * *` daily UTC + `workflow_dispatch`).

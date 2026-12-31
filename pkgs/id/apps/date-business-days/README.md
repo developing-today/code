@@ -27,3 +27,10 @@ Declared in `app.toml` (`id = "date-business-days"`, `name = "Date Difference & 
 - **Web WASM bundle:** `web/date-business-days-web.wasm`
 - **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`)
 - **Build & test scripts:** `roc test core/main.roc` (147 inline `expect` checks in `core/App.roc`), `program/build.sh`, `web/build.sh`, `stdio/build.sh`, `test-web.mjs`
+
+## Manifest Drift Audit
+
+- **Audit Anchor:** `80265d82966c` (`origin/main`)
+- **Manifest (`app.toml`):** `id = "date-business-days"`, `name = "Date Difference & Business Days"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres` = [`calculator`, `everyday-tool`], `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/date-business-days"`), `[platforms]` (all 8 standard targets, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/date-business-days-web.wasm"`, `purity = "pure"`, `permissions = []`).
+- **Source Verification:** `core/App.roc` (1213 lines) exports `program` (`Panel.keep_status` at `L18`) and `stdio_program` (`L25`), defines `wants = |_model| "{}"` (`L32-33`), and contains 147 inline `expect` assertions (`L972-1213`). Entrypoints `program/main.roc:L10` (`App.program`), `web/main.roc:L10` (`App.program`), and `stdio/main.roc:L10` (`App.stdio_program`) match the manifest.
+- **Drift Status:** No code-level manifest drift detected (static producer audit; `compiled_by_producer: false`).
