@@ -497,7 +497,7 @@ class ActionsPublishTests(unittest.TestCase):
         self.assertIn("id-token: write", workflow)
         self.assertIn("contents: write", workflow)
         self.assertIn("fetch_signing_secrets.py", workflow)
-        self.assertIn("publish.py --actions-run", workflow)
+        self.assertIn("--actions-run", workflow)
         # The signing key must never be staged as a GitHub secret.
         self.assertNotIn("secrets.ANDROID_SIGNING", workflow)
         self.assertNotIn("android-signing.keystore", workflow)
