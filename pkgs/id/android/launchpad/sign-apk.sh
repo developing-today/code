@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: bash sign-apk.sh release|debug|debug.slot.NAME INPUT-unsigned.apk OUTPUT.apk
-# Run on the signing host. No password or key material belongs in command arguments.
+# Run on the signing host, or in the Actions publish job with
+# LAUNCHPAD_SIGNING_SECRETS_DIR pointing at the per-entry files
+# fetch_signing_secrets.py wrote from the Secrets Door. No password
+# or key material belongs in command arguments.
 set +x
 set -euo pipefail
 export LC_ALL=C
@@ -68,10 +71,22 @@ check_apk "$input"
 if "${signer[@]}" verify "$input" >/dev/null 2>&1; then fail 'Input already signed.'; fi
 
 # Read only the shared names. Missing or mismatched material stops the build.
-[[ $(fleet secrets get android-signing.key-alias) == openchamber ]] || fail 'Unexpected key alias.'
-fleet secrets get android-signing.keystore-base64 | base64 -d >"$secrets/keystore"
-fleet secrets get android-signing.keystore-password >"$secrets/storepass"
-fleet secrets get android-signing.key-password >"$secrets/keypass"
+# Two sources, one contract: the laptop signer reads the vault through
+# fleet; the Actions publish job reads the entry files it fetched from
+# the Secrets Door over OIDC. Either way the material lands only in
+# the 0700 temp dir above and is shredded on exit.
+if [[ -n ${LAUNCHPAD_SIGNING_SECRETS_DIR:-} ]]; then
+  [[ -d $LAUNCHPAD_SIGNING_SECRETS_DIR ]] || fail 'LAUNCHPAD_SIGNING_SECRETS_DIR must point to an existing directory.'
+  [[ $(cat "$LAUNCHPAD_SIGNING_SECRETS_DIR/android-signing.key-alias") == openchamber ]] || fail 'Unexpected key alias.'
+  base64 -d <"$LAUNCHPAD_SIGNING_SECRETS_DIR/android-signing.keystore-base64" >"$secrets/keystore"
+  cat "$LAUNCHPAD_SIGNING_SECRETS_DIR/android-signing.keystore-password" >"$secrets/storepass"
+  cat "$LAUNCHPAD_SIGNING_SECRETS_DIR/android-signing.key-password" >"$secrets/keypass"
+else
+  [[ $(fleet secrets get android-signing.key-alias) == openchamber ]] || fail 'Unexpected key alias.'
+  fleet secrets get android-signing.keystore-base64 | base64 -d >"$secrets/keystore"
+  fleet secrets get android-signing.keystore-password >"$secrets/storepass"
+  fleet secrets get android-signing.key-password >"$secrets/keypass"
+fi
 for file in keystore storepass keypass; do
   [[ -s "$secrets/$file" ]] || fail 'A signing secret is missing.'
 done
