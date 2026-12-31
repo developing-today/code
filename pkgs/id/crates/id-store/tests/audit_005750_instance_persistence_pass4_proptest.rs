@@ -136,7 +136,10 @@ proptest! {
             .latest_autosave(&inst_a)
             .expect("latest 2")
             .expect("latest present");
-        prop_assert_eq!(latest, out2.checkpoint);
+        // Production: latest_autosave returns (checkpoint, payload bytes)
+        // (instance_persistence/store.rs latest_autosave).
+        prop_assert_eq!(latest.0, out2.checkpoint);
+        prop_assert_eq!(latest.1, payload_2);
     }
 
     /// `export_snapshot` -> `import_snapshot` must round-trip instances,
@@ -178,10 +181,12 @@ proptest! {
                 *first ^= 0xFF;
             }
             let fresh_dst = GamePersistenceStore::in_memory().expect("fresh dst");
-            prop_assert!(matches!(
-                fresh_dst.import_snapshot(&corrupt),
+            let corrupt_import = fresh_dst.import_snapshot(&corrupt);
+            let is_corrupt_blob = matches!(
+                corrupt_import,
                 Err(GamePersistenceStoreError::CorruptBlob { .. })
-            ));
+            );
+            prop_assert!(is_corrupt_blob);
             prop_assert!(fresh_dst.list_instances().expect("empty dst").is_empty());
         }
     }
