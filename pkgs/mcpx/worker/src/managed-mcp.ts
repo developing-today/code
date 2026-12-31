@@ -52,6 +52,7 @@ import {
   type TursoEnv,
 } from "./turso-mcp";
 import { ALL_CANONICAL_SCOPE_SET, type AdapterCallContext, type AdapterCallResult, type AdapterToolDefinition } from "./upstream-registry";
+import { sanitizeAndInjectOidcClaims } from "../../../hosted-primitives/src/authz";
 import {
   evaluateMcpxAuthz,
   extractTenantFromArgs,
@@ -615,13 +616,17 @@ export async function handleManagedMcp(
             tenant: requestedTenant,
           });
           if (!decision.allowed) return authorityFailure(id, "not_allowed");
-          const result = await handler(grant.tool, grant.args, env, {
+          const sanitized = sanitizeAndInjectOidcClaims(grant.args, principal.verifiedClaims);
+          if (!sanitized.ok) {
+            return rpcError(id, -32004, sanitized.message, sanitized.error, 403);
+          }
+          const result = await handler(grant.tool, sanitized.args, env, {
             clientId: principal.principalId,
             ownerVerified: principal.ownerVerified,
             grantedScopes: principal.scopes,
             authMethod: principal.authMethod,
             issuer: principal.issuer,
-            oidcClaims: principal.verifiedClaims,
+            oidcClaims: sanitized.oidcClaims,
           });
           if (!result.ok) {
             const code = result.status === 403 ? -32004 : result.status === 400 ? -32602 : -32000;

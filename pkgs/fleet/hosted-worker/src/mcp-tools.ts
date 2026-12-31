@@ -2602,12 +2602,11 @@ export async function callFleetTool(
   if (!sanitized.ok) {
     throw new FailClosed(403, sanitized.error, sanitized.message);
   }
-  const argsRaw = applyOidcArgDefaults(sanitized.args, sanitized.oidcClaims, [
-    "repo",
-    "ref",
-    "workflow",
-    "actor",
-  ]);
+  const toolProps = isRecord(tool.inputSchema["properties"]) ? tool.inputSchema["properties"] : undefined;
+  const allowedOidcDefaults = (["repo", "ref", "workflow", "actor"] as const).filter((k) =>
+    k === "repo" ? tool.requiresRepo : toolProps !== undefined && Object.hasOwn(toolProps, k),
+  );
+  const argsRaw = applyOidcArgDefaults(sanitized.args, sanitized.oidcClaims, allowedOidcDefaults);
 
   if (tool.mutating && argsRaw["source"] === "mirror") {
     throw new FailClosed(400, "invalid_args", "mutating tools cannot execute against the read-only mirror");

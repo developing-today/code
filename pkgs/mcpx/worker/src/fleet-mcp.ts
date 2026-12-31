@@ -193,6 +193,64 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "fleet.kv.pipeline": "fleet:kv",
 };
 
+/**
+ * Exact set of `fleet.*` tools with `requiresRepo: true` in
+ * `pkgs/fleet/hosted-worker/src/mcp-tools.ts`. Used to scope OIDC `repo`
+ * argument defaulting so repo-less tools never receive a spurious `repo` arg.
+ */
+export const FLEET_TOOLS_REQUIRING_REPO: ReadonlySet<string> = new Set<string>([
+  "fleet.repo.branches.list",
+  "fleet.repo.pulls.list",
+  "fleet.repo.pulls.get",
+  "fleet.repo.pulls.diff",
+  "fleet.repo.issues.list",
+  "fleet.repo.issues.get",
+  "fleet.repo.commits.list",
+  "fleet.repo.commits.get",
+  "fleet.repo.file.get",
+  "fleet.repo.branch.create",
+  "fleet.repo.file.put",
+  "fleet.repo.commit.create",
+  "fleet.repo.commits.push",
+  "fleet.repo.patch.apply",
+  "fleet.repo.git.push",
+  "fleet.repo.branch.delete",
+  "fleet.workflow.dispatch",
+  "fleet.repo.pulls.comments.list",
+  "fleet.repo.pulls.reviews.list",
+  "fleet.repo.checks.list",
+  "fleet.repo.issues.comments.list",
+  "fleet.repo.issues.graph",
+  "fleet.queue.enqueue",
+  "fleet.queue.claim",
+  "fleet.test.dispatch",
+  "fleet.test.status",
+  "fleet.test.logs",
+  "fleet.test.artifacts.list",
+  "fleet.issue.create",
+  "fleet.issue.update",
+  "fleet.issue.comment",
+  "fleet.pr.create",
+  "fleet.pr.update",
+  "fleet.pr.comment",
+  "fleet.pr.review",
+  "fleet.pr.merge",
+  "fleet.repo.metadata",
+  "fleet.issue.labels.update",
+  "fleet.repo.milestones.list",
+  "fleet.repo.milestones.create",
+  "fleet.repo.assignees.list",
+  "fleet.issue.assignees.set",
+  "fleet.repo.releases.list",
+  "fleet.repo.tags.list",
+  "fleet.repo.compare",
+  "fleet.repo.tree",
+  "fleet.actions.workflows.list",
+  "fleet.actions.runs.list",
+  "fleet.actions.runs.rerun",
+  "fleet.actions.runs.cancel",
+]);
+
 const EXACT_REPO_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
 const FORBIDDEN_TOOL_PATTERNS: readonly RegExp[] = [
@@ -449,7 +507,11 @@ export function authorizeFleetToolCall(
     ownerVerified: true,
     capabilitiesMode: "explicit",
   });
-  const effectiveArgs = applyOidcArgDefaults(args, principal.verifiedClaims, ["repo"]);
+  const effectiveArgs = applyOidcArgDefaults(
+    args,
+    principal.verifiedClaims,
+    FLEET_TOOLS_REQUIRING_REPO.has(trimmedTool) ? ["repo"] : [],
+  );
   let validatedRepo: string | undefined;
 
   if (effectiveArgs["repo"] !== undefined) {
@@ -800,12 +862,11 @@ export async function handleFleetToolCall(
       ),
     };
   }
-  const defaultedArgs = applyOidcArgDefaults(sanitizedOidc.args, sanitizedOidc.oidcClaims, [
-    "repo",
-    "ref",
-    "workflow",
-    "actor",
-  ]);
+  const defaultedArgs = applyOidcArgDefaults(
+    sanitizedOidc.args,
+    sanitizedOidc.oidcClaims,
+    FLEET_TOOLS_REQUIRING_REPO.has(toolName.trim()) ? ["repo"] : [],
+  );
 
   // Server-side authorization BEFORE checking upstream or making any network call.
   const authz = authorizeFleetToolCall(token, toolName, defaultedArgs);

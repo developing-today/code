@@ -1570,7 +1570,8 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     );
     expect(spoofRunId.status).toBe(403);
 
-    // 4. Omitting repo/ref/workflow/actor defaults from verified oidc_claims and forwards frozen boundCaller.oidc_claims
+    // 4. Omitting repo on a requiresRepo tool defaults repo from verified oidc_claims,
+    //    does NOT inject undeclared ref/workflow/actor args, and forwards frozen boundCaller.oidc_claims
     const okOutcome = await handleFleetToolCall(
       {
         jsonrpc: "2.0",
@@ -1584,12 +1585,36 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     );
     expect(okOutcome.status).toBe(200);
     expect(forwardedBody.args.repo).toBe("developing-today/code");
-    expect(forwardedBody.args.ref).toBe("feat/defaulted");
-    expect(forwardedBody.args.workflow).toBe("CI");
-    expect(forwardedBody.args.actor).toBe("github-actions[bot]");
+    expect(forwardedBody.args.ref).toBeUndefined();
+    expect(forwardedBody.args.workflow).toBeUndefined();
+    expect(forwardedBody.args.actor).toBeUndefined();
     expect(forwardedBody.caller.oidc_issuer).toBe("https://token.actions.githubusercontent.com");
     expect(forwardedBody.caller.oidc_claims.run_id).toBe("4242");
     expect(forwardedBody.caller.oidc_claims.custom_claim).toBe("hello");
     expect(Object.isFrozen(buildBoundFleetCaller(oidcToken).oidc_claims)).toBe(true);
+
+    // 5. Repo-less fleet.* tool with empty token.repos does NOT spuriously inject repo or fail authz
+    const repolessToken: TokenRecord = {
+      ...oidcToken,
+      repos: [],
+      capabilities: ["fleet.enrollment.status"],
+    };
+    const repolessOutcome = await handleFleetToolCall(
+      {
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: { name: "fleet.enrollment.status", arguments: {} },
+      },
+      req,
+      env,
+      repolessToken,
+    );
+    expect(repolessOutcome.status).toBe(200);
+    expect(forwardedBody.args.repo).toBeUndefined();
+    expect(forwardedBody.args.ref).toBeUndefined();
+    expect(forwardedBody.args.workflow).toBeUndefined();
+    expect(forwardedBody.args.actor).toBeUndefined();
+    expect(forwardedBody.caller.oidc_claims.repository).toBe("developing-today/code");
   });
 });
