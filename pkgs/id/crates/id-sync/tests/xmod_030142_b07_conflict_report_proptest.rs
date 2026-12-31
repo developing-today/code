@@ -16,10 +16,7 @@ use id_sync::federation::slices::b32_ingest_gate::{
 };
 use proptest::prelude::*;
 
-fn make_store(
-    seed: [u8; 32],
-    retain_for: u64,
-) -> (ConflictStore, SigningKey) {
+fn make_store(seed: [u8; 32], retain_for: u64) -> (ConflictStore, SigningKey) {
     let sk = SigningKey::from_bytes(&seed);
     let auth = SignerAuthorization {
         identity: "alice".to_owned(),

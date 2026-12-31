@@ -113,8 +113,7 @@ async fn exhaustion_reports_attempt_count_and_final_error_chain() {
         &RESUME_BACKOFF,
         |attempt| attempts_seen.push(attempt),
         |attempt| async move {
-            Err(anyhow!("socket closed")
-                .context(format!("dial relay attempt {attempt}")))
+            Err(anyhow!("socket closed").context(format!("dial relay attempt {attempt}")))
         },
     )
     .await;

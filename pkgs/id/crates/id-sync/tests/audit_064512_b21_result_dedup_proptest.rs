@@ -28,7 +28,10 @@ fn arb_result_group() -> impl Strategy<Value = (ResultId, [u8; 32], Vec<(PeerKey
     (
         arb_small_key(),
         any::<[u8; 32]>(),
-        prop::collection::vec((arb_small_key(), prop::collection::vec(any::<u8>(), 0..=16)), 1..=5),
+        prop::collection::vec(
+            (arb_small_key(), prop::collection::vec(any::<u8>(), 0..=16)),
+            1..=5,
+        ),
     )
 }
 

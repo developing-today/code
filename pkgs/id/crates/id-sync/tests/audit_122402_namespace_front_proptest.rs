@@ -1,8 +1,6 @@
 //! Property-based audit tests for `id_sync::namespace_front` (Refs #22006).
 
-use id_sync::namespace_front::{
-    Answer, Fetched, Lookup, ResolverFront, is_current, name_key,
-};
+use id_sync::namespace_front::{Answer, Fetched, Lookup, ResolverFront, is_current, name_key};
 use proptest::prelude::*;
 
 proptest! {

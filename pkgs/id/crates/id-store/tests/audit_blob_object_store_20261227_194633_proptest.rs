@@ -28,11 +28,7 @@ fn fail_err<E: Display>(context: &str, err: E) -> TestCaseError {
     TestCaseError::fail(format!("{context}: {err}"))
 }
 
-fn make_signed(
-    logical: u8,
-    bytes: &[u8],
-    key_seed: u8,
-) -> Result<OpenedBlobObject, TestCaseError> {
+fn make_signed(logical: u8, bytes: &[u8], key_seed: u8) -> Result<OpenedBlobObject, TestCaseError> {
     let signing_key = SigningKey::from_bytes(&[key_seed; 32]);
     let byte_len =
         u64::try_from(bytes.len()).map_err(|err| fail_err("payload length overflow", err))?;
@@ -46,7 +42,12 @@ fn make_signed(
         residency_scope: BlobResidencyScope::Unscoped,
         metadata: None,
     }
-    .sign(LogicalGraphId::new([1_u8; 32]), "test", "alice", &signing_key)
+    .sign(
+        LogicalGraphId::new([1_u8; 32]),
+        "test",
+        "alice",
+        &signing_key,
+    )
     .map_err(|err| fail_err("sign blob object", err))
 }
 

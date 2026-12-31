@@ -25,7 +25,10 @@ fn runtime_enforced_limit_constants_match_wants_protocol_section2() {
 
 #[test]
 fn parse_loc_watch_interval_ms_enforces_default_and_floor_boundary() {
-    assert_eq!(parse_loc_watch_interval_ms("loc.watch"), Ok(MIN_LOC_WATCH_INTERVAL_MS));
+    assert_eq!(
+        parse_loc_watch_interval_ms("loc.watch"),
+        Ok(MIN_LOC_WATCH_INTERVAL_MS)
+    );
     assert_eq!(parse_loc_watch_interval_ms("loc.watch:5000"), Ok(5_000));
     assert_eq!(parse_loc_watch_interval_ms("loc.watch:60000"), Ok(60_000));
 

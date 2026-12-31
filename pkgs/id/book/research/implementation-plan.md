@@ -64,6 +64,7 @@ The first failure identifies a boundary, the evidence available there and the is
 ## Repository handoff
 
 Use an isolated worktree on verified AMD. Check main, issue premise, active claims and PRs before starting. Push each small slice, dispatch the named oracle through Fleet using GitHub-hosted plan quota, retain handle and run URL, and reread newest comments before merge. Keep deployment on the existing main-only Pages site. Check item-specific approvals where they apply. Fixture arithmetic and source-path checks establish the design baseline. Product, browser, device and performance results require independent execution receipts. [Program tracker](https://github.com/developing-today/code/issues/13240) · [Book delivery](https://github.com/developing-today/code/issues/13332) · [Maintaining and publishing the ID book](landing.md)
+
 ## Current-main status and living-spec pointers
 
 The tables above preserve the November 23, 2026 census and baseline at `7310a95730791e66da98f7b0e13865930058a516`. Against current `main`:

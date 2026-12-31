@@ -19,6 +19,16 @@ import { sha256Hex, type AuthDeps, type CallerContext } from "./auth.ts";
 import type { HostedConfig, McpServicePolicy } from "./config.ts";
 import { FailClosed } from "./errors.ts";
 import {
+  applyUnifiedHunks,
+  buildReceivePackRequest,
+  parseGitBundle,
+  parseInfoRefsAdvertisement,
+  parsePatchSeries,
+  parseReceivePackResponse,
+  validateNonDefaultBranch,
+  validatePushRef,
+} from "./git-push.ts";
+import {
   ALLOWLISTED_WORKFLOWS,
   PROTECTED_LABELS,
   validateRepoName,
@@ -363,7 +373,7 @@ const FLEET_TOOLS: readonly FleetToolDef[] = [
   {
     name: "fleet.repo.commit.create",
     description:
-      "Create a multi-file commit on a feature branch via the Git Data API using the hosted GitHub App pool (refuses main/master; idempotency_key required).",
+      "Create a multi-file commit (up to 100 files, UTF-8 or base64, executable/symlink modes, optional branch creation and author) via the Git Data API using the hosted GitHub App pool (refuses main/master; idempotency_key required).",
     scope: "fleet:pr:write",
     mutating: true,
     requiresRepo: true,
@@ -375,10 +385,21 @@ const FLEET_TOOLS: readonly FleetToolDef[] = [
         branch: { type: "string" },
         message: { type: "string" },
         expected_head_sha: { type: "string" },
+        create_branch_from: { type: "string" },
+        author: {
+          type: "object",
+          required: ["name", "email"],
+          properties: {
+            name: { type: "string" },
+            email: { type: "string" },
+            date: { type: "string" },
+          },
+          additionalProperties: false,
+        },
         files: {
           type: "array",
           minItems: 1,
-          maxItems: 25,
+          maxItems: 100,
           items: {
             type: "object",
             required: ["path"],
@@ -386,6 +407,125 @@ const FLEET_TOOLS: readonly FleetToolDef[] = [
               path: { type: "string" },
               content: { type: "string" },
               delete: { type: "boolean" },
+              encoding: { type: "string", enum: ["utf-8", "base64"] },
+              mode: { type: "string", enum: ["100644", "100755", "120000"] },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.repo.commits.push",
+    description:
+      "Push a chain of 1 to 20 commits atomically to a non-default branch (optionally creating the branch from a base ref/SHA) using the hosted GitHub App pool (refuses main/master; idempotency_key required).",
+    scope: "fleet:pr:write",
+    mutating: true,
+    requiresRepo: true,
+    inputSchema: {
+      type: "object",
+      required: ["repo", "branch", "commits"],
+      properties: {
+        repo: { type: "string" },
+        branch: { type: "string" },
+        create_branch_from: { type: "string" },
+        expected_head_sha: { type: "string" },
+        commits: {
+          type: "array",
+          minItems: 1,
+          maxItems: 20,
+          items: {
+            type: "object",
+            required: ["message", "files"],
+            properties: {
+              message: { type: "string" },
+              author: {
+                type: "object",
+                required: ["name", "email"],
+                properties: {
+                  name: { type: "string" },
+                  email: { type: "string" },
+                  date: { type: "string" },
+                },
+                additionalProperties: false,
+              },
+              files: {
+                type: "array",
+                minItems: 1,
+                maxItems: 100,
+                items: {
+                  type: "object",
+                  required: ["path"],
+                  properties: {
+                    path: { type: "string" },
+                    content: { type: "string" },
+                    delete: { type: "boolean" },
+                    encoding: { type: "string", enum: ["utf-8", "base64"] },
+                    mode: { type: "string", enum: ["100644", "100755", "120000"] },
+                  },
+                  additionalProperties: false,
+                },
+              },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.repo.patch.apply",
+    description:
+      "Apply a unified diff, single `git format-patch` mbox, or multi-patch series onto a non-default branch (tracks file overlays across commits; supports dry_run and create_branch_from; refuses main/master; idempotency_key required).",
+    scope: "fleet:pr:write",
+    mutating: true,
+    requiresRepo: true,
+    inputSchema: {
+      type: "object",
+      required: ["repo", "branch"],
+      properties: {
+        repo: { type: "string" },
+        branch: { type: "string" },
+        patch: { type: "string" },
+        patches: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 20 },
+        message: { type: "string" },
+        create_branch_from: { type: "string" },
+        expected_head_sha: { type: "string" },
+        dry_run: { type: "boolean" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.repo.git.push",
+    description:
+      "Push a base64-encoded `git bundle` (v2/v3) or raw Git packfile + ref updates via Smart HTTP `git-receive-pack` using the hosted GitHub App pool (max 12 MiB decoded; refuses main/master; idempotency_key required).",
+    scope: "fleet:pr:write",
+    mutating: true,
+    requiresRepo: true,
+    inputSchema: {
+      type: "object",
+      required: ["repo"],
+      properties: {
+        repo: { type: "string" },
+        bundle_base64: { type: "string" },
+        target_branch: { type: "string" },
+        ref_map: { type: "object", additionalProperties: { type: "string" } },
+        pack_base64: { type: "string" },
+        updates: {
+          type: "array",
+          minItems: 1,
+          maxItems: 50,
+          items: {
+            type: "object",
+            required: ["ref", "new_sha"],
+            properties: {
+              ref: { type: "string" },
+              old_sha: { type: "string" },
+              new_sha: { type: "string" },
             },
             additionalProperties: false,
           },
@@ -2028,7 +2168,7 @@ export function resolveEffectiveCaller(
   };
 }
 
-function isRepoAllowed(repo: string, allowedRepos: readonly string[]): boolean {
+export function isRepoAllowed(repo: string, allowedRepos: readonly string[]): boolean {
   if (allowedRepos.includes(repo)) return true;
   if (allowedRepos.includes("*")) return true;
   return false;
@@ -2303,6 +2443,103 @@ function requireGitHubMcp(deps: AuthDeps): GitHubMcpSurface {
     );
   }
   return deps.githubMcp;
+}
+
+interface CommitFileInput {
+  path: string;
+  content?: string;
+  delete?: boolean;
+  encoding?: "utf-8" | "base64";
+  mode?: "100644" | "100755" | "120000";
+}
+
+function parseCommitFilesArg(rawFiles: unknown, maxFiles: number): CommitFileInput[] {
+  if (!Array.isArray(rawFiles) || rawFiles.length === 0 || rawFiles.length > maxFiles) {
+    throw new FailClosed(400, "invalid_args", `args.files must be an array of 1 to ${maxFiles} file entries`);
+  }
+  const files: CommitFileInput[] = [];
+  for (const entry of rawFiles) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new FailClosed(400, "invalid_args", "each entry in args.files must be an object");
+    }
+    const rec = entry as Record<string, unknown>;
+    const filePath = typeof rec["path"] === "string" ? rec["path"].trim().replace(/^\/+/, "") : "";
+    if (!filePath || filePath.includes("..") || filePath.includes("\0")) {
+      throw new FailClosed(400, "invalid_args", "each file entry must have a valid relative path");
+    }
+    const rawMode = rec["mode"];
+    let mode: CommitFileInput["mode"] | undefined;
+    if (rawMode !== undefined) {
+      if (rawMode !== "100644" && rawMode !== "100755" && rawMode !== "120000") {
+        throw new FailClosed(400, "invalid_args", `file ${filePath} mode must be 100644, 100755, or 120000`);
+      }
+      mode = rawMode;
+    }
+    const del = rec["delete"] === true;
+    if (del) {
+      files.push({ path: filePath, delete: true, ...(mode ? { mode } : {}) });
+      continue;
+    }
+    if (typeof rec["content"] !== "string") {
+      throw new FailClosed(400, "invalid_args", `file ${filePath} requires string content unless delete: true`);
+    }
+    const rawEncoding = rec["encoding"];
+    let encoding: CommitFileInput["encoding"] | undefined;
+    if (rawEncoding !== undefined) {
+      if (rawEncoding !== "utf-8" && rawEncoding !== "base64") {
+        throw new FailClosed(400, "invalid_args", `file ${filePath} encoding must be utf-8 or base64`);
+      }
+      encoding = rawEncoding;
+    }
+    files.push({
+      path: filePath,
+      content: rec["content"] as string,
+      ...(encoding ? { encoding } : {}),
+      ...(mode ? { mode } : {}),
+    });
+  }
+  return files;
+}
+
+function parseCommitAuthorArg(raw: unknown): { name: string; email: string; date?: string } | undefined {
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new FailClosed(400, "invalid_args", "args.author must be an object with name and email");
+  }
+  const rec = raw as Record<string, unknown>;
+  const name = typeof rec["name"] === "string" ? rec["name"].trim() : "";
+  const email = typeof rec["email"] === "string" ? rec["email"].trim() : "";
+  if (!name || !email) {
+    throw new FailClosed(400, "invalid_args", "args.author requires non-empty name and email");
+  }
+  const date = typeof rec["date"] === "string" && rec["date"].trim() ? rec["date"].trim() : undefined;
+  return { name, email, ...(date ? { date } : {}) };
+}
+
+function decodeBase64Strict(b64: string, maxBytes: number, fieldName: string): Uint8Array {
+  const cleaned = b64.replace(/\s+/g, "");
+  if (!cleaned) {
+    throw new FailClosed(400, "invalid_args", `${fieldName} must be non-empty base64`);
+  }
+  // Rough upper bound check before decoding
+  const approxBytes = Math.floor((cleaned.length * 3) / 4);
+  if (approxBytes > maxBytes + 3) {
+    throw new FailClosed(413, "payload_too_large", `${fieldName} exceeds maximum decoded size of ${maxBytes} bytes`);
+  }
+  let binary: string;
+  try {
+    binary = atob(cleaned);
+  } catch {
+    throw new FailClosed(400, "invalid_args", `${fieldName} is not valid base64`);
+  }
+  if (binary.length > maxBytes) {
+    throw new FailClosed(413, "payload_too_large", `${fieldName} exceeds maximum decoded size of ${maxBytes} bytes`);
+  }
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
 }
 
 export function listToolsForCaller(caller: EffectiveMcpCaller): FleetToolDef[] {
@@ -3749,36 +3986,26 @@ async function executeTool(
 
     case "fleet.repo.commit.create": {
       const gh = requireGitHubMcp(deps);
-      const branch = requireNonEmptyString(args, "branch").replace(/^refs\/heads\//, "");
-      if (branch === "main" || branch === "master" || branch.includes("..") || branch.startsWith("/")) {
-        throw new FailClosed(400, "invalid_args", "branch must be a valid non-default branch name");
-      }
+      const branch = validateNonDefaultBranch(requireNonEmptyString(args, "branch"));
       const message = requireNonEmptyString(args, "message");
-      const rawFiles = args["files"];
-      if (!Array.isArray(rawFiles) || rawFiles.length === 0 || rawFiles.length > 25) {
-        throw new FailClosed(400, "invalid_args", "args.files must be an array of 1 to 25 file entries");
-      }
-      const files: Array<{ path: string; content?: string; delete?: boolean }> = [];
-      for (const entry of rawFiles) {
-        if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-          throw new FailClosed(400, "invalid_args", "each entry in args.files must be an object");
-        }
-        const rec = entry as Record<string, unknown>;
-        const filePath = typeof rec["path"] === "string" ? rec["path"].trim().replace(/^\/+/, "") : "";
-        if (!filePath || filePath.includes("..")) {
-          throw new FailClosed(400, "invalid_args", "each file entry must have a valid relative path");
-        }
-        const del = rec["delete"] === true;
-        if (!del && typeof rec["content"] !== "string") {
-          throw new FailClosed(400, "invalid_args", `file ${filePath} requires string content unless delete: true`);
-        }
-        files.push(del ? { path: filePath, delete: true } : { path: filePath, content: rec["content"] as string });
-      }
+      const files = parseCommitFilesArg(args["files"], 100);
       const expectedHeadSha =
         typeof args["expected_head_sha"] === "string" && args["expected_head_sha"].trim()
           ? args["expected_head_sha"].trim()
           : undefined;
-      const created = await gh.createCommit(repo!, { branch, message, files, expectedHeadSha });
+      const createBranchFrom =
+        typeof args["create_branch_from"] === "string" && args["create_branch_from"].trim()
+          ? args["create_branch_from"].trim()
+          : undefined;
+      const author = parseCommitAuthorArg(args["author"]);
+      const created = await gh.createCommit(repo!, {
+        branch,
+        message,
+        files,
+        expectedHeadSha,
+        createBranchFrom,
+        author,
+      });
       return buildEnvelope({
         ok: true,
         tool,
@@ -3790,6 +4017,356 @@ async function executeTool(
         identity: identityFromGitHub(),
         headSha: created.commitSha,
         data: created,
+      });
+    }
+
+    case "fleet.repo.commits.push": {
+      const gh = requireGitHubMcp(deps);
+      if (!gh.pushCommits) {
+        throw new FailClosed(501, "not_supported", "GitHub surface does not support multi-commit push");
+      }
+      const branch = validateNonDefaultBranch(requireNonEmptyString(args, "branch"));
+      const rawCommits = args["commits"];
+      if (!Array.isArray(rawCommits) || rawCommits.length === 0 || rawCommits.length > 20) {
+        throw new FailClosed(400, "invalid_args", "args.commits must be an array of 1 to 20 commit objects");
+      }
+      const commits: Array<{
+        message: string;
+        files: CommitFileInput[];
+        author?: { name: string; email: string; date?: string };
+      }> = [];
+      for (const entry of rawCommits) {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+          throw new FailClosed(400, "invalid_args", "each entry in args.commits must be an object");
+        }
+        const rec = entry as Record<string, unknown>;
+        const message = typeof rec["message"] === "string" ? rec["message"].trim() : "";
+        if (!message) {
+          throw new FailClosed(400, "invalid_args", "each commit requires a non-empty message");
+        }
+        const files = parseCommitFilesArg(rec["files"], 100);
+        const author = parseCommitAuthorArg(rec["author"]);
+        commits.push({ message, files, ...(author ? { author } : {}) });
+      }
+      const expectedHeadSha =
+        typeof args["expected_head_sha"] === "string" && args["expected_head_sha"].trim()
+          ? args["expected_head_sha"].trim()
+          : undefined;
+      const createBranchFrom =
+        typeof args["create_branch_from"] === "string" && args["create_branch_from"].trim()
+          ? args["create_branch_from"].trim()
+          : undefined;
+      const pushed = await gh.pushCommits(repo!, {
+        branch,
+        commits,
+        createBranchFrom,
+        expectedHeadSha,
+      });
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "github_live",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: identityFromGitHub(),
+        headSha: pushed.headSha,
+        data: pushed,
+      });
+    }
+
+    case "fleet.repo.patch.apply": {
+      const gh = requireGitHubMcp(deps);
+      const branch = validateNonDefaultBranch(requireNonEmptyString(args, "branch"));
+      const patch = typeof args["patch"] === "string" ? args["patch"] : undefined;
+      const patches = Array.isArray(args["patches"])
+        ? (args["patches"].filter((p): p is string => typeof p === "string") as string[])
+        : undefined;
+      if (args["patches"] !== undefined && (!Array.isArray(args["patches"]) || args["patches"].length === 0)) {
+        throw new FailClosed(400, "invalid_args", "args.patches must be a non-empty array of strings");
+      }
+      const defaultMessage = typeof args["message"] === "string" ? args["message"] : undefined;
+      const createBranchFrom =
+        typeof args["create_branch_from"] === "string" && args["create_branch_from"].trim()
+          ? args["create_branch_from"].trim()
+          : undefined;
+      const expectedHeadSha =
+        typeof args["expected_head_sha"] === "string" && args["expected_head_sha"].trim()
+          ? args["expected_head_sha"].trim()
+          : undefined;
+      const dryRun = args["dry_run"] === true;
+
+      const parsedCommits = parsePatchSeries({ patch, patches, defaultMessage });
+      if (parsedCommits.length > 20) {
+        throw new FailClosed(400, "invalid_args", "patch series exceeds maximum of 20 commits");
+      }
+
+      // Overlay tracks file contents across sequential commits in the patch series
+      // so commit N+1 applies cleanly onto commit N's outputs.
+      const overlay = new Map<string, string | null>();
+      const baseRef = createBranchFrom ?? branch;
+      const readBaseFile = async (filePath: string): Promise<string | null> => {
+        if (overlay.has(filePath)) return overlay.get(filePath)!;
+        const fetched = await gh.getFileContent(repo!, filePath, { ref: baseRef });
+        if (!fetched.data) {
+          overlay.set(filePath, null);
+          return null;
+        }
+        overlay.set(filePath, fetched.data.content);
+        return fetched.data.content;
+      };
+
+      const preparedCommits: Array<{
+        message: string;
+        files: CommitFileInput[];
+        author?: { name: string; email: string; date?: string };
+      }> = [];
+      const summary: Array<{ message: string; files: Array<{ path: string; op: string }> }> = [];
+
+      for (const pc of parsedCommits) {
+        const commitFiles: CommitFileInput[] = [];
+        const fileSummary: Array<{ path: string; op: string }> = [];
+        for (const fp of pc.files) {
+          if (fp.op === "create") {
+            const newPath = fp.newPath!;
+            const content = applyUnifiedHunks("", fp.hunks, newPath);
+            overlay.set(newPath, content);
+            commitFiles.push({
+              path: newPath,
+              content,
+              encoding: "utf-8",
+              ...(fp.mode ? { mode: fp.mode } : {}),
+            });
+            fileSummary.push({ path: newPath, op: "create" });
+          } else if (fp.op === "delete") {
+            const oldPath = fp.oldPath!;
+            const existing = await readBaseFile(oldPath);
+            if (existing === null) {
+              throw new FailClosed(409, "patch_apply_failed", `cannot delete missing file ${oldPath}`);
+            }
+            overlay.set(oldPath, null);
+            commitFiles.push({ path: oldPath, delete: true });
+            fileSummary.push({ path: oldPath, op: "delete" });
+          } else if (fp.op === "rename") {
+            const oldPath = fp.oldPath!;
+            const newPath = fp.newPath!;
+            const existing = await readBaseFile(oldPath);
+            if (existing === null) {
+              throw new FailClosed(409, "patch_apply_failed", `cannot rename missing file ${oldPath}`);
+            }
+            const nextContent = fp.hunks.length > 0 ? applyUnifiedHunks(existing, fp.hunks, oldPath) : existing;
+            overlay.set(oldPath, null);
+            overlay.set(newPath, nextContent);
+            commitFiles.push({ path: oldPath, delete: true });
+            commitFiles.push({
+              path: newPath,
+              content: nextContent,
+              encoding: "utf-8",
+              ...(fp.mode ? { mode: fp.mode } : {}),
+            });
+            fileSummary.push({ path: `${oldPath} -> ${newPath}`, op: "rename" });
+          } else {
+            const filePath = fp.newPath!;
+            const existing = await readBaseFile(filePath);
+            if (existing === null) {
+              throw new FailClosed(409, "patch_apply_failed", `cannot modify missing file ${filePath}`);
+            }
+            const nextContent = applyUnifiedHunks(existing, fp.hunks, filePath);
+            overlay.set(filePath, nextContent);
+            commitFiles.push({
+              path: filePath,
+              content: nextContent,
+              encoding: "utf-8",
+              ...(fp.mode ? { mode: fp.mode } : {}),
+            });
+            fileSummary.push({ path: filePath, op: "modify" });
+          }
+        }
+        preparedCommits.push({
+          message: pc.message,
+          files: commitFiles,
+          ...(pc.author ? { author: pc.author } : {}),
+        });
+        summary.push({ message: pc.message, files: fileSummary });
+      }
+
+      if (dryRun) {
+        return buildEnvelope({
+          ok: true,
+          tool,
+          caller,
+          source: "github_live",
+          stale: false,
+          generatedAt: nowIso,
+          readOnlyMode: true,
+          identity: identityFromGitHub(),
+          data: {
+            dry_run: true,
+            branch,
+            commit_count: preparedCommits.length,
+            commits: summary,
+          },
+        });
+      }
+
+      if (!gh.pushCommits) {
+        throw new FailClosed(501, "not_supported", "GitHub surface does not support multi-commit push");
+      }
+      const pushed = await gh.pushCommits(repo!, {
+        branch,
+        commits: preparedCommits,
+        createBranchFrom,
+        expectedHeadSha,
+      });
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "github_live",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: identityFromGitHub(),
+        headSha: pushed.headSha,
+        data: {
+          dry_run: false,
+          ...pushed,
+          summary,
+        },
+      });
+    }
+
+    case "fleet.repo.git.push": {
+      const gh = requireGitHubMcp(deps);
+      if (!gh.proxyGitSmartHttp) {
+        throw new FailClosed(501, "not_supported", "GitHub surface does not support Smart HTTP git push");
+      }
+      const MAX_PACK_BYTES = 12 * 1024 * 1024;
+      const bundleB64 = typeof args["bundle_base64"] === "string" ? args["bundle_base64"].trim() : "";
+      const packB64 = typeof args["pack_base64"] === "string" ? args["pack_base64"].trim() : "";
+      if (Boolean(bundleB64) === Boolean(packB64)) {
+        throw new FailClosed(400, "invalid_args", "provide exactly one of bundle_base64 or pack_base64");
+      }
+
+      let packBytes: Uint8Array;
+      let rawUpdates: Array<{ ref: string; old_sha?: string; new_sha: string }>;
+
+      if (bundleB64) {
+        const bundleBytes = decodeBase64Strict(bundleB64, MAX_PACK_BYTES, "bundle_base64");
+        const bundle = parseGitBundle(bundleBytes);
+        packBytes = bundle.packBytes;
+
+        const targetBranch =
+          typeof args["target_branch"] === "string" && args["target_branch"].trim()
+            ? validateNonDefaultBranch(args["target_branch"])
+            : undefined;
+        const refMap =
+          args["ref_map"] && typeof args["ref_map"] === "object" && !Array.isArray(args["ref_map"])
+            ? (args["ref_map"] as Record<string, unknown>)
+            : undefined;
+
+        if (targetBranch && bundle.refs.length !== 1) {
+          throw new FailClosed(400, "invalid_args", "target_branch can only be used with a single-ref bundle");
+        }
+        if (bundle.refs.length === 0) {
+          throw new FailClosed(400, "invalid_args", "git bundle contains no refs to push");
+        }
+
+        rawUpdates = bundle.refs.map((br) => {
+          let destRef = br.ref;
+          if (targetBranch) {
+            destRef = `refs/heads/${targetBranch}`;
+          } else if (refMap && typeof refMap[br.ref] === "string") {
+            destRef = (refMap[br.ref] as string).trim();
+          }
+          return { ref: validatePushRef(destRef), new_sha: br.sha };
+        });
+      } else {
+        packBytes = decodeBase64Strict(packB64, MAX_PACK_BYTES, "pack_base64");
+        const updatesArg = args["updates"];
+        if (!Array.isArray(updatesArg) || updatesArg.length === 0 || updatesArg.length > 50) {
+          throw new FailClosed(400, "invalid_args", "args.updates must be an array of 1 to 50 ref updates when using pack_base64");
+        }
+        rawUpdates = updatesArg.map((u) => {
+          if (!u || typeof u !== "object" || Array.isArray(u)) {
+            throw new FailClosed(400, "invalid_args", "each entry in args.updates must be an object");
+          }
+          const rec = u as Record<string, unknown>;
+          const ref = validatePushRef(typeof rec["ref"] === "string" ? rec["ref"] : "");
+          const newSha = typeof rec["new_sha"] === "string" ? rec["new_sha"].trim().toLowerCase() : "";
+          if (!/^[0-9a-f]{40}$/.test(newSha)) {
+            throw new FailClosed(400, "invalid_args", `invalid new_sha for ${ref}`);
+          }
+          const oldSha =
+            typeof rec["old_sha"] === "string" && rec["old_sha"].trim()
+              ? rec["old_sha"].trim().toLowerCase()
+              : undefined;
+          if (oldSha !== undefined && !/^[0-9a-f]{40}$/.test(oldSha)) {
+            throw new FailClosed(400, "invalid_args", `invalid old_sha for ${ref}`);
+          }
+          return { ref, ...(oldSha ? { old_sha: oldSha } : {}), new_sha: newSha };
+        });
+      }
+
+      // Fetch remote ref advertisement when any update omits old_sha.
+      let remoteRefs: Map<string, string> | null = null;
+      if (rawUpdates.some((u) => !u.old_sha)) {
+        const adv = await gh.proxyGitSmartHttp(repo!, {
+          service: "git-receive-pack",
+          endpoint: "info/refs",
+          method: "GET",
+          accept: "application/x-git-receive-pack-advertisement",
+        });
+        if (adv.status !== 200) {
+          throw new FailClosed(502, "github_git_http_failed", `info/refs failed (HTTP ${adv.status})`);
+        }
+        remoteRefs = parseInfoRefsAdvertisement(adv.body);
+      }
+
+      const resolvedUpdates = rawUpdates.map((u) => ({
+        ref: u.ref,
+        oldSha: u.old_sha ?? remoteRefs?.get(u.ref) ?? "0".repeat(40),
+        newSha: u.new_sha,
+      }));
+
+      const pktBody = buildReceivePackRequest(resolvedUpdates, packBytes);
+      const pushRes = await gh.proxyGitSmartHttp(repo!, {
+        service: "git-receive-pack",
+        endpoint: "git-receive-pack",
+        method: "POST",
+        body: pktBody,
+        contentType: "application/x-git-receive-pack-request",
+        accept: "application/x-git-receive-pack-result",
+      });
+      if (pushRes.status !== 200) {
+        throw new FailClosed(502, "github_git_http_failed", `git-receive-pack failed (HTTP ${pushRes.status})`);
+      }
+
+      const parsed = parseReceivePackResponse(pushRes.body);
+      const failedRefs = parsed.refs.filter((r) => !r.ok);
+      if (!parsed.unpackOk || failedRefs.length > 0) {
+        const detail = !parsed.unpackOk
+          ? `unpack failed: ${parsed.unpackStatus}`
+          : `rejected refs: ${failedRefs.map((r) => `${r.ref} (${r.reason ?? "rejected"})`).join(", ")}`;
+        throw new FailClosed(409, "git_push_rejected", detail);
+      }
+
+      return buildEnvelope({
+        ok: true,
+        tool,
+        caller,
+        source: "github_live",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: false,
+        identity: identityFromGitHub(pushRes.identity),
+        headSha: resolvedUpdates[0]?.newSha,
+        data: {
+          unpack: parsed.unpackStatus,
+          updates: resolvedUpdates,
+          refs: parsed.refs,
+        },
       });
     }
 

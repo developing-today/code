@@ -129,6 +129,7 @@ The label census and source archive were read independently. Latest issue-commen
 [media]: https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/crates/id-store/src/media.rs
 [blob]: https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/crates/id-worlds/src/blob_gate.rs
 [attach]: https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/doc/knowledge-layer-attachments-media-5844.md
+
 ## Current-main status and living-spec pointers
 
 The survey above preserves the November 23, 2026 baseline at `4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a`. Against current `main`:

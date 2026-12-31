@@ -50,6 +50,7 @@ Type `play` for an 8-job arcade campaign in four seed layouts (`seed % 4`; layou
 - **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
 - **ID Roc game workflow**: [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
+
 ## `app.toml` Manifest Drift Audit
 
 - **Audit timestamp:** `2026-12-31T05:54:57Z` / `2026-12-30T23:54:57-06:00` (base commit `03fa390debce7ca11d6a660c574bac910611105c`; model: `Gemini` generic runtime name)

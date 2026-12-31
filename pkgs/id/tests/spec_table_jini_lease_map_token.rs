@@ -28,8 +28,7 @@ fn make_request(
     let scope_id = format!("scope/op-{nonce}");
     let lease_id =
         LeaseId::derive_deterministic(issuer_pk, LeaseDomain::WorldSession, &resource_id, nonce);
-    let scope_digest =
-        scope_digest_for(LeaseDomain::WorldSession, &resource_id, &scope_id, b"v1");
+    let scope_digest = scope_digest_for(LeaseDomain::WorldSession, &resource_id, &scope_id, b"v1");
     LeaseRequest {
         lease_id,
         domain: LeaseDomain::WorldSession,
@@ -103,7 +102,10 @@ fn lease_token_sign_verify_cbor_and_tamper_table() {
 
     let mut tampered = token;
     tampered.signature[0] ^= 0xFF;
-    assert!(matches!(tampered.verify(), Err(LeaseError::InvalidSignature)));
+    assert!(matches!(
+        tampered.verify(),
+        Err(LeaseError::InvalidSignature)
+    ));
 }
 
 #[test]
@@ -168,14 +170,17 @@ fn renewal_delegate_attenuation_chain_and_privilege_separation() {
     let grant = negotiate_lease_at_epoch(&req, issuer_pk, 1, renewable_policy(true)).unwrap();
     let token = LeaseToken::sign(grant, &issuer_key).unwrap();
 
-    let root = LeaseRenewalDelegate::sign_root(&token, relay1_pk, 15_000, 60_000, &holder_key)
-        .unwrap();
+    let root =
+        LeaseRenewalDelegate::sign_root(&token, relay1_pk, 15_000, 60_000, &holder_key).unwrap();
     assert!(!root.capabilities_exercisable());
     assert!(root.verify().is_ok());
 
     let cbor = root.to_canonical_cbor().unwrap();
     assert_eq!(LeaseRenewalDelegate::decode_canonical(&cbor).unwrap(), root);
-    assert_eq!(LeaseRenewalDelegate::decode_and_verify(&cbor).unwrap(), root);
+    assert_eq!(
+        LeaseRenewalDelegate::decode_and_verify(&cbor).unwrap(),
+        root
+    );
     assert_eq!(
         root.delegate_digest().unwrap(),
         root.delegate_digest().unwrap()
@@ -393,7 +398,12 @@ fn lease_map_issue_renew_delegate_expire_and_cancel_lifecycle() {
         .issue(&req3, renewable_policy(false), 0, 26_000, &issuer_key)
         .unwrap();
     let cancel_outcomes = map
-        .cancel_all(&[tok3.lease_id()], issuer_pk, Some("batch stop"), &issuer_key)
+        .cancel_all(
+            &[tok3.lease_id()],
+            issuer_pk,
+            Some("batch stop"),
+            &issuer_key,
+        )
         .unwrap();
     assert_eq!(cancel_outcomes.len(), 1);
     assert!(cancel_outcomes[0].1.is_ok());

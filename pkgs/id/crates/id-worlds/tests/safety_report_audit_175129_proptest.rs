@@ -325,7 +325,11 @@ fn detail_world_id_and_oversized_report_boundaries() -> Result<(), Box<dyn std::
         ),
         Err(ReportError::Malformed(_))
     ));
-    for bad_world in ["".to_owned(), "w".repeat(MAX_WORLD_ID_BYTES + 1), "a\nb".to_owned()] {
+    for bad_world in [
+        "".to_owned(),
+        "w".repeat(MAX_WORLD_ID_BYTES + 1),
+        "a\nb".to_owned(),
+    ] {
         assert!(matches!(
             SignedReport::sign(
                 ReportTarget::HostedWorld {
@@ -357,7 +361,13 @@ fn tuple_scope_union_and_fact_id_mismatch_refusal() -> Result<(), Box<dyn std::e
     };
     assert!(combined.covers(&target));
 
-    let signed = SignedReport::sign(target, ReportReason::Impersonation, "impersonator", 500, &key)?;
+    let signed = SignedReport::sign(
+        target,
+        ReportReason::Impersonation,
+        "impersonator",
+        500,
+        &key,
+    )?;
     assert!(intake(&signed, &combined, 500).is_ok());
 
     let bad_fact = ReportFact {

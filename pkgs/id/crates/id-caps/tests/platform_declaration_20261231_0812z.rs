@@ -73,8 +73,14 @@ fn platform_refusal_codes_are_stable() {
         PlatformRefusal::UnsupportedFormat(99).code(),
         "unsupported_format"
     );
-    assert_eq!(PlatformRefusal::EmptyField("platform").code(), "empty_field");
-    assert_eq!(PlatformRefusal::EmptyList("components").code(), "empty_list");
+    assert_eq!(
+        PlatformRefusal::EmptyField("platform").code(),
+        "empty_field"
+    );
+    assert_eq!(
+        PlatformRefusal::EmptyList("components").code(),
+        "empty_list"
+    );
     assert_eq!(
         PlatformRefusal::DuplicateEntry("dup".to_string()).code(),
         "duplicate_entry"

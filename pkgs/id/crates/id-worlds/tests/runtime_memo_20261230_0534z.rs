@@ -54,8 +54,16 @@ fn memo_key_validates_entrypoint_boundaries_and_separates_all_fields() {
     let k_other_input = RuntimeMemoKey::derive(sample_input(1, 11), "app/view:v1_0-main.roc");
     let k_other_entry = RuntimeMemoKey::derive(base, "app/view:v2_0-main.roc");
 
-    assert!(k1.is_ok() && k2.is_ok() && k_other_scope.is_ok() && k_other_input.is_ok() && k_other_entry.is_ok());
-    if let (Ok(a), Ok(b), Ok(s), Ok(i), Ok(e)) = (k1, k2, k_other_scope, k_other_input, k_other_entry) {
+    assert!(
+        k1.is_ok()
+            && k2.is_ok()
+            && k_other_scope.is_ok()
+            && k_other_input.is_ok()
+            && k_other_entry.is_ok()
+    );
+    if let (Ok(a), Ok(b), Ok(s), Ok(i), Ok(e)) =
+        (k1, k2, k_other_scope, k_other_input, k_other_entry)
+    {
         assert_eq!(a, b);
         assert_eq!(a.bytes(), b.bytes());
         assert_ne!(a, s);
@@ -130,11 +138,17 @@ fn memo_slot_enforces_scope_size_limits_and_lookup_invariants() {
 
     // Exact 16-byte result succeeds and can be looked up under sufficient fuel.
     let exact_bytes = [0xAB_u8; 16];
-    assert_eq!(slot.store_execution(in_scope, "step", 250, &exact_bytes), Ok(()));
+    assert_eq!(
+        slot.store_execution(in_scope, "step", 250, &exact_bytes),
+        Ok(())
+    );
     assert!(!slot.is_empty());
     assert_eq!(slot.retained_bytes(), 16);
 
-    assert_eq!(slot.lookup(in_scope, "step", 250), Ok(Some(exact_bytes.as_slice())));
+    assert_eq!(
+        slot.lookup(in_scope, "step", 250),
+        Ok(Some(exact_bytes.as_slice()))
+    );
     assert_eq!(
         slot.lookup(in_scope, "step", 249),
         Err(RuntimeMemoSlotError::Memo(RuntimeMemoError::FuelCeiling))

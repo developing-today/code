@@ -38,14 +38,7 @@ fn offline_replay_domain_version_and_canonical_bytes_stability() -> Result<(), N
         42,
         &key,
     )?;
-    let second = NameCandidate::sign(
-        path,
-        target,
-        "local-registry",
-        "workspace/main",
-        42,
-        &key,
-    )?;
+    let second = NameCandidate::sign(path, target, "local-registry", "workspace/main", 42, &key)?;
 
     first.verify()?;
     second.verify()?;
@@ -122,7 +115,14 @@ fn offline_replay_label_validation_enforces_bounds_and_visibility() -> Result<()
         Err(NameCandidateError::Invalid(_))
     ));
     assert!(matches!(
-        NameCandidate::sign(path.clone(), b"t".to_vec(), "source", "scope\ninjected", 1, &key),
+        NameCandidate::sign(
+            path.clone(),
+            b"t".to_vec(),
+            "source",
+            "scope\ninjected",
+            1,
+            &key
+        ),
         Err(NameCandidateError::Invalid(_))
     ));
 
@@ -140,7 +140,14 @@ fn offline_replay_label_validation_enforces_bounds_and_visibility() -> Result<()
     boundary.verify()?;
 
     assert!(matches!(
-        NameCandidate::sign(path.clone(), b"t".to_vec(), over_label.clone(), "scope", 1, &key),
+        NameCandidate::sign(
+            path.clone(),
+            b"t".to_vec(),
+            over_label.clone(),
+            "scope",
+            1,
+            &key
+        ),
         Err(NameCandidateError::Invalid(_))
     ));
     assert!(matches!(
@@ -352,7 +359,11 @@ fn offline_replay_authorization_filtering_excludes_untrusted_signers()
     b_and_c.insert(key_c.verifying_key().to_bytes());
     let hits_bc = store.query(&path, &b_and_c)?;
     assert_eq!(hits_bc.len(), 2);
-    assert!(hits_bc.iter().all(|c| c.signer() != &key_a.verifying_key().to_bytes()));
+    assert!(
+        hits_bc
+            .iter()
+            .all(|c| c.signer() != &key_a.verifying_key().to_bytes())
+    );
 
     let mut only_unseen = BTreeSet::new();
     only_unseen.insert(unseen_key.verifying_key().to_bytes());

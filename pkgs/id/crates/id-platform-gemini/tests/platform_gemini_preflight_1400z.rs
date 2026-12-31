@@ -91,7 +91,11 @@ fn default_and_scoped_preflight_routes_serve_gemtext_and_canonical_json() -> Res
     let default_card = reg.dispatch_request("gemini://localhost/.id-preflight\r\n");
     assert_eq!(default_card.status, 20);
     assert_eq!(default_card.meta, "text/gemini");
-    assert!(default_card.body.contains("# Pre-Connect Parity Card: default-world"));
+    assert!(
+        default_card
+            .body
+            .contains("# Pre-Connect Parity Card: default-world")
+    );
     assert!(default_card.body.contains("=> /.id-preflight.json "));
 
     let default_json = reg.dispatch_request("gemini://localhost/.id-preflight.json\r\n");
@@ -101,8 +105,16 @@ fn default_and_scoped_preflight_routes_serve_gemtext_and_canonical_json() -> Res
 
     let query_card = reg.dispatch_request("gemini://localhost/.id-preflight?world=chess\r\n");
     assert_eq!(query_card.status, 20);
-    assert!(query_card.body.contains("# Pre-Connect Parity Card: chess-world"));
-    assert!(query_card.body.contains("=> /.id-preflight.json?world=chess "));
+    assert!(
+        query_card
+            .body
+            .contains("# Pre-Connect Parity Card: chess-world")
+    );
+    assert!(
+        query_card
+            .body
+            .contains("=> /.id-preflight.json?world=chess ")
+    );
 
     let scoped_card = reg.dispatch_request("gemini://localhost/chess/.id-preflight\r\n");
     assert_eq!(scoped_card.status, 20);
@@ -163,8 +175,13 @@ fn register_preflight_rejects_invalid_target_ids_and_parity_card_sanitizes_link(
     }
 
     let decl = gemini_platform_declaration(default_surface_identity(BuiltinSurface::Gemini), 1, 0);
-    let card = render_gemini_parity_card(&manifest, &decl, "/apps/demo/.id-preflight.json\r\n evil");
+    let card =
+        render_gemini_parity_card(&manifest, &decl, "/apps/demo/.id-preflight.json\r\n evil");
     assert!(!card.contains('\r'));
-    assert!(card.contains("=> /apps/demo/.id-preflight.jsonevil Raw canonical preflight manifest (JSON)"));
+    assert!(
+        card.contains(
+            "=> /apps/demo/.id-preflight.jsonevil Raw canonical preflight manifest (JSON)"
+        )
+    );
     Ok(())
 }

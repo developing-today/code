@@ -19,10 +19,7 @@ fn make_vec(entries: &[(Dimension, u64)]) -> Vector {
     vec
 }
 
-fn make_limits(
-    scopes: &[Scope],
-    dims: &[(Dimension, u64)],
-) -> BTreeMap<(Scope, Dimension), u64> {
+fn make_limits(scopes: &[Scope], dims: &[(Dimension, u64)]) -> BTreeMap<(Scope, Dimension), u64> {
     let mut limits = BTreeMap::new();
     for scope in scopes {
         for &(dim, cap) in dims {

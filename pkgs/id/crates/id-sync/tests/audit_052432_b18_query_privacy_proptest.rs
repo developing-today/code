@@ -32,31 +32,33 @@ fn valid_disclose_strategy() -> impl Strategy<Value = Disclose> {
         1_u64..=MAX_RETENTION_SECS,
         any::<bool>(),
     )
-        .prop_map(|(recipients, want_limit, want_deadline, want_origin, retention_secs, want_relay)| {
-            let mut fields: BTreeSet<Field> = Field::REQUIRED.into_iter().collect();
-            if want_limit {
-                fields.insert(Field::Limit);
-            }
-            if want_deadline {
-                fields.insert(Field::Deadline);
-            }
-            if want_origin || want_relay {
-                fields.insert(Field::Origin);
-            }
-            let withholds = Field::ALL.iter().any(|f| !fields.contains(f));
-            let decision = if withholds {
-                Decision::Mitigated
-            } else {
-                Decision::Accepted
-            };
-            Disclose {
-                recipients,
-                fields,
-                retention_secs,
-                relay: want_relay,
-                decision,
-            }
-        })
+        .prop_map(
+            |(recipients, want_limit, want_deadline, want_origin, retention_secs, want_relay)| {
+                let mut fields: BTreeSet<Field> = Field::REQUIRED.into_iter().collect();
+                if want_limit {
+                    fields.insert(Field::Limit);
+                }
+                if want_deadline {
+                    fields.insert(Field::Deadline);
+                }
+                if want_origin || want_relay {
+                    fields.insert(Field::Origin);
+                }
+                let withholds = Field::ALL.iter().any(|f| !fields.contains(f));
+                let decision = if withholds {
+                    Decision::Mitigated
+                } else {
+                    Decision::Accepted
+                };
+                Disclose {
+                    recipients,
+                    fields,
+                    retention_secs,
+                    relay: want_relay,
+                    decision,
+                }
+            },
+        )
 }
 
 fn valid_scope_policy_strategy() -> impl Strategy<Value = ScopePolicy> {

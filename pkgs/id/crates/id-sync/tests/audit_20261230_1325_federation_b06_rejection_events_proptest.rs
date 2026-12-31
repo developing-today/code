@@ -45,9 +45,7 @@ fn arb_ingress_path() -> impl Strategy<Value = IngressPath> {
     ]
 }
 
-fn make_chain(
-    specs: &[(u64, IngressPath, RejectReason, u8)],
-) -> Vec<RejectionEvent> {
+fn make_chain(specs: &[(u64, IngressPath, RejectReason, u8)]) -> Vec<RejectionEvent> {
     let mut events = Vec::with_capacity(specs.len());
     let mut prev = GENESIS;
     for (idx, (observed_at, path, reason, tag)) in specs.iter().enumerate() {

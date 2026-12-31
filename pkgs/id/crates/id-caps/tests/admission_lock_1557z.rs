@@ -26,13 +26,19 @@ fn verb_round_trips_and_scope_mapping_are_stable() {
 fn validate_lock_enforces_negation_safety_and_structural_bounds() {
     // Negating subject-presented Scope or indirect Lock is forbidden.
     let neg_scope = LockExpr::Not(Box::new(LockExpr::Scope("chat".to_owned())));
-    assert_eq!(validate_lock(&neg_scope), Err(LockError::NegatedPresentedFact));
+    assert_eq!(
+        validate_lock(&neg_scope),
+        Err(LockError::NegatedPresentedFact)
+    );
 
     let neg_lock = LockExpr::Not(Box::new(LockExpr::Lock(LockRef {
         domain: "room:stage".to_owned(),
         verb: Verb::Speak,
     })));
-    assert_eq!(validate_lock(&neg_lock), Err(LockError::NegatedPresentedFact));
+    assert_eq!(
+        validate_lock(&neg_lock),
+        Err(LockError::NegatedPresentedFact)
+    );
 
     // Negating world-held Tag is allowed.
     let neg_tag = LockExpr::Not(Box::new(LockExpr::Tag("muted".to_owned())));

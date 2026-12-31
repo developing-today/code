@@ -78,8 +78,14 @@ fn headroom_metrics_track_pauses_freshness_refusals_and_snapshot_isolation() {
     assert!(!metrics.has_refusals());
     assert_eq!(metrics.total_events(), 0);
 
-    assert_eq!(budget.accept_recorded(1, 120, &mut metrics), Err(ReceivePause::ByteLimit));
-    assert_eq!(budget.accept_recorded(2, 50, &mut metrics), Err(ReceivePause::ObjectLimit));
+    assert_eq!(
+        budget.accept_recorded(1, 120, &mut metrics),
+        Err(ReceivePause::ByteLimit)
+    );
+    assert_eq!(
+        budget.accept_recorded(2, 50, &mut metrics),
+        Err(ReceivePause::ObjectLimit)
+    );
     assert_eq!(budget.accept_recorded(1, 80, &mut metrics), Ok(()));
 
     metrics.record_receive_pause(&ReceivePause::ObjectLimit);

@@ -29,36 +29,33 @@ fn arb_world_id() -> impl Strategy<Value = String> {
 }
 
 fn arb_world_row(world_id: String) -> impl Strategy<Value = WorldDashboard> {
-    (
-        0u64..500,
-        0u64..500,
-        0u64..500,
-        0u64..100,
-        0u64..100,
+    (0u64..500, 0u64..500, 0u64..500, 0u64..100, 0u64..100).prop_map(
+        move |(joins_issued, joins_revoked, program_runs, draft_programs, published_programs)| {
+            WorldDashboard {
+                world_id: world_id.clone(),
+                journal_bytes: 1024,
+                journal_entries: 10,
+                journal_version: 1,
+                torn_tail: false,
+                joins_issued,
+                joins_revoked,
+                program_runs,
+                active_module: None,
+                draft_programs,
+                published_programs,
+                queue_open: 0,
+                queue_closed: 0,
+                last_activity_ms: None,
+            }
+        },
     )
-        .prop_map(
-            move |(joins_issued, joins_revoked, program_runs, draft_programs, published_programs)| {
-                WorldDashboard {
-                    world_id: world_id.clone(),
-                    journal_bytes: 1024,
-                    journal_entries: 10,
-                    journal_version: 1,
-                    torn_tail: false,
-                    joins_issued,
-                    joins_revoked,
-                    program_runs,
-                    active_module: None,
-                    draft_programs,
-                    published_programs,
-                    queue_open: 0,
-                    queue_closed: 0,
-                    last_activity_ms: None,
-                }
-            },
-        )
 }
 
-fn make_dashboard(author: String, built_at_ms: u64, worlds: Vec<WorldDashboard>) -> AuthorDashboard {
+fn make_dashboard(
+    author: String,
+    built_at_ms: u64,
+    worlds: Vec<WorldDashboard>,
+) -> AuthorDashboard {
     let mut totals = DashboardTotals {
         worlds: u64::try_from(worlds.len()).unwrap_or(u64::MAX),
         ..DashboardTotals::default()

@@ -13,14 +13,16 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_core::graph::navigation::{Bounds, NodeId, NodeKind, Request, history_for_object, threads_for_object};
+use id_core::graph::navigation::{
+    Bounds, NodeId, NodeKind, Request, history_for_object, threads_for_object,
+};
 use id_core::id_shape::{ContentId, HashProfile};
+use id_core::waiting::AuthorKey;
 use id_store::documents::DocumentRef;
 use id_store::note_links::{AppliedLink, NoteLinkOp, project_links};
 use id_store::note_navigation::{
     NoteGraphError, TalkPostRef, project_navigation_subgraph, project_note_subgraph,
 };
-use id_core::waiting::AuthorKey;
 use id_store::notes::{AppliedNote, NoteOp, fold_notes};
 use p2panda_core::Hash;
 use proptest::prelude::*;

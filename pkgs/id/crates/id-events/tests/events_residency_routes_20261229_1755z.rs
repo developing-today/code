@@ -46,7 +46,11 @@ fn make_evidence(resource: &str, plane: Plane, jurisdiction: &str, expires_at: u
 
 fn eu_scope() -> Scope {
     let policy = Policy::new(["fleet-ca".to_owned()])
-        .allow(Plane::Storage, &["eu"], &["eu-primary", "eu-replica", "us-replica"])
+        .allow(
+            Plane::Storage,
+            &["eu"],
+            &["eu-primary", "eu-replica", "us-replica"],
+        )
         .allow(Plane::Transport, &["eu"], &["relay-eu-1", "relay-eu-2"])
         .allow(Plane::Metadata, &["eu"], &["otel-eu", "logs-eu"])
         .trust_evidence_source(Plane::Storage, "fleet-inventory")
@@ -147,7 +151,11 @@ fn federation_gate_enforces_partition_consent_disclosure_and_verifier_status() {
         in_partition.admit_replication(&BTreeSet::new(), NOW),
         RouteDecision::Deny(RouteDeny::EmptyProjection)
     );
-    assert!(in_partition.admit_replication(&sample_projection(), NOW).is_allow());
+    assert!(
+        in_partition
+            .admit_replication(&sample_projection(), NOW)
+            .is_allow()
+    );
 
     // Cross-boundary requires both participant_consent and disclosed, naming the destination.
     let mut cross = FederationGate {
@@ -179,7 +187,11 @@ fn federation_gate_enforces_partition_consent_disclosure_and_verifier_status() {
         participant_consent: true,
         disclosed: true,
     });
-    assert!(cross.admit_replication(&sample_projection(), NOW).is_allow());
+    assert!(
+        cross
+            .admit_replication(&sample_projection(), NOW)
+            .is_allow()
+    );
 
     // Revoked evidence still denies even with complete cross-boundary consent.
     cross.verifier = Arc::new(StaticVerifier {
@@ -209,7 +221,10 @@ fn relay_gate_skips_unapproved_or_expired_candidates_and_gates_direct_mode() {
         requirement: TransportRequirement::RelayOrDirect,
         verifier: Arc::clone(&verifier) as Arc<dyn EvidenceVerifier + Send + Sync>,
     };
-    assert_eq!(empty_gate.select_relay(NOW), Err(RouteDeny::NoRelayAvailable));
+    assert_eq!(
+        empty_gate.select_relay(NOW),
+        Err(RouteDeny::NoRelayAvailable)
+    );
 
     // Unscoped picks the first candidate in preference order.
     let unscoped_gate = RelayGate {

@@ -8,9 +8,8 @@ use id_worlds::shell_listing::{
     CONFORMANCE_REPORT_EVIDENCE, Compatibility, EvidenceBasis, EvidenceStanding, Freshness,
     InspectContext, ListingArtifact, ListingContractPin, ListingError, ListingEvidence,
     ListingSource, ListingStatement, PublisherStanding, RegistryObservation, SHELL_LISTING_PROFILE,
-    SHELL_LISTING_PROFILE_VERSION, ShellListing, ShellVerification, blake3_digest,
-    contract_digest, inspect, publish_listing, publish_verification, read_listing,
-    read_verification,
+    SHELL_LISTING_PROFILE_VERSION, ShellListing, ShellVerification, blake3_digest, contract_digest,
+    inspect, publish_listing, publish_verification, read_listing, read_verification,
 };
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
@@ -62,7 +61,11 @@ fn valid_listing_for_embedded(
     })
 }
 
-fn matching_report_bytes(listing: &ShellListing, passed: bool, target: &str) -> Result<Vec<u8>, TestCaseError> {
+fn matching_report_bytes(
+    listing: &ShellListing,
+    passed: bool,
+    target: &str,
+) -> Result<Vec<u8>, TestCaseError> {
     let digest_hex = listing
         .contract
         .digest

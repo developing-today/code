@@ -70,13 +70,11 @@ fn composed_pair_is_order_invariant_and_reports_canonical_hex_tags() -> TestResu
     let doc_a = doc(&["time.now", "random.u64"], &["time.now"]);
     let doc_b = doc(&["random.u64"], &["time.now", "random.u64"]);
 
-    let Some(composed_a) =
-        compose_capability_declarations(&doc_a, PurityLevel::UnscopedImpure)?
+    let Some(composed_a) = compose_capability_declarations(&doc_a, PurityLevel::UnscopedImpure)?
     else {
         return Err("expected Some(RocCapabilityDeclarations) for non-empty profile".into());
     };
-    let Some(composed_b) =
-        compose_capability_declarations(&doc_b, PurityLevel::UnscopedImpure)?
+    let Some(composed_b) = compose_capability_declarations(&doc_b, PurityLevel::UnscopedImpure)?
     else {
         return Err("expected Some(RocCapabilityDeclarations) for reordered profile".into());
     };

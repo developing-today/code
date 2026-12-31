@@ -182,7 +182,7 @@ On 2026-12-24 the dashboard had **35 page routes**. The manifest in `pages.ts` s
 
 ## `/alerts` — Alerts
 
-- **What it is:** The alert throat (#3676): sentinel incidents, Web Push delivery with one escalation, ack and close, and the Turso ledger behind them. Manifest group System, `nav: primary`.
+- **What it is:** The alert throat (#3676): sentinel incidents, Web Push delivery with one escalation, ack and close, and the Cloudflare D1 ledger behind them (`fleet-platform` via `d1-gateway`, formerly Turso). Manifest group System, `nav: primary`.
 - **Inputs:** Machine twin: `/api/alerts.json`. Incidents carry the lifecycle `open`, `acked`, `closed` (`src/alerts.ts`); ack and close happen on this page. The preferences sub-route is `/alerts/preferences` (below).
 - **Behaviour:** External producers enter through `POST /api/alerts`; the engine in `src/alerts.ts` decides delivery per subscription.
 - **Failure shapes:** None recorded in the survey.
@@ -225,7 +225,7 @@ On 2026-12-24 the dashboard had **35 page routes**. The manifest in `pages.ts` s
 ## `/quota/service/&lt;id&gt;` — One service
 
 - **What it is:** One SaaS or quota service's detail page. Parent: `/quota`. Recorded in `SUBROUTE_PARENTS`.
-- **Inputs:** Twin: `/api/quota/service.json`, read in `server.ts` in a `?service=` style. UNVERIFIED: the exact query contract beyond the route existing.
+- **Inputs:** Twin: `/api/quota/service.json?id=&lt;serviceId&gt;` (`server.ts:1563`), returning `{service, history, paces}` on match or HTTP 404 with `{error: "unknown service", id}` when missing or unknown.
 - **Behaviour:** The per-service cut of the usage and billing page.
 - **Failure shapes:** None recorded in the survey.
 

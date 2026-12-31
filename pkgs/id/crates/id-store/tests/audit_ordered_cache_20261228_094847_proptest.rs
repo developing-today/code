@@ -135,12 +135,7 @@ impl ReferenceModel {
         if key.is_empty() || key.len() > MAX_KEY_BYTES {
             return Err(());
         }
-        if !explicit
-            && self
-                .entries
-                .get(key)
-                .is_some_and(|entry| entry.kept)
-        {
+        if !explicit && self.entries.get(key).is_some_and(|entry| entry.kept) {
             return Err(());
         }
         self.entries.remove(key);
@@ -170,8 +165,7 @@ fn arb_op() -> impl Strategy<Value = Op> {
         (0_usize..6, prop::collection::vec(any::<u8>(), 0..=20))
             .prop_map(|(key_idx, value)| Op::Put { key_idx, value }),
         (0_usize..6).prop_map(|key_idx| Op::Get { key_idx }),
-        prop::collection::vec(0_usize..7, 0..=3)
-            .prop_map(|key_indices| Op::Keep { key_indices }),
+        prop::collection::vec(0_usize..7, 0..=3).prop_map(|key_indices| Op::Keep { key_indices }),
         (0_usize..6, any::<bool>())
             .prop_map(|(key_idx, explicit)| Op::Remove { key_idx, explicit }),
         (16_u64..=96).prop_map(|new_budget| Op::Reopen { new_budget }),

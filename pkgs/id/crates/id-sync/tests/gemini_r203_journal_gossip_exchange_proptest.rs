@@ -34,13 +34,13 @@ fn fence_record(journal: [u8; 32], seq: u64) -> GossipRecord {
 }
 
 fn arb_summary() -> impl Strategy<Value = JournalSummary> {
-    (any::<[u8; 32]>(), any::<u64>(), any::<[u8; 32]>()).prop_map(
-        |(journal, count, digest)| JournalSummary {
+    (any::<[u8; 32]>(), any::<u64>(), any::<[u8; 32]>()).prop_map(|(journal, count, digest)| {
+        JournalSummary {
             journal,
             count,
             digest,
-        },
-    )
+        }
+    })
 }
 
 fn arb_message() -> impl Strategy<Value = GossipMessage> {

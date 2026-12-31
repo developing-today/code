@@ -16,12 +16,12 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use id_core::waiting::AuthorKey;
+use id_store::documents::DocumentRef;
 use id_store::note_checkpoints::{
     CheckpointError, GroupRoles, NoteAccess, NoteCheckpoints, NoteGrant, NotePolicyRecord,
     NotePrincipal, NoteRole,
 };
-use id_core::waiting::AuthorKey;
-use id_store::documents::DocumentRef;
 use p2panda_core::Hash;
 use proptest::prelude::*;
 

@@ -61,10 +61,13 @@ fn purity_level_strategy() -> impl Strategy<Value = PurityLevel> {
 fn leaf_lock_expr() -> impl Strategy<Value = LockExpr> {
     prop_oneof![
         any::<bool>().prop_map(LockExpr::Const),
-        prop_oneof![Just("mod".to_owned()), Just("guest".to_owned()), Just("vip".to_owned())]
-            .prop_map(LockExpr::Role),
-        prop_oneof![Just("muted".to_owned()), Just("verified".to_owned())]
-            .prop_map(LockExpr::Tag),
+        prop_oneof![
+            Just("mod".to_owned()),
+            Just("guest".to_owned()),
+            Just("vip".to_owned())
+        ]
+        .prop_map(LockExpr::Role),
+        prop_oneof![Just("muted".to_owned()), Just("verified".to_owned())].prop_map(LockExpr::Tag),
     ]
 }
 

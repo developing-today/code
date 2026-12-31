@@ -314,9 +314,21 @@ fn transport_error_display_and_enum_snake_case_wire_names() -> Result<(), serde_
     }
 
     assert_eq!(serde_json::to_string(&JoinAccess::Full)?, "\"full\"");
-    assert_eq!(serde_json::to_string(&JoinAccess::ReadOnly)?, "\"read_only\"");
-    assert_eq!(serde_json::to_string(&ExternalChatNetwork::Zulip)?, "\"zulip\"");
-    assert_eq!(serde_json::to_string(&ExternalChatNetwork::Slack)?, "\"slack\"");
-    assert_eq!(serde_json::to_string(&ExternalChatNetwork::Discord)?, "\"discord\"");
+    assert_eq!(
+        serde_json::to_string(&JoinAccess::ReadOnly)?,
+        "\"read_only\""
+    );
+    assert_eq!(
+        serde_json::to_string(&ExternalChatNetwork::Zulip)?,
+        "\"zulip\""
+    );
+    assert_eq!(
+        serde_json::to_string(&ExternalChatNetwork::Slack)?,
+        "\"slack\""
+    );
+    assert_eq!(
+        serde_json::to_string(&ExternalChatNetwork::Discord)?,
+        "\"discord\""
+    );
     Ok(())
 }

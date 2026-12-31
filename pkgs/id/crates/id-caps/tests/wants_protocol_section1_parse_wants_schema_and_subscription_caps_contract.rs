@@ -48,7 +48,9 @@ fn section1_version_validation_and_unknown_key_tolerance() {
     assert!(parse_wants("[]").is_err());
     assert!(parse_wants("null").is_err());
     assert!(parse_wants(r#"{"v":1,"v":1}"#).is_err());
-    assert!(parse_wants(r#"{"requests":[{"id":"r0","cap":"time.now","args":{"a":1,"a":2}}]}"#).is_err());
+    assert!(
+        parse_wants(r#"{"requests":[{"id":"r0","cap":"time.now","args":{"a":1,"a":2}}]}"#).is_err()
+    );
 }
 
 #[test]
@@ -78,14 +80,23 @@ fn section1_subscription_parse_canonicalization_and_deduplication() {
 
     let loc_default = Subscription::parse("loc.watch");
     let loc_canonical = Subscription::parse("loc.watch:+05000");
-    assert_eq!(loc_default, Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS));
-    assert_eq!(loc_canonical, Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS));
+    assert_eq!(
+        loc_default,
+        Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS)
+    );
+    assert_eq!(
+        loc_canonical,
+        Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS)
+    );
     assert_eq!(loc_default.cap(), "loc.watch");
     assert_eq!(loc_default.spec(), "loc.watch:5000");
 
     // Sub-floor or non-numeric loc.watch parses as Unknown rather than failing parse_wants.
     let sub_floor = Subscription::parse("loc.watch:4999");
-    assert_eq!(sub_floor, Subscription::Unknown("loc.watch:4999".to_owned()));
+    assert_eq!(
+        sub_floor,
+        Subscription::Unknown("loc.watch:4999".to_owned())
+    );
     assert_eq!(sub_floor.cap(), "loc.watch:4999");
 
     let doc = parse_wants(
@@ -96,7 +107,11 @@ fn section1_subscription_parse_canonicalization_and_deduplication() {
         assert_eq!(wants.subscribe.len(), 3);
         assert!(wants.subscribe.contains(&Subscription::Tick(500)));
         assert!(wants.subscribe.contains(&Subscription::LocWatch(5_000)));
-        assert!(wants.subscribe.contains(&Subscription::Unknown("loc.watch:4999".to_owned())));
+        assert!(
+            wants
+                .subscribe
+                .contains(&Subscription::Unknown("loc.watch:4999".to_owned()))
+        );
     }
 }
 
@@ -151,9 +166,19 @@ fn section1_requests_order_id_constraints_and_args_type_rules() {
     }
 
     // Duplicate request ids and control characters in request id are rejected.
-    assert!(parse_wants(r#"{"requests":[{"id":"dup","cap":"time.now"},{"id":"dup","cap":"time.now"}]}"#).is_err());
-    assert!(parse_wants(r#"{"requests":[{"id":"bad
-id","cap":"time.now"}]}"#).is_err());
+    assert!(
+        parse_wants(
+            r#"{"requests":[{"id":"dup","cap":"time.now"},{"id":"dup","cap":"time.now"}]}"#
+        )
+        .is_err()
+    );
+    assert!(
+        parse_wants(
+            r#"{"requests":[{"id":"bad
+id","cap":"time.now"}]}"#
+        )
+        .is_err()
+    );
     assert!(parse_wants(r#"{"requests":[{"id":"","cap":"time.now"}]}"#).is_err());
 
     // Non-object / non-null args are rejected.
