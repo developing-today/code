@@ -158,11 +158,9 @@ proptest! {
         let dir = world_snapshot_dir(root, &world)
             .map_err(|err| TestCaseError::fail(format!("valid world_snapshot_dir failed: {err:#}")))?;
         prop_assert_eq!(&dir, &root.join(&world));
-        prop_assert!(
-            list_sets(root, &world)
-                .map_err(|err| TestCaseError::fail(format!("missing dir list_sets failed: {err:#}")))?
-                .is_empty()
-        );
+        let missing_dir_sets = list_sets(root, &world)
+            .map_err(|err| TestCaseError::fail(format!("missing dir list_sets failed: {err:#}")))?;
+        prop_assert!(missing_dir_sets.is_empty());
 
         std::fs::create_dir_all(&dir)
             .map_err(|err| TestCaseError::fail(format!("create_dir_all failed: {err}")))?;
@@ -203,11 +201,9 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("remove_sets first pass failed: {err:#}")))?;
         remove_sets(&listed)
             .map_err(|err| TestCaseError::fail(format!("remove_sets second pass failed: {err:#}")))?;
-        prop_assert!(
-            list_sets(root, &world)
-                .map_err(|err| TestCaseError::fail(format!("post-remove list_sets failed: {err:#}")))?
-                .is_empty()
-        );
+        let post_remove_sets = list_sets(root, &world)
+            .map_err(|err| TestCaseError::fail(format!("post-remove list_sets failed: {err:#}")))?;
+        prop_assert!(post_remove_sets.is_empty());
         prop_assert!(usage(root, &world).is_empty());
     }
 
