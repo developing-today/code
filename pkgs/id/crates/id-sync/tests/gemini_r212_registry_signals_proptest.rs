@@ -231,10 +231,11 @@ proptest! {
         let hist_prefix = sl_prefix.history(&world_id);
         prop_assert_eq!(hist_prefix.len(), 1);
         prop_assert!(!hist_prefix[0].relisted());
-        prop_assert!(matches!(
+        let prefix_delisted = matches!(
             hist_prefix[0].current(),
             Some(HistoryState::Delisted { reason: r, .. }) if r == &reason
-        ));
+        );
+        prop_assert!(prefix_delisted);
 
         // After relist (even when snapshots arrive out of order): relisted == true.
         let full = [snap3, snap1, snap2];
@@ -244,10 +245,11 @@ proptest! {
         prop_assert_eq!(hist_full.len(), 1);
         prop_assert_eq!(hist_full[0].events.len(), 3);
         prop_assert!(hist_full[0].relisted());
-        prop_assert!(matches!(
+        let full_listed = matches!(
             hist_full[0].current(),
             Some(HistoryState::Listed { announcement_seq, .. }) if *announcement_seq == seq2
-        ));
+        );
+        prop_assert!(full_listed);
     }
 
     #[test]

@@ -72,7 +72,7 @@ fn gate_forwards_authorized_envelope_and_appends_verified_hop() -> Result<(), Bo
     let relay_key = signing_key(2);
 
     let mut frontier = AllowlistFrontier::new();
-    frontier.allow("ops-group", origin_hex(&origin_key));
+    frontier.allow("ops-group", &origin_hex(&origin_key));
 
     let mut gate = RelayGate::new(&relay_key, frontier);
     assert_eq!(gate.max_hops(), DEFAULT_MAX_HOPS);
@@ -123,7 +123,7 @@ fn gate_refuses_unauthorized_origin_without_consuming_dedupe_slot() -> Result<()
     assert_eq!(gate.forwarded(), 0);
     assert_eq!(gate.dedupe_len(), 0);
 
-    gate.frontier_mut().allow("restricted", origin_id);
+    gate.frontier_mut().allow("restricted", &origin_id);
     let allowed = gate.decide(&msg, 1_735_653_811);
     assert!(allowed.is_forward());
     assert_eq!(gate.forwarded(), 1);
@@ -138,7 +138,7 @@ fn gate_refuses_duplicate_message_and_re_admits_after_fifo_eviction() -> Result<
     let relay_key = signing_key(21);
 
     let mut frontier = AllowlistFrontier::new();
-    frontier.allow("cache-group", origin_hex(&origin_key));
+    frontier.allow("cache-group", &origin_hex(&origin_key));
 
     let mut gate = RelayGate::with_dedupe_capacity(&relay_key, frontier, 2);
     assert_eq!(gate.dedupe_capacity(), 2);
@@ -180,11 +180,11 @@ fn gate_refuses_hop_loop_and_hop_cap_reached() -> Result<(), Box<dyn Error>> {
     let relay_b = signing_key(32);
 
     let mut frontier_a = AllowlistFrontier::new();
-    frontier_a.allow("mesh", origin_hex(&origin_key));
+    frontier_a.allow("mesh", &origin_hex(&origin_key));
     let mut gate_a = RelayGate::new(&relay_a, frontier_a);
 
     let mut frontier_b = AllowlistFrontier::new();
-    frontier_b.allow("mesh", origin_hex(&origin_key));
+    frontier_b.allow("mesh", &origin_hex(&origin_key));
     let mut gate_b = RelayGate::with_max_hops(&relay_b, frontier_b, 1);
 
     let initial = make_relayed(&origin_key, "mesh", 1, b"hop-test")?;
@@ -220,7 +220,7 @@ fn gate_refuses_tampered_envelope_and_broken_hop_chain() -> Result<(), Box<dyn E
     let other_relay = signing_key(42);
 
     let mut frontier = AllowlistFrontier::new();
-    frontier.allow("integrity", origin_hex(&origin_key));
+    frontier.allow("integrity", &origin_hex(&origin_key));
     let mut gate = RelayGate::new(&relay_key, frontier);
 
     let mut tampered = make_relayed(&origin_key, "integrity", 1, b"original")?;
@@ -254,7 +254,7 @@ fn gate_debug_redacts_secret_and_frontier_mut_revokes_live() -> Result<(), Box<d
     let origin_id = origin_hex(&origin_key);
 
     let mut frontier = AllowlistFrontier::new();
-    frontier.allow("live", origin_id.clone());
+    frontier.allow("live", &origin_id);
 
     let mut gate = RelayGate::new(&relay_key, frontier).with_dedupe_limit(16);
     assert_eq!(gate.dedupe_capacity(), 16);

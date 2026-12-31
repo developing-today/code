@@ -254,6 +254,7 @@ proptest! {
         prop_assert!(cloned.is_authorized(&pkey_id(&bob), &group_str));
         prop_assert!(!cloned.is_authorized(&pkey_id(&carol), &group_str));
         prop_assert_eq!(cloned.roster_len(&group_str), Some(2));
-        prop_assert!(!format!("{frontier:?}").is_empty());
+        let frontier_debug = format!("{:?}", frontier);
+        prop_assert!(!frontier_debug.is_empty());
     }
 }

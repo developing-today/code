@@ -149,23 +149,25 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("{err:?}")))?;
         let wrong_dom_env = make_envelope(&wrong_domain, &tenant, peer_pub, &garbage)?;
         let dom_res = admission.admit(&mut store, op_domain, &wrong_dom_env, &ctx, now_ms);
-        prop_assert!(matches!(
+        let dom_malformed = matches!(
             dom_res,
             Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
                 EnvelopeError::Field { field: "domain", .. }
             )))
-        ));
+        );
+        prop_assert!(dom_malformed);
 
         let op_payload = OperationId::new(hex_encode(&op_bytes))
             .map_err(|err| TestCaseError::fail(format!("{err:?}")))?;
         let bad_payload_env = make_envelope(SYNC_DOMAIN, &tenant, peer_pub, &garbage)?;
         let pay_res = admission.admit(&mut store, op_payload, &bad_payload_env, &ctx, now_ms);
-        prop_assert!(matches!(
+        let pay_malformed = matches!(
             pay_res,
             Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
                 EnvelopeError::Field { field: "payload", .. }
             )))
-        ));
+        );
+        prop_assert!(pay_malformed);
     }
 
     #[test]
