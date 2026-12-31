@@ -8,11 +8,13 @@ use proptest::prelude::*;
 
 fn ident_strategy() -> impl Strategy<Value = String> {
     proptest::string::string_regex("[a-z][a-z0-9_-]{1,14}")
+        .map(|s| s.boxed())
         .unwrap_or_else(|_| Just("w1".to_owned()).boxed())
 }
 
 fn token_strategy() -> impl Strategy<Value = String> {
     proptest::string::string_regex("[a-zA-Z0-9_-]{8,24}")
+        .map(|s| s.boxed())
         .unwrap_or_else(|_| Just("resume-tok-1".to_owned()).boxed())
 }
 

@@ -176,7 +176,7 @@ proptest! {
         prop_assert_eq!(world.journal_version, MAX_JOURNAL_VERSION);
         prop_assert_eq!(world.torn_tail, with_torn_tail);
         prop_assert_eq!(world.installs, expected_installs);
-        prop_assert_eq!(world.active_module, expected_active);
+        prop_assert_eq!(&world.active_module, &expected_active);
         prop_assert_eq!(world.last_activity_ms, expected_activity);
     }
 
@@ -348,8 +348,8 @@ proptest! {
         prop_assert!(AuthorIndex::from_json(&tampered_json).is_none());
 
         let current = BTreeMap::from([("w1".to_owned(), 64_u64)]);
-        let res = fresh_or_rebuild(Some(&tampered_json), &author, &current, || {
-            Ok::<AuthorIndex, IndexError>(index.clone())
+        let res = fresh_or_rebuild(Some(&tampered_json), &author, &current, move || {
+            Ok::<AuthorIndex, IndexError>(index)
         });
         prop_assert!(matches!(res, Ok((_, IndexStatus::Rebuilt(RebuildReason::Unreadable)))));
 
@@ -388,19 +388,24 @@ proptest! {
                 // Wrong world in header
                 let wrong = header_line("other-world", MAX_JOURNAL_VERSION);
                 let res = builder.add_world("bad-world", wrong.as_bytes(), &records);
-                prop_assert!(matches!(res, Err(IndexError::WrongWorld { .. })));
+                let is_wrong_world = matches!(res, Err(IndexError::WrongWorld { .. }));
+                prop_assert!(is_wrong_world);
             }
             2 => {
                 // Unsupported journal version
                 let future = header_line("bad-world", MAX_JOURNAL_VERSION.saturating_add(1));
                 let res = builder.add_world("bad-world", future.as_bytes(), &records);
-                prop_assert!(matches!(res, Err(IndexError::UnsupportedJournalVersion { .. })));
+                let is_unsupported =
+                    matches!(res, Err(IndexError::UnsupportedJournalVersion { .. }));
+                prop_assert!(is_unsupported);
             }
             _ => {
                 // Malformed JSON line
                 let malformed = format!("{}not-valid-json\n", header_line("bad-world", MAX_JOURNAL_VERSION));
                 let res = builder.add_world("bad-world", malformed.as_bytes(), &records);
-                prop_assert!(matches!(res, Err(IndexError::Malformed { line: 2, .. })));
+                let is_malformed_line_2 =
+                    matches!(res, Err(IndexError::Malformed { line: 2, .. }));
+                prop_assert!(is_malformed_line_2);
             }
         }
 
@@ -415,8 +420,7 @@ proptest! {
 fn boundary_journal_version_zero_empty_and_revoked_activity_edge_cases() {
     let author = test_author_hex();
     let Ok(mut builder) = AuthorIndexBuilder::new(&author, 10) else {
-        assert_eq!("valid builder", "failed");
-        return;
+        unreachable!("valid 64-char hex author must construct builder");
     };
     let records = Records::new();
 
@@ -446,8 +450,7 @@ fn boundary_journal_version_zero_empty_and_revoked_activity_edge_cases() {
     );
     let index = builder.finish();
     let Some(rev_world) = index.world("rev-world") else {
-        assert_eq!("rev-world present", "missing");
-        return;
+        unreachable!("rev-world must be present in the finished index");
     };
     assert_eq!(rev_world.last_activity_ms, Some(12_345));
     assert_eq!(rev_world.journal_entries, 2);
@@ -510,8 +513,7 @@ fn boundary_recent_activity_u64_max_and_none_ordering_and_fresh_or_rebuild_error
 
     // Fresh index must not invoke rebuild closure.
     let Ok(json) = index.to_json() else {
-        assert_eq!("to_json ok", "err");
-        return;
+        unreachable!("AuthorIndex::to_json must succeed");
     };
     let current = BTreeMap::from([
         ("w-none".to_owned(), 10_u64),

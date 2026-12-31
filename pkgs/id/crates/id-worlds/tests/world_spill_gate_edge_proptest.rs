@@ -19,6 +19,7 @@ impl EvidenceVerifier for AlwaysValidVerifier {
 
 fn host_strategy() -> impl Strategy<Value = String> {
     proptest::string::string_regex("[a-z][a-z0-9_-]{1,16}")
+        .map(|s| s.boxed())
         .unwrap_or_else(|_| Just("spill-host".to_owned()).boxed())
 }
 
