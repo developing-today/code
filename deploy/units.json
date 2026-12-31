@@ -1,6 +1,6 @@
 {
   "schema": "deploy-units/v1",
-  "map_version": 2,
+  "map_version": 3,
   "defaults": {
     "unmapped_policy": "conservative",
     "unmapped_scope": "all",
@@ -1012,7 +1012,7 @@
       "id": "fleet-hosted",
       "kind": "worker",
       "owner": "fleet",
-      "paths": ["pkgs/fleet/hosted-worker/**"],
+      "paths": ["pkgs/fleet/hosted-worker/**", "infra/supabase/host-telemetry-schema.sql"],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
@@ -1470,6 +1470,7 @@
       "lockfiles": ["pkgs/id/Cargo.lock"],
       "tooling": [
         ".github/workflows/id-shell-release.yml",
+        ".github/workflows/id-nav-auto-release.yml",
         ".github/scripts/id-shell-release.sh",
         ".github/scripts/id-runtime-artifact.py"
       ],
@@ -1508,7 +1509,11 @@
         "issue": 28192,
         "exclusion_reason": null
       },
-      "workflows": [".github/workflows/id-shell-release.yml", ".github/workflows/id-android-tap-demo.yml"],
+      "workflows": [
+        ".github/workflows/id-shell-release.yml",
+        ".github/workflows/id-android-tap-demo.yml",
+        ".github/workflows/id-nav-auto-release.yml"
+      ],
       "services_nix_target": null,
       "live_resources": []
     },
@@ -1529,7 +1534,10 @@
         "infra/cargo-target-broker/**",
         "infra/queue-backup/**",
         "infra/fleet-paperwork/**",
-        "infra/tigerbeetle/**"
+        "infra/tigerbeetle/**",
+        "infra/opencode-drive-history/**",
+        "infra/opencode-drive-recovery/**",
+        "infra/restic-drive-archive/**"
       ],
       "excludes": ["infra/github-backup/worker/**", "infra/github-backup/rehost/worker/**"],
       "keep_ignored": [],
@@ -3149,7 +3157,7 @@
       "depends_on": [],
       "uses_shared": ["nix.flake"],
       "lockfiles": [],
-      "tooling": [],
+      "tooling": [".github/workflows/pm-search-door-deploy.yml"],
       "iac_inputs": [],
       "build": {
         "tool": "nix",
@@ -3185,7 +3193,7 @@
         "issue": null,
         "exclusion_reason": null
       },
-      "workflows": [],
+      "workflows": [".github/workflows/pm-search-door-deploy.yml"],
       "services_nix_target": null,
       "live_resources": []
     },

@@ -117,6 +117,38 @@ unobserved until a verify run gets past the id-grants baseline; test oracles
 were re-checked by reading production (apply_replica :300-377, register_asset
 :413-445, should_interpolate_step :451-453) but not executed locally per lane rules.
 
+## Round 34 fix-forward lane B — set fix12b34-id-store-2 (PR #36011)
+
+Verify-1 run 53031155844: `TEST_RC_id-store_sidecar_migration_offline_replay_tests=101`
+(compile, 4× E0609), `CLIPPY_RC_id-store=101` on the id-grants baseline
+(#35382: `redundant_feature_names`, `missing_const_for_fn` persist.rs:57,63,
+`nonminimal_bool` lib.rs:540,623) before clippy reached the id-store test
+target — no own-path clippy diagnostic in the log; own path audited by hand.
+
+Root cause (test-side only, in
+`pkgs/id/crates/id-store/tests/sidecar_migration_offline_replay_tests.rs`):
+the test used field names that do not exist in production.
+
+- `previous_snapshot_id` (lines 256, 316, 325) → `parent_snapshot_id`:
+  `SidecarBodyV1.parent_snapshot_id: Option<SnapshotId>` at
+  `pkgs/id/crates/id-store/src/sidecar_snapshot.rs:434` ("absent at genesis",
+  :433), set to `None` at genesis and `Some(head.snapshot_id)` on advance by
+  `migrate` at `pkgs/id/crates/id-store/src/sidecar_migration.rs:519-531`
+  (genesis, `None` at :524) and `:498-510` (successor, `Some(head.snapshot_id)` at :503) — exactly the asserted oracles.
+- `bad_payload.payload` (line 402) → `bad_payload.raw_payload_bytes`:
+  `SidecarEnvelopeV1` fields are `body` / `raw_payload_bytes` / `signature`
+  at `sidecar_snapshot.rs:611-618`; `verify` checks the payload digest over
+  `raw_payload_bytes` at `sidecar_snapshot.rs:741` and the signature at
+  `:743-750`, and `migrate` verifies the current snapshot before any
+  AlreadyMigrated/Advanced decision (`sidecar_migration.rs:478`), so both
+  tamper cases must error. Also strengthened the payload tamper: the
+  `if let Some(first)` silently no-opped on an empty payload; it now errors
+  the test if the genesis payload is empty, so the tamper always happens.
+
+No production changes, no assertion weakened. No local cargo run per lane
+rules (CI-first); re-verify via dispatch. Residual risk: runtime oracles
+were never exercised (compile failed first) and own-path clippy was not
+reached in verify-1, so both are proven only by the next verify run.
 ## Round 34 fix-forward lane B — set fix12b34-id-sync-2 (PR #36010)
 
 Verify-1 run 53031098316: both stems `TEST_RC=101` (compile errors, tests never
