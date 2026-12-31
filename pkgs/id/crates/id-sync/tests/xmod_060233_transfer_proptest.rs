@@ -132,7 +132,7 @@ proptest! {
             replaced,
         };
 
-        prop_assert_eq!(receipt.clone(), receipt);
+        prop_assert_eq!(&receipt.clone(), &receipt);
         let receipt_debug = format!("{receipt:?}");
         prop_assert!(receipt_debug.contains("TransferReceipt"));
 
