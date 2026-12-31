@@ -1,0 +1,140 @@
+# Weekly GitHub Actions SHA lockfile updater.
+#
+# Keeps .github/actions-lock.json and SHA-pinned third-party `uses:` references
+# in .github/workflows/*.{yml,yaml} and .github/actions/*/action.{yml,yaml}
+# current with each action's latest release commit SHA.
+#
+# Schedule registry: doc/fleet-schedule-registry.md Surface 4 (#4988).
+
+name: actions-lock-update
+
+on:
+  schedule:
+    # Weekly on Monday at 05:41 UTC (after cargo-fresh-resolution at 05:23 UTC).
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: actions-lock-update
+  cancel-in-progress: true
+
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  GH_REPO: ${{ github.repository }}
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+jobs:
+  update:
+    name: Update GitHub Actions SHA lockfile
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Update lockfile and workflow pins
+        id: update
+        run: |
+          set -euo pipefail
+          python3 -I .github/scripts/actions-lock.py --update
+          if git diff --quiet -- .github/actions-lock.json .github/workflows .github/actions; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run actions-lock unit tests
+        run: python3 -m unittest discover -s .github/scripts -p 'test_actions_lock.py' -v
+
+      - name: Verify lockfile consistency
+        run: python3 -I .github/scripts/actions-lock.py --check
+
+      - name: Validate workflows and actions
+        if: steps.update.outputs.changed == 'true'
+        run: bash .github/scripts/check-workflows.sh
+
+      - name: Open or update pull request and enable auto-merge
+        if: steps.update.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          pr_title="chore(ci): update GitHub Actions SHA lockfile"
+          pr_body="${RUNNER_TEMP}/actions-lock-pr.md"
+          {
+            echo "Automated weekly update from \`actions-lock-update.yml\`."
+            echo
+            echo "- Verified with \`test_actions_lock.py\`, \`actions-lock.py --check\`, and \`check-workflows.sh\`."
+            echo "- Run: ${RUN_URL}"
+            echo
+            echo "Changed files:"
+            git diff --name-only -- .github/actions-lock.json .github/workflows .github/actions | sed 's/^/- \`/; s/$/\`/'
+          } > "${pr_body}"
+
+          existing_number=$(gh pr list --state open --json number,headRefName \
+            --jq '[.[] | select(.headRefName | startswith("automation/actions-lock-update-"))] | .[0].number // empty')
+          pr_number=""
+          if [ -n "${existing_number}" ]; then
+            existing_branch=$(gh pr view "${existing_number}" --json headRefName --jq .headRefName)
+            git diff -- .github/actions-lock.json .github/workflows .github/actions > "${RUNNER_TEMP}/actions-lock.patch"
+            if git fetch origin "${existing_branch}" \
+              && git checkout -f -B "${existing_branch}" "origin/${existing_branch}" \
+              && git apply --check "${RUNNER_TEMP}/actions-lock.patch" \
+              && git apply "${RUNNER_TEMP}/actions-lock.patch" \
+              && git add -- .github/actions-lock.json .github/workflows .github/actions \
+              && git commit -m "${pr_title}" \
+              && git push origin "${existing_branch}" \
+              && gh pr edit "${existing_number}" --title "${pr_title}" --body-file "${pr_body}"; then
+              echo "Updated open automation PR #${existing_number} in place on ${existing_branch}."
+              pr_number="${existing_number}"
+            else
+              echo "::warning::In-place update of PR #${existing_number} failed; closing it before opening a replacement."
+              gh pr comment "${existing_number}" --body "Superseded by a replacement update PR from \`actions-lock-update\` (${RUN_URL})."
+              gh pr close "${existing_number}"
+              git checkout -f main
+              git apply "${RUNNER_TEMP}/actions-lock.patch"
+            fi
+          fi
+
+          if [ -z "${pr_number}" ]; then
+            branch="automation/actions-lock-update-$(date -u +%Y%m%d)-${GITHUB_RUN_ID}"
+            git checkout -b "${branch}"
+            git add -- .github/actions-lock.json .github/workflows .github/actions
+            git commit -m "${pr_title}"
+            git push origin "${branch}"
+            pr_url=$(gh pr create --base main --head "${branch}" \
+              --title "${pr_title}" \
+              --body-file "${pr_body}")
+            pr_number="${pr_url##*/}"
+            echo "Opened PR #${pr_number}: ${pr_url}"
+          fi
+
+          if merge_out=$(gh pr merge "${pr_number}" --merge 2>&1); then
+            echo "PR #${pr_number} merged directly."
+          elif auto_out=$(gh pr merge "${pr_number}" --auto --merge 2>&1); then
+            echo "Direct merge refused; auto-merge enabled for PR #${pr_number}."
+          else
+            echo "${merge_out}"
+            echo "${auto_out}"
+            if echo "${merge_out}${auto_out}" | grep -qiE "not authorized|not allowed|protected|permission"; then
+              gh pr comment "${pr_number}" --body "Validated by \`actions-lock-update\` (${RUN_URL}), but the workflow token cannot merge or enable auto-merge on protected \`main\`. Ready for a privileged merge."
+              echo "::warning::PR #${pr_number} is validated and left open for a privileged merge."
+            else
+              exit 1
+            fi
+          fi

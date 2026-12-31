@@ -138,8 +138,13 @@ warning on a receipt or affects later resets.
 ## Release only through GitHub Actions
 
 Use [ID private mail intake](../../../.github/workflows/id-mail-intake.yml)
-on an exact commit. Every write requires the current main SHA immediately
-before execution. A read-only plan stays pinned to the main revision
+on an exact commit. Writes require the current main SHA immediately
+before execution. Only **provision-empty** can continue if main advances
+during the build, and only across a verified descendant with a complete
+comparison limited to [unrelated documentation and cartridge files](install-revision.mjs).
+A change to any other path, a rename, an incomplete comparison, or
+another merge during comparison stops the job before provider access.
+A read-only plan stays pinned to the main revision
 checked out at dispatch even if main advances while checks run.
 Keep production environments restricted to protected main. Review the
 [declared resources](infrastructure.mjs), [MXroute adapter](mxroute.mjs)

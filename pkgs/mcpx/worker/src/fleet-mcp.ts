@@ -21,6 +21,13 @@
 //      closed with 503 (`fleet_hosted_unconfigured`) and never fall through to
 //      the laptop bridge.
 
+import {
+  applyOidcArgDefaults,
+  freezeOidcClaims,
+  sanitizeAndInjectOidcClaims,
+  type OidcClaims,
+} from "../../../hosted-primitives/src/authz";
+import { evaluateMcpxAuthz, extractTenantFromArgs, principalFromTokenRecord } from "./authz-adapter";
 import { capabilityCovers, parseScopeSet, type JsonRpcMessage } from "./filter";
 import type { TokenRecord } from "./oauth";
 
@@ -186,6 +193,64 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "fleet.kv.pipeline": "fleet:kv",
 };
 
+/**
+ * Exact set of `fleet.*` tools with `requiresRepo: true` in
+ * `pkgs/fleet/hosted-worker/src/mcp-tools.ts`. Used to scope OIDC `repo`
+ * argument defaulting so repo-less tools never receive a spurious `repo` arg.
+ */
+export const FLEET_TOOLS_REQUIRING_REPO: ReadonlySet<string> = new Set<string>([
+  "fleet.repo.branches.list",
+  "fleet.repo.pulls.list",
+  "fleet.repo.pulls.get",
+  "fleet.repo.pulls.diff",
+  "fleet.repo.issues.list",
+  "fleet.repo.issues.get",
+  "fleet.repo.commits.list",
+  "fleet.repo.commits.get",
+  "fleet.repo.file.get",
+  "fleet.repo.branch.create",
+  "fleet.repo.file.put",
+  "fleet.repo.commit.create",
+  "fleet.repo.commits.push",
+  "fleet.repo.patch.apply",
+  "fleet.repo.git.push",
+  "fleet.repo.branch.delete",
+  "fleet.workflow.dispatch",
+  "fleet.repo.pulls.comments.list",
+  "fleet.repo.pulls.reviews.list",
+  "fleet.repo.checks.list",
+  "fleet.repo.issues.comments.list",
+  "fleet.repo.issues.graph",
+  "fleet.queue.enqueue",
+  "fleet.queue.claim",
+  "fleet.test.dispatch",
+  "fleet.test.status",
+  "fleet.test.logs",
+  "fleet.test.artifacts.list",
+  "fleet.issue.create",
+  "fleet.issue.update",
+  "fleet.issue.comment",
+  "fleet.pr.create",
+  "fleet.pr.update",
+  "fleet.pr.comment",
+  "fleet.pr.review",
+  "fleet.pr.merge",
+  "fleet.repo.metadata",
+  "fleet.issue.labels.update",
+  "fleet.repo.milestones.list",
+  "fleet.repo.milestones.create",
+  "fleet.repo.assignees.list",
+  "fleet.issue.assignees.set",
+  "fleet.repo.releases.list",
+  "fleet.repo.tags.list",
+  "fleet.repo.compare",
+  "fleet.repo.tree",
+  "fleet.actions.workflows.list",
+  "fleet.actions.runs.list",
+  "fleet.actions.runs.rerun",
+  "fleet.actions.runs.cancel",
+]);
+
 const EXACT_REPO_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
 const FORBIDDEN_TOOL_PATTERNS: readonly RegExp[] = [
@@ -250,6 +315,8 @@ export interface BoundFleetCaller {
   scopes: FleetScope[];
   repos: string[];
   capabilities: string[];
+  oidc_issuer?: string;
+  oidc_claims?: OidcClaims;
 }
 
 export type FleetAuthzResult =
@@ -350,12 +417,17 @@ export function fleetCapabilitiesFromToken(token: TokenRecord): string[] {
 }
 
 export function buildBoundFleetCaller(token: TokenRecord): BoundFleetCaller {
+  const oidcClaims = token.oidc_claims
+    ? freezeOidcClaims(token.oidc_claims as Record<string, unknown>)
+    : undefined;
   return {
     agent_id: token.agent_id,
     seat: token.seat,
     scopes: fleetScopesFromToken(token),
     repos: exactReposFromToken(token),
     capabilities: fleetCapabilitiesFromToken(token),
+    ...(token.oidc_issuer ? { oidc_issuer: token.oidc_issuer } : {}),
+    ...(oidcClaims ? { oidc_claims: oidcClaims } : {}),
   };
 }
 
@@ -430,31 +502,20 @@ export function authorizeFleetToolCall(
     };
   }
 
-  const scopes = parseScopeSet(token.scope);
-  if (!scopes.has(requiredScope)) {
-    return {
-      ok: false,
-      status: 403,
-      error: "insufficient_scope",
-      message: `tool ${trimmedTool} requires scope "${requiredScope}"`,
-    };
-  }
-
-  const caps = fleetCapabilitiesFromToken(token);
-  if (!caps.some((cap) => capabilityCovers(cap, trimmedTool))) {
-    return {
-      ok: false,
-      status: 403,
-      error: "forbidden_capability",
-      message: `token capabilities do not authorize ${trimmedTool}`,
-    };
-  }
-
   const allowedRepos = exactReposFromToken(token);
+  const principal = principalFromTokenRecord(token, {
+    ownerVerified: true,
+    capabilitiesMode: "explicit",
+  });
+  const effectiveArgs = applyOidcArgDefaults(
+    args,
+    principal.verifiedClaims,
+    FLEET_TOOLS_REQUIRING_REPO.has(trimmedTool) ? ["repo"] : [],
+  );
   let validatedRepo: string | undefined;
 
-  if (args["repo"] !== undefined) {
-    if (typeof args["repo"] !== "string" || !args["repo"].trim()) {
+  if (effectiveArgs["repo"] !== undefined) {
+    if (typeof effectiveArgs["repo"] !== "string" || !effectiveArgs["repo"].trim()) {
       return {
         ok: false,
         status: 400,
@@ -462,7 +523,7 @@ export function authorizeFleetToolCall(
         message: "args.repo must be a non-empty owner/repo string",
       };
     }
-    const candidate = args["repo"].trim();
+    const candidate = effectiveArgs["repo"].trim();
     if (candidate === "*" || candidate.includes("*") || !isExactRepo(candidate)) {
       return {
         ok: false,
@@ -471,15 +532,47 @@ export function authorizeFleetToolCall(
         message: `repository "${candidate}" is invalid or wildcarded`,
       };
     }
-    if (!allowedRepos.includes(candidate)) {
+    validatedRepo = candidate;
+  }
+
+  const decision = evaluateMcpxAuthz(principal, {
+    requiredScope,
+    capability: trimmedTool,
+    repo: validatedRepo,
+    requireRepoAllowlist: validatedRepo !== undefined,
+    tenant: extractTenantFromArgs(args),
+  });
+  if (!decision.allowed) {
+    if (decision.reason.startsWith("missing_scope:")) {
+      return {
+        ok: false,
+        status: 403,
+        error: "insufficient_scope",
+        message: `tool ${trimmedTool} requires scope "${requiredScope}"`,
+      };
+    }
+    if (decision.reason.startsWith("missing_capability:")) {
       return {
         ok: false,
         status: 403,
         error: "forbidden_capability",
-        message: `token is not authorized for repository "${candidate}"`,
+        message: `token capabilities do not authorize ${trimmedTool}`,
       };
     }
-    validatedRepo = candidate;
+    if (decision.reason === "repo_allowlist_required" || decision.reason.startsWith("repo_denied:")) {
+      return {
+        ok: false,
+        status: 403,
+        error: "forbidden_capability",
+        message: `token is not authorized for repository "${validatedRepo ?? ""}"`,
+      };
+    }
+    return {
+      ok: false,
+      status: 403,
+      error: "forbidden_capability",
+      message: `authorization denied: ${decision.reason}`,
+    };
   }
 
   // Prevent smuggling a different repository inside fleet.queue.enqueue packet payloads
@@ -754,8 +847,29 @@ export async function handleFleetToolCall(
     typeof env.FLEET_HOSTED_SERVICE_TOKEN === "string" ? env.FLEET_HOSTED_SERVICE_TOKEN.trim() : null;
   const secrets = [serviceTokenForScrub, rawOAuthToken];
 
+  // Sanitize spoofed claim containers/overrides BEFORE authz or upstream call.
+  const sanitizedOidc = sanitizeAndInjectOidcClaims(rawArgs, token.oidc_claims);
+  if (!sanitizedOidc.ok) {
+    return {
+      status: 403,
+      extraHeaders: { "cache-control": "no-store" },
+      message: buildFleetErrorMessage(
+        id,
+        JSONRPC_FORBIDDEN_CODE,
+        sanitizedOidc.message,
+        { error: sanitizedOidc.error, status: 403 },
+        secrets,
+      ),
+    };
+  }
+  const defaultedArgs = applyOidcArgDefaults(
+    sanitizedOidc.args,
+    sanitizedOidc.oidcClaims,
+    FLEET_TOOLS_REQUIRING_REPO.has(toolName.trim()) ? ["repo"] : [],
+  );
+
   // Server-side authorization BEFORE checking upstream or making any network call.
-  const authz = authorizeFleetToolCall(token, toolName, rawArgs);
+  const authz = authorizeFleetToolCall(token, toolName, defaultedArgs);
   if (!authz.ok) {
     return {
       status: authz.status,
@@ -787,12 +901,12 @@ export async function handleFleetToolCall(
       : undefined;
   const idempotencyKey = argIdem ?? headerIdem;
 
-  // Never forward caller-supplied `caller` spoofing object inside args.
-  const forwardedArgs: Record<string, unknown> = { ...rawArgs };
+  // Never forward caller-supplied `caller`, `oidc_claims`, `_oidc`, or `idempotency_key`.
+  const forwardedArgs: Record<string, unknown> = { ...defaultedArgs };
   delete forwardedArgs["caller"];
   delete forwardedArgs["idempotency_key"];
 
-  // Strictly bind caller identity, scopes, repos, and capabilities from TokenRecord.
+  // Strictly bind caller identity, scopes, repos, capabilities, and frozen OIDC claims from TokenRecord.
   const boundCaller = buildBoundFleetCaller(token);
 
   const body: Record<string, unknown> = {
