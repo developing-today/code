@@ -32,6 +32,7 @@ nix develop ./pkgs/id --command roc test pkgs/id/apps/lounge/core/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/lounge/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/lounge/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/lounge/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app lounge
 ```
 
 `core/App.roc` includes 39 inline `expect` checks covering presence/capability behavior, the host-the-shift game, and the arcade challenge (including button-only win/lose runs in both games).
@@ -92,14 +93,23 @@ with both games idle.
 
 - **Canonical ABI & capability specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), and [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) (capability wire protocol).
 - **Platform bindings**:
-  - `program/main.roc` — binds `App.program` to the `roc-world` platform.
-  - `web/main.roc` — binds `App.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/lounge-web.wasm"`).
-  - `stdio/main.roc` — binds `App.stdio_program` to the `roc-stdio` platform.
-- **Manifest & capability parity (`app.toml` vs `core/App.roc`)**:
+  - [`program/main.roc`](program/main.roc) — binds `App.program` (`core/App.roc:60`) to the `roc-world` platform.
+  - [`web/main.roc`](web/main.roc) — binds `App.program` (`core/App.roc:60`) to the `roc-web-wasm` platform (`wasm_bundle = "web/lounge-web.wasm"`).
+  - [`stdio/main.roc`](stdio/main.roc) — binds `App.stdio_program` (`core/App.roc:67`) to the `roc-stdio` platform.
+- **Manifest & capability parity ([`app.toml`](app.toml) vs [`core/App.roc`](core/App.roc))**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
   - `purity = "impure"`, `permissions = ["players", "time.tick:5000", "chat.say", "time.now"]`.
-  - For ordinary launches, `wants` (`core/App.roc:1256-1274`) emits `{"v":1,"subscribe":["players","time.tick:5000"],"requests":RocCap.requests(model.cap)}` (issuing `chat.say` on `players` join events and `time.now` on `time.tick` events), matching `app.toml` with zero runtime ABI drift.
+  - For ordinary launches, `wants` ([`core/App.roc`](core/App.roc), lines `1256-1274`) emits `{"v":1,"subscribe":["players","time.tick:5000"],"requests":RocCap.requests(model.cap)}` (issuing `chat.say` on `players` join events and `time.now` on `time.tick` events), matching [`app.toml`](app.toml) with zero runtime ABI drift.
 
 ## Offline preview
 
 Launch with seed `18446744073709551615` (U64 max) to use seed-zero rules without live subscriptions or requests. Try `challenge` as participant 1. Offline snapshots carry `"local_only":true` alongside the usual saved data. Ordinary launches and older saves keep their live subscriptions.
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` apps are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` exchange contract for manifest drift series.
