@@ -53,3 +53,8 @@ VERSION = "unknown"
 [[kv_namespaces]]
 binding = "OAUTH_KV"
 id = "11eb93dc9fa24087ae57b12483dc6172"
+
+[[services]]
+binding = "PM_MANAGED_AUTHORITY"
+service = "pm-service"
+entrypoint = "McpxPrivateAuthority"

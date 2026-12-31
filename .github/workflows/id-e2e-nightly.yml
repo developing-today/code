@@ -81,14 +81,15 @@ jobs:
 
   # Verify the Cargo workspace manifest once before the heavy matrix fans out
   # (hard failure: a broken manifest aborts before 8 VMs start) and, when any
-  # nixos-* or test-e2e check is selected, build shared id-web-unchecked once
-  # into magic-nix-cache (best-effort via continue-on-error so transient cache
-  # or warmup failures never suppress per-check verdicts in the matrix below).
+  # nixos-* or test-e2e check is selected, build shared id-web-unchecked and
+  # signed-world-e2e-fixture once into magic-nix-cache (best-effort via
+  # continue-on-error so transient cache or warmup failures never suppress
+  # per-check verdicts in the matrix below).
   warmup:
-    name: "warmup: verify Cargo manifest & pre-populate magic-nix-cache (id-web-unchecked)"
+    name: "warmup: verify Cargo manifest & pre-populate magic-nix-cache (id-web-unchecked, signed-world-e2e-fixture)"
     needs: select-checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 50
     outputs:
       cargo_ok: ${{ steps.verify_cargo.outcome }}
     steps:
@@ -132,11 +133,15 @@ jobs:
           use-flakehub: false
           use-gha-cache: true
 
-      - name: Warm shared id-web-unchecked derivation into magic-nix-cache
+      - name: Warm shared id-web-unchecked & signed-world-e2e-fixture into magic-nix-cache
         if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
-        timeout-minutes: 30
+        timeout-minutes: 35
         continue-on-error: true
-        run: nix build "./pkgs/id#packages.x86_64-linux.id-web-unchecked" --no-link -L
+        run: >-
+          nix build
+          "./pkgs/id#packages.x86_64-linux.id-web-unchecked"
+          "./pkgs/id#packages.x86_64-linux.signed-world-e2e-fixture"
+          --no-link -L
 
   check:
     name: "heavy: ${{ matrix.check }}"
@@ -178,10 +183,11 @@ jobs:
           # error. The GitHub Actions cache is the cache.
           use-flakehub: false
           use-gha-cache: true
-      # #20442: extra swap so a memory peak during the full check slows
+      # #20442: extra swap so a memory peak during the NixOS VM checks slows
       # the build instead of taking the runner down. Disk is not the
       # limit here (85-108 GB free after the reclaim below in past runs).
       - name: Add swap
+        if: startsWith(matrix.check, 'nixos-')
         run: |
           sudo fallocate -l 16G /swapfile-id
           sudo chmod 600 /swapfile-id
@@ -192,6 +198,7 @@ jobs:
 
       # Enable KVM for NixOS VM integration tests
       - name: Enable KVM
+        if: startsWith(matrix.check, 'nixos-')
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
@@ -204,9 +211,11 @@ jobs:
       # glance, and drop preinstalled toolchains/SDKs this job never uses
       # (the standard free-disk-space recipe, ~20-30 GB on ubuntu-latest).
       - name: Disk space before reclaim
+        if: startsWith(matrix.check, 'nixos-')
         run: df -h
 
       - name: Reclaim disk space (unused preinstalled toolchains)
+        if: startsWith(matrix.check, 'nixos-')
         run: |
           sudo rm -rf /usr/share/dotnet
           sudo rm -rf /usr/local/lib/android
@@ -215,6 +224,7 @@ jobs:
           sudo docker image prune --all --force || true
 
       - name: Disk space after reclaim (before check)
+        if: startsWith(matrix.check, 'nixos-')
         run: df -h
 
       # Diagnostic snapshot only: no evaluation or build.

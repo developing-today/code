@@ -134,9 +134,13 @@ echo "test-shard-sandbox $shard/$count targets: ${args[*]}"
 shard_status=0
 batch_size=16
 if [[ -n ${NIX_BUILD_TOP:-} ]] && ((${#args[@]} > batch_size)); then
-  target_dir="$(mktemp -d "$NIX_BUILD_TOP/id-shard.XXXXXXXX")"
-  [[ -n $target_dir && -d $target_dir ]] || exit 1
-  export CARGO_TARGET_DIR="$target_dir"
+  if [[ -n ${CARGO_TARGET_DIR:-} && -d ${CARGO_TARGET_DIR} ]]; then
+    target_dir="$CARGO_TARGET_DIR"
+  else
+    target_dir="$(mktemp -d "$NIX_BUILD_TOP/id-shard.XXXXXXXX")"
+    [[ -n $target_dir && -d $target_dir ]] || exit 1
+    export CARGO_TARGET_DIR="$target_dir"
+  fi
   for ((start = 0; start < ${#args[@]}; start += batch_size)); do
     batch=("${args[@]:start:batch_size}")
     echo "Running shard $shard/$count batch $((start / batch_size + 1)): ${batch[*]}"
