@@ -1,0 +1,13 @@
+{
+  "repo": "developing-today/code",
+  "expected_prs": 250,
+  "captured_prs": 250,
+  "candidate_issue_refs": 427,
+  "failures": [],
+  "excluded_references": [
+    {
+      "reference": "owner/repo#123",
+      "reason": "documentation placeholder, excluded after the initial failed probe"
+    }
+  ]
+}
