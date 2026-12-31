@@ -87,11 +87,11 @@ proptest! {
         flipped.mouse_pixels = !flipped.mouse_pixels;
         prop_assert_eq!(flipped.tier(), expected_tier);
 
-        let outcome = ProbeOutcome {
-            profile,
-            replay: Vec::new(),
-            ..ProbeOutcome::default()
-        };
+        // `ProbeOutcome::conflicted` is crate-private, so build the
+        // default (non-conflicted) outcome and set the public fields.
+        let mut outcome = ProbeOutcome::default();
+        outcome.profile = profile;
+        outcome.replay = Vec::new();
         let mode = mode_from_idx(mode_idx);
         let presenter = TierPresenter::from_outcome_for_mode(&outcome, mode);
         prop_assert_eq!(presenter.mode(), mode);
