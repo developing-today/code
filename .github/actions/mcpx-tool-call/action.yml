@@ -5,7 +5,7 @@ inputs:
     description: Exact MCP tool name (e.g. fleet.queue.enqueue, cf.zones.list, fleet.repo.commits.push).
     required: true
   arguments:
-    description: JSON object string of tool arguments.
+    description: JSON object string of tool arguments. Missing repo, ref, workflow, and actor default server-side from the verified OIDC claim (do not inject oidc_claims or _oidc; the gateway rejects spoofed claim fields).
     required: false
     default: "{}"
   idempotency-key:

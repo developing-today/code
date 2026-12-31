@@ -285,13 +285,16 @@ export async function authenticateCloudflareAccess(
       const roles = await resolver.loadRoles(ownerAccount, ownerBinding);
       if (roles.length === 0) return null;
 
+      const cfSub = typeof claims.sub === "string" && claims.sub.length > 0 ? claims.sub : email;
       return {
         accountId: ownerAccount,
         bindingId: ownerBinding,
         roles,
-        providerSub: ownerSub,
+        providerSub: cfSub,
+        linkedGoogleSub: ownerSub,
         tokenId,
-        issuer,
+        issuer: expectedIssuer,
+        authMethod: "cf-access",
       };
     }
 
@@ -313,7 +316,7 @@ export async function authenticateCloudflareAccess(
     const accountId = bindingRow.results[0]?.account_id;
     if (typeof accountId !== "string" || accountId.length === 0) return null;
 
-    const roles = await createD1LivePrincipalResolver(tenancyDb, "devtoday").loadRoles(accountId, tenantPin.bindingId);
+    const roles = await createD1LivePrincipalResolver(tenancyDb, "cf-access").loadRoles(accountId, tenantPin.bindingId);
     if (!roles.includes("owner")) return null;
 
     const providerSub = typeof claims.sub === "string" && claims.sub.length > 0 ? claims.sub : email;
@@ -324,6 +327,7 @@ export async function authenticateCloudflareAccess(
       providerSub,
       tokenId,
       issuer: expectedIssuer,
+      authMethod: "cf-access",
     };
   } catch {
     return null;
