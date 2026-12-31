@@ -155,3 +155,56 @@ prior read marks. Remove completed requests. Repeating the same review
 does nothing after success. A later incident needs a fresh review ID.
 If an existing copy conflicts, preserve both and investigate before
 attempting further recovery.
+
+## Show notifications in PM and ID
+
+The two web shells use the same first-party script at
+`/private/mail-panel.js`. The script has no secrets and installs **Mail
+notifications** only after its own origin accepts an authenticated POST
+to `/private/mail-notifications`. The panel lists retained email receipts
+only. It shares explicit read marks with the account inbox. It has no
+right to see evidence, change access or act on a case.
+
+### Reader configuration
+
+1. Use a verified direct Launchpad account with its own primary namespace.
+   Verify the same person's PM owner identity against PM's configured
+   sign-in issuer. Record its exact issuer **name** and verified subject
+   in the restricted inventory. Never infer this mapping from email text
+   or accept a browser-supplied account ID.
+2. Set `MAIL_NOTIFICATION_GRANTS` on `id-launchpad` to a JSON array. Each
+   row has exactly `actor` (the ID person ID), `issuer` (the PM issuer
+   name), `subject` (the PM subject), and `expiresAt` (Unix milliseconds).
+   No two rows may share an actor or an issuer and subject pair.
+   Set `RUN_ISSUER_ORIGIN` to the exact deployed HTTPS Launchpad origin.
+   Missing, ambiguous or expired grants fail closed. Replace the array
+   with `[]` to suspend every reader. The importer roster is separate.
+3. Install an independent random `MAIL_PM_READER_TOKEN` on the PM edge
+   and ID Launchpad through the protected release mechanism. Use 32 to
+   512 printable non-space ASCII characters. Never reuse the receipt
+   writer key. The console's regular deployment has the `ID_LAUNCHPAD`
+   service binding. For the alternative cf release, set
+   `PM_MAIL_NOTICES=on` while building the version and provide the
+   reader token through its secret bindings. Verify the binding on the
+   deployed version. Neither mailbox credentials nor browser cookies
+   travel between these services.
+4. On Fleet run the parent mail tests, the standalone
+   `node --experimental-transform-types test/mail-panel-browser.mjs`
+   with `CHROME_BIN` set and the console's
+   `bun test test/mail-notifications.test.ts`. Deploy ID before PM.
+   Sign in separately on each origin. Verify an ordinary account sees
+   no panel and cannot list or mark a notification.
+
+### Prove delivery
+
+Match the external test message's unique reference and Message-ID to
+the actual retained original in the authorized evidence viewer.
+Confirm the exact recipient on the retained manifest. Use the opaque
+delivery reference to locate the notification in each authenticated
+response and compare its ID with both visible panels. Reload both
+panels after another collection cycle and confirm one notice per
+delivery. Marking the test notice read on one surface should change the
+other after refresh. Restore its previous read state. Do not publish
+the message, headers, identity mapping or credentials in issue evidence.
+A sent message, successful Worker upload, catalog insert or simulated
+inbox alone does not establish this result.
