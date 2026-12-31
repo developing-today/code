@@ -247,13 +247,11 @@ proptest! {
 
         let result = block_on(client.push_for_batch(&mut http, &events)).expect("push_for_batch ok");
         prop_assert_eq!(result.outcomes.len(), 3);
-        prop_assert_eq!(
-            result.outcomes[0],
-            PushOutcome::Accepted {
-                id: "ev-1".to_owned(),
-                released: vec!["ev-2".to_owned()],
-            }
-        );
+        let expected_outcome = PushOutcome::Accepted {
+            id: "ev-1".to_owned(),
+            released: vec!["ev-2".to_owned()],
+        };
+        prop_assert_eq!(&result.outcomes[0], &expected_outcome);
         prop_assert!(http.recorded[1]
             .headers
             .iter()
