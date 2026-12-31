@@ -254,3 +254,142 @@ Residual risk: clippy own-paths for both files remain unobserved until a
 verify run gets past the id-grants baseline; the hand audit covered the known
 patterns (constant assertions, redundant clones, qualifications, format
 strings, line length). Compile/runtime proof is the parent's verify dispatch.
+
+## Round 35 fix-forward lane B — set fix12b35-id-worlds-1 (PR #36035)
+
+Verify-1 run 53040311949: `TEST_RC_id-worlds_program_gallery_audit_133621_proptest=101`
+(single compile error, no test ran), `CLIPPY_RC_id-worlds=101` stopped in
+dependency `id-grants` (lib) on the pre-existing baseline (#35382:
+`redundant_feature_names`, `missing_const_for_fn` persist.rs:57,63,
+`nonminimal_bool` lib.rs:540,623) — clippy never reached the id-worlds test
+target, so own-path clippy was audited by hand. Test-side fix only; no
+production or API change, no assertion weakened, no local cargo run
+(rustfmt `--check` on the file: clean after formatting).
+
+Root cause: `error[E0596]` at
+`pkgs/id/crates/id-worlds/tests/program_gallery_audit_133621_proptest.rs:547` —
+the boundary test declared `let gallery` but then calls the `&mut self`
+admission mutations on it for the unknown-hash checks: `Gallery::remove`
+(`pkgs/id/crates/id-worlds/src/program_gallery.rs:423-429`), `Gallery::refuse`
+(`program_gallery.rs:449-455`), and `Gallery::approve`
+(`program_gallery.rs:497`). The earlier calls in the same test are shared
+borrows (`Gallery::search`, `program_gallery.rs:853`; `Gallery::author_page`,
+`program_gallery.rs:294`), which is why only the last three sites errored.
+Fix: `let gallery` → `let mut gallery`, exactly rustc's suggestion; the
+binding is genuinely mutated, so no `unused_mut` follows.
+
+Oracle alignment (the unknown-hash assertions the error masked):
+`remove`/`refuse`/`approve` each resolve the held bundle first via
+`Gallery::held` (`program_gallery.rs:838-842`), which returns
+`AdmissionError::NotFound(content_hash.to_owned())` for an unheld hash
+(variant at `pkgs/id/crates/id-worlds/src/program_gallery_admission.rs:299-303`,
+`PartialEq` derived at :299) — so the exact
+`Err(AdmissionError::NotFound(missing_hash))` comparisons are the production
+truth. The preceding boundary oracles also match production:
+`SearchIndex::search` rejects `query.text.len() > MAX_QUERY_BYTES` with
+`SearchError::QueryTooLong(len)` (`program_gallery.rs:128-131`, constant at
+:41; `Gallery::search` delegates at :853-854), and `author_page` gates on
+`check_author_key` (`pkgs/id/crates/id-worlds/src/program_gallery_operator.rs:254-258`,
+canonical lowercase hex via `parse_hex::<32>`), so `""` / `"not-hex"` /
+uppercase `"AB"×32` yield `OperatorError::AuthorKey` while `"cd"×32` yields an
+empty page (`program_gallery.rs:294-309`).
+
+Latent-error check: rustc reported exactly one error for the target and
+type-checked the rest of the file, including the three masked comparison
+sites, so no second compile error is hiding behind the E0596. Clippy
+hardening from the hand audit (pedantic+nursery warn, `-D warnings`,
+crates/id-worlds/Cargo.toml `[lints.clippy]`): dropped the last-use
+`tag.clone()` in the operator-tags assertion (`vec![tag]`, avoiding
+`redundant_clone`; the two overlay-insert clones remain load-bearing), and
+applied rustfmt to two hunks. No `unwrap`/`expect`/`panic`, casts, or
+struct-pattern `prop_assert!` format-string hazards in the file.
+
+Residual risk: no test in this suite has executed yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run gets
+past the id-grants baseline; runtime oracles were re-checked by reading
+production as cited above. Compile/runtime proof is the parent's verify
+## Round 35 fix-forward lane B — set fix12b35-id-store-1 (PR #36034)
+
+Verify-1 run 53040259009: both stems `TEST_RC=101` (compile, no test ran) —
+`audit_195314_node_backup_pass5_proptest` 1× "invalid format string: expected
+`}`, found `a`" (test :140) and `audit_195314_note_links_pass5_proptest` 4×
+"invalid format string: expected `}`, found `.`" (test :257, :261, :265, :269).
+`CLIPPY_RC_id-store=101` on the id-grants baseline (#35382) before clippy
+reached these test targets, so own-path clippy was audited by hand.
+
+Root cause (test-side only): `prop_assert!` with no message stringifies its
+condition into the failure format string, so struct-variant pattern braces
+break it. Hoisted each `matches!` into a named bool and asserted the bool —
+the sibling convention (e.g. round-33
+`audit_graph_index_20261231_165109_proptest.rs:135-138`). No assertion
+weakened: the exact variant, guard (`actual == archive_bytes && limit ==
+small_limit`), and `..` field patterns are unchanged. No production change,
+no API widening, no local cargo run.
+
+Oracle alignment (production citations):
+- Ceiling below `archive_bytes` → `ArchiveTooLarge { actual, limit }` with the
+  target untouched: variant at
+  `pkgs/id/crates/id-store/src/node_backup/archive.rs:58-63`;
+  `restore_node_backup` verifies bounded by `options.max_archive_bytes`
+  before creating any files (`archive.rs:735-741`), and the bounded verify
+  returns `ArchiveTooLarge { actual: archive_bytes, limit: max_archive_bytes }`
+  when `archive_bytes > max_archive_bytes` (`archive.rs:658-663`).
+- The four `LinkProjectionError` struct variants are declared at
+  `pkgs/id/crates/id-store/src/note_links.rs:163-198` (`UnknownSource` :163,
+  `RevisionNotOfSource` :171, `UnknownTarget` :181, `PinNotOfTarget` :189)
+  and returned in the asserted order by `project_links`: unknown source
+  (`note_links.rs:422-425`), revision-not-of-source (:427-431), superseded
+  (non-head) links dropped before target/pin validation (:433-435), unknown
+  target (:438-441), pin-not-of-target (:444-449). Permutation-invariance
+  oracle also re-checked: edges are sorted by (source, target, surface, link
+  ID) at `note_links.rs:461-474`, independent of input order.
+
+Clippy hardening (own path, unreached by clippy): dropped a redundant
+`payload.clone()` in the node-backup round-trip test (`payload` is not used
+after seeding the sample store; pedantic `redundant_clone`). Hand audit of
+both files found no other own-path issues: no `unwrap`/`expect`/`panic`, no
+casts, no line over 100 cols, remaining clones all feed later assertions.
+
+Residual risk: neither suite has executed yet (compile blocked verify-1),
+and own-path clippy remains unobserved until a verify run gets past the
+id-grants baseline; compile/runtime/clippy proof is the parent's verify
+dispatch.
+## Round 35 fix-forward lane B — set fix12b35-id-sync-2 (PR #36033)
+
+Verify-1 run 53040203220:
+`TEST_RC_id-sync_audit_20261231_1933_b07_conflict_report_proptest=101`, single
+compile error E0507 at test :208 (`stored.report.base` moved out of a shared
+reference); clippy stopped on the id-grants baseline (#35382) before reaching
+this file, so own-path clippy was audited by hand. Test-side fix only; no
+production code, no public API change, no assertion weakened, no local cargo
+run (CI-first).
+
+Root cause: `ConflictStore::report` returns `Option<&StoredReport>`
+(`pkgs/id/crates/id-sync/src/federation/slices/b07_conflict_report.rs:557-559`),
+and `ConflictReport::base` is `Vec<EventId>` (:264) on a struct deriving only
+`Debug, Clone, PartialEq, Eq` (:256-257), so
+`prop_assert_eq!(stored.report.base, vec![e_base])` tried to move the vector
+out of the borrow. Fixed by comparing slices, no clone and no allocation:
+`prop_assert_eq!(stored.report.base.as_slice(), &[e_base])` — same exact
+oracle (base is exactly `[e_base]`).
+
+Oracle alignment: `create_report` sets `base: self.common_base(heads)` (:778);
+`common_base` (:843-862) intersects the heads' ancestries and keeps only the
+maximal common ancestors, so for the two concurrent children of `e_base` the
+base is exactly `[e_base]`, as asserted. The neighbouring assertions are
+sound as authored: `ReportStatus` derives `Copy` (:317), so `stored.status`
+and `store.report(&report_id).unwrap().status` copy out of the borrow legally,
+and `conflict_key(&self)` (:311-313) only borrows.
+
+Latent-error / clippy hand audit of the whole file (rustc reported only the one
+error, but clippy never reached the target): every other `prop_assert_eq!`
+left-hand side is owned or `Copy` (decoded header fields, `heads()` vectors,
+summary counts, `Copy` statuses/keys); all `.clone()`s feed later uses
+(parents/body/encoded, signer authorizations for the second `policy_digest`);
+no casts, no constant assertions, no struct-pattern `prop_assert!` format
+hazard. Hardening while here: rewrapped the three >100-column `ingest` call
+lines in the retention test to rustfmt shape.
+
+Residual risk: the suite has never executed (compile blocked verify-1) and
+own-path clippy remains unobserved until a verify run gets past the id-grants
+baseline; compile/runtime proof is the parent's verify dispatch.

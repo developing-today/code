@@ -37,5 +37,5 @@ RFC 9752 extends the stateless Vendor Information object facility from RFC 7470 
 
 ## 5. Fleet Schedule & Drift-Governance Cross-References
 
-- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Fields contract L54–L65 per `#4988`; Surface 4 GitHub Actions schedules L732–L840 verified 94/94 against `.github/workflows/*.yml`).
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Fields contract L54–L65 per `#4988`; Surface 4 GitHub Actions schedules L732–L841 verified 95/96 matched across 190 `.github/workflows/*.yml` files at `fd5b624c1a70` (`.github/workflows/id-mark-assets.yml` pending registry addition)).
 - **Scheduled drift & docs verification workflows**: [`.github/workflows/drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`), [`.github/workflows/code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *`, `workflow_dispatch`).

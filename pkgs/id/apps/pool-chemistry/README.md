@@ -77,7 +77,7 @@ Plain legacy snapshots (for example `dose 30000 10 30`) remain accepted by `rest
 
 ## Fleet Schedule & CI References
 
-- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`95/96` scheduled workflows matched across `190` workflow files at `2b300d9031e4`; `.github/workflows/id-mark-assets.yml` pending registry addition).
 - [ID Roc Game Workflow](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC) plus manual `workflow_dispatch`.
 - [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks (scheduled daily at `41 8 * * *` UTC plus manual `workflow_dispatch`).
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
