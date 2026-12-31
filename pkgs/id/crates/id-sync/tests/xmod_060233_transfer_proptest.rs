@@ -133,7 +133,8 @@ proptest! {
         };
 
         prop_assert_eq!(receipt.clone(), receipt);
-        prop_assert!(format!("{receipt:?}").contains("TransferReceipt"));
+        let receipt_debug = format!("{receipt:?}");
+        prop_assert!(receipt_debug.contains("TransferReceipt"));
 
         let mut flipped_hash = hash_bytes;
         flipped_hash[0] ^= 0x01;
@@ -141,13 +142,13 @@ proptest! {
             hash: Hash::from_bytes(flipped_hash),
             ..receipt.clone()
         };
-        prop_assert_ne!(diff_hash, receipt);
+        prop_assert_ne!(&diff_hash, &receipt);
 
         let diff_flag = TransferReceipt {
             already_present: !already_present,
             ..receipt.clone()
         };
-        prop_assert_ne!(diff_flag, receipt);
+        prop_assert_ne!(&diff_flag, &receipt);
     }
 
     #[test]
@@ -170,7 +171,7 @@ proptest! {
             ..zero.clone()
         };
 
-        prop_assert_ne!(zero, max);
+        prop_assert_ne!(&zero, &max);
         prop_assert_eq!(zero.outcome(), max.outcome());
         prop_assert_eq!(zero.pushed_bytes(), max.pushed_bytes());
         prop_assert!(!zero.is_renamed());
