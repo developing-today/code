@@ -205,7 +205,7 @@ proptest! {
 
         let stored = store.report(&report_id).unwrap();
         prop_assert_eq!(stored.status, ReportStatus::Open);
-        prop_assert_eq!(stored.report.base, vec![e_base]);
+        prop_assert_eq!(stored.report.base.as_slice(), &[e_base]);
         let expected_key = stored.report.conflict_key();
         prop_assert_eq!(expected_key, conflict_key(&[e_left, e_right]));
 
@@ -385,10 +385,20 @@ proptest! {
         }
         .encode();
         store
-            .ingest(IngressPath::Local, &sign_envelope(&sk, "alice", "sync", &p1, e1, now), "a", now)
+            .ingest(
+                IngressPath::Local,
+                &sign_envelope(&sk, "alice", "sync", &p1, e1, now),
+                "a",
+                now,
+            )
             .unwrap();
         let rid = match store
-            .ingest(IngressPath::Remote, &sign_envelope(&sk, "alice", "sync", &p2, e2, now), "b", now)
+            .ingest(
+                IngressPath::Remote,
+                &sign_envelope(&sk, "alice", "sync", &p2, e2, now),
+                "b",
+                now,
+            )
             .unwrap()
         {
             IngestOutcome::Conflict(r) => r,
@@ -413,7 +423,12 @@ proptest! {
         }
         .encode();
         store
-            .ingest(IngressPath::Local, &sign_envelope(&sk, "alice", "sync", &p_res, e_res, now), "a", now)
+            .ingest(
+                IngressPath::Local,
+                &sign_envelope(&sk, "alice", "sync", &p_res, e_res, now),
+                "a",
+                now,
+            )
             .unwrap();
         prop_assert_eq!(store.expire(now + retain_for - 1), 0);
         prop_assert_eq!(store.expire(now + retain_for), 1);
