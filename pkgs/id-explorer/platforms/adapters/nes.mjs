@@ -2383,6 +2383,44 @@ export function createNesAdapter(options = {}) {
         return new NativeUint8Array(0);
       }
     },
+    writeMemory(offset, byte) {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return false;
+      }
+      if (!Number.isInteger(offset) || !Number.isInteger(byte) || offset < 0) {
+        return false;
+      }
+      const ex = core.exports;
+      const mem = new NativeUint8Array(core.memory.buffer);
+      try {
+        if (offset < 0x2000 && typeof ex.nes_get_wram_ptr === "function") {
+          const wramPtr = ex.nes_get_wram_ptr() >>> 0;
+          const wramLen =
+            typeof ex.nes_get_wram_len === "function"
+              ? ex.nes_get_wram_len() >>> 0
+              : NES_WRAM_BYTES;
+          const rel = offset & 0x07ff;
+          if (rel < wramLen && wramPtr + rel < mem.length) {
+            mem[wramPtr + rel] = byte & 0xff;
+            return true;
+          }
+          return false;
+        }
+        if (offset >= 0x6000 && offset < 0x8000 && typeof ex.nes_get_sram_ptr === "function") {
+          const sramPtr = ex.nes_get_sram_ptr() >>> 0;
+          const sramLen = ex.nes_get_sram_len() >>> 0;
+          const rel = offset - 0x6000;
+          if (rel < sramLen && sramPtr + rel < mem.length) {
+            mem[sramPtr + rel] = byte & 0xff;
+            return true;
+          }
+          return false;
+        }
+        return false;
+      } catch {
+        return false;
+      }
+    },
     readMemoryDomain(domain, offset, length) {
       if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
         return new NativeUint8Array(0);

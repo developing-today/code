@@ -1413,6 +1413,21 @@ export function createSnesAdapter(arg = SNES_SYSTEM_DESCRIPTOR) {
       return view ? new Uint8Array(view) : new Uint8Array(0);
     },
 
+    writeMemory(offset, byte) {
+      if (!loaded || !core) return false;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset < 0 || offset >= SNES_WRAM_BYTES) return false;
+      try {
+        const wramPtr = core.exports.snes_get_wram_ptr() >>> 0;
+        const view = sliceWasmBytes(core, wramPtr + offset, 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
     getVramSnapshot() {
       const palette = [];
       if (loaded && core) {
