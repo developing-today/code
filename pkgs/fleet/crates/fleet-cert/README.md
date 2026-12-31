@@ -33,7 +33,7 @@ Implements the fleet architecture spec v0.3
   certificate (leaf profile `ocsp-responder`: EKU id-kp-OCSPSigning
   - NoCheck, 30d default), verified against the crate chain code.
     This is the §4.3 functional responder core; it embeds no OCSP URL.
-- `fleet cert trust export|stage|ack|activate|retire|status` —
+- `fleet cert trust export|stage|ack|activate|retire|status|inspect|pin|verify|install-plan` —
   the §3.5 trust bundle and the broker-client trust store (#14400):
   export assembles a versioned trust bundle (roots-classical /
   roots-all / roots-pq / cross-certs) from verified root sets;
@@ -82,8 +82,12 @@ Implements the fleet architecture spec v0.3
   steps with the date the old material can retire. `issuer replace`
   does the same for issuer sets under their current roots. Output
   goes to one new directory, removed again if any step fails.
-- `fleet cert bundle inspect`, `profile list|show`,
-  `algorithms list|describe`, `explain`, `doctor`.
+- `fleet cert revoke leaf|issuer|root` and `fleet cert crl generate|inspect|verify`
+  — certificate revocation records and checksum-verified CRL generation/verification.
+- `fleet cert dns plan|render|verify` — offline CAA and TLSA/DANE change-sets.
+- `fleet cert batch validate|plan|apply|status` — reviewed, all-or-nothing batch operations.
+- `fleet cert bundle inspect`, `profile list|show|validate|scaffold`,
+  `algorithms list|describe|benchmark|doctor`, `explain`, `doctor`.
 - `fleet cert inventory list|show|search|audit` — read-only
   cross-bundle inventory (§6.1): drift (checksum/size/missing/
   orphaned/unreferenced), upcoming expiries (CA 5y, leaf 90d
@@ -136,9 +140,8 @@ Implements the fleet architecture spec v0.3
   `checks`); it is a local observation, not a publication receipt.
 - Text and `--json` output; fleet exit-code contract (0/2/1).
 
-Not yet built (tracked as child issues under #9157): `revoke`/`crl`,
-`dns`, profile validate/scaffold, algorithm benchmark/doctor,
-`batch`, bundle pack/unpack/diff/migrate. Live publication backends
+Not yet built (tracked as child issues under #9157): `bundle`
+`pack`/`unpack`/`diff`/`migrate`. Live publication backends
 are implemented behind explicit flags; the integration tests use synthetic
 bundles and local fake services only, and no production CA issuance or
 publication has been performed.
@@ -182,11 +185,12 @@ publication has been performed.
 
 ## Evidence
 
-`cargo test -p fleet-cert` — 30 unit tests (registry, time
+`cargo test -p fleet-cert` — 88 unit tests (registry, time
 grammar, naming, graph arithmetic, profiles, bundle round-trip,
-inventory horizons) and 17 integration tests
-(`tests/hierarchy.rs` 7, `tests/ocsp.rs` 3, `tests/publish.rs` 2,
-`tests/inventory.rs` 5), each naming its
+inventory horizons, revocation/CRL, DNS, and batch) and 106
+integration tests across 26 files (including `tests/hierarchy.rs` 11,
+`tests/ocsp.rs` 5, `tests/publish.rs` 14, `tests/inventory.rs` 5,
+and 22 additional contract/lifecycle/lab suites), each naming its
 oracle: spec inventory arithmetic (§§3.2/24.2), the crate
 validator, the system `openssl` as an independent implementation
 (classical, PQ, and cross-signed paths), the §24.1/§24.3 policy

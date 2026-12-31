@@ -59,7 +59,7 @@ export const GBA_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Game Boy Advance homebrew ROM (.gba)",
     scope:
-      "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE homebrew subset (240x160 BGR555, video modes 0/3/4, HLE boot/SWI with zero Nintendo BIOS bytes, audio omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE homebrew subset (240x160 BGR555, video modes 0/3/4, HLE boot/SWI with zero Nintendo BIOS bytes, 4-channel PSG + DirectSound A/B FIFO 44.1 kHz stereo PCM). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/gba.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/gba.mjs",
@@ -78,7 +78,7 @@ export const GBA_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "rgba8888",
     input: ["gamepad-10"],
     stepMode: "instruction",
-    audio: "none",
+    audio: "pcm",
     save: true,
     resetSameRom: true,
   },
@@ -2386,6 +2386,32 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         width: GBA_WIDTH,
         height: GBA_HEIGHT,
         pixels: loaded ? new Uint8Array(rgbaOut) : new Uint8Array(0),
+      };
+    },
+
+    getAudioPcm() {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return null;
+      }
+      const ex = core.exports;
+      if (
+        typeof ex.gba_get_audio_len !== "function" ||
+        typeof ex.gba_get_audio_ptr !== "function" ||
+        typeof ex.gba_get_audio_sample_rate !== "function"
+      ) {
+        return null;
+      }
+      const len = ex.gba_get_audio_len() >>> 0;
+      if (len === 0) return null;
+      const ptr = ex.gba_get_audio_ptr() >>> 0;
+      const sampleRate = ex.gba_get_audio_sample_rate() >>> 0;
+      const byteLen = len * 4;
+      const memBuf = core.memory.buffer;
+      if (ptr + byteLen > memBuf.byteLength || (ptr & 1) !== 0) return null;
+      return {
+        sampleRate,
+        channels: 2,
+        samples: new Int16Array(memBuf, ptr, len * 2).slice(),
       };
     },
   });

@@ -360,6 +360,12 @@
         </div>
 
         <section
+          id="vm-controller-pad"
+          class="controller-pad-wrap"
+          aria-label="Built-in interactive controller"
+        ></section>
+
+        <section
           id="ram-watch-hud"
           class="watch-hud-bar"
           aria-label="Live RAM-Watch HUD"
@@ -379,16 +385,39 @@
           role="toolbar"
           aria-label="Console execution controls"
         >
-          <button type="button" id="btn-run">Run</button>
-          <button type="button" id="btn-pause">Pause</button>
-          <button type="button" id="btn-step">Step</button>
+          <button type="button" id="btn-run" title="Run / Resume (P or F8)">Run</button>
+          <button type="button" id="btn-pause" title="Pause (P or F8)">Pause</button>
+          <button type="button" id="btn-step" title="Step 1 frame (F10)">Step Frame</button>
+          <button type="button" id="btn-step-instr" title="Step 1 CPU instruction (F11)">Step Instr</button>
           <button type="button" id="btn-reset">Reset Same ROM</button>
           <button type="button" id="btn-save">Save State</button>
           <button type="button" id="btn-restore">Restore State</button>
           <button type="button" id="btn-eject">Eject</button>
+          <button type="button" id="btn-toggle-controller" aria-expanded="true">
+            Controller
+          </button>
           <button type="button" id="btn-toggle-debugger" aria-expanded="false">
             Debugger
           </button>
+          <button
+            type="button"
+            id="btn-audio-mute"
+            aria-pressed="false"
+            title="Mute or unmute VM audio"
+          >
+            Mute
+          </button>
+          <label class="audio-volume-label" for="audio-volume">
+            <span>Vol</span>
+            <input
+              id="audio-volume"
+              type="range"
+              min="0"
+              max="100"
+              value="70"
+              aria-label="VM audio volume"
+            />
+          </label>
         </div>
 
         <section
@@ -449,9 +478,9 @@
 
         <section
           class="cartridge-panel"
-          aria-label="Cartridges and local upload"
+          aria-label="Apps, cartridges and local upload"
         >
-          <h2>Cartridges</h2>
+          <h2>Apps &amp; Cartridges</h2>
           <div
             id="cartridge-dropzone"
             class="cartridge-dropzone"
@@ -468,19 +497,46 @@
             >
             <input id="cartridge-file-input" type="file" />
           </div>
+          <div
+            id="catalog-scope-bar"
+            class="catalog-scope-bar"
+            role="tablist"
+            aria-label="Catalog scope filter"
+          >
+            <button type="button" role="tab" class="scope-tab" data-catalog-scope="all" aria-selected="false">
+              All
+            </button>
+            <button type="button" role="tab" class="scope-tab" data-catalog-scope="current" aria-selected="true">
+              Current System
+            </button>
+            <button type="button" role="tab" class="scope-tab" data-catalog-scope="roc" aria-selected="false">
+              Roc Apps
+            </button>
+            <button type="button" role="tab" class="scope-tab" data-catalog-scope="cartridges" aria-selected="false">
+              Cartridges
+            </button>
+            <button type="button" role="tab" class="scope-tab" data-catalog-scope="published" aria-selected="false">
+              Published
+            </button>
+          </div>
           <div class="cartridge-search-bar">
             <label for="cartridge-search" class="sr-only"
-              >Search cartridges</label
+              >Search apps and cartridges</label
             >
             <input
               id="cartridge-search"
               type="search"
-              placeholder="Search built-in, vendored &amp; published cartridges…"
+              placeholder="Search all 25 VMs, Roc apps, vendored &amp; published cartridges…"
               autocomplete="off"
             />
             <span id="cartridge-count" class="cartridge-count"></span>
           </div>
           <ul id="cartridge-list" class="cartridge-list"></ul>
+          <div id="catalog-pagination" class="catalog-pagination">
+            <button type="button" id="btn-load-more-catalog" hidden>
+              Load more
+            </button>
+          </div>
         </section>
       </section>
 

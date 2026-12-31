@@ -96,15 +96,22 @@ test("oracle: store.mjs derives Games from packaged.json category without stale 
     assert.equal(isGameCategory({ ...entry, namespace: "id" }), true, `${id} must satisfy isGameCategory`);
   }
 
-  // Utility entries like codenames and dice-notation-lab remain non-Games (even if cached copy omits category).
+  // Codenames is a two-team word deduction game and classifies under Games.
   const codenames = packaged.find((x) => x.id === "codenames");
-  assert.ok(codenames && codenames.category === "utility");
-  assert.equal(categoryGroup({ ...codenames, namespace: "id" }), "Tools");
-  assert.equal(isGameCategory({ ...codenames, namespace: "id" }), false);
+  assert.ok(codenames && codenames.category === "game");
+  assert.equal(categoryGroup({ ...codenames, namespace: "id" }), "Games");
+  assert.equal(isGameCategory({ ...codenames, namespace: "id" }), true);
+
+  // Genuine utility entries like calc-basic and dice-notation-lab remain non-Games (even if cached copy omits category).
+  const calcBasic = packaged.find((x) => x.id === "calc-basic");
+  assert.ok(calcBasic && calcBasic.category === "utility");
+  assert.equal(categoryGroup({ ...calcBasic, namespace: "id" }), "Tools");
+  assert.equal(isGameCategory({ ...calcBasic, namespace: "id" }), false);
 
   const diceLab = packaged.find((x) => x.id === "dice-notation-lab");
   assert.ok(diceLab && diceLab.category === "utility" && diceLab.primaryGenre === "dice");
   assert.equal(categoryGroup({ ...diceLab, namespace: "id" }), "Tools");
+  assert.equal(isGameCategory({ ...diceLab, namespace: "id" }), false);
   const { category: _omitted, ...diceLabNoCategory } = diceLab;
   assert.equal(categoryGroup({ ...diceLabNoCategory, namespace: "id" }), "Tools");
 
