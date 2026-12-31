@@ -213,3 +213,25 @@ test("oracle: MCPX_ADMIN_CATALOG is the single source of truth for rendered UI C
     expect(compiled, `preset ${presetName} failed compileMcpxPolicy`).not.toBeNull();
   }
 });
+
+test("oracle: PRIVATE_SCOPES matches MCPX_CANONICAL_SCOPES and worker.ts has zero cloudflare:workers imports", async () => {
+  const { MCPX_CANONICAL_SCOPES } = await import("../../../pkgs/hosted-primitives/src/authz.ts");
+  const response = renderMcpxClientPage(request(), principal, { canManage: () => true }, origin);
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  const script = /<script nonce="([a-f0-9]+)">([\s\S]*?)<\/script>/.exec(html);
+  expect(script).not.toBeNull();
+  const js = script![2];
+
+  const scopesMatch = /const PRIVATE_SCOPES = (\[.*\]);/.exec(js);
+  expect(scopesMatch).not.toBeNull();
+  const uiScopes = JSON.parse(scopesMatch![1]) as Array<{ id: string; desc: string }>;
+  expect(uiScopes.map((s) => s.id)).toEqual([...MCPX_CANONICAL_SCOPES]);
+  for (const s of uiScopes) {
+    expect(s.desc.length, `empty description for ${s.id}`).toBeGreaterThan(0);
+  }
+
+  // Oracle: PM security invariant — zero cloudflare:workers imports in worker.ts.
+  const workerSource = await Bun.file(new URL("../src/worker.ts", import.meta.url)).text();
+  expect(workerSource).not.toContain("cloudflare:workers");
+});

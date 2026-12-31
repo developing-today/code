@@ -57,3 +57,8 @@ b-base-64 = "{" *whitespace *base-64-chars base-64-end "}"
 - Confirm canonical encoder emits only verbatim strings with zero list whitespace and preserves explicit display-hints without synthesizing defaults.
 - Verify basic transport decoder accepts both raw `c-sexp` and `{...}` base-64-wrapped `c-sexp` (including optional omitted `=` padding on input while emitting `=` on output).
 - Verify token parser rejects leading digits and enforces whitespace separation before a following token, verbatim string, or length-prefixed encoding.
+
+## 7. Fleet Schedule & Drift-Governance Cross-References
+
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Fields contract L54–L65 per `#4988`; Surface 4 GitHub Actions schedules L732–L840 verified 94/94 against `.github/workflows/*.yml`).
+- **Scheduled drift & docs verification workflows**: [`.github/workflows/drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`), [`.github/workflows/code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *`, `workflow_dispatch`).

@@ -14,10 +14,16 @@ const FB_W: usize = 240;
 const FB_H: usize = 160;
 const FB_LEN: usize = FB_W * FB_H * 4;
 
+const AUDIO_SAMPLE_RATE: u32 = 44100;
+const AUDIO_FRAMES_PER_FRAME: usize = 735;
+const GBA_CLOCK_HZ: u32 = 16_777_216;
+
 const STATE_HEADER_LEN: usize = 320;
 const STATE_MAGIC: u32 = 0x47424131; // "GBA1"
 const STATE_VERSION: u32 = 1;
-const STATE_LEN: usize = STATE_HEADER_LEN + EWRAM_LEN + IWRAM_LEN + IO_LEN + PAL_LEN + VRAM_LEN + OAM_LEN + SRAM_LEN;
+const APU_RAW_LEN: usize = @sizeOf(GbaApuState);
+const APU_STATE_LEN: usize = ((APU_RAW_LEN + 2) / 3) * 3;
+const STATE_LEN: usize = STATE_HEADER_LEN + EWRAM_LEN + IWRAM_LEN + IO_LEN + PAL_LEN + VRAM_LEN + OAM_LEN + SRAM_LEN + APU_STATE_LEN;
 
 const ROM_BASE: u32 = 0x08000000;
 const HLE_IRQ_RETURN_ADDR: u32 = 0x00000138;
@@ -83,6 +89,642 @@ var sram: [SRAM_LEN]u8 align(4) = [_]u8{0} ** SRAM_LEN;
 var rom_buf: [ROM_CAP]u8 align(4) = [_]u8{0} ** ROM_CAP;
 var fb_rgba: [FB_LEN]u8 align(4) = [_]u8{0} ** FB_LEN;
 var state_buf: [STATE_LEN]u8 align(4) = [_]u8{0} ** STATE_LEN;
+var audio_pcm: [AUDIO_FRAMES_PER_FRAME * 2]i16 align(4) = [_]i16{0} ** (AUDIO_FRAMES_PER_FRAME * 2);
+var audio_len: u32 = 0;
+var audio_write_idx: usize = 0;
+
+// --- Clean-room GBA Sound (4 PSG + 2 DirectSound FIFOs + Timer 0/1) ---
+const GBA_DUTY_TABLE: [4][8]u8 = .{
+    .{ 0, 0, 0, 0, 0, 0, 0, 1 },
+    .{ 1, 0, 0, 0, 0, 0, 0, 1 },
+    .{ 1, 0, 0, 0, 0, 1, 1, 1 },
+    .{ 0, 1, 1, 1, 1, 1, 1, 0 },
+};
+const GBA_NOISE_DIV: [8]u32 = .{ 8, 16, 32, 48, 64, 80, 96, 112 };
+const GBA_TMR_PRESCALE: [4]u32 = .{ 1, 64, 256, 1024 };
+
+const GbaApuState = extern struct {
+    // CH1
+    ch1_active: u8 = 0,
+    ch1_duty_pos: u8 = 0,
+    ch1_env_vol: u8 = 0,
+    ch1_env_timer: u8 = 0,
+    ch1_length: u8 = 0,
+    ch1_sweep_timer: u8 = 0,
+    ch1_sweep_enabled: u8 = 0,
+    _p1: u8 = 0,
+    ch1_timer: u16 = 0,
+    ch1_sweep_shadow: u16 = 0,
+    // CH2
+    ch2_active: u8 = 0,
+    ch2_duty_pos: u8 = 0,
+    ch2_env_vol: u8 = 0,
+    ch2_env_timer: u8 = 0,
+    ch2_length: u8 = 0,
+    _p2: u8 = 0,
+    ch2_timer: u16 = 0,
+    // CH3
+    ch3_active: u8 = 0,
+    ch3_sample_pos: u8 = 0,
+    ch3_length: u16 = 0,
+    ch3_timer: u16 = 0,
+    // CH4
+    ch4_active: u8 = 0,
+    ch4_env_vol: u8 = 0,
+    ch4_env_timer: u8 = 0,
+    ch4_length: u8 = 0,
+    ch4_lfsr: u16 = 0x7FFF,
+    ch4_timer: u32 = 0,
+    // Frame sequencer & clocks
+    frame_seq_cycles: u16 = 0,
+    frame_seq_step: u8 = 0,
+    psg_sub_cyc: u8 = 0,
+    sample_acc: u64 = 0,
+    // DirectSound FIFO A & B (32-byte ring buffers)
+    fifo_a: [32]i8 = [_]i8{0} ** 32,
+    fifo_b: [32]i8 = [_]i8{0} ** 32,
+    fifo_a_read: u8 = 0,
+    fifo_a_write: u8 = 0,
+    fifo_a_len: u8 = 0,
+    fifo_a_latched: i8 = 0,
+    fifo_b_read: u8 = 0,
+    fifo_b_write: u8 = 0,
+    fifo_b_len: u8 = 0,
+    fifo_b_latched: i8 = 0,
+    // Timers 0 & 1
+    tm_reload: [2]u16 = .{ 0, 0 },
+    tm_counter: [2]u16 = .{ 0, 0 },
+    tm_ctrl: [2]u16 = .{ 0, 0 },
+    tm_sub: [2]u32 = .{ 0, 0 },
+};
+
+var apu: GbaApuState = .{};
+
+fn apuReset() void {
+    apu = .{};
+    audio_pcm = [_]i16{0} ** (AUDIO_FRAMES_PER_FRAME * 2);
+    audio_len = 0;
+    audio_write_idx = 0;
+}
+
+fn apuSyncSoundcntX() void {
+    var v: u8 = io_regs[0x084] & 0x80;
+    if (apu.ch1_active != 0) v |= 0x01;
+    if (apu.ch2_active != 0) v |= 0x02;
+    if (apu.ch3_active != 0) v |= 0x04;
+    if (apu.ch4_active != 0) v |= 0x08;
+    io_regs[0x084] = v;
+}
+
+fn apuCh1Freq() u16 {
+    return le16(&io_regs, 0x064) & 0x07FF;
+}
+fn apuCh2Freq() u16 {
+    return le16(&io_regs, 0x06C) & 0x07FF;
+}
+fn apuCh3Freq() u16 {
+    return le16(&io_regs, 0x074) & 0x07FF;
+}
+fn apuCh4Period() u32 {
+    const r = io_regs[0x07C] & 0x07;
+    const s: u5 = @intCast((io_regs[0x07C] >> 4) & 0x0F);
+    return GBA_NOISE_DIV[r] << s;
+}
+fn apuCalcSweepFreq() u16 {
+    const nr10 = io_regs[0x060];
+    const shift: u4 = @intCast(nr10 & 0x07);
+    const delta = apu.ch1_sweep_shadow >> shift;
+    return if ((nr10 & 0x08) != 0) apu.ch1_sweep_shadow -% delta else apu.ch1_sweep_shadow +% delta;
+}
+
+fn apuClockLength() void {
+    if ((le16(&io_regs, 0x064) & 0x4000) != 0 and apu.ch1_length > 0) {
+        apu.ch1_length -= 1;
+        if (apu.ch1_length == 0) apu.ch1_active = 0;
+    }
+    if ((le16(&io_regs, 0x06C) & 0x4000) != 0 and apu.ch2_length > 0) {
+        apu.ch2_length -= 1;
+        if (apu.ch2_length == 0) apu.ch2_active = 0;
+    }
+    if ((le16(&io_regs, 0x074) & 0x4000) != 0 and apu.ch3_length > 0) {
+        apu.ch3_length -= 1;
+        if (apu.ch3_length == 0) apu.ch3_active = 0;
+    }
+    if ((le16(&io_regs, 0x07C) & 0x4000) != 0 and apu.ch4_length > 0) {
+        apu.ch4_length -= 1;
+        if (apu.ch4_length == 0) apu.ch4_active = 0;
+    }
+    apuSyncSoundcntX();
+}
+
+fn apuClockSweep() void {
+    if (apu.ch1_sweep_timer > 0) apu.ch1_sweep_timer -= 1;
+    if (apu.ch1_sweep_timer == 0) {
+        const nr10 = io_regs[0x060];
+        const period = (nr10 >> 4) & 7;
+        apu.ch1_sweep_timer = if (period != 0) period else 8;
+        if (apu.ch1_sweep_enabled != 0 and period != 0) {
+            const nf = apuCalcSweepFreq();
+            if (nf > 2047) {
+                apu.ch1_active = 0;
+            } else if ((nr10 & 7) != 0) {
+                apu.ch1_sweep_shadow = nf;
+                const old = le16(&io_regs, 0x064);
+                putLe16(&io_regs, 0x064, (old & 0xF800) | (nf & 0x07FF));
+                if (apuCalcSweepFreq() > 2047) apu.ch1_active = 0;
+            }
+        }
+    }
+}
+
+fn apuClockEnvelope() void {
+    const e1 = io_regs[0x063];
+    if ((e1 & 7) != 0) {
+        if (apu.ch1_env_timer > 0) apu.ch1_env_timer -= 1;
+        if (apu.ch1_env_timer == 0) {
+            apu.ch1_env_timer = e1 & 7;
+            if ((e1 & 8) != 0) {
+                if (apu.ch1_env_vol < 15) apu.ch1_env_vol += 1;
+            } else if (apu.ch1_env_vol > 0) {
+                apu.ch1_env_vol -= 1;
+            }
+        }
+    }
+    const e2 = io_regs[0x069];
+    if ((e2 & 7) != 0) {
+        if (apu.ch2_env_timer > 0) apu.ch2_env_timer -= 1;
+        if (apu.ch2_env_timer == 0) {
+            apu.ch2_env_timer = e2 & 7;
+            if ((e2 & 8) != 0) {
+                if (apu.ch2_env_vol < 15) apu.ch2_env_vol += 1;
+            } else if (apu.ch2_env_vol > 0) {
+                apu.ch2_env_vol -= 1;
+            }
+        }
+    }
+    const e4 = io_regs[0x079];
+    if ((e4 & 7) != 0) {
+        if (apu.ch4_env_timer > 0) apu.ch4_env_timer -= 1;
+        if (apu.ch4_env_timer == 0) {
+            apu.ch4_env_timer = e4 & 7;
+            if ((e4 & 8) != 0) {
+                if (apu.ch4_env_vol < 15) apu.ch4_env_vol += 1;
+            } else if (apu.ch4_env_vol > 0) {
+                apu.ch4_env_vol -= 1;
+            }
+        }
+    }
+}
+
+fn fifoPushByte(which: u1, byte: u8) void {
+    const s: i8 = @bitCast(byte);
+    if (which == 0) {
+        if (apu.fifo_a_len < 32) {
+            apu.fifo_a[apu.fifo_a_write & 31] = s;
+            apu.fifo_a_write = (apu.fifo_a_write + 1) & 31;
+            apu.fifo_a_len += 1;
+        }
+    } else {
+        if (apu.fifo_b_len < 32) {
+            apu.fifo_b[apu.fifo_b_write & 31] = s;
+            apu.fifo_b_write = (apu.fifo_b_write + 1) & 31;
+            apu.fifo_b_len += 1;
+        }
+    }
+}
+
+fn triggerSoundDma(fifo_addr: u32, which: u1) void {
+    if (dma_in_progress) return;
+    var ch: usize = 1;
+    while (ch <= 2) : (ch += 1) {
+        const ctrl = dma_cnt_h[ch];
+        if ((ctrl & 0x8000) == 0) continue;
+        const timing = (ctrl >> 12) & 3;
+        if (timing != 3) continue;
+        if ((dma_dad[ch] & ~@as(u32, 3)) != fifo_addr) continue;
+
+        dma_in_progress = true;
+        defer dma_in_progress = false;
+        const src_ctl = (ctrl >> 7) & 3;
+        var src = dma_sad[ch] & ~@as(u32, 3);
+        var w: usize = 0;
+        while (w < 4) : (w += 1) {
+            const word = read32Raw(src);
+            fifoPushByte(which, @truncate(word));
+            fifoPushByte(which, @truncate(word >> 8));
+            fifoPushByte(which, @truncate(word >> 16));
+            fifoPushByte(which, @truncate(word >> 24));
+            switch (src_ctl) {
+                0 => src +%= 4,
+                1 => src -%= 4,
+                else => {},
+            }
+        }
+        dma_sad[ch] = src;
+        if ((ctrl & 0x4000) != 0) {
+            raiseIrq(@as(u16, 1) << @intCast(8 + ch));
+        }
+    }
+}
+
+fn onTimerOverflow(t: usize) void {
+    if ((apu.tm_ctrl[t] & 0x0040) != 0) {
+        raiseIrq(@as(u16, 1) << @intCast(3 + t));
+    }
+    if ((io_regs[0x084] & 0x80) == 0) return;
+    const scnt_h = le16(&io_regs, 0x082);
+    const fifo_a_tmr: usize = @intCast((scnt_h >> 10) & 1);
+    const fifo_b_tmr: usize = @intCast((scnt_h >> 14) & 1);
+    if (fifo_a_tmr == t) {
+        if (apu.fifo_a_len > 0) {
+            apu.fifo_a_latched = apu.fifo_a[apu.fifo_a_read & 31];
+            apu.fifo_a_read = (apu.fifo_a_read + 1) & 31;
+            apu.fifo_a_len -= 1;
+        }
+        if (apu.fifo_a_len <= 16) {
+            triggerSoundDma(0x040000A0, 0);
+        }
+    }
+    if (fifo_b_tmr == t) {
+        if (apu.fifo_b_len > 0) {
+            apu.fifo_b_latched = apu.fifo_b[apu.fifo_b_read & 31];
+            apu.fifo_b_read = (apu.fifo_b_read + 1) & 31;
+            apu.fifo_b_len -= 1;
+        }
+        if (apu.fifo_b_len <= 16) {
+            triggerSoundDma(0x040000A4, 1);
+        }
+    }
+}
+
+fn tickTimersAndApu(cyc: u32) void {
+    // Timers 0 and 1
+    var t0_overflows: u32 = 0;
+    if ((apu.tm_ctrl[0] & 0x0080) != 0) {
+        const pre = GBA_TMR_PRESCALE[apu.tm_ctrl[0] & 3];
+        apu.tm_sub[0] += cyc;
+        const ticks = apu.tm_sub[0] / pre;
+        apu.tm_sub[0] %= pre;
+        var rem = ticks;
+        while (rem > 0) {
+            const to_ovf: u32 = 65536 - @as(u32, apu.tm_counter[0]);
+            if (rem < to_ovf) {
+                apu.tm_counter[0] += @intCast(rem);
+                break;
+            }
+            rem -= to_ovf;
+            apu.tm_counter[0] = apu.tm_reload[0];
+            t0_overflows += 1;
+            onTimerOverflow(0);
+        }
+    }
+    if ((apu.tm_ctrl[1] & 0x0080) != 0) {
+        var ticks: u32 = 0;
+        if ((apu.tm_ctrl[1] & 0x0004) != 0) {
+            ticks = t0_overflows;
+        } else {
+            const pre = GBA_TMR_PRESCALE[apu.tm_ctrl[1] & 3];
+            apu.tm_sub[1] += cyc;
+            ticks = apu.tm_sub[1] / pre;
+            apu.tm_sub[1] %= pre;
+        }
+        var rem = ticks;
+        while (rem > 0) {
+            const to_ovf: u32 = 65536 - @as(u32, apu.tm_counter[1]);
+            if (rem < to_ovf) {
+                apu.tm_counter[1] += @intCast(rem);
+                break;
+            }
+            rem -= to_ovf;
+            apu.tm_counter[1] = apu.tm_reload[1];
+            onTimerOverflow(1);
+        }
+    }
+
+    // PSG at 4,194,304 Hz (cpu_cyc / 4)
+    const total_sub: u32 = @as(u32, apu.psg_sub_cyc) + cyc;
+    const psg_t: u32 = total_sub >> 2;
+    apu.psg_sub_cyc = @truncate(total_sub & 3);
+
+    if (psg_t > 0 and (io_regs[0x084] & 0x80) != 0) {
+        apu.frame_seq_cycles +%= @truncate(psg_t);
+        if (apu.frame_seq_cycles >= 8192) {
+            apu.frame_seq_cycles -= 8192;
+            if ((apu.frame_seq_step & 1) == 0) apuClockLength();
+            if (apu.frame_seq_step == 2 or apu.frame_seq_step == 6) apuClockSweep();
+            if (apu.frame_seq_step == 7) apuClockEnvelope();
+            apu.frame_seq_step = (apu.frame_seq_step + 1) & 7;
+        }
+        if (apu.ch1_active != 0) {
+            var rem = psg_t;
+            while (rem > 0) {
+                if (apu.ch1_timer > rem) {
+                    apu.ch1_timer -= @intCast(rem);
+                    break;
+                }
+                rem -= apu.ch1_timer;
+                const p = (2048 - apuCh1Freq()) * 4;
+                apu.ch1_timer = if (p > 0) p else 4;
+                apu.ch1_duty_pos = (apu.ch1_duty_pos + 1) & 7;
+            }
+        }
+        if (apu.ch2_active != 0) {
+            var rem = psg_t;
+            while (rem > 0) {
+                if (apu.ch2_timer > rem) {
+                    apu.ch2_timer -= @intCast(rem);
+                    break;
+                }
+                rem -= apu.ch2_timer;
+                const p = (2048 - apuCh2Freq()) * 4;
+                apu.ch2_timer = if (p > 0) p else 4;
+                apu.ch2_duty_pos = (apu.ch2_duty_pos + 1) & 7;
+            }
+        }
+        if (apu.ch3_active != 0) {
+            var rem = psg_t;
+            while (rem > 0) {
+                if (apu.ch3_timer > rem) {
+                    apu.ch3_timer -= @intCast(rem);
+                    break;
+                }
+                rem -= apu.ch3_timer;
+                const p = (2048 - apuCh3Freq()) * 2;
+                apu.ch3_timer = if (p > 0) p else 2;
+                apu.ch3_sample_pos = (apu.ch3_sample_pos + 1) & 31;
+            }
+        }
+        if (apu.ch4_active != 0) {
+            var rem = psg_t;
+            while (rem > 0) {
+                if (apu.ch4_timer > rem) {
+                    apu.ch4_timer -= rem;
+                    break;
+                }
+                rem -= apu.ch4_timer;
+                const p = apuCh4Period();
+                apu.ch4_timer = if (p > 0) p else 8;
+                const xb: u16 = (apu.ch4_lfsr & 1) ^ ((apu.ch4_lfsr >> 1) & 1);
+                apu.ch4_lfsr = (apu.ch4_lfsr >> 1) | (xb << 14);
+                if ((io_regs[0x07C] & 0x08) != 0) {
+                    apu.ch4_lfsr = (apu.ch4_lfsr & ~@as(u16, 1 << 6)) | (xb << 6);
+                }
+            }
+        }
+    }
+
+    // Emit 44.1 kHz samples
+    apu.sample_acc += @as(u64, cyc) * @as(u64, AUDIO_SAMPLE_RATE);
+    while (apu.sample_acc >= GBA_CLOCK_HZ) {
+        apu.sample_acc -= GBA_CLOCK_HZ;
+        gbaEmitSample();
+    }
+}
+
+fn gbaEmitSample() void {
+    if (audio_write_idx >= AUDIO_FRAMES_PER_FRAME) return;
+    if ((io_regs[0x084] & 0x80) == 0) {
+        audio_pcm[audio_write_idx * 2] = 0;
+        audio_pcm[audio_write_idx * 2 + 1] = 0;
+        audio_write_idx += 1;
+        return;
+    }
+
+    var c1: i32 = 0;
+    if (apu.ch1_active != 0 and (io_regs[0x063] & 0xF8) != 0) {
+        const d = (io_regs[0x062] >> 6) & 3;
+        const v: i32 = @intCast(apu.ch1_env_vol);
+        c1 = if (GBA_DUTY_TABLE[d][apu.ch1_duty_pos & 7] != 0) v else -v;
+    }
+    var c2: i32 = 0;
+    if (apu.ch2_active != 0 and (io_regs[0x069] & 0xF8) != 0) {
+        const d = (io_regs[0x068] >> 6) & 3;
+        const v: i32 = @intCast(apu.ch2_env_vol);
+        c2 = if (GBA_DUTY_TABLE[d][apu.ch2_duty_pos & 7] != 0) v else -v;
+    }
+    var c3: i32 = 0;
+    if (apu.ch3_active != 0 and (io_regs[0x070] & 0x80) != 0) {
+        const vol_bits = (io_regs[0x073] >> 5) & 3;
+        const force75 = (io_regs[0x073] & 0x80) != 0;
+        if (vol_bits != 0 or force75) {
+            const byte = io_regs[0x090 + (apu.ch3_sample_pos >> 1)];
+            const nib: u8 = if ((apu.ch3_sample_pos & 1) == 0) (byte >> 4) else (byte & 0x0F);
+            const centered: i32 = (@as(i32, nib) * 2) - 15;
+            if (force75) {
+                c3 = @divTrunc(centered * 3, 4);
+            } else {
+                c3 = switch (vol_bits) {
+                    1 => centered,
+                    2 => @divTrunc(centered, 2),
+                    3 => @divTrunc(centered, 4),
+                    else => 0,
+                };
+            }
+        }
+    }
+    var c4: i32 = 0;
+    if (apu.ch4_active != 0 and (io_regs[0x079] & 0xF8) != 0) {
+        const v: i32 = @intCast(apu.ch4_env_vol);
+        c4 = if ((apu.ch4_lfsr & 1) == 0) v else -v;
+    }
+
+    const scnt_l = le16(&io_regs, 0x080);
+    const scnt_h = le16(&io_regs, 0x082);
+    var psg_l: i32 = 0;
+    var psg_r: i32 = 0;
+    if ((scnt_l & 0x1000) != 0) psg_l += c1;
+    if ((scnt_l & 0x2000) != 0) psg_l += c2;
+    if ((scnt_l & 0x4000) != 0) psg_l += c3;
+    if ((scnt_l & 0x8000) != 0) psg_l += c4;
+    if ((scnt_l & 0x0100) != 0) psg_r += c1;
+    if ((scnt_l & 0x0200) != 0) psg_r += c2;
+    if ((scnt_l & 0x0400) != 0) psg_r += c3;
+    if ((scnt_l & 0x0800) != 0) psg_r += c4;
+
+    const vol_l: i32 = @as(i32, (scnt_l >> 4) & 7) + 1;
+    const vol_r: i32 = @as(i32, scnt_l & 7) + 1;
+    const psg_mul: i32 = switch (scnt_h & 3) {
+        0 => 16, // 25%
+        1 => 32, // 50%
+        2 => 64, // 100%
+        else => 64,
+    };
+
+    var out_l: i32 = psg_l * vol_l * psg_mul;
+    var out_r: i32 = psg_r * vol_r * psg_mul;
+
+    // DirectSound A & B (8-bit signed PCM)
+    const ds_a: i32 = @as(i32, apu.fifo_a_latched) * (if ((scnt_h & 0x0004) != 0) @as(i32, 128) else @as(i32, 64));
+    const ds_b: i32 = @as(i32, apu.fifo_b_latched) * (if ((scnt_h & 0x0008) != 0) @as(i32, 128) else @as(i32, 64));
+    if ((scnt_h & 0x0200) != 0) out_l += ds_a;
+    if ((scnt_h & 0x0100) != 0) out_r += ds_a;
+    if ((scnt_h & 0x2000) != 0) out_l += ds_b;
+    if ((scnt_h & 0x1000) != 0) out_r += ds_b;
+
+    if (out_l > 32767) out_l = 32767 else if (out_l < -32767) out_l = -32767;
+    if (out_r > 32767) out_r = 32767 else if (out_r < -32767) out_r = -32767;
+
+    audio_pcm[audio_write_idx * 2] = @intCast(out_l);
+    audio_pcm[audio_write_idx * 2 + 1] = @intCast(out_r);
+    audio_write_idx += 1;
+}
+
+fn apuWriteIo16(off: usize, val: u16) void {
+    switch (off) {
+        0x084 => { // SOUNDCNT_X
+            const was_on = (io_regs[0x084] & 0x80) != 0;
+            const now_on = (val & 0x0080) != 0;
+            if (was_on and !now_on) {
+                var i: usize = 0x060;
+                while (i < 0x082) : (i += 1) io_regs[i] = 0;
+                apu.ch1_active = 0;
+                apu.ch2_active = 0;
+                apu.ch3_active = 0;
+                apu.ch4_active = 0;
+                apu.fifo_a_latched = 0;
+                apu.fifo_b_latched = 0;
+            }
+            io_regs[0x084] = if (now_on) 0x80 else 0x00;
+            io_regs[0x085] = 0;
+            apuSyncSoundcntX();
+        },
+        0x082 => { // SOUNDCNT_H
+            putLe16(&io_regs, 0x082, val & ~@as(u16, 0x8800));
+            if ((val & 0x0800) != 0) {
+                apu.fifo_a_read = 0;
+                apu.fifo_a_write = 0;
+                apu.fifo_a_len = 0;
+                apu.fifo_a_latched = 0;
+            }
+            if ((val & 0x8000) != 0) {
+                apu.fifo_b_read = 0;
+                apu.fifo_b_write = 0;
+                apu.fifo_b_len = 0;
+                apu.fifo_b_latched = 0;
+            }
+        },
+        0x0A0, 0x0A2 => { // FIFO_A
+            putLe16(&io_regs, off, val);
+            fifoPushByte(0, @truncate(val));
+            fifoPushByte(0, @truncate(val >> 8));
+        },
+        0x0A4, 0x0A6 => { // FIFO_B
+            putLe16(&io_regs, off, val);
+            fifoPushByte(1, @truncate(val));
+            fifoPushByte(1, @truncate(val >> 8));
+        },
+        0x062 => { // SOUND1CNT_H
+            putLe16(&io_regs, off, val);
+            apu.ch1_length = 64 - @as(u8, @truncate(val & 0x3F));
+            if ((val & 0xF800) == 0) apu.ch1_active = 0;
+            apuSyncSoundcntX();
+        },
+        0x064 => { // SOUND1CNT_X
+            putLe16(&io_regs, off, val);
+            if ((val & 0x8000) != 0 and (io_regs[0x084] & 0x80) != 0) {
+                apu.ch1_active = if ((io_regs[0x063] & 0xF8) != 0) 1 else 0;
+                if (apu.ch1_length == 0) apu.ch1_length = 64;
+                apu.ch1_timer = (2048 - apuCh1Freq()) * 4;
+                apu.ch1_env_vol = (io_regs[0x063] >> 4) & 0x0F;
+                const p = io_regs[0x063] & 7;
+                apu.ch1_env_timer = if (p != 0) p else 8;
+                apu.ch1_sweep_shadow = apuCh1Freq();
+                const sp = (io_regs[0x060] >> 4) & 7;
+                const ss = io_regs[0x060] & 7;
+                apu.ch1_sweep_timer = if (sp != 0) sp else 8;
+                apu.ch1_sweep_enabled = if (sp != 0 or ss != 0) 1 else 0;
+                if (ss != 0 and apuCalcSweepFreq() > 2047) apu.ch1_active = 0;
+                apuSyncSoundcntX();
+            }
+        },
+        0x068 => { // SOUND2CNT_L
+            putLe16(&io_regs, off, val);
+            apu.ch2_length = 64 - @as(u8, @truncate(val & 0x3F));
+            if ((val & 0xF800) == 0) apu.ch2_active = 0;
+            apuSyncSoundcntX();
+        },
+        0x06C => { // SOUND2CNT_H
+            putLe16(&io_regs, off, val);
+            if ((val & 0x8000) != 0 and (io_regs[0x084] & 0x80) != 0) {
+                apu.ch2_active = if ((io_regs[0x069] & 0xF8) != 0) 1 else 0;
+                if (apu.ch2_length == 0) apu.ch2_length = 64;
+                apu.ch2_timer = (2048 - apuCh2Freq()) * 4;
+                apu.ch2_env_vol = (io_regs[0x069] >> 4) & 0x0F;
+                const p = io_regs[0x069] & 7;
+                apu.ch2_env_timer = if (p != 0) p else 8;
+                apuSyncSoundcntX();
+            }
+        },
+        0x070 => { // SOUND3CNT_L
+            putLe16(&io_regs, off, val);
+            if ((val & 0x0080) == 0) apu.ch3_active = 0;
+            apuSyncSoundcntX();
+        },
+        0x072 => { // SOUND3CNT_H
+            putLe16(&io_regs, off, val);
+            apu.ch3_length = 256 - @as(u16, @truncate(val & 0xFF));
+        },
+        0x074 => { // SOUND3CNT_X
+            putLe16(&io_regs, off, val);
+            if ((val & 0x8000) != 0 and (io_regs[0x084] & 0x80) != 0) {
+                apu.ch3_active = if ((io_regs[0x070] & 0x80) != 0) 1 else 0;
+                if (apu.ch3_length == 0) apu.ch3_length = 256;
+                apu.ch3_timer = (2048 - apuCh3Freq()) * 2;
+                apu.ch3_sample_pos = 0;
+                apuSyncSoundcntX();
+            }
+        },
+        0x078 => { // SOUND4CNT_L
+            putLe16(&io_regs, off, val);
+            apu.ch4_length = 64 - @as(u8, @truncate(val & 0x3F));
+            if ((val & 0xF800) == 0) apu.ch4_active = 0;
+            apuSyncSoundcntX();
+        },
+        0x07C => { // SOUND4CNT_H
+            putLe16(&io_regs, off, val);
+            if ((val & 0x8000) != 0 and (io_regs[0x084] & 0x80) != 0) {
+                apu.ch4_active = if ((io_regs[0x079] & 0xF8) != 0) 1 else 0;
+                if (apu.ch4_length == 0) apu.ch4_length = 64;
+                apu.ch4_timer = apuCh4Period();
+                apu.ch4_env_vol = (io_regs[0x079] >> 4) & 0x0F;
+                const p = io_regs[0x079] & 7;
+                apu.ch4_env_timer = if (p != 0) p else 8;
+                apu.ch4_lfsr = 0x7FFF;
+                apuSyncSoundcntX();
+            }
+        },
+        else => {
+            if (off + 1 < IO_LEN) putLe16(&io_regs, off, val);
+        },
+    }
+}
+
+fn timerWriteIo16(off: usize, val: u16) void {
+    putLe16(&io_regs, off, val);
+    switch (off) {
+        0x100 => apu.tm_reload[0] = val,
+        0x102 => {
+            const was_en = (apu.tm_ctrl[0] & 0x0080) != 0;
+            const now_en = (val & 0x0080) != 0;
+            apu.tm_ctrl[0] = val;
+            if (!was_en and now_en) {
+                apu.tm_counter[0] = apu.tm_reload[0];
+                apu.tm_sub[0] = 0;
+            }
+        },
+        0x104 => apu.tm_reload[1] = val,
+        0x106 => {
+            const was_en = (apu.tm_ctrl[1] & 0x0080) != 0;
+            const now_en = (val & 0x0080) != 0;
+            apu.tm_ctrl[1] = val;
+            if (!was_en and now_en) {
+                apu.tm_counter[1] = apu.tm_reload[1];
+                apu.tm_sub[1] = 0;
+            }
+        },
+        else => {},
+    }
+}
 
 // CPU state
 var regs: [16]u32 = [_]u32{0} ** 16;
@@ -594,6 +1236,8 @@ fn writeIo16(off: usize, val: u16) void {
                 else => {},
             }
         },
+        0x060...0x0A7 => apuWriteIo16(off, val),
+        0x100...0x107 => timerWriteIo16(off, val),
         else => {
             if (off + 1 < IO_LEN) {
                 putLe16(&io_regs, off, val);
@@ -1038,6 +1682,7 @@ fn renderFrame() void {
 
 fn advanceCycles(cyc: u32) void {
     total_cycles +%= cyc;
+    tickTimersAndApu(cyc);
     const next_lc: u64 = @as(u64, line_cycles) + @as(u64, cyc);
     line_cycles = @intCast(@min(next_lc, @as(u64, CYCLES_PER_FRAME) * 2));
 
@@ -2310,6 +2955,9 @@ fn saveStateInternal() u32 {
     off += VRAM_LEN;
     @memcpy(state_buf[off .. off + OAM_LEN], &oam);
     off += OAM_LEN;
+    const apu_bytes: *const [APU_RAW_LEN]u8 = @ptrCast(&apu);
+    @memcpy(state_buf[off .. off + APU_RAW_LEN], apu_bytes);
+    off += APU_STATE_LEN;
     @memcpy(state_buf[off .. off + SRAM_LEN], &sram);
     return STATE_LEN;
 }
@@ -2409,6 +3057,7 @@ export fn gba_reset() void {
     budget_misses = 0;
     frame_dirty = false;
     last_error = ERR_OK;
+    apuReset();
 }
 
 export fn gba_load_rom(len: u32) i32 {
@@ -2492,6 +3141,7 @@ export fn gba_run_frame(max_fuel_in: u32) i32 {
     frame_dirty = false;
     rendered_this_frame = false;
     last_error = ERR_OK;
+    audio_write_idx = 0;
 
     while ((total_cycles -% start_cycles) < CYCLES_PER_FRAME) {
         if (fuel_used >= max_fuel) {
@@ -2520,6 +3170,10 @@ export fn gba_run_frame(max_fuel_in: u32) i32 {
     }
 
     if (!rendered_this_frame) renderFrame();
+    while (audio_write_idx < AUDIO_FRAMES_PER_FRAME) {
+        gbaEmitSample();
+    }
+    audio_len = AUDIO_FRAMES_PER_FRAME;
     frame_count +%= 1;
     return 1;
 }
@@ -2686,7 +3340,12 @@ export fn gba_load_state(len: u32) i32 {
     off += VRAM_LEN;
     @memcpy(&oam, state_buf[off .. off + OAM_LEN]);
     off += OAM_LEN;
+    const apu_dst: *[APU_RAW_LEN]u8 = @ptrCast(&apu);
+    @memcpy(apu_dst, state_buf[off .. off + APU_RAW_LEN]);
+    off += APU_STATE_LEN;
     @memcpy(&sram, state_buf[off .. off + SRAM_LEN]);
+    audio_len = 0;
+    audio_write_idx = 0;
 
     renderFrame();
     frame_dirty = true;
@@ -2760,5 +3419,14 @@ export fn gba_get_iwram_len() u32 {
 export fn gba_read_byte(addr: u32) u32 {
     if (!rom_loaded) return 0;
     return read8(addr);
+}
+export fn gba_get_audio_ptr() u32 {
+    return @intCast(@intFromPtr(&audio_pcm[0]));
+}
+export fn gba_get_audio_len() u32 {
+    return audio_len;
+}
+export fn gba_get_audio_sample_rate() u32 {
+    return AUDIO_SAMPLE_RATE;
 }
 

@@ -1,0 +1,23 @@
+[app]
+id = "signal-circuit"
+name = "Signal Circuit"
+version = "0.1.0"
+description = "Deterministic logic-gate circuit-routing puzzle simulator with 8 progressive truth-table levels, par scoring, snapshot/restore, and multi-attempt replay overlay."
+primary_genre = "puzzle"
+genres = ["puzzle", "simulation", "logic", "circuits", "replay-overlay"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/signal-circuit"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/signal-circuit-web.wasm"
+purity = "pure"
+permissions = []

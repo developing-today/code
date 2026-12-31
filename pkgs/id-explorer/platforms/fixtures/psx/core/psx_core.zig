@@ -22,10 +22,17 @@ const PSX_HEADER_SIZE: u32 = 2048;
 const CYCLES_PER_FRAME: u32 = 564_480; // 33.8688 MHz / 60 Hz
 const MAX_ALLOWED_FUEL: u32 = 2_000_000;
 
+const AUDIO_SAMPLE_RATE: u32 = 44_100;
+const AUDIO_FRAMES_PER_FRAME: usize = 735;
+const SPU_RAM_SIZE: u32 = 512 * 1024; // 512 KiB SPU Sound RAM
+const SPU_VOICES: usize = 24;
+const SPU_VOICE_STATE_STRIDE: u32 = 128;
+const SPU_STATE_SIZE: u32 = 32 + SPU_VOICES * SPU_VOICE_STATE_STRIDE; // 3,104 bytes
+
 const STATE_MAGIC: u32 = 0x50535831; // "PSX1"
 const STATE_VERSION: u32 = 1;
 const STATE_HEADER_SIZE: u32 = 512;
-const STATE_LEN: u32 = STATE_HEADER_SIZE + RAM_SIZE + SCRATCHPAD_SIZE + VRAM_SIZE;
+const STATE_LEN: u32 = STATE_HEADER_SIZE + RAM_SIZE + SCRATCHPAD_SIZE + VRAM_SIZE + SPU_STATE_SIZE + SPU_RAM_SIZE;
 
 // Error codes (matching adapters/psx.mjs CORE_ERROR_CODES)
 const ERR_NONE: u32 = 0;
@@ -44,6 +51,9 @@ var rom_buf: [ROM_CAP]u8 align(4) = [_]u8{0} ** ROM_CAP;
 var main_ram: [RAM_SIZE]u8 align(4) = [_]u8{0} ** RAM_SIZE;
 var scratchpad: [SCRATCHPAD_SIZE]u8 align(4) = [_]u8{0} ** SCRATCHPAD_SIZE;
 var vram: [VRAM_SIZE]u8 align(4) = [_]u8{0} ** VRAM_SIZE;
+var spu_ram: [SPU_RAM_SIZE]u8 align(4) = [_]u8{0} ** SPU_RAM_SIZE;
+var audio_pcm: [AUDIO_FRAMES_PER_FRAME * 2]i16 align(4) = [_]i16{0} ** (AUDIO_FRAMES_PER_FRAME * 2);
+var audio_frames_ready: u32 = 0;
 var fb_rgba: [FB_LEN]u8 align(4) = [_]u8{0} ** FB_LEN;
 var state_buf: [STATE_LEN]u8 align(4) = [_]u8{0} ** STATE_LEN;
 
@@ -95,6 +105,40 @@ var gpu_draw_y2: i32 = 511;
 var gpu_draw_off_x: i32 = 0;
 var gpu_draw_off_y: i32 = 0;
 var gpu_read_latch: u32 = 0;
+
+// SPU (24-voice ADPCM Sound Processing Unit) state
+const SpuVoice = struct {
+    vol_l: u16 = 0,
+    vol_r: u16 = 0,
+    pitch: u16 = 0,
+    start_addr: u16 = 0,
+    adsr1: u16 = 0,
+    adsr2: u16 = 0,
+    repeat_addr: u16 = 0,
+    cur_addr: u32 = 0,
+    pitch_counter: u32 = 0,
+    sample_idx: u32 = 28,
+    old1: i32 = 0,
+    old2: i32 = 0,
+    env_level: i32 = 0,
+    env_phase: u8 = 0, // 0=off, 1=attack, 2=decay, 3=sustain, 4=release
+    env_counter: u32 = 0,
+    active: bool = false,
+    last_flags: u8 = 0,
+    decoded: [28]i16 = [_]i16{0} ** 28,
+};
+
+var spu_voices: [SPU_VOICES]SpuVoice = [_]SpuVoice{.{}} ** SPU_VOICES;
+var spu_main_vol_l: u16 = 0;
+var spu_main_vol_r: u16 = 0;
+var spu_cnt: u16 = 0;
+var spu_transfer_addr: u16 = 0;
+var spu_transfer_ctrl: u16 = 0;
+var spu_transfer_cur: u32 = 0;
+var spu_endx: u32 = 0;
+
+const SPU_ADPCM_POS: [5]i32 = .{ 0, 60, 115, 98, 122 };
+const SPU_ADPCM_NEG: [5]i32 = .{ 0, 0, -52, -55, -60 };
 
 inline fn readLe16Slice(buf: []const u8, off: u32) u16 {
     return @as(u16, buf[off]) | (@as(u16, buf[off + 1]) << 8);
@@ -422,6 +466,305 @@ fn renderFramebuffer() void {
     frame_dirty = true;
 }
 
+// ---------- SPU (24-Voice PlayStation ADPCM Sound Processing Unit) ----------
+
+fn spuReset() void {
+    @memset(&spu_ram, 0);
+    @memset(&audio_pcm, 0);
+    audio_frames_ready = 0;
+    for (&spu_voices) |*v| {
+        v.* = .{};
+    }
+    spu_main_vol_l = 0;
+    spu_main_vol_r = 0;
+    spu_cnt = 0;
+    spu_transfer_addr = 0;
+    spu_transfer_ctrl = 0;
+    spu_transfer_cur = 0;
+    spu_endx = 0;
+}
+
+inline fn spuVolToI32(raw: u16) i32 {
+    // Bit 15 == 0: fixed 15-bit signed volume (bits 0..14 << 1)
+    // Bit 15 == 1: sweep mode (approximate as full positive for clean-room subset)
+    if ((raw & 0x8000) != 0) return 0x7FFF;
+    const shifted: u16 = raw << 1;
+    return @as(i32, @as(i16, @bitCast(shifted)));
+}
+
+fn spuDecodeBlock(v: *SpuVoice, voice_idx: usize) void {
+    const base: u32 = v.cur_addr & (SPU_RAM_SIZE - 16);
+    const header = spu_ram[base];
+    const flags = spu_ram[base + 1];
+    var shift: u5 = @truncate(header & 0x0F);
+    if (shift > 12) shift = 9;
+    var filter: usize = (header >> 4) & 0x07;
+    if (filter > 4) filter = 4;
+
+    if ((flags & 0x04) != 0) {
+        // Loop Start flag sets repeat address
+        v.repeat_addr = @truncate((base >> 3) & 0xFFFF);
+    }
+
+    const f_pos = SPU_ADPCM_POS[filter];
+    const f_neg = SPU_ADPCM_NEG[filter];
+
+    var i: usize = 0;
+    while (i < 14) : (i += 1) {
+        const b = spu_ram[base + 2 + i];
+        var nib: usize = 0;
+        while (nib < 2) : (nib += 1) {
+            const raw4: u4 = if (nib == 0) @truncate(b & 0x0F) else @truncate(b >> 4);
+            const signed4: i32 = @as(i4, @bitCast(raw4));
+            var sample: i32 = (signed4 << 12) >> shift;
+            sample += (v.old1 * f_pos + v.old2 * f_neg + 32) >> 6;
+            sample = @max(-32768, @min(32767, sample));
+            v.old2 = v.old1;
+            v.old1 = sample;
+            v.decoded[i * 2 + nib] = @intCast(sample);
+        }
+    }
+
+    v.last_flags = flags;
+    if ((flags & 0x01) != 0) {
+        // Loop End flag
+        spu_endx |= (@as(u32, 1) << @as(u5, @intCast(voice_idx)));
+        if ((flags & 0x02) != 0) {
+            // Loop Repeat: jump to repeat_addr
+            v.cur_addr = (@as(u32, v.repeat_addr) * 8) & (SPU_RAM_SIZE - 16);
+        } else {
+            // End without loop: silence voice
+            v.active = false;
+            v.env_level = 0;
+            v.env_phase = 0;
+        }
+    } else {
+        v.cur_addr = (base + 16) & (SPU_RAM_SIZE - 16);
+    }
+}
+
+fn spuKeyOn(mask: u32) void {
+    var i: usize = 0;
+    while (i < SPU_VOICES) : (i += 1) {
+        if ((mask & (@as(u32, 1) << @as(u5, @intCast(i)))) != 0) {
+            var v = &spu_voices[i];
+            v.cur_addr = (@as(u32, v.start_addr) * 8) & (SPU_RAM_SIZE - 16);
+            v.pitch_counter = 0;
+            v.sample_idx = 28;
+            v.old1 = 0;
+            v.old2 = 0;
+            v.env_level = 0;
+            v.env_phase = 1; // Attack
+            v.env_counter = 0;
+            v.active = true;
+            spu_endx &= ~(@as(u32, 1) << @as(u5, @intCast(i)));
+            spuDecodeBlock(v, i);
+            v.sample_idx = 0;
+        }
+    }
+}
+
+fn spuKeyOff(mask: u32) void {
+    var i: usize = 0;
+    while (i < SPU_VOICES) : (i += 1) {
+        if ((mask & (@as(u32, 1) << @as(u5, @intCast(i)))) != 0) {
+            var v = &spu_voices[i];
+            if (v.active) {
+                v.env_phase = 4; // Release
+                v.env_counter = 0;
+            }
+        }
+    }
+}
+
+fn spuStepAdsr(v: *SpuVoice) void {
+    switch (v.env_phase) {
+        1 => { // Attack
+            const shift: u32 = (v.adsr1 >> 10) & 0x1F;
+            const step_idx: u32 = (v.adsr1 >> 8) & 0x03;
+            const base_step: i32 = @intCast(7 - step_idx);
+            const period: u32 = if (shift > 11) (@as(u32, 1) << @as(u5, @intCast(@min(shift - 11, 20)))) else 1;
+            const mult: i32 = if (shift < 11) (@as(i32, 1) << @as(u5, @intCast(11 - shift))) else 1;
+            v.env_counter +%= 1;
+            if (v.env_counter >= period) {
+                v.env_counter = 0;
+                v.env_level += base_step * mult;
+                if (v.env_level >= 0x7FFF) {
+                    v.env_level = 0x7FFF;
+                    v.env_phase = 2; // Decay
+                }
+            }
+        },
+        2 => { // Decay
+            const shift: u32 = (v.adsr1 >> 4) & 0x0F;
+            const sustain_target: i32 = @min(@as(i32, @intCast(((v.adsr1 & 0x0F) + 1))) * 0x800, 0x7FFF);
+            const period: u32 = if (shift > 11) (@as(u32, 1) << @as(u5, @intCast(@min(shift - 11, 20)))) else 1;
+            const mult: i32 = if (shift < 11) (@as(i32, 1) << @as(u5, @intCast(11 - shift))) else 1;
+            v.env_counter +%= 1;
+            if (v.env_counter >= period) {
+                v.env_counter = 0;
+                v.env_level -= 8 * mult;
+                if (v.env_level <= sustain_target) {
+                    v.env_level = sustain_target;
+                    v.env_phase = 3; // Sustain
+                }
+            }
+        },
+        3 => { // Sustain
+            const shift: u32 = (v.adsr2 >> 8) & 0x1F;
+            if (shift == 0x1F) return; // Hold indefinitely
+            const dir_dec: bool = ((v.adsr2 >> 13) & 1) != 0;
+            const step_idx: u32 = (v.adsr2 >> 6) & 0x03;
+            const base_step: i32 = if (dir_dec) -@as(i32, @intCast(8 - step_idx)) else @as(i32, @intCast(7 - step_idx));
+            const period: u32 = if (shift > 11) (@as(u32, 1) << @as(u5, @intCast(@min(shift - 11, 20)))) else 1;
+            const mult: i32 = if (shift < 11) (@as(i32, 1) << @as(u5, @intCast(11 - shift))) else 1;
+            v.env_counter +%= 1;
+            if (v.env_counter >= period) {
+                v.env_counter = 0;
+                v.env_level = @max(0, @min(0x7FFF, v.env_level + base_step * mult));
+            }
+        },
+        4 => { // Release
+            const shift: u32 = v.adsr2 & 0x1F;
+            const period: u32 = if (shift > 11) (@as(u32, 1) << @as(u5, @intCast(@min(shift - 11, 20)))) else 1;
+            const mult: i32 = if (shift < 11) (@as(i32, 1) << @as(u5, @intCast(11 - shift))) else 1;
+            v.env_counter +%= 1;
+            if (v.env_counter >= period) {
+                v.env_counter = 0;
+                v.env_level -= 8 * mult;
+                if (v.env_level <= 0) {
+                    v.env_level = 0;
+                    v.env_phase = 0;
+                    v.active = false;
+                }
+            }
+        },
+        else => {},
+    }
+}
+
+fn spuRead16(p: u32) u16 {
+    const off = p - 0x1F801C00;
+    if (off < 0x180) {
+        const v_idx: usize = @intCast(off >> 4);
+        const reg = off & 0x0E;
+        const v = &spu_voices[v_idx];
+        return switch (reg) {
+            0x00 => v.vol_l,
+            0x02 => v.vol_r,
+            0x04 => v.pitch,
+            0x06 => v.start_addr,
+            0x08 => v.adsr1,
+            0x0A => v.adsr2,
+            0x0C => @intCast(@max(0, @min(0x7FFF, v.env_level))),
+            0x0E => v.repeat_addr,
+            else => 0,
+        };
+    }
+    return switch (p) {
+        0x1F801D80 => spu_main_vol_l,
+        0x1F801D82 => spu_main_vol_r,
+        0x1F801D9C => @truncate(spu_endx & 0xFFFF),
+        0x1F801D9E => @truncate((spu_endx >> 16) & 0xFF),
+        0x1F801DA6 => spu_transfer_addr,
+        0x1F801DAA => spu_cnt,
+        0x1F801DAC => spu_transfer_ctrl,
+        0x1F801DAE => spu_cnt & 0x003F, // SPUSTAT ready
+        else => 0,
+    };
+}
+
+fn spuWrite16(p: u32, val: u16) void {
+    const off = p - 0x1F801C00;
+    if (off < 0x180) {
+        const v_idx: usize = @intCast(off >> 4);
+        const reg = off & 0x0E;
+        var v = &spu_voices[v_idx];
+        switch (reg) {
+            0x00 => v.vol_l = val,
+            0x02 => v.vol_r = val,
+            0x04 => v.pitch = val,
+            0x06 => v.start_addr = val,
+            0x08 => v.adsr1 = val,
+            0x0A => v.adsr2 = val,
+            0x0C => v.env_level = @as(i32, val & 0x7FFF),
+            0x0E => v.repeat_addr = val,
+            else => {},
+        }
+        return;
+    }
+    switch (p) {
+        0x1F801D80 => spu_main_vol_l = val,
+        0x1F801D82 => spu_main_vol_r = val,
+        0x1F801D88 => spuKeyOn(@as(u32, val)),
+        0x1F801D8A => spuKeyOn(@as(u32, val & 0xFF) << 16),
+        0x1F801D8C => spuKeyOff(@as(u32, val)),
+        0x1F801D8E => spuKeyOff(@as(u32, val & 0xFF) << 16),
+        0x1F801DA6 => {
+            spu_transfer_addr = val;
+            spu_transfer_cur = (@as(u32, val) * 8) & (SPU_RAM_SIZE - 2);
+        },
+        0x1F801DA8 => {
+            writeLe16Slice(&spu_ram, spu_transfer_cur, val);
+            spu_transfer_cur = (spu_transfer_cur + 2) & (SPU_RAM_SIZE - 2);
+        },
+        0x1F801DAA => spu_cnt = val,
+        0x1F801DAC => spu_transfer_ctrl = val,
+        else => {},
+    }
+}
+
+fn synthesizeAudioFrame() void {
+    audio_frames_ready = @intCast(AUDIO_FRAMES_PER_FRAME);
+
+    // SPUCNT bit 15 = SPU Enable, bit 14 = Unmute (1 = unmuted)
+    if ((spu_cnt & 0xC000) != 0xC000) {
+        @memset(&audio_pcm, 0);
+        return;
+    }
+
+    const ml = spuVolToI32(spu_main_vol_l);
+    const mr = spuVolToI32(spu_main_vol_r);
+
+    var frame: usize = 0;
+    while (frame < AUDIO_FRAMES_PER_FRAME) : (frame += 1) {
+        var mix_l: i32 = 0;
+        var mix_r: i32 = 0;
+
+        var vi: usize = 0;
+        while (vi < SPU_VOICES) : (vi += 1) {
+            var v = &spu_voices[vi];
+            if (!v.active) continue;
+
+            spuStepAdsr(v);
+            if (!v.active) continue;
+
+            const idx = @min(v.sample_idx, 27);
+            const raw: i32 = v.decoded[idx];
+            const env_s: i32 = (raw * v.env_level) >> 15;
+            const vl = spuVolToI32(v.vol_l);
+            const vr = spuVolToI32(v.vol_r);
+            mix_l += (env_s * vl) >> 15;
+            mix_r += (env_s * vr) >> 15;
+
+            const step: u32 = @min(@as(u32, v.pitch), 0x4000);
+            v.pitch_counter += step;
+            const adv = v.pitch_counter >> 12;
+            v.pitch_counter &= 0x0FFF;
+            v.sample_idx += adv;
+            while (v.sample_idx >= 28 and v.active) {
+                v.sample_idx -= 28;
+                spuDecodeBlock(v, vi);
+            }
+        }
+
+        const out_l: i64 = (@as(i64, mix_l) * @as(i64, ml)) >> 15;
+        const out_r: i64 = (@as(i64, mix_r) * @as(i64, mr)) >> 15;
+        audio_pcm[frame * 2] = @intCast(@max(-32768, @min(32767, out_l)));
+        audio_pcm[frame * 2 + 1] = @intCast(@max(-32768, @min(32767, out_r)));
+    }
+}
+
 inline fn virtToPhys(addr: u32) u32 {
     if (addr < 0xC0000000) {
         return addr & 0x1FFFFFFF;
@@ -450,6 +793,9 @@ fn busRead16(addr: u32) u16 {
     if (p >= 0x1F800000 and p + 1 < 0x1F800400) {
         return readLe16Slice(&scratchpad, p - 0x1F800000);
     }
+    if (p >= 0x1F801C00 and p < 0x1F802000) {
+        return spuRead16(p);
+    }
     const w = busRead32(addr & ~@as(u32, 3));
     const shift: u5 = @intCast((addr & 2) * 8);
     return @truncate(w >> shift);
@@ -462,6 +808,11 @@ fn busRead32(addr: u32) u32 {
     }
     if (p >= 0x1F800000 and p + 3 < 0x1F800400) {
         return readLe32Slice(&scratchpad, p - 0x1F800000);
+    }
+    if (p >= 0x1F801C00 and p < 0x1F802000) {
+        const lo16: u32 = spuRead16(p);
+        const hi16: u32 = spuRead16(p + 2);
+        return lo16 | (hi16 << 16);
     }
     switch (p) {
         0x1F801040 => {
@@ -511,6 +862,10 @@ fn busWrite16(addr: u32, val: u16) void {
         writeLe16Slice(&scratchpad, p - 0x1F800000, val);
         return;
     }
+    if (p >= 0x1F801C00 and p < 0x1F802000) {
+        spuWrite16(p, val);
+        return;
+    }
     if (p == 0x1F801070) {
         i_stat &= @as(u32, val);
     } else if (p == 0x1F801074) {
@@ -526,6 +881,11 @@ fn busWrite32(addr: u32, val: u32) void {
     }
     if (p >= 0x1F800000 and p + 3 < 0x1F800400) {
         writeLe32Slice(&scratchpad, p - 0x1F800000, val);
+        return;
+    }
+    if (p >= 0x1F801C00 and p < 0x1F802000) {
+        spuWrite16(p, @truncate(val));
+        spuWrite16(p + 2, @truncate(val >> 16));
         return;
     }
     switch (p) {
@@ -924,6 +1284,7 @@ export fn psx_reset() void {
     i_mask = 0;
     input_mask = 0;
     gpuReset();
+    spuReset();
 }
 
 export fn psx_load_rom(len: u32) i32 {
@@ -1020,6 +1381,7 @@ export fn psx_run_frame(max_fuel_in: u32) i32 {
         const res = stepOneInstruction();
         if (res < 0) {
             renderFramebuffer();
+            synthesizeAudioFrame();
             return res;
         }
         if (frame_cycles >= CYCLES_PER_FRAME) {
@@ -1027,6 +1389,7 @@ export fn psx_run_frame(max_fuel_in: u32) i32 {
             i_stat |= 1; // VBlank IRQ flag
             frame_count += 1;
             renderFramebuffer();
+            synthesizeAudioFrame();
             return 1;
         }
     }
@@ -1036,6 +1399,7 @@ export fn psx_run_frame(max_fuel_in: u32) i32 {
         last_error = ERR_FUEL_EXHAUSTED;
     }
     renderFramebuffer();
+    synthesizeAudioFrame();
     return 0;
 }
 
@@ -1151,10 +1515,65 @@ export fn psx_save_state() u32 {
         state_buf[STATE_HEADER_SIZE + RAM_SIZE .. STATE_HEADER_SIZE + RAM_SIZE + SCRATCHPAD_SIZE],
         &scratchpad,
     );
-    @memcpy(
-        state_buf[STATE_HEADER_SIZE + RAM_SIZE + SCRATCHPAD_SIZE .. STATE_LEN],
-        &vram,
-    );
+    const vram_start: u32 = STATE_HEADER_SIZE + RAM_SIZE + SCRATCHPAD_SIZE;
+    @memcpy(state_buf[vram_start .. vram_start + VRAM_SIZE], &vram);
+
+    const spu_state_start: u32 = vram_start + VRAM_SIZE;
+    @memset(state_buf[spu_state_start .. spu_state_start + SPU_STATE_SIZE], 0);
+    var soff: u32 = spu_state_start;
+    writeLe32Slice(&state_buf, soff, spu_cnt);
+    soff += 4;
+    writeLe32Slice(&state_buf, soff, spu_main_vol_l);
+    soff += 4;
+    writeLe32Slice(&state_buf, soff, spu_main_vol_r);
+    soff += 4;
+    writeLe32Slice(&state_buf, soff, spu_transfer_addr);
+    soff += 4;
+    writeLe32Slice(&state_buf, soff, spu_transfer_ctrl);
+    soff += 4;
+    writeLe32Slice(&state_buf, soff, spu_transfer_cur);
+    soff += 4;
+    writeLe32Slice(&state_buf, soff, spu_endx);
+    soff = spu_state_start + 32;
+
+    var vi: usize = 0;
+    while (vi < SPU_VOICES) : (vi += 1) {
+        const v = &spu_voices[vi];
+        var vo = soff;
+        writeLe32Slice(&state_buf, vo, @as(u32, v.vol_l) | (@as(u32, v.vol_r) << 16));
+        vo += 4;
+        writeLe32Slice(&state_buf, vo, @as(u32, v.pitch) | (@as(u32, v.start_addr) << 16));
+        vo += 4;
+        writeLe32Slice(&state_buf, vo, @as(u32, v.adsr1) | (@as(u32, v.adsr2) << 16));
+        vo += 4;
+        writeLe32Slice(&state_buf, vo, @as(u32, v.repeat_addr) | (@as(u32, v.env_phase) << 16) | (@as(u32, if (v.active) 1 else 0) << 24));
+        vo += 4;
+        writeLe32Slice(&state_buf, vo, v.cur_addr);
+        vo += 4;
+        writeLe32Slice(&state_buf, vo, v.pitch_counter);
+        vo += 4;
+        writeLe32Slice(&state_buf, vo, v.sample_idx);
+        vo += 4;
+        writeLe32Slice(&state_buf, vo, @bitCast(v.old1));
+        vo += 4;
+        writeLe32Slice(&state_buf, vo, @bitCast(v.old2));
+        vo += 4;
+        writeLe32Slice(&state_buf, vo, @bitCast(v.env_level));
+        vo += 4;
+        writeLe32Slice(&state_buf, vo, v.env_counter);
+        vo += 4;
+        writeLe32Slice(&state_buf, vo, v.last_flags);
+        vo += 4;
+        var si: usize = 0;
+        while (si < 28) : (si += 1) {
+            writeLe16Slice(&state_buf, vo, @bitCast(v.decoded[si]));
+            vo += 2;
+        }
+        soff += SPU_VOICE_STATE_STRIDE;
+    }
+
+    const spu_ram_start: u32 = spu_state_start + SPU_STATE_SIZE;
+    @memcpy(state_buf[spu_ram_start .. spu_ram_start + SPU_RAM_SIZE], &spu_ram);
     return STATE_LEN;
 }
 
@@ -1284,10 +1703,76 @@ export fn psx_load_state(len: u32) i32 {
         &scratchpad,
         state_buf[STATE_HEADER_SIZE + RAM_SIZE .. STATE_HEADER_SIZE + RAM_SIZE + SCRATCHPAD_SIZE],
     );
-    @memcpy(
-        &vram,
-        state_buf[STATE_HEADER_SIZE + RAM_SIZE + SCRATCHPAD_SIZE .. STATE_LEN],
-    );
+    const vram_start: u32 = STATE_HEADER_SIZE + RAM_SIZE + SCRATCHPAD_SIZE;
+    @memcpy(&vram, state_buf[vram_start .. vram_start + VRAM_SIZE]);
+
+    const spu_state_start: u32 = vram_start + VRAM_SIZE;
+    var soff: u32 = spu_state_start;
+    spu_cnt = @truncate(readLe32Slice(&state_buf, soff));
+    soff += 4;
+    spu_main_vol_l = @truncate(readLe32Slice(&state_buf, soff));
+    soff += 4;
+    spu_main_vol_r = @truncate(readLe32Slice(&state_buf, soff));
+    soff += 4;
+    spu_transfer_addr = @truncate(readLe32Slice(&state_buf, soff));
+    soff += 4;
+    spu_transfer_ctrl = @truncate(readLe32Slice(&state_buf, soff));
+    soff += 4;
+    spu_transfer_cur = readLe32Slice(&state_buf, soff) & (SPU_RAM_SIZE - 2);
+    soff += 4;
+    spu_endx = readLe32Slice(&state_buf, soff);
+    soff = spu_state_start + 32;
+
+    var vi: usize = 0;
+    while (vi < SPU_VOICES) : (vi += 1) {
+        var v = &spu_voices[vi];
+        var vo = soff;
+        const w0 = readLe32Slice(&state_buf, vo);
+        vo += 4;
+        v.vol_l = @truncate(w0);
+        v.vol_r = @truncate(w0 >> 16);
+        const w1 = readLe32Slice(&state_buf, vo);
+        vo += 4;
+        v.pitch = @truncate(w1);
+        v.start_addr = @truncate(w1 >> 16);
+        const w2 = readLe32Slice(&state_buf, vo);
+        vo += 4;
+        v.adsr1 = @truncate(w2);
+        v.adsr2 = @truncate(w2 >> 16);
+        const w3 = readLe32Slice(&state_buf, vo);
+        vo += 4;
+        v.repeat_addr = @truncate(w3);
+        v.env_phase = @truncate((w3 >> 16) & 0xFF);
+        v.active = ((w3 >> 24) & 1) != 0;
+        v.cur_addr = readLe32Slice(&state_buf, vo) & (SPU_RAM_SIZE - 16);
+        vo += 4;
+        v.pitch_counter = readLe32Slice(&state_buf, vo) & 0x0FFF;
+        vo += 4;
+        v.sample_idx = @min(readLe32Slice(&state_buf, vo), 28);
+        vo += 4;
+        v.old1 = @bitCast(readLe32Slice(&state_buf, vo));
+        vo += 4;
+        v.old2 = @bitCast(readLe32Slice(&state_buf, vo));
+        vo += 4;
+        v.env_level = @max(0, @min(0x7FFF, @as(i32, @bitCast(readLe32Slice(&state_buf, vo)))));
+        vo += 4;
+        v.env_counter = readLe32Slice(&state_buf, vo);
+        vo += 4;
+        v.last_flags = @truncate(readLe32Slice(&state_buf, vo));
+        vo += 4;
+        var si: usize = 0;
+        while (si < 28) : (si += 1) {
+            v.decoded[si] = @bitCast(readLe16Slice(&state_buf, vo));
+            vo += 2;
+        }
+        soff += SPU_VOICE_STATE_STRIDE;
+    }
+
+    const spu_ram_start: u32 = spu_state_start + SPU_STATE_SIZE;
+    @memcpy(&spu_ram, state_buf[spu_ram_start .. spu_ram_start + SPU_RAM_SIZE]);
+    @memset(&audio_pcm, 0);
+    audio_frames_ready = 0;
+
     renderFramebuffer();
     return 0;
 }
@@ -1347,4 +1832,16 @@ export fn psx_get_budget_misses() u32 {
 
 export fn psx_get_frame_dirty() u32 {
     return if (frame_dirty) 1 else 0;
+}
+
+export fn psx_get_audio_ptr() u32 {
+    return @intFromPtr(&audio_pcm);
+}
+
+export fn psx_get_audio_len() u32 {
+    return audio_frames_ready;
+}
+
+export fn psx_get_audio_sample_rate() u32 {
+    return AUDIO_SAMPLE_RATE;
 }

@@ -52,6 +52,12 @@ import {
   type TursoEnv,
 } from "./turso-mcp";
 import { ALL_CANONICAL_SCOPE_SET, type AdapterCallContext, type AdapterCallResult, type AdapterToolDefinition } from "./upstream-registry";
+import {
+  evaluateMcpxAuthz,
+  extractTenantFromArgs,
+  principalFromManagedGrant,
+  type AuthPrincipal,
+} from "./authz-adapter";
 import { capabilityCovers } from "./filter";
 import type { TokenRecord } from "./oauth";
 
@@ -61,7 +67,6 @@ const ACCESS = /^pmat_[A-Za-z0-9_-]{43}$/;
 const ALIAS = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/;
 const CLIENT = /^mcpx_[a-f0-9]{32}$/;
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
-const EXACT_REPO_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const MAX_TOKEN_FORM = 8192;
 export const MAX_TOOL_BODY = 262144;
 export const MAX_MANAGED_SCOPES = 64;
@@ -84,7 +89,21 @@ export interface PmManagedAuthorityBinding {
     resource: string,
     alias: string,
     args: unknown,
-  ): Promise<Denial | { ok: true; clientId?: string; alias: string; tool: string; args: Record<string, unknown> }>;
+  ): Promise<
+    | Denial
+    | {
+        ok: true;
+        clientId?: string;
+        alias: string;
+        tool: string;
+        args: Record<string, unknown>;
+        repos?: string[];
+        scopes?: string[];
+        capabilities?: string[];
+        tenant?: string;
+        expiresAt?: number;
+      }
+  >;
 }
 
 export interface ManagedMcpEnv
@@ -407,30 +426,20 @@ function expandWildcardManagedTools(
   return out;
 }
 
-function buildSyntheticFleetToken(
-  toolName: string,
-  args: Record<string, unknown>,
-  clientId = "pm-managed",
-): TokenRecord | null {
-  const requiredScope = Object.hasOwn(FLEET_TOOL_REQUIRED_SCOPES, toolName)
-    ? FLEET_TOOL_REQUIRED_SCOPES[toolName]
-    : undefined;
-  if (!requiredScope) return null;
-  const repoRaw = typeof args["repo"] === "string" ? args["repo"].trim() : "";
-  const repos = repoRaw && EXACT_REPO_PATTERN.test(repoRaw) && !repoRaw.includes("..") ? [repoRaw] : [];
+function buildFleetTokenFromPrincipal(principal: AuthPrincipal): TokenRecord {
   const now = Math.floor(Date.now() / 1000);
   return {
-    client_id: clientId,
-    agent_id: clientId,
-    seat: clientId,
+    client_id: principal.principalId,
+    agent_id: principal.principalId,
+    seat: principal.principalId,
     resource: MANAGED_RESOURCE,
-    scope: requiredScope,
-    repos,
-    installations: [],
-    capabilities: [toolName],
-    family_id: clientId,
+    scope: [...principal.scopes].join(" "),
+    repos: [...principal.repos],
+    installations: [...principal.installations],
+    capabilities: [...principal.capabilities],
+    family_id: principal.principalId,
     issued_at: now,
-    expires_at: now + 60,
+    expires_at: principal.expiresAt ?? now + 60,
   };
 }
 
@@ -504,13 +513,35 @@ export async function handleManagedMcp(
         return authorityFailure(id, grant.reason);
       }
       if (grant.alias !== params.name || !record(grant.args)) return authorityFailure(id, "not_allowed");
+      const resolvedClientId =
+        typeof grant.clientId === "string" && grant.clientId.trim() ? grant.clientId.trim() : "pm-managed";
+      const requestedTenant = extractTenantFromArgs(grant.args);
       if (grant.tool === LAUNCHPAD_CATALOG_TOOL) {
+        const principal = principalFromManagedGrant(
+          {
+            clientId: resolvedClientId,
+            tool: LAUNCHPAD_CATALOG_TOOL,
+            scopes: grant.scopes,
+            requiredScope: LAUNCHPAD_CATALOG_SCOPE,
+            capabilities: grant.capabilities,
+            repos: grant.repos,
+            tenant: grant.tenant,
+            expiresAt: grant.expiresAt,
+          },
+          { capabilitiesMode: "explicit" },
+        );
+        const decision = evaluateMcpxAuthz(principal, {
+          requiredScope: LAUNCHPAD_CATALOG_SCOPE,
+          capability: LAUNCHPAD_CATALOG_TOOL,
+          tenant: requestedTenant,
+        });
+        if (!decision.allowed) return authorityFailure(id, "not_allowed");
         // Independent canonical Launchpad schema validation and fixed endpoint.
         const result = await search(
           {
-            ownerVerified: true,
-            capabilities: [LAUNCHPAD_CATALOG_TOOL],
-            scopes: [LAUNCHPAD_CATALOG_SCOPE],
+            ownerVerified: principal.ownerVerified,
+            capabilities: [...principal.capabilities],
+            scopes: [...principal.scopes],
           },
           grant.args,
         );
@@ -518,11 +549,30 @@ export async function handleManagedMcp(
         return rpc(id, { content: [{ type: "text", text: JSON.stringify(result.results) }] });
       }
       if (grant.tool === ID_NAV_TOOL) {
+        const principal = principalFromManagedGrant(
+          {
+            clientId: resolvedClientId,
+            tool: ID_NAV_TOOL,
+            scopes: grant.scopes,
+            requiredScope: ID_NAV_SCOPE,
+            capabilities: grant.capabilities,
+            repos: grant.repos,
+            tenant: grant.tenant,
+            expiresAt: grant.expiresAt,
+          },
+          { capabilitiesMode: "explicit" },
+        );
+        const decision = evaluateMcpxAuthz(principal, {
+          requiredScope: ID_NAV_SCOPE,
+          capability: ID_NAV_TOOL,
+          tenant: requestedTenant,
+        });
+        if (!decision.allowed) return authorityFailure(id, "not_allowed");
         const result = await idNav(
           {
-            ownerVerified: true,
-            capabilities: [ID_NAV_TOOL],
-            scopes: [ID_NAV_SCOPE],
+            ownerVerified: principal.ownerVerified,
+            capabilities: [...principal.capabilities],
+            scopes: [...principal.scopes],
           },
           grant.args,
           env,
@@ -543,15 +593,32 @@ export async function handleManagedMcp(
         [LAUNCHPAD_TOOL_REQUIRED_SCOPES, launchpadCall],
         [ID_TOOL_REQUIRED_SCOPES, idCall],
       ];
-      const resolvedClientId =
-        typeof grant.clientId === "string" && grant.clientId.trim() ? grant.clientId.trim() : "pm-managed";
       for (const [scopeMap, handler] of adapterDispatch) {
         if (Object.hasOwn(scopeMap, grant.tool)) {
           const reqScope = scopeMap[grant.tool];
+          const principal = principalFromManagedGrant(
+            {
+              clientId: resolvedClientId,
+              tool: grant.tool,
+              scopes: grant.scopes,
+              requiredScope: reqScope,
+              capabilities: grant.capabilities,
+              repos: grant.repos,
+              tenant: grant.tenant,
+              expiresAt: grant.expiresAt,
+            },
+            { capabilitiesMode: "explicit" },
+          );
+          const decision = evaluateMcpxAuthz(principal, {
+            requiredScope: reqScope,
+            capability: grant.tool,
+            tenant: requestedTenant,
+          });
+          if (!decision.allowed) return authorityFailure(id, "not_allowed");
           const result = await handler(grant.tool, grant.args, env, {
-            clientId: resolvedClientId,
-            ownerVerified: true,
-            grantedScopes: new Set([reqScope]),
+            clientId: principal.principalId,
+            ownerVerified: principal.ownerVerified,
+            grantedScopes: principal.scopes,
           });
           if (!result.ok) {
             const code = result.status === 403 ? -32004 : result.status === 400 ? -32602 : -32000;
@@ -563,13 +630,35 @@ export async function handleManagedMcp(
           });
         }
       }
-      const syntheticToken = buildSyntheticFleetToken(grant.tool, grant.args, resolvedClientId);
-      if (syntheticToken) {
+      const requiredFleetScope = Object.hasOwn(FLEET_TOOL_REQUIRED_SCOPES, grant.tool)
+        ? FLEET_TOOL_REQUIRED_SCOPES[grant.tool]
+        : undefined;
+      if (requiredFleetScope) {
+        const principal = principalFromManagedGrant(
+          {
+            clientId: resolvedClientId,
+            tool: grant.tool,
+            scopes: grant.scopes,
+            requiredScope: requiredFleetScope,
+            capabilities: grant.capabilities,
+            repos: grant.repos,
+            tenant: grant.tenant,
+            expiresAt: grant.expiresAt,
+          },
+          { capabilitiesMode: "explicit" },
+        );
+        const decision = evaluateMcpxAuthz(principal, {
+          requiredScope: requiredFleetScope,
+          capability: grant.tool,
+          tenant: requestedTenant,
+        });
+        if (!decision.allowed) return authorityFailure(id, "not_allowed");
+        const fleetToken = buildFleetTokenFromPrincipal(principal);
         const outcome = await fleetCall(
           { jsonrpc: "2.0", id, method: "tools/call", params: { name: grant.tool, arguments: grant.args } },
           request,
           env,
-          syntheticToken,
+          fleetToken,
           false,
         );
         return json(outcome.message ?? { jsonrpc: "2.0", id, result: {} }, outcome.status, outcome.extraHeaders);

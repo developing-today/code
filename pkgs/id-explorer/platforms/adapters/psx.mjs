@@ -54,7 +54,7 @@ export const PSX_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "PlayStation PS-X EXE homebrew executable (.exe, .psx)",
     scope:
-      "Clean-room Zig WASM MIPS R3000A + GPU GP0/GP1 + OpenBIOS HLE homebrew subset (320x240 BGR555 VRAM, 2 MiB main RAM, Joypad MMIO, zero Sony BIOS bytes, audio omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM MIPS R3000A + GPU GP0/GP1 + 24-voice SPU ADPCM + OpenBIOS HLE homebrew subset (320x240 BGR555 VRAM, 2 MiB main RAM, 512 KiB SPU RAM, Joypad MMIO, zero Sony BIOS bytes). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/psx.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/psx.mjs",
@@ -73,7 +73,7 @@ export const PSX_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "rgba8888",
     input: ["gamepad-14"],
     stepMode: "instruction",
-    audio: "none",
+    audio: "pcm",
     save: true,
     resetSameRom: true,
   },
@@ -1113,6 +1113,31 @@ export function createPsxAdapter(arg = PSX_SYSTEM_DESCRIPTOR) {
         rgba: new Uint8Array(rgbaOut),
         dirty: frameDirty,
       };
+    },
+
+    getAudioPcm() {
+      if (
+        !loaded ||
+        !core ||
+        typeof core.exports.psx_get_audio_ptr !== "function" ||
+        typeof core.exports.psx_get_audio_len !== "function" ||
+        typeof core.exports.psx_get_audio_sample_rate !== "function"
+      ) {
+        return null;
+      }
+      const frames = core.exports.psx_get_audio_len() >>> 0;
+      if (frames === 0) return null;
+      const ptr = core.exports.psx_get_audio_ptr() >>> 0;
+      const sampleRate = core.exports.psx_get_audio_sample_rate() >>> 0;
+      const sampleCount = frames * 2;
+      const bytes = sliceWasmBytes(core, ptr, sampleCount * 2);
+      if (!bytes) return null;
+      const samples = new Int16Array(sampleCount);
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let i = 0; i < sampleCount; i += 1) {
+        samples[i] = dv.getInt16(i * 2, true);
+      }
+      return { sampleRate, channels: 2, samples };
     },
 
     pause() {
