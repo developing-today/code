@@ -97,7 +97,7 @@ interface CodeRecord {
   exp: number;
 }
 
-export type EnrollmentMethod = "oauth-code" | "bootstrap" | "hosted-approval" | "admin-programmatic";
+export type EnrollmentMethod = "oauth-code" | "bootstrap" | "hosted-approval" | "admin-programmatic" | "gha-oidc";
 
 export interface EnrollmentAuditRecord {
   agent_id: string;

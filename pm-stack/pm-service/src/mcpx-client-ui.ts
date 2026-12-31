@@ -328,10 +328,11 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
       <div><label for="oidc-events"><strong>Events (comma separated)</strong></label><input id="oidc-events" required autocomplete="off" value="push, workflow_dispatch"></div>
       <div>
         <label for="oidc-mode"><strong>Mode</strong></label>
-        <select id="oidc-mode"><option value="read">read (lookup)</option><option value="write">write (sync)</option></select>
+        <select id="oidc-mode"><option value="read">read (lookup)</option><option value="write">write (sync)</option><option value="mcp">mcp (MCP tools &amp; Git push)</option></select>
       </div>
-      <div><label for="oidc-names"><strong>Secret names (comma separated)</strong></label><input id="oidc-names" required autocomplete="off" placeholder="cloudflare.api-token-account-wide"></div>
-      <div><label for="oidc-tools"><strong>Mapped MCP tools (optional, comma separated)</strong></label><input id="oidc-tools" autocomplete="off" placeholder="fleet.secrets.sync, fleet.workflow.dispatch"></div>
+      <div><label for="oidc-names"><strong>Secret names (comma separated; optional for mcp)</strong></label><input id="oidc-names" autocomplete="off" placeholder="cloudflare.api-token-account-wide"></div>
+      <div><label for="oidc-scopes"><strong>MCP scopes (optional, comma separated)</strong></label><input id="oidc-scopes" autocomplete="off" placeholder="fleet:pr:write, fleet:read, cf:read"></div>
+      <div><label for="oidc-tools"><strong>Mapped MCP tools (optional, comma separated)</strong></label><input id="oidc-tools" autocomplete="off" placeholder="fleet.repo.git.push, fleet.repo.patch.apply"></div>
       <div><label for="oidc-desc"><strong>Description (optional)</strong></label><input id="oidc-desc" autocomplete="off" placeholder="Why this workflow needs access"></div>
     </div>
     <button type="submit" class="primary">Save dynamic OIDC grant</button>
@@ -1192,7 +1193,11 @@ async function oidcGrants() {
       cell(tr, (g.events || []).join(", "));
       cell(tr, g.mode);
       cell(tr, (g.names || []).join(", "));
-      cell(tr, (g.tools || []).join(", ") || "—");
+      const scopesAndTools = [
+        ...((g.scopes || []).length ? ["scopes: " + g.scopes.join(", ")] : []),
+        ...((g.tools || []).length ? ["tools: " + g.tools.join(", ")] : []),
+      ].join(" | ");
+      cell(tr, scopesAndTools || "—");
       const act = cell(tr);
       act.append(
         button("Edit", async () => {
@@ -1201,8 +1206,9 @@ async function oidcGrants() {
           el("oidc-workflow").value = g.workflow || "*";
           el("oidc-ref").value = g.ref || "refs/heads/main";
           el("oidc-events").value = (g.events || []).join(", ");
-          el("oidc-mode").value = g.mode === "write" ? "write" : "read";
+          el("oidc-mode").value = g.mode === "write" ? "write" : g.mode === "mcp" ? "mcp" : "read";
           el("oidc-names").value = (g.names || []).join(", ");
+          el("oidc-scopes").value = (g.scopes || []).join(", ");
           el("oidc-tools").value = (g.tools || []).join(", ");
           el("oidc-desc").value = g.description || "";
           statusEl.textContent = "Loaded grant " + g.id + " into the form below.";
@@ -1254,6 +1260,8 @@ el("oidc-form").addEventListener("submit", event => {
       mode: el("oidc-mode").value,
       names: split(el("oidc-names").value),
     };
+    const scopes = split(el("oidc-scopes").value);
+    if (scopes.length) payload.scopes = scopes;
     const tools = split(el("oidc-tools").value);
     if (tools.length) payload.tools = tools;
     const desc = el("oidc-desc").value.trim();

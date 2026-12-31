@@ -1042,22 +1042,23 @@ const FLEET_TOOLS: readonly FleetToolDef[] = [
   {
     name: "fleet.oidc.grants.upsert",
     description:
-      "Create or update a dynamic GitHub Actions OIDC grant (supports org wildcards owner/*, repo, workflow, ref, events, mode, secret names, and mapped MCP tools).",
+      "Create or update a dynamic GitHub Actions OIDC grant (supports org wildcards owner/*, repo, workflow, ref, events, mode read/write/mcp, secret names, scopes, and mapped MCP tools).",
     scope: "fleet:oidc:admin",
     mutating: true,
     requiresRepo: false,
     inputSchema: {
       type: "object",
-      required: ["id", "repo", "workflow", "events", "mode", "names"],
+      required: ["id", "repo", "workflow", "events", "mode"],
       properties: {
         id: { type: "string" },
         repo: { type: "string" },
         workflow: { type: "string" },
         ref: { type: "string" },
         events: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 16 },
-        mode: { type: "string", enum: ["read", "write"] },
-        names: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 64 },
+        mode: { type: "string", enum: ["read", "write", "mcp"] },
+        names: { type: "array", items: { type: "string" }, maxItems: 64 },
         tools: { type: "array", items: { type: "string" }, maxItems: 64 },
+        scopes: { type: "array", items: { type: "string" }, maxItems: 32 },
         description: { type: "string" },
       },
       additionalProperties: false,
