@@ -50,10 +50,15 @@ from typing import Any
 
 REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
 HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
-URL_IN_TEXT_RE = re.compile(r"https?://[^\s<>\"'`\)\}\]]+")
+URL_IN_TEXT_RE = re.compile(r"https?://[^\s<>\"'`\)\}\]]+", re.IGNORECASE)
 MAILTO_IN_TEXT_RE = re.compile(r"mailto:[^\s<>\"'`\)\}\]]+", re.IGNORECASE)
 EMAIL_IN_TEXT_RE = re.compile(
-    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?![A-Za-z0-9_-])"
+    r"(?<![A-Za-z0-9._%+-])"
+    r"[A-Za-z0-9._%+-]+@"
+    r"(?![vV]?\d+\.\d)"
+    r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+"
+    r"[A-Za-z]{2,}"
+    r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9]|:[A-Za-z0-9._/~-])"
 )
 
 FORBIDDEN_URL_HOSTS = (
@@ -103,18 +108,24 @@ def is_forbidden_url(url: str) -> bool:
     """Return True if URL points to Actions logs/blobs or carries signed/secret params."""
     try:
         parsed = urllib.parse.urlparse(url)
+        raw_host = parsed.hostname
     except ValueError:
         return True
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
         return True
     if parsed.username or parsed.password:
         return True
-    host = (parsed.hostname or "").lower()
+    host = (raw_host or "").lower().rstrip(".")
+    if not host:
+        return True
     if host in FORBIDDEN_URL_HOSTS or any(
         host.endswith(suffix) for suffix in FORBIDDEN_URL_HOST_SUFFIXES
     ):
         return True
-    if FORBIDDEN_URL_PATH_RE.search(parsed.path or ""):
+    raw_path = parsed.path or ""
+    if FORBIDDEN_URL_PATH_RE.search(raw_path) or FORBIDDEN_URL_PATH_RE.search(
+        urllib.parse.unquote(raw_path)
+    ):
         return True
     if parsed.query:
         for key, _val in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True):
@@ -302,6 +313,16 @@ def is_public_record(obj: dict[str, Any], default_visibility: str | None) -> boo
         or obj.get("is_private_fork") is True
     ):
         return False
+    for side in ("head", "base"):
+        side_obj = obj.get(side)
+        if isinstance(side_obj, dict):
+            repo_obj = side_obj.get("repo")
+            if isinstance(repo_obj, dict):
+                if repo_obj.get("private") is True:
+                    return False
+                rvis = repo_obj.get("visibility")
+                if rvis is not None and str(rvis).strip().lower() != "public":
+                    return False
     return vis == "public"
 
 

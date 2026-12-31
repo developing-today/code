@@ -505,6 +505,125 @@ class ExportPrMetadataTests(unittest.TestCase):
             self.assertIsNone(doc["reviews"][0]["html_url"])
             self.assertIsNone(doc["checks"][0]["details_url"])
 
+    def test_case_insensitive_schemes_query_keys_and_trailing_fqdn_dots(self):
+        # Oracle (R2-BLOCKING-1 + R2-BLOCKING-2 / #32402): RFC 3986 case-insensitive
+        # HTTP(S) schemes, mixed-case signed query parameter names, percent-encoded
+        # forbidden paths, and trailing-dot DNS FQDNs MUST all be blocked by BOTH
+        # sanitize_url() and sanitize_text(), while safe public URLs stay intact.
+        forbidden_urls = [
+            "HTTPS://objects.githubusercontent.com/secret/blob",
+            "HTTPS://pipelinesghubeus23.actions.githubusercontent.com/run/1",
+            "Https://s3.amazonaws.com/b/k?X-Amz-Signature=SECRET123",
+            "https://s3.amazonaws.com/b/k?X-AMZ-SIGNATURE=SECRET123",
+            "https://example.com/a?Sig=SECRET456&Token=TOK789",
+            "HTTP://acct.blob.core.windows.net/c/b?sig=SECRET456",
+            "HTTPS://github.com/org/repo/actions/runs/99/logs",
+            "HTTPS://github.com/org/repo/actions/artifacts/7/zip",
+            "https://github.com/org/repo/actions/runs/99/%6cogs",
+            "https://objects.githubusercontent.com./secret",
+            "https://objects.githubusercontent.com.:443/secret",
+            "HTTPS://OBJECTS.GITHUBUSERCONTENT.COM./secret",
+            "https://pipelinesghubeus23.actions.githubusercontent.com./run/1",
+            "https://actions.githubusercontent.com./run/1",
+            "https://acct.blob.core.windows.net./c/b",
+            "https://.../empty-host-after-dot-strip",
+        ]
+        for bad_url in forbidden_urls:
+            with self.subTest(bad_url=bad_url):
+                self.assertTrue(export_pr_metadata.is_forbidden_url(bad_url))
+                self.assertIsNone(export_pr_metadata.sanitize_url(bad_url))
+                redacted = export_pr_metadata.sanitize_text(f"See {bad_url} now")
+                self.assertEqual(redacted, "See [redacted-url] now")
+
+        safe_url = "HTTPS://github.com/developing-today/code/pull/36003"
+        self.assertFalse(export_pr_metadata.is_forbidden_url(safe_url))
+        self.assertEqual(export_pr_metadata.sanitize_url(safe_url), safe_url)
+        self.assertEqual(
+            export_pr_metadata.sanitize_text(f"PR link {safe_url}"),
+            f"PR link {safe_url}",
+        )
+
+    def test_email_redaction_preserves_git_ssh_urls_and_semver_tags(self):
+        # Oracle (R2-MINOR-1 / #32402): sanitize_text() MUST redact real emails
+        # and mailto: links (including with trailing punctuation/colon+space)
+        # while NEVER corrupting Git SSH clone URLs, SCP paths, semver/package
+        # tags, or @mentions.
+        preserved_cases = [
+            "git clone git@github.com:developing-today/code.git",
+            "git remote add origin git@gitlab.com:org/repo.git",
+            "scp build.tar.gz deploy@staging.example.org:/tmp/",
+            "npm i foo@1.2.3-beta.rc",
+            "Use pkg@1.2.3-beta.rc for testing",
+            "https://cdn.jsdelivr.net/npm/foo@1.2.3-beta.rc/index.js",
+            "uses: actions/checkout@v4",
+            "uses: actions/checkout@v4.1.0",
+            "uses: actions/checkout@v4.1.0-rc.alpha",
+            "uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+            "npm i @types/node@22.1.0",
+            "Install @cloudflare/workers-types",
+            "cc @dezren39 and @developing-today/maintainers",
+        ]
+        for text in preserved_cases:
+            with self.subTest(preserved=text):
+                self.assertEqual(export_pr_metadata.sanitize_text(text), text)
+
+        redacted_cases = [
+            ("Contact alice@corp.internal", "Contact [redacted-email]"),
+            ("Contact bob@private.org.", "Contact [redacted-email]."),
+            ("Contact dev+tag@sub.example.co.uk!", "Contact [redacted-email]!"),
+            ("Contact alice@corp.com: please reply", "Contact [redacted-email]: please reply"),
+            ("Contact alice@corp.com:", "Contact [redacted-email]:"),
+            ("Mail mailto:bob@private.org now", "Mail [redacted-email] now"),
+            ("Mail MAILTO:BOB@PRIVATE.ORG.", "Mail [redacted-email]."),
+            ("Legacy user@163.com and ops@1password.com", "Legacy [redacted-email] and [redacted-email]"),
+        ]
+        for raw, expected in redacted_cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(export_pr_metadata.sanitize_text(raw), expected)
+
+        # Mixed line with both preserved tokens and real emails/forbidden URLs
+        mixed_in = (
+            "Clone git@github.com:developing-today/code.git with pkg@1.2.3-beta.rc, "
+            "report to dev+tag@sub.example.co.uk (never HTTPS://objects.githubusercontent.com./secret)."
+        )
+        mixed_out = export_pr_metadata.sanitize_text(mixed_in)
+        self.assertEqual(
+            mixed_out,
+            "Clone git@github.com:developing-today/code.git with pkg@1.2.3-beta.rc, "
+            "report to [redacted-email] (never [redacted-url]).",
+        )
+
+    def test_nested_base_repo_non_public_fails_closed_in_direct_export(self):
+        # Oracle (R2-MINOR-2 defense-in-depth / #32402): raw PR objects with
+        # non-public base.repo or head.repo never export even if visibility=public.
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            summary = export_pr_metadata.export_pr_metadata(
+                repo="owner/repo",
+                snapshot={
+                    "visibility": "public",
+                    "pulls": [
+                        {
+                            "number": 50,
+                            "visibility": "public",
+                            "head_sha": SHA_A,
+                            "base": {"repo": {"full_name": "owner/repo", "private": True}},
+                            "head": {"repo": {"full_name": "owner/repo", "private": False}},
+                        },
+                        {
+                            "number": 51,
+                            "visibility": "public",
+                            "head_sha": SHA_A,
+                            "base": {"repo": {"full_name": "owner/repo", "visibility": "internal"}},
+                            "head": {"repo": {"full_name": "owner/repo", "visibility": "public"}},
+                        },
+                    ],
+                },
+                output_dir=out_dir,
+            )
+            self.assertEqual(summary["exported_count"], 0)
+            self.assertEqual(summary["skipped_non_public_numbers"], [50, 51])
+
 
 if __name__ == "__main__":
     unittest.main()

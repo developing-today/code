@@ -1336,6 +1336,112 @@ class RehostSyncFeatureTests(unittest.TestCase):
             any(op == "put" and k.endswith("/pulls-meta/6.json") for op, k in self.fake.ops)
         )
 
+    def test_raw_github_base_repo_non_public_fails_closed_in_classify_and_normalize(self):
+        # Oracle (R2-MINOR-2 / #32402): raw GitHub REST PR JSON fed directly to
+        # classify_pull_entry() or normalize_pulls_for_publish() with private,
+        # internal, or restricted base.repo MUST fail closed even when head.repo
+        # is public and top-level private/visibility fields are absent or public.
+        raw_private_base = {
+            "number": 701,
+            "title": "Private base PR",
+            "body": "secret base body",
+            "head": {"repo": {"full_name": "owner/repo", "private": False}},
+            "base": {"repo": {"full_name": "owner/repo", "private": True}},
+        }
+        v_priv = rehost_publish.classify_pull_entry(
+            raw_private_base, repo="owner/repo", allowed_fork_owners=["owner"]
+        )
+        self.assertFalse(v_priv["eligible"])
+        self.assertTrue(v_priv["untrusted"])
+        self.assertEqual(v_priv["visibility"], "private")
+
+        raw_internal_base = {
+            "number": 702,
+            "title": "Internal base PR",
+            "body": "internal base body",
+            "visibility": "public",
+            "head": {"repo": {"full_name": "owner/repo", "private": False, "visibility": "public"}},
+            "base": {"repo": {"full_name": "owner/repo", "private": False, "visibility": "Internal"}},
+        }
+        v_int = rehost_publish.classify_pull_entry(
+            raw_internal_base, repo="owner/repo", allowed_fork_owners=["owner"]
+        )
+        self.assertFalse(v_int["eligible"])
+        self.assertTrue(v_int["untrusted"])
+        self.assertEqual(v_int["visibility"], "internal")
+
+        raw_restricted_base = {
+            "number": 703,
+            "title": "Restricted base PR",
+            "body": "restricted base body",
+            "head": {"repo": {"full_name": "owner/repo", "visibility": "public"}},
+            "base": {"repo": {"full_name": "owner/repo", "visibility": "restricted"}},
+        }
+        v_res = rehost_publish.classify_pull_entry(
+            raw_restricted_base, repo="owner/repo", allowed_fork_owners=["owner"]
+        )
+        self.assertFalse(v_res["eligible"])
+        self.assertTrue(v_res["untrusted"])
+        self.assertEqual(v_res["visibility"], "restricted")
+
+        raw_private_fork_flag = {
+            "number": 704,
+            "head_repo": "owner/repo",
+            "is_fork": False,
+            "visibility": "public",
+            "is_private_fork": True,
+        }
+        v_pf = rehost_publish.classify_pull_entry(
+            raw_private_fork_flag, repo="owner/repo", allowed_fork_owners=["owner"]
+        )
+        self.assertFalse(v_pf["eligible"])
+        self.assertEqual(v_pf["visibility"], "private")
+
+        raw_public = {
+            "number": 705,
+            "title": "Public raw PR HTTPS://objects.githubusercontent.com./secret",
+            "body": (
+                "Clone git@github.com:developing-today/code.git with pkg@1.2.3-beta.rc; "
+                "drop Https://s3.amazonaws.com/b/k?X-AMZ-SIGNATURE=SECRET and alice@corp.internal"
+            ),
+            "html_url": "HTTPS://objects.githubusercontent.com./bad",
+            "head": {"repo": {"full_name": "owner/repo", "private": False, "visibility": "public"}},
+            "base": {"repo": {"full_name": "owner/repo", "private": False, "visibility": "public"}},
+        }
+        v_pub = rehost_publish.classify_pull_entry(
+            raw_public, repo="owner/repo", allowed_fork_owners=[]
+        )
+        self.assertTrue(v_pub["eligible"])
+        self.assertFalse(v_pub["untrusted"])
+        self.assertEqual(v_pub["visibility"], "public")
+
+        doc = rehost_publish.normalize_pulls_for_publish(
+            [raw_private_base, raw_internal_base, raw_restricted_base, raw_private_fork_flag, raw_public],
+            repo="owner/repo",
+            allowed_fork_owners=["owner"],
+            generated_at="2026-12-31T20:30:00Z",
+            source_provenance="github-hosted-sync",
+            stale_after_seconds=3600,
+        )
+        self.assertEqual([p["number"] for p in doc["pulls"]], [705])
+        p705 = doc["pulls"][0]
+        self.assertEqual(p705["title"], "Public raw PR [redacted-url]")
+        self.assertIsNone(p705["html_url"])
+        self.assertIn("git@github.com:developing-today/code.git", p705["body"])
+        self.assertIn("pkg@1.2.3-beta.rc", p705["body"])
+        self.assertNotIn("SECRET", p705["body"])
+        self.assertNotIn("alice@corp.internal", p705["body"])
+
+    def test_publish_repo_programmatic_rejects_dotdot_in_repo_parts(self):
+        # Oracle (Round 2 Reviewer note / #3352): programmatic publish_repo()
+        # enforces the same '..' path-component rejection as CLI _validate_args().
+        self.fake.ops.clear()
+        for bad_repo in ("owner/repo..evil", "own..er/repo", "../evil"):
+            with self.subTest(bad_repo=bad_repo):
+                with self.assertRaisesRegex(ValueError, "safe path components"):
+                    rehost_publish.publish_repo(bad_repo, self.root, "test-bucket")
+        self.assertEqual(self.fake.ops, [])
+
 
 if __name__ == "__main__":
     unittest.main()

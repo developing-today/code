@@ -142,36 +142,46 @@ def _extract_head_repo(meta):
 
 
 def _extract_is_private(meta):
-    if meta.get("head_repo_private") is True or meta.get("private") is True:
+    if (
+        meta.get("head_repo_private") is True
+        or meta.get("private") is True
+        or meta.get("is_private_fork") is True
+    ):
         return True
     vis = meta.get("visibility")
     if isinstance(vis, str) and vis.strip().lower() == "private":
         return True
-    head = meta.get("head")
-    if isinstance(head, dict):
-        repo_obj = head.get("repo")
-        if isinstance(repo_obj, dict):
-            if repo_obj.get("private") is True:
-                return True
-            rvis = repo_obj.get("visibility")
-            if isinstance(rvis, str) and rvis.strip().lower() == "private":
-                return True
+    for side in ("head", "base"):
+        side_obj = meta.get(side)
+        if isinstance(side_obj, dict):
+            repo_obj = side_obj.get("repo")
+            if isinstance(repo_obj, dict):
+                if repo_obj.get("private") is True:
+                    return True
+                rvis = repo_obj.get("visibility")
+                if isinstance(rvis, str) and rvis.strip().lower() == "private":
+                    return True
     return False
 
 
 def _extract_visibility(meta, is_private):
     if is_private:
         return "private"
-    vis = meta.get("visibility")
-    if isinstance(vis, str) and vis.strip():
-        return vis.strip().lower()
-    head = meta.get("head")
-    if isinstance(head, dict):
-        repo_obj = head.get("repo")
-        if isinstance(repo_obj, dict):
-            rvis = repo_obj.get("visibility")
-            if isinstance(rvis, str) and rvis.strip():
-                return rvis.strip().lower()
+    candidates = [meta.get("visibility")]
+    for side in ("head", "base"):
+        side_obj = meta.get(side)
+        if isinstance(side_obj, dict):
+            repo_obj = side_obj.get("repo")
+            if isinstance(repo_obj, dict):
+                candidates.append(repo_obj.get("visibility"))
+    normalized = [
+        c.strip().lower() for c in candidates if isinstance(c, str) and c.strip()
+    ]
+    for vis in normalized:
+        if vis != "public":
+            return vis
+    if normalized:
+        return normalized[0]
     return "public"
 
 
@@ -240,13 +250,23 @@ def classify_pull_entry(meta, *, repo, allowed_fork_owners):
     else:
         is_fork = True
 
+    head_repo_obj = (
+        meta["head"].get("repo")
+        if isinstance(meta.get("head"), dict)
+        and isinstance(meta["head"].get("repo"), dict)
+        else None
+    )
+    base_repo_obj = (
+        meta["base"].get("repo")
+        if isinstance(meta.get("base"), dict)
+        and isinstance(meta["base"].get("repo"), dict)
+        else None
+    )
     non_public_vis = None
     for candidate in (
         meta.get("visibility"),
-        ((meta.get("head") or {}).get("repo") or {}).get("visibility")
-        if isinstance(meta.get("head"), dict)
-        and isinstance(meta["head"].get("repo"), dict)
-        else None,
+        head_repo_obj.get("visibility") if head_repo_obj is not None else None,
+        base_repo_obj.get("visibility") if base_repo_obj is not None else None,
     ):
         if isinstance(candidate, str) and candidate.strip().lower() in (
             "private",
@@ -1163,7 +1183,7 @@ def publish_repo(
     """Publish one mirror; returns the verified refs document."""
     parts = repo.split("/")
     if len(parts) != 2 or not all(
-        bundle_cold.REPO_PART.fullmatch(part) for part in parts
+        bundle_cold.REPO_PART.fullmatch(part) and ".." not in part for part in parts
     ):
         raise ValueError("repo must be OWNER/REPO using safe path components")
     if not BUCKET_PART.fullmatch(bucket):
