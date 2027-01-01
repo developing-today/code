@@ -107,7 +107,9 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
         const html = await readFile(path.slice(5)+"index.html","utf8");
         return route.fulfill({ contentType:"text/html",body:html.replace("<body>","<body data-private-offline>") });
       }
-      if (/^\/try\/(store|super|player|community|platforms|services)\/[a-z0-9_./-]+\.(mjs|css|svg)$/.test(path)) {
+      // Store imports this one public registry. Do not expose other src modules.
+      if (path==="/try/src/board-specs.mjs" ||
+          /^\/try\/(store|super|player|community|platforms|services)\/[a-z0-9_./-]+\.(mjs|css|svg)$/.test(path)) {
         const source = path==="/try/store/runtime.mjs" || path==="/try/player/midway.mjs" ?
           "../id/examples/roc-web-wasm/web/"+path.split("/").at(-1) : path.slice(5);
         const contentType = path.endsWith(".mjs")?"text/javascript":path.endsWith(".css")?"text/css":"image/svg+xml";
