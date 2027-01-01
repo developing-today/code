@@ -41,7 +41,8 @@ export function inventory(data = index) {
     const primary = mirrored ? url("vendor") : upstream;
     const required = approved.has(systemId + "/" + sha256) || entry.sourceId.startsWith("first-party-");
     return { cartridgeId, systemId, sha256, ext, primary, upstream, required,
-      format: descriptor.extensions.includes(ext), profileId: descriptor.profileId };
+      format: descriptor.extensions.includes(ext), profileId: descriptor.profileId,
+      maxRomBytes: descriptor.limits.maxRomBytes };
   });
   if (rows.length !== data.totalCartridges || counts.size !== data.vmCount
       || [...counts].some(([id, n]) => n === 0 || n !== data.countsBySystem[id])) {
@@ -64,6 +65,10 @@ export async function fetchPinned({ primary, upstream, sha256 }, request = fetch
           await res.body?.cancel();
           if (res.status === 404) break;
           throw Error("http_" + res.status);
+        }
+        if (Number(res.headers.get("content-length")) > cap) {
+          await res.body?.cancel();
+          throw RangeError("size_limit");
         }
         const blocks = [];
         let size = 0;
@@ -128,14 +133,20 @@ export function isolated(input, timeoutMs = 6000) {
   });
 }
 
-export async function measure(row) {
+export async function measure(row, request = fetch) {
   const { cartridgeId, systemId, profileId, sha256, required, ext } = row;
   const meta = { systemId, cartridgeId, profileId, sha256, required, ext };
   if (!row.format) return { ...meta, status: "unsupported_format" };
   try {
-    const { bytes, fallback } = await fetchPinned(row);
+    const { bytes, fallback } = await fetchPinned(row, request);
     return { ...meta, fallback, bytes: bytes.length, ...await isolated({ systemId, profileId, cartridgeId, bytes }) };
   } catch (e) {
+    // The actual machine's declared maximum must rule out this size.
+    // No integrity or execution verdict is possible without the full body.
+    if (e instanceof RangeError && e.message === "size_limit" && row.maxRomBytes <= cap) {
+      return { ...meta, status: "oversized", code: "rom_too_large", verified: false,
+        maxRomBytes: row.maxRomBytes, overBytes: cap };
+    }
     return { ...meta, status: "error", code: e.message };
   }
 }

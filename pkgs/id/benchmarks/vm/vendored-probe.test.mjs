@@ -62,3 +62,14 @@ test("real adapter and pinned WASM core run a CHIP-8 frame inside a fresh bounde
   assert.equal((await isolated({ ...input, bytes: new Uint8Array() })).status, "rejected");
   assert.deepEqual(await isolated(input, 1), { status: "error", code: "timeout" });
 });
+
+test("an over-cap ROM is incompatible only when the machine enforces that limit", async () => {
+  const row = inventory().find((r) => r.systemId === "vircon32" && r.format);
+  const request = async () => new Response(null, { headers: { "content-length": String(33 << 20) } });
+  const rejected = await measure(row, request);
+  assert.equal(rejected.status, "oversized");
+  assert.equal(rejected.verified, false);
+  assert.ok(rejected.overBytes > rejected.maxRomBytes);
+  const unknown = await measure({ ...row, maxRomBytes: 64 << 20 }, request);
+  assert.equal(unknown.status, "error");
+});
