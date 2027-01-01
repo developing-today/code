@@ -2369,6 +2369,110 @@ yet (compile blocked verify-1) and own-path clippy remains unobserved
 until a verify run gets past the id-grants baseline; compile/runtime/
 clippy proof is the parent's verify dispatch.
 
+## fix12b40-id-worlds-2 (PR #36611) — verify-1 run 53154273887 fix-forward
+
+Both stems failed at compile (`TEST_RC=101`); clippy never reached the
+own test paths (stopped in the `id-grants` baseline, #35382). Test-side
+fixes only; no production change, no public API widening.
+
+- **multi_node_router_audit_025246_proptest**: 2× "invalid format
+  string: expected `}`, found `.`" at the `prop_assert!(matches!(...))`
+  sites — `prop_assert!` stringifies its expression into a format
+  string, so the `{ .. }` struct patterns for
+  `CrossHostTrustError::ReplayNonce`
+  (`pkgs/id/crates/id-worlds/src/multi_node_session/trust.rs:162`) and
+  `CrossHostTrustError::CrossWorldWriteForbidden`
+  (`pkgs/id/crates/id-worlds/src/multi_node_session/trust.rs:156`,
+  returned by the trust store at `trust.rs:582`) are invalid inside it.
+  Fix: bind each `matches!(&result, Err(MultiNodeSessionError::Trust(
+  ... { .. })))` to a bool first, then `prop_assert!` the bool with the
+  actual result in the message. Assertions unchanged. Also
+  `https_policy` is now `const fn` (plain enum-field construction,
+  `AsymmetricRoutePolicy` at
+  `pkgs/id/crates/id-worlds/src/multi_transport.rs:94-101`) so own-path
+  clippy (`missing_const_for_fn`) stays clean.
+- **node_control_audit_065407_proptest**: E0432 unresolved import
+  `id_worlds::host_opener::RootOpener` — production's `RootOpener` is
+  `#[cfg(test)] pub(crate)`
+  (`pkgs/id/crates/id-worlds/src/host_opener.rs:149-153`), crate-internal
+  test support, not importable from an integration test. Fix: define the
+  same plain data-root opener test-locally over the public
+  `WorldOpener` trait (`pkgs/id/crates/id-worlds/src/world_hub.rs:82`),
+  public `host::open_in_root`
+  (`pkgs/id/crates/id-worlds/src/host/live.rs:207`, re-exported
+  `pkgs/id/crates/id-worlds/src/host.rs:58-61`), and public
+  `JOURNAL_FILE` (`pkgs/id/crates/id-worlds/src/world_storage.rs:36`),
+  mirroring `tests/node_control_audit_103520_proptest.rs`; it is still
+  wrapped in the production `HostedOpener`
+  (`pkgs/id/crates/id-worlds/src/host_opener.rs:18`). Test intent and
+  assertions unchanged.
+
+Residual risk: neither stem has compiled or run yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run
+gets past the id-grants baseline (#35382); compile/runtime/clippy proof
+is the parent's verify dispatch.
+
+## fix12b40-id-worlds-2 (PR #36611) — verify-2 run 53158331619 fix round 2
+
+Verify-2: 1/2 stems green (`multi_node_router_audit_025246_proptest`
+`TEST_RC=0`); `node_control_audit_065407_proptest` `TEST_RC=101`
+(3 passed / 2 failed); clippy stopped in the `id-grants` baseline
+(#35382, 6 errors) before any own test path. Test-side fix only; no
+production change, no assertion weakened or dropped.
+
+- **Root cause (both failures, same setup-order oracle error):**
+  `prop_adopt_archive_restore_lifecycle_roundtrip` (minimal
+  `world = "a"`, `actor = "a"`) and
+  `boundary_export_not_live_and_stop_unstarted_fail_closed` both
+  failed at Adopt with `world "..." is already in the host file`.
+  The tests created the journal-bearing world directory in
+  `TempRoot::new` BEFORE `build_node` opened the lifecycle, but
+  `HostLifecycle::open` (`pkgs/id/crates/id-worlds/src/host.rs:1326`)
+  rebuilds an absent host file from every journal-bearing directory
+  already under the root (`HostFile::rebuild`, host.rs:735-741),
+  recording each as `Asleep`; `HostFile::adopt` then refuses a name
+  already recorded (host.rs:838-841, via `HostLifecycle::adopt`
+  host.rs:1386 and the `Adopt` arm at
+  `pkgs/id/crates/id-worlds/src/node_control.rs:122-125`). Adopt is
+  the copy-in step for a directory that arrives AFTER the host
+  opened the root — production's own test opens first, copies in
+  afterwards, and asserts the world is unrecorded until adopted
+  (host.rs:2847-2855); the sibling
+  `tests/node_control_proptest.rs` adopt roundtrip does the same.
+- **Change:** extracted `copy_in_world(root, name)` (the exact
+  `modules/` + empty `journal.jsonl` creation `TempRoot::new`
+  already did, now shared); both adopt tests now start from an
+  empty root, `build_node` first, then copy the world in, then
+  Adopt. The other three tests keep pre-created worlds (rebuild
+  recording them is what they rely on, and they passed verify-2).
+  Also guarded the one latent flake the roundtrip would hit next:
+  generated `actor = "idle"` is the host's automated-transition
+  actor (`IDLE_CLOSE`, host.rs:1163), and operator acts under it
+  are refused (`check_operator_actor`, host.rs:1224-1231, enforced
+  by `operator_transition` host.rs:1658-1665), so Archive/Restore
+  could never succeed for it — `prop_assume!(actor != "idle")`
+  (the other automated actors, `wake-on-connect`/`admin-create`,
+  contain hyphens the `[a-z]{1,12}` strategy cannot generate).
+- **Downstream oracles re-checked:** Adopt records `Asleep`
+  (host.rs:838-867 insert; `state_body(Asleep)` node_control.rs:124);
+  Archive is `operator_transition(Asleep -> Archived)`
+  (node_control.rs:104-111) and Restore `Archived -> Asleep`
+  (node_control.rs:113-120), both allowed transitions
+  (`check_transition`, host.rs:908-929); Export of a never-opened
+  world fails at `hub.open_service` with `is not live: start it
+  before exporting` (node_control.rs:160-163), matching the
+  `not live` assertion; Stop is `operator_transition(Live ->
+  Asleep)` (`stop`, node_control.rs:311-317), refused from
+  `Asleep` (`already asleep`, host.rs:909-911), leaving the record
+  `Asleep` as asserted. Generated world names
+  (`[a-z][a-z0-9-]{0,16}`) pass `validate_name` (host.rs:885-906;
+  reserved names are dotted/`host.json`, ungeneratable here).
+
+Residual risk: the two fixed tests have not yet executed past Adopt
+(verify-2 failed there) and own-path clippy remains unobserved until
+a verify run gets past the id-grants baseline (#35382); no local
+cargo per lane rules (CI-first) — compile/runtime/clippy proof is
+the parent's verify dispatch.
 ## Round 40 fix-forward lane B — set fix12b40-id-worlds-1 (PR #36610)
 
 Verify-1 run 53154228390: all seven stems `TEST_RC=101` (six compile
