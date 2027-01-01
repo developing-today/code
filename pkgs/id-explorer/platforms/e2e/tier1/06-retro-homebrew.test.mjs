@@ -29,7 +29,21 @@ const FORBIDDEN_BIOS_FILENAME_RE =
   /\b(?:gba_bios|dmg_boot|dmg_rom|cgb_bios|cgb_boot|sgb_bios)\.bin\b/i;
 
 const NON_NEGATED_PROPRIETARY_BIOS_RE =
-  /(?<!\b(?:zero|no|without)\s+)\b(?:nintendo\s+bios|proprietary\s+bios)\b/i;
+  /(?<!\b(?:zero|no|without)\s+(?:proprietary\s+)?)\b(?:nintendo|sega|sony|proprietary)\s+bios\b/i;
+
+test(
+  oracleName("ORA-LIC-POLICY", "negation only applies to the adjacent BIOS claim"),
+  () => {
+    for (const vendor of ["Nintendo", "Sega", "Sony"]) {
+      const claim = vendor + " BIOS";
+      assert.equal(NON_NEGATED_PROPRIETARY_BIOS_RE.test("zero proprietary " + claim), false);
+      assert.equal(NON_NEGATED_PROPRIETARY_BIOS_RE.test("without " + claim), false);
+      assert.equal(NON_NEGATED_PROPRIETARY_BIOS_RE.test("includes proprietary " + claim), true);
+      assert.equal(NON_NEGATED_PROPRIETARY_BIOS_RE.test("no ROMs, includes " + claim), true);
+      assert.equal(NON_NEGATED_PROPRIETARY_BIOS_RE.test("zero " + claim + ", includes proprietary BIOS"), true);
+    }
+  },
+);
 
 function walkFiles(dir) {
   const out = [];
