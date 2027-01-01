@@ -1,3 +1,49 @@
+## Drive fix-forward child fix lane — set fix12b43-id-sync-2 (PR #36793)
+
+Verify-1 run 53207606728: both stems `TEST_RC=101` (compile errors, tests never
+ran); `CLIPPY_RC_id-sync=101` on the id-grants baseline (#35382, 6 errors in
+`crates/id-grants/src/{lib,persist}.rs`) — clippy died there and never reached
+either own test file, so own-path clippy cleanliness is by audit against the
+crate lint set (pedantic/nursery warn, `-D warnings`), not a green clippy run.
+Test-side fixes only; no production code, no API change, no assertion weakened.
+
+- **exchange_net** (`audit_20270101_2034_exchange_net_proptest.rs`): 2x E0308
+  at the `WireOutcome::Conflict(id)` / `Resolved(id)` constructions — the test
+  generated `id: u64`, but production declares `Conflict(ReportId)` /
+  `Resolved(ReportId)` (`pkgs/id/crates/id-sync/src/federation/exchange_net.rs:152-160`)
+  and `ReportId = [u8; 32]`
+  (`pkgs/id/crates/id-sync/src/federation/slices/b07_conflict_report.rs:82`).
+  Fix: generate `id in any::<[u8; 32]>()`. Oracles re-checked against
+  production and unchanged: `EXCHANGE_ALPN = b"/id-fed-exchange/1"`
+  (exchange_net.rs:64); `WireEnvelope` is `deny_unknown_fields` with the eight
+  fields the strategy/filter enumerate (exchange_net.rs:70-90); `signature:
+  Option<[u8; 64]>` crosses as a byte list and `de_signature` rejects any
+  length but 64 (exchange_net.rs:78-79,105-118), matching the bad-length
+  rejection property. Clippy hardening: added the sibling audit-proptest
+  crate-level `#![allow(clippy::unwrap_used, clippy::expect_used,
+  clippy::panic)]`, replaced the `(0..bad_len).map(..).collect()` repeat with
+  `vec![Value::from(1_u64); bad_len]`, and wrapped >100-col lines.
+- **b02_key_revocation** (`audit_213108_b02_key_revocation_proptest.rs`): 3x
+  "invalid format string: expected `}`, found `.`" — `prop_assert!` stringifies
+  its condition into a format string, so the struct-pattern braces in
+  `prop_assert!(matches!(rec.status, RecordStatus::Quarantined { .. }))` (and
+  the `Flagged` / negated `Revalidated` twins) do not compile. Fix: bind each
+  `matches!` to a named bool first, then `prop_assert!(bool)` — same exact
+  variant assertions. Oracles re-checked against
+  `pkgs/id/crates/id-sync/src/federation/slices/b02_key_revocation.rs` and
+  unchanged: half-open coverage and interval validity (`covers` :107-116,
+  `interval_valid` :120-125); key-over-peer decision precedence with relay
+  delegating to admission (:406-442); inverted-interval and duplicate-id
+  rejection before any mutation (:494-507); sweep leaves records admitted at
+  or after the exclusive bounded `until` alone, escalates `Flagged` records
+  admitted at or after `from`, and quarantines/flags by `admitted_at >= from`
+  (:518-542) — the second-sweep oracle is exact for the generated ranges
+  (`rev2_from < 150 <= rev1_from`, so no already-quarantined record can fall
+  below `rev2_from`); status releasability/historical validity (:207-223);
+  revalidation unknown-record, eligibility, and `through < admitted_at`
+  witness boundary (:556-584, status set :600-607); summary partition
+  (:610-652). Also wrapped >100-col lines; no other changes.
+
 ## Round 31 fix round 2 — set fix12b31-id-sync-2 (PR #35968)
 
 Verify-2 run 53003995728: b19 green; b21 `result_set_deduplicates_merges_provenance_and_rejects_body_conflicts` red at line 44, left `New` right `Merged` (minimal r1 all-zero prefix).

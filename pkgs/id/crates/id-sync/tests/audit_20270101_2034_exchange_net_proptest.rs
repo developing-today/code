@@ -1,5 +1,7 @@
 //! Property-based tests for `id_sync::federation::exchange_net` wire codecs and ALPN.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id_sync::federation::exchange_net::{WireEnvelope, WireOutcome, EXCHANGE_ALPN};
 use proptest::prelude::*;
 
@@ -19,7 +21,17 @@ fn wire_envelope_strategy() -> impl Strategy<Value = WireEnvelope> {
         any::<[u8; 32]>(),
         any::<u64>(),
     )
-        .prop_map(|(signer, verifying_key, sig_vec, scope, payload, payload_digest, event_id, issued_at)| {
+        .prop_map(|parts| {
+            let (
+                signer,
+                verifying_key,
+                sig_vec,
+                scope,
+                payload,
+                payload_digest,
+                event_id,
+                issued_at,
+            ) = parts;
             let signature = sig_vec.and_then(|v| <[u8; 64]>::try_from(v).ok());
             WireEnvelope {
                 signer,
@@ -51,9 +63,8 @@ proptest! {
         let mut value =
             serde_json::to_value(&env).map_err(|e| TestCaseError::fail(e.to_string()))?;
         if let Some(obj) = value.as_object_mut() {
-            let bad_sig = serde_json::Value::Array(
-                (0..bad_len).map(|_| serde_json::Value::from(1_u64)).collect()
-            );
+            let bad_sig =
+                serde_json::Value::Array(vec![serde_json::Value::from(1_u64); bad_len]);
             obj.insert("signature".to_owned(), bad_sig);
         }
         let raw = serde_json::to_string(&value).map_err(|e| TestCaseError::fail(e.to_string()))?;
@@ -87,7 +98,7 @@ proptest! {
     }
 
     #[test]
-    fn wire_outcome_json_round_trips(id in any::<u64>()) {
+    fn wire_outcome_json_round_trips(id in any::<[u8; 32]>()) {
         let variants = [
             WireOutcome::Applied,
             WireOutcome::Conflict(id),

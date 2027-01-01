@@ -104,7 +104,8 @@ proptest! {
         let peer = format!("peer-{peer_idx}");
 
         let key_blocked = if revoke_key {
-            let rev = make_key_revocation("rev-k", key, from_k, Some(from_k + span_k), reason_k, 10);
+            let rev =
+                make_key_revocation("rev-k", key, from_k, Some(from_k + span_k), reason_k, 10);
             prop_assert!(reg.apply_revocation(rev).is_ok());
             at >= from_k && at < from_k + span_k
         } else {
@@ -112,7 +113,14 @@ proptest! {
         };
 
         let peer_blocked = if revoke_peer {
-            let rev = make_peer_revocation("rev-p", &peer, from_p, Some(from_p + span_p), reason_p, 20);
+            let rev = make_peer_revocation(
+                "rev-p",
+                &peer,
+                from_p,
+                Some(from_p + span_p),
+                reason_p,
+                20,
+            );
             prop_assert!(reg.apply_revocation(rev).is_ok());
             at >= from_p && at < from_p + span_p
         } else {
@@ -176,13 +184,64 @@ proptest! {
         let other_key = [10u8; 32];
         let peer = "peer-main";
 
-        prop_assert!(reg.admit("r1".to_owned(), key, peer.to_owned(), t1, policy_version, Some(42), payload.clone()).is_ok());
-        prop_assert!(reg.admit("r2".to_owned(), key, peer.to_owned(), t2, policy_version, None, payload.clone()).is_ok());
-        prop_assert!(reg.admit("r3".to_owned(), key, peer.to_owned(), t3, policy_version, None, payload.clone()).is_ok());
-        prop_assert!(reg.admit("other".to_owned(), other_key, "peer-other".to_owned(), t2, policy_version, None, payload.clone()).is_ok());
+        prop_assert!(
+            reg.admit(
+                "r1".to_owned(),
+                key,
+                peer.to_owned(),
+                t1,
+                policy_version,
+                Some(42),
+                payload.clone(),
+            )
+            .is_ok()
+        );
+        prop_assert!(
+            reg.admit(
+                "r2".to_owned(),
+                key,
+                peer.to_owned(),
+                t2,
+                policy_version,
+                None,
+                payload.clone(),
+            )
+            .is_ok()
+        );
+        prop_assert!(
+            reg.admit(
+                "r3".to_owned(),
+                key,
+                peer.to_owned(),
+                t3,
+                policy_version,
+                None,
+                payload.clone(),
+            )
+            .is_ok()
+        );
+        prop_assert!(
+            reg.admit(
+                "other".to_owned(),
+                other_key,
+                "peer-other".to_owned(),
+                t2,
+                policy_version,
+                None,
+                payload.clone(),
+            )
+            .is_ok()
+        );
 
         let rev1_until = rev1_from + rev1_span;
-        let rev1 = make_key_revocation("rev-1", key, rev1_from, Some(rev1_until), RevocationReason::AdministrativeDisable, 500);
+        let rev1 = make_key_revocation(
+            "rev-1",
+            key,
+            rev1_from,
+            Some(rev1_until),
+            RevocationReason::AdministrativeDisable,
+            500,
+        );
         prop_assert!(reg.apply_revocation(rev1).is_ok());
 
         // Records admitted at or after exclusive `rev1_until` remain Accepted.
@@ -203,7 +262,10 @@ proptest! {
                     }
                 );
                 prop_assert!(!rec.status.is_releasable());
-                prop_assert_eq!(rec.status.historical_validity(), HistoricalValidity::Indeterminate);
+                prop_assert_eq!(
+                    rec.status.historical_validity(),
+                    HistoricalValidity::Indeterminate
+                );
             } else {
                 prop_assert_eq!(
                     &rec.status,
@@ -213,7 +275,10 @@ proptest! {
                     }
                 );
                 prop_assert!(rec.status.is_releasable());
-                prop_assert_eq!(rec.status.historical_validity(), HistoricalValidity::Indeterminate);
+                prop_assert_eq!(
+                    rec.status.historical_validity(),
+                    HistoricalValidity::Indeterminate
+                );
             }
         }
 
@@ -221,17 +286,27 @@ proptest! {
         let other = reg.find_record("other").expect("other record exists");
         prop_assert_eq!(&other.status, &RecordStatus::Accepted);
 
-        // Apply an earlier indefinite revocation: flagged records admitted at or after `rev2_from` escalate to Quarantined.
-        let rev2 = make_key_revocation("rev-2", key, rev2_from, None, RevocationReason::KeyCompromise, 600);
+        // Apply an earlier indefinite revocation: flagged records admitted
+        // at or after `rev2_from` escalate to Quarantined.
+        let rev2 = make_key_revocation(
+            "rev-2",
+            key,
+            rev2_from,
+            None,
+            RevocationReason::KeyCompromise,
+            600,
+        );
         prop_assert!(reg.apply_revocation(rev2).is_ok());
 
         for (id, admitted) in [("r1", t1), ("r2", t2), ("r3", t3)] {
             let rec = reg.find_record(id).expect("admitted record exists");
             prop_assert_eq!(rec.signed_bytes.as_slice(), payload.as_slice());
             if admitted >= rev2_from {
-                prop_assert!(matches!(rec.status, RecordStatus::Quarantined { .. }));
+                let is_quarantined = matches!(rec.status, RecordStatus::Quarantined { .. });
+                prop_assert!(is_quarantined);
             } else {
-                prop_assert!(matches!(rec.status, RecordStatus::Flagged { .. }));
+                let is_flagged = matches!(rec.status, RecordStatus::Flagged { .. });
+                prop_assert!(is_flagged);
             }
         }
 
@@ -265,7 +340,18 @@ proptest! {
     ) {
         let mut reg = RevocationRegistry::new();
         let key = [3u8; 32];
-        prop_assert!(reg.admit("rec-1".to_owned(), key, "p1".to_owned(), admitted_at, 7, None, b"sig".to_vec()).is_ok());
+        prop_assert!(
+            reg.admit(
+                "rec-1".to_owned(),
+                key,
+                "p1".to_owned(),
+                admitted_at,
+                7,
+                None,
+                b"sig".to_vec(),
+            )
+            .is_ok()
+        );
 
         // Accepted record is not eligible for revalidation.
         let accepted_err = reg.revalidate(
@@ -286,7 +372,14 @@ proptest! {
         );
         prop_assert_eq!(unknown_err, Err(RevocationError::UnknownRecord("missing".to_owned())));
 
-        let rev = make_key_revocation("rev-1", key, rev_from, None, RevocationReason::KeyCompromise, 50);
+        let rev = make_key_revocation(
+            "rev-1",
+            key,
+            rev_from,
+            None,
+            RevocationReason::KeyCompromise,
+            50,
+        );
         prop_assert!(reg.apply_revocation(rev).is_ok());
 
         let result = reg.revalidate(
@@ -303,7 +396,8 @@ proptest! {
                 })
             );
             let rec = reg.find_record("rec-1").expect("record remains");
-            prop_assert!(!matches!(rec.status, RecordStatus::Revalidated { .. }));
+            let not_revalidated = !matches!(rec.status, RecordStatus::Revalidated { .. });
+            prop_assert!(not_revalidated);
         } else {
             prop_assert_eq!(result, Ok(RevalidationMethod::IndependentWitness));
             let rec = reg.find_record("rec-1").expect("record remains");
