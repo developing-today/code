@@ -122,7 +122,7 @@ Status legend: **COMPLETE** | **PARTIAL** | **REGRESSED ON MAIN** | **BROKEN / M
 
 **Round 4 · 2027-01-01 UTC** began at [33d3f731](https://github.com/developing-today/code/commit/33d3f7310726a670e9e6d48ef95ca79717a34d14) with 47 numbered requirements and 182 added findings. All 17 requests remain in scope. The original 53 count is unresolved. A merged change still requires full CI, live proof where applicable and independent review. Final all-pass audits **0/2**.
 
-30 Round 4 PRs reached main, including three through parent PRs. [VM inventory][run 53115515737] passed 94/94 required examples, 477/1,438 total before #36458. No claim of complete fidelity. Live 5fff6f40 passed 32 checks. Queue instrumentation needs a new publish. [run 53121282415] includes #36458. Main workflow lint [run 53116404951] passed. #36469 merged into #36463, pending main. Full CI and #32784 remain open.
+34 Round 4 PRs reached main, including four through parent PRs. [VM inventory][run 53115515737] passed 94/94 required examples, 477/1,438 total before #36458. No claim of complete fidelity. Live 5fff6f40 passed 32 checks. Queue instrumentation needs a new publish. [run 53121282415] includes #36458. Main workflow lint [run 53116404951] passed. #36469 reached main via #36463. #36493 and #36436 combined [run 53122881378]. Full CI and #32784 remain open.
 
 Round 4 checked all 236 rows then tracked against main merge history through 5fff6f40. 55 named at least one PR without a confirmed main merge, 15 lacked a PR and 23 lacked a direct run link. 143 historical runs included 83 successes, 51 failures including negative controls, seven cancellations and two active.
 
@@ -180,7 +180,7 @@ Round 4 checked all 236 rows then tracked against main merge history through 5ff
 |X.2|Original workspace hygiene|in progress|—|2027-01-01 · Fast-forwarded unused local main to 0c436d11. 108 worktrees incl. 68 perf3/4, one missing unrelated path, 609 gone upstreams. Dirty checkout and others’ refs preserved. Removed two clean, pushed Round 4 validation worktrees.|
 |X.3|Census count and ID reconciliation|in progress|—|2026-12-31 · 49 explicit leaf IDs vs 53 stated. #31684 owns controls, #31678 owns import. See issue titles.|
 |X.4|dispatch-health-probe.yml|audited|#36173 (probe)|[run 53094513864] HTTP 200 on health and expected 401 without credentials. [run 53109357938] actual client dispatch, #35388 closed.|
-|X.5|auto-format.yml|proof ready|#36162, #36334|[Fleet][proof-15] job 164419762573 passed 8/8 workflow behavior tests. Monitor the next scheduled formatting run.|
+|X.5|auto-format.yml|in progress|#36162, #36334|[run 53119280058] job 164490632485 followed two main movements, pushed 356 root and 9 ID files as 3d50351b9def, recorded variable.|
 |X.6|agents.yml|audited|#36173 (probe)|[run 53109357938] main 4a555142 job 164459596448 receipt for task 29679, session started and tracking #36418.|
 |X.7|sanitizers-nightly.yml|audited|#36145|Main [run 53079758533] on d253fc73. Two independent log counts for jobs 164366453359 and 164366453663 confirmed 905 passed per sanitizer, zero skipped and the unlink regression covered.|
 |X.8|id-launchpad-android-tests.yml|audited|#36122|[run 53080249484] job 164368057650 green, 91 Gradle tasks.|
@@ -207,7 +207,7 @@ Round 4 checked all 236 rows then tracked against main merge history through 5ff
 |X.29|GitHub backup tests and hosted publisher|proof ready|#36003, #36190, #36194|[run 53094702830] job 164413984596 mirror publish, Drive bundles, rehost packs and live clones passed. Check four legs separately.|
 |X.30|Missing Prettier in research checks|audited|#36131|2026-12-31 · [run 53075781449] skipped renderer test. [run 53076969185] reran all 154 + 9 on each of 3.12 and 3.14, zero skips.|
 |X.31|One x86 CHIP-8 deadline miss|in progress|—|2026-12-31 · [run 53075761273] reached 40.37 ms on one frame. Track separately from tick count.|
-|X.32|Hosted VM comparability|in progress|#36133, #36210, #36281, #36350, #36364|119 reference rows total. New results from hosted ARM, Intel and AMD. [20 tests][proof-30] with 14 archive checks. Check [run 53098490007] against matching machines.|
+|X.32|Hosted VM comparability|in progress|#36133, #36210, #36281, #36350, #36364|119 reference rows total. New results from hosted ARM, Intel and AMD. [20 tests][proof-29] with 14 archive checks. Check [run 53098490007] against matching machines.|
 |X.33|Node tier evidence|in progress|—|#36200 and #36228 describe the WebView and ARM64 capture. Keep device records open on #32784.|
 |X.34|Staged browser coverage|proof ready|#36141|All 40 staged checks ran in [run 53089154641]. Main release path pending.|
 |X.35|Midway cache invalidation|audited|#36144|The five key tests in [run 53090663515] passed, including changed host inputs.|
@@ -228,7 +228,7 @@ Round 4 checked all 236 rows then tracked against main merge history through 5ff
 |X.50|Slow player timers|proof ready|#36161|2026-12-31 · independent #36161 review found >40 ms ticks had no FPS sample. Add 20 Hz coverage and disclose measurement endpoints.|
 |X.51|Fleet UTC rollover|audited|#36175|[run 53079745962], job 164366412092 passed the UTC test at 03:14 UTC on January 1.|
 |X.52|Android APK positive fixture|audited|#36154, #36167|[run 53080249484] verified 33 + 17 Python checks and both packaged inventories.|
-|X.53|Remaining formatter failures|in progress|#36103, #36117, #36178, #36217, #36266, #36272, #36320, #36325|[Fleet][proof-15] Prettier completed and Biome checked 749 files. New Rust drift X.166.|
+|X.53|Remaining formatter failures|in progress|#36103, #36117, #36178, #36217, #36266, #36272, #36320, #36325|[Fleet][proof-35] Prettier completed and Biome checked 749 files. New Rust drift X.166.|
 |X.54|Expanded registry contradictions|audited|#36153, #36160|2026-12-31 · [run 53079163445] caught GBA, SNES and NES mismatch. [run 53079705925] passed all 40 contract tests including all 25 descriptors and TOML values.|
 |X.55|MCPX poll defaults|audited|#36138|The unit leg and both stress jobs passed on [run 53079099068].|
 |X.56|Production queue availability|in progress|#36172, #36277, #36282|[run 53097756464] provisioned queues. [run 53115026436] both found without backlog, unused before #36282 deploy. Await bindings and delivery.|
@@ -238,7 +238,7 @@ Round 4 checked all 236 rows then tracked against main merge history through 5ff
 |X.60|Offline Midway packaging|proof ready|#36193, #36198, #36201, #36205, #36218|Staged builds and notices verified in [run 53089154641]. Check the same artifacts in the main release.|
 |X.61|Nightly consumer cache proxy|proof ready|#36189|All seven eligible consumers received the exact archive on [run 53085394010]. No proxy in the final workflow. Confirm main performance.|
 |X.62|PM watcher dispatch|audited|#36173 (probe)|[run 53115450010] job 164478974948 filed #36452 via pm-dispatch for 53106153776. Success independently verified.|
-|X.63|Fleet smoke cache|in progress|#36202|Main [run 53112290885] and [run 53115456974] candidate containing #36202, need all four variants.|
+|X.63|Fleet smoke cache|in progress|#36202|[run 53115456974] job 164478584873 runner shutdown 143 after 62 min. X.230.|
 |X.64|Backup schedule drift|audited|#36179|Drive and four backup legs documented. Publisher failures remain under X.29.|
 |X.65|APK test Java level|audited|#36158|[run 53080249484] passed both APK builds under JDK 17.|
 |X.66|Catalog matrix completeness|proof ready|#36180, #36347|[5/5 tests](https://github.com/developing-today-forks/fleet/actions/runs/53097031519), [complete synthetic matrix and 7 rejection cases](https://github.com/dezren39/fleet/actions/runs/53097480012) and previous actual [run 53082392814]. Await fresh main result.|
@@ -274,7 +274,7 @@ Round 4 checked all 236 rows then tracked against main merge history through 5ff
 |X.96|PM quota research fixture collides with freshness port|audited|#36240|All four jobs on [run 53085380165] passed. Verified fixture blob e99699a0 and 4,864 aggregator passes.|
 |X.97|ARM64 Super-CHIP benchmark records zero ticks|proof ready|#36204|Merged. [run 53091288933] reported three windows of 120 ticks and zero skips for the looping Super-CHIP control on both architectures. EXIT smoke retained.|
 |X.98|Planted failure test repeats dependency build|in progress|#36239|[run 53085394010] job 164399592516 built and saved mhk1jf9f, reused target.tar.zst, and detected all four planted bugs. Verify a warm hit.|
-|X.99|Shell presentation rustfmt drift|in progress|#36191, #36233, #36243, #36318|[Fleet][proof-15] no presenter hunks remain. Five other paths under X.166.|
+|X.99|Shell presentation rustfmt drift|in progress|#36191, #36233, #36243, #36318|[Fleet][proof-35] no presenter hunks remain. Five other paths under X.166.|
 |X.100|Android chrome assignment hides lookup failure|audited|#36247|[run 53085704607] passed both actionlint jobs over 190 workflows. Checked workflow blob 64d17358.|
 |X.101|Browser checks read empty notices before decompression|audited|#36249|[run 53089154641] compared notices after decompression on each disconnected cabinet and staged download.|
 |X.102|Roc module profile rejects valid output|audited|#36185, #36254|[run 53085861082] validated 391 restored and 392 assembled guests. Rehearsal still failed on X.104.|
@@ -295,7 +295,7 @@ Round 4 checked all 236 rows then tracked against main merge history through 5ff
 |X.117|Release module declaration uniqueness|proof ready|#36270, #36343|[run 53095078320] job 164415129282 passed inventory checks in 3,890 Node passes. [Updated ZZT pin](https://github.com/dezren39/fleet/actions/runs/53097089941) passed. Verify exact staging.|
 |X.118|Deprecated attestation step|proof ready|#36292|[run 53091817666] ran the pinned path and digest subject tests and lock check in job 164404834542. Both definitions and their tests match the PR.|
 |X.119|Empty adapter output directory|proof ready|#36204|Merged. [run 53091288933] passed 6/6 adapter harness tests per architecture including empty and whitespace-only output.|
-|X.120|Immutable VM data and formatting|proof ready|#36285|[Fleet][proof-15] Biome finished on 749 files after archive checks. Keep verifying each new nested manifest.|
+|X.120|Immutable VM data and formatting|proof ready|#36285|[Fleet][proof-35] Biome finished on 749 files after archive checks. Keep verifying each new nested manifest.|
 |X.121|Super room refusal label parity|proof ready||Job 164392674164 in [run 53087963149] passed explicit parity and R3 rollback. Current main inputs match. Require main deploy.|
 |X.122|Recovery archive argument errors|audited|#36198, #36288|All six invalid invocations and archive byte checks passed [run 53090663515].|
 |X.123|Roc matrix and presenter CLI validation|proof ready|#36180, #36195, #36289, #36290|[Fleet 53095923711](https://github.com/dezren39/fleet/actions/runs/53095923711) job 164417793621 passed 4/4 presenter and matrix CLI tests. Separate Bun failure under X.157. [run 53082392814] was green for the earlier stack.|
@@ -312,11 +312,11 @@ Round 4 checked all 236 rows then tracked against main merge history through 5ff
 |X.134|NixOS E2E consumer terminates before completion|proof ready|#36308|[run 53096145095] job 164442621838 rendered both ports in 47.11s. Merged with the empty-output guard and process timeouts.|
 |X.135|Runtime-selected CHIP-8 profile in replay|proof ready|#36229, #36309|[run 53097350981] 65/65 units incl custom profile swaps, replay tapes and rejected loads. Two exact blobs.|
 |X.136|Missing release cabinet test coverage|proof ready|#36306|[run 53100184397] job 164431232136 explicitly ran the expanded 91-case list, 91 passed, 0 skipped, 0 todo. Merged. Require current main.|
-|X.137|Unmetered guest and baseline comparison drift|proof ready|#36281|[Fleet][proof-30] passed 20 tests including both directions of metered/unmetered mismatch.|
+|X.137|Unmetered guest and baseline comparison drift|proof ready|#36281|[Fleet][proof-29] passed 20 tests including both directions of metered/unmetered mismatch.|
 |X.138|Public browser sign-in throttling|proof ready|#36310|[Throttling](https://github.com/dezren39/fleet/actions/runs/53115664465/job/164479260543) four 181s-separated windows, each 8 successes then HTTP 429. See #36310 browser evidence.|
 |X.139|Realms Lantern interaction not visible|proof ready|#36317|[run 53096333299] exercised the visible Options route, loaded the saved expedition, confirmed the guest passkey flow.|
 |X.140|Shared Firefox hosting-persistence deadline|proof ready|#36319|[run 53096145095] job 164442621805 both hosting cases exited 0, 18.3s and 18.0s. Merged with per-attempt IDs.|
-|X.141|Baseline sample formatting|proof ready|#36320|[Fleet][proof-15] completed id-prettier-check. Additional x86 metrics tracked in X.164.|
+|X.141|Baseline sample formatting|proof ready|#36320|[Fleet][proof-35] completed id-prettier-check. Additional x86 metrics tracked in X.164.|
 |X.142|Bun dependency failure|proof ready|#36326|[Fleet][proof-49] actual web dependencies exported twice. 87 suites, 1538 tests passed and 11 skipped. Web typecheck passed. Verify cache hit on main.|
 |X.143|Cabinet unit and browser rehearsal failures|proof ready|#36225, #36229, #36309, #36324|[run 53097350981] job 164422241255 passed 65 units and 7 Chromium cases with zero skips. Recheck system.mjs integration on main.|
 |X.144|Staged runner malformed grep condition|proof ready|#36306, #36323|[run 53100184397] run count and nonzero guard verified with the expanded 91-case list, separate signed-in journey red.|
@@ -343,7 +343,7 @@ Round 4 checked all 236 rows then tracked against main merge history through 5ff
 |X.165|Chat actor test assumed an exposed account ID|proof ready|#36329|[Signed-in browser][proof-53] 16 checks, merged via #36310. Staged [run 53116085936].|
 |X.166|Rust formatting after concurrent merges|audited|#36351|[Fleet](https://github.com/dezren39/fleet/actions/runs/53097494785) job 164422730377 passed both Nix checks. Independent source and log check verified 11 formatting-only hunks across five files.|
 |X.167|Workflow lint rejects queue syntax|proof ready|#36357|[Fleet][proof-56] checked seven queues, 191 workflows and 12 actions. [run 53098834318] pending.|
-|X.168|AMD EPYC 7763 comparison coverage|proof ready|#36364|[Fleet][proof-30] 20/20. Original AMD [run 53094855794] ZIP f218fc27 and all six files independently compared. Combined [run 53098490007] pending.|
+|X.168|AMD EPYC 7763 comparison coverage|proof ready|#36364|[Fleet][proof-29] 20/20. Original AMD [run 53094855794] ZIP f218fc27 and all six files independently compared. Combined [run 53098490007] pending.|
 |X.169|Shard ownership comments|proof ready|#36349|Comments align with #36117. [run 53090070858] passed four shards and separate test-unit and integration jobs.|
 |X.170|Per-workflow actionlint ignores hid all warnings|proof ready|#36357|[Old suppression](https://github.com/developing-today-forks/fleet/actions/runs/53098298115) reproduced. [Fleet][proof-56] restored unrelated key and expression failures on all four files.|
 |X.171|Wrangler route setting misplaced in observability table|audited|#36369|[run 53114066472] job 164474276355 verified promotion. See X.147.|
@@ -361,9 +361,9 @@ Round 4 checked all 236 rows then tracked against main merge history through 5ff
 |X.183|Generated roster drift|audited|#36434|[run 53114876393] cb91e59a job 164476779147 passed 40+26 tests and 393 manifest docs build after #36434.|
 |X.184|Standalone discussion hidden|proof ready|#36386|[Fleet](https://github.com/dezren39/fleet/actions/runs/53102015883) job 164436901899 passed four browser journeys and six narrow tests. [Control](https://github.com/dezren39/fleet/actions/runs/53114538147) reproduced all four failures on CSS removal. Production pending.|
 |X.185|Shutter Nine same-deal restore|proof ready|#36329|[Signed-in browser][proof-53] 16 checks, merged via #36310. Staged [run 53116085936].|
-|X.186|Offline Chromium coverage|in progress|#36436|[run 53096145095] draft and two worker cases skipped on remote HTTP. [run 53114694135] testing isolated origins.|
+|X.186|Offline Chromium coverage|in progress|#36436|Main [run 53115241673] Firefox/Chromium each 26 commands. Source skips remain. [run 53114694135] 9/9 wrap and 4 offline.|
 |X.187|Bridge opening view parity|in progress|#36332, #36443|[Bridge](https://github.com/dezren39/fleet/actions/runs/53115203899/job/164477826425) passed 52 cards, 108 transitions, four restores. Other READMEs failed. Full main [run 53116319105].|
-|X.188|Hidden shard diagnostics and doctest assignment|proof ready|#36335, #36446|[run 53114971262] job 164485981786 reported 226 selectors, 1,804 tests across 15 batches. Expanded lanes separate.|
+|X.188|Hidden shard diagnostics and doctest assignment|proof ready|#36335, #36446|[run 53115241673] 1804/1804.|
 |X.189|NES startup evidence in TUI|audited|#36373, #36188|[TUI](https://github.com/developing-today-forks/fleet/actions/runs/53115044302/job/164477324802) 25 ANSI captures replayed. Five additional NES boots each showed 7,826 pixels, six colors and digest 3e67a692.|
 |X.190|Restored composer hides New topic|proof ready|#36329|[Signed-in browser][proof-53] 16 checks, merged via #36310. Staged [run 53116085936].|
 |X.191|Inconsistent cache key versions on main|proof ready|#36338, #36114|Main [run 53115241673] job 164477915256 passed 7/7 cache tests after #36114. Warmup proof separate.|
@@ -373,12 +373,12 @@ Round 4 checked all 236 rows then tracked against main merge history through 5ff
 |X.195|Four new unmapped suites|audited|#36451|Main [run 53116404951] 433 suites, no uncovered paths or dangling entries. [Negative cases](https://github.com/developing-today-forks/fleet/actions/runs/53115630302).|
 |X.196|ID formatting and recipe drift|proof ready|#36454|Merged after eight pinned checks, see merge log. Full main pending.|
 |X.197|Rehost API status refused|proof ready|#36453|[run 53116757740] job 164482709272 verified API and 3,328 refs. Replica independently returned 20270101T090939Z-7946d6b1-0221.|
-|X.198|Repeated ID fixture formatting drift|proof ready|#36464|Main [run 53119280058] after 10 tests and isolated child check.|
+|X.198|Repeated ID fixture formatting drift|in progress|#36464|[run 53119280058] 7 ID READMEs + 2 Rust files, main 3d50351b9def. Check generated values.|
 |X.199|Federation relay class assertions|proof ready|#36460|#36460 b4e1fc32. Checked direction before relay grants against decide(), 836/836 plus pinned formatting in merge log. Confirm new main.|
 |X.200|DHT implicit vs explicit seeds|proof ready|#36460|Empty seeds and default index accepted, explicit seeds require indexes. Invalid port rejected. X.199 tests.|
 |X.201|Workspace-only inventory audit|audited|#36459|Main c397d32e. Independent recheck of both checkout layouts, omissions and recovery in merge log. X.209.|
 |X.202|All-features test capability|proof ready|#36460|RegistryProbe is excluded from application authority. X.199 checks exact refusal reasons with all features.|
-|X.203|Incomplete cross-suite inventory|proof ready|#36463|[Combined](https://github.com/dezren39/fleet/actions/runs/53118792660/job/164489119299) 111/111, no skips, eight files. 25 notices, 25 loaders, both native checks. Independently reviewed.|
+|X.203|Incomplete cross-suite inventory|proof ready|#36463|#36463 integrated #36469. 134 tests and 21 declarations passed, 36 snapshot rows.|
 |X.204|CHIP-8 stdio checks skipped|proof ready|#36463|[Real binary](https://github.com/developing-today-forks/fleet/actions/runs/53117513217/job/164485083259) passed both stdio tests, including 65024/65025 boundary. Suite failed X.210 and X.211.|
 |X.205|Release asserts provisioned queues absent|proof ready|#36461|[run 53117744304] source job 164485787587 green after #36461 with 3899 passed, 12 staging-only skips. Main [run 53120136206].|
 |X.206|Staged prerequisites for 12 source skips|in progress|#36176, #36270|All 12 source skips [run 53116085936] matched tests 58/59/69/74/77/80/81/83/88–91 in [run 53100184397] job 164431232136, 91/91 staged. Recheck new candidate.|
@@ -386,12 +386,12 @@ Round 4 checked all 236 rows then tracked against main merge history through 5ff
 |X.208|LIKO-12 disk headers|proof ready|#36458|#36458 merged. 62 DiskGame headers and 55 sheets admitted, 42/42 parser checks. [Android][run 53120402285] and [run 53121282415] pending.|
 |X.209|Stale source location in inventory|audited|#36459|2027-01-01 · [Failure](https://github.com/dezren39/fleet/actions/runs/53117114865) migrated line 73 to 72. X.201 evidence.|
 |X.210|Genesis ROM filtered as Markdown|proof ready|#36463|X.203 retest plus 25 real loads, 30 negative controls in [independent run](https://github.com/dezren39/fleet/actions/runs/53118119847).|
-|X.211|Seven declared capabilities absent|in progress|#36470|111/111 combined. [Rust](https://github.com/dezren39/fleet/actions/runs/53119775625) now pins 34 console requests after E0308 in previous run. Existing 36 grants unchanged.|
-|X.212|Retro coverage four of nine|proof ready|#36469|[Retro](https://github.com/developing-today-forks/fleet/actions/runs/53119076110/job/164490013690) 23/23, all nine families, eight planted failures caught.|
-|X.213|Incoming Drive README drift|in progress|#36464|Merged, inspecting [run 53119280058] for incoming changes.|
+|X.211|Seven declared capabilities absent|audited|#36470|#36470 independent tally 1,143 passed. #36463 integrated 36 grant records, unchanged.|
+|X.212|Retro coverage four of nine|proof ready|#36469|#36463 reached main via 0e802eee, combined checks passed.|
+|X.213|Incoming Drive README drift|in progress|#36464|[run 53119280058] auto-format pushed 365 files to main. Checking id-explorer outputs.|
 |X.214|CHIP-8 E2E linker stack drift|proof ready|#36475|[Rerun](https://github.com/developing-today-forks/fleet/actions/runs/53120087248) restored all three wasm builds without increasing total memory.|
 |X.215|Research apps omits conformance command|proof ready|#36475|X.214 rerun passed the docs case. X.216 Chromium failures separate.|
-|X.216|Chromium missing Fontconfig|in progress|#36475, #36483|[Retry](https://github.com/developing-today-forks/fleet/actions/runs/53120739745) eliminated Skia crash and exposed X.224.|
+|X.216|Chromium missing Fontconfig|proof ready|#36475, #36483|#36483 verified native glyphs, 1,238 canvas pixels. X.224 separately exposed.|
 |X.217|Expanded suite shard 0 fails|in progress|#36335|2027-01-01 · [run 53114180740] job 164478656119. Isolate failures and retest.|
 |X.218|Expanded suite shard 2 fails|in progress|#36335|2027-01-01 · [run 53114180740] job 164478656102. Isolate failures and retest.|
 |X.219|LIKO-12 execution after import|in progress|#36458, #36488|[Inventory][proof-60] one first frame. 44 type errors, 5 syntax, 3 runtime, 9 denied, 4 nonprograms. #36488 targets dimensions.|
@@ -399,9 +399,18 @@ Round 4 checked all 236 rows then tracked against main merge history through 5ff
 |X.221|Expanded suite shard 3 fails|in progress|#36335, #36482|2027-01-01 · [run 53114180740] job 164478656103. [400 selectors](https://github.com/developing-today-forks/fleet/actions/runs/53120655798) across lanes 0, 2 and 3.|
 |X.222|D5 canonical inputs absent from package-only shards|in progress|#36487|2027-01-01 · X.217 uses three JSON files. [Nix and controls](https://github.com/developing-today-forks/fleet/actions/runs/53121466546).|
 |X.223|VFS and relay design comparisons can be skipped|in progress|#36487|2027-01-01 · X.222 inspection found early returns. Exercise both missing and different references.|
-|X.224|Static test servers omit public board module|in progress|#36475|2027-01-01 · X.216 five browser timeouts. [Real HTTP](https://github.com/dezren39/fleet/actions/runs/53121642125) for exact public file.|
+|X.224|Static test servers omit public board module|in progress|#36475|[Board](https://github.com/developing-today-forks/fleet/actions/runs/53121698160/job/164498243351) 4/4 for both layouts, stale staged control, private siblings denied. X.231.|
 |X.225|Same-tier cabinet substitution unchecked|in progress|#36475|2027-01-01 · S08 review. Check heading, selected ID and one active route. X.224 includes wrong-route control.|
-|X.226|Native skip and fixture regressions outside VM gate|in progress|#36484|2027-01-01 · X.204 review. Reuse bridge, retain four suites and add nine, reject skips and TODOs. [run 53121235322].|
+|X.226|Native skip and fixture regressions outside VM gate|in progress|#36484|[Gate](https://github.com/dezren39/fleet/actions/runs/53122204031/job/164499837070) 5/5 host, 76/76 ROMs, 155/155, no skips. Missing bridge, skip and TODO each rejected. ARM passed.|
+|X.227|Property assertion compilation errors|in progress|#36489|2027-01-01 · [run 53114715193] jobs 164487217617/652, opts and deferred captures.|
+|X.228|Sandbox test misses short-lived waiter|in progress|#36490|2027-01-01 · [run 53114715193] job 164487217592 11553/11554. [Fuel, waits, time limit](https://github.com/developing-today-forks/fleet/actions/runs/53122483278).|
+|X.229|Cross-job Crane restore misses|in progress|#36493|2027-01-01 · [run 53115241673] saved 1,391,388,052 bytes 09:01:46Z. Consumers 164487853008 and 164487853057 missed at 09:39/09:43. [run 53122881378].|
+|X.230|Fleet smoke runner exits mid-build|in progress|#36202, #36494|2027-01-01 · X.63. Bounded builds and progress [run 53122814860].|
+|X.231|Staged scorer requests return 404|in progress|#36475|2027-01-01 · [25/26](https://github.com/dezren39/fleet/actions/runs/53121642125). [SQLite-backed real API](https://github.com/dezren39/fleet/actions/runs/53122617713).|
+|X.232|LIKO-12 dimension return coverage|in progress|#36488|2027-01-01 · Follow-up to #36458 first-frame check.|
+|X.233|Further RegistryProbe assumptions|in progress|#36482|2027-01-01 · Expanded shard replay, X.221.|
+|X.234|Hosted ARM model 0xd84 lacks reference|in progress|—|2027-01-01 · [run 53121235322] job 164496749399, 25 adapters passed but 30 incomparable. Retain 0xd49 separately.|
+|X.235|Websocket load target distorts shard times|in progress|#36335|2027-01-01 · Observed 259.59s serialized. Reweight and remeasure.|
 
 [run 53097350981]: https://github.com/developing-today/code/actions/runs/53097350981
 [run 53082421149]: https://github.com/developing-today/code/actions/runs/53082421149
@@ -448,6 +457,10 @@ Round 4 checked all 236 rows then tracked against main merge history through 5ff
 - [#36476](https://github.com/developing-today/code/pull/36476) [2897430b](https://github.com/developing-today/code/commit/2897430bc9303435db8f23a1b7011e783ea91630) · Main. [Both book builds][proof-58] 119 renderer tests, 1,738 URL matches.
 - [#36458](https://github.com/developing-today/code/pull/36458) [10bb09da](https://github.com/developing-today/code/commit/10bb09daebdc5f7f3c3705d85e06a1e13cab0555) · Main. [Package](https://github.com/dezren39/fleet/actions/runs/53120950381/job/164495883561) 17+144+27, 98,304 identical RGBA bytes. [Inventory][proof-60] 478/1,438, 94/94 required.
 - [#36460](https://github.com/developing-today/code/pull/36460) [b4e1fc32](https://github.com/developing-today/code/commit/b4e1fc32438a2dfcd14326ad32c4dd37656b157e) · Main. [836/836](https://github.com/developing-today-forks/fleet/actions/runs/53119409946/job/164491085458) in 11 batches. Same job then failed formatting. [Pinned format](https://github.com/dezren39/fleet/actions/runs/53119759110/job/164492174774) changed only wrapping.
+- [#36483](https://github.com/developing-today/code/pull/36483) [64192583](https://github.com/developing-today/code/commit/64192583477deb4fe6d02c8eceb6ed2335b5b699) · Main 64192583. [Font proof](https://github.com/dezren39/fleet/actions/runs/53121195554/job/164496665708) native glyphs, 1238 canvas pixels, widths 45/147.
+- [#36470](https://github.com/developing-today/code/pull/36470) [72f02cc6](https://github.com/developing-today/code/commit/72f02cc631d7fd44f71f5605b05772f743c8c4a9) · Main 72f02cc6. [1143 cases](https://github.com/dezren39/fleet/actions/runs/53119775625/job/164492215505) id_caps library + 41 selected id-caps targets + id-worlds, 0 skipped. Two book status notes later.
+- [#36469](https://github.com/developing-today/code/pull/36469) [86f22539](https://github.com/developing-today/code/commit/86f22539f1c148365871e0f035def0ff598fa309) · Via #36463 at parent 86f22539. [23/23](https://github.com/developing-today-forks/fleet/actions/runs/53119076110) plus eight negative controls.
+- [#36463](https://github.com/developing-today/code/pull/36463) [0e802eee](https://github.com/developing-today/code/commit/0e802eee40ea9f1c4696015959941b5438d91a64) · Main 0e802eee. [Integrated](https://github.com/developing-today-forks/fleet/actions/runs/53119916426/job/164492656755) 134/134 +21 declaration tests and 36 snapshot rows.
 
 [run 53094513864]: https://github.com/developing-today/code/actions/runs/53094513864
 [run 53095297270]: https://github.com/developing-today/code/actions/runs/53095297270
@@ -455,7 +468,6 @@ Round 4 checked all 236 rows then tracked against main merge history through 5ff
 [run 53100184397]: https://github.com/developing-today/code/actions/runs/53100184397
 [run 53106153776]: https://github.com/developing-today/code/actions/runs/53106153776
 [run 53109357938]: https://github.com/developing-today/code/actions/runs/53109357938
-[run 53112290885]: https://github.com/developing-today/code/actions/runs/53112290885
 [run 53114066472]: https://github.com/developing-today/code/actions/runs/53114066472
 [run 53114180740]: https://github.com/developing-today/code/actions/runs/53114180740
 [run 53114225916]: https://github.com/developing-today/code/actions/runs/53114225916
@@ -463,7 +475,6 @@ Round 4 checked all 236 rows then tracked against main merge history through 5ff
 [run 53114694135]: https://github.com/developing-today/code/actions/runs/53114694135
 [run 53114715193]: https://github.com/developing-today/code/actions/runs/53114715193
 [run 53114876393]: https://github.com/developing-today/code/actions/runs/53114876393
-[run 53114971262]: https://github.com/developing-today/code/actions/runs/53114971262
 [run 53115026436]: https://github.com/developing-today/code/actions/runs/53115026436
 [run 53115241673]: https://github.com/developing-today/code/actions/runs/53115241673
 [run 53115450010]: https://github.com/developing-today/code/actions/runs/53115450010
@@ -485,6 +496,8 @@ Round 4 checked all 236 rows then tracked against main merge history through 5ff
 [run 53120795500]: https://github.com/developing-today/code/actions/runs/53120795500
 [run 53121235322]: https://github.com/developing-today/code/actions/runs/53121235322
 [run 53121282415]: https://github.com/developing-today/code/actions/runs/53121282415
+[run 53122814860]: https://github.com/developing-today/code/actions/runs/53122814860
+[run 53122881378]: https://github.com/developing-today/code/actions/runs/53122881378
 [proof-2]: https://github.com/dezren39/fleet/actions/runs/53096453606
 [proof-3]: https://github.com/developing-today-forks/fleet/actions/runs/53114911053/job/164476911052
 [run 53077854892]: https://github.com/developing-today/code/actions/runs/53077854892
@@ -498,7 +511,6 @@ Round 4 checked all 236 rows then tracked against main merge history through 5ff
 [run 53077896435]: https://github.com/developing-today/code/actions/runs/53077896435
 [run 53079725999]: https://github.com/developing-today/code/actions/runs/53079725999
 [proof-14]: https://github.com/developing-today-forks/fleet/actions/runs/53099677037
-[proof-15]: https://github.com/dezren39/fleet/actions/runs/53096550191
 [run 53079758533]: https://github.com/developing-today/code/actions/runs/53079758533
 [run 52990963431]: https://github.com/developing-today/code/actions/runs/52990963431
 [run 53077876475]: https://github.com/developing-today/code/actions/runs/53077876475
@@ -513,12 +525,13 @@ Round 4 checked all 236 rows then tracked against main merge history through 5ff
 [run 53082117745]: https://github.com/developing-today/code/actions/runs/53082117745
 [run 53075781449]: https://github.com/developing-today/code/actions/runs/53075781449
 [run 53076969185]: https://github.com/developing-today/code/actions/runs/53076969185
-[proof-30]: https://github.com/developing-today-forks/fleet/actions/runs/53098376189
+[proof-29]: https://github.com/developing-today-forks/fleet/actions/runs/53098376189
 [run 53083199599]: https://github.com/developing-today/code/actions/runs/53083199599
 [run 53078231032]: https://github.com/developing-today/code/actions/runs/53078231032
 [run 53078217067]: https://github.com/developing-today/code/actions/runs/53078217067
 [run 53078544405]: https://github.com/developing-today/code/actions/runs/53078544405
 [run 53079745962]: https://github.com/developing-today/code/actions/runs/53079745962
+[proof-35]: https://github.com/dezren39/fleet/actions/runs/53096550191
 [run 53079163445]: https://github.com/developing-today/code/actions/runs/53079163445
 [run 53082105632]: https://github.com/developing-today/code/actions/runs/53082105632
 [run 53085478475]: https://github.com/developing-today/code/actions/runs/53085478475
