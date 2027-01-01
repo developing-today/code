@@ -61,8 +61,6 @@ proptest! {
             let upper = (centre + spread).min(u128::from(ttl_ms.saturating_sub(1)));
             prop_assert!(delay >= lower.min(upper));
             prop_assert!(delay <= upper);
-        } else {
-            prop_assert!(at <= u64::MAX);
         }
 
         prop_assert_eq!(refresh_at(u64::MAX, ttl_ms, &requester, &name), u64::MAX);
