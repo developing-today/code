@@ -55,6 +55,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Verify nightly cache failure and publication contracts
+        run: python3 .github/scripts/id-nightly-cache.test.py
+
       - name: Emit check matrix and evaluate idle-skip
         id: select
         env:
@@ -320,8 +323,9 @@ jobs:
           for delay in 0 2 5 10; do
             sleep "$delay"
             if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" |
-              jq -e --arg name "id-nightly-nix-cache-$GITHUB_RUN_ATTEMPT" --arg run "$GITHUB_RUN_ID" \
-                '.name == $name and (.workflow_run.id | tostring) == $run and .size_in_bytes > 0 and .expired == false'
+              jq -e --arg id "$ARTIFACT_ID" --arg name "id-nightly-nix-cache-$GITHUB_RUN_ATTEMPT" --arg run "$GITHUB_RUN_ID" \
+                '(.id | tostring) == $id and .name == $name and (.workflow_run.id | tostring) == $run
+                 and (.size_in_bytes | type == "number" and . > 0) and .expired == false'
             then
               echo "Verified Nix artifact $ARTIFACT_ID on run $GITHUB_RUN_ID." >> "$GITHUB_STEP_SUMMARY"
               exit 0
