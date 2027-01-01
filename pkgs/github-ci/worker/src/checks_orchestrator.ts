@@ -474,34 +474,34 @@ export async function orchestrateCheckDispatch(
     });
   } finally {
     const failed = !dispatched?.ok;
-    // Do not strand a queued check on a refused workflow dispatch. Release
-    // the reservation even when GitHub fails before returning a response.
-    if (failed && checkRunId !== null && repoToken) {
-      await patchCheckRun(repoToken, fetchFn, input.repo, checkRunId, {
-        status: "completed",
-        conclusion: "failure",
-        completed_at: nowIso,
-        output: { title: "Workflow dispatch failed", summary: "GitHub did not acknowledge this workflow dispatch." },
-      }).catch(() => false);
-    }
     const result = {
       ...record,
       check_run_id: checkRunId,
       status: failed ? "completed" : "queued",
       conclusion: failed ? "failure" : null,
     };
+    let ownsResult = true;
     if (auto) {
-      // A workflow_run webhook can link the run before dispatch returns.
-      // Do not replace its ID or move a terminal check back to queued.
-      await q.execute(
-        `UPDATE github_app_check_runs SET check_run_id = ?,
-          status = CASE WHEN status = 'dispatching' THEN ? ELSE status END,
-          conclusion = CASE WHEN status = 'dispatching' THEN ? ELSE conclusion END
-         WHERE dispatch_id = ?`,
+      // A workflow_run callback proves acceptance even if the HTTP response
+      // was lost. Only the dispatcher that still owns this row may fail it.
+      const changed = await q.queryText(
+        `UPDATE github_app_check_runs SET check_run_id = ?, status = ?, conclusion = ?
+         WHERE dispatch_id = ? AND status = 'dispatching' RETURNING dispatch_id`,
         [iArg(checkRunId), tArg(result.status), tArg(result.conclusion), tArg(dispatchId)],
       );
+      ownsResult = changed === dispatchId;
     } else {
       await q.batch([upsertCheckRunStmt(result)]);
+    }
+    // Do not strand a queued check on a refused workflow dispatch. Release
+    // the reservation even when GitHub fails before returning a response.
+    if (ownsResult && failed && checkRunId !== null && repoToken) {
+      await patchCheckRun(repoToken, fetchFn, input.repo, checkRunId, {
+        status: "completed",
+        conclusion: "failure",
+        completed_at: nowIso,
+        output: { title: "Workflow dispatch failed", summary: "GitHub did not acknowledge this workflow dispatch." },
+      }).catch(() => false);
     }
   }
 

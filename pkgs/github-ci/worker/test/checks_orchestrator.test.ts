@@ -456,7 +456,7 @@ describe("automatic checks through the D1 queue gateway", () => {
     await db.prepare("DELETE FROM github_app_check_runs").run();
   });
 
-  function harness(earlyCompletion = false) {
+  function harness(earlyCompletion: "completed" | "queued" | null = null) {
     const env = makeEnv(new FakeCheckDb());
     configureTursoGateway({ pipeline: (_, body) => pipeline(db, body) });
     let checks = 0;
@@ -471,21 +471,28 @@ describe("automatic checks through the D1 queue gateway", () => {
       }
       if (url.endsWith("/dispatches")) {
         runs.push(JSON.parse(String(init?.body)).inputs.ref);
-        if (response instanceof Error) throw response;
         if (earlyCompletion) {
           const title = "fleet-check-orchestrator " + JSON.parse(String(init?.body)).inputs.dispatch_id;
           return reconcileCheckOnWorkflowRun(
             env,
             {
-              action: "completed",
-              workflow_run: { id: 4545, name: title, display_title: title, conclusion: "success" },
+              action: earlyCompletion,
+              workflow_run: {
+                id: 4545,
+                name: title,
+                display_title: title,
+                status: earlyCompletion,
+                conclusion: earlyCompletion === "completed" ? "success" : null,
+              },
             },
             { now: NOW, fetchFn },
           ).then((result) => {
-            expect(result.action).toBe("completed");
-            return new Response(null, { status: 204 });
+            expect(result.action).toBe(earlyCompletion === "completed" ? "completed" : "linked");
+            if (response instanceof Error) throw response;
+            return new Response(null, { status: response });
           });
         }
+        if (response instanceof Error) throw response;
         return new Response(null, { status: response });
       }
       return null;
@@ -568,13 +575,31 @@ describe("automatic checks through the D1 queue gateway", () => {
   });
 
   it("links a completion that arrives before the dispatch HTTP response", async () => {
-    const h = harness(true);
+    const h = harness("completed");
     expect((await h.send(h.push)).dispatched).toBe(true);
     expect(h.patches).toEqual(["success"]);
     expect(
       await db.prepare("SELECT status, conclusion, check_run_id, workflow_run_id FROM github_app_check_runs").first(),
     ).toEqual({ status: "completed", conclusion: "success", check_run_id: 1, workflow_run_id: 4545 });
   });
+
+  it.each(["completed", "queued"] as const)(
+    "preserves a %s callback when dispatch acknowledgement is lost",
+    async (status) => {
+      const h = harness(status);
+      h.respond(new Error("lost acknowledgement"));
+      await expect(h.send(h.push)).rejects.toThrow("lost acknowledgement");
+      expect(h.patches).toEqual(status === "completed" ? ["success"] : []);
+      expect(
+        await db.prepare("SELECT status, conclusion, check_run_id, workflow_run_id FROM github_app_check_runs").first(),
+      ).toEqual({
+        status,
+        conclusion: status === "completed" ? "success" : null,
+        check_run_id: 1,
+        workflow_run_id: 4545,
+      });
+    },
+  );
 
   it("fails refused and interrupted checks and immediately admits retry", async () => {
     const h = harness();
