@@ -17,6 +17,7 @@ import {checkRetro} from "./retro-browser.mjs";
 import {checkPair} from "./pair-browser.mjs";
 import {checkDockyard} from "./dockyard-browser.mjs";
 import {checkOrchard} from "./orchard-browser.mjs";
+import {checkCrestTricks} from "./crest-tricks-browser.mjs";
 import {midway} from "../../id/examples/roc-web-wasm/web/midway.mjs";
 
 // Optional --midway runs the same tests against the focused staging tree.
@@ -69,6 +70,7 @@ async function exercise() {
   };
   await checkDockyard(page, base);
   await checkOrchard(page, base);
+  await checkCrestTricks(page, base);
   await page.setViewportSize({width:360,height:820});
   // Each scenario below starts with a fresh position, retaining the
   // independent manual checkpoints. checkpoint-browser covers auto-resume.
@@ -397,7 +399,28 @@ async function exercise() {
   assert.equal((await records()).cpu,false);
   assert.equal(await page.locator("#scorebook a").count(),0);
   await open("euchre-table");
-  for (const key of "uuuxzxzxzxz") await press(key);
+  const euchreKey = key => page.locator(`#keys [data-key="${key}"]`);
+  assert.ok(await euchreKey("c").isHidden());
+  assert.ok(await euchreKey("w").isDisabled());
+  await press("h");
+  assert.equal((await records()).assists,1);
+  assert.equal(await euchreKey("h").textContent(),"Hide hint (free)");
+  await press("h");
+  assert.equal((await records()).assists,1);
+  await press("b");
+  assert.equal((await records()).assists,2);
+  await page.waitForFunction(()=>!JSON.parse(document.getElementById("records").textContent).cpu);
+  await press("w");
+  assert.equal((await records()).undos,1);
+  assert.equal((await records()).assists,2);
+  await press("reset");
+  await press("u");
+  assert.ok(await euchreKey("h").isHidden());
+  assert.ok(await euchreKey("b").isHidden());
+  assert.equal(await euchreKey("x").textContent(),"Reveal");
+  await press("u");
+  await press("u");
+  for (const key of "xzxzxzxz") await press(key);
   assert.equal((await records()).stage,"name");
   assert.match(await page.textContent("#surface"),/Hand -/);
   assert.deepEqual(errors,[]);
@@ -503,6 +526,25 @@ async function exercise() {
   assert.notEqual(await map(),initialMap);
   await page.tap('[data-key="a"]');
   assert.equal(await map(),initialMap);
+  await open("faultline");
+  const faultButton = name => page.locator("#keys").getByRole("button",{name,exact:true});
+  await faultButton("Reset").tap();
+  assert.equal(await faultButton("Next").count(),0);
+  await page.keyboard.press("ArrowRight");
+  assert.equal((await records()).air,72);
+  await faultButton("Brace").tap();
+  assert.equal((await records()).braces,2);
+  await faultButton("Undo").tap();
+  assert.equal((await records()).braces,3);
+  await faultButton("Hint").tap();
+  assert.equal((await records()).hints,1);
+  await faultButton("Reset").tap();
+  for (const key of ["s","s",...Array(11).fill("x")]) await page.keyboard.press(key);
+  assert.equal((await records()).app_result.outcome,"crushed");
+  await faultButton("Next").tap();
+  assert.equal((await records()).turns,0);
+  assert.equal(await faultButton("Next").count(),0);
+
   await open("glass-orchard");
   await command("1x0");
   await command("2z0");

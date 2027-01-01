@@ -35,6 +35,45 @@ test("pins the repository's V2 plugin SDK directly", () => {
   assert.equal(lock.packages[`node_modules/${sdk}`].version, version);
 });
 
+// Bun emits JSON with trailing commas, including inside inline arrays.
+// Skip quoted tokens so an integrity string or URL stays byte-for-byte intact.
+function readBunLock() {
+  const text = readFileSync(resolve(opencodeDir, "bun.lock"), "utf8");
+  return JSON.parse(text.replace(/"(?:\\.|[^"\\])*"|,(?=\s*[\]}])/g, token => token === "," ? "" : token));
+}
+
+function checkBunPins(bun) {
+  const npm = JSON.parse(readFileSync(resolve(opencodeDir, "package-lock.json"), "utf8"));
+  assert.deepEqual(bun.workspaces[""].dependencies, packageJson.dependencies, "Bun requests");
+  // Bun wraps version-qualified overrides in a "." map.
+  const overrides = Object.fromEntries(Object.entries(bun.overrides).map(([name, rule]) => [
+    name, typeof rule === "object" && Object.keys(rule).length === 1 && "." in rule ? rule["."] : rule,
+  ]));
+  assert.deepEqual(overrides, packageJson.overrides, "Bun overrides");
+  for (const [name, version] of Object.entries(packageJson.dependencies)) {
+    if (!/^\d+\.\d+\.\d+$/.test(version)) continue;
+    const entry = bun.packages[name];
+    const resolved = npm.packages["node_modules/" + name];
+    assert.equal(entry[0], name + "@" + version, "Bun resolution for " + name);
+    assert.match(resolved.integrity, /^sha512-/);
+    assert.equal(entry[3], resolved.integrity, "Bun integrity for " + name);
+  }
+}
+
+test("Bun mirrors OpenCode requests, overrides and exact npm package pins", () => {
+  checkBunPins(readBunLock());
+  for (const change of [
+    lock => { lock.workspaces[""].dependencies["@opencode/plugin"] = "2.4.5"; },
+    lock => { delete lock.overrides.tar; },
+    lock => { lock.packages["@opencode/plugin"][0] = "@opencode/plugin@2.4.5"; },
+    lock => { lock.packages["opencode-mem"][3] = ""; },
+  ]) {
+    const altered = readBunLock();
+    change(altered);
+    assert.throws(() => checkBunPins(altered), assert.AssertionError);
+  }
+});
+
 test("the isolated v2 profile selects the v2 mcpx adapter directory", () => {
   assert.match(profileConfig, /"plugins"\s*:\s*\[/);
   assert.match(profileConfig, /"package"\s*:\s*"\.\/plugins\/mcpx-session-v2"/);
