@@ -659,3 +659,58 @@ Residual risk: none of the four suites has executed yet (compile blocked
 verify-1) and own-path clippy remains unobserved until a verify run gets
 past the id-grants baseline; compile/runtime/clippy proof is the parent's
 verify dispatch.
+
+## Round 37 fix-forward lane B — set fix12b37-id-store-2 (PR #36082)
+
+Verify-1 run 53065121073: stem
+`audit_removal_visibility_20261231_223338_proptest` `TEST_RC=101`
+(compile, 2 errors, no test ran); clippy errors only on the
+id-core/id-grants baseline (#35382), no own-path clippy diagnostic
+in the test file. Test-side fixes only; no production changes, no
+assertion weakened or dropped, no local cargo run (CI verifies;
+rustfmt not available on the seat, edits preserve existing
+formatting).
+
+Root cause: 2× E0382 borrow-after-move in
+`pkgs/id/crates/id-store/tests/audit_removal_visibility_20261231_223338_proptest.rs`.
+`prop_assert_eq!` evaluates operands by value, and neither type is
+`Copy`: `RemovalVisibility` derives only `Clone, Debug, Serialize,
+Deserialize, PartialEq, Eq`
+(`pkgs/id/crates/id-store/src/removal_visibility.rs:65`) and
+`HideDirective` likewise (`removal_visibility.rs:49`), so
+`record.hide` is `Option<HideDirective>`, also not `Copy`.
+
+- Line 102: `prop_assert_eq!(record.hide, None)` partially moved
+  `record`, then line 103 borrowed it for `record.visibility()`.
+  Fixed to compare references: `prop_assert_eq!(&record.hide, &None)`.
+- Line 146: `prop_assert_eq!(back, record)` moved `back`, then
+  line 147 borrowed it for `back.visibility()`. Fixed to
+  `prop_assert_eq!(&back, &record)`, the same reference-compare
+  form the serde round-trip property in this file already uses
+  (`&back, &record`).
+
+Oracle alignment: no oracle changed — every expectation was
+re-checked against current production and already matches:
+
+- Visibility truth table (`Hidden` iff concurrent AND hide
+  present) and membership-axis independence:
+  `removal_visibility.rs:107-113` (`visibility`), `:116-118`
+  (`is_visible`); membership is recorded context only
+  (`:78-80`).
+- `kept` constructor invariants (concurrent, `hide: None`, given
+  id/kind/membership, therefore `Visible`):
+  `removal_visibility.rs:89-102`.
+- `hide: None` omitted from JSON and `null` deserializing to
+  `None`: `#[serde(default, skip_serializing_if = "Option::is_none")]`
+  at `removal_visibility.rs:82`.
+- Unknown fields rejected on both structs:
+  `#[serde(deny_unknown_fields)]` at `removal_visibility.rs:50`
+  (`HideDirective`) and `:66` (`RemovalVisibility`).
+- Snake-case enum serde and `Document < Tag` ordering:
+  `ContentKind` derives `PartialOrd, Ord` in declaration order
+  with `rename_all = "snake_case"` at `removal_visibility.rs:25-33`;
+  `MembershipState` snake-case at `:38-45`.
+
+Residual risk: the suite has not executed yet (compile blocked
+verify-1) and own-path clippy was not reached past the baseline;
+compile/runtime/clippy proof is the parent's verify dispatch.

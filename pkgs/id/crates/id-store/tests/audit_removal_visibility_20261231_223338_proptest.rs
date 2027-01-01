@@ -99,7 +99,7 @@ proptest! {
         prop_assert_eq!(record.kind, kind);
         prop_assert!(record.concurrent_with_removal);
         prop_assert_eq!(record.membership, membership);
-        prop_assert_eq!(record.hide, None);
+        prop_assert_eq!(&record.hide, &None);
         prop_assert_eq!(record.visibility(), Visibility::Visible);
         prop_assert!(record.is_visible());
     }
@@ -143,7 +143,7 @@ proptest! {
             let decoded: Result<RemovalVisibility, _> = serde_json::from_value(val);
             prop_assert!(decoded.is_ok());
             if let Ok(back) = decoded {
-                prop_assert_eq!(back, record);
+                prop_assert_eq!(&back, &record);
                 prop_assert_eq!(back.visibility(), Visibility::Visible);
             }
         }
