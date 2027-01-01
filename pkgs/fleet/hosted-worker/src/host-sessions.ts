@@ -327,7 +327,13 @@ export async function resolveHostSession(
     }
 
     // 1c. Watched PID / pname invalidation check (skip if just failed over to a brand new host unless explicitly requested).
-    const telemetry = await telemetryStore.latest(host!.host_id);
+    // Telemetry outage degrades the watch to unverified, never blocks exec.
+    let telemetry: Awaited<ReturnType<typeof telemetryStore.latest>>;
+    try {
+      telemetry = await telemetryStore.latest(host!.host_id);
+    } catch {
+      telemetry = null;
+    }
     const watch = failedOver
       ? { checked: false, valid: null, detail: "watch skipped after explicit failover to a new host" }
       : evaluateWatchAgainstTelemetry(session.watch_pid, session.watch_pname, session.watch_mode, telemetry);
