@@ -864,8 +864,8 @@ pub struct FeedDriver {
     feeds: Vec<DrivenFeed>,
 }
 
-impl std::fmt::Debug for FeedDriver {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for FeedDriver {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FeedDriver")
             .field("assertion_count", &self.assertions.len())
             .field("feed_count", &self.feeds.len())
