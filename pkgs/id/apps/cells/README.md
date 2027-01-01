@@ -108,15 +108,15 @@ python3 pkgs/id/scripts/roc_app_census.py --check --app cells
 
 The nested `app_result` object (`game/Game.roc:1288-1298`) carries:
 
-| Field | Type / Value | Source |
-| --- | --- | --- |
-| `app_id` | `"cells"` | `game/Game.roc:1290` |
-| `result_kind` | `"completion"` | `game/Game.roc:1291` |
-| `players` | `["observer"]` | `game/Game.roc:1292` |
-| `score` | `U64` (`live_score(model)`) | `game/Game.roc:1293` |
-| `outcome` | `Str` (`model.status`) | `game/Game.roc:1294` |
-| `leaderboard_eligible` | `true` | `game/Game.roc:1295` |
-| `summary` | `Str` (`"Cells Lv<level> <status> gen <generation> (<pop> live, <dynamics>, score <score>)"`) | `game/Game.roc:1296` |
+| Field                  | Type / Value                                                                                  | Source               |
+| ---------------------- | --------------------------------------------------------------------------------------------- | -------------------- |
+| `app_id`               | `"cells"`                                                                                     | `game/Game.roc:1290` |
+| `result_kind`          | `"completion"`                                                                                | `game/Game.roc:1291` |
+| `players`              | `["observer"]`                                                                                | `game/Game.roc:1292` |
+| `score`                | `U64` (`live_score(model)`)                                                                   | `game/Game.roc:1293` |
+| `outcome`              | `Str` (`model.status`)                                                                        | `game/Game.roc:1294` |
+| `leaderboard_eligible` | `true`                                                                                        | `game/Game.roc:1295` |
+| `summary`              | `Str` (`"Cells Lv<level> <status> gen <generation> (<pop> live, <dynamics>, score <score>)"`) | `game/Game.roc:1296` |
 
 `snapshot(model)` (`game/Game.roc:1308-1335`) encodes lossless `v2` JSON (`v`, `width`, `height`, `generation`, `seed`, `toroidal`, `rule`, `cursor_x`, `cursor_y`, `peak_population`, `births`, `deaths`, `recent_hashes`, `dynamics`, `cells`, `outcome`, `mode`, `level`, `status`, `score`, `edits_left`, `notice`, `help`); `restore(text)` (`game/Game.roc:1337-1390`) enforces a 65,536-byte cap and restores both `v2` and legacy `v1` snapshots (restoring legacy snapshots as free play).
 
