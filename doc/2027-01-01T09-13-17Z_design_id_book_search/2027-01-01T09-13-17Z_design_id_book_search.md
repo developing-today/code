@@ -7,3 +7,11 @@
 The first choice is to retain all sections and update the search library in the ID book renderer. The cost is a separate renderer build when the toolchain changes. Keep this dependency local to the ID book, preserve the upstream size warning and measure the generated file before adopting the change.
 
 **Verified when** both the default and Pages builds produce a search asset below 10,000,000 bytes, keep every chapter searchable and return the intended pages for queries in the onboarding, reference and research sections. Compare the URLs and stored document text to the original index built from the same source pages.
+
+---
+
+## 2027-01-01T09-27-00Z Decision on section links
+
+[The renderer trial](https://github.com/dezren39/fleet/actions/runs/53118472709/job/164488110815) reduced the JSON from 16,113,853 to 10,078,891 bytes while keeping the same 1,738 URLs, text fields and search options across 144 chapters. The existing 10 MB warning still fired. Grouping third-level headings under their parent sections produced a 9,520,798-byte script. This keeps the text of deeper headings searchable and links a match to the parent section. The chapter-only alternative was smaller but lost the section links.
+
+Two upstream test expectations covered the duplicate postings. In the [original fixture diff](https://github.com/developing-today-forks/fleet/actions/runs/53117361594/job/164484603024), documents 9–11 have empty bodies and contain the word “text” in their headings. Only documents 0 and 2 contain it in the body. Update the body count to two. Keep the snapshot comparison and check its corrected JavaScript against a fixed digest before the upstream tests run.

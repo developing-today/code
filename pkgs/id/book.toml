@@ -16,3 +16,8 @@ create-missing = false
 
 [output.html]
 git-repository-url = "https://github.com/developing-today/code"
+
+[output.html.search]
+# Keep every chapter searchable and link matches to the enclosing section.
+# More detailed headings are indexed with their parent section's body.
+heading-split-level = 2
