@@ -3943,5 +3943,5 @@ expect {
 expect {
     m = update(update(init(0), 1, "add 2026-12-01 09:00 30 Master"), 1, "repeat ev1 daily count 2")
     raw = RocJson.encode_or(RocJson.Object([{ key: "v", value: RocJson.String("CAL4") }, { key: "ics", value: RocJson.String(export_ics(m.events)) }]), "{}")
-    restore(raw) == init(0)
+    snapshot(restore(raw)) == snapshot(init(0))
 }
