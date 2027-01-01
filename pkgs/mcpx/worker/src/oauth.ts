@@ -1,6 +1,7 @@
 import { LAUNCHPAD_CATALOG_SCOPE, LAUNCHPAD_CATALOG_TOOL } from "./launchpad-mcp";
 import { ID_NAV_SCOPE, ID_NAV_TOOL } from "./id-mcp";
 import { DEVICE_GRANT_TYPE, deviceTokenExchange } from "./device-auth";
+import { consentOffer, grantFromSelection, renderConsentHtml, type ConsentLevel } from "./consent";
 
 // OAuth 2.1 authorization-server front for the mcpx
 // Worker (#13657). Hosted MCP clients (Claude, ChatGPT) connect to
@@ -1177,6 +1178,56 @@ export function formatTtl(seconds: number): string {
 // ---------------------------------------------------------------------------
 // Authorization endpoint (approval page + decision).
 
+
+function renderConsentPage(
+  pending: PendingRecord,
+  nonce: string,
+  clientLabel: string,
+  level: ConsentLevel = "standard",
+): Response {
+  const redirectHost = new URL(pending.redirect_uri).host;
+  const agentDisplay = pending.agent_id ?? "new agent identity (generated on approval)";
+  const reposDisplay = pending.repos.length > 0 ? pending.repos.join(", ") : "none";
+  const installationsDisplay = pending.installations.length > 0 ? pending.installations.join(", ") : "none";
+  const capabilitiesDisplay =
+    pending.capabilities.length > 0 ? pending.capabilities.join(", ") : "none sent (standard client — choose tools below)";
+  const hasWildcardWarning = pending.capabilities.includes("mcpx:bridge:*") || pending.capabilities.includes("fleet.*");
+  const warningHtml = hasWildcardWarning
+    ? `<p style="color: #9a3412; font-weight: 600;">Warning: this grant includes wildcard capabilities.</p>`
+    : "";
+  const hostRowsHtml = renderHostEnrollmentHtmlRows(pending);
+  const consentHtml = renderConsentHtml(consentOffer(pending.scope, pending.capabilities), level);
+
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>mcpx — authorize</title></head>
+<body style="font-family: system-ui, sans-serif; max-width: 38rem; margin: 3rem auto; padding: 0 1rem;">
+<h1>mcpx</h1>
+<p><strong>${escapeHtml(clientLabel)}</strong> is requesting OAuth authorization via
+<code>${escapeHtml(redirectHost)}</code>.</p>
+${warningHtml}
+<dl style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 1rem;">
+  <dt><strong>Seat</strong></dt><dd>${escapeHtml(pending.seat)}</dd>
+  <dt><strong>Agent identity</strong></dt><dd><code>${escapeHtml(agentDisplay)}</code></dd>
+  <dt><strong>Resource audience</strong></dt><dd><code>${escapeHtml(pending.resource)}</code></dd>
+  <dt><strong>Requested scopes</strong></dt><dd><code>${escapeHtml(pending.scope)}</code></dd>
+  <dt><strong>Requested capabilities</strong></dt><dd><code>${escapeHtml(capabilitiesDisplay)}</code></dd>
+  <dt><strong>Repositories</strong></dt><dd><code>${escapeHtml(reposDisplay)}</code></dd>
+  <dt><strong>Installations</strong></dt><dd><code>${escapeHtml(installationsDisplay)}</code></dd>${hostRowsHtml}
+  <dt><strong>Access token TTL</strong></dt><dd>${escapeHtml(formatTtl(pending.token_ttl_s))}</dd>
+  <dt><strong>Refresh token TTL</strong></dt><dd>${escapeHtml(formatTtl(REFRESH_TOKEN_TTL_S))}</dd>
+</dl>
+<p>Approving links this consent to the revocable Fleet agent identity above.
+You can revoke access and refresh tokens immediately via <code>POST /revoke</code> or <code>POST /logout</code>.</p>
+<form method="POST" action="/authorize">
+<input type="hidden" name="nonce" value="${escapeHtml(nonce)}">
+${consentHtml}
+<button type="submit" name="decision" value="approve" style="padding: 0.5rem 1.25rem;">Approve</button>
+<button type="submit" name="decision" value="deny" style="padding: 0.5rem 1.25rem;">Deny</button>
+</form>
+</body></html>`;
+  return new Response(html, { status: 200, headers: CONSENT_SECURITY_HEADERS });
+}
+
 export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Response> {
   const claims = await verifyAccessAssertion(request, env);
   if (!claims)
@@ -1271,58 +1322,7 @@ export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Res
   await env.OAUTH_KV.put(`pending:${nonce}`, JSON.stringify(pending), { expirationTtl: PENDING_TTL_S });
 
   const clientLabel = client.client_name ? `${client.client_name} (${clientId})` : clientId;
-  const redirectHost = new URL(redirectUri).host;
-  const agentDisplay = pending.agent_id ?? "new agent identity (generated on approval)";
-  const reposDisplay = pending.repos.length > 0 ? pending.repos.join(", ") : "none";
-  const installationsDisplay = pending.installations.length > 0 ? pending.installations.join(", ") : "none";
-  const capabilitiesDisplay =
-    pending.capabilities.length > 0 ? pending.capabilities.join(", ") : "none (discovery only)";
-  const hasWildcardWarning = pending.capabilities.includes("mcpx:bridge:*") || pending.capabilities.includes("fleet.*");
-  const warningHtml = hasWildcardWarning
-    ? `<p style="color: #9a3412; font-weight: 600;">Warning: this grant includes wildcard capabilities.</p>`
-    : "";
-  const hostRowsHtml = renderHostEnrollmentHtmlRows(pending);
-  const pairChoicesHtml = EXACT_GRANT_PAIRS.filter((pair) =>
-    exactPairRequested(pending.scope, pending.capabilities, pair),
-  )
-    .map(
-      (pair) =>
-        `<p><label><input type="hidden" name="${pair.field}" value="no">` +
-        `<input type="checkbox" name="${pair.field}" value="yes" checked> ` +
-        `<strong>${escapeHtml(pair.label)}</strong> ` +
-        `<span style="color: #475569;">(scope <code>${escapeHtml(pair.scope)}</code> + tool <code>${escapeHtml(pair.tool)}</code>; ` +
-        `untick to leave this out)</span></label></p>`,
-    )
-    .join("");
-
-  const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>mcpx — authorize</title></head>
-<body style="font-family: system-ui, sans-serif; max-width: 38rem; margin: 3rem auto; padding: 0 1rem;">
-<h1>mcpx</h1>
-<p><strong>${escapeHtml(clientLabel)}</strong> is requesting OAuth authorization via
-<code>${escapeHtml(redirectHost)}</code>.</p>
-${warningHtml}
-<dl style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 1rem;">
-  <dt><strong>Seat</strong></dt><dd>${escapeHtml(pending.seat)}</dd>
-  <dt><strong>Agent identity</strong></dt><dd><code>${escapeHtml(agentDisplay)}</code></dd>
-  <dt><strong>Resource audience</strong></dt><dd><code>${escapeHtml(pending.resource)}</code></dd>
-  <dt><strong>Scopes</strong></dt><dd><code>${escapeHtml(pending.scope)}</code></dd>
-  <dt><strong>Capabilities</strong></dt><dd><code>${escapeHtml(capabilitiesDisplay)}</code></dd>
-  <dt><strong>Repositories</strong></dt><dd><code>${escapeHtml(reposDisplay)}</code></dd>
-  <dt><strong>Installations</strong></dt><dd><code>${escapeHtml(installationsDisplay)}</code></dd>${hostRowsHtml}
-  <dt><strong>Access token TTL</strong></dt><dd>${escapeHtml(formatTtl(pending.token_ttl_s))}</dd>
-  <dt><strong>Refresh token TTL</strong></dt><dd>${escapeHtml(formatTtl(REFRESH_TOKEN_TTL_S))}</dd>
-</dl>
-<p>Approving links this consent to the revocable Fleet agent identity above.
-You can revoke access and refresh tokens immediately via <code>POST /revoke</code> or <code>POST /logout</code>.</p>
-<form method="POST" action="/authorize">
-<input type="hidden" name="nonce" value="${escapeHtml(nonce)}">
-${pairChoicesHtml}
-<button type="submit" name="decision" value="approve" style="padding: 0.5rem 1.25rem;">Approve</button>
-<button type="submit" name="decision" value="deny" style="padding: 0.5rem 1.25rem;">Deny</button>
-</form>
-</body></html>`;
-  return new Response(html, { status: 200, headers: CONSENT_SECURITY_HEADERS });
+  return renderConsentPage(pending, nonce, clientLabel);
 }
 
 export async function authorizePost(request: Request, env: OAuthEnv): Promise<Response> {
@@ -1340,6 +1340,24 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
   await env.OAUTH_KV.delete(`pending:${nonce}`);
   if (!pending) return authorizeErrorPage(400, "This authorization request has expired or was already used.");
 
+  // Apply-level is a re-render, not a decision: re-issue the pending
+  // request under a fresh nonce with the chosen level pre-ticked.
+  // No inline script on the consent page (CSP stays default-src none).
+  if (decision === "apply_level") {
+    const levelRaw = form.get("consent_level");
+    const level: ConsentLevel =
+      levelRaw === "readonly" || levelRaw === "full" ? levelRaw : "standard";
+    const freshNonce = randomToken(24);
+    await env.OAUTH_KV.put(`pending:${freshNonce}`, JSON.stringify(pending), {
+      expirationTtl: PENDING_TTL_S,
+    });
+    const client = await getClient(env, pending.client_id);
+    const clientLabel = client?.client_name
+      ? `${client.client_name} (${pending.client_id})`
+      : pending.client_id;
+    return renderConsentPage(pending, freshNonce, clientLabel, level);
+  }
+
   const stateParam: Record<string, string> = pending.state ? { state: pending.state } : {};
   // RFC 9207: every authorization response redirect carries `iss` so
   // clients sharing a redirect URI across servers can tell who sent it.
@@ -1347,8 +1365,23 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
     return redirectWithParams(pending.redirect_uri, { error: "access_denied", iss: ISSUER, ...stateParam });
   }
 
-  // Apply the owner's exact-pair choices: ticked completes the pair,
-  // unticked strips both halves so no owner grant is minted.
+  // Consent v2 (#36387): the ticked tools are exactly the grant.
+  // Capabilities = ticked tools (+ ticked wildcard rows); scopes =
+  // exactly the scopes those tools require. Exact pairs are ordinary
+  // rows in the list, so ticking one grants both halves together.
+  if (form.get("consent_v") === "2") {
+    const offer = consentOffer(pending.scope, pending.capabilities);
+    const grant = grantFromSelection(offer, {
+      tools: form.getAll("consent_tool").filter((v): v is string => typeof v === "string"),
+      extraCapabilities: form.getAll("consent_cap").filter((v): v is string => typeof v === "string"),
+      orphanScopes: form.getAll("consent_scope").filter((v): v is string => typeof v === "string"),
+    });
+    pending.scope = grant.scope;
+    pending.capabilities = grant.capabilities;
+  } else {
+  // Legacy posts (no consent fields): apply the owner's exact-pair
+  // choices — ticked completes the pair, unticked strips both halves
+  // so no owner grant is minted.
   let finalGrant = { scope: pending.scope, capabilities: pending.capabilities };
   for (const pair of EXACT_GRANT_PAIRS) {
     if (!exactPairRequested(finalGrant.scope, finalGrant.capabilities, pair)) continue;
@@ -1366,6 +1399,7 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
   }
   pending.scope = finalGrant.scope;
   pending.capabilities = finalGrant.capabilities;
+  }
 
   const now = Math.floor(Date.now() / 1000);
   const familyId = `fam_${randomHex(16)}`;

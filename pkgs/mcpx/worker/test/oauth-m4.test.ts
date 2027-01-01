@@ -895,7 +895,8 @@ describe("private Launchpad catalog enrollment and routing", () => {
         env,
       );
       expect(page.status).toBe(200);
-      expect(await page.text()).toContain('name="include_launchpad_catalog"');
+      // Consent v2: the pair is an ordinary tickable tool row.
+      expect(await page.text()).toContain('name="consent_tool" value="' + LAUNCHPAD_CATALOG_TOOL + '"');
     }
     // Approving with the choice ticked completes the pair and mints the
     // owner grant; this is the Claude-connect path.
@@ -945,6 +946,25 @@ describe("private Launchpad catalog enrollment and routing", () => {
     expect((await worker.fetch(mcpPost("/mcp", "not-a-token", call), env)).status).toBe(401);
     expect(catalogCalls).toHaveLength(0);
     expect(bridgeCalls).toHaveLength(0);
+  });
+
+  it("consent v2: ticked tools are exactly the grant (scope derived, unticked dropped)", async () => {
+    const { env } = makeTestEnv();
+    stubFetch();
+    const { tokenRes, html } = await authorizeAndExchange(
+      env,
+      { scope: "mcpx cf:read cf:write" },
+      {},
+      "M4 Test Client",
+      { consent_v: "2", consent_tool: "cf.zones.list" },
+    );
+    expect(html).toContain("Consent level");
+    expect(html).toContain('name="consent_tool" value="cf.zones.list"');
+    expect(tokenRes.status).toBe(200);
+    const body = (await tokenRes.json()) as { access_token: string; scope: string };
+    expect(body.scope).toBe("cf:read");
+    const auth = await authenticateAccessToken(mcpPost("/mcp", body.access_token), env);
+    expect(auth.ok && auth.token.capabilities).toEqual(["cf.zones.list"]);
   });
 
   it("preserves mixed bridge and Fleet discovery and permanently drops the owner grant on refresh downscope", async () => {
@@ -1071,7 +1091,7 @@ describe("private id.nav owner grant enrollment (#32882)", () => {
         env,
       );
       expect(page.status).toBe(200);
-      expect(await page.text()).toContain('name="include_id_nav"');
+      expect(await page.text()).toContain('name="consent_tool" value="id.nav"');
     }
     const { tokenRes } = await authorizeAndExchange(env, { scope: "mcpx " + ID_NAV_SCOPE });
     expect(tokenRes.status).toBe(200);
