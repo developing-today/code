@@ -1246,7 +1246,8 @@ export function createTic80Adapter(arg1, arg2) {
 
   function loadInternal(rawBytes, { preservePmem = false, cartId = null, overrideCoreBytes = null } = {}) {
     const t0 = nowMs();
-    const parsed = parseTicCartridge(rawBytes, { maxRomBytes: descriptor.limits.maxRomBytes });
+    const original = toBytes(rawBytes);
+    const parsed = parseTicCartridge(original, { maxRomBytes: descriptor.limits.maxRomBytes });
     if (!parsed.ok) {
       lastErrorCode = parsed.code;
       return parsed;
@@ -1273,7 +1274,7 @@ export function createTic80Adapter(arg1, arg2) {
     if (savedPmem) {
       new Uint8Array(instRes.memory.buffer).set(savedPmem, ex.tic80_get_pmem_ptr());
     }
-    const copy = parsed.coreBytes ?? toBytes(rawBytes);
+    const copy = parsed.coreBytes ?? original;
     new Uint8Array(instRes.memory.buffer).set(copy, ex.tic80_get_rom_ptr());
     const rngSeed = (0x12345678 ^ parseInt(parsed.digest.slice(0, 8), 16)) >>> 0;
     const rc = ex.tic80_load_rom(copy.length, rngSeed, savedPmem ? 1 : 0);
@@ -1285,7 +1286,7 @@ export function createTic80Adapter(arg1, arg2) {
     }
 
     core = instRes;
-    pinnedBytes = new Uint8Array(toBytes(rawBytes));
+    pinnedBytes = original;
     loadedSha256 = parsed.digest;
     loadedCartId = cartId || `tic80/${parsed.digest.slice(0, 12)}`;
     loaded = true;
