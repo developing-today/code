@@ -1462,13 +1462,15 @@ export default {
     const startedAt = Date.now();
     const path = new URL(request.url).pathname;
     // Note every command that comes into MCP (#36123) for the PM
-    // Console's Live view. Clones are read after the answer is on
-    // its way; the command itself is never delayed or gated by it.
+    // Console's Live view. The body is read from a clone before the
+    // answer is sent (the runtime refuses request-stream reads
+    // after that); recording itself runs in waitUntil and never
+    // gates the command.
     const isMcpDoor = request.method === "POST" && (path === "/mcp" || path === "/");
-    const requestClone = isMcpDoor ? request.clone() : null;
+    const rawBody = isMcpDoor ? await request.clone().text().catch(() => "") : null;
     const response = await handleFetch(request, env);
-    if (requestClone) {
-      const recording = recordCommands(requestClone, response.clone(), env, startedAt);
+    if (rawBody !== null) {
+      const recording = recordCommands(request, rawBody, response.clone(), env, startedAt);
       if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(recording);
       else void recording;
     }
