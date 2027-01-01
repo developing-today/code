@@ -58,9 +58,7 @@ async fn index_declares_non_world_surface_and_lists_sorted_apps() -> Result<(), 
     state.register("alpha", Arc::new(EchoDriver::new("a")));
     let app = html_platform_router(state);
 
-    let resp = app
-        .oneshot(Request::get("/").body(Body::empty())?)
-        .await?;
+    let resp = app.oneshot(Request::get("/").body(Body::empty())?).await?;
     assert_eq!(resp.status(), StatusCode::OK);
     let body = read_body_string(resp.into_body()).await?;
 
@@ -103,7 +101,10 @@ async fn native_routes_enforce_404_and_post_field_precedence() -> Result<(), Box
     assert_eq!(missing_post.status(), StatusCode::NOT_FOUND);
 
     let cases = [
-        ("action=act1&input=in1&move=mv1&command=cmd1", "handled:act1"),
+        (
+            "action=act1&input=in1&move=mv1&command=cmd1",
+            "handled:act1",
+        ),
         ("input=in2&move=mv2&command=cmd2", "handled:in2"),
         ("move=mv3&command=cmd3", "handled:mv3"),
         ("command=cmd4", "handled:cmd4"),
@@ -142,10 +143,7 @@ async fn static_roc_web_wasm_handler_serves_allowlist_and_blocks_unknown_files()
     for (file, expected_ct) in allowed {
         let resp = app
             .clone()
-            .oneshot(
-                Request::get(format!("/static/roc-web-wasm/{file}"))
-                    .body(Body::empty())?,
-            )
+            .oneshot(Request::get(format!("/static/roc-web-wasm/{file}")).body(Body::empty())?)
             .await?;
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
@@ -169,10 +167,7 @@ async fn static_roc_web_wasm_handler_serves_allowlist_and_blocks_unknown_files()
     }
 
     let denied = app
-        .oneshot(
-            Request::get("/static/roc-web-wasm/secret.env")
-                .body(Body::empty())?,
-        )
+        .oneshot(Request::get("/static/roc-web-wasm/secret.env").body(Body::empty())?)
         .await?;
     assert_eq!(denied.status(), StatusCode::NOT_FOUND);
     assert_eq!(
@@ -218,7 +213,10 @@ fn semantic_html_lowering_and_site_equivalents_respect_safety_contracts()
     );
 
     let spectator = AnonymousAccess::spectator(["/native/pub".to_owned()]);
-    assert_eq!(spectator.authorize("/native/pub", GuestAction::Read), Ok(()));
+    assert_eq!(
+        spectator.authorize("/native/pub", GuestAction::Read),
+        Ok(())
+    );
     assert_eq!(
         spectator.authorize("/native/priv", GuestAction::Read),
         Err(AnonymousError::RouteNotDeclared)

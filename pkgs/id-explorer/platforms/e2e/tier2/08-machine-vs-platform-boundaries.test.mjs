@@ -1262,7 +1262,7 @@ test(
       );
     }
 
-    // 5. Legacy id.vm-save/v1 keys across all 20 systems + hostile Proxy + BUG-1 safe-integer DoS guard.
+    // 5. Legacy id.vm-save/v1 keys across all 25 systems + hostile Proxy + BUG-1 safe-integer DoS guard.
     const sha = "a".repeat(64);
     for (const sys of defaultRegistry.list()) {
       const key = buildSaveKey(sys.systemId, sys.profileId, sha);

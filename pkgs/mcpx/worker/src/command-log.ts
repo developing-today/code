@@ -36,7 +36,12 @@ interface RpcMessageLike {
 }
 
 const text = (value: unknown, max: number): string =>
-  typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max) : "";
+  typeof value === "string"
+    ? value
+        .replace(/[\u0000-\u001f\u007f]/g, " ")
+        .trim()
+        .slice(0, max)
+    : "";
 
 /** The commands in one request body: a single JSON-RPC message or a
  * batch. Anything unparseable, or without a method, is not a
@@ -72,7 +77,9 @@ export async function whoSent(request: Request, env: OAuthEnv & { MACHINE_BEARER
     const auth = await authenticateAccessToken(request, env);
     if (!auth.ok) return "Not signed in";
     if (auth.source === "machine_bearer") return "Machine sign-in";
-    return text(auth.token.seat, 120) || text(auth.token.agent_id, 120) || text(auth.token.client_id, 120) || "Signed in";
+    return (
+      text(auth.token.seat, 120) || text(auth.token.agent_id, 120) || text(auth.token.client_id, 120) || "Signed in"
+    );
   } catch {
     return "Not signed in";
   }
@@ -128,7 +135,10 @@ export async function recordCommands(
   try {
     const binding = env.PM_MANAGED_AUTHORITY;
     if (!binding || typeof binding.recordMcpCommands !== "function") {
-      console.error("mcp command log: PM_MANAGED_AUTHORITY.recordMcpCommands unavailable", typeof binding?.recordMcpCommands);
+      console.error(
+        "mcp command log: PM_MANAGED_AUTHORITY.recordMcpCommands unavailable",
+        typeof binding?.recordMcpCommands,
+      );
       return;
     }
     if (request.method !== "POST") return;

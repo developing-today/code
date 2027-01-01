@@ -16,7 +16,7 @@ import {
   oracleName,
   startStaticExplorerServer,
 } from "../helpers/env.mjs";
-import { ALL_20_SYSTEMS } from "../helpers/systems.mjs";
+import { ALL_SYSTEM_IDS } from "../helpers/systems.mjs";
 
 const FORBIDDEN_GENERIC_BADGE_RE = /\b(?:browser platform|platform previews?)\b/i;
 const FORBIDDEN_GENERIC_LABELS = Object.freeze(["Platforms", "Browser platform", "Platform previews"]);
@@ -60,7 +60,7 @@ test(
     "S08 all 20 /try/system/<id>/ cabinet deep links boot ready in Chromium with honest cartridge-machine classification matching the registry and no generic platform badge",
   ),
   async () => {
-    assert.deepEqual([...ALL_20_SYSTEMS].sort(), [...GOLDEN_SYSTEM_IDS].sort(), "harness 20-system list drifted from golden IDs");
+    assert.deepEqual([...ALL_SYSTEM_IDS].sort(), [...GOLDEN_SYSTEM_IDS].sort(), "harness 25-system list drifted from golden IDs");
     const { defaultRegistry } = await importRepoModule("pkgs/id-explorer/platforms/system-registry.mjs");
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const { page, pageErrors } = await newPageWithErrorCapture(context);

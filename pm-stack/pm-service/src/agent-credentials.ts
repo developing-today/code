@@ -140,8 +140,7 @@ export async function issueAgentCredential(
     if (input.tenantId !== session.bindingId) {
       if (!deps.operatorManagement) return { ok: false, reason: "invalid_tenant" };
       const resolved = await deps.operatorManagement.resolveTenant(input.tenantId);
-      if (resolved === null || resolved.bindingId !== input.tenantId)
-        return { ok: false, reason: "invalid_tenant" };
+      if (resolved === null || resolved.bindingId !== input.tenantId) return { ok: false, reason: "invalid_tenant" };
       owner = resolved;
     } else if (!authorizePmRoute(session, "pm:agent-credentials:admin", input.tenantId).allowed) {
       return { ok: false, reason: "invalid_tenant" };

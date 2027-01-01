@@ -43,7 +43,12 @@ export interface McpCommandRow extends McpCommandEntry {
 }
 
 const clean = (value: unknown, max: number): string =>
-  typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max) : "";
+  typeof value === "string"
+    ? value
+        .replace(/[\u0000-\u001f\u007f]/g, " ")
+        .trim()
+        .slice(0, max)
+    : "";
 
 /** One entry as mcpx sent it, made safe to store; null when it is
  * not a command at all. Nothing here trusts the caller: every field
@@ -158,10 +163,7 @@ export const MCP_COMMANDS_PATH = "/api/mcp/commands";
 /** The console's read of the feed. The caller (worker.ts) has
  * already signed the person in and checked their standing; this
  * only answers with the newest commands. */
-export async function handleMcpCommandsRead(
-  req: Request,
-  db: BrowserOAuthD1Database | undefined,
-): Promise<Response> {
+export async function handleMcpCommandsRead(req: Request, db: BrowserOAuthD1Database | undefined): Promise<Response> {
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), {
       status,

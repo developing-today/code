@@ -39,7 +39,10 @@ fn make_auth(identity: &str, key: &SigningKey, scopes: &[&str]) -> SignerAuthori
     SignerAuthorization {
         identity: identity.to_owned(),
         verifying_key: key.verifying_key().to_bytes(),
-        scopes: scopes.iter().map(|s| (*s).to_owned()).collect::<BTreeSet<_>>(),
+        scopes: scopes
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect::<BTreeSet<_>>(),
     }
 }
 
@@ -213,7 +216,10 @@ fn empty_gate_fails_closed_for_all_paths() {
         },
     );
     for path in IngressPath::ALL {
-        assert_eq!(gate.admit(path, &env, 100), Err(RejectReason::UnknownSigner));
+        assert_eq!(
+            gate.admit(path, &env, 100),
+            Err(RejectReason::UnknownSigner)
+        );
     }
     assert_eq!(gate.admitted_count(), 0);
 }
