@@ -619,7 +619,7 @@ handle_reveal = |model, args| {
         { ..model, last_msg: "NOTICE: already revealed" }
     } else {
         checks = List.map(model.seats, |s| {
-            ok = commitment(s.salt, layout_string(s)) == s.commit
+            ok = HiddenView.legacy_battleship_verify(s.commit, s.salt, layout_string(s), Sha256.hash_bytes)
             verdict = if ok { "ok" } else { "mismatch" }
             { name: s.name, verdict: verdict, line: "${s.name} reveal salt=${s.salt} layout=${layout_string(s)} ${verdict}" }
         })
@@ -799,14 +799,10 @@ parse_layout = |text| {
 }
 
 commitment : Str, Str -> Str
-commitment = |salt, layout_text| Sha256.hash_bytes(Str.to_utf8("${salt}|${layout_text}"))
+commitment = |salt, layout_text| HiddenView.legacy_battleship_commit(salt, layout_text, Sha256.hash_bytes) ?? ""
 
 valid_salt : Str -> Bool
-valid_salt = |text| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    len >= 8 and len <= 64 and List.all(bytes, |b| (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 45 or b == 95)
-}
+valid_salt = HiddenView.legacy_battleship_valid_salt
 
 # --- Seats -----------------------------------------------------------------
 
@@ -1312,7 +1308,7 @@ valid_seat = |seat| {
     commit_ok = if seat.commit == "" {
         seat.salt == ""
     } else {
-        List.len(seat.ships) == List.len(fleet) and valid_salt(seat.salt) and seat.commit == commitment(seat.salt, layout_string(seat))
+        List.len(seat.ships) == List.len(fleet) and HiddenView.legacy_battleship_verify(seat.commit, seat.salt, layout_string(seat), Sha256.hash_bytes)
     }
     codes_ok and List.all(seat.ships, valid_ship) and unique_cells(cells) and unique_cells(seat.shots) and List.all(seat.shots, |c| c < cell_count) and commit_ok
 }
@@ -1580,6 +1576,15 @@ expect {
     p1 = seat_at(finished, 0)
     tampered = put_seat(finished, { ..p1, ships: List.drop_last(p1.ships, 1) })
     run(tampered, ["reveal"]).last_msg == "REVEAL p1=mismatch p2=ok"
+}
+
+# A malformed salt or empty commitment cannot verify as a historical
+# opening, while valid committed snapshots remain byte-identical.
+expect {
+    p1 = seat_at(finished, 0)
+    malformed = put_seat(finished, { ..p1, salt: "salt|one-11", commit: "" })
+    run(malformed, ["reveal"]).last_msg == "REVEAL p1=mismatch p2=ok"
+    and snapshot(restore(snapshot(both_ready))) == snapshot(both_ready)
 }
 
 # Auto placement is seeded, fills the fleet and never overlaps.
