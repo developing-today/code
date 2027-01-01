@@ -27,7 +27,7 @@ Complete **3 laps** of a 12-sector technical circuit (120 track units per lap) a
 
 ## `app_result` Schema
 
-`records(model)` emits canonical `app_result` with `app_id: "apex-chrono"`, `result_kind: "time_trial"`, `outcome`, `score`, `leaderboard_eligible`, `laps`, `laps_total`, `best_lap_ms`, `total_time_ms`, and `splits_ms` (array of lap split times in ms).
+`records(model)` ([`game/Game.roc`](game/Game.roc) L467–L503) emits a top-level JSON object (`app_id`, `seed`, `laps`, `best_lap_ms`, `total_time_ms`, `splits_ms`, `ticks`, `score`, `outcome`, `over`, `app_result`) whose nested `app_result` object contains `app_id: "apex-chrono"`, `result_kind: "time_trial"`, `players` (`["driver"]`), `outcome`, `score`, `leaderboard_eligible`, `laps`, `laps_total`, `best_lap_ms`, `total_time_ms`, `splits_ms` (array of lap split times in ms), `checkpoints`, `apex_hits`, `off_track_hits`, `boosts_used`, and `summary`.
 
 ## Verification
 
@@ -36,9 +36,21 @@ roc check pkgs/id/apps/apex-chrono/program/main.roc
 roc test pkgs/id/apps/apex-chrono/game/main.roc
 ```
 
+### Manifest (`app.toml`) & Wants Protocol Audit
+
+Verified line-by-line at `08ae1f80aa2c` against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (0 code drift):
+
+| Field / Contract | Manifest (`app.toml`) | Implementation Evidence |
+| --- | --- | --- |
+| App identity | `id = "apex-chrono"`, `version = "0.1.0"`, `primary_genre = "racing"` | Matches `app_id: "apex-chrono"` in [`game/Game.roc`](game/Game.roc) L472, L490 |
+| Program entrypoint | `[program]` `kind = "roc-world"`, `source = "program/"` | [`program/main.roc`](program/main.roc) binds `Game.program` (`roc-world/platform.roc`) |
+| Web & Stdio adapters | `[interfaces.web]` `mode = "adapter"`, `route = "/apex-chrono"`, `wasm_bundle = "web/apex-chrono-web.wasm"` | [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) (Midway wrapper), [`stdio/main.roc`](stdio/main.roc) (`Game.stdio_program`) |
+| Purity & Wants | `purity = "pure"`, `permissions = []`, `line_mode = true`, `default_surface = "text"` | `wants = \|_st\| "{}"` at [`game/Game.roc`](game/Game.roc) L463–L464 (empty wants per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) |
+| Snapshot & Tests | 8 supported platforms (`roc-world`..`roc-ssh`) | `snapshot`/`restore` (`AC1:` tape) L505–L513; 7 inline `expect` blocks L550–L597 |
+
 ## Living Roc Host ABI Cross-Reference
 
-Apex Chrono targets the `roc-world`, `roc-web-wasm`, and `roc-stdio` host platforms under `pkgs/id/`, which implement the living Roc host ABI contracts audited at `b53c15e31db4`:
+Apex Chrono targets the `roc-world`, `roc-web-wasm`, and `roc-stdio` host platforms under `pkgs/id/`, which implement the living Roc host ABI contracts audited at `08ae1f80aa2c`:
 
 - **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
 - **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).

@@ -61,6 +61,11 @@ The lib/web split is the `web` feature. The default build enables
 `world-state` and `sandbox-exec`; the former carries journal/replay/rendering,
 and the latter adds program compilation and execution. `--no-default-features`
 turns both off (the legacy `world` and `sandbox` feature names remain aliases).
+Additional opt-in Cargo features in `pkgs/id/Cargo.toml` are `ssh` (SSH world
+gateway), `dht` (Mainline DHT address lookup), `currency-poc-tb` (live
+TigerBeetle client binding for the currency PoC, #2289),
+`currency-registry-postgres` (durable currency-registry Postgres adapter), and
+`postgres-profile` (opt-in V4 Postgres record-store capability profile, #10175).
 
 ## Five-minute path
 

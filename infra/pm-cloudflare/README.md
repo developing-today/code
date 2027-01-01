@@ -9,15 +9,26 @@ are described in [`state.json`](state.json) and applied by
 
 ## What is here
 
-- `state.json` — the declared account state: hostname, tunnel, the
-  Access application and its owner policy, the five paths that bypass
-  sign-in, DNS, the edge Worker route, and the Worker's secrets
-  (names only; values come from the environment at apply time).
+- `state.json` — the declared account state: hostname (`pm.security.cab`),
+  tunnel (`amd-6-pm-stack`, `console_port: 4872`), the Access application
+  (`session_duration: "24h"`, cookie `same_site_cookie_attribute: "lax"`,
+  `http_only_cookie_attribute: true`, `session_duration: "720h"`) and its
+  owner policy, the five `public_paths` that bypass sign-in
+  (`/.well-known/assetlinks.json`, `/manifest.webmanifest`, `/icons`,
+  `/console/device`, `/console/edge`), proxied DNS, the edge Worker
+  (`pm-console-edge`, `route: true`, `direct: "on"`), and the Worker's
+  secrets (env-var names only; values come from the environment at apply
+  time).
 - `apply.py` — enforces the state through Cloudflare's API using the
-  workflow-owned `cloudflare.py` module, in gate-first order. `--check`
-  (the default) reports and changes nothing; `--apply` makes the changes.
-  It keeps nothing on the machine it runs on: no console file, no unit,
-  no remembered markers. The state file is the memory.
+  workflow-owned `cloudflare.py` module, in gate-first order. CLI flags:
+  `--check` (the default; reports what would change, exits `1` if drift is
+  found, and changes nothing), `--apply` (makes the changes; mutually
+  exclusive with `--check`), `--refresh-tokens` (uploads current repository
+  token values even when secret names already exist; requires `--apply` and
+  `worker.direct == "on"`), and `--state <PATH>` (overrides the default
+  `state.json` next to `apply.py`). It keeps nothing on the machine it runs
+  on: no console file, no unit, no remembered markers. The state file is
+  the memory.
 - `cloudflare.py` — Cloudflare API helpers for the repository applier;
   the laptop script does not import them or manage repository-owned state.
 - `test_model.py` — in-memory Cloudflare account model (`Account`)

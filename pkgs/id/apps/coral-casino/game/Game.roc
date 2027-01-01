@@ -630,7 +630,7 @@ expect lose_game.done and lose_game.rounds == 6 and outcome(lose_game) == "p2" a
 # CPU cascade: advance lands exactly where pressing cpu seat by
 # seat does, tape and snapshot included; on a human seat it refuses.
 expect {
-    dealt = { ..live_hand, seat: 2 }
+    dealt = update(update(init(1), 1, "x"), 1, "z")
     advanced = update(dealt, 1, "advance")
     stepped = List.fold(List.repeat("", 64), dealt, |acc, _v|
         if cpu(acc) and !acc.done { update(acc, 1, "c") } else { acc })

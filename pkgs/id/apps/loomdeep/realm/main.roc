@@ -28,9 +28,9 @@ found : U64, U64 -> Site
 found = |world, id| {
     valley = (id - 1) / 4
     column = if world > 16 { valley / 64 } else { valley / 32 % 2 }
-    row = if world > 16 { valley / 8 % 8 } else { (valley / 8 % 4) * 2 + valley / 64 }
+    valley_row = if world > 16 { valley / 8 % 8 } else { (valley / 8 % 4) * 2 + valley / 64 }
     x = ((valley % 8) * 512 + column * 256 + world * 173 + ((id - 1) % 2) * 80) % 4096
-    y = (row * 512 + world * 263 + ((id - 1) % 4 / 2) * 80) % 4096
+    y = (valley_row * 512 + world * 263 + ((id - 1) % 4 / 2) * 80) % 4096
     {
         hall: (Game.rules.assign)((Game.rules.start)(Game.rules.builder), id),
         x: x, y: y, tx: x, ty: y, link: 0, falls: 0, aid: 0, next_aid: 0,

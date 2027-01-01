@@ -13,11 +13,11 @@ Page := {}.{
         } else if total == 0 {
             Ok({ page: 0, pages: 0, start: 0, end: 0 })
         } else {
-            last = (total - 1) / size
-            page = if requested > last { last } else { requested }
+            last_page = (total - 1) / size
+            page = if requested > last_page { last_page } else { requested }
             start = page * size
             end = if size > total - start { total } else { start + size }
-            Ok({ page, pages: last + 1, start, end })
+            Ok({ page, pages: last_page + 1, start, end })
         }
     }
 
