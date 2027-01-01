@@ -301,6 +301,10 @@ EOF
   mkdir -p "$tmp/members"/{tests,crates/id-core/tests}
   cd "$tmp/members"
   touch Cargo.toml tests/shared.rs crates/id-core/tests/{shared,member_only}.rs
+  cat >justfile <<'EOF'
+test-crate-integration:
+    cargo nextest run --all-features -p id-core --test probe_petname_load
+EOF
   printf '#!%s\n' "$BASH" >"$tmp/bin/cargo"
   cat >>"$tmp/bin/cargo" <<'EOF'
 if [[ $1 == metadata ]]; then
@@ -339,6 +343,14 @@ EOF
     fail 'unsafe member name accepted'
   fi
   [[ ! -s $CARGO_LOG ]] || fail 'unsafe member metadata reached the test runner'
+  cat >justfile <<'EOF'
+test-crate-integration:
+    cargo nextest run --all-features -p id-core --test missing_alias
+EOF
+  if bash "$script" 0 1 >"$tmp/out" 2>"$tmp/err"; then
+    fail 'missing dedicated target accepted'
+  fi
+  [[ ! -s $CARGO_LOG ]] || fail 'unknown dedicated test reached the runner'
 )
 
 echo 'test-shard-sandbox tests passed'

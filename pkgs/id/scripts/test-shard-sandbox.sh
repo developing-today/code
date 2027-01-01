@@ -124,6 +124,7 @@ assigned="$(
 import heapq
 import json
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -151,11 +152,27 @@ if Path("Cargo.toml").is_file():
     packages = []
     root_seen = set()
     root = Path.cwd().resolve()
-    dedicated = {
-        ("id-caps", "roc_import_policy"), ("id-cli", "aliases"),
-        ("id-core", "probe_petname_load"), ("id-store", "store_traits"),
-        ("id-web", "web_router_security"),
-    }
+    # Read the actual dedicated recipe, so adding a target there cannot
+    # silently run it a second time here. Reject unrecognized selections.
+    match = re.search(r"^test-crate-integration:\n[ \t]+(.+)$", Path("justfile").read_text(), re.M)
+    if not match:
+        raise ValueError("missing test-crate-integration recipe")
+    command = shlex.split(match[1])
+    if command[:4] != ["cargo", "nextest", "run", "--all-features"]:
+        raise ValueError("unexpected integration test command")
+    dedicated_packages, dedicated_targets = set(), set()
+    flags = command[4:]
+    if len(flags) % 2:
+        raise ValueError("unpaired integration selector")
+    for flag, value in zip(flags[::2], flags[1::2]):
+        if flag == "-p":
+            dedicated_packages.add(value)
+        elif flag == "--test":
+            dedicated_targets.add(value)
+        else:
+            raise ValueError(f"unexpected integration selector: {flag}")
+    if not dedicated_packages or not dedicated_targets:
+        raise ValueError("empty dedicated integration selection")
     assigned_elsewhere = set()
     member_targets = 0
     for pkg in data["packages"]:
@@ -179,7 +196,7 @@ if Path("Cargo.toml").is_file():
             if directory == root:
                 root_seen.add(name)
                 continue
-            if (crate, name) in dedicated:
+            if crate in dedicated_packages and name in dedicated_targets:
                 assigned_elsewhere.add(name)
                 continue
             path = Path(target["src_path"])
@@ -189,6 +206,8 @@ if Path("Cargo.toml").is_file():
             member_targets += 1
     if default or root_seen != set(names) or not member_targets:
         raise ValueError(f"incomplete test inventory: {default}, {root_seen ^ set(names)}")
+    if assigned_elsewhere != dedicated_targets or not dedicated_packages.issubset(packages):
+        raise ValueError("dedicated integration selectors missing from workspace metadata")
     if assigned_elsewhere.intersection(weights):
         raise ValueError("dedicated crate integration target overlaps a shard")
     print(f"Workspace plan: {len(names)} root + {member_targets} member targets "
