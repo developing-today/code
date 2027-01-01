@@ -29,7 +29,10 @@ fn build_body_entries(
             Value::Text("payload_digest".to_owned()),
             Value::Bytes(payload_digest),
         ),
-        (Value::Text("payload_len".to_owned()), Value::UInt(payload_len)),
+        (
+            Value::Text("payload_len".to_owned()),
+            Value::UInt(payload_len),
+        ),
         (Value::Text("issued_at".to_owned()), Value::UInt(issued_at)),
     ]
 }
