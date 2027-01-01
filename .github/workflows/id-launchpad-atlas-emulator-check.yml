@@ -74,7 +74,7 @@ jobs:
             cd pkgs/id/android
             "$stage/gradle-8.11.1/bin/gradle" --no-daemon --max-workers=2 --console=plain \
               -PlaunchpadUnsignedInputs=true \
-              :launchpad:assembleRelease
+              :launchpad:assembleRelease :launchpad:assembleReleaseAndroidTest
           )
 
       # The build above is unsigned (the app's signing key is not
@@ -88,6 +88,12 @@ jobs:
           printf 'launchpad-check' >"$RUNNER_TEMP/launchpad-check-password"
           apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
           "$apksigner" sign --ks "$RUNNER_TEMP/launchpad-check.p12" --ks-type pkcs12 --ks-key-alias launchpad --ks-pass "file:$RUNNER_TEMP/launchpad-check-password" --out "$out/launchpad-release-check.apk" "$out/launchpad-release-unsigned.apk"
+
+          # The instrumentation package must use the same disposable signer.
+          tests=pkgs/id/android/launchpad/build/outputs/apk/androidTest/release
+          mapfile -t test_apks < <(find "$tests" -type f -name '*.apk')
+          test "${#test_apks[@]}" = 1
+          "$apksigner" sign --ks "$RUNNER_TEMP/launchpad-check.p12" --ks-type pkcs12 --ks-key-alias launchpad --ks-pass "file:$RUNNER_TEMP/launchpad-check-password" --out "$out/cabinet-check.apk" "${test_apks[0]}"
 
       - name: Enable KVM
         run: |
@@ -110,6 +116,11 @@ jobs:
           # pkgs/id/android/launchpad/emulator_atlas_check.py.
           script: |
             adb install -r "$GITHUB_WORKSPACE/pkgs/id/android/launchpad/build/outputs/apk/release/launchpad-release-check.apk" || exit 1
+            adb install -r "$GITHUB_WORKSPACE/pkgs/id/android/launchpad/build/outputs/apk/release/cabinet-check.apk" || exit 1
+            adb shell am instrument -w today.developing.id.launchpad.test/today.developing.id.launchpad.CabinetInstrumentation >cabinet-webview.txt || exit 1
+            cat cabinet-webview.txt
+            grep -q '^CABINET_WEBVIEW_OK 25' cabinet-webview.txt || exit 1
+            test "$(grep '^CABINET_OK ' cabinet-webview.txt | sort -u | wc -l)" -eq 25 || exit 1
             adb shell am start -n today.developing.id.launchpad/.LaunchpadActivity || exit 1
             sleep 5
             python3 "$GITHUB_WORKSPACE/pkgs/id/android/launchpad/emulator_atlas_check.py" "${{ inputs.query }}"
@@ -122,4 +133,5 @@ jobs:
           path: |
             ui-*.xml
             screenshot-final.png
+            cabinet-webview.txt
           if-no-files-found: warn
