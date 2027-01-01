@@ -10,11 +10,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use id_worlds::host::{HostLifecycle, LifecycleState};
+use id_worlds::host::{HostLifecycle, LifecycleState, open_in_root};
 use id_worlds::host_control::ControlRequest;
-use id_worlds::host_opener::{HostedOpener, RootOpener};
+use id_worlds::host_opener::HostedOpener;
 use id_worlds::node_control::NodeControl;
-use id_worlds::world_hub::{HubLimits, WorldHub};
+use id_worlds::world_hub::{HubLimits, OpenFuture, WorldHub, WorldOpener};
+use id_worlds::world_storage::JOURNAL_FILE;
 use proptest::prelude::*;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -46,6 +47,59 @@ impl TempRoot {
 impl Drop for TempRoot {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Test-local equivalent of production's `RootOpener`, which is
+/// `#[cfg(test)] pub(crate)` (`src/host_opener.rs:149-153`) and therefore
+/// not importable from an integration test. This defines the same plain
+/// data-root opener over the public `WorldOpener` trait
+/// (`src/world_hub.rs:82`) and public `host::open_in_root`
+/// (`src/host/live.rs:207`, re-exported at `src/host.rs:58-61`), exactly
+/// as `tests/node_control_audit_103520_proptest.rs` does; no production
+/// API is widened.
+struct RootOpener {
+    root: PathBuf,
+}
+
+impl WorldOpener for RootOpener {
+    fn open<'a>(&'a self, name: &'a str, create: bool) -> OpenFuture<'a> {
+        Box::pin(async move {
+            if !self.exists(name) {
+                if !create {
+                    return Ok(None);
+                }
+                std::fs::create_dir_all(self.root.join(name))?;
+            }
+            let (service, _) = open_in_root(&self.root, name).await?;
+            Ok(Some(service))
+        })
+    }
+
+    fn exists(&self, name: &str) -> bool {
+        self.root.join(name).join(JOURNAL_FILE).is_file()
+    }
+
+    fn list(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&self.root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| self.exists(&entry.file_name().to_string_lossy()))
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn durable(&self) -> bool {
+        true
+    }
+
+    fn stored_bytes(&self, name: &str) -> Option<u64> {
+        std::fs::metadata(self.root.join(name).join(JOURNAL_FILE))
+            .ok()
+            .map(|meta| meta.len())
     }
 }
 

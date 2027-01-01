@@ -2368,3 +2368,46 @@ Residual risk: thin_codec/relay_gate/namespace_front have not executed
 yet (compile blocked verify-1) and own-path clippy remains unobserved
 until a verify run gets past the id-grants baseline; compile/runtime/
 clippy proof is the parent's verify dispatch.
+
+## fix12b40-id-worlds-2 (PR #36611) — verify-1 run 53154273887 fix-forward
+
+Both stems failed at compile (`TEST_RC=101`); clippy never reached the
+own test paths (stopped in the `id-grants` baseline, #35382). Test-side
+fixes only; no production change, no public API widening.
+
+- **multi_node_router_audit_025246_proptest**: 2× "invalid format
+  string: expected `}`, found `.`" at the `prop_assert!(matches!(...))`
+  sites — `prop_assert!` stringifies its expression into a format
+  string, so the `{ .. }` struct patterns for
+  `CrossHostTrustError::ReplayNonce`
+  (`pkgs/id/crates/id-worlds/src/multi_node_session/trust.rs:162`) and
+  `CrossHostTrustError::CrossWorldWriteForbidden`
+  (`pkgs/id/crates/id-worlds/src/multi_node_session/trust.rs:156`,
+  returned by the trust store at `trust.rs:582`) are invalid inside it.
+  Fix: bind each `matches!(&result, Err(MultiNodeSessionError::Trust(
+  ... { .. })))` to a bool first, then `prop_assert!` the bool with the
+  actual result in the message. Assertions unchanged. Also
+  `https_policy` is now `const fn` (plain enum-field construction,
+  `AsymmetricRoutePolicy` at
+  `pkgs/id/crates/id-worlds/src/multi_transport.rs:94-101`) so own-path
+  clippy (`missing_const_for_fn`) stays clean.
+- **node_control_audit_065407_proptest**: E0432 unresolved import
+  `id_worlds::host_opener::RootOpener` — production's `RootOpener` is
+  `#[cfg(test)] pub(crate)`
+  (`pkgs/id/crates/id-worlds/src/host_opener.rs:149-153`), crate-internal
+  test support, not importable from an integration test. Fix: define the
+  same plain data-root opener test-locally over the public
+  `WorldOpener` trait (`pkgs/id/crates/id-worlds/src/world_hub.rs:82`),
+  public `host::open_in_root`
+  (`pkgs/id/crates/id-worlds/src/host/live.rs:207`, re-exported
+  `pkgs/id/crates/id-worlds/src/host.rs:58-61`), and public
+  `JOURNAL_FILE` (`pkgs/id/crates/id-worlds/src/world_storage.rs:36`),
+  mirroring `tests/node_control_audit_103520_proptest.rs`; it is still
+  wrapped in the production `HostedOpener`
+  (`pkgs/id/crates/id-worlds/src/host_opener.rs:18`). Test intent and
+  assertions unchanged.
+
+Residual risk: neither stem has compiled or run yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run
+gets past the id-grants baseline (#35382); compile/runtime/clippy proof
+is the parent's verify dispatch.

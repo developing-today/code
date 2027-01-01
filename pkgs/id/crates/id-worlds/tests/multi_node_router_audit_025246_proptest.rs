@@ -13,7 +13,7 @@ use id_worlds::multi_node_session::{
 use id_worlds::multi_transport::{AsymmetricRoutePolicy, CarrierKind};
 use proptest::prelude::*;
 
-fn https_policy() -> AsymmetricRoutePolicy {
+const fn https_policy() -> AsymmetricRoutePolicy {
     AsymmetricRoutePolicy {
         min_carrier: CarrierKind::Https,
         read_carrier: CarrierKind::Https,
@@ -94,12 +94,15 @@ proptest! {
             // Replaying the same nonce must fail without appending to delivered_effects.
             let count_before = router.delivered_effects().len();
             let replay = router.dispatch_cross_world_frame(&frame, CarrierKind::IrohQuic, now_ms);
-            prop_assert!(matches!(
-                replay,
+            // Bind first: `prop_assert!` stringifies its expression into a
+            // format string, where the `{ .. }` pattern is invalid.
+            let is_replay_nonce = matches!(
+                &replay,
                 Err(MultiNodeSessionError::Trust(
                     CrossHostTrustError::ReplayNonce { .. }
                 ))
-            ));
+            );
+            prop_assert!(is_replay_nonce, "expected ReplayNonce, got {replay:?}");
             prop_assert_eq!(router.delivered_effects().len(), count_before);
 
             last_nonce = nonce;
@@ -205,12 +208,18 @@ proptest! {
             )
             .unwrap();
             let res_b = router_b.dispatch_cross_world_frame(&frame, CarrierKind::Https, 10_100);
-            prop_assert!(matches!(
-                res_b,
+            // Bind first: `prop_assert!` stringifies its expression into a
+            // format string, where the `{ .. }` pattern is invalid.
+            let is_write_forbidden = matches!(
+                &res_b,
                 Err(MultiNodeSessionError::Trust(
                     CrossHostTrustError::CrossWorldWriteForbidden { .. }
                 ))
-            ));
+            );
+            prop_assert!(
+                is_write_forbidden,
+                "expected CrossWorldWriteForbidden, got {res_b:?}"
+            );
             prop_assert!(router_b.delivered_effects().is_empty());
         }
     }
