@@ -1030,7 +1030,7 @@ function resolveRepoFixtureAndCore(absAdapterPath, systemId) {
       dirent.name.endsWith(".mjs") ||
       // Genesis uses .md for Mega Drive ROMs. The manifest SHA-256
       // below still selects the exact positive fixture, never README.md.
-      (dirent.name.endsWith(".md") && systemId !== "genesis") ||
+      (dirent.name.endsWith(".md") && !(systemId === "genesis" && dirent.name === "homebrew.md")) ||
       dirent.name.endsWith(".json")
     ) {
       continue;
