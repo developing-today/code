@@ -99,9 +99,10 @@ function checkedSample(s) {
   }
   return sample;
 }
-function convert(raw) {
+function convert(raw, capture = mode) {
+  const isAndroid = capture.startsWith("android-webview-");
   assert(!raw.error, raw.error);
-  assert.equal(raw.host, android ? "android-webview" : "browser-wasm");
+  assert.equal(raw.host, isAndroid ? "android-webview" : "browser-wasm");
   assert.equal(raw.revision, revision, "rebuild the probe for the checked-out revision");
   assert.equal(raw.guestHash, guestHash);
   assert.equal(raw.inputHash, sha256Hex(stream));
@@ -111,7 +112,7 @@ function convert(raw) {
   }
   for (const n of [raw.cpuCount, raw.memoryBytes]) assert(Number.isSafeInteger(n) && n > 0);
   const samples = raw.samples.map(checkedSample);
-  if (android) {
+  if (isAndroid) {
     assert(samples.length >= 2);
     for (let i = 1; i < samples.length; i++) {
       assert(samples[i].elapsedMs > samples[i - 1].elapsedMs && samples[i].hostCpuMs >= samples[i - 1].hostCpuMs);
@@ -129,6 +130,7 @@ function convert(raw) {
       assert(row[3] > 0 && row[3] + 1e-6 >= row[0] + row[1] + row[2]);
       latency.push(row[3]);
     }
+    assert(r.firstPlayableMs >= r.coldLaunchMs && r.coldLaunchMs + 1e-6 >= r.validateMs + r.compileMs);
     const guestTimes = r.frames.map(row => row[0]);
     return { validateMs: finite(r.validateMs), compileMs: finite(r.compileMs),
       coldLaunchMs: finite(r.coldLaunchMs), firstPlayableMs: finite(r.firstPlayableMs),
@@ -142,13 +144,13 @@ function convert(raw) {
   const { timings, budget, p95SamplesMs } = summarizeIterations(it, BUDGET_PROFILES["60hz"]);
   timings.firstPlayableMs = avg(it.map(r => r.firstPlayableMs));
   const target = { tier: raw.host, isolation: ci ? "isolated" : "physical", locality: "offline",
-    runtimeName: android ? "Android System WebView" : "Chromium", runtimeVersion: raw.runtime,
+    runtimeName: isAndroid ? "Android System WebView" : "Chromium", runtimeVersion: raw.runtime,
     buildId: raw.build, guestHash, supportedMode: "full", degradedReason: null };
   const environment = { hardwareModel: raw.model, cpuCount: finite(raw.cpuCount),
     memoryBytes: finite(raw.memoryBytes), osKernel: raw.os, runnerVersion: "id-device-v1",
     gitRevision: revision, startTimeUtc: raw.startTimeUtc };
   const result = { schema: "id.vm-bench-result/v1", schemaVersion: 1,
-    workload: { id: workload.id + "-canvas", systemId, profileId, fixtureDigest, seed,
+    workload: { id: workload.id + "-canvas" + (isAndroid ? "-" + capture : ""), systemId, profileId, fixtureDigest, seed,
       inputStreamHash: raw.inputHash, expectedFinalDigest: expected, actualFinalDigest: it[0].finalDigest,
       frameCount: 120, ticksExecuted: it[0].ticksExecuted, ticksSkipped: 0 },
     target, environment, timings, budget, repetitions: it.length, p95SamplesMs,
@@ -163,6 +165,7 @@ function convert(raw) {
 if (mode === "prepare") {
   prepare();
 } else {
+  if (android) assert(!process.env.CI, "CI cannot submit a physical measurement");
   const raw = android ? JSON.parse(readFileSync(file, "utf8")) : await browserCapture();
   const { result, detail } = convert(raw);
   if (ci) {
@@ -172,12 +175,22 @@ if (mode === "prepare") {
       assert.throws(() => convert(changed));
     };
     reject(r => r.host = "android-webview");
+    reject(r => r.runs[0].firstPlayableMs = -1);
+    reject(r => r.runs[0].coldLaunchMs = r.runs[0].firstPlayableMs + 1);
     reject(r => r.cpuCount = 0);
     reject(r => r.memoryBytes = -1);
     // Sensor format fixtures only. No sample enters an evidence record.
     const fixture = { elapsedMs: 42, hostCpuMs: 2, hostPssKiB: 1000, thermalStatus: null,
       batteryCurrentMicroA: -5, batteryEnergyNWh: null };
     assert.deepEqual(checkedSample(fixture), fixture);
+    const checkFormat = (tier, samples) => convert({ ...raw, host: "android-webview", samples }, tier);
+    const keys = ["android-webview-midrange", "android-webview-lowend"].map(tier => {
+      assert.throws(() => checkFormat(tier, [fixture, fixture]));
+      const checked = checkFormat(tier, [fixture, { ...fixture, elapsedMs: 500 }]);
+      assert.equal(checked.result.target.isolation, "isolated");
+      return checked.result.workload.id;
+    });
+    assert.notEqual(...keys);
     for (const k of ["elapsedMs", "hostCpuMs", "hostPssKiB", "thermalStatus", "batteryEnergyNWh"]) {
       assert.throws(() => checkedSample({ ...fixture, [k]: -1 }));
     }
