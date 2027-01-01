@@ -41,14 +41,18 @@ Inputs queue three deep between beats so quick steering plays smoothly instead o
 
 ## Records, audio, and scenes
 
-`records` is JSON-encoded with `RocJson` and emits:
+`records : Model -> Str` ([`game/Game.roc`](game/Game.roc) `L905-955`) is JSON-encoded with `RocJson` and emits 21 top-level keys:
 
-- `depth`, `gusts`, `ticks`, `score`, `stage`, `wave`, `difficulty`, `combo`, `loop`, `hints`, `hint_debt`, `mercy`, `grade`, `notice`, `paused`, `app_result`
-- `cues` and `audio_cues` event arrays (`start`, `dive`, `gust`, `collect`, `bell`, `combo`, `cushion`, `wave`, `win`, `loss`, `pause`, `resume`, `help`, `hint`)
-- `mml` and `music` (`theme: "arcade"`, multi-bar chiptune scaling tempo/intensity across stages and flood urgency, `boss: true` on Stage 3)
-- `scene` (declarative `theme: "tide"` 9×9 windowed shaft tilemap, diver entity, updrafts, bells/relics, pendulums, wisp AI, rising floodwater & lightning beams, and burst particles compatible with `scene-canvas.mjs`)
+| Group | Exact JSON Keys & Types (`game/Game.roc:905-955`) |
+| --- | --- |
+| Dive & progression state | `depth` (number), `gusts` (number), `ticks` (number), `score` (number), `stage` (number), `wave` (number), `difficulty` (number), `combo` (number), `loop` (number), `hints` (number), `hint_debt` (number), `mercy` (number), `grade` (string), `notice` (string), `paused` (boolean) |
+| Audio & cues | `cues` (string[]), `audio_cues` (string[]), `mml` (string), `music` object (`theme: "arcade"`, `boss`: boolean `stage >= 3`, `intensity`: number, `mml`: string) |
+| Declarative scene | `scene` (`theme: "tide"` 9×9 windowed shaft tilemap, diver entity, updrafts, bells/relics, pendulums, wisp AI, rising floodwater & lightning beams, and burst particles compatible with `scene-canvas.mjs`) |
+| `app_result` object | `app_id` (`"rain-diver"`), `result_kind` (`"completion"`), `players` (`["diver"]`), `outcome` (string `m.phase`), `score` (number), `summary` (`"Depth <d> S<stage>, <phase>"`) |
 
-Snapshots preserve legacy `R1` and `R2` replay compatibility for classic Stage 1 dives (emitted only when loop/hints/hint-debt/mercy/carry/notice are at their defaults) and emit bounded, overflow-safe `R3` JSON snapshots for multi-stage state (clamping fields, rejecting >18-digit/negative values without trapping, sanitizing `pending`/`tape`/`cues`/`notice`, and enforcing flood completion when `ticks >= flood_limit`). Forged bounds are tightened: depth cannot outrun 3 rows/beat, held gusts cannot exceed gusts caught, a landing phase is honoured only at the drain with the required gust count, `bonus_pts` stays within carry + bounded stage earnings, bells must be real unique pickups, and the wisp cannot be parked off-shaft on Stages 2–3. The R3 fields `loop`, `hints`, `hint_debt`, `mercy`, `carry_pts`, and `notice` are additive: older R3 snapshots restore with loop 1, no hints or debt, no mercy, carry taken from `bonus_pts`, and no notice.
+Cue arrays emit event tags from `start`, `dive`, `gust`, `collect`, `bell`, `combo`, `cushion`, `wave`, `win`, `loss`, `pause`, `resume`, `help`, `hint`.
+
+Snapshots (`snapshot` at `game/Game.roc:1125-1165`, `restore` at `game/Game.roc:1171-1213`) preserve legacy `R1` and `R2` replay compatibility (4–31 bytes) for classic Stage 1 dives (emitted only when loop/hints/hint-debt/mercy/carry/notice are at their defaults) and emit bounded, overflow-safe `R3` JSON snapshots (`<= 4096` bytes, 28 JSON keys with `v = 3`) for multi-stage state (clamping fields, rejecting >18-digit/negative values without trapping, sanitizing `pending`/`tape`/`cues`/`notice`, and enforcing flood completion when `ticks >= flood_limit`). Forged bounds are tightened: depth cannot outrun 3 rows/beat, held gusts cannot exceed gusts caught, a landing phase is honoured only at the drain with the required gust count, `bonus_pts` stays within carry + bounded stage earnings, bells must be real unique pickups, and the wisp cannot be parked off-shaft on Stages 2–3. The R3 fields `loop`, `hints`, `hint_debt`, `mercy`, `carry_pts`, and `notice` are additive: older R3 snapshots restore with loop 1, no hints or debt, no mercy, carry taken from `bonus_pts`, and no notice.
 
 ## Platforms and manifest
 

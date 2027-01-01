@@ -276,61 +276,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import hashlib
-          import json
           import os
-          import sys
-          from pathlib import Path
-
-          cwd = Path.cwd()
-          sys.path.insert(0, str(cwd))
           import browser_shards
 
           shard = int(os.environ["SHARD"])
-          repo = cwd.parent.parent
           names = browser_shards.groups(browser_shards.ROOT)[shard]
-
-          h = hashlib.sha256()
-          h.update(b"roc-web-wasm-v1\0")
-          h.update(json.dumps(names).encode() + b"\0")
-
-          def add_file(path: Path) -> None:
-              rel = path.relative_to(repo).as_posix()
-              h.update(rel.encode() + b"\0")
-              h.update(path.read_bytes() + b"\0")
-
-          static_files = [
-              repo / "pkgs/id/flake.lock",
-              repo / "pkgs/id/nix/roc.nix",
-              repo / "pkgs/id/nix/roc-version",
-              repo / "pkgs/id/examples/roc-toolchain.sh",
-              repo / "pkgs/id/examples/wasm-size-budget.sh",
-              repo / "pkgs/id/examples/wasm-size-budgets.txt",
-              repo / "pkgs/id-explorer/starter-tools.nix",
-              repo / "pkgs/id-explorer/browser_shards.py",
-              repo / "pkgs/id-explorer/test/checkpoint-replays.mjs",
-          ]
-          for f in static_files:
-              if f.is_file():
-                  add_file(f)
-
-          def add_dir(base: Path, skip_rel_prefixes: tuple[str, ...] = ()) -> None:
-              if not base.is_dir():
-                  return
-              for path in sorted(base.rglob("*")):
-                  if not path.is_file() or path.is_symlink():
-                      continue
-                  rel = path.relative_to(base).as_posix()
-                  if any(rel == p or rel.startswith(p + "/") for p in skip_rel_prefixes):
-                      continue
-                  add_file(path)
-
-          add_dir(repo / "pkgs/id/packages")
-          add_dir(repo / "pkgs/id/examples/roc-web-wasm", ("web/apps",))
-          for name in names:
-              add_dir(repo / "pkgs/id/apps" / name, (f"web/{name}-web.wasm",))
-
-          digest = h.hexdigest()[:32]
+          digest = browser_shards.input_hash(browser_shards.ROOT, names)
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"hash={digest}\n")
           print(f"shard={shard} apps={len(names)} hash={digest}")
@@ -340,7 +291,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: pkgs/id-explorer/roc-output
-          key: roc-web-wasm-v1-shard-${{ matrix.shard }}-${{ steps.shard-hash.outputs.hash }}
+          key: roc-web-wasm-v2-shard-${{ matrix.shard }}-${{ steps.shard-hash.outputs.hash }}
       - if: steps.wasm-cache.outputs.cache-hit != 'true'
         uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
       - name: Compile browser modules
@@ -385,6 +336,18 @@ jobs:
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
 
+      - name: Cache the locked Brotli decoder crate downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cargo/registry/cache
+          key: id-offline-brotli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'pkgs/id-explorer/graph/brotli/Cargo.lock', 'pkgs/id-explorer/graph/brotli/Cargo.toml') }}
+
+      - name: Build the offline browser test decoder
+        working-directory: pkgs/id-explorer/graph/brotli
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo build --locked --release --target wasm32-unknown-unknown --target-dir target
+
       # Default download scope is this workflow run. Retain per-shard directories.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -408,7 +371,7 @@ jobs:
             ID_CANDIDATE_SHA="$(git rev-parse HEAD)" node test/unit-price-browser.mjs
             node test/pages-browser.mjs
             node --experimental-transform-types test/tool-restore-browser.mjs
-            LIVE_WASM=built/try/live/driftline.wasm node --test test/live-room.test.mjs test/live-session.test.mjs
+            bash test/staged-release.sh
             for file in party.mjs party-engine.mjs party.css journeys.mjs journeys.css \
               vale-game.mjs vale-land.mjs vale-rules.mjs vale-peers.mjs vale-walk.mjs vale-art.mjs vale.css \
               vale-look.mjs vale-look.css vale-bonds.mjs vale-plots.mjs vale-social.mjs vale-circuit.mjs; do
