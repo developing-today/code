@@ -3,8 +3,8 @@
 
 use id_hw_shell::thin_profile::{
     ESP32_MAX_FRAME_RAM_STRIP_BYTES, THIN_MAX_DISPLAY_STRIP_BYTES, THIN_MAX_FRAME_BYTES,
-    THIN_MAX_PRESENCE_ITEMS, ThinClient, ThinError, ThinFrame, ThinMessage, ThinQos,
-    ThinSyncState, decode_thin_frame, encode_thin_frame,
+    THIN_MAX_PRESENCE_ITEMS, ThinClient, ThinError, ThinFrame, ThinMessage, ThinQos, ThinSyncState,
+    decode_thin_frame, encode_thin_frame,
 };
 
 fn snapshot_join_frame(
@@ -84,7 +84,10 @@ fn thin_profile_constants_and_decode_bounds_are_enforced() -> Result<(), String>
     .map_err(|e| format!("encode_thin_frame failed: {e}"))?;
     let mut with_trailing = valid_bytes.clone();
     with_trailing.push(0x00);
-    assert_eq!(decode_thin_frame(&with_trailing), Err(ThinError::Trailing(1)));
+    assert_eq!(
+        decode_thin_frame(&with_trailing),
+        Err(ThinError::Trailing(1))
+    );
 
     let decoded =
         decode_thin_frame(&valid_bytes).map_err(|e| format!("decode_thin_frame failed: {e}"))?;
@@ -106,15 +109,12 @@ fn thin_client_enforces_single_room_occupancy_and_clean_unsubscribe_reset() -> R
         client.build_confirm_act([1; 32], "form-1", "ok", 1_000),
         Err(ThinError::NotSubscribed)
     );
-    let snap_bytes = encode_thin_frame(&snapshot_join_frame(
-        "lobby",
-        1,
-        1,
-        &["ada"],
-        &[0x01],
-    ))
-    .map_err(|e| format!("encode snapshot failed: {e}"))?;
-    assert_eq!(client.apply_frame(&snap_bytes), Err(ThinError::NotSubscribed));
+    let snap_bytes = encode_thin_frame(&snapshot_join_frame("lobby", 1, 1, &["ada"], &[0x01]))
+        .map_err(|e| format!("encode snapshot failed: {e}"))?;
+    assert_eq!(
+        client.apply_frame(&snap_bytes),
+        Err(ThinError::NotSubscribed)
+    );
 
     // Subscribe to first room, then reject second concurrent room.
     let sub_bytes = client
