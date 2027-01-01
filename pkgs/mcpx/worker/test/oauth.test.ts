@@ -143,6 +143,8 @@ async function approveAndGetCode(clientId: string, verifier: string): Promise<st
   expect(decision.status).toBe(302);
   const location = new URL(decision.headers.get("location")!);
   expect(location.searchParams.get("state")).toBe("state-123");
+  // RFC 9207: authorization response carries the issuer.
+  expect(location.searchParams.get("iss")).toBe("https://mcpx.security.cab");
   const code = location.searchParams.get("code");
   expect(code).toBeTruthy();
   return code!;
@@ -194,6 +196,32 @@ describe("OAuth discovery", () => {
       "urn:ietf:params:oauth:grant-type:device_code",
     ]);
     expect(body.token_endpoint_auth_methods_supported).toEqual(["none"]);
+    // RFC 9207 issuer identification on authorization responses.
+    expect(body.authorization_response_iss_parameter_supported).toBe(true);
+  });
+
+  it("serves host-relative protected-resource metadata for the known alternate hosts (oracle: RFC 9728 resource = entered MCP URL)", async () => {
+    stubFetch();
+    for (const host of ["mcp.security.cab", "mcp.developing.today", "mcp.developing-today.com"]) {
+      const res = await worker.fetch(new Request(`https://${host}/.well-known/oauth-protected-resource`), env);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body.resource).toBe(`https://${host}/mcp`);
+      // Issuer stays canonical on every host.
+      expect(body.authorization_servers).toEqual(["https://mcpx.security.cab"]);
+    }
+    // Unknown hosts never mint a new audience.
+    const stray = await worker.fetch(new Request("https://mcpx.example.workers.dev/.well-known/oauth-protected-resource"), env);
+    expect(((await stray.json()) as Record<string, unknown>).resource).toBe("https://mcpx.security.cab/mcp");
+  });
+
+  it("points WWW-Authenticate at the entered host's PRM document (oracle: RFC 9728 §5.1)", async () => {
+    stubFetch();
+    const res = await worker.fetch(new Request("https://mcp.developing.today/mcp", { method: "POST", body: "{}" }), env);
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toContain(
+      'resource_metadata="https://mcp.developing.today/.well-known/oauth-protected-resource"',
+    );
   });
 });
 
@@ -426,5 +454,82 @@ describe("full OAuth flow", () => {
     expect(location.searchParams.get("error")).toBe("access_denied");
     expect(location.searchParams.get("code")).toBeNull();
     expect(location.searchParams.get("state")).toBe("state-123");
+    expect(location.searchParams.get("iss")).toBe("https://mcpx.security.cab");
+  });
+
+  it("completes a grant for an alternate-host resource end to end (oracle: RFC 8707 allowlist audiences)", async () => {
+    stubFetch();
+    const clientId = await registerTestClient();
+    const { verifier, challenge } = await pkcePair();
+    const jwt = await accessJwt({});
+    const altResource = "https://mcp.developing.today/mcp";
+
+    const page = await worker.fetch(
+      new Request(authorizeUrl(clientId, challenge, `&resource=${encodeURIComponent(altResource)}`), {
+        headers: { "cf-access-jwt-assertion": jwt },
+      }),
+      env,
+    );
+    expect(page.status).toBe(200);
+    const nonce = /name="nonce" value="([^"]+)"/.exec(await page.text())?.[1];
+    const decision = await worker.fetch(
+      new Request("https://mcpx.security.cab/authorize", {
+        method: "POST",
+        headers: { "cf-access-jwt-assertion": jwt, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ nonce: nonce!, decision: "approve" }).toString(),
+      }),
+      env,
+    );
+    expect(decision.status).toBe(302);
+    const code = new URL(decision.headers.get("location")!).searchParams.get("code");
+    expect(code).toBeTruthy();
+
+    // Token exchange without a resource parameter: the grant's own
+    // (alternate-host) audience stands.
+    const tokenRes = await worker.fetch(
+      tokenRequest({
+        grant_type: "authorization_code",
+        code: code!,
+        client_id: clientId,
+        redirect_uri: REDIRECT_URI,
+        code_verifier: verifier,
+      }),
+      env,
+    );
+    expect(tokenRes.status).toBe(200);
+    const tokens = (await tokenRes.json()) as { access_token: string; refresh_token: string };
+
+    // The alternate-audience access token opens /mcp on that host.
+    const mcpRes = await worker.fetch(
+      new Request(altResource, {
+        method: "POST",
+        headers: { authorization: `Bearer ${tokens.access_token}`, "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      }),
+      env,
+    );
+    expect(mcpRes.status).toBe(200);
+
+    // Refresh keeps the alternate audience.
+    const refreshed = await worker.fetch(
+      tokenRequest({ grant_type: "refresh_token", refresh_token: tokens.refresh_token, client_id: clientId }),
+      env,
+    );
+    expect(refreshed.status).toBe(200);
+  });
+
+  it("rejects a resource audience outside the known hosts (oracle: RFC 8707 allowlist)", async () => {
+    stubFetch();
+    const clientId = await registerTestClient();
+    const { challenge } = await pkcePair();
+    const jwt = await accessJwt({});
+    const page = await worker.fetch(
+      new Request(
+        authorizeUrl(clientId, challenge, `&resource=${encodeURIComponent("https://evil.example.com/mcp")}`),
+        { headers: { "cf-access-jwt-assertion": jwt } },
+      ),
+      env,
+    );
+    expect(page.status).toBe(400);
   });
 });

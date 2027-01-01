@@ -111,7 +111,9 @@ async function combine(dir) {
     "all four original web-contract shards are required");
   const rows = [];
   const indices = new Set();
-  let missingMethods;
+  // Reports can agree with one another while all omitting the same ABI gaps.
+  const missingMethods = Object.fromEntries(
+    [...await loadMachines()].map(([id, {missing}]) => [id, missing]));
   for (const file of entries) {
     const part = JSON.parse(await readFile(join(dir, file), "utf8"));
     assert.equal(part.schema, schema);
@@ -122,8 +124,7 @@ async function combine(dir) {
     assert.ok(Number.isInteger(part.index) && part.index >= 0 && part.index < part.count);
     assert.ok(!indices.has(part.index));
     indices.add(part.index);
-    missingMethods ??= part.missingMethods;
-    assert.deepEqual(part.missingMethods, missingMethods);
+    assert.deepEqual(part.missingMethods, missingMethods, "capability gaps must match the checked-out adapters");
     assert.deepEqual(part.rows.map(row => row.app), eligible.filter((_, i) => i % part.count === part.index));
     for (const row of part.rows) {
       assert.match(row.sha256, /^[a-f0-9]{64}$/);

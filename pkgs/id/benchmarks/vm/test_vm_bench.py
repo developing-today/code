@@ -174,6 +174,109 @@ class CheckRegressionTests(unittest.TestCase):
             checked += sum(n.startswith("OK:") for n in notes)
         self.assertEqual(checked, 5)
 
+    def test_hosted_arm64_references(self) -> None:
+        """Oracle: 33 exact rows from the ARM64 archive, including 25 distinct registry profiles."""
+        baseline = load_baselines()
+        archive = HERE / "evidence" / "36101" / "53088560192" / "arm64"
+        profiles = set()
+        checked = 0
+        for path in sorted(archive.rglob("*.json")):
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            rows, _ = check_regression.unpack_document(doc, "archived")
+            self.assertTrue(rows)
+            for row in rows:
+                self.assertIn(row, baseline["results"])
+                self.assertEqual(row["environment"]["gitRevision"], "92fba705")
+                self.assertEqual(row["environment"]["hardwareModel"], "arm64 0x41/0xd49")
+                self.assertEqual(row["target"]["isolation"], "isolated")
+                self.assertEqual(row["workload"]["ticksExecuted"], 120)
+                self.assertEqual(row["workload"]["ticksSkipped"], 0)
+                if row["workload"]["id"].startswith("adapter-"):
+                    profiles.add(row["workload"]["systemId"])
+            failures, notes = check_regression.evaluate_suite(doc, baseline, load_thresholds(), strict_budgets=True)
+            self.assertEqual(failures, [])
+            self.assertEqual(sum(n.startswith("OK:") for n in notes), len(rows), notes)
+            checked += len(rows)
+        self.assertEqual(checked, 33)
+        self.assertEqual(len(profiles), 25)
+
+    def test_hosted_x86_adapter_and_native_references(self) -> None:
+        """Oracle: 25 adapter and 3 native rows from the original x86 runner ZIP."""
+        baseline = load_baselines()
+        archive = HERE / "evidence" / "36101" / "53091288933" / "x86_64"
+        profiles = set()
+        engines = set()
+        checked = 0
+        for path in sorted(archive.rglob("*.json")):
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            rows, _ = check_regression.unpack_document(doc, "archived")
+            self.assertTrue(rows)
+            for row in rows:
+                self.assertIn(row, baseline["results"])
+                self.assertEqual(row["environment"]["gitRevision"], "1f5a24b5")
+                self.assertEqual(row["environment"]["hardwareModel"], "Intel(R) Xeon(R) 6975P-C")
+                self.assertEqual(row["target"]["isolation"], "isolated")
+                self.assertEqual(row["workload"]["ticksExecuted"], 120)
+                self.assertEqual(row["workload"]["ticksSkipped"], 0)
+                if row["workload"]["id"].startswith("adapter-"):
+                    profiles.add(row["workload"]["systemId"])
+                else:
+                    engines.add(row["target"]["runtimeVersion"])
+            failures, notes = check_regression.evaluate_suite(doc, baseline, load_thresholds(), strict_budgets=True)
+            self.assertEqual(failures, [])
+            self.assertEqual(sum(n.startswith("OK:") for n in notes), len(rows), notes)
+            checked += len(rows)
+        self.assertEqual((checked, len(profiles), len(engines)), (28, 25, 3))
+
+    def test_hosted_epyc_references(self) -> None:
+        """Oracle: all 33 pre-optimization AMD rows match exactly one reference each."""
+        baseline = load_baselines()
+        archive = HERE / "evidence" / "36101"
+        intel = archive / "53091288933" / "x86_64" / "vm-adapters" / "adapters.json"
+        intel_rows = json.loads(intel.read_text(encoding="utf-8"))["results"]
+        expected = {row["workload"]["id"]: row for row in intel_rows}
+        profiles, engines, other = set(), set(), set()
+        checked = 0
+        for path in sorted((archive / "53094855794" / "x86_64").rglob("*.json")):
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            rows, _ = check_regression.unpack_document(doc, "archived")
+            self.assertTrue(rows)
+            for row in rows:
+                self.assertIn(row, baseline["results"])
+                self.assertEqual(row["environment"]["gitRevision"], "faa5c1f9")
+                self.assertEqual(row["environment"]["hardwareModel"], "AMD EPYC 7763 64-Core Processor")
+                self.assertEqual(row["environment"]["runnerVersion"], "node v24.24.0")
+                self.assertEqual(row["target"]["isolation"], "isolated")
+                self.assertEqual(row["workload"]["ticksExecuted"], 120)
+                self.assertEqual(row["workload"]["ticksSkipped"], 0)
+                wid = row["workload"]["id"]
+                if wid.startswith("adapter-"):
+                    profiles.add(wid)
+                    self.assertEqual(row["workload"], expected[wid]["workload"])
+                    if wid == "adapter-wasm4":
+                        self.assertEqual(row["timings"]["fuelUsed"], 145)
+                        self.assertEqual(row["timings"]["fuelUsed"], expected[wid]["timings"]["fuelUsed"])
+                elif row["target"]["tier"].startswith("wasm"):
+                    engines.add(row["target"]["runtimeVersion"])
+                else:
+                    other.add(wid)
+            failures, notes = check_regression.evaluate_suite(doc, baseline, load_thresholds(), strict_budgets=True)
+            self.assertEqual(failures, [])
+            self.assertEqual(sum(n.startswith("OK:") for n in notes), len(rows), notes)
+            checked += len(rows)
+        self.assertEqual((checked, len(profiles), len(engines)), (33, 25, 3))
+        self.assertEqual(other, {"chip8-micro-js", "wasm4-micro-wasm", "chip8-roc-host",
+                                 "superchip-roc-host", "xochip-roc-host"})
+
+    def test_wasm4_metering_is_part_of_the_comparison(self) -> None:
+        """Oracle: unmetered and metered WASM-4 controls never share p95 references."""
+        row = next(r for r in load_baselines()["results"]
+                   if r["workload"]["id"] == "adapter-wasm4" and r["timings"]["fuelUsed"] > 0)
+        unmetered = copy.deepcopy(row)
+        unmetered["timings"]["fuelUsed"] = 0
+        for left, right in ((row, unmetered), (unmetered, row)):
+            self.assertIn("WASM-4 metering mode mismatch", check_regression.check_comparability(left, right))
+
     def test_schema_rejects_extra_keys_and_bad_digests_and_bool_numbers(self) -> None:
         """Oracle: vm-result-v1.schema.json additionalProperties=false, sha256 pattern, strict int/number."""
         rec = make_single_result()
