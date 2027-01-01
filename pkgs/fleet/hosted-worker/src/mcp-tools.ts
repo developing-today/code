@@ -177,7 +177,7 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
   {
     name: "fleet.enrollment.status",
     description:
-      "Report agent identity, granted scopes/repos, GitHub rate-limit budget, #32234 replica freshness, and read-only mirror mode.",
+      "Report agent identity, granted scopes/repos, GitHub rate-limit budget, git replica freshness, and read-only mirror mode.",
     scope: "fleet:read",
     mutating: false,
     requiresRepo: false,

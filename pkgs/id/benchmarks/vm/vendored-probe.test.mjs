@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { inventory, fetchPinned, frameOutcome, isolated, measure, outputPath } from "./vendored-probe.mjs";
+import { inventory, fetchPinned, frameOutcome, isolated, measure, outputPath, withWasm4Fuel } from "./vendored-probe.mjs";
 import index from "../../../id-explorer/src/vendored-cartridges.json" with { type: "json" };
 
 test("CLI accepts one output path only (oracle: #3352 operator contract)", () => {
@@ -79,4 +79,23 @@ test("an over-cap ROM is incompatible only when the machine enforces that limit"
   assert.ok(rejected.overBytes > rejected.maxRomBytes);
   const unknown = await measure({ ...row, maxRomBytes: 64 << 20 }, request);
   assert.equal(unknown.status, "error");
+});
+
+test("WASM-4 evidence charges the correct phase and refuses unmeasured exhaustion", async () => {
+  const refused = { status: "rejected", code: "fuel_exhausted" };
+  for (const fuelUsed of [null, undefined, -1, 0, 999999, 1000001]) {
+    assert.equal(withWasm4Fuel(refused, { ok: false, fuelUsed }).status, "error");
+  }
+  const start = withWasm4Fuel(refused, { ok: false, fuelUsed: 1000000 });
+  assert.equal(start.stage, "load");
+  assert.equal(start.fuelUsed, start.fuelLimit);
+  const update = withWasm4Fuel({ status: "stopped", code: "fuel_exhausted" },
+    { ok: true, fuelUsed: 57 }, { fuelUsed: 1000000 });
+  assert.equal(update.stage, "update");
+  assert.equal(update.startFuelUsed, 57);
+  assert.equal(update.fuelUsed, update.fuelLimit);
+  const bytes = await readFile(new URL("../../../id-explorer/platforms/fixtures/wasm4/beacon.wasm", import.meta.url));
+  const row = await isolated({ systemId: "wasm4", bytes, cartridgeId: "wasm4/beacon" });
+  assert.equal(row.status, "executed");
+  assert.ok(row.fuelUsed > 0 && row.fuelUsed < row.fuelLimit);
 });

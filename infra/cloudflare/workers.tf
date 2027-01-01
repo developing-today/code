@@ -65,3 +65,28 @@ resource "cloudflare_workers_custom_domain" "developing_today" {
   service    = each.key
   enabled    = true
 }
+
+# mcp.* aliases for the mcpx Worker (Drew, 2026-12-31): the same MCP
+# door as mcpx.security.cab, at the conventional mcp hostname on each
+# zone. Hostname label (mcp) differs from the service name (mcpx), so
+# these are explicit resources, not part of the toset above. The
+# redirect carve-outs in developing_today.tf / developing_today_com.tf
+# must keep naming these hosts or the 307 catch-alls fire first.
+# mcp.security.cab is the third alias; security.cab is not in this
+# root, so it is a zone route + proxied AAAA 100:: record matching
+# mcpx.security.cab, applied via the Cloudflare API.
+resource "cloudflare_workers_custom_domain" "mcp_developing_today" {
+  account_id = var.cloudflare_account_id
+  zone_id    = cloudflare_zone.developing_today.id
+  hostname   = "mcp.developing.today"
+  service    = "mcpx"
+  enabled    = true
+}
+
+resource "cloudflare_workers_custom_domain" "mcp_developing_today_com" {
+  account_id = var.cloudflare_account_id
+  zone_id    = cloudflare_zone.developing_today_com.id
+  hostname   = "mcp.developing-today.com"
+  service    = "mcpx"
+  enabled    = true
+}

@@ -20,3 +20,11 @@ Define the multipath scheduling, `PATH_STATUS_BACKUP`, and `PATH_ABANDON` hygien
 1. **Backup vs. Active Path Discipline**: Mark relay and metered cellular paths `PATH_STATUS_BACKUP` while keeping direct LAN/Wi-Fi paths `PATH_STATUS_AVAILABLE` to prevent high-RTT relay packets from stalling stream reassembly.
 2. **Strict `PATH_ABANDON` Cleanup**: Explicitly abandon failed or churned mobile interface paths so peers reclaim `MAX_PATH_ID` budgets without hitting `PATHS_BLOCKED`.
 3. **Multipath `qlog` Capture**: Enable `draft-huitema-quic-qlog-multipath` traces in staging mobile handoff tests (Wi-Fi ↔ 5G ↔ relay fallback).
+
+## Living Roc Host ABI Cross-Reference
+
+Multipath QUIC and `noq`-connected `id` worlds and participant sessions under `pkgs/id/` run over host platforms implementing the living Roc host ABI contracts audited at `dcc9fa030bf2`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../../../pkgs/id/examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view` on `x64musl` and `arm64musl`).
