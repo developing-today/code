@@ -44,6 +44,7 @@ All replicas live in one app instance, and `sync` stands in for the network. Tim
 - `viewer <name>`
 - `add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title>`
 - `move <uid> <YYYY-MM-DD> <HH:MM> <minutes>`
+- `add-ixdtf <uid> <timestamp> <minutes> <title>`, `move-ixdtf <uid> <timestamp> <minutes>`: shared UTC minute profile of [RFC 9557](https://www.rfc-editor.org/rfc/rfc9557.html), e.g. `2024-02-29T09:00:00Z[UTC]`. Accepts `Z`, `+00:00` or `-00:00` with `[UTC]` or `[Etc/UTC]`, optionally critical (`[!UTC]`). Refuses nonzero seconds, inconsistent numeric offsets, other named zones and extra suffixes rather than guessing. The existing UTC operation log, permissions and snapshot format are unchanged.
 - `rename <uid> <title>`
 - `delete <uid>`
 - `grant <name> none|freebusy|details|edit`
@@ -75,7 +76,7 @@ Type `play` (or `challenge`) to start six deterministic rounds. Each round asks 
 
 ## Manifest (`app.toml`)
 
-Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), platform entrypoints, and build scripts:
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (2,160 lines, 21 col-0 `expect` checks at `L1758–2160`, `wants = |_model| "{}"` at `L197`, `program` at `L154`, `stdio_program` at `L161`, `records` at `L1293`, `app_id` at `L1296`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10`), and standalone build scripts (re-audited `2027-01-01T16:59:08Z` / `2027-01-01T10:59:08-06:00` at `0aadb155cef3` by `Gemini`; 0 manifest/source drift):
 
 | Field                                       | Declared value                                                                                                                                                             | Verified source                                                                                                                     |
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |

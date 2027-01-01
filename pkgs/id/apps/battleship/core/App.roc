@@ -6,6 +6,7 @@ import lib.RocText
 import lib.RocList
 import hash.Sha256
 import kit.Panel
+import hidden.HiddenView
 
 ## battleship: two-player Battleship with per-viewer views and committed
 ## placements.
@@ -842,7 +843,11 @@ own_row = |seat, incoming, row| {
 ## unless the game is over and revealed.
 target_row : Seat, List(U64), Bool, U64 -> Str
 target_row = |target, shots, show_all, row| {
-    cells = List.map(RocList.indices(side), |col| {
+    columns = RocList.indices(side)
+    # Visibility is determined only by public shot coordinates or the
+    # verified reveal state, never by the presence of a hidden ship.
+    mask = List.map(columns, |col| show_all or List.contains(shots, row * side + col))
+    values = List.map(columns, |col| {
         cell = row * side + col
         shot = List.contains(shots, cell)
         match ship_at(target, cell) {
@@ -851,13 +856,16 @@ target_row = |target, shots, show_all, row| {
                     ship.code
                 } else if shot {
                     "X"
-                } else if show_all {
-                    lower(ship.code)
                 } else {
-                    "."
+                    lower(ship.code)
                 }
             Err(_) => if shot { "o" } else { "." }
         }
+    })
+    slots = List.get(HiddenView.by_card_visibility(0, [mask], [values]), 0) ?? []
+    cells = List.map(slots, |slot| match slot {
+        FaceUp(value) => value
+        FaceDown => "."
     })
     "${row_letter(row)} ${Str.join_with(cells, " ")}"
 }
@@ -1512,6 +1520,22 @@ expect {
     and line_at(lines, 2) == "A C . B . R . S . D ."
     and line_at(lines, 12) == "Your shots at p1"
     and List.all(List.drop_first(lines, 14), |l| Str.ends_with(l, ". . . . . . . . . ."))
+}
+
+# #26103: two distinct legal opponent placements with identical public
+# shot history produce identical shooter and spectator projections. Turning
+# on full disclosure deliberately widens the view and must distinguish them.
+expect {
+    alt_layout = ["as p2", "place carrier A1 v", "place battleship A4 v", "place cruiser A6 v", "place submarine A8 v", "place destroyer A10 v"]
+    other = run(init(0), List.concat(List.concat(List.append(p1_layout, "ready salt-one-11"), alt_layout), ["ready salt-two-22"]))
+    a = run(both_ready, ["as p1", "fire A1"])
+    b = run(other, ["as p1", "fire A1"])
+    a.last_msg == "HIT A1"
+    and b.last_msg == "HIT A1"
+    and layout_string(seat_at(a, 1)) != layout_string(seat_at(b, 1))
+    and projection(a, "p1") == projection(b, "p1")
+    and projection(a, "spectator") == projection(b, "spectator")
+    and projection({ ..a, revealed: Bool.True }, "p1") != projection({ ..b, revealed: Bool.True }, "p1")
 }
 
 # A hit shows to the shooter as X and to the target as *, and turns pass.
