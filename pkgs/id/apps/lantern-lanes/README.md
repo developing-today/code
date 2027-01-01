@@ -55,3 +55,13 @@ Audited line-by-line against [`app.toml`](app.toml), [`game/Game.roc`](game/Game
 - **Core entrypoint & wants:** [`game/Game.roc`](game/Game.roc) exports the 8-field `Game.program` record (lines 17–27: `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) with `wants = |_m| "{}"` (line 471) per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`).
 - **Host adapters:** [`program/main.roc`](program/main.roc) ([`roc-world/platform.roc`](../../examples/roc-world/platform.roc), [`roc-world/ABI.md`](../../examples/roc-world/ABI.md)) and [`web/main.roc`](web/main.roc) ([`roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), output `web/lantern-lanes-web.wasm`) bind `Game.program` directly; [`stdio/main.roc`](stdio/main.roc) ([`roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) binds `Inspect.stdio(Game.program)` via [`id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc).
 - **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/lantern-lanes"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) serve the same deterministic `text` surface (`line_mode = true`), backed by 11 inline `expect` tests in [`game/Game.roc`](game/Game.roc).
+
+## Manifest Drift Audit
+
+- **Audit timestamp:** `2027-01-01T16:54:45Z` (`2027-01-01T10:54:45-06:00`)
+- **Base commit:** `0926a7254c4cee3b539667636d8691be7a474d4f`
+- **Executor model:** `Gemini` (runtime exposes only the generic model name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-01T16:54:45Z|2027-01-01T10:54:45-06:00`
+- **Manifest status:** 0 code/manifest drift across `app.toml`, `game/Game.roc`, and this `README.md`.
+- **Verified manifest fields:** `id = "lantern-lanes"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "casual"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/lantern-lanes"`), `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lantern-lanes-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Static source verification:** 11 inline `expect` declarations in `game/Game.roc`; `wants` at lines `471` matches `wants = |_m| "{}"`. Not compiled by producer (`compiled_by_producer: false`).
