@@ -73,7 +73,7 @@ Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Gam
 
 ### Manifest (`app.toml`) Audit
 
-Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc), platform entrypoints, and standalone build scripts:
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (1,723 lines, 54 col-0 `expect` checks at `L1538–1723`, `program` `L67–77`, `wants` `L1303–1304`, `records` `L1255–1256`, `app_id` `L1230,1242,1290`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10–30` wrapping `Game.program`), and standalone build scripts, re-verified on `2027-01-01T22:21:18Z` (`2027-01-01T16:21:18-06:00`, `base_sha` `5f1febf7a4`, producer `Gemini`, seed `Gemini|2027-01-01T22:21:18Z`; 0 manifest/source drift):
 
 | Field                                       | Declared value                                                                                            | Verified source                                                                                                                                         |
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
