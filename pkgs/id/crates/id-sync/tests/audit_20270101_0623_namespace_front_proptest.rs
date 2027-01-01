@@ -10,9 +10,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
-use id_sync::namespace_front::{
-    Answer, Fetched, Lookup, ResolverFront, is_current, name_key,
-};
+use id_sync::namespace_front::{Answer, Fetched, Lookup, ResolverFront, is_current, name_key};
 use id_sync::namespace_refresh::{OfflineAnswer, Staleness, refresh_at};
 use proptest::prelude::*;
 
