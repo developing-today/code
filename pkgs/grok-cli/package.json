@@ -61,6 +61,7 @@
       "jayson": "^5.0.0"
     },
     "@npmcli/arborist": {
+      "glob": "^15.0.14",
       "minimatch": "^11.0.1"
     },
     "ethjs-unit": {
