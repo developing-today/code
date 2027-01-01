@@ -485,6 +485,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The contract also checks active push filters, queueing and dispatch
+      # budgets. The reserved stress-pr job has no trigger under main-only CI.
+      - name: Verify MCPX workflow and stress budget contracts (#23352)
+        run: bash .github/scripts/mcpx-stress-budget-contract.test.sh
+
       # Approach C (#1996): the linters are the dev shell's, so their
       # versions are pinned by flake.lock and this workflow passes no
       # per-action version input of its own. The shell is the flake's
@@ -648,9 +653,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-
-      - name: Verify the PR stress time budget contract (#23352)
-        run: bash .github/scripts/mcpx-stress-budget-contract.test.sh
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
