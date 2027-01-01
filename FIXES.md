@@ -2369,6 +2369,58 @@ yet (compile blocked verify-1) and own-path clippy remains unobserved
 until a verify run gets past the id-grants baseline; compile/runtime/
 clippy proof is the parent's verify dispatch.
 
+## Round 40 fix-forward lane B — set fix12b40-id-sync-3 (PR #36607)
+
+Verify-1 run 53154092309: all four stems `TEST_RC=101` (compile, no test
+ran); clippy stopped in dependency `id-grants` (lib) on the pre-existing
+baseline (#35382: redundant `test-support` feature name,
+`missing_const_for_fn` persist.rs:57,63, `nonminimal_bool` lib.rs:540,623)
+before reaching the id-sync test targets, so own-path clippy was audited
+by hand. Test-side fixes only; no production change, no public API
+widening, no assertion weakened, no local cargo run (CI-first).
+
+- **b24 topology probe** (`gemini_r234_b24_topology_probe_proptest.rs`,
+  3× E0369): `assert_eq!(Prober::new(...), Err(ConfigError::...))` cannot
+  compare because `Prober` derives only `Debug, Clone`
+  (`pkgs/id/crates/id-sync/src/federation/slices/b24_topology_probe.rs:315-316`),
+  so `Result<Prober, ConfigError>` has no `PartialEq`. `ConfigError`
+  itself derives `PartialEq, Eq` (b24_topology_probe.rs:270-271) and
+  `Prober::new` returns `Err(SelfProbe)` when peers contain self
+  (:338-340) and `Err(ZeroDuration)` when timeout or ttl is zero
+  (:341-343), so the assertions now compare `.err()` against
+  `Some(ConfigError::...)` — the exact same verdicts. Also removed the
+  dead `let _: VerifyingKey = ...` tail line and its import (clippy
+  own-path hygiene; peer key already exercised via `make_prober`).
+- **meta client** (`gemini_r234_meta_client_proptest.rs`, 1× E0599):
+  `variant.clone()` — `MetaResponse` derives only
+  `Debug, Serialize, Deserialize`, no `Clone`
+  (`pkgs/id/crates/id-sync/src/protocol.rs:1130-1131`). The expected
+  value is now captured as its `Debug` rendering before the move, and
+  compared against the returned variant's rendering; `expect_ok`
+  passes non-`Error` variants through unchanged
+  (`pkgs/id/crates/id-sync/src/meta_client.rs:46-51`), so the oracle
+  (exact pass-through) is unchanged in strength.
+- **discovery client** (`gemini_r235_discovery_client_proptest.rs`,
+  1× E0382): `prop_assert_eq!(fresh, ClientDiscoveryConfig::default())`
+  moved `fresh` before the predicate assertions.
+  `ClientDiscoveryConfig` derives `Clone` but not `Copy`
+  (`pkgs/id/crates/id-sync/src/discovery_client.rs:36-37`) and
+  `fresh_self_host()` is `Self::default()` (discovery_client.rs:55-57),
+  so the comparison now uses `fresh.clone()`, leaving `fresh` live for
+  `is_invite_only` / `subscription_count` / builder assertions.
+- **discovery client xmod** (`xmod_112325_discovery_client_proptest.rs`,
+  1× "no argument named `hosted`"): captured-identifier
+  `format!("{hosted:?}")` nested inside `prop_assert!` cannot capture
+  through the macro expansion. Hoisted to
+  `let hosted_debug = format!("{hosted:?}");` and asserted on the
+  binding — same oracle (`ClientDiscoveryConfig` derives `Debug`,
+  discovery_client.rs:36).
+
+Residual risk: none of the four suites has executed yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run gets
+past the id-grants baseline; runtime oracles were re-checked by reading
+production as cited above. Compile/runtime/clippy proof is the parent's
+verify dispatch.
 ## Round 40 fix-forward lane B — set fix12b40-id-sync-2 (PR #36606)
 
 Verify-1 run 53154047300: all eight stems `TEST_RC=101`;
