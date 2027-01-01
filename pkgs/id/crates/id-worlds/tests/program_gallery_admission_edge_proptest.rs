@@ -25,7 +25,10 @@ fn reason_class_strategy() -> impl Strategy<Value = ReasonClass> {
 }
 
 fn posture_strategy() -> impl Strategy<Value = AdmissionPosture> {
-    prop_oneof![Just(AdmissionPosture::Open), Just(AdmissionPosture::Reviewed)]
+    prop_oneof![
+        Just(AdmissionPosture::Open),
+        Just(AdmissionPosture::Reviewed)
+    ]
 }
 
 fn canonical_identity_strategy() -> impl Strategy<Value = ProgramIdentity> {

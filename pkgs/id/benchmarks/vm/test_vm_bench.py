@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,6 +26,9 @@ RUNNER_PATH = HERE / "run_vm_bench.mjs"
 sys.path.insert(0, str(HERE))
 import check_regression  # noqa: E402
 
+sys.path.insert(0, str(HERE / "device"))
+import arm64  # noqa: E402
+
 
 def load_baselines() -> dict:
     return json.loads(BASELINES_PATH.read_text(encoding="utf-8"))
@@ -38,6 +43,82 @@ def make_single_result() -> dict:
 
 
 class CheckRegressionTests(unittest.TestCase):
+    def test_device_cli_rejects_before_git_or_probe(self) -> None:
+        """Oracle: help and usage errors require no git executable or hardware."""
+        node = shutil.which("node")
+        self.assertIsNotNone(node)
+        device = HERE / "device"
+        commands = [
+            ([sys.executable, "-I", str(device / "arm64.py")], [
+                ["out", "--phys"], ["out", "--physical", "--physical"], ["out", "--physical=true"],
+                ["--typo", "--physical"], ["", "--physical"], ["out"],
+            ]),
+            ([node, str(device / "measure.mjs")], [
+                ["prepare", "extra"], ["ci", "--typo"], ["desktop-arm64", "out", "--phys"],
+                ["android-webview-lowend", "out", "--physical", "--typo"],
+            ]),
+        ]
+        for command, cases in commands:
+            with tempfile.TemporaryDirectory() as temp:
+                def invoke(args):
+                    return subprocess.run(
+                        [*command, *args], cwd=temp, capture_output=True, text=True,
+                        env={**os.environ, "PATH": ""}, timeout=15, check=False,
+                    )
+
+                self.assertEqual(invoke(["--help"]).returncode, 0)
+                for args in cases:
+                    result = invoke(args)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(args[-1], result.stderr)
+                self.assertEqual(list(Path(temp).iterdir()), [])
+
+    def test_paired_desktop_capture(self) -> None:
+        """Oracle: #32784 rejects mixed hosts, stale snapshots and absent input hashes."""
+        revision = "c" * 40
+        pin = make_single_result()["workload"]
+        browser = make_single_result()
+        browser["environment"].update(hardwareModel="fixture", osKernel="Linux fixture arm64", gitRevision=revision)
+        browser["repetitions"] = 5
+        browser["p95SamplesMs"] = [1] * 5
+        browser["target"].update(isolation="physical", locality="offline", runtimeName="Chromium")
+        browser["workload"]["id"] = "wasm4-micro-wasm-canvas"
+        summary = {
+            "guestHash": pin["fixtureDigest"], "inputStreamHash": pin["inputStreamHash"],
+            "expectedFinalDigest": pin["expectedFinalDigest"], "frames": 120, "reps": 5,
+            "v8Reference": {"finalDigest": pin["expectedFinalDigest"]}, "engines": {},
+        }
+        trends = {
+            "guestHash": pin["fixtureDigest"], "inputHash": pin["inputStreamHash"], "revision": revision,
+            "target": "desktop-arm64", "firstPlayableMs": [1] * 5, "expected": pin["expectedFinalDigest"],
+        }
+        native = {"results": []}
+        for engine, (name, suffix) in arm64.ENGINES.items():
+            row = copy.deepcopy(browser)
+            row["workload"]["id"] = pin["id"]
+            row["environment"]["gitRevision"] = revision[:9]
+            row["target"].update(tier=engine, isolation="isolated", locality="native",
+                                 runtimeName=name, runtimeVersion="fixture" + suffix)
+            native["results"].append(row)
+            summary["engines"][engine] = {"runtimeVersion": "fixture" + suffix, "p95SamplesMs": [1] * 5}
+        arm64.verify_pair(browser, native, summary, trends, revision, pin)
+        for field, value in (("inputStreamHash", "sha256:" + "a" * 64), ("ticksSkipped", 1),
+                             ("seed", 1), ("actualFinalDigest", "stale")):
+            bad = copy.deepcopy(native)
+            bad["results"][1]["workload"][field] = value
+            with self.assertRaises(ValueError):
+                arm64.verify_pair(browser, bad, summary, trends, revision, pin)
+        with self.assertRaises(KeyError):
+            arm64.verify_pair(browser, native, summary, {k: v for k, v in trends.items() if k != "inputHash"},
+                              revision, pin)
+        with self.assertRaisesRegex(ValueError, "stale capture"):
+            arm64.verify_pair(browser, native, summary, {**trends, "revision": "d" * 40}, revision, pin)
+        with self.assertRaisesRegex(ValueError, "native engine"):
+            arm64.verify_pair(browser, {"results": native["results"][:2]}, summary, trends, revision, pin)
+        native["results"][2]["environment"]["hardwareModel"] = "different"
+        with self.assertRaisesRegex(ValueError, "hardwareModel"):
+            arm64.verify_pair(browser, native, summary, trends, revision, pin)
+
     def test_self_check_real_baselines(self) -> None:
         """Oracle: baselines.json generated on this host validates cleanly against itself."""
         failures, notices = check_regression.evaluate_suite(
@@ -46,6 +127,155 @@ class CheckRegressionTests(unittest.TestCase):
         self.assertEqual(failures, [])
         self.assertTrue(any(n.startswith("PHYSICAL-PENDING: android-webview-midrange") for n in notices))
         self.assertTrue(any(n.startswith("PHYSICAL-PENDING: desktop-arm64") for n in notices))
+
+    def test_exact_reference_selection_and_unknown_cpu(self) -> None:
+        """Oracle: reverse order, duplicate matches and missing CPU names never mask a regression."""
+        rec = make_single_result()
+        rec["p95SamplesMs"] = [100.0] * rec["repetitions"]
+        for group, field, value in (
+            ("target", "runtimeVersion", "other-version"),
+            ("target", "guestHash", "sha256:" + "0" * 64),
+            ("environment", "hardwareModel", "another host"),
+            ("environment", "osKernel", "Linux 6 aarch64"),
+            ("environment", "runnerVersion", "another runner"),
+            ("workload", "seed", 11),
+        ):
+            other = make_single_result()
+            other[group][field] = value
+            for reverse in (False, True):
+                suite = load_baselines()
+                suite["results"] = [make_single_result(), other]
+                if reverse:
+                    suite["results"].reverse()
+                failures, _ = check_regression.evaluate_suite(rec, suite, load_thresholds())
+                self.assertTrue(any("regression detected" in f for f in failures), (field, failures))
+
+        suite = load_baselines()
+        suite["results"] = [make_single_result(), make_single_result()]
+        failures, _ = check_regression.evaluate_suite(rec, suite, load_thresholds())
+        self.assertTrue(any("ambiguous comparable" in f for f in failures))
+        rec["environment"]["hardwareModel"] = "unknown"
+        _, notes = check_regression.evaluate_suite(rec, rec, load_thresholds())
+        self.assertTrue(any(n.startswith("INCOMPARABLE:") for n in notes))
+
+    def test_archived_host_references(self) -> None:
+        """Oracle: all five named x86 rows exactly reproduce the reviewed Actions artifacts."""
+        baseline = load_baselines()
+        archive = HERE / "evidence" / "36101" / "x86_64"
+        paths = [archive / "vm-bench-results.json", *sorted((archive / "vm-bench-stdio").glob("*.json"))]
+        checked = 0
+        for path in paths:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            rows, _ = check_regression.unpack_document(doc, "archived")
+            for row in rows:
+                self.assertIn(row, baseline["results"])
+            failures, notes = check_regression.evaluate_suite(doc, baseline, load_thresholds(), strict_budgets=True)
+            self.assertEqual(failures, [])
+            checked += sum(n.startswith("OK:") for n in notes)
+        self.assertEqual(checked, 5)
+
+    def test_hosted_arm64_references(self) -> None:
+        """Oracle: 33 exact rows from the ARM64 archive, including 25 distinct registry profiles."""
+        baseline = load_baselines()
+        archive = HERE / "evidence" / "36101" / "53088560192" / "arm64"
+        profiles = set()
+        checked = 0
+        for path in sorted(archive.rglob("*.json")):
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            rows, _ = check_regression.unpack_document(doc, "archived")
+            self.assertTrue(rows)
+            for row in rows:
+                self.assertIn(row, baseline["results"])
+                self.assertEqual(row["environment"]["gitRevision"], "92fba705")
+                self.assertEqual(row["environment"]["hardwareModel"], "arm64 0x41/0xd49")
+                self.assertEqual(row["target"]["isolation"], "isolated")
+                self.assertEqual(row["workload"]["ticksExecuted"], 120)
+                self.assertEqual(row["workload"]["ticksSkipped"], 0)
+                if row["workload"]["id"].startswith("adapter-"):
+                    profiles.add(row["workload"]["systemId"])
+            failures, notes = check_regression.evaluate_suite(doc, baseline, load_thresholds(), strict_budgets=True)
+            self.assertEqual(failures, [])
+            self.assertEqual(sum(n.startswith("OK:") for n in notes), len(rows), notes)
+            checked += len(rows)
+        self.assertEqual(checked, 33)
+        self.assertEqual(len(profiles), 25)
+
+    def test_hosted_x86_adapter_and_native_references(self) -> None:
+        """Oracle: 25 adapter and 3 native rows from the original x86 runner ZIP."""
+        baseline = load_baselines()
+        archive = HERE / "evidence" / "36101" / "53091288933" / "x86_64"
+        profiles = set()
+        engines = set()
+        checked = 0
+        for path in sorted(archive.rglob("*.json")):
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            rows, _ = check_regression.unpack_document(doc, "archived")
+            self.assertTrue(rows)
+            for row in rows:
+                self.assertIn(row, baseline["results"])
+                self.assertEqual(row["environment"]["gitRevision"], "1f5a24b5")
+                self.assertEqual(row["environment"]["hardwareModel"], "Intel(R) Xeon(R) 6975P-C")
+                self.assertEqual(row["target"]["isolation"], "isolated")
+                self.assertEqual(row["workload"]["ticksExecuted"], 120)
+                self.assertEqual(row["workload"]["ticksSkipped"], 0)
+                if row["workload"]["id"].startswith("adapter-"):
+                    profiles.add(row["workload"]["systemId"])
+                else:
+                    engines.add(row["target"]["runtimeVersion"])
+            failures, notes = check_regression.evaluate_suite(doc, baseline, load_thresholds(), strict_budgets=True)
+            self.assertEqual(failures, [])
+            self.assertEqual(sum(n.startswith("OK:") for n in notes), len(rows), notes)
+            checked += len(rows)
+        self.assertEqual((checked, len(profiles), len(engines)), (28, 25, 3))
+
+    def test_hosted_epyc_references(self) -> None:
+        """Oracle: all 33 pre-optimization AMD rows match exactly one reference each."""
+        baseline = load_baselines()
+        archive = HERE / "evidence" / "36101"
+        intel = archive / "53091288933" / "x86_64" / "vm-adapters" / "adapters.json"
+        intel_rows = json.loads(intel.read_text(encoding="utf-8"))["results"]
+        expected = {row["workload"]["id"]: row for row in intel_rows}
+        profiles, engines, other = set(), set(), set()
+        checked = 0
+        for path in sorted((archive / "53094855794" / "x86_64").rglob("*.json")):
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            rows, _ = check_regression.unpack_document(doc, "archived")
+            self.assertTrue(rows)
+            for row in rows:
+                self.assertIn(row, baseline["results"])
+                self.assertEqual(row["environment"]["gitRevision"], "faa5c1f9")
+                self.assertEqual(row["environment"]["hardwareModel"], "AMD EPYC 7763 64-Core Processor")
+                self.assertEqual(row["environment"]["runnerVersion"], "node v24.24.0")
+                self.assertEqual(row["target"]["isolation"], "isolated")
+                self.assertEqual(row["workload"]["ticksExecuted"], 120)
+                self.assertEqual(row["workload"]["ticksSkipped"], 0)
+                wid = row["workload"]["id"]
+                if wid.startswith("adapter-"):
+                    profiles.add(wid)
+                    self.assertEqual(row["workload"], expected[wid]["workload"])
+                    if wid == "adapter-wasm4":
+                        self.assertEqual(row["timings"]["fuelUsed"], 145)
+                        self.assertEqual(row["timings"]["fuelUsed"], expected[wid]["timings"]["fuelUsed"])
+                elif row["target"]["tier"].startswith("wasm"):
+                    engines.add(row["target"]["runtimeVersion"])
+                else:
+                    other.add(wid)
+            failures, notes = check_regression.evaluate_suite(doc, baseline, load_thresholds(), strict_budgets=True)
+            self.assertEqual(failures, [])
+            self.assertEqual(sum(n.startswith("OK:") for n in notes), len(rows), notes)
+            checked += len(rows)
+        self.assertEqual((checked, len(profiles), len(engines)), (33, 25, 3))
+        self.assertEqual(other, {"chip8-micro-js", "wasm4-micro-wasm", "chip8-roc-host",
+                                 "superchip-roc-host", "xochip-roc-host"})
+
+    def test_wasm4_metering_is_part_of_the_comparison(self) -> None:
+        """Oracle: unmetered and metered WASM-4 controls never share p95 references."""
+        row = next(r for r in load_baselines()["results"]
+                   if r["workload"]["id"] == "adapter-wasm4" and r["timings"]["fuelUsed"] > 0)
+        unmetered = copy.deepcopy(row)
+        unmetered["timings"]["fuelUsed"] = 0
+        for left, right in ((row, unmetered), (unmetered, row)):
+            self.assertIn("WASM-4 metering mode mismatch", check_regression.check_comparability(left, right))
 
     def test_schema_rejects_extra_keys_and_bad_digests_and_bool_numbers(self) -> None:
         """Oracle: vm-result-v1.schema.json additionalProperties=false, sha256 pattern, strict int/number."""

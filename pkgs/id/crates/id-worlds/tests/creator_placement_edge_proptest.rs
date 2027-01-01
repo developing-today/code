@@ -40,8 +40,17 @@ fn listing_facts_strategy() -> impl Strategy<Value = (ListingFacts, u64)> {
         any::<bool>(),
     )
         .prop_map(
-            |(identity, now_ms, listed_ago_days, pub_offsets, worlds, transparency_worlds, under_review)| {
-                let first_listed_at_ms = now_ms.saturating_sub(listed_ago_days.saturating_mul(DAY_MS));
+            |(
+                identity,
+                now_ms,
+                listed_ago_days,
+                pub_offsets,
+                worlds,
+                transparency_worlds,
+                under_review,
+            )| {
+                let first_listed_at_ms =
+                    now_ms.saturating_sub(listed_ago_days.saturating_mul(DAY_MS));
                 let publication_times_ms = pub_offsets
                     .into_iter()
                     .map(|days_ago| now_ms.saturating_sub(days_ago.saturating_mul(DAY_MS)))

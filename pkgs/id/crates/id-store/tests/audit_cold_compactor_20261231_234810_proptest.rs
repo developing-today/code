@@ -60,20 +60,22 @@ fn arb_cold_event() -> impl Strategy<Value = ColdEvent> {
         0u64..=1_500,
         any::<u8>(),
     )
-        .prop_map(|(tenant, graph, predicate, subject, seq, encoded_bytes, tag)| {
-            let mut hash = [0u8; 32];
-            hash[0] = tag % 4;
-            hash[1] = u8::try_from(seq % 251).unwrap_or(0);
-            ColdEvent {
-                tenant,
-                graph,
-                predicate,
-                subject,
-                seq,
-                encoded_bytes,
-                hash,
-            }
-        })
+        .prop_map(
+            |(tenant, graph, predicate, subject, seq, encoded_bytes, tag)| {
+                let mut hash = [0u8; 32];
+                hash[0] = tag % 4;
+                hash[1] = u8::try_from(seq % 251).unwrap_or(0);
+                ColdEvent {
+                    tenant,
+                    graph,
+                    predicate,
+                    subject,
+                    seq,
+                    encoded_bytes,
+                    hash,
+                }
+            },
+        )
 }
 
 /// Normalize `encoded_bytes` for events that share both `SortKey` and `hash`,

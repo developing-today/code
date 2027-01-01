@@ -13,7 +13,10 @@ use id_render::translatability::{
 fn catalogue_passes_structural_bijection_and_dimension_checks() {
     assert_eq!(validate_catalogue(), Ok(()));
     assert_eq!(CATALOGUE.len(), PORTABLE_KIND_COUNT);
-    assert_eq!(TOTAL_CELL_COUNT, PORTABLE_KIND_COUNT * PlatformFamily::COUNT);
+    assert_eq!(
+        TOTAL_CELL_COUNT,
+        PORTABLE_KIND_COUNT * PlatformFamily::COUNT
+    );
 
     for (idx, &platform) in PlatformFamily::ALL.iter().enumerate() {
         assert_eq!(platform.index(), idx);

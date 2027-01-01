@@ -30,15 +30,27 @@ fn retention_max_msgs_and_max_bytes_evict_oldest_and_track_discarded() -> Result
     cfg.max_bytes = Some(10);
     let mut stream = NatsStream::new(cfg, "tenant:cloud-scale");
 
-    assert_eq!(stream.append(&envelope("m1", None), b"1234")?, StreamOffset(1));
-    assert_eq!(stream.append(&envelope("m2", None), b"5678")?, StreamOffset(2));
-    assert_eq!(stream.append(&envelope("m3", None), b"90")?, StreamOffset(3));
+    assert_eq!(
+        stream.append(&envelope("m1", None), b"1234")?,
+        StreamOffset(1)
+    );
+    assert_eq!(
+        stream.append(&envelope("m2", None), b"5678")?,
+        StreamOffset(2)
+    );
+    assert_eq!(
+        stream.append(&envelope("m3", None), b"90")?,
+        StreamOffset(3)
+    );
     assert_eq!(stream.len(), 3);
     assert_eq!(stream.stored_bytes(), 10);
     assert_eq!(stream.discarded(), 0);
 
     // Adding 4 bytes exceeds both max_msgs (3) and max_bytes (10), discarding m1 (4 B).
-    assert_eq!(stream.append(&envelope("m4", None), b"abcd")?, StreamOffset(4));
+    assert_eq!(
+        stream.append(&envelope("m4", None), b"abcd")?,
+        StreamOffset(4)
+    );
     assert_eq!(stream.len(), 3);
     assert_eq!(stream.stored_bytes(), 10);
     assert_eq!(stream.first_seq(), 2);
@@ -107,7 +119,11 @@ fn zero_duplicate_window_disables_idempotent_append_capability() -> Result<(), P
     cfg.duplicate_window_ms = 0;
     let mut stream = NatsStream::new(cfg, "tenant:cloud-scale");
 
-    assert!(!stream.descriptor().advertises(CapabilityId::IDEMPOTENT_APPEND));
+    assert!(
+        !stream
+            .descriptor()
+            .advertises(CapabilityId::IDEMPOTENT_APPEND)
+    );
     let req = OperationRequest {
         required_capabilities: vec![CapabilityId::IDEMPOTENT_APPEND],
         protocol_version: PORT_CONTRACT_VERSION,
@@ -129,7 +145,10 @@ fn zero_duplicate_window_disables_idempotent_append_capability() -> Result<(), P
 
 #[test]
 fn multi_consumer_ack_floors_are_independent_and_monotonic() -> Result<(), PortError> {
-    let mut stream = NatsStream::new(StreamConfig::new("fanout", "fanout.>"), "tenant:cloud-scale");
+    let mut stream = NatsStream::new(
+        StreamConfig::new("fanout", "fanout.>"),
+        "tenant:cloud-scale",
+    );
     for i in 1..=5_u8 {
         stream.append(&envelope(&format!("e{i}"), None), &[i])?;
     }
@@ -200,7 +219,10 @@ fn memory_storage_restart_clears_state_and_resets_sequence() -> Result<(), PortE
     assert_eq!(stream.stored_bytes(), 0);
     assert_eq!(stream.last_seq(), 0);
     assert_eq!(stream.ack_floor("reader"), None);
-    assert_eq!(stream.append(&envelope("m2", Some("k")), b"world")?, StreamOffset(1));
+    assert_eq!(
+        stream.append(&envelope("m2", Some("k")), b"world")?,
+        StreamOffset(1)
+    );
     Ok(())
 }
 

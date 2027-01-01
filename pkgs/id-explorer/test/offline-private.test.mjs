@@ -354,7 +354,9 @@ for (const withdrawal of ["catalog","takedown","member","progress"]) test("signe
         }
         if (url.pathname==="/try/store/launchpad.wasm") return reply(
           await readFile(join(process.env.ID_OWNED_PLAYER,"apps/launchpad-web.wasm")),"application/wasm");
-        if (/^\/try\/(store|player|super|community|platforms|services)\/[a-z0-9_./-]+\.(mjs|css|svg)$/.test(url.pathname)) {
+        // Store imports this one public registry. Do not expose other src modules.
+        if (url.pathname==="/try/src/board-specs.mjs" ||
+            /^\/try\/(store|player|super|community|platforms|services)\/[a-z0-9_./-]+\.(mjs|css|svg)$/.test(url.pathname)) {
           const file = url.pathname;
           const source = ["/try/store/runtime.mjs","/try/player/midway.mjs"].includes(file) ?
             "../id/examples/roc-web-wasm/web/"+file.split("/").at(-1) : file.slice(5);
