@@ -384,6 +384,15 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     names: [BWS_ACCESS_TOKEN_NAME, FLEET_HOSTED_SECRETS_TOKEN_NAME],
   },
   {
+    // #36411: the recurring Bitwarden <-> 1Password reconcile,
+    // hosted so no seat or laptop leg is load-bearing. Reads the
+    // BWS machine token and the 1Password service-account token
+    // over OIDC; the pass itself is op_bws_reconcile.py --apply.
+    workflow: "op-bws-reconcile.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: [BWS_ACCESS_TOKEN_NAME, OP_ACCESS_TOKEN_NAME],
+  },
+  {
     workflow: "fleet-delivery.yml",
     events: ["push", "workflow_dispatch", "schedule"],
     names: [BWS_ACCESS_TOKEN_NAME, OP_ACCESS_TOKEN_NAME],
