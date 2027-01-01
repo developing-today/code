@@ -358,3 +358,33 @@ test("oracle: graceful fail-open when caches.default is absent or throws", async
     assert.equal(body.version, "id.r2-cdn/v1");
   });
 });
+
+test("real Launchpad run-list request carries Worker, actor and D1 measurements together", async t => {
+  const { worker, origin } = await import("./launchpad-fixture.mjs");
+  const mf = await worker(t);
+  const result = await mf.dispatchFetch(origin + "/try/runs?limit=1");
+  assert.equal(result.status, 200);
+  assert.deepEqual((await result.json()).items, []);
+  const entries = result.headers.get("server-timing").split(",").map(part => part.trim());
+  for (const name of ["compute", "catalog", "id-do", "id-d1"]) {
+    const tokens = entries.filter(entry => entry.startsWith(name + ";dur="));
+    assert.equal(tokens.length, 1, name + " " + entries);
+    assert.ok(Number.isFinite(Number(tokens[0].split("=")[1])));
+  }
+  assert.equal(entries.some(item => /queue|actor=|owner=|limit=/.test(item)), false);
+  const version = await mf.dispatchFetch(origin + "/version");
+  assert.doesNotMatch(version.headers.get("server-timing"), /id-do|id-d1|catalog/);
+});
+
+test("queue residence uses only broker timestamps and returns bounded aggregates", async () => {
+  const { observedQueueAge } = await loadPublicWorker();
+  const batch = [
+    { timestamp: new Date(20), body: { enqueuedAt: 1, owner: "private" } },
+    { timestamp: new Date(10) },
+    { timestamp: new Date(101) },
+    { timestamp: new Date(NaN) },
+    { body: { enqueuedAt: 10 } },
+  ];
+  assert.deepEqual(observedQueueAge(batch, 100), { count: 2, queueMeanMs: 85, queueMaxMs: 90 });
+  assert.deepEqual(observedQueueAge([], 100), { count: 0, queueMeanMs: null, queueMaxMs: null });
+});
