@@ -1201,10 +1201,22 @@
                   pkgs.wasm-tools
                 ];
                 beforeCheck = ''
-                  ROC=${rocCompiler}/bin/roc \
+                  # Reject a mismatched staged host rather than rebuilding
+                  # over the evidence or accepting a nonempty placeholder.
+                  printf 'wrong host' > "$TMPDIR/rejected-host.wasm"
+                  if ID_ROC_STAGED_HOST="$TMPDIR/rejected-host.wasm" \
+                    bash examples/roc-world/build-host.sh 2>"$TMPDIR/host-error"; then
+                    echo "accepted a mismatched staged host" >&2
+                    exit 1
+                  fi
+                  grep -Fq 'staged world host mismatch' "$TMPDIR/host-error"
+
+                  ID_ROC_STAGED_HOST="${rocWasmHost}/host.wasm" \
+                    ROC=${rocCompiler}/bin/roc \
                     WASM_TOOLS=${pkgs.wasm-tools}/bin/wasm-tools \
                     WASM_OPT=${pkgs.binaryen}/bin/wasm-opt \
                     bash scripts/rebuild-roc-examples.sh
+                  cmp examples/roc-world/targets/wasm32/host.wasm "${rocWasmHost}/host.wasm"
 
                   # Oracle: each local platform links its real demo against
                   # the common host and emits a valid WebAssembly module.
