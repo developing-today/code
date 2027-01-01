@@ -41,3 +41,15 @@ test("explicit player ticks do not invent a host clock", () => {
   assert.deepEqual(calls, [[1, "tick"]]);
   assert.throws(() => advanceGuest(guest, ".", 0), /active clock/);
 });
+
+test("all-reviewed is explicit and cannot mix with selected IDs", () => {
+  const all = parseWitnessArgs(["--all-reviewed", "--expected-sha", sha]);
+  assert.equal(all.apps.length, 14);
+  assert.equal(new Set(all.apps).size, all.apps.length);
+  for (const args of [
+    ["--expected-sha", sha, "--all-reviewed", "--all-reviewed"],
+    ["--expected-sha", sha, "--all-reviewed", "--app", "pairs-parlor"],
+    ["--expected-sha", sha, "--app", "pairs-parlor", "--all-reviewed"],
+    ["--all-reviewed"],
+  ]) assert.throws(() => parseWitnessArgs(args));
+});

@@ -18,16 +18,24 @@ const hex = /^[a-f0-9]{64}$/;
 
 export function parseWitnessArgs(args) {
   const opts = { expectedSha: "", apps: [] };
-  for (let i = 0; i < args.length; i += 2) {
-    const [flag, value] = [args[i], args[i + 1]];
+  let all = false;
+  for (let i = 0; i < args.length;) {
+    const flag = args[i++];
+    if (flag === "--all-reviewed") {
+      assert.ok(!all && !opts.apps.length, "choose --all-reviewed or explicit --app, not both");
+      all = true;
+      continue;
+    }
+    const value = args[i++];
     if (flag === "--expected-sha" && !opts.expectedSha && /^[a-f0-9]{40}$/.test(value ?? "")) {
       opts.expectedSha = value;
-    } else if (flag === "--app" && reviewed.has(value) && !opts.apps.includes(value)) {
+    } else if (flag === "--app" && !all && reviewed.has(value) && !opts.apps.includes(value)) {
       opts.apps.push(value);
     } else {
-      throw new Error("Use --expected-sha <full SHA> and one --app per reviewed game");
+      throw new Error("Use --expected-sha <full SHA> and --all-reviewed or one --app per reviewed game");
     }
   }
+  if (all) opts.apps = [...reviewed];
   assert.ok(opts.expectedSha && opts.apps.length, "Exact SHA and at least one reviewed app required");
   return opts;
 }
@@ -65,7 +73,10 @@ export async function runWitness(opts, transport = fetch) {
     assert.equal((await (await get("/version")).json()).version, opts.expectedSha, "publication revision changed");
   };
   await checkVersion();
-  const catalog = await (await get("/try/player/catalog.json")).json();
+  const catalogBytes = Buffer.from(await (await get("/try/player/catalog.json")).arrayBuffer());
+  const catalog = JSON.parse(catalogBytes.toString("utf8"));
+  assert.ok(Array.isArray(catalog) && catalog.every(row => typeof row?.id === "string" && row.id.length), "catalog has stable IDs");
+  const catalogIds = new Set(catalog.map(row => row.id));
   const receipts = [];
   for (const id of opts.apps) {
     const matches = catalog.filter(entry => entry.id === id);
@@ -104,14 +115,22 @@ export async function runWitness(opts, transport = fetch) {
     await checkVersion();
     receipts.push({ id, version: opts.expectedSha, bytes: bytes.length, sha, outcome, steps: tape.length, coldRestore: true });
   }
-  return receipts;
+  const coverage = {
+    surface: "published-wasm-guest-only", version: opts.expectedSha,
+    catalogSha256: createHash("sha256").update(catalogBytes).digest("hex"),
+    catalogRows: catalog.length, catalogDistinctIds: catalogIds.size,
+    reviewedRoutes: reviewed.size, verifiedIds: receipts.map(r => r.id),
+    unwitnessedCatalogIds: catalogIds.size - receipts.length,
+  };
+  return { receipts, coverage };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let opts;
   try { opts = parseWitnessArgs(process.argv.slice(2)); }
   catch (error) { console.error(error.message); process.exit(2); }
-  const receipts = await runWitness(opts);
+  const { receipts, coverage } = await runWitness(opts);
   for (const receipt of receipts) console.log(JSON.stringify(receipt));
+  console.log("PUBLIC_GUEST_COVERAGE", JSON.stringify(coverage));
   console.log("PUBLIC_GUEST_WITNESS_OK", receipts.length);
 }

@@ -62,6 +62,9 @@ jobs:
           # The root flake's id-web is the runtime build the root `id` app
           # runs (no duplicate test phase; the named flake checks keep that).
           out="$(nix build .#id-web --no-link --print-out-paths -L)"
+          # Regression needs only a root with bin/id. Reuse this build;
+          # partial or failed closure queries must stop before packaging.
+          bash pkgs/id/scripts/linux-install-oracle-closure-test.sh "$out"
           bash pkgs/id/scripts/linux-install-oracle.sh pack \
             --store-path "$out" --rev "$GITHUB_SHA" \
             --module pkgs/id/examples/roc-counter/counter.wasm install-oracle-bundle
