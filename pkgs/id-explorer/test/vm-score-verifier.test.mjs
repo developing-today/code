@@ -324,12 +324,13 @@ function recordZztRun({
   appId = "zzt-beacon-hall",
   cartridgeId = "zzt/beacon-hall",
   coreWasmSha256 = undefined,
+  coreWasmModule = loadCoreModule("zzt"),
 } = {}) {
   const rom = loadFixture("zzt/beacon_hall.zzt");
   const romSha = sha256HexSync(rom);
   const watchDesc = findWatchDescriptor({ systemId: "zzt", cartridgeSha256: romSha });
   assert.ok(watchDesc, "Expected built-in pinned watch descriptor for zzt/beacon_hall.zzt");
-  const raw = createZztAdapter({ coreWasmModule: loadCoreModule("zzt") });
+  const raw = createZztAdapter({ coreWasmModule });
   const wrapped = createRecordedAdapter(raw, {
     systemId: "zzt",
     profileId: raw.describe().profileId,
@@ -378,7 +379,11 @@ test("1.1 — realms-release.ts statically imports all 20 zero-import Zig WASM c
     const mod = new WebAssembly.Module(bytes);
     assert.equal(WebAssembly.Module.imports(mod).length, 0, `${filename} must declare 0 WASM imports`);
   }
-  assert.ok(totalBytes <= 2 * 1024 * 1024, `20 Zig cores total (${totalBytes} B) must be <= 2 MiB`);
+  const previous = "historical/zzt-5452a1a5.wasm";
+  assert.ok(stripped.includes('import previousZztCore from "./' + previous + '";'));
+  assert.ok(stripped.includes('"zzt-5452a1a5": previousZztCore,'));
+  totalBytes += readFileSync(resolve(explorerRoot, "src", previous)).byteLength;
+  assert.ok(totalBytes <= 2 * 1024 * 1024, `20 current Zig cores and one historical module (${totalBytes} B) must be <= 2 MiB`);
 
   // Verify resolveVmCoreModule loads every single one of the 23 Zig-backed VMs with 0 imports.
   for (const sysId of systemIds) {
@@ -387,6 +392,32 @@ test("1.1 — realms-release.ts statically imports all 20 zero-import Zig WASM c
     assert.ok(res.module instanceof WebAssembly.Module);
     assert.equal(WebAssembly.Module.imports(res.module).length, 0);
   }
+});
+
+test("ZZT replays select the exact current or historical module in Node and hosted bindings", async (t) => {
+  const h = await createTestHarness(t);
+  const bytes = readFileSync(resolve(explorerRoot, "src/historical/zzt-5452a1a5.wasm"));
+  const oldPin = "5452a1a55271eaf77f33011dd1f78d984d73c15fb59a5a240aaa9e3c88f7120b";
+  assert.equal(sha256HexSync(bytes), oldPin);
+  assert.notEqual(VM_CORE_SHA256_MAP.zzt, oldPin);
+  const previous = new WebAssembly.Module(bytes);
+  const current = loadCoreModule("zzt");
+  const VM_CORE_MODULES = { zzt: current, "zzt-5452a1a5": previous };
+  for (const [coreWasmSha256, coreWasmModule] of [[oldPin, previous], [VM_CORE_SHA256_MAP.zzt, current]]) {
+    const { rom, encoded } = recordZztRun({ coreWasmSha256, coreWasmModule });
+    const hosted = await resolveVmCoreModule("zzt", { env: { VM_CORE_MODULES }, corePin: coreWasmSha256 });
+    assert.equal(hosted.module, coreWasmModule);
+    assert.equal(hosted.coreSha256, coreWasmSha256);
+    for (const env of [h.env, { ...h.env, VM_CORE_MODULES }]) {
+      const res = await verifyVmRun({ env, header: encoded.header, frames: encoded.frames, romBytes: rom });
+      assert.equal(res.ok, true, res.reason);
+      assert.equal(res.verificationTier, "verified_replay");
+      assert.equal(res.receipt.coreWasmSha256, coreWasmSha256);
+      assert.equal(res.score, 10);
+    }
+  }
+  const unsupported = await resolveVmCoreModule("zzt-5452a1a5", { env: { VM_CORE_MODULES } });
+  assert.equal(unsupported.status, "unsupported_system");
 });
 
 test("1.2 — resolveVmCoreModule fails closed on WASM module declaring imports", async () => {

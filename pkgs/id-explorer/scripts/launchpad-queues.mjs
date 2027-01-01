@@ -1,17 +1,22 @@
 // #3352: exactly one positional operation, no flags. Parse before doing I/O.
-// #27686: fixed names only. Never adopt an in-use queue, modify an existing
-// resource, pull or inspect customer messages, purge a queue, or deploy code.
+// #27686: fixed names only. Never adopt an in-use queue, pull or inspect
+// customer messages, purge a queue, or deploy code.
+import { randomBytes } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
+import { PROBE, PROBE_KEY, isReceipt } from "../src/queue-probe.mjs";
 const names = ["id-super-jobs", "id-super-jobs-dlq"];
 const worker = "id-launchpad";
+const bucket = "/r2/buckets/id-launchpad-releases";
+const receipt = bucket + "/objects/" + encodeURIComponent(PROBE_KEY);
 // Both plans include up to 10,000 queues. Never request an increase.
 // https://developers.cloudflare.com/queues/platform/limits/
 const includedQueues = 10000;
 
 export function parseOperation(args) {
-  const valid = ["inventory", "provision"].includes(args[0]);
+  const valid = ["inventory", "provision", "probe"].includes(args[0]);
   if (args.length !== 1 || !valid) {
     const bad = valid ? args[1] : args[0] ?? "(missing)";
-    throw new Error("Expected inventory or provision, invalid argument " + bad);
+    throw new Error("Expected inventory, provision or probe, invalid argument " + bad);
   }
   return args[0];
 }
@@ -33,7 +38,12 @@ export function cloudflare(env, request = fetch) {
       body: body && JSON.stringify(body),
     });
     // Neither user-controlled response text nor credentials enter the CI log.
+    if (path === receipt && response.status === 404) return null;
     const data = await response.json().catch(() => null);
+    if (path === receipt) {
+      if (!response.ok || !isReceipt(data)) throw new Error("Cannot validate private queue receipt");
+      return data;
+    }
     if (!response.ok || data?.success !== true || data.errors?.length) {
       throw new Error("Cloudflare Queues request failed, HTTP " + response.status);
     }
@@ -69,7 +79,41 @@ async function inspect(api, name) {
   return { name, state: "bound", id: queue_id };
 }
 
-export async function operate(operation, api) {
+async function deployedVersion() {
+  // Do not attach provider credentials to the public endpoint.
+  const response = await fetch("https://id-launchpad.developing-today.workers.dev/version", {
+    redirect: "error", cache: "no-store", signal: AbortSignal.timeout(10000),
+  });
+  const data = await response.json();
+  if (!response.ok || !/^[a-f0-9]{40}$/.test(data?.version) ||
+      response.headers.get("x-id-queue-probe") !== PROBE) {
+    throw new Error("Deployed Worker does not advertise queue measurement");
+  }
+  return data.version;
+}
+
+async function probe(api, queues, { version = deployedVersion, pause = wait }) {
+  if (!queues.every(q => q.state === "bound")) throw new Error("Both queues must be verified and bound");
+  const release = await version();
+  await api(bucket);
+  // Check read access and prior format before submitting one synthetic message.
+  await api(receipt);
+  const nonce = randomBytes(16).toString("hex");
+  const body = { version: PROBE, release, nonce };
+  await api("/queues/" + queues[0].id + "/messages", { content_type: "json", body });
+  for (let attempt = 0; attempt < 15; attempt++) {
+    await pause(2000);
+    const proof = await api(receipt);
+    if (!isReceipt(proof) || proof.nonce !== nonce) continue;
+    if (proof.release !== release || await version() !== release) throw new Error("Release changed during queue probe");
+    const result = { version: PROBE, release, queueMs: proof.queueMs };
+    console.log("Broker timestamp to Worker delivery", JSON.stringify(result));
+    return result;
+  }
+  throw new Error("No matching queue residence receipt within 15 checks");
+}
+
+export async function operate(operation, api, deps = {}) {
   parseOperation([operation]);
   const queues = await Promise.all(names.map(name => inspect(api, name)));
   for (const { name, state } of queues) console.log(name, state);
@@ -84,6 +128,7 @@ export async function operate(operation, api) {
     required: missing.length, projected: total + missing.length,
   });
   if (operation === "inventory") return;
+  if (operation === "probe") return probe(api, queues, deps);
   if (queues.some(q => q.state === "bound") && !queues.every(q => q.state === "bound")) {
     throw new Error("Mixed binding state, refusing to provision");
   }
