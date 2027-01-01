@@ -1,4 +1,5 @@
 import test from "node:test";
+import { validateCartridgeArtifact } from "../cartridge-compiler.mjs";
 import { deflateSync } from "node:zlib";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -634,6 +635,11 @@ test("PICO-8 image cart retains PNG identity across loading, playback and reset"
   const code = "function _draw() cls(5) end";
   const png = imageCart(code);
   const digest = sha256Hex(png);
+  const artifact = validateCartridgeArtifact("pico8", png);
+  assert.equal(artifact.ok, true, artifact.reason);
+  assert.equal(artifact.digest, digest);
+  assert.equal(artifact.sizeBytes, png.length);
+  assert.equal(validateCartridgeArtifact("pico8", imageCart("x=1", { badChecksum: true })).code, "invalid_png");
   const parsed = parseP8Cartridge(png);
   assert.equal(parsed.ok, true, parsed.reason);
   assert.deepEqual(Array.from(parsed.sprites.subarray(0, 2)), [3, 2]);

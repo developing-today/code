@@ -208,7 +208,18 @@ EOF
 )"
 code=$?
 assert_exit "non-ASCII name is not truncated into the corpus exclusion" 1 "$code"
-assert_contains "non-ASCII name preserved whole" "$out" "write_corpusé"
+# The guard prints a single shell-quoted name (#24244). A UTF-8 locale
+# can print the character directly. The C locale escapes both bytes.
+# Match the whole field so a truncated identifier cannot pass.
+printf -v quoted_name '%q' 'write_corpusé'
+assert_contains "non-ASCII name preserved whole" "$out" "crash test $quoted_name matches none"
+
+# Repeat the exact same fixture on a byte-oriented runner (#36101).
+out="$(LC_ALL=C "$scratch_guard" 2>&1)"
+code=$?
+assert_exit "C locale does not skip the non-ASCII corpus lookalike" 1 "$code"
+quoted_name="$(LC_ALL=C printf '%q' 'write_corpusé')"
+assert_contains "C locale quotes the complete name" "$out" "crash test $quoted_name matches none"
 
 out="$(
   cat <<'EOF' | run_guard
