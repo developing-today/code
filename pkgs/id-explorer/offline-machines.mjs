@@ -139,7 +139,7 @@ async function makePayload() {
   }).join("\n");
   const result = await build({
     entryPoints: [resolve(root, "system/system.mjs")],
-    platform: "browser", format: "iife", minify: true, write: false, bundle: true,
+    platform: "browser", format: "iife", minify: true, metafile: true, write: false, bundle: true,
     define: {
       fetch: "cabinetFetch", "globalThis.fetch": "cabinetFetch",
       location: "cabinetLocation", history: "cabinetHistory",
@@ -149,6 +149,17 @@ async function makePayload() {
     plugins: [{
       name: "offline-adapters",
       setup(builder) {
+        // Diagnostic template strings in the cores spell the plural "import(s)".
+        // Normalize just those messages *before* bundling. The final inline
+        // script still rejects every import() expression, even nonliteral ones.
+        builder.onLoad({ filter: /[/\\]platforms[/\\]adapters[/\\][a-z0-9-]+\.mjs$/ }, async ({ path }) => {
+          const source = await readFile(path, "utf8");
+          const contents = source.replace(
+            /(\$\{(?:imports\.length|imps\.length|cntRes\.value|countRes\.value)\} (?:WASM |forbidden |runtime )?)import\(s\)/g,
+            "$1imports",
+          );
+          return { contents, loader: "js", resolveDir: dirname(path) };
+        });
         builder.onResolve({ filter: /^\/try\/player\/runtime\.mjs$/ }, () =>
           ({ path: resolve(root, "../id/examples/roc-web-wasm/web/runtime.mjs") }));
         builder.onLoad({ filter: /[/\\]system[/\\]system\.mjs$/ }, async () => {
@@ -163,7 +174,10 @@ async function makePayload() {
     }],
   });
   const code = result.outputFiles[0].text;
-  if (/\bimport\s*\(|<\/script/i.test(code)) throw Error("Unbundled machine module");
+  if (result.outputFiles.length !== 1 || Object.values(result.metafile.outputs).some(o => o.imports.length))
+    throw Error("Machine bundle has external dependencies");
+  if (/\bimport\s*\(/i.test(code)) throw Error("Unbundled machine module");
+  if (/<\/script/i.test(code)) throw Error("Unexpected closing script in machine bundle");
   return "(" + openConsole.toString() + ")(" +
     [ids, files, markup, css].map(quote).join(",") +
     ",({cabinetFetch,cabinetLocation,cabinetHistory,cabinetStorage})=>{" + code + "},";
