@@ -170,7 +170,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "e4aa5cdbb444385be421fca5e79d90f27cfaebea"
+      "lastDeployedCommit": "107a4706711e757a0b18f1a546065c49f43821c9"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -287,7 +287,7 @@
       "workflow": "cold-store-rehydrator-deploy.yml",
       "address": "https://cold-store-rehydrator.developing-today.workers.dev",
       "next": "Main pushes under pkgs/cold-store-reaper/worker/ run tests and bundle build, then use the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains in the shared workflow.",
-      "lastDeployedCommit": "c4f8b234ace020e4e54aa9c9d152644980f4b4c2"
+      "lastDeployedCommit": "64d1903e3dad52b6b76393cc029efbd004204432"
     },
     {
       "name": "developing-today-backup",
