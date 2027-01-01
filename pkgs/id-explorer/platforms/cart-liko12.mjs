@@ -124,6 +124,7 @@ export function parseLk12Disk(inputBytes) {
   let spriteW = 0;
   let spriteH = 0;
   let sprites = new Uint8Array(0);
+  let spriteFlags = new Uint8Array(0);
   if (sections.has("spritesheet")) {
     const rawSheet = sections.get("spritesheet").trim();
     if (rawSheet || diskGame) {
@@ -131,9 +132,19 @@ export function parseLk12Disk(inputBytes) {
       let startIdx = 0;
       const dimMatch = sheetLines[0]?.match(/^(\d+)x(\d+)$/i);
       if (diskGame) {
-        if (sheetLines[0] !== "LK12;GPUIMG;192x128;" || sheetLines.length !== 129) {
+        if (sheetLines[0] !== "LK12;GPUIMG;192x128;" || sheetLines.length !== 130) {
           return { ok: false, code: "invalid_spritesheet", reason: "expected DiskGame 192x128 GPUIMG" };
         }
+        // A 24x16 grid of 8x8 sprites has 384 hexadecimal flag bytes.
+        const flags = sheetLines.pop();
+        if (flags.length < 768 || flags.length > 1152 || !flags.startsWith(";")) {
+          return { ok: false, code: "invalid_spritesheet", reason: "missing or truncated DiskGame sprite flags" };
+        }
+        const values = flags.slice(1).split(";");
+        if (values.length !== 384 || values.some((v) => !/^[a-fA-F0-9]{1,2}$/.test(v))) {
+          return { ok: false, code: "invalid_spritesheet", reason: "expected 384 hexadecimal sprite flags" };
+        }
+        spriteFlags = Uint8Array.from(values, (v) => Number.parseInt(v, 16));
         spriteW = 192;
         spriteH = 128;
         startIdx = 1;
@@ -182,5 +193,6 @@ export function parseLk12Disk(inputBytes) {
     spriteW,
     spriteH,
     sprites,
+    spriteFlags,
   };
 }

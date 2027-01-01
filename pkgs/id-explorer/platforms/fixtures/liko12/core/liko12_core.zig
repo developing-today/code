@@ -644,6 +644,19 @@ fn isDiskGame(header: []const u8) bool {
         std.mem.eql(u8, header, "LK12;OSData;DiskOS;DiskGame;V4;API_2;192x128;C:none;CLvl:0;");
 }
 
+// The 24 by 16 sheet has one hexadecimal byte per 8x8 sprite. Validate
+// this separate plane even though drawing reads only the pixel indices.
+fn validSpriteFlags(line: []const u8) bool {
+    if (line.len < 768 or line.len > 1152 or line[0] != ';') return false;
+    var fields = std.mem.splitScalar(u8, line[1..], ';');
+    for (0..384) |_| {
+        const field = fields.next() orelse return false;
+        if (field.len == 0 or field.len > 2) return false;
+        for (field) |ch| if (hexNibble(ch) == null) return false;
+    }
+    return fields.next() == null;
+}
+
 fn parseSpritesheet(data: []const u8, disk_game: bool) bool {
     sprite_w = 0;
     sprite_h = 0;
@@ -660,8 +673,9 @@ fn parseSpritesheet(data: []const u8, disk_game: bool) bool {
     }
     if (line_count == 0) return !disk_game;
     if (disk_game) {
-        if (!std.mem.eql(u8, lines_buf[0], "LK12;GPUIMG;192x128;") or line_count != 129) return false;
-        for (lines_buf[1..line_count], 0..) |row, y| {
+        if (!std.mem.eql(u8, lines_buf[0], "LK12;GPUIMG;192x128;") or line_count != 130) return false;
+        if (!validSpriteFlags(lines_buf[129])) return false;
+        for (lines_buf[1..129], 0..) |row, y| {
             if (row.len != 192) return false;
             for (row, 0..) |ch, x| sprites[y * 192 + x] = hexNibble(ch) orelse return false;
         }

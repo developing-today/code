@@ -130,6 +130,7 @@ const gpuImage = [
   "9" + "0".repeat(191),
   ...Array(126).fill("0".repeat(192)),
   "0".repeat(191) + "f",
+  ";0".repeat(383) + ";fF",
 ];
 function diskGame(header, sheet, code = "function _draw() clear(2) spr(0,40,48) end", eol = "\n") {
   const lines = [header, "___luacode___", code];
@@ -148,6 +149,9 @@ test("DiskOS V2/V3/V4 keep the original digest and render an embedded GPUIMG in 
     assert.equal(parsed.spriteH, 128);
     assert.equal(parsed.sprites[0], 9);
     assert.equal(parsed.sprites.at(-1), 15);
+    assert.equal(parsed.spriteFlags.length, 384);
+    assert.equal(parsed.spriteFlags[0], 0);
+    assert.equal(parsed.spriteFlags.at(-1), 255);
     assert.equal(validateCartridgeArtifact("liko12", bytes).digest, digest);
     assert.equal(adapter.validate(bytes).digest, digest);
     assert.equal(adapter.load(bytes).ok, true);
@@ -200,9 +204,15 @@ test("DiskGame syntax is narrowly recognized by the compiler, adapter and raw WA
     ["192x128", ...gpuImage.slice(1)],
     gpuImage.slice(0, -1),
     [...gpuImage, gpuImage[1]],
-    [...gpuImage.slice(0, -1), "0".repeat(191)],
-    [...gpuImage.slice(0, -1), "0".repeat(193)],
-    [...gpuImage.slice(0, -1), "0".repeat(191) + "z"],
+    [...gpuImage.slice(0, -1), ";0".repeat(383)],
+    [...gpuImage.slice(0, -1), ";0".repeat(385)],
+    [...gpuImage.slice(0, -1), ";0".repeat(383) + ";100"],
+    [...gpuImage.slice(0, -1), ";0".repeat(383) + ";0x"],
+    [...gpuImage.slice(0, -1), ";0".repeat(383) + ";gg"],
+    [...gpuImage.slice(0, -1), ";0".repeat(384).slice(0, -1)],
+    [...gpuImage.slice(0, -2), "0".repeat(191), gpuImage.at(-1)],
+    [...gpuImage.slice(0, -2), "0".repeat(193), gpuImage.at(-1)],
+    [...gpuImage.slice(0, -2), "0".repeat(191) + "z", gpuImage.at(-1)],
   ]) reject(diskGame(header, bad), "invalid_spritesheet", 109);
 });
 
