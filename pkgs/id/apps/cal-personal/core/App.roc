@@ -2751,8 +2751,7 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        version = RocJson.get_string_or(obj, "v", "")
-        if version != "CAL1" and version != "CAL2" {
+        if RocJson.get_string_or(obj, "v", "") != "CAL1" and RocJson.get_string_or(obj, "v", "") != "CAL2" {
             init(0)
         } else {
             base = init(0)
