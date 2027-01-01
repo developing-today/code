@@ -85,3 +85,17 @@ from repeated captures; preserve the independent runner logs.
 - [Scripts Test Workflow](../../../.github/workflows/scripts-test.yml) — scheduled daily at `17 7 * * *` (`07:17 UTC`) plus `workflow_dispatch`, covering `pkgs/id/packages/` witness exports.
 - [ID Workspace Checks](../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (`08:41 UTC`) plus `workflow_dispatch`.
 - [Patch-Series Exchange Contract](../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification contract.
+
+## Checked-in extraction catalogue
+
+The stable source inventory is `packages/packages_inventory.json`. From
+`pkgs/id`, regenerate it after package exports, import tiers or fixture paths
+change and check it against the tree:
+
+```sh
+python3 -B scripts/roc-kit.py packages --catalog-json > packages/packages_inventory.json
+python3 -B scripts/roc-kit.py packages --check-catalog
+```
+
+The catalogue contains fixture locations and a gap flag, not a test verdict.
+Use the exact-revision conformance recorder above to prove actual consumption.

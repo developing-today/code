@@ -2369,6 +2369,139 @@ yet (compile blocked verify-1) and own-path clippy remains unobserved
 until a verify run gets past the id-grants baseline; compile/runtime/
 clippy proof is the parent's verify dispatch.
 
+## Round 40 fix-forward lane B — set fix12b40-id-store-1 (PR #36608)
+
+Verify-1 run 53154138383: all four stems `TEST_RC=101`;
+`CLIPPY_RC_id-store=101` on the id-grants baseline (#35382, 6 errors in
+`crates/id-grants/{src/lib.rs,src/persist.rs}` + feature-name lint) before
+clippy reached id-store test targets — no own-path clippy error observed.
+Test-side fixes only; no production changes, no public API widening.
+
+- **issuer_rotation pass5** (31 compile errors): the test imported
+  `ed25519_dalek::SigningKey`, but production takes
+  `p2panda_core::SigningKey` — `pkgs/id/crates/id-store/src/issuer_rotation.rs:62`
+  (`use p2panda_core::{Hash, SeqNum, SigningKey}`), `:78` `issuer_id(&SigningKey)`,
+  `:317` `IssuerRotation::prove_successor(&SigningKey)`. Switched the test import
+  to `p2panda_core::{Hash, SigningKey}` (same `SigningKey::from_bytes(&[seed; 32])`
+  constructor the identity pass6 test already compiles with).
+  `Hash::new` does not exist on `p2panda_core::Hash`; constructors are
+  `Hash::from_bytes([u8; 32])` and `Hash::digest(buf)` (compiler note:
+  p2panda-core `hash.rs:36,41`; in-repo use `issuer_rotation.rs:148`
+  `Hash::digest(recovery_key)`). 32-byte literals → `from_bytes`; the 3-byte
+  event-id tuple → `Hash::digest([...])`.
+  `prop_assert!(matches!(conflicted.status, ChainStatus::Conflicted { .. }))`
+  fails format-string parsing on the pattern braces; bound the `matches!`
+  (variant shape `issuer_rotation.rs:504-519`, `Conflicted { generation, candidates }`)
+  to `is_conflicted` first, assertion strength unchanged.
+- **search pass5** (4 compile errors): same `Hash::new` → `Hash::from_bytes`
+  for `Claim { id, subject }` (`pkgs/id/crates/id-store/src/tag_claims.rs:133-145`,
+  both fields `Hash`); oracle compared `got_ids` to `*exp_ids` (move out of
+  shared ref, E0507) → `prop_assert_eq!(&got_ids, exp_ids)`. Also
+  `s % 2 == 0` → `s.is_multiple_of(2)` (clippy pedantic hardening, own path
+  unobserved). Search entry points: `search.rs:80` `search`, `:93` `search_terms`.
+- **identity pass6** (1 runtime failure, `MissingBacklink(1)`, minimal
+  `seq = 1`): the test signed `seq in 0..16` with `backlink = None`, but
+  `chain::sign` rejects `seq > 0` without a backlink —
+  `pkgs/id/crates/id-store/src/chain.rs:586-598` (`(seq, false) if seq > 0 =>
+  Err(ChainError::MissingBacklink(seq))`). Test now supplies a fixed backlink
+  when `seq > 0`, preserving seq coverage; `is_identity_kind`/`from_event`
+  oracle unchanged (`identity.rs:31` `IDENTITY_KIND`, `:35`, `:53`).
+- **notes pass6** (1 compile error): same `prop_assert!` brace parsing on
+  `Err(NoteError::KindMismatch { .. })`; bound to `is_kind_mismatch` first.
+  Production: `notes.rs:298` `check_note_op`, fallthrough `:352`
+  `Err(NoteError::KindMismatch { kind })`, variant `:274`.
+- **Clippy hardening (own paths, unobserved past baseline):** all four files
+  now carry the sibling audit-proptest allow line
+  `#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]`
+  (cf. `tests/audit_004808_chain_proptest.rs:5`; deny lints in
+  `crates/id-store/Cargo.toml:112-114`).
+
+No local cargo/rustfmt on this seat; compile/runtime/clippy proof is the
+parent lane's verify dispatch. Residual risk: issuer/search/notes stems have
+not executed yet (compile-blocked in verify-1), so a runtime oracle error
+behind the compile errors would surface only on re-verify.
+
+## Round 40 fix round 2 — set fix12b40-id-store-1 (PR #36608)
+
+Verify-2 run 53158164927: 3/4 stems green; `audit_075733_issuer_rotation_pass5_proptest`
+`TEST_RC=101` (compile, 2× E0382), `CLIPPY_RC_id-store=101` stopped in dependency
+`id-grants` on the pre-existing baseline (#35382: redundant `test-support` feature
+name, `missing_const_for_fn` persist.rs:57,63, `nonminimal_bool` lib.rs:540,623)
+before reaching the id-store test target — the only own-path diagnostic is the same
+E0382 pair from the test compile. Test-side fix only; no production change, no
+assertion weakened, no local cargo run.
+
+Root cause: `prop_assert_eq!(chain_fwd.status, ChainStatus::Settled)` (test :69)
+and `prop_assert_eq!(resolved.status, ChainStatus::Settled)` (test :151) moved
+`status` out of the chain, and the following `active_generation()` calls (:71, :152)
+then borrowed the partially moved value. `ChainStatus` derives only
+`Clone, Debug, PartialEq, Eq` — not `Copy`, since the `Conflicted` variant carries
+`Vec<Hash>` candidates (`pkgs/id/crates/id-store/src/issuer_rotation.rs:504-520`);
+`status` is a field of `GenerationChain` (`issuer_rotation.rs:545`) and
+`active_generation(&self)` borrows the whole chain (`issuer_rotation.rs:551-553`).
+Fixed by comparing references on both sides
+(`prop_assert_eq!(&chain_fwd.status, &ChainStatus::Settled)`, likewise `resolved`) —
+the same exact `Settled` oracle, no clone, and both chains stay live for the
+`active_generation` / `active_key` / `recoveries` / `voided_transitions` assertions
+that follow. The neighbouring `matches!(conflicted.status, ChainStatus::Conflicted
+{ generation: 1, ref candidates } …)` binds by reference and does not move, which is
+why rustc reported exactly these two errors and type-checked the rest of the file.
+
+Residual risk: this stem has still never executed (compile blocked verify-1 and
+verify-2), and own-path clippy remains unobserved until a verify run gets past the
+id-grants baseline; compile/runtime/clippy proof is the parent's verify dispatch.
+## Round 40 fix-forward lane B — set fix12b40-id-sync-3 (PR #36607)
+
+Verify-1 run 53154092309: all four stems `TEST_RC=101` (compile, no test
+ran); clippy stopped in dependency `id-grants` (lib) on the pre-existing
+baseline (#35382: redundant `test-support` feature name,
+`missing_const_for_fn` persist.rs:57,63, `nonminimal_bool` lib.rs:540,623)
+before reaching the id-sync test targets, so own-path clippy was audited
+by hand. Test-side fixes only; no production change, no public API
+widening, no assertion weakened, no local cargo run (CI-first).
+
+- **b24 topology probe** (`gemini_r234_b24_topology_probe_proptest.rs`,
+  3× E0369): `assert_eq!(Prober::new(...), Err(ConfigError::...))` cannot
+  compare because `Prober` derives only `Debug, Clone`
+  (`pkgs/id/crates/id-sync/src/federation/slices/b24_topology_probe.rs:315-316`),
+  so `Result<Prober, ConfigError>` has no `PartialEq`. `ConfigError`
+  itself derives `PartialEq, Eq` (b24_topology_probe.rs:270-271) and
+  `Prober::new` returns `Err(SelfProbe)` when peers contain self
+  (:338-340) and `Err(ZeroDuration)` when timeout or ttl is zero
+  (:341-343), so the assertions now compare `.err()` against
+  `Some(ConfigError::...)` — the exact same verdicts. Also removed the
+  dead `let _: VerifyingKey = ...` tail line and its import (clippy
+  own-path hygiene; peer key already exercised via `make_prober`).
+- **meta client** (`gemini_r234_meta_client_proptest.rs`, 1× E0599):
+  `variant.clone()` — `MetaResponse` derives only
+  `Debug, Serialize, Deserialize`, no `Clone`
+  (`pkgs/id/crates/id-sync/src/protocol.rs:1130-1131`). The expected
+  value is now captured as its `Debug` rendering before the move, and
+  compared against the returned variant's rendering; `expect_ok`
+  passes non-`Error` variants through unchanged
+  (`pkgs/id/crates/id-sync/src/meta_client.rs:46-51`), so the oracle
+  (exact pass-through) is unchanged in strength.
+- **discovery client** (`gemini_r235_discovery_client_proptest.rs`,
+  1× E0382): `prop_assert_eq!(fresh, ClientDiscoveryConfig::default())`
+  moved `fresh` before the predicate assertions.
+  `ClientDiscoveryConfig` derives `Clone` but not `Copy`
+  (`pkgs/id/crates/id-sync/src/discovery_client.rs:36-37`) and
+  `fresh_self_host()` is `Self::default()` (discovery_client.rs:55-57),
+  so the comparison now uses `fresh.clone()`, leaving `fresh` live for
+  `is_invite_only` / `subscription_count` / builder assertions.
+- **discovery client xmod** (`xmod_112325_discovery_client_proptest.rs`,
+  1× "no argument named `hosted`"): captured-identifier
+  `format!("{hosted:?}")` nested inside `prop_assert!` cannot capture
+  through the macro expansion. Hoisted to
+  `let hosted_debug = format!("{hosted:?}");` and asserted on the
+  binding — same oracle (`ClientDiscoveryConfig` derives `Debug`,
+  discovery_client.rs:36).
+
+Residual risk: none of the four suites has executed yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run gets
+past the id-grants baseline; runtime oracles were re-checked by reading
+production as cited above. Compile/runtime/clippy proof is the parent's
+verify dispatch.
 ## Round 40 fix-forward lane B — set fix12b40-id-sync-2 (PR #36606)
 
 Verify-1 run 53154047300: all eight stems `TEST_RC=101`;

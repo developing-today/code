@@ -169,3 +169,51 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    #[test]
+    fn note_hit_is_monotonic_against_older_timestamps(
+        pinner in "[a-z]{2,8}",
+        key in "[a-z0-9_-]{1,16}",
+        bytes in 1_u64..128,
+        t0 in 10_u64..10_000,
+        older_delta in 1_u64..10,
+        newer_delta in 1_u64..100,
+    ) {
+        let mut ledger = PinLedger::new(60);
+        ledger.set_quota(&pinner, bytes.saturating_mul(2));
+        prop_assert_eq!(
+            ledger.pin(&pinner, key.clone(), bytes, t0.saturating_add(500), t0),
+            Ok(()),
+        );
+        let newer = t0.saturating_add(newer_delta);
+        ledger.note_hit(&key, newer);
+        ledger.note_hit(&key, t0.saturating_sub(older_delta));
+        if let Some(pin) = ledger.pin_of(&key) {
+            prop_assert_eq!(pin.last_hit, newer);
+        } else {
+            prop_assert!(false, "expected pin to remain present after note_hit");
+        }
+    }
+
+    #[test]
+    fn lowering_quota_to_zero_demotes_all_pins(
+        pinner in "[a-z]{2,8}",
+        keys in prop::collection::btree_set("[a-z0-9]{2,8}", 1..8),
+        bytes in 1_u64..64,
+        now in 0_u64..1000,
+    ) {
+        let mut ledger = PinLedger::new(60);
+        let count = u64::try_from(keys.len()).unwrap_or(u64::MAX);
+        ledger.set_quota(&pinner, count.saturating_mul(bytes));
+        for key in &keys {
+            prop_assert_eq!(
+                ledger.pin(&pinner, key.clone(), bytes, now.saturating_add(30), now),
+                Ok(()),
+            );
+        }
+        let demoted = ledger.set_quota(&pinner, 0);
+        prop_assert_eq!(demoted.len(), keys.len());
+        prop_assert_eq!(ledger.usage(&pinner), 0);
+    }
+}

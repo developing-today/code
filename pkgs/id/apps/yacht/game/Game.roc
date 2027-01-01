@@ -122,7 +122,7 @@ init = |seed| fresh(seed, 1, 0, 0)
 ## drops the setup.
 fresh : U64, U64, U64, U64 -> Model
 fresh = |seed, level, bank, hints| {
-    rng = if seed == 0 { 2685821657736338717 } else { seed }
+    rng = Rng.initialize(seed)
     { seed: seed, rng: rng, dice: no_dice, held: none_held, rolls: 0, scores: [unused, unused, unused, unused, unused, unused, unused, unused, unused, unused, unused, unused, unused], level: level, bank: bank, hints: hints, notice: 0 }
 }
 
@@ -206,8 +206,8 @@ roll = |model|
             { rng: model.rng, dice: [] },
             |acc, i| {
                 if first_roll or !held_at(model.held, i) {
-                    next = Rng.step(acc.rng)
-                    { rng: next, dice: List.concat(acc.dice, [1 + next % 6]) }
+                    next = Rng.roll_six(acc.rng)
+                    { rng: next.state, dice: List.concat(acc.dice, [next.face]) }
                 } else {
                     { rng: acc.rng, dice: List.concat(acc.dice, [die_at(model.dice, i)]) }
                 }
@@ -1096,4 +1096,9 @@ expect {
     advanced = update(update(win_setup, 1, "chance"), 1, "next")
     hinted = update(advanced, 1, "hint")
     restore(snapshot(hinted)) == hinted
+}
+
+expect {
+    rolled = run(0, ["roll"])
+    rolled.dice == [4, 1, 6, 3, 1] and rolled.rng == 17042631632679757710
 }
