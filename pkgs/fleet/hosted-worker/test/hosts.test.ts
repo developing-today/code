@@ -1038,7 +1038,9 @@ test("oracle: #36394 probeTransport over cloudflare_tunnel relay GETs /health on
   assert.equal(calls[0]?.url, "https://bastion.example.com/health");
   assert.equal(calls[0]?.headers["cf-access-client-id"], "cf-id-val");
   assert.equal(calls[0]?.headers["cf-access-client-secret"], "cf-sec-val");
-  assert.equal(calls[0]?.headers["authorization"], "Bearer relay-bearer-val");
+  // laptop-agent auth is X-Agent-Token, not Authorization Bearer (#36394)
+  assert.equal(calls[0]?.headers["x-agent-token"], "relay-bearer-val");
+  assert.equal(calls[0]?.headers["authorization"], undefined);
   assert.equal(okRes.results[0]?.detail.includes("target leg not probed"), true);
 
 
