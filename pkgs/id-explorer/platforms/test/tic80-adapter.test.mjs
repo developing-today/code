@@ -1,6 +1,7 @@
 import { deflateSync, constants } from "node:zlib";
 import { inflateCart } from "../cart-zlib.mjs";
 import test from "node:test";
+import { validateCartridgeArtifact } from "../cartridge-compiler.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -658,6 +659,11 @@ test("TIC-80 CODE_ZIP retains original identity and runs equivalent Lua through 
   const packed = deflateSync(code);
   const ordinary = makeTic([[5, code]]);
   const zipped = makeTic([[16, packed]]);
+  const artifact = validateCartridgeArtifact("tic80", zipped);
+  assert.equal(artifact.ok, true, artifact.reason);
+  assert.equal(artifact.digest, sha256Hex(zipped));
+  assert.equal(artifact.sizeBytes, zipped.length);
+  assert.equal(validateCartridgeArtifact("tic80", makeTic([[16, packed], [5, code]])).code, "unsupported_compression");
   const parsed = parseTicCartridge(zipped);
   assert.equal(parsed.ok, true);
   assert.deepEqual(parsed.coreBytes, ordinary);
