@@ -1,11 +1,11 @@
 # ID Docs Drift Audit — Slice 25: Research Part 5 (Developer, Discovery, Economy, Fanout, Gaps)
 
-- **Snapshot commit**: `f2e658cac83d969dd73ffe9743e4b0b803616fa2` (prior snapshot `b95b55063df04365f8bce6e63951b0858601cec1`)
-- **Generated (UTC)**: `2027-01-01T01:40:00Z` (prior `2026-12-28T00:00:00Z`)
+- **Snapshot commit**: `b0d0a6e4e58ab03e6ba151d0f337c8207fb5d276` (prior snapshot `f2e658cac83d969dd73ffe9743e4b0b803616fa2`)
+- **Generated (UTC)**: `2027-01-01T13:19:00Z` (prior `2027-01-01T01:40:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`f2e658cac8`, 2027-01-01 UTC):** Re-audited statically against `f2e658cac83d969dd73ffe9743e4b0b803616fa2` (`compiled_by_producer: false`). All four developer-workflow pointers (`RS5-01`) and `research-transports.md` (`RS5-04`) still hold; `pub deprecated: bool` on `CapabilityEntry` (`RS5-05`) holds at `pkgs/id/crates/id-caps/src/declaration.rs:226`. `RS5-02` and `RS5-03` remain unverifiable research proposals. Reconciled shifted doc line anchors (`research-developer.md:95-97,99` and `research-gaps.md:15,111`) and cleaned up nested-backtick code spans in `RS5-01` and `RS5-05`.
+> **Status update (`b0d0a6e4e58a`, 2027-01-01 UTC):** Re-audited statically against `b0d0a6e4e58ab03e6ba151d0f337c8207fb5d276` (`compiled_by_producer: false`). All four developer-workflow pointers (`RS5-01`) and `research-transports.md` (`RS5-04`) still hold; `pub deprecated: bool` on `CapabilityEntry` (`RS5-05`) holds at `pkgs/id/crates/id-caps/src/declaration.rs:226`. `RS5-02` and `RS5-03` remain unverifiable research proposals. Reconciled shifted doc line anchors (`research-developer.md:95-97,99` and `research-gaps.md:15,111`) and cleaned up nested-backtick code spans in `RS5-01` and `RS5-05`.
 
 ## Coverage Statement
 
@@ -36,5 +36,5 @@ test -f pkgs/id/crates/id-worlds/src/world_dev.rs && test -f pkgs/id/examples/ro
 
 ## Related Living Specifications
 
-- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) — Producer batch `20261231-190403z` (`e5322563d6b0`) statically audited Surface 9 (2 local OpenClaw gateway trial jobs), Surface 6 (17/17 PM-stack interval rows; 14/14 literal repo paths verified), and companion Surface 4 (95/96 scheduled workflows matched; `.github/workflows/id-mark-assets.yml` missing; `compiled_by_producer: false`).
+- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) — Surface 4 GitHub Actions schedules re-verified at `b0d0a6e4e58a`: `98/98` scheduled workflows registered across `193` workflows with `0` unregistered; `.github/workflows/pm-scheduled.yml` is a `workflow_call`-only reusable runner, and [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) is now registered (`compiled_by_producer: false`).
 - [`patch-series-exchange.md`](../patch-series-exchange.md) — Flat `r3` producer exchange contract.

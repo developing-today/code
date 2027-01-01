@@ -15,11 +15,16 @@ gh api "$run" | jq -e --arg sha "$live" --arg repo "$GITHUB_REPOSITORY" --argjso
     and .repository.full_name == $repo and .head_repository.full_name == $repo'
 gh api "$repo/compare/$live...$GITHUB_SHA?per_page=1" | jq -e '.status == "ahead" or .status == "identical"'
 gh api "$run/jobs?per_page=100" | jq -e '
+    def job($name; $result):
+      [.jobs[] | select(.name == $name) | .conclusion] == [$result];
     .total_count == (.jobs | length)
-    and ([.jobs[] | select(.conclusion != "success") | .name] ==
-      ["android: test and package the same offline apps as an unsigned signing input"])
-    and ([.jobs[].name] | contains(["candidate", "apps: build and check browser assets",
-      "publish: release and verify the public Launchpad", "deploy: release the id-explorer Worker"]))'
+    and job("candidate"; "success")
+    and job("apps: build and check browser assets"; "success")
+    and job("publish: release and verify the public Launchpad"; "success")
+    and job("deploy: release the id-explorer Worker"; "success")
+    and job("android: test and package the same offline apps as an unsigned signing input"; "failure")
+    and job("android-publish: sign and release the Launchpad APK"; "skipped")
+    and ([.jobs[] | select(.conclusion != "success")] | length == 2)'
 
 asset=$(gh api "$run/artifacts?per_page=100" | jq -ce --arg sha "$live" --argjson id "$RECOVER_RUN" '
     [.artifacts[] | select(.name == "id-browser-apps")] | select(length == 1) | .[0] |
