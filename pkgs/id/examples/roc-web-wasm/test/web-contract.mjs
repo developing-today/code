@@ -15,7 +15,7 @@
 //   a restore only in what records() leaves out (a transient status line),
 //   are listed, not failed.
 //
-// Apps whose bundle is missing are skipped and counted. With --report the
+// A missing bundle fails the contract for each Roc web entry. With --report the
 // failures are printed but the exit code stays 0, for a first census.
 //
 // ABI contract: exercises ../ABI.md (`web_*` v1, `web_abi_version() -> 1`)
@@ -161,7 +161,8 @@ let apps = named.length
   : (await readdir(appsDir, { withFileTypes: true }))
       .filter(
         (entry) =>
-          entry.isDirectory() && existsSync(join(appsDir, entry.name, "web")),
+          entry.isDirectory() &&
+          existsSync(join(appsDir, entry.name, "web", "main.roc")),
       )
       .map((entry) => entry.name)
       .sort();
@@ -173,6 +174,7 @@ const viewOnly = [];
 for (const appId of apps) {
   const result = await check(appId);
   tally[result.status]++;
+  if (result.status === "missing") console.log(`MISSING ${appId}`);
   if (result.status === "fail")
     console.log(`FAIL ${appId}: ${result.problems.join("; ")}`);
   if (result.notes?.includes("empty snapshot")) empty.push(appId);
@@ -188,4 +190,4 @@ if (viewOnly.length)
 console.log(
   `web contract: ${tally.pass} passed, ${tally.fail} failed, ${tally.missing} without a built bundle`,
 );
-if (tally.fail && !report) process.exit(1);
+if (!report && (tally.fail || tally.missing || !apps.length)) process.exit(1);
