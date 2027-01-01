@@ -64,7 +64,7 @@ Value parsing is performed for `Cache-Control` (directive breakdown), `Retry-Aft
 
 ## Manifest (`app.toml`)
 
-Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (1,137 lines, 99 col-0 `expect` checks at `L1021–1137`, `program` at `L17`, `stdio_program` at `L24`, `wants = |_model| "{}"` at `L32`, `records` at `L56`, `app_id` at `L177`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10`), and standalone build scripts (re-audited `2027-01-01T19:20:16Z` / `2027-01-01T13:20:16-06:00` at `4122df5ef7` by `Gemini`; 0 manifest/source drift):
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (1,137 lines, 99 col-0 `expect` checks at `L1021–1137`, `program` at `L17`, `stdio_program` at `L24`, `wants = |_model| "{}"` at `L32`, `records` at `L56`, `app_id` at `L177`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10`), and standalone build scripts (re-audited `2027-01-01T21:04:57Z` / `2027-01-01T15:04:57-06:00` at `3b914445f6` by `Gemini`, seed `Gemini|2027-01-01T21:04:57Z`; 0 manifest/source drift):
 
 | Field                                       | Declared value                                                                                            | Verified source                                                                                                                                                |
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
