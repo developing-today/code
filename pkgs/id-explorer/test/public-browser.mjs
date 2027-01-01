@@ -605,10 +605,13 @@ async function exercise(page, mf) {
       assert.equal(await workspace.evaluate(node=>node.open),false);
       assert.equal(await workspace.locator("#status, #surface, #controls").count(),3);
       await workspace.getByText("On this device",{exact:true}).click();
-      const local = workspace.locator("#surface form");
+      const formId = room === "forum" ? "create_topic" : "send_chat";
+      const local = workspace.locator('#surface form[data-form-id="' + formId + '"]');
       if (room==="forum") await local.locator("[name=title]").fill("Local heading");
       await local.locator(room==="forum" ? "[name=body]" : "[name=text]").fill("Local only");
-      await page.locator(".sem-doc-actions button").first().click();
+      // The semantic player keeps the form submitter and removes duplicate
+      // toolbar actions. Its first remaining shortcut can open Channels.
+      await local.locator('button[type="submit"]').click();
       assert.match(await page.textContent("#records"),/Local only/);
       assert.ok(!publicPosts.some(post=>post.text.includes("Local only")));
       const body = room==="forum" ? "Long message ".repeat(400) : "Public hello";
