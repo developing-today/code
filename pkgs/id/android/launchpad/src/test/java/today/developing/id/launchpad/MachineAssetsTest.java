@@ -53,6 +53,22 @@ public class MachineAssetsTest {
         assertEquals("application/octet-stream", OfflineAssets.mime("try/platforms/fixtures/genesis/homebrew.md"));
     }
 
+    @Test public void versionedRuntimePreviewsAndExistingLinksKeepTheirListingId() {
+        // Oracle: both directory aliases preserve the approved id in shared links.
+        for (String base : new String[]{"/try/platforms/", "/try/runtimes/v1/"}) {
+            String path = base + "?id=roc-stdio";
+            String full = Catalog.ORIGIN + path;
+            assertEquals(full, HostedLinks.canonical(Catalog.ORIGIN + base.substring(0, base.length() - 1)
+                    + "?id=roc-stdio"));
+            assertEquals(full, HostedLinks.share(full + "&room=private"));
+            assertEquals(full, CatalogRouting.resolveDestination("roc-stdio", "id", 1, path, null));
+            assertEquals(CatalogRouting.listingUrl("roc-web-wasm"),
+                    CatalogRouting.resolveDestination("roc-web-wasm", "id", 1, path, null));
+            assertEquals(CatalogRouting.listingUrl("roc-stdio"),
+                    CatalogRouting.resolveDestination("roc-stdio", "other", 1, path, null));
+        }
+    }
+
     @Test public void onlyIndexedSubresourcesAndFirstPartyMachinePagesOpenLocally() throws Exception {
         // Oracle: publisher releases require review, private modules and network APIs are absent.
         MachineAssets local = new MachineAssets(new FileInputStream(new File(assets, "cartridge-assets.txt")));
