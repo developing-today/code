@@ -92,7 +92,7 @@ func TestUpgradeWithNoDaemonToUpgradeFails(t *testing.T) {
 	if err == nil {
 		t.Fatalf("an upgrade with no daemon running succeeded:\n%s", out)
 	}
-	if !strings.Contains(out, "no mcpx daemon is running") {
+	if !strings.Contains(out, "no Developing MCP daemon is running") {
 		t.Fatalf("the failure does not say why:\n%s", out)
 	}
 }
