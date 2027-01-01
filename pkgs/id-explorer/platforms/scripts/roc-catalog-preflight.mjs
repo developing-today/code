@@ -36,7 +36,10 @@ async function loadMachines() {
     const mod = await import("../adapters/" + system.adapterModule.split("/").at(-1));
     const adapter = mod.createAdapter({ descriptor: system });
     const actual = assertAdapterContract(adapter);
-    assert.equal(actual.systemId, system.systemId);
+    // These cabinets select distinct profiles on the same CHIP-8 machine.
+    // Keep the registry key and require the selected profile independently.
+    const canonical = ["superchip", "xochip"].includes(system.systemId) ? "chip8" : system.systemId;
+    assert.equal(actual.systemId, canonical);
     assert.equal(actual.profileId, system.profileId);
     assert.equal(actual.rocAppPlatform, false, "review a promoted host with the full conformance kit");
     // If a machine grows a host entry point, require its lifecycle runner
