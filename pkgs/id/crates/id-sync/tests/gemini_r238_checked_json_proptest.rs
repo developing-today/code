@@ -7,7 +7,7 @@
 //! nested array-object scoping, empty-string keys, full-width `u128`/`i128`
 //! limits, and trailing/invalid-UTF-8 wire bytes.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::json_unique::{from_slice_without_duplicate_keys, parse_json_without_duplicate_keys};
 use id_sync::envelope_net::Reply;
@@ -72,10 +72,10 @@ proptest! {
         c in any::<i64>(),
     ) {
         let valid = format!(r#"[{{"k":{a}}},{{"k":{b}}}]"#);
-        prop_assert!(parse_json_without_duplicate_keys(valid.as_bytes()).is_ok());
+        prop_assert!(parse_json_without_duplicate_keys(&valid).is_ok());
 
         let invalid = format!(r#"[{{"k":{a}}},{{"k":{b},"k":{c}}}]"#);
-        let err = parse_json_without_duplicate_keys(invalid.as_bytes())
+        let err = parse_json_without_duplicate_keys(&invalid)
             .expect_err("nested duplicate key must be rejected");
         prop_assert!(err.to_string().contains('k'));
     }
@@ -84,7 +84,14 @@ proptest! {
     #[test]
     fn boundary_wide_integers_round_trip(
         wide_u in prop_oneof![Just(0u128), Just(1u128), Just(u128::MAX), any::<u128>()],
-        wide_i in prop_oneof![Just(i128::MIN), Just(-1i128), Just(0i128), Just(1i128), Just(i128::MAX), any::<i128>()],
+        wide_i in prop_oneof![
+            Just(i128::MIN),
+            Just(-1i128),
+            Just(0i128),
+            Just(1i128),
+            Just(i128::MAX),
+            any::<i128>()
+        ],
         label in "[a-zA-Z0-9_-]{0,32}",
     ) {
         let original = BoundaryInts { wide_u, wide_i, label };
@@ -101,7 +108,9 @@ proptest! {
         prop_assert_eq!(parsed.empty, a);
 
         let dup_json = format!(r#"{{"":{a},"":{b}}}"#);
-        prop_assert!(from_slice_without_duplicate_keys::<EmptyKeyMap>(dup_json.as_bytes()).is_err());
+        let dup_result =
+            from_slice_without_duplicate_keys::<EmptyKeyMap>(dup_json.as_bytes());
+        prop_assert!(dup_result.is_err());
     }
 
     /// Appending arbitrary non-whitespace trailing tokens to valid JSON must fail
@@ -119,5 +128,7 @@ proptest! {
 #[test]
 fn invalid_utf8_rejected_without_panic() {
     let invalid = [0xffu8, 0xfe, 0x00, b'{', b'}'];
-    assert!(parse_json_without_duplicate_keys(&invalid).is_err());
+    // `parse_json_without_duplicate_keys` takes `&str`, so invalid UTF-8 can
+    // only reach the byte-oriented typed gate, which must refuse it.
+    assert!(from_slice_without_duplicate_keys::<serde_json::Value>(&invalid).is_err());
 }

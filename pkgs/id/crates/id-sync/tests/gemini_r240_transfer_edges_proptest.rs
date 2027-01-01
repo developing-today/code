@@ -5,7 +5,7 @@
 //! `TransferReceipt` Clone/Eq/Debug invariants, and all 4 boolean flag
 //! combinations for `outcome()` and `pushed_bytes()`.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_sync::transfer::{TransferOutcome, TransferReceipt};
 use iroh_base::SecretKey;
@@ -74,7 +74,8 @@ proptest! {
         prop_assert_eq!(fwd.is_renamed(), rev.is_renamed());
         prop_assert_eq!(fwd.outcome(), rev.outcome());
         prop_assert_eq!(fwd.pushed_bytes(), rev.pushed_bytes());
-        prop_assert_eq!(fwd.clone(), fwd);
+        let cloned = fwd.clone();
+        prop_assert_eq!(&cloned, &fwd);
 
         let dbg = format!("{fwd:?}");
         prop_assert!(dbg.contains("TransferReceipt"));
