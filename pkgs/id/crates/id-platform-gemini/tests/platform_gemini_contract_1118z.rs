@@ -1,3 +1,8 @@
+//! ABI.md drift-audit note (2027-01-01): pure Rust host-side contract test.
+//! Verifies `id_platform_gemini::{GeminiAppDriver, GeminiRegistry, GeminiResponse,
+//! gemtext_to_compat_html, render_view_as_gemtext}` wire formatting and `/apps/<id>/`
+//! dispatch only; defines no `wasm32` `web_*` exports, `plaza_*` guest ABI v1
+//! symbols, or `roc_init`/`roc_update`/`roc_view` native stdio callbacks.
 //! Gemini platform wire formatting, registry dispatch, and compat HTML contract tests.
 #![allow(missing_docs)]
 
