@@ -521,6 +521,60 @@ function inspectDesktopCommanderRpcResponse(
   return { ok: true, errorCode: null, detail: "desktop_commander relay succeeded", result };
 }
 
+/**
+ * Call one Desktop Commander tool through its MCP endpoint.
+ * The endpoint is supergateway in stateful streamable-HTTP mode: a
+ * bare tools/call is refused 400 "No valid session ID provided"
+ * (live 2027-01-01, host.commander.call). Handshake first —
+ * initialize, capture Mcp-Session-Id, notifications/initialized —
+ * then tools/call inside that session.
+ */
+export async function commanderToolsCall(
+  fetchFn: typeof fetch,
+  url: string,
+  headers: Record<string, string>,
+  tool: string,
+  args: unknown,
+  timeoutMs = 30_000,
+): Promise<{ res: Response; text: string }> {
+  const post = (body: unknown, sessionId?: string | null) =>
+    fetchFn(url, {
+      method: "POST",
+      headers: {
+        ...headers,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        ...(sessionId ? { "mcp-session-id": sessionId } : {}),
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  const initRes = await post({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-03-26",
+      capabilities: {},
+      clientInfo: { name: "fleet-hosted", version: "1.0" },
+    },
+  });
+  const sessionId = initRes.headers.get("mcp-session-id");
+  const initText = await initRes.text();
+  if (!initRes.ok) {
+    return { res: initRes, text: initText };
+  }
+  if (sessionId) {
+    const noteRes = await post({ jsonrpc: "2.0", method: "notifications/initialized" }, sessionId);
+    await noteRes.text();
+  }
+  const res = await post(
+    { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: tool, arguments: args } },
+    sessionId,
+  );
+  return { res, text: await res.text() };
+}
+
 export async function probeTransport(
   transport: HostTransport,
   deps: AuthDeps,
@@ -851,32 +905,19 @@ export async function dispatchHostAction(
   try {
     if (transport.kind === "desktop_commander" && transport.url) {
       const headers = await buildTransportAuthHeaders(deps, transport, {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
         "user-agent": "fleet-hosted",
       });
-      const res = await fetchFn(transport.url, {
-        method: "POST",
+      const { res, text } = await commanderToolsCall(
+        fetchFn,
+        transport.url,
         headers,
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: {
-            name: String(input.payload.tool ?? "start_process"),
-            arguments: input.payload.arguments ?? input.payload,
-          },
-        }),
-        signal: AbortSignal.timeout(30_000),
-      });
-      const text = await res.text();
-      ok = res.ok;
-      if (!ok) errorCode = `transport_http_${res.status}`;
-      try {
-        result = JSON.parse(text);
-      } catch {
-        result = { raw: text.slice(0, 4096) };
-      }
+        String(input.payload.tool ?? "start_process"),
+        input.payload.arguments ?? input.payload,
+      );
+      const inspected = inspectDesktopCommanderRpcResponse(res, text);
+      ok = inspected.ok;
+      if (!ok) errorCode = inspected.errorCode?.replace(/^relay_/, "transport_") ?? `transport_http_${res.status}`;
+      result = inspected.ok ? inspected.result : { detail: inspected.detail, response: inspected.result };
     } else if (transport.kind === "cloudflare_tunnel" && transport.url) {
       // laptop-agent API (#36394): POST /exec {cmds,timeout_s}. There is
       // no /v1/exec, /v1/dispatch or /v1/configure on the daemon.
@@ -994,8 +1035,6 @@ export async function dispatchHostAction(
           } else {
             // desktop_commander relay: base64-encode JSON payload cleanly (zero raw payload shell interpolation).
             const headers = await buildTransportAuthHeaders(deps, hop.relayTransport, {
-              "content-type": "application/json",
-              accept: "application/json, text/event-stream",
               "user-agent": "fleet-hosted",
             });
             let command: string;
@@ -1024,21 +1063,14 @@ export async function dispatchHostAction(
               const commandB64 = utf8ToBase64(cwdPrefix + shellText);
               command = `printf '%s' '${commandB64}' | base64 -d | ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -p ${target.sshPort} ${target.sshUser}@${target.sshHost} bash -s`;
             }
-            const res = await fetchFn(hop.relayTransport.url, {
-              method: "POST",
+            const { res, text } = await commanderToolsCall(
+              fetchFn,
+              hop.relayTransport.url,
               headers,
-              body: JSON.stringify({
-                jsonrpc: "2.0",
-                id: 1,
-                method: "tools/call",
-                params: {
-                  name: "start_process",
-                  arguments: { command, timeout_ms: 30000 },
-                },
-              }),
-              signal: AbortSignal.timeout(35_000),
-            });
-            const text = await res.text();
+              "start_process",
+              { command, timeout_ms: 30000 },
+              35_000,
+            );
             const inspected = inspectDesktopCommanderRpcResponse(res, text);
             ok = inspected.ok;
             errorCode = inspected.errorCode;
