@@ -724,6 +724,8 @@ jobs:
           path: ${{ runner.temp }}/matrix
           pattern: roc-preflight-part-*
           merge-multiple: true
+      - name: Check catalog probe argument handling
+        run: node --test pkgs/id-explorer/platforms/scripts/roc-catalog-preflight.test.mjs
       - name: Require complete and disjoint coverage on this revision
         run: node pkgs/id-explorer/platforms/scripts/roc-catalog-preflight.mjs --combine "$RUNNER_TEMP/matrix" "$RUNNER_TEMP/roc-machines.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
