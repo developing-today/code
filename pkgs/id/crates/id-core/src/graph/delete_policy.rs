@@ -6,8 +6,10 @@
 
 use std::collections::BTreeSet;
 
+#[cfg(test)]
 use p2panda_core::SigningKey;
 
+#[cfg(test)]
 use super::deletion::{DeletionError, DeletionStateMachine, TransitionOutcome};
 
 /// Authority that signed the clear marker a server policy evaluates.
