@@ -75,7 +75,7 @@ right. Undoing a hint or a mistake does not refund either.
 `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and
 `permissions = []` (`app.toml:22-23`). [`game/Game.roc`](game/Game.roc) `game/Game.roc:914-915` returns `wants = |_model| "{}"` under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
 
-`snapshot` emits JSON `{"version":1,"seed":...,"level":...,"givens":[...],"history":[...],"cells":[...],"mistakes":...,"hints":...,"won":...}` (hint moves replay from `history` as `hint <row> <col> <digit>`; `hints` is optional on restore, so snapshots written before hints existed still restore; the ephemeral notice line is not stored)
+`snapshot` (`game/Game.roc:1029-1030`) wraps `snapshot_body` (`L965-976`, JSON `{"version":1,"seed":...,"level":...,"givens":[...],"history":[...],"cells":[...],"mistakes":...,"hints":...,"won":...}`) with `HistorySave.with_note(..., "notice", model.notice)` so the current notice line is persisted alongside the body, and `restore` (`L1032-1033`) preserves it via `HistorySave.keep_note(...)` (hint moves replay from `history` as `hint <row> <col> <digit>`; `hints` is optional on restore, so snapshots written before hints existed still restore)
 (with `givens` and `cells` as 9-row strings of digits and `.`). `restore`
 rebuilds the seed's solution and cages, checks that the saved givens are digits
 of it and number between the level's clue target and twelve more (so a
@@ -88,13 +88,13 @@ unchanged, so legacy snapshots restore byte-identically — including
 legacy histories over the new hint cap or mistake limit, which replay and
 land hint-exhausted or lost rather than being destroyed.
 
-`records` emits JSON with `app_id`, `seed`, `level`, `givens`, `cage_of`,
-`cage_sums`, `cells`, `notes`, `selected`, `conflicts`, `mistakes`,
-`mistake_limit`, `hints`, `hints_left`, `score`, `moves`, `won`, `lost`,
-`grade`, `notice`, and `app_result` (`app_id: "killer-sudoku"`,
-`result_kind: "completion"`, `players: ["player"]`,
-`outcome: "won" | "lost" | "in_progress"`, `summary`). The solution is
-never included.
+`records : Model -> Str` ([`game/Game.roc`](game/Game.roc) `L922-957`) emits 21 top-level JSON keys (the solution is never included):
+
+| Group               | Exact JSON Keys & Types (`game/Game.roc:922-957`)                                                                                                                                                                                                    |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Deal & board state  | `app_id` (`"killer-sudoku"`), `seed` (number), `level` (string), `givens` (string[9]), `cage_of` (number[]), `cage_sums` (number[]), `cells` (string[9]), `notes` (string[]), `selected` (number), `conflicts` (number[])                            |
+| Progress & scoring  | `mistakes` (number), `mistake_limit` (number), `hints` (number), `hints_left` (number), `score` (number), `moves` (number), `won` (boolean), `lost` (boolean), `grade` (string), `notice` (string)                                                   |
+| `app_result` object | `app_id` (`"killer-sudoku"`), `result_kind` (`"completion"`), `players` (`["player"]`), `outcome` (`"won"`, `"lost"`, or `"in_progress"`), `summary` (`"<level> grade <grade> in <moves> moves, <mistakes> mistakes, <hints> hints, score <score>"`) |
 
 ## Build and test
 
@@ -128,3 +128,15 @@ tests); the three entrypoints (`program/main.roc`, `web/main.roc`, and
 - [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`).
 - [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — nightly Roc game app build and contract checks (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`).
 - [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
+
+## Manifest (`app.toml`) Audit
+
+Audited line-by-line on `2027-01-01T13:15:26Z` / `2027-01-01T07:15:26-06:00` (base `3f95dfa787f61912937943e3be3254c0829a618b`, model `Gemini` generic runtime name, seed `Gemini|2027-01-01T13:15:26Z`):
+
+| Manifest section             | Declared value (`app.toml`)                                                                                                                               | Verified source alignment                                                                                                                                                                           |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app]`                      | `id = "killer-sudoku"`, `name = "Killer Sudoku"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`                         | Matches `records` `"app_id": "killer-sudoku"` (`game/Game.roc:922-925`) and directory `pkgs/id/apps/killer-sudoku/`.                                                                                |
+| `[program]`                  | `kind = "roc-world"`, `source = "program/"`                                                                                                               | `program/main.roc:8` binds `Game.program` (`game/Game.roc:77-87`); `program/build.sh` builds `killer-sudoku.wasm`.                                                                                  |
+| `[interfaces.web]`           | `mode = "adapter"`, `route = "/killer-sudoku"`                                                                                                            | `web/main.roc:8` binds `Game.program` with `wasm_bundle = "web/killer-sudoku-web.wasm"`; `web/build.sh` checks `wasm_size_budget`.                                                                  |
+| `[platforms]` (targets)      | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; `default_surface = "text"`; `line_mode = true` | `stdio/main.roc:16` binds `Game.stdio_program` (`game/Game.roc:88-93`); `stdio/build.sh` builds `killer-sudoku-stdio`. `game/Game.roc` has 1,557 lines and 37 inline `expect` checks (`L224-1538`). |
+| `[platforms]` (capabilities) | `purity = "pure"`, `permissions = []`                                                                                                                     | `wants =                                                                                                                                                                                            | _model | "{}"` (`game/Game.roc:914-915`) matches zero runtime capability requests; `snapshot` (`L1029-1030`) and `restore` (`L1032-1033`) wrap `HistorySave`. |

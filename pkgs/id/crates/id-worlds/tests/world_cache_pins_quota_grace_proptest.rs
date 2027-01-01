@@ -76,8 +76,23 @@ proptest! {
         // Earlier hit timestamp must not rewind last_hit.
         ledger.note_hit("k", now.saturating_sub(1));
 
+        // A renewal must still be valid when submitted. A stale request
+        // leaves the retained term, hit time, and quota charge untouched.
+        let renewal_time = now.saturating_add(5);
         let term2 = now.saturating_add(t2_off);
-        prop_assert!(ledger.pin("alice", "k", b2, term2, now.saturating_add(5)).is_ok());
+        let result = ledger.pin("alice", "k", b2, term2, renewal_time);
+        if term2 < renewal_time {
+            prop_assert_eq!(result, Err(PinRefusal::TermInPast));
+            prop_assert_eq!(ledger.usage("alice"), b1);
+            prop_assert_eq!(
+                ledger.pin_of("k").map(|pin| (pin.pinner.as_str(), pin.bytes, pin.until, pin.last_hit)),
+                Some(("alice", b1, term1, hit_time))
+            );
+            // Equality is a valid term, including after a rejected attempt.
+            prop_assert_eq!(ledger.pin("alice", "k", b2, renewal_time, renewal_time), Ok(()));
+        } else {
+            prop_assert_eq!(result, Ok(()));
+        }
         prop_assert_eq!(ledger.usage("alice"), b2);
 
         if let Some(pin) = ledger.pin_of("k") {

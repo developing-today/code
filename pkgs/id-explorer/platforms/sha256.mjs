@@ -1,6 +1,19 @@
-// Pure-JS synchronous SHA-256 (FIPS 180-4).
-// Portable across Node, browsers, Web Workers, and Cloudflare Workers
-// with zero external dependencies.
+// Synchronous SHA-256 (FIPS 180-4), with a portable implementation for
+// browsers, workers and hosts without a built-in synchronous digest.
+//
+// Large save images are several MiB. Use the host's one-shot SHA-256 when
+// available, without a static module dependency in browser bundles.
+const hostHash = (() => {
+  try {
+    const host = globalThis.process;
+    if (host?.release?.name !== "node" || typeof host.getBuiltinModule !== "function") return null;
+    const crypto = host.getBuiltinModule("node:crypto");
+    return typeof crypto?.hash === "function" ? crypto.hash : null;
+  } catch {
+    // A compatibility runtime may expose the loader but deny this module.
+    return null;
+  }
+})();
 
 const K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -30,6 +43,10 @@ export function sha256Hex(input) {
     bytes = new Uint8Array(input);
   } else {
     throw new TypeError("sha256Hex expects Uint8Array, ArrayBuffer, or string");
+  }
+
+  if (hostHash && bytes.byteLength >= 1024 * 1024) {
+    return hostHash("sha256", bytes, "hex");
   }
 
   const len = bytes.length;

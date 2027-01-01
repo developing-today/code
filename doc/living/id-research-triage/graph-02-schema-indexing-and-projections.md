@@ -79,3 +79,7 @@
 - **Problem statement**: `#6377`/`#6381` need an explicit decision on compile-time `web/dist` embedding vs runtime loading before wiring Atlas-derived file-tag views.
 - **Acceptance criteria**:
   1. Record the embedding ADR and wire `#6381` file-tag views accordingly.
+
+## 3. Fleet Schedule Registry Cross-Reference
+
+Cloudflare Worker cron triggers and scheduled CI workflows for `developing-today/code` are inventoried in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 7 — Cloudflare Worker cron triggers, L937–L969, `17` entries; Surface 4 — GitHub Actions schedules, L732–L844). At snapshot `a3293598e282ba9dd13809d6f7d022fb8618bfd9` (`2027-01-01T16:10:59Z`), Surface 4 matched `98/98` scheduled workflows across `193` workflow files in `.github/workflows/` with zero missing entries. No graph, schema-lens, or Worker cron files were modified by this doc-only cross-reference.

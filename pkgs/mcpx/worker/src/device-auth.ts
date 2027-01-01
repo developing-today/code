@@ -16,7 +16,6 @@
 import {
   ACCESS_TOKEN_TTL_S,
   CONSENT_SECURITY_HEADERS,
-  ISSUER,
   MAX_ACCESS_TOKEN_TTL_S,
   MIN_ACCESS_TOKEN_TTL_S,
   REVOCATION_TTL_S,
@@ -50,6 +49,7 @@ import {
   type HostEnrollmentMetadata,
   type OAuthEnv,
 } from "./oauth";
+import { issuerForHost } from "./hosts";
 
 export const DEVICE_CODE_TTL_S = 600;
 export const DEVICE_PICKUP_TTL_S = 300;
@@ -225,7 +225,7 @@ export async function deviceAuthorizationEndpoint(request: Request, env: OAuthEn
   // mcpx URI as primary for legacy RFC 8628 clients.
   const pmVerificationUri = "https://pm.security.cab/settings/enroll";
   const pmVerificationUriComplete = `${pmVerificationUri}?user_code=${encodeURIComponent(userCode)}`;
-  const mcpxVerificationUri = `${ISSUER}/authorize/device`;
+  const mcpxVerificationUri = `${issuerForHost(new URL(request.url).hostname)}/authorize/device`;
   const mcpxVerificationUriComplete = `${mcpxVerificationUri}?user_code=${encodeURIComponent(userCode)}`;
   const usePmPrimary = hostMeta.enrollment_kind === "host" || body.prefer_pm_uri === true;
   return json(
@@ -258,9 +258,9 @@ export async function deviceAuthorizeGet(request: Request, env: OAuthEnv): Promi
 
   if (!normalized) {
     const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>mcpx — device approval</title></head>
+<html lang="en"><head><meta charset="utf-8"><title>Developing MCP — device approval</title></head>
 <body style="font-family: system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1rem;">
-<h1>mcpx — device approval</h1>
+<h1>Developing MCP — device approval</h1>
 <p>Enter the enrollment code displayed by the enrolling seat.</p>
 <form method="GET" action="/authorize/device">
 <label for="user_code"><strong>User code</strong></label><br>
@@ -305,9 +305,9 @@ export async function deviceAuthorizeGet(request: Request, env: OAuthEnv): Promi
   const disallowExtraSelFalse = record.disallow_extra_capabilities === false ? " selected" : "";
 
   const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>mcpx — approve device</title></head>
+<html lang="en"><head><meta charset="utf-8"><title>Developing MCP — approve device</title></head>
 <body style="font-family: system-ui, sans-serif; max-width: 38rem; margin: 3rem auto; padding: 0 1rem;">
-<h1>mcpx — hosted approval</h1>
+<h1>Developing MCP — hosted approval</h1>
 <p>Approve enrollment code <code>${escapeHtml(record.user_code)}</code> for seat
 <strong>${escapeHtml(record.seat)}</strong> (client <code>${escapeHtml(record.client_id)}</code>)?</p>
 <dl style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 1rem;">
@@ -674,9 +674,9 @@ export async function deviceAuthorizePost(request: Request, env: OAuthEnv): Prom
   await env.OAUTH_KV.put(deviceKey, JSON.stringify(record), { expirationTtl: REVOCATION_TTL_S });
 
   const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>mcpx — approved</title></head>
+<html lang="en"><head><meta charset="utf-8"><title>Developing MCP — approved</title></head>
 <body style="font-family: system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1rem;">
-<h1>mcpx</h1>
+<h1>Developing MCP</h1>
 <p>Approved enrollment <code>${escapeHtml(record.user_code)}</code> for seat
 <strong>${escapeHtml(record.seat)}</strong> (agent <code>${escapeHtml(minted.agent_id)}</code>).</p>
 <p>The enrolling seat can now pick up its credentials once within ${escapeHtml(formatTtl(DEVICE_PICKUP_TTL_S))}.</p>
@@ -777,7 +777,9 @@ export interface ApproveDeviceCodeInput {
 export async function approveDeviceCodeRecord(
   input: ApproveDeviceCodeInput,
   env: OAuthEnv,
-): Promise<{ ok: true; user_code: string; agent_id: string; status: "approved" } | { ok: false; status: number; error: string }> {
+): Promise<
+  { ok: true; user_code: string; agent_id: string; status: "approved" } | { ok: false; status: number; error: string }
+> {
   const normalized = normalizeUserCode(input.user_code);
   if (!normalized) return { ok: false, status: 400, error: "invalid_user_code" };
   const deviceHash = await env.OAUTH_KV.get(`dev_user:${normalized}`);

@@ -6,16 +6,16 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `gravity-flip` |
-| **Title** | Gravity Flip |
-| **Status** | `implemented` |
-| **Type** | `game` |
+| Field                  | Value                                                                                                     |
+| ---------------------- | --------------------------------------------------------------------------------------------------------- |
+| **Slug**               | `gravity-flip`                                                                                            |
+| **Title**              | Gravity Flip                                                                                              |
+| **Status**             | `implemented`                                                                                             |
+| **Type**               | `game`                                                                                                    |
 | **Genre / Tags / Era** | Precision platformer / polarity-flip; gravity, conveyors, moving platforms, replay-overlay; modern-arcade |
-| **Catalog Issue(s)** | #28437, #28450 |
-| **Code Location** | `pkgs/id/apps/gravity-flip/` |
-| **Last Verified** | `2026-12-31` |
+| **Catalog Issue(s)**   | #28437, #28450                                                                                            |
+| **Code Location**      | `pkgs/id/apps/gravity-flip/`                                                                              |
+| **Last Verified**      | `2026-12-31`                                                                                              |
 
 ## Core Concept
 
@@ -41,14 +41,14 @@ Navigate 8 linked single-screen rooms (`24 x 10` integer grid each) without a ju
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Rooms | `8` linked rooms (`24 x 10` grid each) |
-| Collectible Trinkets | `8` (`1` per room, `+250` pts each) |
-| Room Clear Bonus | `+100` pts per room |
-| Victory Bonus | `+500` + tick/death efficiency bonus |
-| Command Tape Cap | `4096` canonical commands |
-| Purity / Perms | `pure` (`[]`) |
+| Field                | Value / Target                         |
+| -------------------- | -------------------------------------- |
+| Rooms                | `8` linked rooms (`24 x 10` grid each) |
+| Collectible Trinkets | `8` (`1` per room, `+250` pts each)    |
+| Room Clear Bonus     | `+100` pts per room                    |
+| Victory Bonus        | `+500` + tick/death efficiency bonus   |
+| Command Tape Cap     | `4096` canonical commands              |
+| Purity / Perms       | `pure` (`[]`)                          |
 
 ## Code, Tests & Assets Links
 

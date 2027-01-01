@@ -964,12 +964,13 @@ export function createSystemRegistry(descriptors = [], options = {}) {
   });
 }
 
+// All three profiles link to the CC0 cartridge archive, independent of the host license.
 const CHIP8_ARCHIVE_LICENSE = deepFreeze({
-  spdx: "MIT",
-  upstreamUrl: "https://github.com/JohnEarnest/Octo/tree/76f816c8e36891478e1caf5209d85a95d16a38dc",
-  revision: "76f816c8e36891478e1caf5209d85a95d16a38dc",
-  vendorUrl: "https://github.com/developing-today-vendored/xochip-octo-examples/tree/76f816c8e36891478e1caf5209d85a95d16a38dc",
-  licenseUrl: "https://github.com/JohnEarnest/Octo/blob/76f816c8e36891478e1caf5209d85a95d16a38dc/LICENSE.txt",
+  spdx: "CC0-1.0",
+  upstreamUrl: "https://github.com/JohnEarnest/chip8Archive/tree/761e3ffc63f43e6a849e80714122feff2afca208",
+  revision: "761e3ffc63f43e6a849e80714122feff2afca208",
+  vendorUrl: "https://github.com/developing-today-vendored/chip8Archive/tree/761e3ffc63f43e6a849e80714122feff2afca208",
+  licenseUrl: "https://github.com/JohnEarnest/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/Readme.md",
   noticesPath: "pkgs/id-explorer/platforms/notices/chip8-archive.json",
 });
 
@@ -1035,14 +1036,14 @@ export const BUILTIN_SYSTEMS = Object.freeze([
     compatibility: {
       upstreamName: "CHIP-8",
       tier: "cartridge-runtime",
-      guestFormat: "CHIP-8 bytecode ROM (.ch8)",
+      guestFormat: "CHIP-8 bytecode ROM (.ch8, .c8)",
       scope:
         "Pure Roc CHIP-8 bytecode VM (64x32 1bpp, 4 KiB RAM, 3584 B ROM cap). Runs CHIP-8 bytecode only; not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/chip8.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/chip8.mjs",
     status: "active",
-    extensions: [".ch8"],
+    extensions: [".ch8", ".c8"],
     limits: {
       maxRomBytes: 3584,
       maxMemoryBytes: 4096,
@@ -1157,7 +1158,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "TIC-80 binary cartridge (.tic, Lua script chunks only)",
       scope:
-        "Clean-room sandboxed Lua-subset AST interpreter (240x136 4bpp, 96 KiB RAM, event-driven WebAudio tone synthesis). Rejects CODE_ZIP chunk 16 and non-Lua script languages (JS/Wren/WASM/Fennel/Janet/Python). Not an ID/Roc app platform.",
+        "Clean-room sandboxed Lua-subset AST interpreter (240x136 4bpp, 96 KiB RAM, event-driven WebAudio tone synthesis). Accepts one bank-zero CODE_ZIP Lua chunk up to 65535 expanded bytes. Rejects mixed code containers and non-Lua languages. Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/tic80.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/tic80.mjs",
@@ -1335,14 +1336,14 @@ export const BUILTIN_SYSTEMS = Object.freeze([
     compatibility: {
       upstreamName: "PICO-8",
       tier: "clean-room-subset",
-      guestFormat: "PICO-8 text cartridge (.p8)",
+      guestFormat: "PICO-8 text or RGBA cartridge (.p8 and .p8.png)",
       scope:
-        "Clean-room sandboxed PICO-8 Lua-subset interpreter for .p8 text carts (128x128 16-color, 32 KiB RAM, event-driven WebAudio tone synthesis). Fails closed on .p8.png and #include; no official PICO-8 binary or BBS access. Not an ID/Roc app platform.",
+        "Clean-room sandboxed PICO-8 Lua-subset interpreter for .p8 text and noninterlaced RGBA8 .p8.png carts with plain ASCII Lua (128x128 16-color, 32 KiB RAM, event-driven WebAudio tone synthesis). Rejects compressed Lua, embedded PNG audio and #include. No official PICO-8 binary or BBS access. Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/pico8.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/pico8.mjs",
     status: "active",
-    extensions: [".p8"],
+    extensions: [".p8", ".png"],
     limits: {
       maxRomBytes: 262144,
       maxMemoryBytes: 32768,
@@ -1702,7 +1703,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "iNES 1.0 / NES 2.0 homebrew ROM (.nes)",
       scope:
-        "Clean-room Zig WASM 2A03/2C02 homebrew subset (256x240 RGBA8888, mappers 0/2/3 only, no trainer, 2A03 5-channel APU 44.1 kHz stereo PCM). Runs supported NES homebrew ROMs only; not an ID/Roc app platform.",
+        "Clean-room Zig WASM 2A03/2C02 core (256x240 RGBA8888, mappers 0/1/2/3/4/7/11/66 incl. MMC1, MMC3 + scanline IRQ, AxROM, Color Dreams, GxROM; no trainer; 2A03 5-channel APU 44.1 kHz stereo PCM). Runs supported NES homebrew ROMs only; not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/nes.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/nes.mjs",
@@ -1837,7 +1838,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "Game Boy Advance homebrew ROM (.gba)",
       scope:
-        "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE homebrew subset (240x160 BGR555, video modes 0/3/4, HLE boot/SWI with zero Nintendo BIOS bytes, 4-channel PSG + DirectSound A/B FIFO 44.1 kHz stereo PCM). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE core (240x160 BGR555, video modes 0/1/2/3/4/5, affine BG2/BG3 & affine/double-size OBJ, HLE boot/SWI with zero Nintendo BIOS bytes, 4-channel PSG + DirectSound A/B FIFO 44.1 kHz stereo PCM). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/gba.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/gba.mjs",

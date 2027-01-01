@@ -1,3 +1,14 @@
+//! ABI.md boundary audit (Run 250, `2027-01-01T15:22:36Z` / `2027-01-01T09:22:36-0600`).
+//!
+//! This Rust property-based test exercises `http_fetch_url`, `http_request`, and
+//! `ws_connect` validators purely on the native host side and does not export or
+//! call any Wasm32 guest symbols (`plaza_*` in `pkgs/id/examples/roc-world/ABI.md`
+//! or `web_*` in `pkgs/id/examples/roc-web-wasm/ABI.md`), nor the 3-callback native
+//! stdio ABI (`roc_init`, `roc_update`, `roc_view` in
+//! `pkgs/id/examples/roc-stdio/platform.roc`).
+//!
+//! Audit result: no ABI signature, layout, ownership, or error-code drift found.
+
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 //! Cross-module property-based invariants for `http_fetch_url`,

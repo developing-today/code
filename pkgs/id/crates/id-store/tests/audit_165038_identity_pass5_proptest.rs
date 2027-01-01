@@ -42,8 +42,8 @@ fn build_chain(key: &SigningKey, kinds: &[&str]) -> Result<Vec<Event>, TestCaseE
     let mut events = Vec::with_capacity(kinds.len());
     let mut backlink: Option<Hash> = None;
     for (idx, kind) in kinds.iter().enumerate() {
-        let seq = u32::try_from(idx)
-            .map_err(|_| TestCaseError::fail("chain length exceeds u32"))?;
+        let seq =
+            u32::try_from(idx).map_err(|_| TestCaseError::fail("chain length exceeds u32"))?;
         let ev = sign(key, seq, backlink, None, make_ext(kind))
             .map_err(|err| TestCaseError::fail(format!("sign failed: {err:?}")))?;
         backlink = Some(ev.id);

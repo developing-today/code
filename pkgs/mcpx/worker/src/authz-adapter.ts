@@ -67,18 +67,11 @@ function splitScopes(raw: string | undefined | null): string[] {
  * Normalize an OAuth / bootstrap / hosted-approval / admin-programmatic / gha-oidc
  * `TokenRecord` into the canonical `AuthPrincipal`.
  */
-export function principalFromTokenRecord(
-  token: TokenRecord,
-  options: TokenPrincipalOptions = {},
-): AuthPrincipal {
+export function principalFromTokenRecord(token: TokenRecord, options: TokenPrincipalOptions = {}): AuthPrincipal {
   const scopes = splitScopes(token.scope);
   const authMethod: AuthMethod = options.authMethod ?? token.enrollment_method ?? "oauth-code";
   const expiresAt =
-    typeof token.expires_at === "number"
-      ? token.expires_at
-      : typeof token.exp === "number"
-        ? token.exp
-        : undefined;
+    typeof token.expires_at === "number" ? token.expires_at : typeof token.exp === "number" ? token.exp : undefined;
   return createAuthPrincipal({
     principalId: token.agent_id || token.client_id || "unknown",
     authMethod,
@@ -121,8 +114,7 @@ export function principalFromManagedGrant(
   grant: ManagedGrantLike,
   options: { capabilitiesMode?: "explicit" | "scope-implies-tools" } = {},
 ): AuthPrincipal {
-  const clientId =
-    typeof grant.clientId === "string" && grant.clientId.trim() ? grant.clientId.trim() : "pm-managed";
+  const clientId = typeof grant.clientId === "string" && grant.clientId.trim() ? grant.clientId.trim() : "pm-managed";
   const scopes = new Set<string>();
   if (Array.isArray(grant.scopes) && grant.scopes.length > 0) {
     for (const s of grant.scopes) {

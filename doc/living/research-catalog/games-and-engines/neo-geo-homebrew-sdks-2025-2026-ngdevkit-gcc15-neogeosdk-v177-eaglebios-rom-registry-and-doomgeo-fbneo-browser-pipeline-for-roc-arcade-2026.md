@@ -67,3 +67,11 @@ Released across May–November 2026 under the **MIT License** ([eaglesoftware777
 - [SGDK 2.11, XGM2, `rescomp` & 240p Test Suite MDFourier Calibration Contracts for ROC Arcade](./sgdk-211-xgm2-rescomp-and-240p-test-suite-mdfourier-calibration-contracts-for-roc-arcade-2026.md)
 - [GBDK-2020 4.4, SDCC, RGBDS & GB Studio Homebrew Toolchains](./gbdk-2020-44-sdcc-rgbds-and-gb-studio-homebrew-toolchains-2026.md)
 - [MSX / MSX2 V9938, openMSX 21–22 & MSXgl 1.5: Standardized Slot ABI, VDP Blitter & Deterministic Replay for ROC Arcade](./msx-msx2-v9938-openmsx-21-to-22-and-msxgl-15-standardized-slot-abi-vdp-blitter-and-deterministic-replay-for-roc-arcade-2026.md)
+
+## Living Roc Host ABI Cross-Reference
+
+Retro arcade browser pipelines and ROC Arcade cartridges under `pkgs/id/` run over host platforms implementing the living Roc host ABI contracts audited at `c5f1aca4764c`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../../../pkgs/id/examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view` on `x64musl` and `arm64musl`).

@@ -105,3 +105,11 @@ Primary simulator timing measurements from `jtcores/modules/jtframe/doc/sim.md` 
 - **Roc (`pkgs/id/apps/*/core/App.roc`)**: Because pure Roc `App.roc` game cores are inherently `JTFRAME_ROMLESS` (clean-room logic with zero external ROM blobs), golden scene tests can replay frame-indexed input scripts directly against `step(model, input)` and assert exact state/frame digests in milliseconds.
 - **`id` & Super**: Content-addressed cartridge bundles in `id` can ship declarative manifest + clean-room assets only, while Super's host shell can support deterministic replay/checkpoint dumps (`dump` equivalent) for bug reports and spectator verification.
 - **Launchpad (Android) & Fleet**: Launchpad can verify downloaded cartridge manifests against source-derived catalog indexes before mounting, and Fleet CI workers can run headless golden-scene regressions in parallel (analogous to `jtsim` + `run_regression.sh --check`) with manual golden-frame promotion gates.
+
+## Living Roc Host ABI Cross-Reference
+
+Scene-regression harnesses and ROM-free Roc Arcade starter builds under `pkgs/id/` run over host platforms implementing the living Roc host ABI contracts audited at `c5f1aca4764c`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../../../pkgs/id/examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view` on `x64musl` and `arm64musl`).

@@ -75,14 +75,14 @@ bash apps/rummy-500/stdio/build.sh
 
 Line-by-line parity check against `pkgs/id/apps/rummy-500/app.toml`, `core/App.roc` (1,370 lines, 26 inline `expect` checks at `L1114-1350`), and platform build scripts (`base_sha` `08636e07f4e2734429942eaf64f550aeecf36b23`, 0 code-level drift):
 
-| Manifest field (`app.toml`) | Declared value | Verified source / artifact |
-| --- | --- | --- |
-| `[app] id` | `"rummy-500"` | `core/App.roc:899,916` (`app_id = "rummy-500"` in `records`) |
-| `[app] name` / `version` | `"Rummy 500"` / `"0.1.0"` | `README.md` title & manifest metadata |
-| `[app] primary_genre` / `genres` | `"card"` / `["card", "tabletop"]` | Two-seat Rummy 500 card game |
-| `[program] kind` / `source` | `"roc-world"` / `"program/"` | `program/main.roc` (`App.program`, `core/App.roc:81`) & `program/build.sh` (`rummy-500.wasm`) |
-| `[interfaces.web] mode` / `route` | `"adapter"` / `"/rummy-500"` | `web/main.roc` (`App.program`) & `web/build.sh` |
-| `[platforms] supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `program/main.roc`, `web/main.roc`, `stdio/main.roc` (`App.stdio_program`) |
-| `[platforms] default_surface` / `line_mode` | `"semantic"` / `true` | `core/App.roc:864-865` (`layout`) & `stdio/build.sh` (`rummy-500-stdio`) |
-| `[platforms] wasm_bundle` | `"web/rummy-500-web.wasm"` | `web/build.sh` emits `rummy-500-web.wasm` |
-| `[platforms] purity` / `permissions` | `"pure"` / `[]` | `core/App.roc:141-142` (`wants = \|_model\| "{}"`) |
+| Manifest field (`app.toml`)                 | Declared value                                                                                            | Verified source / artifact                                                                    |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `[app] id`                                  | `"rummy-500"`                                                                                             | `core/App.roc:899,916` (`app_id = "rummy-500"` in `records`)                                  |
+| `[app] name` / `version`                    | `"Rummy 500"` / `"0.1.0"`                                                                                 | `README.md` title & manifest metadata                                                         |
+| `[app] primary_genre` / `genres`            | `"card"` / `["card", "tabletop"]`                                                                         | Two-seat Rummy 500 card game                                                                  |
+| `[program] kind` / `source`                 | `"roc-world"` / `"program/"`                                                                              | `program/main.roc` (`App.program`, `core/App.roc:81`) & `program/build.sh` (`rummy-500.wasm`) |
+| `[interfaces.web] mode` / `route`           | `"adapter"` / `"/rummy-500"`                                                                              | `web/main.roc` (`App.program`) & `web/build.sh`                                               |
+| `[platforms] supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `program/main.roc`, `web/main.roc`, `stdio/main.roc` (`App.stdio_program`)                    |
+| `[platforms] default_surface` / `line_mode` | `"semantic"` / `true`                                                                                     | `core/App.roc:864-865` (`layout`) & `stdio/build.sh` (`rummy-500-stdio`)                      |
+| `[platforms] wasm_bundle`                   | `"web/rummy-500-web.wasm"`                                                                                | `web/build.sh` emits `rummy-500-web.wasm`                                                     |
+| `[platforms] purity` / `permissions`        | `"pure"` / `[]`                                                                                           | `core/App.roc:141-142` (`wants = \|_model\| "{}"`)                                            |

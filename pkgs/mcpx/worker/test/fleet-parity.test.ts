@@ -8,20 +8,25 @@ import {
   isForbiddenFleetTool,
 } from "../src/fleet-mcp.js";
 import { PM_TOOL_REQUIRED_SCOPES } from "../src/pm-mcp.js";
+import { CONSENT_CATALOG } from "../src/consent.js";
+import { FLEET_TOOL_DESCRIPTIONS } from "../src/fleet-tool-descriptions.js";
+import { MCP_SERVER_INSTRUCTIONS, handleFleetInitialize } from "../src/fleet-mcp.js";
 import { ALL_CANONICAL_SCOPES, UPSTREAM_REGISTRY } from "../src/upstream-registry.js";
 
 // Parse cross-package sources with readFileSync instead of importing .ts files
 // so mcpx/worker's tsc project never pulls fleet/hosted-worker or pm-service into
 // its compilation graph.
 function parseHostedFleetTools(): Array<{ name: string; scope: string; requiresRepo: boolean }> {
-  const src = readFileSync(fileURLToPath(new URL("../../../fleet/hosted-worker/src/mcp-tools.ts", import.meta.url).href), "utf8");
+  const src = readFileSync(
+    fileURLToPath(new URL("../../../fleet/hosted-worker/src/mcp-tools.ts", import.meta.url).href),
+    "utf8",
+  );
   const start = src.indexOf("export const FLEET_TOOLS: readonly FleetToolDef[] = [");
   if (start < 0) throw new Error("FLEET_TOOLS export not found in fleet-hosted mcp-tools.ts");
   const end = src.indexOf("\n];", start);
   const block = src.slice(start, end);
   const tools: Array<{ name: string; scope: string; requiresRepo: boolean }> = [];
-  const entryRe =
-    /name:\s*"(fleet\.[^"]+)"[\s\S]*?scope:\s*"([^"]+)"[\s\S]*?requiresRepo:\s*(true|false)/g;
+  const entryRe = /name:\s*"(fleet\.[^"]+)"[\s\S]*?scope:\s*"([^"]+)"[\s\S]*?requiresRepo:\s*(true|false)/g;
   for (const m of block.matchAll(entryRe)) {
     tools.push({ name: m[1], scope: m[2], requiresRepo: m[3] === "true" });
   }
@@ -29,7 +34,10 @@ function parseHostedFleetTools(): Array<{ name: string; scope: string; requiresR
 }
 
 function parsePmReadApiRouteNames(): string[] {
-  const src = readFileSync(fileURLToPath(new URL("../../../../pm-stack/pm-service/src/pm-mcp-rpc.ts", import.meta.url).href), "utf8");
+  const src = readFileSync(
+    fileURLToPath(new URL("../../../../pm-stack/pm-service/src/pm-mcp-rpc.ts", import.meta.url).href),
+    "utf8",
+  );
   const start = src.indexOf("export const PM_READ_API_ROUTES");
   if (start < 0) throw new Error("PM_READ_API_ROUTES not found in pm-mcp-rpc.ts");
   const end = src.indexOf("\n};", start);
@@ -164,5 +172,43 @@ describe("mcpx/worker cross-repo API <-> MCP parity", () => {
       if (!catalogNames.has(name)) missingInCatalog.push(name);
     }
     expect(missingInCatalog).toEqual([]);
+  });
+
+  it("every consent-catalog tool has a short description, and fleet descriptions mirror fleet-hosted [oracle: mcp-tools.ts + extended-mcp-tools.ts]", () => {
+    // A tick box with no description is not informed consent; a
+    // description too long to scan is not short. 261 tools, all shown.
+    expect(CONSENT_CATALOG.length).toBe(261);
+    for (const tool of CONSENT_CATALOG) {
+      expect(tool.description.trim().length, tool.name).toBeGreaterThan(10);
+      expect(tool.description.length, tool.name).toBeLessThanOrEqual(300);
+    }
+    const parseDescriptions = (rel: string): Map<string, string> => {
+      const src = readFileSync(fileURLToPath(new URL(rel, import.meta.url).href), "utf8");
+      const out = new Map<string, string>();
+      const re =
+        /name:\s*"([\w.:-]+)",\s*\n\s*description:\s*(?:"((?:[^"\\]|\\.)*)"|`([^`]*)`|\n\s*"((?:[^"\\]|\\.)*)")/g;
+      for (const m of src.matchAll(re)) {
+        const desc = (m[2] ?? m[3] ?? m[4] ?? "").trim().replace(/\$\{[^}]+\}/g, "…");
+        if (!out.has(m[1])) out.set(m[1], desc);
+      }
+      return out;
+    };
+    const hosted = new Map([
+      ...parseDescriptions("../../../fleet/hosted-worker/src/mcp-tools.ts"),
+      ...parseDescriptions("../../../fleet/hosted-worker/src/extended-mcp-tools.ts"),
+    ]);
+    expect(Object.keys(FLEET_TOOL_DESCRIPTIONS).sort()).toEqual([...hosted.keys()].sort());
+    const drift = [...hosted.entries()]
+      .filter(([name, desc]) => FLEET_TOOL_DESCRIPTIONS[name] !== desc)
+      .map(([name]) => name);
+    expect(drift).toEqual([]);
+  });
+
+  it("initialize sends server instructions teaching discovery and grant refusals", () => {
+    const outcome = handleFleetInitialize({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+    const result = (outcome.message as { result: { instructions?: string } }).result;
+    expect(result.instructions).toBe(MCP_SERVER_INSTRUCTIONS);
+    expect(MCP_SERVER_INSTRUCTIONS).toContain("mcpx_search");
+    expect(MCP_SERVER_INSTRUCTIONS.length).toBeLessThan(1200);
   });
 });

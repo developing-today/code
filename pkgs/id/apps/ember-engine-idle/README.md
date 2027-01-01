@@ -124,3 +124,13 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app ember-engine-idle
 - **Fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and recurring fleet cadences.
 - **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
 - **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
+
+## Manifest Drift Audit
+
+- **Audit timestamp:** `2027-01-01T18:23:27Z` (`2027-01-01T12:23:27-06:00`)
+- **Base commit:** `c3437956318d2691962e25240f32fc2e5fdd1e0f`
+- **Executor model:** `Gemini` (runtime exposes only the generic model name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-01T18:23:27Z|2027-01-01T12:23:27-06:00`
+- **Manifest status:** Manifest tension flagged in `EXPOSITION.md` and `PROPOSED_ISSUES.md`: `app.toml:22-23` declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`, while `game/Game.roc:1460-1461` unconditionally returns `wants = |_m| "{}"` and emits `id.ember-engine-idle/v1:...` triples passively inside `records` (`graph_records`).
+- **Verified manifest fields:** `id = "ember-engine-idle"`, `version = "0.1.0"`, `primary_genre = "incremental"`, `genres = ["incremental", "bbs-door", "strategy"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/ember-engine-idle"`), `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/ember-engine-idle-web.wasm"`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`.
+- **Static source verification:** 53 inline `expect` declarations in `game/Game.roc`; `wants` at lines `1460-1461` matches `wants = |_m| "{}"`. Not compiled by producer (`compiled_by_producer: false`).

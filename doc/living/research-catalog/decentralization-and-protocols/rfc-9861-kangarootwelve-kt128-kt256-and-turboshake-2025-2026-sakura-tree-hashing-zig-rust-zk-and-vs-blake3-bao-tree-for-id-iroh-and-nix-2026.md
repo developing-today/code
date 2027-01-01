@@ -25,6 +25,7 @@ Published on **October 12, 2025** as an **IRTF/CFRG Informational RFC**, **[RFC 
 Across 2026, RFC 9861 gained rapid IETF/IRTF protocol traction — appearing in **`draft-ietf-hpke-pq`** (Single-Stage HPKE KDFs), **`draft-bormann-cose-turbo-kanga-kmac`** (COSE algorithm registrations), and **`draft-irtf-cfrg-fiat-shamir`** (Sigma-protocol transcripts) — while pure-Zig (`jedisct1/zig-kangarootwelve`) and Keccak-team benchmarks showed `KT128` outpacing `BLAKE3` on Apple M3 (`3,548` vs. `2,124 MiB/s` single-threaded; `13,619` vs. `10,538 MiB/s` parallel) and on parallel AMD Zen 4 (`27,498` vs. `15,664 MiB/s`).
 
 **Bottom-line architectural decision for `developing-today/code` (`id`, `iroh`, `fleet`, Nix):**
+
 - **Keep `BLAKE3` (`1.8.9`) + `Bao-Tree` as the sole canonical content-addressing and verified-streaming hash** in `id`, `iroh-blobs`, and Willow range reconciliation. `KT128`/`KT256` uses a flat 2-level Sakura fan-out tree (not a balanced binary Merkle tree) and has **no Bao-Tree equivalent** for logarithmic `O(log N)` byte-range streaming proofs, nor a mature audited Rust crate matching `blake3` 1.8.9.
 - **Track `TurboSHAKE128`/`TurboSHAKE256` for protocol-level KDFs, PQ-hybrid HPKE (`draft-ietf-hpke-pq`), and ZK/Sigma transcripts** once audited RustCrypto / `hpke` crate support lands.
 - **Do not use RFC 9861 where NIST FIPS 140-3 / FIPS 202 compliance is required**: RFC 9861 is an IRTF Informational RFC, not a NIST FIPS standard; FIPS-mandated boundaries must remain on 24-round SHA-3/SHAKE or SHA-2.
@@ -35,12 +36,12 @@ Across 2026, RFC 9861 gained rapid IETF/IRTF protocol traction — appearing in 
 
 RFC 9861 builds directly on NIST FIPS 202's `Keccak-p[1600, n_r]` permutation and sponge construction, reducing the round count from `24` to `12` (`Keccak-p[1600, 12]`) based on over a decade of cryptanalysis leaving a wide security margin.
 
-| Function | Underlying Permutation | Sponge Rate / Capacity | Security Target | Domain Separation | Tree Mode |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **`TurboSHAKE128(M, D, L)`** | `Keccak-p[1600, 12]` | 168 bytes / 32 bytes (256-bit cap) | 128-bit | Optional byte `D in [0x01..0x7F]`, default `0x1F` | Sequential sponge (no tree) |
-| **`TurboSHAKE256(M, D, L)`** | `Keccak-p[1600, 12]` | 136 bytes / 64 bytes (512-bit cap) | 256-bit | Optional byte `D in [0x01..0x7F]`, default `0x1F` | Sequential sponge (no tree) |
-| **`KT128(M, C, L)`** | `TurboSHAKE128` leaves + final node | 8 KiB (`8,192` B) chunks | 128-bit | Optional byte string `C` + `length_encode(\|C\|)` | 2-level Sakura fan-out (if `\|S\| > 8,192` B) |
-| **`KT256(M, C, L)`** | `TurboSHAKE256` leaves + final node | 8 KiB (`8,192` B) chunks | 256-bit | Optional byte string `C` + `length_encode(\|C\|)` | 2-level Sakura fan-out (if `\|S\| > 8,192` B) |
+| Function                     | Underlying Permutation              | Sponge Rate / Capacity             | Security Target | Domain Separation                                 | Tree Mode                                     |
+| :--------------------------- | :---------------------------------- | :--------------------------------- | :-------------- | :------------------------------------------------ | :-------------------------------------------- |
+| **`TurboSHAKE128(M, D, L)`** | `Keccak-p[1600, 12]`                | 168 bytes / 32 bytes (256-bit cap) | 128-bit         | Optional byte `D in [0x01..0x7F]`, default `0x1F` | Sequential sponge (no tree)                   |
+| **`TurboSHAKE256(M, D, L)`** | `Keccak-p[1600, 12]`                | 136 bytes / 64 bytes (512-bit cap) | 256-bit         | Optional byte `D in [0x01..0x7F]`, default `0x1F` | Sequential sponge (no tree)                   |
+| **`KT128(M, C, L)`**         | `TurboSHAKE128` leaves + final node | 8 KiB (`8,192` B) chunks           | 128-bit         | Optional byte string `C` + `length_encode(\|C\|)` | 2-level Sakura fan-out (if `\|S\| > 8,192` B) |
+| **`KT256(M, C, L)`**         | `TurboSHAKE256` leaves + final node | 8 KiB (`8,192` B) chunks           | 256-bit         | Optional byte string `C` + `length_encode(\|C\|)` | 2-level Sakura fan-out (if `\|S\| > 8,192` B) |
 
 ### Key Structural Properties
 
@@ -62,12 +63,13 @@ RFC 9861 builds directly on NIST FIPS 202's `Keccak-p[1600, n_r]` permutation an
 
 From [`jedisct1/zig-kangarootwelve`](https://github.com/jedisct1/zig-kangarootwelve) (pure-Zig RFC 9861 implementation using single-pass `<= 8 KB`, SIMD chunked `8 KB–~10 MB`, and parallel threads `> 3–10 MB`):
 
-| Platform | `sha256` | `blake3` (1T) | `kt128` (1T) | `blake3-parallel` | `kt128-parallel` |
-| :--- | ---: | ---: | ---: | ---: | ---: |
-| **Apple M3** | `3,209 MiB/s` | `2,124 MiB/s` | **`3,548 MiB/s`** | `10,538 MiB/s` | **`13,619 MiB/s`** |
-| **AMD Zen 4** | `1,547 MiB/s` | **`5,013 MiB/s`** | `4,452 MiB/s` | `15,664 MiB/s` | **`27,498 MiB/s`** |
+| Platform      |      `sha256` |     `blake3` (1T) |      `kt128` (1T) | `blake3-parallel` |   `kt128-parallel` |
+| :------------ | ------------: | ----------------: | ----------------: | ----------------: | -----------------: |
+| **Apple M3**  | `3,209 MiB/s` |     `2,124 MiB/s` | **`3,548 MiB/s`** |    `10,538 MiB/s` | **`13,619 MiB/s`** |
+| **AMD Zen 4** | `1,547 MiB/s` | **`5,013 MiB/s`** |     `4,452 MiB/s` |    `15,664 MiB/s` | **`27,498 MiB/s`** |
 
 Additional hardware figures reported by the Keccak team / [zkSecurity (July 2026)](https://blog.zksecurity.xyz/posts/kangaroo/):
+
 - **Intel SkylakeX (AVX-512)**: `KT128` reaches **`6.29 GB/s`** vs. `SHA-256` at `0.51 GB/s`.
 - **Apple M1**: `KT128` reaches **`4.25 GB/s`** vs. hardware-accelerated `SHA-256` at `2.43 GB/s`.
 - **ARM Cortex-A72 (constrained / non-wide-SIMD)**: `KT128` (`0.367 GB/s`) slightly trails sequential `TurboSHAKE128` (`0.373 GB/s`) because 8 KiB chunk tree overhead isn't amortized without wide SIMD lanes.
@@ -75,6 +77,7 @@ Additional hardware figures reported by the Keccak team / [zkSecurity (July 2026
 ### Zero-Knowledge (R1CS / Binary-Field) Circuit Cost
 
 Per [zkSecurity's July 2026 analysis](https://blog.zksecurity.xyz/posts/kangaroo/):
+
 - Standard 24-round prime-field `Keccak-f[1600]` in Circom: **`307,200` constraints** (heavily optimized leaderboard: `184,224`).
 - 12-round `Keccak-p[1600, 12]` over **`GF(2)` (binary field)**: **`38,400` constraints** — an **`8x` reduction** (`2x` from halving rounds x `4x` from native XOR/AND in binary fields).
 - Smaller-state 12-round `Keccak-p[800, 12]` over `GF(2)`: **`19,200` constraints**.
@@ -96,26 +99,26 @@ This makes `TurboSHAKE` / `KT128` an attractive conservative, non-algebraic alte
 
 ### Implementation Maturity by Language (Late 2026)
 
-| Ecosystem | Notable Implementations | Production Readiness (Dec 2026) |
-| :--- | :--- | :--- |
-| **Zig** | [`jedisct1/zig-kangarootwelve`](https://github.com/jedisct1/zig-kangarootwelve) | High — pure Zig, RFC 9861 `KT128`/`KT256`, AVX-512 / NEON / parallel chunking, benchmarked against `blake3`. |
-| **JS / TypeScript / Wasm** | [`@noble/hashes`](https://classic.yarnpkg.com/en/package/@noble/hashes) | High — audited pure-JS library shipping `KT128` and `TurboSHAKE` alongside `BLAKE3` and `SHA-3`. |
-| **Rust** | [`hsh-digest`](https://crates.io/crates/hsh-digest) (`k12` feature still `reserved` as of Nov 26, 2026); [`tpt-solutions/tpt-crypto`](https://github.com/tpt-solutions/tpt-crypto) (pure-Rust `no_std` RFC 9861 KAT reference, explicitly marked unaudited pre-release `0.1.0`) | **Gap / Not Yet Production-Gate Ready** — lacks a widely audited, SIMD-accelerated RustCrypto `digest` crate on par with `blake3` `1.8.9`. |
-| **C / Reference** | Keccak team `XKCP` (eXtended Keccak Code Package) | High — reference SIMD backends (AVX2, AVX-512, NEON), though C FFI complicates pure-Rust `no_std`/Wasm builds. |
+| Ecosystem                  | Notable Implementations                                                                                                                                                                                                                                                         | Production Readiness (Dec 2026)                                                                                                            |
+| :------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------- |
+| **Zig**                    | [`jedisct1/zig-kangarootwelve`](https://github.com/jedisct1/zig-kangarootwelve)                                                                                                                                                                                                 | High — pure Zig, RFC 9861 `KT128`/`KT256`, AVX-512 / NEON / parallel chunking, benchmarked against `blake3`.                               |
+| **JS / TypeScript / Wasm** | [`@noble/hashes`](https://classic.yarnpkg.com/en/package/@noble/hashes)                                                                                                                                                                                                         | High — audited pure-JS library shipping `KT128` and `TurboSHAKE` alongside `BLAKE3` and `SHA-3`.                                           |
+| **Rust**                   | [`hsh-digest`](https://crates.io/crates/hsh-digest) (`k12` feature still `reserved` as of Nov 26, 2026); [`tpt-solutions/tpt-crypto`](https://github.com/tpt-solutions/tpt-crypto) (pure-Rust `no_std` RFC 9861 KAT reference, explicitly marked unaudited pre-release `0.1.0`) | **Gap / Not Yet Production-Gate Ready** — lacks a widely audited, SIMD-accelerated RustCrypto `digest` crate on par with `blake3` `1.8.9`. |
+| **C / Reference**          | Keccak team `XKCP` (eXtended Keccak Code Package)                                                                                                                                                                                                                               | High — reference SIMD backends (AVX2, AVX-512, NEON), though C FFI complicates pure-Rust `no_std`/Wasm builds.                             |
 
 ---
 
 ## 4. Architectural Comparison: RFC 9861 (`KT128`/`TurboSHAKE`) vs. `BLAKE3` + `Bao-Tree`
 
-| Dimension | `BLAKE3` (`1.8.9`) + `Bao-Tree` | `KT128` / `KT256` (RFC 9861) | `TurboSHAKE128` / `256` (RFC 9861) |
-| :--- | :--- | :--- | :--- |
-| **Standardization** | Independent spec (not IETF/NIST) | **IRTF/CFRG RFC 9861** (Informational, Oct 2025; not NIST FIPS) | **IRTF/CFRG RFC 9861** (Informational, Oct 2025; not NIST FIPS) |
-| **Tree Structure** | Balanced binary Merkle tree (1 KiB chunks; 16 KiB `bao-tree` groups) | Flat 2-level Sakura fan-out (8 KiB chunks) | None (sequential sponge) |
-| **Verified Streaming (`O(log N)` range proofs)** | **Yes** (`bao-tree` outboards, `iroh-blobs`, Willow) | **No** (flat chaining values -> `O(N)` proof size) | **No** |
-| **Native XOF + Domain Separation** | Yes (XOF + `derive_key` / `keyed_hash`) | Yes (XOF + arbitrary `C` via `length_encode`) | Yes (XOF + 1-byte `D in [0x01..0x7F]`) |
-| **Peak CPU Throughput (Large Blobs)** | `10.5–15.7 GiB/s` parallel (M3 / Zen 4) | **`13.6–27.5 GiB/s` parallel** (M3 / Zen 4, Zig) | ~2x `SHAKE128`/`256` (1T only) |
-| **Rust Crate Maturity (`id` / `iroh`)** | **Production-grade** (`blake3` 1.8.9 + `bao-tree`) | **Early / unaudited** in pure Rust | **Early / unaudited** in pure Rust |
-| **Binary-Field ZK Cost** | Moderate (32-bit ARX additions) | Low (`38,400` `GF(2)` constraints/perm) | Low (`38,400` `GF(2)` constraints/perm) |
+| Dimension                                        | `BLAKE3` (`1.8.9`) + `Bao-Tree`                                      | `KT128` / `KT256` (RFC 9861)                                    | `TurboSHAKE128` / `256` (RFC 9861)                              |
+| :----------------------------------------------- | :------------------------------------------------------------------- | :-------------------------------------------------------------- | :-------------------------------------------------------------- |
+| **Standardization**                              | Independent spec (not IETF/NIST)                                     | **IRTF/CFRG RFC 9861** (Informational, Oct 2025; not NIST FIPS) | **IRTF/CFRG RFC 9861** (Informational, Oct 2025; not NIST FIPS) |
+| **Tree Structure**                               | Balanced binary Merkle tree (1 KiB chunks; 16 KiB `bao-tree` groups) | Flat 2-level Sakura fan-out (8 KiB chunks)                      | None (sequential sponge)                                        |
+| **Verified Streaming (`O(log N)` range proofs)** | **Yes** (`bao-tree` outboards, `iroh-blobs`, Willow)                 | **No** (flat chaining values -> `O(N)` proof size)              | **No**                                                          |
+| **Native XOF + Domain Separation**               | Yes (XOF + `derive_key` / `keyed_hash`)                              | Yes (XOF + arbitrary `C` via `length_encode`)                   | Yes (XOF + 1-byte `D in [0x01..0x7F]`)                          |
+| **Peak CPU Throughput (Large Blobs)**            | `10.5–15.7 GiB/s` parallel (M3 / Zen 4)                              | **`13.6–27.5 GiB/s` parallel** (M3 / Zen 4, Zig)                | ~2x `SHAKE128`/`256` (1T only)                                  |
+| **Rust Crate Maturity (`id` / `iroh`)**          | **Production-grade** (`blake3` 1.8.9 + `bao-tree`)                   | **Early / unaudited** in pure Rust                              | **Early / unaudited** in pure Rust                              |
+| **Binary-Field ZK Cost**                         | Moderate (32-bit ARX additions)                                      | Low (`38,400` `GF(2)` constraints/perm)                         | Low (`38,400` `GF(2)` constraints/perm)                         |
 
 ---
 

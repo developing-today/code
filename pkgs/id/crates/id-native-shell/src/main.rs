@@ -36,6 +36,10 @@
 //! when it opens and whenever that grid changes (#15022), sized with
 //! the renderer's pinned cell metrics.
 
+#[path = "../../../cartridges/session.rs"]
+mod cartridges;
+mod machine;
+
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -774,6 +778,14 @@ async fn connect(
 }
 
 fn main() {
+    match cartridges::dispatch(machine::present) {
+        Ok(true) => return,
+        Ok(false) => {}
+        Err(error) => {
+            eprintln!("id-native-shell: {error:#}");
+            std::process::exit(2);
+        }
+    }
     let args = match parse_args() {
         Ok(args) => args,
         Err(error) => {

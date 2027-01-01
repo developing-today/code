@@ -74,11 +74,18 @@ Model : Game.State
 program = Game.program
 ```
 
-`program/main.roc` differs only in its platform, `roc-world/platform.roc`.
-An app with a `core/` package uses `core:` and `App` instead, and a host on
-`roc-world/platform-pure.roc` exports `program_pure`. Anything more belongs
-in the package, not in the host: `scripts/roc_app_host_shape.py`, run by
-`roc-test.sh`, fails a web or program host of any other shape.
+`program/main.roc` uses `roc-world/platform.roc`. An app with a `core/`
+package uses `core:` and `App`. A host on `roc-world/platform-pure.roc`
+exports `program_pure`.
+
+A browser that needs a dedicated view may forward `App.web_program` or
+`Game.web_program`. Define it in the package as
+`web_program = { ..program, view: web_view }`. The guard in
+`scripts/roc_app_host_shape.py` checks the forwarding declaration and the
+view override during `roc-test.sh`. Apps with both Wasm targets must also
+pass `web-world-parity.mjs`, which compares the view and both layouts.
+Bridge forwards `App.program` on both targets, so each presents the legal
+actions for the current seat. It retains a text layout and stdio view.
 
 The stdio host is where apps differ. Pick the first row that fits:
 

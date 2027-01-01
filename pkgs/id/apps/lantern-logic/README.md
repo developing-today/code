@@ -19,7 +19,7 @@ You have three lantern presses per switch (12 on the Tutorial, 18 on Normal, 21 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface and input:** `default_surface = "text"`, `line_mode = true`
 - **Web bundle:** `web/lantern-logic-web.wasm`
-- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:420-421` returns `wants = |_m| "{}"`; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))
+- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:419-420` returns `wants = |_m| "{}"`; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))
 
 ## Build and test
 
@@ -32,7 +32,7 @@ bash pkgs/id/apps/lantern-logic/web/build.sh
 bash pkgs/id/apps/lantern-logic/stdio/build.sh
 ```
 
-All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`. `game/Game.roc` contains 33 `expect` checks.
+All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`. `game/Game.roc` contains 34 `expect` checks.
 
 The view declares a state-aware `Buttons:` row (for example `Buttons: [^] [<] [down] [>] [lantern] [dot] [level] [hint] [help]` before play, `[next] [undo] [reset] [help]` after a solve, `[reset] [next] [help]` after a loss) listing only commands that work right now; every label works typed exactly as shown, in any case, bracketed or not, with aliases (`up`/`north`, `light`/`toggle`/`enter`, `clue`, `back`, `restart`, `continue`, a leading `/`). Extra words and unknown commands are refused with a `NOTICE:` and change nothing, as are moves off the edge, marking a window, changing level after play starts, and `next` before the puzzle ends. `help` restates the rules in game.
 
@@ -54,3 +54,13 @@ The view declares a state-aware `Buttons:` row (for example `Buttons: [^] [<] [d
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+
+## Manifest Drift Audit
+
+- **Audit timestamp:** `2027-01-01T16:54:45Z` (`2027-01-01T10:54:45-06:00`)
+- **Base commit:** `0926a7254c4cee3b539667636d8691be7a474d4f`
+- **Executor model:** `Gemini` (runtime exposes only the generic model name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-01T16:54:45Z|2027-01-01T10:54:45-06:00`
+- **Manifest status:** 0 code/manifest drift across `app.toml`, `game/Game.roc`, and this `README.md`.
+- **Verified manifest fields:** `id = "lantern-logic"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/lantern-logic"`), `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lantern-logic-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Static source verification:** 34 inline `expect` declarations in `game/Game.roc`; `wants` at lines `420` matches `wants = |_m| "{}"`. Not compiled by producer (`compiled_by_producer: false`).

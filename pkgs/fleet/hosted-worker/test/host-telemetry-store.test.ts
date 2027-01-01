@@ -27,10 +27,7 @@ interface HranaArg {
 }
 
 interface HranaPipelineRequest {
-  requests: Array<
-    | { type: "execute"; stmt: { sql: string; args?: HranaArg[] } }
-    | { type: "close" }
-  >;
+  requests: Array<{ type: "execute"; stmt: { sql: string; args?: HranaArg[] } } | { type: "close" }>;
 }
 
 interface SqliteHranaDouble {
@@ -205,9 +202,7 @@ test("oracle (P3-1 7-day age retention): TursoHranaTelemetryStore prunes samples
     // First ingest initializes schema; seed rows across hosts directly in SQLite to simulate aged history.
     await store.ingest(makeSnapshot("host-other", sixDaysAgo, 5));
     hrana.db
-      .prepare(
-        `INSERT INTO host_telemetry_samples (host_id, captured_at, hostname, snapshot_json) VALUES (?, ?, ?, ?)`,
-      )
+      .prepare(`INSERT INTO host_telemetry_samples (host_id, captured_at, hostname, snapshot_json) VALUES (?, ?, ?, ?)`)
       .run("host-other", nineDaysAgo, "host-other", JSON.stringify(makeSnapshot("host-other", nineDaysAgo, 4)));
     for (const ts of [nineDaysAgo, sevenDaysPlusOneSecAgo, sixDaysAgo, oneHourAgo]) {
       hrana.db
@@ -275,7 +270,9 @@ test("oracle (P3-1 per-host row cap + periodic pruneEvery): keeps newest maxSamp
 
     // Directly check SQLite table state: exactly newest 5 samples remain for host-a.
     const rowsA = hrana.db
-      .prepare(`SELECT captured_at FROM host_telemetry_samples WHERE host_id = 'host-a' ORDER BY captured_at DESC, id DESC`)
+      .prepare(
+        `SELECT captured_at FROM host_telemetry_samples WHERE host_id = 'host-a' ORDER BY captured_at DESC, id DESC`,
+      )
       .all() as Array<{ captured_at: string }>;
     assert.equal(rowsA.length, 5);
     assert.deepEqual(
@@ -417,9 +414,7 @@ test("oracle (per-host prune counter fairness): alternating 2-host ingests with 
 
     for (const hostId of ["host-a", "host-b"]) {
       const rows = hrana.db
-        .prepare(
-          `SELECT captured_at FROM host_telemetry_samples WHERE host_id = ? ORDER BY captured_at DESC, id DESC`,
-        )
+        .prepare(`SELECT captured_at FROM host_telemetry_samples WHERE host_id = ? ORDER BY captured_at DESC, id DESC`)
         .all(hostId) as Array<{ captured_at: string }>;
       assert.ok(rows.length <= 5, `${hostId} should be pruned to <= 5 samples, got ${rows.length}`);
       assert.equal(rows.length, 5);
@@ -447,10 +442,7 @@ test("oracle (canonical UTC captured_at normalization): malformed captured_at is
     const fromBlank = normalizeTelemetrySnapshot(makeSnapshot("h-norm", "   ", 1), baseMs);
     assert.equal(fromBlank.captured_at, new Date(baseMs).toISOString());
 
-    const fromOffset = normalizeTelemetrySnapshot(
-      makeSnapshot("h-norm", "2026-12-31T14:05:00+02:00", 1),
-      baseMs,
-    );
+    const fromOffset = normalizeTelemetrySnapshot(makeSnapshot("h-norm", "2026-12-31T14:05:00+02:00", 1), baseMs);
     assert.equal(fromOffset.captured_at, "2026-12-31T12:05:00.000Z");
 
     const store = new TursoHranaTelemetryStore(
@@ -535,10 +527,7 @@ test("oracle (Turso token rotation cache invalidation): rotating TELEMETRY_TURSO
     );
     assert.notEqual(storeV2, storeV1);
     assert.equal(
-      resolveHostTelemetryStore(
-        { TELEMETRY_TURSO_URL: oldestUrl, TELEMETRY_TURSO_TOKEN: "tok-v2" },
-        hrana.fetchFn,
-      ),
+      resolveHostTelemetryStore({ TELEMETRY_TURSO_URL: oldestUrl, TELEMETRY_TURSO_TOKEN: "tok-v2" }, hrana.fetchFn),
       storeV2,
     );
 

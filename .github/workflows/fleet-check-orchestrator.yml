@@ -5,10 +5,9 @@ run-name: "fleet-check-orchestrator ${{ inputs.dispatch_id || format('{0}@{1}', 
 # Worker (GitHub App 5612056) or manually via workflow_dispatch / workflow_call.
 # No push or pull_request triggers — complies with .github/ci-policy.md.
 #
-# Runner policy:
-#   - developing-today/* and developing-today-forks/* default to Blacksmith
-#     (blacksmith-4vcpu-ubuntu-2404) when runner is `auto` or `blacksmith`.
-#   - dezren39/* (personal repos) and explicit `github` fallback use ubuntu-24.04.
+# Runner policy: GitHub-hosted ubuntu-24.04 for auto and explicit github
+# while Blacksmith remains disabled (2026-12-28). Provider selection happens
+# before dispatch at the caller; no separate runner admission is necessary.
 
 on:
   workflow_call:
@@ -115,43 +114,10 @@ permissions:
   contents: read
 
 jobs:
-  resolve:
-    name: resolve runner
-    # blacksmith (kept, disabled 2026-12-28): runs-on: ${{ inputs.runner == 'github' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      runs_on: ${{ steps.pick.outputs.runs_on }}
-      provider: ${{ steps.pick.outputs.provider }}
-    steps:
-      - name: Select runner provider
-        id: pick
-        env:
-          REPO: ${{ inputs.repo }}
-          REQUESTED: ${{ inputs.runner }}
-        run: |
-          set -euo pipefail
-          # blacksmith (kept, disabled 2026-12-28): original provider selection —
-          # if [ "$REQUESTED" = "github" ]; then
-          #   echo "provider=github" >> "$GITHUB_OUTPUT"
-          #   echo "runs_on=ubuntu-24.04" >> "$GITHUB_OUTPUT"
-          # elif [ "$REQUESTED" = "blacksmith" ]; then
-          #   echo "provider=blacksmith" >> "$GITHUB_OUTPUT"
-          #   echo "runs_on=blacksmith-4vcpu-ubuntu-2404" >> "$GITHUB_OUTPUT"
-          # elif [[ "$REPO" == developing-today/* || "$REPO" == developing-today-forks/* ]]; then
-          #   echo "provider=blacksmith" >> "$GITHUB_OUTPUT"
-          #   echo "runs_on=blacksmith-4vcpu-ubuntu-2404" >> "$GITHUB_OUTPUT"
-          # else
-          #   echo "provider=github" >> "$GITHUB_OUTPUT"
-          #   echo "runs_on=ubuntu-24.04" >> "$GITHUB_OUTPUT"
-          # fi
-          echo "provider=github" >> "$GITHUB_OUTPUT"
-          echo "runs_on=ubuntu-24.04" >> "$GITHUB_OUTPUT"
-
   execute:
     name: run ${{ inputs.profile }} (${{ inputs.repo }})
-    needs: resolve
-    runs-on: ${{ needs.resolve.outputs.runs_on }}
+    # GitHub-only while Blacksmith is disabled. No separate runner-selection job.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Check out target repository
@@ -167,7 +133,7 @@ jobs:
           CUSTOM_CMD: ${{ inputs.command }}
         run: |
           set -euo pipefail
-          echo "Running profile=${PROFILE} on repo=${REPO} runner=${{ needs.resolve.outputs.provider }}"
+          echo "Running profile=${PROFILE} on repo=${REPO} runner=github"
           case "$PROFILE" in
             id-docs)
               if [ -f .github/scripts/check-ci-policy-agreement.sh ]; then
@@ -224,7 +190,7 @@ jobs:
             --arg profile "$PROFILE" \
             --arg conclusion "$conclusion" \
             --arg run_url "$RUN_URL" \
-            --arg summary "Manual dispatch on ${{ needs.resolve.outputs.runs_on }} finished with \`${conclusion}\`." \
+            --arg summary "Manual dispatch on ubuntu-24.04 finished with \`${conclusion}\`." \
             '{repo: $repo, sha: $sha, profile: $profile, status: "completed", conclusion: $conclusion, run_url: $run_url, summary: $summary}')"
           curl -fsS -X POST \
             -H "Authorization: Bearer ${GITHUB_CI_ADMIN_TOKEN}" \
