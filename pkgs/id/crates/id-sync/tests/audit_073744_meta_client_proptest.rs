@@ -12,12 +12,7 @@
 //! - `postcard` + `decode_meta_exact` lossless round-trip and trailing-byte rejection
 //!   for `MetaResponse::List` and `MetaResponse::Find` payloads (Refs #4406).
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use std::future::Future;
 use std::time::Duration;

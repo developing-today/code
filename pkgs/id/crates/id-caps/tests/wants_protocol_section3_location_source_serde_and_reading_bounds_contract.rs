@@ -65,14 +65,20 @@ fn location_reading_validate_enforces_finite_degree_and_accuracy_bounds() {
             lat: bad_lat,
             ..base
         };
-        assert!(reading.validate().is_err(), "expected invalid lat {bad_lat}");
+        assert!(
+            reading.validate().is_err(),
+            "expected invalid lat {bad_lat}"
+        );
     }
     for bad_lon in [-180.01, 180.01, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let reading = LocationReading {
             lon: bad_lon,
             ..base
         };
-        assert!(reading.validate().is_err(), "expected invalid lon {bad_lon}");
+        assert!(
+            reading.validate().is_err(),
+            "expected invalid lon {bad_lon}"
+        );
     }
     for bad_acc in [-0.01, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let reading = LocationReading {
@@ -105,7 +111,10 @@ fn location_reading_to_json_and_loc_watch_reading_event_carry_exact_keys() -> Re
         assert!(obj.contains_key("accuracy_m"));
         assert!(obj.contains_key("fix_age_ms"));
         assert!(obj.contains_key("source"));
-        assert_eq!(obj.get("source").and_then(Value::as_str), Some("caller_supplied"));
+        assert_eq!(
+            obj.get("source").and_then(Value::as_str),
+            Some("caller_supplied")
+        );
         assert_eq!(obj.get("fix_age_ms").and_then(Value::as_u64), Some(250));
     }
 
@@ -116,7 +125,10 @@ fn location_reading_to_json_and_loc_watch_reading_event_carry_exact_keys() -> Re
     if let Some(obj) = event_obj {
         assert_eq!(obj.len(), 6);
         assert_eq!(obj.get("cap").and_then(Value::as_str), Some("loc.watch"));
-        assert_eq!(obj.get("source").and_then(Value::as_str), Some("caller_supplied"));
+        assert_eq!(
+            obj.get("source").and_then(Value::as_str),
+            Some("caller_supplied")
+        );
         assert_eq!(obj.get("fix_age_ms").and_then(Value::as_u64), Some(250));
     }
     Ok(())

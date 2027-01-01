@@ -55,17 +55,17 @@ Beat Cascade targets the `roc-world`, `roc-web-wasm`, and `roc-stdio` host platf
 
 Line-by-line parity check of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (661 lines, 5 inline `expect` checks at `L624-656`), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and build wrappers on `2027-01-01T12:14:23Z` (`origin/main` `f88a814b31ea`, producer `Gemini`):
 
-| Manifest Key | Declared Value (`app.toml`) | Verified Source / Contract | Status |
-| --- | --- | --- | --- |
-| `[app].id` / `name` / `version` | `"beat-cascade"` / `"Beat Cascade"` / `"0.1.0"` | `app.toml:2-4`, `game/Game.roc:535,552` (`"app_id": "beat-cascade"` in `records`) | Match |
-| `[app].primary_genre` / `genres` | `"rhythm"` / `["rhythm", "arcade", "music"]` | `app.toml:6-7` | Match |
-| `[app].topics` / `tags` | `["arcade", "music"]` / 7 tags | `app.toml:8-9` | Match |
-| `[program].kind` / `source` | `"roc-world"` / `"program/"` | `app.toml:12-13`, `program/main.roc:10` binds `Game.program` (`game/Game.roc:44`), `program/build.sh:10` | Match |
-| `[interfaces.web].mode` / `route` | `"adapter"` / `"/beat-cascade"` | `app.toml:16-17`, `web/main.roc:10` (`Game.program`) | Match |
-| `[platforms].supported` | 8 targets (`roc-world` .. `roc-ssh`) | `app.toml:20`, `program/main.roc`, `web/main.roc`, `stdio/main.roc:10` (`Game.stdio_program` at `game/Game.roc:51`) | Match |
-| `[platforms].default_surface` / `line_mode` | `"text"` / `true` | `app.toml:21-22`, `stdio/build.sh:10` | Match |
-| `[platforms].wasm_bundle` | `"web/beat-cascade-web.wasm"` | `app.toml:23`, `web/build.sh:10` (`pkgs/id/scripts/build-midway.sh`) | Match |
-| `[platforms].purity` / `permissions` | `"pure"` / `[]` | `app.toml:24-25`, `wants = \|_st\| "{}"` (`game/Game.roc:525-526`) | Match |
+| Manifest Key                                | Declared Value (`app.toml`)                     | Verified Source / Contract                                                                                          | Status |
+| ------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------ |
+| `[app].id` / `name` / `version`             | `"beat-cascade"` / `"Beat Cascade"` / `"0.1.0"` | `app.toml:2-4`, `game/Game.roc:535,552` (`"app_id": "beat-cascade"` in `records`)                                   | Match  |
+| `[app].primary_genre` / `genres`            | `"rhythm"` / `["rhythm", "arcade", "music"]`    | `app.toml:6-7`                                                                                                      | Match  |
+| `[app].topics` / `tags`                     | `["arcade", "music"]` / 7 tags                  | `app.toml:8-9`                                                                                                      | Match  |
+| `[program].kind` / `source`                 | `"roc-world"` / `"program/"`                    | `app.toml:12-13`, `program/main.roc:10` binds `Game.program` (`game/Game.roc:44`), `program/build.sh:10`            | Match  |
+| `[interfaces.web].mode` / `route`           | `"adapter"` / `"/beat-cascade"`                 | `app.toml:16-17`, `web/main.roc:10` (`Game.program`)                                                                | Match  |
+| `[platforms].supported`                     | 8 targets (`roc-world` .. `roc-ssh`)            | `app.toml:20`, `program/main.roc`, `web/main.roc`, `stdio/main.roc:10` (`Game.stdio_program` at `game/Game.roc:51`) | Match  |
+| `[platforms].default_surface` / `line_mode` | `"text"` / `true`                               | `app.toml:21-22`, `stdio/build.sh:10`                                                                               | Match  |
+| `[platforms].wasm_bundle`                   | `"web/beat-cascade-web.wasm"`                   | `app.toml:23`, `web/build.sh:10` (`pkgs/id/scripts/build-midway.sh`)                                                | Match  |
+| `[platforms].purity` / `permissions`        | `"pure"` / `[]`                                 | `app.toml:24-25`, `wants = \|_st\| "{}"` (`game/Game.roc:525-526`)                                                  | Match  |
 
 ## Fleet Schedule & CI References
 

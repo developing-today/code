@@ -231,7 +231,7 @@ update = |model, _pid, raw_ev| {
         } else if ch_intercepts(model, cmd.command) {
             handled = ch_handle(model, cmd.command, cmd.args)
             if Str.starts_with(handled.last_msg, "ERROR:") { handled } else { done(handled) }
-        } else if ch_locked(model) and List.any(["add", "allday", "repeat", "skip", "remove", "alarm", "zone", "month", "next", "prev", "agenda", "export", "import", "ics"], |c| c == cmd.command) {
+        } else if ch_locked(model) and List.any(["add", "add-ixdtf", "allday", "repeat", "skip", "remove", "alarm", "zone", "month", "next", "prev", "agenda", "export", "import", "ics"], |c| c == cmd.command) {
             { ..model, last_msg: ch_locked_msg(model) }
         } else if ch_extra_words(cmd.command, cmd.args) {
             { ..model, last_msg: "ERROR: extra_words ${cmd.command} | ${ch_buttons(model)}" }
@@ -241,6 +241,7 @@ update = |model, _pid, raw_ev| {
             next = match cmd.command {
                 "" => model
                 "add" => handle_add(model, cmd.args)
+                "add-ixdtf" => handle_add_ixdtf(model, cmd.args)
                 "allday" => handle_allday(model, cmd.args)
                 "repeat" => handle_repeat(model, cmd.args)
                 "skip" => handle_skip(model, cmd.args)
@@ -267,7 +268,7 @@ update = |model, _pid, raw_ev| {
                 next
             } else if cmd.command == "export" {
                 { ..next, steps: next.steps + 1 }
-            } else if List.any(["add", "allday", "repeat", "skip", "remove", "alarm", "zone"], |c| c == cmd.command) {
+            } else if List.any(["add", "add-ixdtf", "allday", "repeat", "skip", "remove", "alarm", "zone"], |c| c == cmd.command) {
                 want_now(done(next))
             } else {
                 done(next)
@@ -277,7 +278,7 @@ update = |model, _pid, raw_ev| {
 }
 
 help_text : Str
-help_text = "Buttons: [challenge] [help] | COMMANDS: add <YYYY-MM-DD> <HH:MM> <minutes> <title> | allday <YYYY-MM-DD> <days> <title> | repeat <uid> daily|weekly|monthly|yearly [every N] [count N] [until YYYY-MM-DD] [on MO,WE] | skip <uid> <YYYY-MM-DD> | alarm <uid> <minutes>|off | zone <uid> <tzid>|utc | remove <uid> | month <YYYY-MM> | next | prev | agenda <YYYY-MM-DD> [days] | import <ics> | ics <content line> | export | quit | challenge (Date Quest game; aliases play/quest, guess/ans, clue) | answer <n> | hint (30 points or debt, max 3/run) | Buttons: [challenge] [help]"
+help_text = "Buttons: [challenge] [help] | COMMANDS: add <YYYY-MM-DD> <HH:MM> <minutes> <title> | add-ixdtf <timestamp> <minutes> <title> | allday <YYYY-MM-DD> <days> <title> | repeat <uid> daily|weekly|monthly|yearly [every N] [count N] [until YYYY-MM-DD] [on MO,WE] | skip <uid> <YYYY-MM-DD> | alarm <uid> <minutes>|off | zone <uid> <tzid>|utc | remove <uid> | month <YYYY-MM> | next | prev | agenda <YYYY-MM-DD> [days] | import <ics> | ics <content line> | export | quit | challenge (Date Quest game; aliases play/quest, guess/ans, clue) | answer <n> | hint (30 points or debt, max 3/run) | Buttons: [challenge] [help]"
 
 # --- Date Quest challenge mode ---------------------------------------------
 #
@@ -787,6 +788,26 @@ handle_add = |model, args| {
     }
 }
 
+## Create a pinned-zone event from an exact annotated instant. CAL1–3
+## store wall minutes and choose the first repeated-hour occurrence. The
+## second fold cannot be stored losslessly; refuse it instead of shifting
+## the event by an hour. The normal creation/host scheduling path is shared.
+handle_add_ixdtf : Model, List(Str) -> Model
+handle_add_ixdtf = |model, args| match parse_ixdtf_instant(arg(args, 0)) {
+    Err(reason) => { ..model, last_msg: "ERROR: ixdtf_${reason}" }
+    Ok(stamp) => {
+        title = join_from(args, 2)
+        minutes = RocText.digits_u64_or(arg(args, 1), 12, 0)
+        if title == "" {
+            { ..model, last_msg: "ERROR: missing_title" }
+        } else if to_utc(stamp.zone, stamp.local) != stamp.utc {
+            { ..model, last_msg: "ERROR: ixdtf_UNREPRESENTABLE_FOLD" }
+        } else {
+            add_event_zoned(model, stamp.local, minutes, Bool.False, title, stamp.zone)
+        }
+    }
+}
+
 handle_allday : Model, List(Str) -> Model
 handle_allday = |model, args| {
     date = parse_dash_date(arg(args, 0))
@@ -804,7 +825,10 @@ handle_allday = |model, args| {
 }
 
 add_event : Model, U64, U64, Bool, Str -> Model
-add_event = |model, start, duration, all_day, title| {
+add_event = |model, start, duration, all_day, title| add_event_zoned(model, start, duration, all_day, title, "")
+
+add_event_zoned : Model, U64, U64, Bool, Str, Str -> Model
+add_event_zoned = |model, start, duration, all_day, title, zone| {
     fresh = fresh_uid(model.events, model.next_id)
     uid = fresh.uid
     event = {
@@ -823,7 +847,7 @@ add_event = |model, start, duration, all_day, title| {
         rdates: [],
         has_alarm: Bool.False,
         lead: 0,
-        tzid: "",
+        tzid: zone,
     }
     {
         ..model,
@@ -1473,7 +1497,13 @@ fmt_ixdtf_offset = |ahead, minutes| {
 ## the instant only, and the wall time comes from the zone. Seconds must be
 ## zero, because the calendar keeps minutes.
 parse_ixdtf : Str -> Try({ zone : Str, local : U64 }, Str)
-parse_ixdtf = |text| {
+parse_ixdtf = |text| match parse_ixdtf_instant(text) {
+    Ok(stamp) => Ok({ zone: stamp.zone, local: stamp.local })
+    Err(reason) => Err(reason)
+}
+
+parse_ixdtf_instant : Str -> Try({ zone : Str, local : U64, utc : U64 }, Str)
+parse_ixdtf_instant = |text| {
     b = Str.to_utf8(text)
     y = digits(b, 0, 4)
     mo = digits(b, 5, 2)
@@ -1493,7 +1523,7 @@ parse_ixdtf = |text| {
     name_at = if RocText.byte_at(b, zone_at + 1) == 33 { zone_at + 2 } else { zone_at + 1 }
     len = List.len(b)
     fields_ok = y.ok and mo.ok and d.ok and h.ok and mi.ok and sec.ok and seps
-    if !fields_ok or mo.value < 1 or mo.value > 12 or d.value < 1 or h.value > 23 or mi.value > 59 or sec.value > 59 {
+    if !fields_ok or y.value < 1 or mo.value < 1 or mo.value > 12 or d.value < 1 or h.value > 23 or mi.value > 59 or sec.value > 59 {
         Err("SYNTAX")
     } else if d.value > days_in_month(y.value, mo.value) {
         Err("SYNTAX")
@@ -1505,12 +1535,29 @@ parse_ixdtf = |text| {
         name = Str.from_utf8_lossy(List.sublist(b, { start: name_at, len: len - 1 - name_at }))
         stamp = local_at(y.value, mo.value, d.value, h.value, mi.value)
         size = off_h.value * 60 + off_m.value
-        utc = if zulu { stamp } else if sign == 43 { stamp - size } else { stamp + size }
-        match zone_named(name) {
-            Err(_) => Err("ZONE")
-            Ok(_) => {
-                wall = to_local(name, utc)
-                if zulu or wall == stamp { Ok({ zone: name, local: wall }) } else { Err("INCONSISTENT") }
+        # RFC 9557 §2: -00:00, like Z, is a UTC instant without a
+        # claim about the local offset. Explicit +00:00 still asserts it.
+        instant_only = zulu or (numeric and sign == 45 and size == 0)
+        utc = if instant_only { stamp } else if sign == 43 { stamp - size } else { stamp + size }
+        if name == "UTC" or name == "Etc/UTC" {
+            if instant_only or size == 0 {
+                Ok({ zone: "", local: utc, utc })
+            } else {
+                Err("INCONSISTENT")
+            }
+        } else {
+            match zone_named(name) {
+                Err(_) => Err("ZONE")
+                Ok(_) => {
+                    wall = to_local(name, utc)
+                    if civil_from_days(wall / minutes_per_day).year < zone_since(name) {
+                        Err("HISTORY")
+                    } else if instant_only or wall == stamp {
+                        Ok({ zone: name, local: wall, utc })
+                    } else {
+                        Err("INCONSISTENT")
+                    }
+                }
             }
         }
     }
@@ -3515,6 +3562,47 @@ expect {
         { zone: "Asia/Kolkata", local: local_at(2026, 7, 15, 9, 0) },
     ]
     List.all(cases, |c| parse_ixdtf(ixdtf_text(c.zone, c.local)) == Ok({ zone: c.zone, local: to_local(c.zone, to_utc(c.zone, c.local)) }))
+}
+
+# RFC 9557 §2 and exact storage admission: zero negative offset denotes
+# the UTC instant; +00:00 asserts a wall offset. Do not lose a second fold.
+expect parse_ixdtf("2026-07-15T13:00:00-00:00[!America/New_York]") == Ok({ zone: "America/New_York", local: local_at(2026, 7, 15, 9, 0) })
+expect parse_ixdtf("2026-07-15T13:00:00+00:00[America/New_York]") == Err("INCONSISTENT")
+expect parse_ixdtf("0000-01-01T00:00:00Z[UTC]") == Err("SYNTAX")
+expect parse_ixdtf("1900-01-01T12:00:00Z[America/New_York]") == Err("HISTORY")
+
+expect {
+    initial = init(0)
+    added = update(initial, 1, "add-ixdtf 2026-07-15T13:00:00-00:00[America/New_York] 30 Meeting")
+    restored = restore(snapshot(added))
+    match List.first(added.events) {
+        Err(_) => Bool.False
+        Ok(e) => e.tzid == "America/New_York"
+            and e.start == local_at(2026, 7, 15, 9, 0)
+            and to_utc(e.tzid, e.start) == local_at(2026, 7, 15, 13, 0)
+            and e.duration == 30 and e.summary == "Meeting"
+            and restored.events == added.events
+            and Str.contains(export_ics(restored.events), "DTSTART;TZID=America/New_York:20260715T090000")
+    }
+}
+
+expect {
+    first = update(init(0), 1, "add-ixdtf 2026-11-01T01:30:00-04:00[America/New_York] 30 First fold")
+    second = update(init(0), 1, "add-ixdtf 2026-11-01T01:30:00-05:00[America/New_York] 30 Second fold")
+    gap = update(init(0), 1, "add-ixdtf 2026-03-08T02:30:00-05:00[America/New_York] 30 Gap")
+    utc = update(init(0), 1, "add-ixdtf 2024-02-29T09:00:00+00:00[!UTC] 30 Leap")
+    List.len(first.events) == 1
+    and List.is_empty(second.events) and second.last_msg == "ERROR: ixdtf_UNREPRESENTABLE_FOLD"
+    and List.is_empty(gap.events) and gap.last_msg == "ERROR: ixdtf_INCONSISTENT"
+    and List.len(utc.events) == 1
+    and Str.contains(export_ics(utc.events), "DTSTART:20240229T090000Z")
+}
+
+expect {
+    locked = update(init(0), 1, "challenge")
+    refused = update(locked, 1, "add-ixdtf 2026-07-15T13:00:00Z[America/New_York] 30 Bypass")
+    List.is_empty(refused.events) and refused.game == locked.game
+    and Str.starts_with(refused.last_msg, "ERROR: calendar_locked")
 }
 
 # RFC 5545 section 3.3.10 oracle: generated gap instances neither appear nor

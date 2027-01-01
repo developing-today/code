@@ -13,8 +13,8 @@
 
 use ed25519_dalek::SigningKey;
 use id_store::chat::{
-    CHAT_MESSAGE_KIND, ChatError, ChatLink, ChatLinkKind, ChatMessage, ChatRateConfig, MAX_HINT_BYTES,
-    SendRate, is_chat_message_kind,
+    CHAT_MESSAGE_KIND, ChatError, ChatLink, ChatLinkKind, ChatMessage, ChatRateConfig,
+    MAX_HINT_BYTES, SendRate, is_chat_message_kind,
 };
 use id_store::chat_anchor::{
     AnchorRelation, MAX_IDENTIFIER_BYTES, ObjectRef, PartAnchor, PartSelector,

@@ -9,8 +9,8 @@
 //!   rejection of injected extra keys.
 
 use id_store::fork_recovery::{
-    ApplyDecision, ChainState, ForkProof, ForkRecovery, ManagerRemoval, RecoveryStep,
-    Reenrolment, ReenrolmentError,
+    ApplyDecision, ChainState, ForkProof, ForkRecovery, ManagerRemoval, RecoveryStep, Reenrolment,
+    ReenrolmentError,
 };
 use proptest::prelude::*;
 

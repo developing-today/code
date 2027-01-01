@@ -23,8 +23,7 @@ fn arb_numeric_value() -> impl Strategy<Value = NumericValue> {
         (any::<bool>(), any::<u64>(), -500_i64..=500_i64).prop_filter_map(
             "valid finite binary float",
             |(neg, sig, exp)| {
-                NumericValue::binary_float(neg, &BigInt::from_u64(sig), &BigInt::from_i64(exp))
-                    .ok()
+                NumericValue::binary_float(neg, &BigInt::from_u64(sig), &BigInt::from_i64(exp)).ok()
             },
         ),
     ]

@@ -31,13 +31,13 @@ bash stdio/build.sh
 
 Line-by-line parity check of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (628 lines, 100 inline `expect` checks at `L465-619`), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and build wrappers on `2027-01-01T12:14:23Z` (`origin/main` `f88a814b31ea`, producer `Gemini`):
 
-| Manifest Key | Declared Value (`app.toml`) | Verified Source / Contract | Status |
-| --- | --- | --- | --- |
-| `[app].id` / `name` / `version` | `"burrow-bell"` / `"Burrow Bell"` / `"0.1.0"` | `app.toml:2-4`, `README.md` title | Match |
-| `[app].primary_genre` / `genres` | `"roguelike"` / `["roguelike", "adventure"]` | `app.toml:6-7` | Match |
-| `[program].kind` / `source` | `"roc-world"` / `"program/"` | `app.toml:10-11`, `program/main.roc:10` binds `Game.program` (`game/Game.roc:32`), `program/build.sh:9` | Match |
-| `[interfaces.web].mode` / `route` | `"adapter"` / `"/burrow-bell"` | `app.toml:14-15`, `web/main.roc:10` (`Game.program`) | Match |
-| `[platforms].supported` | 3 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`) | `app.toml:18`, `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` (`Inspect.stdio(Game.program)`) | Match |
-| `[platforms].default_surface` / `line_mode` | `"text"` / `true` | `app.toml:19-20`, `stdio/build.sh:9` | Match |
-| `[platforms].wasm_bundle` | `"web/burrow-bell-web.wasm"` | `app.toml:21`, `web/build.sh:9` (`pkgs/id/scripts/build-midway.sh`) | Match |
-| `[platforms].purity` / `permissions` | `"impure"` / `["time.tick"]` | `app.toml:22-23`, `RocCap.beat_subscription` (`game/Game.roc:38-41`) | Match |
+| Manifest Key                                | Declared Value (`app.toml`)                          | Verified Source / Contract                                                                                   | Status |
+| ------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ------ |
+| `[app].id` / `name` / `version`             | `"burrow-bell"` / `"Burrow Bell"` / `"0.1.0"`        | `app.toml:2-4`, `README.md` title                                                                            | Match  |
+| `[app].primary_genre` / `genres`            | `"roguelike"` / `["roguelike", "adventure"]`         | `app.toml:6-7`                                                                                               | Match  |
+| `[program].kind` / `source`                 | `"roc-world"` / `"program/"`                         | `app.toml:10-11`, `program/main.roc:10` binds `Game.program` (`game/Game.roc:32`), `program/build.sh:9`      | Match  |
+| `[interfaces.web].mode` / `route`           | `"adapter"` / `"/burrow-bell"`                       | `app.toml:14-15`, `web/main.roc:10` (`Game.program`)                                                         | Match  |
+| `[platforms].supported`                     | 3 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`) | `app.toml:18`, `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` (`Inspect.stdio(Game.program)`) | Match  |
+| `[platforms].default_surface` / `line_mode` | `"text"` / `true`                                    | `app.toml:19-20`, `stdio/build.sh:9`                                                                         | Match  |
+| `[platforms].wasm_bundle`                   | `"web/burrow-bell-web.wasm"`                         | `app.toml:21`, `web/build.sh:9` (`pkgs/id/scripts/build-midway.sh`)                                          | Match  |
+| `[platforms].purity` / `permissions`        | `"impure"` / `["time.tick"]`                         | `app.toml:22-23`, `RocCap.beat_subscription` (`game/Game.roc:38-41`)                                         | Match  |

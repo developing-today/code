@@ -22,13 +22,14 @@ Whereas **`cargo-dist`** focuses on CI-orchestrated GitHub Release pipelines for
 
 From [Get Started](https://docs.crabnebula.dev/packager/) and [Configuration Docs](https://docs.crabnebula.dev/packager/configuration/):
 
-| OS | Formats | Notes |
-| :--- | :--- | :--- |
-| **macOS** | `.app`, `.dmg` | Supports universal binaries (`externalBinaries` suffixed `-universal-apple-darwin`), Keychain notarization (`APPLE_KEYCHAIN_PROFILE`), env-var signing certs |
-| **Linux** | `.deb`, `.AppImage`, Pacman (`.tar.gz` + `PKGBUILD`) | Explicit `.deb` `Package` name (`v0.11.8` `#321`); `libfuse`-free AppImage (`v0.11.7` `#362`) |
-| **Windows** | NSIS (`.exe`), WiX (`.msi`) | NSIS file-association template fix (`v0.11.8` `#365`) |
+| OS          | Formats                                              | Notes                                                                                                                                                        |
+| :---------- | :--------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **macOS**   | `.app`, `.dmg`                                       | Supports universal binaries (`externalBinaries` suffixed `-universal-apple-darwin`), Keychain notarization (`APPLE_KEYCHAIN_PROFILE`), env-var signing certs |
+| **Linux**   | `.deb`, `.AppImage`, Pacman (`.tar.gz` + `PKGBUILD`) | Explicit `.deb` `Package` name (`v0.11.8` `#321`); `libfuse`-free AppImage (`v0.11.7` `#362`)                                                                |
+| **Windows** | NSIS (`.exe`), WiX (`.msi`)                          | NSIS file-association template fix (`v0.11.8` `#365`)                                                                                                        |
 
 ### Configuration & Execution Precedence
+
 - Config sources checked in order: `Packager.toml` → `packager.json` → `[package.metadata.packager]` in `Cargo.toml` (or explicit `-c/--config`).
 - **Does NOT compile by default**: Builders supply `beforePackagingCommand` (runs once) or `beforeEachPackageCommand` (runs per format), and must pass matching `--release` or `--profile <name>` flags so `cargo-packager` reads the right target directory.
 - **Sidecar Binaries (`externalBinaries`)**: Expects host-triple suffixes on disk (e.g., `sqlite3-x86_64-unknown-linux-gnu`, `sqlite3-x86_64-pc-windows-gnu.exe`) automatically resolved without hardcoding triples in config.
@@ -40,6 +41,7 @@ From [Get Started](https://docs.crabnebula.dev/packager/) and [Configuration Doc
 ## 3. Recent Release Highlights (`v0.11.7` → `v0.11.8`)
 
 From [`crabnebula-dev/cargo-packager/releases`](https://github.com/crabnebula-dev/cargo-packager/releases):
+
 - **`v0.11.7` (Aug 6, 2025)**:
   - `#353`: macOS notarization via `APPLE_KEYCHAIN_PROFILE` (`xcrun notarytool store-credentials`).
   - `#362`: Updated `linuxdeploy` AppImage plugin to remove runtime `libfuse` requirement.
@@ -54,6 +56,7 @@ From [`crabnebula-dev/cargo-packager/releases`](https://github.com/crabnebula-de
 ## 4. Updater & Platform Prefix Gotcha (`cargo-packager` vs. Tauri)
 
 From [Upload Assets Docs](https://docs.crabnebula.dev/cloud/cli/upload-assets/) and [Packager CI Docs](https://docs.crabnebula.dev/cloud/ci/packager-workflow/):
+
 - Paired with **`cargo-packager-updater`**, releases attach detached `.sig` signature files alongside bundles.
 - **Subtle Prefix Divergence**: Linux and Windows updater platform names match Tauri (`windows-x86_64`, `windows-aarch64`, `windows-i686`, `linux-x86_64`, etc.), but **macOS differs**: Tauri uses `darwin-`, whereas **`cargo-packager` uses `macos-`**. Automation sharing update manifests between Tauri and non-Tauri Rust apps must normalize that prefix explicitly.
 
@@ -61,13 +64,13 @@ From [Upload Assets Docs](https://docs.crabnebula.dev/cloud/cli/upload-assets/) 
 
 ## 5. Trade-Offs & Failure Modes: `cargo-packager` vs. `cargo-dist` vs. Nix
 
-| Dimension | `cargo-packager` (`v0.11.8`) | `cargo-dist` (`0.29`–`0.34`) | Nix + Cloudflare R2 |
-| :--- | :--- | :--- | :--- |
-| **Primary Target** | GUI desktop apps (`.app`/`.dmg`, `.deb`, `.AppImage`, `.exe`/`.msi`) | CLI tools & install scripts (curl/PowerShell/Homebrew/MSI) | Reproducible Linux/macOS dev & server fleets |
-| **Framework Agnostic?** | Yes (CLI + Rust library; works with `egui`, `dioxus`, `slint`, `wry`, `gpui`, `tauri`, Node) | Yes (Cargo workspace CI generator) | Yes (any language/toolchain) |
-| **Built-In Auto-Updater** | Yes (`cargo-packager-updater` + `.sig` verification) | No (delegates to package managers / `axoupdater`) | Declarative rebuild/activation |
-| **Sidecar / File-Assoc / Deep Links** | First-class (`externalBinaries`, `fileAssociations`, `deepLinkProtocols`) | Not primary scope | Handled via desktop files / wrappers |
-| **Watchpoints** | `darwin-` vs `macos-` updater prefix; profile mismatch if `--release` omitted; external host tooling needed per OS | CI-coupled; less tailored to desktop GUI metadata | Higher Windows/GUI-installer friction |
+| Dimension                             | `cargo-packager` (`v0.11.8`)                                                                                       | `cargo-dist` (`0.29`–`0.34`)                               | Nix + Cloudflare R2                          |
+| :------------------------------------ | :----------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------- | :------------------------------------------- |
+| **Primary Target**                    | GUI desktop apps (`.app`/`.dmg`, `.deb`, `.AppImage`, `.exe`/`.msi`)                                               | CLI tools & install scripts (curl/PowerShell/Homebrew/MSI) | Reproducible Linux/macOS dev & server fleets |
+| **Framework Agnostic?**               | Yes (CLI + Rust library; works with `egui`, `dioxus`, `slint`, `wry`, `gpui`, `tauri`, Node)                       | Yes (Cargo workspace CI generator)                         | Yes (any language/toolchain)                 |
+| **Built-In Auto-Updater**             | Yes (`cargo-packager-updater` + `.sig` verification)                                                               | No (delegates to package managers / `axoupdater`)          | Declarative rebuild/activation               |
+| **Sidecar / File-Assoc / Deep Links** | First-class (`externalBinaries`, `fileAssociations`, `deepLinkProtocols`)                                          | Not primary scope                                          | Handled via desktop files / wrappers         |
+| **Watchpoints**                       | `darwin-` vs `macos-` updater prefix; profile mismatch if `--release` omitted; external host tooling needed per OS | CI-coupled; less tailored to desktop GUI metadata          | Higher Windows/GUI-installer friction        |
 
 ---
 
