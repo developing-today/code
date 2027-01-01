@@ -45,7 +45,9 @@ if (!family) throw Error("Invalid registry module");
 const notice = json("platforms/notices/" + (family === "chip8" ? "chip8-archive" : family) + ".json");
 if (!notice.spdx || !notice.attribution || !notice.evidence) throw Error("Incomplete attribution");
 const dir = "platforms/fixtures/" + family + "/";
-const options = { profileId: sys.profileId, systemId };
+const options = {};
+if (family === "chip8") options.profileId = sys.profileId;
+if (systemId === "gbc") options.systemId = systemId;
 if (family !== "wasm4" && family !== "microw8") {
   const key = family === "nes" ? "wasmBytes" : family === "gb" ? "coreWasm" : "coreWasmBytes";
   options[key] = new Uint8Array(read(dir + "core/" + family.replaceAll("-", "_") + "_core.wasm"));
@@ -133,7 +135,12 @@ for (;;) {
         }
         break;
       case "pause": paused = !paused; break;
-      case "save": saved = structuredClone(check(adapter.snapshot())); break;
+      case "save": {
+        const result = check(adapter.snapshot());
+        if (!result?.envelope) throw Error("Snapshot missing save envelope");
+        saved = structuredClone(result.envelope);
+        break;
+      }
       case "restore":
         if (saved) check(adapter.restore(structuredClone(saved)));
         break;
