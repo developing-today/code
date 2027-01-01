@@ -71,12 +71,15 @@ deploys upload the flake-built bundle, never the committed one.
 
 ## Production releases
 
-Changes under `pkgs/cold-store-reaper/worker/` on `main` run
-`.github/workflows/cold-store-rehydrator-deploy.yml`. The workflow installs
-the test tools, runs `npm test` and `npm run build`, then calls the shared CF
-versions workflow. It keeps the current version at 100%, stages the candidate
-at 0%, requires `/version` to report the exact merge SHA, promotes only after
-that gate, and records the deployed commit in `pm-stack/platform/workers.json`.
+Changes on `main` touching `pkgs/cold-store-reaper/worker/**` or
+`.github/workflows/cold-store-rehydrator-deploy.yml`, as well as manual
+`workflow_dispatch` runs, trigger `.github/workflows/cold-store-rehydrator-deploy.yml`,
+which delegates directly to `.github/workflows/cf-worker-versions-release.yml`
+(`worker: cold-store-rehydrator`, `operation: deploy`, `driver=cf`). That
+reusable workflow runs the build and tests, keeps the current version at 100%,
+stages the candidate at 0%, requires `/health` and `/version` to report the
+exact merge SHA, promotes only after that gate, and records the deployed commit
+in `pm-stack/platform/workers.json`.
 To roll back, dispatch `.github/workflows/cf-worker-versions-release.yml`
 from `main`, choose `cold-store-rehydrator`, select `rollback`, and enter the
 version id.
@@ -156,4 +159,4 @@ Cross-reference with `doc/fleet-schedule-registry.md` (Surface 1, Surface 2b, Su
 - **Worker cron triggers:** none (`wrangler.toml` and `cloudflare.config.ts` stay in parity via `test/config-parity.test.mjs`, with no `[triggers]` cron). The Worker is request-driven and polled every 5 minutes (`*/5 * * * *` UTC) by `pm-console-edge` via the `COLD_STORE_REHYDRATOR` service binding (`pm-stack/console/edge/wrangler.jsonc`).
 - **Companion host/agent schedules:** `cold-store-eviction-scan` (`weekly@Mon-06:12:00`), `cold-store-drill.timer` (`OnCalendar=*-*-01 05:12:00`), and `cold-store-nightly.timer` (`OnCalendar=*-*-* 03:12:00`).
 - **Nightly CI (`17 7 * * *` UTC + `workflow_dispatch`):** `.github/workflows/cold-store-reaper.yml` runs both the Python suites (`pkgs/cold-store-reaper/tests`) and the Worker local proof (`pkgs/cold-store-reaper/worker/test/run-local-proof.mjs`).
-- **Release workflows (not scheduled):** `.github/workflows/cold-store-rehydrator-deploy.yml` (push to `main`) and the manual staged sequence (`cold-store-rehydrator-upload.yml`, `cold-store-rehydrator-private-staging.yml`, `cold-store-rehydrator-promote.yml`).
+- **Release workflows (not scheduled):** `.github/workflows/cold-store-rehydrator-deploy.yml` (push to `main` touching `pkgs/cold-store-reaper/worker/**` or `.github/workflows/cold-store-rehydrator-deploy.yml`, plus `workflow_dispatch`) and the manual staged sequence (`cold-store-rehydrator-upload.yml`, `cold-store-rehydrator-private-staging.yml`, `cold-store-rehydrator-promote.yml`).
