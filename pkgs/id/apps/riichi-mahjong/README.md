@@ -36,8 +36,8 @@ Pure-Roc 8-platform **Riichi Mahjong** (`kind = "roc-world"`, route `/riichi-mah
 
 ## Persistence & Records
 
-- **Snapshots**: canonical versioned format `RM1:<origin-seed>:<count>:<tape>`; the tape may contain `seed`/`reset` and replays to the exact reachable state (legacy tapes replay identically; malformed input falls back to `init(0)`). Invalid commands are loud (`! ...`), change nothing, and are not taped.
-- **Records JSON**: includes `"app_result"` (`"result_kind":"completion"`), `"mode"`, `"wall_commit"`, `"points_conserved"`, `"score"`, `"shanghai_cleared"`, `"grade"`, `"hints_used"`, and `"cpu_used"`.
+- **Snapshots & Restore** ([`game/Game.roc`](game/Game.roc) `snapshot` L2438–L2439, `restore` L2441–L2442 via `CommandLog.write` / `CommandLog.restore`): canonical versioned format `RM1:<origin-seed>:<count>:<tape>`; the tape may contain `seed`/`reset` and replays to the exact reachable state (legacy tapes replay identically; malformed input falls back to `init(0)`). Invalid commands are loud (`! ...`), change nothing, and are not taped.
+- **Records JSON** ([`game/Game.roc`](game/Game.roc) `records` L2391–L2432): emits a 22-key top-level JSON object: `app_id` (`"riichi-mahjong"`), `mode` (`"riichi"` | `"shanghai"`), `seed`, `round`, `wall_commit`, `wall_verified`, `wall_revealed`, `live_wall`, `points` (4-element signed point array), `riichi_pot`, `points_conserved`, `wins`, `score`, `shanghai_cleared`, `shanghai_remaining`, `match_rounds`, `grade`, `hints_used`, `cpu_used`, `rounds_done`, `phase`, and `app_result` (6-key nested object: `app_id`: `"riichi-mahjong"`, `result_kind`: `"completion"`, `players`: `["p1"]`, `score`, `outcome` = `m.phase`, `summary`).
 - **Views**: escape-free ASCII (`0x1B`-free, <= 78 columns).
 
 ## Architecture (10-file layout)

@@ -3714,19 +3714,14 @@ mod tests {
             .await
             .expect("both spinners entered the budget");
 
+            // A Wasmtime epoch can grant the victim its permit before this
+            // thread polls the queue. Time the whole request and verify its
+            // durable wait counter after settlement instead of sampling depth.
+            let started = std::time::Instant::now();
             let mut victim_task = tokio::spawn(async move {
                 victim.update(7, b"light").unwrap();
                 assert_eq!(victim.view().unwrap(), b"hello");
             });
-            tokio::time::timeout(std::time::Duration::from_secs(2), async {
-                while budget.waiting() == 0 {
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .expect("the victim queued behind the two active spinners");
-
-            let started = std::time::Instant::now();
             let completed_before_timeout = match tokio::time::timeout(
                 std::time::Duration::from_millis(250),
                 &mut victim_task,
@@ -3749,6 +3744,10 @@ mod tests {
                 victim_task.await.expect("the timed-out victim eventually completed without panicking");
             }
             let turn_state = budget.snapshot();
+            assert!(
+                turn_state.keys["victim"].waits > 0,
+                "victim never queued behind the two spinners: {turn_state:?}"
+            );
             let yielded = turn_state.keys["spinner-a"].yields
                 + turn_state.keys["spinner-b"].yields;
 

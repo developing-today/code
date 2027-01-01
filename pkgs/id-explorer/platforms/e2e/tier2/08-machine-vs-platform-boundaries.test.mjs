@@ -648,13 +648,13 @@ print(json.dumps({"parity": parity, "py_traps": py_traps}))
 );
 
 // ============================================================================
-// Test 3: system-registry.mjs, adapter-contract.mjs & All 20 Built-In Adapters
+// Test 3: system-registry.mjs, adapter-contract.mjs & All 25 Built-In Adapters
 // Anti-Spoofing, TOCTOU & Revoked Proxy Boundaries
 // ============================================================================
 test(
   oracleName(
     "ORA-TAX-32083",
-    "system-registry.mjs, adapter-contract.mjs, and all 20 built-in adapters defeat partial omission, TOCTOU getters, revoked Proxies, length overflows, and multi-channel promotion forgery",
+    "system-registry.mjs, adapter-contract.mjs, and all 25 built-in adapters defeat partial omission, TOCTOU getters, revoked Proxies, length overflows, and multi-channel promotion forgery",
   ),
   async () => {
     const { BUILTIN_SYSTEMS, createSystemRegistry, defaultRegistry, validateSystemDescriptor } = await importRepoModule(
@@ -789,13 +789,13 @@ test(
       assert.deepEqual(defaultRegistry.listByRuntimeKind(badKind), []);
     }
 
-    // 6. All 20 built-in adapters: multi-channel promotion forgery, foreign descriptors, TOCTOU, revoked Proxies.
-    const all20 = defaultRegistry.list();
-    assert.equal(all20.length, 20);
+    // 6. All 25 built-in adapters: multi-channel promotion forgery, foreign descriptors, TOCTOU, revoked Proxies.
+    const registeredMachines = defaultRegistry.list();
+    assert.equal(registeredMachines.length, 25);
     const nesDesc = defaultRegistry.get("nes");
     const wasm4Desc = defaultRegistry.get("wasm4");
 
-    for (const sys of all20) {
+    for (const sys of registeredMachines) {
       const mod = await importRepoModule(sys.adapterModule);
       const foreignSys = sys.systemId === "nes" ? wasm4Desc : nesDesc;
       const forged = {
@@ -2793,7 +2793,7 @@ test(
       }
     }
 
-    // Parse all 18 fantasy-console/*.toml declarations via isolated python3 -I -B and verify cross-surface parity.
+    // Parse all 23 fantasy-console/*.toml declarations via isolated python3 -I -B and verify cross-surface parity.
     const tomlAuditScript = `
 import json, sys, tomllib
 from pathlib import Path
@@ -2815,7 +2815,7 @@ print(json.dumps(decls))
     ]);
     assert.equal(pyRes.status, 0, `TOML audit failed: ${pyRes.stderr}`);
     const decls = JSON.parse(pyRes.stdout);
-    assert.equal(Object.keys(decls).length, 18, "expected exact 18 cartridge-machine TOML declarations");
+    assert.equal(Object.keys(decls).length, 23, "expected exact 23 cartridge-machine TOML declarations");
 
     for (const [stem, decl] of Object.entries(decls)) {
       assert.equal(decl.kind, "cartridge-machine", `${stem}.toml must declare kind='cartridge-machine'`);

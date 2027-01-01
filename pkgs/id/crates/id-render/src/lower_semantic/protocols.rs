@@ -8,8 +8,7 @@ use std::path::Path;
 
 use super::{
     GeminiLowerOutput, GopherLowerOptions, SemanticDoc, SemanticDocNode, attr, attr_non_empty,
-    attr_or, flatten_raw_multiline, flatten_text, has_interactive_child, is_dialog_open,
-    is_tab_active, is_truthy, resolve_menu_item_label, resolve_pref_meta, resolve_tab_label,
+    attr_or, composite, composite_line, flatten_raw_multiline, flatten_text, has_interactive_child,
     sanitize_gemini_base_route, sanitize_gemini_url, sanitize_gemtext_plain_line,
     sanitize_gemtext_pre_line, sanitize_gopher_field, sanitize_route_segment, sanitize_url,
     strip_ansi_and_ctrl,
@@ -52,7 +51,8 @@ pub fn lower_semantic_gopher(doc: &SemanticDoc, opts: &GopherLowerOptions) -> St
     if !doc.title.trim().is_empty() {
         push_gopher_info(&mut out, &doc.title);
     }
-    lower_gopher_node(&doc.root, &base_selector, &host, port, &mut out);
+    let root = crate::semantic_v2::degrade_cow(&doc.root, crate::semantic_v2::Charset::Ascii);
+    lower_gopher_node(&root, &base_selector, &host, port, &mut out);
     for act in &doc.actions {
         let sel = format!(
             "{base_selector}/action/{}",
@@ -83,7 +83,7 @@ fn lower_gopher_children(
     }
 }
 
-fn lower_gopher_node(
+pub(super) fn lower_gopher_node(
     node: &SemanticDocNode,
     base_selector: &str,
     host: &str,
@@ -247,89 +247,21 @@ fn lower_gopher_node(
                     push_gopher_entry(out, '1', label, &sel, host, port);
                 }
             }
-            "dialog" => {
-                if !is_dialog_open(attrs) {
-                    return;
-                }
-                let title =
-                    sanitize_gopher_field(attr_non_empty(attrs, "title").unwrap_or("Dialog"));
-                push_gopher_info(out, &format!("=== [Dialog] {title} ==="));
+            "settings" => {
+                let title = attr_non_empty(attrs, "title").unwrap_or("Settings");
+                push_gopher_info(out, &format!("=== [Settings] {title} ==="));
                 lower_gopher_children(text.as_deref(), children, base_selector, host, port, out);
             }
-            "menu" | "toolbar" | "sidebar" | "tabs" | "master-detail" | "settings" => {
-                let (tag, default) = match kind.as_str() {
-                    "menu" => ("Menu", "Menu"),
-                    "toolbar" => ("Toolbar", "Toolbar"),
-                    "sidebar" => ("Sidebar", "Sidebar"),
-                    "tabs" => ("Tabs", "Tabs"),
-                    "master-detail" => ("Master-Detail", "Master-Detail"),
-                    _ => ("Settings", "Settings"),
-                };
-                let title =
-                    sanitize_gopher_field(attr_non_empty(attrs, "title").unwrap_or(default));
-                push_gopher_info(out, &format!("=== [{tag}] {title} ==="));
-                lower_gopher_children(text.as_deref(), children, base_selector, host, port, out);
-            }
-            "menu-item" => {
-                let label = resolve_menu_item_label(attrs, text.as_deref());
-                let action = attr_or(attrs, "action", "");
-                if action.trim().is_empty() {
-                    push_gopher_info(out, &format!("* {}", sanitize_gopher_field(label)));
-                } else {
-                    let sel = format!("{base_selector}/action/{}", sanitize_route_segment(action));
-                    push_gopher_entry(out, '1', label, &sel, host, port);
-                }
-            }
-            "tab" => {
-                let label = sanitize_gopher_field(resolve_tab_label(attrs, text.as_deref()));
-                let display = format!(
-                    "{}{label}",
-                    if is_tab_active(attrs) {
-                        "[Tab *] "
-                    } else {
-                        "[Tab] "
-                    }
-                );
-                let action = attr_or(attrs, "action", "");
-                if action.trim().is_empty() {
-                    push_gopher_info(out, &display);
-                } else {
-                    let sel = format!("{base_selector}/action/{}", sanitize_route_segment(action));
-                    push_gopher_entry(out, '1', &display, &sel, host, port);
-                }
-                for child in children {
-                    lower_gopher_node(child, base_selector, host, port, out);
-                }
-            }
-            "detail" => {
-                if let Some(t) = attr_non_empty(attrs, "title") {
-                    push_gopher_info(out, &format!("[Detail: {}]", sanitize_gopher_field(t)));
-                } else {
-                    push_gopher_info(out, "[Detail]");
-                }
-                lower_gopher_children(text.as_deref(), children, base_selector, host, port, out);
-            }
-            "preference" => {
-                let (name, raw_label, raw_kind, raw_val) = resolve_pref_meta(attrs);
-                let label = sanitize_gopher_field(raw_label);
-                let pref_kind = sanitize_gopher_field(raw_kind);
-                let display_val = if pref_kind == "toggle" {
-                    if is_truthy(Some(raw_val)) {
-                        "on".to_owned()
-                    } else {
-                        "off".to_owned()
-                    }
-                } else {
-                    sanitize_gopher_field(raw_val)
-                };
-                let sel = format!("{base_selector}/input/{}", sanitize_route_segment(name));
-                push_gopher_entry(
-                    out,
-                    '7',
-                    &format!("{label} ({pref_kind}: {display_val})"),
-                    &sel,
+            composite_kind if composite::COMPOSITE_KINDS.contains(&composite_kind) => {
+                composite_line::lower_gopher_composite(
+                    composite_kind,
+                    attrs,
+                    text.as_deref(),
+                    children,
+                    base_selector,
                     host,
                     port,
+                    out,
                 );
             }
             "alert" => {
@@ -421,7 +353,8 @@ pub fn lower_semantic_gemini(doc: &SemanticDoc, base_route: &str) -> GeminiLower
         let _ = writeln!(body, "# {}", strip_ansi_and_ctrl(&doc.title));
         body.push('\n');
     }
-    lower_gemini_node(&doc.root, &clean_base, &mut body, &mut input_prompts);
+    let root = crate::semantic_v2::degrade_cow(&doc.root, crate::semantic_v2::Charset::Unicode);
+    lower_gemini_node(&root, &clean_base, &mut body, &mut input_prompts);
     for act in &doc.actions {
         let route = format!(
             "{clean_base}/action/{}",
@@ -453,7 +386,7 @@ fn lower_gemini_children(
     }
 }
 
-fn lower_gemini_node(
+pub(super) fn lower_gemini_node(
     node: &SemanticDocNode,
     clean_base: &str,
     body: &mut String,
@@ -606,91 +539,20 @@ fn lower_gemini_node(
                     );
                 }
             }
-            "dialog" => {
-                if !is_dialog_open(attrs) {
-                    return;
-                }
-                let title = strip_ansi_and_ctrl(attr_non_empty(attrs, "title").unwrap_or("Dialog"));
-                let _ = writeln!(body, "## [Dialog] {title}");
-                if let Some(t) = text {
-                    let clean = strip_ansi_and_ctrl(t);
-                    if !clean.trim().is_empty() {
-                        let _ = writeln!(body, "> {clean}");
-                    }
-                }
-                for child in children {
-                    lower_gemini_node(child, clean_base, body, prompts);
-                }
-            }
-            "menu" | "toolbar" | "sidebar" | "tabs" | "master-detail" | "settings" => {
-                let (tag, default) = match kind.as_str() {
-                    "menu" => ("Menu", "Menu"),
-                    "toolbar" => ("Toolbar", "Toolbar"),
-                    "sidebar" => ("Sidebar", "Sidebar"),
-                    "tabs" => ("Tabs", "Tabs"),
-                    "master-detail" => ("Master-Detail", "Master-Detail"),
-                    _ => ("Settings", "Settings"),
-                };
-                let title = strip_ansi_and_ctrl(attr_non_empty(attrs, "title").unwrap_or(default));
-                let _ = writeln!(body, "## [{tag}] {title}");
+            "settings" => {
+                let title = attr_non_empty(attrs, "title").unwrap_or("Settings");
+                let _ = writeln!(body, "## [Settings] {}", strip_ansi_and_ctrl(title));
                 lower_gemini_children(text.as_deref(), children, clean_base, body, prompts);
             }
-            "menu-item" => {
-                let label = strip_ansi_and_ctrl(resolve_menu_item_label(attrs, text.as_deref()));
-                let action = attr_or(attrs, "action", "");
-                if action.trim().is_empty() {
-                    let _ = writeln!(body, "* {label}");
-                } else {
-                    let _ = writeln!(
-                        body,
-                        "=> {clean_base}/action/{} {label}",
-                        sanitize_route_segment(action)
-                    );
-                }
-            }
-            "tab" => {
-                let label = strip_ansi_and_ctrl(resolve_tab_label(attrs, text.as_deref()));
-                let mark = if is_tab_active(attrs) { " *" } else { "" };
-                let action = attr_or(attrs, "action", "");
-                if action.trim().is_empty() {
-                    let _ = writeln!(body, "### [Tab{mark}] {label}");
-                } else {
-                    let _ = writeln!(
-                        body,
-                        "=> {clean_base}/action/{} [Tab{mark}] {label}",
-                        sanitize_route_segment(action)
-                    );
-                }
-                for child in children {
-                    lower_gemini_node(child, clean_base, body, prompts);
-                }
-            }
-            "detail" => {
-                if let Some(t) = attr_non_empty(attrs, "title") {
-                    let _ = writeln!(body, "### [Detail] {}", strip_ansi_and_ctrl(t));
-                } else {
-                    body.push_str("### [Detail]\n");
-                }
-                lower_gemini_children(text.as_deref(), children, clean_base, body, prompts);
-            }
-            "preference" => {
-                let (name, raw_label, raw_kind, raw_val) = resolve_pref_meta(attrs);
-                let label = strip_ansi_and_ctrl(raw_label);
-                let pref_kind = strip_ansi_and_ctrl(raw_kind);
-                let display_val = if pref_kind == "toggle" {
-                    if is_truthy(Some(raw_val)) {
-                        "on".to_owned()
-                    } else {
-                        "off".to_owned()
-                    }
-                } else {
-                    strip_ansi_and_ctrl(raw_val)
-                };
-                let route = format!("{clean_base}/input/{}", sanitize_route_segment(name));
-                prompts.push((route.clone(), label.clone(), false));
-                let _ = writeln!(
+            composite_kind if composite::COMPOSITE_KINDS.contains(&composite_kind) => {
+                composite_line::lower_gemini_composite(
+                    composite_kind,
+                    attrs,
+                    text.as_deref(),
+                    children,
+                    clean_base,
                     body,
-                    "=> {route} Preference: {label} ({pref_kind}: {display_val})"
+                    prompts,
                 );
             }
             "alert" => {

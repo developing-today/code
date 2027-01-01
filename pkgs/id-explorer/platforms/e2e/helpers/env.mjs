@@ -314,13 +314,23 @@ function isRegularFile(filePath) {
   }
 }
 
+// build-starter.sh copies exactly these two files into the public src directory.
+// Apply the same exact rule to the requested and resolved paths.
+export function isPrivateExplorerSource(normalized) {
+  return (
+    normalized.toLowerCase().startsWith("src/") &&
+    normalized !== "src/board-specs.mjs" &&
+    normalized !== "src/vendored-cartridges.json"
+  );
+}
+
 function isBlockedExplorerRelFile(relFile) {
   const normalized = path.posix.normalize(String(relFile || "").replace(/\/+/g, "/")).replace(/^\/+/, "");
   const lower = normalized.toLowerCase();
   const segments = lower.split("/").filter(Boolean);
   const base = segments.length > 0 ? segments[segments.length - 1] : "";
   return (
-    lower.startsWith("src/") ||
+    isPrivateExplorerSource(normalized) ||
     lower.startsWith("test/") ||
     segments.includes(".git") ||
     segments.includes("node_modules") ||
