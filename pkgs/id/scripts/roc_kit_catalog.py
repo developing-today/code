@@ -211,7 +211,7 @@ def fixture_package_aliases(source):
 
 def package_inventory(root):
     """Report package manifests and observed fixture paths, not test verdicts."""
-    from roc_package_import_policy import inspect_packages, required_package_findings
+    from roc_package_import_policy import inspect_packages, package_tier, required_package_findings
 
     inspected, scan_findings = inspect_packages(root / "packages")
     violations = [*scan_findings, *required_package_findings(inspected)]
@@ -228,6 +228,7 @@ def package_inventory(root):
             "modules": [],
             "bundled": module["bundled"],
             "import_policy": policy,
+            "import_tier": package_tier(policy, imports),
             "import_observations": imports,
             "consumer_manifests": [],
             "has_consumer_example": (
@@ -281,12 +282,13 @@ def conformance_record(rows):
         "inventory; do not edit by hand. Witness = observed consumer",
         "manifest and/or `tests/Consumer.roc` example (presence, not a",
         "test verdict). GAP = no compiled consumer witness observed.",
+        "Import tier is the source guard classification, not proof of runtime purity.",
         "",
         f"Packages: {len(rows)} | witnessed: {witnessed} | "
         f"gaps: {len(rows) - witnessed}",
         "",
-        "| Package | Surface (exported modules) | Purity claim | Witness |",
-        "| --- | --- | --- | --- |",
+        "| Package | Surface (exported modules) | Zero-dependency claim | Import tier | Witness |",
+        "| --- | --- | --- | --- | --- |",
     ]
     for row in rows:
         witnesses = list(row["consumer_manifests"])
@@ -296,7 +298,7 @@ def conformance_record(rows):
             if witnesses else "**GAP — no witness**"
         lines.append(
             f"| `{row['package']}` | {cell(', '.join(row['modules']))} "
-            f"| {row['import_policy']} | {cell(witness)} |")
+            f"| {row['import_policy']} | {row['import_tier']} | {cell(witness)} |")
     return "\n".join(lines) + "\n"
 
 
@@ -331,7 +333,7 @@ def show_packages(root, args):
             witness = ", ".join(fixtures) if fixtures else "no consumer manifest found"
             gap = " [test gap]" if row["test_gap"] else ""
             print(f"{row['package']}: {', '.join(row['modules'])} "
-                  f"({row['import_policy']}){gap}")
+                  f"({row['import_policy']}/{row['import_tier']}){gap}")
             print(f"    {row['manifest']} | {witness}")
     if missing:
         print("No Roc consumer manifest found for: " + ", ".join(missing), file=sys.stderr)
