@@ -1,6 +1,8 @@
 //! Cross-module property-based tests for `world_scopes`, `world_facts`,
 //! and `ceiling_audit` (`Refs #20785`, `Refs #4403`).
 
+#![allow(clippy::expect_used)]
+
 use ed25519_dalek::SigningKey;
 use id_caps::ceiling_audit::{
     CeilingAuditFinding, audit_declared_purity, audit_default_registry,
