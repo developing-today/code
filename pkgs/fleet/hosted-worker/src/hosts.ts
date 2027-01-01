@@ -255,7 +255,7 @@ export function buildDefaultAmdHost(nowIso = new Date().toISOString()): HostReco
         port: 4799,
         access_client_id_secret: "cloudflare.access.sandbox-link-client-id",
         access_client_secret_secret: "cloudflare.access.sandbox-link-client-secret",
-        bearer_secret: "laptop-agent-token",
+        bearer_secret: "fleet.laptop-agent-token",
       },
       {
         id: "tailscale-amd-6",
@@ -264,7 +264,7 @@ export function buildDefaultAmdHost(nowIso = new Date().toISOString()): HostReco
         priority: 30,
         target_address: "100.99.113.103",
         port: 4799,
-        auth_secret: "laptop-agent-token",
+        auth_secret: "fleet.laptop-agent-token",
       },
       {
         id: "ssh-amd-6",

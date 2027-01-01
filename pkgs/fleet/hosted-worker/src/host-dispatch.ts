@@ -120,7 +120,13 @@ export async function buildTransportAuthHeaders(
   }
   const bearer = await resolveSecretHeader(deps, transport.bearer_secret);
   if (bearer) {
-    headers["authorization"] = `Bearer ${bearer}`;
+    // laptop-agent authenticates with X-Agent-Token, not Authorization
+    // Bearer (#36394 — Bearer got 401 bad token from the daemon).
+    if (transport.kind === "cloudflare_tunnel") {
+      headers["x-agent-token"] = bearer;
+    } else {
+      headers["authorization"] = `Bearer ${bearer}`;
+    }
   }
   return headers;
 }
