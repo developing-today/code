@@ -1,4 +1,4 @@
-"""Check that the release APK has the Worker catalog and no bundled WASM copies."""
+"""Check that the release APK has the Worker catalog and cabinet assets but no private Roc app copies."""
 
 import hashlib
 import json
@@ -9,6 +9,42 @@ import zipfile
 
 APP_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 WASM_HEADER = b"\x00asm\x01\x00\x00\x00"
+
+
+HERE = Path(__file__).resolve().parent
+EXPLORER = HERE.parents[2] / "id-explorer"
+MACHINE_INDEX = HERE / "cartridge-assets.txt"
+
+
+def machine_assets():
+    """The reviewed, built-in cabinet files, independent of private Roc installs."""
+    paths = MACHINE_INDEX.read_text(encoding="utf-8").splitlines()
+    if not paths or paths != sorted(set(paths)):
+        raise ValueError("Invalid cartridge asset index")
+    for path in paths:
+        if not re.fullmatch(r"(?:[a-z0-9-]+/)+[a-zA-Z0-9_][a-zA-Z0-9_.-]*", path):
+            raise ValueError(f"Invalid cartridge path: {path}")
+        if path.startswith("player/") or (EXPLORER / path).is_symlink():
+            raise ValueError(f"Unexpected cartridge path: {path}")
+    return paths
+
+
+def verify_machines(apk):
+    paths = machine_assets()
+    if _read_apk_member(apk, "assets/cartridge-assets.txt") != MACHINE_INDEX.read_bytes():
+        raise ValueError("Cartridge asset index mismatch")
+    for path in paths:
+        payload = _read_apk_member(apk, "assets/try/" + path)
+        if not payload or payload != (EXPLORER / path).read_bytes():
+            raise ValueError("Cartridge asset mismatch: " + path)
+    for path in paths:
+        if not path.endswith(".mjs"):
+            continue
+        source = (EXPLORER / path).read_text(encoding="utf-8")
+        for dep in re.findall(r"""(?:from\s+|import\s*\(?\s*)["'](\.{1,2}/[^"'?]+\.mjs)["']""", source):
+            target = (EXPLORER / path).parent.joinpath(dep).resolve().relative_to(EXPLORER)
+            if target.as_posix() not in paths:
+                raise ValueError(f"Unbundled cartridge import: {path} -> {target}")
 
 
 def _validate_app_id(value):
@@ -43,7 +79,8 @@ def _check_duplicate_apk_entries(apk):
     duplicates = set()
     for name in apk.namelist():
         relevant = (
-            name in ("assets/packaged.json", "assets/try/player/catalog.json")
+            name in ("assets/packaged.json", "assets/cartridge-assets.txt", "assets/try/player/catalog.json")
+            or name.startswith(("assets/try/platforms/", "assets/try/system/", "assets/try/src/", "assets/try/store/"))
             or (name.startswith("assets/try/player/apps/") and name.endswith("-web.wasm"))
         )
         if not relevant:
@@ -99,6 +136,7 @@ def verify(apk_path, player):
         }
         if actual_apk_modules:
             raise ValueError("APK must not bundle offline modules: " + ", ".join(sorted(actual_apk_modules)))
+        verify_machines(apk)
         return len(apps)
 
 
@@ -106,4 +144,4 @@ if __name__ == "__main__":
     if len(sys.argv) != 3:
         sys.exit("Usage: verify_offline.py APK PLAYER_DIRECTORY")
     count = verify(Path(sys.argv[1]), Path(sys.argv[2]))
-    print(f"Verified {count} offline apps against the Worker build.")
+    print(f"Verified {count} private apps and the APK cartridge assets.")
