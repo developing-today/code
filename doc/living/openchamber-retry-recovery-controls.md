@@ -66,3 +66,5 @@ Recurring fleet delivery, dispatch health, stale-run sweeper, and OpenCode confi
   - `dispatch-health-probe.yml` (`*/30 * * * *` every 30 minutes UTC + `workflow_dispatch`).
   - `stale-run-sweeper.yml` (`23 */2 * * *` every 2 hours UTC + `workflow_dispatch`).
   - `opencode-config-guard.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+
+- **Patch-series exchange contract:** [doc/living/patch-series-exchange.md](./patch-series-exchange.md).
