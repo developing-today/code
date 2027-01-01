@@ -1,3 +1,13 @@
+//! ABI.md boundary audit (Run 254, `2027-01-01T19:31:42Z` / `2027-01-01T13:31:42-0600`).
+//!
+//! This Rust property-based test exercises `id_worlds::world_session::graph_zoom`
+//! purely on the native host side and does not export or call any Wasm32 guest
+//! symbols (`plaza_*` in `pkgs/id/examples/roc-world/ABI.md` or `web_*` in
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`), nor the 3-callback native stdio ABI
+//! (`roc_init`, `roc_update`, `roc_view` in `pkgs/id/examples/roc-stdio/platform.roc`).
+//!
+//! Audit result: no ABI signature, layout, ownership, or error-code drift found.
+
 //! Property-based integration tests for `id_worlds::world_session::graph_zoom`.
 //!
 //! Covers arbitrary multi-touch state-machine fuzzing (scale clamping, finite

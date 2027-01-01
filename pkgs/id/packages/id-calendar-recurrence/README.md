@@ -196,3 +196,6 @@ through]` window, and `AgendaText.render(page)` (`Str`) formats an
 
 
 `Monthly.weekday_positions` selects one-based positive and negative-from-end positions in the chronologically ordered weekday set for a single civil month. It deduplicates overlapping selections, skips positions outside the candidate set, and rejects zero or absolute positions above 366, empty weekdays/positions and invalid months. This is a pure BYSETPOS building block, not complete RRULE parsing, COUNT/UNTIL, time-zone, import/export or calendar-app support.
+
+
+`OccurrenceOverride.apply` takes one bounded, already materialized, exclusion-resolved series and explicit single-instance replacements or cancellations. Moving an instance retains its original recurrence ID even if its new start coincides with another occurrence. Unknown or duplicate identities and invalid ranges fail without returning a partial result. It does not itself parse RECURRENCE-ID, expand RRULE/RDATE/EXDATE, implement THISANDFUTURE, or persist exception records.

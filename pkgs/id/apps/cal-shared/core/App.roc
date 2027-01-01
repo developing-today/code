@@ -2,6 +2,7 @@ import cal.Recurrence
 import cal.PinnedZone
 import cal.Monthly
 import cal.DateSet
+import cal.OccurrenceOverride
 import lib.RocNum
 import lib.Ui
 import lib.Line
@@ -1312,6 +1313,8 @@ records = |model| {
     ops = current_ops(model)
     fields = [
         { key: "app_id", value: RocJson.String("cal-shared") },
+        { key: "tzdb_version", value: RocJson.String(PinnedZone.tzdb_version) },
+        { key: "tzdb_profile", value: RocJson.String("pinned-current-rule-subset") },
         { key: "replica", value: RocJson.String(model.current) },
         { key: "viewer", value: RocJson.String(model.viewer) },
         { key: "replicas", value: RocJson.Number(U64.to_str(List.len(model.replicas))) },
@@ -1904,6 +1907,40 @@ expect {
     and freebusy_ics(restore(snapshot(projected)), "bob") == busy
 }
 
+# RFC-style golden projection: a January instance moved onto an explicit
+# February occurrence keeps its original identity; the March DST offset
+# is different. The real shared event log accepts materialized UTC values.
+expect {
+    base = List.map(recurrence_projection_dates, |date| {
+        offset = if date.month < 3 { "-05:00" } else { "-04:00" }
+        stamp = PinnedZone.parse_ixdtf_instant("${pad4(date.year)}-${pad2(date.month)}-${pad2(date.day)}T09:00:00${offset}[America/New_York]") ?? { zone: "", local: 0, utc: 0 }
+        { recurrence_id: stamp.utc, start: stamp.utc, duration: 30, summary: "Original" }
+    })
+    jan = day_number(2024, 1, 31) * minutes_per_day + 14 * 60
+    feb = day_number(2024, 2, 1) * minutes_per_day + 14 * 60
+    mar = day_number(2024, 3, 29) * minutes_per_day + 13 * 60
+    match OccurrenceOverride.apply(base, [{ recurrence_id: jan, action: Replace({ start: feb, duration: 45, summary: "Moved" }) }]) {
+        Err(_) => Bool.False
+        Ok(occurrences) => {
+            commands = List.map(occurrences, |o| "add series-${U64.to_str(o.recurrence_id)} ${fmt_minute(o.start)} ${U64.to_str(o.duration)} ${o.summary}")
+            model = run(init(0), List.concat(commands, ["grant bob freebusy", "grant carol details", "as bob", "sync alice bob", "as alice", "syncall", "range 2024-01-31 62", "freebusy bob"]))
+            busy = freebusy_ics(model, "bob")
+            seen_entries = window_view(model, "carol")
+            expected = "FREEBUSY:20240201T140000Z/20240201T144500Z\r\nFREEBUSY:20240329T130000Z/20240329T133000Z\r\nEND:VFREEBUSY"
+            List.map(occurrences, |o| o.recurrence_id) == [jan, feb, mar]
+            and List.len(seen_entries) == 3
+            and List.any(seen_entries, |v| v.entry.uid == "series-${U64.to_str(jan)}" and v.entry.start == feb and v.entry.title == "Moved")
+            and List.any(seen_entries, |v| v.entry.uid == "series-${U64.to_str(feb)}" and v.entry.start == feb and v.entry.title == "Original")
+            and Str.contains(busy, expected)
+            and !Str.contains(busy, "series-")
+            and !Str.contains(busy, "Moved")
+            and List.is_empty(window_view(model, "eve"))
+            and replica_digest(model, "alice") == replica_digest(model, "bob")
+            and freebusy_ics(restore(snapshot(model)), "bob") == busy
+        }
+    }
+}
+
 # Two owners on one shared log: each viewer sees what each owner granted.
 expect {
     m = run(granted, [
@@ -2260,4 +2297,13 @@ expect {
     a = run(init(0), ["add-ixdtf first 2026-11-01T01:30:00-04:00[America/New_York] 30 First", "add-ixdtf second 2026-11-01T01:30:00-05:00[America/New_York] 30 Second", "grant bob edit", "as bob", "sync alice bob", "move-ixdtf second 2026-11-02T09:15:00+05:45[Asia/Kathmandu] 45", "syncall"])
     b = run(init(0), ["add first 2026-11-01 05:30 30 First", "add second 2026-11-01 06:30 30 Second", "grant bob edit", "as bob", "sync alice bob", "move second 2026-11-02 03:30 45", "syncall"])
     snapshot(a) == snapshot(b) and snapshot(restore(snapshot(a))) == snapshot(a)
+}
+
+# Runtime rules receipt is additive, not provenance for old saved events.
+expect {
+    m = init(0)
+    r = records(m)
+    Str.contains(r, "\"tzdb_version\":\"2025b\"")
+    and Str.contains(r, "\"tzdb_profile\":\"pinned-current-rule-subset\"")
+    and records(restore(snapshot(m))) == r
 }
