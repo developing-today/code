@@ -514,7 +514,9 @@ async function resolveOrBuildLaunchpadWasm(root, signal = null) {
         "--target=wasm32",
         "--opt=dev",
         "--jobs=2",
+        // Match apps/chip8/web/build.sh. Reserve two of 129 pages for static data.
         "--wasm-memory=8454144",
+        "--wasm-stack-size=8323072",
         `--output=${outWasm}`,
       ],
       { cwd: tmpBuildDir, timeout: 60000, ...(signal ? { signal } : {}) },
