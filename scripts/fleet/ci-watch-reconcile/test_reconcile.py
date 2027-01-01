@@ -126,6 +126,24 @@ class VerdictTests(unittest.TestCase):
             self.verdict(title, runs, cited=None)["verdict"], "unverified-name"
         )
 
+    def test_dependabot_job_title_uses_dependabot_workflow_history(self):
+        title = (
+            "main CI failure: npm_and_yarn in /pkgs/id for ws - "
+            "Update #1840454386 (run 52901493995)"
+        )
+        cited = run(
+            52901493995,
+            "failure",
+            "2026-12-30T12:00:00Z",
+            workflow="Dependabot Updates",
+        )
+        runs = [
+            run(900, "success", "2027-01-01T10:00:00Z", workflow="Dependabot Updates")
+        ]
+        self.assertEqual(
+            self.verdict(title, runs, cited=cited)["verdict"], "stale-green"
+        )
+
     def test_cited_run_from_a_different_workflow_is_never_closed(self):
         # A Dependabot update title names a job ("npm_and_yarn in ..."),
         # not a repository workflow; its run belongs to another workflow.
@@ -133,10 +151,10 @@ class VerdictTests(unittest.TestCase):
             "main CI failure: npm_and_yarn in /pkgs/id for ws - "
             "Update #1840454386 (run 52901493995)"
         )
-        cited = run(
-            52901493995, "failure", "2026-12-30T12:00:00Z", workflow="Dependabot"
-        )
-        runs = [run(900, "success", "2027-01-01T10:00:00Z", workflow="Dependabot")]
+        cited = run(52901493995, "failure", "2026-12-30T12:00:00Z", workflow="other")
+        runs = [
+            run(900, "success", "2027-01-01T10:00:00Z", workflow="Dependabot Updates")
+        ]
         self.assertEqual(
             self.verdict(title, runs, cited=cited)["verdict"], "unverified-name"
         )
@@ -264,6 +282,36 @@ class ResolverTests(unittest.TestCase):
             self.resolve(workflows, "Daily Codebase Innovation & Maintenance"), 1
         )
 
+    def test_dependabot_job_title_resolves_to_dependabot_workflow(self):
+        workflows = [
+            {
+                "id": 12,
+                "name": "Dependabot Updates",
+                "path": ".github/workflows/dependabot.yml",
+                "state": "active",
+            }
+        ]
+        self.assertEqual(
+            self.resolve(workflows, "npm_and_yarn in /pkgs/id for ws - Update #1"), 12
+        )
+
+    def test_dependabot_tar_job_title_resolves_to_dependabot_workflow(self):
+        workflows = [
+            {
+                "id": 12,
+                "name": "Dependabot Updates",
+                "path": "dynamic/dependabot/dependabot-updates",
+                "state": "active",
+            }
+        ]
+        self.assertEqual(
+            self.resolve(
+                workflows,
+                "npm_and_yarn in /pkgs/grok-cli for tar - Update #1840454388",
+            ),
+            12,
+        )
+
     def test_missing_workflow_is_unverified(self):
         with self.assertRaises(m.UnverifiedWorkflow):
             self.resolve([], "npm_and_yarn in /pkgs/id for ws - Update #1")
@@ -330,28 +378,40 @@ class FixtureCLITests(unittest.TestCase):
         self.assertIn("1\tstale-green\tid", proc.stdout)
         self.assertIn("2\tstill-red\tother", proc.stdout)
 
-    def test_cited_override_in_fixture(self):
-        # A cited run fetched outside the workflow's own history (a
-        # Dependabot job title) is rejected on the workflow mismatch.
+    def test_dependabot_title_uses_workflow_history_in_fixture(self):
         fixture = {
-            "issues": [issue(1, "main CI failure: npm_and_yarn in /pkgs/id (run 55)")],
+            "issues": [
+                issue(
+                    1,
+                    "main CI failure: npm_and_yarn in /pkgs/id for ws - "
+                    "Update #1840454386 (run 55)",
+                )
+            ],
             "runs": {
-                "npm_and_yarn in /pkgs/id": [
+                "Dependabot Updates": [
                     run(
                         77,
                         "success",
                         "2027-01-01T08:00:00Z",
-                        workflow="npm_and_yarn in /pkgs/id",
+                        workflow="Dependabot Updates",
                     )
                 ]
             },
             "cited": {
-                "55": run(55, "failure", "2026-12-30T12:00:00Z", workflow="Dependabot")
+                "55": run(
+                    55,
+                    "failure",
+                    "2026-12-30T12:00:00Z",
+                    workflow="Dependabot Updates",
+                )
             },
         }
         proc = self.run_cli(fixture)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("1\tunverified-name", proc.stdout)
+        self.assertIn(
+            "1\tstale-green\tnpm_and_yarn in /pkgs/id for ws - Update #1840454386",
+            proc.stdout,
+        )
 
     def test_report_json_shape(self):
         fixture = {

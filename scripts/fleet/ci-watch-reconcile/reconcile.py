@@ -68,6 +68,9 @@ DEFAULT_HISTORY = 20
 GH_TIMEOUT_S = 90.0
 
 ISSUE_TITLE = re.compile(r"^main CI failure: (?P<workflow>.+) \(run (?P<run>[0-9]+)\)$")
+DEPENDABOT_JOB_TITLE = re.compile(
+    r"^[a-z0-9_]+ in .+ for [a-z0-9_]+ - Update #[0-9]+$", re.I
+)
 CLOSE_MARKER = "<!-- ci-watch-reconcile:v1 -->"
 
 # Labels that mean the issue is not a bare watch tracker: a live
@@ -152,6 +155,18 @@ def completed_runs(runs, branch):
     return kept
 
 
+def workflow_name_for_tracker(workflow):
+    """Return the Actions workflow name represented by a watch title field.
+
+    Dependabot reports package-manager job titles in the watch issue, but
+    the cited run and run history belong to the repository's Dependabot
+    workflow. Keep all other workflow names unchanged.
+    """
+    if DEPENDABOT_JOB_TITLE.fullmatch(workflow):
+        return "Dependabot Updates"
+    return workflow
+
+
 def verdict_from_runs(issue, runs, *, branch, min_green, cited=None):
     """One tracker's verdict from that workflow's run history.
 
@@ -162,15 +177,15 @@ def verdict_from_runs(issue, runs, *, branch, min_green, cited=None):
 
     Returns a dict with `verdict` in:
 
-    - stale-green: the cited run's workflow matches the title AND at
+    - stale-green: the cited run's workflow matches the workflow named
+      by the title (including known Dependabot job-title mapping) AND at
       least `min_green` consecutive newest completed default-branch
       runs, all newer than the cited run, are green.
     - still-red: a newer completed run exists and is not green, or the
       newest green run does not yet meet `min_green`.
     - unverified-name: the cited run cannot be read, or its workflow
-      name does not match the title (renamed/deleted workflows, and
-      Dependabot update titles that name a job, not a workflow) --
-      never close.
+      name does not match the title's resolved workflow (renamed/deleted
+      workflows or unknown job-title formats) -- never close.
     - no-newer-run: the cited run is the newest completed run, so
       nothing proves a recovery -- never close.
     """
@@ -192,8 +207,9 @@ def verdict_from_runs(issue, runs, *, branch, min_green, cited=None):
             "verdict": "unverified-name",
             "detail": "the cited run was not in the fetched runs",
         }
+    expected_workflow = workflow_name_for_tracker(workflow)
     cited_workflow = cited.get("workflowName")
-    if cited_workflow not in (None, workflow):
+    if cited_workflow not in (None, expected_workflow):
         return {
             **issue,
             "workflow": workflow,
@@ -413,6 +429,7 @@ def load_workflow_id(repo, workflow):
             "id,name,path,state",
         ]
     )
+    workflow = workflow_name_for_tracker(workflow)
     matches = [w for w in workflows if w.get("name") == workflow]
     active = [w for w in matches if w.get("state") == "active"]
     if len(active) == 1:
@@ -473,7 +490,7 @@ def reconcile(repo, issues, runs_for, branch, min_green, cited_for=None):
         workflow = match.group("workflow")
         cited_id = int(match.group("run"))
         try:
-            runs = runs_for(workflow)
+            runs = runs_for(workflow_name_for_tracker(workflow))
             cited = cited_for(cited_id) if cited_for else None
         except UnverifiedWorkflow as err:
             verdicts.append(
