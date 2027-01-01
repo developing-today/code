@@ -107,8 +107,8 @@
       ],
       "invocation": "cd pkgs/id/nav-worker && npm test",
       "venue": {
-        "workflow": ".github/workflows/id-nav-auto-release.yml",
-        "job_step": "release / Typecheck and test the Worker and release binding checker",
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "source-contracts / Test the navigation Worker without publishing",
         "state": "active",
         "dispatchable": true
       },
