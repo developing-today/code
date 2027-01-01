@@ -200,6 +200,15 @@ class CheckRegressionTests(unittest.TestCase):
         self.assertEqual(checked, 33)
         self.assertEqual(len(profiles), 25)
 
+    def test_wasm4_metering_is_part_of_the_comparison(self) -> None:
+        """Oracle: unmetered and metered WASM-4 controls never share p95 references."""
+        row = next(r for r in load_baselines()["results"]
+                   if r["workload"]["id"] == "adapter-wasm4" and r["timings"]["fuelUsed"] > 0)
+        unmetered = copy.deepcopy(row)
+        unmetered["timings"]["fuelUsed"] = 0
+        for left, right in ((row, unmetered), (unmetered, row)):
+            self.assertIn("WASM-4 metering mode mismatch", check_regression.check_comparability(left, right))
+
     def test_schema_rejects_extra_keys_and_bad_digests_and_bool_numbers(self) -> None:
         """Oracle: vm-result-v1.schema.json additionalProperties=false, sha256 pattern, strict int/number."""
         rec = make_single_result()
