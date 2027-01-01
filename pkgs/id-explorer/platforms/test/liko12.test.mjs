@@ -254,6 +254,35 @@ test("DiskOS callbacks retain chunk locals across frames, save and restore", () 
   assert.deepEqual(a.getFrame().rgba, second);
 });
 
+test("DiskOS snapshots round-trip Lua hex escapes without accepting malformed source bytes", () => {
+  const adapter = createLiko12Adapter();
+  const program = [
+    "local raw = '\\xff\\x80'",
+    "local text = '\\xef\\xbb\\xbfready'",
+    "function _draw()",
+    "  if raw == '\\xff\\x80' and text == '\\xef\\xbb\\xbfready' then point(3,4,9) end",
+    "end",
+  ].join("\n");
+  const bytes = diskGame(gameHeaders[2], null, program);
+  assert.equal(adapter.load(bytes).ok, true);
+  const snap = adapter.snapshot();
+  assert.equal(snap.ok, true);
+  const raw = envelope => envelope.payload.vmState.userGlobals.find(([, v]) => v.t === "byteString")[1];
+  assert.equal(raw(snap.envelope).v, "/4A=");
+  assert.equal(adapter.resetSameRom().ok, true);
+  assert.equal(adapter.restore(snap.envelope).ok, true);
+  for (const invalid of ["@@@", "/4A", "QQ==", "A".repeat(65537)]) {
+    const malformed = structuredClone(snap.envelope);
+    raw(malformed).v = invalid;
+    assert.equal(adapter.restore(malformed).code, "invalid_payload");
+  }
+  assert.equal(adapter.runFrame().ok, true);
+  assert.deepEqual(pixelRgba(adapter.getFrame(), 3, 4), [210, 125, 44, 255]);
+  const bad = bytes.slice();
+  bad[bad.length - 2] = 0xff;
+  assert.equal(adapter.validate(bad).ok, false);
+});
+
 test("DiskOS saves retain captured library and drawing aliases with registered IDs only", () => {
   const a = createLiko12Adapter();
   const bytes = diskGame(gameHeaders[2], null, [

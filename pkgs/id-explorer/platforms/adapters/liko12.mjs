@@ -113,7 +113,7 @@ const STDLIB_ID_TO_NAME = { 1: "math", 2: "string", 3: "table" };
 const STDLIB_NAME_TO_ID = { math: 1, string: 2, table: 3 };
 
 const _moduleCache = new Map();
-const _utf8Dec = new TextDecoder("utf-8", { fatal: true });
+const _utf8Dec = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const _utf8Enc = new TextEncoder();
 
 export const LIKO12_SYSTEM_DESCRIPTOR = deepFreeze({
@@ -360,6 +360,18 @@ function bytesFromBase64(b64) {
   return out;
 }
 
+// A valid UTF-8 Lua source file can still construct byte strings with
+// hex escapes. A UTF-8 replacement character would change game state.
+// Keep identifier decoding strict and encode only non-text string values.
+function luaStringValue(raw) {
+  try {
+    return { t: "str", v: _utf8Dec.decode(raw) };
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return { t: "byteString", v: base64FromBytes(raw) };
+  }
+}
+
 function decodeLk12StateToJson(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length < 16 + FB_PIXELS + STORAGE_BYTES + 64) throw new Error("truncated LK12 state");
@@ -408,7 +420,12 @@ function decodeLk12StateToJson(bytes) {
       case 0: return { t: "nil" };
       case 1: return { t: "bool", v: bytes[pos++] !== 0 };
       case 2: { const v = dv.getFloat64(pos, true); pos += 8; return { t: "num", v }; }
-      case 3: return { t: "str", v: readStr() };
+      case 3: {
+        const len = readU32();
+        const raw = bytes.subarray(pos, pos + len);
+        pos += len;
+        return luaStringValue(raw);
+      }
       case 4: return { t: "ref", id: readU32() };
       case 5: {
         const sid = bytes[pos++];
@@ -511,7 +528,12 @@ function extractLk12Variables(bytes) {
       case 0: return { t: "nil" };
       case 1: return { t: "bool", v: bytes[pos++] !== 0 };
       case 2: { const v = dv.getFloat64(pos, true); pos += 8; return { t: "num", v }; }
-      case 3: return { t: "str", v: readStr() };
+      case 3: {
+        const len = readU32();
+        const raw = bytes.subarray(pos, pos + len);
+        pos += len;
+        return luaStringValue(raw);
+      }
       case 4: return { t: "ref", id: readU32() };
       case 5: { pos += 1; return { t: "stdlib" }; }
       case 6: { readU32(); return { t: "fn" }; }
@@ -782,6 +804,24 @@ function validateAndEncodeJsonToLk12(s, funcCount) {
       case "str":
         if (typeof v.v !== "string" || v.v.length > MAX_STRING_LEN) return { ok: false, code: "invalid_payload", reason: "bad string" };
         pushU8(3); pushStr(v.v); return { ok: true };
+      case "byteString": {
+        // Up to three bytes per UTF-16 code unit, including base64
+        // expansion. The VM independently checks its string and heap caps.
+        if (typeof v.v !== "string" || v.v.length > MAX_STRING_LEN * 4) {
+          return { ok: false, code: "invalid_payload", reason: "bad byte string size" };
+        }
+        let raw;
+        try {
+          raw = bytesFromBase64(v.v);
+        } catch {
+          return { ok: false, code: "invalid_payload", reason: "bad byte string encoding" };
+        }
+        const value = luaStringValue(raw);
+        if (value.t !== "byteString" || value.v !== v.v) {
+          return { ok: false, code: "invalid_payload", reason: "noncanonical byte string" };
+        }
+        pushU8(3); pushU32(raw.length); pushBytes(raw); return { ok: true };
+      }
       case "ref":
         if (!Object.prototype.hasOwnProperty.call(v, "id") || !Number.isInteger(v.id) || v.id < 0 || v.id >= s.heap.length) {
           return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap ref" };
