@@ -843,3 +843,52 @@ test("LowRes NX build.sh enforces #3352 strict zero-arg CLI contract (oracle: ex
 });
 
 
+
+test("LowRes NX SUB: Wasm scalar and array aliases, locals, value slots, restore and original identity", () => {
+  const source = new TextEncoder().encode([
+    "NXLOCAL0=77", "I=53", "S=10", "DIM A(4)", "A(1)=2", 'T$="A"',
+    "FOR K=1 TO 2", "CALL SUM(S,3)", "NEXT K",
+    "CALL SUM(A(1),2)", 'CALL MARK(T$,"B")', "CALL DUP(S,S)", "WAIT VBL", "CALL HELLO", "WAIT VBL", "END",
+    "SUB SUM(R,N)", "TEMP=TEMP+1", "FOR I=1 TO N", "R=R+TEMP", "NEXT I", "N=42", "END SUB",
+    "SUB MARK(X$,Y$)", "X$=X$+Y$", 'Y$="discard"', "END SUB",
+    "SUB DUP(X,Y)", "X=X+1", "Y=Y+X", "END SUB",
+    "SUB HELLO", 'PRINT "END SUB"', "END SUB",
+  ].join("\r\n"));
+  const a = makeAdapter();
+  assert.equal(a.validate(source).digest, sha256Hex(source));
+  const loaded = a.load(source);
+  assert.equal(loaded.ok, true, JSON.stringify(loaded));
+  assert.equal(loaded.sha256, sha256Hex(source));
+  assert.equal(a.runFrame().ok, true);
+  const saved = a.snapshot().envelope;
+  const vars = new Map(saved.payload.vmState.vars);
+  assert.equal(vars.get("S"), 34);
+  assert.equal(vars.get("I"), 53);
+  assert.equal(vars.get("NXLOCAL0"), 77);
+  assert.equal(vars.get("T$"), "AB");
+  assert.equal(new Map(saved.payload.vmState.arrays).get("A").data[1], 4);
+  assert.equal(a.runFrame().ok, true);
+  const pixels = new Uint8Array(a.getFrame().rgba);
+  assert.equal(a.restore(saved).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  assert.deepEqual(new Uint8Array(a.getFrame().rgba), pixels);
+});
+
+test("LowRes NX SUB: reject unsupported calls, mismatched arguments, ambient commands and expansion overflow", () => {
+  const a = makeAdapter();
+  const encode = source => new TextEncoder().encode(source);
+  const bad = [
+    "CALL NOPE", "CALL F(2)\nSUB F(N,N)\nEND SUB", 'CALL F("S")\nSUB F(N)\nEND SUB',
+    "CALL F(1,)\nSUB F(X)\nEND SUB", "CALL F(A(I))\nSUB F(X)\nEND SUB",
+    "CALL F\nSUB F\nCALL F\nEND SUB", "CALL F\nSUB F\nFOR K=1 TO 9\nEND SUB",
+    "CALL F\nSUB F\nNEXT\nEND SUB", "CALL F\nSUB F\nGOTO OUT\nEND SUB",
+    "CALL F\nSUB F(X)\nEND SUB", "CALL F\nSUB F\nSUB G\nEND SUB\nEND SUB",
+    "CALL F\nSUB F\nPRINT 1", "CALL F\nSUB F\nEND SUB\nSUB F\nEND SUB",
+  ];
+  for (const s of bad) assert.equal(a.load(encode(s)).ok, false, s);
+  assert.equal(a.load(encode("END\nSUB UNUSED\nSYSTEM 2\nEND SUB")).code, "forbidden_command");
+  const many = "CALL BIG\n".repeat(2050) + "SUB BIG\nPRINT 1\nPRINT 2\nEND SUB";
+  assert.equal(a.load(encode(many)).code, "too_many_lines");
+  const huge = "CALL BIG\n".repeat(200) + 'SUB BIG\nPRINT "' + "x".repeat(3000) + '"\nEND SUB';
+  assert.equal(a.load(encode(huge)).code, "oversized_cartridge");
+});

@@ -656,6 +656,136 @@ function parseSingleStmt(tokens, lineNo) {
   return { op: "ASSIGN", name: targetTok.value, indices, value: r.expr, line: lineNo };
 }
 
+// Compile a bounded, non-recursive subset of BASIC subprograms to the same
+// instructions as handwritten code. Never run guest statements in JavaScript.
+// A scalar lvalue aliases its caller. A literal gets a private writable slot.
+// The original cartridge, not this expansion, remains the replay identity.
+function lowerSubprograms(lines) {
+  const subs = new Map(), main = [], occupied = new Set();
+  const fail = (n, message) => { throw makeError("syntax_error", message + " at line " + n); };
+  const scalar = t => t?.type === "ID" && !["CALL", "SUB", "END", "FOR", "TO", "STEP", "NEXT", "LET",
+    "PRINT", "WAIT", "MOD", "AND", "OR", "NOT", "VBL"].includes(t.value);
+  const punct = (t, value) => t?.type === "PUNCT" && t.value === value;
+  function render(t) {
+    if (t.type === "STR") return '"' + t.value.replaceAll('"', '""') + '"';
+    if (t.type === "NUM" && !Number.isSafeInteger(t.value)) fail(t.line, "expected integer");
+    return String(t.value);
+  }
+  function signature(tokens, n, declaration) {
+    const name = tokens[1];
+    if (!scalar(name) || name.value.endsWith("$")) fail(n, "invalid subprogram name");
+    const args = [];
+    if (tokens.length !== 2) {
+      if (!punct(tokens[2], "(") || !punct(tokens.at(-1), ")")) fail(n, "expected argument list");
+      const end = tokens.length - 1;
+      for (let i = 3; i < end;) {
+        const t = tokens[i++];
+        if (scalar(t)) {
+          let ref = t.value;
+          if (!declaration && punct(tokens[i], "(")) {
+            const index = tokens[i + 1];
+            if (index?.type !== "NUM" || !punct(tokens[i + 2], ")") || i + 2 >= end) {
+              fail(n, "expected a constant array subscript");
+            }
+            ref += "(" + render(index) + ")";
+            i += 3;
+          }
+          args.push({ ref, string: t.value.endsWith("$") });
+        } else if (!declaration && (t.type === "NUM" || t.type === "STR")) {
+          args.push({ value: render(t), string: t.type === "STR" });
+        } else fail(n, "expected a scalar argument");
+        if (i < end && (!punct(tokens[i++], ",") || i === end)) fail(n, "invalid argument separator");
+      }
+    }
+    return { name: name.value, args, line: n };
+  }
+
+  let current = null;
+  const loops = [];
+  for (const [i, raw] of lines.entries()) {
+    const n = i + 1, tokens = tokenizeLine(raw, n);
+    if (!tokens.length) continue;
+    for (const t of tokens) {
+      if (t.type !== "ID") continue;
+      if (FORBIDDEN_COMMANDS.has(t.value)) throw makeError("forbidden_command", "forbidden command at line " + n);
+      occupied.add(t.value);
+    }
+    const kw = tokens[0].type === "ID" ? tokens[0].value : null;
+    if (kw === "SUB") {
+      if (current) fail(n, "nested SUB");
+      const def = signature(tokens, n, true);
+      if (subs.has(def.name)) fail(n, "duplicate SUB");
+      const locals = new Set(def.args.map(a => a.ref));
+      if (locals.size !== def.args.length) fail(n, "duplicate parameter");
+      current = { ...def, locals, body: [] };
+      subs.set(def.name, current);
+    } else if (kw === "END" && tokens[1]?.type === "ID" && tokens[1].value === "SUB") {
+      if (!current || tokens.length !== 2 || loops.length) fail(n, "unexpected END SUB");
+      current = null;
+    } else if (current) {
+      // Restrict control flow to paired FORs. A jump must never leave a
+      // local scope or enter an expansion from a different call site.
+      if (kw === "CALL") fail(n, "nested CALL is unsupported");
+      const stmt = parseSingleStmt(tokens, n);
+      if (stmt.op === "FOR") {
+        if (!scalar(tokens[1])) fail(n, "invalid loop variable");
+        loops.push(stmt.varName);
+      } else if (stmt.op === "NEXT") {
+        if (!loops.length || (stmt.varName && stmt.varName !== loops.at(-1))) fail(n, "unmatched NEXT");
+        loops.pop();
+      } else if (!["ASSIGN", "PRINT"].includes(stmt.op) || stmt.indices) {
+        fail(n, "unsupported SUB statement");
+      }
+      for (let j = 0; j < tokens.length; j++) {
+        const t = tokens[j];
+        if (t.type !== "ID") continue;
+        if (j === 0 && ["LET", "PRINT", "FOR", "NEXT"].includes(kw)) continue;
+        if (kw === "FOR" && ["TO", "STEP"].includes(t.value)) continue;
+        if (!scalar(t) || punct(tokens[j + 1], "(")) fail(n, "expected local scalar");
+        current.locals.add(t.value);
+      }
+      current.body.push(tokens);
+    } else if (kw === "CALL") {
+      main.push(signature(tokens, n, false));
+    } else {
+      if (tokens.some(t => t.type === "ID" && ["CALL", "SUB", "GLOBAL"].includes(t.value))) {
+        fail(n, "expected standalone CALL or SUB");
+      }
+      main.push(raw);
+    }
+  }
+  if (current) fail(current.line, "unclosed SUB");
+
+  const output = [];
+  let bytes = 0, next = 0;
+  function emit(line) {
+    bytes += utf8ByteLength(line) + (output.length ? 1 : 0);
+    if (bytes > MAX_ROM_BYTES) throw makeError("oversized_cartridge", "expanded program exceeds ROM limit");
+    if (output.length >= MAX_LINES) throw makeError("too_many_lines", "expanded program exceeds line limit");
+    output.push(line);
+  }
+  for (const item of main) {
+    if (typeof item === "string") { emit(item); continue; }
+    const def = subs.get(item.name);
+    if (!def || item.args.length !== def.args.length) fail(item.line, "missing SUB or wrong argument count");
+    const bindings = new Map();
+    let p = 0;
+    for (const local of def.locals) {
+      const arg = item.args[p++], string = local.endsWith("$");
+      if (arg && arg.string !== string) fail(item.line, "wrong argument type");
+      if (arg?.ref) { bindings.set(local, arg.ref); continue; }
+      let slot;
+      do { slot = "NXLOCAL" + next++ + (string ? "$" : ""); } while (occupied.has(slot));
+      bindings.set(local, slot);
+      emit(slot + "=" + (arg?.value ?? (string ? '""' : "0")));
+    }
+    for (const row of def.body) {
+      emit(row.map(t => t.type === "ID" ? bindings.get(t.value) ?? t.value : render(t)).join(" "));
+    }
+  }
+  return output;
+}
+
 /**
  * Parse and statically validate a LowRes NX (.nx) BASIC program.
  */
@@ -683,15 +813,20 @@ export function parseLowresNx(inputBytes) {
     return { ok: false, code: "invalid_utf8", reason: "LowRes NX program is not valid UTF-8" };
   }
 
-  const rawLines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+  let rawLines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
   if (rawLines.length > MAX_LINES) {
     return { ok: false, code: "too_many_lines", reason: `LowRes NX program exceeds ${MAX_LINES} lines` };
   }
 
   const stmts = [];
   const labels = new Map();
-
+  const lineCount = rawLines.length;
+  let coreBytes;
   try {
+    if (rawLines.some(line => /^[ \t]*(?:SUB|CALL)[ \t]+[A-Za-z_]/i.test(line))) {
+      rawLines = lowerSubprograms(rawLines);
+      coreBytes = new TextEncoder().encode(rawLines.join("\n"));
+    }
     for (let li = 0; li < rawLines.length; li++) {
       const lineNo = li + 1;
       const tokens = tokenizeLine(rawLines[li], lineNo);
@@ -820,7 +955,7 @@ export function parseLowresNx(inputBytes) {
     return { ok: false, code: "syntax_error", reason: `unclosed ${unclosed.kind} block` };
   }
 
-  return { ok: true, stmts, labels, lineCount: rawLines.length, stmtCount: stmts.length };
+  return { ok: true, stmts, labels, lineCount, stmtCount: stmts.length, coreBytes };
 }
 
 // ---------- WASM Core Validation & ABI v1 Binding ----------
@@ -1849,13 +1984,14 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
       const ex = instRes.exports;
       const romPtr = ex.lowres_nx_get_rom_ptr() >>> 0;
       const romCap = ex.lowres_nx_get_rom_cap() >>> 0;
-      if (copy.length > romCap) {
+      const program = parsed.coreBytes ?? copy;
+      if (program.length > romCap) {
         loadMs = nowMs() - t0;
         lastErrorCode = "oversized_cartridge";
         return { ok: false, code: "oversized_cartridge", reason: `ROM exceeds core capacity (${romCap})` };
       }
-      new Uint8Array(instRes.memory.buffer, romPtr, copy.length).set(copy);
-      const rc = ex.lowres_nx_load_rom(copy.length) >>> 0;
+      new Uint8Array(instRes.memory.buffer, romPtr, program.length).set(program);
+      const rc = ex.lowres_nx_load_rom(program.length) >>> 0;
       loadMs = nowMs() - t0;
       if (rc !== 0) {
         const code = CORE_ERROR_CODES[rc] || "syntax_error";
