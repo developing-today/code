@@ -1334,6 +1334,161 @@ and own-path clippy remains unobserved until a verify run gets past the
 id-grants baseline; compile/runtime/clippy proof is the parent's verify
 dispatch.
 
+## Round 39 fix-forward lane B — set fix12b39-id-worlds-1 (PR #36441)
+
+Verify-1 run 53114914259: all 7 stems `TEST_RC=101` (5 compile errors, 2
+runtime failures), `CLIPPY_RC_id-worlds=101` stopped in dependency
+`id-grants` (lib) on the pre-existing baseline (#35382, untouched) before
+reaching any own test file, so own-path clippy was audited by hand against
+the crate lint table (`pkgs/id/crates/id-worlds/Cargo.toml`
+`[lints.clippy]`: pedantic+nursery warn under `-D warnings`,
+`unwrap_used`/`expect_used`/`panic` deny). Test-side fixes only; no
+production or API change, no assertion weakened, no local cargo run.
+
+### creator_endpoint_invariants_20270101_001131_proptest
+
+Error class: 1 compile error, E0382 borrow of moved `valid_author` at
+test :43 — `prop_assert_eq!(list.author, valid_author)` moved the `String`
+before the uppercase/non-hex rejection checks. Compare by reference
+(`&list.author` vs `&valid_author`), same exact-author oracle, no clone.
+Oracle alignment: schema versions are both 1
+(`pkgs/id/crates/id-worlds/src/creator_endpoint.rs:58,62`);
+`OptOutList::new` accepts only 32-byte lower-case hex via `parse_hex::<32>`
+(`creator_endpoint.rs:137-146`, exact-length/lowercase enforcement at
+`pkgs/id/crates/id-worlds/src/program_bundle.rs:1167-1170`), so short,
+uppercase, and non-hex keys reject; `opt_out` dedups and sorts, `opt_in`
+retains non-matches, `is_opted_out` is membership
+(`creator_endpoint.rs:149-166`); `to_json`/`from_json` round-trip with a
+schema-version gate returning `None` on mismatch
+(`creator_endpoint.rs:172-188`); `CallerAuth`/`EndpointRole` are
+snake_case + `deny_unknown_fields` (`creator_endpoint.rs:69-91`).
+
+### instance_persistence_edge_proptest
+
+Error class: 3 compile errors, unknown character escapes — the host regex
+strategy `"[a-z][a-z0-9-]{1,12}\.[a-z]{2,6}"` (test :74, :98) and the
+backslash URL `format!("https://{host}\backup")` (test :107) are not valid
+Rust string literals; all three are now raw strings, same regex/URL values.
+Oracle alignment (all in
+`pkgs/id/crates/id-worlds/src/instance_persistence/mod.rs`):
+`policy_durability_ownership_scope` maps Ephemeral to `WorldSession` and
+AutoSaved/PinnedPermanent to `LocalOwner` (:55-63), and
+`assert_policy_ownership_invariant` holds for every default policy
+(:72-106); `policy_to_pool_class` floors the AutoSaved interval at 1s and
+synthesizes `permanent:{instance_id}` with no lease for PinnedPermanent
+(:111-130), inverse to `pool_class_to_default_policy`'s
+`max(1).saturating_mul(1000)` interval (:135-171), so kind/pinned/interval
+round-trips hold including interval 0; `validate_hosted_backup_url` trims
+whitespace and trailing slashes, accepts https and loopback-only http
+(localhost/127.0.0.1/[::1]), and rejects credentials, query, fragment,
+backslash, empty, and non-http(s) schemes (:482-542).
+
+### sandbox_edge_proptest
+
+Error class: 1 compile error, E0432 unresolved import
+`id_worlds::sandbox` — the module is gated behind the `sandbox-exec`
+feature (`pkgs/id/crates/id-worlds/src/lib.rs:190-191`, feature defined at
+`pkgs/id/crates/id-worlds/Cargo.toml:42-47`), which the verify command
+does not enable. Added the sibling-suite gate
+`#![cfg(feature = "sandbox-exec")]` + `#![allow(missing_docs)]` (cf.
+`tests/sandbox_proptest.rs:3-4`); the suite still runs in full wherever
+the feature is enabled, and compiles empty under default features like
+every other sandbox suite. Oracle alignment (all in
+`pkgs/id/crates/id-worlds/src/sandbox.rs`): `GuestCall::ALL` is the 8
+variants in metrics order with unique lowercase names (:110-161) and
+serde round-trips by variant name; `CallMetrics::default`/`CallStats`
+are all-zero and `get`/`iter` report `ALL` order (:175-207);
+`RuntimeProfile::default` is `LegacyV1`, ids are
+legacy-v1/pooled-hub-v1/strict-v1, and only `StrictV1` carries
+`StrictPins { nan_canonicalization: true, relaxed_simd: false,
+memory_init_cow: false, wasm_threads: false }` (:250-300).
+
+### world_native_graph_pages_edge_proptest
+
+Error class: runtime failure (2 passed, 1 failed) —
+`snapshot_pin_valid_queries_are_deterministic_and_reject_duplicates_or_over_budget`
+asserted `snap_a.reference().starts_with("sha256:")` at test :76, minimal
+input `kind_idx=0, term="_", items=[]`. Oracle error, not production:
+`Snapshot::pin` sets `reference: cid(&encoded)`
+(`pkgs/id/crates/id-worlds/src/world_native/graph_pages.rs:31-66`), and
+`cid` is the raw BLAKE3 content ID
+`content/raw-blake3-256.<64 lower-hex>`
+(`pkgs/id/crates/id-core/src/portable_graph.rs:33,59-61`), never a
+`sha256:` prefix. Replaced the prefix check with the stronger canonical
+form check `digest(reference).is_ok()` (`portable_graph.rs:64-70`:
+exact prefix + 64 lower-hex). Remaining oracles re-checked: pin rejects
+control bytes / >512-byte queries / missing colon / unknown kind /
+blank names-search term / non-digest links term, duplicates, and
+over-budget projections (`graph_pages.rs:31-58`); `Session::open`
+enforces token/build-sha/visibility/reference match, max_page 1..=250,
+effects 1..=256, and replay-receipt equality, and a clean `finish`
+yields the empty journal (`graph_pages.rs:161-173,188-229,364-373`).
+Clippy hardening: `valid_limits` is now `const fn`
+(`missing_const_for_fn`).
+
+### world_native_graph_reads_scalar_edge_proptest
+
+Error class: 1 compile error, E0716 temporary dropped while borrowed at
+test :128 — `Some(cid(&payload).as_str())` borrowed a temporary `String`
+inside `prop_assert_eq!`. Bound `expected_ref = cid(&payload)` first,
+same exact-ref oracle. Clippy hardening: `valid_limits` is now
+`const fn`; the oversize test's fetch closure now moves `payload`
+instead of cloning it (counter captured by explicit reference).
+Oracle alignment (all in
+`pkgs/id/crates/id-worlds/src/world_native/graph_reads/scalar.rs`):
+`read` delivers `ok:true` with `value.ref` = pinned content cid and
+records exact bandwidth, observing one pull (:182-224); the event shape
+is `{"cap":"result","id":…,"ok":…,"value":…}` (:112-145);
+`Ok(None)`/hash-mismatch/transport-error journal as replayable
+`not_found`/`bad_content`/`unavailable` with bandwidth 0/payload/payload
+(:203-217); over-output-limit size refuses as `result_too_large`
+without invoking fetch (:196-202); inactive grant or malformed
+build_sha256 abort in `Binding::checked` (:31-47); `Journal::reference`
+is deterministic and `replay` reproduces the exact event bytes
+(:99-110,148-174).
+
+### world_session_preflight_edge_proptest
+
+Error class: 6 compile errors, E0308 — `manifest_digest_hex()` returns
+`&str` (`pkgs/id/crates/id-caps/src/session_synth/manifest.rs:472-474`)
+but the tuple type declared `String`; all six sites now `.to_owned()`
+(`str_to_string` is warn in this crate). One >100-col line rewrapped.
+Oracle alignment: `WorldService::preflight_manifest` builds the manifest
+from live caps/policy/module state for the given world_id
+(`pkgs/id/crates/id-worlds/src/world_session/preflight/mod.rs:56-138`),
+so same-id calls are deterministic and distinct ids give distinct
+digests (world_id is in the canonical body,
+`manifest.rs:400-401`); the digest is 64-char lower hex and `etag()` is
+the quoted digest (`manifest.rs:471-474,886-888`);
+`from_canonical_json` strictly parses and validates
+(`manifest.rs:866-883`), so the serde round-trip preserves digest/etag;
+the schema contains no `"seed"` key (`manifest.rs:255`) and the admin
+secret is never embedded in the manifest.
+
+### world_telnet_invariants_20270101_001131_proptest
+
+Error class: runtime failure (2 passed, 1 failed) —
+`parse_iac_stream_handles_naws_ttype_and_escaped_iac` asserted
+`state.height == height` at test :74, minimal input `width=1,
+height=101` giving left 100. Oracle error, not production: NAWS
+handling clamps width to 240 and height to 100
+(`pkgs/id/crates/id-worlds/src/world_telnet.rs:204-215`). The oracle now
+asserts the exact clamped values `width.min(240)` / `height.min(100)`,
+keeping the generated ranges (width ≤500, height ≤200) so the clamp
+stays exercised. Remaining oracles re-checked: `check_peer` permits
+loopback or overlay-opt-in only (`world_telnet.rs:61-69`);
+`parse_iac_stream` extracts NAWS/TTYPE (trimmed, control-filtered,
+non-empty) and unescapes `IAC IAC` without leaking subnegotiation bytes
+(`world_telnet.rs:200-238`); greetings match line/full mode exactly and
+line-mode `format_telnet_view` emits no ESC (`world_telnet.rs:97-105,303`).
+One >100-col line rewrapped.
+
+Residual risk: the five compile-blocked suites have not executed yet and
+own-path clippy remains unobserved until a verify run gets past the
+id-grants baseline (#35382); compile/runtime/clippy proof is the
+parent's verify dispatch. The sandbox suite compiles empty under the
+verify command's default features (feature-gated, as with all sibling
+sandbox suites); its assertions run only under `sandbox-exec`.
 ## Round 39 fix-forward lane B — set fix12b39-id-store-1 (PR #36439)
 
 Verify-1 run 53114810487: all 6 stems `TEST_RC=101` (compile errors only;
