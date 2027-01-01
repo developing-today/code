@@ -149,7 +149,15 @@ test.describe("File Rename", () => {
   test("can rename a file via dialog", async ({ page }) => {
     const fileName = `rename-src-${Date.now()}.txt`;
     const newName = `rename-dst-${Date.now()}.txt`;
+    const content = `rename-content-${Date.now()}`;
     await createFile(page, fileName);
+
+    await page.locator(".ProseMirror").click();
+    await page.keyboard.type(content);
+    const saveButton = page.locator("#save-btn");
+    await expect(saveButton).toHaveText("save •", { timeout: 2_000 });
+    await saveButton.click();
+    await expect(saveButton).toHaveText("saved ✓", { timeout: 10_000 });
 
     // Set up dialog handlers for prompt (new name) and confirm (archive)
     page.on("dialog", async (dialog) => {
@@ -199,6 +207,7 @@ test.describe("File Rename", () => {
     // Verify the editor still works with the new name
     await expect(page.locator("#editor-container")).toBeVisible();
     await expect(page.locator("#editor-container")).toHaveAttribute("data-filename", newName);
+    await expect(page.locator(".ProseMirror")).toContainText(content, { timeout: 10_000 });
     expect(receipt.archived_original).toContain(fileName);
 
     await page.goto("/files");
