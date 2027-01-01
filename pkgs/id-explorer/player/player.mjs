@@ -1367,6 +1367,15 @@ function syncOrchardControls(view) {
   }
 }
 
+function syncFaultlineControls(view) {
+  // The guest lists [next] even during play. Only finished stages offer stage selection.
+  const finished = view.includes("[next] [reset] [1]");
+  for (const button of keyPad.querySelectorAll("button[data-key]")) {
+    const key = button.dataset.key;
+    button.hidden = key === "n" ? !finished : finished && key !== "reset";
+  }
+}
+
 function syncWildfireControls(view) {
   const row = view.match(/^Buttons: (.*)$/m)?.[1] ?? "";
   for (const [key,label] of pad.keys) {
@@ -1672,6 +1681,7 @@ function controls(kind) {
   }
   $("keys").classList.toggle("lane-pads", id==="rhythm-lanes");
   if (id === "dockyard-dash") syncDockyardControls(viewText);
+  if (id === "faultline") syncFaultlineControls(viewText);
   if (id === "wildfire-spread") syncWildfireControls(viewText);
   if (id === "glass-orchard") syncOrchardControls(viewText);
   pilot?.mount();
@@ -2707,6 +2717,7 @@ function paint(preserve = false, steering = false) {
   surface.dataset.kind = kind;
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
   if (id === "dockyard-dash") syncDockyardControls(view);
+  if (id === "faultline") syncFaultlineControls(view);
   if (id === "wildfire-spread") syncWildfireControls(view);
   if (id === "glass-orchard") syncOrchardControls(view);
   if (id === "crank-castle") syncCastleControls(view);
