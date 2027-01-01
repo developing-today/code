@@ -372,6 +372,7 @@ jobs:
             node test/pages-browser.mjs
             node --experimental-transform-types test/tool-restore-browser.mjs
             bash test/staged-release.sh
+            node test/public-browser.mjs
             for file in party.mjs party-engine.mjs party.css journeys.mjs journeys.css \
               vale-game.mjs vale-land.mjs vale-rules.mjs vale-peers.mjs vale-walk.mjs vale-art.mjs vale.css \
               vale-look.mjs vale-look.css vale-bonds.mjs vale-plots.mjs vale-social.mjs vale-circuit.mjs; do
