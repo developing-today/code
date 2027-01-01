@@ -46,7 +46,7 @@ proptest! {
         });
         prop_assert_eq!(allow_res, Ok(()));
         prop_assert_eq!(allow_calls.load(Ordering::SeqCst), 1);
-        prop_assert_eq!(received, payload);
+        prop_assert_eq!(received.as_slice(), payload.as_slice());
         prop_assert!(SpillDecision::Allow.is_allow());
         prop_assert!(SpillDecision::Allow.denial_reasons().is_empty());
 
