@@ -105,7 +105,7 @@
       "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
       "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "cceddf6bc86ca48e040f2b90ae5f10128e1dd23f"
+      "lastDeployedCommit": "6ad4946d36506fe92fb76a3e33e3cd579aba0300"
     },
     {
       "name": "github-ci",
@@ -170,7 +170,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "68dbb05259c481db0d98139dd4fa2474ea2257f8"
+      "lastDeployedCommit": "107a4706711e757a0b18f1a546065c49f43821c9"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -287,7 +287,7 @@
       "workflow": "cold-store-rehydrator-deploy.yml",
       "address": "https://cold-store-rehydrator.developing-today.workers.dev",
       "next": "Main pushes under pkgs/cold-store-reaper/worker/ run tests and bundle build, then use the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains in the shared workflow.",
-      "lastDeployedCommit": "c4f8b234ace020e4e54aa9c9d152644980f4b4c2"
+      "lastDeployedCommit": "64d1903e3dad52b6b76393cc029efbd004204432"
     },
     {
       "name": "developing-today-backup",
@@ -352,7 +352,7 @@
       "workflow": "id-nav-auto-release.yml",
       "address": "https://id-nav.developing-today.workers.dev",
       "next": "Main pushes under pkgs/id/nav-worker/ run typecheck/tests, upload the merge SHA with ID_NAV_SERVICE_TOKEN from Fleet Secrets Door, verify secret and SNAPSHOTS bindings at 0%, promote after /version matches, and record the deployed commit. First deploy bootstraps via workflow; manual deploy/rollback uses id-nav-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "dcc9fa030bf2973fc3d63563ab091ecc72466bb3"
+      "lastDeployedCommit": "52a50a0b87a5fdd62acfe8640829ff87e000eb42"
     },
     {
       "name": "id-mail",

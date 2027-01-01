@@ -8,12 +8,16 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import textwrap
 import unittest
 
 
-WORKFLOW = (Path(__file__).resolve().parents[1] / "workflows" / "id-e2e-nightly.yml").read_text()
+WORKFLOW = (
+    Path(__file__).resolve().parents[1] / "workflows" / "id-e2e-nightly.yml"
+).read_text()
 WARMUP, MATRIX = WORKFLOW.split("\n  warmup:\n", 1)[1].split("\n  check:\n", 1)
+WARMUP, CRANE = WARMUP.split("\n  crane-deps:\n", 1)
 
 
 class NightlyCacheTest(unittest.TestCase):
@@ -23,7 +27,9 @@ class NightlyCacheTest(unittest.TestCase):
         self.assertIn("nix store verify", WARMUP)
         self.assertIn("!cancelled()", MATRIX.split("runs-on:", 1)[0])
         self.assertIn("needs.warmup.outputs.cargo_ok == 'success'", MATRIX)
-        handoff = MATRIX.split("- uses: actions/download-artifact@", 1)[1].split("timeout-minutes:", 1)[0]
+        handoff = MATRIX.split("- uses: actions/download-artifact@", 1)[1].split(
+            "timeout-minutes:", 1
+        )[0]
         self.assertNotIn("continue-on-error:", handoff)
         self.assertIn("needs.warmup.result == 'success'", handoff)
         self.assertIn("needs.warmup.outputs.cache_id", handoff)
@@ -36,22 +42,138 @@ class NightlyCacheTest(unittest.TestCase):
         self.assertIn("actions/cache/save@", WARMUP)
         self.assertIn("fallback = true", MATRIX)
 
-    def test_planted_check_only_reuses_crane_inputs(self):
-        planted = MATRIX.split("- name: Resolve planted check", 1)[1].split("- uses: actions/download-artifact@", 1)[0]
-        self.assertIn("for package in check-cargo-artifacts check-cargo-vendor-dir", planted)
-        self.assertNotIn("id-web-unchecked", planted)
-        self.assertNotIn("#checks.", planted)
-        self.assertIn("nix build --no-link --max-jobs 0", planted)
-        self.assertIn("nix store verify", planted)
-        self.assertIn("id-check-cargo-nix-cache-v4-", planted)
-        self.assertIn("steps.planted_deps.outputs.save == 'true'", planted)
-        for step in ("planted_key", "planted_restore", "planted_deps", "planted_save"):
+    def test_crane_pair_only_reuses_dependencies(self):
+        self.assertIn(
+            "for package in check-cargo-artifacts check-cargo-vendor-dir", CRANE
+        )
+        self.assertNotIn("id-web-unchecked", CRANE)
+        self.assertNotIn("#checks.", CRANE)
+        self.assertNotIn("continue-on-error:", CRANE)
+        self.assertIn("nix store verify", CRANE)
+        self.assertIn("lookup-only: true", CRANE)
+        self.assertIn("id-check-cargo-nix-cache-v4-", CRANE)
+        self.assertIn("needs: [select-checks, warmup, crane-deps]", MATRIX)
+        self.assertIn("needs.crane-deps.result == 'success'", MATRIX)
+        self.assertIn("key: ${{ needs.crane-deps.outputs.key }}", MATRIX)
+        self.assertIn("fail-on-cache-miss: true", MATRIX)
+        for name in ("planted-bug-check", "nixos-integration"):
+            self.assertIn(
+                f"contains(needs.select-checks.outputs.checks, '{name}')", CRANE
+            )
+            self.assertIn(f"matrix.check == '{name}'", MATRIX)
+        for step in ("crane_restore", "crane_import"):
             self.assertIn(f"steps.{step}.outcome == 'failure'", MATRIX)
+
+    def test_crane_import_rejects_misses_and_unusable_archives(self):
+        step = MATRIX.split("- name: Verify shared Crane imports", 1)[1]
+        script = textwrap.dedent(step.split("run: |\n", 1)[1].split("\n      # ", 1)[0])
+        for hit, status, result in (
+            ("true", 0, 0),
+            ("false", 0, 1),
+            ("", 0, 1),
+            ("true", 9, 9),
+        ):
+            with self.subTest(hit=hit, status=status):
+                proc = subprocess.run(
+                    ["bash", "-c", 'nix() { echo "$*"; return "$STATUS"; }\n' + script],
+                    env={
+                        "EXACT_HIT": hit,
+                        "STATUS": str(status),
+                        "RUNNER_TEMP": "/fixture",
+                    },
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                self.assertEqual(proc.returncode, result, proc.stderr + proc.stdout)
+                if hit == "true":
+                    self.assertIn("build --no-link --max-jobs 0", proc.stdout)
+                    self.assertIn(
+                        "--substituters file:///fixture/cargo-nix-cache?trusted=1",
+                        proc.stdout,
+                    )
+                    self.assertIn("check-cargo-artifacts", proc.stdout)
+                    self.assertIn("check-cargo-vendor-dir", proc.stdout)
+                    self.assertNotIn("#checks.", proc.stdout)
+                else:
+                    self.assertNotIn("build", proc.stdout)
+
+    def test_crane_prefix_matches_the_active_id_check_key(self):
+        producer = (
+            Path(__file__).resolve().parents[1] / "workflows" / "id-check.yml"
+        ).read_text()
+        family = "id-check-cargo-nix-cache-v"
+        primary = [
+            line.strip().removeprefix("key: ")
+            for line in producer.splitlines()
+            if line.strip().startswith("key: " + family)
+        ]
+        consumers = [
+            line.strip()
+            for line in CRANE.splitlines()
+            if line.strip().startswith(family)
+        ]
+        self.assertEqual(len(primary), 1)
+        self.assertEqual(len(consumers), 1)
+        prefix = consumers[0]
+        self.assertTrue(primary[0].startswith(prefix + "${{ hashFiles("))
+        self.assertIn(prefix, [line.strip() for line in producer.splitlines()])
+        for path in (
+            "pkgs/id/Cargo.lock",
+            "pkgs/id/Cargo.toml",
+            "pkgs/id/crates/*/Cargo.toml",
+            "pkgs/id/examples/*/Cargo.toml",
+            "pkgs/id/firmware/Cargo.toml",
+            "pkgs/id/.cargo/config.toml",
+            "pkgs/id/rust-toolchain.toml",
+            "pkgs/id/flake.lock",
+            "pkgs/id/flake.nix",
+            "pkgs/id/nix-common.nix",
+            "pkgs/id/nix/**",
+        ):
+            self.assertIn(f"'{path}'", prefix)
+
+    def test_watchdog_reports_both_build_and_log_failures(self):
+        step = MATRIX.split("- name: Run heavy check ", 1)[1]
+        script = textwrap.dedent(step.split("run: |\n", 1)[1].split("\n      - ", 1)[0])
+        self.assertIn("steps.heavy.outcome != 'skipped'", step)
+        self.assertIn("if-no-files-found: error", step)
+        for build, log, expected in ((0, 0, 0), (20, 0, 20), (0, 21, 21)):
+            with (
+                self.subTest(build=build, log=log),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                summary = Path(tmp) / "summary"
+                proc = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        'nix() { sleep 0.1; echo evidence; return "$BUILD"; }\n'
+                        'tee() { cat; return "$LOG"; }\n' + script,
+                    ],
+                    env={
+                        "PATH": os.environ["PATH"],
+                        "BUILD": str(build),
+                        "LOG": str(log),
+                        "CHECK_NAME": "fixture",
+                        "RUNNER_TEMP": tmp,
+                        "GITHUB_STEP_SUMMARY": str(summary),
+                    },
+                    cwd=tmp,
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                self.assertEqual(proc.returncode, expected, proc.stderr + proc.stdout)
+                self.assertIn("evidence", proc.stdout)
+                self.assertIn("Check fixture elapsed seconds:", summary.read_text())
 
     def test_publication_receipt(self):
         # Execute the actual workflow check against a local stand-in for gh.
         verifier = WARMUP.split("- name: Verify the published artifact", 1)[1]
-        script = textwrap.dedent(verifier.split("run: |\n", 1)[1].split("\n      - ", 1)[0])
+        script = textwrap.dedent(
+            verifier.split("run: |\n", 1)[1].split("\n      - ", 1)[0]
+        )
         fixture = {
             "id": 420,
             "name": "id-nightly-nix-cache-2",
@@ -84,7 +206,9 @@ class NightlyCacheTest(unittest.TestCase):
                     text=True,
                     timeout=5,
                 )
-                self.assertEqual(proc.returncode, int(bool(change)), proc.stderr + proc.stdout)
+                self.assertEqual(
+                    proc.returncode, int(bool(change)), proc.stderr + proc.stdout
+                )
 
 
 if __name__ == "__main__":

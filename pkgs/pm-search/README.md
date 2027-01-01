@@ -33,11 +33,13 @@ record in
 
 ## Release
 
-Worker source changes under `worker/` use
-`.github/workflows/pm-search-door-deploy.yml` and the shared staged versions
-gate. The gate checks `/health` and requires `/version` to report the exact
-source commit before promotion; it records the deployed commit in
-`pm-stack/platform/workers.json`.
+Changes on `main` touching `pkgs/pm-search/worker/**` or
+`.github/workflows/pm-search-door-deploy.yml`, as well as manual
+`workflow_dispatch` runs, trigger `.github/workflows/pm-search-door-deploy.yml`,
+which delegates to `.github/workflows/cf-worker-versions-release.yml`
+(`worker: pm-search-door`, `operation: deploy`). That gate checks `/health`
+and requires `/version` to report the exact source commit before promotion,
+then records the deployed commit in `pm-stack/platform/workers.json`.
 
 Separately, a manual `workflow_dispatch` of
 [`.github/workflows/pm-search-release.yml`](../../.github/workflows/pm-search-release.yml)
@@ -51,6 +53,7 @@ and publishes the GitHub release `pm-v<versionName>` with
 
 Cross-reference with [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 7, `#30686`):
 
-- **Worker cron trigger (`worker/wrangler.toml` `[triggers]`):** `*/10 * * * *` (every 10 minutes UTC) invokes `scheduled` in `worker/src/worker.js` to rebuild the Drive root-listings snapshot in KV (`DRIVE_LISTINGS_KV`) from `drive-door`.
-- **Release workflow (manual only, not scheduled):** [`.github/workflows/pm-search-release.yml`](../../.github/workflows/pm-search-release.yml) runs only on `workflow_dispatch` (`publish` defaults to `false`; `30 min` timeout; `publish=true` creates the `pm/v<versionName>` tag per [`.github/ci-policy.md`](../../.github/ci-policy.md)).
+- **Worker cron trigger (`worker/wrangler.toml` `[triggers]`):** `*/10 * * * *` (every 10 minutes UTC) invokes `scheduled` in `worker/src/worker.js` to rebuild the Drive root-listings snapshot in KV (`DRIVE_LISTINGS_KV`) from `drive-door`. The `cf` deployment config (`worker/cloudflare.config.ts`) stamps `VERSION` from `GITHUB_SHA` and intentionally omits the cron trigger because `cf` manages triggers separately (`cf workers triggers deploy`).
+- **Worker deploy workflow (not scheduled):** [`.github/workflows/pm-search-door-deploy.yml`](../../.github/workflows/pm-search-door-deploy.yml) runs on pushes to `main` touching `pkgs/pm-search/worker/**` or `.github/workflows/pm-search-door-deploy.yml`, plus `workflow_dispatch` (delegating to `cf-worker-versions-release.yml`).
+- **Android release workflow (manual only, not scheduled):** [`.github/workflows/pm-search-release.yml`](../../.github/workflows/pm-search-release.yml) runs only on `workflow_dispatch` (`publish` defaults to `false`; `30 min` timeout; `publish=true` creates the `pm/v<versionName>` tag per [`.github/ci-policy.md`](../../.github/ci-policy.md)).
 - **Nightly CI tests (Surface 4):** [`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml) runs daily at 07:17 UTC (`17 7 * * *`) and on `workflow_dispatch` (5–20 minute per-job timeout; no `push` or `pull_request` triggers).
