@@ -863,7 +863,7 @@ jobs:
     env:
       # Update together with the ID flake, Roc version or Playwright lock.
       # Use the verified digest in container-images.yml's publish-id-ci summary.
-      ID_CI_IMAGE: ghcr.io/developing-today/id-ci@sha256:c164ca0e9d84b4343c441098f36043ed1512756f9f29cd1eed28b7430ede27cf
+      ID_CI_IMAGE: ghcr.io/developing-today/id-ci@sha256:19a8a970274551040a663cf3acac9f17258f7666bfe83649208aa8305b5f3ccf
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -883,18 +883,4 @@ jobs:
           set -euo pipefail
           docker run --rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges \
             --shm-size 1g --mount "type=bind,src=$GITHUB_WORKSPACE/pkgs/id,dst=/work,readonly" \
-            --mount type=bind,src=/usr/share/zoneinfo,dst=/usr/share/zoneinfo,readonly \
-            -e PYTHONTZPATH=/usr/share/zoneinfo "$ID_CI_IMAGE" bash -euo pipefail -c '
-              test "$(id -u)" = 1000
-              mkdir /tmp/id
-              cp -R apps contract e2e examples nix /tmp/id/
-              cd /tmp/id/e2e
-              ln -s "$NODE_PATH" node_modules
-              version="$(node -p "require(\"@playwright/test/package.json\").version")"
-              test "$version" = "$(jq -er ".devDependencies[\"@playwright/test\"]" package.json)"
-              grep -Fq "\"@playwright/test@$version\"" bun.lock
-              echo "Using preinstalled Playwright $version"
-              node node_modules/@playwright/test/cli.js test -c meeting-planner.config.ts
-              bash ../apps/study/web/build.sh
-              node node_modules/@playwright/test/cli.js test -c study.config.ts
-            '
+            "$ID_CI_IMAGE" bash /work/e2e/ci-app-browsers.sh
