@@ -15,8 +15,8 @@ use id_caps::cap_class::{
     CAP_CLASSES, CLASS_NONE, UNKNOWN_CAP_CLASS, cap_class, resolve_cap_class,
 };
 use id_caps::cap_expr::{
-    CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext,
-    EvalOutcome, ShortfallNode, ShortfallReason, collect_referenced_caps, evaluate_requirements,
+    CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext, EvalOutcome,
+    ShortfallNode, ShortfallReason, collect_referenced_caps, evaluate_requirements,
     validate_requirements_doc,
 };
 use id_caps::cap_state::CapStateEvent;
