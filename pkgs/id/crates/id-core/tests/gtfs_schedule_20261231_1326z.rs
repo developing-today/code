@@ -22,7 +22,9 @@ fn utc_hms(
 ) -> Result<chrono::DateTime<Utc>, String> {
     Utc.with_ymd_and_hms(year, month, day, hour, min, sec)
         .single()
-        .ok_or_else(|| format!("invalid UTC timestamp {year}-{month:02}-{day:02}T{hour:02}:{min:02}:{sec:02}Z"))
+        .ok_or_else(|| {
+            format!("invalid UTC timestamp {year}-{month:02}-{day:02}T{hour:02}:{min:02}:{sec:02}Z")
+        })
 }
 
 #[test]
@@ -92,7 +94,10 @@ fn parse_gtfs_stops_rejects_limits_controls_blanks_and_duplicates() {
     );
 
     assert_eq!(
-        parse_gtfs_stops(b"stop_id,stop_name\n   ,Central\n", GtfsFeedLimits::default()),
+        parse_gtfs_stops(
+            b"stop_id,stop_name\n   ,Central\n",
+            GtfsFeedLimits::default()
+        ),
         Err(GtfsParseError::InvalidField {
             table: String::from("stops.txt"),
             row: 2,

@@ -243,7 +243,7 @@ function buildWasm(sections) {
 function i32Const(n) {
   return [0x41, ...lebS32(n)];
 }
-function buildStartOnlyModule({ imports = [], body = [] }) {
+function buildStartOnlyModule({ imports = [], body = [], name = "start" }) {
   const types = [[0x60, 0x00, 0x00]]; // type 0: () -> ()
   const importEntries = [];
   for (const imp of imports) {
@@ -257,7 +257,7 @@ function buildStartOnlyModule({ imports = [], body = [] }) {
   const typePayload = [...lebU32(types.length), ...types.flat()];
   const importPayload = [...lebU32(importEntries.length), ...importEntries.flat()];
   const funcPayload = [...lebU32(1), 0x00]; // start uses type 0
-  const exportPayload = [...lebU32(1), ...encName("start"), 0x00, ...lebU32(imports.filter((i) => i.kind !== "mem").length)];
+  const exportPayload = [...lebU32(1), ...encName(name), 0x00, ...lebU32(imports.filter((i) => i.kind !== "mem").length)];
   const fnBody = [0x00, ...body.flat(), 0x0b];
   const codePayload = [...lebU32(1), ...lebU32(fnBody.length), ...fnBody];
   return buildWasm([
@@ -502,4 +502,40 @@ test("validate() and load() accept ArrayBuffer input and isolate pinned ROM from
   const resetRes = adapter.resetSameRom();
   assert.equal(resetRes.ok, true);
   assert.equal(resetRes.digest, v.digest);
+});
+
+test("WASM-4 start and update both honor the caller's smaller fuel budget and preserve the prior cart", () => {
+  // Oracle: 32 finite no-ops cannot fit an eight-instruction budget.
+  const nop = n => new Array(n).fill(0x01);
+  const cart = (name, n) => buildStartOnlyModule({ imports: [{ kind: "mem" }], name, body: nop(n) });
+  const adapter = createWasm4Adapter(undefined, { fuel: 8, forceInterpreter: false });
+  const good = cart("update", 2);
+  assert.equal(adapter.load(good).ok, true);
+  const first = adapter.runFrame();
+  assert.equal(first.ok, true);
+  assert.ok(first.fuelUsed > 0 && first.fuelUsed < 8);
+  assert.equal(adapter.getDiagnostics().fuelUsed, first.fuelUsed);
+  const stopped = adapter.load(cart("start", 32));
+  assert.equal(stopped.code, "fuel_exhausted");
+  assert.equal(stopped.fuelUsed, 8);
+  assert.equal(adapter.getDiagnostics().fuelUsed, first.fuelUsed);
+  assert.equal(adapter.getDiagnostics().guestHash, sha256Hex(good));
+  assert.equal(adapter.runFrame().frameCount, 2);
+  assert.equal(adapter.load(cart("update", 32)).ok, true);
+  assert.equal(adapter.runFrame().code, "fuel_exhausted");
+  const diag = adapter.getDiagnostics();
+  assert.equal(diag.fuelUsed, 8);
+  assert.equal(diag.frameCount, 0);
+  assert.equal(diag.paused, true);
+});
+
+test("WASM-4 defaults to finite metering even for an unbounded override", () => {
+  // Oracle: a measured frame charge lies inside the published profile budget.
+  for (const fuel of [undefined, Infinity, 2 ** 31]) {
+    const adapter = createWasm4Adapter(undefined, { fuel });
+    assert.equal(adapter.load(beaconBytes).ok, true);
+    const frame = adapter.runFrame();
+    assert.equal(frame.ok, true);
+    assert.ok(frame.fuelUsed > 0 && frame.fuelUsed <= adapter.describe().limits.maxFuelPerFrame);
+  }
 });
