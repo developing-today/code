@@ -143,3 +143,12 @@ expect Cards.midway_teaching_shuffle([8, 13, 18, 23, 33, 9, 14, 19, 21, 35, 4, 5
 expect Cards.midway_teaching_shuffle([56, 54, 51, 57, 48, 53, 59, 46, 52, 58, 47, 49, 44, 45, 55, 50], 0) == [56, 54, 51, 57, 48, 53, 59, 46, 52, 58, 47, 49, 44, 45, 55, 50]
 expect Cards.midway_teaching_shuffle([56, 54, 51, 57, 48, 53, 59, 46, 52, 58, 47, 49, 44, 45, 55, 50], 1) == [57, 48, 51, 44, 59, 56, 47, 54, 53, 50, 52, 45, 46, 58, 49, 55]
 expect Cards.midway_teaching_shuffle([56, 54, 51, 57, 48, 53, 59, 46, 52, 58, 47, 49, 44, 45, 55, 50], 63) == [54, 45, 50, 47, 59, 44, 48, 52, 57, 46, 53, 49, 55, 51, 58, 56]
+
+# Exact legacy balanced Park-Miller shuffle vectors, including stream state.
+expect Cards.park_miller_shuffle([1, 2, 3, 4], 17) == { deck: [1, 4, 2, 3], state: 337996124 }
+expect Cards.park_miller_shuffle([1, 2, 3, 4], 0) == { deck: [2, 3, 4, 1], state: 0 }
+expect Cards.park_miller_shuffle([7, 7, 8, 8], 2147483646) == { deck: [7, 8, 7, 8], state: 232763010 }
+expect Cards.park_miller_shuffle([], 17) == { deck: [], state: 17 }
+expect Cards.park_miller_shuffle([9], 17) == { deck: [9], state: 820607 }
+expect Cards.park_miller_shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], 1) == { deck: [13, 4, 12, 8, 11, 5, 9, 3, 10, 7, 1, 6, 2], state: 1250328747 }
+expect Cards.is_standard_deck(Cards.park_miller_shuffle(Cards.fresh_deck, 17).deck)

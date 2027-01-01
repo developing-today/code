@@ -59,6 +59,18 @@ Cards := {}.{
         }
     }
 
+    ## Midway's balanced Park-Miller descending shuffle. Advance even at
+    ## index zero (one possible position), returning the final stream state
+    ## for later deals. Preserve the legacy sampler's zero-state fallback.
+    park_miller_shuffle : List(U64), U64 -> Shuffled
+    park_miller_shuffle = |cards, state| {
+        order = List.map_with_index(cards, |_v, i| List.len(cards) - 1 - i)
+        List.fold(order, { deck: cards, state }, |prev, i| {
+            pick = Rng.park_miller_sample(prev.state, i + 1)
+            { deck: swap(prev.deck, i, pick.index), state: pick.rng }
+        })
+    }
+
     ## Draw without replacement 52 times: each draw advances the stream once
     ## and takes card (next / 1024) % remaining from what is left. This is the
     ## Hearts, Spades and Bridge deal; those apps mix their seed and hand
