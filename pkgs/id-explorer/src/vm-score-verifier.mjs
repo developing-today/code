@@ -1234,7 +1234,7 @@ function bytesToBase64Chunked(bytes) {
   return btoa(binary);
 }
 
-async function createVmAdapter(systemId, coreWasmModule, adapterOpts = null) {
+export async function createVmAdapter(systemId, coreWasmModule, adapterOpts = null) {
   if (typeof systemId !== "string" || !Object.hasOwn(ADAPTER_LOADERS, systemId)) {
     return { ok: false, status: "unsupported_system", reason: `Unsupported VM system '${String(systemId)}'.` };
   }
