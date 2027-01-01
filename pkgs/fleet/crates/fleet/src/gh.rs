@@ -2535,8 +2535,14 @@ mod tests {
         let output = command.output().expect("run isolated test process");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
+        // A test under test may inherit stdout and write between the
+        // harness's name and its trailing `ok` (as `run_raw` does).
+        // The named test plus the one-test success summary are stable
+        // evidence even when that child output interrupts the status line.
+        let test_passed =
+            stdout.contains(test_name) && stdout.contains("test result: ok. 1 passed; 0 failed;");
         assert!(
-            output.status.success() && stdout.contains(&format!("test {test_name} ... ok")),
+            output.status.success() && test_passed,
             "isolated test {test_name} did not run successfully; stdout:\n{stdout}\nstderr:\n{stderr}"
         );
     }
