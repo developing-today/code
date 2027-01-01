@@ -41,14 +41,14 @@ See [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#cap
 
 Line-by-line parity check against `pkgs/id/apps/mini-crossword/app.toml`, `game/Game.roc` (1,633 lines, 60 inline `expect` checks at `L1302-1626`), and platform build scripts (`base_sha` `38c583add2be8e7aa3b288a56cf6fa34f157e4fe`, 0 code-level drift):
 
-| Manifest field (`app.toml`) | Declared value | Verified source / artifact |
-| --- | --- | --- |
-| `[app] id` | `"mini-crossword"` | `game/Game.roc:99,928,943,997` (`app_id = "mini-crossword"`) |
-| `[app] name` / `version` | `"Mini Crossword"` / `"0.1.0"` | `game/Game.roc:98` (`title = "Mini Crossword"`) & manifest metadata |
-| `[app] primary_genre` / `genres` | `"puzzle"` / `["puzzle", "logic"]` | Five-by-five seeded crossword puzzle |
-| `[program] kind` / `source` | `"roc-world"` / `"program/"` | `program/main.roc:10` (`Game.program`, `game/Game.roc:33`) & `program/build.sh` (`mini-crossword.wasm`) |
-| `[interfaces.web] mode` / `route` | `"adapter"` / `"/mini-crossword"` | `web/main.roc:10` (`Game.program`), `web/build.sh`, & `test-web.mjs` |
-| `[platforms] supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `program/main.roc`, `web/main.roc`, `stdio/main.roc:10` (`Game.stdio_program`, `game/Game.roc:40`) |
-| `[platforms] default_surface` / `line_mode` | `"semantic"` / `true` | `game/Game.roc:910-911` (`layout`) & `stdio/build.sh` (`mini-crossword-stdio`) |
-| `[platforms] wasm_bundle` | `"web/mini-crossword-web.wasm"` | `web/build.sh` emits `mini-crossword-web.wasm` |
-| `[platforms] purity` / `permissions` | `"pure"` / `[]` | `game/Game.roc:901-902` (`wants = \|_m\| "{}"`) |
+| Manifest field (`app.toml`)                 | Declared value                                                                                            | Verified source / artifact                                                                              |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `[app] id`                                  | `"mini-crossword"`                                                                                        | `game/Game.roc:99,928,943,997` (`app_id = "mini-crossword"`)                                            |
+| `[app] name` / `version`                    | `"Mini Crossword"` / `"0.1.0"`                                                                            | `game/Game.roc:98` (`title = "Mini Crossword"`) & manifest metadata                                     |
+| `[app] primary_genre` / `genres`            | `"puzzle"` / `["puzzle", "logic"]`                                                                        | Five-by-five seeded crossword puzzle                                                                    |
+| `[program] kind` / `source`                 | `"roc-world"` / `"program/"`                                                                              | `program/main.roc:10` (`Game.program`, `game/Game.roc:33`) & `program/build.sh` (`mini-crossword.wasm`) |
+| `[interfaces.web] mode` / `route`           | `"adapter"` / `"/mini-crossword"`                                                                         | `web/main.roc:10` (`Game.program`), `web/build.sh`, & `test-web.mjs`                                    |
+| `[platforms] supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `program/main.roc`, `web/main.roc`, `stdio/main.roc:10` (`Game.stdio_program`, `game/Game.roc:40`)      |
+| `[platforms] default_surface` / `line_mode` | `"semantic"` / `true`                                                                                     | `game/Game.roc:910-911` (`layout`) & `stdio/build.sh` (`mini-crossword-stdio`)                          |
+| `[platforms] wasm_bundle`                   | `"web/mini-crossword-web.wasm"`                                                                           | `web/build.sh` emits `mini-crossword-web.wasm`                                                          |
+| `[platforms] purity` / `permissions`        | `"pure"` / `[]`                                                                                           | `game/Game.roc:901-902` (`wants = \|_m\| "{}"`)                                                         |

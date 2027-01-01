@@ -97,6 +97,18 @@ class VendorSyncTests(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 2, msg=f"args={bad_args}, stderr={res.stderr}")
 
+    def test_committed_vendor_lock_is_full_generator_output_within_formatter_limit(self):
+        # Oracle: the real writer must reproduce the committed bytes, and
+        # Biome must not silently skip this file as the inventory grows.
+        original = LOCK_FILE.read_bytes()
+        config = json.loads((HERE.parent / "biome.json").read_text(encoding="utf-8"))
+        self.assertLessEqual(len(original), config["files"]["maxSize"])
+        with tempfile.TemporaryDirectory() as scratch:
+            generated = Path(scratch) / LOCK_FILE.name
+            MOD._atomic_write_json(generated, json.loads(original))
+            self.assertEqual(hashlib.sha256(generated.read_bytes()).digest(),
+                             hashlib.sha256(original).digest())
+
     def test_real_vendor_lock_passes_offline_check(self):
         # Oracle: committed vendor_sources.json + vendor_lock.json pass offline --check.
         self.assertTrue(SOURCES_FILE.is_file(), "vendor_sources.json must exist")

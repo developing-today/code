@@ -67,10 +67,8 @@ EOF
 run_check "$TMP/bad-expression.yml"
 expect_fail "workflow with a broken expression"
 
-# 3. An unknown input to a well-known action fails. (checkout is
-# pinned to v4 here because that is the newest major in actionlint
-# 1.7.7's bundled action database; newer majors are not input-checked
-# offline.)
+# 3. An unknown input to a well-known action fails. Keep checkout v4
+# in this fixture because it is in the pinned actionlint's offline database.
 cat >"$TMP/bad-input.yml" <<'EOF'
 name: demo
 on:

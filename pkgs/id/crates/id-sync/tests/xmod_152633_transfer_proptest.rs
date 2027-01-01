@@ -180,9 +180,7 @@ fn transfer_outcome_labels_are_unique_non_empty_lowercase_snake_case() {
         let label = variant.as_str();
         assert!(!label.is_empty());
         assert!(
-            label
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b == b'_'),
+            label.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
             "unexpected non-snake-case label: {label}"
         );
         assert!(labels.insert(label));
