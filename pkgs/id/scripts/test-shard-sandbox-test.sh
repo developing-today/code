@@ -261,7 +261,25 @@ if compgen -G "$deps/case_*-0123456789abcdef" >/dev/null; then
 fi
 if [[ $* == *--test=case_16* ]]; then
   [[ -e $deps/case_00-0123456789abcdef.d && -x $deps/helper-0123456789abcdef ]] || exit 81
-  if [[ ${FAIL_SECOND:-} == yes ]]; then exit 82; fi
+fi
+if [[ $* == *--profile\ ci* ]]; then
+  report="$CARGO_TARGET_DIR/nextest/ci/junit.xml"
+  mkdir -p "${report%/*}"
+  if [[ $* == *--test=case_16* ]]; then
+    case ${FAIL_SECOND:-} in
+      missing) exit 0 ;;
+      incomplete)
+        echo '<testsuites tests="1" failures="0" errors="0"/>' >"$report"
+        exit 0
+        ;;
+      yes | masked)
+        echo '<testsuites tests="1" failures="1" errors="0"><testsuite><testcase classname="id" name="planted"><failure>counterexample</failure></testcase></testsuite></testsuites>' >"$report"
+        if [[ $FAIL_SECOND == yes ]]; then exit 82; fi
+        exit 0
+        ;;
+    esac
+  fi
+  echo '<testsuites tests="1" failures="0" errors="0"><testsuite><testcase classname="id" name="passed"/></testsuite></testsuites>' >"$report"
 fi
 for arg in "$@"; do
   if [[ $arg == --test=* ]]; then
@@ -278,7 +296,7 @@ EOF
   bash "$script" 0 1 >"$tmp/out"
   {
     for first in 0 16 32; do
-      printf 'cargo nextest run --all-features'
+      printf 'cargo nextest run --profile ci --all-features'
       for ((i = first; i < first + 16 && i < 33; i++)); do
         printf ' --test=case_%02d' "$i"
       done
@@ -292,7 +310,16 @@ EOF
   rc=0
   FAIL_SECOND=yes bash "$script" 0 1 >"$tmp/out" 2>"$tmp/err" || rc=$?
   [[ $rc -eq 82 ]] || fail 'failed batch status lost'
+  grep -Fq 'Failed nextest case: id planted' "$tmp/err" || fail 'lost failing test name'
+  grep -Fq 'counterexample' "$tmp/err" || fail 'lost failure details'
   diff -u "$tmp/expected" "$CARGO_LOG" || fail 'failed batch suppressed later tests'
+  for fault in missing incomplete masked; do
+    : >"$CARGO_LOG"
+    if FAIL_SECOND="$fault" bash "$script" 0 1 >"$tmp/out" 2>"$tmp/err"; then
+      fail "accepted $fault nextest report"
+    fi
+    diff -u "$tmp/expected" "$CARGO_LOG" || fail "$fault report suppressed later tests"
+  done
 )
 
 echo 'test-shard-sandbox tests passed'
