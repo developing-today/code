@@ -34,9 +34,9 @@ fn site_metadata_renders_expected_head_tags_and_defaults() {
         assert!(head.contains(
             "<meta property=\"og:description\" content=\"Unified HTML host surface for id apps\">"
         ));
-        assert!(head.contains(
-            "<link rel=\"canonical\" href=\"https://id.developing.today/docs\">"
-        ));
+        assert!(
+            head.contains("<link rel=\"canonical\" href=\"https://id.developing.today/docs\">")
+        );
         assert!(head.contains("<meta property=\"og:title\" content=\"Core Platform Docs\">"));
         assert!(head.contains("<meta property=\"og:type\" content=\"website\">"));
         assert!(head.contains(
@@ -153,7 +153,10 @@ fn anonymous_access_defaults_fail_closed_and_enforces_spectator_ceiling() {
 
     assert_eq!(AnonymousError::NotEnabled.class(), "not_enabled");
     assert_eq!(AnonymousError::ExceedsCeiling.class(), "exceeds_ceiling");
-    assert_eq!(AnonymousError::RouteNotDeclared.class(), "route_not_declared");
+    assert_eq!(
+        AnonymousError::RouteNotDeclared.class(),
+        "route_not_declared"
+    );
     assert!(!AnonymousError::NotEnabled.to_string().is_empty());
     assert!(!AnonymousError::ExceedsCeiling.to_string().is_empty());
     assert!(!AnonymousError::RouteNotDeclared.to_string().is_empty());
