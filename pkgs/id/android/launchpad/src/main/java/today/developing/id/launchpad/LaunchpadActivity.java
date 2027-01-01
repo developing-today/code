@@ -262,6 +262,7 @@ public final class LaunchpadActivity extends Activity {
         navScroll.setFillViewport(true);
         LinearLayout nav = row();
         ViewerControls.action(nav, "Super", 1f, () -> hosted(CatalogRouting.SUPER_URL));
+        ViewerControls.action(nav, "Cartridges", 1.35f, () -> hosted(Catalog.ORIGIN + "/try/system/"));
         ViewerControls.action(nav, "Graph", 1f, () -> graph(null));
         ViewerControls.action(nav, "Atlas", 1f, () -> atlas());
         ViewerControls.action(nav, "Chat", 0.9f, () -> app("irc"));
