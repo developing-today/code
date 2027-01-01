@@ -390,8 +390,8 @@ fn test_untimed_join_after_timed_join_resets_available_since() -> Result<(), Str
         limits: ReportLimits::default(),
     };
 
-    let report = project(Cursor::new(&bytes), &req, None)
-        .map_err(|err| format!("project failed: {err}"))?;
+    let report =
+        project(Cursor::new(&bytes), &req, None).map_err(|err| format!("project failed: {err}"))?;
     assert_eq!(report.joins.count, 2);
     assert_eq!(report.joins.untimed, 1);
     assert_eq!(

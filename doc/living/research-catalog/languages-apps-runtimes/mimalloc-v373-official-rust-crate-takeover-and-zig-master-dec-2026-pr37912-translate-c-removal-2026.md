@@ -33,6 +33,7 @@ Verified from [microsoft/mimalloc](https://github.com/microsoft/mimalloc), [micr
 - **Community metrics note (third-party tracker):** [XERJ's mimalloc guide](https://xerj.org/rust/mimalloc-rust-global-allocator-guide) reports 100,215,186 total crates.io downloads and MSRV Rust 1.65 as of Dec 26, 2026 (still listing `purpleprotocol/mimalloc_rust` metadata during the transition window — treat crates.io as authoritative for ownership).
 
 ### Relevance to `developing-today/code`, `id`, `fleet`, and Android
+
 - Moving `mimalloc` from `0.1.x` to `3` consolidates upstream C fixes (`#1547`, `#1550`, slice-purge fix) and Rust bindings under Microsoft's release pipeline, removing third-party maintenance lag.
 - On Linux `musl` targets used in `fleet` and static CLI tooling, `#1550` directly improves stability, while `mi_malloc_reserve` helps buffer-heavy workloads avoid full copy-reallocs.
 - For **Android 16 KB page-size** builds, verify `Arena::min_alignment()` and slab/purge behavior against runtime `sysconf(_SC_PAGESIZE)` before enabling custom arenas in `id` Android native libraries.
@@ -54,11 +55,13 @@ Verified from [ziglang/zig commits (Dec 6, 2026)](https://github.com/ziglang/zig
   - `#37413` (accepted): runtime-known index vector for `@shuffle` (motivated by lookup tables and PQ rejection sampling).
 
 ### Relevance to Roc Platforms, C ABI Boundaries, and Nix CI
+
 - Any **Roc platform** or C-interop build using `zig translate-c` or `zig rc`/`resinator` must decouple from compiler-bundled tooling and pin the external `translate-c` package (and Windows resource tool where needed) in its Nix/Zig build graph.
 - Defaulting ICF on in non-debug builds (`#37954`) can shrink final binaries, but code relying on unique function pointer identities across C ABI / DLL plugin boundaries should explicitly verify whether `--icf=safe` or `--icf=none` is required.
 - `#37984` is worth tracking as a Windows supply-chain/archive-extraction hardening baseline in any Zig-based fetchers or unpackers.
 
 ## 3. Newly Queued / Follow-Up Items
+
 - **`motiejus/zig1.c` (starter queue):** Zig interpreter written in C capable of bootstrapping Zig `0.17.1` using only a C compiler (reported in Zig Weekly #6; evaluate reproducibility/supply-chain bootstrap value and LLM-authorship audit requirements).
 - **`ZeBridge` (cross-lane pointer for Lane 2):** Bidirectional local-first sync engine between Postgres and edge clients over NATS (from Ziggit Dec 2026 thread).
 - **Actionable design/impl candidates (no new GitHub issues filed — read-only environment):**
@@ -66,6 +69,7 @@ Verified from [ziglang/zig commits (Dec 6, 2026)](https://github.com/ziglang/zig
   2. Audit Roc platform / Zig build scripts for `zig translate-c`, `resinator`, managed `std.HashMap`, and function-pointer identity assumptions under `--icf`.
 
 ## 4. Facts vs. Claims vs. Gaps
+
 - **Verified facts:** Release versions, dates, PR/issue numbers, commit hashes, and breaking API signatures cited directly from GitHub (`microsoft/mimalloc`, `ziglang/zig`), `crates.io/crates/mimalloc`, and Zig Weekly #6.
 - **Third-party / author claims:** `~8x–12x` `std.crypto.pcurves` inversion speedup (`#37976`), `~5–10%` `secure` overhead (XERJ guide), and `100.2M` crates.io download count (XERJ snapshot, Dec 26, 2026).
 - **Gaps:** No local `cargo build`/`zig build` benchmark was run (`compiled_by_producer: false`); `mi_malloc_reserve` behavior on Android 16 KB page-size kernels remains unmeasured in this run.

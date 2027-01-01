@@ -111,7 +111,13 @@ fn quarantine_and_admit_hold_refuse_and_release_in_timestamp_order() -> TestResu
     assert_eq!(quarantine.len(), 2);
 
     // Third drifted envelope hits capacity and is handed back.
-    let refused = admit(&mut clock, &mut quarantine, hlc(1_400, 0), "overflow", 1_000);
+    let refused = admit(
+        &mut clock,
+        &mut quarantine,
+        hlc(1_400, 0),
+        "overflow",
+        1_000,
+    );
     assert!(matches!(refused, Admitted::Refused(_, "overflow")));
     assert_eq!(quarantine.hold(hlc(1_400, 0), "full"), Held::Full("full"));
 

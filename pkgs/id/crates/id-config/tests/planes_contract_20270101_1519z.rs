@@ -53,10 +53,7 @@ fn link_kind_names_and_carrier_preference_orders() {
         LinkKind::carriers(PeerOperation::QueryAnswer),
         &[LinkKind::Query]
     );
-    assert_eq!(
-        LinkKind::carriers(PeerOperation::Relay),
-        &[LinkKind::Query]
-    );
+    assert_eq!(LinkKind::carriers(PeerOperation::Relay), &[LinkKind::Query]);
     for op in [
         PeerOperation::SyncAccept,
         PeerOperation::SyncSend,

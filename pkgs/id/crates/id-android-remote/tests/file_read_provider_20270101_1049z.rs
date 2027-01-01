@@ -4,8 +4,8 @@
 use id_android_remote::file_read::{
     CLIENT_FILE_READ, FileReadProvider, FileReadStep, MAX_FILE_READ_BYTES, MAX_PATH_NAMES,
     REFUSAL_BUSY, REFUSAL_EXPIRED, REFUSAL_INVALID_PATH, REFUSAL_IO, REFUSAL_MALFORMED,
-    REFUSAL_NOT_A_FILE, REFUSAL_NOT_FOUND, REFUSAL_NOT_GRANTED, REFUSAL_REVOKED,
-    REFUSAL_TOO_LARGE, path_names,
+    REFUSAL_NOT_A_FILE, REFUSAL_NOT_FOUND, REFUSAL_NOT_GRANTED, REFUSAL_REVOKED, REFUSAL_TOO_LARGE,
+    path_names,
 };
 use serde_json::{Value, json};
 
@@ -23,7 +23,11 @@ fn req(nonce: &str, path: &str, deadline_ms: u64) -> Value {
 fn path_names_enforces_sandbox_and_depth_bounds() {
     assert_eq!(
         path_names("notes/./daily//today.md"),
-        Ok(vec!["notes".to_owned(), "daily".to_owned(), "today.md".to_owned()])
+        Ok(vec![
+            "notes".to_owned(),
+            "daily".to_owned(),
+            "today.md".to_owned()
+        ])
     );
 
     let max_depth = vec!["d"; MAX_PATH_NAMES].join("/");
@@ -54,18 +58,27 @@ fn file_read_provider_enforces_grant_busy_expiry_and_payload_limits() {
 
     // Malformed / wrong provider / zero deadline fail before grant checks.
     assert_eq!(
-        provider.request(&json!({"nonce": "", "provider": CLIENT_FILE_READ, "deadline_ms": 500}), 100),
-        FileReadStep::Reply(json!({"type": "provider_reply", "nonce": "", "ok": false, "error": REFUSAL_MALFORMED}))
+        provider.request(
+            &json!({"nonce": "", "provider": CLIENT_FILE_READ, "deadline_ms": 500}),
+            100
+        ),
+        FileReadStep::Reply(
+            json!({"type": "provider_reply", "nonce": "", "ok": false, "error": REFUSAL_MALFORMED})
+        )
     );
     assert_eq!(
         provider.request(&req("n-zero", "a.txt", 0), 100),
-        FileReadStep::Reply(json!({"type": "provider_reply", "nonce": "n-zero", "ok": false, "error": REFUSAL_EXPIRED}))
+        FileReadStep::Reply(
+            json!({"type": "provider_reply", "nonce": "n-zero", "ok": false, "error": REFUSAL_EXPIRED})
+        )
     );
 
     // Before grant -> REFUSAL_NOT_GRANTED.
     assert_eq!(
         provider.request(&req("n1", "a.txt", 500), 100),
-        FileReadStep::Reply(json!({"type": "provider_reply", "nonce": "n1", "ok": false, "error": REFUSAL_NOT_GRANTED}))
+        FileReadStep::Reply(
+            json!({"type": "provider_reply", "nonce": "n1", "ok": false, "error": REFUSAL_NOT_GRANTED})
+        )
     );
 
     provider.set_allowed(true);
@@ -74,7 +87,9 @@ fn file_read_provider_enforces_grant_busy_expiry_and_payload_limits() {
     // Invalid path stays refused without occupying the open slot.
     assert_eq!(
         provider.request(&req("n-bad", "../escape", 500), 100),
-        FileReadStep::Reply(json!({"type": "provider_reply", "nonce": "n-bad", "ok": false, "error": REFUSAL_INVALID_PATH}))
+        FileReadStep::Reply(
+            json!({"type": "provider_reply", "nonce": "n-bad", "ok": false, "error": REFUSAL_INVALID_PATH})
+        )
     );
 
     // Valid read opens the single slot; concurrent request gets REFUSAL_BUSY.
@@ -89,7 +104,9 @@ fn file_read_provider_enforces_grant_busy_expiry_and_payload_limits() {
     }
     assert_eq!(
         provider.request(&req("n3", "other.txt", 500), 150),
-        FileReadStep::Reply(json!({"type": "provider_reply", "nonce": "n3", "ok": false, "error": REFUSAL_BUSY}))
+        FileReadStep::Reply(
+            json!({"type": "provider_reply", "nonce": "n3", "ok": false, "error": REFUSAL_BUSY})
+        )
     );
 
     // Complete with valid bytes hex-encodes reply.
@@ -104,19 +121,25 @@ fn file_read_provider_enforces_grant_busy_expiry_and_payload_limits() {
     let too_large = provider.complete("n4", Ok(vec![0_u8; MAX_FILE_READ_BYTES + 1]), 350);
     assert_eq!(
         too_large,
-        Some(json!({"type": "provider_reply", "nonce": "n4", "ok": false, "error": REFUSAL_TOO_LARGE}))
+        Some(
+            json!({"type": "provider_reply", "nonce": "n4", "ok": false, "error": REFUSAL_TOO_LARGE})
+        )
     );
 
     // Known app refusal passes through; unknown refusal normalizes to REFUSAL_IO.
     let _ = provider.request(&req("n5", "missing.txt", 500), 400);
     assert_eq!(
         provider.complete("n5", Err(REFUSAL_NOT_FOUND.to_owned()), 410),
-        Some(json!({"type": "provider_reply", "nonce": "n5", "ok": false, "error": REFUSAL_NOT_FOUND}))
+        Some(
+            json!({"type": "provider_reply", "nonce": "n5", "ok": false, "error": REFUSAL_NOT_FOUND})
+        )
     );
     let _ = provider.request(&req("n6", "dir", 500), 420);
     assert_eq!(
         provider.complete("n6", Err(REFUSAL_NOT_A_FILE.to_owned()), 430),
-        Some(json!({"type": "provider_reply", "nonce": "n6", "ok": false, "error": REFUSAL_NOT_A_FILE}))
+        Some(
+            json!({"type": "provider_reply", "nonce": "n6", "ok": false, "error": REFUSAL_NOT_A_FILE})
+        )
     );
     let _ = provider.request(&req("n7", "weird", 500), 440);
     assert_eq!(
@@ -129,7 +152,9 @@ fn file_read_provider_enforces_grant_busy_expiry_and_payload_limits() {
     assert_eq!(provider.expire(600), None);
     assert_eq!(
         provider.expire(601),
-        Some(json!({"type": "provider_reply", "nonce": "n8", "ok": false, "error": REFUSAL_EXPIRED}))
+        Some(
+            json!({"type": "provider_reply", "nonce": "n8", "ok": false, "error": REFUSAL_EXPIRED})
+        )
     );
 
     // Revoking cancels open read and turns subsequent requests into REFUSAL_REVOKED.
@@ -138,10 +163,14 @@ fn file_read_provider_enforces_grant_busy_expiry_and_payload_limits() {
     assert_eq!(provider.complete("n9", Ok(vec![1]), 710), None);
     assert_eq!(
         provider.cancel_open(),
-        Some(json!({"type": "provider_reply", "nonce": "n9", "ok": false, "error": REFUSAL_REVOKED}))
+        Some(
+            json!({"type": "provider_reply", "nonce": "n9", "ok": false, "error": REFUSAL_REVOKED})
+        )
     );
     assert_eq!(
         provider.request(&req("n10", "after.txt", 500), 720),
-        FileReadStep::Reply(json!({"type": "provider_reply", "nonce": "n10", "ok": false, "error": REFUSAL_REVOKED}))
+        FileReadStep::Reply(
+            json!({"type": "provider_reply", "nonce": "n10", "ok": false, "error": REFUSAL_REVOKED})
+        )
     );
 }

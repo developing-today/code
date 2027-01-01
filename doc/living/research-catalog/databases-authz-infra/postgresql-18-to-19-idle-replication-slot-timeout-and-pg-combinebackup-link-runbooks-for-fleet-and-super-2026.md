@@ -27,21 +27,21 @@ PostgreSQL 18 (released September 25, 2025) introduced `idle_replication_slot_ti
 
 ### Verified Behavior (PostgreSQL 18 & 19)
 
-| Property | Documented Behavior |
-|---|---|
-| Introduced | PostgreSQL 18 (`postgresql.conf` / server command line only; reloadable via `pg_reload_conf()`) |
-| Default / Units | `0` (disabled); unqualified integer values are interpreted as **seconds** |
-| Evaluation Trigger | Slot invalidation occurs **during checkpoints**, not on a background timer when the threshold elapses |
-| Scope | Cluster-wide; applies to both physical and logical replication slots (no per-slot exemption) |
-| Catalog Signal | `pg_replication_slots.invalidation_reason = 'idle_timeout'` (`wal_removed`, `rows_removed`, `wal_level_insufficient` are distinct values) |
-| Conflict Flag | Does **not** set `conflicting = true` (per Fivetran troubleshooting docs; check `invalidation_reason`, not `conflicting`) |
-| `inactive_since` Semantics | Records when the slot became inactive (`NULL` while actively streaming); **stops updating** after invalidation |
-| Synced Failover Slots | Slots with `synced = true` on a standby do not perform logical decoding and track time since slot synchronization stopped in `inactive_since` |
+| Property                   | Documented Behavior                                                                                                                           |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Introduced                 | PostgreSQL 18 (`postgresql.conf` / server command line only; reloadable via `pg_reload_conf()`)                                               |
+| Default / Units            | `0` (disabled); unqualified integer values are interpreted as **seconds**                                                                     |
+| Evaluation Trigger         | Slot invalidation occurs **during checkpoints**, not on a background timer when the threshold elapses                                         |
+| Scope                      | Cluster-wide; applies to both physical and logical replication slots (no per-slot exemption)                                                  |
+| Catalog Signal             | `pg_replication_slots.invalidation_reason = 'idle_timeout'` (`wal_removed`, `rows_removed`, `wal_level_insufficient` are distinct values)     |
+| Conflict Flag              | Does **not** set `conflicting = true` (per Fivetran troubleshooting docs; check `invalidation_reason`, not `conflicting`)                     |
+| `inactive_since` Semantics | Records when the slot became inactive (`NULL` while actively streaming); **stops updating** after invalidation                                |
+| Synced Failover Slots      | Slots with `synced = true` on a standby do not perform logical decoding and track time since slot synchronization stopped in `inactive_since` |
 
 ### Failure Modes & Gotchas
 
 - **Silent invalidation of batch CDC consumers:** Connectors such as Fivetran or periodic ETL jobs with sync intervals longer than `idle_replication_slot_timeout` lose their slot silently between syncs. Recovery requires dropping the invalidated slot, recreating it, and running a **full historical re-sync** because pre-creation WAL is gone.
-- **Planned maintenance trap:** Temporarily disabling the timeout (`ALTER SYSTEM SET idle_replication_slot_timeout = '0'; SELECT pg_reload_conf();`) protects a 5-day consumer outage, **but** re-enabling the prior threshold immediately makes *any other* slot already idle past that threshold eligible for invalidation on the next checkpoint.
+- **Planned maintenance trap:** Temporarily disabling the timeout (`ALTER SYSTEM SET idle_replication_slot_timeout = '0'; SELECT pg_reload_conf();`) protects a 5-day consumer outage, **but** re-enabling the prior threshold immediately makes _any other_ slot already idle past that threshold eligible for invalidation on the next checkpoint.
 - **Confusing inactivity with low traffic:** A connected consumer receiving zero application writes is **active** (`active = true`, `inactive_since IS NULL`). Only disconnected slots (no active replication connection) accumulate idle time.
 - **Interaction with `max_slot_wal_keep_size`:** Both limits are enforced at checkpoint time. A slot can still hit `wal_removed` before `idle_timeout` during heavy write bursts if `max_slot_wal_keep_size` is exceeded first.
 
@@ -62,23 +62,23 @@ PostgreSQL 18 (released September 25, 2025) introduced `idle_replication_slot_ti
    SELECT pg_reload_conf();
    ```
    Persist the same value in declarative configuration management (e.g., CloudNativePG `Cluster.spec.postgresql.parameters` / NixOS config) so reconcilers do not revert `postgresql.auto.conf`.
-3. **For pauses exceeding the policy:** Record an expiry ticket, set `idle_replication_slot_timeout = '0'` and reload *before* disconnecting the consumer, audit all other inactive slots during the exception window, and after resume confirm `active = true` and `invalidation_reason IS NULL` (plus newly committed change arrival for logical subscriptions) before restoring the cluster policy.
+3. **For pauses exceeding the policy:** Record an expiry ticket, set `idle_replication_slot_timeout = '0'` and reload _before_ disconnecting the consumer, audit all other inactive slots during the exception window, and after resume confirm `active = true` and `invalidation_reason IS NULL` (plus newly committed change arrival for logical subscriptions) before restoring the cluster policy.
 4. **Alerting contract:** Alert on `(now() - inactive_since) > 0.66 * idle_replication_slot_timeout` routed to the owning consumer, paired with actual filesystem free-space alerts (WAL distance across slots is not additive disk usage).
 
 ## 2. `pg_combinebackup --link` Reconstruction Architecture & Runbook
 
 ### Copy Strategy Comparison (PostgreSQL 19 Reference)
 
-| Flag | Mechanism | Filesystem / OS Constraint | Risk to Input Backups |
-|---|---|---|---|
-| `--copy` (default) | Regular file copy | Any POSIX filesystem | None (fully isolated) |
-| `--clone` | Reflink / CoW file clone | Linux 4.5+ Btrfs / XFS (with reflink), macOS APFS; errors if unsupported | None (copy-on-write isolates changes) |
-| `--copy-file-range` | Kernel `copy_file_range()` | Linux and FreeBSD; may share blocks or copy via optimized path | None |
-| `-k`, `--link` | Hard links unchanged files | Input backups and `-o outputdir` **must share one filesystem** | **High** — mutating output or starting Postgres mutates input backups |
+| Flag                | Mechanism                  | Filesystem / OS Constraint                                               | Risk to Input Backups                                                 |
+| ------------------- | -------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| `--copy` (default)  | Regular file copy          | Any POSIX filesystem                                                     | None (fully isolated)                                                 |
+| `--clone`           | Reflink / CoW file clone   | Linux 4.5+ Btrfs / XFS (with reflink), macOS APFS; errors if unsupported | None (copy-on-write isolates changes)                                 |
+| `--copy-file-range` | Kernel `copy_file_range()` | Linux and FreeBSD; may share blocks or copy via optimized path           | None                                                                  |
+| `-k`, `--link`      | Hard links unchanged files | Input backups and `-o outputdir` **must share one filesystem**           | **High** — mutating output or starting Postgres mutates input backups |
 
 ### Verified Limitations & Warnings
 
-- **Inode-sharing corruption hazard:** Upstream emits an explicit runtime warning when `-k`/`--link` is used: *"Modifying files or starting the cluster from the synthetic backup might invalidate one or more of the input backups."* Treat input directories as disposable copies slated for deletion after `pg_combinebackup` completes, or move the synthetic output to another filesystem/machine before starting PostgreSQL.
+- **Inode-sharing corruption hazard:** Upstream emits an explicit runtime warning when `-k`/`--link` is used: _"Modifying files or starting the cluster from the synthetic backup might invalidate one or more of the input backups."_ Treat input directories as disposable copies slated for deletion after `pg_combinebackup` completes, or move the synthetic output to another filesystem/machine before starting PostgreSQL.
 - **No chain tracking or individual integrity validation:** `pg_combinebackup` checks that backup manifests form a legal chain (oldest full backup first, final incremental last), **not** that individual backups are uncorrupted. Run `pg_verifybackup` on inputs beforehand if integrity has not already been verified.
 - **Missing manifest checksum cost:** If an input backup manifest is absent or lacks the requested checksum algorithm (default `CRC32C`), `--link`, `--clone`, and `--copy-file-range` still use their fast path **while also reading every file block-by-block** to recompute the output manifest checksum.
 - **Page checksum mismatch limitation:** `pg_combinebackup` does **not** recompute page checksums. Combining a chain where earlier backups had checksums disabled and a later backup had checksums enabled can produce invalid page checksums; take a new full backup after toggling checksums with `pg_checksums` (or disable/re-enable checksums on the reconstructed directory).
@@ -100,7 +100,7 @@ PostgreSQL 18 (released September 25, 2025) introduced `idle_replication_slot_ti
    find /pgbackups/synth_full -type f -links 1 | head -n 20
    pg_verifybackup /pgbackups/synth_full
    ```
-4. **Isolate before starting:** Either move `/pgbackups/synth_full` off the staging filesystem (breaking hard links) or delete `/pgbackups/base_mon` and `/pgbackups/inc_tue` *only after* verifying retention requirements and confirming `pg_verifybackup` passes.
+4. **Isolate before starting:** Either move `/pgbackups/synth_full` off the staging filesystem (breaking hard links) or delete `/pgbackups/base_mon` and `/pgbackups/inc_tue` _only after_ verifying retention requirements and confirming `pg_verifybackup` passes.
 
 ## 3. Concrete Relevance to Our Projects
 

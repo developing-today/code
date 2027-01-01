@@ -78,6 +78,9 @@ fn shared_capability_parses_invite_and_rejects_bad_replies() {
         );
     }
     assert!(shared_capability(&json!({"type": "error"})).is_err());
-    assert!(shared_capability(&json!({"type": "invite", "capability": "", "display_name": "A"})).is_err());
+    assert!(
+        shared_capability(&json!({"type": "invite", "capability": "", "display_name": "A"}))
+            .is_err()
+    );
     assert!(shared_capability(&json!({"type": "invite", "capability": "c"})).is_err());
 }

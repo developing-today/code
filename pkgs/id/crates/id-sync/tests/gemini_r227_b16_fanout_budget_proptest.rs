@@ -20,8 +20,7 @@
 use std::collections::BTreeMap;
 
 use id_sync::federation::slices::b16_fanout_budget::{
-    AllocError, BudgetError, ChildAllocator, Dimension, Grant, Scope, ScopedLedger,
-    Vector,
+    AllocError, BudgetError, ChildAllocator, Dimension, Grant, Scope, ScopedLedger, Vector,
 };
 use id_sync::federation::slices::b20_request_identity::RequestId;
 use proptest::prelude::*;

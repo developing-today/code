@@ -287,7 +287,10 @@ async fn boundary_export_not_live_and_stop_unstarted_fail_closed() {
         })
         .await;
     assert!(!stop_resp.ok, "stopping asleep world must fail closed");
-    assert_eq!(host.snapshot().worlds["alpha"].state, LifecycleState::Asleep);
+    assert_eq!(
+        host.snapshot().worlds["alpha"].state,
+        LifecycleState::Asleep
+    );
 }
 
 #[tokio::test]

@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
-use id_core::residency::{Evidence, EvidenceVerifier, Jurisdiction, Plane, Policy, ResourceId, Scope};
+use id_core::residency::{
+    Evidence, EvidenceVerifier, Jurisdiction, Plane, Policy, ResourceId, Scope,
+};
 use id_events::residency_sync::SyncResidency;
 
 const NOW: u64 = 2_000_000;
@@ -90,7 +92,9 @@ fn scoped_sync_narrows_default_four_plane_policy_and_admits_valid_session() {
 fn missing_expired_revoked_unsigned_or_disallowed_evidence_refuses_session() {
     // Missing peer Storage evidence denies send + session while receive still allows.
     let mut missing_peer = valid_gate(scoped_policy());
-    missing_peer.peer_evidence.retain(|e| e.plane != Plane::Storage);
+    missing_peer
+        .peer_evidence
+        .retain(|e| e.plane != Plane::Storage);
     assert!(!missing_peer.admit_send(NOW).is_allow());
     assert!(missing_peer.admit_receive(NOW).is_allow());
     assert!(!missing_peer.admit_session(NOW).is_allow());
