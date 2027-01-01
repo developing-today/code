@@ -126,6 +126,9 @@ export interface PmManagedAuthorityBinding {
     | { ok: true; status: number; data: unknown }
     | { ok: false; status?: number; error?: string; reason?: string; message?: string }
   >;
+  /** Note commands that arrived at the door (#36123), for the
+   * console's Live view. Metadata only. */
+  recordMcpCommands?(entries: unknown): Promise<unknown>;
 }
 
 export interface ManagedMcpEnv
