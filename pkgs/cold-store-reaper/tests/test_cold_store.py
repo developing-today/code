@@ -2250,6 +2250,38 @@ class TestBackupShortcutReferences(ColdStoreTestBase):
         self.assertNotIn(self.target, {row["id"] for row in plan["prune"]})
         self.assertFalse(self.fake.file_meta[self.target].get("trashed", False))
 
+    def test_pruning_reference_does_not_reduce_physical_storage_accounting(self):
+        # The later dated physical backup wins the same day's retention slot.
+        latest = "turso-20260102T030000Z-source.db.gz"
+        newer = self.seed_drive_file(latest, self.folder, data=b"new")
+        conn = self.store.db()
+        try:
+            with conn:
+                self.store.ledger_add(
+                    conn, "upload", len(self.payload), "backup-upload", self.name
+                )
+                self.store.ledger_add(conn, "upload", 3, "backup-upload", latest)
+            before = self.store._upload_accounting(conn)["backup_bytes"]
+        finally:
+            conn.close()
+        self.assertEqual(before, len(self.payload) + 3)
+        plan = self.store.prune_backups("turso", apply=True)[0]
+        self.assertIn(self.alias, {r["id"] for r in plan["prune"]})
+        self.assertTrue(self.fake.file_meta[self.alias]["trashed"])
+        self.assertFalse(self.fake.file_meta[self.target].get("trashed", False))
+        self.assertFalse(self.fake.file_meta[newer].get("trashed", False))
+        conn = self.store.db()
+        try:
+            self.assertEqual(
+                self.store._upload_accounting(conn)["backup_bytes"], before
+            )
+            rows = conn.execute(
+                "SELECT kind, bytes FROM transfer_ledger WHERE direction='trash'"
+            ).fetchall()
+            self.assertEqual([tuple(r) for r in rows], [("backup-reference-prune", 0)])
+        finally:
+            conn.close()
+
     def test_changed_target_or_missing_pinned_identity_is_refused(self):
         self.fake.files[self.target] = b"another payload"
         with self.assertRaisesRegex(

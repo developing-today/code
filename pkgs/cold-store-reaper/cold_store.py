@@ -2019,8 +2019,17 @@ class ColdStore:
                         # so a rolled-back row could never be rewritten
                         # by a retry).
                         with conn:
+                            # A reference's restore size describes the target, not
+                            # physical bytes freed when only its shortcut is trashed.
+                            reference = "target_id" in f
                             self.ledger_add(
-                                conn, "trash", f["size"], "backup-prune", f["name"]
+                                conn,
+                                "trash",
+                                0 if reference else f["size"],
+                                "backup-reference-prune"
+                                if reference
+                                else "backup-prune",
+                                f["name"],
                             )
             finally:
                 conn.close()

@@ -152,3 +152,12 @@ expect Cards.park_miller_shuffle([], 17) == { deck: [], state: 17 }
 expect Cards.park_miller_shuffle([9], 17) == { deck: [9], state: 820607 }
 expect Cards.park_miller_shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], 1) == { deck: [13, 4, 12, 8, 11, 5, 9, 3, 10, 7, 1, 6, 2], state: 1250328747 }
 expect Cards.is_standard_deck(Cards.park_miller_shuffle(Cards.fresh_deck, 17).deck)
+
+# Same legacy offset stream, but seed zero is a real shuffle for Euchre.
+euchre_deck = List.map_with_index(List.repeat("", 24), |_, i| i + 4)
+expect Cards.midway_offset_shuffle(euchre_deck, 0) == [21, 6, 20, 4, 27, 25, 8, 15, 17, 26, 16, 13, 5, 9, 24, 18, 19, 23, 14, 7, 12, 22, 10, 11]
+expect Cards.midway_offset_shuffle(euchre_deck, 1) == [20, 10, 14, 25, 13, 24, 26, 17, 22, 6, 7, 9, 12, 4, 16, 23, 19, 5, 8, 21, 15, 11, 27, 18]
+expect Cards.midway_offset_shuffle(euchre_deck, 63) == [13, 25, 18, 7, 26, 22, 8, 9, 12, 10, 27, 21, 5, 11, 16, 15, 17, 24, 4, 23, 19, 14, 6, 20]
+expect Cards.midway_teaching_shuffle(euchre_deck, 0) == euchre_deck
+expect Cards.draw_order([0, 0, 1, 1, 2, 2, 3], 0).deck == [0, 1, 2, 2, 0, 3, 1]
+expect Cards.draw_order([0, 0, 1, 1, 2, 2, 3], 42).deck == [0, 0, 3, 1, 2, 1, 2]
