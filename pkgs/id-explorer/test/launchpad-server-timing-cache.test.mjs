@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { build } from "esbuild";
 
-let tempBundleDir = null;
+const bundleDirs = new Set();
 async function loadPublicWorker() {
   const { outputFiles } = await build({
     entryPoints: [new URL("../src/public.ts", import.meta.url).pathname],
@@ -17,13 +17,14 @@ async function loadPublicWorker() {
     write: false,
     external: ["cloudflare:*", "node:*"],
   });
-  tempBundleDir = mkdtempSync(join(tmpdir(), "launchpad-edge-cache-"));
+  const tempBundleDir = mkdtempSync(join(tmpdir(), "launchpad-edge-cache-"));
+  bundleDirs.add(tempBundleDir);
   const file = join(tempBundleDir, "public.mjs");
   writeFileSync(file, outputFiles[0].text, "utf8");
   return import("file://" + file);
 }
 test.after(() => {
-  if (tempBundleDir) rmSync(tempBundleDir, { recursive: true, force: true });
+  for (const tempBundleDir of bundleDirs) rmSync(tempBundleDir, { recursive: true, force: true });
 });
 
 function createFakeCache() {
@@ -360,9 +361,18 @@ test("oracle: graceful fail-open when caches.default is absent or throws", async
 });
 
 test("real Launchpad run-list request carries Worker, actor and D1 measurements together", async t => {
-  const { worker, origin } = await import("./launchpad-fixture.mjs");
+  const { worker, origin, signIn } = await import("./launchpad-fixture.mjs");
   const mf = await worker(t);
-  const result = await mf.dispatchFetch(origin + "/try/runs?limit=1");
+  const url = origin + "/try/runs?limit=1";
+  const anonymous = await mf.dispatchFetch(url);
+  assert.equal(anonymous.status, 200);
+  assert.deepEqual((await anonymous.json()).items, []);
+  const direct = anonymous.headers.get("server-timing");
+  assert.match(direct, SERVER_TIMING_COMPUTE_RE);
+  assert.match(direct, /id-d1;dur=/);
+  assert.doesNotMatch(direct, /id-do|catalog/);
+  const { cookie } = await signIn(mf);
+  const result = await mf.dispatchFetch(url, { headers: { cookie } });
   assert.equal(result.status, 200);
   assert.deepEqual((await result.json()).items, []);
   const entries = result.headers.get("server-timing").split(",").map(part => part.trim());
