@@ -162,7 +162,10 @@ fn path_ref_syntax_nfc_policy_and_unsupported_target_kind() {
 
     // Unsupported target kind rejected at CBOR boundary
     let foreign_target = Value::Map(vec![
-        (Value::Text("kind".to_owned()), Value::Text("url".to_owned())),
+        (
+            Value::Text("kind".to_owned()),
+            Value::Text("url".to_owned()),
+        ),
         (
             Value::Text("url".to_owned()),
             Value::Text("https://example.invalid".to_owned()),
