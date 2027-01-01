@@ -1239,6 +1239,8 @@ jobs:
           python3 scripts/ci_tiering_guard.py
           python3 scripts/atlas_serve_shard_guard.py
           python3 scripts/adapter_conformance_guard.py
+      - name: Run pm-dispatch-queue retry classification tests (#36630)
+        run: bash .github/actions/pm-dispatch-queue/test-post-task.sh
       - name: Run org-run/pm-dispatch/agents-bolt CI guard tests (#30376 #6992 #28781 lane-LG)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_org_run_producer_guard.py' -v
