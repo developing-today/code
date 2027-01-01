@@ -129,11 +129,11 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |1.5|All system/game cabinets, fidelity, vendored tests and audio|in progress|—|#31695–#31719 plus five systems|
 |1.6|Notices and attribution, first use and every artifact|in progress|—|Web, APK, Native, TUI, offline|
 |1.7|25 machine IDs and five surfaces|in progress|—|Run each with state parity and controls|
-|1.8a|Strict VM gate, both architectures and bridge|in progress|#36102 (resolver)|[run 52989401716](https://github.com/developing-today/code/actions/runs/52989401716) failed both architectures. Stdio bridge still needs real binaries.|
-|1.8b|Runtimes, presenters, all profiles, physical targets|in progress|—|#32784 physical only BLOCKED|
-|1.8c|Ordinary Roc performance and diagnostics|in progress|—|Real gameplay required|
-|1.8d|Hosted timing split|in progress|—|Worker, DO, D1, queue, network|
-|1.8e|Resource trends|in progress|—|CPU, power, thermal|
+|1.8a|Strict VM gate, both architectures and bridge|in progress|#36102, #36108|[run 53075249469](https://github.com/developing-today/code/actions/runs/53075249469) passed adapter on x86 and ARM64, one bridge skip each. #36108 must remove both.|
+|1.8b|Runtimes, presenters, all profiles, physical targets|in progress|—|#32784 physical targets BLOCKED. 20 results at initial revision. Node flags alone cannot demonstrate WebView or native execution.|
+|1.8c|Ordinary Roc performance and diagnostics|in progress|—|player/player.mjs 2838–2869 and 4368–4383 update only CHIP-8.|
+|1.8d|Hosted timing split|in progress|—|20 baseline records still unknown. system/system.mjs 2044 needs actual observations.|
+|1.8e|Resource trends|in progress|—|All 20 baselines have null cpuWallRatio. Add CPU, power and thermal collectors.|
 |1.9|Deploy and live E2E|in progress|—|[run 53034634509](https://github.com/developing-today/code/actions/runs/53034634509) failed the candidate tests. Includes DOS core digest, missing cabinets and genres, offline dependency graph.|
 |1.10|Epic checklist, child links and stale triage|in progress|—|#31813 tracks 21 closed issues. Verified states before marking closure and clearing triage on 21 children and epic. Acceptance remains open.|
 |2.1|Declaration and promotion guard|in progress|—|#32083, #21467|
@@ -148,7 +148,7 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |11.2c|Shared web build|in progress|—|#35279|
 |11.2d|Rust shard balance|in progress|—|Include bins and docs|
 |11.2e|Integration runner reuse|in progress|—|Crane and fast linker|
-|11.2f|Playwright server parallelism|in progress|—|Measure both suites|
+|11.2f|Playwright server parallelism|in progress|#36107|Measure both suites|
 |11.3|Cache keys and remaining installs|in progress|—|Include web and Roc source inputs|
 |11.4|Both warmups|in progress|#36104 (nightly)|Verify cache consumed downstream|
 |11.5|Preinstalled CI image|in progress|—|Non-KVM jobs, pinned tools|
@@ -161,7 +161,7 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |17.3|Trim artifacts, MNC, matrix fanout|in progress|—|Check all residual consumers|
 |17.4|Fast linker in raw Cargo jobs|in progress|—|All five plus Nix|
 |17.5|Avoid unneeded web assets and Roc host|in progress|—|Preserve real embed coverage|
-|17.6|Nightly warmup and cache upload|in progress|#36104|[run 52990147037](https://github.com/developing-today/code/actions/runs/52990147037) reported success with no warmup artifact, like [run 52954747917](https://github.com/developing-today/code/actions/runs/52954747917).|
+|17.6|Nightly warmup and cache upload|in progress|#36104|[run 52990147037](https://github.com/developing-today/code/actions/runs/52990147037) skipped artifact. Full repair [run 53075396394](https://github.com/developing-today/code/actions/runs/53075396394) started.|
 |17.7|M3 MCPX split|in progress|—|Shared 17.7–11 scope|
 |17.8|M3 container build batching and cache|in progress|—|Shared 17.7–11 scope|
 |17.9|M3 Nix idle gate|in progress|—|Shared 17.7–11 scope|
@@ -169,7 +169,7 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |17.11|M3 PM stack and Roc game|in progress|#36014 (Roc)|PM [run 53036629943](https://github.com/developing-today/code/actions/runs/53036629943) failed two suites. Roc main [run 52988977548](https://github.com/developing-today/code/actions/runs/52988977548) failed. PR [run 53041618658](https://github.com/developing-today/code/actions/runs/53041618658) passed 21 jobs.|
 |17.12|Path filter fallback and coverage|in progress|—|Both ID workflows|
 |17.13|Formatting, lints and full-suite green|in progress|#36103 (sandbox)|[run 53008268866](https://github.com/developing-today/code/actions/runs/53008268866) scoped only|
-|X.1|Schedule registry accuracy|in progress|—|Seven reported stale, check all changed|
+|X.1|Schedule registry accuracy|in progress|#36111|Seven reported stale, check all changed|
 |X.2|Original workspace hygiene|in progress|—|Original Antigravity worktrees unavailable in scratch. Remote Desktop Commander returned internal errors.|
 |X.3|Census count and ID reconciliation|in progress|—|2026-12-31 · 49 explicit leaf IDs vs 53 stated. #31684 owns controls, #31678 owns import. See issue titles.|
 |X.4|dispatch-health-probe.yml|in progress|—|2026-12-31 · [run 53069802660](https://github.com/developing-today/code/actions/runs/53069802660) failed at Alert or recover on the probe issue|
@@ -180,7 +180,7 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |X.9|idp-provider-tests.yml|in progress|—|2026-12-31 · [run 52990963431](https://github.com/developing-today/code/actions/runs/52990963431) failed at Test the idp-provider crate|
 |X.10|pm-console-android-offline.yml|in progress|—|2026-12-31 · [run 52989512482](https://github.com/developing-today/code/actions/runs/52989512482) failed at Test site-settings shortcut capacity fallback|
 |X.11|opencode-config-guard.yml|in progress|—|2026-12-31 · [run 52989506954](https://github.com/developing-today/code/actions/runs/52989506954) failed at Load the mcpx adapter with OpenCode v2|
-|X.12|research-workflow.yml|in progress|—|2026-12-31 · [run 52989377360](https://github.com/developing-today/code/actions/runs/52989377360) failed at Check workflow profiles, skills, links, and actual packages|
+|X.12|research-workflow.yml|in progress|#36110|2026-12-31 · [run 52989377360](https://github.com/developing-today/code/actions/runs/52989377360) failed at Check workflow profiles, skills, links, and actual packages|
 |X.13|atlas-search-pr.yml|in progress|—|2026-12-31 · [run 52989117884](https://github.com/developing-today/code/actions/runs/52989117884) failed at Test atlas-search|
 |X.14|daily-codebase-ideation.yml|in progress|—|2026-12-31 · [run 52977668642](https://github.com/developing-today/code/actions/runs/52977668642) failed at Run Codebase Innovation & Review Agent via pm-dispatch|
 |X.15|fleet-static-release.yml|in progress|—|2026-12-31 · [run 52973250556](https://github.com/developing-today/code/actions/runs/52973250556) failed at Publish the fleet-static release|
@@ -192,9 +192,15 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |X.21|Roc game cache initialization|not started|—|2026-12-31 · [run 53041618658](https://github.com/developing-today/code/actions/runs/53041618658) job 164242275589 recorded FlakeHub cache initialization failure despite green tests.|
 |X.22|Guildhall Frontier omitted|in progress|—|2026-12-31 · [run 53041618658](https://github.com/developing-today/code/actions/runs/53041618658) job 164242275563 skipped program/build.sh. Verify all world programs and parity.|
 |X.23|Nix stages only roc-world|in progress|#36106|2026-12-31 · #36014 now uses local targets in five sibling text presenters. Test them under Nix.|
-|X.24|PR inventory header drift|in progress|—|2026-12-31 · id-pr-checks.txt cites seven heavy checks and outdated crash partitions.|
+|X.24|PR inventory header drift|in progress|#36109|2026-12-31 · id-pr-checks.txt cites seven heavy checks and outdated crash partitions.|
+|X.25|Main suite coverage asymmetry|not started|—|2026-12-31 · manual omitted ARM64 snapshot, schedule omitted four manual jobs.|
+|X.26|ID warmup and heavy list checks|not started|#36109 (list)|2026-12-31 · invalid cache can pass, incidental check strings satisfy raw guard.|
+|X.27|MCPX macOS stress|not started|—|2026-12-31 · scheduled [run 52954583871](https://github.com/developing-today/code/actions/runs/52954583871) failed race/shuffle/repeat despite push successes.|
+|X.28|Fleet Rust checks|not started|—|2026-12-31 · scheduled [run 52989777890](https://github.com/developing-today/code/actions/runs/52989777890) failed. Verify subsequent coverage.|
+|X.29|GitHub backup tests and hosted publisher|not started|—|2026-12-31 · [run 52966825791](https://github.com/developing-today/code/actions/runs/52966825791) and [run 52963104836](https://github.com/developing-today/code/actions/runs/52963104836) failed. Check replacement runs against freshness.|
 
 ### Merge and review log
 
 - 2026-12-31 · #36014 merged in [86e4be27](https://github.com/developing-today/code/commit/86e4be27a677205791ddd3d904d07df4423a767f) after review of static PIE, host layout and the [21-job Roc run](https://github.com/developing-today/code/actions/runs/53041618658) on c25b006b. One omitted Guildhall program is X.22. This is a compiler repair only. The full ID suite, main runs and live acceptance remain outstanding.
-- [VM branch run](https://github.com/developing-today/code/actions/runs/53075249469) for #36102 started. No gate credit for a skipped bridge test.
+- 2026-12-31 · #36102 merged in [15f2f0d2](https://github.com/developing-today/code/commit/15f2f0d20847fded4448856dd212559733731b05). Independent resolver review and [x86 job](https://github.com/developing-today/code/actions/runs/53075249469/job/164351949169) (26 passed) and [ARM job](https://github.com/developing-today/code/actions/runs/53075249469/job/164351949568) (20 passed) confirmed real adapter execution. One bridge skip per architecture remains.
+- Started the [full nightly](https://github.com/developing-today/code/actions/runs/53075396394), [scripts suite](https://github.com/developing-today/code/actions/runs/53075446890) and [formatter evidence collection](https://github.com/developing-today/code/actions/runs/53075499487).
