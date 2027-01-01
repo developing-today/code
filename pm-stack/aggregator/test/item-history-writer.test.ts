@@ -9,8 +9,10 @@ import {
 } from "../src/item-history-writer.ts";
 import { ItemHistoryStore, weeklyTransitions, type ItemHistoryCutoff } from "../src/item-history.ts";
 import { computeCoverage, nextCoverageSnapshot, type CoverageSnapshotFile } from "../src/coverage.ts";
-import { coverageSnapshot } from "../src/server-wiring.ts";
+import { importWithFixtureSource } from "./import-with-fixture-source.ts";
 import type { ProjectPoolItem } from "../src/model.ts";
+
+const { coverageSnapshot } = await importWithFixtureSource(() => import("../src/server-wiring.ts"));
 
 const REPO = "developing-today/code";
 const ANCHOR = "2026-10-05T00:00:00.000Z";
