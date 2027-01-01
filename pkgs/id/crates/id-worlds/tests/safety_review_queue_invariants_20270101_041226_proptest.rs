@@ -5,6 +5,8 @@
 //! `QueueItems` tuple union, and `ClosureLog::close` monotonicity and
 //! duplicate-closure refusal.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
@@ -64,9 +66,9 @@ proptest! {
                 return Ok(());
             }
         };
-        prop_assert_eq!(verified.report_id, report_id);
+        prop_assert_eq!(&verified.report_id, &report_id);
         prop_assert_eq!(verified.decision, decision);
-        prop_assert_eq!(verified.note, note);
+        prop_assert_eq!(&verified.note, &note);
         prop_assert_eq!(verified.decided_at_ms, decided_at_ms);
 
         // Tampering the signature hex must fail verification.
@@ -122,7 +124,7 @@ proptest! {
             if let Ok(signed) = SignedClosure::sign(&unknown_id, ClosureDecision::NoAction, "", now_ms, &mod_key) {
                 prop_assert_eq!(
                     log.close(signed, &authority, &combined, now_ms, None),
-                    Err(QueueError::UnknownReport(unknown_id.clone()))
+                    Err(QueueError::UnknownReport(unknown_id))
                 );
                 prop_assert!(log.facts().is_empty());
             }
@@ -132,7 +134,11 @@ proptest! {
         if mod_key.verifying_key() != other_key.verifying_key() {
             let first_id = &known_vec[0];
             if let Ok(signed) = SignedClosure::sign(first_id, ClosureDecision::Actioned, "", now_ms, &other_key) {
-                prop_assert!(!authority.is_moderator(&signed.verify().map(|c| c.moderator).unwrap_or_default()));
+                let verified = signed.verify();
+                prop_assert!(verified.is_ok());
+                if let Ok(closure) = &verified {
+                    prop_assert!(!authority.is_moderator(&closure.moderator));
+                }
                 prop_assert!(matches!(
                     log.close(signed, &authority, &combined, now_ms, None),
                     Err(QueueError::NotModerator(_))

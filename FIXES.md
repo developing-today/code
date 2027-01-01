@@ -2368,3 +2368,132 @@ Residual risk: thin_codec/relay_gate/namespace_front have not executed
 yet (compile blocked verify-1) and own-path clippy remains unobserved
 until a verify run gets past the id-grants baseline; compile/runtime/
 clippy proof is the parent's verify dispatch.
+
+## Round 40 fix-forward lane B — set fix12b40-id-worlds-1 (PR #36610)
+
+Verify-1 run 53154228390: all seven stems `TEST_RC=101` (six compile
+failures, one runtime failure); `CLIPPY_RC_id-worlds=101` on the id-grants
+baseline (#35382, 6 errors in `crates/id-grants/src/{lib,persist}.rs`)
+before clippy reached any id-worlds test target — own-path clippy was not
+observed in the log, so all seven files were hardened test-side (sibling
+`#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]`,
+which none of them had; redundant-clone / `map(...).unwrap_or_default()`
+cleanups below). No production code touched, no public API widened, no
+assertion weakened. Local check: `rustfmt --edition 2024 --check` on the
+seven files, clean; no local cargo build (heavy; CI verify is the parent
+lane).
+
+- **blob_gate** (`blob_gate_invariants_20270101_014911_proptest.rs`, 2
+  compile errors): `p2panda_core::Hash::new` does not exist — the
+  constructors are `Hash::digest` / `Hash::from_bytes` (compiler note,
+  p2panda-core `hash.rs:36,41`); `world_key` just renders the hash
+  (`pkgs/id/crates/id-worlds/src/blob_gate.rs:113-115`), so
+  `Hash::digest(&key_input)` is the production-shaped input. `Worlds`
+  has no `Default`; the empty fold is `Worlds::empty()`
+  (`src/groups/worlds.rs:85-92`, "the fold of nothing"), paired via
+  `FoldedWorlds::new` (`src/blob_gate.rs:49`). Oracles re-checked:
+  `hashseq_children` returns empty on empty/non-multiple-of-32 input
+  (`src/blob_gate.rs:168-176`); `build_reference_index` attributes
+  children to the referencing worlds transitively (`src/blob_gate.rs:196-204`
+  and the worklist below it), so the subset-closure and permutation
+  oracles match.
+- **host_drill_schedule**
+  (`host_drill_schedule_invariants_20270101_031439_proptest.rs`, 4 compile
+  errors): `DeletionTombstone` carries only `journal_head` /
+  `journal_digest` (`src/host_drill.rs:140-147`) — the world and time live
+  on the enclosing `DrillRecord` (`world`/`at_secs`, `src/host_drill.rs:204-207`;
+  cf. the production test helper at `src/host_drill_schedule.rs:263-272`) —
+  so the invented `world`/`at_secs` fields were dropped.
+  `DrillRecord` also requires `export_entries` and `error`
+  (`src/host_drill.rs:222-225`); both initializers now set them `None`.
+  Oracles re-checked against `plan_drills`
+  (`src/host_drill_schedule.rs:159-201`: dedup, deleted partition,
+  alarm/due/world due ordering, `max_per_run` split, upcoming ordering)
+  and `schedule_one` (`:203-234`: NeverDrilled due now, RetryAfterFailure
+  at `failed_at + retry_delay`, alarm = not fresh); permutation
+  invariance holds because `drill_freshness` reduces records by max
+  pass/attempt time (`src/host_drill.rs:448-468`) and a same-instant
+  pass/fail tie schedules as Cadence either way
+  (`src/host_drill_schedule.rs:208-223`).
+- **kitty_still** (`kitty_still_invariants_20270101_031439_proptest.rs`, 3
+  compile errors): `blake3::Hash` is not `Ord`, so it cannot key the
+  test's `BTreeMap`. The `StillSource` seam only needs lookup by content
+  (`src/kitty_still.rs:379-383`, consumed by `lookup_still` at
+  `:421-442`), so `MapStillSource` now keys a `HashMap` by the hash's raw
+  `[u8; 32]` bytes. Latent-flake fix while here: the "garbage" asset
+  strategy excluded `P6`/`BM`/PNG prefixes but not `P3`, which
+  `read_header` also accepts as PNM (`src/kitty_still.rs:282-286`) — a
+  `P3…` draw would have failed header decode instead of refusing
+  `NotPng`; `P3` (and, belt-and-braces, `GIF`/`RIFF`) are now excluded.
+  Oracles re-checked: `CellBudget::cell_size`/`pixel_box` fallback and
+  saturating sizing (`src/kitty_still.rs:110-136`), closed-gate
+  `Ok(None)` before budget/header checks, `EmptyBudget`, then
+  `EmptyAsset`/`NotPng` (`src/kitty_still.rs:222-237,272-286`), PPM fit
+  bounds and non-passthrough RGBA placement (`:237-268,329-332`).
+- **program_registry_pkarr**
+  (`program_registry_pkarr_invariants_20270101_041226_proptest.rs`, ran,
+  1 passed / 1 failed): minimal input `author =
+  "11cda21a…"` refused with `Manifest("author is not a valid Ed25519
+  public key")`. Oracle error, not production: `GalleryPkarrPointer::encode`
+  runs `check_identity` first (`src/program_registry_pkarr.rs:99-100`),
+  which parses `author` as an Ed25519 `VerifyingKey`, not arbitrary hex
+  (`src/program_bundle.rs:1176-1180`; field doc at
+  `src/program_registry_pkarr.rs:57`). The strategy now derives the
+  author from a generated `SigningKey` seed (as the passing
+  sign/resolve test already does); `content_hash` stays arbitrary hex64,
+  which is all `check_identity` requires of it
+  (`src/program_bundle.rs:1193-1195`). Separator/unknown-field/
+  duplicate-`v`/oversized refusals re-checked against
+  `encode`/`decode` (`src/program_registry_pkarr.rs:99-125,127-228`;
+  name bound `MAX_NAME_BYTES = 128`, `src/program_bundle.rs:74`, well
+  above the generated names).
+- **safety_review_queue**
+  (`safety_review_queue_invariants_20270101_041226_proptest.rs`, 1 compile
+  error): E0382 — `prop_assert_eq!(verified.report_id, report_id)` moved
+  the `String` `report_id` later borrowed by the refusal checks
+  (`Closure.report_id: String`, `src/safety_review_queue.rs:82-83`;
+  `SignedClosure::sign` borrows it, `:135-141`). Compare by reference
+  (`&verified.report_id` / `&verified.note`); same exact oracles, no
+  clones. Also dropped a redundant `unknown_id.clone()` and replaced
+  `verify().map(...).unwrap_or_default()` with an explicit
+  verify-then-check (strengthens: the non-moderator closure must verify
+  before its moderator is judged). Oracles re-checked: note bounds and
+  control-character rule (`check_closure`,
+  `src/safety_review_queue.rs:193-216`), tampered signature →
+  `QueueError::Signature` (`verify`, `:163-186`), and `ClosureLog::close`
+  refusal order NotModerator → UnknownReport → AlreadyClosed with
+  1-based monotonic sequences (`:374-408`).
+- **world_replication** (`world_replication_invariants_proptest.rs`, 7
+  compile errors) and **world_replication_receiver**
+  (`world_replication_receiver_invariants_proptest.rs`, 6 compile
+  errors): both imported from `id_worlds::world::replication{,_receiver}`,
+  but those modules are private (`src/world/mod.rs:52-53`). No API
+  widening: both now import the public re-exports at `id_worlds::world`
+  (`src/world/mod.rs:147-157`), the same surface the landed
+  `world_replication_receiver_edge_proptest.rs` uses. Everything the
+  replication test names is re-exported; the receiver test's
+  `REPLICA_DIRECTORY_FILE` is not (`src/world/mod.rs:154-157` vs its
+  definition at `src/world/replication_receiver.rs:87`), so that one
+  constant-nonempty assertion was replaced with `SESSION_NONCE_BYTES > 0`
+  (`src/world/replication.rs:123`) alongside the retained
+  `REPLICA_JOURNAL_FILE` (`src/world/replication_receiver.rs:81`) and
+  `MAX_STAGED_TRANSFER_BYTES` (`:115`) checks. Receiver temp dirs now use
+  a counter+pid `TempDirGuard` (sibling pattern) that clears stale dirs
+  before `open` and removes on drop, instead of a random-tag path removed
+  immediately after opening. Oracles re-checked: cursor base/ahead
+  (`src/world/replication.rs:129-151`), `chain_base_cursor` seeding
+  (`:159-174`), `advance_cursor` ordinal+digest (`:176-190`),
+  `frame_digest` (`:205-210`), `split_entry_payload` termination/chunk
+  bounds (`:225-253`, `MAX_REPLICATION_PAYLOAD_BYTES` at `:116`), kind
+  predicate partition (`:293-308`); receiver fresh-open state
+  (`src/world/replication_receiver.rs:249-290`), accessors
+  (`:292-328`), `begin_session`/`abort_session` toggling (`:337-413`),
+  `begin_incremental_session` → `NoCommittedBase` without a committed
+  cursor (`:365-373`), `accept_frame` → `NoSession` with no live session
+  (`:415-418`).
+
+Residual risk: six of the seven suites have not executed yet (compile
+blocked verify-1; only pkarr ran) and own-path clippy remains unobserved
+until a verify run gets past the id-grants baseline (#35382, untouched
+per lane scope); compile/runtime/clippy proof is the parent's verify
+dispatch.

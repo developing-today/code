@@ -5,6 +5,8 @@
 //! `sign_pointers` / `resolve_pointers` cryptographic verification and tamper
 //! rejection.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use ed25519_dalek::SigningKey;
 use id_worlds::program_registry_pkarr::{
     GALLERY_RECORD_LABEL, GalleryPkarrPointer, PKARR_MAX_PACKET_BYTES, resolve_pointers,
@@ -24,13 +26,17 @@ fn safe_name_strategy() -> impl Strategy<Value = String> {
 proptest! {
     #[test]
     fn gallery_pkarr_pointer_encode_decode_roundtrip_and_refusals(
-        author in hex64_strategy(),
+        author_seed in any::<[u8; 32]>(),
         name in safe_name_strategy(),
         version in any::<u64>(),
         content_hash in hex64_strategy(),
         bad_sep in prop_oneof![Just(';'), Just('=')],
     ) {
         prop_assert_eq!(GALLERY_RECORD_LABEL, "_idg");
+
+        // The author must be a valid Ed25519 public key, not arbitrary
+        // hex: `check_identity` parses it as a `VerifyingKey`.
+        let author = encode_hex(&SigningKey::from_bytes(&author_seed).verifying_key().to_bytes());
 
         let ptr = GalleryPkarrPointer {
             author: author.clone(),

@@ -5,8 +5,10 @@
 //! `prepare_still` gate short-circuiting, budget/header refusals, and
 //! fitted PPM bounds.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 use id_worlds::kitty_graphics::{GraphicsGate, PayloadClass};
 use id_worlds::kitty_still::{
@@ -15,13 +17,17 @@ use id_worlds::kitty_still::{
 };
 use proptest::prelude::*;
 
+// Keyed by the hash's raw bytes: `blake3::Hash` is not `Ord`, so it
+// cannot key a `BTreeMap`.
 struct MapStillSource {
-    blobs: BTreeMap<blake3::Hash, Vec<u8>>,
+    blobs: HashMap<[u8; 32], Vec<u8>>,
 }
 
 impl StillSource for MapStillSource {
     fn still_asset(&self, content: &blake3::Hash) -> Option<Cow<'_, [u8]>> {
-        self.blobs.get(content).map(|bytes| Cow::Borrowed(bytes.as_slice()))
+        self.blobs
+            .get(content.as_bytes())
+            .map(|bytes| Cow::Borrowed(bytes.as_slice()))
     }
 }
 
@@ -73,8 +79,8 @@ proptest! {
         missing_seed in prop::collection::vec(any::<u8>(), 0..32),
     ) {
         let expected_hash = blake3::hash(&payload);
-        let mut blobs = BTreeMap::new();
-        blobs.insert(expected_hash, payload.clone());
+        let mut blobs = HashMap::new();
+        blobs.insert(*expected_hash.as_bytes(), payload.clone());
         let source = MapStillSource { blobs };
 
         let fetched = lookup_still(&source, &expected_hash);
@@ -95,8 +101,8 @@ proptest! {
         let idx = flip_idx % corrupted.len();
         corrupted[idx] ^= flip_mask;
         let actual_hash = blake3::hash(&corrupted);
-        let mut bad_blobs = BTreeMap::new();
-        bad_blobs.insert(expected_hash, corrupted);
+        let mut bad_blobs = HashMap::new();
+        bad_blobs.insert(*expected_hash.as_bytes(), corrupted);
         let bad_source = MapStillSource { blobs: bad_blobs };
         prop_assert_eq!(
             lookup_still(&bad_source, &expected_hash),
@@ -117,8 +123,13 @@ proptest! {
         cell_w in 4_u16..=20_u16,
         cell_h in 4_u16..=24_u16,
         garbage in prop::collection::vec(0x20_u8..=0x7e_u8, 1..32)
-            .prop_filter("not P6/BM/PNG", |b| {
-                !b.starts_with(b"P6") && !b.starts_with(b"BM") && !b.starts_with(&[0x89, b'P', b'N', b'G'])
+            .prop_filter("not P3/P6/BM/PNG/GIF/RIFF", |b| {
+                !b.starts_with(b"P3")
+                    && !b.starts_with(b"P6")
+                    && !b.starts_with(b"BM")
+                    && !b.starts_with(&[0x89, b'P', b'N', b'G'])
+                    && !b.starts_with(b"GIF")
+                    && !b.starts_with(b"RIFF")
             }),
     ) {
         let ppm = encode_ppm_p6(width, height, rgb);

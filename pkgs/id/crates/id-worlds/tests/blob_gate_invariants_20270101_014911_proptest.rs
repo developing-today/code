@@ -5,6 +5,8 @@
 //! permutation invariance, plus `FoldedWorlds`, `fold_group_events`, and
 //! `world_key` invariants.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use id_events::world_access::WorldAccess;
@@ -107,7 +109,7 @@ proptest! {
         ),
         unindexed_raw in any::<[u8; 32]>(),
     ) {
-        let group_hash = p2panda_core::Hash::new(&key_input);
+        let group_hash = p2panda_core::Hash::digest(&key_input);
         let wk = world_key(&group_hash);
         prop_assert_eq!(wk.as_str(), group_hash.to_string().as_str());
         prop_assert_eq!(wk.len(), 64);
@@ -118,7 +120,7 @@ proptest! {
             refs.entry(Hash::from_bytes(raw)).or_default().extend(worlds);
         }
 
-        let per_world = FoldedWorlds::new(Worlds::default(), refs.clone());
+        let per_world = FoldedWorlds::new(Worlds::empty(), refs.clone());
         prop_assert!(!per_world.is_group_projection());
         prop_assert_eq!(per_world.indexed_blob_count(), refs.len());
 

@@ -6,6 +6,8 @@
 //! accessors, input permutation invariance, and `NeverDrilled` /
 //! `RetryAfterFailure` scheduling semantics.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::collections::BTreeSet;
 
 use id_worlds::host_drill::{DeletionTombstone, DrillOutcome, DrillRecord, DrillRecordKind};
@@ -29,8 +31,6 @@ fn drill_record_strategy() -> impl Strategy<Value = DrillRecord> {
         .prop_map(|(world, at_secs, (kind, outcome))| {
             let tombstone = if kind == DrillRecordKind::Tombstone {
                 Some(DeletionTombstone {
-                    world: world.clone(),
-                    at_secs,
                     journal_head: 1,
                     journal_digest: "00".repeat(32),
                 })
@@ -48,6 +48,8 @@ fn drill_record_strategy() -> impl Strategy<Value = DrillRecord> {
                 restored: None,
                 journal_identical: outcome == DrillOutcome::Pass,
                 mismatches: Vec::new(),
+                export_entries: None,
+                error: None,
             }
         })
 }
@@ -201,6 +203,8 @@ proptest! {
             restored: None,
             journal_identical: false,
             mismatches: Vec::new(),
+            export_entries: None,
+            error: None,
         };
         let expected_due = failed_at_secs.saturating_add(retry_delay);
         let fail_plan = plan_drills(&[fail_rec], std::slice::from_ref(&world), now_secs, &cadence);

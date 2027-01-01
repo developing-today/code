@@ -1,12 +1,16 @@
-//! Property-based invariant tests for [`id_worlds::world::replication`].
+//! Property-based invariant tests for world replication.
 //!
-//! Covers [`ReplicationCursor`] base/ahead-of invariants,
-//! [`chain_base_cursor`] determinism and domain sensitivity,
-//! [`advance_cursor`] ordinal progression and entry-split sensitivity,
-//! [`frame_digest`] determinism, [`split_entry_payload`] boundary checks, and
-//! [`ReplicationKind`] mutually exclusive predicates.
+//! Covers `ReplicationCursor` base/ahead-of invariants,
+//! `chain_base_cursor` determinism and domain sensitivity,
+//! `advance_cursor` ordinal progression and entry-split sensitivity,
+//! `frame_digest` determinism, `split_entry_payload` boundary checks, and
+//! `ReplicationKind` mutually exclusive predicates. The `replication`
+//! module itself is private; these use its public re-exports at
+//! `id_worlds::world`.
 
-use id_worlds::world::replication::{
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
+use id_worlds::world::{
     MAX_REPLICATION_PAYLOAD_BYTES, ReplicationError, ReplicationKind, advance_cursor,
     chain_base_cursor, frame_digest, split_entry_payload,
 };
