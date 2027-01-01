@@ -195,6 +195,63 @@ class TestNightlyFromMain(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn(f"nightly cold-store-bin: {binary}", proc.stdout)
 
+    def install_reference_fixture(self, clone):
+        store = clone / "pkgs/cold-store-reaper"
+        binary = store / "cold-store"
+        binary.write_text("#!/usr/bin/env bash\nexit 0\n")
+        binary.chmod(0o755)
+        (store / "cold_store.py").write_text("# cold_store_ref_v\n")
+        (store / "scripts/export-turso.sh").write_text(
+            "# TURSO_BACKUP_REUSE_UNCHANGED\n"
+        )
+        git("add", "pkgs/cold-store-reaper", cwd=clone)
+        git("commit", "-q", "-m", "reference-compatible fixture", cwd=clone)
+
+    def test_reference_mode_uses_only_refreshed_tracked_writer(self):
+        clone = self.make_clone()
+        self.install_reference_fixture(clone)
+        run_dir = self.tmpdir_path / "run"
+        proc = self.run_launcher(
+            clone=clone,
+            run_dir=run_dir,
+            extra_env={"TURSO_BACKUP_REUSE_UNCHANGED": "1"},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(
+            f"nightly cold-store-bin: {run_dir}/pkgs/cold-store-reaper/cold-store",
+            proc.stdout,
+        )
+
+    def test_reference_mode_refuses_external_writer(self):
+        clone = self.make_clone()
+        self.install_reference_fixture(clone)
+        run_dir = self.tmpdir_path / "run"
+        proc = self.run_launcher(
+            clone=clone,
+            run_dir=run_dir,
+            extra_env={
+                "TURSO_BACKUP_REUSE_UNCHANGED": "1",
+                "COLD_STORE_BIN": str(clone / "pkgs/cold-store-reaper/cold-store"),
+            },
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("requires the refreshed checkout", proc.stderr)
+        self.assertNotIn("nightly marker:", proc.stdout)
+
+    def test_reference_mode_refuses_legacy_main_even_with_external_fallback(self):
+        clone = self.make_clone()
+        binary = clone / "pkgs/cold-store-reaper/cold-store"
+        binary.write_text("#!/usr/bin/env bash\nexit 0\n")
+        binary.chmod(0o755)
+        proc = self.run_launcher(
+            clone=clone,
+            run_dir=self.tmpdir_path / "run",
+            extra_env={"TURSO_BACKUP_REUSE_UNCHANGED": "1"},
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("tracked compatible writer", proc.stderr)
+        self.assertNotIn("nightly marker:", proc.stdout)
+
     def test_explicit_cold_store_bin_wins(self):
         clone = self.make_clone()
         explicit = self.tmpdir_path / "explicit-cold-store"
