@@ -85,7 +85,7 @@ Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game
 | `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `app.toml:18` (8 platforms)                                                                                                                                   |
 | `[platforms].default_surface` / `line_mode` | `text` / `true`                                                                                           | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`Game.stdio_program`), [`stdio/build.sh`](stdio/build.sh) -> `build-midway.sh` (`riichi-mahjong-stdio`) |
 | `[platforms].wasm_bundle`                   | `web/riichi-mahjong-web.wasm`                                                                             | `app.toml:21`, [`web/build.sh`](web/build.sh) -> `build-midway.sh` (`riichi-mahjong-web.wasm`)                                                                |
-| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                             | `app.toml:22-23`, `wants = \|_m\| "{}"` at `game/Game.roc:2348-2349` (`48` inline `expect` checks)                                                          |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                             | `app.toml:22-23`, `wants = \|_m\| "{}"` at `game/Game.roc:2348-2349` (`48` inline `expect` checks)                                                            |
 
 ## Host ABI & Platform Contracts
 

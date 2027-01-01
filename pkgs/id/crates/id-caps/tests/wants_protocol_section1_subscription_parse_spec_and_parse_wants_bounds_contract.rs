@@ -29,13 +29,23 @@ fn subscription_parse_canonical_spec_and_cap_match_section1() {
         assert_eq!(sub.spec(), bad_tick);
     }
 
-    for raw in ["loc.watch", "loc.watch:5000", "loc.watch:05000", "loc.watch:+5000"] {
+    for raw in [
+        "loc.watch",
+        "loc.watch:5000",
+        "loc.watch:05000",
+        "loc.watch:+5000",
+    ] {
         let sub = Subscription::parse(raw);
         assert_eq!(sub, Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS));
         assert_eq!(sub.cap(), "loc.watch");
         assert_eq!(sub.spec(), format!("loc.watch:{MIN_LOC_WATCH_INTERVAL_MS}"));
     }
-    for bad_loc in ["loc.watch:4999", "loc.watch:0", "loc.watch:fast", "loc.watch.extra"] {
+    for bad_loc in [
+        "loc.watch:4999",
+        "loc.watch:0",
+        "loc.watch:fast",
+        "loc.watch.extra",
+    ] {
         let sub = Subscription::parse(bad_loc);
         assert_eq!(sub, Subscription::Unknown(String::from(bad_loc)));
         assert_eq!(sub.cap(), bad_loc);
@@ -136,27 +146,48 @@ fn parse_wants_enforces_request_id_cap_args_and_order() {
 
     // Duplicate request ids rejected; control characters in id rejected, but allowed in cap/spec.
     assert!(
-        parse_wants(r#"{"requests":[{"id":"dup","cap":"time.now"},{"id":"dup","cap":"time.now"}]}"#)
-            .is_err()
+        parse_wants(
+            r#"{"requests":[{"id":"dup","cap":"time.now"},{"id":"dup","cap":"time.now"}]}"#
+        )
+        .is_err()
     );
     assert!(parse_wants(r#"{"requests":[{"id":"bad\nid","cap":"time.now"}]}"#).is_err());
     assert!(
-        parse_wants(r#"{"subscribe":["spec\twith\ttab"],"requests":[{"id":"r0","cap":"cap\tname"}]}"#)
-            .is_ok()
+        parse_wants(
+            r#"{"subscribe":["spec\twith\ttab"],"requests":[{"id":"r0","cap":"cap\tname"}]}"#
+        )
+        .is_ok()
     );
 
     // Name length bounds (1..=MAX_NAME_BYTES).
     let max_name = "k".repeat(MAX_NAME_BYTES);
     let over_name = "k".repeat(MAX_NAME_BYTES + 1);
-    assert!(parse_wants(&format!(r#"{{"requests":[{{"id":"{max_name}","cap":"{max_name}"}}]}}"#)).is_ok());
-    assert!(parse_wants(&format!(r#"{{"requests":[{{"id":"{over_name}","cap":"time.now"}}]}}"#)).is_err());
-    assert!(parse_wants(&format!(r#"{{"requests":[{{"id":"r0","cap":"{over_name}"}}]}}"#)).is_err());
+    assert!(
+        parse_wants(&format!(
+            r#"{{"requests":[{{"id":"{max_name}","cap":"{max_name}"}}]}}"#
+        ))
+        .is_ok()
+    );
+    assert!(
+        parse_wants(&format!(
+            r#"{{"requests":[{{"id":"{over_name}","cap":"time.now"}}]}}"#
+        ))
+        .is_err()
+    );
+    assert!(
+        parse_wants(&format!(
+            r#"{{"requests":[{{"id":"r0","cap":"{over_name}"}}]}}"#
+        ))
+        .is_err()
+    );
 
     // `args` must be object or null (or omitted -> null); non-objects rejected.
     for bad_args in ["1", "\"str\"", "[]", "true"] {
         assert!(
-            parse_wants(&format!(r#"{{"requests":[{{"id":"r0","cap":"kv.get","args":{bad_args}}}]}}"#))
-                .is_err()
+            parse_wants(&format!(
+                r#"{{"requests":[{{"id":"r0","cap":"kv.get","args":{bad_args}}}]}}"#
+            ))
+            .is_err()
         );
     }
 

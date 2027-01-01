@@ -58,6 +58,18 @@ test("the staging check notices a platform module the script forgets to copy", (
   finally { rmSync(staged.dir, { recursive: true, force: true }); }
 });
 
+test("oracle: removing the shared interpreter breaks both guest WASM adapters", () => {
+  const staged = stage(script.replace("wasm-interpreter,", ""));
+  try {
+    assert.deepEqual(missing(staged), [
+      "platforms/adapters/microw8.mjs -> platforms/wasm-interpreter.mjs",
+      "platforms/adapters/wasm4.mjs -> platforms/wasm-interpreter.mjs",
+    ]);
+  } finally {
+    rmSync(staged.dir, { recursive: true, force: true });
+  }
+});
+
 test("oracle: test/midway-browser.sh stages all static imports of player/player.mjs plus community/audio.css and community/people.mjs", () => {
   const midwayScript = readFileSync(join(root, "test/midway-browser.sh"), "utf8");
   const dir = mkdtempSync(join(tmpdir(), "staged-midway-"));

@@ -14,6 +14,7 @@ export default defineConfig({
   worker: {
     name: "mcpx",
     compatibilityDate: "2025-09-15",
+    observability: { enabled: true },
     entrypoint,
     env: {
       BRIDGE_BASE: bindings.text("https://mcpx-link.security.cab"),
