@@ -50,6 +50,7 @@ The repository isolates game logic from platform drivers via three distinct dire
 ### 3.2 Dual-Rate Loop (`update` vs. `render`)
 
 Games implement three entry points ([`32blox.cpp`](https://github.com/ahnlak-blit32/32blox/blob/main/32blox.cpp), [`lua-00-getting-started`](https://32blit.github.io/32blit-tutorials/lua-00-getting-started.html)):
+
 - `init()`: Selects screen mode (`screen_mode::lores` or `screen_mode::hires`), loads spritesheets/tilemaps, and configures audio channels.
 - `update(uint32_t time_ms)`: Invoked on a fixed **~10 ms (100 Hz)** logic tick to advance physics, input state, timers, and tweens.
 - `render(uint32_t time_ms)`: Invoked at **50 FPS** to draw the current frame into the active framebuffer.
@@ -58,17 +59,17 @@ Decoupling a 100 Hz simulation tick from a 50 FPS render cadence gives crisp inp
 
 ### 3.3 Hardware Target Matrix (Verified Specs)
 
-| Attribute | 32blit (STM32H750VB, EOL) | PicoSystem (RP2040) | PicoVision (RP2040) | VGA Board (RP2040) |
-| :--- | :--- | :--- | :--- | :--- |
-| **CPU & Clock** | 480 MHz Cortex-M7 (FPU) | 250 MHz Dual M0+ (No FPU) | 250 MHz Dual M0+ (No FPU) | 250 MHz Dual M0+ (No FPU) |
-| **Usable Game RAM** | 583 KB (of 1 MB SRAM) | 151–207 KB (lores only) | ~250 KB | ~189 KB |
-| **Display Modes** | 320×240 / 160×120 (RGB888) | 240×240 / 120×120 (RGB565) | 320×240 / 160×120 | 160×120 only |
-| **Audio** | 8-ch mini speaker (0.5 W) | 1-ch piezo buzzer | 8-ch I2S DAC (3.5 mm) | 8-ch I2S DAC (3.5 mm) |
-| **Code / Data Storage** | 32 MB XiP QSPI + 128 KB Flash; microSD | 12 MB XiP QSPI; 4 MB FAT QSPI | 2 MB XiP QSPI; microSD | 2 MB XiP QSPI; microSD |
-| **Inputs & Sensors** | D-pad, ABXY, Stick, Home/Menu, LIS3DHTR accel, Rumble | D-pad, ABXY, Power | USB HID Gamepad (up to 6) | USB HID Gamepad (up to 6) |
-| **Firmware Launcher** | Built-in (`FLASH:` / `ROOT`) | None (`.uf2` single-app flash) | None | None |
+| Attribute               | 32blit (STM32H750VB, EOL)                             | PicoSystem (RP2040)            | PicoVision (RP2040)       | VGA Board (RP2040)        |
+| :---------------------- | :---------------------------------------------------- | :----------------------------- | :------------------------ | :------------------------ |
+| **CPU & Clock**         | 480 MHz Cortex-M7 (FPU)                               | 250 MHz Dual M0+ (No FPU)      | 250 MHz Dual M0+ (No FPU) | 250 MHz Dual M0+ (No FPU) |
+| **Usable Game RAM**     | 583 KB (of 1 MB SRAM)                                 | 151–207 KB (lores only)        | ~250 KB                   | ~189 KB                   |
+| **Display Modes**       | 320×240 / 160×120 (RGB888)                            | 240×240 / 120×120 (RGB565)     | 320×240 / 160×120         | 160×120 only              |
+| **Audio**               | 8-ch mini speaker (0.5 W)                             | 1-ch piezo buzzer              | 8-ch I2S DAC (3.5 mm)     | 8-ch I2S DAC (3.5 mm)     |
+| **Code / Data Storage** | 32 MB XiP QSPI + 128 KB Flash; microSD                | 12 MB XiP QSPI; 4 MB FAT QSPI  | 2 MB XiP QSPI; microSD    | 2 MB XiP QSPI; microSD    |
+| **Inputs & Sensors**    | D-pad, ABXY, Stick, Home/Menu, LIS3DHTR accel, Rumble | D-pad, ABXY, Power             | USB HID Gamepad (up to 6) | USB HID Gamepad (up to 6) |
+| **Firmware Launcher**   | Built-in (`FLASH:` / `ROOT`)                          | None (`.uf2` single-app flash) | None                      | None                      |
 
-*Source*: [`32blit-sdk/docs/pico.md`](https://github.com/32blit/32blit-sdk/blob/master/docs/pico.md), [Pimoroni 32blit Dev Kit](https://shop.pimoroni.com/en-us/products/32blit-dev-kit).
+_Source_: [`32blit-sdk/docs/pico.md`](https://github.com/32blit/32blit-sdk/blob/master/docs/pico.md), [Pimoroni 32blit Dev Kit](https://shop.pimoroni.com/en-us/products/32blit-dev-kit).
 
 ### 3.4 Packaging, Asset Pipeline & Launcher File Associations
 
@@ -97,11 +98,13 @@ Decoupling a 100 Hz simulation tick from a 50 FPS render cadence gives crisp inp
 ## 6. Concrete Relevance to Our Projects
 
 ### 6.1 ROC Arcade Catalog (`#28437`) & Roc Platform Host ABI
+
 - **Adopt Dual-Rate `update(100 Hz)` / `render(50–60 FPS)` + Pure Asset Packing**: ROC Arcade's Roc platform host should expose a fixed-step `update` tick decoupled from `render`, plus a declarative build-time asset packer (`metadata.yml` + spritesheets/tilemaps/fonts) modeled on `32blit`'s Python CLI—eliminating runtime PNG/TMX parsing overhead on constrained targets.
 - **Avoid the "HAL-Only Budget Drift" Trap**: Unlike `32blit-sdl`, ROC Arcade's desktop/Wasm host should enforce **opt-in strict budget profiles** (memory arena ceiling, software-only FPU warning, fixed-aspect framebuffer clamp) in CI and local dev so games don't silently break on low-end Android or microcontroller targets.
 - **Adopt Launcher File-Association Handlers**: The `32blit-lua` / **Catapult** pattern—where a launcher delegates file extensions to registered runtime binaries rather than bloating core firmware—maps cleanly onto a modular ROC Arcade launcher (e.g., native Roc carts, `.wasm` carts, and scripting/story carts dispatched by MIME/extension).
 
 ### 6.2 `id`, Launchpad, Super & Cloudflare/Nix
+
 - **Single-Source Multi-Target CI Matrix**: `32blit-boilerplate`'s GitHub Actions workflow builds Linux, Windows, macOS, Wasm, STM32, and RP2040 artifacts from one repo. Mirroring this with **Nix flakes** and **Cloudflare Pages/R2** lets Launchpad publish instant browser-playable Wasm previews alongside desktop/Android builds on every commit.
 - **Explicit Capability Negotiation**: Rather than `32blit-pico`'s silent feature drops (e.g., RGB565 fallback, single-buffered hires), `id` and ROC Arcade manifests should declare required vs. optional capabilities (`audio_channels`, `min_resolution`, `haptics`, `accel`) so Launchpad can filter or warn before install.
 

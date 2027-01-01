@@ -41,7 +41,12 @@ function visibleTools(scope: string, capabilities: string[]): Set<string> {
   const token = tokenFor(scope, capabilities);
   const visible = new Set<string>();
   for (const tool of CONSENT_CATALOG) {
-    if (tool.namespace === "fleet" || tool.namespace === "host" || tool.namespace === "pool" || tool.namespace === "agent") {
+    if (
+      tool.namespace === "fleet" ||
+      tool.namespace === "host" ||
+      tool.namespace === "pool" ||
+      tool.namespace === "agent"
+    ) {
       if (isFleetToolPermitted(token, tool.name)) visible.add(tool.name);
     } else if (
       scopes.has(tool.requiredScope) &&
@@ -118,9 +123,7 @@ describe("consent selection equals tools/list", () => {
       extraCapabilities: [],
       orphanScopes: [],
     });
-    expect(visibleTools(grant.scope, grant.capabilities)).toEqual(
-      new Set(["launchpad.catalog.search", "id.nav"]),
-    );
+    expect(visibleTools(grant.scope, grant.capabilities)).toEqual(new Set(["launchpad.catalog.search", "id.nav"]));
     expect(parseScopeSet(grant.scope)).toEqual(new Set(["launchpad:catalog:read", "id:nav:read"]));
   });
 

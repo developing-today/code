@@ -13,6 +13,7 @@
 While **Baseline Profiles** and **R8 DEX Layout Optimization** optimize Kotlin/ART bytecode startup on Android (see [Android R8 Full Mode & Baseline Profiles](./android-r8-full-mode-baseline-and-startup-profiles-dex-layout-optimization-agp-9-macrobenchmark-and-jni-rust-app-startup-2026.md)), native Rust/C++ `.so` libraries loaded via JNI/UniFFI (`aarch64-linux-android`) receive **zero** code-layout or branch-prediction benefit from ART profiles. Bridging that gap requires **hardware-assisted native profiling** via Android's **`simpleperf`** (NDK & AOSP), background **ARM CoreSight ETM** collection via **`profcollectd`**, and **Sample-Based Profile-Guided Optimization (AutoFDO)** + **post-link layout optimization (`llvm-bolt`)** ([AOSP `collect_etm_data_for_autofdo.md`](https://android.googlesource.com/platform/prebuilts/simpleperf/+/refs/heads/main/doc/collect_etm_data_for_autofdo.md), [Android NDK Simpleperf Guide](https://developer.android.com/ndk/guides/simpleperf)).
 
 Two 2025–2026 milestones make this pipeline directly actionable for **`developing-today/code`** (`id` Android + Rust `jniLibs`):
+
 1. **Rust `1.100` stabilized `profile-sample-use` (`-C profile-sample-use`) for AutoFDO** ([LPC 2026 — Rust for Linux](https://lpc.events/event/20/contributions/2371/attachments/2229/4895/2026-10-06%20-%20LPC%202026%20-%20Rust%20for%20Linux.pdf), [The rustc book — Codegen Options](https://doc.rust-lang.org/rustc/codegen-options/index.html?highlight=lto)), letting Rust NDK libraries consume hardware-sampled AutoFDO profiles without maintaining slow, bloated instrumented PGO builds on mobile devices.
 2. **AOSP `simpleperf inject` natively outputs both AutoFDO branch lists and `llvm-bolt` profiles** (with `-z` compression and `--decode-etm` ~98% size reduction), while Android 15/16 (`android15-6.6` / `android16-6.12`) standardized ARMv8.4 Self-Hosted Trace and ARMv9 **TRBE** support across kernels ([AOSP `simpleperf` ETM Doc](https://android.googlesource.com/platform/prebuilts/simpleperf/+/refs/heads/mirror-goog-main-prebuilts/doc/collect_etm_data_for_autofdo.md)).
 
@@ -21,6 +22,7 @@ Two 2025–2026 milestones make this pipeline directly actionable for **`develop
 ## 2. Architecture: `simpleperf`, ARM CoreSight ETM, TRBE & `profcollectd`
 
 ### 2.1 PMU Sampling vs. CoreSight ETM Hardware Instruction Tracing
+
 - **PMU Sampling (`simpleperf record` / `app_profiler.py`)**: Uses ARM PMU hardware counters (`cpu-cycles`, `cache-misses`, `cpu-clock`) to sample call stacks on **any Android device** (including non-rooted retail devices for `profileable` release builds on Android >= Q) ([Android NDK Simpleperf](https://developer.android.com/ndk/guides/simpleperf), [Mozilla Firefox Simpleperf Guide](https://firefox-source-docs.mozilla.org/performance/profiling_with_simpleperf.html)).
 - **ARM CoreSight ETM (Embedded Trace Macrocell)**: ARM64's hardware instruction-stream tracer—the architectural counterpart to x86 **LBR (Last Branch Record)**—capturing exact branch sequences per CPU for **AutoFDO** and **`llvm-bolt`** ([AOSP ETM Doc](https://android.googlesource.com/platform/prebuilts/simpleperf/+/refs/heads/main/doc/collect_etm_data_for_autofdo.md)).
 - **Hardware & Firmware Gating**:
@@ -29,14 +31,15 @@ Two 2025–2026 milestones make this pipeline directly actionable for **`develop
 - **`profcollectd` Background Daemon**: AOSP's periodic ETM collector (`platform/system/extras/profcollectd`, `userdebug`/`eng` builds only) captures short ETM bursts in the background (~16–40 ms overhead to disable ETM and copy a 4 MB buffer) for fleet-wide system/app AutoFDO aggregation ([AOSP `profcollectd` diff](https://android.googlesource.com/platform/system/extras/+/68fdbfda4a106c74984eafd1beb263efeacbca75%5E2..68fdbfda4a106c74984eafd1beb263efeacbca75/), [awesome-pgo](https://github.com/zamazan4ik/awesome-pgo/blob/main/article/article.md)).
 
 ### 2.2 ETM Bandwidth, Storage Compression & `simpleperf inject` Pipeline
+
 Raw ETM instruction streams generate ~**40 MB/s** by default into a **4 MB** kernel aux buffer (`--aux-buffer-size`), flushed every **100 ms** (`--etm-flush-interval` / `--aux-flush-interval`) ([AOSP ETM Doc](https://android.googlesource.com/platform/prebuilts/simpleperf/+/refs/heads/mirror-goog-main-prebuilts/doc/collect_etm_data_for_autofdo.md)):
 
-| Stage | Command / Option | Compression / Purpose |
-|---|---|---|
-| **1. Record / Compress** | `-z` or `--decode-etm` | `-z` cuts storage by **~75%**; `--decode-etm` decodes before writing, cutting storage by **~98%** |
-| **2. Intermediate Branch List** | `simpleperf inject --output branch-list -o branch_list.data` | Compact, mergeable intermediate representation (`-i b1.data,b2.data,...`); supports `-z` |
-| **3a. AutoFDO Profile** | `simpleperf inject --symdir <syms> -i branch_list.data` → `create_llvm_prof` | Splits per-binary branch counts and produces LLVM sample profile for Clang / **`rustc -C profile-sample-use`** |
-| **3b. `llvm-bolt` Profile** | `simpleperf inject -i perf.data --output bolt -o perf_inject_bolt.data --symdir <syms>` | Generates BOLT branch profile; target `.so` must retain unstripped symbols + `--emit-relocs` (`-q`) (compare [BOLT & ARM64 BTI Audit](./bolt-bray-tracing-and-arm64-bti-release-audit-for-fleet-starter.md)) |
+| Stage                           | Command / Option                                                                        | Compression / Purpose                                                                                                                                                                                        |
+| ------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **1. Record / Compress**        | `-z` or `--decode-etm`                                                                  | `-z` cuts storage by **~75%**; `--decode-etm` decodes before writing, cutting storage by **~98%**                                                                                                            |
+| **2. Intermediate Branch List** | `simpleperf inject --output branch-list -o branch_list.data`                            | Compact, mergeable intermediate representation (`-i b1.data,b2.data,...`); supports `-z`                                                                                                                     |
+| **3a. AutoFDO Profile**         | `simpleperf inject --symdir <syms> -i branch_list.data` → `create_llvm_prof`            | Splits per-binary branch counts and produces LLVM sample profile for Clang / **`rustc -C profile-sample-use`**                                                                                               |
+| **3b. `llvm-bolt` Profile**     | `simpleperf inject -i perf.data --output bolt -o perf_inject_bolt.data --symdir <syms>` | Generates BOLT branch profile; target `.so` must retain unstripped symbols + `--emit-relocs` (`-q`) (compare [BOLT & ARM64 BTI Audit](./bolt-bray-tracing-and-arm64-bti-release-audit-for-fleet-starter.md)) |
 
 ---
 

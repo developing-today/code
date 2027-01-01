@@ -52,18 +52,19 @@ Line-by-line parity check against `pkgs/id/apps/mini-crossword/app.toml`, `game/
 | `[platforms] default_surface` / `line_mode` | `"semantic"` / `true`                                                                                     | `game/Game.roc:910-911` (`layout`) & `stdio/build.sh` (`mini-crossword-stdio`)                          |
 | `[platforms] wasm_bundle`                   | `"web/mini-crossword-web.wasm"`                                                                           | `web/build.sh` emits `mini-crossword-web.wasm`                                                          |
 | `[platforms] purity` / `permissions`        | `"pure"` / `[]`                                                                                           | `game/Game.roc:901-902` (`wants = \|_m\| "{}"`)                                                         |
+
 ### Records JSON Schema & Persistence Anchors (`game/Game.roc:956-1008`, `L1024`, `L1242`)
 
 `records` (`game/Game.roc:956-1008`) emits 30 top-level keys (`snapshot` at `L1024`, `restore` at `L1242`):
 
-| Field | Type | Source (`game/Game.roc`) |
-| --- | --- | --- |
-| `app_id`, `title`, `lines`, `message`, `ok` | string / string[] / bool | Panel projection fields (`L965-969`) |
-| `run_schema` | string | Constant `"id.run/v1"` (`L970`) |
-| `seed`, `puzzle_index`, `puzzle_count` | number | Seed, 1-based grid index (`1..=16`), and total grids (`L971-973`) |
-| `solved`, `filled`, `open` | bool / number | Solve flag, filled square count, and remaining open squares (`L974-976`) |
-| `checks`, `reveals`, `hints`, `score`, `grade` | number / string | Assist counters, live score, and grade (`L977-981`) |
-| `round`, `strikes`, `strike_limit`, `reveal_cap`, `hint_cap`, `failed` | number / bool | Round escalation state, active budgets, and failure flag (`L982-987`) |
-| `streak`, `total_solved` | number | Clean-solve streak and cumulative solved grids (`L988-989`) |
-| `persistence_hint`, `autosave_milestone`, `state_hash`, `graph_proposal` | string / bool | `"auto_saved"`, `is_solved`, hex checksum (`L920`), and `RunGraph` JSON (`L923-954`, `L990-993`) |
-| `app_result` | object | `{ app_id: "mini-crossword", result_kind: "completion", players: ["solver"], score, outcome: "in_progress" | "solved" | "failed", leaderboard_eligible, summary }` (`L995-1005`) |
+| Field                                                                    | Type                     | Source (`game/Game.roc`)                                                                                   |
+| ------------------------------------------------------------------------ | ------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `app_id`, `title`, `lines`, `message`, `ok`                              | string / string[] / bool | Panel projection fields (`L965-969`)                                                                       |
+| `run_schema`                                                             | string                   | Constant `"id.run/v1"` (`L970`)                                                                            |
+| `seed`, `puzzle_index`, `puzzle_count`                                   | number                   | Seed, 1-based grid index (`1..=16`), and total grids (`L971-973`)                                          |
+| `solved`, `filled`, `open`                                               | bool / number            | Solve flag, filled square count, and remaining open squares (`L974-976`)                                   |
+| `checks`, `reveals`, `hints`, `score`, `grade`                           | number / string          | Assist counters, live score, and grade (`L977-981`)                                                        |
+| `round`, `strikes`, `strike_limit`, `reveal_cap`, `hint_cap`, `failed`   | number / bool            | Round escalation state, active budgets, and failure flag (`L982-987`)                                      |
+| `streak`, `total_solved`                                                 | number                   | Clean-solve streak and cumulative solved grids (`L988-989`)                                                |
+| `persistence_hint`, `autosave_milestone`, `state_hash`, `graph_proposal` | string / bool            | `"auto_saved"`, `is_solved`, hex checksum (`L920`), and `RunGraph` JSON (`L923-954`, `L990-993`)           |
+| `app_result`                                                             | object                   | `{ app_id: "mini-crossword", result_kind: "completion", players: ["solver"], score, outcome: "in_progress" | "solved" | "failed", leaderboard_eligible, summary }` (`L995-1005`) |

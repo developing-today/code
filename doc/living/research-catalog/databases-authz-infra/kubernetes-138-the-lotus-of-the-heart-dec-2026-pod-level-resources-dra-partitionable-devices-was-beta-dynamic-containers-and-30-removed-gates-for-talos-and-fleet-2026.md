@@ -21,12 +21,12 @@ Whereas v1.37 focused on cleanup and control-plane foundations, v1.38 fundamenta
 
 ## 1. Release Lifecycle & Feature Matrix (Dec 2026)
 
-| Release | Status (as of Dec 29, 2026) | Latest Patch | End of Life | Key Takeaway for `fleet` / Talos |
-| :--- | :--- | :--- | :--- | :--- |
-| **v1.38 ("The Lotus of the Heart")** | Active (Released Dec 16, 2026) | `1.38.0` | `2028-02-28` | 69 enhancements (12 GA, 28 Beta, 29 Alpha); target next Talos 1.16+ upgrade wave. |
-| **v1.37 ("Garhwal")** | Active (Released Aug 26, 2026) | `1.37.4` (Dec 8, 2026) | `2027-10-28` | Current production baseline; gang scheduling & WAS preemption Beta. |
-| **v1.36 ("Haru")** | Active | `1.36.8` (Dec 8, 2026) | `2027-06-28` | Strict IP/CIDR validation default; interim stepping stone. |
-| **v1.35 ("Timbernetes")** | **Maintenance Mode** (since Dec 28, 2026) | `1.35.12` (Dec 8, 2026) | `2027-02-28` | Security-only fixes; any remaining homelab/staging nodes must migrate off v1.35 within 60 days. |
+| Release                              | Status (as of Dec 29, 2026)               | Latest Patch            | End of Life  | Key Takeaway for `fleet` / Talos                                                                |
+| :----------------------------------- | :---------------------------------------- | :---------------------- | :----------- | :---------------------------------------------------------------------------------------------- |
+| **v1.38 ("The Lotus of the Heart")** | Active (Released Dec 16, 2026)            | `1.38.0`                | `2028-02-28` | 69 enhancements (12 GA, 28 Beta, 29 Alpha); target next Talos 1.16+ upgrade wave.               |
+| **v1.37 ("Garhwal")**                | Active (Released Aug 26, 2026)            | `1.37.4` (Dec 8, 2026)  | `2027-10-28` | Current production baseline; gang scheduling & WAS preemption Beta.                             |
+| **v1.36 ("Haru")**                   | Active                                    | `1.36.8` (Dec 8, 2026)  | `2027-06-28` | Strict IP/CIDR validation default; interim stepping stone.                                      |
+| **v1.35 ("Timbernetes")**            | **Maintenance Mode** (since Dec 28, 2026) | `1.35.12` (Dec 8, 2026) | `2027-02-28` | Security-only fixes; any remaining homelab/staging nodes must migrate off v1.35 within 60 days. |
 
 ---
 
@@ -64,7 +64,7 @@ With v1.38, the entire Workload-Aware Scheduling core—built incrementally sinc
 ## 4. Notable Alpha Additions & the Dynamic Containers Debate
 
 - **Dynamic Containers (`DynamicContainers` gate, `pods/dynamic` subresource)**: Allows adding a regular container to an already-running Pod (accounted as a Pod resize).
-  - *Community Criticism & Security Trade-Off*: For over a decade, Kubernetes security admission webhooks, sidecar injectors (Istio/Envoy/SPIFFE), and runtime log/eBPF agents assumed a Pod's container list was immutable after admission. Allowing post-creation container injection breaks admission-once invariants unless policy engines (Kyverno/CEL, admission webhooks) explicitly intercept `pods/dynamic`. Keep `DynamicContainers` **disabled** on production `fleet` clusters until admission/audit tooling catches up.
+  - _Community Criticism & Security Trade-Off_: For over a decade, Kubernetes security admission webhooks, sidecar injectors (Istio/Envoy/SPIFFE), and runtime log/eBPF agents assumed a Pod's container list was immutable after admission. Allowing post-creation container injection breaks admission-once invariants unless policy engines (Kyverno/CEL, admission webhooks) explicitly intercept `pods/dynamic`. Keep `DynamicContainers` **disabled** on production `fleet` clusters until admission/audit tooling catches up.
 - **Other High-Signal Alphas**:
   - **EvictionRequest API**: Splits eviction into request and execution phases so workloads can drain gracefully before termination.
   - **OCI Digest-Pinned Seccomp Profiles (KEP #6061)**: Ships seccomp profiles as digest-pinned OCI artifacts rather than baking files onto immutable node OS images—a direct win for immutable **Talos Linux** nodes.

@@ -13,7 +13,10 @@ pub fn parse_meminfo(raw: &str) -> (u64, u64, u64, f64) {
     for line in raw.lines() {
         let mut parts = line.split_whitespace();
         let key = parts.next().unwrap_or("");
-        let val = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        let val = parts
+            .next()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
         match key {
             "MemTotal:" => total_kb = val,
             "MemAvailable:" => avail_kb = val,
@@ -50,9 +53,18 @@ pub fn classify_big_small_cores(capacities: &[u32]) -> (usize, usize) {
 /// Parse `/proc/loadavg` into `(load_1m, load_5m, load_15m)`.
 pub fn parse_loadavg(raw: &str) -> (f64, f64, f64) {
     let mut parts = raw.split_whitespace();
-    let l1 = parts.next().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
-    let l5 = parts.next().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
-    let l15 = parts.next().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+    let l1 = parts
+        .next()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    let l5 = parts
+        .next()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    let l15 = parts
+        .next()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0);
     (l1, l5, l15)
 }
 
@@ -126,6 +138,9 @@ mod tests {
         let (homo_big, homo_small) = classify_big_small_cores(&[1024, 1024, 1024, 1024]);
         assert_eq!((homo_big, homo_small), (4, 0));
 
-        assert_eq!(parse_loadavg("1.25 0.75 0.50 2/300 9999"), (1.25, 0.75, 0.50));
+        assert_eq!(
+            parse_loadavg("1.25 0.75 0.50 2/300 9999"),
+            (1.25, 0.75, 0.50)
+        );
     }
 }

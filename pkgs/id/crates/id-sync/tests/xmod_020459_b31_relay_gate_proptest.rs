@@ -108,12 +108,16 @@ proptest! {
             PeerClass::FullyTrusted | PeerClass::SendOnly => prop_assert_eq!(send, Decision::Allow),
         }
 
-        // QueryRelay requires explicit relay_granted.
+        // QueryRelay requires an outbound-capable class and an explicit grant.
         let relay = decide(Some(&policy), Operation::QueryRelay, Direction::Outbound, &GateEvidence::all_pass(), now);
         if class == PeerClass::Unknown {
             prop_assert_eq!(relay, Decision::Deny(DenyReason::UnknownPeer));
+        } else if class == PeerClass::AcceptSignedFrom {
+            prop_assert_eq!(relay, Decision::Deny(DenyReason::ClassForbids));
         } else if !relay_granted {
             prop_assert_eq!(relay, Decision::Deny(DenyReason::NotGrantedByClass));
+        } else {
+            prop_assert_eq!(relay, Decision::Allow);
         }
     }
 

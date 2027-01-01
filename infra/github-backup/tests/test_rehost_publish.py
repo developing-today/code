@@ -289,8 +289,12 @@ class RehostPublishAllDailyGuardTests(unittest.TestCase):
                 return {"head": "2" * 40}
 
             with (
-                patch.object(rehost_publish, "_read_previous_doc", side_effect=fake_prev),
-                patch.object(rehost_publish_all, "_read_local_head", return_value="1" * 40),
+                patch.object(
+                    rehost_publish, "_read_previous_doc", side_effect=fake_prev
+                ),
+                patch.object(
+                    rehost_publish_all, "_read_local_head", return_value="1" * 40
+                ),
                 patch.object(rehost_publish, "publish_repo", side_effect=fake_pub),
             ):
                 rc = rehost_publish_all.run_all(root, "fleet-git-rehost")
@@ -309,12 +313,22 @@ class RehostPublishAllDailyGuardTests(unittest.TestCase):
             # With --force-overwrite-live-sync: all 4 repos publish and marker is removed.
             published.clear()
             with (
-                patch.object(rehost_publish, "_read_previous_doc", side_effect=fake_prev),
-                patch.object(rehost_publish_all, "_read_local_head", return_value="1" * 40),
+                patch.object(
+                    rehost_publish, "_read_previous_doc", side_effect=fake_prev
+                ),
+                patch.object(
+                    rehost_publish_all, "_read_local_head", return_value="1" * 40
+                ),
                 patch.object(rehost_publish, "publish_repo", side_effect=fake_pub),
             ):
                 rc_forced = rehost_publish_all.main(
-                    ["--root", root, "--bucket", "fleet-git-rehost", "--force-overwrite-live-sync"]
+                    [
+                        "--root",
+                        root,
+                        "--bucket",
+                        "fleet-git-rehost",
+                        "--force-overwrite-live-sync",
+                    ]
                 )
             self.assertEqual(rc_forced, 0)
             self.assertEqual(published, list(rehost_publish_all.FLEET_REPOS))
@@ -327,7 +341,9 @@ class RehostPublishAllDailyGuardTests(unittest.TestCase):
         with redirect_stderr(StringIO()):
             self.assertEqual(rehost_publish_all.main(["--bogus-flag"]), 2)
 
-    def test_rehost_publish_all_strict_cli_rejects_invalid_bucket_before_side_effects(self):
+    def test_rehost_publish_all_strict_cli_rejects_invalid_bucket_before_side_effects(
+        self,
+    ):
         # Oracle (#3352 / Reviewer B3): invalid --bucket exits 2 naming --bucket
         # BEFORE reading plan.json or calling rclone.
         import rehost_publish_all

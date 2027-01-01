@@ -200,6 +200,39 @@ class CheckRegressionTests(unittest.TestCase):
         self.assertEqual(checked, 33)
         self.assertEqual(len(profiles), 25)
 
+    def test_hosted_arm64_d84_references(self) -> None:
+        """Oracle: first 0xd84 reference and independent repeat both match exactly once, never against 0xd49."""
+        baseline = load_baselines()
+        for run_id, revision in (("53115515737", "0c436d11"), ("53121235322", "f62cae21")):
+            with self.subTest(run_id=run_id):
+                archive = HERE / "evidence" / "36101" / run_id / "arm64"
+                files = sorted(archive.rglob("*.json"))
+                self.assertEqual(len(files), 6)
+                profiles, checked = set(), 0
+                for path in files:
+                    doc = json.loads(path.read_text(encoding="utf-8"))
+                    rows, _ = check_regression.unpack_document(doc, "archived")
+                    self.assertTrue(rows)
+                    for row in rows:
+                        self.assertEqual(baseline["results"].count(row), int(run_id == "53115515737"))
+                        self.assertEqual(row["environment"]["gitRevision"], revision)
+                        self.assertEqual(row["environment"]["hardwareModel"], "arm64 0x41/0xd84")
+                        self.assertEqual(row["environment"]["runnerVersion"], "node v22.24.0")
+                        self.assertEqual(row["target"]["isolation"], "isolated")
+                        self.assertEqual(row["workload"]["ticksExecuted"], 120)
+                        self.assertEqual(row["workload"]["ticksSkipped"], 0)
+                        other = copy.deepcopy(row)
+                        other["environment"]["hardwareModel"] = "arm64 0x41/0xd49"
+                        reasons = check_regression.check_comparability(row, other)
+                        self.assertTrue(any(reason.startswith("hardwareModel ") for reason in reasons))
+                        if row["workload"]["id"].startswith("adapter-"):
+                            profiles.add(row["workload"]["systemId"])
+                    failures, notes = check_regression.evaluate_suite(doc, baseline, load_thresholds(), strict_budgets=True)
+                    self.assertEqual(failures, [])
+                    self.assertEqual(sum(n.startswith("OK:") for n in notes), len(rows), notes)
+                    checked += len(rows)
+                self.assertEqual((checked, len(profiles)), (33, 25))
+
     def test_hosted_x86_adapter_and_native_references(self) -> None:
         """Oracle: 25 adapter and 3 native rows from the original x86 runner ZIP."""
         baseline = load_baselines()
@@ -227,6 +260,43 @@ class CheckRegressionTests(unittest.TestCase):
             self.assertEqual(sum(n.startswith("OK:") for n in notes), len(rows), notes)
             checked += len(rows)
         self.assertEqual((checked, len(profiles), len(engines)), (28, 25, 3))
+
+    def test_hosted_x86_8370c_references(self) -> None:
+        """Oracle: five early references, five independent repeats and 28 first measurements on the 8370C."""
+        baseline = load_baselines()
+        early = "53077266250"
+        model = "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
+        for run_id, revision, expected in ((early, "5cc60b0e", (4, 5, 0, 0)), ("53121235322", "f62cae21", (6, 33, 25, 3))):
+            with self.subTest(run_id=run_id):
+                archive = HERE / "evidence" / "36101" / run_id / "x86_64"
+                files = sorted(archive.rglob("*.json"))
+                profiles, engines, checked = set(), set(), 0
+                for path in files:
+                    doc = json.loads(path.read_text(encoding="utf-8"))
+                    rows, _ = check_regression.unpack_document(doc, "archived")
+                    self.assertTrue(rows)
+                    for row in rows:
+                        self.assertEqual(row["environment"]["gitRevision"], revision)
+                        self.assertEqual(row["environment"]["hardwareModel"], model)
+                        self.assertEqual(row["environment"]["runnerVersion"], "node v24.24.0")
+                        self.assertEqual(row["target"]["isolation"], "isolated")
+                        self.assertEqual(row["workload"]["ticksExecuted"], 120)
+                        self.assertEqual(row["workload"]["ticksSkipped"], 0)
+                        if path.name == "adapters.json":
+                            profiles.add(row["workload"]["systemId"])
+                        elif path.name == "vm-bench-x86_64-native.json":
+                            engines.add(row["target"]["runtimeVersion"])
+                        first = run_id == early or path.name in {"adapters.json", "vm-bench-x86_64-native.json"}
+                        self.assertEqual(baseline["results"].count(row), int(first))
+                        other = copy.deepcopy(row)
+                        other["environment"]["hardwareModel"] = "Intel(R) Xeon(R) 6975P-C"
+                        reasons = check_regression.check_comparability(row, other)
+                        self.assertTrue(any(reason.startswith("hardwareModel ") for reason in reasons))
+                    failures, notes = check_regression.evaluate_suite(doc, baseline, load_thresholds(), strict_budgets=True)
+                    self.assertEqual(failures, [])
+                    self.assertEqual(sum(n.startswith("OK:") for n in notes), len(rows), notes)
+                    checked += len(rows)
+                self.assertEqual((len(files), checked, len(profiles), len(engines)), expected)
 
     def test_hosted_epyc_references(self) -> None:
         """Oracle: all 33 pre-optimization AMD rows match exactly one reference each."""

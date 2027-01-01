@@ -170,10 +170,30 @@ class FakeD1 {
       },
       async run() {
         if (sql.startsWith("INSERT INTO agent_credential_audit")) {
-          db.audit.push({ kind: values[0], jti: values[1], actor_token_id: values[2], account_id: values[3], binding_id: values[4], tenant_id: values[5], at: values[6] });
+          db.audit.push({
+            kind: values[0],
+            jti: values[1],
+            actor_token_id: values[2],
+            account_id: values[3],
+            binding_id: values[4],
+            tenant_id: values[5],
+            at: values[6],
+          });
         } else if (sql.startsWith("INSERT INTO agent_credential")) {
-          const [jti, account_id, binding_id, tenant_id, audience, issued_at, expires_at, revoked_at, secret_digest] = values;
-          db.credentials.push({ jti, account_id, binding_id, tenant_id, audience, role: "agent", issued_at, expires_at, revoked_at, secret_digest });
+          const [jti, account_id, binding_id, tenant_id, audience, issued_at, expires_at, revoked_at, secret_digest] =
+            values;
+          db.credentials.push({
+            jti,
+            account_id,
+            binding_id,
+            tenant_id,
+            audience,
+            role: "agent",
+            issued_at,
+            expires_at,
+            revoked_at,
+            secret_digest,
+          });
         } else if (sql.startsWith("UPDATE agent_credential")) {
           const row = db.credentials.find((r) => r.jti === values[1]);
           if (row && row.revoked_at === null) row.revoked_at = values[0];
