@@ -233,24 +233,22 @@ settings or other repositories were changed.
 
 ## Nix cache backend (#13953 ask 2)
 
-Decision (2026-11-24, queue task 23293): keep **Magic Nix Cache**
-(`DeterminateSystems/magic-nix-cache-action`) as the CI nix cache backend.
+The 2026-11-24 decision (queue task 23293) retained Magic Nix Cache
+(`DeterminateSystems/magic-nix-cache-action`) in workflows already using
+it. Cachix required another secret and a migration with no measured gain.
+That decision describes the original setup. Check each job's installer,
+substituters and import steps for its current cache path.
 
-Reasons:
-
-- It is wired into every nix-building workflow already (46 uses across 29
-  workflows on main as of 2026-12-22 at `65a4ce2`; 13 uses at the time of
-  the 2026-11-24 decision);
-  Cachix would need a new secret and a rewrite of each job with no measured
-  gain for this repo's CI shape.
-- The known failure (HTTP 418 throttling under load, #774) is handled by
-  `fallback = true` in the nix-installer `extra-conf` of every workflow
-  (PR #8946 for id; PR #14314 for mcpx), so a throttled substituter degrades
-  to a source build instead of failing the job.
-- GitHub's `actions/cache` is not a nix store cache and is not adopted here.
-
-Revisit only if throttling reappears after the fallback lands: record the
-run evidence on #13953 and file the migration as its own follow-on.
+The GitHub cache backend can throttle Nix requests even during a build.
+[Fleet smoke on main](https://github.com/developing-today/code/actions/runs/53038680501/job/164254402971)
+logged HTTP 418 responses and ignored the untrusted flake setting for
+`fallback`. The [performance review](https://github.com/developing-today/code/issues/36101)
+tracks the affected jobs and their follow-up runs. Fleet smoke now uses
+the installer's standard substituters with `fallback = true` set directly
+in `extra-conf`. Where jobs transfer store paths between runners, a file
+cache or an exported closure needs its own import and validation. An
+artifact download or an `actions/cache` hit alone cannot establish that
+a build succeeded.
 
 ## Release gate (#1782)
 
