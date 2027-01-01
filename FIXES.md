@@ -3485,3 +3485,66 @@ run gets past the id-grants baseline (#35382, untouched per lane scope);
 oracles were re-checked by reading production as cited above but not
 executed locally per lane rules. Compile/runtime/clippy proof is the
 parent's verify dispatch.
+
+## Round 42 fix-forward lane — set fix12b42-id-sync-1 (PR #36744)
+
+Verify-1: both stems `TEST_RC=101` (compile errors, tests never ran),
+`CLIPPY_RC_id-sync=101` on the id-grants baseline (#35382, 6 errors:
+`redundant_feature_names`, `missing_const_for_fn` persist.rs:57,63,
+`nonminimal_bool` lib.rs:540,623) — clippy stopped in the dependency and
+never reached the two id-sync test files, so there are no own-path
+clippy diagnostics in the job log; own-path clippy was audited by hand.
+Test-side fixes only; no production code, no public API change, no
+assertion weakened or dropped, no local cargo run (CI-first).
+
+- **b24_topology_probe** (`audit_164650_b24_topology_probe_proptest.rs`):
+  1× E0277 (test :94). `let prober = res?;` inside `proptest!` requires
+  `TestCaseError: From<ConfigError>`, but `ConfigError` is a plain
+  `#[derive(Debug, Clone, Copy, PartialEq, Eq)]` enum with no
+  `std::error::Error` impl
+  (`pkgs/id/crates/id-sync/src/federation/slices/b24_topology_probe.rs:270-276`;
+  `SelfProbe` :273, `ZeroDuration` :275). Fixed the same way every other
+  fallible call in the suite already does:
+  `res.map_err(|e| TestCaseError::fail(e.as_str()))?`, using the stable
+  label from `ConfigError::as_str`
+  (b24_topology_probe.rs:278-287). Oracle unchanged: self-probe and
+  zero timeout/TTL still assert the exact `ConfigError` variants, and
+  the success arm still asserts enabled / one peer / none in flight.
+- **announcement_relay** (`audit_182509_announcement_relay_proptest.rs`):
+  2× compile errors. (1) Invalid format string (test :223):
+  `prop_assert!` with no message stringifies its condition into the
+  failure format string, so the struct-pattern braces in
+  `matches!(outcome, SinkOutcome::Unreachable { .. })` were parsed as
+  format placeholders. Bound the verdict to a named bool
+  (`is_unreachable`) and asserted the bool; same exact variant oracle.
+  Production: `SinkOutcome::Unreachable { error: String }`
+  (`pkgs/id/crates/id-sync/src/announcement_relay.rs:40-43`), produced
+  only on transport error in `publish`
+  (announcement_relay.rs:178-180), with 2xx → `Accepted`
+  (announcement_relay.rs:172), 409 → `Stale`
+  (announcement_relay.rs:173), other statuses → `Refused`
+  (announcement_relay.rs:174-177) — exactly the status oracle asserted.
+  (2) E0716 temporary dropped while borrowed (test :256):
+  `format!(...).as_str()` passed straight into `prop_assert_eq!` in the
+  `fetch_payloads` URL check. Bound `expected_url` to a `let` first and
+  compared `expected_url.as_str()`; applied the identical fix to the
+  twin temporary in the `publish` URL check, which the compiler had not
+  yet reported. Production builds both URLs as
+  `format!("{base}/{}", z32_encode(world_key))`
+  (announcement_relay.rs:148-150, used at :164 and :200), and
+  `fetch_payloads` gates on exact HTTP 200
+  (announcement_relay.rs:191-213) — matching the asserted oracles,
+  unchanged.
+
+Clippy hardening (own paths unobserved, see above): added
+`missing_docs` to the crate-level allow in both files (sibling-suite
+form `#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]`)
+and rewrapped the >100-column lines in both suites. No other own-path
+lint pattern found by hand audit.
+
+Residual risk: neither suite has executed yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run
+gets past the id-grants baseline (#35382, untouched per lane scope);
+oracles were re-checked by reading production as cited above but not
+executed locally per lane rules. Compile/runtime/clippy proof is the
+parent's verify dispatch.

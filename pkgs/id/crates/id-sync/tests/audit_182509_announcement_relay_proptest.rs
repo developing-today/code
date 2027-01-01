@@ -4,7 +4,7 @@
 //! deduplication, `PublishReport` predicates, HTTP status mapping in `publish`,
 //! and strict HTTP 200 gating in `fetch_payloads`.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use std::future::Future;
 
@@ -97,7 +97,10 @@ fn outcome_strategy() -> impl Strategy<Value = SinkOutcome> {
 proptest! {
     #[test]
     fn prop_relay_sinks_normalizes_trailing_slashes_and_preserves_order(
-        entries in prop::collection::vec((prop::bool::ANY, host_label(), "[a-z]{0,6}", 0usize..5), 0..6),
+        entries in prop::collection::vec(
+            (prop::bool::ANY, host_label(), "[a-z]{0,6}", 0usize..5),
+            0..6,
+        ),
     ) {
         let mut bases = Vec::new();
         let mut expected = Vec::new();
@@ -206,7 +209,8 @@ proptest! {
         for (i, status_opt) in statuses.iter().enumerate() {
             let req = &stub.requests[i];
             prop_assert_eq!(req.method.as_str(), "PUT");
-            prop_assert_eq!(req.url.as_str(), format!("{}/{expected_suffix}", bases[i]).as_str());
+            let expected_url = format!("{}/{expected_suffix}", bases[i]);
+            prop_assert_eq!(req.url.as_str(), expected_url.as_str());
             let (_, ref outcome) = report.outcomes[i];
             match status_opt {
                 Some(code) if (200..300).contains(code) => {
@@ -220,7 +224,10 @@ proptest! {
                         message: format!("body-{code}"),
                     }
                 ),
-                None => prop_assert!(matches!(outcome, SinkOutcome::Unreachable { .. })),
+                None => {
+                    let is_unreachable = matches!(outcome, SinkOutcome::Unreachable { .. });
+                    prop_assert!(is_unreachable);
+                }
             }
         }
     }
@@ -251,10 +258,8 @@ proptest! {
         prop_assert_eq!(results.len(), statuses.len());
         for (i, status_opt) in statuses.iter().enumerate() {
             prop_assert_eq!(stub.requests[i].method.as_str(), "GET");
-            prop_assert_eq!(
-                stub.requests[i].url.as_str(),
-                format!("{}/{expected_suffix}", bases[i]).as_str()
-            );
+            let expected_url = format!("{}/{expected_suffix}", bases[i]);
+            prop_assert_eq!(stub.requests[i].url.as_str(), expected_url.as_str());
             prop_assert_eq!(results[i].0.as_str(), bases[i].as_str());
             match status_opt {
                 Some(200) => prop_assert_eq!(results[i].1.as_ref().unwrap().as_slice(), &[200u8]),

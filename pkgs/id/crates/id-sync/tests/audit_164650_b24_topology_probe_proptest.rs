@@ -6,7 +6,7 @@
 //! into `Unreachable` evidence, disable/enable rollback behavior, and saturating
 //! timing/jitter arithmetic near `u64::MAX`.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use std::collections::BTreeMap;
 
@@ -91,7 +91,7 @@ proptest! {
         } else if timeout == 0 || ttl == 0 {
             prop_assert_eq!(res.unwrap_err(), ConfigError::ZeroDuration);
         } else {
-            let prober = res?;
+            let prober = res.map_err(|e| TestCaseError::fail(e.as_str()))?;
             prop_assert!(prober.is_enabled());
             prop_assert_eq!(prober.peer_count(), 1);
             prop_assert_eq!(prober.in_flight_count(), 0);
@@ -118,7 +118,8 @@ proptest! {
         prop_assert!(prober.in_flight("peer-b"));
 
         let responded_at = sent_at.saturating_add(resp_offset % config.timeout);
-        let received_at = responded_at.saturating_add(recv_offset % (req.expires_at - responded_at));
+        let received_at =
+            responded_at.saturating_add(recv_offset % (req.expires_at - responded_at));
         let resp = respond(
             &peer_key,
             "peer-b",
