@@ -990,12 +990,184 @@ mod tests {
     use alloc::format;
     use alloc::vec;
     use core::fmt::Write as _;
+    use proptest::prelude::*;
+
+    fn room_strategy() -> impl Strategy<Value = String> {
+        "[a-z]{1,16}".prop_map(str::to_owned)
+    }
+
+    fn label_strategy() -> impl Strategy<Value = String> {
+        "[a-z]{1,12}".prop_map(str::to_owned)
+    }
+
+    fn message_strategy() -> impl Strategy<Value = ThinMessage> {
+        let room = room_strategy();
+        let label = label_strategy();
+        prop_oneof![
+            (room.clone(), prop::option::of(prop::collection::vec(any::<u8>(), 0..=16)))
+                .prop_map(|(room_id, resume_token)| ThinMessage::SubscribeRoom { room_id, resume_token }),
+            room.clone().prop_map(|room_id| ThinMessage::UnsubscribeRoom { room_id }),
+            (
+                room.clone(),
+                any::<u64>(),
+                any::<u64>(),
+                prop::collection::vec(label.clone(), 0..=4),
+                prop::collection::vec(any::<u8>(), 0..=16),
+            )
+                .prop_map(|(room_id, epoch, head_seq, presence, resume_token)| ThinMessage::SnapshotJoin {
+                    room_id, epoch, head_seq, presence, resume_token,
+                }),
+            (
+                room.clone(),
+                any::<u64>(),
+                any::<u64>(),
+                prop::collection::vec(label.clone(), 0..=4),
+                prop::collection::vec(label.clone(), 0..=4),
+                0_u8..=2,
+            )
+                .prop_map(|(room_id, epoch, seq, joined, left, sync_state)| ThinMessage::PresenceDelta {
+                    room_id, epoch, seq, joined, left, sync_state,
+                }),
+            (room.clone(), any::<u64>(), any::<u64>(), 0_u8..=2)
+                .prop_map(|(room_id, epoch, head_seq, sync_state)| ThinMessage::JournalHead {
+                    room_id, epoch, head_seq, sync_state,
+                }),
+            (room.clone(), any::<u64>(), label.clone(), label)
+                .prop_map(|(room_id, correlation_seq, form_id, action_id)| ThinMessage::ConfirmAct {
+                    room_id, correlation_seq, form_id, action_id,
+                }),
+            (
+                room,
+                any::<u32>(),
+                0_u16..=31,
+                1_u16..=8,
+                1_u16..=8,
+            )
+                .prop_flat_map(|(room_id, frame_id, y_offset, width, height)| {
+                    let len = usize::from(width) * usize::from(height) * 2;
+                    prop::collection::vec(any::<u8>(), len..=len).prop_map(move |rgb565_bytes| {
+                        ThinMessage::DisplayStrip {
+                            room_id: room_id.clone(), frame_id, strip_index: 0, strip_count: 1,
+                            y_offset, width, height, rgb565_bytes,
+                        }
+                    })
+                }),
+        ]
+    }
+
+    fn frame_strategy() -> impl Strategy<Value = ThinFrame> {
+        (
+            any::<[u8; 32]>(),
+            prop::option::of(any::<[u8; 32]>()),
+            any::<u64>(),
+            any::<u64>(),
+            any::<u64>(),
+            0_u8..=2,
+            message_strategy(),
+        )
+            .prop_map(|(sender, recipient, stream_id, sequence, timestamp_ms, qos, message)| {
+                let sync_state = match &message {
+                    ThinMessage::PresenceDelta { sync_state, .. }
+                    | ThinMessage::JournalHead { sync_state, .. } => {
+                        ThinSyncState::from_wire(*sync_state).unwrap_or(ThinSyncState::Live)
+                    }
+                    _ => ThinSyncState::Live,
+                };
+                ThinFrame {
+                    sender, recipient, stream_id, sequence, timestamp_ms,
+                    qos: ThinQos::from_wire(qos).unwrap_or(ThinQos::ControlCritical),
+                    sync_state, message,
+                }
+            })
+    }
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().fold(String::new(), |mut out, b| {
             let _ = write!(out, "{b:02x}");
             out
         })
+    }
+
+    /// Oracle: arbitrary byte slices either decode or return an error; panic is failure.
+    proptest! {
+        #[test]
+        fn oracle_untrusted_bytes_never_panic(bytes in prop::collection::vec(any::<u8>(), 0..=1100)) {
+            let _ = decode_thin_frame(&bytes);
+            let _ = decode_thin_message(&bytes);
+        }
+    }
+
+    /// Oracle: generated valid model values are preserved by encode then decode.
+    proptest! {
+        #[test]
+        fn oracle_generated_messages_roundtrip(message in message_strategy()) {
+            let mut bytes = Vec::new();
+            encode_thin_message(&message, &mut bytes);
+            prop_assert_eq!(decode_thin_message(&bytes), Ok(message));
+        }
+
+        #[test]
+        fn oracle_generated_frames_roundtrip(frame in frame_strategy()) {
+            let bytes = encode_thin_frame(&frame).map_err(|err| TestCaseError::fail(format!("valid generated frame should encode: {err:?}")))?;
+            prop_assert_eq!(decode_thin_frame(&bytes), Ok(frame));
+        }
+    }
+
+    /// Oracle: a valid canonical encoding consumes all bytes, so any non-empty suffix is rejected.
+    proptest! {
+        #[test]
+        fn oracle_trailing_bytes_are_rejected(message in message_strategy(), suffix in prop::collection::vec(any::<u8>(), 1..=16)) {
+            let mut message_bytes = Vec::new();
+            encode_thin_message(&message, &mut message_bytes);
+            message_bytes.extend_from_slice(&suffix);
+            prop_assert!(decode_thin_message(&message_bytes).is_err(), "message trailing suffix was accepted: {suffix:?}");
+
+            let frame = ThinFrame {
+                sender: [0x31; 32], recipient: None, stream_id: 1, sequence: 1,
+                timestamp_ms: 1, qos: ThinQos::StateReliable,
+                sync_state: ThinSyncState::Live, message,
+            };
+            let mut frame_bytes = encode_thin_frame(&frame)
+                .map_err(|err| TestCaseError::fail(format!("generated valid frame should encode: {err:?}")))?;
+            frame_bytes.extend_from_slice(&suffix);
+            prop_assert!(decode_thin_frame(&frame_bytes).is_err(), "frame trailing suffix was accepted: {suffix:?}");
+        }
+    }
+
+    /// Oracle: canonical varints decode to their input; extending their final byte with a zero group is non-canonical.
+    proptest! {
+        #[test]
+        fn oracle_varint_canonicality_matches_encoded_value(value in 0_u64..=(u64::MAX >> 7)) {
+            let mut canonical = Vec::new();
+            push_varint(value, &mut canonical);
+            let mut cursor = Cursor::new(&canonical);
+            prop_assert_eq!(cursor.take_varint(64), Ok(value), "canonical encoding failed: {canonical:?}");
+            prop_assert_eq!(cursor.remaining(), 0, "canonical encoding left bytes: {canonical:?}");
+
+            let mut overlong = canonical.clone();
+            let final_index = overlong.len() - 1;
+            overlong[final_index] |= 0x80;
+            overlong.push(0);
+            prop_assert_eq!(Cursor::new(&overlong).take_varint(64), Err(ThinWireError::NonCanonical), "overlong encoding accepted: {overlong:?}");
+        }
+    }
+
+    /// Oracle: length prefixes describe the whole room-id body; short prefixes trail and long prefixes truncate.
+    proptest! {
+        #[test]
+        fn oracle_room_length_prefix_must_match_body(room_id in room_strategy(), declare_longer in any::<bool>()) {
+            let actual = room_id.as_bytes();
+            let declared = if declare_longer { actual.len() + 1 } else { actual.len().saturating_sub(1) };
+            let mut bytes = vec![1_u8];
+            push_varint(u64::try_from(declared).unwrap_or(u64::MAX), &mut bytes);
+            bytes.extend_from_slice(actual);
+            let decoded = decode_thin_message(&bytes);
+            if declare_longer {
+                prop_assert_eq!(decoded, Err(ThinWireError::Truncated), "long length prefix accepted for body {actual:?}");
+            } else {
+                prop_assert_eq!(decoded, Err(ThinWireError::Trailing(1)), "short length prefix did not reject remaining body byte: {actual:?}");
+            }
+        }
     }
 
     /// Oracle: all four pinned cross-crate golden hex vectors match byte-for-byte

@@ -18,6 +18,9 @@ serde = ["dep:serde"]
 [dependencies]
 serde = { version = "1", default-features = false, features = ["alloc", "derive"], optional = true }
 
+[dev-dependencies]
+proptest = "1.12"
+
 [lints.rust]
 unsafe_code = "warn"
 rust_2018_idioms = { level = "warn", priority = -1 }
