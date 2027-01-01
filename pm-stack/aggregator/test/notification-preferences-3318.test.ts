@@ -20,8 +20,10 @@ import {
 } from "../src/notifications.ts";
 import { renderNotificationPreferences } from "../src/render.ts";
 import { manifestRouteFor } from "../src/pages.ts";
-import { handleAlertPreferences } from "../src/server-alert-routes.ts";
+import { importWithFixtureSource } from "./import-with-fixture-source.ts";
 import type { Provenance } from "../src/model.ts";
+
+const { handleAlertPreferences } = await importWithFixtureSource(() => import("../src/server-alert-routes.ts"));
 
 const ORIGIN = "https://amd-6.example.ts.net";
 const PROV: Provenance = {

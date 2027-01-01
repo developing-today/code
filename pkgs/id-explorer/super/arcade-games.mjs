@@ -37,7 +37,8 @@ const adapted=new Set([
   orb-merge pinball-table riichi-mahjong sand-factory skyscrapers-puzzle slitherlink
   star-sector-bbs star-swarm stix-slice street-brawler stunt-bike-trials tangram tetromino-well
   twinstick-arena vaultbreak vector-tank wireworld-lab codenames
-  gravity-flip hex-pulse mirror-vault signal-circuit well-plunge`.split(/\s+/),
+  gravity-flip hex-pulse mirror-vault signal-circuit well-plunge
+  apex-chrono beat-cascade citadel-duel combo-forge hyperfold-maze starfall-barrage`.split(/\s+/),
 ])
 
 // Callers also check category, namespace and route. A text title's votes,

@@ -25,17 +25,17 @@ Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Gam
 
 Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc), platform entrypoints, and [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh):
 
-| Field | Declared value | Verified source |
-| --- | --- | --- |
-| `[app].id` / `name` / `version` | `pinwheel-pier` / `Pinwheel Pier` / `0.1.0` | `app.toml:2-4`, `game/Game.roc:256-259` (`app_id: "pinwheel-pier"`) |
-| `[app].description` | Tilt a seaside pin table and keep twin marbles out of the drain. | `app.toml:5` |
-| `[app].primary_genre` / `genres` | `arcade` / `["arcade", "physics"]` | `app.toml:6-7` |
-| `[program].kind` / `source` | `roc-world` / `program/` | `app.toml:10-11`, [`program/main.roc`](program/main.roc) (`Game.program`, `game/Game.roc:26-36`), [`program/build.sh`](program/build.sh) -> `build-midway.sh` |
-| `[interfaces.web].mode` / `route` | `adapter` / `/pinwheel-pier` | `app.toml:14-15`, [`web/main.roc`](web/main.roc) (`Game.program`) |
-| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio` | `app.toml:18` (3 platforms) |
-| `[platforms].default_surface` / `line_mode` | `text` / `true` | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`Inspect.stdio(Game.program)`), [`stdio/build.sh`](stdio/build.sh) -> `build-midway.sh` |
-| `[platforms].wasm_bundle` | `web/pinwheel-pier-web.wasm` | `app.toml:21`, [`web/build.sh`](web/build.sh) -> `build-midway.sh` |
-| `[platforms].purity` / `permissions` | `impure` / `["time.tick"]` | `app.toml:22-23`, `wants = \|m\|` at `game/Game.roc:317-320` (`time.tick:<tempo>`, 430/360/300 ms; `53` inline `expect` checks) |
+| Field                                       | Declared value                                                   | Verified source                                                                                                                                               |
+| ------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app].id` / `name` / `version`             | `pinwheel-pier` / `Pinwheel Pier` / `0.1.0`                      | `app.toml:2-4`, `game/Game.roc:256-259` (`app_id: "pinwheel-pier"`)                                                                                           |
+| `[app].description`                         | Tilt a seaside pin table and keep twin marbles out of the drain. | `app.toml:5`                                                                                                                                                  |
+| `[app].primary_genre` / `genres`            | `arcade` / `["arcade", "physics"]`                               | `app.toml:6-7`                                                                                                                                                |
+| `[program].kind` / `source`                 | `roc-world` / `program/`                                         | `app.toml:10-11`, [`program/main.roc`](program/main.roc) (`Game.program`, `game/Game.roc:26-36`), [`program/build.sh`](program/build.sh) -> `build-midway.sh` |
+| `[interfaces.web].mode` / `route`           | `adapter` / `/pinwheel-pier`                                     | `app.toml:14-15`, [`web/main.roc`](web/main.roc) (`Game.program`)                                                                                             |
+| `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`                         | `app.toml:18` (3 platforms)                                                                                                                                   |
+| `[platforms].default_surface` / `line_mode` | `text` / `true`                                                  | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`Inspect.stdio(Game.program)`), [`stdio/build.sh`](stdio/build.sh) -> `build-midway.sh`                 |
+| `[platforms].wasm_bundle`                   | `web/pinwheel-pier-web.wasm`                                     | `app.toml:21`, [`web/build.sh`](web/build.sh) -> `build-midway.sh`                                                                                            |
+| `[platforms].purity` / `permissions`        | `impure` / `["time.tick"]`                                       | `app.toml:22-23`, `wants = \|m\|` at `game/Game.roc:317-320` (`time.tick:<tempo>`, 430/360/300 ms; `53` inline `expect` checks)                               |
 
 Run unit tests and host builds from the repository root inside the pinned `pkgs/id` Nix shell:
 

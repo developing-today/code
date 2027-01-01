@@ -83,9 +83,7 @@ fn make_fixture(
     Ok((hub, opener, world))
 }
 
-fn run_async<F: Future<Output = Result<(), TestCaseError>>>(
-    fut: F,
-) -> Result<(), TestCaseError> {
+fn run_async<F: Future<Output = Result<(), TestCaseError>>>(fut: F) -> Result<(), TestCaseError> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

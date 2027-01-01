@@ -21,6 +21,12 @@ on:
       - "!pkgs/fleet/book/**"
       - "!pkgs/mcpx/worker/**"
   workflow_dispatch:
+    inputs:
+      publish_id_ci:
+        description: Publish the verified ID CI image on main
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -124,6 +130,9 @@ jobs:
       contents: read
       packages: write
       attestations: write
+      # This job pushes attested GHCR subjects. GitHub stores their registry
+      # locations separately from attestations. Build jobs stay read-only.
+      artifact-metadata: write
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -180,4 +189,122 @@ jobs:
           subject-digest: ${{ steps.push.outputs.generic-python-runtime-digest }}
           sbom-format: spdx-json
           sbom-output-dir: sboms/generic-python-runtime
+          push-to-registry: "true"
+
+  # The CI toolchain is independent of application image releases. A manual
+  # dispatch tests it offline. Only explicit main dispatches may publish.
+  id-ci-candidate:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          extra-conf: |
+            fallback = true
+            max-jobs = 2
+            cores = 2
+      - name: Build the pinned ID toolchain and browser layer
+        run: |
+          set -euo pipefail
+          archive="$(nix build --impure --no-link --print-out-paths -L --expr '
+            let id = builtins.getFlake ("git+file://" + toString ./. + "?dir=pkgs/id&shallow=1");
+            in import ./pkgs/id/nix/ci-image.nix { inherit (id) inputs; }')"
+          docker load < "$archive"
+          mkdir "$RUNNER_TEMP/ci-image"
+          cp "$archive" "$RUNNER_TEMP/ci-image/id-ci.tar.gz"
+          cd "$RUNNER_TEMP/ci-image"
+          sha256sum id-ci.tar.gz > SHA256SUMS
+          image="$(docker image inspect --format '{{.Id}}' id-ci:candidate)"
+          [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "CANDIDATE_ID=$image" >> "$GITHUB_ENV"
+      - name: Verify tools, native linking, browser execution and real ID contracts offline
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" \
+            --shm-size 1g "$CANDIDATE_ID" bash -euo pipefail -c '
+              test "$(id -u)" = 1000
+              nix --version
+              nix --offline eval --expr "1 + 1" | grep -Fx 2
+              cargo --version
+              cargo nextest --version
+              rustc --version
+              zig version
+              roc version
+              bun --version
+              node --version
+              rg --version
+              mold --version
+              ld.lld --version
+              playwright --version
+              python3 -I -c "import jsonschema, yaml"
+              echo "fn main() {}" > /tmp/probe.rs
+              rustc -C link-arg=-fuse-ld=mold /tmp/probe.rs -o /tmp/probe
+              /tmp/probe
+              bash pkgs/id/e2e/ci-app-browsers.sh
+              node --test pkgs/id/apps/sprite-studio/studio/*.test.mjs
+              python3 -I -B pkgs/id/platforms/fantasy-console/test_check_declarations.py -v
+            '
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref == 'refs/heads/main' && inputs.publish_id_ci
+        with:
+          name: id-ci-${{ github.sha }}
+          path: ${{ runner.temp }}/ci-image
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
+  publish-id-ci:
+    if: github.ref == 'refs/heads/main' && inputs.publish_id_ci
+    needs: id-ci-candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      # This job pushes attested GHCR subjects. GitHub stores their registry
+      # locations separately from attestations. Build jobs stay read-only.
+      artifact-metadata: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: id-ci-${{ github.sha }}
+          path: ${{ runner.temp }}/ci-image
+      - name: Publish the checked archive and verify it by digest
+        working-directory: ${{ runner.temp }}/ci-image
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum --strict --check SHA256SUMS
+          docker load < id-ci.tar.gz
+          repo=ghcr.io/developing-today/id-ci
+          image="$(docker image inspect --format '{{.Id}}' id-ci:candidate)"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag "$image" "$repo:$GITHUB_SHA"
+          docker push "$repo:$GITHUB_SHA"
+          digest="$(docker image inspect "$repo:$GITHUB_SHA" --format '{{json .RepoDigests}}' |
+            jq -er --arg prefix "$repo@" '.[] | select(startswith($prefix)) | split("@")[1]')"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          docker pull "$repo@$digest"
+          test "$(docker image inspect --format '{{.Id}}' "$repo@$digest")" = "$image"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Verified ID CI image: $repo@$digest" >> "$GITHUB_STEP_SUMMARY"
+      - uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-name: ghcr.io/developing-today/id-ci
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          sbom-format: spdx-json
+          sbom-output-dir: sboms/id-ci
           push-to-registry: "true"
