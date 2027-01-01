@@ -13,6 +13,19 @@ import { assertAdapterContract } from "../adapter-contract.mjs";
 import { BUILTIN_SYSTEMS } from "../system-registry.mjs";
 import { WebWasmApp } from "../../../id/examples/roc-web-wasm/web/runtime.mjs";
 
+// #3352: parse the complete invocation before reading the catalog or writing reports.
+const args = process.argv.slice(2);
+const [mode, source, output] = args;
+const validPath = (value) => Boolean(value?.trim()) && !value.startsWith("-");
+const shard = mode === "--shard" && /^(0|[1-9]\d*)\/([1-9]\d*)$/.exec(source);
+const validShard = shard && Number.isSafeInteger(Number(shard[1]))
+  && Number.isSafeInteger(Number(shard[2])) && Number(shard[1]) < Number(shard[2]);
+if (args.length !== 3 || !validPath(output) ||
+    !(validShard || (mode === "--combine" && validPath(source)))) {
+  console.error("Usage: --shard K/N OUTPUT or --combine INPUT-DIR OUTPUT. Received " + JSON.stringify(args));
+  process.exit(2);
+}
+
 const root = fileURLToPath(new URL("../../../id/apps/", import.meta.url));
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const revision = process.env.GITHUB_SHA || null;
@@ -26,8 +39,6 @@ assert.equal(new Set(systems).size, systems.length);
 assert.ok(systems.length >= 25);
 const schema = "id-platform-conformance/21467/roc-web-preflight-v1";
 const catalogHash = sha256(JSON.stringify(eligible));
-const [mode, source, output, ...extra] = process.argv.slice(2);
-if (!output || extra.length) throw new Error("expected --shard K/N OUTPUT or --combine INPUT-DIR OUTPUT");
 
 async function loadMachines() {
   const machines = new Map();
@@ -125,14 +136,9 @@ async function combine(dir) {
   return { rows, missingMethods, excluded, excludedReason: "no web/main.roc entry point" };
 }
 
-let result;
-if (mode === "--shard") {
-  const m = /^(0|[1-9]\d*)\/([1-9]\d*)$/.exec(source);
-  if (!m || Number(m[1]) >= Number(m[2])) throw new Error("invalid shard K/N");
-  result = await measure(Number(m[1]), Number(m[2]));
-} else if (mode === "--combine") {
-  result = await combine(source);
-} else throw new Error("expected --shard or --combine");
+const result = mode === "--shard"
+  ? await measure(Number(shard[1]), Number(shard[2]))
+  : await combine(source);
 const summary = totals(result.rows);
 await writeFile(output, JSON.stringify({schema, revision, catalogHash, summary, ...result}) + "\n");
 console.log("Positive controls:", result.rows.length, "machine profiles:", systems.length);

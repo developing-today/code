@@ -1,5 +1,6 @@
 // Usage: node roc-presenter.mjs OUTPUT.json, after building the five web
 // guests and installing the locked pkgs/id/e2e Playwright package.
+// #3352: validate the output path before loading Playwright or opening a browser.
 // Synchronous presentation ends after DOM mutation and a layout read.
 // Next animation frame is measured separately. Neither is a GPU timestamp.
 import assert from "node:assert/strict";
@@ -168,7 +169,20 @@ async function benchmark(output) {
   }
 }
 
+export function outputPath(args) {
+  if (args.length !== 1 || !args[0].trim() || args[0].startsWith("-")) {
+    throw Error("Usage: node roc-presenter.mjs OUTPUT.json. Received " + JSON.stringify(args));
+  }
+  return args[0];
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv.length !== 3 || process.argv[2].startsWith("-")) throw Error("Usage: node roc-presenter.mjs OUTPUT.json");
-  await benchmark(process.argv[2]);
+  let output;
+  try {
+    output = outputPath(process.argv.slice(2));
+  } catch (error) {
+    console.error(error.message);
+    process.exit(2);
+  }
+  await benchmark(output);
 }
