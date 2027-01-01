@@ -27,7 +27,13 @@ export function validatePushRef(ref: string): string {
   if (CONTROL_OR_SPACE.test(trimmed)) {
     throw new FailClosed(400, "invalid_args", `ref "${trimmed}" contains whitespace or control characters`);
   }
-  if (trimmed.includes("..") || trimmed.includes("//") || trimmed.includes("@{") || trimmed.endsWith("/") || trimmed.endsWith(".lock")) {
+  if (
+    trimmed.includes("..") ||
+    trimmed.includes("//") ||
+    trimmed.includes("@{") ||
+    trimmed.endsWith("/") ||
+    trimmed.endsWith(".lock")
+  ) {
     throw new FailClosed(400, "invalid_args", `ref "${trimmed}" is malformed`);
   }
   if (trimmed.startsWith("/")) {
@@ -146,7 +152,11 @@ function parseSingleUnifiedDiff(diffText: string): ParsedFilePatch[] {
     const line = lines[i]!;
 
     if (line.startsWith("GIT binary patch") || /^Binary files .+ differ$/.test(line)) {
-      throw new FailClosed(400, "invalid_args", "binary patches are not supported by fleet.repo.patch.apply; use fleet.repo.commit.create with base64 or fleet.repo.git.push");
+      throw new FailClosed(
+        400,
+        "invalid_args",
+        "binary patches are not supported by fleet.repo.patch.apply; use fleet.repo.commit.create with base64 or fleet.repo.git.push",
+      );
     }
 
     if (line.startsWith("diff --git ")) {
@@ -166,7 +176,11 @@ function parseSingleUnifiedDiff(diffText: string): ParsedFilePatch[] {
       while (i < lines.length && !lines[i]!.startsWith("diff --git ")) {
         const cur = lines[i]!;
         if (cur.startsWith("GIT binary patch") || /^Binary files .+ differ$/.test(cur)) {
-          throw new FailClosed(400, "invalid_args", "binary patches are not supported by fleet.repo.patch.apply; use fleet.repo.commit.create with base64 or fleet.repo.git.push");
+          throw new FailClosed(
+            400,
+            "invalid_args",
+            "binary patches are not supported by fleet.repo.patch.apply; use fleet.repo.commit.create with base64 or fleet.repo.git.push",
+          );
         }
         if (cur.startsWith("new file mode ")) {
           op = "create";
@@ -186,7 +200,12 @@ function parseSingleUnifiedDiff(diffText: string): ParsedFilePatch[] {
           i++;
           continue;
         }
-        if (cur.startsWith("old mode ") || cur.startsWith("index ") || cur.startsWith("similarity index ") || cur.startsWith("dissimilarity index ")) {
+        if (
+          cur.startsWith("old mode ") ||
+          cur.startsWith("index ") ||
+          cur.startsWith("similarity index ") ||
+          cur.startsWith("dissimilarity index ")
+        ) {
           i++;
           continue;
         }
@@ -239,7 +258,12 @@ function parseSingleUnifiedDiff(diffText: string): ParsedFilePatch[] {
           i++;
           while (i < lines.length) {
             const hl = lines[i]!;
-            if (hl.startsWith("@@ ") || hl.startsWith("diff --git ") || hl.startsWith("--- ") || hl.startsWith("From ")) {
+            if (
+              hl.startsWith("@@ ") ||
+              hl.startsWith("diff --git ") ||
+              hl.startsWith("--- ") ||
+              hl.startsWith("From ")
+            ) {
               break;
             }
             if (hl === "\\ No newline at end of file") {
@@ -632,10 +656,7 @@ function concatBytes(chunks: Uint8Array[]): Uint8Array {
   return out;
 }
 
-function readPktLines(
-  body: Uint8Array,
-  stopAtFlush: boolean,
-): { lines: Uint8Array[]; offset: number } {
+function readPktLines(body: Uint8Array, stopAtFlush: boolean): { lines: Uint8Array[]; offset: number } {
   const lines: Uint8Array[] = [];
   let offset = 0;
   while (offset + 4 <= body.byteLength) {
@@ -789,7 +810,7 @@ export function parseGitBundle(bytes: Uint8Array): ParsedGitBundle {
     packBytes[0] !== 0x50 || // P
     packBytes[1] !== 0x41 || // A
     packBytes[2] !== 0x43 || // C
-    packBytes[3] !== 0x4b    // K
+    packBytes[3] !== 0x4b // K
   ) {
     throw new FailClosed(400, "invalid_args", "invalid git bundle: missing PACK magic after header");
   }
@@ -800,10 +821,7 @@ export function parseGitBundle(bytes: Uint8Array): ParsedGitBundle {
 /**
  * Build a Smart HTTP `git-receive-pack` request body from ref updates and pack bytes.
  */
-export function buildReceivePackRequest(
-  updates: ReceivePackCommand[],
-  packBytes: Uint8Array,
-): Uint8Array {
+export function buildReceivePackRequest(updates: ReceivePackCommand[], packBytes: Uint8Array): Uint8Array {
   if (updates.length === 0) {
     throw new FailClosed(400, "invalid_args", "at least one ref update is required");
   }

@@ -11,7 +11,12 @@ class OperatorArgumentTests(unittest.TestCase):
     def reject(self, script, args, expected):
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(
-                [sys.executable, "-I", str(Path(__file__).resolve().with_name(script)), *args],
+                [
+                    sys.executable,
+                    "-I",
+                    str(Path(__file__).resolve().with_name(script)),
+                    *args,
+                ],
                 cwd=directory,
                 env={},
                 text=True,

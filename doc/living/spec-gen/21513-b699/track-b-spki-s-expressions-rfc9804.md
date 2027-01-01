@@ -29,11 +29,11 @@ An SPKI S-expression is recursively either a finite **octet-string** (including 
 
 ## 3. Three S-Expression Representation Types
 
-| Representation              | Support Level | Encoding Rule                                                                                                                       |
-| --------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Canonical (`c-sexp`)        | MUST support  | Every octet-string in verbatim mode; lists have zero whitespace between elements or parentheses; unique form for digital signatures |
+| Representation              | Support Level | Encoding Rule                                                                                                                                      |
+| --------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Canonical (`c-sexp`)        | MUST support  | Every octet-string in verbatim mode; lists have zero whitespace between elements or parentheses; unique form for digital signatures                |
 | Basic Transport (`b-sexp`)  | MUST support  | Either `c-sexp` directly or `{<base64(c-sexp)>}` enclosed in curly braces (distinct from `\|...\|` for octet-strings); internal whitespace ignored |
-| Advanced Transport (`sexp`) | OPTIONAL      | Full syntax allowing tokens, quoted strings, hex, base-64, optional lengths, and whitespace                                         |
+| Advanced Transport (`sexp`) | OPTIONAL      | Full syntax allowing tokens, quoted strings, hex, base-64, optional lengths, and whitespace                                                        |
 
 ## 4. Core ABNF (RFC 5234)
 

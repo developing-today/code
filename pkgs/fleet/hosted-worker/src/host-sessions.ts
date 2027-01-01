@@ -91,11 +91,7 @@ export function evaluateWatchAgainstTelemetry(
   }
 
   const watched = telemetry.watched_processes ?? [];
-  const allProcs = [
-    ...(telemetry.top_cpu ?? []),
-    ...(telemetry.top_memory ?? []),
-    ...(telemetry.top_disk ?? []),
-  ];
+  const allProcs = [...(telemetry.top_cpu ?? []), ...(telemetry.top_memory ?? []), ...(telemetry.top_disk ?? [])];
 
   const matchByPid = (pid: number): { alive: boolean; pname: string | null } => {
     const w = watched.find((item) => item.pid === pid);
@@ -346,8 +342,7 @@ export async function resolveHostSession(
         status: 409,
         error: "session_watch_invalidated",
         message: `Session '${sid}' watch check failed on host '${host!.host_id}': ${watch.detail}`,
-        remediation:
-          "Pass allow_invalidated_watch: true to execute anyway, or omit session_id to open a new session.",
+        remediation: "Pass allow_invalidated_watch: true to execute anyway, or omit session_id to open a new session.",
         details: {
           session_id: sid,
           host_id: host!.host_id,
@@ -474,9 +469,6 @@ export async function resolveHostSession(
   };
 }
 
-export async function recordHostSessionEvent(
-  store: HostsStore,
-  event: HostSessionEvent,
-): Promise<HostSessionEvent> {
+export async function recordHostSessionEvent(store: HostsStore, event: HostSessionEvent): Promise<HostSessionEvent> {
   return store.appendSessionEvent(event);
 }

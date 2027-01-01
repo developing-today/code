@@ -33,7 +33,7 @@
 
 ## Schedule Registry Cross-Reference
 
-Recurring schedule ownership and drift governance are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (verified at `0da9bae627c5`; Surface 4 currently lists 95 of 96 scheduled workflows in `.github/workflows/`):
+Recurring schedule ownership and drift governance are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (verified at `7946d6b14b9b`; Surface 4 lists all 98 of 98 scheduled workflows across 193 `.github/workflows/*.yml` files):
 
 - [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`): scheduled at `17 8 * * *` (UTC) with `workflow_dispatch`.
 - [`id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`): scheduled at `41 8 * * *` (UTC) with `workflow_dispatch`.

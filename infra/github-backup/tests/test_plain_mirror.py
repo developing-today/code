@@ -601,7 +601,9 @@ class PlainMirrorTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(RuntimeError, "failed for 1 ref"):
                     plain_mirror.sync_mirror(source, remote)
-                self.assertEqual(git("--git-dir", remote, "rev-parse", ref), partitions[1])
+                self.assertEqual(
+                    git("--git-dir", remote, "rev-parse", ref), partitions[1]
+                )
                 result = plain_mirror.sync_mirror(source, remote)
             self.assertEqual(result["status"], "verified")
             self.assertEqual(sent, [partitions[i] for i in (1, 3, 3, 4)])
@@ -635,8 +637,12 @@ class PlainMirrorTests(unittest.TestCase):
                 mock.patch.object(plain_mirror, "_git", return_value="\n".join(log)),
                 mock.patch.object(plain_mirror, "_push_once") as push,
             ):
-                self.assertFalse(plain_mirror._resume_salvage("/none", "dst", expected, ref))
-                self.assertFalse(plain_mirror._resume_salvage("/none", "dst", expected, main))
+                self.assertFalse(
+                    plain_mirror._resume_salvage("/none", "dst", expected, ref)
+                )
+                self.assertFalse(
+                    plain_mirror._resume_salvage("/none", "dst", expected, main)
+                )
                 push.assert_not_called()
 
 

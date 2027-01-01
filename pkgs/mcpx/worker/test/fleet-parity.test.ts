@@ -17,14 +17,16 @@ import { ALL_CANONICAL_SCOPES, UPSTREAM_REGISTRY } from "../src/upstream-registr
 // so mcpx/worker's tsc project never pulls fleet/hosted-worker or pm-service into
 // its compilation graph.
 function parseHostedFleetTools(): Array<{ name: string; scope: string; requiresRepo: boolean }> {
-  const src = readFileSync(fileURLToPath(new URL("../../../fleet/hosted-worker/src/mcp-tools.ts", import.meta.url).href), "utf8");
+  const src = readFileSync(
+    fileURLToPath(new URL("../../../fleet/hosted-worker/src/mcp-tools.ts", import.meta.url).href),
+    "utf8",
+  );
   const start = src.indexOf("export const FLEET_TOOLS: readonly FleetToolDef[] = [");
   if (start < 0) throw new Error("FLEET_TOOLS export not found in fleet-hosted mcp-tools.ts");
   const end = src.indexOf("\n];", start);
   const block = src.slice(start, end);
   const tools: Array<{ name: string; scope: string; requiresRepo: boolean }> = [];
-  const entryRe =
-    /name:\s*"(fleet\.[^"]+)"[\s\S]*?scope:\s*"([^"]+)"[\s\S]*?requiresRepo:\s*(true|false)/g;
+  const entryRe = /name:\s*"(fleet\.[^"]+)"[\s\S]*?scope:\s*"([^"]+)"[\s\S]*?requiresRepo:\s*(true|false)/g;
   for (const m of block.matchAll(entryRe)) {
     tools.push({ name: m[1], scope: m[2], requiresRepo: m[3] === "true" });
   }
@@ -32,7 +34,10 @@ function parseHostedFleetTools(): Array<{ name: string; scope: string; requiresR
 }
 
 function parsePmReadApiRouteNames(): string[] {
-  const src = readFileSync(fileURLToPath(new URL("../../../../pm-stack/pm-service/src/pm-mcp-rpc.ts", import.meta.url).href), "utf8");
+  const src = readFileSync(
+    fileURLToPath(new URL("../../../../pm-stack/pm-service/src/pm-mcp-rpc.ts", import.meta.url).href),
+    "utf8",
+  );
   const start = src.indexOf("export const PM_READ_API_ROUTES");
   if (start < 0) throw new Error("PM_READ_API_ROUTES not found in pm-mcp-rpc.ts");
   const end = src.indexOf("\n};", start);

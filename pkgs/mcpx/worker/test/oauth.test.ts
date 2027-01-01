@@ -212,7 +212,10 @@ describe("OAuth discovery", () => {
       expect(body.authorization_servers).toEqual([`https://${host}`]);
     }
     // Unknown hosts never mint a new audience.
-    const stray = await worker.fetch(new Request("https://mcpx.example.workers.dev/.well-known/oauth-protected-resource"), env);
+    const stray = await worker.fetch(
+      new Request("https://mcpx.example.workers.dev/.well-known/oauth-protected-resource"),
+      env,
+    );
     const strayBody = (await stray.json()) as Record<string, unknown>;
     expect(strayBody.resource).toBe("https://mcpx.security.cab/mcp");
     expect(strayBody.authorization_servers).toEqual(["https://mcpx.security.cab"]);
@@ -238,7 +241,10 @@ describe("OAuth discovery", () => {
 
   it("points WWW-Authenticate at the entered host's PRM document (oracle: RFC 9728 §5.1)", async () => {
     stubFetch();
-    const res = await worker.fetch(new Request("https://mcp.developing.today/mcp", { method: "POST", body: "{}" }), env);
+    const res = await worker.fetch(
+      new Request("https://mcp.developing.today/mcp", { method: "POST", body: "{}" }),
+      env,
+    );
     expect(res.status).toBe(401);
     expect(res.headers.get("www-authenticate")).toContain(
       'resource_metadata="https://mcp.developing.today/.well-known/oauth-protected-resource"',

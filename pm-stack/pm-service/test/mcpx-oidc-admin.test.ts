@@ -81,7 +81,10 @@ test("handleMcpxOidcAdmin enforces strict CSRF origin, header, sec-fetch-site, a
     ["missing origin", { "x-pm-mcpx-admin": "1", "content-type": "application/json" }],
     ["wrong origin", { origin: "https://evil.example", "x-pm-mcpx-admin": "1", "content-type": "application/json" }],
     ["missing x-pm-mcpx-admin", { origin: ORIGIN, "content-type": "application/json" }],
-    ["cross-site sec-fetch-site", { origin: ORIGIN, "x-pm-mcpx-admin": "1", "sec-fetch-site": "cross-site", "content-type": "application/json" }],
+    [
+      "cross-site sec-fetch-site",
+      { origin: ORIGIN, "x-pm-mcpx-admin": "1", "sec-fetch-site": "cross-site", "content-type": "application/json" },
+    ],
     ["missing content-type", { origin: ORIGIN, "x-pm-mcpx-admin": "1" }],
     ["wrong content-type", { origin: ORIGIN, "x-pm-mcpx-admin": "1", "content-type": "text/plain" }],
   ];
@@ -246,9 +249,27 @@ test("handleMcpxOidcAdmin proxies valid GET, PUT, and DELETE requests", async ()
   expect(await delRes.json()).toEqual({ ok: true, method: "DELETE" });
 
   expect(calls).toEqual([
-    { url: "https://fleet.example.test/v1/oidc/grants", method: "GET", auth: "Bearer door-token-fixture", body: undefined, redirect: "manual" },
-    { url: "https://fleet.example.test/v1/oidc/grants", method: "PUT", auth: "Bearer door-token-fixture", body: payload, redirect: "manual" },
-    { url: "https://fleet.example.test/v1/oidc/grants?id=ci-read", method: "DELETE", auth: "Bearer door-token-fixture", body: undefined, redirect: "manual" },
+    {
+      url: "https://fleet.example.test/v1/oidc/grants",
+      method: "GET",
+      auth: "Bearer door-token-fixture",
+      body: undefined,
+      redirect: "manual",
+    },
+    {
+      url: "https://fleet.example.test/v1/oidc/grants",
+      method: "PUT",
+      auth: "Bearer door-token-fixture",
+      body: payload,
+      redirect: "manual",
+    },
+    {
+      url: "https://fleet.example.test/v1/oidc/grants?id=ci-read",
+      method: "DELETE",
+      auth: "Bearer door-token-fixture",
+      body: undefined,
+      redirect: "manual",
+    },
   ]);
 });
 

@@ -29,35 +29,63 @@ test("only the signed PM owner reaches the catalog, without browser credentials 
   clearJwksCache();
   const auth = await signer("mail-test-key");
   const issuer = {
-    name: owner.via, source: "access", issuer: "https://access.example.test",
-    audience: "pm-test", jwksUri: "https://access.example.test/keys",
+    name: owner.via,
+    source: "access",
+    issuer: "https://access.example.test",
+    audience: "pm-test",
+    jwksUri: "https://access.example.test/keys",
   };
   const cfg = {
-    owners: [owner.email], certNames: ["agent"], issuers: [issuer], androidFingerprints: [],
-    repo: "example/test", queue: "test", androidPackage: "test",
+    owners: [owner.email],
+    certNames: ["agent"],
+    issuers: [issuer],
+    androidFingerprints: [],
+    repo: "example/test",
+    queue: "test",
+    androidPackage: "test",
   };
   const seen: Request[] = [];
   const edge = new Edge({
-    kv: { async get(k) { return k === "cfg" ? cfg : undefined; }, async put() {}, async delete() {} },
+    kv: {
+      async get(k) {
+        return k === "cfg" ? cfg : undefined;
+      },
+      async put() {},
+      async delete() {},
+    },
     fetchImpl: (async (url: string) => {
       if (url !== issuer.jwksUri) throw Error("unexpected destination");
       return Response.json({ keys: [auth.jwk] });
     }) as unknown as typeof fetch,
     mailNotices: {
       token,
-      service: { async fetch(request) {
-        seen.push(request);
-        return Response.json(page, { headers: { "set-cookie": "private=yes", "x-extra": "hidden" } });
-      } },
+      service: {
+        async fetch(request) {
+          seen.push(request);
+          return Response.json(page, { headers: { "set-cookie": "private=yes", "x-extra": "hidden" } });
+        },
+      },
     },
   });
-  const claims = { iss: issuer.issuer, aud: issuer.audience, exp: Date.now() / 1000 + 120, email: owner.email, sub: owner.sub };
+  const claims = {
+    iss: issuer.issuer,
+    aud: issuer.audience,
+    exp: Date.now() / 1000 + 120,
+    email: owner.email,
+    sub: owner.sub,
+  };
   async function send(overrides: Record<string, unknown>) {
-    const request = post({ op: "list" }, {
-      "cf-access-jwt-assertion": await auth.sign({ ...claims, ...overrides }),
-      cookie: "unrelated=value", authorization: "Bearer ignored",
-      "x-mail-issuer": "forged", "x-mail-subject": "forged", "x-pm-review-token": "forged",
-    });
+    const request = post(
+      { op: "list" },
+      {
+        "cf-access-jwt-assertion": await auth.sign({ ...claims, ...overrides }),
+        cookie: "unrelated=value",
+        authorization: "Bearer ignored",
+        "x-mail-issuer": "forged",
+        "x-mail-subject": "forged",
+        "x-pm-review-token": "forged",
+      },
+    );
     return privateMailRoute(request, host, () => edge.fetch(request));
   }
   const response = await send({});
@@ -77,22 +105,34 @@ test("only the signed PM owner reaches the catalog, without browser credentials 
     expect(sent.headers.has(key)).toBe(false);
   expect(await sent.json()).toEqual({ op: "list" });
   for (const change of [
-    { email: "outsider@example.test" }, { email_verified: false }, { sub: null }, { sub: "invalid subject" },
-    { email: null, common_name: "agent" }, { exp: 1 },
-  ]) await denied(await send(change));
+    { email: "outsider@example.test" },
+    { email_verified: false },
+    { sub: null },
+    { sub: "invalid subject" },
+    { email: null, common_name: "agent" },
+    { exp: 1 },
+  ])
+    await denied(await send(change));
   await denied(await edge.fetch(post({ op: "list" })));
   expect(seen.length).toBe(1);
 });
 
 test("the private routes refuse bad requests and service failures without falling through", async () => {
   let attempts = 0;
-  const fail = async (): Promise<Response> => { attempts++; throw Error("private downstream error"); };
+  const fail = async (): Promise<Response> => {
+    attempts++;
+    throw Error("private downstream error");
+  };
   for (const request of [
-    new Request(origin + mailPath), post({}, { origin: "https://other.test" }),
-    post({}, {}, origin + mailPath + "?q=1"), post({}, {}, "https://other.test" + mailPath),
-    post({}, { "content-type": "text/plain" }), post({}, { "content-encoding": "gzip" }),
+    new Request(origin + mailPath),
+    post({}, { origin: "https://other.test" }),
+    post({}, {}, origin + mailPath + "?q=1"),
+    post({}, {}, "https://other.test" + mailPath),
+    post({}, { "content-type": "text/plain" }),
+    post({}, { "content-encoding": "gzip" }),
     post({}, {}, origin + "/private/mail-panel.js"),
-  ]) await denied(await privateMailRoute(request, host, fail));
+  ])
+    await denied(await privateMailRoute(request, host, fail));
   expect(attempts).toBe(0);
   await denied(await privateMailRoute(post({ op: "list" }), host, fail));
   expect(attempts).toBe(1);
@@ -106,14 +146,26 @@ test("the private routes refuse bad requests and service failures without fallin
 test("the relay accepts only bounded notification commands and metadata responses", async () => {
   const commands: unknown[] = [];
   let result = Response.json(page);
-  const service = { async fetch(request: Request) { commands.push(await request.json()); return result; } };
+  const service = {
+    async fetch(request: Request) {
+      commands.push(await request.json());
+      return result;
+    },
+  };
   const call = (body: unknown) => mailNotifications(post(body), { token, service }, async () => owner);
   for (const body of [
-    { op: "list", extra: true }, { op: "list", before: id }, { op: "list", viewer: "x".repeat(1025) },
-    { op: "mail-file", id }, { op: "mark", viewer, id, read: 1 }, { op: "mark", id, read: true },
-  ]) await denied(await call(body));
+    { op: "list", extra: true },
+    { op: "list", before: id },
+    { op: "list", viewer: "x".repeat(1025) },
+    { op: "mail-file", id },
+    { op: "mark", viewer, id, read: 1 },
+    { op: "mark", id, read: true },
+  ])
+    await denied(await call(body));
   await denied(await mailNotifications(post({ op: "list" }), undefined, async () => owner));
-  await denied(await mailNotifications(post({ op: "list" }), { token, service }, async () => ({ ...owner, via: "loopback" })));
+  await denied(
+    await mailNotifications(post({ op: "list" }), { token, service }, async () => ({ ...owner, via: "loopback" })),
+  );
   expect(commands).toEqual([]);
   const more = { op: "list", viewer, before: id };
   const mark = { op: "mark", viewer, id, read: true };
@@ -122,8 +174,11 @@ test("the relay accepts only bounded notification commands and metadata response
   expect(await (await call(mark)).json()).toEqual({ id, read: true });
   expect(commands).toEqual([more, mark]);
   for (result of [
-    Response.redirect("https://other.test"), Response.json({ error: "private" }, { status: 403 }),
-    new Response("not json"), Response.json({ ...page, email: owner.email }),
+    Response.redirect("https://other.test"),
+    Response.json({ error: "private" }, { status: 403 }),
+    new Response("not json"),
+    Response.json({ ...page, email: owner.email }),
     Response.json({ ...page, items: [{ ...page.items[0], evidence: "private" }] }),
-  ]) await denied(await call({ op: "list" }));
+  ])
+    await denied(await call({ op: "list" }));
 });

@@ -32,14 +32,14 @@ Unlike SDL3's own `SDL_GPU` abstraction (which targets D3D12 on Windows), LÖVE 
 
 ## Architecture, Dependencies & Graphics Backends
 
-| Layer | LÖVE `11.x` Baseline | LÖVE `12.0` (`main` 2026) | Engineering Impact |
-| :--- | :--- | :--- | :--- |
-| **Platform / Input** | SDL2 | **SDL3** | Modern Wayland/HiDPI, unified gamepad/haptics, improved event dispatch |
-| **Graphics APIs** | OpenGL 2.1 / ES 2.0 | **OpenGL 3.3+ / OpenGL ES 3.0+ / Vulkan / Metal** | Drops legacy fixed-function paths; enables modern instancing, compute/storage buffers, and native Metal/Vulkan |
-| **Audio** | OpenAL Soft | **OpenAL** (+ ModPlug, Vorbisfile, Theora) | Retains low-latency 3D/buffer mixing independent of SDL3 audio |
-| **Scripting Runtime** | LuaJIT / Lua 5.1 | **Lua / LuaJIT / LLVM-lua** | Preserves sub-millisecond JIT loops; FFI remains available on LuaJIT targets |
-| **Text / Shaping** | FreeType | **FreeType + HarfBuzz** | Native complex-script text shaping without third-party Lua shims |
-| **Build System** | Autotools / CMake | **Out-of-tree CMake** (`cmake -B build -S .`) + Windows `megasource` | In-tree builds explicitly disallowed; cleaner reproducible Nix/CI integration |
+| Layer                 | LÖVE `11.x` Baseline | LÖVE `12.0` (`main` 2026)                                            | Engineering Impact                                                                                             |
+| :-------------------- | :------------------- | :------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------- |
+| **Platform / Input**  | SDL2                 | **SDL3**                                                             | Modern Wayland/HiDPI, unified gamepad/haptics, improved event dispatch                                         |
+| **Graphics APIs**     | OpenGL 2.1 / ES 2.0  | **OpenGL 3.3+ / OpenGL ES 3.0+ / Vulkan / Metal**                    | Drops legacy fixed-function paths; enables modern instancing, compute/storage buffers, and native Metal/Vulkan |
+| **Audio**             | OpenAL Soft          | **OpenAL** (+ ModPlug, Vorbisfile, Theora)                           | Retains low-latency 3D/buffer mixing independent of SDL3 audio                                                 |
+| **Scripting Runtime** | LuaJIT / Lua 5.1     | **Lua / LuaJIT / LLVM-lua**                                          | Preserves sub-millisecond JIT loops; FFI remains available on LuaJIT targets                                   |
+| **Text / Shaping**    | FreeType             | **FreeType + HarfBuzz**                                              | Native complex-script text shaping without third-party Lua shims                                               |
+| **Build System**      | Autotools / CMake    | **Out-of-tree CMake** (`cmake -B build -S .`) + Windows `megasource` | In-tree builds explicitly disallowed; cleaner reproducible Nix/CI integration                                  |
 
 ### Graphics Backend Selection & Surface Recovery
 

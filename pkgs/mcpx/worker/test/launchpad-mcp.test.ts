@@ -9,12 +9,7 @@ import {
   searchLaunchpadCatalog,
   type LaunchpadEnv,
 } from "../src/launchpad-mcp";
-import {
-  ID_SCOPES,
-  ID_TOOL_DEFINITIONS,
-  ID_TOOL_REQUIRED_SCOPES,
-  handleIdToolCall,
-} from "../src/id-mcp";
+import { ID_SCOPES, ID_TOOL_DEFINITIONS, ID_TOOL_REQUIRED_SCOPES, handleIdToolCall } from "../src/id-mcp";
 import { verifyEd25519Signature } from "../src/id-key-vault";
 import { MemoryKV } from "./memory-kv";
 
@@ -215,19 +210,17 @@ describe("M3 full Launchpad API & id.whoami adapters", () => {
       LAUNCHPAD_ORIGIN: origin,
     };
 
-    const idRes = await handleIdToolCall(
-      "id.whoami",
-      {},
-      env,
-      { clientId: "shared-agent", ownerVerified: true, grantedScopes: new Set([ID_SCOPES.READ]) },
-    );
+    const idRes = await handleIdToolCall("id.whoami", {}, env, {
+      clientId: "shared-agent",
+      ownerVerified: true,
+      grantedScopes: new Set([ID_SCOPES.READ]),
+    });
     expect(idRes.ok).toBe(true);
-    const lpRes = await handleLaunchpadToolCall(
-      "launchpad.auth.status",
-      {},
-      env,
-      { clientId: "shared-agent", ownerVerified: true, grantedScopes: new Set([LAUNCHPAD_SCOPES.READ]) },
-    );
+    const lpRes = await handleLaunchpadToolCall("launchpad.auth.status", {}, env, {
+      clientId: "shared-agent",
+      ownerVerified: true,
+      grantedScopes: new Set([LAUNCHPAD_SCOPES.READ]),
+    });
     expect(lpRes.ok).toBe(true);
     expect(lpRes).toEqual(idRes);
     const serialized = JSON.stringify(idRes);
@@ -281,10 +274,16 @@ describe("M3 full Launchpad API & id.whoami adapters", () => {
     };
 
     expect((await handleLaunchpadToolCall("launchpad.profile.get", {}, env, readCtx, fetchFn)).ok).toBe(true);
-    expect((await handleLaunchpadToolCall("launchpad.graph.get", { reference: "ref-1" }, env, readCtx, fetchFn)).ok).toBe(true);
+    expect(
+      (await handleLaunchpadToolCall("launchpad.graph.get", { reference: "ref-1" }, env, readCtx, fetchFn)).ok,
+    ).toBe(true);
     expect((await handleLaunchpadToolCall("launchpad.store.api.get", {}, env, readCtx, fetchFn)).ok).toBe(true);
-    expect((await handleLaunchpadToolCall("launchpad.semantic.search", { query: "rogue" }, env, readCtx, fetchFn)).ok).toBe(true);
-    expect((await handleLaunchpadToolCall("launchpad.atlas.search", { query: "rogue" }, env, readCtx, fetchFn)).ok).toBe(true);
+    expect(
+      (await handleLaunchpadToolCall("launchpad.semantic.search", { query: "rogue" }, env, readCtx, fetchFn)).ok,
+    ).toBe(true);
+    expect(
+      (await handleLaunchpadToolCall("launchpad.atlas.search", { query: "rogue" }, env, readCtx, fetchFn)).ok,
+    ).toBe(true);
     expect((await handleLaunchpadToolCall("launchpad.community.circles", {}, env, readCtx, fetchFn)).ok).toBe(true);
     expect((await handleLaunchpadToolCall("launchpad.haven.api", {}, env, readCtx, fetchFn)).ok).toBe(true);
     expect((await handleLaunchpadToolCall("launchpad.realms.api", {}, env, readCtx, fetchFn)).ok).toBe(true);
@@ -296,7 +295,8 @@ describe("M3 full Launchpad API & id.whoami adapters", () => {
       await handleLaunchpadToolCall("launchpad.haven.api", { method: "POST", body: { a: 1 } }, env, readCtx, fetchFn),
     ).toMatchObject({ ok: false, status: 403, error: "forbidden_capability" });
     expect(
-      (await handleLaunchpadToolCall("launchpad.haven.api", { method: "POST", body: { a: 1 } }, env, writeCtx, fetchFn)).ok,
+      (await handleLaunchpadToolCall("launchpad.haven.api", { method: "POST", body: { a: 1 } }, env, writeCtx, fetchFn))
+        .ok,
     ).toBe(true);
     expect(
       (await handleLaunchpadToolCall("launchpad.graph.post", { body: { op: "put" } }, env, writeCtx, fetchFn)).ok,

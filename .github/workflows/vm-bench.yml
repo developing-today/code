@@ -47,13 +47,30 @@ jobs:
       - name: Run regression checker unit tests
         run: python3 -m unittest pkgs/id/benchmarks/vm/test_vm_bench.py
 
-      - name: Check CHIP-8 catalog, profile isolation, and license notices
+      - name: Check cartridge declarations, adapters, profile isolation and notices
         run: |
-          node --test \
+          set -euo pipefail
+          test -x pkgs/id/apps/chip8/stdio/chip8-stdio
+          report="$RUNNER_TEMP/cartridge-contract.tap"
+          node --test --test-reporter=tap \
             pkgs/id-explorer/platforms/test/system-registry.test.mjs \
+            pkgs/id-explorer/platforms/test/wasm4-adapter.test.mjs \
+            pkgs/id-explorer/platforms/test/adapter-write-memory.test.mjs \
+            pkgs/id-explorer/platforms/test/cartridge-manifest.test.mjs \
+            pkgs/id-explorer/platforms/test/first-load-notice.test.mjs \
+            pkgs/id-explorer/platforms/test/notices-panel.test.mjs \
+            pkgs/id-explorer/platforms/test/chip8-console.test.mjs \
             pkgs/id-explorer/platforms/e2e/tier1/04-chip8-ecosystem.test.mjs \
+            pkgs/id-explorer/platforms/e2e/tier1/06-retro-homebrew.test.mjs \
+            pkgs/id-explorer/platforms/e2e/tier2/06-retro-homebrew-bounds.test.mjs \
             pkgs/id-explorer/platforms/e2e/tier3/03-chip8-full-ecosystem.test.mjs \
-            pkgs/id-explorer/platforms/e2e/tier5/b-03-legacy-manifest-routes-taxonomy-negatives.test.mjs
+            pkgs/id-explorer/platforms/e2e/tier3/04-registry-declarations-notices-cabinets.test.mjs \
+            pkgs/id-explorer/platforms/e2e/tier5/b-03-legacy-manifest-routes-taxonomy-negatives.test.mjs \
+            | tee "$report"
+          # The local bridge tests can skip if the binary is absent. CI must exercise them.
+          grep -Ex '# tests [1-9][0-9]*' "$report"
+          grep -Fx '# skipped 0' "$report"
+          grep -Fx '# todo 0' "$report"
 
       - name: Run deterministic VM benchmarks
         run: node pkgs/id/benchmarks/vm/run_vm_bench.mjs --workload all --reps 3 --frames 120 --tier browser-wasm --isolation isolated --locality local --resources-out /tmp/vm-node-resources.json --out /tmp/vm-bench-results.json

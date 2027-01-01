@@ -156,7 +156,8 @@ jobs:
           # workers, then run every other Node test even if a budget failed.
           payment=test/payment-fuzz.test.mjs
           remaining=()
-          for file in test/*.test.mjs super/*.test.mjs ../id/peer-explorer/view.test.ts; do
+          for file in test/*.test.mjs super/*.test.mjs ../id/peer-explorer/view.test.ts \
+            platforms/diagnostics-panel.test.mjs platforms/e2e/live/test_live_deployment_e2e_cli.test.mjs; do
             if [[ $file != "$payment" ]]; then remaining+=("$file"); fi
           done
           status=0
@@ -372,6 +373,9 @@ jobs:
             node test/pages-browser.mjs
             node --experimental-transform-types test/tool-restore-browser.mjs
             bash test/staged-release.sh
+            node test/live-launchpad-staged.mjs
+            node test/public-browser.mjs
+            node test/realms-browser.mjs
             for file in party.mjs party-engine.mjs party.css journeys.mjs journeys.css \
               vale-game.mjs vale-land.mjs vale-rules.mjs vale-peers.mjs vale-walk.mjs vale-art.mjs vale.css \
               vale-look.mjs vale-look.css vale-bonds.mjs vale-plots.mjs vale-social.mjs vale-circuit.mjs; do
@@ -424,7 +428,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
-      released: ${{ steps.launchpad.outcome == 'success' }}
+      released: ${{ steps.launchpad.outcome == 'success' && steps.live.outcome == 'success' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -785,6 +789,28 @@ jobs:
             }
           '
           python3 catalog.py --provenance-json --dt-repo-url "$DT_REPO_URL" > /tmp/catalog-provenance.json
+
+      - name: Verify all 25 deployed cabinets and read-only public timings
+        id: live
+        if: steps.launchpad.outcome == 'success'
+        working-directory: pkgs/id-explorer
+        run: |
+          set -euo pipefail
+          # Keep deployment credentials out of the browser and its profile.
+          home="$(mktemp -d)"
+          trap 'rm -rf "$home"' EXIT
+          env -i PATH="$PATH" HOME="$home" CHROME_BIN="$(command -v google-chrome)" \
+            node platforms/e2e/live/live_deployment_e2e.mjs \
+            --expected-sha "$GITHUB_SHA" --json "$RUNNER_TEMP/launchpad-live.json"
+
+      - name: Preserve the live browser report even on failed assertions
+        if: ${{ !cancelled() && steps.launchpad.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launchpad-live-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/launchpad-live.json
+          if-no-files-found: error
+          retention-days: 14
 
   deploy:
     name: "deploy: release the id-explorer Worker"

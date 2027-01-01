@@ -6,14 +6,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createSeededRng, getRepoRoot, oracleName } from "../helpers/env.mjs";
 import {
-  ALL_20_SYSTEMS,
+  ALL_SYSTEM_IDS,
   CHIP8_FAMILY_SYSTEMS,
   loadSystemAdapter,
   loadSystemFixtures,
 } from "../helpers/systems.mjs";
 
 const root = getRepoRoot();
-const NON_CHIP8 = ALL_20_SYSTEMS.filter((id) => !CHIP8_FAMILY_SYSTEMS.includes(id));
+const NON_CHIP8 = ALL_SYSTEM_IDS.filter((id) => !CHIP8_FAMILY_SYSTEMS.includes(id));
 
 function isResult(r) {
   return r !== null && typeof r === "object" && typeof r.ok === "boolean";
@@ -46,7 +46,7 @@ function mutatedCorpus(pos, rng) {
   return cases;
 }
 
-for (const systemId of ALL_20_SYSTEMS) {
+for (const systemId of ALL_SYSTEM_IDS) {
   test(
     oracleName(
       "ORA-ADAPT-CONTRACT3",

@@ -76,12 +76,7 @@ export const MCPX_CANONICAL_SCOPES = [
 
 export type McpxCanonicalScope = (typeof MCPX_CANONICAL_SCOPES)[number];
 
-const PM_NON_MCPX_SCOPES = [
-  "pm:write",
-  "pm:mcpx:admin",
-  "pm:agent-credentials:admin",
-  "pm:oidc:admin",
-] as const;
+const PM_NON_MCPX_SCOPES = ["pm:write", "pm:mcpx:admin", "pm:agent-credentials:admin", "pm:oidc:admin"] as const;
 
 export const PM_CANONICAL_SCOPES = ["pm:read", ...PM_NON_MCPX_SCOPES] as const;
 
@@ -246,9 +241,7 @@ export function mapIdCredentialScopeToCanonical(scope: IdCredentialScope): reado
   }
 }
 
-export type WildcardValidationResult =
-  | { valid: true }
-  | { valid: false; invalidScope: string; reason: string };
+export type WildcardValidationResult = { valid: true } | { valid: false; invalidScope: string; reason: string };
 
 /**
  * Enforce the monotonic no-wildcard invariant required at ID capability/grant
@@ -406,14 +399,7 @@ export function sanitizeAndInjectOidcClaims(
   };
 }
 
-export type OidcDefaultableArg =
-  | "repo"
-  | "ref"
-  | "workflow"
-  | "actor"
-  | "sha"
-  | "run_id"
-  | "run_attempt";
+export type OidcDefaultableArg = "repo" | "ref" | "workflow" | "actor" | "sha" | "run_id" | "run_attempt";
 
 function readNonEmptyClaimString(claims: OidcClaims, key: string): string | undefined {
   const v = claims[key];
@@ -453,8 +439,7 @@ export function applyOidcArgDefaults(
         break;
       case "ref":
         fallback =
-          readNonEmptyClaimString(verifiedClaims, "head_ref") ??
-          readNonEmptyClaimString(verifiedClaims, "ref");
+          readNonEmptyClaimString(verifiedClaims, "head_ref") ?? readNonEmptyClaimString(verifiedClaims, "ref");
         break;
       case "workflow":
         fallback =
@@ -842,11 +827,7 @@ export function deriveScopesFromToolPatterns(patterns: readonly string[]): strin
       scopes.add("fleet:queue:admin");
     } else if (t.startsWith("fleet.queue.") || t === "fleet.sessions.open" || t === "fleet.sessions.close") {
       scopes.add("fleet:queue");
-    } else if (
-      t.startsWith("fleet.test.") ||
-      t.startsWith("fleet.workflow.") ||
-      t.startsWith("fleet.actions.")
-    ) {
+    } else if (t.startsWith("fleet.test.") || t.startsWith("fleet.workflow.") || t.startsWith("fleet.actions.")) {
       scopes.add("fleet:test");
     } else if (
       t === "fleet.secrets.list" ||
@@ -887,17 +868,9 @@ export function deriveScopesFromToolPatterns(patterns: readonly string[]): strin
       scopes.add("hosts:exec");
       scopes.add("hosts:admin");
     } else if (t.startsWith("host.")) {
-      if (
-        t === "host.exec" ||
-        t === "host.selftest" ||
-        t.startsWith("host.commander.")
-      ) {
+      if (t === "host.exec" || t === "host.selftest" || t.startsWith("host.commander.")) {
         scopes.add("hosts:exec");
-      } else if (
-        t === "host.delete" ||
-        t === "host.configure" ||
-        t.startsWith("host.transport.")
-      ) {
+      } else if (t === "host.delete" || t === "host.configure" || t.startsWith("host.transport.")) {
         scopes.add("hosts:admin");
       } else if (
         t === "host.create" ||
