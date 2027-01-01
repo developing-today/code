@@ -20,6 +20,14 @@ fn proptest_cfg(default_cases: u32) -> ProptestConfig {
     ProptestConfig::with_cases(cases)
 }
 
+fn host_config() -> HostConfig {
+    HostConfig {
+        store_epoch: 1,
+        retention: 16,
+        ring_cap: 8,
+    }
+}
+
 struct StaticPolicy {
     readable: bool,
     disclosure: DisclosureProfile,
@@ -57,6 +65,7 @@ proptest! {
         let row = Row {
             key: encoded.clone(),
             value: encoded,
+            support: Vec::new(),
         };
         let decoded = match decode_row_triple(&row) {
             Ok(t) => t,
@@ -68,6 +77,7 @@ proptest! {
         let empty_row = Row {
             key: Vec::new(),
             value: Vec::new(),
+            support: Vec::new(),
         };
         prop_assert!(matches!(decode_row_triple(&empty_row), Err(BridgeError::CorruptRow)));
     }
@@ -102,7 +112,7 @@ proptest! {
         });
 
         // DiscloseUnauthorized rejects unreadable graphs.
-        let mut deny_bridge = GraphLiveSubBridge::new(HostConfig::default());
+        let mut deny_bridge = GraphLiveSubBridge::new(host_config());
         let deny_policy = StaticPolicy {
             readable: false,
             disclosure: DisclosureProfile::DiscloseUnauthorized,
@@ -118,11 +128,11 @@ proptest! {
         );
         prop_assert!(matches!(unauth_res, Err(BridgeError::UnauthorizedGraph)));
 
-        // HideUnauthorized accepts unreadable graphs silently with an empty baseline.
-        let mut hide_bridge = GraphLiveSubBridge::new(HostConfig::default());
+        // LowDisclosure accepts unreadable graphs silently with an empty baseline.
+        let mut hide_bridge = GraphLiveSubBridge::new(host_config());
         let hide_policy = StaticPolicy {
             readable: false,
-            disclosure: DisclosureProfile::HideUnauthorized,
+            disclosure: DisclosureProfile::LowDisclosure,
         };
         let sub_id = match hide_bridge.subscribe_pattern(
             &index,
@@ -140,7 +150,10 @@ proptest! {
             Ok(ev) => ev,
             Err(err) => return Err(TestCaseError::fail(format!("poll failed: {err}"))),
         };
-        prop_assert!(matches!(ev, SubEvent::SnapshotPage { ref rows, complete: true, .. } if rows.is_empty()));
+        prop_assert!(
+            matches!(ev, SubEvent::SnapshotPage { ref rows, complete: true, .. } if rows.is_empty()),
+            "expected empty complete snapshot page"
+        );
 
         // Re-subscribing the same vis_key with a different pattern fails closed.
         let mismatch = hide_bridge.subscribe_pattern(
@@ -175,7 +188,7 @@ proptest! {
             Err(err) => return Err(TestCaseError::fail(format!("GraphIndex::open failed: {err}"))),
         };
 
-        let mut bridge = GraphLiveSubBridge::new(HostConfig::default());
+        let mut bridge = GraphLiveSubBridge::new(host_config());
         let policy = StaticPolicy {
             readable: true,
             disclosure: DisclosureProfile::DiscloseUnauthorized,
@@ -221,18 +234,18 @@ proptest! {
         prop_assert_ne!(bridge.head(&vis_key), head_before);
 
         // Ending and releasing the subscription succeeds cleanly.
-        prop_assert!(bridge.end(sub_id, EndReason::ClientClosed).is_ok());
+        prop_assert!(bridge.end(sub_id, EndReason::Cancelled).is_ok());
         prop_assert!(bridge.release(sub_id));
         prop_assert!(!bridge.release(sub_id));
     }
 
     #[test]
     fn prop_unknown_sub_id_operations_fail_closed(unknown_sub in 1u64..=100_000) {
-        let mut bridge = GraphLiveSubBridge::new(HostConfig::default());
+        let mut bridge = GraphLiveSubBridge::new(host_config());
         prop_assert!(matches!(bridge.poll(unknown_sub), Err(BridgeError::Sub(_))));
         prop_assert!(matches!(bridge.grant_credits(unknown_sub, 1), Err(BridgeError::Sub(_))));
         prop_assert!(matches!(bridge.resnapshot(unknown_sub), Err(BridgeError::Sub(_))));
-        prop_assert!(matches!(bridge.end(unknown_sub, EndReason::ClientClosed), Err(BridgeError::Sub(_))));
+        prop_assert!(matches!(bridge.end(unknown_sub, EndReason::Cancelled), Err(BridgeError::Sub(_))));
         prop_assert!(!bridge.release(unknown_sub));
     }
 }

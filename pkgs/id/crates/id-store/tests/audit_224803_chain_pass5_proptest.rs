@@ -2,9 +2,7 @@
 //!
 //! Producer-complete and statically audited (`compiled_by_producer: false`).
 
-use id_store::chain::{
-    ChainError, ChainExt, DOMAIN_TAG, MAX_AFTER, MAX_KIND_BYTES, decode, sign,
-};
+use id_store::chain::{ChainError, ChainExt, DOMAIN_TAG, MAX_AFTER, MAX_KIND_BYTES, decode, sign};
 use p2panda_core::{Hash, SigningKey};
 use proptest::prelude::*;
 
@@ -60,7 +58,7 @@ proptest! {
         let signing_key = SigningKey::from_bytes(&key_bytes);
         let after: Vec<Hash> = after_seeds.into_iter().map(|s| Hash::digest(&s)).collect();
 
-        let ext0 = plain_ext(kind0.clone(), group_opt, after.clone());
+        let ext0 = plain_ext(kind0, group_opt, after.clone());
         let ev0 = match sign(&signing_key, 0, None, body_opt.as_deref(), ext0.clone()) {
             Ok(ev) => ev,
             Err(err) => return Err(TestCaseError::fail(format!("seq 0 sign failed: {err}"))),
@@ -128,7 +126,7 @@ proptest! {
     fn prop_sign_seq_backlink_contract(
         key_bytes in any::<[u8; 32]>(),
         backlink in arb_hash(),
-        nonzero_seq in 1u64..=10_000,
+        nonzero_seq in 1u32..=10_000,
     ) {
         let signing_key = SigningKey::from_bytes(&key_bytes);
 
