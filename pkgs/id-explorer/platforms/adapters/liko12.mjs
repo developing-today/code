@@ -19,6 +19,9 @@ const HEIGHT = 128;
 const FB_PIXELS = WIDTH * HEIGHT;
 const MAX_ROM_BYTES = 1_048_576;
 const STORAGE_BYTES = 4096;
+// V1 never serialized chunk-local bindings. Re-running initializers would
+// lose mutations and could replay side effects, so refuse v1 before restore.
+const STATE_VERSION = 2;
 const BUDGET_MS = 1000 / 60;
 const DEFAULT_MAX_FUEL = 250_000;
 const MAX_STRING_LEN = 16_384;
@@ -372,6 +375,16 @@ function luaStringValue(raw) {
   }
 }
 
+// Never classify a short read as a valid Lua byte string. subarray()
+// silently clips the end, including at the final value of a saved heap.
+function readLk12StringBytes(bytes, view, offset) {
+  if (bytes.length - offset < 4) throw new Error("truncated LK12 string length");
+  const size = view.getUint32(offset, true);
+  const start = offset + 4;
+  if (size > bytes.length - start) throw new Error("truncated LK12 string");
+  return bytes.subarray(start, start + size);
+}
+
 function decodeLk12StateToJson(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length < 16 + FB_PIXELS + STORAGE_BYTES + 64) throw new Error("truncated LK12 state");
@@ -408,24 +421,19 @@ function decodeLk12StateToJson(bytes) {
 
   // Decode VMST binary section
   const readU32 = () => { const v = dv.getUint32(pos, true); pos += 4; return v; };
-  const readStr = () => {
-    const len = readU32();
-    const s = _utf8Dec.decode(bytes.subarray(pos, pos + len));
-    pos += len;
-    return s;
+  const readStringBytes = () => {
+    const raw = readLk12StringBytes(bytes, dv, pos);
+    pos += 4 + raw.length;
+    return raw;
   };
+  const readStr = () => _utf8Dec.decode(readStringBytes());
   const readVal = () => {
     const tag = bytes[pos++];
     switch (tag) {
       case 0: return { t: "nil" };
       case 1: return { t: "bool", v: bytes[pos++] !== 0 };
       case 2: { const v = dv.getFloat64(pos, true); pos += 8; return { t: "num", v }; }
-      case 3: {
-        const len = readU32();
-        const raw = bytes.subarray(pos, pos + len);
-        pos += len;
-        return luaStringValue(raw);
-      }
+      case 3: return luaStringValue(readStringBytes());
       case 4: return { t: "ref", id: readU32() };
       case 5: {
         const sid = bytes[pos++];
@@ -521,19 +529,19 @@ function extractLk12Variables(bytes) {
   let pos = 16 + FB_PIXELS + STORAGE_BYTES + 64 + audioCount * 8;
   if (pos + 24 > bytes.length) return EMPTY_FROZEN_VARS;
   const readU32 = () => { const v = dv.getUint32(pos, true); pos += 4; return v; };
-  const readStr = () => { const len = readU32(); const s = _utf8Dec.decode(bytes.subarray(pos, pos + len)); pos += len; return s; };
+  const readStringBytes = () => {
+    const raw = readLk12StringBytes(bytes, dv, pos);
+    pos += 4 + raw.length;
+    return raw;
+  };
+  const readStr = () => _utf8Dec.decode(readStringBytes());
   const readVal = () => {
     const tag = bytes[pos++];
     switch (tag) {
       case 0: return { t: "nil" };
       case 1: return { t: "bool", v: bytes[pos++] !== 0 };
       case 2: { const v = dv.getFloat64(pos, true); pos += 8; return { t: "num", v }; }
-      case 3: {
-        const len = readU32();
-        const raw = bytes.subarray(pos, pos + len);
-        pos += len;
-        return luaStringValue(raw);
-      }
+      case 3: return luaStringValue(readStringBytes());
       case 4: return { t: "ref", id: readU32() };
       case 5: { pos += 1; return { t: "stdlib" }; }
       case 6: { readU32(); return { t: "fn" }; }
@@ -550,7 +558,7 @@ function extractLk12Variables(bytes) {
 
   const userGlobals = [];
   for (let i = 0; i < userGN; i++) userGlobals.push([readStr(), readVal()]);
-  for (let i = 0; i < delGN; i++) { const len = readU32(); pos += len; }
+  for (let i = 0; i < delGN; i++) readStr();
   const heap = [];
   for (let i = 0; i < tblN; i++) {
     const ec = readU32();
@@ -1188,7 +1196,7 @@ export function createLiko12Adapter(options = {}, extraOpts = undefined) {
           profileId: descriptor.profileId,
           cartId: loadedCartId,
           sha256: loadedSha256,
-          stateVersion: 1,
+          stateVersion: STATE_VERSION,
           payload: { paused, vmState },
         });
         return { ok: true, envelope };
@@ -1217,13 +1225,13 @@ export function createLiko12Adapter(options = {}, extraOpts = undefined) {
         };
       }
       if (!valid.ok) { lastErrorCode = valid.code; return valid; }
-      if (valid.value.stateVersion > 1) {
+      if (valid.value.stateVersion > STATE_VERSION) {
         lastErrorCode = "future_state_version";
-        return { ok: false, code: "future_state_version", reason: `save stateVersion ${valid.value.stateVersion} newer than supported 1` };
+        return { ok: false, code: "future_state_version", reason: `save stateVersion ${valid.value.stateVersion} newer than supported ${STATE_VERSION}` };
       }
-      if (valid.value.stateVersion !== 1) {
+      if (valid.value.stateVersion !== STATE_VERSION) {
         lastErrorCode = "unsupported_state_version";
-        return { ok: false, code: "unsupported_state_version", reason: `save stateVersion ${valid.value.stateVersion} is not supported (expected 1)` };
+        return { ok: false, code: "unsupported_state_version", reason: `save stateVersion ${valid.value.stateVersion} is not supported (expected ${STATE_VERSION})` };
       }
       const p = valid.value.payload;
       if (!p || typeof p !== "object" || typeof p.paused !== "boolean") {

@@ -247,11 +247,51 @@ test("DiskOS callbacks retain chunk locals across frames, save and restore", () 
   assert.equal(a.getStorage()[0], 2);
   const second = a.getFrame().rgba.slice();
   assert.notDeepEqual(first, second);
+  assert.equal(saved.envelope.stateVersion, 2);
+  const legacy = structuredClone(saved.envelope);
+  legacy.stateVersion = 1;
+  const state = legacy.payload.vmState;
+  assert.ok(state.userGlobals.some(([key]) => key.startsWith("@local:")));
+  state.userGlobals = state.userGlobals.filter(([key]) => !key.startsWith("@local:"));
+  assert.equal(a.restore(legacy).code, "unsupported_state_version");
+  assert.equal(a.getStorage()[0], 2);
+  assert.deepEqual(a.getFrame().rgba, second);
   assert.equal(a.resetSameRom().ok, true);
   assert.equal(a.restore(saved.envelope).ok, true);
   assert.equal(a.runFrame().ok, true);
   assert.equal(a.getStorage()[0], 2);
   assert.deepEqual(a.getFrame().rgba, second);
+});
+
+test("LIKO-12 refuses a short length or final string before UTF-8 fallback", t => {
+  // Retain the real guest and serialized state. Report a short final field
+  // to both JS readers, including a truncated UTF-8 sequence and an empty tail.
+  const getExports = Object.getOwnPropertyDescriptor(WebAssembly.Instance.prototype, "exports").get;
+  let drop = 0;
+  t.mock.getter(WebAssembly.Instance.prototype, "exports", function () {
+    const ex = getExports.call(this);
+    if (!ex.liko12_save_state) return ex;
+    return {
+      ...ex,
+      liko12_save_state() {
+        const size = ex.liko12_save_state();
+        const bytes = new Uint8Array(ex.memory.buffer, ex.liko12_get_state_ptr(), size);
+        assert.deepEqual([...bytes.slice(-6)], [2, 0, 0, 0, 0xc2, 0xa2]);
+        return size - drop;
+      },
+    };
+  });
+  const adapter = createLiko12Adapter();
+  assert.equal(adapter.load(diskGame(gameHeaders[2], null, "value = '\\xc2\\xa2'")).ok, true);
+  assert.equal(adapter.snapshot().ok, true);
+  for (drop of [1, 2, 3, 6]) {
+    const failed = adapter.snapshot();
+    assert.equal(failed.code, "snapshot_failed");
+    assert.equal(failed.reason, drop <= 2 ? "truncated LK12 string" : "truncated LK12 string length");
+    assert.equal(adapter.readVariable("value"), undefined);
+  }
+  drop = 0;
+  assert.equal(adapter.snapshot().ok, true);
 });
 
 test("DiskOS snapshots round-trip Lua hex escapes without accepting malformed source bytes", () => {
