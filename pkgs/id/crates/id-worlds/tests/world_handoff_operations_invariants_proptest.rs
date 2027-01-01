@@ -7,15 +7,21 @@ use id_worlds::world::{
 use proptest::prelude::*;
 
 fn region_strat() -> impl Strategy<Value = String> {
-    prop::string::string_regex("[a-z]{2}-[a-z]{3}-[1-9]").expect("valid regex")
+    prop::string::string_regex("[a-z]{2}-[a-z]{3}-[1-9]")
+        .map(|value| value.boxed())
+        .unwrap_or_else(|_| Just("aa-bbb-1".to_owned()).boxed())
 }
 
 fn entity_strat() -> impl Strategy<Value = String> {
-    prop::string::string_regex("ent-[a-z0-9]{1,8}").expect("valid regex")
+    prop::string::string_regex("ent-[a-z0-9]{1,8}")
+        .map(|value| value.boxed())
+        .unwrap_or_else(|_| Just("ent-1".to_owned()).boxed())
 }
 
 fn handoff_id_strat() -> impl Strategy<Value = String> {
-    prop::string::string_regex("[0-9a-f]{8}").expect("valid regex")
+    prop::string::string_regex("[0-9a-f]{8}")
+        .map(|value| value.boxed())
+        .unwrap_or_else(|_| Just("00000000".to_owned()).boxed())
 }
 
 proptest! {
