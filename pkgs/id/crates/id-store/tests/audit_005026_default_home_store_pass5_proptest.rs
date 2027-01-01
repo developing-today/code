@@ -2,6 +2,8 @@
 //!
 //! Producer-complete and statically audited (`compiled_by_producer: false`).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use id_store::default_home_store::{
@@ -157,7 +159,7 @@ proptest! {
         };
         prop_assert_eq!(rec2.content.as_str(), content2.as_str());
         let expected_digest2 = *blake3::hash(content2.as_bytes()).as_bytes();
-        prop_assert_eq!(hex2, hex::encode(expected_digest2));
+        prop_assert_eq!(&hex2, &hex::encode(expected_digest2));
 
         let blob2 = match store.get_verified_blob(&expected_digest2) {
             Ok(v) => v,
@@ -198,8 +200,8 @@ proptest! {
                 Err(err) => return Err(TestCaseError::fail(format!("add_qotd failed: {err}"))),
             };
             prop_assert_eq!(q.id, format!("q-{}", idx + 1));
-            prop_assert_eq!(q.author, *author);
-            prop_assert_eq!(q.text, *text);
+            prop_assert_eq!(&q.author, author);
+            prop_assert_eq!(&q.text, text);
         }
 
         if let Err(err) = store.pin_tofu(&host_port, &fingerprint) {

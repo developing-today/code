@@ -2,6 +2,8 @@
 //!
 //! Producer-complete and statically audited (`compiled_by_producer: false`).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::collections::BTreeSet;
 
 use id_store::tag_claims::{Claim, TagScope};
@@ -207,7 +209,7 @@ proptest! {
 
         let bare_res = index.subject_name_value(&subject, &name, None);
         prop_assert_eq!(bare_res.len(), 1);
-        prop_assert_eq!(bare_res[0].value, None);
+        prop_assert_eq!(&bare_res[0].value, &None);
         prop_assert_eq!(bare_res[0].scope, TagScope::Shared);
 
         let empty_res = index.subject_name_value(&subject, &name, Some(""));

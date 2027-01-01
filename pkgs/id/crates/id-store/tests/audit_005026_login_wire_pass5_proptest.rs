@@ -2,6 +2,9 @@
 //!
 //! Producer-complete and statically audited (`compiled_by_producer: false`).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
+use ed25519_dalek::SigningKey;
 use id_core::canonical_cbor::{Value, encode_canonical};
 use id_core::login_binding::{AuthAccount, ChallengePurpose};
 use id_store::login_authorizer::{LoginRequest, LoginResponse, LoginRoute};
@@ -21,9 +24,15 @@ fn proptest_cfg(default_cases: u32) -> ProptestConfig {
 }
 
 fn arb_purpose() -> impl Strategy<Value = ChallengePurpose> {
+    // The real variants (login_binding.rs:807-821); DeviceEnrolment needs a
+    // valid device key and a non-empty scope to survive `from_wire`'s check.
     prop_oneof![
-        Just(ChallengePurpose::UpdateBinding),
-        Just(ChallengePurpose::RebindAccount),
+        Just(ChallengePurpose::LoginAcceptance),
+        Just(ChallengePurpose::PasswordReplacement),
+        Just(ChallengePurpose::DeviceEnrolment {
+            device_key: SigningKey::from_bytes(&[3; 32]).verifying_key().to_bytes(),
+            scope: vec!["world-a:read".to_owned()],
+        }),
     ]
 }
 
@@ -68,7 +77,14 @@ proptest! {
                 Ok(r) => r,
                 Err(err) => return Err(TestCaseError::fail(format!("decode_request failed: {err}"))),
             };
-            prop_assert_eq!(decoded, req);
+            // LoginRequest has no PartialEq (login_authorizer.rs:183-184);
+            // its encoding is canonical, so equal bytes are equal requests
+            // (same oracle as login_wire.rs:700-702).
+            let reencoded = match encode_request(&decoded) {
+                Ok(v) => v,
+                Err(err) => return Err(TestCaseError::fail(format!("re-encode failed: {err}"))),
+            };
+            prop_assert_eq!(reencoded, (route, body));
         }
     }
 
