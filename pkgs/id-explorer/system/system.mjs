@@ -34,11 +34,13 @@ import {
   normalizeVerificationTier,
 } from "../src/board-specs.mjs";
 import {
-  CHIP8_PROFILES,
+  buildChip8DeepLink,
+  getChip8Profile,
   extractCartridgeSlug,
 } from "../platforms/chip8-console.mjs";
 import {
   buildDiagnosticSnapshot,
+  observeHostedTiming,
   renderDiagnosticsDom,
 } from "../platforms/diagnostics-panel.mjs";
 import {
@@ -832,6 +834,7 @@ export function normalizeVendoredCartridgeEntry(raw, systemId = null) {
   return {
     cartridgeId: key,
     systemId: entrySystemId || systemId || null,
+    ...(raw.profileId !== undefined ? { profileId: raw.profileId } : {}),
     slug: rawSlug,
     title: typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : rawSlug,
     author: typeof raw.author === "string" && raw.author.trim() ? raw.author.trim() : null,
@@ -971,6 +974,9 @@ export function filterUnifiedCatalog({
   let pool = [];
   if (normalizedScope === "current") {
     pool = mergeAndFilterCartridges({ builtIn, published, vendored, query: "" });
+    if (CHIP8_SYSTEMS.has(systemId)) {
+      pool = pool.filter((entry) => matchesChip8Profile(entry, systemId));
+    }
   } else if (normalizedScope === "roc") {
     pool = Array.isArray(rocApps) ? [...rocApps] : [];
   } else if (normalizedScope === "published") {
@@ -999,6 +1005,8 @@ export function filterUnifiedCatalog({
       entry.slug,
       entry.systemId,
       entry.author,
+      entry.creator,
+      entry.profileId,
       entry.description,
       entry.category,
       entry.appId,
@@ -1353,7 +1361,11 @@ export function runFrameWithBreakpoints(adapter, sys, controller, maxStepsPerFra
     sys?.capabilities?.stepMode === "instruction" &&
     typeof adapter.step === "function"
   ) {
-    const budget = Math.max(1, Math.min(4096, Math.trunc(maxStepsPerFrame) || 512));
+    const isChip8 = CHIP8_SYSTEMS.has(sys?.systemId);
+    const tickrate = isChip8 ? adapter.getRecords?.()?.tickrate : null;
+    const budget = Number.isInteger(tickrate) && tickrate > 0
+      ? Math.min(tickrate, 1000)
+      : Math.max(1, Math.min(4096, Math.trunc(maxStepsPerFrame) || 512));
     let lastRes = { ok: true };
     for (let i = 0; i < budget; i += 1) {
       lastRes = adapter.step(1);
@@ -1365,6 +1377,8 @@ export function runFrameWithBreakpoints(adapter, sys, controller, maxStepsPerFra
         return { res: lastRes, bpHit };
       }
     }
+    // A breakpoint interrupts the frame before its timer edge.
+    if (isChip8 && typeof adapter.tickTimer === "function") lastRes = adapter.tickTimer(1);
     return { res: lastRes, bpHit: { hit: false, pc: null } };
   }
 
@@ -2006,7 +2020,10 @@ function targetFrameMsForClass(budgetClass) {
   return 16.7;
 }
 
+const latestSystemTiming = observeHostedTiming();
+
 function renderDiagnostics() {
+  renderChip8State();
   const mount = $("diagnostics-mount");
   if (!mount) return;
   const diag = activeAdapter && typeof activeAdapter.getDiagnostics === "function"
@@ -2041,7 +2058,7 @@ function renderDiagnostics() {
     saveMs: lastSaveMs,
     supportMode,
     degradedReason,
-    remotePhases: { state: "unknown" },
+    remotePhases: latestSystemTiming(),
   });
   mount.replaceChildren(renderDiagnosticsDom(snapshot, document));
 }
@@ -3089,11 +3106,100 @@ async function loadRocApp(entry, framingParams = null) {
   }
 }
 
+export function matchesChip8Profile(entry, profileId) {
+  if (!getChip8Profile(profileId) || entry?.systemId !== profileId) return false;
+  // External catalogs may use systemId as their single profile declaration.
+  return entry.profileId === profileId ||
+    (entry.profileId == null && (entry.isPublished === true || entry.isVendored === true));
+}
+
+export function chip8FrameBudget(entry, profile) {
+  return Number.isInteger(entry.tickrate) && entry.tickrate > 0
+    ? Math.min(entry.tickrate, 1000)
+    : profile.defaultTickrate;
+}
+
+function renderChip8Deck(sys, entries, framingParams, onLoadEntry) {
+  const deck = $("chip8-deck");
+  if (!deck) return;
+  const profile = getChip8Profile(sys?.profileId);
+  const options = profile && catalogScope === "current"
+    ? entries.filter((entry) => matchesChip8Profile(entry, profile.id) &&
+        SHA256_RE.test(entry.sha256) && canLoadCartridgeEntry(entry, sys.systemId))
+    : [];
+  deck.hidden = options.length === 0;
+  if (deck.hidden) return;
+
+  const select = $("chip8-choice");
+  const selected = select.value || activeCartEntry?.cartridgeId;
+  select.replaceChildren();
+  for (const entry of options) {
+    const option = document.createElement("option");
+    option.value = entry.cartridgeId;
+    option.textContent = entry.title;
+    select.appendChild(option);
+  }
+  const highlight = (index) => {
+    select.selectedIndex = (index + options.length) % options.length;
+    const entry = options[select.selectedIndex];
+    const rate = chip8FrameBudget(entry, profile);
+    const controls = entry.keyMap?.touchInputMode;
+    $("chip8-preview").textContent = [
+      profile.label,
+      entry.creator || entry.author,
+      entry.spdx,
+      entry.description,
+      "4×4 hex keypad" + (controls && controls !== "none" ? ` (${controls})` : ""),
+      `${rate} instructions/frame` + (entry.tickrate > rate ? " (capped)" : ""),
+      `SHA-256 ${entry.sha256.slice(0, 12)}…`,
+    ].filter(Boolean).join(" · ");
+  };
+  highlight(Math.max(0, options.findIndex((entry) => entry.cartridgeId === selected)));
+  select.onchange = () => highlight(select.selectedIndex);
+  $("chip8-prev").onclick = () => highlight(select.selectedIndex - 1);
+  $("chip8-next").onclick = () => highlight(select.selectedIndex + 1);
+  $("chip8-insert").onclick = () => {
+    const entry = options[select.selectedIndex];
+    if (!entry || !onLoadEntry || sys !== activeSystem) return;
+    history.pushState(null, "", appendFraming(buildChip8DeepLink(entry, 64), framingParams));
+    void onLoadEntry(entry);
+  };
+}
+
+function clearConsoleKeys() {
+  controllerPad?.releaseAll?.();
+  pressedKeys.clear();
+  keyboardPressedKeys.clear();
+  controllerPad?.setPressedKeys(keyboardPressedKeys);
+}
+
+// The new recorder wraps the same VM. Publish it only after a successful
+// load, and checkpoint the outgoing image under its original profile/digest.
+function retainChip8Session() {
+  const previous = activeAdapter;
+  const descriptor = activeWatchDescriptor;
+  let snapshot = null;
+  if (activeCartBytes && !activeCartEntry?.isLocal) {
+    snapshot = previous?.snapshot?.();
+  }
+  return {
+    commit() {
+      clearConsoleKeys();
+      if (snapshot?.ok && snapshot.envelope) saveStore.put(snapshot.envelope);
+    },
+    restore() {
+      activeAdapter = previous;
+      activeWatchDescriptor = descriptor;
+    },
+  };
+}
+
 function renderCartridgeList(sys, entries, framingParams, onLoadEntry, totalCount = null) {
   const listEl = $("cartridge-list");
   const countEl = $("cartridge-count");
   const loadMoreBtn = $("btn-load-more-catalog");
   if (!listEl) return;
+  renderChip8Deck(sys, entries, framingParams, onLoadEntry);
   listEl.replaceChildren();
 
   const page = paginateCatalogItems(entries, catalogDisplayLimit);
@@ -3330,6 +3436,8 @@ async function loadLocalFile(bytes, filename) {
 
   const localDigest = sha256Hex(bytes);
   const localSlug = sanitizeLocalFilenameToSlug(filename);
+  const previous = CHIP8_SYSTEMS.has(activeSystem.systemId) ? retainChip8Session() : null;
+  if (previous) activeAdapter?.pause?.();
   wrapAdapterForCartridge(rawActiveAdapter, {
     sys: activeSystem,
     entry: {
@@ -3348,8 +3456,11 @@ async function loadLocalFile(bytes, filename) {
   });
   if (loadId !== activeLoadSeq) return;
   if (!res.ok) {
-    supportMode = "degraded";
-    degradedReason = `local upload failed: ${res.reason}`;
+    previous?.restore();
+    if (!previous || !activeCartBytes) {
+      supportMode = "degraded";
+      degradedReason = `local upload failed: ${res.reason}`;
+    }
     setStatus(`Local cartridge rejected: ${res.reason}`, "degraded");
     renderDiagnostics();
     refreshReplayAndWatchUi();
@@ -3357,6 +3468,7 @@ async function loadLocalFile(bytes, filename) {
     return;
   }
 
+  previous?.commit();
   const tGuest0 = performance.now();
   if (CHIP8_SYSTEMS.has(activeSystem.systemId)) {
     if (activeSystem.systemId === "superchip" && bytes.byteLength <= 128 && typeof activeAdapter.step === "function") {
@@ -3487,7 +3599,10 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
 
   const hasBackend = hostRes.ok || Boolean(coreOpts?.coreWasmBytes);
   activeCoreWasmSha256 = coreOpts?.coreWasmBytes ? sha256Hex(coreOpts.coreWasmBytes) : null;
-  const profileSpec = CHIP8_PROFILES.find((p) => p.id === sys.profileId) || CHIP8_PROFILES[0];
+  const profileSpec = getChip8Profile(sys.profileId);
+  if (!profileSpec?.supported || sys.systemId !== profileSpec.id) {
+    throw new Error(`Unsupported CHIP-8 cabinet profile '${sys.profileId}'.`);
+  }
   const adapter = hostRes.ok
     ? mod.createAdapter({
         profileId: profileSpec.id,
@@ -3513,13 +3628,15 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
   ]);
   if (seq !== switchSeq) return;
 
+  // Keep the complete family visible in All. A cabinet only inserts images
+  // published for its own immutable profile, including on direct links.
   const builtInCatalogCarts = smokeEntry ? [smokeEntry, ...allArchiveCarts] : allArchiveCarts;
   const allCatalogCarts = mergeAndFilterCartridges({
     builtIn: builtInCatalogCarts,
     published: publishedCarts,
     vendored: vendoredCarts,
     query: "",
-  });
+  }).filter((entry) => matchesChip8Profile(entry, profileSpec.id));
   let matchedByAppId = null;
   if (requestedAppId) {
     matchedByAppId = allCatalogCarts.find((c) => c && c.appId === requestedAppId) || null;
@@ -3533,7 +3650,13 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
   const notFound = requestedAppId ? !matchedByAppId : slugNotFound;
 
   const loadChip8Cart = async (entry, expectedShaPrefix = null) => {
+    if (seq !== switchSeq) return;
+    if (!matchesChip8Profile(entry, sys.profileId)) {
+      setStatus(`Select the ${entry.profileId || entry.systemId} cabinet to insert ${entry.title}.`, "degraded");
+      return;
+    }
     stopRunLoop();
+    activeAdapter?.pause?.();
     vmAudio.reset();
     vmAudio.suspend();
     const loadId = (activeLoadSeq += 1);
@@ -3629,6 +3752,7 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
       return;
     }
 
+    const previous = retainChip8Session();
     const recorded = wrapAdapterForCartridge(adapter, {
       sys,
       entry,
@@ -3638,9 +3762,11 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
     const loadRes = recorded.load(romBytes, {
       cartId: entry.cartridgeId,
       profileId: sys.profileId,
+      tickrate: chip8FrameBudget(entry, profileSpec),
     });
     if (seq !== switchSeq || loadId !== activeLoadSeq) return;
     if (!loadRes || loadRes.ok === false) {
+      previous.restore();
       supportMode = "degraded";
       degradedReason = `load failed: ${loadRes?.code || "load_failed"}`;
       setStatus(`ROM load failed: ${loadRes?.reason || loadRes?.code || "load_failed"}`, "degraded");
@@ -3649,6 +3775,7 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
       return;
     }
 
+    previous.commit();
     const tGuest0 = performance.now();
     if (sys.systemId === "superchip" && romBytes.byteLength <= 128 && typeof recorded.step === "function") {
       recorded.step(10);
@@ -3703,7 +3830,10 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
     activeCartEntry = null;
     activeCartDigest = null;
     supportMode = "degraded";
-    degradedReason = `unknown cartridge slug '${requestedSlug}' for '${sys.systemId}'`;
+    const incompatible = allArchiveCarts.find((entry) => entry.slug === requestedSlug);
+    degradedReason = incompatible
+      ? `${incompatible.title} requires the ${incompatible.profileId} cabinet. Select it to play.`
+      : `unknown cartridge slug '${requestedSlug}' for '${sys.systemId}'`;
     setStatus(degradedReason, "degraded");
     renderFrameToDom();
     renderDiagnostics();
@@ -4072,11 +4202,10 @@ async function activateSystem(systemId, requestedSlug, requestedShaPrefix, frami
   }
 
   // Persist save (if supported) and unconditionally tear down outgoing adapter on system switch.
-  pressedKeys.clear();
-  keyboardPressedKeys.clear();
-  controllerPad?.setPressedKeys(keyboardPressedKeys);
+  activeLoadSeq += 1;
+  clearConsoleKeys();
   if (activeAdapter) {
-    if (activeSystem?.capabilities?.save && typeof activeAdapter.snapshot === "function") {
+    if (activeSystem?.capabilities?.save && !activeCartEntry?.isLocal && typeof activeAdapter.snapshot === "function") {
       try {
         const snap = activeAdapter.snapshot();
         if (snap && snap.ok && snap.envelope) {
@@ -4176,6 +4305,43 @@ async function activateSystem(systemId, requestedSlug, requestedShaPrefix, frami
   }
 }
 
+export function tickChip8Once(adapter, sys, running) {
+  if (running || !CHIP8_SYSTEMS.has(sys?.systemId) || typeof adapter?.tickTimer !== "function") {
+    return { ok: false, code: "tick_unavailable", reason: "Pause an inserted CHIP-8 cartridge to tick." };
+  }
+  return adapter.tickTimer(1);
+}
+
+function renderChip8State() {
+  const out = $("chip8-state");
+  const tick = $("btn-tick");
+  if (!out || !tick) return;
+  const family = CHIP8_SYSTEMS.has(activeSystem?.systemId);
+  out.hidden = tick.hidden = !family;
+  if (!family) {
+    out.textContent = "";
+    return;
+  }
+  const rec = activeCartBytes ? activeAdapter?.getRecords?.() : null;
+  const running = runningTimer !== null;
+  tick.disabled = running || !rec?.has_cart || !activeAdapter?.tickTimer;
+  if (!rec?.has_cart) {
+    out.textContent = "No cartridge inserted";
+    return;
+  }
+  const state = rec.halted ? `Halted ${rec.error || ""}` : running ? "Running" : "Paused";
+  out.textContent = [
+    activeCartEntry?.title,
+    rec.cart_profile,
+    state,
+    `PC 0x${rec.pc.toString(16).padStart(4, "0")}`,
+    `Cycles ${rec.cycles}`,
+    `Delay ${rec.dt}`,
+    `Sound ${rec.st}`,
+    `${rec.tickrate} instructions/frame`,
+  ].join(" · ");
+}
+
 function updateStepInstrButtonState(sys) {
   const btn = $("btn-step-instr");
   if (!btn) return;
@@ -4189,6 +4355,9 @@ function updateStepInstrButtonState(sys) {
 function handleStepResult(res, bpHit) {
   renderFrameToDom();
   lastFrameMs = (lastGuestMs || 0) + (lastRenderMs || 0);
+  if (CHIP8_SYSTEMS.has(activeSystem?.systemId)) {
+    setStatus(res?.records?.halted ? "Execution halted." : "Paused after manual step.", supportMode);
+  }
   if (res && res.ok === false) {
     setStatus(`Execution paused: ${res.reason || res.code || "halted"}`, "degraded");
     stopRunLoop();
@@ -4211,6 +4380,7 @@ function handleStepResult(res, bpHit) {
 function stepFrameOnce() {
   if (!activeAdapter) return;
   stopRunLoop();
+  if (CHIP8_SYSTEMS.has(activeSystem?.systemId)) activeAdapter.pause?.();
   debuggerController.clearHit();
   const t0 = performance.now();
   const res = stepSingleFrame(activeAdapter);
@@ -4222,6 +4392,7 @@ function stepFrameOnce() {
 function stepInstrOnce() {
   if (!activeAdapter) return;
   stopRunLoop();
+  if (CHIP8_SYSTEMS.has(activeSystem?.systemId)) activeAdapter.pause?.();
   debuggerController.clearHit();
   const t0 = performance.now();
   const res = stepSingleInstruction(activeAdapter, activeSystem);
@@ -4313,6 +4484,7 @@ function startRunLoop() {
     refreshDebuggerPanel(false);
   }, Math.round(1000 / hz));
   setStatus(`Running ${activeSystem?.displayName || "console"} at ${hz} Hz.`, supportMode);
+  renderChip8State();
   refreshDebuggerPanel(true);
 }
 
@@ -4320,6 +4492,18 @@ function wireControls() {
   $("btn-run")?.addEventListener("click", () => {
     vmAudio.unlock();
     startRunLoop();
+  });
+
+  $("btn-tick")?.addEventListener("click", () => {
+    const res = tickChip8Once(activeAdapter, activeSystem, runningTimer !== null);
+    if (!res.ok) {
+      setStatus(res.reason || res.code, "degraded");
+      return;
+    }
+    setStatus("Advanced the delay and sound timers by one 60 Hz tick.", supportMode);
+    renderDiagnostics();
+    refreshReplayAndWatchUi();
+    refreshDebuggerPanel(true);
   });
 
   $("btn-audio-mute")?.addEventListener("click", () => {
@@ -4432,16 +4616,9 @@ function wireControls() {
       setStatus(`Reset refused: ${res.reason || res.code}`, "degraded");
     } else {
       if (CHIP8_SYSTEMS.has(activeSystem?.systemId)) {
-        if (
-          activeSystem?.systemId === "superchip" &&
-          Number.isInteger(activeCartEntry?.sizeBytes) &&
-          activeCartEntry.sizeBytes <= 128 &&
-          typeof activeAdapter.step === "function"
-        ) {
-          activeAdapter.step(10);
-        } else {
-          activeAdapter.runFrame({ force: true });
-        }
+        // Reset returns to the pinned image's entry point with timers stopped.
+        clearConsoleKeys();
+        activeAdapter.pause?.();
       } else {
         activeAdapter.runFrame();
       }
@@ -4515,12 +4692,11 @@ function wireControls() {
   });
 
   $("btn-eject")?.addEventListener("click", () => {
+    activeLoadSeq += 1;
     stopRunLoop();
     vmAudio.reset();
     vmAudio.suspend();
-    pressedKeys.clear();
-    keyboardPressedKeys.clear();
-    controllerPad?.setPressedKeys(keyboardPressedKeys);
+    clearConsoleKeys();
     debuggerController.clearHit();
     if (activeAdapter && typeof activeAdapter.eject === "function") {
       activeAdapter.eject();
@@ -4965,7 +5141,9 @@ function wireControls() {
       return;
     }
     try {
+      const pending = ++activeLoadSeq;
       const buf = await file.arrayBuffer();
+      if (pending !== activeLoadSeq) return;
       await loadLocalFile(new Uint8Array(buf), file.name || "local-cartridge");
     } catch (err) {
       setStatus(

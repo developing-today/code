@@ -2,8 +2,7 @@
 # Build all packaged Roc apps for the standalone `roc-web-wasm` browser
 # platform and stage the resulting `.wasm` modules under `web/apps/`.
 #
-# Scans `../../apps/*/web/build.sh` automatically (supporting all 41+ apps
-# as they are added), or builds only the app IDs passed as arguments.
+# Discovers each web/main.roc or builds only the named app IDs.
 # Builds run ID_WEB_BUILD_JOBS at a time (default: the number of CPUs).
 # With --shard K/N it builds every Nth app from the Kth, as CI's catalog
 # shards do.
@@ -41,18 +40,18 @@ apps=()
 if [ "$#" -gt 0 ]; then
   apps=("$@")
 else
-  # Every app with a web/ directory in C-locale order, the same order and
+  # Every Roc web entry in C-locale order, the same order and
   # filter test/web-contract.mjs uses, so building and checking the same
-  # K/N covers the same apps. One without web/build.sh is skipped below.
+  # K/N covers the same apps. Direct HTML hosts have no Wasm contract.
   position=0
   while IFS= read -r app_id; do
     if ((position % count == index)); then apps+=("$app_id"); fi
     position=$((position + 1))
-  done < <(find ../../apps -mindepth 2 -maxdepth 2 -path '../../apps/*/web' -type d |
+  done < <(find ../../apps -mindepth 3 -maxdepth 3 -path '../../apps/*/web/main.roc' -type f |
     awk -F/ '{print $4}' | LC_ALL=C sort)
 fi
 if [ "${#apps[@]}" -eq 0 ]; then
-  echo "No apps with web/build.sh found under ../../apps/" >&2
+  echo "No apps with web/main.roc found under ../../apps/" >&2
   exit 1
 fi
 
@@ -130,7 +129,7 @@ stage_one() {
     return
   fi
   if ((ok)); then
-    if [ -f "$wasm_out" ]; then
+    if [ -s "$wasm_out" ]; then
       cp "$wasm_out" "web/apps/${app}-web.wasm"
       echo ok >"$logs/$app.status"
     else
@@ -146,7 +145,7 @@ stage_one() {
 
 stage_one_again() {
   local app=$1 wasm_out="../../apps/$1/web/$1-web.wasm"
-  if build_one "$app" >>"$logs/$app.log" 2>&1 && [ -f "$wasm_out" ]; then
+  if build_one "$app" >>"$logs/$app.log" 2>&1 && [ -s "$wasm_out" ]; then
     cp "$wasm_out" "web/apps/${app}-web.wasm"
     echo ok >"$logs/$app.status"
   else
@@ -161,9 +160,12 @@ running=0
 for app in "${apps[@]}"; do
   build_script="../../apps/$app/web/build.sh"
   if [ ! -f "$build_script" ]; then
-    echo "=== Skipping $app (no web/build.sh) ==="
-    continue
+    echo "Missing $app/web/build.sh" >&2
+    exit 1
   fi
+done
+
+for app in "${apps[@]}"; do
   queued+=("$app")
   if ((running >= jobs)); then
     wait -n || true

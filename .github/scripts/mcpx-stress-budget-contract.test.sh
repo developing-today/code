@@ -69,13 +69,16 @@ if budget_seconds != go_minutes * 60:
 if job_minutes - go_minutes < 10:
     raise SystemExit("stress PR job must leave at least 10m after the Go timeout")
 if "event != \"workflow_dispatch\"" not in workflow:
-    raise SystemExit("manual budget override must remain available for all completed legs")
+    raise SystemExit("manual budget override must remain available for eligible legs")
 if "2,507–2,842 seconds" not in docs or "-timeout 65m" not in docs or "75m runner limit" not in docs:
     raise SystemExit("testing docs must record the measurement and selected budget")
 if "-race -shuffle=$seed -count=3 -timeout" not in stress_pr:
     raise SystemExit("race, deterministic shuffle, or three e2e repetitions were removed")
 if "if: github.event_name == 'pull_request'" not in stress_pr:
     raise SystemExit("stress-pr must remain PR-only and non-required")
+
+if "legs = [l for l in legs if l[0] in OWNED_LEGS]" not in workflow:
+    raise SystemExit("manual budget overrides must preserve the owned leg filter")
 
 print(f"stress-pr budget contract ok: Go {go_minutes}m; CI budget {budget_seconds}s; job {job_minutes}m")
 PY

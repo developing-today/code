@@ -11,14 +11,14 @@ Notes cascade down four lanes (`D`, `F`, `J`, `K`) across an 8-row highway towar
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `d`/`1`, `f`/`2`, `j`/`3`, `k`/`4` | Strike single lane and advance 1 beat |
-| `df`, `fj`, `jk`, `dk`, `dj`, `fk` | Strike a two-lane chord and advance 1 beat |
-| `step` / `wait` / `.` | Advance 1 beat without striking (use on empty beats) |
-| `mode <easy\|normal\|hard>` | Switch difficulty chart and restart |
-| `reset` / `seed <n>` | Restart current chart or pick new seed |
-| `records` / `help` / `back` | Toggle JSON telemetry, help overlay, or highway view |
+| Command                            | Effect                                               |
+| ---------------------------------- | ---------------------------------------------------- |
+| `d`/`1`, `f`/`2`, `j`/`3`, `k`/`4` | Strike single lane and advance 1 beat                |
+| `df`, `fj`, `jk`, `dk`, `dj`, `fk` | Strike a two-lane chord and advance 1 beat           |
+| `step` / `wait` / `.`              | Advance 1 beat without striking (use on empty beats) |
+| `mode <easy\|normal\|hard>`        | Switch difficulty chart and restart                  |
+| `reset` / `seed <n>`               | Restart current chart or pick new seed               |
+| `records` / `help` / `back`        | Toggle JSON telemetry, help overlay, or highway view |
 
 ## `app_result` Schema
 
@@ -35,13 +35,13 @@ roc test pkgs/id/apps/beat-cascade/game/main.roc
 
 Verified line-by-line at `08ae1f80aa2c` against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (0 code drift):
 
-| Field / Contract | Manifest (`app.toml`) | Implementation Evidence |
-| --- | --- | --- |
-| App identity | `id = "beat-cascade"`, `version = "0.1.0"`, `primary_genre = "rhythm"` | Matches `app_id: "beat-cascade"` in [`game/Game.roc`](game/Game.roc) L535, L552 |
-| Program entrypoint | `[program]` `kind = "roc-world"`, `source = "program/"` | [`program/main.roc`](program/main.roc) binds `Game.program` (`roc-world/platform.roc`) |
-| Web & Stdio adapters | `[interfaces.web]` `mode = "adapter"`, `route = "/beat-cascade"`, `wasm_bundle = "web/beat-cascade-web.wasm"` | [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) (Midway wrapper), [`stdio/main.roc`](stdio/main.roc) (`Game.stdio_program`) |
-| Purity & Wants | `purity = "pure"`, `permissions = []`, `line_mode = true`, `default_surface = "text"` | `wants = \|_st\| "{}"` at [`game/Game.roc`](game/Game.roc) L525–L526 (empty wants per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) |
-| Snapshot & Tests | 8 supported platforms (`roc-world`..`roc-ssh`) | `snapshot`/`restore` (`BC1:` tape) L566–L574; 5 inline `expect` blocks L624–L661 |
+| Field / Contract     | Manifest (`app.toml`)                                                                                         | Implementation Evidence                                                                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App identity         | `id = "beat-cascade"`, `version = "0.1.0"`, `primary_genre = "rhythm"`                                        | Matches `app_id: "beat-cascade"` in [`game/Game.roc`](game/Game.roc) L535, L552                                                                      |
+| Program entrypoint   | `[program]` `kind = "roc-world"`, `source = "program/"`                                                       | [`program/main.roc`](program/main.roc) binds `Game.program` (`roc-world/platform.roc`)                                                               |
+| Web & Stdio adapters | `[interfaces.web]` `mode = "adapter"`, `route = "/beat-cascade"`, `wasm_bundle = "web/beat-cascade-web.wasm"` | [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) (Midway wrapper), [`stdio/main.roc`](stdio/main.roc) (`Game.stdio_program`)           |
+| Purity & Wants       | `purity = "pure"`, `permissions = []`, `line_mode = true`, `default_surface = "text"`                         | `wants = \|_st\| "{}"` at [`game/Game.roc`](game/Game.roc) L525–L526 (empty wants per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) |
+| Snapshot & Tests     | 8 supported platforms (`roc-world`..`roc-ssh`)                                                                | `snapshot`/`restore` (`BC1:` tape) L566–L574; 5 inline `expect` blocks L624–L661                                                                     |
 
 ## Living Roc Host ABI Cross-Reference
 
