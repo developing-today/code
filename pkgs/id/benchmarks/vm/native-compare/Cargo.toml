@@ -1,4 +1,4 @@
-# Standalone (non-workspace) harness for #31893: Wasmtime (Cranelift AOT) vs
+# Standalone (non-workspace) harness for #31893: Wasmtime (Cranelift AOT and Pulley) vs
 # Wasmi (interpreter) over the identical pinned wasm4-micro-wasm guest.
 # Wasmtime pin matches pkgs/id/crates/id-worlds (=49.0.7).
 [package]
@@ -10,7 +10,7 @@ publish = false
 [workspace]
 
 [dependencies]
-wasmtime = { version = "=49.0.7", default-features = false, features = ["cranelift", "runtime", "std"] }
+wasmtime = { version = "=49.0.7", default-features = false, features = ["cranelift", "pulley", "runtime", "std"] }
 wasmi = "=2.0.6"
 sha2 = "0.10"
 serde_json = "1"

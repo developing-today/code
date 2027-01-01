@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Wasmtime (Cranelift AOT) vs Wasmi (interpreter) comparison driver for #31893.
+ * Wasmtime (Cranelift AOT and Pulley) vs Wasmi (interpreter) comparison driver for #31893.
  *
  * Runs the pinned `wasm4-micro-wasm` guest + pinned input stream from
- * ../workloads.mjs through the Rust `vm-native-compare` binary for BOTH engines
+ * ../workloads.mjs through the Rust `vm-native-compare` binary for all three engines
  * (identical guest bytes, seed, inputs, state window, fuel budget per frame),
  * verifies every engine's final state digest equals the pinned digest that the
  * Node/V8 tier also produces, then emits a vm-bench-suite/v1 document that the
@@ -40,6 +40,7 @@ const VALUE_OPTIONS = new Set([
 ]);
 const ENGINES = Object.freeze([
   { engine: "wasmtime-aot", tier: "wasmtime-aot", runtimeName: "wasmtime" },
+  { engine: "wasmtime-interp", tier: "wasmtime-interp", runtimeName: "wasmtime" },
   { engine: "wasmi", tier: "wasmi", runtimeName: "wasmi" },
 ]);
 
@@ -107,6 +108,14 @@ function toIteration(r, inputsLen) {
   };
 }
 
+export function checkEngineIdentity(engine, result) {
+  const suffix = { "wasmtime-aot": "-cranelift-aot", "wasmtime-interp": "-pulley", wasmi: "-interpreter" };
+  if (!Object.hasOwn(suffix, engine) || result?.engine !== engine ||
+      !result?.runtimeVersion?.endsWith(suffix[engine])) {
+    throw new Error("unexpected native implementation for " + engine);
+  }
+}
+
 export async function main(argv) {
   const o = parseArgs(argv);
   if (o.help) { process.stdout.write(`${USAGE}\n`); return 0; }
@@ -141,6 +150,7 @@ export async function main(argv) {
         "--seed", String(DEFAULT_SEED_WASM4), "--fuel-per-frame", String(o.fuel),
       ], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
       const parsed = JSON.parse(out);
+      checkEngineIdentity(e.engine, parsed);
       if (parsed.finalDigest !== expected) {
         throw new Error(`${e.engine} digest ${parsed.finalDigest} != pinned ${expected}`);
       }
@@ -185,6 +195,7 @@ export async function main(argv) {
   const t = comparison.engines;
   comparison.v8Reference = { runtimeVersion: process.version, finalDigest: v8.finalDigest };
   comparison.ratios = {
+    warmFrameP50PulleyOverWasmtime: t["wasmtime-interp"].timings.warmFrameP50Ms / t["wasmtime-aot"].timings.warmFrameP50Ms,
     warmFrameP50WasmiOverWasmtime: t.wasmi.timings.warmFrameP50Ms / t["wasmtime-aot"].timings.warmFrameP50Ms,
     guestMsWasmiOverWasmtime: t.wasmi.timings.guestMs / t["wasmtime-aot"].timings.guestMs,
     compileMsWasmtimeOverWasmi: t["wasmtime-aot"].timings.compileMs / t.wasmi.timings.compileMs,
