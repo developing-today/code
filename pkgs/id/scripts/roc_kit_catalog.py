@@ -302,8 +302,55 @@ def conformance_record(rows):
     return "\n".join(lines) + "\n"
 
 
+EXTRACTION_CATALOG_FIELDS = (
+    "package", "manifest", "modules", "bundled", "import_policy", "import_tier",
+    "consumer_manifests", "has_consumer_example", "test_gap",
+)
+
+
+def extraction_catalog(rows):
+    """Stable source catalogue; no line-number drift or unverified verdicts."""
+    return {
+        "format": "id.roc-extraction-catalog.v1",
+        "packages": [{key: row[key] for key in EXTRACTION_CATALOG_FIELDS}
+                     for row in rows],
+    }
+
+
+def extraction_catalog_json(rows):
+    return json.dumps(extraction_catalog(rows), indent=2, ensure_ascii=False) + "\n"
+
+
 def show_packages(root, args):
     rows = package_inventory(root)
+    if getattr(args, "catalog_json", False) or getattr(args, "check_catalog", False):
+        if (args.package or args.json or args.without_consumers or args.consumer_manifest
+                or args.require_consumers or getattr(args, "conformance", False)):
+            print("catalogue options require the full unfiltered inventory", file=sys.stderr)
+            return 2
+        expected = extraction_catalog_json(rows)
+        if args.catalog_json:
+            print(expected, end="")
+            return 0
+        path = root / "packages/packages_inventory.json"
+        def unique_fields(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("duplicate extraction catalogue field")
+                result[key] = value
+            return result
+        try:
+            actual = json.loads(path.read_text(encoding="utf-8"),
+                                object_pairs_hook=unique_fields)
+        except (OSError, UnicodeError, ValueError):
+            actual = None
+        if json.dumps(actual, sort_keys=True) != json.dumps(extraction_catalog(rows), sort_keys=True):
+            print("Stale extraction catalogue: run roc-kit packages --catalog-json "
+                  "and update packages/packages_inventory.json", file=sys.stderr)
+            return 1
+        print(f"Extraction catalogue matches all {len(rows)} package rows")
+        return 0
     if args.package:
         selected = [row for row in rows if row["package"] == args.package]
         if not selected:
