@@ -171,8 +171,8 @@ describe("mcpx/worker cross-repo API <-> MCP parity", () => {
 
   it("every consent-catalog tool has a short description, and fleet descriptions mirror fleet-hosted [oracle: mcp-tools.ts + extended-mcp-tools.ts]", () => {
     // A tick box with no description is not informed consent; a
-    // description too long to scan is not short. 258 tools, all shown.
-    expect(CONSENT_CATALOG.length).toBe(258);
+    // description too long to scan is not short. 261 tools, all shown.
+    expect(CONSENT_CATALOG.length).toBe(261);
     for (const tool of CONSENT_CATALOG) {
       expect(tool.description.trim().length, tool.name).toBeGreaterThan(10);
       expect(tool.description.length, tool.name).toBeLessThanOrEqual(300);
