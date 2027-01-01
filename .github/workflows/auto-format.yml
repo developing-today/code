@@ -145,13 +145,13 @@ jobs:
               # Reuse the consumed path list as scratch (removed by the trap).
               nix develop ./pkgs/id#checks.x86_64-linux.rustfmt-check --command \
                 bash -euo pipefail -s -- "$changed_file" "${id_tests[@]}" <<'RUSTFMT'
-            output=$1
-            shift
-            for test_file in "$@"; do
-              rustfmt --edition 2024 --config-path pkgs/id/rustfmt.toml < "$test_file" > "$output"
-              cat "$output" > "$test_file"
-            done
-            RUSTFMT
+          output=$1
+          shift
+          for test_file in "$@"; do
+            rustfmt --edition 2024 --config-path pkgs/id/rustfmt.toml < "$test_file" > "$output"
+            cat "$output" > "$test_file"
+          done
+          RUSTFMT
             fi
             # The deployed V1 plugin mirror is retired; the V2 adapter imports its packaged source directly.
             # Stage every tracked change treefmt actually made, not just
