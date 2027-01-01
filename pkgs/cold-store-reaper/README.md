@@ -267,11 +267,11 @@ systemd timers and runbook in
   latest run record for the backup watchdog.
 - `scripts/turso-mesh-class-b-freshness.py` — tracks per-database
   class-B snapshot success timestamps across cohorts (`update
-  --run-record FILE --inventory FILE|- --state FILE`), preserving prior
+--run-record FILE --inventory FILE|- --state FILE`), preserving prior
   timestamps on failed cohorts.
 - `scripts/turso-mesh-restore-verify.py` — restores class-A Restic
   snapshots (`run --store {r2,laptop,drive} --repo URL --record-dir
-  PATH`) into a temporary scratch directory, verifies all three database
+PATH`) into a temporary scratch directory, verifies all three database
   manifests, and writes watchdog evidence receipts.
 
 ## R2: the eviction trial

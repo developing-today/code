@@ -11,8 +11,8 @@ use std::collections::HashMap;
 
 use id_store::chat::{
     CHAT_MESSAGE_KIND, ChatError, ChatLink, ChatLinkKind, ChatMessage, ChatRateConfig, ChatRecord,
-    MAX_HINT_BYTES, MAX_TEXT_BYTES, SEND_RATE_MAX, SEND_RATE_WINDOW_MS, SendRate,
-    causally_follows, is_chat_message_kind, project, visible_history,
+    MAX_HINT_BYTES, MAX_TEXT_BYTES, SEND_RATE_MAX, SEND_RATE_WINDOW_MS, SendRate, causally_follows,
+    is_chat_message_kind, project, visible_history,
 };
 use id_store::policy::History;
 use p2panda_core::Hash;

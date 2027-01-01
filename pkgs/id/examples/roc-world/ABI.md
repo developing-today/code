@@ -219,7 +219,7 @@ and `Line` names are the nine platform modules exposed to Roc source by
 sibling [`platform-pure.roc`](platform-pure.roc) exposes the eight non-capability
 modules and exports 15 `plaza_*` symbols, omitting `RocCap`, `wants`, `roc_wants`,
 and the optional `plaza_wants` export). The full `id-caps` production
-catalog (`PRODUCTION_CATALOG_ENTRIES`, 90 entries) registers 77 runtime
+catalog (`PRODUCTION_CATALOG_ENTRIES`, 97 entries) registers 84 runtime
 providers and 13 `PlatformModule`s (also including `AudioOut`, `LayoutPure`,
 `Qr`, and `Pdf`), plus 2 client-side entries in `CLIENT_CATALOG_ENTRIES`
 (`client.file.read` and `client.notify`). The

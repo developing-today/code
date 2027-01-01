@@ -22,14 +22,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "turns"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "turns"]
     },
     "akari-lightup": {
       "appId": "akari-lightup",
@@ -43,16 +37,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "solved",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "level",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "solved", "won"],
+      "richMetrics": ["grade", "level", "moves"]
     },
     "anagram-arena": {
       "appId": "anagram-arena",
@@ -66,18 +52,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "level",
-        "misses",
-        "round",
-        "streak",
-        "turns"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "level", "misses", "round", "streak", "turns"]
     },
     "ant-colony-sim": {
       "appId": "ant-colony-sim",
@@ -91,15 +67,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "wins"
-      ]
+      "terminalOutcomes": ["completed", "lost", "won"],
+      "richMetrics": ["grade", "wins"]
     },
     "apex-chrono": {
       "appId": "apex-chrono",
@@ -113,19 +82,8 @@
       "metric": "best_lap_ms",
       "direction": "lower_is_better",
       "maxScore": 3600000,
-      "terminalOutcomes": [
-        "completed",
-        "retired"
-      ],
-      "richMetrics": [
-        "best_lap_ms",
-        "checkpoints",
-        "laps",
-        "laps_total",
-        "splits_ms",
-        "ticks",
-        "total_time_ms"
-      ]
+      "terminalOutcomes": ["completed", "retired"],
+      "richMetrics": ["best_lap_ms", "checkpoints", "laps", "laps_total", "splits_ms", "ticks", "total_time_ms"]
     },
     "aquarium-stocking": {
       "appId": "aquarium-stocking",
@@ -154,14 +112,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "failed",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "stage"
-      ]
+      "terminalOutcomes": ["failed", "won"],
+      "richMetrics": ["grade", "stage"]
     },
     "archivists-conspiracy": {
       "appId": "archivists-conspiracy",
@@ -175,10 +127,7 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "solved",
-        "won"
-      ],
+      "terminalOutcomes": ["solved", "won"],
       "richMetrics": []
     },
     "artillery-wind": {
@@ -193,16 +142,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "level",
-        "moves",
-        "round"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "level", "moves", "round"]
     },
     "asteroids": {
       "appId": "asteroids",
@@ -216,17 +157,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "game_over",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "ticks",
-        "wave"
-      ]
+      "terminalOutcomes": ["game_over", "lost", "won"],
+      "richMetrics": ["grade", "hints", "ticks", "wave"]
     },
     "atc-sequencing": {
       "appId": "atc-sequencing",
@@ -240,15 +172,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "ticks",
-        "wave"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "ticks", "wave"]
     },
     "atlas-notes": {
       "appId": "atlas-notes",
@@ -277,20 +202,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "lap",
-        "level",
-        "mode",
-        "stage",
-        "streak",
-        "ticks",
-        "turns"
-      ]
+      "terminalOutcomes": ["completed", "lost", "won"],
+      "richMetrics": ["lap", "level", "mode", "stage", "streak", "ticks", "turns"]
     },
     "awg-wire-drop": {
       "appId": "awg-wire-drop",
@@ -319,13 +232,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "failed"
-      ],
-      "richMetrics": [
-        "moves"
-      ]
+      "terminalOutcomes": ["cleared", "failed"],
+      "richMetrics": ["moves"]
     },
     "backgammon": {
       "appId": "backgammon",
@@ -339,15 +247,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "moves"
-      ]
+      "terminalOutcomes": ["draw", "lost", "won"],
+      "richMetrics": ["grade", "moves"]
     },
     "basalt-borough": {
       "appId": "basalt-borough",
@@ -361,14 +262,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost"
-      ],
-      "richMetrics": [
-        "grade",
-        "moves",
-        "stage"
-      ]
+      "terminalOutcomes": ["lost"],
+      "richMetrics": ["grade", "moves", "stage"]
     },
     "base-encoding-inspect": {
       "appId": "base-encoding-inspect",
@@ -397,13 +292,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "wave"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["wave"]
     },
     "battery-pack-calc": {
       "appId": "battery-pack-calc",
@@ -432,17 +322,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "level",
-        "losses",
-        "wins"
-      ]
+      "terminalOutcomes": ["draw", "lost", "won"],
+      "richMetrics": ["grade", "level", "losses", "wins"]
     },
     "beat-cascade": {
       "appId": "beat-cascade",
@@ -456,20 +337,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "failed"
-      ],
-      "richMetrics": [
-        "accuracy_bps",
-        "difficulty",
-        "goods",
-        "grade",
-        "greats",
-        "max_combo",
-        "misses",
-        "perfects"
-      ]
+      "terminalOutcomes": ["cleared", "failed"],
+      "richMetrics": ["accuracy_bps", "difficulty", "goods", "grade", "greats", "max_combo", "misses", "perfects"]
     },
     "bellhop-peak": {
       "appId": "bellhop-peak",
@@ -483,14 +352,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "streak"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "streak"]
     },
     "berzerk-rooms": {
       "appId": "berzerk-rooms",
@@ -504,16 +367,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "kills",
-        "level",
-        "ticks"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "kills", "level", "ticks"]
     },
     "bill-split": {
       "appId": "bill-split",
@@ -542,16 +397,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "hints",
-        "level",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "hints", "level", "moves"]
     },
     "bloodline-ascent": {
       "appId": "bloodline-ascent",
@@ -565,13 +412,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "kills"
-      ]
+      "terminalOutcomes": ["won"],
+      "richMetrics": ["grade", "kills"]
     },
     "body-metrics-calc": {
       "appId": "body-metrics-calc",
@@ -600,17 +442,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "moves"
-      ]
+      "terminalOutcomes": ["cleared", "lost", "won"],
+      "richMetrics": ["grade", "hints", "level", "moves"]
     },
     "bomber-arena": {
       "appId": "bomber-arena",
@@ -624,17 +457,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "hints",
-        "level",
-        "ticks"
-      ]
+      "terminalOutcomes": ["cleared", "lost", "won"],
+      "richMetrics": ["difficulty", "hints", "level", "ticks"]
     },
     "bookmarks": {
       "appId": "bookmarks",
@@ -663,14 +487,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "level"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["difficulty", "grade", "level"]
     },
     "brass-lantern-if": {
       "appId": "brass-lantern-if",
@@ -684,20 +502,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "checkpoints",
-        "grade",
-        "hints",
-        "losses",
-        "round",
-        "turns",
-        "undos",
-        "wins"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["checkpoints", "grade", "hints", "losses", "round", "turns", "undos", "wins"]
     },
     "bricks": {
       "appId": "bricks",
@@ -711,17 +517,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "finished",
-        "forfeited",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "level",
-        "mode",
-        "ticks"
-      ]
+      "terminalOutcomes": ["finished", "forfeited", "won"],
+      "richMetrics": ["grade", "level", "mode", "ticks"]
     },
     "bridge": {
       "appId": "bridge",
@@ -735,18 +532,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "draw",
-        "ew_wins",
-        "ns_wins"
-      ],
-      "richMetrics": [
-        "score_ew",
-        "score_ns",
-        "tricks_ew",
-        "tricks_ns"
-      ]
+      "terminalOutcomes": ["completed", "draw", "ew_wins", "ns_wins"],
+      "richMetrics": ["score_ew", "score_ns", "tricks_ew", "tricks_ns"]
     },
     "bridge-builder": {
       "appId": "bridge-builder",
@@ -760,10 +547,7 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
+      "terminalOutcomes": ["lost", "won"],
       "richMetrics": []
     },
     "btu-sizing": {
@@ -793,15 +577,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "game_over",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "stage",
-        "ticks"
-      ]
+      "terminalOutcomes": ["game_over", "lost", "won"],
+      "richMetrics": ["stage", "ticks"]
     },
     "bulls-and-cows": {
       "appId": "bulls-and-cows",
@@ -815,16 +592,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "mode",
-        "rounds_won",
-        "streak"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "mode", "rounds_won", "streak"]
     },
     "burrow": {
       "appId": "burrow",
@@ -838,15 +607,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "escaped",
-        "lost"
-      ],
-      "richMetrics": [
-        "grade",
-        "level"
-      ]
+      "terminalOutcomes": ["cleared", "escaped", "lost"],
+      "richMetrics": ["grade", "level"]
     },
     "burrow-bell": {
       "appId": "burrow-bell",
@@ -860,15 +622,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "level",
-        "turns"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "level", "turns"]
     },
     "cage-sudoku": {
       "appId": "cage-sudoku",
@@ -882,14 +637,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "moves"]
     },
     "cairn": {
       "appId": "cairn",
@@ -903,13 +652,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "grade",
-        "level"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["grade", "level"]
     },
     "cal-personal": {
       "appId": "cal-personal",
@@ -1028,10 +772,7 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "finished"
-      ],
+      "terminalOutcomes": ["draw", "finished"],
       "richMetrics": []
     },
     "canopy-courier": {
@@ -1046,14 +787,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "ticks"
-      ]
+      "terminalOutcomes": ["completed", "lost", "won"],
+      "richMetrics": ["ticks"]
     },
     "capacitor-code": {
       "appId": "capacitor-code",
@@ -1082,12 +817,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost"
-      ],
-      "richMetrics": [
-        "ticks"
-      ]
+      "terminalOutcomes": ["lost"],
+      "richMetrics": ["ticks"]
     },
     "case-slug-convert": {
       "appId": "case-slug-convert",
@@ -1116,16 +847,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "streak"
-      ]
+      "terminalOutcomes": ["cleared", "lost", "won"],
+      "richMetrics": ["difficulty", "grade", "streak"]
     },
     "cells": {
       "appId": "cells",
@@ -1139,16 +862,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "deaths",
-        "level",
-        "mode"
-      ]
+      "terminalOutcomes": ["cleared", "lost", "won"],
+      "richMetrics": ["deaths", "level", "mode"]
     },
     "centipede-trail": {
       "appId": "centipede-trail",
@@ -1162,17 +877,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "kills",
-        "stage",
-        "wave"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "grade", "kills", "stage", "wave"]
     },
     "chain-blobs": {
       "appId": "chain-blobs",
@@ -1186,17 +892,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "failed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "mode",
-        "stage"
-      ]
+      "terminalOutcomes": ["cleared", "failed", "lost", "won"],
+      "richMetrics": ["grade", "mode", "stage"]
     },
     "checkers": {
       "appId": "checkers",
@@ -1210,19 +907,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "black_wins",
-        "draw",
-        "lost",
-        "red_wins",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "hints",
-        "level"
-      ]
+      "terminalOutcomes": ["black_wins", "draw", "lost", "red_wins", "won"],
+      "richMetrics": ["difficulty", "grade", "hints", "level"]
     },
     "checklist": {
       "appId": "checklist",
@@ -1251,16 +937,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "black_wins",
-        "draw",
-        "lost",
-        "white_wins",
-        "won"
-      ],
-      "richMetrics": [
-        "level"
-      ]
+      "terminalOutcomes": ["black_wins", "draw", "lost", "white_wins", "won"],
+      "richMetrics": ["level"]
     },
     "chip8": {
       "appId": "chip8",
@@ -1274,11 +952,7 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "lost",
-        "won"
-      ],
+      "terminalOutcomes": ["completed", "lost", "won"],
       "richMetrics": []
     },
     "chmod-bitmask": {
@@ -1308,16 +982,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "stage",
-        "turns"
-      ]
+      "terminalOutcomes": ["cleared", "lost", "won"],
+      "richMetrics": ["grade", "stage", "turns"]
     },
     "chord-scale-finder": {
       "appId": "chord-scale-finder",
@@ -1346,16 +1012,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level"
-      ]
+      "terminalOutcomes": ["completed", "lost", "won"],
+      "richMetrics": ["grade", "hints", "level"]
     },
     "citadel-duel": {
       "appId": "citadel-duel",
@@ -1369,21 +1027,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "assists",
-        "deaths",
-        "elo_delta",
-        "kills",
-        "opponent_elo",
-        "parries",
-        "rounds_lost",
-        "rounds_won"
-      ]
+      "terminalOutcomes": ["draw", "lost", "won"],
+      "richMetrics": ["assists", "deaths", "elo_delta", "kills", "opponent_elo", "parries", "rounds_lost", "rounds_won"]
     },
     "citadel-race": {
       "appId": "citadel-race",
@@ -1397,16 +1042,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "hints",
-        "turns",
-        "undos"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["difficulty", "grade", "hints", "turns", "undos"]
     },
     "cloud-cobbler": {
       "appId": "cloud-cobbler",
@@ -1420,16 +1057,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "losses",
-        "stage"
-      ]
+      "terminalOutcomes": ["completed", "lost", "won"],
+      "richMetrics": ["grade", "losses", "stage"]
     },
     "codenames": {
       "appId": "codenames",
@@ -1443,19 +1072,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "blue_wins",
-        "completed",
-        "red_wins"
-      ],
-      "richMetrics": [
-        "mode",
-        "moves",
-        "round",
-        "score_blue",
-        "score_red",
-        "streak"
-      ]
+      "terminalOutcomes": ["blue_wins", "completed", "red_wins"],
+      "richMetrics": ["mode", "moves", "round", "score_blue", "score_red", "streak"]
     },
     "coffee-brew-ratio": {
       "appId": "coffee-brew-ratio",
@@ -1484,18 +1102,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "mode",
-        "undos"
-      ]
+      "terminalOutcomes": ["completed", "lost", "won"],
+      "richMetrics": ["grade", "hints", "level", "mode", "undos"]
     },
     "color-contrast-palette": {
       "appId": "color-contrast-palette",
@@ -1524,20 +1132,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "assists",
-        "deaths",
-        "kills",
-        "max_combo",
-        "opponent_elo",
-        "rounds_lost",
-        "rounds_won"
-      ]
+      "terminalOutcomes": ["draw", "lost", "won"],
+      "richMetrics": ["assists", "deaths", "kills", "max_combo", "opponent_elo", "rounds_lost", "rounds_won"]
     },
     "comet-rally": {
       "appId": "comet-rally",
@@ -1551,17 +1147,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "hints",
-        "turns"
-      ]
+      "terminalOutcomes": ["cleared", "lost", "won"],
+      "richMetrics": ["difficulty", "grade", "hints", "turns"]
     },
     "compass-flip": {
       "appId": "compass-flip",
@@ -1575,16 +1162,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "assists",
-        "difficulty",
-        "grade",
-        "round",
-        "turns"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["assists", "difficulty", "grade", "round", "turns"]
     },
     "compost-ratio": {
       "appId": "compost-ratio",
@@ -1643,17 +1222,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "o_wins",
-        "x_wins"
-      ],
-      "richMetrics": [
-        "draws",
-        "grade",
-        "moves",
-        "round"
-      ]
+      "terminalOutcomes": ["draw", "o_wins", "x_wins"],
+      "richMetrics": ["draws", "grade", "moves", "round"]
     },
     "contacts": {
       "appId": "contacts",
@@ -1682,16 +1252,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "finished"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "streak",
-        "undos"
-      ]
+      "terminalOutcomes": ["finished"],
+      "richMetrics": ["grade", "hints", "level", "streak", "undos"]
     },
     "coral-casino": {
       "appId": "coral-casino",
@@ -1705,12 +1267,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "difficulty"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["difficulty"]
     },
     "core-arena": {
       "appId": "core-arena",
@@ -1724,16 +1282,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "forfeited",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "ticks"
-      ]
+      "terminalOutcomes": ["draw", "forfeited", "lost", "won"],
+      "richMetrics": ["grade", "ticks"]
     },
     "core-graph": {
       "appId": "core-graph",
@@ -1762,17 +1312,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "hints",
-        "level",
-        "misses",
-        "mode",
-        "undos"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["hints", "level", "misses", "mode", "undos"]
     },
     "craps": {
       "appId": "craps",
@@ -1786,13 +1327,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "finished"
-      ],
-      "richMetrics": [
-        "losses",
-        "wins"
-      ]
+      "terminalOutcomes": ["finished"],
+      "richMetrics": ["losses", "wins"]
     },
     "crest-tricks": {
       "appId": "crest-tricks",
@@ -1806,16 +1342,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level"
-      ]
+      "terminalOutcomes": ["draw", "lost", "won"],
+      "richMetrics": ["grade", "hints", "level"]
     },
     "cribbage": {
       "appId": "cribbage",
@@ -1829,15 +1357,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "level"
-      ]
+      "terminalOutcomes": ["draw", "lost", "won"],
+      "richMetrics": ["grade", "level"]
     },
     "cron-explain": {
       "appId": "cron-explain",
@@ -1866,17 +1387,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "turns"
-      ]
+      "terminalOutcomes": ["draw", "lost", "won"],
+      "richMetrics": ["grade", "hints", "level", "turns"]
     },
     "cryptogram": {
       "appId": "cryptogram",
@@ -1890,16 +1402,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "hints", "level", "moves"]
     },
     "cube-drills": {
       "appId": "cube-drills",
@@ -1913,17 +1417,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "finished",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "streak"
-      ]
+      "terminalOutcomes": ["finished", "lost", "won"],
+      "richMetrics": ["grade", "hints", "level", "streak"]
     },
     "daily-lexicon": {
       "appId": "daily-lexicon",
@@ -1937,19 +1432,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "failed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "level",
-        "mode",
-        "round",
-        "streak"
-      ]
+      "terminalOutcomes": ["cleared", "failed", "lost", "won"],
+      "richMetrics": ["grade", "level", "mode", "round", "streak"]
     },
     "data-schema-format": {
       "appId": "data-schema-format",
@@ -1993,13 +1477,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "kills"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["kills"]
     },
     "decks": {
       "appId": "decks",
@@ -2043,16 +1522,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "kills",
-        "round",
-        "wave"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "kills", "round", "wave"]
     },
     "delta-works": {
       "appId": "delta-works",
@@ -2066,14 +1537,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "level"
-      ]
+      "terminalOutcomes": ["completed", "lost", "won"],
+      "richMetrics": ["level"]
     },
     "dice-notation-lab": {
       "appId": "dice-notation-lab",
@@ -2117,14 +1582,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "level"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "level"]
     },
     "dipole-antenna": {
       "appId": "dipole-antenna",
@@ -2153,14 +1612,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "level",
-        "mode",
-        "ticks"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["level", "mode", "ticks"]
     },
     "docs-viewer": {
       "appId": "docs-viewer",
@@ -2189,16 +1642,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "hints",
-        "round",
-        "turns"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["difficulty", "grade", "hints", "round", "turns"]
     },
     "domino-topple": {
       "appId": "domino-topple",
@@ -2212,15 +1657,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "ticks"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "grade", "ticks"]
     },
     "dragon-inn-door": {
       "appId": "dragon-inn-door",
@@ -2234,18 +1672,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "failed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "kills",
-        "level",
-        "wins"
-      ]
+      "terminalOutcomes": ["completed", "failed", "lost", "won"],
+      "richMetrics": ["grade", "kills", "level", "wins"]
     },
     "drift-salvage": {
       "appId": "drift-salvage",
@@ -2259,16 +1687,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "ticks"
-      ]
+      "terminalOutcomes": ["completed", "lost", "won"],
+      "richMetrics": ["grade", "hints", "ticks"]
     },
     "drive-time": {
       "appId": "drive-time",
@@ -2297,12 +1717,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared"
-      ],
-      "richMetrics": [
-        "ticks"
-      ]
+      "terminalOutcomes": ["cleared"],
+      "richMetrics": ["ticks"]
     },
     "echo-spire": {
       "appId": "echo-spire",
@@ -2316,14 +1732,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "deaths"
-      ]
+      "terminalOutcomes": ["cleared", "lost", "won"],
+      "richMetrics": ["deaths"]
     },
     "eight-queens": {
       "appId": "eight-queens",
@@ -2337,14 +1747,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "solved"
-      ],
-      "richMetrics": [
-        "hints",
-        "moves",
-        "round"
-      ]
+      "terminalOutcomes": ["solved"],
+      "richMetrics": ["hints", "moves", "round"]
     },
     "eights": {
       "appId": "eights",
@@ -2358,13 +1762,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "won"
-      ],
-      "richMetrics": [
-        "grade"
-      ]
+      "terminalOutcomes": ["draw", "won"],
+      "richMetrics": ["grade"]
     },
     "elevator-dispatch": {
       "appId": "elevator-dispatch",
@@ -2378,10 +1777,7 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
+      "terminalOutcomes": ["lost", "won"],
       "richMetrics": []
     },
     "ember-engine-idle": {
@@ -2396,14 +1792,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "ticks"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "ticks"]
     },
     "ember-quest": {
       "appId": "ember-quest",
@@ -2417,14 +1807,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "game_over",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "ticks"
-      ]
+      "terminalOutcomes": ["game_over", "lost", "won"],
+      "richMetrics": ["ticks"]
     },
     "emberhold": {
       "appId": "emberhold",
@@ -2438,16 +1822,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level"
-      ]
+      "terminalOutcomes": ["completed", "lost", "won"],
+      "richMetrics": ["grade", "hints", "level"]
     },
     "env-config-audit": {
       "appId": "env-config-audit",
@@ -2476,16 +1852,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "ticks"
-      ]
+      "terminalOutcomes": ["completed", "lost", "won"],
+      "richMetrics": ["difficulty", "grade", "ticks"]
     },
     "epoch-time-convert": {
       "appId": "epoch-time-convert",
@@ -2514,18 +1882,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "assists",
-        "difficulty",
-        "grade",
-        "stage",
-        "undos"
-      ]
+      "terminalOutcomes": ["draw", "lost", "won"],
+      "richMetrics": ["assists", "difficulty", "grade", "stage", "undos"]
     },
     "ev-charging-planner": {
       "appId": "ev-charging-planner",
@@ -2554,13 +1912,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "level"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["level"]
     },
     "farkle": {
       "appId": "farkle",
@@ -2574,14 +1927,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "level"
-      ]
+      "terminalOutcomes": ["draw", "lost", "won"],
+      "richMetrics": ["level"]
     },
     "faultline": {
       "appId": "faultline",
@@ -2595,16 +1942,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "hints",
-        "stage",
-        "turns"
-      ]
+      "terminalOutcomes": ["completed", "lost", "won"],
+      "richMetrics": ["hints", "stage", "turns"]
     },
     "fence-post-calc": {
       "appId": "fence-post-calc",
@@ -2633,17 +1972,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "failed",
-        "solved"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "moves",
-        "undos"
-      ]
+      "terminalOutcomes": ["failed", "solved"],
+      "richMetrics": ["grade", "hints", "level", "moves", "undos"]
     },
     "file-drop-share": {
       "appId": "file-drop-share",
@@ -2687,13 +2017,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "won"
-      ],
-      "richMetrics": [
-        "hints",
-        "moves"
-      ]
+      "terminalOutcomes": ["won"],
+      "richMetrics": ["hints", "moves"]
     },
     "fish-tank-sim": {
       "appId": "fish-tank-sim",
@@ -2707,9 +2032,7 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost"
-      ],
+      "terminalOutcomes": ["lost"],
       "richMetrics": []
     },
     "fleet-five": {
@@ -2724,14 +2047,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "finished"
-      ],
-      "richMetrics": [
-        "grade",
-        "mode",
-        "streak"
-      ]
+      "terminalOutcomes": ["finished"],
+      "richMetrics": ["grade", "mode", "streak"]
     },
     "floor-pack": {
       "appId": "floor-pack",
@@ -2790,14 +2107,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "level",
-        "moves"
-      ]
+      "terminalOutcomes": ["won"],
+      "richMetrics": ["grade", "level", "moves"]
     },
     "futoshiki": {
       "appId": "futoshiki",
@@ -2811,16 +2122,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "solved"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "solved"],
+      "richMetrics": ["grade", "hints", "level", "moves"]
     },
     "galley-rush": {
       "appId": "galley-rush",
@@ -2834,17 +2137,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "hints",
-        "level",
-        "round",
-        "streak"
-      ]
+      "terminalOutcomes": ["draw", "lost", "won"],
+      "richMetrics": ["hints", "level", "round", "streak"]
     },
     "gauntlet-crawl": {
       "appId": "gauntlet-crawl",
@@ -2858,13 +2152,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade"]
     },
     "gear-pulley-ratio": {
       "appId": "gear-pulley-ratio",
@@ -2908,18 +2197,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "draws",
-        "grade",
-        "losses",
-        "wins"
-      ]
+      "terminalOutcomes": ["cleared", "draw", "lost", "won"],
+      "richMetrics": ["draws", "grade", "losses", "wins"]
     },
     "gilded-draw": {
       "appId": "gilded-draw",
@@ -2933,15 +2212,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "bust",
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade"
-      ]
+      "terminalOutcomes": ["bust", "draw", "lost", "won"],
+      "richMetrics": ["grade"]
     },
     "gin-rummy": {
       "appId": "gin-rummy",
@@ -2955,13 +2227,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["grade", "hints"]
     },
     "girder-climb": {
       "appId": "girder-climb",
@@ -2975,14 +2242,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost"
-      ],
-      "richMetrics": [
-        "grade",
-        "stage",
-        "ticks"
-      ]
+      "terminalOutcomes": ["lost"],
+      "richMetrics": ["grade", "stage", "ticks"]
     },
     "glass-orchard": {
       "appId": "glass-orchard",
@@ -2996,15 +2257,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "moves",
-        "round"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["grade", "hints", "moves", "round"]
     },
     "glimmer-otter": {
       "appId": "glimmer-otter",
@@ -3018,16 +2272,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "lap",
-        "stage",
-        "undos"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "lap", "stage", "undos"]
     },
     "go": {
       "appId": "go",
@@ -3041,9 +2287,7 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
+      "terminalOutcomes": ["draw"],
       "richMetrics": []
     },
     "gopher-viewer": {
@@ -3103,13 +2347,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "won"
-      ],
-      "richMetrics": [
-        "deaths",
-        "ticks"
-      ]
+      "terminalOutcomes": ["won"],
+      "richMetrics": ["deaths", "ticks"]
     },
     "gravity-slalom": {
       "appId": "gravity-slalom",
@@ -3123,14 +2362,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "level"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "level"]
     },
     "guildhall-frontier": {
       "appId": "guildhall-frontier",
@@ -3144,18 +2377,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "defeated",
-        "draw",
-        "failed",
-        "finished",
-        "forfeited"
-      ],
-      "richMetrics": [
-        "grade",
-        "wins"
-      ]
+      "terminalOutcomes": ["completed", "defeated", "draw", "failed", "finished", "forfeited"],
+      "richMetrics": ["grade", "wins"]
     },
     "hanabi": {
       "appId": "hanabi",
@@ -3169,12 +2392,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "game_over"
-      ],
-      "richMetrics": [
-        "grade"
-      ]
+      "terminalOutcomes": ["game_over"],
+      "richMetrics": ["grade"]
     },
     "harbor-auction": {
       "appId": "harbor-auction",
@@ -3188,12 +2407,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "difficulty"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["difficulty"]
     },
     "harbor-hex": {
       "appId": "harbor-hex",
@@ -3207,20 +2422,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "forfeited",
-        "o_wins",
-        "x_wins"
-      ],
-      "richMetrics": [
-        "draws",
-        "grade",
-        "mode",
-        "moves",
-        "round",
-        "undos"
-      ]
+      "terminalOutcomes": ["draw", "forfeited", "o_wins", "x_wins"],
+      "richMetrics": ["draws", "grade", "mode", "moves", "round", "undos"]
     },
     "hash-checksum": {
       "appId": "hash-checksum",
@@ -3249,17 +2452,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "solved",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "solved", "won"],
+      "richMetrics": ["grade", "hints", "level", "moves"]
     },
     "hearts": {
       "appId": "hearts",
@@ -3273,14 +2467,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "assists",
-        "grade"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["assists", "grade"]
     },
     "heirloom-bazaar": {
       "appId": "heirloom-bazaar",
@@ -3294,10 +2482,7 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
+      "terminalOutcomes": ["lost", "won"],
       "richMetrics": []
     },
     "hex-minesweeper": {
@@ -3312,13 +2497,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["moves"]
     },
     "hex-pulse": {
       "appId": "hex-pulse",
@@ -3332,13 +2512,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared"
-      ],
-      "richMetrics": [
-        "grazes",
-        "ticks"
-      ]
+      "terminalOutcomes": ["cleared"],
+      "richMetrics": ["grazes", "ticks"]
     },
     "hex-tactics": {
       "appId": "hex-tactics",
@@ -3352,13 +2527,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "round",
-        "stage"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["round", "stage"]
     },
     "hitori": {
       "appId": "hitori",
@@ -3372,15 +2542,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "hints", "moves"]
     },
     "hnefatafl": {
       "appId": "hnefatafl",
@@ -3394,20 +2557,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "attackers_wins",
-        "completed",
-        "defenders_wins",
-        "draw",
-        "finished"
-      ],
-      "richMetrics": [
-        "grade",
-        "level",
-        "losses",
-        "moves",
-        "wins"
-      ]
+      "terminalOutcomes": ["attackers_wins", "completed", "defenders_wins", "draw", "finished"],
+      "richMetrics": ["grade", "level", "losses", "moves", "wins"]
     },
     "holdem": {
       "appId": "holdem",
@@ -3421,11 +2572,7 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
+      "terminalOutcomes": ["draw", "lost", "won"],
       "richMetrics": []
     },
     "honey-run": {
@@ -3440,17 +2587,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "stage",
-        "ticks"
-      ]
+      "terminalOutcomes": ["completed", "lost", "won"],
+      "richMetrics": ["grade", "hints", "stage", "ticks"]
     },
     "horde-survival": {
       "appId": "horde-survival",
@@ -3464,16 +2602,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "kills",
-        "level"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "hints", "kills", "level"]
     },
     "horde-vanguard": {
       "appId": "horde-vanguard",
@@ -3487,17 +2617,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "failed"
-      ],
-      "richMetrics": [
-        "grade",
-        "kills",
-        "level",
-        "ticks",
-        "wave"
-      ]
+      "terminalOutcomes": ["cleared", "failed"],
+      "richMetrics": ["grade", "kills", "level", "ticks", "wave"]
     },
     "html-viewer": {
       "appId": "html-viewer",
@@ -3556,15 +2677,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "retired"
-      ],
-      "richMetrics": [
-        "levels_cleared",
-        "moves",
-        "par_moves"
-      ]
+      "terminalOutcomes": ["completed", "retired"],
+      "richMetrics": ["levels_cleared", "moves", "par_moves"]
     },
     "ice-crown": {
       "appId": "ice-crown",
@@ -3578,16 +2692,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "assists",
-        "difficulty",
-        "grade",
-        "turns",
-        "undos"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["assists", "difficulty", "grade", "turns", "undos"]
     },
     "image-viewer": {
       "appId": "image-viewer",
@@ -3661,15 +2767,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "level",
-        "wave"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "level", "wave"]
     },
     "jwt-inspect": {
       "appId": "jwt-inspect",
@@ -3698,14 +2797,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "failed",
-        "solved"
-      ],
-      "richMetrics": [
-        "hints",
-        "moves"
-      ]
+      "terminalOutcomes": ["failed", "solved"],
+      "richMetrics": ["hints", "moves"]
     },
     "kenken": {
       "appId": "kenken",
@@ -3719,15 +2812,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "solved",
-        "won"
-      ],
-      "richMetrics": [
-        "hints",
-        "moves",
-        "wins"
-      ]
+      "terminalOutcomes": ["solved", "won"],
+      "richMetrics": ["hints", "moves", "wins"]
     },
     "killer-sudoku": {
       "appId": "killer-sudoku",
@@ -3741,16 +2827,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "hints", "level", "moves"]
     },
     "knight-tour": {
       "appId": "knight-tour",
@@ -3764,16 +2842,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "assists",
-        "grade",
-        "level"
-      ]
+      "terminalOutcomes": ["completed", "lost", "won"],
+      "richMetrics": ["assists", "grade", "level"]
     },
     "koi-koi": {
       "appId": "koi-koi",
@@ -3787,13 +2857,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "game_over"
-      ],
-      "richMetrics": [
-        "moves",
-        "round"
-      ]
+      "terminalOutcomes": ["game_over"],
+      "richMetrics": ["moves", "round"]
     },
     "kuromasu": {
       "appId": "kuromasu",
@@ -3807,14 +2872,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "solved",
-        "won"
-      ],
-      "richMetrics": [
-        "hints",
-        "moves"
-      ]
+      "terminalOutcomes": ["solved", "won"],
+      "richMetrics": ["hints", "moves"]
     },
     "lantern-boxes": {
       "appId": "lantern-boxes",
@@ -3828,15 +2887,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "mode",
-        "turns"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["difficulty", "grade", "mode", "turns"]
     },
     "lantern-karts": {
       "appId": "lantern-karts",
@@ -3850,15 +2902,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "forfeited"
-      ],
-      "richMetrics": [
-        "grade",
-        "stage",
-        "ticks"
-      ]
+      "terminalOutcomes": ["draw", "forfeited"],
+      "richMetrics": ["grade", "stage", "ticks"]
     },
     "lantern-lanes": {
       "appId": "lantern-lanes",
@@ -3872,15 +2917,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "assists",
-        "difficulty",
-        "grade",
-        "turns"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["assists", "difficulty", "grade", "turns"]
     },
     "lantern-logic": {
       "appId": "lantern-logic",
@@ -3894,17 +2932,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "hints",
-        "level",
-        "moves",
-        "undos"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "hints", "level", "moves", "undos"]
     },
     "launchpad": {
       "appId": "launchpad",
@@ -3963,15 +2992,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "stage"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "grade", "stage"]
     },
     "lending": {
       "appId": "lending",
@@ -4000,16 +3022,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "finished",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "level",
-        "misses"
-      ]
+      "terminalOutcomes": ["finished", "lost", "won"],
+      "richMetrics": ["grade", "level", "misses"]
     },
     "lexicon-ledger": {
       "appId": "lexicon-ledger",
@@ -4023,14 +3037,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "solved",
-        "won"
-      ],
-      "richMetrics": [
-        "grade"
-      ]
+      "terminalOutcomes": ["lost", "solved", "won"],
+      "richMetrics": ["grade"]
     },
     "liars-dice": {
       "appId": "liars-dice",
@@ -4044,14 +3052,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "round"
-      ]
+      "terminalOutcomes": ["draw", "lost", "won"],
+      "richMetrics": ["round"]
     },
     "light-trails": {
       "appId": "light-trails",
@@ -4065,14 +3067,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "grade",
-        "round",
-        "ticks"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["grade", "round", "ticks"]
     },
     "lights-out": {
       "appId": "lights-out",
@@ -4086,15 +3082,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "hints", "moves"]
     },
     "loan-debt-amortizer": {
       "appId": "loan-debt-amortizer",
@@ -4138,15 +3127,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "solved",
-        "won"
-      ],
-      "richMetrics": [
-        "level",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "solved", "won"],
+      "richMetrics": ["level", "moves"]
     },
     "loomdeep": {
       "appId": "loomdeep",
@@ -4160,16 +3142,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "mode",
-        "wins"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["grade", "hints", "level", "mode", "wins"]
     },
     "lora-link-budget": {
       "appId": "lora-link-budget",
@@ -4228,14 +3202,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "stage",
-        "ticks"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["stage", "ticks"]
     },
     "mahjong-solitaire": {
       "appId": "mahjong-solitaire",
@@ -4249,17 +3217,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "moves",
-        "undos"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "hints", "level", "moves", "undos"]
     },
     "mancala": {
       "appId": "mancala",
@@ -4273,13 +3232,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "mode",
-        "round"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["mode", "round"]
     },
     "marble-roll": {
       "appId": "marble-roll",
@@ -4293,15 +3247,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "level",
-        "ticks"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "level", "ticks"]
     },
     "markdown-table-pivot": {
       "appId": "markdown-table-pivot",
@@ -4330,16 +3277,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "undos"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "hints", "level", "undos"]
     },
     "masyu": {
       "appId": "masyu",
@@ -4353,15 +3292,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "solved"
-      ],
-      "richMetrics": [
-        "hints",
-        "moves"
-      ]
+      "terminalOutcomes": ["draw", "lost", "solved"],
+      "richMetrics": ["hints", "moves"]
     },
     "maze-race": {
       "appId": "maze-race",
@@ -4375,16 +3307,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "hints",
-        "level",
-        "ticks"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "hints", "level", "ticks"]
     },
     "media-viewer": {
       "appId": "media-viewer",
@@ -4443,16 +3367,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "game_over"
-      ],
-      "richMetrics": [
-        "grade",
-        "moves",
-        "round",
-        "streak"
-      ]
+      "terminalOutcomes": ["draw", "game_over"],
+      "richMetrics": ["grade", "moves", "round", "streak"]
     },
     "mind-map": {
       "appId": "mind-map",
@@ -4481,16 +3397,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "hints",
-        "turns"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "grade", "hints", "turns"]
     },
     "mini-crossword": {
       "appId": "mini-crossword",
@@ -4504,16 +3412,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "failed",
-        "solved"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "round",
-        "streak"
-      ]
+      "terminalOutcomes": ["failed", "solved"],
+      "richMetrics": ["grade", "hints", "round", "streak"]
     },
     "mirror-lasers": {
       "appId": "mirror-lasers",
@@ -4527,15 +3427,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "solved"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "stage"
-      ]
+      "terminalOutcomes": ["lost", "solved"],
+      "richMetrics": ["grade", "hints", "stage"]
     },
     "mirror-market": {
       "appId": "mirror-market",
@@ -4549,16 +3442,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "hints",
-        "level",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "hints", "level", "moves"]
     },
     "mirror-vault": {
       "appId": "mirror-vault",
@@ -4572,9 +3457,7 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared"
-      ],
+      "terminalOutcomes": ["cleared"],
       "richMetrics": []
     },
     "missile-command": {
@@ -4589,15 +3472,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "kills",
-        "wave"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "kills", "wave"]
     },
     "moon-wheel": {
       "appId": "moon-wheel",
@@ -4611,14 +3487,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "level"
-      ]
+      "terminalOutcomes": ["draw", "lost", "won"],
+      "richMetrics": ["level"]
     },
     "morris-mill": {
       "appId": "morris-mill",
@@ -4632,14 +3502,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "grade",
-        "level",
-        "turns"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["grade", "level", "turns"]
     },
     "mortgage-refinance": {
       "appId": "mortgage-refinance",
@@ -4683,16 +3547,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "level",
-        "ticks"
-      ]
+      "terminalOutcomes": ["completed", "lost", "won"],
+      "richMetrics": ["grade", "level", "ticks"]
     },
     "nonogram-picross": {
       "appId": "nonogram-picross",
@@ -4706,14 +3562,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "moves"]
     },
     "notebook": {
       "appId": "notebook",
@@ -4772,18 +3622,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "solved",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "losses",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "solved", "won"],
+      "richMetrics": ["grade", "hints", "level", "losses", "moves"]
     },
     "obsidian": {
       "appId": "obsidian",
@@ -4812,13 +3652,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "forfeited",
-        "won"
-      ],
-      "richMetrics": [
-        "hints"
-      ]
+      "terminalOutcomes": ["forfeited", "won"],
+      "richMetrics": ["hints"]
     },
     "ohms-led-divider": {
       "appId": "ohms-led-divider",
@@ -4847,15 +3682,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "level",
-        "turns"
-      ]
+      "terminalOutcomes": ["cleared", "won"],
+      "richMetrics": ["grade", "level", "turns"]
     },
     "orbit": {
       "appId": "orbit",
@@ -4869,14 +3697,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "game_over"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "wave"
-      ]
+      "terminalOutcomes": ["game_over"],
+      "richMetrics": ["grade", "hints", "wave"]
     },
     "orbit-arcade": {
       "appId": "orbit-arcade",
@@ -4890,17 +3712,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "kills",
-        "level",
-        "streak",
-        "ticks"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "kills", "level", "streak", "ticks"]
     },
     "orbit-sweep": {
       "appId": "orbit-sweep",
@@ -4914,16 +3727,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "hints",
-        "level",
-        "turns"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "hints", "level", "turns"]
     },
     "orchard-eights": {
       "appId": "orchard-eights",
@@ -4937,16 +3742,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level"
-      ]
+      "terminalOutcomes": ["draw", "lost", "won"],
+      "richMetrics": ["grade", "hints", "level"]
     },
     "pacifism": {
       "appId": "pacifism",
@@ -4960,17 +3757,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "game_over",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "kills",
-        "level",
-        "mode",
-        "ticks"
-      ]
+      "terminalOutcomes": ["game_over", "lost", "won"],
+      "richMetrics": ["kills", "level", "mode", "ticks"]
     },
     "paddle-ball": {
       "appId": "paddle-ball",
@@ -4984,16 +3772,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "level",
-        "ticks"
-      ]
+      "terminalOutcomes": ["draw", "lost", "won"],
+      "richMetrics": ["difficulty", "level", "ticks"]
     },
     "paint-plan": {
       "appId": "paint-plan",
@@ -5022,18 +3802,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "moves",
-        "undos"
-      ]
+      "terminalOutcomes": ["draw", "lost", "won"],
+      "richMetrics": ["grade", "hints", "level", "moves", "undos"]
     },
     "pairs-parlor": {
       "appId": "pairs-parlor",
@@ -5047,15 +3817,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "forfeited"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level"
-      ]
+      "terminalOutcomes": ["draw", "forfeited"],
+      "richMetrics": ["grade", "hints", "level"]
     },
     "paper-comet": {
       "appId": "paper-comet",
@@ -5069,16 +3832,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "hints",
-        "moves",
-        "par_moves",
-        "undos"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["hints", "moves", "par_moves", "undos"]
     },
     "paper-size-ref": {
       "appId": "paper-size-ref",
@@ -5107,11 +3862,7 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "lost",
-        "won"
-      ],
+      "terminalOutcomes": ["completed", "lost", "won"],
       "richMetrics": []
     },
     "password-entropy": {
@@ -5171,14 +3922,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "won"
-      ],
-      "richMetrics": [
-        "hints",
-        "moves"
-      ]
+      "terminalOutcomes": ["draw", "won"],
+      "richMetrics": ["hints", "moves"]
     },
     "paycheck-estimator": {
       "appId": "paycheck-estimator",
@@ -5207,14 +3952,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "hints",
-        "level",
-        "turns"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["hints", "level", "turns"]
     },
     "peg-solitaire": {
       "appId": "peg-solitaire",
@@ -5228,16 +3967,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "hints", "level", "moves"]
     },
     "pentomino-tiling": {
       "appId": "pentomino-tiling",
@@ -5251,14 +3982,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "solved"
-      ],
-      "richMetrics": [
-        "hints",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "solved"],
+      "richMetrics": ["hints", "moves"]
     },
     "pet-feeding-calc": {
       "appId": "pet-feeding-calc",
@@ -5302,13 +4027,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "round",
-        "streak"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["round", "streak"]
     },
     "pinball-table": {
       "appId": "pinball-table",
@@ -5322,13 +4042,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "finished",
-        "won"
-      ],
-      "richMetrics": [
-        "grade"
-      ]
+      "terminalOutcomes": ["finished", "won"],
+      "richMetrics": ["grade"]
     },
     "pinochle": {
       "appId": "pinochle",
@@ -5342,12 +4057,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "game_over"
-      ],
-      "richMetrics": [
-        "moves"
-      ]
+      "terminalOutcomes": ["game_over"],
+      "richMetrics": ["moves"]
     },
     "pinwheel-pier": {
       "appId": "pinwheel-pier",
@@ -5361,14 +4072,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "ticks"
-      ]
+      "terminalOutcomes": ["completed", "lost", "won"],
+      "richMetrics": ["ticks"]
     },
     "pipe-puzzle": {
       "appId": "pipe-puzzle",
@@ -5382,18 +4087,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "hints",
-        "level",
-        "moves",
-        "ticks",
-        "undos"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "hints", "level", "moves", "ticks", "undos"]
     },
     "poker-dice": {
       "appId": "poker-dice",
@@ -5407,15 +4102,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "assists",
-        "difficulty",
-        "grade",
-        "turns"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["assists", "difficulty", "grade", "turns"]
     },
     "poll": {
       "appId": "poll",
@@ -5489,17 +4177,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "game_over",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "stage",
-        "undos"
-      ]
+      "terminalOutcomes": ["completed", "game_over", "lost", "won"],
+      "richMetrics": ["grade", "stage", "undos"]
     },
     "prism-quay": {
       "appId": "prism-quay",
@@ -5513,15 +4192,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "hints",
-        "level",
-        "stage"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["hints", "level", "stage"]
     },
     "pwm-frequency": {
       "appId": "pwm-frequency",
@@ -5550,13 +4222,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared"
-      ],
-      "richMetrics": [
-        "grade",
-        "lap"
-      ]
+      "terminalOutcomes": ["cleared"],
+      "richMetrics": ["grade", "lap"]
     },
     "qotd": {
       "appId": "qotd",
@@ -5600,13 +4267,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "turns"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["difficulty", "turns"]
     },
     "quiet-march": {
       "appId": "quiet-march",
@@ -5620,17 +4282,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "finished"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "round",
-        "wins"
-      ]
+      "terminalOutcomes": ["draw", "finished"],
+      "richMetrics": ["grade", "hints", "level", "round", "wins"]
     },
     "race-pace-splits": {
       "appId": "race-pace-splits",
@@ -5659,19 +4312,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "hints",
-        "stage",
-        "ticks",
-        "wave"
-      ]
+      "terminalOutcomes": ["completed", "lost", "won"],
+      "richMetrics": ["difficulty", "grade", "hints", "stage", "ticks", "wave"]
     },
     "rain-harvest-calc": {
       "appId": "rain-harvest-calc",
@@ -5745,17 +4387,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "hints",
-        "level",
-        "moves",
-        "ticks"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "hints", "level", "moves", "ticks"]
     },
     "regex-glob-test": {
       "appId": "regex-glob-test",
@@ -5814,12 +4447,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "round"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["round"]
     },
     "rhythm-lanes": {
       "appId": "rhythm-lanes",
@@ -5833,13 +4462,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "failed",
-        "won"
-      ],
-      "richMetrics": [
-        "grade"
-      ]
+      "terminalOutcomes": ["failed", "won"],
+      "richMetrics": ["grade"]
     },
     "ribbon-rush": {
       "appId": "ribbon-rush",
@@ -5853,18 +4477,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "grazes",
-        "hints",
-        "stage",
-        "turns"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "grade", "grazes", "hints", "stage", "turns"]
     },
     "riichi-mahjong": {
       "appId": "riichi-mahjong",
@@ -5878,16 +4492,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "mode",
-        "round",
-        "wins"
-      ]
+      "terminalOutcomes": ["draw", "won"],
+      "richMetrics": ["grade", "mode", "round", "wins"]
     },
     "river-crossing": {
       "appId": "river-crossing",
@@ -5901,16 +4507,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "hints",
-        "level",
-        "ticks"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "hints", "level", "ticks"]
     },
     "rogue-fov-dungeon": {
       "appId": "rogue-fov-dungeon",
@@ -5924,17 +4522,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "kills",
-        "level",
-        "round"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "grade", "kills", "level", "round"]
     },
     "roof-pitch-calc": {
       "appId": "roof-pitch-calc",
@@ -5963,14 +4552,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "game_over"
-      ],
-      "richMetrics": [
-        "moves",
-        "round"
-      ]
+      "terminalOutcomes": ["draw", "game_over"],
+      "richMetrics": ["moves", "round"]
     },
     "rune-caverns": {
       "appId": "rune-caverns",
@@ -5984,15 +4567,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "turns"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "grade", "turns"]
     },
     "sale-price": {
       "appId": "sale-price",
@@ -6021,15 +4597,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "mode"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "hints", "mode"]
     },
     "savings-goal": {
       "appId": "savings-goal",
@@ -6118,15 +4687,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "solved"
-      ],
-      "richMetrics": [
-        "hints",
-        "level",
-        "misses"
-      ]
+      "terminalOutcomes": ["lost", "solved"],
+      "richMetrics": ["hints", "level", "misses"]
     },
     "sheets": {
       "appId": "sheets",
@@ -6170,16 +4732,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "hints",
-        "level",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "hints", "level", "moves"]
     },
     "shoe-size-convert": {
       "appId": "shoe-size-convert",
@@ -6208,19 +4762,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "draws",
-        "grade",
-        "hints",
-        "level",
-        "losses",
-        "moves",
-        "undos",
-        "wins"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["draws", "grade", "hints", "level", "losses", "moves", "undos", "wins"]
     },
     "shutter-nine": {
       "appId": "shutter-nine",
@@ -6234,18 +4777,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "won"
-      ],
-      "richMetrics": [
-        "assists",
-        "grade",
-        "mode",
-        "round",
-        "rounds_won",
-        "streak",
-        "turns"
-      ]
+      "terminalOutcomes": ["won"],
+      "richMetrics": ["assists", "grade", "mode", "round", "rounds_won", "streak", "turns"]
     },
     "signal-circuit": {
       "appId": "signal-circuit",
@@ -6259,16 +4792,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "failed",
-        "won"
-      ],
-      "richMetrics": [
-        "level",
-        "levels_cleared",
-        "turns"
-      ]
+      "terminalOutcomes": ["cleared", "failed", "won"],
+      "richMetrics": ["level", "levels_cleared", "turns"]
     },
     "skat": {
       "appId": "skat",
@@ -6282,14 +4807,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "game_over",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "moves"
-      ]
+      "terminalOutcomes": ["game_over", "lost", "won"],
+      "richMetrics": ["moves"]
     },
     "sketch": {
       "appId": "sketch",
@@ -6318,14 +4837,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "hints"]
     },
     "skyscrapers-puzzle": {
       "appId": "skyscrapers-puzzle",
@@ -6339,20 +4852,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "solved",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "losses",
-        "moves",
-        "streak",
-        "wins"
-      ]
+      "terminalOutcomes": ["lost", "solved", "won"],
+      "richMetrics": ["grade", "hints", "level", "losses", "moves", "streak", "wins"]
     },
     "slipstream-sleds": {
       "appId": "slipstream-sleds",
@@ -6366,14 +4867,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "forfeited"
-      ],
-      "richMetrics": [
-        "grade",
-        "level",
-        "round"
-      ]
+      "terminalOutcomes": ["forfeited"],
+      "richMetrics": ["grade", "level", "round"]
     },
     "slitherlink": {
       "appId": "slitherlink",
@@ -6387,16 +4882,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "hints", "level", "moves"]
     },
     "snake-arena": {
       "appId": "snake-arena",
@@ -6410,16 +4897,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "round",
-        "ticks",
-        "wins"
-      ]
+      "terminalOutcomes": ["draw", "lost", "won"],
+      "richMetrics": ["round", "ticks", "wins"]
     },
     "sokoban": {
       "appId": "sokoban",
@@ -6433,18 +4912,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "moves",
-        "par_moves",
-        "undos"
-      ]
+      "terminalOutcomes": ["cleared", "lost", "won"],
+      "richMetrics": ["grade", "hints", "moves", "par_moves", "undos"]
     },
     "solar-tilt-planner": {
       "appId": "solar-tilt-planner",
@@ -6473,19 +4942,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "hints",
-        "mode",
-        "round",
-        "undos"
-      ]
+      "terminalOutcomes": ["draw", "lost", "won"],
+      "richMetrics": ["difficulty", "grade", "hints", "mode", "round", "undos"]
     },
     "sourdough-hydration": {
       "appId": "sourdough-hydration",
@@ -6514,15 +4972,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "game_over",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "ticks",
-        "wave"
-      ]
+      "terminalOutcomes": ["game_over", "lost", "won"],
+      "richMetrics": ["ticks", "wave"]
     },
     "spades": {
       "appId": "spades",
@@ -6536,13 +4987,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "won"
-      ],
-      "richMetrics": [
-        "assists",
-        "grade"
-      ]
+      "terminalOutcomes": ["won"],
+      "richMetrics": ["assists", "grade"]
     },
     "spider-solitaire": {
       "appId": "spider-solitaire",
@@ -6556,18 +5002,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "losses",
-        "moves",
-        "undos",
-        "wins"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "hints", "losses", "moves", "undos", "wins"]
     },
     "sprite-studio": {
       "appId": "sprite-studio",
@@ -6626,14 +5062,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "level"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "level"]
     },
     "star-swarm": {
       "appId": "star-swarm",
@@ -6647,19 +5077,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "game_over",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "assists",
-        "grade",
-        "kills",
-        "stage",
-        "ticks",
-        "wave"
-      ]
+      "terminalOutcomes": ["game_over", "lost", "won"],
+      "richMetrics": ["assists", "grade", "kills", "stage", "ticks", "wave"]
     },
     "starfall-barrage": {
       "appId": "starfall-barrage",
@@ -6673,14 +5092,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "defeated"
-      ],
-      "richMetrics": [
-        "grazes",
-        "wave"
-      ]
+      "terminalOutcomes": ["cleared", "defeated"],
+      "richMetrics": ["grazes", "wave"]
     },
     "sticky-didit": {
       "appId": "sticky-didit",
@@ -6724,17 +5137,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "failed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "deaths",
-        "grade",
-        "stage"
-      ]
+      "terminalOutcomes": ["draw", "failed", "lost", "won"],
+      "richMetrics": ["deaths", "grade", "stage"]
     },
     "street-brawler": {
       "appId": "street-brawler",
@@ -6748,19 +5152,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "max_combo",
-        "mode",
-        "stage",
-        "ticks",
-        "wave"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "hints", "max_combo", "mode", "stage", "ticks", "wave"]
     },
     "study": {
       "appId": "study",
@@ -6789,15 +5182,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "finished"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "lap",
-        "moves"
-      ]
+      "terminalOutcomes": ["finished"],
+      "richMetrics": ["grade", "hints", "lap", "moves"]
     },
     "subnet-cidr": {
       "appId": "subnet-cidr",
@@ -6826,17 +5212,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "moves",
-        "undos"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "hints", "level", "moves", "undos"]
     },
     "summit-bluff": {
       "appId": "summit-bluff",
@@ -6850,14 +5227,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "round"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["difficulty", "grade", "round"]
     },
     "summit-dice": {
       "appId": "summit-dice",
@@ -6871,16 +5242,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "completed",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level"
-      ]
+      "terminalOutcomes": ["completed", "lost", "won"],
+      "richMetrics": ["grade", "hints", "level"]
     },
     "sundial-sprint": {
       "appId": "sundial-sprint",
@@ -6894,12 +5257,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "finished"
-      ],
-      "richMetrics": [
-        "ticks"
-      ]
+      "terminalOutcomes": ["finished"],
+      "richMetrics": ["ticks"]
     },
     "switchback": {
       "appId": "switchback",
@@ -6913,15 +5272,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "finished"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "ticks"
-      ]
+      "terminalOutcomes": ["finished"],
+      "richMetrics": ["grade", "hints", "level", "ticks"]
     },
     "tangram": {
       "appId": "tangram",
@@ -6935,17 +5287,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "failed",
-        "finished",
-        "solved"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "moves"
-      ]
+      "terminalOutcomes": ["failed", "finished", "solved"],
+      "richMetrics": ["grade", "hints", "level", "moves"]
     },
     "telnet-viewer": {
       "appId": "telnet-viewer",
@@ -6974,14 +5317,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "kills"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "kills"]
     },
     "tents-and-trees": {
       "appId": "tents-and-trees",
@@ -6995,16 +5332,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "hints",
-        "level",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "hints", "level", "moves"]
     },
     "territory": {
       "appId": "territory",
@@ -7018,16 +5347,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "finished"
-      ],
-      "richMetrics": [
-        "grade",
-        "losses",
-        "round",
-        "wins"
-      ]
+      "terminalOutcomes": ["draw", "finished"],
+      "richMetrics": ["grade", "losses", "round", "wins"]
     },
     "tetromino-well": {
       "appId": "tetromino-well",
@@ -7041,20 +5362,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "forfeited",
-        "game_over",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "level",
-        "losses",
-        "stage",
-        "turns",
-        "wins"
-      ]
+      "terminalOutcomes": ["cleared", "forfeited", "game_over", "won"],
+      "richMetrics": ["grade", "level", "losses", "stage", "turns", "wins"]
     },
     "text-counter": {
       "appId": "text-counter",
@@ -7083,17 +5392,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "o_wins",
-        "x_wins"
-      ],
-      "richMetrics": [
-        "draws",
-        "level",
-        "mode",
-        "round"
-      ]
+      "terminalOutcomes": ["draw", "o_wins", "x_wins"],
+      "richMetrics": ["draws", "level", "mode", "round"]
     },
     "tidal-abbey": {
       "appId": "tidal-abbey",
@@ -7107,15 +5407,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "level",
-        "turns"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "level", "turns"]
     },
     "tide-lines": {
       "appId": "tide-lines",
@@ -7129,18 +5422,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "forfeited"
-      ],
-      "richMetrics": [
-        "draws",
-        "grade",
-        "hints",
-        "level",
-        "moves",
-        "undos"
-      ]
+      "terminalOutcomes": ["draw", "forfeited"],
+      "richMetrics": ["draws", "grade", "hints", "level", "moves", "undos"]
     },
     "tide-merge": {
       "appId": "tide-merge",
@@ -7154,15 +5437,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "hints"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "grade", "hints"]
     },
     "tile-grout-calc": {
       "appId": "tile-grout-calc",
@@ -7206,18 +5482,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "hints",
-        "kills",
-        "level",
-        "ticks",
-        "wave"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "hints", "kills", "level", "ticks", "wave"]
     },
     "traffic-flow-sim": {
       "appId": "traffic-flow-sim",
@@ -7231,12 +5497,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "finished"
-      ],
-      "richMetrics": [
-        "grade"
-      ]
+      "terminalOutcomes": ["finished"],
+      "richMetrics": ["grade"]
     },
     "traffic-jam": {
       "appId": "traffic-jam",
@@ -7250,15 +5512,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "hints", "moves"]
     },
     "trio-drop": {
       "appId": "trio-drop",
@@ -7272,14 +5527,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "finished",
-        "won"
-      ],
-      "richMetrics": [
-        "level",
-        "ticks"
-      ]
+      "terminalOutcomes": ["finished", "won"],
+      "richMetrics": ["level", "ticks"]
     },
     "trip-cost": {
       "appId": "trip-cost",
@@ -7308,16 +5557,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level",
-        "undos"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "hints", "level", "undos"]
     },
     "twelve-bridges": {
       "appId": "twelve-bridges",
@@ -7331,17 +5572,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "draws",
-        "grade",
-        "streak",
-        "turns"
-      ]
+      "terminalOutcomes": ["draw", "lost", "won"],
+      "richMetrics": ["draws", "grade", "streak", "turns"]
     },
     "twin-banco": {
       "appId": "twin-banco",
@@ -7355,11 +5587,7 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
+      "terminalOutcomes": ["draw", "lost", "won"],
       "richMetrics": []
     },
     "twinstick-arena": {
@@ -7374,18 +5602,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "finished",
-        "game_over",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "hints",
-        "kills",
-        "wave"
-      ]
+      "terminalOutcomes": ["cleared", "finished", "game_over", "lost", "won"],
+      "richMetrics": ["hints", "kills", "wave"]
     },
     "twitter": {
       "appId": "twitter",
@@ -7489,14 +5707,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "level"
-      ]
+      "terminalOutcomes": ["draw"],
+      "richMetrics": ["difficulty", "grade", "level"]
     },
     "vaultbreak": {
       "appId": "vaultbreak",
@@ -7510,14 +5722,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "mode"
-      ]
+      "terminalOutcomes": ["cleared", "won"],
+      "richMetrics": ["grade", "mode"]
     },
     "vector-tank": {
       "appId": "vector-tank",
@@ -7531,14 +5737,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "round"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "round"]
     },
     "velvet-twenty-one": {
       "appId": "velvet-twenty-one",
@@ -7552,16 +5752,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "draw",
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "losses",
-        "wins"
-      ]
+      "terminalOutcomes": ["draw", "lost", "won"],
+      "richMetrics": ["grade", "losses", "wins"]
     },
     "volt-vault": {
       "appId": "volt-vault",
@@ -7575,17 +5767,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "grade",
-        "parries",
-        "stage",
-        "turns"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "grade", "parries", "stage", "turns"]
     },
     "wallpaper-rolls": {
       "appId": "wallpaper-rolls",
@@ -7614,14 +5797,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "cleared",
-        "won"
-      ],
-      "richMetrics": [
-        "kills",
-        "wins"
-      ]
+      "terminalOutcomes": ["cleared", "won"],
+      "richMetrics": ["kills", "wins"]
     },
     "whiteboard": {
       "appId": "whiteboard",
@@ -7650,10 +5827,7 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
+      "terminalOutcomes": ["lost", "won"],
       "richMetrics": []
     },
     "window-tax": {
@@ -7668,16 +5842,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "difficulty",
-        "hints",
-        "level",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["difficulty", "hints", "level", "moves"]
     },
     "wireguard-planner": {
       "appId": "wireguard-planner",
@@ -7706,15 +5872,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "lost",
-        "won"
-      ],
-      "richMetrics": [
-        "grade",
-        "level",
-        "moves"
-      ]
+      "terminalOutcomes": ["lost", "won"],
+      "richMetrics": ["grade", "level", "moves"]
     },
     "word-search": {
       "appId": "word-search",
@@ -7728,12 +5887,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "won"
-      ],
-      "richMetrics": [
-        "hints"
-      ]
+      "terminalOutcomes": ["won"],
+      "richMetrics": ["hints"]
     },
     "yacht": {
       "appId": "yacht",
@@ -7747,14 +5902,8 @@
       "metric": "score",
       "direction": "higher_is_better",
       "maxScore": 1000000000,
-      "terminalOutcomes": [
-        "finished"
-      ],
-      "richMetrics": [
-        "grade",
-        "hints",
-        "level"
-      ]
+      "terminalOutcomes": ["finished"],
+      "richMetrics": ["grade", "hints", "level"]
     },
     "yarn-yardage-scaler": {
       "appId": "yarn-yardage-scaler",

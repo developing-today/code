@@ -1028,8 +1028,18 @@ class RehostSyncFeatureTests(unittest.TestCase):
             ["--repo", "../evil", "--bucket", "good-bucket"],
             ["--repo", "owner/repo..evil", "--bucket", "good-bucket"],
             ["--repo", "owner/repo", "--bucket", "../bad"],
-            ["--repo", "owner/repo", "--pulls-meta-dir", os.path.join(self.root, "absent-dir")],
-            ["--repo", "owner/repo", "--pulls-meta-summary", os.path.join(self.root, "absent.json")],
+            [
+                "--repo",
+                "owner/repo",
+                "--pulls-meta-dir",
+                os.path.join(self.root, "absent-dir"),
+            ],
+            [
+                "--repo",
+                "owner/repo",
+                "--pulls-meta-summary",
+                os.path.join(self.root, "absent.json"),
+            ],
         ):
             with self.subTest(argv=argv):
                 self.fake.ops.clear()
@@ -1037,7 +1047,9 @@ class RehostSyncFeatureTests(unittest.TestCase):
                     self.assertEqual(rehost_publish.main(argv), 2)
                 self.assertEqual(self.fake.ops, [])
 
-    def test_normalize_pulls_preserves_public_body_and_fails_closed_for_non_public(self):
+    def test_normalize_pulls_preserves_public_body_and_fails_closed_for_non_public(
+        self,
+    ):
         # Oracle (P0-6 / #32402 / Reviewer B1 + Challenger BLOCKING-4): public PRs
         # preserve sanitized string body with body_available=True (stripping signed
         # URLs, *.actions.githubusercontent.com, backtick hosts, and raw emails);
@@ -1135,7 +1147,9 @@ class RehostSyncFeatureTests(unittest.TestCase):
         self.assertIsNone(by_num[6]["body"])
         self.assertFalse(by_num[6]["body_available"])
 
-    def test_pulls_meta_dir_uploads_before_refs_json_and_purges_non_public_manifests(self):
+    def test_pulls_meta_dir_uploads_before_refs_json_and_purges_non_public_manifests(
+        self,
+    ):
         # Oracle (P0-6 / #32402): validated public pulls-meta/<N>.json manifests upload
         # and byte-verify BEFORE refs.json commits; non-public manifests are refused and
         # any stale remote pulls-meta/<N>.json for private PRs (or purge_all_pulls_meta)
@@ -1185,7 +1199,9 @@ class RehostSyncFeatureTests(unittest.TestCase):
 
         summary_in = os.path.join(self.root, "fetch-summary.json")
         with open(summary_in, "w", encoding="utf-8") as fh:
-            json.dump({"skipped_non_public_numbers": [12], "purge_all_pulls_meta": False}, fh)
+            json.dump(
+                {"skipped_non_public_numbers": [12], "purge_all_pulls_meta": False}, fh
+            )
 
         pulls_file = os.path.join(self.root, "pulls.json")
         with open(pulls_file, "w", encoding="utf-8") as fh:
@@ -1228,7 +1244,9 @@ class RehostSyncFeatureTests(unittest.TestCase):
         self.assertEqual(rc, 0)
 
         puts = [key for op, key in self.fake.ops if op == "put"]
-        meta_idx = next(i for i, k in enumerate(puts) if k.endswith("/pulls-meta/10.json"))
+        meta_idx = next(
+            i for i, k in enumerate(puts) if k.endswith("/pulls-meta/10.json")
+        )
         refs_idx = next(i for i, k in enumerate(puts) if k.endswith("/refs.json"))
         self.assertLess(meta_idx, refs_idx)
         self.assertTrue(os.path.isfile(os.path.join(remote_meta_dir, "10.json")))
@@ -1246,7 +1264,9 @@ class RehostSyncFeatureTests(unittest.TestCase):
         remote_pulls_json = os.path.join(self.bucket_dir, "owner/repo/pulls.json")
         self.assertTrue(os.path.isfile(remote_pulls_json))
         with open(summary_in, "w", encoding="utf-8") as fh:
-            json.dump({"skipped_non_public_numbers": [10], "purge_all_pulls_meta": True}, fh)
+            json.dump(
+                {"skipped_non_public_numbers": [10], "purge_all_pulls_meta": True}, fh
+            )
         self.fake.ops.clear()
         rc2 = rehost_publish.main(
             [
@@ -1270,9 +1290,19 @@ class RehostSyncFeatureTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(remote_meta_dir, "10.json")))
         self.assertFalse(os.path.exists(remote_pulls_json))
         # Verify pulls.json was deleted BEFORE refs.json was put, and NEVER re-uploaded
-        self.assertFalse(any(op == "put" and k.endswith("/pulls.json") for op, k in self.fake.ops))
-        del_pulls_idx = next(i for i, (op, k) in enumerate(self.fake.ops) if op == "del" and k.endswith("/pulls.json"))
-        refs_put_idx = next(i for i, (op, k) in enumerate(self.fake.ops) if op == "put" and k.endswith("/refs.json"))
+        self.assertFalse(
+            any(op == "put" and k.endswith("/pulls.json") for op, k in self.fake.ops)
+        )
+        del_pulls_idx = next(
+            i
+            for i, (op, k) in enumerate(self.fake.ops)
+            if op == "del" and k.endswith("/pulls.json")
+        )
+        refs_put_idx = next(
+            i
+            for i, (op, k) in enumerate(self.fake.ops)
+            if op == "put" and k.endswith("/refs.json")
+        )
         self.assertLess(del_pulls_idx, refs_put_idx)
         with open(pub_summary_path, encoding="utf-8") as fh:
             pub_summary2 = json.load(fh)
@@ -1333,10 +1363,15 @@ class RehostSyncFeatureTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(remote_meta_dir, "1.json")))
         self.assertFalse(os.path.exists(os.path.join(remote_meta_dir, "6.json")))
         self.assertFalse(
-            any(op == "put" and k.endswith("/pulls-meta/6.json") for op, k in self.fake.ops)
+            any(
+                op == "put" and k.endswith("/pulls-meta/6.json")
+                for op, k in self.fake.ops
+            )
         )
 
-    def test_raw_github_base_repo_non_public_fails_closed_in_classify_and_normalize(self):
+    def test_raw_github_base_repo_non_public_fails_closed_in_classify_and_normalize(
+        self,
+    ):
         # Oracle (R2-MINOR-2 / #32402): raw GitHub REST PR JSON fed directly to
         # classify_pull_entry() or normalize_pulls_for_publish() with private,
         # internal, or restricted base.repo MUST fail closed even when head.repo
@@ -1360,8 +1395,20 @@ class RehostSyncFeatureTests(unittest.TestCase):
             "title": "Internal base PR",
             "body": "internal base body",
             "visibility": "public",
-            "head": {"repo": {"full_name": "owner/repo", "private": False, "visibility": "public"}},
-            "base": {"repo": {"full_name": "owner/repo", "private": False, "visibility": "Internal"}},
+            "head": {
+                "repo": {
+                    "full_name": "owner/repo",
+                    "private": False,
+                    "visibility": "public",
+                }
+            },
+            "base": {
+                "repo": {
+                    "full_name": "owner/repo",
+                    "private": False,
+                    "visibility": "Internal",
+                }
+            },
         }
         v_int = rehost_publish.classify_pull_entry(
             raw_internal_base, repo="owner/repo", allowed_fork_owners=["owner"]
@@ -1405,8 +1452,20 @@ class RehostSyncFeatureTests(unittest.TestCase):
                 "drop Https://s3.amazonaws.com/b/k?X-AMZ-SIGNATURE=SECRET and alice@corp.internal"
             ),
             "html_url": "HTTPS://objects.githubusercontent.com./bad",
-            "head": {"repo": {"full_name": "owner/repo", "private": False, "visibility": "public"}},
-            "base": {"repo": {"full_name": "owner/repo", "private": False, "visibility": "public"}},
+            "head": {
+                "repo": {
+                    "full_name": "owner/repo",
+                    "private": False,
+                    "visibility": "public",
+                }
+            },
+            "base": {
+                "repo": {
+                    "full_name": "owner/repo",
+                    "private": False,
+                    "visibility": "public",
+                }
+            },
         }
         v_pub = rehost_publish.classify_pull_entry(
             raw_public, repo="owner/repo", allowed_fork_owners=[]
@@ -1416,7 +1475,13 @@ class RehostSyncFeatureTests(unittest.TestCase):
         self.assertEqual(v_pub["visibility"], "public")
 
         doc = rehost_publish.normalize_pulls_for_publish(
-            [raw_private_base, raw_internal_base, raw_restricted_base, raw_private_fork_flag, raw_public],
+            [
+                raw_private_base,
+                raw_internal_base,
+                raw_restricted_base,
+                raw_private_fork_flag,
+                raw_public,
+            ],
             repo="owner/repo",
             allowed_fork_owners=["owner"],
             generated_at="2026-12-31T20:30:00Z",

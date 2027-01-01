@@ -23,51 +23,56 @@ Between **September 2025 and November 2026**, **I2P (The Invisible Internet Proj
 ## 1. Architecture: Unidirectional Garlic Routing, Daily-Rotating `netDb`, and Transports
 
 ### Unidirectional Tunnels & Garlic Bundling
+
 - **Four-tunnel round trip**: Unlike Tor's bidirectional circuits, every I2P endpoint builds separate **outbound** and **inbound** unidirectional tunnels (default lifetime: **`10 minutes`**). A request and its reply traverse **four distinct tunnels** (Alice outbound → Bob inbound; Bob outbound → Alice inbound), preventing any single hop from observing both directions of a flow ([Safeguard.sh I2P Analysis](https://safeguard.sh/resources/blog/i2p-explained-garlic-routing-tunnels-the-network-database-floodfills-and-how-it-differs-from-tor)).
 - **Garlic cloves**: Multiple messages ("cloves"—e.g., application data, LeaseSet updates, and delivery status receipts) are bundled inside a single layered encrypted "bulb" to obscure message boundaries and reduce delivery-confirmation correlation.
 - **Daily-rotating Kademlia `netDb` (Floodfills)**: Routers bootstrap from signed `i2pseeds.su3` bundles fetched over HTTPS reseed servers, then store/query `RouterInfo` and `LeaseSet2` records across floodfill routers. Search keys are hashed with the current UTC date (`YYYYMMDD`), rotating completely at `00:00 UTC` daily so no static floodfill set can permanently eclipse a target key.
 
 ### Transport Layer: `NTCP2` (TCP) vs. `SSU2` (UDP)
+
 Both modern transports are built on the **Noise Protocol Framework** (replacing I2P's 2003 ElGamal/NTCP1/SSU1 stack; `SSU1` was disabled in Dec 2023 and its code completely removed in `2.13.0`):
 
-| Dimension | `NTCP2` (TCP, Noise-based) | `SSU2` (UDP, Noise-based) |
-| --- | --- | --- |
-| **Probing Resistance** | Random delay + random reads after AEAD authentication failure | Drops invalid packets silently, or sends Retry unidentifiable without `netDb` intro key |
-| **NAT Traversal & Mobility** | None (direct TCP) | Built-in NAT traversal relays, peer testing, and connection migration |
-| **Post-Quantum Rollout (Prop 169)** | **`NTCP2-PQ`** shipped in Java I2P `2.12.0` (Apr 2026); handshake fixes in `2.14.1` (Nov 2026); `i2pd 3.0.0` (`ntcp2.version=3..5`, default `4` = `ML-KEM-768`) | **`SSU2-PQ`** shipped in Java I2P `2.13.0` (Jul 2026); token & peer-test improvements |
+| Dimension                           | `NTCP2` (TCP, Noise-based)                                                                                                                                      | `SSU2` (UDP, Noise-based)                                                               |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| **Probing Resistance**              | Random delay + random reads after AEAD authentication failure                                                                                                   | Drops invalid packets silently, or sends Retry unidentifiable without `netDb` intro key |
+| **NAT Traversal & Mobility**        | None (direct TCP)                                                                                                                                               | Built-in NAT traversal relays, peer testing, and connection migration                   |
+| **Post-Quantum Rollout (Prop 169)** | **`NTCP2-PQ`** shipped in Java I2P `2.12.0` (Apr 2026); handshake fixes in `2.14.1` (Nov 2026); `i2pd 3.0.0` (`ntcp2.version=3..5`, default `4` = `ML-KEM-768`) | **`SSU2-PQ`** shipped in Java I2P `2.13.0` (Jul 2026); token & peer-test improvements   |
 
 ### Proposal 169: Hybrid `ECIES-X25519-AEAD-Ratchet` + FIPS 203 `ML-KEM`
+
 Because ML-KEM provides ephemeral encapsulation only and cannot directly substitute for static-key Diffie-Hellman in Noise `IK` handshakes, I2P's **PQ Hybrid ECIES-X25519-AEAD-Ratchet** pairs **X25519** with **FIPS 203 ML-KEM-512, ML-KEM-768, or ML-KEM-1024** plus **FIPS 202 SHA3-128/256 & SHAKE128/256** ([PQ Hybrid ECIES Spec, API `0.9.69`](https://i2p.net/en/docs/specs/ecies-hybrid/)):
+
 - Uses the Noise-Hybrid `ekem1` pattern (`ENCAPS(encap_key) -> (ciphertext, kem_shared_key)` mixed into the Noise symmetric state via `MixHash` + `MixKey`, always yielding a 32-byte `kem_shared_key`).
 - Expands New Session (`NS`) and New Session Reply (`NSR`) messages from two to **three ChaCha20-Poly1305 sections**: Section 1 carries the encrypted PQ encapsulation key (`NS`) or PQ ciphertext (`NSR`), Section 2 carries the static key (`NS`) or empty payload (`NSR`), and Section 3 carries the application payload.
 - Targets **"harvest now, decrypt later"** adversaries recording encrypted link and end-to-end traffic today.
 
 ## 2. 2025–2026 Release Cadence & Failure Modes
 
-| Date | Release | Verified Key Changes |
-| --- | --- | --- |
-| **Sep 8, 2025** | Java I2P `2.10.0` | Initial PQ crypto testing (opt-in/off by default); I2PSnark UDP trackers; Hidden Mode stability ([I2P `2.10.0`](https://i2p.net/en/blog/2025/09/08/i2p-2.10.0-release/)). |
-| **Oct 16, 2025** | Ecosystem | I2P blog formally spotlights **`emissary`** (Rust) and **`go-i2p`** (Go) embeddable routers ([I2P Blog](https://i2p.net/en/blog/)). |
-| **Feb 4–9, 2026** | Network Event + `2.11.0` | *"Stormy Weather"* ongoing DoS/resource-exhaustion attacks; `2.11.0` ships **Sybil mitigations**, **Hybrid PQ ML-KEM Ratchet default-on**, Jetty 12 / Java 17+ floor, and SAM Datagram 2/3 ([I2P Roadmap](https://i2p.net/en/get-involved/roadmap/)). |
-| **Apr 20, 2026** | Java I2P `2.12.0` | **`NTCP2-PQ`** transport (Prop 169); NetDB lookup fixes with ElGamal disabled ([I2P `2.12.0`](https://i2p.net/en/blog/2026/04/20/i2p-2.12.0-release/)). |
-| **Jul 20, 2026** | Java I2P `2.13.0` | **`SSU2-PQ`** transport (Prop 169); **SSU1 removed**; **Prop 168 per-tunnel bandwidth limits**; Prop 167 I2CP LS service records; constant-time crypto & audit fixes; BouncyCastle ML-KEM `1.84` ([I2P `2.13.0`](https://i2p.net/en/blog/2026/07/20/i2p-2.13.0-release/)). |
-| **Oct 20, 2026** | Java I2P `2.14.0` (API `0.9.71`) & `i2pd 3.0.0` | Constant-time AES & EdDSA comparison; garlic clove parsing & NTCP2 buffer fixes; SAM Datagram 2/3 subsession fixes; `i2pd 3.0.0` C++ PQ parity. |
-| **Nov 4, 2026** | Java I2P `2.14.1` | **`NTCP2-PQ` handshake fixes** ([I2P Release Categories](https://i2p.net/en/categories/release/)). |
+| Date              | Release                                         | Verified Key Changes                                                                                                                                                                                                                                                       |
+| ----------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Sep 8, 2025**   | Java I2P `2.10.0`                               | Initial PQ crypto testing (opt-in/off by default); I2PSnark UDP trackers; Hidden Mode stability ([I2P `2.10.0`](https://i2p.net/en/blog/2025/09/08/i2p-2.10.0-release/)).                                                                                                  |
+| **Oct 16, 2025**  | Ecosystem                                       | I2P blog formally spotlights **`emissary`** (Rust) and **`go-i2p`** (Go) embeddable routers ([I2P Blog](https://i2p.net/en/blog/)).                                                                                                                                        |
+| **Feb 4–9, 2026** | Network Event + `2.11.0`                        | _"Stormy Weather"_ ongoing DoS/resource-exhaustion attacks; `2.11.0` ships **Sybil mitigations**, **Hybrid PQ ML-KEM Ratchet default-on**, Jetty 12 / Java 17+ floor, and SAM Datagram 2/3 ([I2P Roadmap](https://i2p.net/en/get-involved/roadmap/)).                      |
+| **Apr 20, 2026**  | Java I2P `2.12.0`                               | **`NTCP2-PQ`** transport (Prop 169); NetDB lookup fixes with ElGamal disabled ([I2P `2.12.0`](https://i2p.net/en/blog/2026/04/20/i2p-2.12.0-release/)).                                                                                                                    |
+| **Jul 20, 2026**  | Java I2P `2.13.0`                               | **`SSU2-PQ`** transport (Prop 169); **SSU1 removed**; **Prop 168 per-tunnel bandwidth limits**; Prop 167 I2CP LS service records; constant-time crypto & audit fixes; BouncyCastle ML-KEM `1.84` ([I2P `2.13.0`](https://i2p.net/en/blog/2026/07/20/i2p-2.13.0-release/)). |
+| **Oct 20, 2026**  | Java I2P `2.14.0` (API `0.9.71`) & `i2pd 3.0.0` | Constant-time AES & EdDSA comparison; garlic clove parsing & NTCP2 buffer fixes; SAM Datagram 2/3 subsession fixes; `i2pd 3.0.0` C++ PQ parity.                                                                                                                            |
+| **Nov 4, 2026**   | Java I2P `2.14.1`                               | **`NTCP2-PQ` handshake fixes** ([I2P Release Categories](https://i2p.net/en/categories/release/)).                                                                                                                                                                         |
 
 ### Failure Modes & Security Boundaries
-- **DoS & Sybil vulnerability**: Because every peer participates in routing and floodfill selection is decentralized, I2P remains susceptible to IP-layer flooding, tunnel-build exhaustion, and floodfill Sybil churn—evidenced by the February 2026 *"Stormy Weather"* incident and motivating Prop 168 per-tunnel throttling.
+
+- **DoS & Sybil vulnerability**: Because every peer participates in routing and floodfill selection is decentralized, I2P remains susceptible to IP-layer flooding, tunnel-build exhaustion, and floodfill Sybil churn—evidenced by the February 2026 _"Stormy Weather"_ incident and motivating Prop 168 per-tunnel throttling.
 - **No traffic-analysis / endpoint-hiding guarantee against global adversaries**: I2P does not conceal that a node runs I2P, uses low-latency packet switching (unlike Nym's continuous cover-traffic mixnet), and carries a higher multi-hop latency penalty (4 tunnels per RTT) than direct QUIC/Iroh.
 - **Version dual-numbering & embedding friction**: Java I2P requires Java 17+ and tracks separate product (`2.14.0`) vs. spec API (`0.9.71`) numbers; `emissary` is still emerging (`v0.2+` era) and requires verifying PQ (`NTCP2-PQ`/`SSU2-PQ`) parity before production embedding.
 
 ## 3. Comparison vs. Arti (Tor), Veilid, Nym, Yggdrasil & Iroh (Late 2026)
 
-| Stack | Routing & Anonymity Model | Rust / Embeddable Status | Post-Quantum Status (Late 2026) | Latency & Throughput Fit |
-| --- | --- | --- | --- | --- |
-| **I2P (`2.14.1` / `i2pd 3.0` / `emissary`)** | Unidirectional 4-tunnel garlic routing + daily-rotating `netDb` | Emerging (`emissary-core` async Rust; Java/`i2pd` C++ mature) | **Strong**: ML-KEM + X25519 hybrid ratchet, `NTCP2-PQ`, `SSU2-PQ` (Prop 169) | Medium-high latency; strong for hidden-to-hidden P2P & torrents; no clearnet exit focus |
-| **Arti (`2.9`, Tor)** | Bidirectional 3-hop onion circuits + directory authorities | **Mature** (`arti-client` Rust; Conflux + onion services) | Hybrid PQ circuit handshakes evolving | Lower-latency clearnet + `.onion` services; stronger censorship-circumvention (pluggable transports) |
-| **Veilid (`0.6`)** | 3-hop private routes + Kademlia DHT | **Native Rust** (mobile/Android/Wasm-oriented) | `VLD1` ML-DSA / PQ roadmap | App-native P2P private routing; smaller anonymity set than Tor/I2P |
-| **Nym Mixnet** | 5-hop Sphinx mixnet + cover traffic + SURBs | **Native Rust** (`nym-sdk`) | Classical Sphinx + PQ roadmap | Highest metadata resistance, highest latency/bandwidth overhead |
-| **Iroh (`1.7`)** | Direct QUIC hole-punching + stateless HTTP/QUIC relays | **Native Rust** (`noq`, UniFFI mobile, Wasm) | **`X25519MLKEM768`** TLS 1.3 QUIC | Lowest latency, highest throughput; **not** an anonymity network (IPs visible to peers/relays) |
+| Stack                                        | Routing & Anonymity Model                                       | Rust / Embeddable Status                                      | Post-Quantum Status (Late 2026)                                              | Latency & Throughput Fit                                                                             |
+| -------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| **I2P (`2.14.1` / `i2pd 3.0` / `emissary`)** | Unidirectional 4-tunnel garlic routing + daily-rotating `netDb` | Emerging (`emissary-core` async Rust; Java/`i2pd` C++ mature) | **Strong**: ML-KEM + X25519 hybrid ratchet, `NTCP2-PQ`, `SSU2-PQ` (Prop 169) | Medium-high latency; strong for hidden-to-hidden P2P & torrents; no clearnet exit focus              |
+| **Arti (`2.9`, Tor)**                        | Bidirectional 3-hop onion circuits + directory authorities      | **Mature** (`arti-client` Rust; Conflux + onion services)     | Hybrid PQ circuit handshakes evolving                                        | Lower-latency clearnet + `.onion` services; stronger censorship-circumvention (pluggable transports) |
+| **Veilid (`0.6`)**                           | 3-hop private routes + Kademlia DHT                             | **Native Rust** (mobile/Android/Wasm-oriented)                | `VLD1` ML-DSA / PQ roadmap                                                   | App-native P2P private routing; smaller anonymity set than Tor/I2P                                   |
+| **Nym Mixnet**                               | 5-hop Sphinx mixnet + cover traffic + SURBs                     | **Native Rust** (`nym-sdk`)                                   | Classical Sphinx + PQ roadmap                                                | Highest metadata resistance, highest latency/bandwidth overhead                                      |
+| **Iroh (`1.7`)**                             | Direct QUIC hole-punching + stateless HTTP/QUIC relays          | **Native Rust** (`noq`, UniFFI mobile, Wasm)                  | **`X25519MLKEM768`** TLS 1.3 QUIC                                            | Lowest latency, highest throughput; **not** an anonymity network (IPs visible to peers/relays)       |
 
 ## 4. Cross-Platform, Wasm, Android & Concrete Relevance to `id` and `Fleet`
 

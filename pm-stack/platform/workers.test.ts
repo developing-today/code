@@ -473,10 +473,7 @@ test("oracle: shared release script extractor and --worker matcher enforce shell
       "A6: comment ending in bash before paths entry",
       '      # run in bash\n      - ".github/scripts/cf-worker-version-release.sh"',
     ],
-    [
-      "A7: shell: bash before paths entry",
-      '      shell: bash\n      - ".github/scripts/cf-worker-version-release.sh"',
-    ],
+    ["A7: shell: bash before paths entry", '      shell: bash\n      - ".github/scripts/cf-worker-version-release.sh"'],
     [
       "A8a: echo prose containing bash and script path",
       'echo "run bash .github/scripts/cf-worker-version-release.sh --worker mcpx"',
@@ -599,10 +596,9 @@ test("oracle: shared release script extractor and --worker matcher enforce shell
   for (const [label, snippet, wantWorkerMatch] of invocationCases) {
     const invocations = extractSharedReleaseScriptInvocations(snippet);
     expect([label, invocations.length > 0]).toEqual([label, true]);
-    expect([
-      label,
-      invocations.some((invocation) => sharedReleaseInvocationTargetsWorker(invocation, "mcpx")),
-    ]).toEqual([label, wantWorkerMatch]);
+    expect([label, invocations.some((invocation) => sharedReleaseInvocationTargetsWorker(invocation, "mcpx"))]).toEqual(
+      [label, wantWorkerMatch],
+    );
   }
   expect(
     sharedReleaseInvocationTargetsWorker("bash .github/scripts/cf-worker-version-release.sh --worker\n  mcpx", "mcpx"),
@@ -618,10 +614,10 @@ test("oracle: shared release script extractor and --worker matcher enforce shell
     const realWorkflow = readFileSync(join(ROOT, ".github/workflows", workflowFile), "utf8");
     const realInvocations = extractSharedReleaseScriptInvocations(realWorkflow);
     expect([workerName, realInvocations.length]).toEqual([workerName, 1]);
-    expect([
+    expect([workerName, realInvocations.some((inv) => sharedReleaseInvocationTargetsWorker(inv, workerName))]).toEqual([
       workerName,
-      realInvocations.some((inv) => sharedReleaseInvocationTargetsWorker(inv, workerName)),
-    ]).toEqual([workerName, true]);
+      true,
+    ]);
 
     // Mutation Probe 1: wrong `--worker` in the deploy invocation must be caught despite rollback/pre-steps still naming `workerName`.
     const mutated = realWorkflow.replace(`--worker ${workerName} \\`, "--worker wrong-worker \\");

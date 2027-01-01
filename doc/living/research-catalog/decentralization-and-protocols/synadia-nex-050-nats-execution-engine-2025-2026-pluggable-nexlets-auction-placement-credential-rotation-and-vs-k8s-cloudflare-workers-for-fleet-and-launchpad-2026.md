@@ -22,12 +22,14 @@
 ## 2. Architecture & Protocol Design
 
 ### 2.1 Core Components
+
 - **NATS Transport & Control Plane**: All control-plane RPCs (node discovery, auctioning, workload lifecycle, logs/events, and host services) flow over NATS subjects and NATS `micro` services—zero inbound ports required on worker nodes when connected via NATS leaf nodes or outbound TLS.
 - **Nex Node (`nex node up`)**: Registers an NKey identity (and historically an XKey public key for encrypted payload envelopes) on NATS, exposes placement tags, enforces stop budgets (`node_stop_budget_test.go`), supports lame-duck graceful draining, and supervises one or more `nexlets`.
 - **Nexlets (Pluggable Runtime Agents)**: Runtime-specific executors attached to a node. The built-in `native` nexlet runs OS executables directly (`uri: "file:///..."`, `argv: [...]`, `lifecycle: service` or one-shot jobs). Workload identity is keyed by immutable **workload ID** (`docs: workload id is identity, name is a label`), preventing name-collision ambiguity during updates and restarts.
 - **Imperative `NexClient` & `Nexfile`**: Operators or automation call the `NexClient` Go interface (`#508`) or `nex workload start -f Nexfile` / `nex workload ls`. `v0.5.0` added first-class `UPDATE` and `RESTART` verbs (`#523`) plus optional `start-workload` metadata (`#516`), closing a major operational gap from earlier `0.3.x`/`0.4.x` releases that forced stop-and-redeploy cycles.
 
 ### 2.2 Auction-Based Placement Model
+
 1. **Broadcast**: Client publishes an auction request over NATS specifying workload requirements, placement tag filters (`#501`), and an auction TTL (`#510`).
 2. **Bidding**: Matching nodes (not in lame-duck mode) evaluate local `nexlet` capacity and reply with bids; failed auctions no longer trigger cascading NACK storms.
 3. **Dispatch**: Client selects a bid and sends a targeted start request to the winning node, which provisions scoped NATS credentials for the workload and hands execution to the target `nexlet`.
@@ -36,24 +38,26 @@
 
 ## 3. Evolution (`2024` → `v0.5.0` Late 2026)
 
-| Phase | Architectural Focus | Key Capabilities & Fixes |
-| :--- | :--- | :--- |
-| **Early (`2024` `0.1`–`0.3`)** | Firecracker microVM + V8/Wasm host services | XKey target keys in ping responses (`#206`), V8 HTTP host service specs (`#172`), trigger subject deny-lists (`#285`), Darwin `nex node up` (`#280`), operator mode examples (`#79`). |
-| **Consolidation (`2025`–`2026`)** | Pluggable `nexlet` abstraction & core hardening | Decoupled core node orchestration from heavy OS-specific VM dependencies; standardized `native` nexlet + YAML `Nexfile`; per-request client timeouts; `workload id` vs. `name` separation. |
-| **`v0.5.0` (Sep 2026) & Late-2026 `main`** | Production lifecycle & credential resilience | `UPDATE`/`RESTART` verbs (`#523`), `NexClient` interface (`#508`), configurable auction TTL (`#510`), placement tag enumeration (`#501`), live NATS connection persistence across credential rotation (`#521`–`#522`), automatic control `micro` rebuild (`#524`), `nodeState` mutex / double-shutdown race fix (`#526`), `nats.go` relaxed header-key pin (Dec 2026). |
+| Phase                                      | Architectural Focus                             | Key Capabilities & Fixes                                                                                                                                                                                                                                                                                                                                               |
+| :----------------------------------------- | :---------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Early (`2024` `0.1`–`0.3`)**             | Firecracker microVM + V8/Wasm host services     | XKey target keys in ping responses (`#206`), V8 HTTP host service specs (`#172`), trigger subject deny-lists (`#285`), Darwin `nex node up` (`#280`), operator mode examples (`#79`).                                                                                                                                                                                  |
+| **Consolidation (`2025`–`2026`)**          | Pluggable `nexlet` abstraction & core hardening | Decoupled core node orchestration from heavy OS-specific VM dependencies; standardized `native` nexlet + YAML `Nexfile`; per-request client timeouts; `workload id` vs. `name` separation.                                                                                                                                                                             |
+| **`v0.5.0` (Sep 2026) & Late-2026 `main`** | Production lifecycle & credential resilience    | `UPDATE`/`RESTART` verbs (`#523`), `NexClient` interface (`#508`), configurable auction TTL (`#510`), placement tag enumeration (`#501`), live NATS connection persistence across credential rotation (`#521`–`#522`), automatic control `micro` rebuild (`#524`), `nodeState` mutex / double-shutdown race fix (`#526`), `nats.go` relaxed header-key pin (Dec 2026). |
 
-*Sources: [synadia-io/nex README](https://github.com/synadia-io/nex), [synadia-io/nex Releases](https://github.com/synadia-io/nex/releases).*
+_Sources: [synadia-io/nex README](https://github.com/synadia-io/nex), [synadia-io/nex Releases](https://github.com/synadia-io/nex/releases)._
 
 ---
 
 ## 4. Design Trade-Offs & Failure Modes
 
 ### 4.1 Strengths
+
 - **Zero-inbound-port edge reachability**: Because NATS leaf nodes dial outbound over TLS/WebSocket, Nex nodes behind residential NAT, CGNAT, or strict enterprise firewalls can participate in auctions and run workloads immediately—no WireGuard mesh or public IP required.
 - **Native NATS credential injection**: Workloads do not need separate Vault/ESO/SPIFFE bootstrap pipelines just to talk to NATS JetStream; Nex mints/delivers scoped credentials directly, and `v0.5.0` keeps connections alive across credential rotation.
 - **Minimal operational footprint**: Single Go binary (`go install github.com/synadia-io/nex/cmd/nex@latest`), Apache-2.0 license, compatible with Linux and macOS (Darwin).
 
 ### 4.2 Failure Modes & Limitations
+
 - **Imperative, not declarative**: Nex has no built-in desired-state reconciler (no ReplicaSets, Deployments, or automatic rescheduling if a node dies). If a node powers off, an external controller (or JetStream-backed supervisor) must re-auction the workload.
 - **Default `native` nexlet has zero sandbox isolation**: Running `type: native` executes directly on the host OS without Linux namespaces, cgroups, seccomp, or Firecracker microVM boundaries. Untrusted or multi-tenant workloads **must** use an isolating custom `nexlet` (OCI/Firecracker/Wasmtime) or stay on Kubernetes/Cloudflare Containers.
 - **Auction latency & split-brain edge cases**: Under WAN packet loss or NATS leaf-node partitions, short auction TTLs can exclude distant nodes, while long TTLs delay cold placement. Unlike Raft-backed Kubernetes scheduling, simultaneous auctions from two clients can race for the same node's free capacity unless the node enforces local reservation leases.
@@ -63,14 +67,14 @@
 
 ## 5. Comparison: Nex `v0.5.0` vs. Kubernetes, Cloudflare Workers & Eclipse Zenoh
 
-| Dimension | Synadia `nex` `v0.5.0` | Talos Linux + Kubernetes `1.38` | Cloudflare Workers / Containers | Eclipse Zenoh (`1.7`) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Primary Role** | Imperative NATS-native workload runner | Declarative container/VM orchestrator | Global edge isolates & microVM containers | Pub/sub + queryables + zero-copy SHM mesh |
-| **Control Plane** | NATS pub/sub + `micro` auctions (no DB) | `etcd` + `kube-apiserver` + controllers | Cloudflare global control plane | Peer/router gossip (no workload runner) |
-| **Default Isolation** | Host process (`native` nexlet); pluggable | `runc` / `gVisor` / Kata / KubeVirt | V8 isolates / Firecracker microVMs | N/A (transport/data layer only) |
-| **NAT / Edge Traversal** | Native via NATS leaf nodes | Needs Cilium/Tailscale/Cloudflared/Omni | Edge-hosted (Cloudflare Tunnel for origin) | Native QUIC/TCP routers |
-| **State & Reconciliation** | Imperative (`start`/`update`/`restart`) | Declarative GitOps (Flux/Argo CD) | Declarative (`wrangler` / Terraform) | N/A |
-| **Best Fit in `developing-today/code`** | Trusted edge/homelab NATS workers behind NAT | Core `fleet` cluster & stateful LINSTOR apps | Public low-latency edge APIs & `launchpad` | High-throughput local/robotic SHM data |
+| Dimension                               | Synadia `nex` `v0.5.0`                       | Talos Linux + Kubernetes `1.38`              | Cloudflare Workers / Containers            | Eclipse Zenoh (`1.7`)                     |
+| :-------------------------------------- | :------------------------------------------- | :------------------------------------------- | :----------------------------------------- | :---------------------------------------- |
+| **Primary Role**                        | Imperative NATS-native workload runner       | Declarative container/VM orchestrator        | Global edge isolates & microVM containers  | Pub/sub + queryables + zero-copy SHM mesh |
+| **Control Plane**                       | NATS pub/sub + `micro` auctions (no DB)      | `etcd` + `kube-apiserver` + controllers      | Cloudflare global control plane            | Peer/router gossip (no workload runner)   |
+| **Default Isolation**                   | Host process (`native` nexlet); pluggable    | `runc` / `gVisor` / Kata / KubeVirt          | V8 isolates / Firecracker microVMs         | N/A (transport/data layer only)           |
+| **NAT / Edge Traversal**                | Native via NATS leaf nodes                   | Needs Cilium/Tailscale/Cloudflared/Omni      | Edge-hosted (Cloudflare Tunnel for origin) | Native QUIC/TCP routers                   |
+| **State & Reconciliation**              | Imperative (`start`/`update`/`restart`)      | Declarative GitOps (Flux/Argo CD)            | Declarative (`wrangler` / Terraform)       | N/A                                       |
+| **Best Fit in `developing-today/code`** | Trusted edge/homelab NATS workers behind NAT | Core `fleet` cluster & stateful LINSTOR apps | Public low-latency edge APIs & `launchpad` | High-throughput local/robotic SHM data    |
 
 ---
 

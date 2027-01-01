@@ -135,7 +135,7 @@ export const ORACLE_REGISTRY = Object.freeze({
   "ORA-CLI-ANTISKIP":
     "Fail-closed E2E runner contract: exit 0 iff total>0 and failed==skipped==todo==0; structured JSON report",
   "ORA-REG-CONTRACT1":
-    "Contract #1 Shared System Registry (PROJECT.md): immutable validated descriptors across all 20 Epic #31813 systems",
+    "Contract #1 Shared System Registry (PROJECT.md): immutable validated descriptors across all 25 Epic #31813 systems",
   "ORA-REG-CAPS":
     "Capability catalogue consistency: fantasy-console/*.toml capabilities registered in id-caps catalog.rs with DefaultCeiling::Excluded",
   "ORA-MAN-CONTRACT2":
@@ -147,7 +147,7 @@ export const ORACLE_REGISTRY = Object.freeze({
   "ORA-LIC-POLICY":
     "Authoritative commercial-safe license policy (#31678 C3 & #31691 C2): zero NC, zero GPL/LGPL/AGPL, MPL-2.0 source offer, unified THIRD_PARTY_NOTICES.md",
   "ORA-DEC-PLATFORMS":
-    "Cartridge-machine TOML declarations gate: check_declarations.py, #23132 tic80/pyxel honesty, all 20 systems, minimal-profile, Game.roc purity",
+    "Cartridge-machine TOML declarations gate: check_declarations.py, #23132 tic80/pyxel honesty, all 25 systems, minimal-profile, Game.roc purity",
   "ORA-CONF-21467":
     "Platform conformance & registry parity gates: #21467 shortfall, sync_cabinet_registry.py, app_roster.py, check_capability_catalogue.py",
   "ORA-PERF-31724":

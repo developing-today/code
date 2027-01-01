@@ -37,12 +37,12 @@ Crucially, FunDSP is **not** a hardware audio backend (it pairs with `cpal`, `fi
 
 FunDSP bridges compile-time zero-cost DSP and runtime graph mutation through two interoperable traits ([`docs.rs/fundsp`](https://docs.rs/fundsp)):
 
-| Property | `AudioNode` (Static) | `AudioUnit` (Dynamic) |
-| :--- | :--- | :--- |
-| **Dispatch & Inlining** | Static, monomorphized, fully inlined | Dynamic (`Box<dyn AudioUnit>`), object-safe |
-| **Allocation** | Stack-allocated (except buffer-backed nodes) | Heap-allocated |
-| **Channel Arity** | Type-level constants (`typenum`: `U0`, `U1`, `U2`...) checked at compile time | Fixed at runtime construction |
-| **Interoperability** | Wrapped in `An<X>` (which implements `AudioUnit`) | Lifted back to `AudioNode` via `unit::<I, O>(Box::new(...))` |
+| Property                | `AudioNode` (Static)                                                          | `AudioUnit` (Dynamic)                                        |
+| :---------------------- | :---------------------------------------------------------------------------- | :----------------------------------------------------------- |
+| **Dispatch & Inlining** | Static, monomorphized, fully inlined                                          | Dynamic (`Box<dyn AudioUnit>`), object-safe                  |
+| **Allocation**          | Stack-allocated (except buffer-backed nodes)                                  | Heap-allocated                                               |
+| **Channel Arity**       | Type-level constants (`typenum`: `U0`, `U1`, `U2`...) checked at compile time | Fixed at runtime construction                                |
+| **Interoperability**    | Wrapped in `An<X>` (which implements `AudioUnit`)                             | Lifted back to `AudioNode` via `unit::<I, O>(Box::new(...))` |
 
 - **Algebraic Graph Notation (No Macros)**: Native Rust operators compose graphs without proc-macros: `>>` (pipe/series), `&` (bus/parallel sum with identical connectivity), `^` (branch/split input to disjoint outputs), `|` (stack/disjoint parallel union), `!` (thru/pass extra parameter inputs), plus `*`, `+`, `-` with scalar `f32` broadcasting. Because combinators consume their arguments, static graphs are **acyclic by construction** (explicit feedback requires `feedback()` or `fdn()`).
 - **Preludes (`prelude32` vs. `prelude64`)**: All audio samples at node boundaries are `f32`, while `fundsp::prelude32` uses 32-bit internal filter/oscillator state for maximum speed and `fundsp::prelude64` uses 64-bit internal state for higher numerical precision (e.g., high-Q Simper SVF and Moog ladder filters).
@@ -72,14 +72,14 @@ FunDSP bridges compile-time zero-cost DSP and runtime graph mutation through two
 
 ## Comparison vs. Firewheel, Kira, Rodio & Furnace for ROC Arcade
 
-| Dimension | FunDSP (`0.23.0`) | Firewheel (`0.15`) | Kira | Furnace / FamiStudio |
-| :--- | :--- | :--- | :--- | :--- |
-| **Primary Role** | Procedural DSP & synthesis engine | Real-time-safe audio graph & mixer | Expressive game audio (clocks/tweens) | Retro hardware-accurate chiptune tracker |
-| **Device I/O Built-in?** | No (bring `cpal`, `firewheel`, `AudioWorklet`) | Yes (`cpal` + WebAudio) | Yes (`cpal` + WebAudio) | Export / synth driver |
-| **Procedural SFX / Synths** | **Best-in-class** (60+ opcodes, FM, SVF, Moog, FDN reverb, Karplus-Strong) | Custom nodes (bring your own DSP) | Sample-playback focused | Chip-emulated chiptune tracks |
-| **`no_std` + Wasm** | `no_std` (`alloc`) + Wasm proven (`0.23.0`) | `std` + Wasm AudioWorklet | `std`; WebAudio caveats | C++/C# tooling + drivers |
-| **Determinism / Rollback** | **High** (seeded phase, `reset()`, `ReplayMode::All`) | Sample-accurate graph scheduling | Beat clocks; less rewind-oriented | Deterministic tick/command stream |
-| **License** | **MIT OR Apache-2.0** | MIT / Apache-2.0 | MIT / Apache-2.0 | GPLv2 (Furnace) / MIT (FamiStudio) |
+| Dimension                   | FunDSP (`0.23.0`)                                                          | Firewheel (`0.15`)                 | Kira                                  | Furnace / FamiStudio                     |
+| :-------------------------- | :------------------------------------------------------------------------- | :--------------------------------- | :------------------------------------ | :--------------------------------------- |
+| **Primary Role**            | Procedural DSP & synthesis engine                                          | Real-time-safe audio graph & mixer | Expressive game audio (clocks/tweens) | Retro hardware-accurate chiptune tracker |
+| **Device I/O Built-in?**    | No (bring `cpal`, `firewheel`, `AudioWorklet`)                             | Yes (`cpal` + WebAudio)            | Yes (`cpal` + WebAudio)               | Export / synth driver                    |
+| **Procedural SFX / Synths** | **Best-in-class** (60+ opcodes, FM, SVF, Moog, FDN reverb, Karplus-Strong) | Custom nodes (bring your own DSP)  | Sample-playback focused               | Chip-emulated chiptune tracks            |
+| **`no_std` + Wasm**         | `no_std` (`alloc`) + Wasm proven (`0.23.0`)                                | `std` + Wasm AudioWorklet          | `std`; WebAudio caveats               | C++/C# tooling + drivers                 |
+| **Determinism / Rollback**  | **High** (seeded phase, `reset()`, `ReplayMode::All`)                      | Sample-accurate graph scheduling   | Beat clocks; less rewind-oriented     | Deterministic tick/command stream        |
+| **License**                 | **MIT OR Apache-2.0**                                                      | MIT / Apache-2.0                   | MIT / Apache-2.0                      | GPLv2 (Furnace) / MIT (FamiStudio)       |
 
 ## Cross-Platform, Wasm & Android Implications
 

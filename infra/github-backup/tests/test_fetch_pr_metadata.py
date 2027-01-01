@@ -192,7 +192,11 @@ class FetchPrMetadataTests(unittest.TestCase):
                 return (
                     200,
                     {"X-RateLimit-Remaining": "900"},
-                    {"full_name": "owner/secret", "private": True, "visibility": "private"},
+                    {
+                        "full_name": "owner/secret",
+                        "private": True,
+                        "visibility": "private",
+                    },
                 )
             raise AssertionError(f"must not fetch PR endpoint on private repo: {path}")
 
@@ -450,12 +454,17 @@ class FetchPrMetadataTests(unittest.TestCase):
             self.assertNotIn("leaked", raw_json)
             self.assertNotIn("alice@private.local", raw_json)
             self.assertNotIn("objects.githubusercontent.com", raw_json)
-            self.assertNotIn("pipelinesghubeus23.actions.githubusercontent.com", raw_json)
+            self.assertNotIn(
+                "pipelinesghubeus23.actions.githubusercontent.com", raw_json
+            )
             self.assertNotIn("alice.secret@corp.internal", raw_json)
             self.assertNotIn("bob@private.org", raw_json)
             self.assertIn("`[redacted-url]`", manifest20["comments"][0]["body"])
             self.assertIn("[redacted-email]", manifest20["comments"][0]["body"])
-            self.assertIn("https://github.com/owner/repo/issues/1", manifest20["comments"][0]["body"])
+            self.assertIn(
+                "https://github.com/owner/repo/issues/1",
+                manifest20["comments"][0]["body"],
+            )
             # Review comment preserves original_line + thread_id
             rev_c = manifest20["comments"][1]
             self.assertEqual(rev_c["kind"], "review")
@@ -480,7 +489,11 @@ class FetchPrMetadataTests(unittest.TestCase):
         def respond(path, _headers):
             base = srv_ref["srv"].base_url
             if path == "/repos/owner/repo":
-                return 200, {"X-RateLimit-Remaining": "500"}, {"private": False, "visibility": "public"}
+                return (
+                    200,
+                    {"X-RateLimit-Remaining": "500"},
+                    {"private": False, "visibility": "public"},
+                )
             # PR #1: comments hit page cap (max_pages=1 but Link has rel="next")
             if path == "/repos/owner/repo/issues/1/comments?per_page=100":
                 return (
@@ -496,15 +509,27 @@ class FetchPrMetadataTests(unittest.TestCase):
             if path.startswith(f"/repos/owner/repo/commits/{SHA_1}/check-runs"):
                 return 200, {"X-RateLimit-Remaining": "400"}, {"check_runs": []}
             if path.startswith(f"/repos/owner/repo/commits/{SHA_1}/status"):
-                return 200, {"X-RateLimit-Remaining": "400"}, {"sha": SHA_1, "statuses": []}
+                return (
+                    200,
+                    {"X-RateLimit-Remaining": "400"},
+                    {"sha": SHA_1, "statuses": []},
+                )
             # PR #2: check-runs returns HTTP 403 -> partial, AND rate limit drops below 100!
-            if path.startswith("/repos/owner/repo/issues/2/") or path.startswith("/repos/owner/repo/pulls/2/"):
+            if path.startswith("/repos/owner/repo/issues/2/") or path.startswith(
+                "/repos/owner/repo/pulls/2/"
+            ):
                 return 200, {"X-RateLimit-Remaining": "200"}, []
             if path.startswith(f"/repos/owner/repo/commits/{SHA_2}/check-runs"):
                 return 403, {"X-RateLimit-Remaining": "50"}, {"message": "forbidden"}
             if path.startswith(f"/repos/owner/repo/commits/{SHA_2}/status"):
-                return 200, {"X-RateLimit-Remaining": "50"}, {"sha": SHA_2, "statuses": []}
-            raise AssertionError(f"PR #3 must not be fetched after rate limit dropped: {path}")
+                return (
+                    200,
+                    {"X-RateLimit-Remaining": "50"},
+                    {"sha": SHA_2, "statuses": []},
+                )
+            raise AssertionError(
+                f"PR #3 must not be fetched after rate limit dropped: {path}"
+            )
 
         srv = MockGitHubServer(respond)
         srv_ref["srv"] = srv
@@ -513,9 +538,30 @@ class FetchPrMetadataTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / "out"
             pulls = [
-                {"number": 1, "state": "open", "head_repo": "owner/repo", "visibility": "public", "head_sha": SHA_1, "gh_updated_at": "2026-12-31T03:00:00Z"},
-                {"number": 2, "state": "open", "head_repo": "owner/repo", "visibility": "public", "head_sha": SHA_2, "gh_updated_at": "2026-12-31T02:00:00Z"},
-                {"number": 3, "state": "open", "head_repo": "owner/repo", "visibility": "public", "head_sha": SHA_3, "gh_updated_at": "2026-12-31T01:00:00Z"},
+                {
+                    "number": 1,
+                    "state": "open",
+                    "head_repo": "owner/repo",
+                    "visibility": "public",
+                    "head_sha": SHA_1,
+                    "gh_updated_at": "2026-12-31T03:00:00Z",
+                },
+                {
+                    "number": 2,
+                    "state": "open",
+                    "head_repo": "owner/repo",
+                    "visibility": "public",
+                    "head_sha": SHA_2,
+                    "gh_updated_at": "2026-12-31T02:00:00Z",
+                },
+                {
+                    "number": 3,
+                    "state": "open",
+                    "head_repo": "owner/repo",
+                    "visibility": "public",
+                    "head_sha": SHA_3,
+                    "gh_updated_at": "2026-12-31T01:00:00Z",
+                },
             ]
             summary = fetch_pr_metadata.fetch_and_export_pr_metadata(
                 repo="owner/repo",
@@ -530,7 +576,9 @@ class FetchPrMetadataTests(unittest.TestCase):
             self.assertEqual(summary["exported_numbers"], [1, 2])
             self.assertEqual(summary["complete_numbers"], [])
             self.assertEqual(summary["partial_numbers"], [1, 2])
-            self.assertFalse((out_dir / "owner" / "repo" / "pulls-meta" / "3.json").exists())
+            self.assertFalse(
+                (out_dir / "owner" / "repo" / "pulls-meta" / "3.json").exists()
+            )
             for n in (1, 2):
                 m = json.loads(
                     (out_dir / "owner" / "repo" / "pulls-meta" / f"{n}.json").read_text(
@@ -544,7 +592,7 @@ class FetchPrMetadataTests(unittest.TestCase):
         # which MUST be followed to yield completeness="complete"; evil external or
         # wrong-repo-id rel="next" MUST NOT be fetched AND MUST mark completeness="partial".
         evil_hits: list[str] = []
-        evil_srv = MockGitHubServer(lambda p, _h: (evil_hits.append(p) or (200, {}, [])))
+        evil_srv = MockGitHubServer(lambda p, _h: evil_hits.append(p) or (200, {}, []))
         self.addCleanup(evil_srv.close)
 
         srv_ref: dict[str, MockGitHubServer] = {}
@@ -553,7 +601,11 @@ class FetchPrMetadataTests(unittest.TestCase):
             base = srv_ref["srv"].base_url
             hdrs = {"X-RateLimit-Remaining": "900"}
             if path == "/repos/owner/repo":
-                return 200, hdrs, {"id": 627308783, "private": False, "visibility": "public"}
+                return (
+                    200,
+                    hdrs,
+                    {"id": 627308783, "private": False, "visibility": "public"},
+                )
             # PR #1: live GitHub /repositories/627308783/... multi-page pagination
             if path == "/repos/owner/repo/issues/1/comments?per_page=100":
                 return (
@@ -577,8 +629,15 @@ class FetchPrMetadataTests(unittest.TestCase):
                     },
                     {"check_runs": [{"id": 1, "name": "c1", "head_sha": SHA_1}]},
                 )
-            if path == f"/repositories/627308783/commits/{SHA_1}/check-runs?per_page=100&page=2":
-                return 200, hdrs, {"check_runs": [{"id": 2, "name": "c2", "head_sha": SHA_1}]}
+            if (
+                path
+                == f"/repositories/627308783/commits/{SHA_1}/check-runs?per_page=100&page=2"
+            ):
+                return (
+                    200,
+                    hdrs,
+                    {"check_runs": [{"id": 2, "name": "c2", "head_sha": SHA_1}]},
+                )
             if path.startswith(f"/repos/owner/repo/commits/{SHA_1}/status"):
                 return 200, hdrs, {"sha": SHA_1, "statuses": []}
             # PR #2: evil cross-origin Link rel="next" -> refused AND partial!
@@ -624,9 +683,30 @@ class FetchPrMetadataTests(unittest.TestCase):
             summary = fetch_pr_metadata.fetch_and_export_pr_metadata(
                 repo="owner/repo",
                 pulls=[
-                    {"number": 1, "state": "open", "head_repo": "owner/repo", "visibility": "public", "head_sha": SHA_1, "gh_updated_at": "2026-12-31T03:00:00Z"},
-                    {"number": 2, "state": "open", "head_repo": "owner/repo", "visibility": "public", "head_sha": SHA_2, "gh_updated_at": "2026-12-31T02:00:00Z"},
-                    {"number": 3, "state": "open", "head_repo": "owner/repo", "visibility": "public", "head_sha": SHA_3, "gh_updated_at": "2026-12-31T01:00:00Z"},
+                    {
+                        "number": 1,
+                        "state": "open",
+                        "head_repo": "owner/repo",
+                        "visibility": "public",
+                        "head_sha": SHA_1,
+                        "gh_updated_at": "2026-12-31T03:00:00Z",
+                    },
+                    {
+                        "number": 2,
+                        "state": "open",
+                        "head_repo": "owner/repo",
+                        "visibility": "public",
+                        "head_sha": SHA_2,
+                        "gh_updated_at": "2026-12-31T02:00:00Z",
+                    },
+                    {
+                        "number": 3,
+                        "state": "open",
+                        "head_repo": "owner/repo",
+                        "visibility": "public",
+                        "head_sha": SHA_3,
+                        "gh_updated_at": "2026-12-31T01:00:00Z",
+                    },
                 ],
                 output_dir=out_dir,
                 api_base=srv.base_url,
@@ -637,12 +717,20 @@ class FetchPrMetadataTests(unittest.TestCase):
             self.assertFalse(any("/repositories/999999/" in p for p in srv.requests))
             self.assertEqual(summary["complete_numbers"], [1])
             self.assertEqual(summary["partial_numbers"], [2, 3])
-            m1 = json.loads((out_dir / "owner" / "repo" / "pulls-meta" / "1.json").read_text(encoding="utf-8"))
+            m1 = json.loads(
+                (out_dir / "owner" / "repo" / "pulls-meta" / "1.json").read_text(
+                    encoding="utf-8"
+                )
+            )
             self.assertEqual(m1["completeness"], "complete")
             self.assertEqual([c["id"] for c in m1["comments"]], [101, 102])
             self.assertEqual(len(m1["checks"]), 2)
             for n in (2, 3):
-                mn = json.loads((out_dir / "owner" / "repo" / "pulls-meta" / f"{n}.json").read_text(encoding="utf-8"))
+                mn = json.loads(
+                    (out_dir / "owner" / "repo" / "pulls-meta" / f"{n}.json").read_text(
+                        encoding="utf-8"
+                    )
+                )
                 self.assertEqual(mn["completeness"], "partial")
 
     def test_deleted_fork_and_missing_head_repo_fail_closed(self):
@@ -651,8 +739,14 @@ class FetchPrMetadataTests(unittest.TestCase):
         # fail closed without making PR endpoint requests.
         def respond(path, _headers):
             if path == "/repos/owner/repo":
-                return 200, {"X-RateLimit-Remaining": "900"}, {"id": 123, "private": False, "visibility": "public"}
-            raise AssertionError(f"must not fetch PR endpoint for non-public/deleted-fork PR: {path}")
+                return (
+                    200,
+                    {"X-RateLimit-Remaining": "900"},
+                    {"id": 123, "private": False, "visibility": "public"},
+                )
+            raise AssertionError(
+                f"must not fetch PR endpoint for non-public/deleted-fork PR: {path}"
+            )
 
         srv = MockGitHubServer(respond)
         self.addCleanup(srv.close)
@@ -660,13 +754,50 @@ class FetchPrMetadataTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / "out"
             pulls = [
-                {"number": 101, "head_repo": None, "is_fork": True, "visibility": "public", "head_sha": SHA_1},
-                {"number": 102, "head_repo": None, "is_fork": True, "visibility": "unknown", "head_sha": SHA_1},
-                {"number": 103, "head_repo": "", "is_fork": False, "visibility": "public", "head_sha": SHA_1},
-                {"number": 104, "is_fork": False, "visibility": "public", "head_sha": SHA_1},
-                {"number": 105, "head": {"repo": None, "sha": SHA_1}, "visibility": "public"},
-                {"number": 106, "head_repo": "owner/repo", "head_sha": SHA_1},  # missing visibility
-                {"number": 107, "head_repo": "owner/repo", "visibility": "public", "base": {"repo": {"private": True}}, "head_sha": SHA_1},
+                {
+                    "number": 101,
+                    "head_repo": None,
+                    "is_fork": True,
+                    "visibility": "public",
+                    "head_sha": SHA_1,
+                },
+                {
+                    "number": 102,
+                    "head_repo": None,
+                    "is_fork": True,
+                    "visibility": "unknown",
+                    "head_sha": SHA_1,
+                },
+                {
+                    "number": 103,
+                    "head_repo": "",
+                    "is_fork": False,
+                    "visibility": "public",
+                    "head_sha": SHA_1,
+                },
+                {
+                    "number": 104,
+                    "is_fork": False,
+                    "visibility": "public",
+                    "head_sha": SHA_1,
+                },
+                {
+                    "number": 105,
+                    "head": {"repo": None, "sha": SHA_1},
+                    "visibility": "public",
+                },
+                {
+                    "number": 106,
+                    "head_repo": "owner/repo",
+                    "head_sha": SHA_1,
+                },  # missing visibility
+                {
+                    "number": 107,
+                    "head_repo": "owner/repo",
+                    "visibility": "public",
+                    "base": {"repo": {"private": True}},
+                    "head_sha": SHA_1,
+                },
             ]
             summary = fetch_pr_metadata.fetch_and_export_pr_metadata(
                 repo="owner/repo",
@@ -675,10 +806,15 @@ class FetchPrMetadataTests(unittest.TestCase):
                 api_base=srv.base_url,
             )
             self.assertEqual(summary["exported_count"], 0)
-            self.assertEqual(summary["skipped_non_public_numbers"], [101, 102, 103, 104, 105, 106, 107])
+            self.assertEqual(
+                summary["skipped_non_public_numbers"],
+                [101, 102, 103, 104, 105, 106, 107],
+            )
             self.assertEqual(srv.requests, ["/repos/owner/repo"])
 
-    def test_all_endpoint_outage_404_and_500_skips_export_and_records_failed_pr_numbers(self):
+    def test_all_endpoint_outage_404_and_500_skips_export_and_records_failed_pr_numbers(
+        self,
+    ):
         # Oracle (BLOCKING-5): when 0 of 5 endpoints succeed (all-404 deleted PR
         # or all-500 server outage), NEVER write an empty "partial" manifest;
         # record the PR number in summary["failed_pr_numbers"].
@@ -700,8 +836,22 @@ class FetchPrMetadataTests(unittest.TestCase):
             summary = fetch_pr_metadata.fetch_and_export_pr_metadata(
                 repo="owner/repo",
                 pulls=[
-                    {"number": 10, "state": "open", "head_repo": "owner/repo", "visibility": "public", "head_sha": SHA_1, "gh_updated_at": "2026-12-31T02:00:00Z"},
-                    {"number": 11, "state": "open", "head_repo": "owner/repo", "visibility": "public", "head_sha": SHA_2, "gh_updated_at": "2026-12-31T01:00:00Z"},
+                    {
+                        "number": 10,
+                        "state": "open",
+                        "head_repo": "owner/repo",
+                        "visibility": "public",
+                        "head_sha": SHA_1,
+                        "gh_updated_at": "2026-12-31T02:00:00Z",
+                    },
+                    {
+                        "number": 11,
+                        "state": "open",
+                        "head_repo": "owner/repo",
+                        "visibility": "public",
+                        "head_sha": SHA_2,
+                        "gh_updated_at": "2026-12-31T01:00:00Z",
+                    },
                 ],
                 output_dir=out_dir,
                 api_base=srv.base_url,
@@ -710,8 +860,12 @@ class FetchPrMetadataTests(unittest.TestCase):
             self.assertEqual(summary["partial_numbers"], [])
             self.assertEqual(summary["complete_numbers"], [])
             self.assertEqual(summary["failed_pr_numbers"], [10, 11])
-            self.assertFalse((out_dir / "owner" / "repo" / "pulls-meta" / "10.json").exists())
-            self.assertFalse((out_dir / "owner" / "repo" / "pulls-meta" / "11.json").exists())
+            self.assertFalse(
+                (out_dir / "owner" / "repo" / "pulls-meta" / "10.json").exists()
+            )
+            self.assertFalse(
+                (out_dir / "owner" / "repo" / "pulls-meta" / "11.json").exists()
+            )
 
     def test_cross_origin_302_redirect_refused_and_never_leaks_bearer_token(self):
         # Oracle (BLOCKING-6): cross-origin HTTP 302 redirect MUST be refused
@@ -734,9 +888,17 @@ class FetchPrMetadataTests(unittest.TestCase):
             if path == "/repos/owner/evil-redirect":
                 return 302, {"Location": f"{evil_srv.base_url}/steal"}, {}
             if path == "/repos/owner/same-origin-redirect":
-                return 302, {"Location": f"{srv_ref['srv'].base_url}/repos/owner/final"}, {}
+                return (
+                    302,
+                    {"Location": f"{srv_ref['srv'].base_url}/repos/owner/final"},
+                    {},
+                )
             if path == "/repos/owner/final":
-                return 200, {"X-RateLimit-Remaining": "900"}, {"private": False, "visibility": "public"}
+                return (
+                    200,
+                    {"X-RateLimit-Remaining": "900"},
+                    {"private": False, "visibility": "public"},
+                )
             return 404, {}, {}
 
         api_srv = MockGitHubServer(api_respond)
@@ -751,7 +913,9 @@ class FetchPrMetadataTests(unittest.TestCase):
         self.assertEqual(evil_hits, [])
 
         # Same-origin redirect succeeds WITHOUT forwarding Authorization!
-        data, _link = client.get_json(f"{api_srv.base_url}/repos/owner/same-origin-redirect")
+        data, _link = client.get_json(
+            f"{api_srv.base_url}/repos/owner/same-origin-redirect"
+        )
         self.assertEqual(data["visibility"], "public")
         self.assertEqual(
             same_origin_auths[-2:],
@@ -761,7 +925,9 @@ class FetchPrMetadataTests(unittest.TestCase):
             ],
         )
 
-    def test_non_rate_limit_403_retries_unauth_for_public_and_fails_closed_for_private(self):
+    def test_non_rate_limit_403_retries_unauth_for_public_and_fails_closed_for_private(
+        self,
+    ):
         # Oracle (Reviewer Rec #1): authenticated non-rate-limit 403 (e.g. github.token
         # with checks: none hitting /check-runs) retries ONCE without Authorization
         # preserving authenticated rate_limit_remaining; rate-limit 403 (remaining=0)
@@ -769,20 +935,46 @@ class FetchPrMetadataTests(unittest.TestCase):
         def respond(path, headers):
             has_auth = bool(headers.get("Authorization"))
             if path == "/repos/owner/public-repo":
-                return 200, {"X-RateLimit-Remaining": "900"}, {"id": 55, "private": False, "visibility": "public"}
-            if path.startswith("/repos/owner/public-repo/issues/") or path.startswith("/repos/owner/public-repo/pulls/"):
+                return (
+                    200,
+                    {"X-RateLimit-Remaining": "900"},
+                    {"id": 55, "private": False, "visibility": "public"},
+                )
+            if path.startswith("/repos/owner/public-repo/issues/") or path.startswith(
+                "/repos/owner/public-repo/pulls/"
+            ):
                 return 200, {"X-RateLimit-Remaining": "895"}, []
             if path.startswith(f"/repos/owner/public-repo/commits/{SHA_1}/check-runs"):
                 if has_auth:
-                    return 403, {"X-RateLimit-Remaining": "894"}, {"message": "Resource not accessible by integration"}
-                return 200, {"X-RateLimit-Remaining": "58"}, {"check_runs": [{"id": 9, "name": "ci", "head_sha": SHA_1}]}
+                    return (
+                        403,
+                        {"X-RateLimit-Remaining": "894"},
+                        {"message": "Resource not accessible by integration"},
+                    )
+                return (
+                    200,
+                    {"X-RateLimit-Remaining": "58"},
+                    {"check_runs": [{"id": 9, "name": "ci", "head_sha": SHA_1}]},
+                )
             if path.startswith(f"/repos/owner/public-repo/commits/{SHA_1}/status"):
-                return 200, {"X-RateLimit-Remaining": "893"}, {"sha": SHA_1, "statuses": []}
+                return (
+                    200,
+                    {"X-RateLimit-Remaining": "893"},
+                    {"sha": SHA_1, "statuses": []},
+                )
             if path == "/repos/owner/rate-limited":
-                return 403, {"X-RateLimit-Remaining": "0"}, {"message": "API rate limit exceeded"}
+                return (
+                    403,
+                    {"X-RateLimit-Remaining": "0"},
+                    {"message": "API rate limit exceeded"},
+                )
             if path == "/repos/owner/private-repo":
                 if has_auth:
-                    return 403, {"X-RateLimit-Remaining": "890"}, {"message": "Forbidden"}
+                    return (
+                        403,
+                        {"X-RateLimit-Remaining": "890"},
+                        {"message": "Forbidden"},
+                    )
                 return 404, {"X-RateLimit-Remaining": "57"}, {"message": "Not Found"}
             return 404, {}, {}
 
@@ -794,7 +986,13 @@ class FetchPrMetadataTests(unittest.TestCase):
             summary = fetch_pr_metadata.fetch_and_export_pr_metadata(
                 repo="owner/public-repo",
                 pulls=[
-                    {"number": 1, "state": "open", "head_repo": "owner/public-repo", "visibility": "public", "head_sha": SHA_1},
+                    {
+                        "number": 1,
+                        "state": "open",
+                        "head_repo": "owner/public-repo",
+                        "visibility": "public",
+                        "head_sha": SHA_1,
+                    },
                 ],
                 output_dir=out_dir,
                 api_base=srv.base_url,
@@ -805,13 +1003,19 @@ class FetchPrMetadataTests(unittest.TestCase):
             self.assertFalse(summary["rate_limit_stopped"])
             # Authenticated rate limit preserved (NOT overwritten by unauth 58!)
             self.assertEqual(summary["rate_limit_remaining"], 893)
-            m1 = json.loads((out_dir / "owner" / "public-repo" / "pulls-meta" / "1.json").read_text(encoding="utf-8"))
+            m1 = json.loads(
+                (out_dir / "owner" / "public-repo" / "pulls-meta" / "1.json").read_text(
+                    encoding="utf-8"
+                )
+            )
             self.assertEqual(m1["completeness"], "complete")
             self.assertEqual(len(m1["checks"]), 1)
 
         # Rate-limit 403 (remaining=0) must NOT retry unauthenticated
         srv.requests.clear()
-        client_rl = fetch_pr_metadata.GitHubRestClient(api_base=srv.base_url, token="ghs_tok")
+        client_rl = fetch_pr_metadata.GitHubRestClient(
+            api_base=srv.base_url, token="ghs_tok"
+        )
         with self.assertRaises(fetch_pr_metadata.urllib.error.HTTPError) as ctx_rl:
             client_rl.get_json(f"{srv.base_url}/repos/owner/rate-limited")
         self.assertEqual(ctx_rl.exception.code, 403)
@@ -819,7 +1023,9 @@ class FetchPrMetadataTests(unittest.TestCase):
 
         # Private repo 403 -> unauth 404 fails closed
         srv.requests.clear()
-        client_priv = fetch_pr_metadata.GitHubRestClient(api_base=srv.base_url, token="ghs_tok")
+        client_priv = fetch_pr_metadata.GitHubRestClient(
+            api_base=srv.base_url, token="ghs_tok"
+        )
         with self.assertRaises(fetch_pr_metadata.urllib.error.HTTPError) as ctx_priv:
             client_priv.get_json(f"{srv.base_url}/repos/owner/private-repo")
         self.assertEqual(ctx_priv.exception.code, 404)

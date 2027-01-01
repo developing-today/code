@@ -218,25 +218,29 @@ export const LAUNCHPAD_TOOL_DEFINITIONS: ReadonlyArray<AdapterToolDefinition> = 
   },
   {
     name: "launchpad.haven.api",
-    description: "Call Launchpad Haven API (/try/haven/api). GET requires launchpad:read; POST requires launchpad:write.",
+    description:
+      "Call Launchpad Haven API (/try/haven/api). GET requires launchpad:read; POST requires launchpad:write.",
     inputSchema: apiMethodSchema,
     readOnly: false,
   },
   {
     name: "launchpad.realms.api",
-    description: "Call Launchpad Realms API (/try/realms/api). GET requires launchpad:read; POST requires launchpad:write.",
+    description:
+      "Call Launchpad Realms API (/try/realms/api). GET requires launchpad:read; POST requires launchpad:write.",
     inputSchema: apiMethodSchema,
     readOnly: false,
   },
   {
     name: "launchpad.league.api",
-    description: "Call Launchpad League API (/try/league/api). GET requires launchpad:read; POST requires launchpad:write.",
+    description:
+      "Call Launchpad League API (/try/league/api). GET requires launchpad:read; POST requires launchpad:write.",
     inputSchema: apiMethodSchema,
     readOnly: false,
   },
   {
     name: "launchpad.garden.api",
-    description: "Call Launchpad Garden API (/try/garden/api). GET requires launchpad:read; POST requires launchpad:write.",
+    description:
+      "Call Launchpad Garden API (/try/garden/api). GET requires launchpad:read; POST requires launchpad:write.",
     inputSchema: apiMethodSchema,
     readOnly: false,
   },
@@ -542,7 +546,12 @@ export async function handleLaunchpadToolCall(
       if (err instanceof IdKeyVaultError) {
         return { ok: false, status: err.status, error: err.code, message: err.message };
       }
-      return { ok: false, status: 502, error: "launchpad_auth_failed", message: "Failed to provision client identity." };
+      return {
+        ok: false,
+        status: 502,
+        error: "launchpad_auth_failed",
+        message: "Failed to provision client identity.",
+      };
     }
   }
 
@@ -558,7 +567,13 @@ export async function handleLaunchpadToolCall(
   }
 
   if (toolName === "launchpad.profile.get") {
-    return launchpadRequest(`${session.origin}/try/player/profile`, { method: "GET" }, session.cookie, vaultEnv.ID_KEY_VAULT_KEK, fetchFn);
+    return launchpadRequest(
+      `${session.origin}/try/player/profile`,
+      { method: "GET" },
+      session.cookie,
+      vaultEnv.ID_KEY_VAULT_KEK,
+      fetchFn,
+    );
   }
 
   if (toolName === "launchpad.graph.get") {
