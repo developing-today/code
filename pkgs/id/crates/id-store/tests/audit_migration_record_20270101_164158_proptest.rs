@@ -9,6 +9,8 @@
 //! - `compare_normalized` reflexivity, symmetry, metadata independence, profile mismatch, sorted differences, and `claims_pixel_identity == false`
 //! - `serde_json` round-trip and `#[serde(deny_unknown_fields)]` rejection across all public structs
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::collections::BTreeMap;
 
 use id_store::migration_record::{
@@ -134,7 +136,7 @@ proptest! {
 
         let denied_view = denied_src.reader_view();
         prop_assert_eq!(&denied_view.source_id, &denied_src.source_id);
-        prop_assert_eq!(denied_view.title, None);
+        prop_assert!(denied_view.title.is_none());
         prop_assert!(denied_view.private_fields.is_empty());
 
         let json = serde_json::to_string(&denied_view)
@@ -168,14 +170,16 @@ proptest! {
         prop_assert!(rec.validate().is_ok());
         prop_assert_eq!(&rec.original_digest, &digest_hex(&orig));
         prop_assert_eq!(&rec.result_digest, &digest_hex(&res));
-        prop_assert!(rec.properties.windows(2).all(|w| match (w.first(), w.get(1)) {
+        let properties_sorted = rec.properties.windows(2).all(|w| match (w.first(), w.get(1)) {
             (Some(a), Some(b)) => a.name < b.name,
             _ => true,
-        }));
+        });
+        prop_assert!(properties_sorted);
 
         prop_assert!(rec.traces_result(&rec.result_digest));
         prop_assert!(!rec.traces_result(&rec.result_digest.to_ascii_uppercase()));
-        prop_assert!(!rec.traces_result(&format!(" {}", rec.result_digest)));
+        let spaced_digest = format!(" {}", rec.result_digest);
+        prop_assert!(!rec.traces_result(&spaced_digest));
         if orig != res {
             prop_assert!(!rec.traces_result(&rec.original_digest));
         }
@@ -394,10 +398,11 @@ proptest! {
         prop_assert!(!rl.claims_pixel_identity);
         prop_assert_eq!(lr.differences.len(), rl.differences.len());
 
-        prop_assert!(lr.differences.windows(2).all(|w| match (w.first(), w.get(1)) {
+        let differences_sorted = lr.differences.windows(2).all(|w| match (w.first(), w.get(1)) {
             (Some(a), Some(b)) => a.property < b.property,
             _ => true,
-        }));
+        });
+        prop_assert!(differences_sorted);
         for (dl, dr) in lr.differences.iter().zip(rl.differences.iter()) {
             prop_assert_eq!(&dl.property, &dr.property);
             prop_assert_eq!(dl.left, dr.right);

@@ -12,6 +12,8 @@
 //!   deduplication, and empty-set removal
 //! - `resolve_link` / `resolve_links` order-preserving `Resolved` vs `Dangling` classification
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::collections::BTreeMap;
 
 use id_core::canonical_cbor::{CborError, Value};
@@ -279,10 +281,12 @@ proptest! {
             prop_assert_eq!(res, &single);
             prop_assert_eq!(res.target(), &link.target);
             if matches!(link.target, LinkTarget::PathRef(_)) {
-                prop_assert!(matches!(res, LinkResolution::Resolved { .. }));
+                let is_resolved = matches!(res, LinkResolution::Resolved { .. });
+                prop_assert!(is_resolved);
                 prop_assert!(!res.is_dangling());
             } else {
-                prop_assert!(matches!(res, LinkResolution::Dangling { .. }));
+                let is_dangling_variant = matches!(res, LinkResolution::Dangling { .. });
+                prop_assert!(is_dangling_variant);
                 prop_assert!(res.is_dangling());
             }
         }

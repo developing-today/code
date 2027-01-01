@@ -3091,3 +3091,80 @@ Residual risk: the suite has not executed yet (compile blocked
 verify-1) and own-path clippy remains unobserved until a verify run
 gets past the id-grants baseline (#35382, untouched per lane scope);
 compile/runtime/clippy proof is the parent's verify dispatch.
+
+## Round 41 fix-forward lane B — set fix12b41-id-store-2 (PR #36709)
+
+Verify-1 run 53182959832: both stems returned `TEST_RC=101` on compile
+errors — `audit_migration_record_20270101_164158_proptest` (4 errors)
+and `audit_related_links_20270101_143239_proptest` (2 errors) — and
+`CLIPPY_RC_id-store=101` on the id-core/id-grants baseline (#35382)
+before clippy reached any id-store test target, so own-path clippy was
+not observed. Test-side fix only; no production code touched, no
+public API widened, no assertion weakened. No local cargo run (CI-first;
+proof is the parent's verify dispatch).
+
+Root cause (5 of 6 errors): without an explicit message, `prop_assert!`
+stringifies its condition into the failure format string, so any brace
+inside the condition — a `match` block, a `format!(" {}", …)`
+placeholder, or a struct-variant pattern `{ .. }` — is parsed as a
+format placeholder (`invalid format string: expected '}', found …`).
+Fix shape in every case: bind the exact same boolean/string to a local
+first, then `prop_assert!` the brace-free local. Identical oracle.
+
+### audit_migration_record_20270101_164158_proptest.rs (4 compile errors)
+
+- Sorted-properties assertion (test :171): the `windows(2).all(|w|
+  match … { … })` condition is now bound to `properties_sorted` before
+  `prop_assert!(properties_sorted)`. Production oracle unchanged:
+  `MigrationRecord::new` sorts by name,
+  `properties.sort_by(|a, b| a.name.cmp(&b.name))`
+  (`pkgs/id/crates/id-store/src/migration_record.rs:223`), so adjacent
+  names are strictly ascending for the unique-name strategy.
+- Spaced-digest assertion (test :178): `format!(" {}", rec.result_digest)`
+  is now bound to `spaced_digest` first. Production oracle unchanged:
+  `traces_result` is exact string equality,
+  `self.result_digest == result_digest` (migration_record.rs:295-297),
+  so a leading-space digest never traces.
+- Sorted-differences assertion (test :397): same binding shape
+  (`differences_sorted`). Production oracle unchanged:
+  `compare_normalized` sorts with
+  `differences.sort_by(|a, b| a.property.cmp(&b.property))`
+  (migration_record.rs:337), and property names are unique per record,
+  so adjacent differences are strictly ascending.
+- Partial move (test :137, `E0382`): `prop_assert_eq!(denied_view.title,
+  None)` moved the `Option<String>` out of `denied_view`, which is
+  borrowed again for JSON serialisation at :140. Replaced with
+  `prop_assert!(denied_view.title.is_none())` — same exact oracle,
+  no move. Production: denied readers get `title: None`
+  (`SourceReference::reader_view`, migration_record.rs:100-115, denied
+  arm :108-112; `ReaderSourceView.title: Option<String>` at :89 with
+  `skip_serializing_if = "Option::is_none"` at :88, which is also what
+  the following JSON-redaction assertions check).
+
+### audit_related_links_20270101_143239_proptest.rs (2 compile errors)
+
+- Variant assertions (test :282, :285):
+  `prop_assert!(matches!(res, LinkResolution::Resolved { .. }))` and
+  the `Dangling` twin are now bound to `is_resolved` /
+  `is_dangling_variant` locals first. Production oracle unchanged:
+  `LinkResolution::Resolved { target }` / `Dangling { target }`
+  (`pkgs/id/crates/id-store/src/related_links.rs:669-684`);
+  `resolve_link` returns `Resolved` iff `exists(&link.target)`, else
+  `Dangling` (related_links.rs:709-720), and the test predicate is
+  `PathRef`-only, matching the branch split. The adjacent
+  `is_dangling()` assertions (production related_links.rs:696-698)
+  are untouched.
+
+### Clippy hardening (both files, own path unobserved)
+
+- Added `#![allow(clippy::unwrap_used, clippy::expect_used,
+  clippy::panic, missing_docs)]` to both suites, matching the hardened
+  sibling-suite allow line in this crate; `missing_docs = "warn"` is
+  set in `pkgs/id/crates/id-store/Cargo.toml:92` (`[lints.rust]`),
+  `unwrap_used`/`expect_used`/`panic` are denied at :113-115, and the
+  verify clippy run uses `-D warnings`.
+
+Residual risk: neither suite has executed yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run
+gets past the id-core/id-grants baseline (#35382, untouched per lane
+scope); compile/runtime/clippy proof is the parent's verify dispatch.
