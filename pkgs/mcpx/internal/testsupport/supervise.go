@@ -60,7 +60,14 @@ func StopSupervisors(stateDir string) error {
 			// A socket missing from the scan was removed between the stat
 			// and the glob: the stat at the top of the loop settles it.
 			if outcome != nil && outcome.Action == "terminate-failed" {
-				return fmt.Errorf("terminate supervisor %s: %s", socket, outcome.Detail)
+				// A previous stop --all can still be reaping the child.
+				// A timed-out handshake is never proof of death. Wait for
+				// the supervisor to unlink its own socket within the original
+				// cleanup budget, without sending a second blocking request.
+				if !outcome.TimedOut || !waitForSupervisorUnlink(socket, deadline) {
+					return fmt.Errorf("terminate supervisor %s: %s", socket, outcome.Detail)
+				}
+				break
 			}
 			if time.Now().After(deadline) {
 				last := "not in scan"
@@ -73,6 +80,19 @@ func StopSupervisors(stateDir string) error {
 		}
 	}
 	return nil
+}
+
+func waitForSupervisorUnlink(socket string, deadline time.Time) bool {
+	for {
+		if _, err := os.Lstat(socket); err != nil {
+			return os.IsNotExist(err)
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return false
+		}
+		time.Sleep(min(remaining, 25*time.Millisecond))
+	}
 }
 
 func runSupervise(args []string) int {
