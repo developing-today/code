@@ -204,6 +204,70 @@ def update_freshness_record(
     }
 
 
+def update_reference_freshness_record(
+    prev: dict,
+    *,
+    family: str,
+    source: str,
+    backup_name: str,
+    verified_at: str,
+    payload_bytes: int,
+    payload_sha256: str,
+) -> dict:
+    """Record a new verified dated reference without claiming an upload.
+
+    The caller must already have verified the physical backup and new reference
+    with Drive. Only an identical, same-source, newer logical point qualifies.
+    Keep physical storage and upload time distinct from logical freshness.
+    """
+    physical = _parse_iso_utc(prev.get("last_uploaded_at"))
+    previous = _parse_iso_utc(
+        prev.get("last_verified_at", prev.get("last_uploaded_at"))
+    )
+    verified = _parse_iso_utc(verified_at)
+    stamp = _parse_iso_utc(_parse_backup_stamp_iso(backup_name))
+    if (
+        family != "turso"
+        or prev.get("family") != family
+        or prev.get("source") != source
+        or Path(backup_name).name != backup_name
+        or not backup_name.startswith(f"{family}-")
+        or backup_source_from_filename(family, backup_name) != source
+        or backup_name == prev.get("last_name")
+        or type(payload_bytes) is not int
+        or payload_bytes <= 0
+        or prev.get("last_payload_bytes") != payload_bytes
+        or not isinstance(payload_sha256, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", payload_sha256)
+        or prev.get("last_payload_sha256") != payload_sha256
+        or type(prev.get("last_compressed_bytes")) is not int
+        or prev["last_compressed_bytes"] <= 0
+        or physical is None
+        or previous is None
+        or verified is None
+        or stamp is None
+        or stamp != verified.replace(microsecond=0)
+        or previous < physical
+        or verified <= previous
+    ):
+        raise ColdStoreError(
+            "reference freshness requires an identical verified newer backup"
+        )
+    record = update_freshness_record(
+        prev,
+        family=family,
+        source=source,
+        backup_name=backup_name,
+        uploaded_at=verified_at,
+        compressed_bytes=prev["last_compressed_bytes"],
+        payload_bytes=payload_bytes,
+        payload_sha256=payload_sha256,
+    )
+    record["last_uploaded_at"] = prev["last_uploaded_at"]
+    record["last_verified_at"] = verified_at
+    return record
+
+
 def evaluate_backup_health(
     records: list[dict],
     *,
@@ -233,7 +297,9 @@ def evaluate_backup_health(
         payload_bytes = int(rec.get("last_payload_bytes", 0))
         prev_distinct = rec.get("prev_distinct_payload_bytes")
         unchanged_streak = int(rec.get("unchanged_streak", 1))
-        last_dt = _parse_iso_utc(rec.get("last_uploaded_at"))
+        last_dt = _parse_iso_utc(
+            rec.get("last_verified_at", rec.get("last_uploaded_at"))
+        )
         first_dt = _parse_iso_utc(rec.get("first_seen_at")) or last_dt
 
         age_hours = (
@@ -258,7 +324,7 @@ def evaluate_backup_health(
             or unchanged_days >= max_unchanged_days
         ):
             issues.append("frozen")
-        if age_hours is None or age_hours > max_age_hours:
+        if age_hours is None or age_hours < 0 or age_hours > max_age_hours:
             issues.append("overdue")
 
         entry = {
@@ -266,6 +332,9 @@ def evaluate_backup_health(
             "source": source,
             "last_name": rec.get("last_name", ""),
             "last_uploaded_at": rec.get("last_uploaded_at"),
+            "last_verified_at": rec.get(
+                "last_verified_at", rec.get("last_uploaded_at")
+            ),
             "last_payload_bytes": payload_bytes,
             "last_payload_sha256": rec.get("last_payload_sha256", ""),
             "prev_distinct_payload_bytes": prev_distinct,
