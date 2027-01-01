@@ -1,14 +1,14 @@
 # ID Docs-vs-Code Drift Audit — Concepts: Sync, Replication, and File Core
 
-- **Snapshot commit**: `c0f75384b58a642742537eae175b32c6f73a91a1` (prior snapshot `93629170ec`)
-- **Generated (UTC)**: `2027-01-01T03:37:00Z` (prior `2026-12-30T00:00:00Z`)
+- **Snapshot commit**: `eccb7daa80dc68363de089403b03a0a21823868b` (prior snapshot `c0f75384b5`)
+- **Generated (UTC)**: `2027-01-01T08:36:00Z` (prior `2027-01-01T03:37:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`c0f75384b5`, 2027-01-01 UTC):** Re-audited statically against `c0f75384b58a642742537eae175b32c6f73a91a1` (`compiled_by_producer: false`). All 11 checkable claims continue to **hold** (`11` holds | `0` drifted | `1` unverifiable):
+> **Status update (`eccb7daa80dc`, 2027-01-01 UTC):** Re-audited statically against `eccb7daa80dc68363de089403b03a0a21823868b` (`compiled_by_producer: false`). All 11 checkable claims continue to **hold** (`11` holds | `0` drifted | `1` unverifiable):
 >
 > - **`SYF-05` (`holds`)**: `pkgs/id/book/concepts/sync.md:37` accurately states that `crates/id-sync/src/fileops.rs` presents bulleted module-doc invariants (`# Semantics` and `# Name and archive contract`) with no numbered Rule 1–3 list.
-> - Holding constants verified at `c0f75384b5`: `META_ALPN = b"/iroh-meta/3"` at `pkgs/id/crates/id-sync/src/protocol.rs:770` (`SYF-01`), `MetaClient` at `pkgs/id/crates/id-cli/src/meta_client.rs:31` (`SYF-02`), `ENVELOPE_ALPN = b"/id-envelope/1"` at `pkgs/id/crates/id-sync/src/envelope_net.rs:35` (`SYF-03`), `id world replica --world` default `"lobby"` at `pkgs/id/crates/id-cli/src/cli/world.rs:1206` (`SYF-06`), `STORE_PATH = ".iroh-store"` at `pkgs/id/crates/id-store/src/store.rs:75` (`SYF-07`), `pub mod fileops` at `pkgs/id/src/lib.rs:306` (`SYF-09`), and `REGISTRY_FILE` / `REGISTRY_VERSION = 1` at `pkgs/id/crates/id-store/src/tags.rs:201,204` (`SYF-10`).
+> - Holding constants verified at `eccb7daa80dc`: `META_ALPN = b"/iroh-meta/3"` at `pkgs/id/crates/id-sync/src/protocol.rs:770` (`SYF-01`), `MetaClient` at `pkgs/id/crates/id-cli/src/meta_client.rs:31` (`SYF-02`), `ENVELOPE_ALPN = b"/id-envelope/1"` at `pkgs/id/crates/id-sync/src/envelope_net.rs:35` (`SYF-03`), `id world replica --world` default `"lobby"` at `pkgs/id/crates/id-cli/src/cli/world.rs:1206` (`SYF-06`), `STORE_PATH = ".iroh-store"` at `pkgs/id/crates/id-store/src/store.rs:75` (`SYF-07`), `pub mod fileops` at `pkgs/id/src/lib.rs:306` (`SYF-09`), and `REGISTRY_FILE` / `REGISTRY_VERSION = 1` at `pkgs/id/crates/id-store/src/tags.rs:201,204` (`SYF-10`).
 > - `SYF-12` holds with expanded archive-path rule: `archive_tag_timestamp` (`pkgs/id/crates/id-sync/src/fileops.rs:201`; `ReservedArchiveName` at `:84`) matches both `{stem}.archive.{digits}` and directory-form `.archive/{digits}/{rest}` (`archive_tag_timestamp_directory_form` at `fileops.rs:988`).
 > - Reconciled stale matrix line anchors and cleaned up nested-backtick code spans across `SYF-01`–`SYF-12`.
 
@@ -53,6 +53,6 @@ grep -nE 'ReservedArchiveName|archive_tag_timestamp' pkgs/id/crates/id-sync/src/
 
 ## Fleet Schedule & CI Cross-Reference
 
-- Canonical schedule registry: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Verification log L66–L297 and Surface 4 GitHub Actions schedules L732–L841 audited at `15a61b64e1b3`: 95/96 cron workflows matched across 190 workflows; `.github/workflows/id-mark-assets.yml` pending registry addition).
+- Canonical schedule registry: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 GitHub Actions schedules re-audited at `eccb7daa80dc`: `97/98` scheduled workflows matched across `193` workflows; [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) `17 7 * * *` remains pending registry addition while the registry is locked).
 - Scheduled `id` and drift verification workflows: [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, cron `17 7 * * *` UTC, `workflow_dispatch`), [`id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`, cron `41 8 * * *` UTC, `workflow_dispatch`), and [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *` UTC, `workflow_dispatch`).
 - Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../patch-series-exchange.md).
