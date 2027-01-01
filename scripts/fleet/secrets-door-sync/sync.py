@@ -21,7 +21,6 @@ import os
 import re
 import subprocess
 import sys
-import urllib.request
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 MAX_VALUE_BYTES = 65_536
@@ -59,20 +58,39 @@ def select_syncable(raw_entries: list) -> tuple[list[dict], list[str]]:
 
 
 def door_request(door_url: str, token: str, method: str, path: str, body=None):
-    data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(
-        door_url.rstrip("/") + path,
-        data=data,
-        method=method,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-            "User-Agent": "fleet-secrets-door-sync/1.0",
-        },
+    """One door call via curl. urllib truncates large JSON answers
+    on the seat egress path (IncompleteRead, proven 2027-01-01);
+    curl reads them whole. The token rides a stdin config, never
+    argv, so it stays out of process listings."""
+    cfg = (
+        f'header = "Authorization: Bearer {token}"\n'
+        'header = "Content-Type: application/json"\n'
+        'header = "User-Agent: fleet-secrets-door-sync/1.0"\n'
     )
-    with urllib.request.urlopen(req, timeout=120) as resp:
-        return json.loads(resp.read().decode())
+    url = door_url.rstrip("/") + path
+    cmd = ["curl", "-fsS", "-K", "-", "-X", method, url]
+    if body is not None:
+        cmd += ["--data-binary", "@-"]
+        # curl reads config and body from the same stdin only when
+        # the config comes first via -K - and body via @- is not
+        # supported together; pass body through a temp file instead.
+        import tempfile
 
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+            fh.write(json.dumps(body))
+            body_path = fh.name
+        try:
+            cmd = ["curl", "-fsS", "-K", "-", "-X", method, "--data-binary", f"@{body_path}", url]
+            proc = subprocess.run(
+                cmd, input=cfg, capture_output=True, text=True, timeout=180
+            )
+        finally:
+            os.unlink(body_path)
+    else:
+        proc = subprocess.run(cmd, input=cfg, capture_output=True, text=True, timeout=180)
+    if proc.returncode != 0:
+        raise SystemExit(f"door {method} {path} failed: curl exit {proc.returncode}")
+    return json.loads(proc.stdout)
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
