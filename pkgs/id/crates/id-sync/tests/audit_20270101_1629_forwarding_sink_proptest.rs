@@ -13,15 +13,23 @@ fn metrics_strategy() -> impl Strategy<Value = ForwardingMetrics> {
         any::<u64>(),
         any::<u64>(),
     )
-        .prop_map(|(local_delivered, boundary_refused, fanout_spawned, fanout_delivered, fanout_failed)| {
-            ForwardingMetrics {
+        .prop_map(
+            |(
                 local_delivered,
                 boundary_refused,
                 fanout_spawned,
                 fanout_delivered,
                 fanout_failed,
-            }
-        })
+            )| {
+                ForwardingMetrics {
+                    local_delivered,
+                    boundary_refused,
+                    fanout_spawned,
+                    fanout_delivered,
+                    fanout_failed,
+                }
+            },
+        )
 }
 
 proptest! {
