@@ -565,35 +565,38 @@ async fn account_session_unlinks_only_its_own_door_and_keeps_one_active() {
         .link("google", LINK_SUB, "drew", "test")
         .expect("seed linked Google identity");
 
-    let response = h
-        .client
-        .post(format!("{}/account/doors/google/unlink", h.issuer))
-        .header(header::COOKIE, &cookie)
-        .form(&[("subject", LINK_SUB)])
-        .send()
-        .await
-        .expect("unlink linked Google identity");
-    assert_eq!(response.status(), StatusCode::OK);
-    let body: serde_json::Value = response.json().await.expect("unlink response");
-    assert_eq!(body["status"], "unlinked");
-    assert_eq!(
-        h.identities.status("google", LINK_SUB).unwrap().as_deref(),
-        Some("unlinked")
-    );
-    assert!(
-        h.identities
-            .status("devtoday-local", "drew")
-            .unwrap()
-            .is_some()
-    );
-    assert!(audit_has(
-        &h,
-        "account/unlink",
-        "allowed",
-        "identity_unlinked",
-        &format!("google:{LINK_SUB}")
-    ));
+    // Oracle: the harness seeds a local identity and GOOGLE_SUB. The
+    // additional LINK_SUB makes three active identities, so removing
+    // just that link does not exercise the last-door guard.
+    for subject in [LINK_SUB, GOOGLE_SUB] {
+        let response = h
+            .client
+            .post(format!("{}/account/doors/google/unlink", h.issuer))
+            .header(header::COOKIE, &cookie)
+            .form(&[("subject", subject)])
+            .send()
+            .await
+            .expect("unlink linked Google identity");
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: serde_json::Value = response.json().await.expect("unlink response");
+        assert_eq!(body["status"], "unlinked");
+        assert_eq!(
+            h.identities.status("google", subject).unwrap().as_deref(),
+            Some("unlinked")
+        );
+        assert!(audit_has(
+            &h,
+            "account/unlink",
+            "allowed",
+            "identity_unlinked",
+            &format!("google:{subject}")
+        ));
+    }
 
+    let active = h.identities.active_for_account("drew").unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].provider, "devtoday-local");
+    assert_eq!(active[0].subject, "drew");
     let last = h
         .client
         .post(format!("{}/account/doors/devtoday-local/unlink", h.issuer))
@@ -603,6 +606,13 @@ async fn account_session_unlinks_only_its_own_door_and_keeps_one_active() {
         .await
         .expect("attempt to unlink final sign-in door");
     assert_eq!(last.status(), StatusCode::CONFLICT);
+    assert!(audit_has(
+        &h,
+        "account/unlink",
+        "denied",
+        "last_active_identity",
+        "devtoday-local:drew"
+    ));
     assert_eq!(
         h.identities
             .status("devtoday-local", "drew")
