@@ -1018,6 +1018,80 @@ and own-path clippy remains unobserved until a verify run gets past the
 id-grants baseline; compile/runtime/clippy proof is the parent's verify
 dispatch.
 
+## Round 38 fix-forward lane B — set fix12b38-id-sync-3 (PR #36127)
+
+Verify-1 run 53076364083: all three stems `TEST_RC=101` (compile, no test
+ran); `CLIPPY_RC_id-sync=101` stopped in dependency `id-grants` (lib) on the
+pre-existing baseline (#35382: redundant `test-support` feature name,
+`missing_const_for_fn` persist.rs:57,63, `nonminimal_bool` lib.rs:540,623)
+before clippy reached any of the three id-sync test files, so own-path
+clippy was audited by hand against the crate lint set (pedantic+nursery
+warn, `-D warnings`, `pkgs/id/crates/id-sync/Cargo.toml` `[lints.clippy]`;
+`too_many_arguments` is crate-allowed there, so the 8-/11-argument test
+helpers need no attribute). Test-side fixes only; no production code, no
+public API change, no assertion weakened or dropped, no local cargo run.
+
+- **r222 b04 signature suites**
+  (`gemini_r222_b04_signature_suites_proptest.rs`): 4× E0382 use of moved
+  value (`retired` :160, `wrong_key` :167, `res_unknown` :196,
+  `res_bad_len` :217). `SuiteError` derives only `Debug, Clone, PartialEq,
+  Eq` — not `Copy`
+  (`pkgs/id/crates/id-sync/src/federation/slices/b04_signature_suites.rs:239-240`)
+  — so the moving `prop_assert_eq!(res, Err(...))` invalidated the following
+  `if let Err(err) = res` label/policy assertions (`label(&self)` :266,
+  `is_policy_rejection(&self)` :283-288). Fixed by comparing references
+  (`prop_assert_eq!(&res, &Err(...))`) and matching `&res`, the established
+  sibling form; exact error oracles unchanged. Oracles re-checked against
+  production: suite resolution precedes signature work — unknown suite →
+  `UnknownSuite` (b04_signature_suites.rs:138-139), known but unlisted →
+  `DisallowedSuite` (:140-142), bad signature length → `BadSignatureLength`
+  after typed-field extraction (:163-165), wrong key → `InvalidSignature`
+  via `verify_strict` (:175-177); only Unknown/Disallowed/Unimplemented are
+  policy rejections (:283-288), so InvalidSignature/BadSignatureLength
+  correctly assert `!is_policy_rejection()`.
+- **r223 registry signals** (`gemini_r223_registry_signals_proptest.rs`):
+  1× "there is no argument named `signals`" (:147) — `prop_assert!`
+  stringifies its condition into a format string, so the captured
+  `format!("{signals:?}")` inside it cannot capture through the macro.
+  Hoisted the rendering into `signals_debug` and asserted that; same exact
+  oracle (`WorldSignals` derives `Debug`,
+  `pkgs/id/crates/id-sync/src/registry_signals.rs:187-188`). Latent masked
+  error in the same function: `prop_assert_eq!(signals.clone(), signals)`
+  moved `signals` before the `curators` assertions that follow; now binds
+  `cloned_signals` and compares references, leaving `signals` live.
+  Clippy hardening: `i as u64` cast replaced by zipping `0_u64..` for
+  `list_seq`, and the three >100-column lines rewrapped. Oracles re-checked:
+  `relisted()` is delisted-then-listed in event order
+  (registry_signals.rs:122-133), `current()` is the last event's state
+  (:136-138), `span_seconds()` is max−min `issued_at` or 0 (:170-178),
+  `latest()` is `links.last()` (:181-183), and empty
+  `SignalLists::verified(&[])` succeeds with no curators (:222-255,
+  :257-280).
+- **r224 wire frame** (`gemini_r224_wire_frame_proptest.rs`): 4× E0382
+  (`err` borrow-of-moved :96; `reserved_err` :122, `trail_res` :146,
+  `decoded` :179 use of moved value). `FrameError` derives only
+  `Debug, Clone, PartialEq, Eq` (+ `Error`) — not `Copy`
+  (`pkgs/id/crates/id-sync/src/wire_frame.rs:110-111`) — so each moving
+  `prop_assert_eq!` invalidated the following `err.code()` borrow
+  (`code(&self)`, wire_frame.rs:145-155). Fixed by comparing references
+  (`&err` / `&res` vs `&FrameError::...` / `&Err(...)`) and matching `&res`;
+  exact oracles unchanged. One >100-column line rewrapped. Oracles
+  re-checked: kind table is exactly 0..=6 (`from_wire`/`wire`,
+  wire_frame.rs:62-89), reserved extension type 0 → `ReservedExtension` on
+  encode (:196-203), trailing bytes → `Trailing(rest.len())` before the
+  major check (:223-237), unsupported major → `UnsupportedMajor` (:234-236),
+  duplicate extension → `Malformed` (:257-273), and the code map
+  Oversized/OversizedCarrier→OversizedFrame, UnsupportedMajor→
+  UnsupportedVersion, UnknownKind→UnknownType, Trailing/ReservedExtension→
+  TruncatedFrame (:145-155).
+
+Residual risk: none of the three suites has executed yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run gets
+past the id-grants baseline; the hand audit covered the known patterns
+(move-then-borrow, format captures, casts, redundant clones — all remaining
+clones feed later assertions — constant assertions, line length; no
+`unwrap`/`expect`/`panic`). Compile/runtime/clippy proof is the parent's
+verify dispatch.
 ## Round 38 fix-forward lane B — set fix12b38-id-worlds-1 (PR #36129)
 
 Verify-1 run 53076363316: both applied stems `TEST_RC=101` (compile errors,

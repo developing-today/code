@@ -49,7 +49,7 @@ import {
   readRunConsent,
 } from "./replay-viewer.mjs";
 import { renderSurface } from "./renderer.mjs";
-import { buildDiagnosticSnapshot, renderDiagnosticsDom } from "../platforms/diagnostics-panel.mjs";
+import { buildDiagnosticSnapshot, createPlayerMeasurements, observeHostedTiming, playerProfile, renderDiagnosticsDom } from "../platforms/diagnostics-panel.mjs";
 import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
 import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
@@ -1106,8 +1106,12 @@ async function finishAndArchiveRun(reason = "finished", { keepalive = false } = 
   await flushRunToServer({ keepalive });
 }
 
+const playerMeter = createPlayerMeasurements();
+const latestPlayerTiming = observeHostedTiming();
+
 function instrumentApp(rawApp) {
   if (!rawApp || rawApp.__idRunInstrumented) return rawApp;
+  playerMeter.instrument(rawApp);
   const origUpdate = rawApp.update.bind(rawApp);
   const origUpdateBytes = rawApp.updateBytes.bind(rawApp);
   const origSendHostEvent = rawApp.sendHostEvent.bind(rawApp);
@@ -2112,8 +2116,14 @@ function fail(error) {
 function update(fn,timer=false,steering=false,kind="input",interval=0) {
   if (replayActive || restoring || document.body.dataset.state !== "ready") return;
   try {
-    fn();
-    paint(false,steering);
+    const owner = playerMeter.begin(kind);
+    try {
+      fn();
+      paint(false,steering);
+      if (owner) recordPlayerFrame();
+    } finally {
+      if (owner) playerMeter.cancel();
+    }
     trail?.frame(kind,interval);
     if (playerAudio) {
       try {
@@ -2671,7 +2681,39 @@ function socialControls() {
   }
 }
 let toolForm;
+function recordPlayerFrame() {
+  const frame = playerMeter.finish(app?.ex?.memory, intervals);
+  if (!frame) return;
+  const mount = $("vm-diagnostics-mount");
+  if (!mount) return;
+  const state = id === "chip8" ? app.records() : null;
+  const snap = buildDiagnosticSnapshot({
+    ...frame,
+    buildId: "id-explorer-player",
+    runtimeId: id === "chip8" ? "chip8-roc" : "roc-web-wasm",
+    runtimeVersion: String(meta?.version || "v1"),
+    systemId: id,
+    profileId: playerProfile(id, state),
+    remotePhases: latestPlayerTiming(),
+    guestHash: currentBuildSha256 === "unpinned" ? null : currentBuildSha256,
+    supportMode: "supported",
+  });
+  mount.replaceChildren(renderDiagnosticsDom(snap, document));
+}
+
 function paint(preserve = false, steering = false) {
+  if (replayActive) return surface.dataset.kind || "text";
+  const owner = playerMeter.begin("paint");
+  try {
+    const kind = drawPlayer(preserve, steering);
+    if (owner) recordPlayerFrame();
+    return kind;
+  } finally {
+    if (owner) playerMeter.cancel();
+  }
+}
+
+function drawPlayer(preserve, steering) {
   if (replayActive) return surface.dataset.kind || "text";
   trail?.sourceChanged(app);
   settle();
@@ -2917,26 +2959,6 @@ function paint(preserve = false, steering = false) {
       $("hint").textContent = (state.error || `Cycle ${cycles} · PC ${pc}`) + " · " + (pad?.hint || "");
     } else if (pad?.hint) {
       $("hint").textContent = pad.hint;
-    }
-    const diagMount = $("vm-diagnostics-mount");
-    if (diagMount) {
-      const snap = buildDiagnosticSnapshot({
-        buildId: "id-explorer-player",
-        runtimeId: "chip8-roc",
-        runtimeVersion: String(meta?.version || "v1"),
-        systemId: "chip8",
-        profileId: typeof state?.profile === "string" && state.profile ? state.profile : "chip8",
-        budgetClass: "60hz",
-        targetFrameMs: 16.7,
-        memBytes: 4096,
-        memLimitBytes: 65536,
-        fuelUsed: typeof state?.cycles === "number" && Number.isFinite(state.cycles) ? state.cycles : null,
-        fuelLimit: 1000,
-        audioUnderruns: 0,
-        supportMode: "supported",
-        remotePhases: { state: "unknown" },
-      });
-      diagMount.replaceChildren(renderDiagnosticsDom(snap, document));
     }
   }
   if (kind === "screen" || kind === "text") {
@@ -4436,22 +4458,6 @@ async function start() {
         }
       } catch {}
     })();
-  }
-  const diagMount = $("vm-diagnostics-mount");
-  if (diagMount && !diagMount.firstElementChild) {
-    const initSnap = buildDiagnosticSnapshot({
-      buildId: "id-explorer-player",
-      runtimeId: id === "chip8" ? "chip8-roc" : "roc-web-wasm",
-      runtimeVersion: String(meta?.version || "v1"),
-      systemId: id || null,
-      profileId: id === "chip8" ? "chip8" : "default",
-      budgetClass: "60hz",
-      targetFrameMs: 16.7,
-      audioUnderruns: 0,
-      supportMode: "supported",
-      remotePhases: { state: "unknown" },
-    });
-    diagMount.replaceChildren(renderDiagnosticsDom(initSnap, document));
   }
   const safeExternalUrl = (value) => {
     if (typeof value !== "string") return null;

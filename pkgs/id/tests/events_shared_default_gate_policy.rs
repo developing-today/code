@@ -1,5 +1,17 @@
 //! GatePolicy::default() wildcard domain admission oracle for EventsAdmission::admit_shared
 //! (P-ING-04, issue #10192).
+//!
+//! # ABI.md Drift Audit (`2027-01-01T03:05:58Z`)
+//!
+//! Audited against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` at base `d253fc733bdbdffe16d1cace597e547f7709caf3`.
+//!
+//! - **Surface**: Pure Rust `id` integration test oracle for `EventsAdmission::admit_shared`
+//!   under `GatePolicy::default()`; defines no `extern "C"`, `#[no_mangle]`, `roc_fx_*`, or
+//!   `roc_alloc` FFI symbols.
+//! - **Drift Status**: Zero ABI drift detected; no Roc host/guest calling-convention boundary is
+//!   crossed by this test module.
 
 #![allow(
     clippy::unwrap_used,

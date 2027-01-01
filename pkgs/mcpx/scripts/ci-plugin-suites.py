@@ -2,6 +2,7 @@
 
 Run from pkgs/mcpx. The Go probes fail on Bun skips. Verify their actual
 pass events as well as the file partition before accepting a basic run.
+Parse one exact mode before reading files or invoking Bun (#3352).
 """
 
 import argparse
@@ -53,14 +54,26 @@ def check_probes(commands, results):
         print(f"{target}: passed in {name}")
 
 
+def event_file(value):
+    if not value.strip() or value.startswith("-"):
+        raise argparse.ArgumentTypeError(f"expected an event path, got {value!r}")
+    return Path(value)
+
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    modes = parser.add_mutually_exclusive_group(required=True)
-    modes.add_argument("--run-standalone", action="store_true")
-    modes.add_argument("--check-e2e", type=Path)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--run-standalone", action="count", default=0)
+    modes.add_argument("--check-e2e", type=event_file, action="append", default=[])
     args = parser.parse_args()
+    if not args.run_standalone and not args.check_e2e:
+        parser.error("choose --run-standalone or --check-e2e")
+    if args.run_standalone > 1:
+        parser.error("duplicate --run-standalone")
+    if len(args.check_e2e) > 1:
+        parser.error("duplicate --check-e2e")
     commands, standalone = partition()
     if args.run_standalone:
         subprocess.run(["bun", "test", *("./" + f for f in standalone)], check=True)
     else:
-        check_probes(commands, args.check_e2e)
+        check_probes(commands, args.check_e2e[0])

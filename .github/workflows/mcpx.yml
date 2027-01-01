@@ -6,7 +6,7 @@
 # it as the shape changes, #1985/#1998) remains the basic-test budget.
 # The PR stress leg has its own reviewed 3900s (65m) allowance, aligned
 # to its 65m Go timeout; its job limit is 75m. Manual workflow_dispatch
-# runs use the supplied budget for every completed leg. When a run goes
+# runs apply the supplied budget only to completed basic legs. When a run goes
 # over budget, read it here:
 #   1. Read the budget table in the run's job summary first.
 #   2. Queue branch (run-created -> job start large): runners are
@@ -268,6 +268,16 @@ jobs:
         with:
           node-version: 24
 
+      - name: Cache the pinned Roc archive
+        if: matrix.suite == 'unit'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/mcpx-roc-cache
+          key: mcpx-roc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pkgs/mcpx/scripts/ci-roc.py') }}
+      - name: Install and verify the Roc compiler
+        if: matrix.suite == 'unit'
+        run: python3 pkgs/mcpx/scripts/ci-roc.py
+
       - name: Unit and end-to-end tests
         working-directory: pkgs/mcpx
         env:
@@ -286,6 +296,7 @@ jobs:
           # including new ones, and verify the partition before invoking Go.
           e2e=$(go list ./internal/e2e)
           if [[ "$SUITE" == unit ]]; then
+            python3 scripts/test_ci_operator_args.py || rc=1
             python3 scripts/test_gotest_report.py || rc=1
             python3 scripts/test_conformance_record.py || rc=1
             go list ./... >"$RUNNER_TEMP/packages"
@@ -303,7 +314,7 @@ jobs:
           # package failure (e.g. internal/hooks in #2573) names its test
           # in the log instead of only in the JSON artifact.
           python3 - "$results" <<'EOF'
-          import json, sys
+          import json, os, sys
 
           # Passes over the file, never a retained event list: the stream is as
           # long as the suite is chatty, and the log needs package-level output
@@ -335,6 +346,23 @@ jobs:
           for e in events():
               if e.get("Action") == "output" and (e.get("Package", ""), e.get("Test", "")) in failed:
                   print(e.get("Output", ""), end="")
+          if os.environ["SUITE"] == "unit":
+              # The Go probes skip without a compiler in developer shells.
+              # CI must see each real pass, even after a test rename.
+              required = {
+                  ("codegen", "TestRocModulePassesCompiler"),
+                  ("runner", "TestRocFileRunCallsMockDaemon"),
+                  ("runner", "TestRocWireSerializationProperties"),
+              }
+              prefix = "github.com/developing-today/code/pkgs/mcpx/internal/"
+              for e in events():
+                  if e.get("Action") == "pass":
+                      probe = (e["Package"].removeprefix(prefix), e.get("Test"))
+                      if probe in required:
+                          required.remove(probe)
+                          print(f"Roc probe passed: {probe[1]}")
+              if required:
+                  raise SystemExit(f"Missing successful Roc probes: {sorted(required)}")
           EOF
           if [[ "$SUITE" == e2e ]]; then
             python3 scripts/ci-plugin-suites.py --check-e2e "$results" || rc=1
@@ -456,6 +484,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The contract also checks active push filters, queueing and dispatch
+      # budgets. The reserved stress-pr job has no trigger under main-only CI.
+      - name: Verify MCPX workflow and stress budget contracts (#23352)
+        run: bash .github/scripts/mcpx-stress-budget-contract.test.sh
 
       # Approach C (#1996): the linters are the dev shell's, so their
       # versions are pinned by flake.lock and this workflow passes no
@@ -621,9 +654,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Verify the PR stress time budget contract (#23352)
-        run: bash .github/scripts/mcpx-stress-budget-contract.test.sh
-
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: pkgs/mcpx/go.mod
@@ -646,6 +676,14 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+
+      - name: Cache the pinned Roc archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/mcpx-roc-cache
+          key: mcpx-roc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pkgs/mcpx/scripts/ci-roc.py') }}
+      - name: Install and verify the Roc compiler
+        run: python3 pkgs/mcpx/scripts/ci-roc.py
 
       - name: Stress the packages this PR changed
         working-directory: pkgs/mcpx
@@ -737,6 +775,14 @@ jobs:
         with:
           node-version: 24
 
+      - name: Cache the pinned Roc archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/mcpx-roc-cache
+          key: mcpx-roc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pkgs/mcpx/scripts/ci-roc.py') }}
+      - name: Install and verify the Roc compiler
+        run: python3 pkgs/mcpx/scripts/ci-roc.py
+
       - name: Full suite under race/shuffle/repeat
         working-directory: pkgs/mcpx
         env:
@@ -826,13 +872,9 @@ jobs:
           event = os.environ.get("EVENT")
           is_main = event == "push" and os.environ.get("REF") == "refs/heads/main"
 
-          # Legs the budget owns: the push test leg and the PR
-          # stress leg (#1995, #1973 shape). The nightly
-          # stress-nightly legs are out of scope on schedule runs:
-          # gating a 75-minute race/shuffle/repeat suite on a
-          # PR-test budget would corrupt the flake signal. A manual
-          # workflow_dispatch evaluates every completed leg, so the
-          # tiny-budget demo gates whatever the dispatch ran.
+          # Apply one scope to manual, scheduled and push runs. A manual
+          # override changes the limit, never the set of eligible legs.
+          # Keep the PR stress leg here for the PR-only job.
           OWNED_LEGS = {
               "basic: test",
               "basic: unit tests",
@@ -903,8 +945,7 @@ jobs:
 
           # The PR e2e leg's reviewed timeout budget is 65m, matching the
           # Go timeout. Keep the basic test's 1600s budget unchanged. A
-          # manual dispatch's explicit budget remains an override for all
-          # completed legs so tiny-budget contract demos retain their meaning.
+          # manual override changes the basic budget for tiny-budget demos.
           stress_pr_budget = 65 * 60
           if (longest_name == "stress: PR changed tests (race/shuffle/repeat)"
                   and event != "workflow_dispatch"):

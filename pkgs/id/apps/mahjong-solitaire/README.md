@@ -81,24 +81,22 @@ have paid, capped resets/reseeds and history, canonical history entries
 only), re-deals and replays `history`, and checks `left`, `selected`,
 `shuffles`, `won`, and `lost` against the replayed state; otherwise it
 falls back to `init(0)`. Legacy snapshots without the campaign fields
-restore as level 1 with nothing banked. The notice is re-derived by the
-replay, so a rejection notice is not persisted.
+restore as level 1 with nothing banked. `snapshot` (`game/Game.roc:973-974`) wraps `snapshot_body(model)` with `HistorySave.with_note(..., "notice", model.notice)` so the current notice (including rejection notices) is persisted, and `restore` (`L976-977`) preserves it via `HistorySave.keep_note(...)`.
 
-`records` emits JSON containing `app_id` (`"mahjong-solitaire"`), `seed`,
-`tiles` (each remaining tile as `{ id, x, y, z, face, free }`, with `face`
-set to `"??"` while covered), `left`, `selected` (`0` when none), `has_pair`,
-`shuffles`, `can_undo`, `score`, `level`, `banked`, `grade`, `hints`,
-`hints_left`, `shuffles_left`, `undos`, `resets`, `reseeds`, `notice`,
-`moves`, `won`, `lost`, and `app_result` (`app_id`,
-`result_kind: "completion"`, `players: ["player"]`, `outcome: "won" | "lost"
-| "in_progress"`, `summary`).
+`records : Model -> Str` ([`game/Game.roc`](game/Game.roc) `L860-909`) emits 23 top-level JSON keys:
+
+| Group | Exact JSON Keys & Types (`game/Game.roc:860-909`) |
+| --- | --- |
+| Deal & layout state | `app_id` (`"mahjong-solitaire"`), `seed` (number), `tiles` (`{ id, x, y, z, face, free }[]`, with `face: "??"` while covered), `left` (number), `selected` (number, `0` when none), `has_pair` (boolean), `can_undo` (boolean) |
+| Campaign & counters | `shuffles` (number), `score` (number), `level` (number), `banked` (number), `grade` (string), `hints` (number), `hints_left` (number), `shuffles_left` (number), `undos` (number), `resets` (number), `reseeds` (number), `notice` (string), `moves` (number), `won` (boolean), `lost` (boolean) |
+| `app_result` object | `app_id` (`"mahjong-solitaire"`), `result_kind` (`"completion"`), `players` (`["player"]`), `outcome` (`"won" | "lost" | "in_progress"`), `summary` (`"<left> tiles left after <moves> moves, <shuffles> shuffles"`) |
 
 ## Manifest and capabilities
 
 In `app.toml`, `mahjong-solitaire` declares `name = "Mahjong Solitaire"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/mahjong-solitaire"`),
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface =
 "text"`, `line_mode = true`, `wasm_bundle = "web/mahjong-solitaire-web.wasm"`,
-`purity = "pure"`, and `permissions = []`. `game/Game.roc:856` implements `wants = |_model| "{}"`.
+`purity = "pure"`, and `permissions = []`. `game/Game.roc:855-856` implements `wants = |_model| "{}"`.
 
 ## Build and test
 
