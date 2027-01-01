@@ -70,8 +70,21 @@ def door_request(door_url: str, token: str, method: str, path: str, body=None):
             "User-Agent": "fleet-secrets-door-sync/1.0",
         },
     )
-    with urllib.request.urlopen(req, timeout=120) as resp:
-        return json.loads(resp.read().decode())
+    # One retry on a truncated read: the seat egress path is known
+    # to cut large JSON answers (IncompleteRead); the sync itself is
+    # idempotent, so re-asking is safe.
+    import http.client
+
+    for attempt in (1, 2):
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                return json.loads(resp.read().decode())
+        except http.client.IncompleteRead:
+            if attempt == 2:
+                raise
+            req = urllib.request.Request(
+                req.full_url, data=req.data, method=req.method, headers=dict(req.header_items())
+            )
 
 
 def main() -> int:
