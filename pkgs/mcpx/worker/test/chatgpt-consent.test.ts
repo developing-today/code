@@ -7,7 +7,7 @@
 // origin; re-approve re-issues a fresh code redirect.
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import worker, { type Env } from "../src/index";
-import { base64urlEncode } from "../src/oauth";
+import { base64urlEncode, consentHeadersFor, CONSENT_SECURITY_HEADERS } from "../src/oauth";
 import { MemoryKV } from "./memory-kv";
 
 const TEAM_DOMAIN = "team.example.com";
@@ -66,11 +66,7 @@ async function accessJwt(): Promise<string> {
   };
   const encode = (obj: unknown) => base64urlEncode(new TextEncoder().encode(JSON.stringify(obj)));
   const signingInput = `${encode(header)}.${encode(payload)}`;
-  const signature = await crypto.subtle.sign(
-    "RSASSA-PKCS1-v1_5",
-    privateKey,
-    new TextEncoder().encode(signingInput),
-  );
+  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", privateKey, new TextEncoder().encode(signingInput));
   return `${signingInput}.${base64urlEncode(new Uint8Array(signature))}`;
 }
 
@@ -111,10 +107,7 @@ async function chatgptConsentPage(env: Env) {
   url.searchParams.set("code_challenge_method", "S256");
   url.searchParams.set("state", "chatgpt-state-1");
   url.searchParams.set("resource", "https://mcp.developing.today/mcp");
-  const page = await worker.fetch(
-    new Request(url.toString(), { headers: { "cf-access-jwt-assertion": jwt } }),
-    env,
-  );
+  const page = await worker.fetch(new Request(url.toString(), { headers: { "cf-access-jwt-assertion": jwt } }), env);
   expect(page.status).toBe(200);
   const html = await page.text();
   const nonce = /name="nonce" value="([^"]+)"/.exec(html)?.[1];
@@ -134,6 +127,35 @@ function approve(env: Env, jwt: string, nonce: string) {
 }
 
 describe("ChatGPT consent return", () => {
+  it("keeps the self-only policy outside the registration contract", () => {
+    for (const uri of [
+      "",
+      "not a URL",
+      "file:///return",
+      "custom:/return",
+      "http://example.org/cb",
+      "ftp://example.org/cb",
+    ]) {
+      const headers = consentHeadersFor(uri);
+      expect(headers).toEqual(CONSENT_SECURITY_HEADERS);
+      expect(headers["content-security-policy"]).toMatch(/form-action 'self'$/);
+    }
+  });
+
+  it("includes just the registered origin for browser and desktop returns", () => {
+    for (const origin of [
+      "https://example.org:8443",
+      "http://127.0.0.1:8080",
+      "http://[::1]:8000",
+      "http://localhost:5000",
+    ]) {
+      const headers = consentHeadersFor(origin + "/callback?value=1");
+      expect(headers["content-security-policy"]).toBe(
+        CONSENT_SECURITY_HEADERS["content-security-policy"] + " " + origin,
+      );
+    }
+  });
+
   it("consent CSP form-action allows the ChatGPT redirect origin", async () => {
     const { env } = makeTestEnv();
     stubFetch();
