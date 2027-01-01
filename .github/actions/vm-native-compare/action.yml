@@ -18,7 +18,7 @@ runs:
           *) echo "::error::unexpected runner architecture"; exit 1 ;;
         esac
         rustup run stable rustc --version
-        command -v ld.lld
+        RUSTUP_TOOLCHAIN=stable bash .github/scripts/id-native-linker.sh
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       with:
         workspaces: pkgs/id/benchmarks/vm/native-compare -> target
@@ -28,7 +28,6 @@ runs:
       env:
         ARCH: ${{ inputs.arch }}
         RUSTUP_TOOLCHAIN: stable
-        RUSTFLAGS: -C link-arg=-fuse-ld=lld
       run: |
         set -euo pipefail
         vm=pkgs/id/benchmarks/vm
