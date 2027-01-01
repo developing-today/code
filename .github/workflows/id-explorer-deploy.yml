@@ -139,10 +139,12 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: pkgs/id-explorer/package.json
 
       - name: Install the Worker dependencies
         working-directory: pkgs/id-explorer
-        run: npm install --no-audit --no-fund
+        run: npm install --prefer-offline --no-audit --no-fund
 
       - name: Check source before compiling the catalog
         working-directory: pkgs/id-explorer
@@ -164,8 +166,11 @@ jobs:
           bash ../id/examples/roc-web-wasm/test-build-deadline.sh
           python3 test/browser_shards_test.py
 
+  # Manual branch runs exercise candidate, browser modules and apps only.
+  # Keep both release paths disabled until the revision is on main.
   image:
     needs: candidate
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     name: "image: build and push the id-explorer container image"
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -371,10 +376,12 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: pkgs/id-explorer/package.json
 
       - name: Install the Worker dependencies
         working-directory: pkgs/id-explorer
-        run: npm install --no-audit --no-fund
+        run: npm install --prefer-offline --no-audit --no-fund
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
 
@@ -388,7 +395,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 catalog.py --write
-          npm install --no-save --no-audit --no-fund playwright-core@1.63.0
+          # Use the exact Playwright version installed from package.json above.
+          node -e 'require("node:assert/strict").equal(require("playwright-core/package.json").version, require("./package.json").devDependencies["playwright-core"])'
           # Single nix-shell evaluation for starter build, Chromium browser checks,
           # and Seed Germination Planner fixture (replaces 7 serial nix-shell calls).
           nix-shell starter-tools.nix --arg browser true --run '
@@ -441,6 +449,7 @@ jobs:
           retention-days: 1
 
   publish:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     name: "publish: release and verify the public Launchpad"
     needs: apps
     # Push, tag and manual builds can finish in either order. Protect only the public write and
@@ -461,10 +470,12 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: pkgs/id-explorer/package.json
 
       - name: Install the Worker dependencies
         working-directory: pkgs/id-explorer
-        run: npm install --no-audit --no-fund
+        run: npm install --prefer-offline --no-audit --no-fund
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -826,10 +837,12 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: pkgs/id-explorer/package.json
 
       - name: Install the Worker dependencies
         working-directory: pkgs/id-explorer
-        run: npm install --no-audit --no-fund
+        run: npm install --prefer-offline --no-audit --no-fund
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
