@@ -1,4 +1,5 @@
 import test from "node:test";
+import { deflateSync } from "node:zlib";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -193,7 +194,7 @@ test("PICO-8 negative fixtures and .p8.png anti-bomb checks fail closed (oracle:
   assert.equal(adapter.validate(multicartBytes).code, "unsupported_multicart");
   assert.equal(adapter.validate(badHeaderBytes).code, "invalid_header");
   assert.equal(adapter.validate(fakeBombPngBytes).code, "decompression_bomb");
-  assert.equal(adapter.validate(validContainerPngBytes).code, "unsupported_p8_png");
+  assert.equal(adapter.validate(validContainerPngBytes).code, "invalid_png");
   assert.equal(adapter.validate(badPngBytes).code, "invalid_png");
 
   const badGfx = encodeP8("cls(0)", "__gfx__\nzzzz\n");
@@ -326,7 +327,9 @@ function makeTestPng(width, height, idatPayload, { corruptCrc = false } = {}) {
   iv.setUint32(4, height, false);
   ihdr[8] = 8; ihdr[9] = 6;
   const parts = [sig, chunk("IHDR", ihdr, corruptCrc)];
-  if (idatPayload !== null) parts.push(chunk("IDAT", idatPayload));
+  if (Array.isArray(idatPayload)) {
+    for (const piece of idatPayload) parts.push(chunk("IDAT", piece));
+  } else if (idatPayload !== null) parts.push(chunk("IDAT", idatPayload));
   parts.push(chunk("IEND", new Uint8Array(0)));
   const total = parts.reduce((s, p) => s + p.length, 0);
   const out = new Uint8Array(total);
@@ -437,7 +440,7 @@ test("PICO-8 validate() returns profileId, step() halts after fuel_exhausted, an
   assert.equal(adapter.validate(makeTestPng(16, 16, null)).code, "invalid_png");
   assert.equal(adapter.validate(makeTestPng(1000, 1000, new Uint8Array(10))).code, "decompression_bomb");
   assert.equal(adapter.validate(makeTestPng(160, 205, new Uint8Array(1024), { corruptCrc: true })).code, "invalid_png");
-  assert.equal(adapter.validate(makeTestPng(160, 205, new Uint8Array(1024))).code, "unsupported_p8_png");
+  assert.equal(adapter.validate(makeTestPng(160, 205, new Uint8Array(1024))).code, "invalid_png");
 });
 
 test("PICO-8 parser and API handle long-bracket comments, inline #include, version anchor, bad hex/bin, scientific notation, palt(mask), if..end, pget NaN, and all()+del() (oracle: PICO-8 manual)", () => {
@@ -588,3 +591,79 @@ test("PICO-8 WASM core satisfies canonical Plaza ABI v1, zero imports, and rejec
   assert.equal(badArg.status, 2);
 });
 
+
+function imageCart(lua, { badFilter = false, badChecksum = false, audio = false } = {}) {
+  const payload = Buffer.alloc(160 * 205);
+  payload.write(lua, 0x4300, "ascii");
+  payload[0x8000] = 41;
+  payload[0] = 0x23;
+  payload[0x1000] = 0xac;
+  payload[0x2000] = 6;
+  payload[0x3000] = 0x24;
+  if (audio) payload[0x3200] = 1;
+  const pixels = Buffer.alloc(payload.length * 4);
+  let noise = 71;
+  for (let i = 0; i < payload.length; i++) {
+    for (const [channel, shift] of [4, 2, 0, 6].entries()) {
+      noise = (Math.imul(noise, 1664525) + 1013904223) >>> 0;
+      pixels[4 * i + channel] = ((noise >>> 24) & 252) | ((payload[i] >> shift) & 3);
+    }
+  }
+  const raw = Buffer.alloc(641 * 205);
+  for (let y = 0; y < 205; y++) {
+    const filter = y % 5;
+    raw[y * 641] = filter;
+    for (let x = 0; x < 640; x++) {
+      const pos = y * 640 + x;
+      const a = x < 4 ? 0 : pixels[pos - 4];
+      const b = y ? pixels[pos - 640] : 0;
+      const c = y && x >= 4 ? pixels[pos - 644] : 0;
+      const p = a + b - c;
+      const distances = [a, b, c].map(v => Math.abs(v - p));
+      const paeth = [a, b, c][distances.indexOf(Math.min(...distances))];
+      raw[y * 641 + 1 + x] = pixels[pos] - [0, a, b, (a + b) >> 1, paeth][filter];
+    }
+  }
+  if (badFilter) raw[0] = 5;
+  const packed = deflateSync(raw);
+  if (badChecksum) packed[packed.length - 1] ^= 1;
+  return makeTestPng(160, 205, [packed.subarray(0, 3), packed.subarray(3)]);
+}
+
+test("PICO-8 image cart retains PNG identity across loading, playback and reset", () => {
+  const code = "function _draw() cls(5) end";
+  const png = imageCart(code);
+  const digest = sha256Hex(png);
+  const parsed = parseP8Cartridge(png);
+  assert.equal(parsed.ok, true, parsed.reason);
+  assert.deepEqual(Array.from(parsed.sprites.subarray(0, 2)), [3, 2]);
+  assert.equal(parsed.flags[0], 0x24);
+  assert.equal(parsed.map[0], 6);
+  assert.equal(parsed.map[32 * 128], 0xac);
+  const a = createPico8Adapter(), b = createPico8Adapter();
+  assert.equal(a.load(encodeP8(code)).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  assert.equal(b.validate(png).digest, digest);
+  const loaded = b.load(png);
+  assert.equal(loaded.digest, digest);
+  assert.equal(loaded.sizeBytes, png.length);
+  png.fill(0);
+  assert.equal(b.runFrame().ok, true);
+  assert.deepEqual(b.getFrame().rgba, a.getFrame().rgba);
+  assert.equal(b.resetSameRom().ok, true);
+  assert.equal(b.runFrame().ok, true);
+  assert.deepEqual(b.getFrame().rgba, a.getFrame().rgba);
+});
+
+test("PICO-8 rejects malformed image data, unsupported payloads and startup failures", () => {
+  const a = createPico8Adapter();
+  assert.equal(a.validate(imageCart("x=1", { badFilter: true })).code, "invalid_png");
+  assert.equal(a.validate(imageCart("x=1", { badChecksum: true })).code, "invalid_png");
+  assert.equal(a.validate(imageCart("x=1", { audio: true })).code, "unsupported_p8_png");
+  assert.equal(a.validate(imageCart(":c:\0")).code, "unsupported_p8_png");
+  assert.equal(a.validate(imageCart("#include text.p8")).code, "unsupported_multicart");
+  const cart = imageCart("while true do end");
+  const failure = a.load(cart);
+  assert.equal(failure.ok, false);
+  assert.equal(a.validate(cart).code, failure.code);
+});

@@ -101,16 +101,16 @@ machines:
       last_seen: '2026-12-24T12:54:22Z'
       status: unreachable
       checks:
-        reported_at: '2027-01-01T03:24:07Z'
+        reported_at: '2027-01-01T03:54:10Z'
         reachable:
           state: failed
           ssh: true
           opencode_server_http: null
         load_headroom:
           state: ok
-          load15: 1.39
+          load15: 1.36
           cpu_cores: 16
-          load15_per_core: 0.087
+          load15_per_core: 0.085
         disk_headroom:
           state: ok
           volume: worktree (home)
@@ -122,8 +122,5 @@ machines:
           reason: attach API HTTP None
           source: openchamber attach api
         last_queue_job:
-          state: ok
-          task_id: '29669'
-          queue: repo-health-code-pilot
-          worker: agent-next-24-local
-          completed_at: '2026-12-29T17:45:08Z'
+          state: unknown
+          reason: queue store unavailable

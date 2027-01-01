@@ -63,6 +63,7 @@ jobs:
           python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py'
           python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_verify_offline.py'
           bash pkgs/id/android/check-android-shell.sh
+          node pkgs/id/benchmarks/vm/device/measure.mjs prepare
           stage="$(mktemp -d)"
           trap 'rm -rf -- "$stage"' EXIT
           url=https://services.gradle.org/distributions/gradle-8.14.5-bin.zip
@@ -72,7 +73,7 @@ jobs:
           (
             cd pkgs/id/android
             "$stage/gradle-8.14.5/bin/gradle" --no-daemon --max-workers=2 --console=plain \
-              -PlaunchpadUnsignedInputs=true \
+              -PlaunchpadUnsignedInputs=true -PvmProbe=true :vm-probe:assembleDebug \
               :launchpad:testDebugUnitTest :launchpad:testReleaseUnitTest :launchpad:verifyPrivateOfflineModules
           )
 
@@ -100,5 +101,20 @@ jobs:
           PY
           version="$(node -p 'require("../../../id-explorer/package.json").devDependencies["playwright-core"]')"
           npm install --prefix "$stage" --prefer-offline --no-save --no-audit --no-fund "playwright-core@$version"
-          export CHROME_BIN="$(command -v google-chrome)"
+          CHROME_BIN="$(command -v google-chrome)"
+          export CHROME_BIN
           node test-apk-cabinets.mjs
+          cd "$GITHUB_WORKSPACE"
+          vm=pkgs/id/benchmarks/vm
+          PROBE_DEPS="$stage" node "$vm/device/measure.mjs" ci "$RUNNER_TEMP/canvas"
+          python3 "$vm/check_regression.py" --results "$RUNNER_TEMP/canvas/ci.json" \
+            --baseline "$vm/baselines.json" --thresholds "$vm/alerting-thresholds.json" --strict-budgets
+
+      - name: Retain isolated canvas results even when budgets fail
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: vm-canvas-isolated
+          path: ${{ runner.temp }}/canvas/*.json
+          if-no-files-found: error
+          retention-days: 14

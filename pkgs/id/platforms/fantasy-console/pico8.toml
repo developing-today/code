@@ -28,8 +28,8 @@ companions = []
 [compatibility]
 upstream_name = "PICO-8"
 tier = "clean-room-subset"
-guest_format = "PICO-8 text cartridge (.p8)"
-scope = "Clean-room sandboxed PICO-8 Lua-subset interpreter for .p8 text carts (128x128 16-color, 32 KiB RAM, event-driven WebAudio tone synthesis). Fails closed on .p8.png and #include; no official PICO-8 binary or BBS access. Not an ID/Roc app platform."
+guest_format = "PICO-8 text or RGBA cartridge (.p8 and .p8.png)"
+scope = "Clean-room sandboxed PICO-8 Lua-subset interpreter for .p8 text and noninterlaced RGBA8 .p8.png carts with plain ASCII Lua (128x128 16-color, 32 KiB RAM, event-driven WebAudio tone synthesis). Rejects compressed Lua, embedded PNG audio and #include. No official PICO-8 binary or BBS access. Not an ID/Roc app platform."
 
 [components.display]
 kind = "framebuffer"
@@ -45,7 +45,7 @@ kind = "program"
 format = "p8-cartridge"
 max_bytes = 262144
 supported_script_modes = ["pico8-lua"]
-unsupported_formats = ["p8-png", "multicart-include"]
+unsupported_formats = ["p8-png-compressed-code", "p8-png-embedded-audio", "multicart-include"]
 
 [components.memory]
 kind = "ram"

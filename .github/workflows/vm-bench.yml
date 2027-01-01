@@ -16,7 +16,7 @@ jobs:
   vm-bench:
     name: VM benchmark & regression gate (#31724)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,6 +61,10 @@ jobs:
       - name: Check schema, privacy, determinism, and repeated-p95 regression
         run: python3 pkgs/id/benchmarks/vm/check_regression.py --results /tmp/vm-bench-results.json --baseline pkgs/id/benchmarks/vm/baselines.json --thresholds pkgs/id/benchmarks/vm/alerting-thresholds.json --strict-budgets
 
+      - uses: ./.github/actions/vm-native-compare
+        with:
+          arch: x86_64
+
       - name: Measure every registered adapter and profile in Node
         if: ${{ !cancelled() }}
         run: |
@@ -78,6 +82,8 @@ jobs:
           name: vm-bench-results
           path: |
             /tmp/vm-bench-results.json
+            /tmp/vm-bench-x86_64-native.json
+            /tmp/vm-bench-x86_64-summary.json
             /tmp/vm-bench-stdio/*.json
             /tmp/vm-node-resources.json
             /tmp/vm-adapters/*.json
@@ -102,9 +108,6 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Setup Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
-
       - uses: ./.github/actions/vm-bench-stdio
 
       - name: Verify and replay all 76 approved CHIP-8 archive ROMs
@@ -124,26 +127,14 @@ jobs:
       - name: Run deterministic builtin VM benchmarks (ARM64)
         run: node pkgs/id/benchmarks/vm/run_vm_bench.mjs --workload all --reps 3 --frames 120 --tier browser-wasm --isolation isolated --locality local --resources-out /tmp/vm-node-resources.json --out /tmp/vm-bench-arm64-browser.json
 
-      - name: Build native Wasmtime vs Wasmi comparison harness (ARM64)
-        env:
-          RUSTUP_TOOLCHAIN: stable
-        run: cargo build --release --locked --manifest-path pkgs/id/benchmarks/vm/native-compare/Cargo.toml
+      - uses: ./.github/actions/vm-native-compare
+        with:
+          arch: arm64
 
-      - name: Run native Wasmtime-AOT vs Wasmi benchmarks (ARM64)
-        run: node pkgs/id/benchmarks/vm/native-compare/run_native_compare.mjs --bin pkgs/id/benchmarks/vm/native-compare/target/release/vm-native-compare --workdir /tmp/vm-native-arm64 --out /tmp/vm-bench-arm64-native.json --comparison-out /tmp/vm-bench-arm64-summary.json --frames 120 --reps 5
-
-      # check_regression.py validates full schema, privacy, determinism, ticksSkipped==0,
-      # and --strict-budgets caps; cross-architecture p95 comparisons against x86_64
-      # baselines.json emit INCOMPARABLE (hardwareModel mismatch) without false-failing.
-      - name: Validate ARM64 browser-wasm & native-compare results with strict budgets
+      - name: Validate ARM64 browser-wasm results with strict budgets
         run: |
           python3 pkgs/id/benchmarks/vm/check_regression.py \
             --results /tmp/vm-bench-arm64-browser.json \
-            --baseline pkgs/id/benchmarks/vm/baselines.json \
-            --thresholds pkgs/id/benchmarks/vm/alerting-thresholds.json \
-            --strict-budgets
-          python3 pkgs/id/benchmarks/vm/check_regression.py \
-            --results /tmp/vm-bench-arm64-native.json \
             --baseline pkgs/id/benchmarks/vm/baselines.json \
             --thresholds pkgs/id/benchmarks/vm/alerting-thresholds.json \
             --strict-budgets

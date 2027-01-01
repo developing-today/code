@@ -8,9 +8,9 @@ name: stale-run sweeper
 #     OR superseded (their head SHA is no longer the head of their branch,
 #     including deleted/missing branches) -- INCLUDING zero-job phantom runs
 #     (which are attempted via /cancel -> /force-cancel rather than skipped).
-#   - IN_PROGRESS runs that have been running for at least threshold_hours
-#     (default 2h), measured from run_started_at (falling back to created_at),
-#     excluding this sweeper's own $GITHUB_RUN_ID.
+#   - IN_PROGRESS zero-job ghosts past the threshold with no recent updates.
+#     GitHub enforces job timeout-minutes. Run age includes queue time and
+#     earlier jobs and cannot establish that a running job has stalled.
 #
 # Pagination collects all candidates across all pages BEFORE cancelling any
 # run so shrinking lists never skip runs. Cancellation tries /cancel first
@@ -118,10 +118,14 @@ jobs:
                 is_stale=true
               fi
 
+              if [ "$run_status" != "$query_status" ]; then
+                kept=$((kept + 1))
+                continue
+              fi
               if [ "$query_status" = "in_progress" ]; then
                 if [ "$is_stale" = "true" ]; then
                   printf '%s\n' \
-                    "${id}${fs}${run_status}${fs}${effective_time}${fs}${branch_label}${fs}${sha}${fs}${wname}${fs}in_progress >= ${threshold_hours}h" >> "$candidates"
+                    "${id}${fs}${run_status}${fs}${effective_time}${fs}${branch_label}${fs}${sha}${fs}${wname}${fs}in_progress zero-job ghost inactive >= ${threshold_hours}h" >> "$candidates"
                 else
                   echo "- keep run $id ($wname, in_progress, $branch_label @ $sha, started $effective_time): younger than ${threshold_hours}h" >> "$summary"
                   kept=$((kept + 1))
@@ -190,8 +194,28 @@ jobs:
             if [ -z "$id" ] || [ "$id" = "__EMPTY__" ]; then
               continue
             fi
-            total=$((total + 1))
+            # Pagination may take long enough for a queued run to start.
+            # Recheck state for both paths. Never infer job policy from run
+            # age, workflow name, or the workflow file on today's main.
+            live=$(gh api "repos/$repo/actions/runs/$id" 2>/dev/null || echo '{}')
+            if ! jq -e --arg status "$run_status" --arg cutoff "$cutoff" '
+              .status == $status and (
+                $status == "queued" or
+                ($status == "in_progress" and
+                  (.updated_at | fromdateiso8601) <= ($cutoff | fromdateiso8601) and
+                  (.run_started_at | fromdateiso8601) <= ($cutoff | fromdateiso8601))
+              )' <<< "$live" >/dev/null 2>&1; then
+              echo "- keep run $id ($wname): state changed, recent activity or unavailable metadata" >> "$summary"
+              kept=$((kept + 1))
+              continue
+            fi
             jobs=$(gh api "repos/$repo/actions/runs/$id/jobs?per_page=1" --jq '.total_count' 2>/dev/null || echo "?")
+            if [ "$run_status" = "in_progress" ] && [ "$jobs" != "0" ]; then
+              echo "- keep run $id ($wname, in_progress, jobs=$jobs): no confirmed zero-job ghost" >> "$summary"
+              kept=$((kept + 1))
+              continue
+            fi
+            total=$((total + 1))
             if [ "$dry_run" = "true" ]; then
               echo "- would cancel run $id ($wname, $run_status, jobs=$jobs, $branch_label @ $sha, since $effective_time): $reason" >> "$summary"
               cancelled=$((cancelled + 1))

@@ -22,6 +22,11 @@ Type `challenge` (or `challenge 7` to pick a seed, 0–99999) to play eight dete
 
 `snapshot` saves `cap <code>` or `ind <code>` in plain text (or an empty string when unset), exactly as before; during/after a challenge run it instead saves the whole run (seed, phase, progress, score, strikes, hint, question, and message) as a `challenge …` string. `restore` replays legacy `cap `/`ind ` snapshots, restores `challenge …` snapshots to the exact run state, and falls back to the initial empty state otherwise.
 
+### Records & Status-Wrapped Snapshots
+
+- **Records (`core/App.roc:50-51`):** `records = |model| Panel.records(panel(model))` delegates to [`Panel.records`](../../packages/id-app-kit/Panel.roc) (`Panel.roc:189-190, 202-227`), emitting JSON with `app_id` (`"capacitor-code"`), `message` (`Str`), `ok` (`Bool`), and `lines` (`List(Str)`), with a `"{}"` fallback if JSON encoding fails.
+- **Status-wrapped snapshots (`core/App.roc:17`):** `program = Panel.keep_status(...)` (`Panel.roc:154-200`) appends `\n#status <1|0> <escaped_message>` to `program.snapshot` so `restore` preserves `message` and `ok` whenever the inner snapshot body round-trips cleanly, while continuing to accept legacy snapshots without a `#status` suffix.
+
 ## Platforms and manifest
 
 Declared in [`app.toml`](app.toml) (`id = "capacitor-code"`, `name = "Capacitor and Inductor Code Decoder"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/capacitor-code`):
