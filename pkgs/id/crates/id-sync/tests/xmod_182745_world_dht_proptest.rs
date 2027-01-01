@@ -100,7 +100,7 @@ proptest! {
         prop_assert_eq!(res.is_ok(), valid_pair && valid_len && valid_addrs);
 
         let default_net = Network::default();
-        prop_assert!(format!("{default_net:?}").contains("Network"));
+        prop_assert!(format!("{:?}", default_net).contains("Network"));
         prop_assert!(Network::new(Vec::new(), Vec::new()).is_ok());
     }
 
@@ -175,7 +175,7 @@ proptest! {
         let r2 = announcer.sync(&policy2, &served2, |w| pub2.contains(w));
         prop_assert_eq!(r2.added, expected_added2);
         prop_assert_eq!(r2.removed, expected_removed2);
-        prop_assert_eq!(r2.refused, expected_refused2);
+        prop_assert_eq!(&r2.refused, &expected_refused2);
 
         let mut expected_hashes: Vec<Id> = active2.iter().map(|w| world_infohash(w)).collect();
         expected_hashes.sort();
