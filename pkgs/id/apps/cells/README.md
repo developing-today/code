@@ -75,17 +75,17 @@ Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Gam
 
 Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc), platform entrypoints, and standalone build scripts:
 
-| Field | Declared value | Verified source |
-| --- | --- | --- |
-| `[app].id` / `name` / `version` | `cells` / `Cells` / `0.1.0` | `app.toml:2-4`, `game/Game.roc:1230`, `game/Game.roc:1242`, `game/Game.roc:1290` (`app_id: "cells"`) |
-| `[app].description` | Conway's Game of Life (B3/S23 Moore-8 dead-exterior) cellular automaton. | `app.toml:5` |
-| `[app].primary_genre` / `genres` | `simulation` / `["simulation", "sandbox"]` | `app.toml:6-7` |
-| `[program].kind` / `source` | `roc-world` / `program/` | `app.toml:10-11`, [`program/main.roc`](program/main.roc) (`Game.program`, `game/Game.roc:67-77`), [`program/build.sh`](program/build.sh) (`cells.wasm`) |
-| `[interfaces.web].mode` / `route` | `adapter` / `/cells` | `app.toml:14-15`, [`web/main.roc`](web/main.roc) (`Game.program`) |
-| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `app.toml:18` (8 platforms) |
-| `[platforms].default_surface` / `line_mode` | `screen` / `true` | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`program = { init, update, view }`), [`stdio/build.sh`](stdio/build.sh) (`cells-stdio`) |
-| `[platforms].wasm_bundle` | `web/cells-web.wasm` | `app.toml:21`, [`web/build.sh`](web/build.sh) (`--output=cells-web.wasm`) |
-| `[platforms].purity` / `permissions` | `pure` / `[]` | `app.toml:22-23`, `wants = \|_model\| "{}"` at `game/Game.roc:1303-1304` (`54` inline `expect` checks) |
+| Field                                       | Declared value                                                                                            | Verified source                                                                                                                                         |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app].id` / `name` / `version`             | `cells` / `Cells` / `0.1.0`                                                                               | `app.toml:2-4`, `game/Game.roc:1230`, `game/Game.roc:1242`, `game/Game.roc:1290` (`app_id: "cells"`)                                                    |
+| `[app].description`                         | Conway's Game of Life (B3/S23 Moore-8 dead-exterior) cellular automaton.                                  | `app.toml:5`                                                                                                                                            |
+| `[app].primary_genre` / `genres`            | `simulation` / `["simulation", "sandbox"]`                                                                | `app.toml:6-7`                                                                                                                                          |
+| `[program].kind` / `source`                 | `roc-world` / `program/`                                                                                  | `app.toml:10-11`, [`program/main.roc`](program/main.roc) (`Game.program`, `game/Game.roc:67-77`), [`program/build.sh`](program/build.sh) (`cells.wasm`) |
+| `[interfaces.web].mode` / `route`           | `adapter` / `/cells`                                                                                      | `app.toml:14-15`, [`web/main.roc`](web/main.roc) (`Game.program`)                                                                                       |
+| `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `app.toml:18` (8 platforms)                                                                                                                             |
+| `[platforms].default_surface` / `line_mode` | `screen` / `true`                                                                                         | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`program = { init, update, view }`), [`stdio/build.sh`](stdio/build.sh) (`cells-stdio`)           |
+| `[platforms].wasm_bundle`                   | `web/cells-web.wasm`                                                                                      | `app.toml:21`, [`web/build.sh`](web/build.sh) (`--output=cells-web.wasm`)                                                                               |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                             | `app.toml:22-23`, `wants = \|_model\| "{}"` at `game/Game.roc:1303-1304` (`54` inline `expect` checks)                                                  |
 
 Run unit tests, type checks, and host builds from the repository root inside the pinned `pkgs/id` Nix shell:
 
