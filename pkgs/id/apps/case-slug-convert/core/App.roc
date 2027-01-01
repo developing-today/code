@@ -1147,16 +1147,7 @@ handle_undo = |model, words| {
     if List.len(words) != 1 {
         { ..model, ok: Bool.False, message: "ERROR: use undo with no arguments - nothing changed." }
     } else {
-        match Workspace.undo(model.workspace) {
-            Err(NothingToUndo) => { ..model, ok: Bool.False, message: "Nothing to undo." }
-            Ok(next_ws) => match apply_domain_only({ ..model, workspace: next_ws }, next_ws.active.input) {
-                Ok(restored) => {
-                    msg = if next_ws.active.input == "" { "Undone to initial state." } else { "Undone to ${restored.input}." }
-                    { ..restored, workspace: next_ws, ok: Bool.True, message: msg }
-                }
-                Err(BadState) => { ..model, ok: Bool.False, message: "Could not restore previous state." }
-            }
-        }
+        WorkspaceLine.undo_with_label(model, words, apply_domain_only, |restored, _active| restored.input)
     }
 }
 
@@ -1165,16 +1156,7 @@ handle_redo = |model, words| {
     if List.len(words) != 1 {
         { ..model, ok: Bool.False, message: "ERROR: use redo with no arguments - nothing changed." }
     } else {
-        match Workspace.redo(model.workspace) {
-            Err(NothingToRedo) => { ..model, ok: Bool.False, message: "Nothing to redo." }
-            Ok(next_ws) => match apply_domain_only({ ..model, workspace: next_ws }, next_ws.active.input) {
-                Ok(restored) => {
-                    msg = if next_ws.active.input == "" { "Redone to initial state." } else { "Redone to ${restored.input}." }
-                    { ..restored, workspace: next_ws, ok: Bool.True, message: msg }
-                }
-                Err(BadState) => { ..model, ok: Bool.False, message: "Could not restore next state." }
-            }
-        }
+        WorkspaceLine.redo_with_label(model, words, apply_domain_only, |restored, _active| restored.input)
     }
 }
 
@@ -2483,4 +2465,18 @@ expect {
         and !bad_history.ok and bad_history.workspace == converted.workspace and bad_history.message == "ERROR: use history or history clear - nothing changed."
         and !bad_export.ok and bad_export.workspace == converted.workspace and bad_export.message == "ERROR: use export csv, export md, export json, or export graph - nothing changed."
         and handle_export(converted, ["export", "JSON"]).message == Workspace.to_json(converted.workspace)
+}
+
+## A storage command prefix must not leak into converter restore messages.
+expect {
+    first = update(init(0), 1, "convert Red Fox")
+    second = update(first, 1, "convert Blue Jay")
+    undone = update(second, 1, "undo")
+    empty = update(undone, 1, "undo")
+    redone = update(undone, 1, "redo")
+    bad = update(second, 1, "undo junk")
+    undone.ok and undone.input == "Red Fox" and undone.message == "Undone to Red Fox."
+        and empty.ok and empty.input == "" and empty.message == "Undone to initial state."
+        and redone.ok and redone.input == "Blue Jay" and redone.message == "Redone to Blue Jay."
+        and !bad.ok and bad.workspace == second.workspace
 }
