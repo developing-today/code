@@ -51,6 +51,8 @@ test("oracle: a disconnected browser boots each bundled system and can read the 
           await page.waitForSelector("[data-first-load-notice]", { state: "attached" });
           await page.waitForSelector("#notices-mount .notice-license-text", { state: "attached" });
           await page.locator("#offline-attribution").click();
+          // The click starts asynchronous decompression. The dialog opens after the full text arrives.
+          await page.locator("#offline-notices[open]").waitFor({ state: "visible" });
           assert.equal(await page.locator("#offline-source").textContent(), expected);
           await page.locator("#offline-close").click();
           const click = name => page.evaluate(key => {

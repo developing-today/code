@@ -231,12 +231,21 @@ test("cold private startup with Chromium restarted and the origin stopped",
     assert.doesNotMatch(await cold.locator("body").innerText(),/Checklist|Milk/);
     // The console has no library credential or network requirement. Its
     // restart closes the old shell and does not automatically unlock it.
-    await tap("Cartridges and notices");
+    const freshHome = async label => {
+      const [response] = await Promise.all([
+        cold.waitForResponse(r => r.request().isNavigationRequest() && r.url() === home),
+        tap(label),
+      ]);
+      assert.equal(response.status(),200);
+      assert.ok(response.fromServiceWorker());
+    };
+    await freshHome("Cartridges and notices");
     await cold.waitForSelector('body[data-state="ready"]');
+    assert.equal(cold.url(),home);
     assert.equal(await cold.locator("#console-status").getAttribute("data-mode"),"supported");
     assert.equal(await cold.locator("#unlock, #library").count(),0);
     assert.doesNotMatch(await cold.locator("body").innerText(),/Milk/);
-    await tap("Return to library");
+    await freshHome("Return to library");
     await cold.getByText(/^Locked/).waitFor();
     assert.doesNotMatch(await cold.locator("body").innerText(),/Checklist|Milk/);
     assert.equal(await fetchStatus(cold,"./?account=other"),0);
@@ -272,6 +281,7 @@ test("oracle: all release downloads open the embedded console, credits and retur
         await page.waitForSelector('body[data-state="ready"]');
         assert.equal(await page.locator("#console-status").getAttribute("data-mode"), "supported");
         await page.locator("#offline-attribution").click();
+        await page.locator("#offline-notices[open]").waitFor({ state: "visible" });
         assert.equal(await page.locator("#offline-source").textContent(),
           await readFile(new URL("../platforms/notices/THIRD_PARTY_NOTICES.md", import.meta.url),"utf8"));
         await page.locator("#offline-close").click();
