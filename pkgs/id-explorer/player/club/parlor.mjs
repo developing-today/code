@@ -208,7 +208,7 @@ function dossiers(c,view,state,bind) {
 
 // Semantic cards are listed suit by suit. Read only the Table panel,
 // never a journal of previously revealed hands or a serialized save.
-function visibleHand(view) {
+export function visibleHand(view) {
   const page=JSON.parse(view).root.children[0];
   const table=page.children.find(node=>node.attrs?.title==="Table");
   const lines=table.children[0].children.map(row=>row.text);
@@ -220,7 +220,8 @@ function visibleHand(view) {
     }
   }
   const legal=lines.find(line=>line.startsWith("your turn, legal: "));
-  return {faces,legal:legal?.slice("your turn, legal: ".length).split(" "),
+  const buttons=lines.find(line=>line.startsWith("Buttons: ")) || "";
+  return {faces,buttons,quit:lines.some(line=>line.startsWith("*** QUIT:")),legal:legal?.slice("your turn, legal: ".length).split(" "),
     passing:lines.find(line=>line.startsWith("pass 3 cards "))};
 }
 
