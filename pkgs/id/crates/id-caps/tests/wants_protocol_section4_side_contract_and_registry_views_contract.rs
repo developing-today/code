@@ -3,8 +3,8 @@
 //! invariants across all `CATALOG_ENTRIES` plus synthetic violation branches,
 //! `PROVIDER_REGISTRY` view consistency (`entries`, `ordered_names`,
 //! `catalog_names`, `default_ceiling_names`, `default_ceiling_from`), and exact
-//! runtime-vs-platform included/excluded counts (24 + 12 = 36 included; 53 + 1 =
-//! 54 excluded).
+//! runtime-vs-platform included/excluded counts (24 + 12 = 36 included; 60 + 1 =
+//! 61 excluded).
 
 use std::collections::BTreeSet;
 
@@ -90,7 +90,7 @@ fn section_4_production_catalog_included_and_excluded_exact_counts() {
     }
 
     assert_eq!(runtime_included, 24);
-    assert_eq!(runtime_excluded, 53);
+    assert_eq!(runtime_excluded, 60);
     assert_eq!(platform_included, 12);
     assert_eq!(platform_excluded, 1);
 

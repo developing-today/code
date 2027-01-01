@@ -633,4 +633,110 @@ test('G6 oracle: fresh SuperWorld DO lazily hydrates from Catalog DO on pickup/h
   assert.ok(adminWs.packets.some((m) => m.type === 'cabinet-sync' && m.placements.length === 1))
 })
 
+test('F16 oracle • SuperWorld /internal/cabinets/sync mirrors website history into super_cabinet_history with monotonic cabinet_seq, idempotent dedup, and zero writeback loop', async (t) => {
+  const sqlite = await import('node:sqlite').catch(() => null)
+  if (!sqlite) return t.skip('Requires built-in sqlite')
+  const db = new sqlite.DatabaseSync(':memory:')
+  t.after(() => db.close())
+
+  let writebacks = 0
+  const sql = { exec: (q, ...args) => db.prepare(q).all(...args) }
+  const world = new SuperWorld(
+    { storage: { sql, transactionSync: (fn) => fn() }, getWebSockets: () => [] },
+    {
+      STORE: {
+        idFromName: (n) => n,
+        get: () => ({
+          async fetch() {
+            writebacks += 1
+            return Response.json({ ok: true })
+          },
+        }),
+      },
+    },
+  )
+
+  const placement = {
+    id: 'bricks',
+    title: 'Bricks',
+    slot: { x: 1, y: 0, slotIndex: 2 },
+    worldPos: { x: 2200, y: -100 },
+    slotOffset: { dx: 0, dy: 0 },
+    kind: 'roc',
+    origin: 'repo',
+    placedAt: '2026-06-01T00:00:00.000Z',
+  }
+  const h1 = {
+    id: 'bricks',
+    seq: 1,
+    timestamp: '2026-06-01T00:00:00.000Z',
+    actor: 'system:seed',
+    reason: 'auto',
+    prevSlot: null,
+    nextSlot: { x: 1, y: 0, slotIndex: 2 },
+    prevWorldPos: null,
+    nextWorldPos: { x: 2200, y: -100 },
+    prevSlotOffset: null,
+    nextSlotOffset: { dx: 0, dy: 0 },
+  }
+  const h2 = {
+    cabinetId: 'bricks',
+    timestamp: '2026-06-01T00:05:00.000Z',
+    actor: 'u-admin',
+    reason: 'admin-move',
+    prevSlot: { x: 1, y: 0, slotIndex: 2 },
+    nextSlot: { x: 1, y: 0, slotIndex: 2 },
+    prevWorld: { x: 2200, y: -100 },
+    nextWorld: { x: 2350, y: -140 },
+    prevSlotOffset: { dx: 0, dy: 0 },
+    nextSlotOffset: { dx: 150, dy: -40 },
+  }
+
+  const r1 = await world.fetch(new Request('https://super.internal/internal/cabinets/sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ placements: [placement], history: [h1, h2] }),
+  }))
+  assert.equal(r1.status, 200)
+  const b1 = await r1.json()
+  assert.equal(b1.historyInserted, 2)
+  assert.equal(writebacks, 0)
+
+  const hist1 = world._listCabinetHistory('bricks')
+  assert.equal(hist1.length, 2)
+  assert.equal(hist1[0].seq, 1)
+  assert.equal(hist1[1].seq, 2)
+  assert.equal(hist1[1].reason, 'admin-move')
+  assert.deepEqual(hist1[1].nextWorldPos, { x: 2350, y: -140 })
+
+  // Retry with overlapping + 1 new entry -> only the new entry inserts with seq=3
+  const h3 = {
+    id: 'bricks',
+    timestamp: '2026-06-01T00:10:00.000Z',
+    actor: 'u-admin',
+    reason: 'sync-registration',
+    prevSlot: { x: 1, y: 0, slotIndex: 2 },
+    nextSlot: { x: 1, y: 0, slotIndex: 3 },
+    prevWorldPos: { x: 2350, y: -140 },
+    nextWorldPos: { x: 2350, y: -140 },
+    prevSlotOffset: { dx: 150, dy: -40 },
+    nextSlotOffset: { dx: 10, dy: -5 },
+  }
+  const r2 = await world.fetch(new Request('https://super.internal/internal/cabinets/sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ placements: [placement], history: [h1, h2, h3] }),
+  }))
+  assert.equal(r2.status, 200)
+  const b2 = await r2.json()
+  assert.equal(b2.historyInserted, 1)
+  assert.equal(writebacks, 0)
+
+  const hist2 = world._listCabinetHistory('bricks')
+  assert.equal(hist2.length, 3)
+  assert.deepEqual(hist2.map((e) => e.seq), [1, 2, 3])
+  assert.equal(hist2[2].reason, 'sync-registration')
+})
+
+
 

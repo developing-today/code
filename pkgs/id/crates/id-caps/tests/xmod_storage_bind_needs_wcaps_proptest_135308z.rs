@@ -2,6 +2,16 @@
 //! and `world_caps` (run `20261224-135308z`).
 //!
 //! Refs #4403, Refs #25105.
+//!
+//! ABI.md drift audit (Run 20270101-101352, base 7955e3f3a606):
+//! Pure Rust `id-caps` cross-module property-based test suite for
+//! `storage_binding`, `storage_needs`, and `world_caps`; no `extern "C"`,
+//! `#[no_mangle]`, or Roc host/WASM linear-memory FFI surface is used here.
+//! Verified against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` (0 ABI drift; Refs #20792, #20785).
 
 use std::collections::BTreeSet;
 

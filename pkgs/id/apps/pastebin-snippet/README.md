@@ -59,3 +59,16 @@ node pkgs/id/apps/pastebin-snippet/test-web.mjs
 - **Capability protocol (`core/App.roc:85`)**: returns `wants = |_model| "{}"`
   per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching
   [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`).
+
+## Manifest Drift Audit
+
+Audited at base `64b6f0b5b7613e24d73da6c3c1af359d9e4597ec` (run `20270101-205715z`, model `Gemini`, `2027-01-01T20:57:15Z` / `2027-01-01T14:57:15-06:00`, seed `Gemini|2027-01-01T20:57:15Z|2027-01-01T14:57:15-06:00`):
+
+- **Manifest:** `app.toml` parses cleanly (`tomllib`).
+- **Identity:** `id = "pastebin-snippet"`, `name = "Pastebin & Snippet Share"`, `version = "0.1.0"`.
+- **Classification:** `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`.
+- **Program & Interface:** `program.kind = "roc-world"`, `program.source = "program/"`, `interfaces.web.mode = "adapter"`, `interfaces.web.route = "/pastebin-snippet"`.
+- **Platforms:** 8 declared (`roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/pastebin-snippet-web.wasm"`.
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`.
+- **Source Verification (`core/App.roc`):** `wants = |_model| "{}"` (lines 85-85); **48** inline `expect` blocks.
+- **Drift Result:** **0 code/manifest drift** detected between `app.toml` and `core/App.roc`.

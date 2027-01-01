@@ -109,7 +109,10 @@ proptest! {
         let outcome_a = evaluate_requirements(&doc, &ctx);
         let outcome_b = evaluate_requirements(&doc, &ctx);
         prop_assert_eq!(&outcome_a, &outcome_b);
-        prop_assert!(outcome_a.is_satisfied());
+        // The registry-only probe is present under --all-features, but a
+        // client cannot form an agreement granting it.
+        let has_probe = caps.contains(&"RegistryProbe");
+        prop_assert_eq!(outcome_a.is_satisfied(), !has_probe);
 
         let agreement = SessionCapabilityAgreement::from_outcome(
             world_id.clone(),
@@ -120,7 +123,19 @@ proptest! {
             None,
             agreed_at_seq,
         );
-        prop_assert!(agreement.is_ok());
+        if has_probe {
+            let EvalOutcome::Unsatisfied { shortfall } = &outcome_a else {
+                prop_assert!(false, "probe must have a structured refusal");
+                return Ok(());
+            };
+            let Err(id_caps::cap_agreement::SessionAgreementError::Unsatisfied(refusal)) = &agreement else {
+                prop_assert!(false, "probe cannot produce an agreement");
+                return Ok(());
+            };
+            prop_assert_eq!(refusal.shortfall.as_ref(), Some(shortfall));
+        } else {
+            prop_assert!(agreement.is_ok());
+        }
         if let Ok(ag) = agreement {
             prop_assert!(ag.verify_integrity().is_ok());
             prop_assert!(ag.matches_peer(&ag).is_ok());

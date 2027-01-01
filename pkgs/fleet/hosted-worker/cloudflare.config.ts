@@ -26,6 +26,8 @@ export default defineConfig({
       DECISION_EVENTS_WEBHOOK_URL: bindings.text("https://decision-events.developing-today.workers.dev/events"),
       BRIDGE: bindings.worker({ worker: "message-bridge" }),
       DECISION_EVENTS: bindings.worker({ worker: "decision-events" }),
+      PM_MANAGED_AUTHORITY: bindings.worker({ worker: "pm-service", exportName: "McpxPrivateAuthority" }),
+      MCPX: bindings.worker({ worker: "mcpx", exportName: "McpxBootstrapEntrypoint" }),
       QUEUE_D1: bindings.d1({
         id: "c17186b0-e27f-4b0b-9429-54c1ecf2f4fb",
         name: "fleet-queue",

@@ -18,6 +18,7 @@
 import { handleApiV1, hasUnsafePathChars } from "./api.js";
 import {
   buildAdvertisement,
+  collectMatchedDeltaBases,
   eligibleRefs,
   isSafeGenerationId,
   isSafePackKey,
@@ -174,7 +175,7 @@ async function readRequestBodyBounded(request, maxBytes) {
   }
 }
 
-async function uploadPack(request, env, owner, repo) {
+async function uploadPack(request, env, ctx, owner, repo) {
   const doc = await loadDoc(env, owner, repo);
   if (!doc) return notFound();
   if (!request.body) {
@@ -209,37 +210,86 @@ async function uploadPack(request, env, owner, repo) {
   if (!selected) {
     return text("published pack is missing; the publisher needs a rerun\n", 500);
   }
+
+  const useMultiAckDetailed = Boolean(parsed.capabilities?.has("multi_ack_detailed"));
+  const matchedBases = useMultiAckDetailed ? collectMatchedDeltaBases(doc, parsed.haves) : [];
+  if (!parsed.done) {
+    // Stateless-RPC v0 intermediate negotiation round: never stream a pack
+    // until the client sends `done` (otherwise multi-POST fetches with >16
+    // local commits fail with `bad line length character: PACK`).
+    let reply = "";
+    if (useMultiAckDetailed) {
+      for (const oid of matchedBases) {
+        reply += pktLine(`ACK ${oid} common\n`);
+      }
+      if (selected.kind === "delta" && matchedBases.length > 0) {
+        reply += pktLine(`ACK ${matchedBases[matchedBases.length - 1]} ready\n`);
+      }
+    }
+    reply += pktLine("NAK\n");
+    return new Response(reply, {
+      headers: { "content-type": "application/x-git-upload-pack-result", ...NO_STORE },
+    });
+  }
+
   const pack = await fetchSelectedPack(env, owner, repo, doc, selected, parsed);
   if (!pack) {
     return text("published pack is missing; the publisher needs a rerun\n", 500);
   }
-  // Response = one NAK pkt-line, then the pack bytes verbatim (no
-  // side-band was advertised, so the pack is not framed).
-  const nak = new TextEncoder().encode(pktLine("NAK\n"));
-  const reader = pack.body.getReader();
-  let nakSent = false;
-  const stream = new ReadableStream({
-    async pull(controller) {
-      if (!nakSent) {
-        controller.enqueue(nak);
-        nakSent = true;
-        return;
-      }
-      const { done, value } = await reader.read();
-      if (done) controller.close();
-      else controller.enqueue(value);
-    },
-    cancel() {
-      return reader.cancel();
-    },
+
+  // Response = one final ACK/NAK pkt-line, then the pack bytes verbatim (no
+  // side-band was advertised, so the pack is not framed). Use zero-copy
+  // FixedLengthStream (when available in Workers with known pack.size) or
+  // TransformStream + pipeTo() so multi-GB packs avoid JS pull() microtasks.
+  const prefixText =
+    useMultiAckDetailed && matchedBases.length > 0
+      ? pktLine(`ACK ${matchedBases[matchedBases.length - 1]}\n`)
+      : pktLine("NAK\n");
+  const prefixBytes = new TextEncoder().encode(prefixText);
+  const hasPackSize = Number.isSafeInteger(pack.size) && pack.size >= 0;
+  const candidateTotalBytes = hasPackSize ? prefixBytes.byteLength + pack.size : null;
+  const totalBytes =
+    candidateTotalBytes !== null && Number.isSafeInteger(candidateTotalBytes)
+      ? candidateTotalBytes
+      : null;
+  const { readable, writable } =
+    totalBytes !== null && typeof globalThis.FixedLengthStream === "function"
+      ? new globalThis.FixedLengthStream(totalBytes)
+      : new TransformStream();
+
+  const pump = (async () => {
+    const writer = writable.getWriter();
+    try {
+      await writer.write(prefixBytes);
+    } finally {
+      writer.releaseLock();
+    }
+    await pack.body.pipeTo(writable);
+  })().catch(async (err) => {
+    try {
+      await pack.body.cancel(err);
+    } catch {
+      // Ignore cancel errors on already-closed pack body streams.
+    }
+    try {
+      await writable.abort(err);
+    } catch {
+      // Ignore abort errors on already-closed or locked writable streams.
+    }
   });
-  return new Response(stream, {
-    headers: { "content-type": "application/x-git-upload-pack-result", ...NO_STORE },
-  });
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(pump);
+  }
+
+  const headers = { "content-type": "application/x-git-upload-pack-result", ...NO_STORE };
+  if (totalBytes !== null) {
+    headers["content-length"] = String(totalBytes);
+  }
+  return new Response(readable, { headers });
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const parts = url.pathname.split("/").filter(Boolean);
     if (parts.length === 1 && parts[0] === "version") {
@@ -299,7 +349,7 @@ export default {
       const [owner, repo] = parts;
       if (!validRepoParts([owner, repo])) return notFound();
       if (request.method !== "POST") return text("method not allowed\n", 405);
-      return uploadPack(request, env, owner, repo);
+      return uploadPack(request, env, ctx, owner, repo);
     }
     if (parts.length === 3 && parts[2] === "git-receive-pack") {
       return text("this rehost is read-only: git-receive-pack is not served\n", 403);

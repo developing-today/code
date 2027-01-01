@@ -77,3 +77,13 @@ Automated schedules covering `pkgs/id` apps are tracked in the canonical [fleet 
 - **`roc-web-wasm` browser host (`web/main.roc` -> `App.program` at `core/App.roc:61-71`):** binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) exporting the WASM32 linear-memory ABI specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **`roc-stdio` line host (`stdio/main.roc` -> `App.stdio_program` at `core/App.roc:73-78`):** binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) to the newline-delimited stdin/stdout host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **`wants` capability contract (`core/App.roc:289-290`):** returns `"{}"` (no host subscriptions or capability requests per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), matching `purity = "pure"` and `permissions = []` in `app.toml:22-23` (22 inline `expect` checks in `core/App.roc`).
+
+## Manifest Drift Audit
+
+- **Audit timestamp:** `2027-01-01T16:21:59Z` (`2027-01-01T10:21:59-06:00`)
+- **Base commit:** `ff902bcb0a818d2a952c8e611d06f28dddc0c4eb`
+- **Executor model:** `Gemini` (runtime exposes only the generic model name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-01T16:21:59Z|2027-01-01T10:21:59-06:00`
+- **Manifest status:** 0 code/manifest drift across `app.toml`, `core/App.roc`, and this `README.md`.
+- **Verified manifest fields:** `id = "futoshiki"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/futoshiki"`), `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/futoshiki-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Static source verification:** 22 inline `expect` declarations in `core/App.roc`; `wants` at lines `290` matches `wants = |_model| "{}"`. Not compiled by producer (`compiled_by_producer: false`).

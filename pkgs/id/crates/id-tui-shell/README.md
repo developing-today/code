@@ -83,7 +83,7 @@ cargo test -p id-tui-shell   # full TUI shell, default-view, and world-mux test 
   and `JoinCapability` across layout/page switches and resizes
   (`restart_count == 0`). `tests/world_mux.rs` (gated on `required-features =
 ["world-mux"]`) exercises the multiplexer.
-- **Full integration test suite — landed (35 suites)**: `tests/app.rs`,
+- **Full integration test suite — landed (36 suites)**: `tests/app.rs`,
   `tests/app_contract.rs`, `tests/behavioral.rs`, `tests/blob_path.rs`,
   `tests/capability_statement.rs`, `tests/default_view_contract.rs`,
   `tests/form.rs`, `tests/form_contract.rs`, `tests/frames_and_session.rs`,
@@ -94,7 +94,8 @@ cargo test -p id-tui-shell   # full TUI shell, default-view, and world-mux test 
   `tests/render_contract.rs`, `tests/session_contract.rs`,
   `tests/suite_session.rs`, `tests/term.rs`, `tests/term_contract.rs`,
   `tests/tui_keys_focus_20261229_1835z.rs`, `tests/tui_keys_frames_0532z.rs`,
-  `tests/tui_shell_keys_1545z.rs`, `tests/tui_shell_keys_and_frames_1028z.rs`,
+  `tests/tui_shell_form_parity_1921z.rs`, `tests/tui_shell_keys_1545z.rs`,
+  `tests/tui_shell_keys_and_frames_1028z.rs`,
   `tests/tui_shell_keys_focus_0737z.rs`, `tests/tui_shell_parity_0243z.rs`,
   `tests/tui_shell_parity_0624z.rs`, `tests/tui_shell_parity_1245z.rs`,
   `tests/tui_shell_parity_1443z.rs`, `tests/tui_shell_parity_1530z.rs`,
@@ -193,3 +194,26 @@ update the registry whenever their schedules or coverage change.
 - **Plaza Wasm ABI (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) pins the host/guest Wasm contract served by worlds that `id-tui-shell` joins.
 - **Capabilities & wants protocol (`id-caps`):** [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../id-caps/WANTS_PROTOCOL.md) specifies the capability and want negotiation model referenced by `id_caps::composition_purity` and shell `JoinCapability` handling.
 - **Patch-series exchange contract:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs producer/consumer patch delivery and static-audit requirements for living spec updates.
+
+## Local cartridges
+
+Run `id-tui-shell --cartridges` to list machine IDs. For example,
+`id-tui-shell --cartridge gb` starts the bundled homebrew fixture.
+Use `--cartridge gb --file ./my-game.gb` to open your own supported
+cartridge. The shell reads at most 16 MiB and passes the file bytes to
+the shared adapter. This mode starts before any network session. It
+accepts no world ticket, capability or peer arguments.
+
+The first frame identifies the cartridge and its license. Read the
+complete bundled notices with `id-tui-shell --cartridge-notices`.
+Use arrows and character keys, or type commands and press Enter for
+text adventures. F2 pauses, F3 steps a frame, F5 saves to an in-memory
+slot, F8 restores, F9 resets and Esc exits. Closing the session discards
+its slot. The adapter's format and instruction limits match the system
+console. Video and keyboard input are supported. This presenter does
+not play audio.
+
+Nix packages include Node 24 and the approved local assets. For a
+source build, keep the sibling `pkgs/id-explorer` directory and install
+Node 24 on the executable path. A missing host, missing notice, absent
+fixture or unresponsive guest is a launch or playback error.

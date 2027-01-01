@@ -4,6 +4,15 @@
 # in .github/workflows/*.{yml,yaml} and .github/actions/*/action.{yml,yaml}
 # current with each action's latest release commit SHA.
 #
+# Auth: GitHub's default GITHUB_TOKEN lacks `workflows: write` and cannot push
+# commits touching `.github/workflows/*`. When workflow files change, this job
+# mints a least-privilege installation token (`contents: write`,
+# `workflows: write`) via Fleet OIDC (`./.github/actions/fleet-oidc-secrets`
+# reading `github-app.backup-app-id` and `github-app.backup-private-key`,
+# falling back to existing `BACKUP_APP_PRIVATE_KEY` or `REPO_AUTOMATION_TOKEN`).
+# When only `.github/actions-lock.json` or `.github/actions/*` changes (or on
+# dry runs), it falls back cleanly to `GITHUB_TOKEN`.
+#
 # Schedule registry: doc/fleet-schedule-registry.md Surface 4 (#4988).
 
 name: actions-lock-update
@@ -13,10 +22,16 @@ on:
     # Weekly on Monday at 05:41 UTC (after cargo-fresh-resolution at 05:23 UTC).
     - cron: "41 5 * * 1"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run actions-lock.py --update --dry-run without pushing or opening a PR"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
   pull-requests: write
+  id-token: write
 
 concurrency:
   group: actions-lock-update
@@ -26,6 +41,9 @@ env:
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   GH_REPO: ${{ github.repository }}
   RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+  ACTIONLINT_VERSION: "1.7.10"
+  ACTIONLINT_SHA256: "f4c76b71db5755a713e6055cbb0857ed07e103e028bda117817660ebadb4386f"
 
 jobs:
   update:
@@ -35,11 +53,15 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      id-token: write
     steps:
       - name: Check out main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
+          # Do not persist GITHUB_TOKEN in .git/config so git push can cleanly
+          # use a workflows:write App token when .github/workflows/* changes.
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -50,11 +72,24 @@ jobs:
         id: update
         run: |
           set -euo pipefail
+          if [ "${DRY_RUN:-false}" = "true" ]; then
+            python3 -I .github/scripts/actions-lock.py --update --dry-run
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "workflows_changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           python3 -I .github/scripts/actions-lock.py --update
           if git diff --quiet -- .github/actions-lock.json .github/workflows .github/actions; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "workflows_changed=false" >> "$GITHUB_OUTPUT"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
+            if git diff --quiet -- .github/workflows; then
+              echo "workflows_changed=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "workflows_changed=true" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
       - name: Run actions-lock unit tests
@@ -63,14 +98,114 @@ jobs:
       - name: Verify lockfile consistency
         run: python3 -I .github/scripts/actions-lock.py --check
 
+      - name: Install actionlint (pinned, checksum-verified)
+        if: steps.update.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$tarball"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
+          echo "ACTIONLINT_BIN=$RUNNER_TEMP/actionlint" >> "$GITHUB_ENV"
+
+      - name: Ensure PyYAML for action-metadata validation
+        if: steps.update.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          python3 -c 'import yaml' 2>/dev/null \
+            || python3 -m pip install --break-system-packages --quiet 'pyyaml>=6,<7' \
+            || python3 -m pip install --quiet 'pyyaml>=6,<7'
+
       - name: Validate workflows and actions
         if: steps.update.outputs.changed == 'true'
         run: bash .github/scripts/check-workflows.sh
 
-      - name: Open or update pull request and enable auto-merge
-        if: steps.update.outputs.changed == 'true'
+      - name: Fetch GitHub App credentials via Fleet OIDC
+        id: oidc-app
+        if: >-
+          steps.update.outputs.changed == 'true'
+          && steps.update.outputs.workflows_changed == 'true'
+          && github.repository == 'developing-today/code'
+          && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: ./.github/actions/fleet-oidc-secrets
+        with:
+          names: github-app.backup-app-id,github-app.backup-private-key
+          env-map: '{"github-app.backup-app-id":"OIDC_APP_ID","github-app.backup-private-key":"OIDC_APP_PRIVATE_KEY"}'
+
+      - name: Detect available workflow-write credentials
+        id: auth-check
+        if: steps.update.outputs.changed == 'true' && steps.update.outputs.workflows_changed == 'true'
+        env:
+          BACKUP_APP_PRIVATE_KEY: ${{ secrets.BACKUP_APP_PRIVATE_KEY }}
         run: |
           set -euo pipefail
+          repo_name="${GITHUB_REPOSITORY#*/}"
+          echo "repo_name=${repo_name}" >> "$GITHUB_OUTPUT"
+          if [ -n "${OIDC_APP_PRIVATE_KEY:-}" ]; then
+            echo "has_app_key=true" >> "$GITHUB_OUTPUT"
+            echo "app_key_source=fleet-oidc" >> "$GITHUB_OUTPUT"
+          elif [ -n "${BACKUP_APP_PRIVATE_KEY:-}" ]; then
+            echo "has_app_key=true" >> "$GITHUB_OUTPUT"
+            echo "app_key_source=repo-secret" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_app_key=false" >> "$GITHUB_OUTPUT"
+            echo "app_key_source=none" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint least-privilege GitHub App token for workflow edits
+        id: workflow-app-token
+        if: >-
+          steps.update.outputs.changed == 'true'
+          && steps.update.outputs.workflows_changed == 'true'
+          && steps.auth-check.outputs.has_app_key == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ env.OIDC_APP_ID || '5562183' }}
+          private-key: ${{ env.OIDC_APP_PRIVATE_KEY || secrets.BACKUP_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.auth-check.outputs.repo_name }}
+          permission-contents: write
+          permission-workflows: write
+
+      - name: Open or update pull request and enable auto-merge
+        if: steps.update.outputs.changed == 'true'
+        env:
+          WORKFLOWS_CHANGED: ${{ steps.update.outputs.workflows_changed }}
+          APP_KEY_SOURCE: ${{ steps.auth-check.outputs.app_key_source }}
+          WORKFLOW_APP_TOKEN: ${{ steps.workflow-app-token.outputs.token }}
+          REPO_AUTOMATION_TOKEN: ${{ secrets.REPO_AUTOMATION_TOKEN }}
+          GITHUB_TOKEN_FALLBACK: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          if [ "${WORKFLOWS_CHANGED}" = "true" ]; then
+            if [ -n "${WORKFLOW_APP_TOKEN:-}" ]; then
+              PUSH_TOKEN="${WORKFLOW_APP_TOKEN}"
+              PUSH_TOKEN_SOURCE="github-app:${APP_KEY_SOURCE:-unknown}"
+            elif [ -n "${REPO_AUTOMATION_TOKEN:-}" ]; then
+              PUSH_TOKEN="${REPO_AUTOMATION_TOKEN}"
+              PUSH_TOKEN_SOURCE="repo-automation-token"
+            else
+              echo "::error::.github/workflows/* files were modified by actions-lock.py --update, but no workflows:write push token is available (GITHUB_TOKEN cannot push workflow edits). Authorize Fleet OIDC (github-app.backup-app-id, github-app.backup-private-key), BACKUP_APP_PRIVATE_KEY, or REPO_AUTOMATION_TOKEN."
+              echo "Modified workflow files:"
+              git diff --name-only -- .github/workflows | sed 's/^/  - /'
+              exit 1
+            fi
+          else
+            PUSH_TOKEN="${GITHUB_TOKEN_FALLBACK}"
+            PUSH_TOKEN_SOURCE="github-token"
+          fi
+          echo "Selected git push credential source: ${PUSH_TOKEN_SOURCE} (workflows_changed=${WORKFLOWS_CHANGED})."
+
+          push_basic_auth="$(printf 'x-access-token:%s' "${PUSH_TOKEN}" | base64 | tr -d '\n')"
+          echo "::add-mask::${push_basic_auth}"
+          git_auth() {
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${push_basic_auth}" "$@"
+          }
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
@@ -80,6 +215,7 @@ jobs:
             echo "Automated weekly update from \`actions-lock-update.yml\`."
             echo
             echo "- Verified with \`test_actions_lock.py\`, \`actions-lock.py --check\`, and \`check-workflows.sh\`."
+            echo "- Push credential path: \`${PUSH_TOKEN_SOURCE}\`."
             echo "- Run: ${RUN_URL}"
             echo
             echo "Changed files:"
@@ -92,13 +228,13 @@ jobs:
           if [ -n "${existing_number}" ]; then
             existing_branch=$(gh pr view "${existing_number}" --json headRefName --jq .headRefName)
             git diff -- .github/actions-lock.json .github/workflows .github/actions > "${RUNNER_TEMP}/actions-lock.patch"
-            if git fetch origin "${existing_branch}" \
+            if git_auth fetch origin "${existing_branch}" \
               && git checkout -f -B "${existing_branch}" "origin/${existing_branch}" \
               && git apply --check "${RUNNER_TEMP}/actions-lock.patch" \
               && git apply "${RUNNER_TEMP}/actions-lock.patch" \
               && git add -- .github/actions-lock.json .github/workflows .github/actions \
               && git commit -m "${pr_title}" \
-              && git push origin "${existing_branch}" \
+              && git_auth push origin "${existing_branch}" \
               && gh pr edit "${existing_number}" --title "${pr_title}" --body-file "${pr_body}"; then
               echo "Updated open automation PR #${existing_number} in place on ${existing_branch}."
               pr_number="${existing_number}"
@@ -116,7 +252,7 @@ jobs:
             git checkout -b "${branch}"
             git add -- .github/actions-lock.json .github/workflows .github/actions
             git commit -m "${pr_title}"
-            git push origin "${branch}"
+            git_auth push origin "${branch}"
             pr_url=$(gh pr create --base main --head "${branch}" \
               --title "${pr_title}" \
               --body-file "${pr_body}")
@@ -131,7 +267,7 @@ jobs:
           else
             echo "${merge_out}"
             echo "${auto_out}"
-            if echo "${merge_out}${auto_out}" | grep -qiE "not authorized|not allowed|protected|permission"; then
+            if echo "${merge_out}${auto_out}" | grep -qiE "not authorized|not allowed|not accessible|protected|permission"; then
               gh pr comment "${pr_number}" --body "Validated by \`actions-lock-update\` (${RUN_URL}), but the workflow token cannot merge or enable auto-merge on protected \`main\`. Ready for a privileged merge."
               echo "::warning::PR #${pr_number} is validated and left open for a privileged merge."
             else

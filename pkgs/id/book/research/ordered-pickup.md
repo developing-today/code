@@ -1,5 +1,7 @@
 # Ordered ID pickup list
 
+> **Reading the 2026 issue titles.** Rows 258 and 341 preserve their original issue titles. Under #32083 the minimal capability profile and the TIC-80 and Pyxel [cartridge machine declarations](../../platforms/fantasy-console/README.md) describe fixed guest formats. The issue titles do not establish general Roc app support.
+
 ## Changes after the December 12 census
 
 Use the [18 priorities](#december-12-2026-priorities) below with these newer results. The census remains fixed at 20:43 UTC. Start the next review by checking which release a person actually receives. Then retry an interrupted order, grade or draft on a clean second host. A successful retry must produce the same result and exactly one durable change.
@@ -1015,6 +1017,7 @@ The comparison used the title field or leading proposal heading before a topic s
 Work items in the ordered pickup queue that touch Roc guest runtimes, browser hosts, or capability sandboxing target three living host ABI contracts:
 
 - **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](../../examples/roc-world/ABI.md), [`host.zig`](../../examples/roc-world/host/src/host.zig), and [`sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
-- **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../../examples/roc-web-wasm/ABI.md) and [`host.zig`](../../examples/roc-web-wasm/host/src/host.zig).
+- **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports (12 required + 2 optional diagnostic exports `web_error_ptr`/`web_error_len`) + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../../examples/roc-web-wasm/ABI.md) and [`host.zig`](../../examples/roc-web-wasm/host/src/host.zig).
 - **Native stdio (`roc-stdio`):** 3-callback native `x64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
 - **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
+- **Scheduled CI & fleet registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md), [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily + `workflow_dispatch`, 5–60 min per-job timeouts), and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily + `workflow_dispatch`).

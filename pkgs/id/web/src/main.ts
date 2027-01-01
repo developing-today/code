@@ -173,16 +173,17 @@ function initScrollShowHeader(
   let ticking = false;
 
   const handleScroll = (): void => {
-    const scrollTop = window.scrollY || document.documentElement.scrollTop;
-    const windowHeight = window.innerHeight;
-    const docHeight = document.documentElement.scrollHeight;
-    const scrollBottom = docHeight - scrollTop - windowHeight;
-    const isScrollingUp = scrollTop < lastScrollTop;
-    const atTop = scrollTop <= headerHeight;
-    const atBottom = scrollBottom <= footerHeight;
-
     if (!ticking) {
       window.requestAnimationFrame(() => {
+        // A checkbox selection and a scroll can both change layout in one
+        // frame. Use the latest position when we paint the navigation.
+        const scrollTop = window.scrollY || document.documentElement.scrollTop;
+        const windowHeight = window.innerHeight;
+        const docHeight = document.documentElement.scrollHeight;
+        const scrollBottom = docHeight - scrollTop - windowHeight;
+        const isScrollingUp = scrollTop < lastScrollTop;
+        const atTop = scrollTop <= headerHeight;
+        const atBottom = scrollBottom <= footerHeight;
         // === HEADER ===
         if (atTop) {
           // At the very top - in normal document flow
@@ -1036,6 +1037,10 @@ async function init(): Promise<void> {
               saveBtn.disabled = false;
               saveBtn.removeAttribute("disabled");
             }
+            // Rename captures the view to reject stale responses. Starting before
+            // the first view exists would make initialization look like navigation.
+            const renameBtn = document.getElementById("rename-btn") as HTMLButtonElement | null;
+            if (renameBtn) renameBtn.disabled = false;
             // Create AutoSaveManager and wire editor:change listener
             this.autoSave = new AutoSaveManager(() => this.saveFile());
             const onEditorChange = () => this.autoSave?.onContentChange();

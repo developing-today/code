@@ -31,6 +31,8 @@ zig build-exe "${HERE}/core/n64_core.zig" \
   --export=n64_get_rdram_len \
   --export=n64_get_ram_ptr \
   --export=n64_get_ram_len \
+  --export=n64_get_dmem_ptr \
+  --export=n64_get_imem_ptr \
   --export=n64_get_rom_ptr \
   --export=n64_get_rom_cap \
   --export=n64_get_state_ptr \

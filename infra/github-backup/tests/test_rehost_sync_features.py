@@ -733,10 +733,35 @@ class RehostSyncFeatureTests(unittest.TestCase):
             "tombstones_count": 0,
         }
 
+        pulls_payload = {
+            "ok": True,
+            "repo": "owner/repo",
+            "generated_at": "2026-12-26T04:00:00Z",
+            "stale": False,
+            "source": "pulls_manifest",
+            "pulls": [
+                {
+                    "number": 7,
+                    "title": "PR 7",
+                    "body": "PR 7 description",
+                    "body_available": True,
+                    "state": "open",
+                    "visibility": "public",
+                }
+            ],
+            "next_cursor": None,
+        }
+
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 if self.path == "/api/v1/owner/repo/status":
                     body = json.dumps(status_payload).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("content-type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif self.path.startswith("/api/v1/owner/repo/pulls"):
+                    body = json.dumps(pulls_payload).encode("utf-8")
                     self.send_response(200)
                     self.send_header("content-type", "application/json")
                     self.end_headers()
@@ -756,7 +781,14 @@ class RehostSyncFeatureTests(unittest.TestCase):
         self.addCleanup(server.server_close)
 
         base_url = f"http://127.0.0.1:{port}"
-        pulls_meta = [{"number": 7, "head_repo": "owner/repo", "is_fork": False}]
+        pulls_meta = [
+            {
+                "number": 7,
+                "head_repo": "owner/repo",
+                "is_fork": False,
+                "body": "PR 7 description",
+            }
+        ]
 
         # Verify against real local mirror clone via patched _run_git mapping URL -> mirror path.
         real_run_git = verify_rehost_clones._run_git
@@ -991,16 +1023,489 @@ class RehostSyncFeatureTests(unittest.TestCase):
         self.assertEqual(nested["untrusted"], True)
 
     def test_rehost_publish_invalid_repo_and_bucket_exit_2(self):
-        # Oracle (#3352): unsafe --repo / --bucket exit 2 before any R2/git work.
+        # Oracle (#3352): unsafe --repo / --bucket / missing --pulls-meta-dir exit 2 before any R2/git work.
         for argv in (
             ["--repo", "../evil", "--bucket", "good-bucket"],
+            ["--repo", "owner/repo..evil", "--bucket", "good-bucket"],
             ["--repo", "owner/repo", "--bucket", "../bad"],
+            [
+                "--repo",
+                "owner/repo",
+                "--pulls-meta-dir",
+                os.path.join(self.root, "absent-dir"),
+            ],
+            [
+                "--repo",
+                "owner/repo",
+                "--pulls-meta-summary",
+                os.path.join(self.root, "absent.json"),
+            ],
         ):
             with self.subTest(argv=argv):
                 self.fake.ops.clear()
                 with redirect_stderr(StringIO()):
                     self.assertEqual(rehost_publish.main(argv), 2)
                 self.assertEqual(self.fake.ops, [])
+
+    def test_normalize_pulls_preserves_public_body_and_fails_closed_for_non_public(
+        self,
+    ):
+        # Oracle (P0-6 / #32402 / Reviewer B1 + Challenger BLOCKING-4): public PRs
+        # preserve sanitized string body with body_available=True (stripping signed
+        # URLs, *.actions.githubusercontent.com, backtick hosts, and raw emails);
+        # private, internal, and restricted PRs are OMITTED fail-closed from pulls.json;
+        # unknown head_repo fails closed with body=None, body_available=False.
+        pulls_doc = rehost_publish.normalize_pulls_for_publish(
+            [
+                {
+                    "number": 1,
+                    "title": "Public with body",
+                    "body": (
+                        "Detailed PR description https://s3.amazonaws.com/x?X-Amz-Signature=leak123 "
+                        "`https://objects.githubusercontent.com` "
+                        "contact alice@corp.internal mailto:bob@private.org "
+                        "keep https://github.com/owner/repo/pull/1"
+                    ),
+                    "html_url": "https://github.com/owner/repo/pull/1",
+                    "head_repo": "owner/repo",
+                    "is_fork": False,
+                    "visibility": "public",
+                },
+                {
+                    "number": 2,
+                    "title": "Public empty body",
+                    "body": "",
+                    "html_url": "https://pipelinesghubeus23.actions.githubusercontent.com/bad",
+                    "head_repo": "owner/repo",
+                    "is_fork": False,
+                    "visibility": "public",
+                },
+                {
+                    "number": 3,
+                    "title": "Public explicit body_available false",
+                    "body": "suppressed",
+                    "body_available": False,
+                    "head_repo": "owner/repo",
+                    "is_fork": False,
+                    "visibility": "public",
+                },
+                {
+                    "number": 4,
+                    "title": "Internal PR must be omitted fail-closed",
+                    "body": "internal secret",
+                    "head_repo": "owner/repo",
+                    "is_fork": False,
+                    "visibility": "internal",
+                },
+                {
+                    "number": 5,
+                    "title": "Private fork omitted entirely",
+                    "body": "fork secret",
+                    "head_repo": "evil/repo",
+                    "is_fork": True,
+                    "head_repo_private": True,
+                    "visibility": "private",
+                },
+                {
+                    "number": 6,
+                    "title": "Missing head_repo fails closed",
+                    "body": "unknown secret",
+                    "is_fork": False,
+                    "visibility": "public",
+                },
+                {
+                    "number": 7,
+                    "title": "Restricted PR must be omitted fail-closed",
+                    "body": "restricted secret",
+                    "head_repo": "owner/repo",
+                    "is_fork": False,
+                    "visibility": "restricted",
+                },
+            ],
+            repo="owner/repo",
+            allowed_fork_owners=[],
+            generated_at="2026-12-31T12:00:00Z",
+            source_provenance="github-hosted-sync",
+            stale_after_seconds=3600,
+        )
+        by_num = {p["number"]: p for p in pulls_doc["pulls"]}
+        self.assertNotIn(4, by_num)
+        self.assertNotIn(5, by_num)
+        self.assertNotIn(7, by_num)
+        self.assertTrue(by_num[1]["body_available"])
+        self.assertNotIn("leak123", by_num[1]["body"])
+        self.assertNotIn("objects.githubusercontent.com", by_num[1]["body"])
+        self.assertNotIn("alice@corp.internal", by_num[1]["body"])
+        self.assertNotIn("bob@private.org", by_num[1]["body"])
+        self.assertIn("https://github.com/owner/repo/pull/1", by_num[1]["body"])
+        self.assertEqual(by_num[1]["html_url"], "https://github.com/owner/repo/pull/1")
+        self.assertEqual(by_num[2]["body"], "")
+        self.assertTrue(by_num[2]["body_available"])
+        self.assertIsNone(by_num[2]["html_url"])
+        self.assertIsNone(by_num[3]["body"])
+        self.assertFalse(by_num[3]["body_available"])
+        self.assertIsNone(by_num[6]["body"])
+        self.assertFalse(by_num[6]["body_available"])
+
+    def test_pulls_meta_dir_uploads_before_refs_json_and_purges_non_public_manifests(
+        self,
+    ):
+        # Oracle (P0-6 / #32402): validated public pulls-meta/<N>.json manifests upload
+        # and byte-verify BEFORE refs.json commits; non-public manifests are refused and
+        # any stale remote pulls-meta/<N>.json for private PRs (or purge_all_pulls_meta)
+        # is deleted from R2; publish-summary.json records pulls_meta_uploaded_count & numbers.
+        src, _mirror = init_source_repo(self.root)
+        head = git("rev-parse", "main", cwd=src).stdout.strip()
+
+        meta_out = os.path.join(self.root, "pulls-meta-out")
+        local_meta = os.path.join(meta_out, "owner", "repo", "pulls-meta")
+        os.makedirs(local_meta, exist_ok=True)
+        with open(os.path.join(local_meta, "10.json"), "w", encoding="utf-8") as fh:
+            json.dump(
+                {
+                    "version": 1,
+                    "repo": "owner/repo",
+                    "number": 10,
+                    "visibility": "public",
+                    "head_sha": head,
+                    "completeness": "complete",
+                    "comments": [],
+                    "reviews": [],
+                    "checks": [],
+                },
+                fh,
+            )
+        # Invalid/private local manifest #11 must NEVER be uploaded
+        with open(os.path.join(local_meta, "11.json"), "w", encoding="utf-8") as fh:
+            json.dump(
+                {
+                    "version": 1,
+                    "repo": "owner/repo",
+                    "number": 11,
+                    "visibility": "private",
+                    "head_sha": head,
+                },
+                fh,
+            )
+
+        # Pre-seed stale remote pulls-meta/11.json & pulls-meta/12.json in R2 bucket
+        remote_meta_dir = os.path.join(self.bucket_dir, "owner/repo/pulls-meta")
+        os.makedirs(remote_meta_dir, exist_ok=True)
+        for stale_n in (11, 12):
+            with open(
+                os.path.join(remote_meta_dir, f"{stale_n}.json"), "w", encoding="utf-8"
+            ) as fh:
+                fh.write('{"stale": true}\n')
+
+        summary_in = os.path.join(self.root, "fetch-summary.json")
+        with open(summary_in, "w", encoding="utf-8") as fh:
+            json.dump(
+                {"skipped_non_public_numbers": [12], "purge_all_pulls_meta": False}, fh
+            )
+
+        pulls_file = os.path.join(self.root, "pulls.json")
+        with open(pulls_file, "w", encoding="utf-8") as fh:
+            json.dump(
+                {
+                    "pulls": [
+                        {
+                            "number": 10,
+                            "title": "Public PR",
+                            "body": "Public body",
+                            "head_repo": "owner/repo",
+                            "is_fork": False,
+                            "visibility": "public",
+                        }
+                    ]
+                },
+                fh,
+            )
+
+        pub_summary_path = os.path.join(self.root, "publish-summary.json")
+        self.fake.ops.clear()
+        rc = rehost_publish.main(
+            [
+                "--repo",
+                "owner/repo",
+                "--root",
+                self.root,
+                "--bucket",
+                "test-bucket",
+                "--pulls-metadata",
+                pulls_file,
+                "--pulls-meta-dir",
+                meta_out,
+                "--pulls-meta-summary",
+                summary_in,
+                "--summary-json",
+                pub_summary_path,
+            ]
+        )
+        self.assertEqual(rc, 0)
+
+        puts = [key for op, key in self.fake.ops if op == "put"]
+        meta_idx = next(
+            i for i, k in enumerate(puts) if k.endswith("/pulls-meta/10.json")
+        )
+        refs_idx = next(i for i, k in enumerate(puts) if k.endswith("/refs.json"))
+        self.assertLess(meta_idx, refs_idx)
+        self.assertTrue(os.path.isfile(os.path.join(remote_meta_dir, "10.json")))
+        self.assertFalse(os.path.exists(os.path.join(remote_meta_dir, "11.json")))
+        self.assertFalse(os.path.exists(os.path.join(remote_meta_dir, "12.json")))
+
+        with open(pub_summary_path, encoding="utf-8") as fh:
+            pub_summary = json.load(fh)
+        self.assertEqual(pub_summary["pulls_meta_uploaded_count"], 1)
+        self.assertEqual(pub_summary["pulls_meta_exported_numbers"], [10])
+
+        # Now test repo becoming private (purge_all_pulls_meta=True) -> purges
+        # BOTH 10.json AND stale pulls.json BEFORE refs.json commits, even when
+        # --pulls-metadata is still supplied!
+        remote_pulls_json = os.path.join(self.bucket_dir, "owner/repo/pulls.json")
+        self.assertTrue(os.path.isfile(remote_pulls_json))
+        with open(summary_in, "w", encoding="utf-8") as fh:
+            json.dump(
+                {"skipped_non_public_numbers": [10], "purge_all_pulls_meta": True}, fh
+            )
+        self.fake.ops.clear()
+        rc2 = rehost_publish.main(
+            [
+                "--repo",
+                "owner/repo",
+                "--root",
+                self.root,
+                "--bucket",
+                "test-bucket",
+                "--pulls-metadata",
+                pulls_file,
+                "--pulls-meta-dir",
+                meta_out,
+                "--pulls-meta-summary",
+                summary_in,
+                "--summary-json",
+                pub_summary_path,
+            ]
+        )
+        self.assertEqual(rc2, 0)
+        self.assertFalse(os.path.exists(os.path.join(remote_meta_dir, "10.json")))
+        self.assertFalse(os.path.exists(remote_pulls_json))
+        # Verify pulls.json was deleted BEFORE refs.json was put, and NEVER re-uploaded
+        self.assertFalse(
+            any(op == "put" and k.endswith("/pulls.json") for op, k in self.fake.ops)
+        )
+        del_pulls_idx = next(
+            i
+            for i, (op, k) in enumerate(self.fake.ops)
+            if op == "del" and k.endswith("/pulls.json")
+        )
+        refs_put_idx = next(
+            i
+            for i, (op, k) in enumerate(self.fake.ops)
+            if op == "put" and k.endswith("/refs.json")
+        )
+        self.assertLess(del_pulls_idx, refs_put_idx)
+        with open(pub_summary_path, encoding="utf-8") as fh:
+            pub_summary2 = json.load(fh)
+        self.assertEqual(pub_summary2["pulls_meta_uploaded_count"], 0)
+        self.assertEqual(pub_summary2["pulls_meta_exported_numbers"], [])
+        self.assertTrue(pub_summary2["pulls_json_purged"])
+        self.assertTrue(pub_summary2["purge_all_pulls_meta"])
+
+    def test_pulls_meta_dir_rejects_symlinks_to_external_files(self):
+        # Oracle (Challenger BLOCKING-3): _sync_pulls_meta_to_r2 MUST refuse
+        # symlinked manifest files (and symlinked directories escaping root),
+        # never opening or uploading external files into public R2.
+        src, _mirror = init_source_repo(self.root)
+        head = git("rev-parse", "main", cwd=src).stdout.strip()
+
+        outside_secret = os.path.join(self.root, "outside_target.json")
+        with open(outside_secret, "w", encoding="utf-8") as fh:
+            json.dump(
+                {
+                    "version": 1,
+                    "repo": "owner/repo",
+                    "number": 6,
+                    "visibility": "public",
+                    "head_sha": head,
+                    "comments": [{"id": 1, "body": "EXFILTRATED_SECRET"}],
+                },
+                fh,
+            )
+
+        meta_out = os.path.join(self.root, "pulls-meta-symlink-test")
+        local_meta = os.path.join(meta_out, "owner", "repo", "pulls-meta")
+        os.makedirs(local_meta, exist_ok=True)
+        with open(os.path.join(local_meta, "1.json"), "w", encoding="utf-8") as fh:
+            json.dump(
+                {
+                    "version": 1,
+                    "repo": "owner/repo",
+                    "number": 1,
+                    "visibility": "public",
+                    "head_sha": head,
+                    "comments": [],
+                    "reviews": [],
+                    "checks": [],
+                },
+                fh,
+            )
+        os.symlink(outside_secret, os.path.join(local_meta, "6.json"))
+
+        self.fake.ops.clear()
+        doc = rehost_publish.publish_repo(
+            "owner/repo",
+            self.root,
+            "test-bucket",
+            pulls_meta_dir=meta_out,
+        )
+        self.assertEqual(doc["pulls_meta_exported_numbers"], [1])
+        remote_meta_dir = os.path.join(self.bucket_dir, "owner/repo/pulls-meta")
+        self.assertTrue(os.path.isfile(os.path.join(remote_meta_dir, "1.json")))
+        self.assertFalse(os.path.exists(os.path.join(remote_meta_dir, "6.json")))
+        self.assertFalse(
+            any(
+                op == "put" and k.endswith("/pulls-meta/6.json")
+                for op, k in self.fake.ops
+            )
+        )
+
+    def test_raw_github_base_repo_non_public_fails_closed_in_classify_and_normalize(
+        self,
+    ):
+        # Oracle (R2-MINOR-2 / #32402): raw GitHub REST PR JSON fed directly to
+        # classify_pull_entry() or normalize_pulls_for_publish() with private,
+        # internal, or restricted base.repo MUST fail closed even when head.repo
+        # is public and top-level private/visibility fields are absent or public.
+        raw_private_base = {
+            "number": 701,
+            "title": "Private base PR",
+            "body": "secret base body",
+            "head": {"repo": {"full_name": "owner/repo", "private": False}},
+            "base": {"repo": {"full_name": "owner/repo", "private": True}},
+        }
+        v_priv = rehost_publish.classify_pull_entry(
+            raw_private_base, repo="owner/repo", allowed_fork_owners=["owner"]
+        )
+        self.assertFalse(v_priv["eligible"])
+        self.assertTrue(v_priv["untrusted"])
+        self.assertEqual(v_priv["visibility"], "private")
+
+        raw_internal_base = {
+            "number": 702,
+            "title": "Internal base PR",
+            "body": "internal base body",
+            "visibility": "public",
+            "head": {
+                "repo": {
+                    "full_name": "owner/repo",
+                    "private": False,
+                    "visibility": "public",
+                }
+            },
+            "base": {
+                "repo": {
+                    "full_name": "owner/repo",
+                    "private": False,
+                    "visibility": "Internal",
+                }
+            },
+        }
+        v_int = rehost_publish.classify_pull_entry(
+            raw_internal_base, repo="owner/repo", allowed_fork_owners=["owner"]
+        )
+        self.assertFalse(v_int["eligible"])
+        self.assertTrue(v_int["untrusted"])
+        self.assertEqual(v_int["visibility"], "internal")
+
+        raw_restricted_base = {
+            "number": 703,
+            "title": "Restricted base PR",
+            "body": "restricted base body",
+            "head": {"repo": {"full_name": "owner/repo", "visibility": "public"}},
+            "base": {"repo": {"full_name": "owner/repo", "visibility": "restricted"}},
+        }
+        v_res = rehost_publish.classify_pull_entry(
+            raw_restricted_base, repo="owner/repo", allowed_fork_owners=["owner"]
+        )
+        self.assertFalse(v_res["eligible"])
+        self.assertTrue(v_res["untrusted"])
+        self.assertEqual(v_res["visibility"], "restricted")
+
+        raw_private_fork_flag = {
+            "number": 704,
+            "head_repo": "owner/repo",
+            "is_fork": False,
+            "visibility": "public",
+            "is_private_fork": True,
+        }
+        v_pf = rehost_publish.classify_pull_entry(
+            raw_private_fork_flag, repo="owner/repo", allowed_fork_owners=["owner"]
+        )
+        self.assertFalse(v_pf["eligible"])
+        self.assertEqual(v_pf["visibility"], "private")
+
+        raw_public = {
+            "number": 705,
+            "title": "Public raw PR HTTPS://objects.githubusercontent.com./secret",
+            "body": (
+                "Clone git@github.com:developing-today/code.git with pkg@1.2.3-beta.rc; "
+                "drop Https://s3.amazonaws.com/b/k?X-AMZ-SIGNATURE=SECRET and alice@corp.internal"
+            ),
+            "html_url": "HTTPS://objects.githubusercontent.com./bad",
+            "head": {
+                "repo": {
+                    "full_name": "owner/repo",
+                    "private": False,
+                    "visibility": "public",
+                }
+            },
+            "base": {
+                "repo": {
+                    "full_name": "owner/repo",
+                    "private": False,
+                    "visibility": "public",
+                }
+            },
+        }
+        v_pub = rehost_publish.classify_pull_entry(
+            raw_public, repo="owner/repo", allowed_fork_owners=[]
+        )
+        self.assertTrue(v_pub["eligible"])
+        self.assertFalse(v_pub["untrusted"])
+        self.assertEqual(v_pub["visibility"], "public")
+
+        doc = rehost_publish.normalize_pulls_for_publish(
+            [
+                raw_private_base,
+                raw_internal_base,
+                raw_restricted_base,
+                raw_private_fork_flag,
+                raw_public,
+            ],
+            repo="owner/repo",
+            allowed_fork_owners=["owner"],
+            generated_at="2026-12-31T20:30:00Z",
+            source_provenance="github-hosted-sync",
+            stale_after_seconds=3600,
+        )
+        self.assertEqual([p["number"] for p in doc["pulls"]], [705])
+        p705 = doc["pulls"][0]
+        self.assertEqual(p705["title"], "Public raw PR [redacted-url]")
+        self.assertIsNone(p705["html_url"])
+        self.assertIn("git@github.com:developing-today/code.git", p705["body"])
+        self.assertIn("pkg@1.2.3-beta.rc", p705["body"])
+        self.assertNotIn("SECRET", p705["body"])
+        self.assertNotIn("alice@corp.internal", p705["body"])
+
+    def test_publish_repo_programmatic_rejects_dotdot_in_repo_parts(self):
+        # Oracle (Round 2 Reviewer note / #3352): programmatic publish_repo()
+        # enforces the same '..' path-component rejection as CLI _validate_args().
+        self.fake.ops.clear()
+        for bad_repo in ("owner/repo..evil", "own..er/repo", "../evil"):
+            with self.subTest(bad_repo=bad_repo):
+                with self.assertRaisesRegex(ValueError, "safe path components"):
+                    rehost_publish.publish_repo(bad_repo, self.root, "test-bucket")
+        self.assertEqual(self.fake.ops, [])
 
 
 if __name__ == "__main__":

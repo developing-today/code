@@ -61,6 +61,7 @@
       "jayson": "^5.0.0"
     },
     "@npmcli/arborist": {
+      "glob": "^15.0.14",
       "minimatch": "^11.0.1"
     },
     "ethjs-unit": {
@@ -69,7 +70,7 @@
     "number-to-bn": {
       "bn.js": "^4.12.3"
     },
-    "tar": "^8.0.2",
+    "tar": "^8.2.2",
     "es-toolkit": "^1.53.1"
   }
 }

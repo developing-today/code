@@ -1,6 +1,6 @@
-//! Contract tests for `WANTS_PROTOCOL.md` Section 4.1 (Runtime Providers, 77 entries):
-//! verifies the exact `ProviderKind` breakdown (71 `Request`, 5 `Subscription`, 1 `Event`)
-//! and the exact `DefaultCeiling` partition (24 `Included`, 53 `Excluded`) across all 77
+//! Contract tests for `WANTS_PROTOCOL.md` Section 4.1 (Runtime Providers, 84 entries):
+//! verifies the exact `ProviderKind` breakdown (78 `Request`, 5 `Subscription`, 1 `Event`)
+//! and the exact `DefaultCeiling` partition (24 `Included`, 60 `Excluded`) across all 84
 //! runtime providers in `PRODUCTION_CATALOG_ENTRIES`.
 //!
 //! Refs #31813
@@ -19,7 +19,7 @@ const EXPECTED_SUBSCRIPTIONS: [&str; 5] = [
 
 const EXPECTED_EVENTS: [&str; 1] = ["form.result"];
 
-const EXPECTED_EXCLUDED_RUNTIME_PROVIDERS: [&str; 53] = [
+const EXPECTED_EXCLUDED_RUNTIME_PROVIDERS: [&str; 60] = [
     "http.fetch",
     "notify",
     "loc.position",
@@ -73,10 +73,17 @@ const EXPECTED_EXCLUDED_RUNTIME_PROVIDERS: [&str; 53] = [
     "storage.memory-card",
     "storage.snapshot",
     "storage.sram",
+    "audio.pcm",
+    "program.com",
+    "program.mz-exe",
+    "program.snes",
+    "program.genesis",
+    "program.psx",
+    "program.z64",
 ];
 
 #[test]
-fn runtime_providers_partition_into_71_requests_5_subscriptions_and_1_event() {
+fn runtime_providers_partition_into_78_requests_5_subscriptions_and_1_event() {
     let mut requests = Vec::new();
     let mut subscriptions = Vec::new();
     let mut events = Vec::new();
@@ -90,10 +97,10 @@ fn runtime_providers_partition_into_71_requests_5_subscriptions_and_1_event() {
         }
     }
 
-    assert_eq!(requests.len(), 71);
+    assert_eq!(requests.len(), 78);
     assert_eq!(subscriptions.as_slice(), &EXPECTED_SUBSCRIPTIONS);
     assert_eq!(events.as_slice(), &EXPECTED_EVENTS);
-    assert_eq!(requests.len() + subscriptions.len() + events.len(), 77);
+    assert_eq!(requests.len() + subscriptions.len() + events.len(), 84);
 }
 
 #[test]
@@ -123,7 +130,7 @@ fn runtime_providers_partition_into_24_included_and_53_excluded_default_ceilings
         excluded_runtime.as_slice(),
         &EXPECTED_EXCLUDED_RUNTIME_PROVIDERS
     );
-    assert_eq!(included_runtime.len() + excluded_runtime.len(), 77);
+    assert_eq!(included_runtime.len() + excluded_runtime.len(), 84);
     // 24 included runtime providers + 12 included PlatformModules = 36 total default ceiling entries.
     assert_eq!(default_ceiling.len(), 36);
 }

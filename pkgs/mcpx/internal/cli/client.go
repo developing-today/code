@@ -620,11 +620,11 @@ func (c *Client) EnsureDaemon(ctx context.Context) error {
 			if _, derr := c.do(ctx, http.MethodGet, "/v1/health", nil); derr == nil {
 				return nil
 			} else {
-				return fmt.Errorf("no mcpx daemon at %s (remote command: %s): %v; it is not started from here",
+				return fmt.Errorf("no Developing MCP daemon at %s (remote command: %s): %v; it is not started from here",
 					c.sshURL, strings.Join(c.ssh.RemoteCommand(), " "), derr)
 			}
 		}
-		return fmt.Errorf("no mcpx daemon at %s; it is not started from here", c.endpoint)
+		return fmt.Errorf("no Developing MCP daemon at %s; it is not started from here", c.endpoint)
 	}
 	if c.Ping(ctx) {
 		return nil
@@ -704,7 +704,7 @@ func (c *Client) EnsureDaemon(ctx context.Context) error {
 		// new log output the wait runs to the deadline as before.
 		if !daemon.ProcessAlive(pid) {
 			if tail := c.logTailSince(logPath, logOffset); tail != "" && !strings.Contains(tail, "a daemon is already listening on") {
-				return fmt.Errorf("daemon did not become ready; see %s\n%s", logPath, tail)
+				return fmt.Errorf("the Developing MCP daemon did not become ready; see %s\n%s", logPath, tail)
 			}
 		}
 		select {
@@ -720,7 +720,7 @@ func (c *Client) EnsureDaemon(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return fmt.Errorf("daemon did not become ready; see %s\n%s", logPath, c.logTailSince(logPath, 0))
+	return fmt.Errorf("the Developing MCP daemon did not become ready; see %s\n%s", logPath, c.logTailSince(logPath, 0))
 }
 
 // logTailSince returns the daemon log's content from byte offset on,

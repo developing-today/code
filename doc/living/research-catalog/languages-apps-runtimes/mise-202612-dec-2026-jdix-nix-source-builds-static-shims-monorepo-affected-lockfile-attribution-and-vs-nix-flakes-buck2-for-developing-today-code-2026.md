@@ -26,30 +26,34 @@ For `developing-today/code`, **Nix Flakes + `crane` + Cloudflare R2** remain the
 
 `mise` unifies three traditionally separate layers—tool version resolution (`aqua`, `cargo-binstall`, `ubi`, `npm`, `pypi`, and experimental `nix:` via `jdix`), scoped environment variables (`[env]` + shell hooks/shims), and a DAG-aware monorepo task runner (`//path:task`, `:task`).
 
-| Subsystem | Prior State (`< 2026.12`) | Late-2026 State (`v2026.12.1`–`v2026.12.22`) | Operational Impact |
-| :--- | :--- | :--- | :--- |
-| **Shim Dispatch** | Every shim invocation spawned `mise` (~`13.3 ms` overhead on Linux) | Experimental `shim = "static"` (`#17779`) emits a thin direct wrapper (`0.71 ms` for `rg --version` on Linux; Unix-only, non-script tools) | Near-zero shell latency for global CLI tools without losing per-project overrides |
-| **Monorepo Task Planning** | Lockfile edits triggered full-repo runs; $O(N^2)$ task-list reloads | Transitive `Cargo.lock` / `uv.lock` / `go.work` / `pnpm-lock.yaml` attribution (`#16350`, `#16348`); `--affected-json` (`#16351`); $O(1)$ task-list load (`9.90s` → `0.34s`, `0ac5155`) | Viable CI planner for multi-language workspaces without standing up Bazel/Buck2 |
-| **Experimental `nix:` Backend** | `jdix 1.6.0`; cache-only; ~1,000-input macOS ceiling | `jdix 1.7.0` (`#17593`); `build = true` local builds (`#17808`); ~3,500 macOS inputs; `mise nix store gc` (`#17849`); cached flake shells (`#17852`) | Bridges `mise.toml` workflows to `nixpkgs` / flakes without full Nix CLI ergonomics |
-| **Lockfile & Supply Chain** | Per-subproject lockfiles; manual updates | Root monorepo lockfile rollout (`2026.12.0` warn → `2027.6.0` default); `--minimum-release-age`; provenance mismatch hard-fail; `mise deps upgrade` for GitHub/GitLab/Forgejo/Gitea | Stronger supply-chain parity with `cargo-deny` / Cargo `min-publish-age` |
+| Subsystem                       | Prior State (`< 2026.12`)                                           | Late-2026 State (`v2026.12.1`–`v2026.12.22`)                                                                                                                                            | Operational Impact                                                                  |
+| :------------------------------ | :------------------------------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------- |
+| **Shim Dispatch**               | Every shim invocation spawned `mise` (~`13.3 ms` overhead on Linux) | Experimental `shim = "static"` (`#17779`) emits a thin direct wrapper (`0.71 ms` for `rg --version` on Linux; Unix-only, non-script tools)                                              | Near-zero shell latency for global CLI tools without losing per-project overrides   |
+| **Monorepo Task Planning**      | Lockfile edits triggered full-repo runs; $O(N^2)$ task-list reloads | Transitive `Cargo.lock` / `uv.lock` / `go.work` / `pnpm-lock.yaml` attribution (`#16350`, `#16348`); `--affected-json` (`#16351`); $O(1)$ task-list load (`9.90s` → `0.34s`, `0ac5155`) | Viable CI planner for multi-language workspaces without standing up Bazel/Buck2     |
+| **Experimental `nix:` Backend** | `jdix 1.6.0`; cache-only; ~1,000-input macOS ceiling                | `jdix 1.7.0` (`#17593`); `build = true` local builds (`#17808`); ~3,500 macOS inputs; `mise nix store gc` (`#17849`); cached flake shells (`#17852`)                                    | Bridges `mise.toml` workflows to `nixpkgs` / flakes without full Nix CLI ergonomics |
+| **Lockfile & Supply Chain**     | Per-subproject lockfiles; manual updates                            | Root monorepo lockfile rollout (`2026.12.0` warn → `2027.6.0` default); `--minimum-release-age`; provenance mismatch hard-fail; `mise deps upgrade` for GitHub/GitLab/Forgejo/Gitea     | Stronger supply-chain parity with `cargo-deny` / Cargo `min-publish-age`            |
 
-*Verification note*: All PR numbers, benchmarks (`13.3 ms` → `0.71 ms`; `9.90s` → `0.34s`), and version schedules (`2027.6.0`) are verified directly from [`jdx/mise` Releases](https://github.com/jdx/mise/releases), [YADOC `mise 2026.12.1` release notes](https://rwatcher.yadoc.fr/components/85c3a1f7-4c9a-4166-900c-0eb1ca8bd6c9/99e6fbcd-ee84-44df-bd51-b87fb755e126), [`jdx/mise` commit `0ac5155`](https://entire.com/gh/jdx/mise/commit/0ac5155f1c995ab746571f334d6a523b490f0fb8), and [`mise.jdx.dev`](https://mise.jdx.dev/dev-tools/mise-lock.html).
+_Verification note_: All PR numbers, benchmarks (`13.3 ms` → `0.71 ms`; `9.90s` → `0.34s`), and version schedules (`2027.6.0`) are verified directly from [`jdx/mise` Releases](https://github.com/jdx/mise/releases), [YADOC `mise 2026.12.1` release notes](https://rwatcher.yadoc.fr/components/85c3a1f7-4c9a-4166-900c-0eb1ca8bd6c9/99e6fbcd-ee84-44df-bd51-b87fb755e126), [`jdx/mise` commit `0ac5155`](https://entire.com/gh/jdx/mise/commit/0ac5155f1c995ab746571f334d6a523b490f0fb8), and [`mise.jdx.dev`](https://mise.jdx.dev/dev-tools/mise-lock.html).
 
 ---
 
 ## 2. Deep Dive: Monorepo `--affected`, `mise.lock`, and `jdix 1.7`
 
 ### 2.1 Precision `--affected` Selection Without a Full Build Graph
+
 In `v2026.12.1`, `mise run --affected` parses ecosystem lockfiles (`Cargo.lock`, `uv.lock`, `pnpm-lock.yaml`) and workspace manifests (`Cargo.toml`, `pyproject.toml`, `go.work`/`go.mod` `require` directives including `// indirect`) to select only the workspace members impacted by a bumped dependency and their transitive dependents (`#16350`, `#16348`). When attribution is ambiguous (new/deleted lockfile, member added/removed, non-package metadata edit), it safely falls back to selecting all projects of **that ecosystem only** rather than the entire monorepo. Paired with `[monorepo].affected_ignore` (e.g., `["README.md", "docs/**/*.md"]`) and local `include = [...]` config tracking (`#16352`, `#16354`), this gives Rust + Go + Python + JS monorepos a low-friction CI filter.
 
 ### 2.2 `mise.lock` Trust & Cooldown Mechanics
+
 Per [`mise.jdx.dev/dev-tools/mise-lock.html`](https://mise.jdx.dev/dev-tools/mise-lock.html), `mise.lock` is explicitly a **security trust input**:
+
 - When an entry records both a checksum and provenance (e.g., Sigstore / GitHub Attestation), `mise install` verifies the checksum on every download and skips re-running provenance verification—meaning **PR reviewers must audit `mise.lock` diffs** just like `flake.lock` or `Cargo.lock`.
 - If an upstream release tag is silently re-uploaded with different bytes and `mise` cannot establish equivalent provenance, `mise lock` refuses to overwrite the entry.
 - `mise lock --minimum-release-age 90d` filters floating version requests (`node = "24"`, `latest`) by age while preserving already-locked entries so cooldowns never trigger accidental downgrades.
 
 ### 2.3 Failure Modes & Operational Caveats (`v2026.12.22`)
-1. **Unencrypted Coding-Agent `[env]` Cache (`#17726`, `#17778`)**: The Claude Code, OpenCode, and Pi `mise` plugins cache resolved `[env]` maps on disk (user-readable, **unencrypted**) until inputs change. Any secret in `[env]` *must* carry `redact = true` to avoid plaintext disk persistence.
+
+1. **Unencrypted Coding-Agent `[env]` Cache (`#17726`, `#17778`)**: The Claude Code, OpenCode, and Pi `mise` plugins cache resolved `[env]` maps on disk (user-readable, **unencrypted**) until inputs change. Any secret in `[env]` _must_ carry `redact = true` to avoid plaintext disk persistence.
 2. **Nix Lockfile Version Skew (`#17872`)**: `v2026.12.22` includes `nixpkgs` man pages in newly locked entries; teammates running older `mise` versions will silently drop those entries on plain `mise install`, forcing synchronized `mise` upgrades across shared repos.
 3. **Static Shim Boundaries (`#17779`)**: Static shims are Unix-only (unavailable on Windows), unsupported for script-based tools or tools requiring `mise`-injected environment variables, and require `mise reshim` after config edits.
 4. **`mise ls --monorepo` Cache-Key Trap**: Per [`mise.jdx.dev/tasks/monorepo.html`](https://mise.jdx.dev/tasks/monorepo.html), `mise ls --monorepo` omits a root tool version if every subproject overrides it, even though `mise install` still installs it—so `mise ls --monorepo` must never be hashed alone as a CI cache key.
@@ -59,13 +63,13 @@ Per [`mise.jdx.dev/dev-tools/mise-lock.html`](https://mise.jdx.dev/dev-tools/mis
 
 ## 3. Comparative Matrix: `mise 2026.12.22` vs. Nix Flakes, `Buck2`, and `dotslash`
 
-| Dimension | `mise` (`v2026.12.22`) | Nix Flakes + `crane` + R2 | Meta `Buck2` | Meta `dotslash` (`0.5.9`) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Primary Strength** | Fast polyglot dev-tool + env + monorepo task orchestration | Full transitive-closure hermeticity + NAR binary cache | Fine-grained DICE incremental build graph + REAPI | Zero-dependency git-committed binary pointers |
-| **Hermetic C/System Libs** | Partial (via experimental `nix:` / `jdix 1.7`) | **Complete** (exact `glibc`/`musl`/`LLVM`/`OpenBLAS` closure) | High (when paired with Nix/toolchains) | None (relies on host ABI / static binaries) |
-| **Monorepo `--affected`** | Built-in (`Cargo.lock`, `uv.lock`, `go.work`, `pnpm`) | External (`nix-eval-jobs` / path filters) | Native target-graph query (`buck2 targets`) | N/A |
-| **Windows / macOS / Linux** | Native Rust binary; Windows container daemons (`2026.12.1`) | Linux + macOS native; Windows via WSL2 | Linux + macOS + Windows | Linux + macOS + Windows |
-| **License & Source MSRV** | MIT (Rust `1.97+`) | LGPL-2.1 (Nix) / MIT (`crane`) | MIT / Apache-2.0 | MIT / Apache-2.0 |
+| Dimension                   | `mise` (`v2026.12.22`)                                      | Nix Flakes + `crane` + R2                                     | Meta `Buck2`                                      | Meta `dotslash` (`0.5.9`)                     |
+| :-------------------------- | :---------------------------------------------------------- | :------------------------------------------------------------ | :------------------------------------------------ | :-------------------------------------------- |
+| **Primary Strength**        | Fast polyglot dev-tool + env + monorepo task orchestration  | Full transitive-closure hermeticity + NAR binary cache        | Fine-grained DICE incremental build graph + REAPI | Zero-dependency git-committed binary pointers |
+| **Hermetic C/System Libs**  | Partial (via experimental `nix:` / `jdix 1.7`)              | **Complete** (exact `glibc`/`musl`/`LLVM`/`OpenBLAS` closure) | High (when paired with Nix/toolchains)            | None (relies on host ABI / static binaries)   |
+| **Monorepo `--affected`**   | Built-in (`Cargo.lock`, `uv.lock`, `go.work`, `pnpm`)       | External (`nix-eval-jobs` / path filters)                     | Native target-graph query (`buck2 targets`)       | N/A                                           |
+| **Windows / macOS / Linux** | Native Rust binary; Windows container daemons (`2026.12.1`) | Linux + macOS native; Windows via WSL2                        | Linux + macOS + Windows                           | Linux + macOS + Windows                       |
+| **License & Source MSRV**   | MIT (Rust `1.97+`)                                          | LGPL-2.1 (Nix) / MIT (`crane`)                                | MIT / Apache-2.0                                  | MIT / Apache-2.0                              |
 
 ---
 
@@ -97,6 +101,7 @@ Per [`mise.jdx.dev/dev-tools/mise-lock.html`](https://mise.jdx.dev/dev-tools/mis
 ## 7. Primary Citations & Sibling Cross-Links
 
 ### Primary External Sources
+
 - [`jdx/mise` GitHub Repository](https://github.com/jdx/mise) & [`jdx/mise` Releases (`v2026.12.22`, Dec 30, 2026)](https://github.com/jdx/mise/releases)
 - [NewReleases.io: `jdx/mise v2026.12.22` Full Release Notes](https://newreleases.io/project/github/jdx/mise/release/v2026.12.22)
 - [YADOC Release Watcher: `mise-en-place 2026.12.1` (`--affected`, Windows container daemons, Rust 1.97 MSRV)](https://rwatcher.yadoc.fr/components/85c3a1f7-4c9a-4166-900c-0eb1ca8bd6c9/99e6fbcd-ee84-44df-bd51-b87fb755e126)
@@ -105,6 +110,7 @@ Per [`mise.jdx.dev/dev-tools/mise-lock.html`](https://mise.jdx.dev/dev-tools/mis
 - [`mise.jdx.dev`: Monorepo Tasks & Config Roots](https://mise.jdx.dev/tasks/monorepo.html)
 
 ### Sibling Cross-Links (`doc/living/research-catalog/languages-apps-runtimes/`)
+
 - [`cargo-binstall 1.29`–`1.31.0` (Dec 2026): Post-Quantum Signing, GitHub Attestations + TUF, ZIP Hardening, and `glibc 2.36` Probing](./cargo-binstall-129-to-131-dec-2026-post-quantum-signing-github-attestations-tuf-zip-hardening-glibc236-probing-and-vs-dotslash-mise-nix-r2-for-developing-today-code-2026.md)
 - [Nix, Lix, and Cloudflare R2 Binary Cache](./nix-lix-and-cloudflare-r2-binary-cache-2026.md)
 - [`Snix` (2025–2026): Rust Nix Evaluator, `castore` Merkle Blobstore, and vs. Lix/CppNix](./snix-2025-to-2026-rust-nix-evaluator-castore-merkle-blobstore-nar-bridge-fuse-virtiofs-and-vs-lix-cppnix-for-r2-cache-fleet-and-launchpad-2026.md)

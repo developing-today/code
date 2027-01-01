@@ -66,7 +66,7 @@ proptest! {
         prop_assert_eq!(plan, expected);
     }
 
-    /// A remembered success is tried alone while `now.saturating_sub(at) <= memory_ttl_ms`,
+    /// A listed remembered success is tried alone while `now.saturating_sub(at) <= memory_ttl_ms`,
     /// goes stale strictly past that boundary, and is immediately forgotten upon failure.
     #[test]
     fn fresh_success_ttl_boundary_and_failure_invalidation(
@@ -80,6 +80,15 @@ proptest! {
 
         let delta = within_delta.min(policy.memory_ttl_ms);
         let fresh_now = at.saturating_add(delta);
+        let mut policy = policy;
+        if !policy.order.contains(&transport) {
+            prop_assert_eq!(memory.fresh_success("peer-x", &policy, fresh_now), None);
+            prop_assert_eq!(
+                memory.plan("peer-x", &policy, fresh_now),
+                PeerMemory::new().plan("peer-x", &policy, fresh_now)
+            );
+            policy.order.push(transport.clone());
+        }
         prop_assert_eq!(
             memory.fresh_success("peer-x", &policy, fresh_now),
             Some(transport.as_str())
@@ -162,7 +171,9 @@ proptest! {
         } else {
             let mut now = started;
             let mut step = 0_usize;
+            let mut tried = BTreeSet::new();
             while let Some(probe) = negotiation.next_probe(now) {
+                prop_assert!(tried.insert(probe.transport.clone()));
                 prop_assert!(probe.deadline <= budget_end);
                 prop_assert!(probe.deadline <= now.saturating_add(policy.probe_deadline_ms));
                 prop_assert!(negotiation.probes() <= policy.max_probes);
@@ -174,7 +185,7 @@ proptest! {
                     ProbeResult::Failed
                 };
                 negotiation.report(&probe, res, now, &mut memory);
-                if res == ProbeResult::Connected {
+                if res == ProbeResult::Connected && now <= probe.deadline {
                     prop_assert_eq!(
                         negotiation.state(),
                         &NegotiationState::Connected(probe.transport)
@@ -182,6 +193,9 @@ proptest! {
                     prop_assert_eq!(negotiation.next_probe(now), None);
                     break;
                 }
+                // Even a successful connection after the deadline counts as a failure.
+                prop_assert_eq!(negotiation.state(), &NegotiationState::Probing);
+                prop_assert_eq!(memory.fresh_success("peer-n", &policy, now), None);
                 step += 1;
             }
             prop_assert!(negotiation.probes() <= policy.max_probes);

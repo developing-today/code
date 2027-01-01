@@ -48,3 +48,8 @@ RFC 9781 defines the **Unprotected CWT Claims Set (UCCS)** and its JSON counterp
 2. Enforce authenticated, integrity-protected Secure Channel establishment before accepting any UCCS/UJCS, applying JWT BCP 225 (RFC 8725) algorithm hygiene and RFC 9053 considerations (AES-CBC-MAC, AES-GCM, AES-CCM, ChaCha20/Poly1305).
 3. Reject circular trust chains where UCCS Evidence vouches for the Secure Channel's own authentication credentials.
 4. Strip Secure Channel origin endorsement when persisting or forwarding an extracted UCCS outside the channel boundary.
+
+## 6. Related Living Specifications
+
+- [`fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) — Surface 3 (1 retired Jules entry, 0 orphaned repo files) and companion Surface 4 (`L732–L843`, `98/98` active cron workflows across `193` `.github/workflows/*.yml` files, with `.github/workflows/id-mark-assets.yml` registered at `L843`) statically audited at `5a4e70340ce2` (`compiled_by_producer: false`).
+- [`patch-series-exchange.md`](../../patch-series-exchange.md) — Flat `r3` producer exchange contract.

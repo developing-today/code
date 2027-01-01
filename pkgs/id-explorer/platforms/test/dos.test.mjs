@@ -29,8 +29,10 @@ const ADAPTER_PATH = path.resolve(HERE, "../adapters/dos.mjs");
 
 const CORE_WASM_BYTES = new Uint8Array(fs.readFileSync(fileURLToPath(DOS_CORE_WASM_URL)));
 const HOMEBREW_COM = new Uint8Array(fs.readFileSync(path.join(FIXTURES_DIR, "homebrew.com")));
+const HOMEBREW_MZ_EXE = new Uint8Array(fs.readFileSync(path.join(FIXTURES_DIR, "homebrew-mz.bin")));
 const EMPTY_COM = new Uint8Array(fs.readFileSync(path.join(FIXTURES_DIR, "empty.com")));
 const MZ_EXE_COM = new Uint8Array(fs.readFileSync(path.join(FIXTURES_DIR, "mz-exe.com")));
+const BAD_MZ_EXE = new Uint8Array(fs.readFileSync(path.join(FIXTURES_DIR, "bad-mz.bin")));
 const ELF_HEADER_COM = new Uint8Array(fs.readFileSync(path.join(FIXTURES_DIR, "elf-header.com")));
 const OVERSIZED_COM = new Uint8Array(fs.readFileSync(path.join(FIXTURES_DIR, "oversized.com")));
 const BAD_IMPORT_WASM = new Uint8Array(fs.readFileSync(path.join(FIXTURES_DIR, "bad-import.wasm")));
@@ -52,8 +54,8 @@ test("DOS system descriptor & Contract #3 factory parity", () => {
   assert.equal(DOS_SYSTEM_DESCRIPTOR.compatibility.tier, "homebrew-subset");
   assert.equal(DOS_SYSTEM_DESCRIPTOR.cabinetRoute, "/try/system/dos/");
   assert.equal(DOS_SYSTEM_DESCRIPTOR.license.spdx, "MIT");
-  assert.equal(DOS_SYSTEM_DESCRIPTOR.license.upstreamUrl, "https://github.com/copy/v86");
-  assert.equal(DOS_SYSTEM_DESCRIPTOR.license.revision, "02983caf881d0f6b45552d112bf71487185ec33f");
+  assert.equal(DOS_SYSTEM_DESCRIPTOR.license.upstreamUrl, "https://github.com/copy/v86/tree/d7a5364d4c760cd9f758a3b5fe6654180f3c1e80");
+  assert.equal(DOS_SYSTEM_DESCRIPTOR.license.revision, "d7a5364d4c760cd9f758a3b5fe6654180f3c1e80");
 
   for (const args of [
     [],
@@ -137,15 +139,26 @@ test("DOS core WASM is strictly import-free and negative WASM fixtures are rejec
   assert.throws(() => createDosAdapter({ coreWasmBytes: START_SECTION_WASM }), /start_section_forbidden/);
 });
 
-test("DOS ROM validator accepts valid .com and rejects empty, MZ EXE, ELF, WASM, oversized", () => {
-  // Oracle: validateDosRom enforces flat .COM rules
+test("DOS ROM validator accepts valid .com & MZ .exe and rejects empty, corrupt MZ, ELF, WASM, oversized", () => {
+  // Oracle: validateDosRom enforces flat .COM (<= 65,280 B) and relocatable MZ .EXE (<= 524,288 B) rules
   const good = validateDosRom(HOMEBREW_COM);
   assert.equal(good.ok, true);
+  assert.equal(good.format, "com");
   assert.equal(good.sizeBytes, HOMEBREW_COM.length);
   assert.equal(good.digest, sha256Hex(HOMEBREW_COM));
 
+  const goodMz = validateDosRom(HOMEBREW_MZ_EXE);
+  assert.equal(goodMz.ok, true, goodMz.reason);
+  assert.equal(goodMz.format, "mz-exe");
+  assert.equal(goodMz.loadSegment, 0x0110);
+  assert.equal(goodMz.relocations, 1);
+  assert.deepEqual(DOS_SYSTEM_DESCRIPTOR.extensions, [".com", ".exe"]);
+  assert.equal(DOS_SYSTEM_DESCRIPTOR.limits.maxRomBytes, 524_288);
+
   assert.equal(validateDosRom(EMPTY_COM).code, "empty_rom");
-  assert.equal(validateDosRom(MZ_EXE_COM).code, "unsupported_mz_exe");
+  assert.equal(validateDosRom(MZ_EXE_COM).code, "invalid_mz_exe");
+  assert.equal(validateDosRom(BAD_MZ_EXE).code, "invalid_mz_exe");
+  assert.equal(validateDosRom(new Uint8Array([0x4d, 0x5a, 0x00])).code, "invalid_mz_exe");
   assert.equal(validateDosRom(ELF_HEADER_COM).code, "invalid_format");
   assert.equal(validateDosRom(OVERSIZED_COM).code, "rom_too_large");
   assert.equal(validateDosRom(CORE_WASM_BYTES).code, "invalid_format");
@@ -401,3 +414,264 @@ test("Contract #4 Live Debug (getDebugState, readMemory, getVramSnapshot) stays 
   assert.equal("registers" in diag, false);
   assert.equal("memorySize" in diag, false);
 });
+
+function readRgbaPx(rgba, x, y) {
+  const i = (y * DOS_WIDTH + x) * 4;
+  return [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]];
+}
+
+test("DOS MZ .EXE loader applies segment relocations, initializes CS:IP/SS:SP/DS=ES=PSP, and rejects corrupt MZ fail-closed", () => {
+  // Oracle: homebrew-mz.exe has 1 relocation fixing MOV AX, 0x0004 -> 0x0114 (load_seg 0x0110 + 4),
+  //         prints "MZ OK!" via INT 21h AH=09 into 0xB8000 Mode 03h text buffer, loads 0xBEEF into BX, and exits.
+  const adapter = createDosAdapter({ coreWasmBytes: CORE_WASM_BYTES });
+  const loadRes = adapter.load(HOMEBREW_MZ_EXE);
+  assert.equal(loadRes.ok, true, loadRes.reason);
+
+  const initDbg = adapter.getDebugState();
+  assert.equal(initDbg.registers.CS, 0x0110, "MZ CS = load_seg + e_cs");
+  assert.equal(initDbg.pc, 0x0000, "MZ IP = e_ip");
+  assert.equal(initDbg.registers.SS, 0x0118, "MZ SS = load_seg + e_ss");
+  assert.equal(initDbg.sp, 0x0100, "MZ SP = e_sp");
+  assert.equal(initDbg.registers.DS, 0x0100, "MZ DS = PSP_SEG");
+  assert.equal(initDbg.registers.ES, 0x0100, "MZ ES = PSP_SEG");
+
+  const runRes = adapter.runFrame();
+  assert.equal(runRes.ok, true);
+  assert.equal(adapter.getDiagnostics().halted, true);
+
+  const finalDbg = adapter.getDebugState();
+  assert.equal(finalDbg.registers.DS, 0x0114, "Relocated immediate loaded data segment 0x0114 into DS");
+  assert.equal(finalDbg.registers.BX, 0xbeef, "Loaded 0xBEEF from relocated data segment DS:0010");
+
+  // Verify "MZ OK!" written to Mode 03h text VRAM at 0xB8000
+  const textMem = adapter.readMemory(0xb8000, 12);
+  const chars = [0, 2, 4, 6, 8, 10].map((i) => String.fromCharCode(textMem[i])).join("");
+  assert.equal(chars, "MZ OK!");
+
+  // Verify rendered Mode 03h framebuffer actually has non-black glyph pixels for 'M' at col 0 (x=0..3, y=0..7)
+  const fb = adapter.getFrame().rgba;
+  let lit = 0;
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 24; x++) {
+      const [r, g, b] = readRgbaPx(fb, x, y);
+      if (r > 0 || g > 0 || b > 0) lit++;
+    }
+  }
+  assert.ok(lit >= 40, `expected crisp 4x8 text pixels for "MZ OK!", got ${lit}`);
+
+  // Direct Zig core fail-closed check on corrupt MZ headers
+  const mod = new WebAssembly.Module(CORE_WASM_BYTES);
+  const inst = new WebAssembly.Instance(mod, {});
+  const ex = inst.exports;
+  const mem = new Uint8Array(ex.memory.buffer);
+  const romPtr = ex.dos_get_rom_ptr() >>> 0;
+  mem.set(BAD_MZ_EXE, romPtr);
+  assert.equal(ex.dos_load_rom(BAD_MZ_EXE.length), -3, "Zig dos_load_rom rejects corrupt MZ with -ERR_INVALID_MZ_EXE");
+  mem.set(MZ_EXE_COM, romPtr);
+  assert.equal(ex.dos_load_rom(MZ_EXE_COM.length), -3, "Zig dos_load_rom rejects zero-page MZ with -ERR_INVALID_MZ_EXE");
+});
+
+test("DOS Video Modes 03h (Text + INT 10h), 04h (CGA 4-color), and 0Dh (16-color 4-plane planar VGA)", () => {
+  // Oracle 1: Mode 03h INT 10h AH=00/02/03/06/09/0E/13 renders colored glyphs and scrolls cleanly
+  const textProg = [];
+  // Set Mode 03h
+  textProg.push(0xb8, 0x03, 0x00, 0xcd, 0x10);
+  // AH=02 set cursor (row=1, col=2) -> DH=1, DL=2, BH=0
+  textProg.push(0xb4, 0x02, 0xb7, 0x00, 0xba, 0x02, 0x01, 0xcd, 0x10);
+  // AH=09 write char 'A' (0x41) with attr 0x1E (yellow on blue), CX=3
+  textProg.push(0xb8, 0x41, 0x09, 0xbb, 0x1e, 0x00, 0xb9, 0x03, 0x00, 0xcd, 0x10);
+  // AH=0E teletype 'Z' (0x5A), then '\r', '\n', '!' -> lands at row 2, col 0
+  textProg.push(0xb8, 0x5a, 0x0e, 0xbb, 0x0c, 0x00, 0xcd, 0x10);
+  textProg.push(0xb8, 0x0d, 0x0e, 0xcd, 0x10);
+  textProg.push(0xb8, 0x0a, 0x0e, 0xcd, 0x10);
+  textProg.push(0xb8, 0x21, 0x0e, 0xcd, 0x10);
+  // AH=03 get cursor -> store DX (row=2, col=1 -> 0x0201) at [0x0300]
+  textProg.push(0xb4, 0x03, 0xb7, 0x00, 0xcd, 0x10, 0x89, 0x16, 0x00, 0x03);
+  // AH=13 write string "HI" at row=5, col=0, attr=0x2F (white on green), AL=01 (update cursor)
+  const strOff = 0x0100 + textProg.length + 18; // patch exact offset below
+  const bpPatchIdx = textProg.length + 10;
+  textProg.push(
+    0x8c, 0xc8, 0x8e, 0xc0, // MOV AX, CS; MOV ES, AX
+    0xb8, 0x01, 0x13,       // AX = 0x1301
+    0xbb, 0x2f, 0x00,       // BX = 0x002F (page 0, attr 0x2F)
+    0xbd, 0x00, 0x00,       // BP = strOff (patched)
+    0xb9, 0x02, 0x00,       // CX = 2
+    0xba, 0x00, 0x05,       // DH = 5, DL = 0
+    0xcd, 0x10,             // INT 10h
+    0xb8, 0x00, 0x4c, 0xcd, 0x21, // EXIT
+  );
+  const actualStrOff = 0x0100 + textProg.length;
+  textProg[bpPatchIdx + 1] = actualStrOff & 0xff;
+  textProg[bpPatchIdx + 2] = (actualStrOff >> 8) & 0xff;
+  textProg.push(0x48, 0x49); // "HI"
+
+  const adText = createDosAdapter({ coreWasmBytes: CORE_WASM_BYTES });
+  assert.equal(adText.load(Uint8Array.from(textProg)).ok, true);
+  assert.equal(adText.runFrame().ok, true);
+  assert.equal(readU16Le(adText.readMemory(0x10300, 2), 0), 0x0201, "INT 10h AH=03 reported cursor (row=2, col=1)");
+  // Cell (1,2) was 'A' then overwritten by teletype 'Z'; cell (1,3) is 'A' with attr 0x1E (yellow on blue)
+  const cell13 = adText.readMemory(0xb8000 + (1 * 80 + 3) * 2, 2);
+  assert.equal(cell13[0], 0x41, "cell (1,3) = 'A'");
+  assert.equal(cell13[1], 0x1e, "cell (1,3) attr = 0x1E");
+  // Cell (5,0) = 'H' attr 0x2F -> pixel (0, 5*8+0) background is green (EGA 2 = 0,170,0) or foreground white (255,255,255)
+  const cell50 = adText.readMemory(0xb8000 + (5 * 80 + 0) * 2, 2);
+  assert.equal(cell50[0], 0x48, "INT 10h AH=13 wrote 'H' at (5,0)");
+  assert.equal(cell50[1], 0x2f);
+  const textFb = adText.getFrame().rgba;
+  // For 'H' (FONT_4X8 row 0 = 0xA = 0b1010): gx=0 is ON (white=255,255,255), gx=1 is OFF (green=0,170,0)
+  assert.deepEqual(readRgbaPx(textFb, 0, 40), [255, 255, 255, 255], "Mode 03h 'H' fg pixel white");
+  assert.deepEqual(readRgbaPx(textFb, 1, 40), [0, 170, 0, 255], "Mode 03h 'H' bg pixel green");
+
+  // Oracle 2: Mode 04h CGA 320x200 4-color interleaved even (0xB8000) & odd (0xBA000) scanlines
+  const cgaProg = Uint8Array.from([
+    0xb8, 0x04, 0x00, 0xcd, 0x10,       // Mode 04h (Palette 1: 0=black, 1=cyan, 2=magenta, 3=white)
+    0xb8, 0x00, 0xb8, 0x8e, 0xc0,       // ES = 0xB800
+    0x26, 0xc6, 0x06, 0x00, 0x00, 0x7c, // ES:[0x0000] = 0b01_11_11_00 -> y=0: x=0 cyan(1), x=1 white(3), x=2 white(3), x=3 black(0)
+    0x26, 0xc6, 0x06, 0x00, 0x20, 0x80, // ES:[0x2000] (0xBA000, y=1!) = 0b10_00_00_00 -> y=1, x=0 magenta(2)
+    0xb8, 0x00, 0x4c, 0xcd, 0x21,
+  ]);
+  const adCga = createDosAdapter({ coreWasmBytes: CORE_WASM_BYTES });
+  assert.equal(adCga.load(cgaProg).ok, true);
+  assert.equal(adCga.runFrame().ok, true);
+  const cgaFb = adCga.getFrame().rgba;
+  // EGA 11 (light cyan): (21,63,63)*4 -> (85, 255, 255); EGA 13 (light magenta): (255, 85, 255); EGA 15: (255,255,255)
+  assert.deepEqual(readRgbaPx(cgaFb, 0, 0), [85, 255, 255, 255], "Mode 04h even scanline y=0 x=0 cyan");
+  assert.deepEqual(readRgbaPx(cgaFb, 1, 0), [255, 255, 255, 255], "Mode 04h even scanline y=0 x=1 white");
+  assert.deepEqual(readRgbaPx(cgaFb, 0, 1), [255, 85, 255, 255], "Mode 04h odd scanline y=1 (0xBA000) x=0 magenta");
+
+  // Oracle 3: Mode 0Dh 320x200 16-color 4-plane planar VGA via Sequencer 0x3C4/0x3C5 & GC 0x3CE/0x3CF + save/load
+  const planarProg = Uint8Array.from([
+    0xb8, 0x0d, 0x00, 0xcd, 0x10,       // Mode 0Dh
+    0xb8, 0x00, 0xa0, 0x8e, 0xc0,       // ES = 0xA000
+    // Select Map Mask = 0b1101 (planes 0, 2, 3 -> color 13 = light magenta) via 0x3C4/0x3C5
+    0xba, 0xc4, 0x03, 0xb0, 0x02, 0xee, // OUT 0x3C4, 2
+    0xba, 0xc5, 0x03, 0xb0, 0x0d, 0xee, // OUT 0x3C5, 0x0D
+    0x26, 0xc6, 0x06, 0x00, 0x00, 0x80, // ES:[0] = 0x80 -> pixel (0,0) gets bit in planes 0,2,3 = color 13!
+    // Read back Plane 2 via GC Read Map Select (0x3CE=4, 0x3CF=2) -> should read 0x80 -> store at [0x0300]
+    0xba, 0xce, 0x03, 0xb0, 0x04, 0xee,
+    0xba, 0xcf, 0x03, 0xb0, 0x02, 0xee,
+    0x26, 0xa0, 0x00, 0x00, 0xa2, 0x00, 0x03, // MOV AL, ES:[0]; MOV [0x0300], AL
+    // Read back Plane 1 (not written) -> should read 0x00 -> store at [0x0301]
+    0xba, 0xcf, 0x03, 0xb0, 0x01, 0xee,
+    0x26, 0xa0, 0x00, 0x00, 0xa2, 0x01, 0x03,
+    0xb8, 0x00, 0x4c, 0xcd, 0x21,
+  ]);
+  const adPlanar = createDosAdapter({ coreWasmBytes: CORE_WASM_BYTES });
+  assert.equal(adPlanar.load(planarProg).ok, true);
+  assert.equal(adPlanar.runFrame().ok, true);
+  assert.equal(adPlanar.readMemory(0x10300, 1)[0], 0x80, "Mode 0Dh Read Map Select plane 2 reads 0x80");
+  assert.equal(adPlanar.readMemory(0x10301, 1)[0], 0x00, "Mode 0Dh Read Map Select plane 1 reads 0x00");
+  const pFb = adPlanar.getFrame().rgba;
+  assert.deepEqual(readRgbaPx(pFb, 0, 0), [255, 85, 255, 255], "Mode 0Dh planar pixel (0,0) = EGA color 13 (light magenta)");
+  assert.deepEqual(readRgbaPx(pFb, 1, 0), [0, 0, 0, 255], "Mode 0Dh planar pixel (1,0) = black");
+
+  // Save/load preserves Mode 0Dh planar VRAM!
+  const pSnap = adPlanar.snapshot();
+  assert.equal(pSnap.ok, true);
+  assert.equal(adPlanar.resetSameRom().ok, true);
+  assert.equal(adPlanar.restore(pSnap.envelope).ok, true);
+  assert.deepEqual(readRgbaPx(adPlanar.getFrame().rgba, 0, 0), [255, 85, 255, 255], "Mode 0Dh planar state survives save/load");
+});
+
+test("DOS Sandboxed INT 21h Virtual FS (3C/40/42/3F/3E/3D/41), MCB Alloc (48/4A/49), IVT (25/35) & save/load", () => {
+  // Oracle: Full in-memory virtual FS roundtrip + path-traversal rejection + MCB alloc/resize/free + IVT custom INT 60h
+  // Build a .COM program with data placed at fixed offsets 0x0200..0x02FF
+  const com = new Uint8Array(0x0200).fill(0x90); // 512 bytes (0x0100..0x02FF in segment 0x1000)
+  // Place strings at 0x0200 (file offset 0x0100):
+  //   0x0200: "c:\\save.dat\0"
+  //   0x0210: "HELLO_VFS!" (10 bytes)
+  //   0x0220: "..\\evil.txt\0" (must be rejected with CF=1!)
+  //   0x0230..0x023F: read buffer
+  //   0x0240..0x025F: results words
+  const writeStr = (off, s) => {
+    for (let i = 0; i < s.length; i++) com[off - 0x0100 + i] = s.charCodeAt(i);
+    com[off - 0x0100 + s.length] = 0;
+  };
+  writeStr(0x0200, "c:\\save.dat");
+  writeStr(0x0210, "HELLO_VFS!");
+  writeStr(0x0220, "..\\evil.txt");
+
+  // Custom INT 60h handler at 0x0280 (file offset 0x0180): MOV AX, 0xCAFE; IRET
+  com.set([0xb8, 0xfe, 0xca, 0xcf], 0x0180);
+
+  const p = [];
+  // 1. AH=19 (get drive) -> [0x0240] = AL (2)
+  p.push(0xb4, 0x19, 0xcd, 0x21, 0xa2, 0x40, 0x02);
+  // 2. AH=30 (DOS ver) -> [0x0242] = AX (0x0005)
+  p.push(0xb4, 0x30, 0xcd, 0x21, 0xa3, 0x42, 0x02);
+  // 3. AH=2A (date) -> [0x0244] = CX (1993)
+  p.push(0xb4, 0x2a, 0xcd, 0x21, 0x89, 0x0e, 0x44, 0x02);
+  // 4. AH=25 install INT 60h -> DS:0280, AH=35 read back -> [0x0246] = BX (0x0280), invoke INT 60h -> [0x0248] = AX (0xCAFE)
+  p.push(0xb8, 0x60, 0x25, 0xba, 0x80, 0x02, 0xcd, 0x21);
+  p.push(0xb8, 0x60, 0x35, 0xcd, 0x21, 0x89, 0x1e, 0x46, 0x02);
+  p.push(0xcd, 0x60, 0xa3, 0x48, 0x02);
+  // 5. AH=3C create "c:\\save.dat" -> handle in BX (save to [0x024A])
+  p.push(0xb4, 0x3c, 0xb9, 0x00, 0x00, 0xba, 0x00, 0x02, 0xcd, 0x21);
+  p.push(0x89, 0xc3, 0xa3, 0x4a, 0x02);
+  // 6. AH=40 write 10 bytes from 0x0210 -> [0x024C] = AX (10)
+  p.push(0xb4, 0x40, 0xb9, 0x0a, 0x00, 0xba, 0x10, 0x02, 0xcd, 0x21, 0xa3, 0x4c, 0x02);
+  // 7. AH=42 lseek origin=0, offset=6 -> [0x024E] = AX (6)
+  p.push(0xb8, 0x00, 0x42, 0xb9, 0x00, 0x00, 0xba, 0x06, 0x00, 0xcd, 0x21, 0xa3, 0x4e, 0x02);
+  // 8. AH=3F read 4 bytes ("VFS!") into 0x0230 -> [0x0250] = AX (4)
+  p.push(0xb4, 0x3f, 0xb9, 0x04, 0x00, 0xba, 0x30, 0x02, 0xcd, 0x21, 0xa3, 0x50, 0x02);
+  // 9. AH=3E close handle
+  p.push(0xb4, 0x3e, 0xcd, 0x21);
+  // 10. AH=3D reopen "c:\\save.dat" (mode 0 RO), read 10 bytes into 0x0234, close
+  p.push(0xb8, 0x00, 0x3d, 0xba, 0x00, 0x02, 0xcd, 0x21, 0x89, 0xc3);
+  p.push(0xb4, 0x3f, 0xb9, 0x0a, 0x00, 0xba, 0x34, 0x02, 0xcd, 0x21, 0xa3, 0x52, 0x02);
+  p.push(0xb4, 0x3e, 0xcd, 0x21);
+  // 11. Path traversal AH=3C "..\\evil.txt" -> CF must be 1 -> ADC AX, 0; store CF in [0x0254]
+  p.push(0xb4, 0x3c, 0xb9, 0x00, 0x00, 0xba, 0x20, 0x02, 0xcd, 0x21);
+  p.push(0xb8, 0x00, 0x00, 0x15, 0x00, 0x00, 0xa3, 0x54, 0x02); // AX = 0 + CF
+  // 12. AH=41 unlink "c:\\save.dat", then AH=3D reopen must fail (CF=1 -> [0x0256]=1)
+  p.push(0xb4, 0x41, 0xba, 0x00, 0x02, 0xcd, 0x21);
+  p.push(0xb8, 0x00, 0x3d, 0xba, 0x00, 0x02, 0xcd, 0x21);
+  p.push(0xb8, 0x00, 0x00, 0x15, 0x00, 0x00, 0xa3, 0x56, 0x02);
+  // 13. AH=48 allocate 16 paragraphs -> [0x0258] = seg, resize AH=4A to 32 paras -> [0x025A] = CF(0), free AH=49 -> [0x025C] = CF(0)
+  p.push(0xb4, 0x48, 0xbb, 0x10, 0x00, 0xcd, 0x21, 0xa3, 0x58, 0x02);
+  p.push(0x8e, 0xc0, 0xb4, 0x4a, 0xbb, 0x20, 0x00, 0xcd, 0x21);
+  p.push(0xb8, 0x00, 0x00, 0x15, 0x00, 0x00, 0xa3, 0x5a, 0x02);
+  p.push(0xb4, 0x49, 0xcd, 0x21);
+  p.push(0xb8, 0x00, 0x00, 0x15, 0x00, 0x00, 0xa3, 0x5c, 0x02);
+  // 14. Create a second file for save/load snapshot persistence check, write 4 bytes, leave open, then exit
+  p.push(0xb4, 0x3c, 0xb9, 0x00, 0x00, 0xba, 0x00, 0x02, 0xcd, 0x21, 0x89, 0xc3);
+  p.push(0xb4, 0x40, 0xb9, 0x04, 0x00, 0xba, 0x10, 0x02, 0xcd, 0x21);
+  p.push(0xb8, 0x00, 0x4c, 0xcd, 0x21);
+
+  assert.ok(p.length <= 0x0100, `VFS test program fits before 0x0200 (${p.length} bytes)`);
+  com.set(p, 0);
+
+  const adapter = createDosAdapter({ coreWasmBytes: CORE_WASM_BYTES });
+  assert.equal(adapter.load(com).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+  assert.equal(adapter.getDiagnostics().halted, true);
+
+  const res = adapter.readMemory(0x10240, 32);
+  assert.equal(res[0], 2, "INT 21h AH=19 default drive C:");
+  assert.equal(readU16Le(res, 2), 0x0005, "INT 21h AH=30 DOS version 5.0");
+  assert.equal(readU16Le(res, 4), 1993, "INT 21h AH=2A deterministic year 1993");
+  assert.equal(readU16Le(res, 6), 0x0280, "INT 21h AH=35 read back installed INT 60h offset");
+  assert.equal(readU16Le(res, 8), 0xcafe, "Custom INT 60h handler executed and returned 0xCAFE");
+  assert.equal(readU16Le(res, 10), 3, "INT 21h AH=3C returned first file handle 3");
+  assert.equal(readU16Le(res, 12), 10, "INT 21h AH=40 wrote 10 bytes");
+  assert.equal(readU16Le(res, 14), 6, "INT 21h AH=42 lseek to offset 6");
+  assert.equal(readU16Le(res, 16), 4, "INT 21h AH=3F read 4 bytes after lseek");
+  assert.equal(readU16Le(res, 18), 10, "INT 21h AH=3D reopen + AH=3F read full 10 bytes");
+  assert.equal(readU16Le(res, 20), 1, "INT 21h AH=3C rejected path traversal ..\\evil.txt with CF=1");
+  assert.equal(readU16Le(res, 22), 1, "INT 21h AH=41 unlinked file so reopen failed with CF=1");
+  assert.equal(readU16Le(res, 24), 0x2000, "INT 21h AH=48 allocated MCB segment 0x2000");
+  assert.equal(readU16Le(res, 26), 0, "INT 21h AH=4A resize succeeded (CF=0)");
+  assert.equal(readU16Le(res, 28), 0, "INT 21h AH=49 free succeeded (CF=0)");
+
+  const readBuf = adapter.readMemory(0x10230, 14);
+  assert.equal(String.fromCharCode(...readBuf.subarray(0, 4)), "VFS!");
+  assert.equal(String.fromCharCode(...readBuf.subarray(4, 14)), "HELLO_VFS!");
+
+  // Verify snapshot/restore succeeds cleanly with active virtual FS state
+  const vfsSnap = adapter.snapshot();
+  assert.equal(vfsSnap.ok, true);
+  assert.equal(adapter.resetSameRom().ok, true);
+  assert.equal(adapter.restore(vfsSnap.envelope).ok, true);
+  assert.deepEqual(adapter.readMemory(0x10230, 14), readBuf);
+});
+

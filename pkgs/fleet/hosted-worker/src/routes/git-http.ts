@@ -20,7 +20,9 @@ import type { RouteDef } from "../router.ts";
 const MAX_GIT_HTTP_BODY_BYTES = 16 * 1024 * 1024;
 const GIT_HTTP_PATH = /^\/v1\/git\/([^/]+)\/([^/]+)\/(info\/refs|git-upload-pack|git-receive-pack)$/;
 
-function parseGitHttpPath(pathname: string): { repo: string; endpoint: "info/refs" | "git-upload-pack" | "git-receive-pack" } | null {
+function parseGitHttpPath(
+  pathname: string,
+): { repo: string; endpoint: "info/refs" | "git-upload-pack" | "git-receive-pack" } | null {
   const m = pathname.match(GIT_HTTP_PATH);
   if (!m) return null;
   const owner = m[1]!;
@@ -83,19 +85,35 @@ function authorizeGitOperation(
   service: "git-upload-pack" | "git-receive-pack",
 ): void {
   if (!isRepoAllowed(repo, effective.repos)) {
-    throw new FailClosed(403, "forbidden_capability", `caller ${effective.agentId} is not authorized for repository ${repo}`);
+    throw new FailClosed(
+      403,
+      "forbidden_capability",
+      `caller ${effective.agentId} is not authorized for repository ${repo}`,
+    );
   }
   if (service === "git-upload-pack") {
     if (!callerHasScope(effective.scopes, "fleet:read")) {
-      throw new FailClosed(403, "forbidden_capability", `caller ${effective.agentId} lacks fleet:read for git-upload-pack`);
+      throw new FailClosed(
+        403,
+        "forbidden_capability",
+        `caller ${effective.agentId} lacks fleet:read for git-upload-pack`,
+      );
     }
     return;
   }
   if (!callerHasScope(effective.scopes, "fleet:pr:write")) {
-    throw new FailClosed(403, "forbidden_capability", `caller ${effective.agentId} lacks fleet:pr:write for git-receive-pack`);
+    throw new FailClosed(
+      403,
+      "forbidden_capability",
+      `caller ${effective.agentId} lacks fleet:pr:write for git-receive-pack`,
+    );
   }
   if (!callerHasGitPushCapability(effective.capabilities)) {
-    throw new FailClosed(403, "forbidden_capability", `caller ${effective.agentId} lacks fleet.repo.git.push capability`);
+    throw new FailClosed(
+      403,
+      "forbidden_capability",
+      `caller ${effective.agentId} lacks fleet.repo.git.push capability`,
+    );
   }
 }
 

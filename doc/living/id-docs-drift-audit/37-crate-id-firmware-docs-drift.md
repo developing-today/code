@@ -1,7 +1,7 @@
 # ID Docs Drift Audit -- Slice 37: Crate `id-firmware` Docs and Book Contract
 
-- **Snapshot commit**: `b27a9e01dd04896a1e166e7d379d2a287be75789`
-- **Generated (UTC)**: `2026-12-29T03:26:00Z`
+- **Snapshot commit**: `c100a58ecdd6b59f3b6eacece4d5a3f94e9a7427` (prior snapshot `b0d0a6e4e58ab03e6ba151d0f337c8207fb5d276`)
+- **Generated (UTC)**: `2027-01-01T20:33:00Z` (prior `2027-01-01T13:19:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
@@ -37,18 +37,18 @@
 
 ## Fleet Schedule Registry & CI Cross-Reference
 
-Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (verified at `f29848bfdd5e`: `Verification` L66–L297 5/5 cited in-repo paths present and `Surface 4` GitHub Actions schedules 95/95 exact match).
+Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (re-verified at `b0d0a6e4e58a`, 2027-01-01 UTC: `Surface 4` GitHub Actions schedules `98/98` registered across `193` workflows with `0` unregistered; `.github/workflows/pm-scheduled.yml` is a `workflow_call`-only reusable runner, and [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) is now registered).
 
 Relevant scheduled workflows:
 
 - [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`)
 - [`id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`, cron `41 8 * * *`, `workflow_dispatch`)
-- [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, cron `17 7 * * *`, `workflow_dispatch`)
+- [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, `pull_request`, `push` to `main`, cron `17 7 * * *`, `workflow_dispatch`)
 - [`code-book-docs.yml`](../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *`, `workflow_dispatch`)
 
 ## Current-main verification and living-spec pointers
 
-Verified at `4e4c476a1a544f309290b2c5a33a5512a172ba9f` (2026-12-31 UTC, `compiled_by_producer: false` / `statically_audited_only`):
+Verified at `c100a58ecdd6b59f3b6eacece4d5a3f94e9a7427` (2027-01-01T20:33:00Z, `compiled_by_producer: false` / `statically_audited_only`; all `FW-01`–`FW-08` anchors confirmed unchanged):
 
 - **Holding `id-firmware` contract (`8` holds | `0` drifted | `0` unverifiable)**: [`pkgs/id/firmware/src/lib.rs`](../../../pkgs/id/firmware/src/lib.rs) (`38` lines, `3` `pub mod` declarations: `device` `302` lines, `target` `30` lines, `thin_profile` `854` lines), [`pkgs/id/firmware/src/main.rs`](../../../pkgs/id/firmware/src/main.rs) (`17` lines), [`pkgs/id/firmware/tests/conformance.rs`](../../../pkgs/id/firmware/tests/conformance.rs) (`278` lines), [`pkgs/id/firmware/Cargo.toml`](../../../pkgs/id/firmware/Cargo.toml) (`host-test = []` at `:23`, `id-caps`/`id-wire` at `:28-29`, `correctness = { level = "deny", priority = -1 }` at `:38`), and [`pkgs/id/Cargo.toml`](../../../pkgs/id/Cargo.toml) (`"firmware"` at `:51`, outside `default-members`) all hold verbatim.
 - **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).

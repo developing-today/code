@@ -2,6 +2,13 @@
 //! Additive integration tests for `id-wire` varint encoding, exact room/label
 //! boundary lengths, DisplayStrip bounds, and ThinQos/ThinSyncState coverage
 //! (Refs #27689).
+//!
+//! ABI drift-audit scope (Run 231, 2026-12-31T20:18:27Z):
+//! Audited against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` at `15a61b64e1b3`.
+//! This file is a pure Rust `id-wire` varint and thin-frame integration test suite with no FFI exports,
+//! host shims, or Roc platform bindings; zero ABI drift found (Refs #20792, Refs #20785).
 
 use id_wire::{
     THIN_MAX_DISPLAY_STRIP_BYTES, THIN_MAX_LABEL_BYTES, THIN_MAX_PRESENCE_ITEMS,

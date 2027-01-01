@@ -36,8 +36,14 @@
       "licenseEvidence": "exoticorn/microw8 UNLICENSE places the runtime and example cartridges in the public domain.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": ["examples/**/*.uw8", "examples/wat/*.wat", "examples/c/cart.c", "examples/zig/main.zig"],
-        "excludePatterns": ["examples/include/**"]
+        "includePatterns": [
+          "examples/**/*.uw8",
+          "examples/wat/*.wat",
+          "examples/c/cart.c",
+          "examples/zig/main.zig",
+          "examples/curlywas/*.cwa"
+        ],
+        "excludePatterns": ["examples/include/**", "examples/curlywas/tunnel.cwa"]
       }
     },
     {
@@ -202,7 +208,7 @@
       "vendorRepo": "LakeSnes",
       "declaredSpdx": "MIT",
       "copyleftFamily": "none",
-      "licenseFile": "LICENSE",
+      "licenseFile": "LICENSE.txt",
       "licenseEvidence": "angelo-wf/LakeSnes LICENSE grants MIT License for the SNES emulator core.",
       "discovery": null
     },
@@ -3402,9 +3408,7 @@
       "licenseEvidence": "NinjaWeedle/MegaChip8 LICENSE grants MIT License for MegaChip/Super-CHIP test ROMs.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "roms/*.ch8"
-        ],
+        "includePatterns": ["roms/*.ch8"],
         "excludePatterns": []
       }
     },
@@ -3422,10 +3426,7 @@
       "licenseEvidence": "metteo/chip8-test-rom LICENSE grants Apache-2.0 License for SCTEST.CH8 and chip8-test-rom.ch8.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "SCTEST.CH8",
-          "chip8-test-rom.ch8"
-        ],
+        "includePatterns": ["SCTEST.CH8", "chip8-test-rom.ch8"],
         "excludePatterns": []
       }
     },
@@ -3443,12 +3444,8 @@
       "licenseEvidence": "StaiLee/Emu8 LICENSE grants MIT License for bundled CHIP-8/Super-CHIP ROMs (trademarked Tetris excluded).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "roms8/*.ch8"
-        ],
-        "excludePatterns": [
-          "roms8/*Tetris*"
-        ]
+        "includePatterns": ["roms8/*.ch8"],
+        "excludePatterns": ["roms8/*Tetris*"]
       }
     },
     {
@@ -3465,12 +3462,8 @@
       "licenseEvidence": "microsoft/pxt-arcade LICENSE grants MIT License for official MakeCode Arcade example games (ping-pong excluded).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "docs/examples/*.md"
-        ],
-        "excludePatterns": [
-          "docs/examples/ping-pong.md"
-        ]
+        "includePatterns": ["docs/examples/*.md"],
+        "excludePatterns": ["docs/examples/ping-pong.md"]
       }
     },
     {
@@ -3487,9 +3480,7 @@
       "licenseEvidence": "AqeeAqee/pxt-raycasting LICENSE grants MIT License for the MakeCode Arcade 3D raycasting project.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "pxt.json"
-        ],
+        "includePatterns": ["pxt.json"],
         "excludePatterns": []
       }
     },
@@ -3507,9 +3498,7 @@
       "licenseEvidence": "microsoft/pxt-kickoff LICENSE grants MIT License for the MakeCode Arcade Kickoff game.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "pxt.json"
-        ],
+        "includePatterns": ["pxt.json"],
         "excludePatterns": []
       }
     },
@@ -3527,9 +3516,7 @@
       "licenseEvidence": "robo-technical-group/pxt-arcade-war LICENSE grants MIT License for the MakeCode Arcade War card game.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "pxt.json"
-        ],
+        "includePatterns": ["pxt.json"],
         "excludePatterns": []
       }
     },
@@ -3547,12 +3534,7 @@
       "licenseEvidence": "pcsx-redux/nugget LICENSE grants MIT License for PlayStation 1 homebrew examples and monitor tests.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "examples/*/Makefile",
-          "monitor/tests/*/Makefile",
-          "crc32/Makefile",
-          "modplayer/Makefile"
-        ],
+        "includePatterns": ["examples/*/Makefile", "monitor/tests/*/Makefile", "crc32/Makefile", "modplayer/Makefile"],
         "excludePatterns": []
       }
     },
@@ -3570,9 +3552,7 @@
       "licenseEvidence": "psxsplash/psxsplash LICENSE grants MIT License for the PSX homebrew project.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "Makefile"
-        ],
+        "includePatterns": ["Makefile"],
         "excludePatterns": []
       }
     },
@@ -3590,9 +3570,7 @@
       "licenseEvidence": "Patt-00/Food-Invaders LICENSE grants MIT License for the 8086 DOS assembly arcade game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "src/main.asm"
-        ],
+        "includePatterns": ["src/main.asm"],
         "excludePatterns": []
       }
     },
@@ -3610,9 +3588,7 @@
       "licenseEvidence": "timohaa/thetris LICENSE grants MIT License for the 16-bit DOS assembly block-stacking game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "src/MAIN.ASM"
-        ],
+        "includePatterns": ["src/MAIN.ASM"],
         "excludePatterns": []
       }
     },
@@ -3630,9 +3606,7 @@
       "licenseEvidence": "C0000374/Python LICENSE grants MIT License for the DOS 16-bit PYTHON.COM game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "PYTHON.COM"
-        ],
+        "includePatterns": ["PYTHON.COM"],
         "excludePatterns": []
       }
     },
@@ -3650,9 +3624,7 @@
       "licenseEvidence": "dannyso16/pynasour LICENSE grants MIT License for the Pyxel runner game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "pynasour/main.py"
-        ],
+        "includePatterns": ["pynasour/main.py"],
         "excludePatterns": []
       }
     },
@@ -3670,9 +3642,7 @@
       "licenseEvidence": "helpcomputer/vortexion LICENSE grants MIT License for the Pyxel Vortexion shoot-em-up game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "src/game.py"
-        ],
+        "includePatterns": ["src/game.py"],
         "excludePatterns": []
       }
     },
@@ -3690,9 +3660,7 @@
       "licenseEvidence": "kfurtak1024/bansoko LICENSE grants MIT License for the Pyxel Bansoko puzzle game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "bansoko/__main__.py"
-        ],
+        "includePatterns": ["bansoko/__main__.py"],
         "excludePatterns": []
       }
     },
@@ -3710,9 +3678,7 @@
       "licenseEvidence": "Mota-Link/untangle-rs LICENSE grants MIT License for the prebuilt WASM-4 untangle.wasm cartridge.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "site/untangle.wasm"
-        ],
+        "includePatterns": ["site/untangle.wasm"],
         "excludePatterns": []
       }
     },
@@ -3730,9 +3696,7 @@
       "licenseEvidence": "peterhellberg/w4-2048 LICENSE grants MIT License for the WASM-4 2048 game project.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "Makefile"
-        ],
+        "includePatterns": ["Makefile"],
         "excludePatterns": []
       }
     },
@@ -3750,9 +3714,7 @@
       "licenseEvidence": "ronynn/helper-of-humanity LICENSE grants MIT License for the TIC-80 Lua game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "humanity-helper.lua"
-        ],
+        "includePatterns": ["humanity-helper.lua"],
         "excludePatterns": []
       }
     },
@@ -3770,8 +3732,379 @@
       "licenseEvidence": "dhakajack/trfv LICENSE grants MIT License for the Inform 7 Glulx interactive fiction story.",
       "discovery": {
         "mode": "glob",
+        "includePatterns": ["trfv.inform/Source/story.ni"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "vm-wasm4",
+      "kind": "vm",
+      "systemId": "wasm4",
+      "upstreamOwner": "aduros",
+      "upstreamRepo": "wasm4",
+      "defaultBranch": "main",
+      "vendorRepo": "wasm4",
+      "declaredSpdx": "ISC",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE.txt",
+      "licenseEvidence": "aduros/wasm4 LICENSE.txt grants ISC License for the WASM-4 fantasy console runtime.",
+      "discovery": null
+    },
+    {
+      "id": "vm-chip8-octo",
+      "kind": "vm",
+      "systemId": "chip8",
+      "upstreamOwner": "JohnEarnest",
+      "upstreamRepo": "Octo",
+      "defaultBranch": "gh-pages",
+      "vendorRepo": "xochip-octo-examples",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE.txt",
+      "licenseEvidence": "JohnEarnest/Octo LICENSE.txt grants MIT License for the CHIP-8/Super-CHIP/XO-CHIP reference runtime and assembler.",
+      "discovery": null
+    },
+    {
+      "id": "vm-superchip-octo",
+      "kind": "vm",
+      "systemId": "superchip",
+      "upstreamOwner": "JohnEarnest",
+      "upstreamRepo": "Octo",
+      "defaultBranch": "gh-pages",
+      "vendorRepo": "xochip-octo-examples",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE.txt",
+      "licenseEvidence": "JohnEarnest/Octo LICENSE.txt grants MIT License for the Super-CHIP reference runtime.",
+      "discovery": null
+    },
+    {
+      "id": "vm-xochip-octo",
+      "kind": "vm",
+      "systemId": "xochip",
+      "upstreamOwner": "JohnEarnest",
+      "upstreamRepo": "Octo",
+      "defaultBranch": "gh-pages",
+      "vendorRepo": "xochip-octo-examples",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE.txt",
+      "licenseEvidence": "JohnEarnest/Octo LICENSE.txt grants MIT License for the XO-CHIP reference runtime.",
+      "discovery": null
+    },
+    {
+      "id": "vm-tic80",
+      "kind": "vm",
+      "systemId": "tic80",
+      "upstreamOwner": "nesbox",
+      "upstreamRepo": "TIC-80",
+      "defaultBranch": "main",
+      "vendorRepo": "TIC-80",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "nesbox/TIC-80 LICENSE grants MIT License for the TIC-80 fantasy computer runtime.",
+      "discovery": null
+    },
+    {
+      "id": "vm-uxn",
+      "kind": "vm",
+      "systemId": "uxn",
+      "upstreamOwner": "asiekierka",
+      "upstreamRepo": "uxnds",
+      "defaultBranch": "main",
+      "vendorRepo": "uxnds",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "asiekierka/uxnds LICENSE grants MIT License for the Uxn/Varvara VM implementation.",
+      "discovery": null
+    },
+    {
+      "id": "vm-ifvms",
+      "kind": "vm",
+      "systemId": "zmachine",
+      "upstreamOwner": "curiousdannii",
+      "upstreamRepo": "ifvms.js",
+      "defaultBranch": "master",
+      "vendorRepo": "ifvms.js",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "curiousdannii/ifvms.js LICENSE grants MIT License for the Z-Machine virtual machine reference.",
+      "discovery": null
+    },
+    {
+      "id": "vm-glulx",
+      "kind": "vm",
+      "systemId": "glulx",
+      "upstreamOwner": "erkyrath",
+      "upstreamRepo": "quixe",
+      "defaultBranch": "master",
+      "vendorRepo": "quixe",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "erkyrath/quixe LICENSE grants MIT License for the Glulx virtual machine reference.",
+      "discovery": null
+    },
+    {
+      "id": "vm-picolove",
+      "kind": "vm",
+      "systemId": "pico8",
+      "upstreamOwner": "picolove",
+      "upstreamRepo": "picolove",
+      "defaultBranch": "master",
+      "vendorRepo": "pico8-picolove",
+      "declaredSpdx": "Zlib",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENCE.md",
+      "licenseEvidence": "picolove/picolove LICENCE.md grants Zlib License for the open-source PICO-8 compatible runtime.",
+      "discovery": null
+    },
+    {
+      "id": "vm-microw8",
+      "kind": "vm",
+      "systemId": "microw8",
+      "upstreamOwner": "exoticorn",
+      "upstreamRepo": "microw8",
+      "defaultBranch": "master",
+      "vendorRepo": "microw8",
+      "declaredSpdx": "Unlicense",
+      "copyleftFamily": "none",
+      "licenseFile": "UNLICENSE",
+      "licenseEvidence": "exoticorn/microw8 UNLICENSE dedicates the MicroW8 fantasy console runtime to the public domain.",
+      "discovery": null
+    },
+    {
+      "id": "vm-pyxel",
+      "kind": "vm",
+      "systemId": "pyxel",
+      "upstreamOwner": "kitao",
+      "upstreamRepo": "pyxel",
+      "defaultBranch": "main",
+      "vendorRepo": "pyxel",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "kitao/pyxel LICENSE grants MIT License for the Pyxel retro game engine.",
+      "discovery": null
+    },
+    {
+      "id": "vm-vircon32",
+      "kind": "vm",
+      "systemId": "vircon32",
+      "upstreamOwner": "vircon32",
+      "upstreamRepo": "ComputerSoftware",
+      "defaultBranch": "main",
+      "vendorRepo": "vircon32-ComputerSoftware",
+      "declaredSpdx": "BSD-3-Clause",
+      "copyleftFamily": "none",
+      "licenseFile": "License.md",
+      "licenseEvidence": "vircon32/ComputerSoftware License.md grants BSD-3-Clause License for the Vircon32 desktop emulator and tools.",
+      "discovery": null
+    },
+    {
+      "id": "vm-liko12",
+      "kind": "vm",
+      "systemId": "liko12",
+      "upstreamOwner": "LIKO-12",
+      "upstreamRepo": "LIKO-12",
+      "defaultBranch": "main",
+      "vendorRepo": "LIKO-12",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "LIKO-12/LIKO-12 LICENSE grants MIT License for the LIKO-12 fantasy computer runtime.",
+      "discovery": null
+    },
+    {
+      "id": "vm-zzt",
+      "kind": "vm",
+      "systemId": "zzt",
+      "upstreamOwner": "asiekierka",
+      "upstreamRepo": "reconstruction-of-zzt",
+      "defaultBranch": "master",
+      "vendorRepo": "reconstruction-of-zzt",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE.TXT",
+      "licenseEvidence": "asiekierka/reconstruction-of-zzt LICENSE.TXT grants MIT License for the clean-room ZZT engine reconstruction.",
+      "discovery": null
+    },
+    {
+      "id": "vm-pxt-arcade",
+      "kind": "vm",
+      "systemId": "makecode-arcade",
+      "upstreamOwner": "microsoft",
+      "upstreamRepo": "pxt-arcade",
+      "defaultBranch": "master",
+      "vendorRepo": "makecode-pxt-arcade",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "microsoft/pxt-arcade LICENSE grants MIT License for the MakeCode Arcade runtime and compiler.",
+      "discovery": null
+    },
+    {
+      "id": "vm-lowres-nx",
+      "kind": "vm",
+      "systemId": "lowres-nx",
+      "upstreamOwner": "timoinutilis",
+      "upstreamRepo": "lowres-nx",
+      "defaultBranch": "master",
+      "vendorRepo": "lowres-nx",
+      "declaredSpdx": "Zlib",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "timoinutilis/lowres-nx LICENSE grants Zlib License for the LowRes NX fantasy console runtime.",
+      "discovery": null
+    },
+    {
+      "id": "vm-tetanes",
+      "kind": "vm",
+      "systemId": "nes",
+      "upstreamOwner": "lukexor",
+      "upstreamRepo": "tetanes",
+      "defaultBranch": "main",
+      "vendorRepo": "tetanes",
+      "declaredSpdx": "Apache-2.0",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE-APACHE",
+      "licenseEvidence": "lukexor/tetanes is dual-licensed MIT OR Apache-2.0 (LICENSE-APACHE + LICENSE-MIT); declared Apache-2.0 matches GitHub detectedSpdx.",
+      "discovery": null
+    },
+    {
+      "id": "vm-gb-sameboy",
+      "kind": "vm",
+      "systemId": "gb",
+      "upstreamOwner": "LIJI32",
+      "upstreamRepo": "SameBoy",
+      "defaultBranch": "master",
+      "vendorRepo": "SameBoy",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "LIJI32/SameBoy LICENSE grants MIT (Expat) License for the Game Boy emulator reference.",
+      "discovery": null
+    },
+    {
+      "id": "vm-gbc-sameboy",
+      "kind": "vm",
+      "systemId": "gbc",
+      "upstreamOwner": "LIJI32",
+      "upstreamRepo": "SameBoy",
+      "defaultBranch": "master",
+      "vendorRepo": "SameBoy",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "LIJI32/SameBoy LICENSE grants MIT (Expat) License for the Game Boy Color emulator reference.",
+      "discovery": null
+    },
+    {
+      "id": "vm-skyemu",
+      "kind": "vm",
+      "systemId": "gba",
+      "upstreamOwner": "skylersaleh",
+      "upstreamRepo": "SkyEmu",
+      "defaultBranch": "dev",
+      "vendorRepo": "SkyEmu",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "skylersaleh/SkyEmu LICENSE grants pure MIT License (copyleftFamily: none) for the Game Boy Advance emulator reference.",
+      "discovery": null
+    },
+    {
+      "id": "vm-n64-ares",
+      "kind": "vm",
+      "systemId": "n64",
+      "upstreamOwner": "ares-emulator",
+      "upstreamRepo": "ares",
+      "defaultBranch": "master",
+      "vendorRepo": "ares",
+      "declaredSpdx": "ISC",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "ares-emulator/ares LICENSE grants ISC License for the Nintendo 64 emulator reference core.",
+      "discovery": null
+    },
+    {
+      "id": "glulx-i7-zork",
+      "kind": "cartridge",
+      "systemId": "glulx",
+      "upstreamOwner": "I7-Examples",
+      "upstreamRepo": "Zork",
+      "defaultBranch": "main",
+      "vendorRepo": "glulx-i7-zork",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "I7-Examples/Zork LICENSE and story.ni header grant MIT License (Copyright 2008 Dean Menezes).",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["docs/Zork.gblorb", "Zork.inform/Source/story.ni"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "glulx-hitotoki",
+      "kind": "cartridge",
+      "systemId": "glulx",
+      "upstreamOwner": "islemaster",
+      "upstreamRepo": "hitotoki",
+      "defaultBranch": "master",
+      "vendorRepo": "glulx-hitotoki",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "islemaster/hitotoki LICENSE grants MIT License (Copyright 2016 Bradley Buchanan).",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["Hitotoki.inform/Source/story.ni"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "glulx-androidif",
+      "kind": "cartridge",
+      "systemId": "glulx",
+      "upstreamOwner": "SimonChris",
+      "upstreamRepo": "AndroidIF",
+      "defaultBranch": "master",
+      "vendorRepo": "glulx-androidif",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "SimonChris/AndroidIF LICENSE grants MIT License (Copyright 2015 Jimmy Maher and Simon Christiansen).",
+      "discovery": {
+        "mode": "glob",
+        "includePatterns": ["app/src/main/assets/story.ulx", "Inform Source/story.ni"],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "glulx-textworld-coin",
+      "kind": "cartridge",
+      "systemId": "glulx",
+      "upstreamOwner": "conglu1997",
+      "upstreamRepo": "intelligent-go-explore",
+      "defaultBranch": "main",
+      "vendorRepo": "glulx-textworld-coin",
+      "declaredSpdx": "MIT",
+      "copyleftFamily": "none",
+      "licenseFile": "LICENSE",
+      "licenseEvidence": "conglu1997/intelligent-go-explore LICENSE grants MIT License (Copyright 2024 Cong Lu, Shengran Hu) for procedural TextWorld Glulx .ulx games.",
+      "discovery": {
+        "mode": "glob",
         "includePatterns": [
-          "trfv.inform/Source/story.ni"
+          "textworld/tw_games/coin_collector/level_220_seed_100.ulx",
+          "textworld/tw_games/coin_collector/level_220_seed_1171.ulx",
+          "textworld/tw_games/coin_collector/level_220_seed_12089.ulx",
+          "textworld/tw_games/coin_collector/level_220_seed_15858.ulx",
+          "textworld/tw_games/coin_collector/level_220_seed_16706.ulx",
+          "textworld/tw_games/coin_collector/level_220_seed_20174.ulx"
         ],
         "excludePatterns": []
       }

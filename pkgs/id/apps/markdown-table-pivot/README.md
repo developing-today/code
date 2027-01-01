@@ -140,3 +140,16 @@ This app targets the three canonical Roc platform bindings documented in [`roc-w
 - **Web WASM adapter (`web/main.roc`)**: exports `App.program` for `roc-web-wasm` (`route = "/markdown-table-pivot"`, `mode = "adapter"`, `wasm_bundle = "web/markdown-table-pivot-web.wasm"`).
 - **Stdio host (`stdio/main.roc`)**: exports `App.stdio_program` for `roc-stdio` line-mode terminals (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` share the same semantic surface).
 - **Capabilities & purity**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc:65` (`wants = |_model| "{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); no host capability requests).
+
+## Manifest Drift Audit
+
+Audited at base `58b2d057cf64432fa8e895a26e384307ca784051` (run `20270101-230000z`, model `Gemini`, `2027-01-01T23:00:00Z` / `2027-01-01T17:00:00-06:00`, seed `Gemini|2027-01-01T23:00:00Z|2027-01-01T17:00:00-06:00`):
+
+- **Manifest:** `app.toml` parses cleanly (`tomllib`).
+- **Identity:** `id = "markdown-table-pivot"`, `name = "Markdown Table & CSV Pivot"`, `version = "0.1.0"`.
+- **Classification:** `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`.
+- **Program & Interface:** `program.kind = "roc-world"`, `program.source = "program/"`, `interfaces.web.mode = "adapter"`, `interfaces.web.route = "/markdown-table-pivot"`.
+- **Platforms:** 8 declared (`roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/markdown-table-pivot-web.wasm"`.
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`.
+- **Source Verification (`core/App.roc`):** `wants = |_model| "{}"` (lines 65-65); **68** inline `expect` blocks.
+- **Drift Result:** **0 code/manifest drift** detected between `app.toml` and `core/App.roc`.

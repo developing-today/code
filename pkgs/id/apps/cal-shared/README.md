@@ -44,6 +44,7 @@ All replicas live in one app instance, and `sync` stands in for the network. Tim
 - `viewer <name>`
 - `add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title>`
 - `move <uid> <YYYY-MM-DD> <HH:MM> <minutes>`
+- `add-ixdtf <uid> <timestamp> <minutes> <title>`, `move-ixdtf <uid> <timestamp> <minutes>`: shared exact-minute profile of [RFC 9557](https://www.rfc-editor.org/rfc/rfc9557.html), e.g. `2024-02-29T09:00:00Z[UTC]`. Accepts `Z`, `+00:00` or `-00:00` with `[UTC]` or `[Etc/UTC]`, optionally critical (`[!UTC]`). Also accepts the same pinned 2025b current-rule named-zone subset as Calendar Personal and converts to exact UTC (both instances of a repeated minute are representable). Refuses nonzero seconds, inconsistent numeric offsets, unknown or pre-rule zones and extra suffixes rather than guessing. The named annotation itself is not stored. The existing UTC operation log, permissions and snapshot format are unchanged.
 - `rename <uid> <title>`
 - `delete <uid>`
 - `grant <name> none|freebusy|details|edit`
@@ -66,9 +67,16 @@ Type `play` (or `challenge`) to start six deterministic rounds. Each round asks 
 - Junk input (unknown command, wrong arity, out-of-range answer, dead hint/undo/score) is a loud `ERROR:` that changes nothing but `last_msg` — not `steps`, not the free/busy flag, not the campaign, not the log.
 - The semantic view and stdio output always end with a state-aware `Buttons:` row whose labels are exactly the typed commands (e.g. `Buttons: 1 | 2 | 3 | 4 | hint | score | quit | help` mid-round, `Buttons: next | restart | score | quit | help` after a win/loss, `Buttons: play | syncall | freebusy | conflicts | help | quit` while inactive; dead buttons are omitted), mirrored as view actions for default controls / text box / terminal. During/after a campaign they also show the HUD (goal/level/score/round/lives/tries/streak) and the question and options or win/lose banner; `records` gains a `challenge` object (plus an always-present `buttons` field) and snapshots gain a `challenge` key that round-trips the full campaign including undo state and level, validated against the reachable envelope on restore.
 
+### Records Schema (`core/App.roc:1292-1314`)
+
+`records : Model -> Str` emits a JSON object (with `"{}"` fallback via `RocJson.encode_or`) containing 11 always-present fields plus an optional `challenge` object when `model.challenge.phase != 0`:
+
+- **Base fields:** `app_id` (`"cal-shared"`), `replica` (`Str`), `viewer` (`Str`), `replicas` (`U64`), `ops` (`U64`), `visible` (`U64`), `conflicts` (`Str`), `steps` (`U64`), `last_msg` (`Str`), `freebusy` (`Str`), `buttons` (`Str`).
+- **Conditional field:** `challenge` (JSON object from `encode_challenge_json(model)`), emitted only while a campaign is active or finished (`model.challenge.phase != 0`).
+
 ## Manifest (`app.toml`)
 
-Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), platform entrypoints, and build scripts:
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (2,160 lines, 21 col-0 `expect` checks at `L1758–2160`, `wants = |_model| "{}"` at `L197`, `program` at `L154`, `stdio_program` at `L161`, `records` at `L1293`, `app_id` at `L1296`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10`), and standalone build scripts (re-audited `2027-01-01T16:59:08Z` / `2027-01-01T10:59:08-06:00` at `0aadb155cef3` by `Gemini`; 0 manifest/source drift):
 
 | Field                                       | Declared value                                                                                                                                                             | Verified source                                                                                                                     |
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -100,3 +108,9 @@ Automated schedules covering `pkgs/id` apps are tracked in the canonical [fleet 
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`180` min).
 - [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`60` min).
+
+The runtime records expose `tzdb_version` and `tzdb_profile` to identify the
+currently executing pinned IANA rule subset (`pinned-current-rule-subset`).
+This does not certify complete historical IANA data or identify the rule
+version used to create a previously saved event. Save/ICS/op-log formats are
+unchanged.

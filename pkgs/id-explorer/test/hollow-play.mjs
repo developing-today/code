@@ -7,11 +7,39 @@ import { pathToFileURL } from "node:url";
 import { mkdtemp, copyFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 
+export async function checkHollowIcon(page, offline) {
+  const icon = await readFile("realms/hollow.svg", "utf8");
+  const href = await page.locator('head link[rel="icon"]').getAttribute("href");
+  if (offline) {
+    assert.equal(href, "data:image/svg+xml," + encodeURIComponent(icon));
+  } else {
+    assert.equal(href, "./hollow.svg");
+    const asset = await page.evaluate(async path => {
+      const response = await fetch(path);
+      return { status: response.status, type: response.headers.get("content-type"), svg: await response.text() };
+    }, href);
+    assert.equal(asset.status, 200);
+    assert.match(asset.type, /^image\/svg\+xml(?:;|$)/i);
+    assert.equal(asset.svg, icon);
+  }
+  // Network success alone misses a browser image-policy refusal.
+  assert.ok(await page.evaluate(async path => {
+    const img = new Image();
+    img.src = path;
+    await img.decode();
+    return img.naturalWidth > 0 && img.naturalHeight > 0;
+  }, href));
+}
+
 export async function playHollow(browser, context, origin) {
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", e=>errors.push(e.message));
-  page.on("console", m=>{if (m.type()==="error" && !/favicon/.test(m.text())) console.warn(m.text().slice(0,260));});
+  page.on("console", m=>{
+    if (m.type() !== "error") return;
+    if (/favicon|Loading the image|img-src/i.test(m.text())) errors.push(m.text().slice(0,260));
+    else console.warn(m.text().slice(0,260));
+  });
   page.setDefaultTimeout(11000);
   const fit = async () => assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   const ready = () => page.locator("body[data-state=ready]").waitFor();
@@ -24,6 +52,7 @@ export async function playHollow(browser, context, origin) {
   try {
     await page.setViewportSize({width:360,height:800});
     await page.goto(origin+"/try/realms/hollow.html");
+    await checkHollowIcon(page, false);
     await ready();
     await fit();
     assert.equal(await page.locator("[data-lot]").count(),6);
@@ -141,6 +170,7 @@ export async function playHollow(browser, context, origin) {
     const path = resolve(temp,"Bell-Hollow.html");
     await copyFile("built/try/hollow.download",path);
     await game.goto(pathToFileURL(path).href);
+    await checkHollowIcon(game, true);
     await game.tap("#depart");
     const box = await game.locator("[data-key=down]").boundingBox();
     const session = await offline.newCDPSession(game);

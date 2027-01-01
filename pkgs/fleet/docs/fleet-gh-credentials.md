@@ -42,15 +42,15 @@ the source — never a value (`lib.rs:33-46`).
 
 ### Exact secret names per leg (`gh.rs:229-239`)
 
-| Leg                      | Secret name                                                        | Notes                                                                                                                                                                        |
-| ------------------------ | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Leg                      | Secret name                                                        | Notes                                                                                                                                                                          |
+| ------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Personal                 | `github-cli.hosts-yml`                                             | The whole `gh` hosts file, stored by name; `fleet gh` parses the `oauth_token:` line out of it (`gh.rs:1406-1420`). The value never leaves the resolver except into the child. |
-| Fleet App key            | `github-app.developing-today-fleet.private-key`                    | PEM private key of the "developing.today fleet" App.                                                                                                                         |
+| Fleet App key            | `github-app.developing-today-fleet.private-key`                    | PEM private key of the "developing.today fleet" App.                                                                                                                           |
 | Fleet App ID             | _(compiled-in constant `5612056`; `FLEET_GH_APP_ID` overrides it)_ | The only ID not carried in the broker (`gh.rs:1004-1008`).                                                                                                                     |
-| developing.today App ID  | `kaneo.github-app-id`                                              |                                                                                                                                                                              |
-| developing.today App key | `kaneo.github-app-private-key`                                     |                                                                                                                                                                              |
-| Backup App ID            | `github-app.backup-app-id`                                         |                                                                                                                                                                              |
-| Backup App key           | `github-app.backup-private-key`                                    |                                                                                                                                                                              |
+| developing.today App ID  | `kaneo.github-app-id`                                              |                                                                                                                                                                                |
+| developing.today App key | `kaneo.github-app-private-key`                                     |                                                                                                                                                                                |
+| Backup App ID            | `github-app.backup-app-id`                                         |                                                                                                                                                                                |
+| Backup App key           | `github-app.backup-private-key`                                    |                                                                                                                                                                                |
 
 ## Step 2 — in-process minting (App legs only)
 
@@ -189,7 +189,7 @@ The environment variables `FLEET_GH_APP_OWNERS`,
 the matching built-in App owner list. Configured Apps use their
 `owners` arrays in `[[gh.apps]]`.
 
-| Variable                   | Effect (`gh.rs:133-155`, `gh.rs:736-760`)                                                                                                                                                                                                                                                   |
+| Variable                   | Effect (`gh.rs:133-155`, `gh.rs:736-760`)                                                                                                                                                                                                                                                 |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `FLEET_GH_ORDER`           | Comma list fixing the whole rotation exactly: entries `personal`, `app:<owner>` (fleet App), `devtoday:<owner>`, `backup:<owner>`, or a configured `<slug>:<owner>`. **Gotcha:** an entry matching no known `slug:` prefix silently becomes an extra `personal` leg — typos do not error. |
 | `FLEET_GH_APP_OWNERS`      | Comma list replacing the fleet App's owners.                                                                                                                                                                                                                                              |

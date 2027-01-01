@@ -12,6 +12,7 @@
 **GNUnet** is a long-running GNU project building a privacy-preserving, censorship-resistant alternative network stack in C, best known for standardizing **The GNU Name System (`GNS`)** in **Informational RFC 9498** (November 20, 2023) ([RFC 9498](https://www.rfc-editor.org/info/rfc9498/)). Across late 2025 (`0.25.0` → `0.26.2`), GNUnet shipped major cryptographic upgrades—replacing its legacy link handshake with **`CAKE`** (a KEMTLS-inspired `X25519 + XChaCha20-Poly1305` channel) and introducing **`PILS`** (`LSD0014`) to derive context-specific Peer IDs that resist physical movement tracking ([GNUnet `0.25.0`](https://www.gnunet.org/en/news/2025-09-0.25.0.html); [GNUnet `0.26.0`](https://www.gnunet.org/en/news/2025-11-0.26.0.html)).
 
 For **`id`**, **`fleet`**, and **`developing-today/code`**:
+
 1. **Do NOT adopt GNUnet's C runtime (`TRANSPORT` / `CORE` / `CADET`) as a production transport**: Every `0.2x` major release breaks wire compatibility with prior peers, the project explicitly discloses **known major issues in `TRANSPORT`** and moderate performance limits in `CADET`, and the live peer set is too small for strong anonymity ([GNUnet `0.26.0`](https://www.gnunet.org/en/news/2025-11-0.26.0.html); [GNUnet 2025 News](https://www.gnunet.org/en/news/oldnews-2025.html)). Keep **Iroh** (Rust QUIC + relays) and **Arti** (Rust Tor) as our transport layers.
 2. **Adopt RFC 9498 GNS's blinded-key DHT resolution model as a design blueprint for `id` discovery**: Unlike plaintext `pkarr` / Mainline DHT lookups that expose which public key is being resolved, GNS's `ZKDF` key blinding + `CTR-AES256` record encryption hides both the queried zone and label from DHT storage nodes.
 3. **Adopt PILS-style context-scoped Peer ID rotation for mobile `id` clients**: Deriving distinct network-facing Peer IDs per Wi-Fi/cellular context prevents passive observers from correlating a user's laptop or Android phone across physical locations.
@@ -31,13 +32,15 @@ Published via the Independent Submission Stream as **Informational RFC 9498** (7
 
 ## 3. GNUnet `0.25.0` → `0.26.2` Runtime Evolution & Failure Modes
 
-| Release | Date | Key Changes & Breaking Boundaries |
-| :--- | :--- | :--- |
-| **`0.25.0`** | Sep 17, 2025 | New **`CAKE`** `CORE` secure channel (KEMTLS variant, `X25519 + XChaCha20-Poly1305`, borrowing TLS/DTLS 1.3 RFC 8446/9147); **`PILS`** (`LSD0014`) context-derived Peer IDs; autotools removed; `gnunet-gtk` retired; wire-incompatible with `0.24.x` ([`0.25.0` Notes](https://www.gnunet.org/en/news/2025-09-0.25.0.html)) |
-| **`0.26.0`–`0.26.2`** | Nov 13 – Dec 23, 2025 | Breaking cryptographic key-object misuse hardening across library APIs; wire-incompatible with `0.25.x`; bugfix patches `0.26.1` & `0.26.2` ([`0.26.0` Notes](https://www.gnunet.org/en/news/2025-11-0.26.0.html); [2025 News](https://www.gnunet.org/en/news/oldnews-2025.html)) |
+| Release               | Date                  | Key Changes & Breaking Boundaries                                                                                                                                                                                                                                                                                            |
+| :-------------------- | :-------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`0.25.0`**          | Sep 17, 2025          | New **`CAKE`** `CORE` secure channel (KEMTLS variant, `X25519 + XChaCha20-Poly1305`, borrowing TLS/DTLS 1.3 RFC 8446/9147); **`PILS`** (`LSD0014`) context-derived Peer IDs; autotools removed; `gnunet-gtk` retired; wire-incompatible with `0.24.x` ([`0.25.0` Notes](https://www.gnunet.org/en/news/2025-09-0.25.0.html)) |
+| **`0.26.0`–`0.26.2`** | Nov 13 – Dec 23, 2025 | Breaking cryptographic key-object misuse hardening across library APIs; wire-incompatible with `0.25.x`; bugfix patches `0.26.1` & `0.26.2` ([`0.26.0` Notes](https://www.gnunet.org/en/news/2025-11-0.26.0.html); [2025 News](https://www.gnunet.org/en/news/oldnews-2025.html))                                            |
 
 ### Documented Operational Limitations (Upstream Self-Disclosure)
+
 GNUnet's maintainers are refreshingly candid in their `0.26.0` release notes:
+
 - **Known major issues** in `TRANSPORT` and potential regressions in the rewritten `CORE` subsystem.
 - **Moderate performance limitations** in `CADET` (end-to-end encrypted routing) and design/usability issues in `FS` (file sharing).
 - **Critical mobile privacy gaps** and a small live peer set, explicitly classifying `0.26.x` as suitable only for early adopters.
@@ -47,12 +50,12 @@ GNUnet's maintainers are refreshingly candid in their `0.26.0` release notes:
 
 ## 4. Comparison Matrix: GNUnet / GNS vs. Iroh `pkarr`, Arti, Veilid, and Yggdrasil
 
-| System | Primary Strength | Naming & Discovery | Transport & Language | Production Readiness (2026) | Fit for `id` / `fleet` |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **GNUnet `0.26.2` + GNS (`RFC 9498`)** | **Blinded-key petname naming** + `PILS` mobility privacy | `GNS` (`EDKEY` `ZKDF` + `CTR-AES256`, `.gns.alt`) | C (`CAKE` KEMTLS, `TRANSPORT`, `CADET`) | Research / early adopter (wire breaks per `0.2x`, `TRANSPORT` issues) | **Borrow GNS blinding & `PILS` concepts**; skip C runtime |
-| **Iroh + `pkarr` (Mainline DHT)** | Fast QUIC hole-punching + relays + Rust ecosystem | `pkarr` Ed25519 DNS packets on BitTorrent DHT (**unblinded queries**) | Rust (`quinn` QUIC + HTTP relays) | Production-ready ([sibling](./iroh-pkarr-mainline-dht-node-and-content-discovery-privacy-and-pq-limits-2026.md)) | **Primary `id` transport**; pair with GNS-style blinding for private discovery |
-| **Arti (`1.4`–`2.9`, Rust Tor)** | Strongest deployed anonymity set & onion services | `.onion` v3 (Tor Prop 224 blinded keys) | Rust (Tor onion routing, Conflux) | Production client / maturing relay ([sibling](./arti-14-to-29-2025-2026-rust-tor-cgo-conflux-onion-services-and-relay-milestone-2026.md)) | High-anonymity optional transport for `id` |
-| **Yggdrasil (`0.5.15`)** | Compact IPv6 compact-routing overlay mesh | Cryptographic `200::/7` IPv6 addresses | Go (`Ironwood` spanning tree + QUIC) | Production homelab mesh ([sibling](./yggdrasil-0515-ironwood-ipv6-mesh-routing-quic-sni-and-security-hardening-2026.md)) | Homelab / `fleet` IPv6 overlay |
+| System                                 | Primary Strength                                         | Naming & Discovery                                                    | Transport & Language                    | Production Readiness (2026)                                                                                                               | Fit for `id` / `fleet`                                                         |
+| :------------------------------------- | :------------------------------------------------------- | :-------------------------------------------------------------------- | :-------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------- |
+| **GNUnet `0.26.2` + GNS (`RFC 9498`)** | **Blinded-key petname naming** + `PILS` mobility privacy | `GNS` (`EDKEY` `ZKDF` + `CTR-AES256`, `.gns.alt`)                     | C (`CAKE` KEMTLS, `TRANSPORT`, `CADET`) | Research / early adopter (wire breaks per `0.2x`, `TRANSPORT` issues)                                                                     | **Borrow GNS blinding & `PILS` concepts**; skip C runtime                      |
+| **Iroh + `pkarr` (Mainline DHT)**      | Fast QUIC hole-punching + relays + Rust ecosystem        | `pkarr` Ed25519 DNS packets on BitTorrent DHT (**unblinded queries**) | Rust (`quinn` QUIC + HTTP relays)       | Production-ready ([sibling](./iroh-pkarr-mainline-dht-node-and-content-discovery-privacy-and-pq-limits-2026.md))                          | **Primary `id` transport**; pair with GNS-style blinding for private discovery |
+| **Arti (`1.4`–`2.9`, Rust Tor)**       | Strongest deployed anonymity set & onion services        | `.onion` v3 (Tor Prop 224 blinded keys)                               | Rust (Tor onion routing, Conflux)       | Production client / maturing relay ([sibling](./arti-14-to-29-2025-2026-rust-tor-cgo-conflux-onion-services-and-relay-milestone-2026.md)) | High-anonymity optional transport for `id`                                     |
+| **Yggdrasil (`0.5.15`)**               | Compact IPv6 compact-routing overlay mesh                | Cryptographic `200::/7` IPv6 addresses                                | Go (`Ironwood` spanning tree + QUIC)    | Production homelab mesh ([sibling](./yggdrasil-0515-ironwood-ipv6-mesh-routing-quic-sni-and-security-hardening-2026.md))                  | Homelab / `fleet` IPv6 overlay                                                 |
 
 ---
 
@@ -65,6 +68,7 @@ GNUnet's maintainers are refreshingly candid in their `0.26.0` release notes:
 5. [GNUnet — 2025 News Archive](https://www.gnunet.org/en/news/oldnews-2025.html) — Verified `0.26.2` (Dec 23, 2025), `libgnunetchat 0.6.0`, and `fcfs.gnunet.org` + GNU Taler registrar testing.
 
 ### Related Sibling Catalog References
+
 - [Iroh `pkarr` & Mainline DHT Node/Content Discovery: Privacy & PQ Limits](./iroh-pkarr-mainline-dht-node-and-content-discovery-privacy-and-pq-limits-2026.md)
 - [Pubky Homeserver `0.2.0` & SDK: `pkarr`, Grant/PoP Auth & Credible Exit](./pubky-homeserver-020-and-sdk-2026-pkarr-mainline-dht-grant-pop-auth-guarded-storage-and-credible-exit-vs-iroh-willow-and-atproto-2026.md)
 - [Arti `1.4`–`2.9` (2025–2026): Rust Tor, CGO, Conflux, Onion Services & Relay Milestone](./arti-14-to-29-2025-2026-rust-tor-cgo-conflux-onion-services-and-relay-milestone-2026.md)

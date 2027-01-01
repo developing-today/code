@@ -39,6 +39,9 @@ main = "src/mcpx-private-entrypoint.ts"
 compatibility_date = "2025-09-15"
 workers_dev = true
 
+[observability]
+enabled = true
+
 [[durable_objects.bindings]]
 name = "BOARD_DO"
 class_name = "BoardDO"
@@ -66,6 +69,10 @@ database_id = "62ba1f0d-1a49-4542-81f0-273685f986fd"
 binding = "MCPX"
 service = "mcpx"
 entrypoint = "McpxBootstrapEntrypoint"
+
+[[services]]
+binding = "FLEET_HOSTED"
+service = "fleet-hosted"
 
 [vars]
 # The PM schema is per-tenant. Never authorize a second tenant merely

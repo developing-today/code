@@ -1,24 +1,24 @@
 name: stale-run sweeper
 
-# #2605 follow-on (task 16678): the Actions queue never expires stale
-# runs. At the 2026-11-14 measurement, 88 of 183 queued runs dated from
-# 2026-11-11 for long-superseded SHAs, and runners burn on ancient
-# commits while current checks wait.
+# #2605 follow-on (task 16678) & 2026-12-31 hardening (P2-5): the Actions
+# queue never expires stale or hung runs on its own.
 #
-# This sweeper cancels QUEUED runs that are both:
-#   - older than the threshold (default 6h), and
-#   - superseded: their head SHA is no longer the head of their branch
-#     (a branch that no longer exists counts as superseded).
-# It never touches in_progress runs, runs younger than the threshold,
-# or runs whose SHA is still their branch's head -- the current head's
-# verification always survives. Every decision (cancel or keep, with
-# the reason) is written to the job summary as the auditable log.
+# This sweeper cancels:
+#   - QUEUED runs that are EITHER older than the threshold (default 2h)
+#     OR superseded (their head SHA is no longer the head of their branch,
+#     including deleted/missing branches) -- INCLUDING zero-job phantom runs
+#     (which are attempted via /cancel -> /force-cancel rather than skipped).
+#   - IN_PROGRESS zero-job ghosts past the threshold with no recent updates.
+#     GitHub enforces job timeout-minutes. Run age includes queue time and
+#     earlier jobs and cannot establish that a running job has stalled.
 #
-# The two largest fan-out workflows (mcpx test, id) already carry
-# concurrency/cancel-in-progress for same-ref supersession of non-push
-# runs; their push-to-main runs are deliberately keyed by run_id (see
-# id-check.yml) so each merge keeps its own run -- which is exactly
-# the population only a sweeper can reap once superseded.
+# Pagination collects all candidates across all pages BEFORE cancelling any
+# run so shrinking lists never skip runs. Cancellation tries /cancel first
+# and falls back to /force-cancel on HTTP 409 or any non-2xx failure.
+# GitHub platform-side ghost runs that return 409 on BOTH /cancel and
+# /force-cancel are classified cleanly without failing the sweeper.
+#
+# Schedule registry: doc/fleet-schedule-registry.md Surface 4 (#4988).
 
 on:
   schedule:
@@ -30,9 +30,9 @@ on:
         type: boolean
         default: true
       threshold_hours:
-        description: "Minimum queued age in hours before a superseded run is cancelled"
+        description: "Minimum age in hours before queued or in_progress runs are cancelled"
         type: number
-        default: 6
+        default: 2
 
 permissions:
   actions: write
@@ -43,73 +43,204 @@ concurrency:
 
 jobs:
   sweep:
-    name: sweep stale queued runs
+    name: sweep stale queued and in-progress runs
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
       DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
-      THRESHOLD_HOURS: ${{ github.event_name == 'workflow_dispatch' && inputs.threshold_hours || '6' }}
+      THRESHOLD_HOURS: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.threshold_hours) || '2' }}
     steps:
-      - name: Sweep superseded queued runs older than the threshold
+      - name: Sweep stale queued and in-progress runs older than the threshold
         run: |
           set -euo pipefail
-          repo="${{ github.repository }}"
-          cutoff=$(date -u -d "-${THRESHOLD_HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)
+          repo="$GITHUB_REPOSITORY"
+          self_run_id="${GITHUB_RUN_ID:-}"
+          threshold_hours="${THRESHOLD_HOURS:-2}"
+          dry_run="${DRY_RUN:-false}"
+          cutoff=$(python3 -I -c '
+          import datetime, math, sys
+          hours = float(sys.argv[1])
+          if not math.isfinite(hours) or hours < 0:
+              raise SystemExit("threshold_hours must be a finite non-negative number")
+          dt = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)
+          print(dt.strftime("%Y-%m-%dT%H:%M:%SZ"))
+          ' "$threshold_hours")
           summary="$GITHUB_STEP_SUMMARY"
           echo "## stale-run sweeper — $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$summary"
-          echo "repo $repo · threshold ${THRESHOLD_HOURS}h (cutoff $cutoff) · dry_run $DRY_RUN" >> "$summary"
-          # Collect candidates across ALL pages BEFORE cancelling any:
-          # cancelling while paginating shrinks the list and skips runs
-          # (found live in the inaugural sweep, task 16678).
+          echo "repo $repo · threshold ${threshold_hours}h (cutoff $cutoff) · dry_run $dry_run · self_run_id ${self_run_id:-none}" >> "$summary"
+
+          # Collect candidates across ALL pages for BOTH queued and in_progress
+          # BEFORE cancelling any: cancelling while paginating shifts pages and
+          # skips runs (found live in the inaugural sweep, task 16678).
           candidates=$(mktemp)
+          api_err=$(mktemp)
+          trap 'rm -f "$candidates" "$api_err"' EXIT
           declare -A heads=()
-          page=1
-          while :; do
-            runs=$(gh api "repos/$repo/actions/runs?status=queued&per_page=100&page=$page" \
-              --jq '.workflow_runs[] | [.id, .created_at, .head_branch, .head_sha, .name] | @tsv')
-            [ -z "$runs" ] && break
-            while IFS=$'\t' read -r id created branch sha wname; do
-              [ -z "$id" ] && continue
-              [[ "$created" > "$cutoff" ]] && continue
-              if [ -z "${heads[$branch]+x}" ]; then
-                heads[$branch]=$(gh api "repos/$repo/branches/$branch" --jq '.commit.sha' 2>/dev/null || echo "MISSING")
+          skipped_self=0
+          kept=0
+          fs=$'\x1f'
+
+          jq_filter='(.workflow_runs // [])[] | [
+            (if (.id // "") == "" then "__EMPTY__" else (.id | tostring | gsub("[\t\r\n\u001f]+"; "")) end),
+            (if (.status // "") == "" then "unknown" else (.status | tostring | gsub("[\t\r\n\u001f]+"; " ")) end),
+            (if (.run_started_at // "") != "" then .run_started_at elif (.created_at // "") != "" then .created_at else "__EMPTY__" end | tostring | gsub("[\t\r\n\u001f]+"; " ")),
+            (if (.created_at // "") == "" then "__EMPTY__" else (.created_at | tostring | gsub("[\t\r\n\u001f]+"; " ")) end),
+            (if (.head_branch // "") == "" then "__EMPTY__" else (.head_branch | tostring | gsub("[\r\n\u001f]+"; " ")) end),
+            (if (.head_sha // "") == "" then "__EMPTY__" else (.head_sha | tostring | gsub("[\t\r\n\u001f]+"; " ")) end),
+            (if (.head_repository.full_name // "") == "" then "__EMPTY__" else (.head_repository.full_name | tostring | gsub("[\t\r\n\u001f]+"; " ")) end),
+            (if (.name // "") == "" then "unnamed" else (.name | tostring | gsub("[\t\r\n\u001f]+"; " ")) end)
+          ] | join("\u001f")'
+
+          for query_status in queued in_progress; do
+            runs=$(gh api --paginate "repos/$repo/actions/runs?status=${query_status}&per_page=100" --jq "$jq_filter")
+            [ -z "$runs" ] && continue
+            while IFS="$fs" read -r id run_status effective_time created_at branch sha head_repo wname; do
+              if [ -z "$id" ] || [ "$id" = "__EMPTY__" ]; then
+                continue
               fi
-              if [ "${heads[$branch]}" = "$sha" ]; then
-                echo "- keep run $id ($wname, $branch @ $sha): still branch head" >> "$summary"
+              if [ -n "$self_run_id" ] && [ "$id" = "$self_run_id" ]; then
+                echo "- skip run $id ($wname, $run_status): current sweeper run" >> "$summary"
+                skipped_self=$((skipped_self + 1))
+                continue
+              fi
+
+              if [ "$effective_time" = "__EMPTY__" ]; then
+                effective_time="$created_at"
+              fi
+              branch_label="$branch"
+              if [ "$branch" = "__EMPTY__" ]; then
+                branch_label="<none>"
+              fi
+
+              is_stale=false
+              if [ "$effective_time" != "__EMPTY__" ] && [[ ! "$effective_time" > "$cutoff" ]]; then
+                is_stale=true
+              fi
+
+              if [ "$run_status" != "$query_status" ]; then
+                kept=$((kept + 1))
+                continue
+              fi
+              if [ "$query_status" = "in_progress" ]; then
+                if [ "$is_stale" = "true" ]; then
+                  printf '%s\n' \
+                    "${id}${fs}${run_status}${fs}${effective_time}${fs}${branch_label}${fs}${sha}${fs}${wname}${fs}in_progress zero-job ghost inactive >= ${threshold_hours}h" >> "$candidates"
+                else
+                  echo "- keep run $id ($wname, in_progress, $branch_label @ $sha, started $effective_time): younger than ${threshold_hours}h" >> "$summary"
+                  kept=$((kept + 1))
+                fi
+                continue
+              fi
+
+              # status=queued: cancel if superseded OR older than threshold_hours
+              # (including runs on the current branch head and zero-job phantom runs).
+              is_superseded=false
+              if [ "$branch" = "__EMPTY__" ]; then
+                is_superseded=true
+              elif [ "$head_repo" = "__EMPTY__" ] || [ "$head_repo" = "$repo" ]; then
+                if [ -z "${heads[$branch]+x}" ]; then
+                  encoded_branch=$(jq -rn --arg b "$branch" '$b | @uri')
+                  if branch_sha=$(gh api "repos/$repo/branches/$encoded_branch" --jq '.commit.sha' 2>"$api_err"); then
+                    if [ -n "$branch_sha" ] && [ "$branch_sha" != "null" ]; then
+                      heads[$branch]="$branch_sha"
+                    else
+                      echo "::warning::Branch lookup returned empty SHA for ${branch}; skipping superseded check for this branch"
+                      heads[$branch]="ERROR"
+                    fi
+                  elif grep -qE 'HTTP 404|"status"[[:space:]]*:[[:space:]]*"404"|Branch not found|Not Found' "$api_err" \
+                    || printf '%s' "$branch_sha" | grep -qE 'HTTP 404|"status"[[:space:]]*:[[:space:]]*"404"|Branch not found|Not Found'; then
+                    heads[$branch]="MISSING"
+                  else
+                    branch_err=$(printf '%s %s' "$branch_sha" "$(cat "$api_err")" | tr '\r\n' '  ')
+                    echo "::warning::Branch lookup failed for ${branch} (${branch_err}); skipping superseded check for this branch"
+                    heads[$branch]="ERROR"
+                  fi
+                fi
+                if [ "${heads[$branch]}" != "ERROR" ] && [ "${heads[$branch]}" != "$sha" ]; then
+                  is_superseded=true
+                fi
+              fi
+
+              if [ "$is_stale" = "true" ] && [ "$is_superseded" = "true" ]; then
+                reason="queued >= ${threshold_hours}h and superseded"
+                printf '%s\n' \
+                  "${id}${fs}${run_status}${fs}${effective_time}${fs}${branch_label}${fs}${sha}${fs}${wname}${fs}${reason}" >> "$candidates"
+              elif [ "$is_stale" = "true" ]; then
+                reason="queued >= ${threshold_hours}h"
+                printf '%s\n' \
+                  "${id}${fs}${run_status}${fs}${effective_time}${fs}${branch_label}${fs}${sha}${fs}${wname}${fs}${reason}" >> "$candidates"
+              elif [ "$is_superseded" = "true" ]; then
+                reason="queued and superseded"
+                printf '%s\n' \
+                  "${id}${fs}${run_status}${fs}${effective_time}${fs}${branch_label}${fs}${sha}${fs}${wname}${fs}${reason}" >> "$candidates"
               else
-                echo "$id|$created|$branch|$sha|$wname" >> "$candidates"
+                if [ "$branch" != "__EMPTY__" ] && [ "${heads[$branch]:-}" = "ERROR" ]; then
+                  echo "- keep run $id ($wname, queued, $branch_label @ $sha, since $effective_time): younger than ${threshold_hours}h (branch lookup unavailable)" >> "$summary"
+                else
+                  echo "- keep run $id ($wname, queued, $branch_label @ $sha, since $effective_time): younger than ${threshold_hours}h and still branch head" >> "$summary"
+                fi
+                kept=$((kept + 1))
               fi
             done <<< "$runs"
-            page=$((page+1))
           done
-          cancelled=0; phantom=0; failed=0; total=0
-          while IFS='|' read -r id created branch sha wname; do
-            [ -z "$id" ] && continue
-            total=$((total+1))
-            # Phantom runs: queued since the 2026-11-11 saturation with
-            # zero jobs materialized. The cancel endpoint refuses them
-            # (409 "Cannot cancel a workflow run that has not been
-            # queued yet") and they hold no runner; only GitHub-side
-            # expiry clears them. Log them as their own class so queue
-            # depth stops being misread as runner demand.
-            jobs=$(gh api "repos/$repo/actions/runs/$id/jobs" --jq '.total_count' 2>/dev/null || echo "?")
-            if [ "$jobs" = "0" ]; then
-              echo "- phantom run $id ($wname, $branch @ $sha, queued since $created): zero jobs, uncancellable via API (409 class); reported, not attempted" >> "$summary"
-              phantom=$((phantom+1))
+
+          cancelled=0
+          force_cancelled=0
+          ghost=0
+          failed=0
+          total=0
+          while IFS="$fs" read -r id run_status effective_time branch_label sha wname reason; do
+            if [ -z "$id" ] || [ "$id" = "__EMPTY__" ]; then
               continue
             fi
-            if [ "$DRY_RUN" = "true" ]; then
-              echo "- would cancel run $id ($wname, $branch @ $sha, queued since $created): superseded" >> "$summary"
-              cancelled=$((cancelled+1))
-            elif gh api -X POST "repos/$repo/actions/runs/$id/cancel" > /dev/null 2>&1; then
-              echo "- cancelled run $id ($wname, $branch @ $sha, queued since $created): superseded" >> "$summary"
-              cancelled=$((cancelled+1))
+            # Pagination may take long enough for a queued run to start.
+            # Recheck state for both paths. Never infer job policy from run
+            # age, workflow name, or the workflow file on today's main.
+            live=$(gh api "repos/$repo/actions/runs/$id" 2>/dev/null || echo '{}')
+            if ! jq -e --arg status "$run_status" --arg cutoff "$cutoff" '
+              .status == $status and (
+                $status == "queued" or
+                ($status == "in_progress" and
+                  (.updated_at | fromdateiso8601) <= ($cutoff | fromdateiso8601) and
+                  (.run_started_at | fromdateiso8601) <= ($cutoff | fromdateiso8601))
+              )' <<< "$live" >/dev/null 2>&1; then
+              echo "- keep run $id ($wname): state changed, recent activity or unavailable metadata" >> "$summary"
+              kept=$((kept + 1))
+              continue
+            fi
+            jobs=$(gh api "repos/$repo/actions/runs/$id/jobs?per_page=1" --jq '.total_count' 2>/dev/null || echo "?")
+            if [ "$run_status" = "in_progress" ] && [ "$jobs" != "0" ]; then
+              echo "- keep run $id ($wname, in_progress, jobs=$jobs): no confirmed zero-job ghost" >> "$summary"
+              kept=$((kept + 1))
+              continue
+            fi
+            total=$((total + 1))
+            if [ "$dry_run" = "true" ]; then
+              echo "- would cancel run $id ($wname, $run_status, jobs=$jobs, $branch_label @ $sha, since $effective_time): $reason" >> "$summary"
+              cancelled=$((cancelled + 1))
+              continue
+            fi
+
+            if cancel_out=$(gh api -X POST "repos/$repo/actions/runs/$id/cancel" 2>&1); then
+              echo "- cancelled run $id ($wname, $run_status, jobs=$jobs, $branch_label @ $sha, since $effective_time): $reason" >> "$summary"
+              cancelled=$((cancelled + 1))
+            elif force_out=$(gh api -X POST "repos/$repo/actions/runs/$id/force-cancel" 2>&1); then
+              echo "- force-cancelled run $id ($wname, $run_status, jobs=$jobs, $branch_label @ $sha, since $effective_time): $reason (fallback after /cancel failure)" >> "$summary"
+              force_cancelled=$((force_cancelled + 1))
+            elif echo "$cancel_out" | grep -qE 'HTTP 409|"status"[[:space:]]*:[[:space:]]*"409"|Cannot cancel a workflow run' \
+              && echo "$force_out" | grep -qE 'HTTP 409|"status"[[:space:]]*:[[:space:]]*"409"|Cannot cancel a workflow run'; then
+              echo "- ghost/uncancellable run $id ($wname, $run_status, jobs=$jobs, $branch_label @ $sha, since $effective_time): $reason — both /cancel and /force-cancel returned 409 (GitHub platform-side ghost state)" >> "$summary"
+              ghost=$((ghost + 1))
             else
-              echo "- cancel FAILED run $id ($wname, $branch @ $sha, queued since $created)" >> "$summary"
-              failed=$((failed+1))
+              cancel_msg=$(printf '%s' "$cancel_out" | tr '\r\n' '  ')
+              force_msg=$(printf '%s' "$force_out" | tr '\r\n' '  ')
+              echo "::warning::Failed to cancel or force-cancel run $id ($wname, $run_status, jobs=$jobs): cancel='${cancel_msg}' force='${force_msg}'"
+              echo "- cancel FAILED run $id ($wname, $run_status, jobs=$jobs, $branch_label @ $sha, since $effective_time): $reason" >> "$summary"
+              failed=$((failed + 1))
             fi
           done < "$candidates"
+
           echo "" >> "$summary"
-          echo "superseded stale candidates $total · cancelled $cancelled · phantom (zero-job, API-uncancellable) $phantom · failed $failed (dry_run $DRY_RUN)" >> "$summary"
+          echo "candidates $total · cancelled $cancelled · force_cancelled $force_cancelled · ghost_uncancellable $ghost · failed $failed · kept $kept · skipped_self $skipped_self (dry_run $dry_run)" >> "$summary"
           cat "$summary"

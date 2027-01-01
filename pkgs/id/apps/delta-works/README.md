@@ -71,3 +71,34 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/delta-works/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/delta-works/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app delta-works
 ```
+
+### Manifest (`app.toml`) Audit
+
+Line-by-line verification of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc), platform entrypoints, and build scripts (audited `2027-01-01T08:31:00Z`; zero manifest drift, `game/Game.roc` contains `35` inline `expect` checks):
+
+| `app.toml` key                     | Declared value                                                                                            | Verified source / script evidence                                                                                                                 | Status |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| `[app].id`                         | `"delta-works"`                                                                                           | `app_id = "delta-works"` in [`game/Game.roc`](game/Game.roc) (`L440`)                                                                             | Match  |
+| `[app].name`, `version`            | `"Delta Works"`, `"0.1.0"`                                                                                | Title and manifest metadata match [`app.toml`](app.toml)                                                                                          | Match  |
+| `[app].primary_genre`, `genres`    | `"puzzle"`, `["puzzle", "strategy"]`                                                                      | Turn-based irrigation puzzle in [`game/Game.roc`](game/Game.roc) (`35` inline `expect` checks)                                                    | Match  |
+| `[program]`                        | `kind = "roc-world"`, `source = "program/"`                                                               | [`program/main.roc`](program/main.roc) (`L10`) binds `Game.program` (`game/Game.roc:27,37`)                                                       | Match  |
+| `[interfaces.web]`                 | `mode = "adapter"`, `route = "/delta-works"`                                                              | [`web/main.roc`](web/main.roc) (`L10`) binds `Game.program`                                                                                       | Match  |
+| `[platforms].supported`            | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc) (`L12`, `Inspect.stdio(Game.program)`) | Match  |
+| `[platforms]` surface & bundle     | `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/delta-works-web.wasm"`                | [`web/build.sh`](web/build.sh) (`L9`, delegates to `build-midway.sh`)                                                                             | Match  |
+| `[platforms]` purity & permissions | `purity = "pure"`, `permissions = []`                                                                     | `wants` returns `"{}"` at [`game/Game.roc`](game/Game.roc) (`L421-422`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))        | Match  |
+
+### Records JSON Schema (`game/Game.roc:436-462`)
+
+`records` emits 9 top-level keys (`turn`, `works`, `ponds`, `level`, `assist`, `job_limit`, `turn_limit`, `state_hash`, and `app_result`):
+
+| Field        | Type   | Source (`game/Game.roc`)                                                                                                    |
+| ------------ | ------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `turn`       | number | Current turn counter (`L448`)                                                                                               |
+| `works`      | number | Paid dig/bank jobs spent (`L449`)                                                                                           |
+| `ponds`      | number | Ponds filled (`0..=2`, `L450`)                                                                                              |
+| `level`      | number | Active difficulty level (`1..=6`, `L451`)                                                                                   |
+| `assist`     | number | Level-1 assist steps applied (`0..=2`, `L452`)                                                                              |
+| `job_limit`  | number | Effective job budget for the level/assist (`L453`)                                                                          |
+| `turn_limit` | number | Effective turn budget for the level/assist (`L454`)                                                                         |
+| `state_hash` | number | Deterministic `state_hash(m)` (`L427-434`, `L455`)                                                                          |
+| `app_result` | object | `{ app_id: "delta-works", result_kind: "completion", players: ["engineer"], score, outcome, summary }` (`L439-446`, `L456`) |

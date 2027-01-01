@@ -53,5 +53,5 @@ Because dropping `AS_SET` removes BGP's automatic `AS_PATH` loop rejection at co
 
 ## 7. Fleet Schedule & Drift-Governance Cross-References
 
-- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Surface 1 Muse cron L298–L451 verified 3/3 in-repo script pointers present; Surface 4 GitHub Actions schedules L732–L840 verified 94/94 against `.github/workflows/*.yml`).
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Surface 1 Muse cron L298–L451 verified 3/3 in-repo script pointers present; Surface 4 GitHub Actions schedules L732–L843 verified 98/98 matched across 193 `.github/workflows/*.yml` files at `5a4e70340ce2` (`.github/workflows/id-mark-assets.yml` registered at `L843`)).
 - **Scheduled drift & docs verification workflows**: [`.github/workflows/drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`) and [`.github/workflows/code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *`, `workflow_dispatch`).
