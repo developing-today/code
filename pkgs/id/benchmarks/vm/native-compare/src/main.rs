@@ -72,7 +72,10 @@ fn parse(args: &[String]) -> Result<Option<Opts>, String> {
         i += 1;
     }
     let engine = engine.ok_or("missing --engine")?;
-    if !matches!(engine.as_str(), "wasmtime-aot" | "wasmtime-interp" | "wasmi") {
+    if !matches!(
+        engine.as_str(),
+        "wasmtime-aot" | "wasmtime-interp" | "wasmi"
+    ) {
         return Err(format!("invalid --engine: {engine}"));
     }
     Ok(Some(Opts {
