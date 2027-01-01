@@ -639,7 +639,7 @@ proptest! {
         reason in "[a-zA-Z0-9 _.-]{1,40}",
     ) {
         let Some((registry, mut surfaces, mut tasks)) = setup_task_world() else {
-            return Ok(());
+            return Err(TestCaseError::fail("task setup failed"));
         };
         let owner = SurfaceActor::owner("owner");
         let a1 = SurfaceActor::agent(AgentId([1; 32]), "participant");
@@ -655,7 +655,7 @@ proptest! {
             Assignee::role("participant"),
             BASE_TIME,
         ) else {
-            return Ok(());
+            return Err(TestCaseError::fail("task creation failed"));
         };
         prop_assert_eq!(
             tasks.claim(
@@ -685,7 +685,9 @@ proptest! {
             Err(DelegationError::NotOwner)
         );
 
-        // Empty and overlong reasons refused.
+        // A blank reason is refused even for the owner. Keep a valid
+        // reason for the successful release and subsequent expiry checks.
+        let blank = " ".repeat(reason.len());
         prop_assert_eq!(
             tasks.owner_release(
                 &mut surfaces,
@@ -693,7 +695,7 @@ proptest! {
                 &owner,
                 TEST_BOARD,
                 item,
-                "   ",
+                &blank,
                 BASE_TIME,
             ),
             Err(DelegationError::BadReason)
@@ -713,6 +715,7 @@ proptest! {
         );
 
         // Valid owner release succeeds, clears claimant, preserves assignee, and records event.
+        let reason = if reason.trim().is_empty() { "done" } else { reason.as_str() };
         prop_assert_eq!(
             tasks.owner_release(
                 &mut surfaces,
@@ -720,7 +723,7 @@ proptest! {
                 &owner,
                 TEST_BOARD,
                 item,
-                &reason,
+                reason,
                 BASE_TIME,
             ),
             Ok(())
@@ -738,13 +741,12 @@ proptest! {
 
         // Re-claim and expire far in the future.
         let Ok(view) = surfaces.board(&registry, &owner, TEST_BOARD, BASE_TIME) else {
-            return Ok(());
+            return Err(TestCaseError::fail("board read failed"));
         };
-        let ver = view
-            .items
-            .iter()
-            .find(|i| i.id == item)
-            .map_or(1, |i| i.version);
+        let Some(row) = view.items.iter().find(|i| i.id == item) else {
+            return Err(TestCaseError::fail("released item missing"));
+        };
+        let ver = row.version;
         prop_assert_eq!(
             tasks.claim(
                 &mut surfaces,
