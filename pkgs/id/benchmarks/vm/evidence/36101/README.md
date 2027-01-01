@@ -9,7 +9,7 @@ The two GitHub-hosted Linux jobs in [run 53075761273](https://github.com/develop
 
 ## What these runs measure
 
-The `browser-wasm` rows use Node/V8. The three `native` profiles per architecture use the Roc stdio host. Each ran three repetitions of 120 frames. The ARM64 native comparison also ran five repetitions per engine with Wasmtime AOT and Wasmi. All twelve records report 120 executed ticks, no skipped ticks and matching final digests.
+The `browser-wasm` rows use Node/V8. The three `native` profiles per architecture use the Roc stdio host. Each ran three repetitions of 120 frames. The ARM64 native comparison also ran five repetitions per engine with Wasmtime AOT and Wasmi. All twelve records report 120 executed ticks, no skipped ticks and matching final digests. The x86_64 CHIP-8 stdio sample missed one 16.7 ms frame deadline. Its maximum frame took 40.372277 ms. The p95 budget passed and simulation advanced every tick. Recheck the outlier before interpreting this as sustained 60 Hz performance.
 
 These isolated runs give CI baselines only. Keep them separate from the developer machine and the three physical targets on #32784. The ARM64 runner reported an unknown CPU model. Do not use that label alone to infer equal hardware. There is no physical WebView, presenter, power, thermal or hosted-request measurement here.
 
