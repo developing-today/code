@@ -87,3 +87,9 @@ Line-by-line verification of [`app.toml`](app.toml) against [`core/App.roc`](cor
 | `[platforms].default_surface` / `line_mode` | `"semantic"` / `true`                                         | Semantic layout with line commands accepted across all hosts                                                                                                                                                                | Aligned |
 | `[platforms].wasm_bundle`                   | `"web/cal-personal-web.wasm"`                                 | Matches `--output=cal-personal-web.wasm` in `web/build.sh:11`                                                                                                                                                               | Aligned |
 | `[platforms].purity` / `permissions`        | `"impure"` / `["time.now", "schedule.at", "schedule.cancel"]` | Matches `wants` (`core/App.roc:193-205`) issuing Request caps `time.now` (`L1013`), `schedule.cancel` (`L1105`), and `schedule.at` (`L1110`) per `WANTS_PROTOCOL.md:266,282-283`; 118 inline `expect` checks (`L3041-3898`) | Aligned |
+
+The runtime records expose `tzdb_version` and `tzdb_profile` to identify the
+currently executing pinned IANA rule subset (`pinned-current-rule-subset`).
+This does not certify complete historical IANA data or identify the rule
+version used to create a previously saved event. Save/ICS/op-log formats are
+unchanged.

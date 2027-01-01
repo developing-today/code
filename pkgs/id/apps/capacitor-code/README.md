@@ -56,7 +56,7 @@ python3 -I ../../scripts/roc_app_census.py --check --app capacitor-code
 
 ## Manifest (`app.toml`)
 
-Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), platform entrypoints, and build scripts:
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (845 lines, 27 col-0 `expect` checks at `L683-844`, `program` `L17`, `stdio_program` `L24`, `wants = |_model| "{}"` `L31-32`, `records` `L50-51`, `app_id` `L82`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10`), and standalone build scripts, re-verified on `2027-01-01T21:04:57Z` (`2027-01-01T15:04:57-06:00`, `base_sha` `3b914445f6`, producer `Gemini`, seed `Gemini|2027-01-01T21:04:57Z`; 0 manifest/source drift):
 
 | Field                                       | Declared value                                                                                                                   | Verified source                                                                                                          |
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |

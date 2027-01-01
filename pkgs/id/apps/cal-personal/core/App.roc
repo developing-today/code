@@ -2455,6 +2455,8 @@ records = |model| {
     locked = ch_locked(model)
     RocJson.encode_or(RocJson.Object(List.concat([
         { key: "app_id", value: RocJson.String("cal-personal") },
+        { key: "tzdb_version", value: RocJson.String(PinnedZone.tzdb_version) },
+        { key: "tzdb_profile", value: RocJson.String("pinned-current-rule-subset") },
         { key: "buttons", value: RocJson.String(ch_buttons(model)) },
         { key: "month", value: RocJson.String(if locked { "locked" } else { fmt_month(model.month) }) },
         { key: "events", value: RocJson.Number(U64.to_str(List.len(model.events))) },
@@ -3771,3 +3773,12 @@ expect List.all(["FREQ=WEEKLY;BYDAY=MO;BYSETPOS=1", "FREQ=MONTHLY;BYSETPOS=-1", 
     m = update(init(0), 1, "import ${ics}")
     List.is_empty(m.events) and Str.contains(m.last_msg, "rrule:BYSETPOS")
 })
+
+# Runtime rules receipt is additive, not provenance for old saved events.
+expect {
+    m = init(0)
+    r = records(m)
+    Str.contains(r, "\"tzdb_version\":\"2025b\"")
+    and Str.contains(r, "\"tzdb_profile\":\"pinned-current-rule-subset\"")
+    and records(restore(snapshot(m))) == r
+}
