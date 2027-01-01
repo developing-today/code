@@ -422,9 +422,12 @@ export function playerProfile(id, state) {
 // Read one same-origin Resource Timing entry at a time. Never combine spans
 // from different requests, retain URLs or report client timings to a server.
 export function readHostedTiming(entry, origin) {
-  if (!origin || origin === "null" || !Array.isArray(entry?.serverTiming)) return null;
+  if (!origin || !Array.isArray(entry?.serverTiming)) return null;
   let url;
   try { url = new URL(entry.name); } catch { return null; }
+  // Only accept hosted HTTP(S) traffic. Two opaque file origins can
+  // serialize identically even when they have no shared identity.
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
   if (url.origin !== origin || !url.pathname.startsWith("/try/")) return null;
   // A cached response or service worker can replay old Server-Timing fields.
   if (!(entry.transferSize > 0) || entry.workerStart > 0 || entry.responseStatus === 304) return null;
