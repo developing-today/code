@@ -2630,7 +2630,8 @@ restore = |raw| match RocJson.decode(raw) {
             init(0)
         } else {
             base = init(0)
-            imported = import_ics(base, Str.to_utf8(RocJson.get_string_or(obj, "ics", "")))
+            stored_ics = RocJson.get_string_or(obj, "ics", "")
+            imported = import_ics(base, Str.to_utf8(stored_ics))
             pending = match RocJson.get(obj, "pending") {
                 Ok(v) => match RocJson.as_array(v) {
                     Ok(items) => List.map(items, |item| match RocJson.as_string(item) {
@@ -2659,7 +2660,13 @@ restore = |raw| match RocJson.decode(raw) {
             }
             game_text = ch_sanitized(RocJson.get_string_or(obj, "game", ""))
             stored_seed = RocJson.get_digits_u64_or(obj, "seed", 18, 0) % 100000
-            {
+            # CAL4 is a canonical saved document, not a permissive import.
+            # A missing or unrepresentable detached event must not restore
+            # as an apparently successful master-only calendar.
+            if RocJson.get_string_or(obj, "v", "") == "CAL4" and (export_ics(imported.events) != stored_ics or !List.any(imported.events, |e| !List.is_empty(e.exceptions))) {
+                base
+            } else {
+                {
                 events: imported.events,
                 next_id: RocNum.max_u64(RocJson.get_digits_u64_or(obj, "next_id", 18, 1), imported.next_id),
                 month: if month < 12 { default_month } else { month },
@@ -2688,6 +2695,7 @@ restore = |raw| match RocJson.decode(raw) {
                     stored_runs = RocJson.get_digits_u64_or(obj, "quest_runs", 18, 0)
                     if stored_runs > 100000 { 100000 } else { stored_runs }
                 },
+                }
             }
         }
 }
@@ -3910,4 +3918,30 @@ expect {
     and List.map(got, |o| o.summary) == ["Moved", "Master", "Master"]
     and Str.contains(agenda_line(List.first(got) ?? { original: 0, start: 0, duration: 0, all_day: Bool.False, uid: "", summary: "" }), "moved from 2026-12-01 09:00")
     and restore(snapshot(m)).events == m.events
+}
+
+# Invalid/unsupported detached inputs cannot replace or mutate the series.
+expect {
+    master = ["BEGIN:VEVENT", "UID:x", "DTSTART:20261201T090000Z", "DURATION:PT30M", "RRULE:FREQ=DAILY;COUNT=2", "END:VEVENT"]
+    variants = [
+        ["RECURRENCE-ID;RANGE=THISANDFUTURE:20261201T090000Z", "STATUS:CANCELLED"],
+        ["RECURRENCE-ID;RANGE=:20261201T090000Z", "STATUS:CANCELLED"],
+        ["RECURRENCE-ID;VALUE=DATE:20261201", "STATUS:CANCELLED"],
+        ["RECURRENCE-ID;TZID=America/New_York:20261201T040000", "STATUS:CANCELLED"],
+        ["RECURRENCE-ID:20261201T090000Z", "DTSTART:20261201T100000", "DURATION:PT30M"],
+        ["RECURRENCE-ID:20261201T090000Z", "DTSTART:20261201T100000Z", "DTEND:20261201T110000Z", "DURATION:PT30M"],
+        ["RECURRENCE-ID:20261201T090000Z", "DTSTART:20261201T100000Z", "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:PT0M", "END:VALARM"],
+    ]
+    List.all(variants, |props| {
+        lines = List.concat(List.concat(List.concat(["BEGIN:VCALENDAR"], master), List.concat(["BEGIN:VEVENT", "UID:x"], props)), ["END:VEVENT", "END:VCALENDAR"])
+        m = import_ics(init(0), Str.to_utf8(Str.join_with(lines, "\r\n")))
+        List.len(m.events) == 1 and List.all(m.events, |e| List.is_empty(e.exceptions)) and m.last_msg == "IMPORTED added=1 replaced=0 skipped=1 reasons=recurrence_id"
+    })
+}
+
+# A CAL4 wrapper that lost all exception lines is not a valid exception save.
+expect {
+    m = run(init(0), ["add 2026-12-01 09:00 30 Master", "repeat ev1 daily count 2"])
+    raw = RocJson.encode_or(RocJson.Object([{ key: "v", value: RocJson.String("CAL4") }, { key: "ics", value: RocJson.String(export_ics(m.events)) }]), "{}")
+    restore(raw) == init(0)
 }
