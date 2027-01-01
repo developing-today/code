@@ -20,6 +20,7 @@ import {
   verifyPinnedEntrySha256,
   verifyShaPrefix,
 } from "../../system/system.mjs";
+import { buildChip8DeepLink } from "../chip8-console.mjs";
 import { defaultRegistry } from "../system-registry.mjs";
 import { validateCartridgeManifest } from "../cartridge-manifest.mjs";
 import { sha256Hex } from "../sha256.mjs";
@@ -227,7 +228,17 @@ test("decodeScreenJsonToRgba renders CHIP-8 1bpp and XO-CHIP 2bpp dual-plane fra
   assert.equal(decodeScreenJsonToRgba({ format: "screen-json-v1", view: "{bad json" }), null);
 
   const src = fs.readFileSync(systemMjsPath, "utf8");
-  assert.doesNotMatch(src, /buildChip8DeepLink/, "system.mjs must use buildCartRoute(sys.systemId, ...) for profile routing");
+  // Oracle: selecting a pinned cart preserves the owning cabinet and all
+  // digest bytes. No CHIP-8 alias may silently collapse to the base route.
+  const smoke = JSON.parse(fs.readFileSync(path.join(platformsDir, "fixtures/chip8/manifest.json"), "utf8"));
+  const archive = JSON.parse(fs.readFileSync(path.join(platformsDir, "notices/chip8-archive.json"), "utf8"));
+  const cabinets = ["chip8", "superchip", "xochip"];
+  for (const entry of [...smoke, ...archive.cartridges]) {
+    const [system, slug] = entry.cartridgeId.split("/");
+    assert.deepEqual(cabinets.filter(id => matchesChip8Profile(entry, id)), [system]);
+    assert.equal(buildChip8DeepLink(entry, 64), `/try/system/${system}/cart/${slug}/?sha256=${entry.sha256}`);
+  }
+  assert.match(src, /appendFraming\(buildChip8DeepLink\(entry, 64\), framingParams\)/);
   assert.match(src, /const resumeRes = activeAdapter\.resume\(\)/);
 });
 
