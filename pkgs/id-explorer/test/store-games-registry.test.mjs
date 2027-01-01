@@ -83,6 +83,10 @@ test("oracle: store.mjs derives Games from packaged.json category without stale 
     );
   }
 
+  for (const genre of ["arena", "shmup"]) {
+    assert.equal(category({ id: `cached-${genre}`, namespace: "id", primaryGenre: genre }), "Arcade & Action");
+  }
+
   // Flagship games resolve into Games group and specific game categories.
   for (const id of [
     "missile-command", "defender-scroll", "bomber-arena", "centipede-trail",
@@ -190,6 +194,8 @@ test("oracle: super/arcade-games.mjs covers all packaged games while rejecting C
     "missile-command", "tetromino-well", "street-brawler", "gauntlet-crawl",
     "horde-survival", "joust-flap", "pinball-table", "vector-tank",
     "bloodline-ascent", "diplomacy-at-dawn", "deck-delver",
+    "apex-chrono", "beat-cascade", "citadel-duel",
+    "combo-forge", "hyperfold-maze", "starfall-barrage",
   ]) {
     assert.equal(hasArcadeControls({ id, surface: "text" }), true, `${id} should pass hasArcadeControls`);
     assert.equal(hasArcadeControls({ id, mode: "cli" }), false, `${id} in cli mode must fail`);

@@ -160,6 +160,9 @@ const APP_THEME_OVERRIDES = Object.freeze({
 export const GENRE_THEME_MAP = Object.freeze({
   arcade: "arcade",
   shooter: "arcade",
+  arena: "tactics",
+  fighting: "arcade",
+  shmup: "arcade",
   "beat-em-up": "arcade",
   "bullet-heaven": "arcade",
   "precision-platformer": "arcade",
@@ -213,6 +216,7 @@ const GAME_IDS_BY_GENRE = Object.freeze({
     "slipstream-sleds", "space-invaders", "star-swarm", "stix-slice", "sundial-sprint", "tetromino-well",
     "twinstick-arena", "vector-tank", "canopy-courier", "echo-bats", "hex-pulse",
   ],
+  arena: ["citadel-duel"],
   "bbs-door": ["dragon-inn-door", "star-sector-bbs"],
   "beat-em-up": ["street-brawler"],
   board: [
@@ -244,6 +248,7 @@ const GAME_IDS_BY_GENRE = Object.freeze({
   ],
   economy: ["heirloom-bazaar"],
   "falling-sand": ["sand-factory"],
+  fighting: ["combo-forge"],
   incremental: ["ember-engine-idle"],
   indie: [
     "akari-lightup", "anagram-arena", "artillery-wind", "berzerk-rooms",
@@ -269,7 +274,7 @@ const GAME_IDS_BY_GENRE = Object.freeze({
   puzzle: [
     "axiom-blocks", "binairo", "bulls-and-cows", "cage-sudoku",
     "compass-flip", "cube-drills", "eight-queens", "faultline",
-    "fifteen-puzzle", "fillomino", "futoshiki", "hex-minesweeper",
+    "fifteen-puzzle", "fillomino", "futoshiki", "hex-minesweeper", "hyperfold-maze",
     "kakuro", "killer-sudoku", "knight-tour", "lantern-logic",
     "lexicon-ledger", "mastermind", "masyu", "maze-race",
     "minesweeper", "mini-crossword", "mirror-vault", "moon-wheel", "nonogram-picross",
@@ -279,12 +284,15 @@ const GAME_IDS_BY_GENRE = Object.freeze({
     "sokoban", "sudoku", "switchback", "tents-and-trees",
     "traffic-jam", "word-search",
   ],
+  racing: ["apex-chrono"],
+  rhythm: ["beat-cascade"],
   roguelike: [
     "abyss-ledger", "basalt-borough", "bellhop-peak", "bloodline-ascent",
     "burrow", "burrow-bell", "drift-salvage", "emberhold",
     "gauntlet-crawl", "loomdeep", "rogue-fov-dungeon", "rune-caverns",
     "well-plunge",
   ],
+  shmup: ["starfall-barrage"],
   "stealth-puzzle": ["vaultbreak"],
   strategy: ["diplomacy-at-dawn"],
   tactics: ["bastion-turn", "ghost-armada", "hex-tactics"],
