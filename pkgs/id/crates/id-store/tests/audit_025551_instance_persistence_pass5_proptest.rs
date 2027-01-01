@@ -53,15 +53,15 @@ proptest! {
         prop_assert_eq!(created.instance_id, inst_id);
 
         // Stale write epoch (< current) must be rejected.
-        let stale_res = store.put_autosave(&inst_id, 1, 1, epoch - 1, &p1, false, 1_500);
+        let stale_res = store.put_autosave(&inst_id, 1, 1, epoch - 1, &p1, false, 1_500, None);
         prop_assert!(stale_res.is_err());
 
         // Valid write at current epoch persists payload and advances latest_autosave.
         store
-            .put_autosave(&inst_id, 1, 1, epoch, &p1, false, 2_000)
+            .put_autosave(&inst_id, 1, 1, epoch, &p1, false, 2_000, None)
             .map_err(|err| TestCaseError::fail(format!("put_autosave 1 failed: {err}")))?;
         store
-            .put_autosave(&inst_id, 2, 1, epoch, &p2, true, 3_000)
+            .put_autosave(&inst_id, 2, 1, epoch, &p2, true, 3_000, None)
             .map_err(|err| TestCaseError::fail(format!("put_autosave 2 failed: {err}")))?;
 
         let latest = store
@@ -95,7 +95,7 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("src in_memory failed: {err}")))?;
         src.create_instance(&inst_id, &app_id, &world_id, ephemeral_policy(), 1, 1_000)
             .map_err(|err| TestCaseError::fail(format!("create_instance failed: {err}")))?;
-        src.put_autosave(&inst_id, 10, 1, 1, &payload, true, 2_000)
+        src.put_autosave(&inst_id, 10, 1, 1, &payload, true, 2_000, None)
             .map_err(|err| TestCaseError::fail(format!("put_autosave failed: {err}")))?;
         src.transition_policy(
             &inst_id,
@@ -154,10 +154,11 @@ proptest! {
                 2_000,
             )
             .map_err(|err| TestCaseError::fail(format!("promote failed: {err}")))?;
-        prop_assert!(matches!(
+        let promoted_pinned = matches!(
             promoted.policy,
             InstancePersistencePolicy::PinnedPermanent { .. }
-        ));
+        );
+        prop_assert!(promoted_pinned);
 
         // Demotion PinnedPermanent -> Ephemeral fails when allow_demotion = false.
         let denied = store.transition_policy(
@@ -181,10 +182,11 @@ proptest! {
                 4_000,
             )
             .map_err(|err| TestCaseError::fail(format!("demote failed: {err}")))?;
-        prop_assert!(matches!(
+        let demoted_ephemeral = matches!(
             demoted.policy,
             InstancePersistencePolicy::Ephemeral { .. }
-        ));
+        );
+        prop_assert!(demoted_ephemeral);
 
         let history = store
             .policy_history(&inst_id)

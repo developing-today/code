@@ -79,8 +79,9 @@ proptest! {
     fn kind_validation_precedes_operational_magnitude_budget(
         nonzero_mag in 1_u128..=u128::MAX,
     ) {
-        let int_val = NumericValue::integer(BigInt::from_u128(nonzero_mag));
-        let dec_val = NumericValue::decimal(&BigInt::from_u128(nonzero_mag), &BigInt::from_i64(0));
+        let magnitude = BigInt::from_be_magnitude(false, &nonzero_mag.to_be_bytes());
+        let int_val = NumericValue::integer(magnitude.clone());
+        let dec_val = NumericValue::decimal(&magnitude, &BigInt::from_i64(0));
 
         // Zero-byte magnitude budget rejects non-zero magnitudes when kind is allowed.
         let tight = NumericLimits {

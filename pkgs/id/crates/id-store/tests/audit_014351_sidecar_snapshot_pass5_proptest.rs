@@ -255,14 +255,25 @@ proptest! {
         // Empty namespace_id -> Field error.
         let mut empty_ns = body.clone();
         empty_ns.namespace_id = String::new();
-        prop_assert!(matches!(empty_ns.to_value(), Err(SidecarError::Field { field: "namespace_id", .. })));
+        let empty_ns_rejected = matches!(
+            empty_ns.to_value(),
+            Err(SidecarError::Field {
+                field: "namespace_id",
+                ..
+            })
+        );
+        prop_assert!(empty_ns_rejected);
 
         // Oversized tenant_scope -> Field error.
         let mut oversized_scope = body;
         oversized_scope.tenant_scope = "a".repeat(MAX_LABEL_BYTES + extra);
-        prop_assert!(matches!(
+        let oversized_scope_rejected = matches!(
             oversized_scope.to_value(),
-            Err(SidecarError::Field { field: "tenant_scope", .. })
-        ));
+            Err(SidecarError::Field {
+                field: "tenant_scope",
+                ..
+            })
+        );
+        prop_assert!(oversized_scope_rejected);
     }
 }

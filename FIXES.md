@@ -1308,3 +1308,90 @@ Residual risk: neither suite has executed yet (compile blocked verify-1)
 and own-path clippy remains unobserved until a verify run gets past the
 id-grants baseline; compile/runtime/clippy proof is the parent's verify
 dispatch.
+
+## Round 39 fix-forward lane B — set fix12b39-id-store-1 (PR #36439)
+
+Verify-1 run 53114810487: all 6 stems `TEST_RC=101` (compile errors only;
+no stem executed); clippy own-paths empty (only id-core/id-grants baseline
+#35382, untouched). All fixes test-side only; no assertion weakened.
+
+### audit_014351_blob_object_store_pass5_proptest
+4 errors: `invalid format string` at :227 (`prop_assert!(matches!(...,
+Err(BlobPinned { .. })))` — struct-pattern braces read as format string) and
+`no argument named err` at :232/:243/:256 (`prop_assert!(expr.map_err(|err|
+... format!("{err}"))?)` — the `?`-inside-`prop_assert!` capture hazard).
+Fix: bind `delete_pinned` / `unpinned` / `payload_after_a` /
+`payload_after_b` bools first, then `prop_assert!(bool)`. Production:
+`BlobPinned` variant `pkgs/id/crates/id-store/src/blob_object_store.rs:148-155`,
+`pin_content` reason validation (blank/>256/`migration:` →
+`InvalidPinReason`) :500-514, `unpin_content -> Result<bool>` :529-554,
+`has_payload -> Result<bool>` :652, `delete_unpinned_blob` pinned-refusal +
+shared-payload preservation + exact reclaimed bytes :734-812.
+
+### audit_014351_fork_recovery_pass5_proptest
+1 error: E0382 borrow of partially moved `rec` at :119 —
+`prop_assert_eq!(rec.reenrolment, Some(...))` moved the `Option<Reenrolment>`
+field (not `Copy`), then `rec.chain_state()` borrowed `rec`. Fix: compare
+`&rec.reenrolment` vs `&Some(...)`, same exact oracle. Production:
+`reenrolment: Option<Reenrolment>` `pkgs/id/crates/id-store/src/fork_recovery.rs:166`,
+`chain_state()` :183-188, `event_decision` freeze oracle (`seq <= fork_seq`
+applies) :86-98, `record_reenrolment` verdict order
+AlreadyRecovered → NotRemoved → ForkedKey :210-228,
+`#[serde(deny_unknown_fields)]` on `ForkProof` :36 and `ForkRecovery` :155.
+
+### audit_014351_sidecar_snapshot_pass5_proptest
+2 errors: `invalid format string: expected '}', found 'f'` at :258/:263 —
+same struct-pattern hazard (`SidecarError::Field { field: "...", .. }`
+inside `prop_assert!(matches!(...))`). Fix: bind `empty_ns_rejected` /
+`oversized_scope_rejected` bools first. Production:
+`SidecarBodyV1::to_value` checks `namespace_id` then `tenant_scope` via
+`check_label` `pkgs/id/crates/id-store/src/sidecar_snapshot.rs:503-507`,
+`check_label` empty/>`MAX_LABEL_BYTES` (256, :62) → `Field { field, .. }`
+:227-243; `advance` CAS verdict order StaleHead → SubjectMismatch →
+ScopeMismatch → GenerationMismatch → ParentMismatch :878-921;
+`snapshot_file_name` = `HEAD_FILE_NAME` + `.` + 64 hex :58-73;
+`verify` payload-digest then signature (`BadSignature`) :728-749.
+
+### audit_025551_instance_persistence_pass5_proptest
+6 errors: E0061 `put_autosave` takes 8 args, 7 supplied (:56/:61/:64/:98),
+plus `invalid format string` at :157/:184 (struct patterns
+`PinnedPermanent { .. }` / `Ephemeral { .. }` inside `prop_assert!`).
+Fix: pass `expected_seq: None` at all four call sites (auto-seq:
+`None => latest_seq + 1`, preserving the authored monotonic-write oracle)
+and bind `promoted_pinned` / `demoted_ephemeral` bools first. Production:
+`put_autosave(..., expected_seq: Option<u64>)`
+`pkgs/id/crates/id-store/src/instance_persistence/store.rs:536-546`,
+stale-epoch fencing :558-565, `None` seq assignment :575-587,
+`transition_policy` :457-507, `policy_history` :521-527,
+`export_snapshot`/`import_snapshot` :1023-1087.
+
+### audit_025551_name_candidates_pass5_proptest
+1 error: E0382 borrow of moved `comps` at :54 —
+`prop_assert_eq!(exact.comparison_key(), comps)` moved `comps`, then
+`comps.iter()` built the upper-cased variant. Fix: compare against
+`comps.clone()` (load-bearing; `comps` is used immediately after), same
+exact-key oracle. Production: `NamePath::new` non-empty/no-control
+validation + spelling preservation
+`pkgs/id/crates/id-store/src/name_candidates.rs:54-75`, `components()`
+:78-80, `comparison_key()` Exact = clone / NfkcCaseFold = folded :90-98,
+`NameCandidate::sign` label bounds (`MAX_LABEL_BYTES` :22, checked :158-171),
+`query` authorized-signer filter + candidate-id ordering :275-300.
+
+### audit_025551_numeric_registry_pass5_proptest
+2 errors: E0599 no `BigInt::from_u128` at :82/:83. Fix: build the authored
+`1..=u128::MAX` magnitude via
+`BigInt::from_be_magnitude(false, &nonzero_mag.to_be_bytes())` (leading
+zero bytes ignored), cloned for the integer and borrowed for the decimal —
+full authored range preserved, no narrowing. Production: `BigInt`
+constructors `from_i128`/`from_i64`/`from_u64`/`from_be_magnitude`
+`pkgs/id/crates/id-core/src/numeric_value.rs:122-152` (no `from_u128`
+exists); `admit` kind-check before budget
+`pkgs/id/crates/id-store/src/numeric_registry.rs:159-167`, `ALL_KINDS`
+mask :24-26, `ordered()` policy :46-54; zero-byte budget rejects any
+non-zero magnitude via `check_budget`
+`pkgs/id/crates/id-core/src/numeric_order.rs:100-118`.
+
+Residual risk: no stem has executed yet (compile-blocked at verify-1) and
+own-path clippy is unobserved until a verify run clears the baseline;
+runtime/clippy proof is the parent's verify dispatch. Oracles were
+re-checked against the production citations above while fixing.

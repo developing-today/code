@@ -48,7 +48,7 @@ proptest! {
         // Original spelling is never rewritten.
         prop_assert_eq!(exact.components(), comps.as_slice());
         prop_assert_eq!(folded.components(), comps.as_slice());
-        prop_assert_eq!(exact.comparison_key(), comps);
+        prop_assert_eq!(exact.comparison_key(), comps.clone());
 
         // Upper-cased ASCII variant produces the same NfkcCaseFold comparison key.
         let upper_comps: Vec<String> = comps.iter().map(|c| c.to_ascii_uppercase()).collect();

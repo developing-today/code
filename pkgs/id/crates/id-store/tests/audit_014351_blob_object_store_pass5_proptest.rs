@@ -224,15 +224,16 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("pin_content failed: {err}")))?;
 
         // Active pin blocks deletion of either blob referencing cid.
-        prop_assert!(matches!(
+        let delete_pinned = matches!(
             store.delete_unpinned_blob(&obj_a.id),
             Err(BlobObjectStoreError::BlobPinned { .. })
-        ));
-
-        prop_assert!(
-            store.unpin_content(&cid, &reason)
-                .map_err(|err| TestCaseError::fail(format!("unpin_content failed: {err}")))?
         );
+        prop_assert!(delete_pinned);
+
+        let unpinned = store
+            .unpin_content(&cid, &reason)
+            .map_err(|err| TestCaseError::fail(format!("unpin_content failed: {err}")))?;
+        prop_assert!(unpinned);
 
         // Deleting obj_a leaves payload intact because obj_b still references cid.
         let del_a = store.delete_unpinned_blob(&obj_a.id)
@@ -240,10 +241,10 @@ proptest! {
         prop_assert!(del_a.object_removed);
         prop_assert!(!del_a.payload_removed);
         prop_assert_eq!(del_a.reclaimed_payload_bytes, 0);
-        prop_assert!(
-            store.has_payload(&cid)
-                .map_err(|err| TestCaseError::fail(format!("has_payload after a failed: {err}")))?
-        );
+        let payload_after_a = store
+            .has_payload(&cid)
+            .map_err(|err| TestCaseError::fail(format!("has_payload after a failed: {err}")))?;
+        prop_assert!(payload_after_a);
 
         // Deleting obj_b reclaims the exact payload byte count.
         let expected_bytes = u64::try_from(payload.len())
@@ -253,9 +254,9 @@ proptest! {
         prop_assert!(del_b.object_removed);
         prop_assert!(del_b.payload_removed);
         prop_assert_eq!(del_b.reclaimed_payload_bytes, expected_bytes);
-        prop_assert!(
-            !store.has_payload(&cid)
-                .map_err(|err| TestCaseError::fail(format!("has_payload after b failed: {err}")))?
-        );
+        let payload_after_b = store
+            .has_payload(&cid)
+            .map_err(|err| TestCaseError::fail(format!("has_payload after b failed: {err}")))?;
+        prop_assert!(!payload_after_b);
     }
 }

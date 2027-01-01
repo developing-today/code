@@ -108,8 +108,8 @@ proptest! {
         prop_assert_eq!(rec.record_reenrolment(new_key.clone()), Ok(()));
         prop_assert_eq!(rec.step(), RecoveryStep::Recovered);
         prop_assert_eq!(
-            rec.reenrolment,
-            Some(Reenrolment {
+            &rec.reenrolment,
+            &Some(Reenrolment {
                 new_device_key_id: new_key,
             })
         );
