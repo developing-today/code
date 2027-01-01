@@ -34,7 +34,7 @@ cap : U64, U64 -> U64
 cap = |n, limit| if n > limit { limit } else { n }
 
 sub : U64, U64 -> U64
-sub = |n, fee| if n > fee { n - fee } else { 0 }
+sub = |n, cost| if n > cost { n - cost } else { 0 }
 
 fee : Game.Hall -> U64
 fee = |h| if h.depth < 3 { 6 } else { 9 }

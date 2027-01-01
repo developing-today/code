@@ -660,6 +660,111 @@ verify-1) and own-path clippy remains unobserved until a verify run gets
 past the id-grants baseline; compile/runtime/clippy proof is the parent's
 verify dispatch.
 
+## Round 37 fix-forward lane B — set fix12b37-id-store-1 (PR #36081)
+
+Verify-1 run 53065070291: both stems TEST_RC=101 (compile); clippy blocked
+by the id-grants baseline (#35382, tolerated) before own-paths. Test-side
+fixes only; no production changes. rustfmt applied to both edited files.
+
+### audit_224803_chain_pass5_proptest.rs (3 errors: E0308 x2, E0277)
+
+- `nonzero_seq` strategy `1u64..=10_000` -> `1u32..=10_000`. Current
+  contract: `sign(key, seq_num: SeqNum, ...)` where `SeqNum` is
+  `p2panda_core::SeqNum` (= `u32`, per the compiler) imported at
+  `crates/id-store/src/chain.rs:21`, signature at `chain.rs:586-592`;
+  the refusal carries the same type, `ChainError::MissingBacklink(SeqNum)`
+  at `chain.rs:81`, produced at `chain.rs:596`. Oracle unchanged in
+  substance: seq 0 + backlink -> `UnexpectedBacklink` (`chain.rs:595`),
+  nonzero seq without backlink -> `MissingBacklink(seq)` (`chain.rs:596`).
+- Clippy hardening (pedantic+nursery warn, `-D warnings`,
+  crates/id-store/Cargo.toml `[lints.clippy]`): dropped the redundant
+  `kind0.clone()` (original never reused; remaining clones feed later
+  assertions). No other `prop_assert!` brace/format hazards in the file;
+  validate oracles re-checked against `chain.rs:356-370` (after-count,
+  duplicate, kind length, NFC — each test case isolates one defect).
+
+### audit_233927_graph_live_sub_pass5_proptest.rs (10 errors: FMTSTR, E0063 x2, E0599 x7)
+
+- FMTSTR (line 143): struct-pattern `prop_assert!` with no message —
+  added explicit message `"expected empty complete snapshot page"`
+  (recipe FMTSTR-a). Oracle: unreadable + non-disclosing subscribe seeds
+  nothing (`crates/id-store/src/graph_live_sub.rs:173` refuses only
+  `DiscloseUnauthorized`; seeding gated on `readable` at :179), register
+  starts in Snapshot phase (`crates/id-core/src/graph/live_sub.rs:518-525`),
+  first poll of an empty view is a complete empty `SnapshotPage`
+  (`live_sub.rs:793-813`).
+- E0063 x2: `Row` gained `support: Vec<Support>`
+  (`crates/id-core/src/graph/live_sub.rs:69-76`, field at :75). Added
+  `support: Vec::new()` to both literals; `decode_row_triple` reads only
+  `row.key` (`crates/id-store/src/graph_live_sub.rs:90-92`), so empty
+  support is faithful and the roundtrip/corrupt oracles are unchanged.
+- E0599 x4: `HostConfig::default()` no longer exists — `HostConfig` is a
+  plain struct `{ store_epoch, retention, ring_cap }` with no `Default`
+  impl (`crates/id-core/src/graph/live_sub.rs:290-297`). Added a
+  `host_config()` helper `{ store_epoch: 1, retention: 16, ring_cap: 8 }`
+  (same values as sibling suite audit_023522) and used it at all 4 sites.
+- E0599: `DisclosureProfile::HideUnauthorized` renamed — current variants
+  are `DiscloseUnauthorized` / `LowDisclosure`
+  (`crates/id-core/src/graph/query.rs:97-106`); `LowDisclosure` is the
+  treat-as-empty profile (:102-105), matching the test's intent and the
+  bridge check at `graph_live_sub.rs:173`. Comment updated to match.
+- E0599 x2: `EndReason::ClientClosed` renamed — current variants are
+  `Revoked` / `Cancelled` (`crates/id-core/src/graph/live_sub.rs:205-210`);
+  `Cancelled` ("the subscriber cancelled", :208-209) is the client-close
+  intent. End/release oracles re-checked: `end` marks `Phase::Ended`
+  (`live_sub.rs:727-736`), `release` removes only ended subs and reports
+  whether it did (:739-750), unknown ids fail `UnknownSub` in
+  poll/grant_credits/resnapshot/end (:716-789).
+- Remaining oracles re-checked against current production:
+  vis-key pattern mismatch is checked before policy
+  (`graph_live_sub.rs:166-170`); non-matching mutations filter to
+  `Ok(None)` with head unchanged and matching ones commit
+  (`graph_live_sub.rs:229-265`).
+
+Residual risk: neither suite has executed yet (compile blocked verify-1)
+and own-path clippy remains unobserved until a verify run gets past the
+id-grants baseline; compile/runtime/clippy proof is the parent's verify
+dispatch.
+
+## Round 37 fix round 2 — set fix12b37-id-store-1 (PR #36081)
+
+Verify-2 run 53066628508: `audit_224803_chain_pass5_proptest` TEST_RC=0
+(green, untouched); `audit_233927_graph_live_sub_pass5_proptest` TEST_RC=101
+(runtime, 3 passed / 1 failed); clippy own-paths empty (id-grants baseline
+#35382 only). Failing test:
+`prop_apply_mutations_filters_non_matching_and_advances_watermark` panicked
+with `subscribe failed: graph index unavailable: meta missing` (minimal
+input shrank `graph_match` to all-zero; the graph value is not the cause —
+any readable subscribe against this setup hits it).
+
+Root cause (test setup, not a production regression): the test opened a
+fresh `GraphIndex` and immediately subscribed with a readable policy.
+Current production contract: `GraphIndex::open` creates a file with "no
+tables until `rebuild` or `rebuild_all` runs, so it reports unavailable"
+(`pkgs/id/crates/id-store/src/graph_index/mod.rs:473-476`); a readable
+subscribe seeds from the index (`pkgs/id/crates/id-store/src/graph_live_sub.rs:179-183`),
+the seed scan opens a read session
+(`pkgs/id/crates/id-store/src/graph_query_ir.rs:293`), and that fails
+closed with `IndexError::Unavailable("meta")` when the meta table is absent
+(`graph_index/mod.rs:522-524`, `:1070-1074`). The sibling
+unauthorized/hide test passed precisely because seeding is gated on
+`readable` (`graph_live_sub.rs:179`), so it never scanned the unbuilt
+index. Production's own bridge tests rebuild before subscribing
+(`graph_live_sub.rs:455`, `:568` — the latter with a possibly-empty seed
+set, exactly this scenario).
+
+Fix (test file only, no production change, no assertion weakened): after
+`GraphIndex::open` in the apply-mutations test, initialize the empty
+baseline with `index.rebuild(Vec::<IndexedTriple>::new())`
+(`rebuild` replaces the whole index and initializes the secondary/meta
+tables, `graph_index/mod.rs:567-580`), failing the case with a named
+message if the rebuild itself errors. All original oracles stand:
+non-matching mutation filters to `Ok(None)` with head unchanged, matching
+mutation commits `Some(watermark)` and advances head
+(`graph_live_sub.rs:229-265`), end/release succeed exactly once. No local
+build/test per lane rules; rustfmt was not available in this seat, so the
+added lines follow the file's existing formatting by hand. Compile/runtime
+proof is the parent's verify dispatch.
 ## Round 37 fix-forward lane B — set fix12b37-id-store-2 (PR #36082)
 
 Verify-1 run 53065121073: stem
