@@ -62,6 +62,24 @@ proptest! {
         // Unpublished subject is refused.
         let empty_worlds = AuthorWorlds::new();
         let mut log = AnnouncementLog::new();
+        // All-space notices fail validation before publication or delivery.
+        let blank = " ".repeat(message.len());
+        let rejected = log.schedule(
+            subject.clone(),
+            &blank,
+            due_at_ms,
+            &empty_worlds,
+            now_ms,
+            None,
+        );
+        prop_assert!(matches!(
+            rejected,
+            Err(AnnouncementError::Malformed(reason)) if reason == "the notice text is empty"
+        ));
+        prop_assert!(log.is_empty());
+        prop_assert!(log.lines().is_empty());
+        let message = if message.trim().is_empty() { "notice".to_owned() } else { message };
+
         prop_assert!(matches!(
             log.schedule(subject.clone(), &message, due_at_ms, &empty_worlds, now_ms, None),
             Err(AnnouncementError::NotPublished(_))
