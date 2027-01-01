@@ -469,10 +469,10 @@ test("broker delivery records the observed queue residence and commits the D1 pr
   t.after(() => clearTimeout(first));
   await queue.send(probe, { contentType: "json" });
   const [timing] = await synthetic.promise;
-  const receipt = await (await bucket.get(PROBE_KEY))?.json();
+  const probeReceipt = await (await bucket.get(PROBE_KEY))?.json();
   assert.equal(timing.count, 1);
   assert.ok(Number.isSafeInteger(timing.queueMeanMs) && timing.queueMeanMs >= 0);
-  assert.deepEqual(receipt, { ...probe, queueMs: timing.queueMeanMs });
+  assert.deepEqual(probeReceipt, { ...probe, queueMs: timing.queueMeanMs });
   assert.equal(await db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'queue_%'").first(), null);
   console.log("Isolated queue probe, no D1 side effects", timing.queueMeanMs, "ms");
 
