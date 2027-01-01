@@ -486,6 +486,26 @@ def check_comparability(current: dict[str, Any], baseline: dict[str, Any]) -> li
         mismatches.append("fixtureDigest mismatch")
     if current["workload"]["inputStreamHash"] != baseline["workload"]["inputStreamHash"]:
         mismatches.append("inputStreamHash mismatch")
+    for field in ("systemId", "seed", "expectedFinalDigest"):
+        if current["workload"][field] != baseline["workload"][field]:
+            mismatches.append(f"{field} mismatch")
+    for field in ("runtimeVersion", "guestHash", "supportedMode"):
+        if current["target"][field] != baseline["target"][field]:
+            mismatches.append(f"{field} mismatch")
+    if current["environment"]["runnerVersion"] != baseline["environment"]["runnerVersion"]:
+        mismatches.append("runnerVersion mismatch")
+    # JVM/WebView devices must match the recorded OS build. For isolated
+    # hosts, retain OS family and ISA without discarding kernel patch updates.
+    def system(rec):
+        kernel = rec["environment"]["osKernel"].split()
+        if rec["target"]["isolation"] == "physical":
+            return kernel, rec["target"]["buildId"]
+        return kernel[:1], kernel[-1:]
+
+    if system(current) != system(baseline):
+        mismatches.append("OS, architecture or physical build mismatch")
+    if any("unknown" in r["environment"]["hardwareModel"].lower() for r in (current, baseline)):
+        mismatches.append("hardwareModel unknown")
     if current["environment"]["hardwareModel"] != baseline["environment"]["hardwareModel"]:
         mismatches.append(
             f"hardwareModel {current['environment']['hardwareModel']!r} != {baseline['environment']['hardwareModel']!r}"
@@ -517,13 +537,11 @@ def evaluate_suite(
     phase_caps = thresholds.get("phaseThresholdsMs", {})
     mem_caps = thresholds.get("memoryAndFuel", {})
 
-    base_by_key = {
-        (rec["workload"]["id"], rec["target"]["tier"], rec["target"]["isolation"]): rec
-        for rec in baselines
-    }
-    base_fallback_by_id: dict[str, dict[str, Any]] = {}
+    # A workload can have multiple approved host references. Never let
+    # file order choose an unrelated CPU (or a more permissive threshold).
+    base_by_id: dict[str, list[dict[str, Any]]] = {}
     for rec in baselines:
-        base_fallback_by_id.setdefault(rec["workload"]["id"], rec)
+        base_by_id.setdefault(rec["workload"]["id"], []).append(rec)
     failures: list[str] = []
     notices: list[str] = []
 
@@ -579,22 +597,20 @@ def evaluate_suite(
             if "maxAudioUnderruns" in mem_caps and timings["audioUnderruns"] > mem_caps["maxAudioUnderruns"]:
                 failures.append(f"strict budget exceeded for {wid}: audioUnderruns {timings['audioUnderruns']} > {mem_caps['maxAudioUnderruns']}")
 
-        key = (wid, rec["target"]["tier"], rec["target"]["isolation"])
-        baseline = base_by_key.get(key)
-        if baseline is None:
-            fallback = base_fallback_by_id.get(wid)
-            if fallback is not None:
-                mismatches = check_comparability(rec, fallback)
-                notices.append(f"INCOMPARABLE: {wid} ({', '.join(mismatches)})")
-            else:
-                notices.append(f"NO-BASELINE: {wid} (not present in baseline)")
+        candidates = base_by_id.get(wid, [])
+        if not candidates:
+            notices.append(f"NO-BASELINE: {wid} (not present in baseline)")
             continue
-
-        mismatches = check_comparability(rec, baseline)
-        if mismatches:
+        compared = [(check_comparability(rec, base), base) for base in candidates]
+        compatible = [base for reasons, base in compared if not reasons]
+        if not compatible:
+            mismatches = min((why for why, _ in compared), key=lambda why: (len(why), why))
             notices.append(f"INCOMPARABLE: {wid} ({', '.join(mismatches)})")
             continue
-
+        if len(compatible) != 1:
+            failures.append(f"ambiguous comparable baselines for {wid}: {len(compatible)}")
+            continue
+        baseline = compatible[0]
         base_p95 = float(baseline["timings"]["warmFrameP95Ms"])
         rel_limit = base_p95 * (1.0 + pct / 100.0)
         abs_limit = base_p95 + min_abs

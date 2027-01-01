@@ -2,7 +2,7 @@
 
 _Track F of the ID research fan-out ([#18437](https://github.com/developing-today/code/issues/18437)), written 2026-12-03 against `main` at `2f0d59e976` plus the Track A chapter branch. The commissioning prompt is [`doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md). Code observations name files under `pkgs/id/` and were read at that revision; nothing here was built or run. Where a statement is an inference rather than a reading, it says so._
 
-> **Status update (2026-12-25, #32083):** Where this historical 2026-12-03 snapshot refers to fantasy consoles as "platform declarations", `#32083` reclassifies all declarations under `pkgs/id/platforms/fantasy-console/` and all 20 Epic `#31813` adapters under `pkgs/id-explorer/platforms/` strictly as **cartridge machine profiles / VM emulator runtimes** (`kind = "cartridge-machine"`, `roc_app_platform = false`). They run their own cartridge, story, or ROM formats rather than ordinary ~8.4 MiB Plaza ABI v1 Roc catalog apps. Actual ID/Roc app execution platform status is gated solely by `#21467` (`id-platform-conformance` / `pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs` and `scripts/platform_conformance_shortfall.py`) with measured catalog majority and explicit exclusion reasons.
+> **Terminology update (2026-12-31, #32083).** This chapter records the 2026-12-03 proposals. The [current catalog](../../platforms/fantasy-console/README.md) groups 25 systems under 23 cartridge machine declarations and 22 adapters. Each machine runs a specified guest format with its own limits. #21467 requires a measured majority of eligible Roc apps and documented exclusions for ID/Roc platform status.
 
 ## The answer first
 
@@ -10,7 +10,7 @@ ID does not lack apps. `pkgs/id/apps/` already holds roughly forty — games (as
 
 - **A deliberate starter library.** The apps grew by interest, not by curriculum. IDEA-0452 (Phase 0 gap pass) already states the missing thing: a calculator family, calendars, and a few dozen classic games chosen because each one proves a platform property. Today nothing records which platform property each existing app proves, so a platform change can silently break a property no test names.
 - **The outward-facing app kinds.** Almost every existing app manipulates its own state. The kinds the prompt names — apps that live-query the shared graph, create objects and links for others, curate namespaces, moderate, bridge to external systems, and gather for other apps — are the kinds that make ID a platform rather than a collection. Track G named the gatherer and its missing phase record (IDEA-0475); the rest of the outward kinds have no design record yet.
-- **A second fantasy console.** The prompt takes Pico-8 as the reference point and IDEA-0453 names TIC-80, WASM-4 and Pyxel. The repo already contains a `chip8` app — an emulator as an app, proving the host side — but no fantasy-console _platform_ declaration exists: no fixed, tiny capability set written down as a platform a world can target. That declaration is the cheapest complete test of Track D's capability-declaration machinery, because the set is small enough to check by hand.
+- **A second fantasy console.** The prompt takes Pico-8 as the reference point and IDEA-0453 names TIC-80, WASM-4 and Pyxel. The repo already contains a `chip8` app — an emulator as an app, proving the host side — but the original proposal still needed a machine declaration with a small, fixed capability set. That declaration is the cheapest complete test of Track D's capability-declaration machinery, because the set is small enough to check by hand.
 
 ## What exists today, classified
 
@@ -100,17 +100,17 @@ Run the plain-text and structured witnesses separately: passing one does not imp
 
 ## Fantasy consoles and emulators
 
-> **Taxonomy clarification (2026-12-25, #32083):** The historical proposal below uses the word "platform" loosely for fixed-capability consoles. In the current codebase, every declaration under `pkgs/id/platforms/fantasy-console/` is classified as `kind = "cartridge-machine"` with `roc_app_platform = false` and explicit `[compatibility]` scope. None of them is an ID/Roc app execution platform unless it passes `#21467` (`id-platform-conformance`) over a measured majority of ordinary eligible catalog apps.
+> The proposals below use the current names for the historical Track F ideas. `kind = "cartridge-machine"` and `roc_app_platform = false` identify these declarations. The `[compatibility]` table describes the supported subset.
 
 A fantasy console is a fixed-capability cartridge machine with a tiny, fixed capability set — which makes it a compact test of the declaration machinery: if ID cannot state Pico-8's contract exactly, the declaration format is not done.
 
 - **CHIP-8 as an app** (● in tree): proves ID can _host_ an emulator. Its capability footprint is the interesting datum — a CHIP-8 interpreter needs a framebuffer, a keypad, a timer and a beeper, and nothing else; it is a level-shaped app by construction.
-- **Pico-8** (the prompt's reference point): a fixed 128×128 display, 16 colours, cartridge-as-program with a size cap, Lua scripting. As an ID platform declaration it is a small component set plus tight resource caps — and its cartridge culture (programs shared as images) maps onto ID bundles with lineage.
+- **Pico-8** (the prompt's reference point): a fixed 128×128 display, 16 colours, cartridge-as-program with a size cap, Lua scripting. As a cartridge machine declaration it is a small component set plus tight resource caps — and its cartridge culture (programs shared as images) maps onto ID bundles with lineage.
 - **TIC-80**: the open counterpart — multiple scripting languages, a built-in editor suite (code, sprite, map, sound) that is itself the authoring gradient in miniature. The lesson is the editors: a console whose tools ship inside it recruits authors (Track A, IDEA-0481).
-- **WASM-4**: four players by design, netplay via rollback, a Wasm cartridge format — the closest existing relative to ID's own Wasm worlds, and the natural first _platform_ declaration to write, because its spec is short and public.
+- **WASM-4**: four players by design, netplay via rollback, a Wasm cartridge format — the closest existing relative to ID's own Wasm worlds, and the natural first _machine_ declaration to write, because its spec is short and public.
 - **Pyxel**: a Python-facing console; its value to ID is the authoring surface (a mainstream language as the on-ramp), not the runtime.
 
-Proposal: write the WASM-4 contract as ID's first fantasy-console platform declaration (fixed components, fixed caps, four-player input), and run the existing chip8 app _under a declared CHIP-8 platform contract_ as the second. Two declarations, both checkable by hand, exercise Track D's required/optional capability expressions harder than any synthetic example. Full retro emulators (a general NES-class target) are explicitly _not_ proposed: their capability surface is a computer, not a console, and they test nothing about declaration.
+Proposal: write the WASM-4 contract as ID's first cartridge machine declaration (fixed components, fixed caps, four-player input), and run the existing chip8 app _under a declared CHIP-8 machine contract_ as the second. Two declarations, both checkable by hand, exercise Track D's required/optional capability expressions harder than any synthetic example. Full retro emulators (a general NES-class target) are explicitly _not_ proposed: their capability surface is a computer, not a console, and they test nothing about declaration.
 
 ## Reflection: what a routine user would want next
 
@@ -132,12 +132,12 @@ Appended to [`idea-inventory.toml`](idea-inventory.toml) as IDEA-0484 to IDEA-04
 | IDEA-0488 | Moderation apps with a declared mandate: flag/hide only, every action journaled in the watched world, mandate visible in the app manifest.                       |
 | IDEA-0489 | Promote one viewer (gemini-viewer) to a filing curator and one social app (irc) to a reference bridge, as the first outward-kind exemplars.                      |
 | IDEA-0490 | A research gatherer as the first phase-record citizen: declared sources, filed captures, a pure summariser core, per IDEA-0475.                                  |
-| IDEA-0491 | Write the WASM-4 contract as ID's first fantasy-console platform declaration, and run chip8 under a declared CHIP-8 contract as the second.                      |
+| IDEA-0491 | Write the WASM-4 contract as ID's first cartridge machine declaration, and run chip8 under a declared CHIP-8 contract as the second.                             |
 
 ## Candidate issues
 
-Checked against open issues on 2026-12-03: #14862 covers chess/checkers as games (not the catalogue or the hidden-information property); no open issue covers the starter catalogue, outward app kinds, or a fantasy-console platform declaration. Recorded for Phase 2 filing under the track protocol; this lane files none directly so Phase 2 can dedupe across tracks.
+Checked against open issues on 2026-12-03: #14862 covers chess/checkers as games (not the catalogue or the hidden-information property); no open issue covers the starter catalogue, outward app kinds, or a cartridge machine declaration. Recorded for Phase 2 filing under the track protocol; this lane files none directly so Phase 2 can dedupe across tracks.
 
 1. **The starter-library catalogue** (IDEA-0484, IDEA-0485): publish the catalogue in the book, then build in dependency order — four-function calculator, solitaire, dice family, poker as the privacy witness.
 2. **Outward app kinds design** (IDEA-0486 to IDEA-0490): one design issue covering live-query, curator, moderation and bridge capability shapes, with the research gatherer as the named first build.
-3. **Fantasy-console platform declarations** (IDEA-0491): WASM-4 first, CHIP-8 second, as Track D declaration-format proofs.
+3. **Cartridge machine declarations** (IDEA-0491): WASM-4 first, CHIP-8 second, as Track D declaration-format proofs.
