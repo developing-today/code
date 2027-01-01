@@ -1,5 +1,7 @@
 """Partition the same web apps as build-apps.sh and verify run-local outputs."""
 
+import hashlib
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -41,6 +43,48 @@ def groups(root):
     for index, name in enumerate(ordinary[len(empty) :]):
         parts[regular[index % len(regular)]].append(name)
     return parts
+
+
+def input_hash(root, names):
+    """Key only this shard's apps, plus the shared host and compiler inputs."""
+    repo = root.parent.parent
+    h = hashlib.sha256()
+    h.update(b"roc-web-wasm-v2\0")
+    h.update(json.dumps(names).encode() + b"\0")
+
+    def add_file(path):
+        rel = path.relative_to(repo).as_posix()
+        h.update(rel.encode() + b"\0")
+        h.update(path.read_bytes() + b"\0")
+
+    for path in (
+        root / "flake.lock",
+        root / "nix/roc.nix",
+        root / "nix/roc-version",
+        root / "examples/roc-toolchain.sh",
+        root / "examples/wasm-size-budget.sh",
+        root / "examples/wasm-size-budgets.txt",
+        root / "scripts/build-midway.sh",
+        repo / "pkgs/id-explorer/starter-tools.nix",
+        repo / "pkgs/id-explorer/browser_shards.py",
+        repo / "pkgs/id-explorer/test/checkpoint-replays.mjs",
+    ):
+        if path.is_file():
+            add_file(path)
+
+    def add_dir(base, exclude=None):
+        for path in sorted(base.rglob("*")):
+            if not path.is_file() or path.is_symlink():
+                continue
+            if exclude and path.is_relative_to(base / exclude):
+                continue
+            add_file(path)
+
+    add_dir(root / "packages")
+    add_dir(root / "examples/roc-web-wasm", "web/apps")
+    for name in names:
+        add_dir(root / "apps" / name, f"web/{name}-web.wasm")
+    return h.hexdigest()[:32]
 
 
 def outputs(names):
