@@ -628,10 +628,10 @@ mod tests {
         assert_eq!(ids, vec![1, 2]);
     }
 
-    /// A stub HTTP CONNECT proxy: records every CONNECT target it
-    /// is asked for (the test's oracle), answers 200, then relays
-    /// bytes between the client and the real target both ways.
-    fn start_connect_proxy() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    /// A stub HTTP forward proxy: records each absolute request URI
+    /// (the test's oracle), forwards the request to the local service,
+    /// and relays its response.
+    fn start_forward_proxy() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
         use std::sync::{Arc, Mutex};
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -642,50 +642,37 @@ mod tests {
                 let Ok(mut client) = stream else { continue };
                 let recorded = Arc::clone(&recorded);
                 thread::spawn(move || {
-                    // Read the CONNECT request head.
-                    let mut head: Vec<u8> = Vec::new();
-                    let mut chunk = [0u8; 1024];
-                    loop {
-                        let n = client.read(&mut chunk).unwrap_or(0);
-                        if n == 0 {
-                            return;
-                        }
-                        head.extend_from_slice(&chunk[..n]);
-                        if head.windows(4).any(|w| w == b"\r\n\r\n") {
-                            break;
-                        }
-                    }
-                    let head = String::from_utf8_lossy(&head).to_string();
-                    let target = head
-                        .lines()
-                        .next()
-                        .and_then(|l| l.strip_prefix("CONNECT "))
-                        .and_then(|l| l.split_whitespace().next())
-                        .unwrap_or("")
-                        .to_string();
-                    recorded.lock().unwrap().push(target.clone());
-                    let mut upstream = match TcpStream::connect(&target) {
-                        Ok(upstream) => upstream,
-                        Err(error) => {
-                            let body = format!("cannot connect to {target}: {error}");
-                            let response = format!(
-                                "HTTP/1.1 502 Bad Gateway\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                                body.len()
-                            );
-                            let _ = client.write_all(response.as_bytes());
-                            return;
-                        }
+                    let request = read_request(&mut client);
+                    let Some((line, headers_and_body)) = request.split_once("\r\n") else {
+                        return;
                     };
-                    let _ = client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n");
-                    let _ = client.set_nodelay(true);
-                    let _ = upstream.set_nodelay(true);
-                    let mut up_read = upstream.try_clone().unwrap();
-                    let mut client_read = client.try_clone().unwrap();
-                    let relay = thread::spawn(move || {
-                        let _ = std::io::copy(&mut up_read, &mut client);
-                    });
-                    let _ = std::io::copy(&mut client_read, &mut upstream);
-                    let _ = relay.join();
+                    let mut parts = line.split_whitespace();
+                    let (Some(method), Some(uri), Some(version)) =
+                        (parts.next(), parts.next(), parts.next())
+                    else {
+                        return;
+                    };
+                    let Some(authority_and_path) = uri.strip_prefix("http://") else {
+                        return;
+                    };
+                    let (authority, path) = authority_and_path
+                        .split_once('/')
+                        .map_or((authority_and_path, "/"), |(authority, path)| {
+                            (authority, path)
+                        });
+                    recorded.lock().unwrap().push(uri.to_string());
+                    let Ok(mut upstream) = TcpStream::connect(authority) else {
+                        let _ = client
+                            .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
+                        return;
+                    };
+                    let forwarded = format!("{method} /{path} {version}\r\n{headers_and_body}");
+                    if upstream.write_all(forwarded.as_bytes()).is_err() {
+                        let _ = client
+                            .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
+                        return;
+                    }
+                    let _ = std::io::copy(&mut upstream, &mut client);
                 });
             }
         });
@@ -693,13 +680,12 @@ mod tests {
     }
 
     #[test]
-    fn search_via_connect_proxy_tunnels_to_service() {
-        // Oracle: the stub proxy's CONNECT log. If the client ignored
-        // the configured proxy and connected directly, the search
-        // would still succeed (the stub service is on loopback) but
-        // no CONNECT would ever be recorded.
+    fn search_via_configured_proxy_reaches_service() {
+        // Oracle: the stub proxy records every absolute request URI.
+        // If the client ignored the configured proxy and connected
+        // directly, the search would succeed but no URI would be recorded.
         let base = start_stub(StubMode::HappyPath);
-        let (proxy_url, connects) = start_connect_proxy();
+        let (proxy_url, connects) = start_forward_proxy();
         let proxy = ureq::Proxy::new(&proxy_url).unwrap();
         let agent = agent_with_proxy(Some(proxy));
         let out = search_with_agent(&base, &request_k(10), "test-token", agent).unwrap();
@@ -711,8 +697,11 @@ mod tests {
         let authority = base.strip_prefix("http://").unwrap();
         let recorded = connects.lock().unwrap();
         assert!(
-            !recorded.is_empty() && recorded.iter().all(|t| t == authority),
-            "expected every request tunnelled via CONNECT to {authority}, got {recorded:?}"
+            !recorded.is_empty()
+                && recorded
+                    .iter()
+                    .all(|uri| uri.starts_with(&format!("http://{authority}/"))),
+            "expected every request to reach the configured proxy for {authority}, got {recorded:?}"
         );
     }
 
