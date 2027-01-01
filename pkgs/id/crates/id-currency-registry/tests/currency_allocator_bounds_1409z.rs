@@ -10,7 +10,8 @@ use id_currency_registry::{
 };
 
 #[test]
-fn allocator_enforces_range_split_monotonic_jumps_and_never_recycles() -> Result<(), Box<dyn Error>> {
+fn allocator_enforces_range_split_monotonic_jumps_and_never_recycles() -> Result<(), Box<dyn Error>>
+{
     assert_eq!(SYSTEM_RANGE_END, 0x000F_FFFF);
     assert_eq!(CURRENCY_RANGE_START, 0x0010_0000);
     assert_eq!(LEDGER_ID_MAX, u32::MAX);
@@ -45,7 +46,10 @@ fn allocator_enforces_range_split_monotonic_jumps_and_never_recycles() -> Result
     // Out-of-band high reservation advances next_candidate past it and drops remaining capacity.
     let reserved = CURRENCY_RANGE_START + 500;
     alloc.reserve_specific(LedgerKind::Currency, reserved, "curr-reserved")?;
-    assert_eq!(alloc.next_candidate(LedgerKind::Currency), Some(reserved + 1));
+    assert_eq!(
+        alloc.next_candidate(LedgerKind::Currency),
+        Some(reserved + 1)
+    );
     assert_eq!(
         alloc.remaining_capacity(LedgerKind::Currency),
         u64::from(LEDGER_ID_MAX - reserved)

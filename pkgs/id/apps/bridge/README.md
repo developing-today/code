@@ -58,17 +58,18 @@ Nightly CI runs `roc test` on [`program/main.roc`](program/main.roc) inside the
 `timeout-minutes: 60`; tracked in
 [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)).
 Local Wasm builds use [`program/build.sh`](program/build.sh). Repository-wide `pkgs/id` checks run in [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml), and flat `r3` producer patch handoffs follow [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).
+
 ### Manifest (`app.toml`) Audit
 
 Line-by-line verification of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), platform entrypoints, and build scripts:
 
-| Manifest Field | Declared Value | Source / Build Verification | Status |
-| :--- | :--- | :--- | :--- |
-| `[app].id` / `name` / `version` | `"bridge"` / `"Bridge"` / `"0.1.0"` | Matches `app_id` `"bridge"` in `records` (`core/App.roc:744`) and README title | Aligned |
-| `[app].primary_genre` / `genres` | `"card"` / `["card", "tabletop"]` | Matches four-seat deterministic Bridge implementation in `core/App.roc` | Aligned |
-| `[program].kind` / `source` | `"roc-world"` / `"program/"` | `program/main.roc:2,10` binds `roc-world` platform to `App.program` (`core/App.roc:56`) | Aligned |
-| `[interfaces.web]` | `mode = "adapter"`, `route = "/bridge"` | Matches web adapter mount and `web/main.roc:2,10` (`App.program`) | Aligned |
-| `[platforms].supported` | 8 platforms (`roc-world` .. `roc-ssh`) | `program/`, `web/`, and `stdio/` (`stdio/main.roc:10` -> `App.stdio_program` at `core/App.roc:62`) all present | Aligned |
-| `[platforms].default_surface` / `line_mode` | `"text"` / `true` | Text view with line command protocol across all hosts | Aligned |
-| `[platforms].wasm_bundle` | `"web/bridge-web.wasm"` | Matches `--output=bridge-web.wasm` in `web/build.sh:11` | Aligned |
-| `[platforms].purity` / `permissions` | `"pure"` / `[]` | Matches `wants = \|_m\| "{}"` (`core/App.roc:770-771`); 25 inline `expect` checks | Aligned |
+| Manifest Field                              | Declared Value                          | Source / Build Verification                                                                                    | Status  |
+| :------------------------------------------ | :-------------------------------------- | :------------------------------------------------------------------------------------------------------------- | :------ |
+| `[app].id` / `name` / `version`             | `"bridge"` / `"Bridge"` / `"0.1.0"`     | Matches `app_id` `"bridge"` in `records` (`core/App.roc:744`) and README title                                 | Aligned |
+| `[app].primary_genre` / `genres`            | `"card"` / `["card", "tabletop"]`       | Matches four-seat deterministic Bridge implementation in `core/App.roc`                                        | Aligned |
+| `[program].kind` / `source`                 | `"roc-world"` / `"program/"`            | `program/main.roc:2,10` binds `roc-world` platform to `App.program` (`core/App.roc:56`)                        | Aligned |
+| `[interfaces.web]`                          | `mode = "adapter"`, `route = "/bridge"` | Matches web adapter mount and `web/main.roc:2,10` (`App.program`)                                              | Aligned |
+| `[platforms].supported`                     | 8 platforms (`roc-world` .. `roc-ssh`)  | `program/`, `web/`, and `stdio/` (`stdio/main.roc:10` -> `App.stdio_program` at `core/App.roc:62`) all present | Aligned |
+| `[platforms].default_surface` / `line_mode` | `"text"` / `true`                       | Text view with line command protocol across all hosts                                                          | Aligned |
+| `[platforms].wasm_bundle`                   | `"web/bridge-web.wasm"`                 | Matches `--output=bridge-web.wasm` in `web/build.sh:11`                                                        | Aligned |
+| `[platforms].purity` / `permissions`        | `"pure"` / `[]`                         | Matches `wants = \|_m\| "{}"` (`core/App.roc:770-771`); 25 inline `expect` checks                              | Aligned |

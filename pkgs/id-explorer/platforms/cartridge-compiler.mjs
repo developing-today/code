@@ -5,6 +5,8 @@
 // runs identically in Cloudflare Workers, browsers, and Node.js.
 
 import { checkSpdxPolicy, defaultRegistry } from "./system-registry.mjs";
+import { parseP8Cartridge } from "./cart-pico8.mjs";
+import { parseTicCartridge } from "./cart-tic80.mjs";
 import { sha256Hex } from "./sha256.mjs";
 
 // Local Vircon32 & ZZT binary format constants (kept self-contained so this module
@@ -6063,87 +6065,6 @@ function validateMicrow8Pure(bytes, maxMemoryBytes = 256 * 1024) {
   return { ok: true };
 }
 
-function validateTic80Pure(bytes) {
-  let offset = 0;
-  let hasCodeChunk = false;
-  while (offset < bytes.length) {
-    if (offset + 4 > bytes.length) {
-      return { ok: false, code: "truncated_chunk_header", reason: `truncated chunk header at byte ${offset}` };
-    }
-    const type = bytes[offset] & 0x1f;
-    const size = bytes[offset + 1] | (bytes[offset + 2] << 8);
-    offset += 4;
-    if (offset + size > bytes.length) {
-      return { ok: false, code: "truncated_chunk_payload", reason: `chunk type ${type} exceeds cartridge length` };
-    }
-    if (type === 16) {
-      return { ok: false, code: "unsupported_compression", reason: "TIC-80 CODE_ZIP (chunk 16) is not supported" };
-    }
-    if (type === 5) hasCodeChunk = true;
-    offset += size;
-  }
-  if (!hasCodeChunk) {
-    return { ok: false, code: "missing_code_chunk", reason: "TIC-80 cartridge contains no CODE chunk (type 5)" };
-  }
-  return { ok: true };
-}
-
-function validatePico8Pure(bytes) {
-  const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes).replace(/^\uFEFF/, "");
-  const lines = text.split(/\r?\n/);
-  const firstLine = (lines[0] || "").trim().toLowerCase();
-  if (!firstLine.startsWith("pico-8 cartridge")) {
-    return { ok: false, code: "invalid_header", reason: "missing 'pico-8 cartridge' header" };
-  }
-  const secondLine = (lines[1] || "").trim().toLowerCase();
-  if (!/^version\s+\d+\s*$/.test(secondLine)) {
-    return { ok: false, code: "invalid_header", reason: "missing 'version <n>' line in .p8 header" };
-  }
-  const knownSections = new Set(["__lua__", "__gfx__", "__gff__", "__map__", "__sfx__", "__music__", "__label__"]);
-  const sections = new Map();
-  let current = null;
-  for (let i = 2; i < lines.length; i += 1) {
-    const trimmed = lines[i].trim();
-    if (knownSections.has(trimmed)) {
-      current = trimmed;
-      if (!sections.has(current)) sections.set(current, []);
-      continue;
-    }
-    if (current) sections.get(current).push(lines[i]);
-  }
-  const hexRules = [
-    ["__gfx__", 128, 128],
-    ["__gff__", 2, 256],
-    ["__map__", 32, 256],
-    ["__label__", 128, 128],
-  ];
-  for (const [sec, maxRows, maxCols] of hexRules) {
-    const secLines = sections.get(sec) || [];
-    for (let r = 0; r < secLines.length; r += 1) {
-      const ln = secLines[r].trim();
-      if (!ln) continue;
-      if (r >= maxRows || ln.length > maxCols || !/^[0-9a-fA-F]+$/.test(ln)) {
-        return { ok: false, code: "malformed_section", reason: `malformed hex data in ${sec} line ${r + 1}` };
-      }
-    }
-  }
-  for (const sec of ["__sfx__", "__music__"]) {
-    const secLines = sections.get(sec) || [];
-    for (let r = 0; r < secLines.length; r += 1) {
-      const ln = secLines[r].trim();
-      if (!ln) continue;
-      if (!/^[0-9a-fA-F\s]+$/.test(ln)) {
-        return { ok: false, code: "malformed_section", reason: `malformed hex data in ${sec} line ${r + 1}` };
-      }
-    }
-  }
-  const luaSrc = (sections.get("__lua__") || []).join("\n");
-  if (/^\s*#include\b/m.test(luaSrc)) {
-    return { ok: false, code: "unsupported_multicart", reason: "#include multi-cart references are not supported" };
-  }
-  return { ok: true };
-}
-
 function validateLiko12Pure(bytes) {
   for (let i = 0; i < bytes.length; i += 1) {
     if (bytes[i] === 0x00) return { ok: false, code: "binary_or_null", reason: "LIKO-12 disk contains null byte" };
@@ -7051,10 +6972,10 @@ export function validateCartridgeArtifact(systemId, bytes, opts = {}) {
       res = { ok: true };
       break;
     case "tic80":
-      res = validateTic80Pure(bytes);
+      res = parseTicCartridge(bytes, { maxRomBytes: info.maxRomBytes });
       break;
     case "pico8":
-      res = validatePico8Pure(bytes);
+      res = parseP8Cartridge(bytes, { maxRomBytes: info.maxRomBytes });
       break;
     case "liko12":
       res = validateLiko12Pure(bytes);

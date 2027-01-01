@@ -23,7 +23,10 @@ fn enforced_limit_constants_and_exact_boundaries() -> TestResult {
 
     // Document byte limit: exact N passes, N + 1 fails.
     let prefix = "{\"v\":1";
-    let exact_doc = format!("{prefix}{}}}", " ".repeat(MAX_WANTS_BYTES - prefix.len() - 1));
+    let exact_doc = format!(
+        "{prefix}{}}}",
+        " ".repeat(MAX_WANTS_BYTES - prefix.len() - 1)
+    );
     assert_eq!(exact_doc.len(), MAX_WANTS_BYTES);
     assert!(parse_wants(&exact_doc).is_ok());
 
@@ -66,15 +69,13 @@ fn enforced_limit_constants_and_exact_boundaries() -> TestResult {
 
     // Args serialized byte limit: {"k":"<pad>"} has 8 wrapper bytes.
     let ok_pad = "x".repeat(MAX_ARGS_BYTES - 8);
-    let ok_args_doc = format!(
-        r#"{{"requests":[{{"id":"r1","cap":"kv.set","args":{{"k":"{ok_pad}"}}}}]}}"#
-    );
+    let ok_args_doc =
+        format!(r#"{{"requests":[{{"id":"r1","cap":"kv.set","args":{{"k":"{ok_pad}"}}}}]}}"#);
     assert!(parse_wants(&ok_args_doc).is_ok());
 
     let over_pad = "x".repeat(MAX_ARGS_BYTES - 7);
-    let over_args_doc = format!(
-        r#"{{"requests":[{{"id":"r1","cap":"kv.set","args":{{"k":"{over_pad}"}}}}]}}"#
-    );
+    let over_args_doc =
+        format!(r#"{{"requests":[{{"id":"r1","cap":"kv.set","args":{{"k":"{over_pad}"}}}}]}}"#);
     assert!(parse_wants(&over_args_doc).is_err());
     Ok(())
 }

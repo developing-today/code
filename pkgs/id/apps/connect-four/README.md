@@ -50,14 +50,15 @@ itself in the notice.
   the round adjusted (leaderboard-ineligible); re-asking for the hint already
   on screen is free.
 
-Records are published as JSON (board, plays, winner, moves, winning line, AI
-level, score, danger column, notice, hint/undo usage, round and match tally,
-plus an `app_result` block), so `id world records` and `id world mirror` show
-the game and can replicate it peer-to-peer. A snapshot is v2 JSON with
-additive fields only; legacy 42-character boards and older v2 saves still
-restore, while a snapshot play could not reach (a floating piece, the wrong
-count of X and O, or a move log that does not replay to the board) restores a
-new game.
+Records are published as JSON (`records : Model -> Str` at [`game/Game.roc`](game/Game.roc) `L1057-1104`), so `id world records` and `id world mirror` show the game and can replicate it peer-to-peer:
+
+| Group | Exact JSON Keys & Types (`game/Game.roc:1057-1104`) |
+| --- | --- |
+| Core board & match state | `board` (string), `plays` (number), `winner` (string), `moves` (number[]), `win_line` (number[]), `ai` (string), `hint_col` (number), `score` (number), `danger` (boolean, `danger_col <= 6`), `grade` (string), `debt` (number), `forfeits` (number), `adjusted` (boolean), `notice` (string), `hints_used` (number), `undos_used` (number), `round` (number), `x_wins` (number), `o_wins` (number), `draws` (number), `banked` (boolean) |
+| Run & persistence metadata | `run_schema` (`"id.run/v1"`), `seed` (number), `persistence_hint` (`"auto_saved"`), `autosave_milestone` (boolean, `winner != "" or plays >= 42`), `state_hash` (string), `graph_proposal` (string) |
+| `app_result` object | `app_id` (`"connect-four"`), `result_kind` (`"match"`), `players` (`["X", "O"]` or `["X", "AI-<level>"]`), `outcome` (string), `leaderboard_eligible` (boolean), `summary` (string) |
+
+Snapshots (`snapshot` at `game/Game.roc:1120-1150`, `restore` at `game/Game.roc:1152-1161`) emit v2 JSON (`v = 2`) with 14 base keys (`v`, `board`, `moves`, `ai`, `seed`, `adjusted`, `notice`, `hints_used`, `undos_used`, `round`, `x_wins`, `o_wins`, `draws`, `banked`), conditional additive keys (`debt`, `forfeits`, `hint_col`) omitted at defaults, and a non-pristine FNV-1a 64-bit tamper-evident `chk` (`snapshot_checksum` at `game/Game.roc:1111-1118`). `restore` enforces a 2048-byte UTF-8 cap (`Str.count_utf8_bytes(raw) > 2048 => init(0)`), falls back to `restore_legacy_board` (`L1163+`) on non-JSON 42-character boards, and resets unreachable states (a floating piece, invalid X/O parity, or a move log that does not replay to the board) to a fresh game.
 
 ## Platforms, build, and test
 
