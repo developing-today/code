@@ -109,11 +109,15 @@ export class McpxPrivateAuthority extends WorkerEntrypoint<McpxPmConfiguration &
    * caps every field. Recording must never break a command, so a
    * failure here is reported, not thrown at the caller. */
   async recordMcpCommands(entries: unknown) {
-    if (!this.env.PM_AUTH_DB) return { ok: false as const, reason: "unavailable" };
+    if (!this.env.PM_AUTH_DB) {
+      console.error("mcp command log: PM_AUTH_DB unbound");
+      return { ok: false as const, reason: "unavailable" };
+    }
     try {
       const recorded = await new McpCommandLog(this.env.PM_AUTH_DB).record(entries);
       return { ok: true as const, recorded };
-    } catch {
+    } catch (error) {
+      console.error("mcp command log: record failed", error instanceof Error ? error.message : String(error));
       return { ok: false as const, reason: "unavailable" };
     }
   }
