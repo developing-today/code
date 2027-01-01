@@ -3,6 +3,11 @@
 The static `scripts/roc-kit.py packages` inventory lists exports, import
 claims and candidate consumer manifests. An import in a manifest is not
 proof that a test ran or that every exposed operation was tested.
+The zero-dependency claim and import tier are distinct: the latter is the
+existing source guard classification, not a runtime effects analysis or
+permission grant. A passing witness does not establish purity.
+JSON schema 2 records both fields and verifies them against current source;
+read older schema 1 receipts using their exact recorded checkout.
 
 On an authorized Fleet runner, with the pinned `roc` on PATH and a clean
 checkout, run from `pkgs/id`:
