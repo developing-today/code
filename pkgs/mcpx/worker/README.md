@@ -27,8 +27,15 @@ AI client
      state descriptor
 ```
 
-`workers_dev` is off; `mcpx.security.cab` (a Worker route) is the
-only public door.
+`workers_dev` is off. `mcpx.security.cab` (a Worker route) is the
+canonical door and OAuth issuer; since 2026-12-31 the same Worker
+also answers at the conventional `mcp` hostname on every zone —
+`mcp.security.cab` (route), `mcp.developing.today` and
+`mcp.developing-today.com` (Workers custom domains, declared in
+`infra/cloudflare/workers.tf` with redirect carve-outs) — so
+`https://mcp.<zone>/mcp` is the same endpoint with the same auth.
+OAuth discovery/issuer/resource identifiers stay canonicalized to
+`mcpx.security.cab` on every hostname.
 
 ## Origin lockdown
 
