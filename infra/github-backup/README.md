@@ -175,6 +175,8 @@ All recurring timers and hosted workflows for `github-backup` are tracked in
   - [`.github/workflows/github-backup-hosted-watchdog.yml`](../../.github/workflows/github-backup-hosted-watchdog.yml) (`23 */6 * * *` UTC)
   - [`.github/workflows/github-backup-archive-developing-today.yml`](../../.github/workflows/github-backup-archive-developing-today.yml) (`47 5 * * 1` UTC — weekly Monday archive caller for `developing-today`, schedule managed via `infra/github-backup/schedules.json` and `bin/manager_apply.py`, `#34346`)
   - [`.github/workflows/github-backup-manager.yml`](../../.github/workflows/github-backup-manager.yml) (`23 7 * * 1` UTC — weekly Monday fleet-network check running `bin/manager_check.py`, `#34346`)
+- **Automatic release workflow (`push` to `main` + `workflow_dispatch`, unscheduled):**
+  - [`.github/workflows/developing-today-backup-deploy.yml`](../../.github/workflows/developing-today-backup-deploy.yml) (deploys `infra/github-backup/worker/` via `.github/workflows/cf-worker-versions-release.yml` on `main` pushes touching `infra/github-backup/worker/**`, `.github/scripts/cf-worker-version-release.sh`, `.github/workflows/cf-worker-versions-release.yml`, or `.github/workflows/developing-today-backup-deploy.yml`)
 - **Manual Actions workflows (`workflow_dispatch` only, unscheduled):**
   - [`.github/workflows/github-backup-cold-bundle-drive-repair.yml`](../../.github/workflows/github-backup-cold-bundle-drive-repair.yml) (one-off historical Code bundle gap repair on Drive)
   - [`.github/workflows/github-backup-rehost-sync.yml`](../../.github/workflows/github-backup-rehost-sync.yml) (coalesced single-repo rehost sync, `#32234`)
