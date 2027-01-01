@@ -30,12 +30,13 @@ pkgs/id/apps/<game>/
     build.sh      # Builds `<game>-web.wasm` for standalone browser execution
 ```
 
-`build-apps.sh` automatically discovers every packaged app under
-`pkgs/id/apps/*/web/build.sh` (currently **380** apps with `web/main.roc` out of
-382 packaged apps under `pkgs/id/apps/*/app.toml`; pass `--shard K/N` to build
-every `N`th app from index `K`, or pass explicit app IDs; override the per-app
-build timeout via `ID_WEB_BUILD_SECONDS`, default `3600` seconds; builds run
-`ID_WEB_BUILD_JOBS` at a time, default the number of CPUs).
+`build-apps.sh`, the web contract and the per-app tests shard the same
+`pkgs/id/apps/*/web/main.roc` entries in C-locale order. Direct HTML hosts
+are outside this Wasm contract. Each Roc entry must have a `web/build.sh`
+and produce a fresh nonempty bundle. Pass `--shard K/N` to build every
+`N`th app from index `K`, or pass explicit app IDs. `ID_WEB_BUILD_SECONDS`
+sets the per-app timeout (default `3600` seconds). `ID_WEB_BUILD_JOBS`
+sets concurrency (default the number of CPUs).
 Representative starter apps wired to both platforms include:
 
 - `pkgs/id/apps/chess`
