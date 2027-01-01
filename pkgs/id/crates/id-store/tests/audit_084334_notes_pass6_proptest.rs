@@ -1,6 +1,6 @@
 //! Pass 6 property-based audit tests for `id_store::notes` (#2048, #3814, #3819, #7849, #16717, #4405).
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_store::documents::DocumentRef;
 use id_store::notes::{
@@ -143,10 +143,11 @@ proptest! {
         }
 
         // Kind mismatch check
-        prop_assert!(matches!(
+        let is_kind_mismatch = matches!(
             check_note_op(CREATE_KIND, &policy_op),
             Err(NoteError::KindMismatch { .. })
-        ));
+        );
+        prop_assert!(is_kind_mismatch);
     }
 
     #[test]

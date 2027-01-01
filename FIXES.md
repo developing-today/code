@@ -2368,3 +2368,55 @@ Residual risk: thin_codec/relay_gate/namespace_front have not executed
 yet (compile blocked verify-1) and own-path clippy remains unobserved
 until a verify run gets past the id-grants baseline; compile/runtime/
 clippy proof is the parent's verify dispatch.
+
+## Round 40 fix-forward lane B — set fix12b40-id-store-1 (PR #36608)
+
+Verify-1 run 53154138383: all four stems `TEST_RC=101`;
+`CLIPPY_RC_id-store=101` on the id-grants baseline (#35382, 6 errors in
+`crates/id-grants/{src/lib.rs,src/persist.rs}` + feature-name lint) before
+clippy reached id-store test targets — no own-path clippy error observed.
+Test-side fixes only; no production changes, no public API widening.
+
+- **issuer_rotation pass5** (31 compile errors): the test imported
+  `ed25519_dalek::SigningKey`, but production takes
+  `p2panda_core::SigningKey` — `pkgs/id/crates/id-store/src/issuer_rotation.rs:62`
+  (`use p2panda_core::{Hash, SeqNum, SigningKey}`), `:78` `issuer_id(&SigningKey)`,
+  `:317` `IssuerRotation::prove_successor(&SigningKey)`. Switched the test import
+  to `p2panda_core::{Hash, SigningKey}` (same `SigningKey::from_bytes(&[seed; 32])`
+  constructor the identity pass6 test already compiles with).
+  `Hash::new` does not exist on `p2panda_core::Hash`; constructors are
+  `Hash::from_bytes([u8; 32])` and `Hash::digest(buf)` (compiler note:
+  p2panda-core `hash.rs:36,41`; in-repo use `issuer_rotation.rs:148`
+  `Hash::digest(recovery_key)`). 32-byte literals → `from_bytes`; the 3-byte
+  event-id tuple → `Hash::digest([...])`.
+  `prop_assert!(matches!(conflicted.status, ChainStatus::Conflicted { .. }))`
+  fails format-string parsing on the pattern braces; bound the `matches!`
+  (variant shape `issuer_rotation.rs:504-519`, `Conflicted { generation, candidates }`)
+  to `is_conflicted` first, assertion strength unchanged.
+- **search pass5** (4 compile errors): same `Hash::new` → `Hash::from_bytes`
+  for `Claim { id, subject }` (`pkgs/id/crates/id-store/src/tag_claims.rs:133-145`,
+  both fields `Hash`); oracle compared `got_ids` to `*exp_ids` (move out of
+  shared ref, E0507) → `prop_assert_eq!(&got_ids, exp_ids)`. Also
+  `s % 2 == 0` → `s.is_multiple_of(2)` (clippy pedantic hardening, own path
+  unobserved). Search entry points: `search.rs:80` `search`, `:93` `search_terms`.
+- **identity pass6** (1 runtime failure, `MissingBacklink(1)`, minimal
+  `seq = 1`): the test signed `seq in 0..16` with `backlink = None`, but
+  `chain::sign` rejects `seq > 0` without a backlink —
+  `pkgs/id/crates/id-store/src/chain.rs:586-598` (`(seq, false) if seq > 0 =>
+  Err(ChainError::MissingBacklink(seq))`). Test now supplies a fixed backlink
+  when `seq > 0`, preserving seq coverage; `is_identity_kind`/`from_event`
+  oracle unchanged (`identity.rs:31` `IDENTITY_KIND`, `:35`, `:53`).
+- **notes pass6** (1 compile error): same `prop_assert!` brace parsing on
+  `Err(NoteError::KindMismatch { .. })`; bound to `is_kind_mismatch` first.
+  Production: `notes.rs:298` `check_note_op`, fallthrough `:352`
+  `Err(NoteError::KindMismatch { kind })`, variant `:274`.
+- **Clippy hardening (own paths, unobserved past baseline):** all four files
+  now carry the sibling audit-proptest allow line
+  `#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]`
+  (cf. `tests/audit_004808_chain_proptest.rs:5`; deny lints in
+  `crates/id-store/Cargo.toml:112-114`).
+
+No local cargo/rustfmt on this seat; compile/runtime/clippy proof is the
+parent lane's verify dispatch. Residual risk: issuer/search/notes stems have
+not executed yet (compile-blocked in verify-1), so a runtime oracle error
+behind the compile errors would surface only on re-verify.

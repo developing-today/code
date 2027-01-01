@@ -5,6 +5,8 @@
 //! (`Any` / `Bare` / `Exact`) oracle equivalence, multi-term AND semantics, and
 //! `subject_kind` per-subject memoization.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use id_core::waiting::AuthorKey;
 use id_store::search::{Term, ValueMatch, search, search_terms};
 use id_store::tag_claims::{Claim, TagScope};
@@ -24,9 +26,9 @@ fn make_claim(
     id_bytes[0..2].copy_from_slice(&id_tag.to_be_bytes());
     let author: AuthorKey = [author_tag; 32];
     Claim {
-        id: Hash::new(id_bytes),
+        id: Hash::from_bytes(id_bytes),
         author,
-        subject: Hash::new([subject_tag; 32]),
+        subject: Hash::from_bytes([subject_tag; 32]),
         name: name.to_owned(),
         value: value.map(str::to_owned),
         scope: TagScope::Shared,
@@ -115,7 +117,7 @@ proptest! {
         for (hit, (exp_subj, exp_ids)) in hits_fwd.iter().zip(expected_by_subject.iter()) {
             prop_assert_eq!(hit.subject.as_bytes(), exp_subj);
             let got_ids: BTreeSet<[u8; 32]> = hit.claims.iter().map(|c| *c.id.as_bytes()).collect();
-            prop_assert_eq!(got_ids, *exp_ids);
+            prop_assert_eq!(&got_ids, exp_ids);
         }
     }
 
@@ -145,8 +147,8 @@ proptest! {
         let even_subjects: BTreeSet<[u8; 32]> = subj_tags
             .iter()
             .copied()
-            .filter(|s| s % 2 == 0)
-            .map(|s| *Hash::new([s; 32]).as_bytes())
+            .filter(|s| s.is_multiple_of(2))
+            .map(|s| *Hash::from_bytes([s; 32]).as_bytes())
             .collect();
 
         let hits = search_terms(

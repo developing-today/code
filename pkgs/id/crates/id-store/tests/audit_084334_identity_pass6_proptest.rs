@@ -1,6 +1,6 @@
 //! Pass 6 property-based audit tests for `id_store::identity` (#160, #4405).
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_store::chain::{ChainExt, Event, sign};
 use id_store::identity::{
@@ -109,7 +109,9 @@ proptest! {
         let key = make_key(seed_byte);
         let kind = if is_id { IDENTITY_KIND } else { "message" };
         prop_assert_eq!(is_identity_kind(kind), is_id);
-        let ev = sign_event(&key, seq, None, kind);
+        // chain::sign requires a backlink for seq > 0 (MissingBacklink).
+        let backlink = (seq > 0).then_some(Hash::from_bytes([0xB1; 32]));
+        let ev = sign_event(&key, seq, backlink, kind);
         let extracted = IdentityEvent::from_event(&ev);
         if is_id {
             let id_ev = extracted.unwrap();

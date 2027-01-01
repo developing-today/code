@@ -6,12 +6,13 @@
 //! `voided_transitions` accounting, and boundary validation (`u64::MAX`,
 //! wrong kind, and `references_rotation`).
 
-use ed25519_dalek::SigningKey;
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use id_store::issuer_rotation::{
     ChainStatus, ISSUER_ROTATION_KIND, IssuerRotation, RotationMode, check_rotation,
     fold_rotation_chain, is_rotation_kind, issuer_id, recovery_commitment, references_rotation,
 };
-use p2panda_core::Hash;
+use p2panda_core::{Hash, SigningKey};
 use proptest::prelude::*;
 
 fn signing_key(seed: u8) -> SigningKey {
@@ -28,7 +29,7 @@ proptest! {
     ) {
         let keys: Vec<SigningKey> = seeds.into_iter().map(signing_key).collect();
         let root_id = issuer_id(&keys[0]);
-        let currency_id = Hash::new([currency_seed; 32]);
+        let currency_id = Hash::from_bytes([currency_seed; 32]);
 
         let mut rotations = Vec::new();
         let mut prev_event: Option<Hash> = None;
@@ -50,7 +51,7 @@ proptest! {
             prop_assert!(rot.verify_successor_proof());
             prop_assert!(check_rotation(ISSUER_ROTATION_KIND, &rot).is_ok());
 
-            let event_id = Hash::new([
+            let event_id = Hash::digest([
                 currency_seed,
                 u8::try_from(step + 1).unwrap_or(0),
                 0xA5,
@@ -94,7 +95,7 @@ proptest! {
         let root_id = issuer_id(&root_key);
         let rec_id = issuer_id(&rec_key);
         let commitment = recovery_commitment(&rec_id);
-        let currency_id = Hash::new([root_seed ^ rec_key_seed; 32]);
+        let currency_id = Hash::from_bytes([root_seed ^ rec_key_seed; 32]);
 
         let mut rot_a = IssuerRotation::unsigned(
             RotationMode::Routine,
@@ -118,16 +119,17 @@ proptest! {
         );
         prop_assert!(rot_b.prove_successor(&succ_b).is_ok());
 
-        let ev_a = Hash::new([1u8; 32]);
-        let ev_b = Hash::new([2u8; 32]);
+        let ev_a = Hash::from_bytes([1u8; 32]);
+        let ev_b = Hash::from_bytes([2u8; 32]);
         let forked = vec![(root_id, ev_a, rot_a), (root_id, ev_b, rot_b)];
 
         let conflicted = fold_rotation_chain(&root_id, &currency_id, Some(&commitment), &forked);
         prop_assert_eq!(conflicted.active_generation(), 0);
-        prop_assert!(matches!(
+        let is_conflicted = matches!(
             conflicted.status,
             ChainStatus::Conflicted { generation: 1, ref candidates } if candidates.len() == 2
-        ));
+        );
+        prop_assert!(is_conflicted);
 
         // Add a single valid CompromiseRecovery from the committed recovery key.
         let mut recovery = IssuerRotation::unsigned(
@@ -137,10 +139,10 @@ proptest! {
             0,
             None,
             issuer_id(&rec_succ),
-            Some(Hash::new([9u8; 32])),
+            Some(Hash::from_bytes([9u8; 32])),
         );
         prop_assert!(recovery.prove_successor(&rec_succ).is_ok());
-        let ev_rec = Hash::new([3u8; 32]);
+        let ev_rec = Hash::from_bytes([3u8; 32]);
 
         let mut resolved_inputs = forked;
         resolved_inputs.push((rec_id, ev_rec, recovery));
@@ -165,9 +167,9 @@ proptest! {
         let mut overflow_rot = IssuerRotation::unsigned(
             RotationMode::Routine,
             issuer_id(&root_key),
-            Hash::new([7u8; 32]),
+            Hash::from_bytes([7u8; 32]),
             u64::MAX,
-            Some(Hash::new([8u8; 32])),
+            Some(Hash::from_bytes([8u8; 32])),
             issuer_id(&succ_key),
             None,
         );
@@ -180,8 +182,12 @@ proptest! {
         prop_assert!(!is_rotation_kind("document.put"));
         prop_assert!(check_rotation("document.put", &overflow_rot).is_err());
 
-        let after: Vec<Hash> = after_tags.iter().copied().map(|t| Hash::new([t; 32])).collect();
-        let needle = Hash::new([needle_tag; 32]);
+        let after: Vec<Hash> = after_tags
+            .iter()
+            .copied()
+            .map(|t| Hash::from_bytes([t; 32]))
+            .collect();
+        let needle = Hash::from_bytes([needle_tag; 32]);
         prop_assert_eq!(
             references_rotation(&after, &needle),
             after_tags.contains(&needle_tag)
