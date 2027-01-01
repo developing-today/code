@@ -3254,7 +3254,7 @@ jobs:
         run: |
           test -f scripts/fleet/ci-silence/test_check_silence.py
           python3 -I -m unittest discover -s scripts/fleet/ci-silence -p 'test_check_silence.py' -v
-      - name: Run fleet ci-watch-reconcile tests (#36605)
+      - name: Run fleet ci-watch-reconcile tests (#36621)
         run: |
           test -f scripts/fleet/ci-watch-reconcile/test_reconcile.py
           python3 -I -m unittest discover -s scripts/fleet/ci-watch-reconcile -p 'test_reconcile.py' -v

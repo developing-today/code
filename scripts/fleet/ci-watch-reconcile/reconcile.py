@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Close the loop on stale `main CI failure:` trackers (code#36605).
+"""Close the loop on stale `main CI failure:` trackers (code#36621).
 
 The gap this closes: the fleet's CI watch files one tracking issue per
 failing workflow per round (title `main CI failure: <workflow> (run
