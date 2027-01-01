@@ -6,6 +6,8 @@
 //!
 //! Refs #4406
 
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 use std::collections::BTreeMap;
 
 use ed25519_dalek::SigningKey;
