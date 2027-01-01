@@ -1,16 +1,16 @@
 # ID Docs-vs-Code Drift Audit: Slice 47 (`id-hw-shell`, `id-import-local`, and `id-import-notion` crate module docs)
 
 - **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
-- **Batch:** `20792-b15` (Series 2; re-audited in `b245`)
-- **Base SHA:** `999ebc68330133ca146e50a4df6c660a954f17f3` (prior snapshot `bbb63250d731a4375bc39c60fab92102558665ee`, initial `965a0f38d27eecbb12f4b4dfb53c9037d9d936e4`)
-- **Re-audited (UTC):** `2027-01-01T11:11:00Z` (`compiled_by_producer: false`, statically audited only)
+- **Batch:** `20792-b15` (Series 2; re-audited in `b245`, `b253`)
+- **Base SHA:** `649ec6c11cae15f0d32d36567d4a4119661fa57c` (prior snapshot `999ebc68330133ca146e50a4df6c660a954f17f3`, initial `965a0f38d27eecbb12f4b4dfb53c9037d9d936e4`)
+- **Re-audited (UTC):** `2027-01-01T12:35:00Z` (`compiled_by_producer: false`, statically audited only)
 - **Audited crates:**
   - [`pkgs/id/crates/id-hw-shell/Cargo.toml`](../../../pkgs/id/crates/id-hw-shell/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-hw-shell/src/lib.rs), [`src/thin_profile.rs`](../../../pkgs/id/crates/id-hw-shell/src/thin_profile.rs)
   - [`pkgs/id/crates/id-import-local/Cargo.toml`](../../../pkgs/id/crates/id-import-local/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-import-local/src/lib.rs), [`src/filing.rs`](../../../pkgs/id/crates/id-import-local/src/filing.rs)
   - [`pkgs/id/crates/id-import-notion/Cargo.toml`](../../../pkgs/id/crates/id-import-notion/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-import-notion/src/lib.rs) (`src/*.rs`)
 - **Summary:** 9 claims checked -- 9 holds, 0 drifted, 0 unverifiable.
 
-> **Status update (`999ebc683301`, 2027-01-01 UTC):** Re-audited statically against `999ebc68330133ca146e50a4df6c660a954f17f3` (`compiled_by_producer: false`). All 9 claims continue to **hold** verbatim (`id-hw-shell` exports `pub mod thin_profile;` at `src/lib.rs:64` with `id-worlds` dev-only; `id-import-local` depends only on `blake3 = "1"` and `serde_json = "1"` and exports `pub mod filing;` at `src/lib.rs:11`; `id-import-notion` exports all 9 documented `pub mod` modules at `src/lib.rs:20-28`).
+> **Status update (`649ec6c11c`, 2027-01-01T12:35:00Z):** Re-audited statically against `649ec6c11cae15f0d32d36567d4a4119661fa57c` (`compiled_by_producer: false`). All 9 claims continue to **hold** verbatim (`id-hw-shell` exports `pub mod thin_profile;` at `src/lib.rs:64` with `id-worlds` dev-only; `id-import-local` depends only on `blake3 = "1"` and `serde_json = "1"` and exports `pub mod filing;` at `src/lib.rs:11`; `id-import-notion` exports all 9 documented `pub mod` modules at `src/lib.rs:20-28`).
 
 ## Claim Table
 
@@ -28,7 +28,7 @@
 
 ## Drifts to Follow Up
 
-None. All 9 checked claims across `id-hw-shell`, `id-import-local`, and `id-import-notion` hold against `HEAD` at `999ebc68330133ca146e50a4df6c660a954f17f3`.
+None. All 9 checked claims across `id-hw-shell`, `id-import-local`, and `id-import-notion` hold against `HEAD` at `649ec6c11cae15f0d32d36567d4a4119661fa57c`.
 
 ## Related Living Specifications
 

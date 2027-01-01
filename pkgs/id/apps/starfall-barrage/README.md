@@ -23,7 +23,7 @@ Pilot your starfighter across a 15x11 vertical arena through 3 enemy waves and a
 
 ## `app_result` Schema
 
-`records(model)` ([`game/Game.roc`](game/Game.roc) L531–L561) emits a top-level JSON object (`app_id`, `seed`, `wave`, `score`, `grazes`, `outcome`, `over`, `app_result`) whose nested `app_result` object contains `app_id: "starfall-barrage"`, `result_kind: "score"`, `players` (`["pilot"]`), `outcome` (`"cleared"`/`"defeated"`/`"in_progress"`), `score`, `leaderboard_eligible`, `wave`, `boss_hp`, `grazes`, `enemies_destroyed`, `bombs_used`, `lives_left`, and `summary`.
+`records(model)` ([`game/Game.roc`](game/Game.roc) L530–L561) emits a top-level JSON object (`app_id`, `seed`, `wave`, `score`, `grazes`, `outcome`, `over`, `app_result`) whose nested `app_result` object contains `app_id: "starfall-barrage"`, `result_kind: "score"`, `players` (`["pilot"]`), `outcome` (`"cleared"`/`"defeated"`/`"in_progress"`), `score`, `leaderboard_eligible`, `wave`, `boss_hp`, `grazes`, `enemies_destroyed`, `bombs_used`, `lives_left`, and `summary`.
 
 ## Verification
 
@@ -42,7 +42,7 @@ Verified line-by-line at `1f4cb891098c` against [`app.toml`](app.toml), [`game/G
 | Program entrypoint   | `[program]` `kind = "roc-world"`, `source = "program/"`                                                               | [`program/main.roc`](program/main.roc) binds `Game.program` (`roc-world/platform.roc`)                                                               |
 | Web & Stdio adapters | `[interfaces.web]` `mode = "adapter"`, `route = "/starfall-barrage"`, `wasm_bundle = "web/starfall-barrage-web.wasm"` | [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) (Midway wrapper), [`stdio/main.roc`](stdio/main.roc) (`Game.stdio_program`)           |
 | Purity & Wants       | `purity = "pure"`, `permissions = []`, `line_mode = true`, `default_surface = "text"`                                 | `wants = \|_st\| "{}"` at [`game/Game.roc`](game/Game.roc) L527–L528 (empty wants per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) |
-| Snapshot & Tests     | 8 supported platforms (`roc-world`..`roc-ssh`)                                                                        | `snapshot`/`restore` (`SB1:` tape) L563–L571; 7 inline `expect` blocks L596–L646                                                                     |
+| Snapshot & Tests     | 8 supported platforms (`roc-world`..`roc-ssh`)                                                                        | `snapshot`/`restore` (`SB1:` tape) L563–L592; 7 inline `expect` blocks L596–L646                                                                     |
 
 ## Living Roc Host ABI Cross-Reference
 
@@ -51,3 +51,12 @@ Starfall Barrage targets the `roc-world`, `roc-web-wasm`, and `roc-stdio` host p
 - **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
 - **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
 - **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view`).
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC) + `workflow_dispatch`.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC) + `workflow_dispatch`.
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

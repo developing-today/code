@@ -1334,6 +1334,530 @@ and own-path clippy remains unobserved until a verify run gets past the
 id-grants baseline; compile/runtime/clippy proof is the parent's verify
 dispatch.
 
+## Round 39 fix-forward lane B — set fix12b39-id-store-1 (PR #36439)
+
+Verify-1 run 53114810487: all 6 stems `TEST_RC=101` (compile errors only;
+no stem executed); clippy own-paths empty (only id-core/id-grants baseline
+#35382, untouched). All fixes test-side only; no assertion weakened.
+
+### audit_014351_blob_object_store_pass5_proptest
+4 errors: `invalid format string` at :227 (`prop_assert!(matches!(...,
+Err(BlobPinned { .. })))` — struct-pattern braces read as format string) and
+`no argument named err` at :232/:243/:256 (`prop_assert!(expr.map_err(|err|
+... format!("{err}"))?)` — the `?`-inside-`prop_assert!` capture hazard).
+Fix: bind `delete_pinned` / `unpinned` / `payload_after_a` /
+`payload_after_b` bools first, then `prop_assert!(bool)`. Production:
+`BlobPinned` variant `pkgs/id/crates/id-store/src/blob_object_store.rs:148-155`,
+`pin_content` reason validation (blank/>256/`migration:` →
+`InvalidPinReason`) :500-514, `unpin_content -> Result<bool>` :529-554,
+`has_payload -> Result<bool>` :652, `delete_unpinned_blob` pinned-refusal +
+shared-payload preservation + exact reclaimed bytes :734-812.
+
+### audit_014351_fork_recovery_pass5_proptest
+1 error: E0382 borrow of partially moved `rec` at :119 —
+`prop_assert_eq!(rec.reenrolment, Some(...))` moved the `Option<Reenrolment>`
+field (not `Copy`), then `rec.chain_state()` borrowed `rec`. Fix: compare
+`&rec.reenrolment` vs `&Some(...)`, same exact oracle. Production:
+`reenrolment: Option<Reenrolment>` `pkgs/id/crates/id-store/src/fork_recovery.rs:166`,
+`chain_state()` :183-188, `event_decision` freeze oracle (`seq <= fork_seq`
+applies) :86-98, `record_reenrolment` verdict order
+AlreadyRecovered → NotRemoved → ForkedKey :210-228,
+`#[serde(deny_unknown_fields)]` on `ForkProof` :36 and `ForkRecovery` :155.
+
+### audit_014351_sidecar_snapshot_pass5_proptest
+2 errors: `invalid format string: expected '}', found 'f'` at :258/:263 —
+same struct-pattern hazard (`SidecarError::Field { field: "...", .. }`
+inside `prop_assert!(matches!(...))`). Fix: bind `empty_ns_rejected` /
+`oversized_scope_rejected` bools first. Production:
+`SidecarBodyV1::to_value` checks `namespace_id` then `tenant_scope` via
+`check_label` `pkgs/id/crates/id-store/src/sidecar_snapshot.rs:503-507`,
+`check_label` empty/>`MAX_LABEL_BYTES` (256, :62) → `Field { field, .. }`
+:227-243; `advance` CAS verdict order StaleHead → SubjectMismatch →
+ScopeMismatch → GenerationMismatch → ParentMismatch :878-921;
+`snapshot_file_name` = `HEAD_FILE_NAME` + `.` + 64 hex :58-73;
+`verify` payload-digest then signature (`BadSignature`) :728-749.
+
+### audit_025551_instance_persistence_pass5_proptest
+6 errors: E0061 `put_autosave` takes 8 args, 7 supplied (:56/:61/:64/:98),
+plus `invalid format string` at :157/:184 (struct patterns
+`PinnedPermanent { .. }` / `Ephemeral { .. }` inside `prop_assert!`).
+Fix: pass `expected_seq: None` at all four call sites (auto-seq:
+`None => latest_seq + 1`, preserving the authored monotonic-write oracle)
+and bind `promoted_pinned` / `demoted_ephemeral` bools first. Production:
+`put_autosave(..., expected_seq: Option<u64>)`
+`pkgs/id/crates/id-store/src/instance_persistence/store.rs:536-546`,
+stale-epoch fencing :558-565, `None` seq assignment :575-587,
+`transition_policy` :457-507, `policy_history` :521-527,
+`export_snapshot`/`import_snapshot` :1023-1087.
+
+### audit_025551_name_candidates_pass5_proptest
+1 error: E0382 borrow of moved `comps` at :54 —
+`prop_assert_eq!(exact.comparison_key(), comps)` moved `comps`, then
+`comps.iter()` built the upper-cased variant. Fix: compare against
+`comps.clone()` (load-bearing; `comps` is used immediately after), same
+exact-key oracle. Production: `NamePath::new` non-empty/no-control
+validation + spelling preservation
+`pkgs/id/crates/id-store/src/name_candidates.rs:54-75`, `components()`
+:78-80, `comparison_key()` Exact = clone / NfkcCaseFold = folded :90-98,
+`NameCandidate::sign` label bounds (`MAX_LABEL_BYTES` :22, checked :158-171),
+`query` authorized-signer filter + candidate-id ordering :275-300.
+
+### audit_025551_numeric_registry_pass5_proptest
+2 errors: E0599 no `BigInt::from_u128` at :82/:83. Fix: build the authored
+`1..=u128::MAX` magnitude via
+`BigInt::from_be_magnitude(false, &nonzero_mag.to_be_bytes())` (leading
+zero bytes ignored), cloned for the integer and borrowed for the decimal —
+full authored range preserved, no narrowing. Production: `BigInt`
+constructors `from_i128`/`from_i64`/`from_u64`/`from_be_magnitude`
+`pkgs/id/crates/id-core/src/numeric_value.rs:122-152` (no `from_u128`
+exists); `admit` kind-check before budget
+`pkgs/id/crates/id-store/src/numeric_registry.rs:159-167`, `ALL_KINDS`
+mask :24-26, `ordered()` policy :46-54; zero-byte budget rejects any
+non-zero magnitude via `check_budget`
+`pkgs/id/crates/id-core/src/numeric_order.rs:100-118`.
+
+Residual risk: no stem has executed yet (compile-blocked at verify-1) and
+own-path clippy is unobserved until a verify run clears the baseline;
+runtime/clippy proof is the parent's verify dispatch. Oracles were
+re-checked against the production citations above while fixing.
+
+## Round 39 fix round 2 — set fix12b39-id-store-1 (PR #36439)
+
+Verify-2 run 53120381645: 5/6 stems green; red stem
+`audit_025551_instance_persistence_pass5_proptest` `TEST_RC=101`, single
+compile error E0382 borrow of moved `inst_id` (test :53 → :56). Clippy
+stopped on the id-grants baseline (#35382, untouched) before reaching this
+file, so own-path clippy was audited by hand. Test-side fix only; no
+production change, no assertion weakened, no local cargo run.
+
+Root cause: `prop_assert_eq!(created.instance_id, inst_id)` moved the
+non-`Copy` `String` `inst_id`, which the following stale-epoch
+`put_autosave(&inst_id, ...)` then borrowed. Fix: compare by reference,
+`prop_assert_eq!(&created.instance_id, &inst_id)` — same exact oracle, no
+clone, `inst_id` stays live for the autosave/latest assertions.
+Production: `InstanceRecord.instance_id: String`
+`pkgs/id/crates/id-store/src/instance_persistence/store.rs:50-52`;
+`create_instance` stores `instance_id.clone()` in the returned record and
+keys the row by the original (store.rs:318-368, record built :345-355), so
+the created record's id is exactly the presented id;
+`put_autosave(&self, instance_id: &str, ...)` borrows the id
+(store.rs:536-546) and fences `write_lease_epoch < inst.write_lease_epoch`
+with `StaleWriteEpoch` (store.rs:558-565), matching the stale-write oracle
+the move had masked.
+
+Latent/clippy hand audit of the whole file (pedantic+nursery warn,
+`-D warnings`, crates/id-store/Cargo.toml `[lints.clippy]`): rustc reported
+only the one error and type-checked the rest; remaining moves are last
+uses (`p2` into `Some(p2)`, `payload`, `snap`, `reason_pin`), `actor:
+[u8; 32]` is `Copy`, no struct-pattern `prop_assert!` format hazard
+remains (round-39 bool bindings), no `unwrap`/`expect`/`panic`, casts, or
+>100-col lines. Hardening while here: `ephemeral_policy` and `permanent_policy` are now
+`const fn` (pure variant construction; nursery `missing_const_for_fn`,
+the lint firing in the id-grants baseline; const-fn moving a `String`
+has in-tree precedent, e.g. `pkgs/id/crates/id-store/src/tags.rs:76`
+`pub const fn from_string(s: String)`).
+
+Residual risk: this stem has still never executed (compile-blocked at
+verify-1 and verify-2) and own-path clippy remains unobserved until a
+verify run clears the id-grants baseline; runtime/clippy proof is the
+parent's verify dispatch.
+
+## Round 39 fix round 3 — set fix12b39-id-store-1 (PR #36439)
+
+Verify-3 run 53128402377: 5/6 stems green; red stem
+`audit_025551_instance_persistence_pass5_proptest` `TEST_RC=101` on its
+first execution (compile fixed in round 2). All 3 tests failed in
+`create_instance` with `invalid field ...: invalid identifier` —
+minimal inputs `app_id = ".."`, `world_id = ".."`, `inst_id = ".."`.
+Clippy own-paths empty (id-grants baseline #35382 untouched).
+Test-side fix only; no production change, no assertion weakened,
+no local cargo run.
+
+Root cause: generator/oracle error, not production. `arb_id()` drew
+from `"[a-z0-9._-]{1,24}"`, which includes `"."` and strings containing
+`".."`, but production `validate_identifier`
+(`pkgs/id/crates/id-core/src/game_persistence.rs:159-171`) requires
+`1..=MAX_IDENTIFIER_BYTES` (128, :21), ASCII `[A-Za-z0-9._:-]`, not
+`"."`, and no `".."` substring; its own unit test pins `"."`/`".."`/
+`"a..b"` as rejects (:1362-1390). `create_instance` validates all
+three ids up front
+(`pkgs/id/crates/id-store/src/instance_persistence/store.rs:330-332`),
+so any such draw failed before the asserted behaviour ran. Fix:
+`arb_id()` now `prop_filter`s exactly `id != "." && !id.contains("..")`
+— every other string over the authored alphabet/length already
+satisfies production validation, so the valid-input domain is
+preserved in full (including `"-"`, dotted ids without `".."`,, and
+single characters, all production-valid per :159-171).
+
+Latent same-class hardening while here: `actor in any::<[u8; 32]>()`
+could draw the all-zero key, which production rejects —
+`PinnedPermanent` validation requires non-zero `pinned_by`
+(`game_persistence.rs:364-372`) and `PolicyTransitionRecord::new`
+requires non-zero `actor` (:432-434), both exercised by the snapshot
+and policy tests. New `arb_actor()` filters exactly the zero key.
+The `reason_pin`/`reason_demote` draws from `arb_id()` remain valid
+audit reasons under `validate_reason` (:174-182: non-empty after
+trim, <=256 bytes, control-free — the filtered alphabet guarantees
+all three).
+
+Residual risk: own-path clippy remains as observed in verify-3
+(empty); runtime proof beyond the generator fix is the parent's
+verify dispatch. Remaining oracles (stale-epoch fencing, snapshot
+round-trip, demotion gating/history) were re-checked against
+production in round 39 / fix round 2 and are unchanged.
+## Round 39 fix-forward lane B — set fix12b39-id-store-2 (PR #36440)
+
+Verify-1 run 53114859462: all 13 stems `TEST_RC=101` (12 compile-blocked,
+identity compiled and failed 2 of 7 at runtime), `CLIPPY_RC_id-store=101`
+stopped in dependency `id-grants` (lib) on the pre-existing baseline
+(#35382: redundant `test-support` feature name, `missing_const_for_fn`,
+`nonminimal_bool`) — clippy never reached the 12 own test files, so
+own-path clippy was audited by hand against the crate lint table
+(`pkgs/id/crates/id-store/Cargo.toml` `[lints.clippy]`: pedantic+nursery
+warn under `-D warnings`, `unwrap_used`/`expect_used`/`panic` deny,
+`unused_qualifications` warn). Test-side fixes only; no production or API
+change, no assertion weakened, no local cargo run (CI-first). The common
+compile class: `prop_assert!` stringifies its condition into a format
+string, so struct-pattern braces (and format captures / closure braces)
+inside the condition fail to parse; each such `matches!` (or expression)
+is now bound to a named bool first, then `prop_assert!(bool)`, assertions
+unchanged in strength. Compile/runtime/clippy proof is the parent's
+verify dispatch.
+
+### audit_034222_port_adapter_pass5_proptest
+(`pkgs/id/crates/id-store/tests/audit_034222_port_adapter_pass5_proptest.rs`)
+
+2 format-string errors (`PortError::Conditional { .. }`,
+`PortError::UnenforceableWritePolicy { .. }` inside `prop_assert!`);
+bound to bools first. Oracle re-checked: `required_capability` maps
+SingleRecord/SingleNamespace/WholeDatabase to
+None/`TXN_MULTI_RECORD`/`TXN_WHOLE_DATABASE`
+(`pkgs/id/crates/id-store/src/port_adapter.rs:75`); `declares_scope` /
+`check_commit` refuse an unmet conditional scope with `Conditional`
+naming the required capability (`port_adapter.rs:224`,
+`port_adapter.rs:236`); `with_enforced_write_policies` deduplicates on
+insert (`port_adapter.rs:163`) and `check_write_policy` refuses only
+local adapters that have not declared the policy
+(`port_adapter.rs:196`), so hosted turso never refuses locally;
+`resolve_outcome` is identity for definitive redb and readback-gated for
+turso (`port_adapter.rs:264`); profile declarations at
+`port_adapter.rs:295` (redb) and `port_adapter.rs:329` (turso).
+
+### audit_034222_session_replay_pass5_proptest
+(`pkgs/id/crates/id-store/tests/audit_034222_session_replay_pass5_proptest.rs`)
+
+1 format-string error (`ReplayError::Fork { segment_seq: 1, .. }`);
+bound to a bool first. Oracle: `replay_session` deduplicates an exact
+duplicate event, rejects a second distinct checkpoint for one segment
+as `Fork`, and walks segments in seq order checking header, signer,
+gap, prev-link, and start-not-before-previous-end, summing frames and
+collecting audit blobs in segment order
+(`pkgs/id/crates/id-store/src/session_replay.rs:144`); the generated
+chain starts at `started_ms`, links each segment to the previous event
+id, and never overlaps, so permutation+duplicate invariance and the
+Gap/BrokenLink/SignerChanged/OutOfOrder oracles hold as authored.
+
+### audit_034222_vfs_manifest_pass5_proptest
+(`pkgs/id/crates/id-store/tests/audit_034222_vfs_manifest_pass5_proptest.rs`)
+
+5 errors: 2 format-string (`ManifestError::Field { field: "epoch", .. }`,
+bound to bools), `ProjectionSummary` has no `row_count` (field is
+`rows: usize`, `pkgs/id/crates/id-store/src/vfs_rows.rs:692` — strategies
+changed to `usize`, field renamed), and `Manifest` has no `manifest_id`
+(the id field is `id`, `pkgs/id/crates/id-store/src/vfs_manifest.rs:625`;
+`PreviousManifest.manifest_id` takes `m0.id.clone()`, matching
+`verify_chain`'s `previous.manifest_id != before.id` check at
+`vfs_manifest.rs:789`). Oracle: `EpochKey::to_text` is 20-digit
+generation, rank, 20-digit sequence (43 chars, lexicographic = fold
+order) and `parse` rejects rank 2 and truncated text with
+`Field { field: "epoch", .. }` (`vfs_manifest.rs:87`,
+`vfs_manifest.rs:99`); `path_segment` percent-encodes `/`
+(`vfs_manifest.rs:167`) and both manifest and snapshot-object keys sit
+under `manifests_prefix` (`vfs_manifest.rs:198`,
+`vfs_manifest.rs:204`, `vfs_manifest.rs:216`); `Manifest::read` refuses
+non-canonical (trailing-space) bytes before signature/order checks
+(`vfs_manifest.rs:644`) and `verify_chain` accepts the genesis +
+previous-linked pair (`vfs_manifest.rs:759`).
+
+### audit_043602_lens_catalog_pass5_proptest
+(`pkgs/id/crates/id-store/tests/audit_043602_lens_catalog_pass5_proptest.rs`)
+
+3 errors + 1 warning: `RenameError`/`SchemaPlanError` have no `Display`
+(only `Debug`, `pkgs/id/crates/id-core/src/schema_lens.rs:18`,
+`schema_lens.rs:451`) — error messages now use `{err:?}`;
+`Result<LensGraph, CatalogError>` has no `PartialEq` — the tampered
+`load_graph` assertion compares `.err()` against
+`Some(CatalogError::BackendMismatch)` (same exact-error oracle);
+`std::future::Future` was an unnecessary qualification (warning) —
+bare `Future`. Clippy hardening: `f1`/`f3`/`payload_val` clones that
+were last uses are now moves (one `payload_val.clone()` remains, it is
+read twice). Oracle: `publish` admits on a clone before writing, so a
+refused self-loop/reverse/conflicting publish stores no blob, and an
+identical re-publish is idempotent
+(`pkgs/id/crates/id-store/src/lens_catalog.rs:136`); `encode` is
+BTreeMap-order canonical (`lens_catalog.rs:169`); `decode` refuses a
+wrong version as `Malformed("version")` and unsorted entries as
+`Malformed("not canonical")` (`lens_catalog.rs:196`); `load_graph`
+reports `Missing` for an absent blob and `BackendMismatch` when read
+bytes do not hash to the recorded blob (`lens_catalog.rs:257`).
+
+### audit_043602_note_checkpoints_pass5_proptest
+(`pkgs/id/crates/id-store/tests/audit_043602_note_checkpoints_pass5_proptest.rs`)
+
+6 format-string errors (struct patterns `ExplicitMergeRequired`,
+`NotConcurrent` ×2, `NotAuthorized` ×3 inside `prop_assert!`); bound to
+bools first. Clippy hardening: `e.to_string()` → `format!("{e}")` (×4).
+Oracle: `checkpoint_on_heads` refuses multi-head notes with
+`ExplicitMergeRequired` and unknown notes with `UnknownNote`
+(`pkgs/id/crates/id-store/src/note_checkpoints.rs:763`); `merge`
+refuses fewer than two heads with `NotConcurrent`
+(`note_checkpoints.rs:788`), as does `merge_checked` before its
+authorization check, so an unknown note merges to
+`NotConcurrent { heads: [] }` (`note_checkpoints.rs:694`);
+`checkpoint_on_heads_checked` authorizes appends at Write+
+(`note_checkpoints.rs:667`, `note_checkpoints.rs:555`) and `set_access`
+requires Admin, refusing a mere writer with `NotAuthorized`
+(`note_checkpoints.rs:589`); a create with no policy records none and
+reads Public (`note_checkpoints.rs:412`, `note_checkpoints.rs:484`),
+while `create_with_access` records the scoped policy as an event that
+survives `from_events` rebuild (`note_checkpoints.rs:444`,
+`note_checkpoints.rs:224`, `note_checkpoints.rs:511`); group-grant
+roles resolve through `effective_role` (`note_checkpoints.rs:535`).
+
+### audit_043602_tags_pass5_proptest
+(`pkgs/id/crates/id-store/tests/audit_043602_tags_pass5_proptest.rs`)
+
+6 errors: unknown escape `\-` in the text strategy (hyphen moved to the
+end of the character class, same generated alphabet), 3 format-string
+struct patterns (`EmptyQuotedComponent` ×2, `UnterminatedQuote`; bound
+to bools), and 2 format-capture/closure-brace hazards inside
+`prop_assert!` (`is_internal_tag(&format!(".{key}"))` and the archive-tag
+`any` closure) — the dotted key, archive key, and expected link are now
+bound first (also dropping a per-call `hash_hex.clone()`). Oracle:
+`TagValue::display_truncated` cuts at a char boundary and appends `...`
+only when over `max` (`pkgs/id/crates/id-store/src/tags.rs:111`), and
+binary values display as `<binary N bytes>` (`tags.rs:142`);
+`parse_search_query` splits on any whitespace (NBSP included) and
+parses `key:val`, `key:`, `:val`, bare, and quoted-literal terms,
+refusing empty quoted components/literals and unterminated quotes
+(`tags.rs:1596`, error shapes `tags.rs:1542`); `is_internal_tag` is a
+leading-dot check (`tags.rs:1920`); `set_created` is set-once,
+`set_modified` replaces, `add_archive_tag` writes
+`archive.{reason}` with a hash link, and `transfer_tags` renames the
+subject in place (`tags.rs:1960`, `tags.rs:1972`, `tags.rs:1990`,
+`tags.rs:1981`).
+
+### audit_054011_setup_journal_pass5_proptest
+(`pkgs/id/crates/id-store/tests/audit_054011_setup_journal_pass5_proptest.rs`)
+
+1 error: `GenesisArtefacts` is private to `setup_ceremony`'s imports —
+it is defined in `id_core::setup_statement`
+(`pkgs/id/crates/id-core/src/setup_statement.rs:463`); the import now
+takes it from there (`GenesisPublisher` stays in `setup_ceremony`).
+Hardening: disk/record byte comparison and both directory counts no
+longer collapse errors to `None`/`0` via `.ok()`/`unwrap_or(0)` — a
+failed read after a successful publish now fails the case. Oracle:
+`DirGenesisPublisher::publish` verifies, writes
+`<hex identity>.genesis` by hard link, is idempotent for the identical
+record, and refuses a different genesis for the same identity without
+clobbering (`pkgs/id/crates/id-store/src/setup_journal.rs:159`);
+`published` re-verifies what it reads and reports absence as
+`Ok(None)` (`setup_journal.rs:152`); `record_path`/`dir` at
+`setup_journal.rs:58`/`setup_journal.rs:53`, extension constant
+`setup_journal.rs:38`. The generated artefacts mirror the production
+unit-test construction (`GenesisArtefacts::sign`, CustodyVariant::B,
+day-granular `AdvisoryDay`, `setup_statement.rs:474`).
+
+### audit_054011_turso_pass5_proptest
+(`pkgs/id/crates/id-store/tests/audit_054011_turso_pass5_proptest.rs`)
+
+4 format-string errors (`TursoError::WrongKind { .. }` ×4); bound to
+bools first. Hardening: the generated token is prefixed `tok-` so it
+can never occur as a substring of either debug URL (neither contains a
+hyphen), closing a coincidental-substring false failure in the
+redaction oracle. Oracle: `HttpTransport::new`/`with_limits` accept
+`https`/`libsql` and loopback `http`, refuse plaintext-remote and other
+schemes with `Transport`, and `Debug` redacts the token
+(`pkgs/id/crates/id-store/src/turso.rs:503`, `turso.rs:482`);
+`Connection` begin/commit/rollback enforce transaction state with
+`Transaction` errors and refuse use after `close` with `Closed`
+(`turso.rs:784`, `turso.rs:800`, `turso.rs:814`, `turso.rs:830`);
+`TenantStore::open` checks the `tenant_meta` format row
+(`turso.rs:861`, format constant `turso.rs:59`); table-kind checks
+refuse unknown tables and single/multi mismatches before any statement
+(`turso.rs:948`, `turso.rs:1013`, catalog `turso.rs:112` — `events`
+Single, `groups` Multi).
+
+### audit_063348_media_pass5_proptest
+(`pkgs/id/crates/id-store/tests/audit_063348_media_pass5_proptest.rs`)
+
+2 format-string errors (`MediaError::Size { .. }`,
+`MediaError::Oversize { .. }`); bound to bools first. Hardening:
+`prop_assert!(false, ..)` guards became explicit
+`Err(TestCaseError::fail(..))` returns, and the size oracle's
+`unwrap_or(0)` became `unwrap_or(u64::MAX)` so a conversion failure
+cannot masquerade as size 0. Oracle: `MediaRef::check` refuses oversize
+first, then sort-prefix/dimension/duration inconsistencies as
+`BadArgs` (`pkgs/id/crates/id-store/src/media.rs:206`);
+`verify_content` checks length (`Size`) before hash (`Hash`)
+(`media.rs:263`); `MediaStream::with_ceiling` only tightens below
+`MAX_MEDIA_BYTES` (`media.rs:417`), `push_frame` refuses over-frame
+(`FrameTooLarge`), then ceiling, then zero credit (`Backpressure`)
+(`media.rs:463`), and a second end is `AlreadyEnded` for both
+`finish_artifact` and `finish_discarded` (`media.rs:520`,
+`media.rs:544`); `gc_eligible` is `now >= zero_since + GC_GRACE_MS`
+(`media.rs:324`); kind predicates are exact matches (`media.rs:153`,
+`media.rs:160`).
+
+### audit_063348_name_lens_pass5_proptest
+(`pkgs/id/crates/id-store/tests/audit_063348_name_lens_pass5_proptest.rs`)
+
+2 errors: `PresenceEvidence::StoredUnverified` was missing its
+`observed_at` and `location` fields (now supplied; subject digest is
+the candidate's own digest) and `NameLensError::UnknownGroup` is a unit
+variant, not a tuple variant
+(`pkgs/id/crates/id-store/src/name_lens.rs:151`,
+`name_lens.rs:427`). Hardening: `prop_assert!(false, ..)` guards became
+explicit failures. Oracle: `project` verifies every candidate, scores
+LocalOverrides by local-signer membership, TotalPopularity and
+InteractionCohort by saturating interaction sums (cohort-filtered for
+the latter), StandingCohort by accepted-issuer membership, and
+AuthorityGroup by declared curation rank for curated candidates only,
+refusing an unregistered group with `UnknownGroup`; entries sort score
+desc, signer asc, digest asc (`name_lens.rs:495`);
+`StoredUnverified` never `proves_present` (`name_lens.rs:191`);
+`GroupCuration::sign`/`verify`/`canonical_bytes` at `name_lens.rs:298`,
+`name_lens.rs:329`, `name_lens.rs:375`.
+
+### audit_063348_shared_blob_reachability_pass5_proptest
+(`pkgs/id/crates/id-store/tests/audit_063348_shared_blob_reachability_pass5_proptest.rs`)
+
+3 format-string errors (`GraceTooShort { .. }`, `SweepPlan::Ready { .. }`,
+`StaleReport { .. }`); bound to bools first; the `prop_assert!(false)`
+guard became an explicit failure. Oracle: `ReachabilityLedger::new`
+refuses grace below `MIN_GRACE_SECS` (`pkgs/id/crates/id-store/src/shared_blob_reachability.rs:124`,
+constant `shared_blob_reachability.rs:36`); `report` refuses unknown
+namespaces and heads older than held, allows same-head replacement
+(`shared_blob_reachability.rs:154`); `holders`/`is_reachable` read the
+last reports (`shared_blob_reachability.rs:184`,
+`shared_blob_reachability.rs:194`); `sweep` is `Incomplete` (missing
+namespaces in sorted order) until every namespace reports, then starts
+the grace clock on first unreachable sighting, clears it on
+resurrection, and collects only at `now - since >= grace`
+(`shared_blob_reachability.rs:203`); `tier2_key` is lowercase hex and
+`verify_read` is BLAKE3 equality (`shared_blob_reachability.rs:242`,
+`shared_blob_reachability.rs:248`).
+
+### audit_grant_store_20270101_023238_proptest
+(`pkgs/id/crates/id-store/tests/audit_grant_store_20270101_023238_proptest.rs`)
+
+1 compile error: `Decision::Allow` is a tuple variant carrying the
+allowing `GrantId` (`pkgs/id/crates/id-grants/src/lib.rs:408`). The
+expected decision now names the exact grant: `authorize` returns the
+lowest-id covering grant (`id-grants/src/lib.rs:597`), and `"child"`
+sorts before `"once"`, so a live child wins, then an unconsumed
+snapshot grant, else `Deny` — stronger than the authored
+allow/deny oracle. Runtime trap found by audit and fixed test-side:
+the round-trip generated `snapshot_once && may_delegate`, which
+`Grant::validate` refuses (a snapshot-once grant may not delegate,
+`id-grants/src/lib.rs:300`), so `insert_root` would have failed those
+cases; the case now assumes `!snapshot_once || !may_delegate`. Oracle:
+`GrantStore::save`/`update` refuse a foreign root with `ForeignRoot`
+and leave the stored row unchanged, a refused `update` rolls back
+(`pkgs/id/crates/id-store/src/grant_store.rs:166`,
+`grant_store.rs:181`); `owners` returns identity keys in table (sorted)
+order (`grant_store.rs:208`); delegation attenuation, revocation,
+snapshot consumption, and `is_live` at `id-grants/src/lib.rs:344`,
+`id-grants/src/lib.rs:478`, `id-grants/src/lib.rs:490`,
+`id-grants/src/lib.rs:580`, all surviving reopen through the snapshot
+round-trip.
+
+### audit_identity_20270101_015644_proptest
+(`pkgs/id/crates/id-store/tests/audit_identity_20270101_015644_proptest.rs`)
+
+Compiled; 2 runtime failures, both `chain::sign failed: sequence N
+needs a backlink` — the helper signed every sequence with
+`backlink: None`, but `sign` requires a backlink for `seq > 0` and
+refuses one at `seq == 0` (`pkgs/id/crates/id-store/src/chain.rs:586`).
+The helper now supplies a fixed dummy backlink hash exactly when
+`seq > 0` (signing checks presence only; the header carries it).
+Oracle otherwise as authored and partly proven by the 5 passing tests:
+`is_identity_kind` is exact equality with `IDENTITY_KIND`
+(`pkgs/id/crates/id-store/src/identity.rs:31`,
+`identity.rs:35`); `IdentityEvent::from_event` extracts iff the kind
+matches (`identity.rs:53`); `resolve_subject` prefers the author's
+lowest-seq identity event, else their lowest-seq event, ignoring
+foreign authors — order-invariant for distinct seqs
+(`identity.rs:91`); `pseudonym`/`display_identity`/`age_lower_bound_ms`
+at `identity.rs:126`, `identity.rs:138`, `identity.rs:150`.
+
+Residual risk: 12 of 13 suites have not executed yet (compile blocked
+verify-1; identity's 2 failures are addressed above) and own-path
+clippy remains unobserved until a verify run gets past the id-grants
+baseline; the hand audit covered the known patterns (format captures,
+move-then-borrow, redundant clones — all remaining clones feed later
+assertions — constant assertions, `to_string`, unnecessary
+qualifications; no `unwrap`/`expect`/`panic`). Compile/runtime/clippy
+proof is the parent's verify dispatch.
+
+## Round 39 fix round 2 — set fix12b39-id-store-2 (PR #36440)
+
+Verify-2 run 53122345560: 11/13 stems green; red stems
+`audit_054011_setup_journal_pass5_proptest` and
+`audit_054011_turso_pass5_proptest`, both `TEST_RC=101`.
+`CLIPPY_RC_id-store=101` again stopped in dependency `id-grants` (lib)
+on the pre-existing baseline (#35382), untouched here; clippy never
+reached the own test files, and the setup_journal compile error below
+is also the own-path clippy blocker for that file. Test-side fixes
+only; no production change, no assertion weakened, no local cargo run
+(CI-first).
+
+### audit_054011_setup_journal_pass5_proptest
+(`pkgs/id/crates/id-store/tests/audit_054011_setup_journal_pass5_proptest.rs`)
+
+1 compile error E0716 at line 126: `.ok().flatten().as_ref()` borrowed
+from a temporary `Option<GenesisArtefacts>` freed at statement end.
+The read-back is now bound to a named `stored` first, then compared by
+reference — same oracle. Hardening in the same pass: all three
+read-back sites (roundtrip, conflict, distinct-identities) no longer
+collapse a `published` error to `None` via `.ok().flatten()`; a failed
+read after a successful publish now fails the case with the error, and
+the roundtrip comparison drops the `artefacts.clone()`. Oracle:
+`published` returns `Result<Option<GenesisArtefacts>, PublishError>`,
+re-verifying what it reads and reporting absence as `Ok(None)`
+(`pkgs/id/crates/id-store/src/setup_journal.rs:152`, trait at
+`pkgs/id/crates/id-core/src/setup_ceremony.rs:58`); `publish` is
+idempotent for the identical record and refuses a different genesis
+for the same identity without clobbering (`setup_journal.rs:159`).
+
+### audit_054011_turso_pass5_proptest
+(`pkgs/id/crates/id-store/tests/audit_054011_turso_pass5_proptest.rs`)
+
+1 runtime failure (4 passed, 1 failed):
+`tenant_store_enforces_table_names_and_kinds` failed on its first case
+at `TenantStore::open should succeed with valid format row`. Root
+cause is in the test mock, not production: the mock encoded the
+`tenant_meta` format row as `{"type": "blob", "base64": ...}`, but the
+pipeline codec reads blob payloads from the `"value"` key —
+`SqlValue::from_json`'s blob arm takes `value.get("value")` and
+refuses with `Protocol("blob has no value: ...")` otherwise
+(`pkgs/id/crates/id-store/src/turso.rs:318`), mirroring
+`SqlValue::to_json`'s blob encoding `{"type": "blob", "value": ...}`
+(`turso.rs:286`) and production's own test fixtures
+(`turso.rs:1447`). The mock now emits `"value"`. Oracle unchanged:
+`TenantStore::open` runs the schema DDL, then checks the `tenant_meta`
+format row, accepting exactly `TENANT_STORE_FORMAT` bytes
+(`turso.rs:861`, `turso.rs:869`, format constant `turso.rs:59`,
+`meta_get` at `turso.rs:1127`); unknown-table and wrong-kind refusals
+happen in `checked_table` before any statement (`turso.rs:929`).
+Hardening: the open assertion now prints the actual error
+(`{opened:?}`) so a future open failure is diagnosable from the log.
+
+Residual risk: setup_journal has still not executed (compile blocked
+verify-2; the E0716 fix is mechanical) and own-path clippy remains
+unobserved until a verify run gets past the id-grants baseline;
+compile/runtime/clippy proof is the parent's verify dispatch.
+
 ## Round 39 fix-forward lane B — set fix12b39-id-sync-3 (PR #36438)
 
 Verify-1 run 53114760646: all 6 stems `TEST_RC=101` (compile errors);
