@@ -22,7 +22,7 @@ use id_caps::world_caps::{
 };
 
 #[test]
-fn production_catalog_90_partition_and_platform_module_slice_28_to_40() {
+fn production_catalog_97_partition_and_platform_module_slice_28_to_40() {
     assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
     assert_eq!(CATALOG.len(), 97);
 

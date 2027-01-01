@@ -13,7 +13,7 @@ use id_caps::world_caps::{
 };
 
 #[test]
-fn production_catalog_has_90_entries_77_runtime_and_13_platform_modules() {
+fn production_catalog_has_97_entries_84_runtime_and_13_platform_modules() {
     assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
     assert_eq!(CATALOG.len(), 97);
 

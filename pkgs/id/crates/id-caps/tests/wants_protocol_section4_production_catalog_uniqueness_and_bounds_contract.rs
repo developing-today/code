@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use id_caps::world_caps::{CATALOG_ENTRIES, MAX_NAME_BYTES, PRODUCTION_CATALOG_ENTRIES};
 
 #[test]
-fn production_catalog_entries_have_90_unique_bounded_names() {
+fn production_catalog_entries_have_97_unique_bounded_names() {
     assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
 
     let mut seen = BTreeSet::new();
