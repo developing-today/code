@@ -257,21 +257,21 @@ proptest! {
                 request: payload.clone(),
             },
             now,
-        ).is_err());
+        ).is_err(), "assertion failed");
         prop_assert!(auth.dispatch(
             LoginRequest::OpaqueLoginStart {
                 account: account.clone(),
                 request: payload.clone(),
             },
             now,
-        ).is_err());
+        ).is_err(), "assertion failed");
         prop_assert!(auth.dispatch(
             LoginRequest::OpaqueLoginFinish {
                 handle: token.clone(),
                 finalization: payload,
             },
             now,
-        ).is_err());
+        ).is_err(), "assertion failed");
         prop_assert!(auth.dispatch(LoginRequest::OidcLoginStart, now).is_err());
         prop_assert!(auth.dispatch(
             LoginRequest::OidcLoginFinish {
@@ -279,7 +279,7 @@ proptest! {
                 code: String::from("code"),
             },
             now,
-        ).is_err());
+        ).is_err(), "assertion failed");
 
         let key = SigningKey::from_bytes(&key_bytes);
         let Ok(signed) = SignedBinding::enrol(
@@ -294,7 +294,7 @@ proptest! {
                 signed,
             },
             now,
-        ).is_err());
+        ).is_err(), "assertion failed");
 
         let Ok(read_after) = auth.dispatch(LoginRequest::Read { account }, now) else {
             return Err(TestCaseError::fail("read must succeed"));
@@ -329,7 +329,7 @@ proptest! {
         let Ok(resp) = auth.dispatch(
             LoginRequest::IssueChallenge {
                 account: account.clone(),
-                purpose,
+                purpose: purpose.clone(),
             },
             now,
         ) else {

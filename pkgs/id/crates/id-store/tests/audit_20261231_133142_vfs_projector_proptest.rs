@@ -138,13 +138,13 @@ proptest! {
         steps in proptest::collection::vec(step_strategy(), 1..12)
     ) {
         let records = build_records(&steps);
-        let dispatch = ProfileDispatch::new();
+        let dispatch = ProfileDispatch::default();
         let mut state = ScopeState::new(NAMESPACE, TENANT).map_err(err_case)?;
         let mut materialized = MaterializedRows::new();
 
         for rec in &records {
             let (fold_res, diffs) = state.fold_with_diff(rec, &dispatch).map_err(err_case)?;
-            prop_assert!(matches!(fold_res, Fold::Applied { .. }));
+            prop_assert!(matches!(fold_res, Fold::Applied { .. }), "assertion failed");
             prop_assert!(materialized.apply(&diffs));
             prop_assert_eq!(materialized.rows(), state.rows());
             prop_assert_eq!(materialized.len(), state.rows().len());
@@ -166,7 +166,7 @@ proptest! {
         steps in proptest::collection::vec(step_strategy(), 2..8)
     ) {
         let records = build_records(&steps);
-        let dispatch = ProfileDispatch::new();
+        let dispatch = ProfileDispatch::default();
         let mut state = ScopeState::new(NAMESPACE, TENANT).map_err(err_case)?;
 
         for rec in &records {
@@ -190,7 +190,7 @@ proptest! {
             && state.folded().get(&stale_rec.order()) != stale_rec.id().ok().as_ref()
         {
             let err = state.fold(&stale_rec, &dispatch);
-            prop_assert!(matches!(err, Err(ProjectError::BehindCursor { .. })));
+            prop_assert!(matches!(err, Err(ProjectError::BehindCursor { .. })), "assertion failed");
         }
 
         // Acknowledging a prefix of outbox signals drains exactly those signals.
@@ -209,7 +209,7 @@ proptest! {
         chunk_size in 1usize..=4usize,
     ) {
         let records = build_records(&steps);
-        let dispatch = ProfileDispatch::new();
+        let dispatch = ProfileDispatch::default();
         let mut store = MemoryStore::new();
         let outcome = run(
             &mut store,
@@ -223,42 +223,27 @@ proptest! {
         prop_assert_eq!(outcome.folded, records.len());
         prop_assert_eq!(outcome.rejected, None);
 
-        let layout = Layout::new(NAMESPACE, TENANT).map_err(err_case)?;
+        let layout = Layout::new(NAMESPACE, TENANT);
         let mut bucket: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         for rec in &records {
             publish(&mut bucket, &layout, rec).map_err(err_case)?;
         }
 
         let signing = key();
-        let sealed = seal_scope(
-            &mut store,
-            &mut bucket,
-            NAMESPACE,
-            TENANT,
-            SIGNER,
-            &signing,
-        )
+        let sealed = seal_scope(&mut store, &mut bucket, SIGNER, &signing)
         .map_err(err_case)?
         .ok_or_else(|| err_case("expected sealed manifest"))?;
 
         // Re-sealing with no new unsealed records returns Ok(None).
-        let reseal = seal_scope(
-            &mut store,
-            &mut bucket,
-            NAMESPACE,
-            TENANT,
-            SIGNER,
-            &signing,
-        )
+        let reseal = seal_scope(&mut store, &mut bucket, SIGNER, &signing)
         .map_err(err_case)?;
         prop_assert_eq!(reseal, None);
 
         let loaded_state = store
-            .load(NAMESPACE, TENANT)
-            .map_err(err_case)?
+            .load()
             .ok_or_else(|| err_case("missing scope state"))?;
-        let manifest = Manifest::from_bytes(&sealed.bytes).map_err(err_case)?;
-        let folded_map = folded_records(&bucket, &[manifest]).map_err(err_case)?;
+        let manifest = Manifest::read(&sealed.bytes).map_err(err_case)?;
+        let folded_map = folded_records(&bucket, &[manifest], &dispatch);
         let findings = audit(&loaded_state.rows(), &folded_map);
         prop_assert!(findings.is_empty());
     }

@@ -166,10 +166,10 @@ proptest! {
         let mut store = TursoStore::open(transport, &ns, &tenant).unwrap();
 
         let state = ScopeState::from_parts(
-            LocationIndex::new(ns.clone(), tenant.clone()),
+            LocationIndex::new(ns.clone(), tenant.clone()).unwrap(),
             PresentationTable::new(),
             BTreeMap::new(),
-            BTreeMap::new(),
+            Vec::new(),
             Vec::new(),
             None,
         );

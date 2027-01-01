@@ -64,7 +64,8 @@ proptest! {
         prop_assert_eq!(media.size, payload.len() as u64);
         prop_assert!(media.check().is_ok());
         prop_assert!(media.verify_content(&payload).is_ok());
-        prop_assert_eq!(media.blob_hash().as_bytes(), media.content.as_bytes());
+        let blob_hash = media.blob_hash();
+        prop_assert_eq!(blob_hash.as_bytes(), media.content.as_bytes());
 
         // Serde JSON round-trip preserves equality.
         let encoded = serde_json::to_string(&media).unwrap();
@@ -105,7 +106,7 @@ proptest! {
             duration_ms: None,
             created_at: 0,
         };
-        prop_assert!(matches!(oversize.check(), Err(MediaError::Oversize { .. })));
+        prop_assert!(matches!(oversize.check(), Err(MediaError::Oversize { .. })), "assertion failed");
 
         // Zero width or height is rejected.
         let zero_dim = MediaRef::for_bytes(MediaSort::Image, "image/png", b"x", Some(0), Some(h), None, 0);
@@ -189,7 +190,7 @@ proptest! {
         prop_assert!(matches!(
             stream.push_frame(&huge),
             Err(StreamError::FrameTooLarge { .. })
-        ));
+        ), "assertion failed");
         prop_assert_eq!(stream.credit(), before_credit);
         prop_assert_eq!(stream.buffered_bytes().len(), before_len);
 

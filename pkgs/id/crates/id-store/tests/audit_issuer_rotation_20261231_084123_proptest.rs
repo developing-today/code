@@ -275,7 +275,7 @@ proptest! {
         prop_assert!(is_rotation_kind(&ev.header.extensions.kind));
         prop_assert_eq!(ev.header.extensions.rotation.as_ref(), Some(&rot));
 
-        let ev_hash = ev.hash();
+        let ev_hash = ev.id;
         prop_assert!(references_rotation(&[ev_hash], &ev_hash));
         prop_assert!(!references_rotation(&[], &ev_hash));
     }
@@ -321,7 +321,7 @@ proptest! {
         let chain_rev = fold_rotation_chain(&issuer, &currency, None, &rev_dup);
 
         prop_assert_eq!(&chain_fwd, &chain_rev);
-        prop_assert_eq!(chain_fwd.status, ChainStatus::Settled);
+        prop_assert_eq!(chain_fwd.status.clone(), ChainStatus::Settled);
         prop_assert_eq!(chain_fwd.active_generation(), 3);
         prop_assert_eq!(chain_fwd.active_key(), &issuer_id(&k3));
         prop_assert!(chain_fwd.is_active_key(&issuer_id(&k3)));
@@ -412,7 +412,7 @@ proptest! {
             ],
         );
         prop_assert_eq!(&resolved_fwd, &resolved_rev);
-        prop_assert_eq!(resolved_fwd.status, ChainStatus::Settled);
+        prop_assert_eq!(resolved_fwd.status.clone(), ChainStatus::Settled);
         prop_assert_eq!(resolved_fwd.active_generation(), 1);
         prop_assert_eq!(resolved_fwd.active_key(), &issuer_id(&rec_succ));
         prop_assert_eq!(

@@ -40,6 +40,7 @@ proptest! {
         bad_len in (0_usize..80_usize).prop_filter("must not be 41", |len| *len != 41),
     ) {
         prop_assert_eq!(FILE_NAME, "events.redb");
+        let next_seq = u32::try_from(next_seq).unwrap_or(u32::MAX);
 
         let head = if next_seq == 0 {
             None
@@ -160,19 +161,19 @@ proptest! {
 
     #[test]
     fn be_u64_seq_num_and_hash_of_invariants(
-        num in any::<u64>(),
+        num in any::<u32>(),
         digest in any::<[u8; 32]>(),
         bad_u64_len in (0_usize..24_usize).prop_filter("not 8", |len| *len != 8),
         bad_hash_len in (0_usize..48_usize).prop_filter("not 32", |len| *len != 32),
     ) {
-        let bytes = num.to_be_bytes();
-        prop_assert_eq!(be_u64(&bytes).map_err(err_case)?, num);
+        let bytes = u64::from(num).to_be_bytes();
+        prop_assert_eq!(be_u64(&bytes).map_err(err_case)?, u64::from(num));
         prop_assert!(matches!(
             be_u64(&vec![0_u8; bad_u64_len]),
             Err(StoreError::Corrupt(_))
         ));
 
-        prop_assert_eq!(seq_num(num).map_err(err_case)?, num);
+        prop_assert_eq!(seq_num(u64::from(num)).map_err(err_case)?, num);
 
         let parsed = hash_of(&digest).map_err(err_case)?;
         prop_assert_eq!(parsed.as_bytes(), &digest);
@@ -189,7 +190,7 @@ proptest! {
         msg in "[a-z0-9 ]{0,32}",
         id_bytes in any::<[u8; 32]>(),
         author_bytes in any::<[u8; 32]>(),
-        seq in any::<u64>(),
+        seq in any::<u32>(),
     ) {
         let id = Hash::from_bytes(id_bytes);
         prop_assert_eq!(Refusal::Malformed(msg.clone()).reason(), None);

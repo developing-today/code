@@ -41,7 +41,7 @@ proptest! {
         let op_255 = OperationId::new(exact_255.clone()).unwrap();
         let hook_255 = HookId::new(exact_255.clone()).unwrap();
         prop_assert_eq!(op_255.as_str(), exact_255.as_str());
-        prop_assert_eq!(op_255.to_string(), exact_255);
+        prop_assert_eq!(op_255.to_string(), exact_255.clone());
         prop_assert_eq!(hook_255.as_str(), exact_255.as_str());
         prop_assert_eq!(hook_255.to_string(), exact_255);
 
@@ -234,6 +234,6 @@ proptest! {
         prop_assert!(matches!(
             src2.current_epoch(),
             Err(PolicyEpochError::Corrupt { .. })
-        ));
+        ), "assertion failed");
     }
 }

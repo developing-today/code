@@ -9,6 +9,7 @@
 
 use std::collections::BTreeSet;
 
+use id_core::hash_profile::HashProfile;
 use id_core::id_shape::ContentId;
 use id_store::location_index::{AccessClass, LocationState};
 use id_store::sidecar_snapshot::SnapshotId;
@@ -248,11 +249,11 @@ proptest! {
             r.display_path
                 .as_deref()
                 .is_some_and(|p| p.starts_with(prefix))
-        }));
+        }), "assertion failed");
         prop_assert!(by_p_all.windows(2).all(|w| {
             (&w[0].display_path, &w[0].content_id, &w[0].locator)
                 <= (&w[1].display_path, &w[1].content_id, &w[1].locator)
-        }));
+        }), "assertion failed");
     }
 
     #[test]
@@ -281,7 +282,9 @@ proptest! {
         for (cid, loc, snap_byte) in &items {
             unique_keys.insert((cid.clone(), loc.clone()));
             let pres = Presentation {
-                snapshot_id: SnapshotId::from_content_id(ContentId::of_bytes(&[*snap_byte])),
+                snapshot_id: SnapshotId::from_content_id(
+                    ContentId::new(HashProfile::RawBlake3_256, [*snap_byte; 32]),
+                ),
                 display_path: Some(format!("/{cid}")),
                 filename: Some(cid.clone()),
                 host: "h0".to_owned(),

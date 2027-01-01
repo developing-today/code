@@ -86,7 +86,7 @@ proptest! {
         let Err(empty_err) = dedup_key(&empty_jur, &content, &table) else {
             return Err(TestCaseError::fail("expected EmptyJurisdiction error"));
         };
-        prop_assert_eq!(empty_err, DedupError::EmptyJurisdiction);
+        prop_assert_eq!(empty_err.clone(), DedupError::EmptyJurisdiction);
         prop_assert_eq!(empty_err.class(), "empty_jurisdiction");
 
         let tc = parse_tenant('c')?;
@@ -97,7 +97,7 @@ proptest! {
         let Err(missing_err) = dedup_key(&missing_scope, &content, &table) else {
             return Err(TestCaseError::fail("expected MissingScopeSecret error"));
         };
-        prop_assert_eq!(missing_err, DedupError::MissingScopeSecret);
+        prop_assert_eq!(missing_err.clone(), DedupError::MissingScopeSecret);
         prop_assert_eq!(missing_err.class(), "missing_scope_secret");
     }
 

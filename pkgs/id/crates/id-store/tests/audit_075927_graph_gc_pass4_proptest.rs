@@ -117,6 +117,6 @@ proptest! {
             idx.execute(&plan),
             Err(GcError::StaleFence { presented, current })
                 if presented == plan.fence && current == idx.fence()
-        ));
+        ), "assertion failed");
     }
 }

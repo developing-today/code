@@ -118,15 +118,15 @@ proptest! {
         prop_assert_eq!(snapshot_id(&v1).map_err(err_case)?, snapshot_id(&v2).map_err(err_case)?);
 
         // Non-doc root rejected.
-        prop_assert!(snapshot_bytes(&json!({"type": "paragraph"})).is_err());
+        prop_assert!(snapshot_bytes(&json!({"type": "paragraph"})).is_err(), "assertion failed");
         // Invalid field name rejected (leading digit / hyphen).
-        prop_assert!(snapshot_bytes(&json!({"type": "doc", "bad-key": 1})).is_err());
-        prop_assert!(snapshot_bytes(&json!({"type": "doc", "1bad": 1})).is_err());
+        prop_assert!(snapshot_bytes(&json!({"type": "doc", "bad-key": 1})).is_err(), "assertion failed");
+        prop_assert!(snapshot_bytes(&json!({"type": "doc", "1bad": 1})).is_err(), "assertion failed");
         // Coordinates beyond MAX_INDEX ((1 << 53) - 1) and floats rejected.
         let max_index: i64 = (1i64 << 53) - 1;
         let too_large = max_index.saturating_add(overflow_delta);
-        prop_assert!(snapshot_bytes(&json!({"type": "doc", "pos": too_large})).is_err());
-        prop_assert!(snapshot_bytes(&json!({"type": "doc", "pos": 1.5})).is_err());
+        prop_assert!(snapshot_bytes(&json!({"type": "doc", "pos": too_large})).is_err(), "assertion failed");
+        prop_assert!(snapshot_bytes(&json!({"type": "doc", "pos": 1.5})).is_err(), "assertion failed");
     }
 
     #[test]

@@ -126,7 +126,12 @@ proptest! {
         let index = LocationIndex::from_entries(
             "ns-target",
             "tenant-target",
-            ScopeCursor::default(),
+            ScopeCursor {
+                head_generation: None,
+                head_snapshot_id: None,
+                last_tombstone_basis: None,
+                last_tombstone_sequence: None,
+            },
             None,
             vec![entry.clone()],
         )
@@ -175,7 +180,12 @@ proptest! {
         let full_index = LocationIndex::from_entries(
             "ns-ni",
             "tenant-ni",
-            ScopeCursor::default(),
+            ScopeCursor {
+                head_generation: None,
+                head_snapshot_id: None,
+                last_tombstone_basis: None,
+                last_tombstone_sequence: None,
+            },
             None,
             all_entries.clone(),
         )
@@ -183,7 +193,12 @@ proptest! {
         let filtered_index = LocationIndex::from_entries(
             "ns-ni",
             "tenant-ni",
-            ScopeCursor::default(),
+            ScopeCursor {
+                head_generation: None,
+                head_snapshot_id: None,
+                last_tombstone_basis: None,
+                last_tombstone_sequence: None,
+            },
             None,
             authorized_only,
         )
@@ -238,7 +253,12 @@ proptest! {
         let index = LocationIndex::from_entries(
             "ns-ack",
             "tenant-ack",
-            ScopeCursor::default(),
+            ScopeCursor {
+                head_generation: None,
+                head_snapshot_id: None,
+                last_tombstone_basis: None,
+                last_tombstone_sequence: None,
+            },
             None,
             vec![entry.clone()],
         )
@@ -291,7 +311,12 @@ proptest! {
         let index = LocationIndex::from_entries(
             "ns-proj",
             "tenant-proj",
-            ScopeCursor::default(),
+            ScopeCursor {
+                head_generation: None,
+                head_snapshot_id: None,
+                last_tombstone_basis: None,
+                last_tombstone_sequence: None,
+            },
             None,
             entries,
         )

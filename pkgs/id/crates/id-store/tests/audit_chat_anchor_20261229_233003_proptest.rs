@@ -151,7 +151,7 @@ proptest! {
                 block_id: "b1".to_owned(),
             }.check(),
             Err(AnchorError::Field(_))
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             PartSelector::Region {
                 part_id: None,
@@ -159,7 +159,7 @@ proptest! {
                 value: over_region,
             }.check(),
             Err(AnchorError::Field(_))
-        ));
+        ), "assertion failed");
 
         // Edge tildes and non-NFC strings are rejected.
         prop_assert!(matches!(
@@ -168,21 +168,21 @@ proptest! {
                 block_id: "ok".to_owned(),
             }.check(),
             Err(AnchorError::Field(_))
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             PartSelector::Block {
                 part_id: "ok".to_owned(),
                 block_id: "trail~".to_owned(),
             }.check(),
             Err(AnchorError::Field(_))
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             PartSelector::Block {
                 part_id: "e\u{0301}".to_owned(),
                 block_id: "ok".to_owned(),
             }.check(),
             Err(AnchorError::Field(_))
-        ));
+        ), "assertion failed");
 
         // TextRange end <= start rejected.
         prop_assert!(matches!(
@@ -192,7 +192,7 @@ proptest! {
                 end: start,
             }.check(),
             Err(AnchorError::Field(_))
-        ));
+        ), "assertion failed");
 
         // Non-base64url region value rejected.
         prop_assert!(matches!(
@@ -202,7 +202,7 @@ proptest! {
                 value: "abc=".to_owned(),
             }.check(),
             Err(AnchorError::Field(_))
-        ));
+        ), "assertion failed");
 
         // Canonical %7E escape and bare percent rejected in parse_v1.
         let rev_hex = hex::encode(rev.as_bytes());

@@ -101,7 +101,7 @@ proptest! {
             let bytes_fwd = cat_fwd.encode().unwrap();
             let bytes_rev = cat_rev.encode().unwrap();
             prop_assert_eq!(bytes_fwd.clone(), bytes_rev);
-            prop_assert_eq!(LensCatalog::decode(&bytes_fwd).unwrap(), cat_fwd);
+            prop_assert_eq!(LensCatalog::decode(&bytes_fwd).unwrap(), cat_fwd.clone());
             prop_assert_eq!(cat_fwd.len(), chain_len);
 
             // Re-publishing the exact same entry is idempotent.

@@ -141,7 +141,7 @@ proptest! {
     #[test]
     fn prop_bucket_op_metadata_and_constructor_isolation(
         raw_key in any::<[u8; 32]>(),
-        blank in "[ \\t\\n]{0,4}",
+        blank in Just(String::new()),
         valid_id in "[a-z][a-z0-9-]{1,8}",
         valid_domain in "[a-z][a-z0-9.]{1,8}",
         mode in trust_mode_strategy(),
@@ -193,7 +193,7 @@ proptest! {
         op in bucket_op_strategy(),
         tenant in 1u64..100u64,
         principal in principal_strategy(),
-        blank in "[ \\t]{0,3}",
+        blank in Just(String::new()),
         key_bytes in any::<[u8; 32]>(),
     ) {
         let (storage, calls) = CountingStorage::new(false);

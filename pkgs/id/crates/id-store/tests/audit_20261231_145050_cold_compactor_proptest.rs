@@ -139,7 +139,7 @@ proptest! {
         prop_assert!(matches!(
             SubjectBloom::decode(&wrong_magic),
             Err(SubjectBloomDecodeError::InvalidFormat { .. })
-        ));
+        ), "assertion failed");
 
         // Bad version
         let mut wrong_version = valid.clone();
@@ -155,13 +155,13 @@ proptest! {
         prop_assert!(matches!(
             SubjectBloom::decode(&zero_hash),
             Err(SubjectBloomDecodeError::InvalidHashCount { hash_count: 0, .. })
-        ));
+        ), "assertion failed");
         let mut high_hash = valid.clone();
         high_hash[5] = MAX_BLOOM_HASHES.saturating_add(1);
         prop_assert!(matches!(
             SubjectBloom::decode(&high_hash),
             Err(SubjectBloomDecodeError::InvalidHashCount { .. })
-        ));
+        ), "assertion failed");
 
         // Non-zero flags
         let mut wrong_flags = valid.clone();
@@ -180,7 +180,7 @@ proptest! {
         prop_assert!(matches!(
             SubjectBloom::decode(&too_few_words),
             Err(SubjectBloomDecodeError::WordCountOutOfBounds { .. })
-        ));
+        ), "assertion failed");
 
         // Truncated payload
         let truncated = &valid[..valid.len() - 1];
@@ -188,7 +188,7 @@ proptest! {
             prop_assert!(matches!(
                 SubjectBloom::decode(truncated),
                 Err(SubjectBloomDecodeError::LengthMismatch { .. })
-            ));
+            ), "assertion failed");
         }
     }
 

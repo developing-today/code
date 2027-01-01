@@ -280,7 +280,7 @@ proptest! {
         prop_assert!(matches!(
             verify_chain_to_head(&object_id, None, &chain, Some(cp0)),
             Err(ChainError::HeadMismatch { .. })
-        ));
+        ), "assertion failed");
 
         // Redacting entry 0's summary preserves its entry_hash and renders Removed.
         let redacted_first = chain[0]
@@ -298,7 +298,7 @@ proptest! {
         prop_assert!(matches!(
             verify_chain(&object_id, None, &chain[1..]),
             Err(ChainError::Gap { expected: 0, found: 1 })
-        ));
+        ), "assertion failed");
 
         // Foreign object_id check.
         let mut other_obj = object_id;
@@ -306,7 +306,7 @@ proptest! {
         prop_assert!(matches!(
             verify_chain(&other_obj, None, &chain),
             Err(ChainError::ForeignEntry { seq: 0 })
-        ));
+        ), "assertion failed");
     }
 
     #[test]

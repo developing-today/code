@@ -159,7 +159,7 @@ proptest! {
         prop_assert!(matches!(
             auth.delete_object(&key0, &stale, fence_tick + grace_ticks, grace_ticks),
             Err(GenerationError::StaleFence { .. })
-        ));
+        ), "assertion failed");
 
         // Valid delayed delete of generation 0 succeeds and leaves resurrected live_key intact.
         auth.delete_object(&key0, &fence0, fence_tick + grace_ticks, grace_ticks)

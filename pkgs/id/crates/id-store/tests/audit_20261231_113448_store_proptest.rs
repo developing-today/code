@@ -42,7 +42,7 @@ proptest! {
                 .add_reader_temp(Cursor::new(payload.clone()))
                 .await
                 .map_err(err_case)?;
-            let hash = *tag.hash();
+            let hash = tag.hash();
 
             let size = store.blob_size(hash).await.map_err(err_case)?;
             prop_assert_eq!(size, Some(expected_len));
@@ -75,7 +75,7 @@ proptest! {
                 .add_reader_temp(Cursor::new(payload.clone()))
                 .await
                 .map_err(err_case)?;
-            let hash = *tag.hash();
+            let hash = tag.hash();
 
             let start = raw_start.min(payload.len());
             let end = raw_end.min(payload.len());

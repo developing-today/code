@@ -81,13 +81,18 @@ proptest! {
         // Add an unrelated author's identity event at seq 0 to verify author isolation.
         events.push(sign(&key_b, 0, None, None, empty_ext(IDENTITY_KIND)).unwrap());
 
+        let mut prev_id = events[0].id;
         for (idx, &seq) in seq_vec.iter().enumerate() {
             let kind = if has_identity && idx >= 1 {
                 IDENTITY_KIND
             } else {
                 "note.put"
             };
-            let ev = sign(&key_a, seq, None, None, empty_ext(kind)).unwrap();
+            // Production `sign` requires a backlink for every seq > 0
+            // (chain.rs: MissingBacklink); chain to the previous event.
+            let backlink = (seq > 0).then_some(prev_id);
+            let ev = sign(&key_a, seq, backlink, None, empty_ext(kind)).unwrap();
+            prev_id = ev.id;
             if kind == IDENTITY_KIND {
                 let extracted = IdentityEvent::from_event(&ev).unwrap();
                 prop_assert_eq!(extracted.id, ev.id);

@@ -69,7 +69,7 @@ proptest! {
         let cfg = base_https_config(&host, &path, &client_id, leeway_secs);
         prop_assert!(cfg.validate().is_ok());
         prop_assert_eq!(cfg.clone(), cfg);
-        prop_assert!(!format!("{cfg:?}").is_empty());
+        prop_assert!(!format!("{:?}", cfg).is_empty(), "assertion failed");
     }
 
     #[test]

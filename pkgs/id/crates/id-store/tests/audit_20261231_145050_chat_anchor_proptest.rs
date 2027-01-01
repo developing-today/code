@@ -278,7 +278,7 @@ proptest! {
         let proj_terminal = project_anchors([bind_rec.clone(), unbind_rec, late_reloc]);
         prop_assert_eq!(proj_terminal.links.len(), 1);
         prop_assert_eq!(proj_terminal.links[0].state, LinkState::Unbound);
-        prop_assert_eq!(proj_terminal.links[0].part, Some(part_orig.clone()));
+        prop_assert_eq!(proj_terminal.links[0].part.as_ref(), Some(&part_orig));
 
         // Two concurrent maximal relocations produce Disputed and keep original part.
         let conc_1 = AnchorRecord {
@@ -304,7 +304,7 @@ proptest! {
         let proj_disputed = project_anchors([bind_rec, conc_1, conc_2]);
         prop_assert_eq!(proj_disputed.links.len(), 1);
         prop_assert_eq!(proj_disputed.links[0].state, LinkState::Disputed);
-        prop_assert_eq!(proj_disputed.links[0].part, Some(part_orig));
+        prop_assert_eq!(proj_disputed.links[0].part.as_ref(), Some(&part_orig));
     }
 
     #[test]

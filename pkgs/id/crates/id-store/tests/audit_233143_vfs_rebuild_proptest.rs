@@ -36,9 +36,15 @@ proptest! {
         prop_assert_eq!(&listed, &expected);
 
         for key in &listed {
-            prop_assert_eq!(entries.get(key).as_ref(), entries.get(key.as_str()));
+            prop_assert_eq!(
+                BucketObjects::get(&entries, key),
+                entries.get(key).cloned()
+            );
         }
-        prop_assert_eq!(entries.get("__absent_sentinel_key__"), None);
+        prop_assert_eq!(
+            BucketObjects::get(&entries, "__absent_sentinel_key__"),
+            None
+        );
     }
 
     /// Empty or noise-only buckets (non-manifest keys, malformed epoch folders,
@@ -76,12 +82,12 @@ proptest! {
     fn corrupt_manifest_key_reports_manifest_error_and_unpinned_epoch_no_manifest(
         ns in seg_strategy(),
         tenant in seg_strategy(),
-        gen in 1u64..=500,
+        generation in 1u64..=500,
         other_gen in 501u64..=1000,
         corrupt_bytes in prop::collection::vec(any::<u8>(), 0..64),
     ) {
         let layout = Layout::new(&ns, &tenant);
-        let epoch = EpochKey::snapshot(gen);
+        let epoch = EpochKey::snapshot(generation);
         let key = layout.manifest_key(epoch);
         let mut bucket: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         bucket.insert(key.clone(), corrupt_bytes);
@@ -105,11 +111,11 @@ proptest! {
     #[test]
     fn rebuild_error_display_is_non_empty_and_contextual(
         key in "[a-z0-9/._-]{1,24}",
-        gen in 1u64..=1000,
+        generation in 1u64..=1000,
         rows_a in 0usize..1000,
         rows_b in 0usize..1000,
     ) {
-        let epoch = EpochKey::snapshot(gen);
+        let epoch = EpochKey::snapshot(generation);
         let cases = vec![
             RebuildError::NoManifest,
             RebuildError::MissingManifest { epoch },

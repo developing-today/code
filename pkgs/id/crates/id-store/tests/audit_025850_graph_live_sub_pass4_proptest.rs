@@ -218,14 +218,14 @@ proptest! {
             SubEvent::GapReset {
                 reason: GapReason::PolicyEpoch
             }
-        ));
+        ), "assertion failed");
         bridge.resnapshot(sub_a).unwrap();
         mat_a.clear();
         drain_events(&mut bridge, sub_a, &mut mat_a);
         prop_assert_eq!(&mat_a, &expected_a);
 
         // End + release lifecycle is idempotent on release.
-        bridge.end(sub_a, EndReason::ClientUnsubscribed).unwrap();
+        bridge.end(sub_a, EndReason::Cancelled).unwrap();
         prop_assert!(bridge.release(sub_a));
         prop_assert!(!bridge.release(sub_a));
     }
@@ -263,6 +263,7 @@ proptest! {
         let row = Row {
             key: bad_key.clone(),
             value: bad_key,
+            support: Vec::new(),
         };
         prop_assert!(matches!(decode_row_triple(&row), Err(BridgeError::CorruptRow)));
     }

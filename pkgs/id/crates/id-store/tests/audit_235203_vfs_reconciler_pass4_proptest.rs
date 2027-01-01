@@ -199,7 +199,7 @@ proptest! {
         )
         .unwrap();
 
-        prop_assert!(matches!(second.audit, AuditOutcome::Divergence { .. }));
+        prop_assert!(matches!(second.audit, AuditOutcome::Divergence { .. }), "assertion failed");
         // Divergence audit must never edit serving rows in place (§6).
         prop_assert_eq!(store.load().unwrap().rows(), rows_before);
     }

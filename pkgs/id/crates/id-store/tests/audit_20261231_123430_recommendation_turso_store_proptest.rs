@@ -403,7 +403,7 @@ proptest! {
             });
             match nested {
                 Err(StoreError::Unavailable) => Ok(()),
-                other => Err(StoreError::Corrupt(format!("unexpected nested outcome: {other:?}"))),
+                _other => Err(StoreError::Corrupt("unexpected nested outcome")),
             }
         });
         prop_assert!(nested_res.is_ok());

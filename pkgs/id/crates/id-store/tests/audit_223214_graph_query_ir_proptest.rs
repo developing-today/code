@@ -12,7 +12,7 @@ use proptest::prelude::*;
 
 use id_core::graph::query::{DisclosureProfile, GraphReadPolicy};
 use id_core::signed_envelope::LogicalGraphId;
-use id_store::graph_index::{GraphIndex, IndexDurability, IndexError, Pattern, ROW_CEILING};
+use id_store::graph_index::{GraphIndex, IndexError, Pattern, ROW_CEILING};
 use id_store::graph_query_ir::{GraphQueryIR, QueryError};
 
 struct StaticPolicy {
@@ -36,7 +36,7 @@ impl GraphReadPolicy for StaticPolicy {
 }
 
 fn open_temp_index(dir: &tempfile::TempDir) -> GraphIndex {
-    GraphIndex::open(dir.path().join("query_ir.redb"), IndexDurability::Full).unwrap()
+    GraphIndex::open(dir.path().join("query_ir.redb")).unwrap()
 }
 
 fn arb_graph() -> impl Strategy<Value = [u8; 32]> {
@@ -94,7 +94,7 @@ proptest! {
             disclosure: DisclosureProfile::DiscloseUnauthorized,
         };
         let err = ir.scan(&index, &disclose, None, limit).unwrap_err();
-        prop_assert_eq!(err, QueryError::UnauthorizedGraph);
+        prop_assert_eq!(err.clone(), QueryError::UnauthorizedGraph);
         prop_assert_eq!(err.class(), "unauthorized_graph");
 
         let low = StaticPolicy {
@@ -128,7 +128,7 @@ proptest! {
             disclosure: DisclosureProfile::LowDisclosure,
         };
         let err = ir.scan(&index, &policy, Some(&garbage), 16).unwrap_err();
-        prop_assert_eq!(err, QueryError::CursorMismatch);
+        prop_assert_eq!(err.clone(), QueryError::CursorMismatch);
         prop_assert_eq!(err.class(), "cursor_mismatch");
     }
 }
