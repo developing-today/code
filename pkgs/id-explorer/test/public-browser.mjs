@@ -536,7 +536,12 @@ async function exercise(page, mf) {
     assert.equal((await catalog()).library[0].id,item.id);
     await page.evaluate(()=>localStorage.clear());
     await page.reload();
+    // The static tabs precede the async catalog and its event handlers.
+    // A restored listing title alone cannot prove the Saved tab opened.
+    await signedIn(true);
+    await page.locator("#title").waitFor();
     await page.click('[data-tab=saved]');
+    await page.locator('[data-tab=saved][aria-pressed=true]').waitFor();
     await page.locator("#title").filter({hasText:name}).waitFor();
     await page.click('[data-shelf=published]');
     assert.equal(await page.locator("#cards button").count(),1);
