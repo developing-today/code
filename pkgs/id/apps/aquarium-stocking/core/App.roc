@@ -94,28 +94,31 @@ help = "Calculation only, not veterinary advice. Try change 75 40 20 (tank L, cu
 extra_help = "Also: mix <L> <cur> <tgt> <tap>, series <L> <cur> <pct> <steps>, stock <L> <fish-cm>."
 workspace_help = "Workspace: preset <n|name>, preset save|load|del <name>, presets, history [clear], pin [a|b|clear], compare, undo, redo, export csv|md|json|graph."
 game_help = "Game: play [easy|normal|hard] starts Tank Rescue; pour <1-75> changes that percent of the tank toward tap-water nitrate. GOAL: reach target ppm before moves/water run out. DANGER: waste raises ppm after each non-winning pour. hint costs debt (max 2/level), undo costs debt (max 1/level, no refund), retry replays, next escalates after a win and eases after a loss. Calculator is locked while playing."
-## State-aware button deck: every label is a verbatim typed command
-## (brackets/case are canonicalised, so tapping or typing it both work),
-## and only commands that are valid right now are shown.
-buttons : Model -> Str
-buttons = |model| {
-    labels = if model.game_status == 1 {
+## Share valid commands between semantic actions and the stdio button row.
+commands : Model -> List(Str)
+commands = |model| {
+    if model.game_status == 1 {
         tank_cL = game_tank_cL(model.game_level, model.game_seed)
         max_pct = model.game_water_left_cL * 100 / tank_cL
         pours = List.keep_if([10, 25, 50], |pct| pct <= max_pct)
         pour_labels = if List.is_empty(pours) and max_pct >= 1 {
-            ["[pour ${max_pct.to_str()}]"]
+            ["pour ${max_pct.to_str()}"]
         } else {
-            List.map(pours, |pct| "[pour ${pct.to_str()}]")
+            List.map(pours, |pct| "pour ${pct.to_str()}")
         }
-        hint_label = if model.game_hints < 2 { ["[hint]"] } else { [] }
-        undo_label = if model.game_prev != "" and model.game_undos < 1 { ["[undo]"] } else { [] }
-        List.concat(pour_labels, List.concat(hint_label, List.concat(undo_label, ["[retry]", "[reset]"])))
+        hint_label = if model.game_hints < 2 { ["hint"] } else { [] }
+        undo_label = if model.game_prev != "" and model.game_undos < 1 { ["undo"] } else { [] }
+        List.concat(pour_labels, List.concat(hint_label, List.concat(undo_label, ["retry", "reset"])))
     } else if model.game_status == 2 or model.game_status == 3 {
-        ["[next]", "[retry]", "[play]", "[reset]"]
+        ["next", "retry", "play", "reset"]
     } else {
-        ["[play]", "[play easy]", "[play hard]", "[change 75 40 20]", "[reset]"]
+        ["play", "play easy", "play hard", "change 75 40 20", "reset"]
     }
+}
+
+buttons : Model -> Str
+buttons = |model| {
+    labels = List.map(commands(model), |command| "[${command}]")
     "Buttons: ${Str.join_with(labels, " ")}"
 }
 
@@ -166,16 +169,29 @@ panel = |model| { app_id, title, lines: lines(model), message: sanitize_ascii(mo
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| {
-    body = sanitize_ascii(Panel.with_help(panel(model), "Try an example"))
-    Str.join_with(List.concat([body], view_footer(model)), "\n")
+    actions = List.map(commands(model), |command| {
+        label = match command {
+            "play" => "Play Tank Rescue"
+            "play easy" => "Tank Rescue (easy)"
+            "play hard" => "Tank Rescue (hard)"
+            "change 75 40 20" => "Try 75 L example"
+            "reset" => if model.game_level > 0 { "Return to calculator" } else { "Reset calculator" }
+            "next" => "Next level"
+            "retry" => "Retry level"
+            "hint" => "Hint (+debt)"
+            "undo" => "Undo (+debt)"
+            _ => "Pour ${List.last(Str.split_on(command, " ")) ?? ""}%"
+        }
+        { id: command, action: command, label }
+    })
+    data = panel(model)
+    Panel.render(Panel.with_lines(data, List.concat(data.lines, score_lines(model))), actions)
 }
 
-## Footer shown in text/terminal views only (never in records lines, so
-## calculator records stay byte-compatible): live game score when a
-## calculation is covering the game lines, then the button row.
-view_footer : Model -> List(Str)
-view_footer = |model| {
-    score_line = if model.game_level > 0 {
+## Keep the score visible over a calculation without changing records.
+score_lines : Model -> List(Str)
+score_lines = |model| {
+    if model.game_level > 0 {
         match model.mode {
             Mode.None => []
             _ => ["Tank Rescue L${model.game_level.to_str()} score ${model.game_score.to_str()} | ${game_status_word(model.game_status)} | moves ${model.game_moves_left.to_str()}"]
@@ -183,7 +199,6 @@ view_footer = |model| {
     } else {
         []
     }
-    List.concat(score_line, [buttons(model)])
 }
 
 game_status_word : U64 -> Str
@@ -199,7 +214,7 @@ stdio_view = |model| {
     }
     clean_lines = List.map(raw_lines, sanitize_ascii)
     wrapped = wrap_all_lines(clean_lines, max_view_cols)
-    Str.join_with(List.concat(wrapped, view_footer(model)), "\n")
+    Str.join_with(List.concat(wrapped, List.append(score_lines(model), buttons(model))), "\n")
 }
 
 records : Model -> Str
