@@ -381,8 +381,8 @@ proptest! {
         prop_assert_eq!(reg.releasable_count(), 1);
         if let Some(rec) = reg.find_record("r1") {
             prop_assert_eq!(
-                rec.status,
-                RecordStatus::Revalidated {
+                &rec.status,
+                &RecordStatus::Revalidated {
                     revalidated_at: now,
                     method: RevalidationMethod::IndependentWitness,
                 }
