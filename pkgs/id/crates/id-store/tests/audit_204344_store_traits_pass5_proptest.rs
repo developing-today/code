@@ -41,7 +41,11 @@ impl EventStoreBackend for AuditBackend {
         Err(StoreError::InUse)
     }
 
-    fn ingest_batch(&mut self, _batch: &[Vec<u8>], _now_ms: u64) -> Result<Vec<Ingest>, StoreError> {
+    fn ingest_batch(
+        &mut self,
+        _batch: &[Vec<u8>],
+        _now_ms: u64,
+    ) -> Result<Vec<Ingest>, StoreError> {
         Ok(Vec::new())
     }
 
@@ -111,7 +115,9 @@ impl EventStoreBackend for AuditBackend {
     ) -> Result<bool, StoreError> {
         match self.block_error {
             Some(1) => Err(StoreError::InUse),
-            Some(2) => Err(StoreError::Corrupt("injected corrupt block table".to_owned())),
+            Some(2) => Err(StoreError::Corrupt(
+                "injected corrupt block table".to_owned(),
+            )),
             _ => Ok(self.blocked.contains(&(kind.tag(), value.to_vec()))),
         }
     }

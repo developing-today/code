@@ -12,22 +12,48 @@ fn classify_response_separates_json_success_non_json_2xx_and_non_2xx() {
         assert_eq!(classify_response(status, false), Err(Failure::NonJsonBody));
     }
     for status in [199_u16, 301, 302, 400, 401, 403, 404, 429, 500, 503] {
-        assert_eq!(classify_response(status, true), Err(Failure::Status(status)));
-        assert_eq!(classify_response(status, false), Err(Failure::Status(status)));
+        assert_eq!(
+            classify_response(status, true),
+            Err(Failure::Status(status))
+        );
+        assert_eq!(
+            classify_response(status, false),
+            Err(Failure::Status(status))
+        );
     }
 }
 
 #[test]
 fn error_code_retryable_client_error_and_wire_names_are_consistent() {
     let cases = [
-        (ErrorCode::QueryShapeRefused, "query_shape_refused", false, true),
+        (
+            ErrorCode::QueryShapeRefused,
+            "query_shape_refused",
+            false,
+            true,
+        ),
         (ErrorCode::LimitExceeded, "limit_exceeded", false, true),
         (ErrorCode::NotAvailable, "not_available", false, true),
-        (ErrorCode::CredentialUnavailable, "credential_unavailable", false, false),
+        (
+            ErrorCode::CredentialUnavailable,
+            "credential_unavailable",
+            false,
+            false,
+        ),
         (ErrorCode::RateLimited, "rate_limited", true, false),
         (ErrorCode::Timeout, "timeout", true, false),
-        (ErrorCode::AdapterUnavailable, "adapter_unavailable", true, false),
-        (ErrorCode::TypeMappingFailed, "type_mapping_failed", false, false),
+        (
+            ErrorCode::AdapterUnavailable,
+            "adapter_unavailable",
+            true,
+            false,
+        ),
+        (
+            ErrorCode::TypeMappingFailed,
+            "type_mapping_failed",
+            false,
+            false,
+        ),
     ];
 
     for (code, wire, retryable, client_err) in cases {
@@ -36,9 +62,18 @@ fn error_code_retryable_client_error_and_wire_names_are_consistent() {
         assert_eq!(code.is_client_error(), client_err);
     }
 
-    assert_eq!(ErrorCode::from(RefusalCode::QueryShapeRefused), ErrorCode::QueryShapeRefused);
-    assert_eq!(ErrorCode::from(RefusalCode::LimitExceeded), ErrorCode::LimitExceeded);
-    assert_eq!(ErrorCode::from(RefusalCode::NotAvailable), ErrorCode::NotAvailable);
+    assert_eq!(
+        ErrorCode::from(RefusalCode::QueryShapeRefused),
+        ErrorCode::QueryShapeRefused
+    );
+    assert_eq!(
+        ErrorCode::from(RefusalCode::LimitExceeded),
+        ErrorCode::LimitExceeded
+    );
+    assert_eq!(
+        ErrorCode::from(RefusalCode::NotAvailable),
+        ErrorCode::NotAvailable
+    );
 }
 
 #[test]
@@ -99,11 +134,36 @@ fn load_timeout_and_transport_failures_map_to_retryable_codes() {
         (Failure::Status(429), ErrorCode::RateLimited, true, false),
         (Failure::CapacityLimit, ErrorCode::RateLimited, true, false),
         (Failure::Deadline, ErrorCode::Timeout, true, false),
-        (Failure::Connection, ErrorCode::AdapterUnavailable, true, false),
-        (Failure::Status(500), ErrorCode::AdapterUnavailable, true, false),
-        (Failure::Status(503), ErrorCode::AdapterUnavailable, true, false),
-        (Failure::NonJsonBody, ErrorCode::AdapterUnavailable, false, false),
-        (Failure::Status(302), ErrorCode::AdapterUnavailable, false, false),
+        (
+            Failure::Connection,
+            ErrorCode::AdapterUnavailable,
+            true,
+            false,
+        ),
+        (
+            Failure::Status(500),
+            ErrorCode::AdapterUnavailable,
+            true,
+            false,
+        ),
+        (
+            Failure::Status(503),
+            ErrorCode::AdapterUnavailable,
+            true,
+            false,
+        ),
+        (
+            Failure::NonJsonBody,
+            ErrorCode::AdapterUnavailable,
+            false,
+            false,
+        ),
+        (
+            Failure::Status(302),
+            ErrorCode::AdapterUnavailable,
+            false,
+            false,
+        ),
     ];
 
     for (failure, expected_code, expected_net_load, expected_collapse) in cases {

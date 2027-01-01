@@ -113,10 +113,18 @@ fn records_page_caps_rows_tracks_hidden_truncates_long_text_and_skips_none_field
 fn records_page_rejects_missing_or_wrong_typed_sequence_or_records() {
     assert!(records_page(&json!({"type": "records", "records": {}}), None).is_err());
     assert!(
-        records_page(&json!({"type": "records", "sequence": -1, "records": {}}), None).is_err()
+        records_page(
+            &json!({"type": "records", "sequence": -1, "records": {}}),
+            None
+        )
+        .is_err()
     );
     assert!(records_page(&json!({"type": "records", "sequence": 1}), None).is_err());
     assert!(
-        records_page(&json!({"type": "records", "sequence": 1, "records": []}), None).is_err()
+        records_page(
+            &json!({"type": "records", "sequence": 1, "records": []}),
+            None
+        )
+        .is_err()
     );
 }

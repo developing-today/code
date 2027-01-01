@@ -221,8 +221,7 @@ fn plan_drops_exact_duplicates_and_isolates_hash_conflicts() {
 }
 
 #[test]
-fn subject_bloom_dynamic_sizing_roundtrip_and_zero_false_negatives() -> Result<(), Box<dyn Error>>
-{
+fn subject_bloom_dynamic_sizing_roundtrip_and_zero_false_negatives() -> Result<(), Box<dyn Error>> {
     let subjects: Vec<String> = (0..500).map(|i| format!("subject-{i:04}")).collect();
     let bloom = SubjectBloom::from_subjects(subjects.iter().map(String::as_str));
 

@@ -24,8 +24,16 @@ fn postgres_profile_declares_exact_record_store_capabilities_and_excludes_stream
     assert!(desc.optional_capabilities.contains(&CapabilityId::SCAN));
     assert!(desc.optional_capabilities.contains(&TXN_MULTI_RECORD));
     assert!(desc.optional_capabilities.contains(&TXN_WHOLE_DATABASE));
-    assert!(!desc.optional_capabilities.contains(&CapabilityId::ORDERED_STREAM));
-    assert!(!desc.optional_capabilities.contains(&CapabilityId::IDEMPOTENT_APPEND));
+    assert!(
+        !desc
+            .optional_capabilities
+            .contains(&CapabilityId::ORDERED_STREAM)
+    );
+    assert!(
+        !desc
+            .optional_capabilities
+            .contains(&CapabilityId::IDEMPOTENT_APPEND)
+    );
 
     assert_eq!(TXN_MULTI_RECORD.0, "store.txn.multi-record");
     assert_eq!(TXN_WHOLE_DATABASE.0, "store.txn.whole-database");

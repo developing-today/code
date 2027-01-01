@@ -408,11 +408,15 @@ fn boundary_uppercase_hex_author_rejected_and_role_snake_case_serde() {
         Some("\"author\"")
     );
     assert_eq!(
-        serde_json::to_string(&EndpointRole::Moderator).ok().as_deref(),
+        serde_json::to_string(&EndpointRole::Moderator)
+            .ok()
+            .as_deref(),
         Some("\"moderator\"")
     );
     assert_eq!(
-        serde_json::to_string(&EndpointRole::Visitor).ok().as_deref(),
+        serde_json::to_string(&EndpointRole::Visitor)
+            .ok()
+            .as_deref(),
         Some("\"visitor\"")
     );
     assert!(serde_json::from_str::<EndpointRole>("\"Author\"").is_err());

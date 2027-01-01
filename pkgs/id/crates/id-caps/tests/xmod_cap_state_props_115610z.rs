@@ -324,7 +324,10 @@ fn outcome_bootstrap_constants_and_unknown_field_boundaries() {
     let event_opt = CapStateEvent::from_outcome(&sat);
     assert!(event_opt.is_some());
     if let Some(event) = event_opt {
-        assert_eq!(Some(event.agreement_hash.clone()), sat.agreement_digest_hex());
+        assert_eq!(
+            Some(event.agreement_hash.clone()),
+            sat.agreement_digest_hex()
+        );
         assert!(event.cap_granted("http.fetch"));
         assert!(!event.optional_granted("local-cache"));
         assert_eq!(

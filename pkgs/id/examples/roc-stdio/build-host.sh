@@ -17,9 +17,18 @@ if [ "$#" -gt 0 ]; then
 fi
 
 case "${ROC_STDIO_TARGET-x64musl}" in
-  x64musl) zig_target=x86_64-linux-musl; arm64=false ;;
-  arm64musl) zig_target=aarch64-linux-musl; arm64=true ;;
-  *) echo "build-host.sh: ROC_STDIO_TARGET must be x64musl or arm64musl" >&2; exit 2 ;;
+x64musl)
+  zig_target=x86_64-linux-musl
+  arm64=false
+  ;;
+arm64musl)
+  zig_target=aarch64-linux-musl
+  arm64=true
+  ;;
+*)
+  echo "build-host.sh: ROC_STDIO_TARGET must be x64musl or arm64musl" >&2
+  exit 2
+  ;;
 esac
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

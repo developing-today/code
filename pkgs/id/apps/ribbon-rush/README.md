@@ -59,17 +59,18 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/ribbon-rush/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/ribbon-rush/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/ribbon-rush/stdio/build.sh
 ```
+
 ### Manifest (`app.toml`) Audit
 
 Line-by-line verification of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc), platform entrypoints, and build scripts (audited `2027-01-01T00:09:27Z`; zero drift):
 
-| `app.toml` key | Declared value | Verified source / script evidence | Status |
-| --- | --- | --- | --- |
-| `[app].id` | `"ribbon-rush"` | `app_id = "ribbon-rush"` in [`game/Game.roc`](game/Game.roc) (`L1005`) | Match |
-| `[app].name`, `version` | `"Ribbon Rush"`, `"0.1.0"` | Title and manifest metadata match [`app.toml`](app.toml) | Match |
-| `[app].primary_genre`, `genres` | `"arcade"`, `["arcade", "action"]` | Three-stage arcade ribbon game in [`game/Game.roc`](game/Game.roc) (`59` inline `expect` checks) | Match |
-| `[program]` | `kind = "roc-world"`, `source = "program/"` | [`program/main.roc`](program/main.roc) (`L10`) binds `Game.program` (`game/Game.roc:63,73`) | Match |
-| `[interfaces.web]` | `mode = "adapter"`, `route = "/ribbon-rush"` | [`web/main.roc`](web/main.roc) (`L10`) binds `Game.program` | Match |
-| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio` | [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc) (`L12`, `Inspect.stdio(Game.program)`) | Match |
-| `[platforms]` surface & bundle | `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/ribbon-rush-web.wasm"` | [`web/build.sh`](web/build.sh) (`L9`, delegates to `build-midway.sh`) | Match |
-| `[platforms]` purity & permissions | `purity = "impure"`, `permissions = ["time.tick"]` | `wants` at [`game/Game.roc`](game/Game.roc) (`L105`) subscribes to `time.tick` when active (per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) | Match |
+| `app.toml` key                     | Declared value                                                                             | Verified source / script evidence                                                                                                                              | Status |
+| ---------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| `[app].id`                         | `"ribbon-rush"`                                                                            | `app_id = "ribbon-rush"` in [`game/Game.roc`](game/Game.roc) (`L1005`)                                                                                         | Match  |
+| `[app].name`, `version`            | `"Ribbon Rush"`, `"0.1.0"`                                                                 | Title and manifest metadata match [`app.toml`](app.toml)                                                                                                       | Match  |
+| `[app].primary_genre`, `genres`    | `"arcade"`, `["arcade", "action"]`                                                         | Three-stage arcade ribbon game in [`game/Game.roc`](game/Game.roc) (`59` inline `expect` checks)                                                               | Match  |
+| `[program]`                        | `kind = "roc-world"`, `source = "program/"`                                                | [`program/main.roc`](program/main.roc) (`L10`) binds `Game.program` (`game/Game.roc:63,73`)                                                                    | Match  |
+| `[interfaces.web]`                 | `mode = "adapter"`, `route = "/ribbon-rush"`                                               | [`web/main.roc`](web/main.roc) (`L10`) binds `Game.program`                                                                                                    | Match  |
+| `[platforms].supported`            | `roc-world`, `roc-web-wasm`, `roc-stdio`                                                   | [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc) (`L12`, `Inspect.stdio(Game.program)`)              | Match  |
+| `[platforms]` surface & bundle     | `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/ribbon-rush-web.wasm"` | [`web/build.sh`](web/build.sh) (`L9`, delegates to `build-midway.sh`)                                                                                          | Match  |
+| `[platforms]` purity & permissions | `purity = "impure"`, `permissions = ["time.tick"]`                                         | `wants` at [`game/Game.roc`](game/Game.roc) (`L105`) subscribes to `time.tick` when active (per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) | Match  |

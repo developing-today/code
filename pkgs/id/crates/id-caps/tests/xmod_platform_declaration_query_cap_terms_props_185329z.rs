@@ -14,6 +14,7 @@
 //!   cross-module platform-digest namespace binding.
 
 use ed25519_dalek::SigningKey;
+use id_caps::declaration::ProviderIdentity;
 use id_caps::platform_declaration::{
     PLATFORM_FORMAT_VERSION, PlatformDeclaration, PlatformRefusal, RESERVED_EXTENSIONS,
     SignedPlatformDeclaration, gemini_platform_declaration, roc_world_platform_declaration,
@@ -24,7 +25,6 @@ use id_caps::query_cap_terms::{
     Narrowing, QueryCapTerms, ReadContext, ReadMode, TermsAttenuateError, TermsServeError,
     freshness_narrows, serve_terms,
 };
-use id_caps::declaration::ProviderIdentity;
 use id_core::graph::query::{
     Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable,
 };
@@ -41,9 +41,8 @@ fn arb_read_mode() -> impl Strategy<Value = ReadMode> {
 fn arb_freshness() -> impl Strategy<Value = FreshnessContract> {
     prop_oneof![
         Just(FreshnessContract::ServeAndName),
-        (0_u64..=600_000_u64).prop_map(|max_age_ms| FreshnessContract::RequireFreshProof {
-            max_age_ms,
-        }),
+        (0_u64..=600_000_u64)
+            .prop_map(|max_age_ms| FreshnessContract::RequireFreshProof { max_age_ms }),
     ]
 }
 
@@ -68,8 +67,8 @@ fn build_fixture(graph_byte: u8) -> Result<(LogicalGraphId, Snapshot, Query), Te
         make_assertion(graph_id, 1),
         make_assertion(other_graph, 2),
     ]);
-    let subject_var =
-        Variable::new("s").map_err(|err| TestCaseError::fail(format!("variable error: {err:?}")))?;
+    let subject_var = Variable::new("s")
+        .map_err(|err| TestCaseError::fail(format!("variable error: {err:?}")))?;
     let query = Query {
         patterns: vec![TriplePattern {
             graph: Some(graph_id),

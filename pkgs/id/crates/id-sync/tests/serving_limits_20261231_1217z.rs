@@ -11,7 +11,10 @@ use id_sync::serving_limits::{
 #[test]
 fn share_and_owner_limits_clamping_and_zero_validation() {
     let defaults = ShareServingLimits::v1_defaults();
-    assert_eq!(defaults.max_objects_per_fetch, DEFAULT_MAX_OBJECTS_PER_FETCH);
+    assert_eq!(
+        defaults.max_objects_per_fetch,
+        DEFAULT_MAX_OBJECTS_PER_FETCH
+    );
     assert_eq!(defaults.max_bytes_per_fetch, DEFAULT_MAX_BYTES_PER_FETCH);
     assert_eq!(
         defaults.max_requests_per_minute,
@@ -163,16 +166,17 @@ fn serving_gate_protects_rate_slots_on_aggregate_refusal_and_prunes_windows()
     };
 
     let mut gate = ServingGate::new(owner_limits);
-    let page_a = gate.serve_fetch(
-        "owner-1",
-        "share-a",
-        "reader-1",
-        &[100, 100],
-        0,
-        &share_limits,
-        1_000,
-    )
-    .map_err(|refusal| format!("serve_fetch refused: {refusal:?}"))?;
+    let page_a = gate
+        .serve_fetch(
+            "owner-1",
+            "share-a",
+            "reader-1",
+            &[100, 100],
+            0,
+            &share_limits,
+            1_000,
+        )
+        .map_err(|refusal| format!("serve_fetch refused: {refusal:?}"))?;
     assert_eq!(page_a.objects, 2);
     assert_eq!(page_a.bytes, 200);
     assert_eq!(gate.owner_remaining_budget("owner-1", 1_000), (1, 100));
@@ -196,16 +200,17 @@ fn serving_gate_protects_rate_slots_on_aggregate_refusal_and_prunes_windows()
         2
     );
 
-    let page_a2 = gate.serve_fetch(
-        "owner-1",
-        "share-a",
-        "reader-1",
-        &[50],
-        0,
-        &share_limits,
-        1_200,
-    )
-    .map_err(|refusal| format!("serve_fetch refused: {refusal:?}"))?;
+    let page_a2 = gate
+        .serve_fetch(
+            "owner-1",
+            "share-a",
+            "reader-1",
+            &[50],
+            0,
+            &share_limits,
+            1_200,
+        )
+        .map_err(|refusal| format!("serve_fetch refused: {refusal:?}"))?;
     assert_eq!(page_a2.objects, 1);
     assert_eq!(
         gate.remaining_requests("share-a", "reader-1", &share_limits, 1_200),
@@ -268,7 +273,10 @@ fn serving_limits_wire_vocabulary_roundtrip_and_strict_fields() -> Result<(), Bo
         ServingRefusal::OwnerConcurrencyExceeded.name(),
         "owner_concurrency_exceeded"
     );
-    assert_eq!(ServingRefusal::OwnerAggregateExceeded.retry_after_ms(), None);
+    assert_eq!(
+        ServingRefusal::OwnerAggregateExceeded.retry_after_ms(),
+        None
+    );
 
     let page = FetchPage {
         start: 0,

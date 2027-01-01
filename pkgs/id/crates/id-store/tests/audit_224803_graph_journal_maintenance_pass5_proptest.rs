@@ -33,8 +33,9 @@ fn arb_pin_reason() -> impl Strategy<Value = JournalPinReason> {
 }
 
 fn arb_journal_id() -> impl Strategy<Value = JournalId> {
-    any::<[u8; 32]>()
-        .prop_map(|bytes| JournalId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, bytes)))
+    any::<[u8; 32]>().prop_map(|bytes| {
+        JournalId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, bytes))
+    })
 }
 
 fn arb_valid_pin_id() -> impl Strategy<Value = String> {

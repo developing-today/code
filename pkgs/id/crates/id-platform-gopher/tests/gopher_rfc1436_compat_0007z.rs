@@ -71,7 +71,11 @@ fn registry_lifecycle_and_selector_dispatch_cover_ipv6_search_and_doc() {
     let doc1 = registry.dispatch_selector("/doc/1", "localhost", 70);
     assert!(doc1.ends_with(".\r\n"));
     let unstuffed = unstuff_gopher_text(&doc1);
-    assert!(unstuffed.as_deref().is_some_and(|s| s.contains(".leading-dot")));
+    assert!(
+        unstuffed
+            .as_deref()
+            .is_some_and(|s| s.contains(".leading-dot"))
+    );
 
     // /search filters case-insensitively when a tab-delimited query is sent.
     let search_hit = registry.dispatch_selector("/search\tZET", "localhost", 70);

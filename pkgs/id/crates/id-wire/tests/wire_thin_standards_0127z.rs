@@ -7,11 +7,11 @@
 //! rejection.
 
 use id_wire::{
-    decode_thin_frame, decode_thin_message, encode_thin_frame, encode_thin_message,
-    is_forbidden_id_char, push_varint, validate_label, validate_room_id, Cursor, ThinFrame,
-    ThinMessage, ThinQos, ThinSyncState, ThinWireError, THIN_MAX_DISPLAY_STRIP_BYTES,
-    THIN_MAX_FRAME_BYTES, THIN_MAX_LABEL_BYTES, THIN_MAX_PRESENCE_ITEMS, THIN_MAX_ROOM_ID_BYTES,
-    THIN_VEC_CONFIRM, THIN_VEC_HEAD, THIN_VEC_STRIP, THIN_VEC_SUBSCRIBE,
+    Cursor, THIN_MAX_DISPLAY_STRIP_BYTES, THIN_MAX_FRAME_BYTES, THIN_MAX_LABEL_BYTES,
+    THIN_MAX_PRESENCE_ITEMS, THIN_MAX_ROOM_ID_BYTES, THIN_VEC_CONFIRM, THIN_VEC_HEAD,
+    THIN_VEC_STRIP, THIN_VEC_SUBSCRIBE, ThinFrame, ThinMessage, ThinQos, ThinSyncState,
+    ThinWireError, decode_thin_frame, decode_thin_message, encode_thin_frame, encode_thin_message,
+    is_forbidden_id_char, push_varint, validate_label, validate_room_id,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -23,12 +23,8 @@ fn decode_hex(s: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut out = Vec::with_capacity(s.len() / 2);
     let bytes = s.as_bytes();
     for pair in bytes.chunks_exact(2) {
-        let hi = (pair[0] as char)
-            .to_digit(16)
-            .ok_or("invalid hex nibble")?;
-        let lo = (pair[1] as char)
-            .to_digit(16)
-            .ok_or("invalid hex nibble")?;
+        let hi = (pair[0] as char).to_digit(16).ok_or("invalid hex nibble")?;
+        let lo = (pair[1] as char).to_digit(16).ok_or("invalid hex nibble")?;
         let byte = u8::try_from((hi << 4) | lo)?;
         out.push(byte);
     }
@@ -44,11 +40,14 @@ fn all_four_pinned_golden_vectors_decode_and_reencode_identically() -> TestResul
         ("THIN_VEC_STRIP", THIN_VEC_STRIP),
     ] {
         let raw = decode_hex(hex_vec)?;
-        let decoded = decode_thin_frame(&raw)
-            .map_err(|e| format!("{name} failed to decode: {e}"))?;
-        let reencoded = encode_thin_frame(&decoded)
-            .map_err(|e| format!("{name} failed to re-encode: {e}"))?;
-        assert_eq!(reencoded, raw, "golden vector {name} must roundtrip byte-for-byte");
+        let decoded =
+            decode_thin_frame(&raw).map_err(|e| format!("{name} failed to decode: {e}"))?;
+        let reencoded =
+            encode_thin_frame(&decoded).map_err(|e| format!("{name} failed to re-encode: {e}"))?;
+        assert_eq!(
+            reencoded, raw,
+            "golden vector {name} must roundtrip byte-for-byte"
+        );
     }
     Ok(())
 }
@@ -207,7 +206,16 @@ fn identifier_hygiene_rejects_control_bidi_zwj_whitespace_and_oversized_names() 
 
 #[test]
 fn cursor_varint_rejects_non_canonical_trailing_zero_overflow_and_truncation() -> TestResult {
-    for val in [0_u64, 1, 127, 128, 16_383, 16_384, u64::from(u32::MAX), u64::MAX] {
+    for val in [
+        0_u64,
+        1,
+        127,
+        128,
+        16_383,
+        16_384,
+        u64::from(u32::MAX),
+        u64::MAX,
+    ] {
         let mut buf = Vec::new();
         push_varint(val, &mut buf);
         let mut c = Cursor::new(&buf);
@@ -246,7 +254,10 @@ fn frame_decoder_rejects_oversized_trailing_sync_mismatch_and_display_strip_boun
     // Trailing byte appended to a valid golden frame
     let mut trailing = decode_hex(THIN_VEC_HEAD)?;
     trailing.push(0x00);
-    assert_eq!(decode_thin_frame(&trailing), Err(ThinWireError::Trailing(1)));
+    assert_eq!(
+        decode_thin_frame(&trailing),
+        Err(ThinWireError::Trailing(1))
+    );
 
     // Presence list exceeding THIN_MAX_PRESENCE_ITEMS (32)
     let too_many_peers: Vec<String> = (0..=THIN_MAX_PRESENCE_ITEMS)

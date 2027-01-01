@@ -2,9 +2,7 @@
 //! classification, retryability/client-error taxonomy, and `Refusal` wire-body
 //! byte-identity (Refs #13762, #5805, #13760).
 
-use id_pg::{
-    Audience, ErrorCode, Failure, Feature, Refusal, RefusalCode, classify_response,
-};
+use id_pg::{Audience, ErrorCode, Failure, Feature, Refusal, RefusalCode, classify_response};
 
 #[test]
 fn classify_response_enforces_2xx_json_contract() {
@@ -99,14 +97,34 @@ fn error_code_taxonomy_audience_labels_and_type_mapping_escaping() {
     assert_eq!(Audience::Grantee.as_str(), "grantee");
 
     let all_codes = [
-        (ErrorCode::QueryShapeRefused, false, true, "query_shape_refused"),
+        (
+            ErrorCode::QueryShapeRefused,
+            false,
+            true,
+            "query_shape_refused",
+        ),
         (ErrorCode::LimitExceeded, false, true, "limit_exceeded"),
         (ErrorCode::NotAvailable, false, true, "not_available"),
-        (ErrorCode::CredentialUnavailable, false, false, "credential_unavailable"),
+        (
+            ErrorCode::CredentialUnavailable,
+            false,
+            false,
+            "credential_unavailable",
+        ),
         (ErrorCode::RateLimited, true, false, "rate_limited"),
         (ErrorCode::Timeout, true, false, "timeout"),
-        (ErrorCode::AdapterUnavailable, true, false, "adapter_unavailable"),
-        (ErrorCode::TypeMappingFailed, false, false, "type_mapping_failed"),
+        (
+            ErrorCode::AdapterUnavailable,
+            true,
+            false,
+            "adapter_unavailable",
+        ),
+        (
+            ErrorCode::TypeMappingFailed,
+            false,
+            false,
+            "type_mapping_failed",
+        ),
     ];
 
     for (code, retryable, client_error, wire_name) in all_codes {
@@ -137,16 +155,25 @@ fn refusal_variants_map_faithfully_to_adapter_errors_for_both_audiences() {
     let shape_refusal = Refusal::shape(Feature::JoinUnsupported);
     assert!(shape_refusal.code.is_shape_error());
     assert!(!shape_refusal.is_collapsed());
-    assert_eq!(ErrorCode::from(RefusalCode::QueryShapeRefused), ErrorCode::QueryShapeRefused);
+    assert_eq!(
+        ErrorCode::from(RefusalCode::QueryShapeRefused),
+        ErrorCode::QueryShapeRefused
+    );
 
     let limit_refusal = Refusal::limit_exceeded();
     assert!(!limit_refusal.code.is_shape_error());
     assert!(!limit_refusal.is_collapsed());
-    assert_eq!(ErrorCode::from(RefusalCode::LimitExceeded), ErrorCode::LimitExceeded);
+    assert_eq!(
+        ErrorCode::from(RefusalCode::LimitExceeded),
+        ErrorCode::LimitExceeded
+    );
 
     let collapsed_refusal = Refusal::not_available();
     assert!(collapsed_refusal.is_collapsed());
-    assert_eq!(ErrorCode::from(RefusalCode::NotAvailable), ErrorCode::NotAvailable);
+    assert_eq!(
+        ErrorCode::from(RefusalCode::NotAvailable),
+        ErrorCode::NotAvailable
+    );
 
     for refusal in [shape_refusal, limit_refusal, collapsed_refusal] {
         let owner_err = Failure::Refused(refusal.clone()).to_error(Audience::Owner);

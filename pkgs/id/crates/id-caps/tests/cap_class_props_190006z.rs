@@ -7,9 +7,8 @@
 use std::collections::BTreeSet;
 
 use id_caps::cap_class::{
-    CAP_CLASSES, CAP_CLASS_TABLE_VERSION, CLASS_FS_READ_ARBITRARY, CLASS_FS_SANDBOX,
-    CLASS_NET_OUT, CLASS_NONE, CLASS_UNKNOWN, UNKNOWN_CAP_CLASS, cap_class, is_known_cap_class,
-    resolve_cap_class,
+    CAP_CLASS_TABLE_VERSION, CAP_CLASSES, CLASS_FS_READ_ARBITRARY, CLASS_FS_SANDBOX, CLASS_NET_OUT,
+    CLASS_NONE, CLASS_UNKNOWN, UNKNOWN_CAP_CLASS, cap_class, is_known_cap_class, resolve_cap_class,
 };
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;

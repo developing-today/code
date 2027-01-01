@@ -196,4 +196,38 @@ ID_FLAKE_CHECKS_FILE="$FIXTURE" bash "$TMP/decoy/.github/scripts/check-id-pr-che
 grep -q "3 checks" "$TMP/out"
 echo "pass: symlinked invocation checks the script tree, not the decoy tree"
 
+# 11. Oracle: only the default checks assignment supplies the nightly
+# matrix. An unrelated quoted reference cannot rescue a removed entry.
+mkdir -p "$TMP/real/.github/workflows" "$TMP/bin"
+nightly="$TMP/real/.github/workflows/id-e2e-nightly.yml"
+cp "$SCRIPT_DIR/../workflows/id-e2e-nightly.yml" "$nightly"
+cat >"$TMP/bin/nix" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' alpha beta gamma test-e2e planted-bug-check nixos-serve \
+  nixos-world-host nixos-e2e nixos-playwright-e2e-chromium \
+  nixos-playwright-e2e-firefox nixos-integration
+SH
+chmod +x "$TMP/bin/nix"
+run_nightly_guard() {
+  RC=0
+  env -u ID_FLAKE_CHECKS_FILE PATH="$TMP/bin:$PATH" bash "$TMP/real/.github/scripts/check-id-pr-checks.sh" >"$TMP/out" 2>&1 || RC=$?
+}
+run_nightly_guard
+expect_pass "default nightly matrix"
+grep -q "Heavy check coverage OK (8 checks)" "$TMP/out"
+cp "$nightly" "$TMP/original.yml"
+sed -i '/^[[:space:]]*checks=/s/"test-e2e",//' "$nightly"
+echo '# "test-e2e" is mentioned only in a comment' >>"$nightly"
+run_nightly_guard
+expect_fail "missing check with decoy reference"
+grep -Fq "missing=['test-e2e']" "$TMP/out"
+sed '/^[[:space:]]*checks=/s/"test-e2e"/"test-e2e","test-e2e"/' "$TMP/original.yml" >"$nightly"
+run_nightly_guard
+expect_fail "duplicated nightly check"
+grep -q "duplicate default nightly checks" "$TMP/out"
+sed '/^[[:space:]]*checks=/s/"test-e2e"/"test-e2e","bogus"/' "$TMP/original.yml" >"$nightly"
+run_nightly_guard
+expect_fail "unexpected nightly check"
+grep -Fq "unexpected=['bogus']" "$TMP/out"
+
 echo "check-id-pr-checks.test.sh: all contract tests passed"
