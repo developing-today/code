@@ -10,6 +10,10 @@ try {
     const errors=[];
     page.on("pageerror",e=>errors.push(e.message));
     await page.route("**/*",route=>route.request().method()==="GET" ? route.continue() : route.abort());
+    // A newly added named export in the player can precede the public
+    // rollout. Keep the diagnostics module on the same revision.
+    await page.route(origin+"/try/platforms/diagnostics-panel.mjs",route=>route.fulfill({
+      path:"platforms/diagnostics-panel.mjs",contentType:"text/javascript"}));
     for(const path of ["player.mjs","player.css","progress.mjs","hold.mjs","default-controls.mjs","virtual-stick.mjs","boards.mjs","board-bot.mjs","club/board-engine.mjs","club/grid-canvas.mjs","club/cli-sprites.mjs","graph-sync.mjs","graph-read.mjs","club/flight.mjs","commands.mjs","replay-viewer.mjs"]){
       await page.route(origin+"/try/player/"+path,route=>route.fulfill({
         path:"player/"+path,contentType:path.endsWith(".css")?"text/css":"text/javascript"}));
@@ -21,10 +25,18 @@ try {
         assert.equal(await page.locator(selector).isVisible(),false,app+" hides "+selector);
       assert.ok(await page.locator("#leave-game").isVisible());
       assert.ok(await page.evaluate(()=>Math.abs(document.querySelector("main").getBoundingClientRect().height-innerHeight)<2));
+      const discussion=page.locator("[data-public-room]");
+      const summary=discussion.locator("summary").filter({hasText:"Public discussion · #"+app});
+      await summary.waitFor({state:"attached"});
+      assert.equal(await discussion.isVisible(),false,app+" keeps discussion off the playfield");
       await page.locator("#cabinet-tools").tap();
       assert.ok(await page.locator("#restart").isVisible());
+      assert.ok(await summary.isVisible(),app+" exposes discussion in standalone Options");
+      await summary.tap();
+      assert.ok(await summary.evaluate(node=>node.parentElement.open));
       await page.locator("#cabinet-tools").tap();
       await page.locator('body[data-cabinet="play"]').waitFor({timeout:3000});
+      assert.equal(await discussion.isVisible(),false,app+" hides discussion on return to play");
       if(app==="chess" || app==="checkers"){
         for(const [width,height] of [[730,350],[360,680]]){
           await page.setViewportSize({width,height});
@@ -64,6 +76,9 @@ try {
         await frame.locator('body[data-direct-game="store"][data-cabinet="play"][data-state="ready"]').waitFor({timeout:20000});
         assert.equal(await frame.locator("#leave-game").count(),0);
         assert.ok((await frame.locator(".tabletop").evaluate(el=>el.getBoundingClientRect().toJSON())).x>=32);
+        await frame.locator("#cabinet-tools").tap();
+        await frame.locator('body[data-cabinet="tools"]').waitFor();
+        assert.equal(await frame.locator("[data-public-room]").isVisible(),false,"Store owns embedded discussion");
       }
       assert.deepEqual(errors,[]);
       console.log("PASS",app);
