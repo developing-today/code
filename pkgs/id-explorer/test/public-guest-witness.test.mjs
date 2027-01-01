@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { parseWitnessArgs, runWitness } from "./public-guest-witness.mjs";
+
+const sha = "a".repeat(40);
+test("exact release and reviewed unique game IDs required before IO", async () => {
+  assert.deepEqual(parseWitnessArgs(["--expected-sha", sha, "--app", "pairs-parlor"]), { expectedSha: sha, apps: ["pairs-parlor"] });
+  for (const args of [[], ["--expected-sha", "a"], ["--expected-sha", sha],
+    ["--expected-sha", sha, "--app", "unknown"], ["--expected-sha", sha, "--app", "pairs-parlor", "--app", "pairs-parlor"],
+    ["--expected-sha", sha, "--app=pairs-parlor"]]) assert.throws(() => parseWitnessArgs(args));
+  let called = false;
+  await assert.rejects(runWitness({ expectedSha: sha, apps: ["unknown"] }, async () => { called = true; }));
+  assert.equal(called, false);
+});
+test("wrong revision or catalog/asset digest never proceeds to guest execution", async () => {
+  const opts = { expectedSha: sha, apps: ["pairs-parlor"] };
+  let requests = 0;
+  await assert.rejects(runWitness(opts, async (_url, init) => {
+    requests++;
+    assert.equal(init.method, "GET");
+    assert.equal(init.credentials, "omit");
+    return Response.json({ version: "b".repeat(40) });
+  }), /revision changed/);
+  assert.equal(requests, 1);
+  const entry = { id: "pairs-parlor", sourceCommit: sha, wasmSha256: "0".repeat(64) };
+  await assert.rejects(runWitness(opts, async url => url.endsWith("/version") ? Response.json({ version: sha })
+    : url.endsWith("catalog.json") ? Response.json([entry]) : new Response("wrong bytes")), /guest digest/);
+  await assert.rejects(runWitness(opts, async url => url.endsWith("/version") ? Response.json({ version: sha })
+    : Response.json([entry, entry])), /appear exactly once/);
+});
