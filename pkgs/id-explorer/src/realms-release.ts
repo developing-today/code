@@ -15,7 +15,7 @@ import core3 from "../built/try/player/apps/bricks-web.wasm";
 import core4 from "../built/try/player/apps/yacht-web.wasm";
 import core5 from "../built/try/player/apps/pacifism-web.wasm";
 
-// 20 zero-import clean-room Zig WASM cores covering 23/25 cartridge VM profiles (1.14 MiB total).
+// 20 zero-import clean-room Zig WASM cores covering 23/25 cartridge VM profiles.
 import chip8Core from "../platforms/fixtures/chip8/core/chip8_core.wasm";
 import dosCore from "../platforms/fixtures/dos/core/dos_core.wasm";
 import gbCore from "../platforms/fixtures/gb/core/gb_core.wasm";
@@ -36,8 +36,11 @@ import uxnCore from "../platforms/fixtures/uxn/core/uxn_core.wasm";
 import vircon32Core from "../platforms/fixtures/vircon32/core/vircon32_core.wasm";
 import zmachineCore from "../platforms/fixtures/zmachine/core/zmachine_core.wasm";
 import zztCore from "../platforms/fixtures/zzt/core/zzt_core.wasm";
-// Older recordings pin the exact pre-incremental renderer.
+// Deployed engines retained for recordings pinned to those exact bytes.
 import previousZztCore from "./historical/zzt-5452a1a5.wasm";
+import previousLiko12Core from "./historical/liko12-f8bf4850.wasm";
+import previousPico8Core from "./historical/pico8-1937cbfb.wasm";
+import previousTic80Core from "./historical/tic80-80aae10c.wasm";
 
 export const VM_CORE_MODULES: Readonly<Record<string, WebAssembly.Module>> = Object.freeze({
   chip8: chip8Core,
@@ -64,6 +67,9 @@ export const VM_CORE_MODULES: Readonly<Record<string, WebAssembly.Module>> = Obj
   zmachine: zmachineCore,
   zzt: zztCore,
   "zzt-5452a1a5": previousZztCore,
+  "liko12-f8bf4850": previousLiko12Core,
+  "pico8-1937cbfb": previousPico8Core,
+  "tic80-80aae10c": previousTic80Core,
 });
 
 const modules = new Map<string, WebAssembly.Module>([

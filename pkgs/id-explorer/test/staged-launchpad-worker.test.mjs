@@ -10,32 +10,36 @@ test("oracle: staged workerd requires all release Wasm imports and unambiguous c
   const apps = paths.filter(name => name.startsWith("built/try/player/apps/"))
     .map(name => ({ id: name.split("/").pop().replace("-web.wasm", ""), wasmSha256: "ab".repeat(32) }));
   const inventory = verifyReleaseInputs(paths, apps);
-  const active = "platforms/fixtures/zzt/core/zzt_core.wasm";
-  const archive = "src/historical/zzt-5452a1a5.wasm";
-  const historical = "5452a1a55271eaf77f33011dd1f78d984d73c15fb59a5a240aaa9e3c88f7120b";
-  const upgraded = inventory.get(active) !== historical;
-  assert.equal(inventory.size, upgraded ? 31 : 30);
-  assert.equal(inventory.has(archive), upgraded);
-  for (const name of upgraded ? [active, archive] : [active]) {
-    const bytes = readFileSync(new URL("../" + name, import.meta.url));
-    assert.equal(createHash("sha256").update(bytes).digest("hex"), inventory.get(name), name);
-  }
+  const { VM_CORE_SYSTEM_MAP, VM_HISTORICAL_CORES } = await import("../src/vm-score-verifier.mjs");
+  assert.equal(inventory.size, 34);
+  const current = new Map(inventory);
+  for (const { path } of VM_HISTORICAL_CORES) current.delete("src/" + path.slice(2));
 
   // Exercise both inventory transitions independently of the candidate.
-  const current = new Map(inventory);
-  current.delete(archive);
-  current.set(active, historical);
-  const initial = [...current.keys()];
-  const next = [...initial, archive];
-  assert.deepEqual(verifyReleaseInventory(initial, current), current);
-  assert.throws(() => verifyReleaseInventory(next, current), /inventory/);
-  current.set(active, "cd".repeat(32));
-  assert.throws(() => verifyReleaseInventory(initial, current), /inventory/);
-  assert.throws(() => verifyReleaseInventory([...initial, active], current), /inventory/);
-  assert.throws(() => verifyReleaseInventory([...next, archive], current), /inventory/);
-  const updated = verifyReleaseInventory(next, current);
-  assert.equal(updated.get(active), "cd".repeat(32));
-  assert.equal(updated.get(archive), historical);
+  for (const { systemId, sha256, path } of VM_HISTORICAL_CORES) {
+    const active = VM_CORE_SYSTEM_MAP[systemId].slice(3);
+    const archive = "src/" + path.slice(2);
+    assert.equal(inventory.get(archive), sha256);
+    for (const name of [active, archive]) {
+      const bytes = readFileSync(new URL("../" + name, import.meta.url));
+      assert.equal(createHash("sha256").update(bytes).digest("hex"), inventory.get(name), name);
+    }
+    const previous = new Map(current);
+    previous.set(active, sha256);
+    const initial = paths.filter(name => name !== archive);
+    const expected = new Map(inventory);
+    expected.delete(archive);
+    expected.set(active, sha256);
+    assert.deepEqual(verifyReleaseInventory(initial, previous), expected);
+    assert.throws(() => verifyReleaseInventory(paths, previous), /inventory/);
+    previous.set(active, "cd".repeat(32));
+    assert.throws(() => verifyReleaseInventory(initial, previous), /inventory/);
+    assert.throws(() => verifyReleaseInventory([...initial, active], previous), /inventory/);
+    assert.throws(() => verifyReleaseInventory([...paths, archive], previous), /inventory/);
+    const updated = verifyReleaseInventory(paths, previous);
+    assert.equal(updated.get(active), "cd".repeat(32));
+    assert.equal(updated.get(archive), sha256);
+  }
   const duplicate = await declaredReleaseInputs(code + '\nimport extra from "../built/try/live/driftline.wasm";');
   assert.equal(duplicate.length, paths.length + 1);
   assert.throws(() => verifyReleaseInputs(duplicate, apps), /inventory/);

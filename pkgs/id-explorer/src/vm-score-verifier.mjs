@@ -594,9 +594,18 @@ function canCompileDynamicWasm() {
   }
 }
 
-// This exact module was deployed before incremental rendering. Never
-// substitute the new binary for a recording that pinned the old one.
-const PREVIOUS_ZZT_SHA256 = "5452a1a55271eaf77f33011dd1f78d984d73c15fb59a5a240aaa9e3c88f7120b";
+// These deployed cores remain selectable only by a complete pin for the
+// same system. The short suffix names the static Worker import, never the
+// identity of a recording. Keep historical keys out of the public VM list.
+export const VM_HISTORICAL_CORES = Object.freeze([
+  ["zzt", "5452a1a55271eaf77f33011dd1f78d984d73c15fb59a5a240aaa9e3c88f7120b"],
+  ["liko12", "f8bf4850ffd93a6e781401384160b602d82d821e28ba30c2d738862826f34fad"],
+  ["pico8", "1937cbfbc4d69a2852f90ab45691ce652b0d25913b83acc6bac1576448af60da"],
+  ["tic80", "80aae10c768eb141b8841a4501b721495cd0e67d595f5d39ce8de9c73340c237"],
+].map(([systemId, sha256]) => {
+  const key = systemId + "-" + sha256.slice(0, 8);
+  return Object.freeze({ systemId, sha256, key, path: "./historical/" + key + ".wasm" });
+}));
 
 export async function resolveVmCoreModule(systemId, { vmCoreModules = null, env = null, corePin = null } = {}) {
   if (
@@ -606,10 +615,10 @@ export async function resolveVmCoreModule(systemId, { vmCoreModules = null, env 
   ) {
     return { ok: false, status: "unsupported_system", reason: `No Zig core registered for system '${String(systemId)}'` };
   }
-  const previousZzt = systemId === "zzt" && corePin === PREVIOUS_ZZT_SHA256;
-  const relPath = previousZzt ? "./historical/zzt-5452a1a5.wasm" : VM_CORE_SYSTEM_MAP[systemId];
-  const pinnedSha256 = previousZzt ? PREVIOUS_ZZT_SHA256 : VM_CORE_SHA256_MAP[systemId];
-  const key = previousZzt ? "zzt-5452a1a5" : systemId;
+  const archive = VM_HISTORICAL_CORES.find(item => item.systemId === systemId && item.sha256 === corePin);
+  const relPath = archive?.path ?? VM_CORE_SYSTEM_MAP[systemId];
+  const pinnedSha256 = archive?.sha256 ?? VM_CORE_SHA256_MAP[systemId];
+  const key = archive?.key ?? systemId;
 
   const injectedFromOpt =
     vmCoreModules && typeof vmCoreModules === "object" && Object.hasOwn(vmCoreModules, key)
