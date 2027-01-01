@@ -268,6 +268,24 @@ def _make_full_live_snapshot() -> dict:
                 "voice-line",
                 "webhook-gateway",
             ]
+        ]
+        + [
+            {
+                "id": "wd-mcp-today",
+                "account_id": acct,
+                "zone_id": z_today,
+                "hostname": "mcp.developing.today",
+                "service": "mcpx",
+                "enabled": True,
+            },
+            {
+                "id": "wd-mcp-com",
+                "account_id": acct,
+                "zone_id": z_com,
+                "hostname": "mcp.developing-today.com",
+                "service": "mcpx",
+                "enabled": True,
+            },
         ],
     }
 
@@ -340,7 +358,7 @@ class TestImportInventory(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             report = json.loads(report_out.read_text(encoding="utf-8"))
-            self.assertEqual(report["counts"]["declared-missing-live"], 62)
+            self.assertEqual(report["counts"]["declared-missing-live"], 64)
             self.assertEqual(report["counts"]["matched-import"], 0)
             self.assertEqual(report["counts"]["live-unmanaged"], 0)
             self.assertEqual(report["counts"]["ambiguous"], 0)
@@ -350,7 +368,7 @@ class TestImportInventory(unittest.TestCase):
             _assert_no_destroy_statements(self, hcl)
 
     def test_real_cloudflare_tf_full_live_roundtrip(self) -> None:
-        """Oracle: full live snapshot matches all 62 instances without duplicating zones.tf imports."""
+        """Oracle: full live snapshot matches all 64 instances without duplicating zones.tf imports."""
         snapshot = _make_full_live_snapshot()
         with tempfile.TemporaryDirectory() as td:
             live_path = Path(td) / "live.json"
@@ -377,9 +395,9 @@ class TestImportInventory(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             report = json.loads(report_out.read_text(encoding="utf-8"))
-            self.assertEqual(report["counts"]["matched-import"], 62)
+            self.assertEqual(report["counts"]["matched-import"], 64)
             self.assertEqual(report["counts"]["existing_import_blocks"], 8)
-            self.assertEqual(report["counts"]["emitted_import_blocks"], 54)
+            self.assertEqual(report["counts"]["emitted_import_blocks"], 56)
             self.assertEqual(report["counts"]["declared-missing-live"], 0)
             self.assertEqual(report["counts"]["live-unmanaged"], 0)
             self.assertEqual(report["counts"]["ambiguous"], 0)
