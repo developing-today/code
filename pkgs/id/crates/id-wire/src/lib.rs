@@ -993,51 +993,49 @@ mod tests {
     use proptest::prelude::*;
 
     fn room_strategy() -> impl Strategy<Value = String> {
-        "[a-z]{1,16}".prop_map(str::to_owned)
+        "[a-z]{1,16}".prop_map(|room_id| room_id)
     }
 
     fn label_strategy() -> impl Strategy<Value = String> {
-        "[a-z]{1,12}".prop_map(str::to_owned)
+        "[a-z]{1,12}".prop_map(|label| label)
     }
 
     fn message_strategy() -> impl Strategy<Value = ThinMessage> {
-        let room = room_strategy();
-        let label = label_strategy();
         prop_oneof![
-            (room.clone(), prop::option::of(prop::collection::vec(any::<u8>(), 0..=16)))
+            (room_strategy(), prop::option::of(prop::collection::vec(any::<u8>(), 0..=16)))
                 .prop_map(|(room_id, resume_token)| ThinMessage::SubscribeRoom { room_id, resume_token }),
-            room.clone().prop_map(|room_id| ThinMessage::UnsubscribeRoom { room_id }),
+            room_strategy().prop_map(|room_id| ThinMessage::UnsubscribeRoom { room_id }),
             (
-                room.clone(),
+                room_strategy(),
                 any::<u64>(),
                 any::<u64>(),
-                prop::collection::vec(label.clone(), 0..=4),
+                prop::collection::vec(label_strategy(), 0..=4),
                 prop::collection::vec(any::<u8>(), 0..=16),
             )
                 .prop_map(|(room_id, epoch, head_seq, presence, resume_token)| ThinMessage::SnapshotJoin {
                     room_id, epoch, head_seq, presence, resume_token,
                 }),
             (
-                room.clone(),
+                room_strategy(),
                 any::<u64>(),
                 any::<u64>(),
-                prop::collection::vec(label.clone(), 0..=4),
-                prop::collection::vec(label.clone(), 0..=4),
+                prop::collection::vec(label_strategy(), 0..=4),
+                prop::collection::vec(label_strategy(), 0..=4),
                 0_u8..=2,
             )
                 .prop_map(|(room_id, epoch, seq, joined, left, sync_state)| ThinMessage::PresenceDelta {
                     room_id, epoch, seq, joined, left, sync_state,
                 }),
-            (room.clone(), any::<u64>(), any::<u64>(), 0_u8..=2)
+            (room_strategy(), any::<u64>(), any::<u64>(), 0_u8..=2)
                 .prop_map(|(room_id, epoch, head_seq, sync_state)| ThinMessage::JournalHead {
                     room_id, epoch, head_seq, sync_state,
                 }),
-            (room.clone(), any::<u64>(), label.clone(), label)
+            (room_strategy(), any::<u64>(), label_strategy(), label_strategy())
                 .prop_map(|(room_id, correlation_seq, form_id, action_id)| ThinMessage::ConfirmAct {
                     room_id, correlation_seq, form_id, action_id,
                 }),
             (
-                room,
+                room_strategy(),
                 any::<u32>(),
                 0_u16..=31,
                 1_u16..=8,
