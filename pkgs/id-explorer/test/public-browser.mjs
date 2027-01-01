@@ -47,17 +47,42 @@ async function signedCredential(nonce,azp) {
   return input+"."+Buffer.from(sig).toString("base64url");
 }
 
+// Browser scenarios share the same real catalog and independent signed
+// sessions, but do not all happen in one admission window. Only the test
+// driver advances this clock, after a complete scenario (never mid-challenge).
+let elapsedMs = 0;
+function nextScenario() { elapsedMs += 181000; }
+const clock = `
+  import worker from "./public.mjs";
+  export * from "./public.mjs";
+  const wall = Date.now.bind(Date);
+  let elapsed = 0;
+  Date.now = () => wall() + elapsed;
+  export default {
+    ...worker,
+    async fetch(request, env, ctx) {
+      if (new URL(request.url).pathname === "/try/store/auth") {
+        elapsed = await (await env.TEST_CLOCK.fetch("https://clock.invalid/")).json();
+      }
+      return worker.fetch(request, env, ctx);
+    },
+  };
+`;
+
 const options = {
   host: "127.0.0.1", port: 0, https: true, cf: {},
   workers: [{
     name: "launchpad",
-    modules: [{type: "ESModule", path: "public.mjs", contents: outputFiles[0].text}],
+    modules: [
+      {type: "ESModule", path: "clock.mjs", contents: clock},
+      {type: "ESModule", path: "public.mjs", contents: outputFiles[0].text},
+    ],
     compatibilityDate: "2026-10-01",
     compatibilityFlags: ["nodejs_compat"],
     bindings: { GOOGLE_CLIENT_ID:"123456789-demo.apps.googleusercontent.com",
       GOOGLE_ANDROID_CLIENT_ID:"123456789-android.apps.googleusercontent.com" },
     durableObjects: {STORE: {className: "PublicLaunchpad", useSQLite: true}},
-    serviceBindings: {STARTER: assets},
+    serviceBindings: {STARTER: assets, TEST_CLOCK: () => Response.json(elapsedMs)},
     outboundService(req) {
       if (req.url!=="https://www.googleapis.com/oauth2/v3/certs") return new Response(null,{status:403});
       return Response.json({keys:[jwk]},{headers:{"Cache-Control":"public, max-age=300"}});
@@ -502,6 +527,7 @@ async function exercise(page, mf) {
     await page.click('[data-shelf=updates]');
     await page.getByText("No saved releases have changed.").waitFor();
 
+    nextScenario();
     // Oracle: signing out clears the session and the same passkey brings
     // back exactly the original namespace, release and write access.
     await page.click("#account");
@@ -867,6 +893,7 @@ async function exercise(page, mf) {
     } finally {
       await chatTab.close();
     }
+    nextScenario();
     // Create a second resident credential last. Chromium's virtual
     // authenticator automatically picks a credential, while the earlier
     // chat checks need the original author on every returning sign-in.
@@ -923,7 +950,10 @@ try {
   const context = await browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: "block"});
   await androidBrowser(browser);
   await androidGoogle(browser,await nativeReturn(browser));
-  if(!googleOnly)await exercise(await context.newPage(), mf);
+  if (!googleOnly) {
+    nextScenario();
+    await exercise(await context.newPage(), mf);
+  }
 } finally {
   await browser?.close();
   await mf.dispose();

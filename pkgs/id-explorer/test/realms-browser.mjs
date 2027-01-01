@@ -316,7 +316,16 @@ async function lantern(page) {
     await step.click();
     assert.equal(await step.textContent(), "Next day");
     assert.match(await page.locator(".ld > .ld-top").first().textContent(), /Day 1/);
-    await page.locator("#midway a[href='/try/realms/expedition.html']").click();
+    // Direct play hides Midway. Follow the visible Options route back to
+    // Lantern Trail and verify the expedition save survives the round trip.
+    const tools = page.locator("#cabinet-tools");
+    const trail = page.locator("#midway a[href='/try/realms/expedition.html']");
+    assert.equal(await tools.getAttribute("aria-expanded"), "false");
+    assert.equal(await trail.isVisible(), false);
+    await tools.click();
+    assert.equal(await tools.getAttribute("aria-expanded"), "true");
+    await trail.click();
+    await page.waitForURL(origin + "/try/realms/expedition.html");
     await ready();
     assert.equal(await attr("stage"), "2");
     // Continue a floor-36 save from the previous release. Each rank and
