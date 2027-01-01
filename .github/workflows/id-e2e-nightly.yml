@@ -12,11 +12,9 @@
 # non-aggregate checks in pkgs/id/flake.nix without the 5-6+ hour serial
 # `nix flake check` bottleneck.
 #
-# A `warmup` job builds `pkgs/id#packages.x86_64-linux.id-web-unchecked` once into
-# magic-nix-cache before the NixOS VM / test-e2e matrix fans out, avoiding a 6x
-# cold-cache thundering herd. The matrix runs on bare `ubuntu-24.04` VMs
-# (not containers) because NixOS VM tests require /dev/kvm, a 16G swapfile,
-# and host disk reclaim.
+# Build and export the two shared outputs once. A failed warmup stays red,
+# but only a broken Cargo manifest blocks the matrix. Its KVM checks need
+# bare ubuntu-24.04 runners for /dev/kvm, swap and disk reclamation.
 #
 # Each matrix job gets 150 minutes (135-minute step timeout) with a
 # 5-minute watchdog heartbeat and uploads its own per-check log artifact
@@ -56,6 +54,9 @@ jobs:
       filter_reason: ${{ steps.select.outputs.filter_reason }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify nightly cache failure and publication contracts
+        run: python3 .github/scripts/id-nightly-cache.test.py
 
       - name: Emit check matrix and evaluate idle-skip
         id: select
@@ -184,20 +185,17 @@ jobs:
             echo "- **Checks:** \`$checks\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # Verify the Cargo workspace manifest once before the heavy matrix fans out
-  # (hard failure: a broken manifest aborts before 8 VMs start) and, when any
-  # nixos-* or test-e2e check is selected, build shared id-web-unchecked and
-  # signed-world-e2e-fixture once into magic-nix-cache (best-effort via
-  # continue-on-error so transient cache or warmup failures never suppress
-  # per-check verdicts in the matrix below).
+  # Keep the manifest outcome separate from the cache verdict. The matrix
+  # uses !cancelled() and this output to run cold after a failed warmup.
   warmup:
-    name: "warmup: verify Cargo manifest & pre-populate magic-nix-cache (id-web-unchecked, signed-world-e2e-fixture)"
+    name: "warmup: verify Cargo manifest and publish shared Nix outputs"
     needs: select-checks
     if: needs.select-checks.outputs.run_e2e == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 105
     outputs:
       cargo_ok: ${{ steps.verify_cargo.outcome }}
+      cache_id: ${{ steps.publish.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -220,129 +218,121 @@ jobs:
               raise SystemExit(f"expected cargo verify-project JSON {expected!r}, got {actual!r}")
           '
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        id: nightly-deps-cache
-        if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
-        with:
-          path: ${{ runner.temp }}/nightly-deps-cache
-          key: id-nightly-deps-cache-v2-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/composition/variants.toml', 'pkgs/id/flake.lock', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.nix', 'pkgs/id/nix/**') }}
-
+      # #36101: 1,688 throttling messages from magic-nix-cache in
+      # 52954747917. Use one content-keyed archive here instead of per-path
+      # API requests. Keep the public substituter for the rest of the build.
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
         with:
           extra-conf: |
             accept-flake-config = true
-            # #774 recurrence (2026-11-12): when the Magic Nix Cache proxy
-            # throttles (HTTP 418), fall back to building from source
-            # instead of hard-failing the check on the narinfo fetch.
             fallback = true
-            max-jobs = 1
-            cores = 0
+            max-jobs = 2
+            cores = 2
 
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - name: Resolve exact Crane and vendor cache inputs
+        id: deps
         if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
-        continue-on-error: true
+        run: |
+          set -euo pipefail
+          for package in id-web-unchecked-deps check-cargo-vendor-dir; do
+            nix eval --raw "./pkgs/id#packages.x86_64-linux.$package.outPath"
+            printf '\n'
+          done > "$RUNNER_TEMP/deps-roots"
+          echo "key=id-nightly-deps-v3-$(sha256sum "$RUNNER_TEMP/deps-roots" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: restore
+        if: steps.deps.outputs.key != ''
         with:
-          use-flakehub: false
-          use-gha-cache: true
+          path: ${{ runner.temp }}/nightly-deps-cache
+          key: ${{ steps.deps.outputs.key }}
 
-      - name: Warm shared id-web-unchecked & signed-world-e2e-fixture into local Nix cache
-        if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
-        timeout-minutes: 35
-        continue-on-error: true
+      # A cold run took over 18 minutes just for this phase. Save it before
+      # compiling the two applications, even if either later build fails.
+      - name: Populate shared dependencies
+        if: steps.deps.outputs.key != ''
+        timeout-minutes: 40
         env:
-          DEPS_CACHE_HIT: ${{ steps.nightly-deps-cache.outputs.cache-hit }}
+          CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          extra_args=()
-          if [ -d "$RUNNER_TEMP/nightly-deps-cache" ] && [ -f "$RUNNER_TEMP/nightly-deps-cache/nix-cache-info" ]; then
-            extra_args+=(--extra-substituters "file://$RUNNER_TEMP/nightly-deps-cache?trusted=1")
-          fi
-          if [ "$DEPS_CACHE_HIT" != "true" ]; then
-            dep_out="$(
-              nix build "${extra_args[@]}" \
-                "./pkgs/id#packages.x86_64-linux.id-web-unchecked-deps" \
-                "./pkgs/id#packages.x86_64-linux.check-cargo-vendor-dir" \
-                --no-link --print-out-paths -L
-            )"
-            dep_paths=()
-            if [ -n "$dep_out" ]; then
-              mapfile -t dep_paths <<< "$dep_out"
-            fi
-            if [ "${#dep_paths[@]}" -eq 0 ]; then
-              echo "::error::nix build for nightly-deps-cache produced zero output paths"
-              exit 1
-            fi
-            deps_stage="$RUNNER_TEMP/nightly-deps-cache.staging"
-            rm -rf "$deps_stage"
-            mkdir -p "$deps_stage"
-            nix copy --to "file://$deps_stage?compression=zstd" "${dep_paths[@]}"
-            narinfo_count="$(find "$deps_stage" -maxdepth 1 -name '*.narinfo' | wc -l)"
-            if [ ! -f "$deps_stage/nix-cache-info" ] || [ "$narinfo_count" -eq 0 ]; then
-              echo "::error::nix copy for nightly-deps-cache produced missing nix-cache-info or zero .narinfo files"
-              rm -rf "$deps_stage"
-              exit 1
-            fi
-            rm -rf "$RUNNER_TEMP/nightly-deps-cache"
-            mv "$deps_stage" "$RUNNER_TEMP/nightly-deps-cache"
-            du -sh "$RUNNER_TEMP/nightly-deps-cache"
-          fi
-          out_text="$(
-            nix build "${extra_args[@]}" \
-              "./pkgs/id#packages.x86_64-linux.id-web-unchecked" \
-              "./pkgs/id#packages.x86_64-linux.signed-world-e2e-fixture" \
-              --no-link --print-out-paths -L
-          )"
-          out_paths=()
-          if [ -n "$out_text" ]; then
-            mapfile -t out_paths <<< "$out_text"
-          fi
-          if [ "${#out_paths[@]}" -eq 0 ]; then
-            echo "::error::nix build for nightly-nix-cache produced zero output paths"
-            exit 1
-          fi
-          out_stage="$RUNNER_TEMP/nightly-nix-cache.staging"
-          rm -rf "$out_stage"
-          mkdir -p "$out_stage"
-          nix copy --to "file://$out_stage?compression=zstd" "${out_paths[@]}"
-          narinfo_count="$(find "$out_stage" -maxdepth 1 -name '*.narinfo' | wc -l)"
-          if [ ! -f "$out_stage/nix-cache-info" ] || [ "$narinfo_count" -eq 0 ]; then
-            echo "::error::nix copy for nightly-nix-cache produced missing nix-cache-info or zero .narinfo files"
-            rm -rf "$out_stage"
-            exit 1
-          fi
-          rm -rf "$RUNNER_TEMP/nightly-nix-cache"
-          mv "$out_stage" "$RUNNER_TEMP/nightly-nix-cache"
-          du -sh "$RUNNER_TEMP/nightly-nix-cache"
-
-      - name: Verify local nightly Nix cache before upload
-        id: verify-nightly-nix-cache
-        if: contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')
-        run: |
-          set -euo pipefail
-          cache_dir="$RUNNER_TEMP/nightly-nix-cache"
-          narinfo_count=0
-          if [ -d "$cache_dir" ]; then
-            narinfo_count="$(find "$cache_dir" -maxdepth 1 -name '*.narinfo' | wc -l)"
-          fi
-          if [ -f "$cache_dir/nix-cache-info" ] && [ "$narinfo_count" -gt 0 ]; then
-            echo "Verified local nightly Nix cache (${narinfo_count} .narinfo files)."
-            echo "valid=true" >> "$GITHUB_OUTPUT"
+          cache="$RUNNER_TEMP/nightly-deps-cache"
+          mapfile -t roots < "$RUNNER_TEMP/deps-roots"
+          if [[ "$CACHE_HIT" == true ]]; then
+            nix build --no-link --max-jobs 0 --substituters "file://$cache?trusted=1" \
+              ./pkgs/id#packages.x86_64-linux.id-web-unchecked-deps \
+              ./pkgs/id#packages.x86_64-linux.check-cargo-vendor-dir
           else
-            echo "::warning::local nightly Nix cache missing or has zero .narinfo files; skipping artifact upload"
-            rm -rf "$cache_dir"
-            echo "valid=false" >> "$GITHUB_OUTPUT"
+            # Only one large compilation is on the dependency critical path.
+            nix build --no-link -L --max-jobs 4 --cores 0 \
+              ./pkgs/id#packages.x86_64-linux.id-web-unchecked-deps \
+              ./pkgs/id#packages.x86_64-linux.check-cargo-vendor-dir
+            nix copy --to "file://$cache?compression=zstd" "${roots[@]}"
           fi
+          nix path-info --store "file://$cache" --recursive "${roots[@]}" > /dev/null
+          du -sh "$cache"
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: steps.deps.outputs.key != '' && steps.restore.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/nightly-deps-cache
+          key: ${{ steps.deps.outputs.key }}
+
+      # On full runs these two roots are independent after the deps build.
+      # Only the Playwright VMs and test-e2e consume the signed fixture.
+      - name: Build and verify the selected shared outputs
+        if: steps.deps.outputs.key != ''
+        timeout-minutes: 50
+        env:
+          NEED_FIXTURE: ${{ contains(needs.select-checks.outputs.checks, 'nixos-playwright-') || contains(needs.select-checks.outputs.checks, 'test-e2e') }}
+        run: |
+          set -euo pipefail
+          targets=(./pkgs/id#packages.x86_64-linux.id-web-unchecked)
+          if [[ "$NEED_FIXTURE" == true ]]; then
+            targets+=(./pkgs/id#packages.x86_64-linux.signed-world-e2e-fixture)
+          fi
+          cache="$RUNNER_TEMP/nightly-nix-cache"
+          nix build --no-link --print-out-paths -L "${targets[@]}" > "$RUNNER_TEMP/roots"
+          mapfile -t roots < "$RUNNER_TEMP/roots"
+          [[ ${#roots[@]} -eq ${#targets[@]} ]]
+          nix copy --to "file://$cache?compression=zstd" "${roots[@]}"
+          # Inspect every NAR in the exported closure, not just the index.
+          nix store verify --store "file://$cache" --no-trust --recursive "${roots[@]}"
+          du -sh "$cache"
+          cat "$RUNNER_TEMP/roots"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: (contains(needs.select-checks.outputs.checks, 'nixos-') || contains(needs.select-checks.outputs.checks, 'test-e2e')) && steps.verify-nightly-nix-cache.outputs.valid == 'true'
-        continue-on-error: true
+        id: publish
+        if: steps.deps.outputs.key != ''
         with:
-          name: id-nightly-nix-cache
+          name: id-nightly-nix-cache-${{ github.run_attempt }}
           path: ${{ runner.temp }}/nightly-nix-cache
           retention-days: 1
           compression-level: 0
-          if-no-files-found: ignore
+          if-no-files-found: error
+
+      - name: Verify the published artifact belongs to this run
+        if: steps.deps.outputs.key != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.publish.outputs.artifact-id }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          for delay in 0 2 5 10; do
+            sleep "$delay"
+            if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" |
+              jq -e --arg id "$ARTIFACT_ID" --arg name "id-nightly-nix-cache-$GITHUB_RUN_ATTEMPT" --arg run "$GITHUB_RUN_ID" \
+                '(.id | tostring) == $id and .name == $name and (.workflow_run.id | tostring) == $run
+                 and (.size_in_bytes | type == "number" and . > 0) and .expired == false'
+            then
+              echo "Verified Nix artifact $ARTIFACT_ID on run $GITHUB_RUN_ID." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "::error::Nightly Nix artifact was missing, empty, expired or from a different run"
+          exit 1
 
   check:
     name: "heavy: ${{ matrix.check }}"
@@ -361,26 +351,13 @@ jobs:
         with:
           extra-conf: |
             accept-flake-config = true
-            # #774 recurrence (2026-11-12): when the Magic Nix Cache proxy
-            # throttles (HTTP 418), fall back to building from source
-            # instead of hard-failing the check on the narinfo fetch.
+            # Keep the public binary cache and allow source builds if it is unavailable.
             fallback = true
             # id-web-unchecked and signed-world-e2e-fixture are pre-warmed via
             # id-nightly-nix-cache; use all 4 vCPUs for fallback builds.
             max-jobs = 4
             cores = 4
 
-      # Same store cache as the PR gate, so the nightly run starts warm
-      # and unchanged derivations are not rebuilt from cold (#288).
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        continue-on-error: true
-        with:
-          # FlakeHub Cache off (#2120): no id-token is granted and the
-          # developing-today org is not registered, so the action's
-          # opportunistic FlakeHub enable hard-failed jobs on an auth
-          # error. The GitHub Actions cache is the cache.
-          use-flakehub: false
-          use-gha-cache: true
       # #20442: extra swap so a memory peak during the NixOS VM checks slows
       # the build instead of taking the runner down. Disk is not the
       # limit here (85-108 GB free after the reclaim below in past runs).
@@ -437,21 +414,97 @@ jobs:
           nproc
           df -h / /nix/store
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: startsWith(matrix.check, 'nixos-') || matrix.check == 'test-e2e'
-        continue-on-error: true
+      # This check runs its own source mutations. Import only the two
+      # Crane dependency roots, never an application or test result.
+      - name: Resolve planted check dependency paths
+        if: matrix.check == 'planted-bug-check'
+        id: planted_key
+        run: |
+          set -euo pipefail
+          for package in check-cargo-artifacts check-cargo-vendor-dir; do
+            nix eval --raw "./pkgs/id#packages.x86_64-linux.$package.outPath"
+            printf '\n'
+          done > "$RUNNER_TEMP/planted-roots"
+          echo "key=id-planted-deps-v1-$(sha256sum "$RUNNER_TEMP/planted-roots" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: planted_restore
+        if: matrix.check == 'planted-bug-check'
         with:
-          name: id-nightly-nix-cache
+          path: ${{ runner.temp }}/cargo-nix-cache
+          key: ${{ steps.planted_key.outputs.key }}
+          restore-keys: |
+            id-check-cargo-nix-cache-v4-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/nix/**') }}-
+            id-check-cargo-nix-cache-v3-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/nix/**', 'pkgs/id/web/bun.lock') }}
+
+      - name: Verify planted check dependencies
+        if: matrix.check == 'planted-bug-check'
+        id: planted_deps
+        env:
+          EXACT_HIT: ${{ steps.planted_restore.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/cargo-nix-cache"
+          mapfile -t roots < "$RUNNER_TEMP/planted-roots"
+          targets=(./pkgs/id#packages.x86_64-linux.check-cargo-artifacts ./pkgs/id#packages.x86_64-linux.check-cargo-vendor-dir)
+          if [[ -f "$cache/nix-cache-info" ]] && nix path-info --store "file://$cache" --recursive "${roots[@]}" > /dev/null; then
+            nix build --no-link --max-jobs 0 --substituters "file://$cache?trusted=1" "${targets[@]}"
+            echo "Imported shared Cargo dependencies" >> "$GITHUB_STEP_SUMMARY"
+          else
+            [[ "$EXACT_HIT" != true ]] || { echo "::error::Invalid planted dependency archive"; exit 1; }
+            extra=()
+            if [[ -f "$cache/nix-cache-info" ]]; then
+              extra+=(--extra-substituters "file://$cache?trusted=1")
+            fi
+            nix build --no-link -L "${extra[@]}" "${targets[@]}"
+            nix copy --to "file://$cache.staging?compression=zstd" "${roots[@]}"
+            nix store verify --store "file://$cache.staging" --no-trust --recursive "${roots[@]}"
+            if [[ -d "$cache" ]]; then mv "$cache" "$cache.previous"; fi
+            mv "$cache.staging" "$cache"
+            echo "save=true" >> "$GITHUB_OUTPUT"
+          fi
+          nix path-info "${roots[@]}"
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: planted_save
+        if: steps.planted_deps.outputs.save == 'true'
+        with:
+          path: ${{ runner.temp }}/cargo-nix-cache
+          key: ${{ steps.planted_key.outputs.key }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        id: download
+        if: needs.warmup.result == 'success' && (startsWith(matrix.check, 'nixos-') || matrix.check == 'test-e2e')
+        with:
+          artifact-ids: ${{ needs.warmup.outputs.cache_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/nightly-nix-cache
 
-      # Watchdog + log capture (#1372, see header): heartbeat every
-      # 5 minutes naming the phase, output tee'd to flake-check.log
-      # (uploaded below even when the job is cancelled), step timeout
-      # 270 < job timeout 300 so the always() steps still run. With
-      # only_checks set, each named check runs on its own under a
-      # per-check GNU timeout budget and the step ends with a summary
-      # naming every failed check.
+      # A successful transfer must satisfy the selected flake installables
+      # without rebuilding them. The heavy check still runs on cache failure.
+      - name: Import the exact shared outputs used by this check
+        id: prefill
+        if: steps.download.outcome == 'success'
+        env:
+          CHECK_NAME: ${{ matrix.check }}
+        run: |
+          set -euo pipefail
+          outputs=(id-web-unchecked)
+          if [[ "$CHECK_NAME" == test-e2e || "$CHECK_NAME" == nixos-playwright-* ]]; then
+            outputs+=(signed-world-e2e-fixture)
+          fi
+          for package in "${outputs[@]}"; do
+            root="$(nix build --no-link --print-out-paths --max-jobs 0 \
+              --substituters "file://$RUNNER_TEMP/nightly-nix-cache?trusted=1" \
+              "./pkgs/id#packages.x86_64-linux.$package")"
+            nix path-info "$root"
+            echo "Imported $package at $root" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      # Keep the check verdict visible independently of download/import
+      # errors. Earlier setup failures and cancellations still stop this job.
       - name: Run heavy check ${{ matrix.check }} (watchdog, log capture)
+        if: "!cancelled() && (success() || steps.download.outcome == 'failure' || steps.prefill.outcome == 'failure' || steps.planted_key.outcome == 'failure' || steps.planted_restore.outcome == 'failure' || steps.planted_deps.outcome == 'failure' || steps.planted_save.outcome == 'failure')"
         timeout-minutes: 135
         env:
           CHECK_NAME: ${{ matrix.check }}
@@ -479,11 +532,7 @@ jobs:
           }
           trap cleanup EXIT
 
-          extra_args=()
-          if [ -d "$RUNNER_TEMP/nightly-nix-cache" ] && [ -f "$RUNNER_TEMP/nightly-nix-cache/nix-cache-info" ]; then
-            extra_args+=(--extra-substituters "file://$RUNNER_TEMP/nightly-nix-cache?trusted=1")
-          fi
-          nix build "${extra_args[@]}" "./pkgs/id#checks.x86_64-linux.${CHECK_NAME}" --no-link -L 2>&1 | tee flake-check.log
+          nix build "./pkgs/id#checks.x86_64-linux.${CHECK_NAME}" --no-link -L 2>&1 | tee flake-check.log
           exit "${PIPESTATUS[0]}"
 
       - name: Disk space after check

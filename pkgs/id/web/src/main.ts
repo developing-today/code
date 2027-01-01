@@ -173,16 +173,17 @@ function initScrollShowHeader(
   let ticking = false;
 
   const handleScroll = (): void => {
-    const scrollTop = window.scrollY || document.documentElement.scrollTop;
-    const windowHeight = window.innerHeight;
-    const docHeight = document.documentElement.scrollHeight;
-    const scrollBottom = docHeight - scrollTop - windowHeight;
-    const isScrollingUp = scrollTop < lastScrollTop;
-    const atTop = scrollTop <= headerHeight;
-    const atBottom = scrollBottom <= footerHeight;
-
     if (!ticking) {
       window.requestAnimationFrame(() => {
+        // A checkbox selection and a scroll can both change layout in one
+        // frame. Use the latest position when we paint the navigation.
+        const scrollTop = window.scrollY || document.documentElement.scrollTop;
+        const windowHeight = window.innerHeight;
+        const docHeight = document.documentElement.scrollHeight;
+        const scrollBottom = docHeight - scrollTop - windowHeight;
+        const isScrollingUp = scrollTop < lastScrollTop;
+        const atTop = scrollTop <= headerHeight;
+        const atBottom = scrollBottom <= footerHeight;
         // === HEADER ===
         if (atTop) {
           // At the very top - in normal document flow

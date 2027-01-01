@@ -773,6 +773,14 @@ div:has(> #display-name-input) {
 }
 
 /* Batch controls persist while the server replaces file rows. */
+/* On /files the bar can grow by several rows when a selection is made.
+ * Keep both navigation boxes in the flex column while they slide in/out.
+ * Switching to fixed positioning shifts the controls under the pointer. */
+#main:has(#bulk-action-bar) :is(#main-header, #main-footer).floating {
+  position: sticky;
+  flex-shrink: 0;
+}
+
 #bulk-action-bar:not([hidden]) {
   display: grid;
   gap: 0.75rem;
