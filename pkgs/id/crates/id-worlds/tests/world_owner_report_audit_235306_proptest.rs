@@ -109,7 +109,7 @@ proptest! {
         }
 
         let req = ReportRequest {
-            world_id: world_id.clone(),
+            world_id,
             generated_at_unix_ms: win_end,
             window: ReportWindow {
                 from_unix_ms: win_start,
@@ -267,10 +267,10 @@ proptest! {
         prop_assert_eq!(&enriched.joins, &base.joins);
         prop_assert_eq!(&enriched.journal, &base.journal);
         prop_assert_eq!(&enriched.storage, &base.storage);
-        prop_assert_eq!(enriched.members.active_count, Measured::Known(connected));
-        prop_assert_eq!(enriched.members.sessions, Measured::Known(sessions));
+        prop_assert_eq!(&enriched.members.active_count, &Measured::Known(connected));
+        prop_assert_eq!(&enriched.members.sessions, &Measured::Known(sessions));
         prop_assert_eq!(enriched.members.as_of_unix_ms, Some(as_of));
-        prop_assert_eq!(enriched.program_runs.count, Measured::Known(update_calls));
+        prop_assert_eq!(&enriched.program_runs.count, &Measured::Known(update_calls));
         prop_assert_eq!(enriched.program_runs.scope, ProgramRunScope::ProgramInstanceInProcess);
         prop_assert!(!enriched.program_runs.complete);
 

@@ -1308,3 +1308,74 @@ Residual risk: neither suite has executed yet (compile blocked verify-1)
 and own-path clippy remains unobserved until a verify run gets past the
 id-grants baseline; compile/runtime/clippy proof is the parent's verify
 dispatch.
+
+## Round 39 fix-forward lane B — set fix12b39-id-worlds-2 (PR #36442)
+
+Verify-1 run 53114968943: stem
+`world_owner_report_audit_235306_proptest` (package id-worlds)
+TEST_RC=101 — one compile error, E0382 use of partially moved value
+`enriched` at
+`pkgs/id/crates/id-worlds/tests/world_owner_report_audit_235306_proptest.rs:277`.
+Clippy in the same run stopped at the id-grants baseline (#35382,
+untouched); own-path clippy for this test file was not reached.
+
+### world_owner_report_audit_235306_proptest
+
+Error class: 1 compile error (E0382). `prop_assert_eq!` compared
+`enriched.members.sessions` by value, partially moving it out of
+`enriched`, which is then consumed whole by
+`enriched.with_live(None)` two assertions later. Production citation:
+`Measured<T>` derives only `Clone, Debug, PartialEq, Eq` — not `Copy` —
+at `pkgs/id/crates/id-worlds/src/world_owner_report.rs:365-366`, and
+`OwnerReport::with_live` takes `mut self` by value at
+`pkgs/id/crates/id-worlds/src/world_owner_report.rs:1030`. Fix
+(test side only): compare by reference —
+`&enriched.members.sessions` vs `&Measured::Known(sessions)` — same
+exact-value oracle, no move. The two sibling by-value `Measured`
+comparisons in the same block (`members.active_count`,
+`program_runs.count`) are the same partial-move hazard against the
+same `with_live(None)` consumption and were likewise switched to
+reference comparison; `as_of_unix_ms` (`Option<u64>`, `Copy`) and
+`program_runs.scope` (`ProgramRunScope` derives `Copy`,
+`world_owner_report.rs:565-567`) stay by value.
+
+Clippy hardening from the hand audit (own-path clippy unobserved, see
+above): the first proptest cloned `world_id` into the `ReportRequest`
+with no later use (`clippy::redundant_clone` risk under nursery warn);
+`world_id` is now moved. All other `.clone()`s are load-bearing
+(`world_id` for the header line, `subj`, `base`, `req`). No
+`unwrap`/`expect`/`panic` (fallible calls map to
+`TestCaseError::fail` or propagate via `?`), no casts, no
+`to_string()`.
+
+Oracle alignment re-checked against current production (all in
+`pkgs/id/crates/id-worlds/src/world_owner_report.rs`, unchanged):
+duplicate `Issued` ids are skipped before any counting
+(:849-851), admission stops at `max_participants` setting
+`over_limit` (:852-855), subjects/delegated/recent record only on
+first admission (:856-875, `recent` capped at `sample_limit` and
+reversed newest-first at :898-911), revocation flags only an
+already-admitted participant (:878-885) — matching the
+count/delegated/host-issued/revoked/subjects/recent-length oracles
+and the bounds test's admitted/`complete`/newest-first oracles;
+`complete` is `!over_limit && !torn_tail` (:968); an unterminated
+final line sets `torn_tail` and stops (:810-814); header refusals are
+`MissingHeader`/`WrongWorld`/`UnsupportedJournalVersion` (version
+outside `1..=MAX_JOURNAL_VERSION`) at :823-833, a second `Created`
+is `Malformed { line }` (:841), and an over-limit line is
+`OversizedLine { line }` (:764) — matching the error-mode test;
+`timed_since` resets to `None` on an untimed join (:865), yielding
+`JoinTimeNotRecorded` for `available_since`/`in_window` (:937-944) —
+matching the untimed-join test; `members_section`/`program_runs_section`
+(:989-1023) map a live snapshot to `Known(connected)`/`Known(sessions)`/
+`Some(as_of)` and `Known(update)` with scope
+`ProgramInstanceInProcess`, `complete: false`, and `None` back to the
+unavailable defaults `project` installs (:978-985), with `with_live`
+touching only those two sections (:1030-1034) — matching the
+durable-preservation and cleared-equals-base oracles. No assertions
+weakened.
+
+Residual risk: the suite has not executed yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run
+gets past the id-grants baseline; compile/runtime/clippy proof is the
+parent's verify dispatch.
