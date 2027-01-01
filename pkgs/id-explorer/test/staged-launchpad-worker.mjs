@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { posix, relative, resolve, sep } from "node:path";
 import { build, transform } from "esbuild";
-import { VM_CORE_SHA256_MAP, VM_CORE_SYSTEM_MAP } from "../src/vm-score-verifier.mjs";
+import { VM_CORE_SHA256_MAP, VM_CORE_SYSTEM_MAP, VM_HISTORICAL_CORES } from "../src/vm-score-verifier.mjs";
 
 // onResolve can be cached by specifier. Check declarations before the bundle
 // combines duplicate imports, including aliases unused by the final code.
@@ -44,13 +44,18 @@ export function verifyReleaseInputs(paths, catalog) {
 export function verifyReleaseInventory(paths, current) {
   assert.equal(current.size, 30, "review changes to the release module inventory");
   const expected = new Map(current);
-  // Replays issued before the ZZT upgrade must run against those exact
-  // bytes. Until the active core changes, its single import serves both.
-  const oldZzt = "5452a1a55271eaf77f33011dd1f78d984d73c15fb59a5a240aaa9e3c88f7120b";
-  const active = current.get("platforms/fixtures/zzt/core/zzt_core.wasm");
-  assert.match(active, /^[a-f0-9]{64}$/, "missing active ZZT pin");
-  if (active !== oldZzt) expected.set("src/historical/zzt-5452a1a5.wasm", oldZzt);
-  assert.equal(expected.size, active === oldZzt ? 30 : 31, "historical ZZT inventory");
+  // A deployed pin may coincide with the active module during a transition.
+  // Require one additional file for every other retained engine.
+  assert.equal(VM_HISTORICAL_CORES.length, 3, "review changes to the historical inventory");
+  let archiveCount = 0;
+  for (const { systemId, sha256, path } of VM_HISTORICAL_CORES) {
+    const active = current.get(posix.join("src", VM_CORE_SYSTEM_MAP[systemId]));
+    assert.match(active, /^[a-f0-9]{64}$/, "missing active pin " + systemId);
+    if (active === sha256) continue;
+    expected.set(posix.join("src", path), sha256);
+    archiveCount++;
+  }
+  assert.equal(expected.size, 30 + archiveCount, "historical engine inventory");
   assert.deepEqual([...paths].sort(), [...expected.keys()].sort(), "release Wasm import inventory");
   return expected;
 }

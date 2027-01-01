@@ -261,12 +261,18 @@ class CheckRegressionTests(unittest.TestCase):
             checked += len(rows)
         self.assertEqual((checked, len(profiles), len(engines)), (28, 25, 3))
 
-    def test_hosted_x86_8370c_references(self) -> None:
-        """Oracle: five early references, five independent repeats and 28 first measurements on the 8370C."""
+    def test_hosted_x86_8370c_and_9v45_references(self) -> None:
+        """Oracle: each model keeps its five early references and adds only 25 adapters and three engines."""
         baseline = load_baselines()
-        early = "53077266250"
-        model = "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
-        for run_id, revision, expected in ((early, "5cc60b0e", (4, 5, 0, 0)), ("53121235322", "f62cae21", (6, 33, 25, 3))):
+        intel = "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
+        amd = "AMD EPYC 9V45 96-Core Processor"
+        runs = [
+            ("53077266250", "5cc60b0e", intel, (4, 5, 0, 0)),
+            ("53121235322", "f62cae21", intel, (6, 33, 25, 3)),
+            ("53083185148", "0be4e9ab", amd, (4, 5, 0, 0)),
+            ("53127277452", "90cc609f", amd, (6, 33, 25, 3)),
+        ]
+        for run_id, revision, model, expected in runs:
             with self.subTest(run_id=run_id):
                 archive = HERE / "evidence" / "36101" / run_id / "x86_64"
                 files = sorted(archive.rglob("*.json"))
@@ -286,7 +292,11 @@ class CheckRegressionTests(unittest.TestCase):
                             profiles.add(row["workload"]["systemId"])
                         elif path.name == "vm-bench-x86_64-native.json":
                             engines.add(row["target"]["runtimeVersion"])
-                        first = run_id == early or path.name in {"adapters.json", "vm-bench-x86_64-native.json"}
+                        first = run_id in {"53077266250", "53083185148"} or path.name in {
+                            "adapters.json", "vm-bench-x86_64-native.json"
+                        }
+                        if row["workload"]["id"] == "adapter-wasm4":
+                            self.assertEqual(row["timings"]["fuelUsed"], 145)
                         self.assertEqual(baseline["results"].count(row), int(first))
                         other = copy.deepcopy(row)
                         other["environment"]["hardwareModel"] = "Intel(R) Xeon(R) 6975P-C"

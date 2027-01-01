@@ -21,7 +21,7 @@
 
 Released on **February 28, 2025** during DeepSeek's Open Source Week under a clean **MIT License**, **`SmallPond`** (`deepseek-ai/smallpond`) is a lightweight Python distributed data-processing framework that scales in-process **DuckDB** to petabyte-class Parquet pipelines by pairing **manual partition-level scheduling** (optional Ray Core or built-in scheduler) with DeepSeek's RDMA/NVMe distributed filesystem (**[`3FS`](./deepseek-3fs-fire-flyer-file-system-2025-2026-craq-chain-replication-foundationdb-stateless-metadata-usrbio-vs-fuse-vnext-erasure-coding-kvcache-and-vs-drbd-linstor-for-fleet-and-homelab-2026.md)**) ([GitHub `smallpond`](https://github.com/deepseek-ai/smallpond), [Analytics Vidhya](https://www.analyticsvidhya.com/blog/2025/03/guide-to-smallpond/)).
 
-SmallPond's headline GraySort result—sorting **110.5 TiB** across **8,192 partitions** in **30 minutes 14 seconds (3.66 TiB/min)** on 50 compute nodes and 25 `3FS` storage nodes—proved that stateless DuckDB workers over a fast shared filesystem can rival JVM-heavy Spark clusters without long-running coordinator daemons ([GitHub `smallpond`](https://github.com/deepseek-ai/smallpond)). Yet late-2026 telemetry tells a sobering adoption story: PyPI recorded only **244 trailing-30-day downloads** in August 2026 ([Open Source AI Map](https://www.aipotluck.org/product/smallpond)). Because SmallPond requires manual `repartition()`, Linux-only Python packaging, and `3FS`/RDMA storage to shine—and lags plain single-node DuckDB below ~10 TB—**Fleet**, **Atlas**, and **Launchpad** are better served by **DuckDB 2.0 LTS + DuckLake 1.1 on Cloudflare R2** (or Cloudflare Basin / ClickHouse), borrowing SmallPond's *pattern* (stateless partition-scoped DuckDB batch jobs over shared storage) rather than adopting the library directly.
+SmallPond's headline GraySort result—sorting **110.5 TiB** across **8,192 partitions** in **30 minutes 14 seconds (3.66 TiB/min)** on 50 compute nodes and 25 `3FS` storage nodes—proved that stateless DuckDB workers over a fast shared filesystem can rival JVM-heavy Spark clusters without long-running coordinator daemons ([GitHub `smallpond`](https://github.com/deepseek-ai/smallpond)). Yet late-2026 telemetry tells a sobering adoption story: PyPI recorded only **244 trailing-30-day downloads** in August 2026 ([Open Source AI Map](https://www.aipotluck.org/product/smallpond)). Because SmallPond requires manual `repartition()`, Linux-only Python packaging, and `3FS`/RDMA storage to shine—and lags plain single-node DuckDB below ~10 TB—**Fleet**, **Atlas**, and **Launchpad** are better served by **DuckDB 2.0 LTS + DuckLake 1.1 on Cloudflare R2** (or Cloudflare Basin / ClickHouse), borrowing SmallPond's _pattern_ (stateless partition-scoped DuckDB batch jobs over shared storage) rather than adopting the library directly.
 
 ---
 
@@ -32,6 +32,7 @@ SmallPond's headline GraySort result—sorting **110.5 TiB** across **8,192 part
 SmallPond exposes a minimal Python DataFrame API (`read_parquet`, `repartition`, `map`, `filter`, `partial_sql`) backed by a lazy DAG of logical nodes (`DataSourceNode`, `HashPartitionNode`, `SqlEngineNode`) that only executes when an explicit action (`write_parquet()`, `to_pandas()`, `compute()`, `count()`, `take()`) is called ([`mehdio`](https://blog.mehdio.com/p/duckdb-goes-distributed-deepseeks)).
 
 Its defining architectural choice is **coarse-grained partition-level distribution**:
+
 - **How SmallPond Scales**: Each partition is handed in its entirety to an isolated **in-process DuckDB instance** (which still parallelizes internally across local CPU threads).
 - **How Spark / Daft / DataFusion Scale**: Operator-level query plans split individual joins, aggregations, and shuffles into fine-grained distributed stages with cost-based optimizers ([Orange Business](https://medium.com/orange-business/distributed-duckdb-with-smallpond-a-single-node-scenario-acaf6b6039bf)).
 - **Manual Repartitioning Gate**: Before executing `partial_sql`, the high-level API requires explicit `repartition(npartitions, ...)` using one of four strategies: file count, `by_rows`, `hash_by` (column hash), or column `by` ([Orange Business](https://medium.com/orange-business/distributed-duckdb-with-smallpond-a-single-node-scenario-acaf6b6039bf), [Analytics Vidhya](https://www.analyticsvidhya.com/blog/2025/03/guide-to-smallpond/)).
@@ -50,20 +51,20 @@ Its defining architectural choice is **coarse-grained partition-level distributi
 - **Vendor Benchmark (GraySort)**: 50 compute nodes + 25 `3FS` storage nodes sorted **110.5 TiB** across **8,192 partitions** in **30m 14s** (**3.66 TiB/min**) ([GitHub `smallpond`](https://github.com/deepseek-ai/smallpond), [Analytics Vidhya](https://www.analyticsvidhya.com/blog/2025/03/guide-to-smallpond/)).
 - **Scale Thresholds (Community Engineering Consensus)**:
   - **< 10 TB**: Plain single-node DuckDB (or DuckLake on R2/S3) is faster and far simpler; SmallPond without `3FS` adds scheduling and repartitioning overhead ([Definite.app](https://www.definite.app/blog/smallpond)).
-  - **10 TB – 1 PB+**: SmallPond shines on embarrassingly parallel Parquet preprocessing, log crunching, and AI corpus sorting—*provided* a dedicated RDMA/`3FS` cluster and DevOps team already exist ([Definite.app](https://www.definite.app/blog/smallpond)).
+  - **10 TB – 1 PB+**: SmallPond shines on embarrassingly parallel Parquet preprocessing, log crunching, and AI corpus sorting—_provided_ a dedicated RDMA/`3FS` cluster and DevOps team already exist ([Definite.app](https://www.definite.app/blog/smallpond)).
 - **Late-2026 Adoption Audit**: Verified MIT license with zero open-core/enterprise gating (Dec 11, 2026), but trailing-30-day PyPI downloads stood at just **244** as of August 13, 2026—reflecting its niche fit as an internal DeepSeek AI-cluster utility rather than a general-purpose lakehouse engine ([Open Source AI Map](https://www.aipotluck.org/product/smallpond)).
 
 ### 3.2 Comparative Architecture Matrix
 
-| Dimension | DeepSeek `SmallPond` (MIT) | DuckDB 2.0 LTS + DuckLake 1.1 | Daft (Ray / Native) | Cloudflare Basin SQL (DataFusion) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Execution Granularity** | Coarse partition-level (1 DuckDB per partition) | Single-node vectorized OLAP (async I/O) | Fine-grained operator-level DAG | Managed distributed DataFusion |
-| **Partitioning & Joins** | **Manual `repartition()`**; weak cross-partition joins | Automatic single-node CBO + spill-to-disk | Automatic distributed shuffles & multi-modal | Automatic Iceberg partition pruning |
-| **Storage Assumption** | Shared RDMA/NVMe POSIX (`3FS`) | Object storage (R2/S3/GCS) + SQL catalog | Object storage (S3/R2/GCS) + Arrow | Cloudflare R2 + Iceberg REST |
-| **OS / Platform Reach** | **Linux-only** Python (`3.8–3.12`) | Linux/macOS/Windows/Wasm/Android | Linux/macOS/Windows | Serverless edge / HTTP API |
-| **Sweet Spot** | 10 TB–PB+ AI corpus sort/ETL on `3FS` | < 10 TB Fleet/Atlas/Launchpad lakehouse | Multi-modal Python/AI ETL on Ray | Zero-ops streaming Iceberg on R2 |
+| Dimension                 | DeepSeek `SmallPond` (MIT)                             | DuckDB 2.0 LTS + DuckLake 1.1             | Daft (Ray / Native)                          | Cloudflare Basin SQL (DataFusion)   |
+| :------------------------ | :----------------------------------------------------- | :---------------------------------------- | :------------------------------------------- | :---------------------------------- |
+| **Execution Granularity** | Coarse partition-level (1 DuckDB per partition)        | Single-node vectorized OLAP (async I/O)   | Fine-grained operator-level DAG              | Managed distributed DataFusion      |
+| **Partitioning & Joins**  | **Manual `repartition()`**; weak cross-partition joins | Automatic single-node CBO + spill-to-disk | Automatic distributed shuffles & multi-modal | Automatic Iceberg partition pruning |
+| **Storage Assumption**    | Shared RDMA/NVMe POSIX (`3FS`)                         | Object storage (R2/S3/GCS) + SQL catalog  | Object storage (S3/R2/GCS) + Arrow           | Cloudflare R2 + Iceberg REST        |
+| **OS / Platform Reach**   | **Linux-only** Python (`3.8–3.12`)                     | Linux/macOS/Windows/Wasm/Android          | Linux/macOS/Windows                          | Serverless edge / HTTP API          |
+| **Sweet Spot**            | 10 TB–PB+ AI corpus sort/ETL on `3FS`                  | < 10 TB Fleet/Atlas/Launchpad lakehouse   | Multi-modal Python/AI ETL on Ray             | Zero-ops streaming Iceberg on R2    |
 
-*Sources*: [GitHub `smallpond`](https://github.com/deepseek-ai/smallpond), [Orange Business](https://medium.com/orange-business/distributed-duckdb-with-smallpond-a-single-node-scenario-acaf6b6039bf), [Definite.app](https://www.definite.app/blog/smallpond), [DuckDB 2.0 / DuckLake 1.1 article](./duckdb-20-lts-quack-server-async-io-and-ducklake-11-sql-lakehouse-on-cloudflare-r2-for-fleet-launchpad-and-id-2026.md), [Cloudflare Basin SQL article](./cloudflare-basin-sql-and-basin-catalog-ga-late-2026-datafusion-iceberg-rest-compaction-pricing-and-limits-vs-ducklake-lakekeeper-and-bigquery-2026.md).
+_Sources_: [GitHub `smallpond`](https://github.com/deepseek-ai/smallpond), [Orange Business](https://medium.com/orange-business/distributed-duckdb-with-smallpond-a-single-node-scenario-acaf6b6039bf), [Definite.app](https://www.definite.app/blog/smallpond), [DuckDB 2.0 / DuckLake 1.1 article](./duckdb-20-lts-quack-server-async-io-and-ducklake-11-sql-lakehouse-on-cloudflare-r2-for-fleet-launchpad-and-id-2026.md), [Cloudflare Basin SQL article](./cloudflare-basin-sql-and-basin-catalog-ga-late-2026-datafusion-iceberg-rest-compaction-pricing-and-limits-vs-ducklake-lakekeeper-and-bigquery-2026.md).
 
 ---
 
@@ -84,7 +85,7 @@ SmallPond itself has **zero Wasm, macOS, Windows, or Android client viability** 
 ## 6. Concrete Relevance to Our Projects (Fleet, Atlas, Launchpad, Homelab)
 
 - **Do Not Deploy SmallPond + `3FS` for Fleet/Homelab**: Our workloads sit well under SmallPond's 10 TB–1 PB RDMA threshold and run on Talos Linux / Cloudflare R2 / GCP rather than 75-node RDMA `3FS` clusters. Use **DuckDB 2.0 LTS + DuckLake 1.1 on R2** (or **Cloudflare Basin SQL**) for Fleet/Atlas analytics.
-- **Steal the Architectural Pattern (Stateless Partitioned DuckDB Jobs)**: When Fleet or Atlas *does* need to preprocess multi-terabyte Parquet corpora (e.g., code-graph indexing or benchmark logs), replicate SmallPond's core trick natively as **Kubernetes Indexed Jobs** (one stateless DuckDB container per `hash_by` Parquet partition reading/writing R2/GCS)—zero Ray cluster, zero `3FS`, zero Linux-Python lock-in.
+- **Steal the Architectural Pattern (Stateless Partitioned DuckDB Jobs)**: When Fleet or Atlas _does_ need to preprocess multi-terabyte Parquet corpora (e.g., code-graph indexing or benchmark logs), replicate SmallPond's core trick natively as **Kubernetes Indexed Jobs** (one stateless DuckDB container per `hash_by` Parquet partition reading/writing R2/GCS)—zero Ray cluster, zero `3FS`, zero Linux-Python lock-in.
 
 ---
 

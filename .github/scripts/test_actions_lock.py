@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -489,6 +490,57 @@ class TestWriteAndUpdateLock(unittest.TestCase):
             lock_out = json.loads(lock_path.read_text(encoding="utf-8"))
             self.assertEqual(lock_out["actions"]["actions/checkout"]["uses_count"], 2)
             self.assertNotIn("pending_pins", lock_out)
+
+
+class TestActionsLockUpdateWorkflowContract(unittest.TestCase):
+    """Keep these tests usable before the optional PyYAML installation."""
+
+    workflows = actions_lock.default_root() / ".github" / "workflows"
+    updater = (workflows / "actions-lock-update.yml").read_text(encoding="utf-8")
+
+    def test_pins_match_workflow_lint(self) -> None:
+        """Oracle: both validators download the same release and verify the same digest."""
+        lint = (self.workflows / "workflow-lint.yml").read_text(encoding="utf-8")
+        for name, pattern in (
+            ("VERSION", r"\d+\.\d+\.\d+"),
+            ("SHA256", "[0-9a-f]{64}"),
+        ):
+            binding = re.compile(rf'^  ACTIONLINT_{name}: "({pattern})"$', re.MULTILINE)
+            expected = binding.findall(lint)
+            self.assertEqual(len(expected), 1, name)
+            self.assertEqual(binding.findall(self.updater), expected, name)
+
+    def test_changed_updates_bootstrap_both_tools_before_validation(self) -> None:
+        """Oracle: changed updates verify before extraction, then validate with both tools."""
+        steps = self.updater.split("\n      - ")[1:]
+
+        def changed_step(marker: str) -> int:
+            found = [i for i, step in enumerate(steps) if marker in step]
+            self.assertEqual(len(found), 1, marker)
+            self.assertIn(
+                "        if: steps.update.outputs.changed == 'true'",
+                steps[found[0]].splitlines(),
+            )
+            return found[0]
+
+        install = changed_step("ACTIONLINT_BIN=")
+        ensure_yaml = changed_step("import yaml")
+        validate = changed_step("run: bash .github/scripts/check-workflows.sh")
+        self.assertLess(install, validate)
+        self.assertLess(ensure_yaml, validate)
+        self.assertIn("'pyyaml>=6,<7'", steps[ensure_yaml])
+        script = steps[install]
+        commands = [
+            "set -euo pipefail",
+            'tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"',
+            'curl -fsSL -o "$RUNNER_TEMP/$tarball"',
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$tarball",
+            'echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -',
+            'tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint',
+            'echo "ACTIONLINT_BIN=$RUNNER_TEMP/actionlint" >> "$GITHUB_ENV"',
+        ]
+        positions = [script.index(command) for command in commands]
+        self.assertEqual(positions, sorted(positions))
 
 
 if __name__ == "__main__":

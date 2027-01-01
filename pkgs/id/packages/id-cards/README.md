@@ -26,6 +26,7 @@ suits)` parses a card in those alphabets case-insensitively (accepting
   draws without replacement via `draw_order(count_up(52), state)`. Those
   apps mix their seed and hand number and step once before passing the
   state.
+- `Cards.midway_teaching_shuffle(cards, seed)` preserves Orchard Eights and Crest Tricks: seed zero keeps the teaching order, other seeds use the offset RNG and descending swaps over the caller's rank/suit encoding.
 - All three shuffles (`shuffle`, `draw_shuffle`, `draw_order`) return
   `Cards.Shuffled` (`{ state : U64, deck : List(U64) }`), so a game can
   keep drawing from the same stream.
@@ -54,7 +55,7 @@ Both shuffles keep the existing apps' streams for replay. Their modulo
 picks are slightly biased; they are not a source of secret or fair
 randomness.
 
-The [package manifest](package.roc) exports [`Cards`](Cards.roc) and depends only on [`id-rng`](../id-rng/README.md). The [external consumer](tests/Consumer.roc) (24 `expect` assertions in [`tests/package.roc`](tests/package.roc); 0 inline `expect` assertions in [`Cards.roc`](Cards.roc), 24 total) checks that a fresh deck has
+The [package manifest](package.roc) exports [`Cards`](Cards.roc) and depends only on [`id-rng`](../id-rng/README.md). The [external consumer](tests/Consumer.roc) (32 `expect` assertions in [`tests/package.roc`](tests/package.roc); 0 inline `expect` assertions in [`Cards.roc`](Cards.roc), 32 total) checks that a fresh deck has
 52 unique cards, that both shuffles are deterministic permutations
 pinned to Patience's and Bridge's existing deals, and that dealing
 partitions the deck. Patience, Bridge, and the other migrated card

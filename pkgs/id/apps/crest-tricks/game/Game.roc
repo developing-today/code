@@ -1,5 +1,6 @@
 # Crest Tricks. Jacks to aces, four suits. Hearts are trump.
 import kit.Tape
+import cards.Cards
 
 Model : {
     seed : U64, pos : U64, choice : U64, journal : Str,
@@ -30,25 +31,9 @@ at = |cards, i| match List.get(cards, i) {
     Err(_) => 0
 }
 
-put : List(U64), U64, U64 -> List(U64)
-put = |cards, i, card| match List.set(cards, i, card) {
-    Ok(changed) => changed
-    Err(_) => cards
-}
-
-# In-place permutation by descending prefix. Deal zero is the fixed
-# teaching deal, while the other 63 seeds drive Fisher-Yates swaps.
+# Shared legacy teaching-deal permutation; keep the game's own encoding.
 shuffle : List(U64), U64 -> List(U64)
-shuffle = |cards, seed| {
-    order = List.map_with_index(cards, |_v, i| List.len(cards) - 1 - i)
-    dealt = List.fold(order, { pile: cards, rng: seed }, |prev, i| {
-        rng = (prev.rng * 48271 + 31) % 2147483647
-        j = rng % (i + 1)
-        swapped = put(put(prev.pile, i, at(prev.pile, j)), j, at(prev.pile, i))
-        { pile: swapped, rng: rng }
-    })
-    if seed == 0 { cards } else { dealt.pile }
-}
+shuffle = Cards.midway_teaching_shuffle
 
 char_at : List(U8), U64 -> Str
 char_at = |bytes, i| match List.get(bytes, i) {
