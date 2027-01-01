@@ -1,5 +1,17 @@
 //! Additive, panic-free integration tests for `id_events::pull_policy`
 //! (`PullGate`, `PullPolicy`, `PullRefused`, and `BlockList` enforcement) (`#4405`).
+//!
+//! # ABI.md Drift Audit (`2027-01-01T01:09:59Z`)
+//!
+//! Audited against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` at base `5089b6950d39ebe8d43377838caf2152deb1e973`.
+//!
+//! - **Surface**: Pure Rust `id-events` integration test suite for `pull_policy` (`PullGate`,
+//!   `PullPolicy`, `PullRefused`, `BlockList`); defines no `extern "C"`, `#[no_mangle]`,
+//!   `roc_fx_*`, or `roc_alloc` FFI symbols.
+//! - **Drift Status**: Zero ABI drift detected; no Roc host/guest calling-convention boundary is
+//!   crossed by this test module.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

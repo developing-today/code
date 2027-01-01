@@ -26,11 +26,30 @@ Control spacing across a 12-tile stage (`0..11`), build super meter (`0..100`), 
 
 ## `app_result` Schema
 
-`records(model)` emits canonical `app_result` with `app_id: "combo-forge"`, `result_kind: "match"`, `outcome` (`"won"`/`"lost"`/`"draw"`/`"in_progress"`), `rounds_won`, `rounds_lost`, `max_combo`, `counter_hits`, `throws_landed`, `specials_landed`, `kills`, `deaths`, `assists`, `opponent_elo`, `score`, and `leaderboard_eligible`.
+`records(model)` ([`game/Game.roc`](game/Game.roc) L535–L569) emits a top-level JSON object (`app_id`, `seed`, `rounds_won`, `rounds_lost`, `max_combo`, `score`, `outcome`, `over`, `app_result`) whose nested `app_result` object contains `app_id: "combo-forge"`, `result_kind: "match"`, `players` (`["fighter", "rival"]`), `outcome` (`"won"`/`"lost"`/`"draw"`/`"in_progress"`), `score`, `leaderboard_eligible`, `rounds_won`, `rounds_lost`, `kills`, `deaths`, `assists`, `opponent_elo`, `max_combo`, `counter_hits`, `throws_landed`, `specials_landed`, and `summary`.
+
+## Verification
+
+```sh
+roc check pkgs/id/apps/combo-forge/program/main.roc
+roc test pkgs/id/apps/combo-forge/game/main.roc
+```
+
+### Manifest (`app.toml`) & Wants Protocol Audit
+
+Verified line-by-line at `08ae1f80aa2c` against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (0 code drift):
+
+| Field / Contract | Manifest (`app.toml`) | Implementation Evidence |
+| --- | --- | --- |
+| App identity | `id = "combo-forge"`, `version = "0.1.0"`, `primary_genre = "fighting"` | Matches `app_id: "combo-forge"` in [`game/Game.roc`](game/Game.roc) L539, L558 |
+| Program entrypoint | `[program]` `kind = "roc-world"`, `source = "program/"` | [`program/main.roc`](program/main.roc) binds `Game.program` (`roc-world/platform.roc`) |
+| Web & Stdio adapters | `[interfaces.web]` `mode = "adapter"`, `route = "/combo-forge"`, `wasm_bundle = "web/combo-forge-web.wasm"` | [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) (Midway wrapper), [`stdio/main.roc`](stdio/main.roc) (`Game.stdio_program`) |
+| Purity & Wants | `purity = "pure"`, `permissions = []`, `line_mode = true`, `default_surface = "text"` | `wants = \|_st\| "{}"` at [`game/Game.roc`](game/Game.roc) L531–L532 (empty wants per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) |
+| Snapshot & Tests | 8 supported platforms (`roc-world`..`roc-ssh`) | `snapshot`/`restore` (`CF1:` tape) L571–L579; 6 inline `expect` blocks L629–L673 |
 
 ## Living Roc Host ABI Cross-Reference
 
-Combo Forge targets the `roc-world`, `roc-web-wasm`, and `roc-stdio` host platforms under `pkgs/id/`, which implement the living Roc host ABI contracts audited at `851edb5ae4e0`:
+Combo Forge targets the `roc-world`, `roc-web-wasm`, and `roc-stdio` host platforms under `pkgs/id/`, which implement the living Roc host ABI contracts audited at `08ae1f80aa2c`:
 
 - **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
 - **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
