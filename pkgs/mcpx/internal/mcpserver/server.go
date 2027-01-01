@@ -784,6 +784,12 @@ func (s *Server) HandleOn(ctx context.Context, c *Conn, req request) *response {
 	// including one run later as a task -- knows which client it serves.
 	ctx = withIdentity(ctx, c.identityFor(req.Params))
 	resp := s.handle(ctx, c, req)
+	if req.Method == "initialize" && resp != nil && resp.Error == nil {
+		// The peer version before initialize is only the safe default.
+		// The handshake response itself must use the version it just
+		// agreed with the client when spelling version-gated fields.
+		peer.Version = negotiate(req.Params)
+	}
 	if resp == nil || resp.Error != nil {
 		if resp != nil && resp.Error != nil && !resp.Error.relayed {
 			// An error mcpx minted itself, anywhere in the dispatch

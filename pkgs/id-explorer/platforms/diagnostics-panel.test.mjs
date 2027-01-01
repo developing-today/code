@@ -356,6 +356,12 @@ test("hosted metrics isolate a single observed request and disclose only timing 
       { name: "id-release", description: "a".repeat(40) },
     ],
   };
+  for (const name of ["file:///try/runs", "custom:/try/runs", "ftp://id.test/try/runs"]) {
+    assert.equal(readHostedTiming({ ...entry, name }, new URL(name).origin), null);
+  }
+  assert.equal(readHostedTiming(entry, "null"), null);
+  const local = "http://127.0.0.1:8787";
+  assert.equal(readHostedTiming({ ...entry, name: local + "/try/runs" }, local).workerMs, 29);
   const sample = readHostedTiming(entry, origin);
   assert.deepEqual(sample, {
     state: "measured", workerMs: 29, doMs: 15, d1Ms: 10,
