@@ -2,6 +2,9 @@ package mcpclient
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -68,5 +71,58 @@ func TestReadSSERetryClamp(t *testing.T) {
 	}
 	if st.retry != 0 {
 		t.Errorf("readSSE retry = %v, want 0 (ignored, default applies)", st.retry)
+	}
+}
+
+// Oracle: cancelling the request context must release the HTTP response body,
+// which interrupts Scanner.Scan and returns the context's cancellation error.
+func TestReadSSEStopsWhenOriginContextIsCancelled(t *testing.T) {
+	flushed := make(chan struct{})
+	serverClosed := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"notice\"}\n\n")
+		w.(http.Flusher).Flush()
+		close(flushed)
+		<-r.Context().Done()
+		close(serverClosed)
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tr, err := NewHTTP(HTTPOptions{URL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := tr.get(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readDone := make(chan error, 1)
+	go func() {
+		_, err := tr.readSSE(ctx, body, nil)
+		readDone <- err
+	}()
+	select {
+	case <-flushed:
+	case <-time.After(time.Second):
+		t.Fatal("server did not flush the first event")
+	}
+	cancel()
+
+	select {
+	case err := <-readDone:
+		if err != context.Canceled {
+			t.Fatalf("readSSE error = %v, want %v", err, context.Canceled)
+		}
+	case <-time.After(250 * time.Millisecond):
+		t.Fatal("readSSE did not stop promptly after context cancellation")
+	}
+	select {
+	case <-serverClosed:
+	case <-time.After(time.Second):
+		t.Fatal("cancelling readSSE did not close the HTTP response body")
 	}
 }
