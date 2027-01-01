@@ -61,6 +61,13 @@ below 16 bytes), and `HiddenView.reveal_all(commitments, payloads, hash)`
 verifies every seat in order (returning `Err(RevealMismatch)` on a
 count mismatch or any failing seat without partial reveals).
 
+Historical Battleship snapshots use `legacy_battleship_commit` and
+`legacy_battleship_verify` with their exact existing ASCII salt alphabet,
+8–64 byte rule, pipe delimiter and SHA-256 hexadecimal digest. These
+explicit compatibility functions do not replace the length-prefixed
+format, never try another framing on a failed opening, and are not a
+recommendation for new protocols.
+
 ## Testing
 
 Run the external consumer test suite from the repository root with the pinned Roc compiler:
