@@ -36,6 +36,10 @@ Declared in [`app.toml`](app.toml):
 | `platforms.default_surface` / `line_mode` | `text` / `true` | Text-first line-oriented command interface in `game/Game.roc` |
 | `platforms.purity` / `permissions` | `pure` / `[]` (`app.toml:22-23`) | Matches `wants = \|_m\| "{}"` in [`game/Game.roc`](game/Game.roc) (`L374-375`) |
 
+## `app_result` Schema
+
+`records(m)` ([`game/Game.roc`](game/Game.roc) L410–L415, verified at `86e4be27a677`) emits a top-level JSON object (`stage`, `flips`, `fog_left`, `hints`, `retries`, `tide`, `app_result`) whose nested `app_result` object contains `app_id: "prism-quay"`, `result_kind: "completion"`, `players` (`["keeper"]`), `score`, `outcome` (`"won"`/`"lost"`/`"in_progress"`), and `summary` (`"<count> of 4 lamps lit, grade <rating>"`). `snapshot`/`restore` (`game/Game.roc` L422–L478) encodes `v3` JSON (`v`, `stage`, `x`, `y`, `bits`, `flips`, `base`, `note`, `hints`, `level`, `tide`, `retries`) while retaining backward compatibility with `v2` and legacy `v1` saves.
+
 ## Host ABI & Platform Contracts
 
 - **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) (16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` and `plaza_state_codec_version() -> 1`, and the [capability protocol](../../examples/roc-world/ABI.md#capability-protocol)), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md) (14 `web_*` exports + `memory`, `web_abi_version() -> 1`, 12 required + 2 optional diagnostic exports), the [`roc-stdio` host guide](../../examples/roc-stdio/README.md) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view`, driven by [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
