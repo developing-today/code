@@ -33,6 +33,14 @@ jobs:
 
       - uses: ./.github/actions/vm-bench-stdio
 
+      - name: Verify and replay all 76 approved CHIP-8 archive ROMs
+        run: |
+          set -euo pipefail
+          scripts=pkgs/id/apps/chip8/scripts
+          python3 -I "$scripts/import_chip8_archive.py" --verify
+          python3 -I "$scripts/smoke_chip8_roms.py" --json-out /tmp/vm-bench-stdio/cartridge-smoke.json
+          jq -e '.profiles == {"chip8":40,"superchip":17,"xochip":19} and .passed == 76 and .total == 76 and (.fixtures | length) == 3' /tmp/vm-bench-stdio/cartridge-smoke.json
+
       - name: Run VM benchmark and diagnostics panel tests
         run: node --test pkgs/id/benchmarks/vm/run_vm_bench.test.mjs pkgs/id-explorer/platforms/diagnostics-panel.test.mjs
 
@@ -77,6 +85,14 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - uses: ./.github/actions/vm-bench-stdio
+
+      - name: Verify and replay all 76 approved CHIP-8 archive ROMs
+        run: |
+          set -euo pipefail
+          scripts=pkgs/id/apps/chip8/scripts
+          python3 -I "$scripts/import_chip8_archive.py" --verify
+          python3 -I "$scripts/smoke_chip8_roms.py" --json-out /tmp/vm-bench-stdio/cartridge-smoke.json
+          jq -e '.profiles == {"chip8":40,"superchip":17,"xochip":19} and .passed == 76 and .total == 76 and (.fixtures | length) == 3' /tmp/vm-bench-stdio/cartridge-smoke.json
 
       - name: Run VM benchmark and native-compare unit tests (ARM64)
         run: node --test pkgs/id/benchmarks/vm/run_vm_bench.test.mjs pkgs/id/benchmarks/vm/native-compare/run_native_compare.test.mjs
