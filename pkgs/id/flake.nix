@@ -299,6 +299,9 @@
         # never bunPinned (#13751): bunPinned requires /lib64/ld-linux.
         webDist = pkgs.stdenv.mkDerivation {
           name = "id-web-dist";
+          # Reuse the existing web dependencies. The test entrypoint must
+          # never enter web/dist, the production manifest or the Rust embed.
+          outputs = [ "out" "measureTests" ];
           src = pkgs.lib.fileset.toSource {
             root = ./.;
             fileset = pkgs.lib.fileset.unions [
@@ -324,11 +327,13 @@
             # @tailwindcss/cli uses @parcel/watcher (native module) which needs libstdc++
             export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
             (cd web && bun run build)
+            bun build --target=browser --format=esm web/src/wrap.ts --outfile="$TMPDIR/wrap-measurement.mjs"
             runHook postBuild
           '';
           installPhase = ''
             runHook preInstall
             cp -r web/dist "$out"
+            install -Dm644 "$TMPDIR/wrap-measurement.mjs" "$measureTests/wrap-measurement.mjs"
             runHook postInstall
           '';
         };
@@ -496,6 +501,7 @@
           '';
           installPhase = ''
             mkdir -p $out/web/src
+            cp ${webDist.measureTests}/wrap-measurement.mjs "$out/"
             cp -r . $out/
             # offline-service-worker.spec.ts imports ../../web/src/sw-policy (pure, zero imports).
             # Bundle it into $out/web/src so id-e2e-runner stays self-contained inside NixOS VMs.
@@ -1399,6 +1405,7 @@
                   # running bun install a second time.
                   rm -rf e2e/node_modules
                   cp -r --no-preserve=mode,timestamps "${e2eTestRunner}/node_modules" e2e/node_modules
+                  cp "${e2eTestRunner}/wrap-measurement.mjs" e2e/
 
                   # Configure Playwright to use nix-provided browsers
                   export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
