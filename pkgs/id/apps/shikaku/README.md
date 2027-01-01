@@ -55,3 +55,15 @@ Build and verification commands (from `pkgs/id/`):
 - **Manifest & capability parity (`app.toml` vs `game/Game.roc`):**
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
   - `purity = "pure"` and `permissions = []` match `wants` (`game/Game.roc:334-335`, `wants = |_m| "{}"`), with zero runtime capability requests and 24 inline `expect` checks in `game/Game.roc`.
+
+## Manifest (`app.toml`) Audit
+
+Audited line-by-line on `2027-01-01T14:17:23Z` / `2027-01-01T08:17:23-06:00` (base `a094ea15eedd40f6669c9945cfba9c6856a0fde7`, model `Gemini` generic runtime name, seed `Gemini|2027-01-01T14:17:23Z`):
+
+| Manifest section | Declared value (`app.toml`) | Verified source alignment |
+| --- | --- | --- |
+| `[app]` | `id = "shikaku"`, `name = "Shikaku"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]` | Matches `records` `"app_id": "shikaku"` (`game/Game.roc:419-420+`) and directory `pkgs/id/apps/shikaku/`. |
+| `[program]` | `kind = "roc-world"`, `source = "program/"` | `program/main.roc:10` binds `Game.program` (`game/Game.roc:45-55`); `program/build.sh` delegates to `../../scripts/build-midway.sh`. |
+| `[interfaces.web]` | `mode = "adapter"`, `route = "/shikaku"` | `web/main.roc:10` binds `Game.program` with `wasm_bundle = "web/shikaku-web.wasm"`; `web/build.sh` delegates to `../../scripts/build-midway.sh`. |
+| `[platforms]` (targets) | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; `default_surface = "text"`; `line_mode = true` | `stdio/main.roc:12` binds `Inspect.stdio(Game.program)`; `stdio/build.sh` delegates to `../../scripts/build-midway.sh`. `game/Game.roc` has 522 lines and 24 inline `expect` checks (`L452-511`). |
+| `[platforms]` (capabilities) | `purity = "pure"`, `permissions = []` | `wants = |_m| "{}"` (`game/Game.roc:334-335`) matches zero runtime capability requests. |
