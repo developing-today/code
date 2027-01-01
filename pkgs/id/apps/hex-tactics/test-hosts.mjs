@@ -65,3 +65,58 @@ const reopened = await open(bytes, "plaza", 99);
 reopened.restore(snapshots[1]);
 assert.deepEqual(capture(reopened), final);
 console.log("HEX_CROSS_HOST_SHRINE_OK", final.records.outcome, final.records.shrine_hold);
+
+// Fresh init is a separate acceptance contract from migrating a checkpoint.
+// The native host's explicit auto display mode passes seed 0 to roc_init.
+const actions = ["move 0,2 0,0", "move 1,1 0,0", ...Array(6).fill("end")];
+const freshPlaza = await open(bytes, "plaza", 0);
+const freshWeb = await open(bytes, "web", 0);
+const states = [capture(freshPlaza)];
+assert.deepEqual(capture(freshWeb), states[0]);
+for (const action of actions) {
+  freshPlaza.update(1, action);
+  freshWeb.update(1, action);
+  const state = capture(freshPlaza);
+  assert.deepEqual(capture(freshWeb), state);
+  // Check every canonical checkpoint, not only the midway and final tapes.
+  const restored = await open(bytes, "plaza", 99);
+  restored.restore(state.snapshot);
+  if (action === actions[0]) {
+    // Invalid-input feedback is intentionally transient, not part of the
+    // canonical move tape. All game records except the audio cue stay equal.
+    assert.equal(state.snapshot, states[0].snapshot);
+    assert.match(state.view, /Illegal move for infantry/);
+    assert.deepEqual(state.records.audio_cues, ["invalid"]);
+    const { audio_cues: ignoredInvalidCue, ...rejectedRecords } = state.records;
+    const { audio_cues: ignoredInitialCue, ...initialRecords } = states[0].records;
+    assert.deepEqual(rejectedRecords, initialRecords);
+    assert.deepEqual(capture(restored), states[0]);
+  } else {
+    assert.deepEqual(capture(restored), state);
+  }
+  states.push(state);
+}
+assert.equal(states[1].snapshot, states[0].snapshot, "illegal action changes no canonical state");
+assert.equal(states.at(-1).records.app_result.outcome, "A");
+assert.equal(states.at(-1).records.shrine_hold, 3);
+
+const freshTerminal = spawnSync(terminal, [], {
+  env: { ...process.env, ID_DISPLAY: "auto" },
+  input: ["records", "snapshot",
+    ...actions.flatMap(action => [action, "records", "snapshot"]), "quit", ""].join("\n"),
+  encoding: "utf8", timeout: 20000, maxBuffer: 4 * 1024 * 1024,
+});
+assert.equal(freshTerminal.error, undefined);
+assert.equal(freshTerminal.status, 0, freshTerminal.stderr);
+const freshRecords = [], freshSnapshots = [];
+for (const line of freshTerminal.stdout.split("\n")) {
+  const text = line.trim();
+  if (!text.startsWith("{")) continue;
+  const value = JSON.parse(text);
+  if (value.app_id === "hex-tactics") freshRecords.push(value);
+  else if (value.version === 1 && Array.isArray(value.history)) freshSnapshots.push(text);
+}
+assert.deepEqual(freshRecords, states.map(state => state.records));
+assert.deepEqual(freshSnapshots, states.map(state => state.snapshot));
+assert.match(freshTerminal.stdout, /WINNER: A/);
+console.log("HEX_FRESH_HOSTS_OK", states.length);
