@@ -58,9 +58,7 @@ export function laptopAgentExecBody(payload: Record<string, unknown>): Record<st
 
 export function unwrapLaptopAgentExec(parsed: unknown): { ok: boolean; result: Record<string, unknown> } {
   const obj =
-    parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
+    parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
   const results = obj && Array.isArray(obj.results) ? obj.results : null;
   const first =
     results && results[0] && typeof results[0] === "object" && !Array.isArray(results[0])
@@ -86,9 +84,7 @@ export function unwrapLaptopAgentExec(parsed: unknown): { ok: boolean; result: R
 }
 
 export function pickHostTransport(host: HostRecord, preferredKind?: HostTransportKind): HostTransport | null {
-  const enabled = host.transports
-    .filter((t) => t.enabled)
-    .sort((a, b) => a.priority - b.priority);
+  const enabled = host.transports.filter((t) => t.enabled).sort((a, b) => a.priority - b.priority);
   if (preferredKind) {
     const match = enabled.find((t) => t.kind === preferredKind);
     if (match) return match;
@@ -257,7 +253,7 @@ async function detectRelayChainCycle(
   const seenResolvedIds = new Set<string>();
 
   for (const rel of enabledRelays) {
-    const rawTarget = (typeof rel.relay_host_id === "string" ? rel.relay_host_id.trim() : "");
+    const rawTarget = typeof rel.relay_host_id === "string" ? rel.relay_host_id.trim() : "";
     const targetKey = rawTarget.toLowerCase();
     if (seenTargets.has(targetKey)) continue;
     seenTargets.add(targetKey);
@@ -466,7 +462,8 @@ function inspectDesktopCommanderRpcResponse(
   }
   const obj = parsed as Record<string, unknown>;
   if (obj.error !== undefined && obj.error !== null) {
-    const errObj = typeof obj.error === "object" && !Array.isArray(obj.error) ? (obj.error as Record<string, unknown>) : null;
+    const errObj =
+      typeof obj.error === "object" && !Array.isArray(obj.error) ? (obj.error as Record<string, unknown>) : null;
     const msg = typeof errObj?.message === "string" ? errObj.message : JSON.stringify(obj.error);
     return {
       ok: false,
@@ -484,7 +481,11 @@ function inspectDesktopCommanderRpcResponse(
       let errText = "desktop_commander tool returned isError=true";
       if (Array.isArray(rpcResult.content)) {
         const parts = rpcResult.content
-          .map((c) => (c && typeof c === "object" && typeof (c as Record<string, unknown>).text === "string" ? String((c as Record<string, unknown>).text) : ""))
+          .map((c) =>
+            c && typeof c === "object" && typeof (c as Record<string, unknown>).text === "string"
+              ? String((c as Record<string, unknown>).text)
+              : "",
+          )
           .filter(Boolean);
         if (parts.length > 0) errText = parts.join(" | ").slice(0, 512);
       }
@@ -591,14 +592,16 @@ export async function probeTransport(
       }
       const headers = await buildTransportAuthHeaders(deps, transport, { "user-agent": "fleet-hosted-selftest" });
       const probeUrl =
-        transport.kind === "desktop_commander"
-          ? transport.url
-          : `${transport.url.replace(/\/+$/, "")}/health`;
+        transport.kind === "desktop_commander" ? transport.url : `${transport.url.replace(/\/+$/, "")}/health`;
       const init: RequestInit =
         transport.kind === "desktop_commander"
           ? {
               method: "POST",
-              headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream" },
+              headers: {
+                ...headers,
+                "content-type": "application/json",
+                accept: "application/json, text/event-stream",
+              },
               body: JSON.stringify({
                 jsonrpc: "2.0",
                 id: 1,
@@ -761,8 +764,7 @@ export async function runCapabilitySelfTest(
       continue;
     }
 
-    const preferredKind: HostTransportKind | undefined =
-      cap === "desktop_commander" ? "desktop_commander" : undefined;
+    const preferredKind: HostTransportKind | undefined = cap === "desktop_commander" ? "desktop_commander" : undefined;
     const transport = pickHostTransport(host, preferredKind);
     if (!transport) {
       results.push({
@@ -889,7 +891,8 @@ export async function dispatchHostAction(
         ok: false,
         error: "no_enabled_transport",
         message: `Host '${host.host_id}' has no enabled transport${input.transport_kind ? ` matching '${input.transport_kind}'` : ""}.`,
-        remediation: "Enable a transport (cloudflare_tunnel, tailscale_relay, ssh_relay, or desktop_commander) on /settings/hosts.",
+        remediation:
+          "Enable a transport (cloudflare_tunnel, tailscale_relay, ssh_relay, or desktop_commander) on /settings/hosts.",
         session_id: session.session_id,
         host_id: host.host_id,
         pool_id: session.pool_id,
@@ -1046,16 +1049,13 @@ export async function dispatchHostAction(
               // Target leg is the target host's laptop-agent: POST /exec
               // with the translated {cmds,timeout_s} body.
               const payloadB64 = utf8ToBase64(JSON.stringify(laptopAgentExecBody(input.payload)));
-              const urlHost = target.targetAddress.includes(":")
-                ? `[${target.targetAddress}]`
-                : target.targetAddress;
+              const urlHost = target.targetAddress.includes(":") ? `[${target.targetAddress}]` : target.targetAddress;
               command = `printf '%s' '${payloadB64}' | base64 -d | curl -g -fsS --max-time 25 -X POST -H 'content-type: application/json' --data-binary @- 'http://${urlHost}:${target.port}/exec'`;
             } else {
               // No `fleet host relay-apply` verb exists (#36394). Run the
               // command itself over ssh: base64 on the relay host, decoded
               // into bash -s on the target — no raw shell interpolation.
-              const shellText =
-                typeof input.payload.command === "string" ? input.payload.command : "";
+              const shellText = typeof input.payload.command === "string" ? input.payload.command : "";
               const cwdPrefix =
                 typeof input.payload.cwd === "string" && input.payload.cwd
                   ? `cd ${JSON.stringify(input.payload.cwd)} || exit 126; `
@@ -1104,7 +1104,7 @@ export async function dispatchHostAction(
     completed_at: completedAt,
     duration_ms: Date.now() - startedMs,
     request_summary: `${input.tool_name} (${Object.keys(input.payload).slice(0, 6).join(",")})`,
-    response_summary: ok ? "ok" : errorCode ?? "failed",
+    response_summary: ok ? "ok" : (errorCode ?? "failed"),
   });
 
   return {

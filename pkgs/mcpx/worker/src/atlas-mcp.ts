@@ -52,8 +52,7 @@ export const ATLAS_TOOL_REQUIRED_SCOPES: Readonly<Record<string, AtlasScope>> = 
 export const ATLAS_TOOL_DEFINITIONS: ReadonlyArray<AdapterToolDefinition> = [
   {
     name: "atlas.search",
-    description:
-      "Search the unified Atlas index via the atlas-search Worker's native MCP POST /mcp endpoint.",
+    description: "Search the unified Atlas index via the atlas-search Worker's native MCP POST /mcp endpoint.",
     inputSchema: {
       type: "object",
       properties: {
@@ -417,7 +416,12 @@ export async function handleAtlasToolCall(
       }
       params.set("k", String(k));
     }
-    return requestAtlas(`${config.base}/v1/cache/inspect?${params.toString()}`, { method: "GET", headers: authHeaders }, config.token, fetchFn);
+    return requestAtlas(
+      `${config.base}/v1/cache/inspect?${params.toString()}`,
+      { method: "GET", headers: authHeaders },
+      config.token,
+      fetchFn,
+    );
   }
 
   if (toolName === "atlas.cache.purge") {
@@ -446,7 +450,12 @@ export async function handleAtlasToolCall(
 
   if (toolName === "atlas.retained.audit") {
     if (!hasOnlyKeys(args, new Set(["object", "version"]))) {
-      return { ok: false, status: 400, error: "invalid_args", message: "Unexpected argument for atlas.retained.audit." };
+      return {
+        ok: false,
+        status: 400,
+        error: "invalid_args",
+        message: "Unexpected argument for atlas.retained.audit.",
+      };
     }
     const object = validateNonEmptyString(args.object, 256);
     const version = validateNonEmptyString(args.version, 128);
@@ -467,7 +476,12 @@ export async function handleAtlasToolCall(
 
   if (toolName === "atlas.retained.compare") {
     if (!hasOnlyKeys(args, new Set(["object", "from", "to"]))) {
-      return { ok: false, status: 400, error: "invalid_args", message: "Unexpected argument for atlas.retained.compare." };
+      return {
+        ok: false,
+        status: 400,
+        error: "invalid_args",
+        message: "Unexpected argument for atlas.retained.compare.",
+      };
     }
     const object = validateNonEmptyString(args.object, 256);
     const from = validateNonEmptyString(args.from, 128);
@@ -498,7 +512,12 @@ export async function handleAtlasToolCall(
 
   if (toolName === "atlas.retained.promote") {
     if (!hasOnlyKeys(args, new Set(["class"]))) {
-      return { ok: false, status: 400, error: "invalid_args", message: "Unexpected argument for atlas.retained.promote." };
+      return {
+        ok: false,
+        status: 400,
+        error: "invalid_args",
+        message: "Unexpected argument for atlas.retained.promote.",
+      };
     }
     const objectClass = validateNonEmptyString(args.class, 128);
     if (!objectClass) {

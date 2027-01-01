@@ -86,18 +86,19 @@ Line-by-line verification of [`app.toml`](app.toml) against [`game/Game.roc`](ga
 | `[platforms].supported`            | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc) (`L12`, `Inspect.stdio(Game.program)`) | Match  |
 | `[platforms]` surface & bundle     | `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/delta-works-web.wasm"`                | [`web/build.sh`](web/build.sh) (`L9`, delegates to `build-midway.sh`)                                                                             | Match  |
 | `[platforms]` purity & permissions | `purity = "pure"`, `permissions = []`                                                                     | `wants` returns `"{}"` at [`game/Game.roc`](game/Game.roc) (`L421-422`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))        | Match  |
+
 ### Records JSON Schema (`game/Game.roc:436-462`)
 
 `records` emits 9 top-level keys (`turn`, `works`, `ponds`, `level`, `assist`, `job_limit`, `turn_limit`, `state_hash`, and `app_result`):
 
-| Field | Type | Source (`game/Game.roc`) |
-| --- | --- | --- |
-| `turn` | number | Current turn counter (`L448`) |
-| `works` | number | Paid dig/bank jobs spent (`L449`) |
-| `ponds` | number | Ponds filled (`0..=2`, `L450`) |
-| `level` | number | Active difficulty level (`1..=6`, `L451`) |
-| `assist` | number | Level-1 assist steps applied (`0..=2`, `L452`) |
-| `job_limit` | number | Effective job budget for the level/assist (`L453`) |
-| `turn_limit` | number | Effective turn budget for the level/assist (`L454`) |
-| `state_hash` | number | Deterministic `state_hash(m)` (`L427-434`, `L455`) |
+| Field        | Type   | Source (`game/Game.roc`)                                                                                                    |
+| ------------ | ------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `turn`       | number | Current turn counter (`L448`)                                                                                               |
+| `works`      | number | Paid dig/bank jobs spent (`L449`)                                                                                           |
+| `ponds`      | number | Ponds filled (`0..=2`, `L450`)                                                                                              |
+| `level`      | number | Active difficulty level (`1..=6`, `L451`)                                                                                   |
+| `assist`     | number | Level-1 assist steps applied (`0..=2`, `L452`)                                                                              |
+| `job_limit`  | number | Effective job budget for the level/assist (`L453`)                                                                          |
+| `turn_limit` | number | Effective turn budget for the level/assist (`L454`)                                                                         |
+| `state_hash` | number | Deterministic `state_hash(m)` (`L427-434`, `L455`)                                                                          |
 | `app_result` | object | `{ app_id: "delta-works", result_kind: "completion", players: ["engineer"], score, outcome, summary }` (`L439-446`, `L456`) |

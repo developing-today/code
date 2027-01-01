@@ -31,10 +31,12 @@ ROLLBACK, run as one atomic D1 batch; at most 100 bound parameters per
 statement and 100 KB per statement (D1 limits).
 
 Deployments run through `.github/workflows/d1-gateway-deploy.yml` on pushes to
-main that touch this directory. The workflow builds and tests the Worker,
+`main` touching `pkgs/d1-gateway/**` or `.github/workflows/d1-gateway-deploy.yml`,
+and on manual `workflow_dispatch`. The workflow builds and tests the Worker,
 stages a new version at 0%, checks that `/version` reports the merge commit,
 then promotes it to 100%. If that check fails, the previous version stays in
-service. To roll back, run the workflow manually with the existing version ID.
+service. To roll back, dispatch the workflow manually with `rollback_version`
+set to the existing version ID.
 
 To check the Worker and its `cf` deploy wrapper locally without deploying,
 run `nix build .#d1Gateway .#d1GatewayDeploy --print-build-logs` from the repo root.
@@ -66,4 +68,4 @@ Cross-reference with `doc/fleet-schedule-registry.md` (Surface 7, #15793):
 
 - **Worker runtime & cron triggers:** `cloudflare.config.ts` (and `wrangler.jsonc`) sets `compatibilityDate: "2026-10-25"`, `workersDev: true`, `placement: { mode: "smart" }` (ENAM co-location), `limits: { cpuMs: 300000 }`, `observability: { enabled: true }`, `VERSION` (`process.env.GITHUB_SHA ?? "unknown"`), `CF_VERSION_METADATA`, and **no cron triggers** (`triggers.crons` absent). This Worker is purely request-driven over its 6 D1 database bindings (`DB_FLEET_QUEUE`, `DB_FLEET_PLATFORM`, `DB_FLEET_DISPATCH_JOBS`, `DB_FLEET_MIRROR`, `DB_VOICE_LINE_LEDGER`, `DB_BEDSIDE_AND_AWAY`).
 - **Scheduled health polling:** polled every 5 minutes (`*/5 * * * *` UTC) by `pm-console-edge` via the `D1_GATEWAY` service binding (`pm-stack/console/edge/wrangler.jsonc`).
-- **CI / deployment:** `.github/workflows/d1-gateway-deploy.yml` runs on pushes to `main` touching `pkgs/d1-gateway/**` and on `workflow_dispatch` (no `schedule` trigger and no `pull_request` trigger).
+- **CI / deployment:** `.github/workflows/d1-gateway-deploy.yml` runs on pushes to `main` touching `pkgs/d1-gateway/**` or `.github/workflows/d1-gateway-deploy.yml` and on `workflow_dispatch` (optional `rollback_version` input; no `schedule` trigger and no `pull_request` trigger).

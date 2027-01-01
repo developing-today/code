@@ -179,7 +179,12 @@ export const HOSTED_DOORS: HostedDoor[] = [
   },
   {
     id: "secrets",
-    routes: ["GET /v1/secrets/lookup", "GET /v1/secrets/list", "POST /v1/secrets/sync", "POST /v1/secrets/sync-managed"],
+    routes: [
+      "GET /v1/secrets/lookup",
+      "GET /v1/secrets/list",
+      "POST /v1/secrets/sync",
+      "POST /v1/secrets/sync-managed",
+    ],
     fillingIssue: "#17180",
     state: "live",
   },

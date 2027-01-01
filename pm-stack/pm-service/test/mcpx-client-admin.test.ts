@@ -113,9 +113,13 @@ test("PUT /api/mcpx/clients/:id/identity enforces owner, CSRF headers, and rejec
   const url = origin + path + "/" + id + "/identity";
   const put = (body: unknown, h = headers, p = owner) =>
     run(new Request(url, { method: "PUT", headers: h, body: JSON.stringify(body) }), p);
-  expect((await put({ id_graph_id: "u-" + "a".repeat(64) }, headers, { ...owner, roles: ["orchestrator"] })).status).toBe(403);
+  expect(
+    (await put({ id_graph_id: "u-" + "a".repeat(64) }, headers, { ...owner, roles: ["orchestrator"] })).status,
+  ).toBe(403);
   expect((await put({ id_graph_id: "u-" + "a".repeat(64) }, { ...headers, "x-pm-mcpx-admin": "" })).status).toBe(403);
-  expect((await put({ id_graph_id: "u-" + "a".repeat(64) }, { ...headers, origin: "https://evil.invalid" })).status).toBe(403);
+  expect(
+    (await put({ id_graph_id: "u-" + "a".repeat(64) }, { ...headers, origin: "https://evil.invalid" })).status,
+  ).toBe(403);
   for (const forbidden of [
     { id_graph_id: "u-" + "a".repeat(64), private_key: "nope" },
     { id_graph_id: "u-" + "a".repeat(64), privateKey: "nope" },

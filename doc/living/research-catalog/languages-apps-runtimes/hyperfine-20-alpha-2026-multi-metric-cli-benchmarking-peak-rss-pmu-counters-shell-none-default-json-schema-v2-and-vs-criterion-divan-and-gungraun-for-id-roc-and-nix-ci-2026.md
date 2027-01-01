@@ -19,11 +19,13 @@ While in-process Rust benchmarking frameworks—[Criterion `0.8`](./criterion-rs
 ## 2. `hyperfine 2.0` Architecture & Breaking Changes
 
 ### 2.1 Execution Model & Noise Reduction
+
 - **Adaptive Run Sizing**: Automatically runs at least `10` iterations and targets ~`3` seconds of total measurement per command (configurable via `--warmup`, `--min-runs`, `--prepare`, `--conclude`, `--cleanup`), applying statistical outlier detection to flag background interference or cold-cache anomalies ([`sharkdp/hyperfine` README](https://github.com/sharkdp/hyperfine)).
 - **Parameterized Sweeps**: Supports integer/decimal scans (`-P` / `--parameter-scan` with `-D` step size), discrete lists (`-L` / `--parameter-list`), and `$HYPERFINE_ITERATION` (zero-based per-run index) for isolated output artifacts without cross-run filesystem collisions.
 - **Direct Exec vs. Shell Overhead**: In `1.x`, every command defaulted to spawning `/bin/sh -c` and subtracting an estimated empty-shell startup time—introducing variance on fast (<10 ms) Rust/Zig binaries. Making `--shell=none` the `2.0` default eliminates that noise floor, while `--env` lets parameterized sweeps inject variables like `OMP_NUM_THREADS={threads}` without re-introducing a shell.
 
 ### 2.2 JSON Schema v2 & Export Matrix
+
 - **`schema_version: 2` Breaking Migration**: Existing CI parsers reading `results[i].mean` or `results[i].times` break under `2.0` and must migrate to `results[i].summary.time_wall_clock.mean` and `results[i].measurements[j].time_wall_clock.value` (with identical summary blocks for `memory_peak_resident`, instructions, cycles, etc.) ([`sharkdp/hyperfine` Releases](https://github.com/sharkdp/hyperfine/releases)).
 - **Format Coverage Difference**: `--export-json` and `--export-csv` emit **all** selected `--metrics`, whereas `--export-markdown`, `--export-asciidoc`, and `--export-orgmode` emit **only the primary metric** (the first entry in `--metrics`). Bundled Python plotting scripts now run via `uv` and accept `--metric`.
 
@@ -31,12 +33,12 @@ While in-process Rust benchmarking frameworks—[Criterion `0.8`](./criterion-rs
 
 ## 3. Benchmarking Stack Comparison (Late 2026)
 
-| Tool | Scope | Metrics Collected | CI Determinism | Cross-Language (Rust/Zig/Roc/C) | Best Role in `developing-today/code` |
-| --- | --- | --- | --- | --- | --- |
-| **`hyperfine` `2.0`** | End-to-end CLI / whole process | Wall-clock, **peak RSS**, **instructions, cycles, cache/branch misses** | High on `instructions` (Linux PMU); noisy on wall-clock | **Yes** (any executable) | CLI startup, [allocator RSS](./rust-allocators-2026-meta-unarchives-jemalloc-mimalloc-v3-pprof-dhat-and-musl-glibc-rss-tradeoffs-2026.md), PGO/BOLT binary A/B, Roc/Zig/Rust tool comparisons |
-| **`Gungraun` `0.19`** (ex-Iai-Callgrind) | Rust library functions & binaries | Valgrind Callgrind/Cachegrind instruction & cache simulation, DHAT | **Deterministic** (~0% jitter on shared CI runners) | Rust harness (can invoke binaries) | PR regression gates in GitHub Actions / Nix CI |
-| **`Criterion` `0.8`** | Rust microbenchmarks | Wall-clock with bootstrap CIs, outlier analysis, saved baselines | Noisy on shared CI; strong on bare metal | Rust only | Deep statistical microbenchmarks on dedicated Threadripper/bare-metal runner |
-| **`Divan`** | Rust microbenchmarks | Wall-clock + **allocation counts/bytes** + throughput | Noisy on shared CI; fast local dev loop | Rust only | Fast local iteration & allocation regression checks |
+| Tool                                     | Scope                             | Metrics Collected                                                       | CI Determinism                                          | Cross-Language (Rust/Zig/Roc/C)    | Best Role in `developing-today/code`                                                                                                                                                          |
+| ---------------------------------------- | --------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`hyperfine` `2.0`**                    | End-to-end CLI / whole process    | Wall-clock, **peak RSS**, **instructions, cycles, cache/branch misses** | High on `instructions` (Linux PMU); noisy on wall-clock | **Yes** (any executable)           | CLI startup, [allocator RSS](./rust-allocators-2026-meta-unarchives-jemalloc-mimalloc-v3-pprof-dhat-and-musl-glibc-rss-tradeoffs-2026.md), PGO/BOLT binary A/B, Roc/Zig/Rust tool comparisons |
+| **`Gungraun` `0.19`** (ex-Iai-Callgrind) | Rust library functions & binaries | Valgrind Callgrind/Cachegrind instruction & cache simulation, DHAT      | **Deterministic** (~0% jitter on shared CI runners)     | Rust harness (can invoke binaries) | PR regression gates in GitHub Actions / Nix CI                                                                                                                                                |
+| **`Criterion` `0.8`**                    | Rust microbenchmarks              | Wall-clock with bootstrap CIs, outlier analysis, saved baselines        | Noisy on shared CI; strong on bare metal                | Rust only                          | Deep statistical microbenchmarks on dedicated Threadripper/bare-metal runner                                                                                                                  |
+| **`Divan`**                              | Rust microbenchmarks              | Wall-clock + **allocation counts/bytes** + throughput                   | Noisy on shared CI; fast local dev loop                 | Rust only                          | Fast local iteration & allocation regression checks                                                                                                                                           |
 
 ---
 

@@ -1,0 +1,6 @@
+7bd5446a7f6cedaec4a25f924b4885f6a594c77830a81968d6a8ab92d7008c9b  arm64/vm-adapters/adapters.json
+3c95a9beff27b946e93c42a13324fccb6980a0eb4fa7d56f99ff7a67cbe380b3  arm64/vm-bench-arm64-browser.json
+9c3910c363f7c7c8934726791cc4dd06514a3b1e938b7b52e06d8fe3f9084cf0  arm64/vm-bench-arm64-native.json
+e605850c14ae0e437e770eda737345e46c1686e8beccc81ca82716dda7c718d1  arm64/vm-bench-stdio/chip8-roc-host.json
+2e1ea1842c5f9f0dfefd9f464b10abefd130c50bafbc539376f5107f7fab6884  arm64/vm-bench-stdio/superchip-roc-host.json
+4935f1395c0e423ea24e66afdbfc765b57562ae815045548bc7547553d3e96cd  arm64/vm-bench-stdio/xochip-roc-host.json

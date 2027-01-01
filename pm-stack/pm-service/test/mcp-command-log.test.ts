@@ -53,8 +53,24 @@ test("recorded commands read back newest first", async () => {
   const recorded = await log.record(
     [
       { at: NOW - 2_000, who: "seat-a", method: "initialize", tool: null, status: 200, outcome: "done", latencyMs: 12 },
-      { at: NOW - 1_000, who: "seat-a", method: "tools/call", tool: "fleet.status", status: 200, outcome: "done", latencyMs: 40 },
-      { at: NOW, who: "Not signed in", method: "tools/call", tool: "fleet.status", status: 401, outcome: "refused", latencyMs: 3 },
+      {
+        at: NOW - 1_000,
+        who: "seat-a",
+        method: "tools/call",
+        tool: "fleet.status",
+        status: 200,
+        outcome: "done",
+        latencyMs: 40,
+      },
+      {
+        at: NOW,
+        who: "Not signed in",
+        method: "tools/call",
+        tool: "fleet.status",
+        status: 401,
+        outcome: "refused",
+        latencyMs: 3,
+      },
     ],
     NOW,
   );
@@ -74,7 +90,15 @@ test("malformed entries are dropped and fields are capped", async () => {
       null,
       "tools/call",
       { method: "" },
-      { at: NOW, who: "x".repeat(500), method: "tools/call", tool: "t".repeat(500), status: 9999, outcome: "bogus", latencyMs: -5 },
+      {
+        at: NOW,
+        who: "x".repeat(500),
+        method: "tools/call",
+        tool: "t".repeat(500),
+        status: 9999,
+        outcome: "bogus",
+        latencyMs: -5,
+      },
       ...Array.from({ length: 30 }, () => ({ at: NOW, who: "seat", method: "ping", status: 200 })),
     ],
     NOW,
@@ -93,7 +117,10 @@ test("malformed entries are dropped and fields are capped", async () => {
 
 test("rows past seven days are pruned on write", async () => {
   const { log } = setup();
-  await log.record([{ at: NOW - 8 * 24 * 60 * 60 * 1000, who: "old", method: "ping", status: 200 }], NOW - 8 * 24 * 60 * 60 * 1000);
+  await log.record(
+    [{ at: NOW - 8 * 24 * 60 * 60 * 1000, who: "old", method: "ping", status: 200 }],
+    NOW - 8 * 24 * 60 * 60 * 1000,
+  );
   await log.record([{ at: NOW, who: "new", method: "ping", status: 200 }], NOW);
   const rows = await log.list(100);
   expect(rows.map((row) => row.who)).toEqual(["new"]);

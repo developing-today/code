@@ -25,7 +25,8 @@ export interface GitHttpEnv extends OAuthEnv, FleetHostedEnv {
   PM_MANAGED_AUTHORITY?: PmManagedAuthorityBinding;
 }
 
-const GIT_ROUTE_RE = /^\/git\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/;
+const GIT_ROUTE_RE =
+  /^\/git\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/;
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 
 export function isGitHttpPath(pathname: string): boolean {
@@ -122,7 +123,11 @@ export async function handleGitHttpRequest(request: Request, env: GitHttpEnv): P
       if (grant.reason === "invalid_token") {
         return unauthorizedResponse("invalid managed token");
       }
-      return jsonError(403, "forbidden_capability", `managed token denied for ${targetTool} on ${repo}: ${grant.reason}`);
+      return jsonError(
+        403,
+        "forbidden_capability",
+        `managed token denied for ${targetTool} on ${repo}: ${grant.reason}`,
+      );
     }
     const principal = principalFromManagedGrant(
       {
@@ -145,7 +150,11 @@ export async function handleGitHttpRequest(request: Request, env: GitHttpEnv): P
       tenant: requestedTenant,
     });
     if (!decision.allowed) {
-      return jsonError(403, "forbidden_capability", `managed token denied for ${targetTool} on ${repo}: ${decision.reason}`);
+      return jsonError(
+        403,
+        "forbidden_capability",
+        `managed token denied for ${targetTool} on ${repo}: ${decision.reason}`,
+      );
     }
     delegatedScopes = [...principal.scopes];
     allowedRepos = [...principal.repos];

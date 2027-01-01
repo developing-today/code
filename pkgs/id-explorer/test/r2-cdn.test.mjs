@@ -521,13 +521,27 @@ test("ORA-R2-CACHE-HEADERS: manifest, immutable digest-pinned public run (+304/+
   db.close();
 });
 
-test("ORA-CONFIG-JSONC: wrangler.launchpad.jsonc stays valid JSONC with active bindings intact and no unprovisioned queues/kv/routes", () => {
+test("ORA-CONFIG-JSONC: wrangler.launchpad.jsonc stays valid JSONC with exact provisioned queues and no extra KV or routes", () => {
   const raw = readFileSync(new URL("../wrangler.launchpad.jsonc", import.meta.url), "utf8");
   const cfg = JSON.parse(stripJsonc(raw));
 
   assert.equal(cfg.name, "id-launchpad");
   assert.equal(cfg.main, "src/realms-release.ts");
-  assert.equal("queues" in cfg, false);
+  // #36282 provisioned one work queue and its dead-letter queue. Compare
+  // the full block so unexpected producers, consumers and options fail too.
+  assert.deepEqual(cfg.queues, {
+    producers: [
+      { binding: "SUPER_JOBS", queue: "id-super-jobs" },
+      { binding: "SUPER_JOBS_DLQ", queue: "id-super-jobs-dlq" },
+    ],
+    consumers: [{
+      queue: "id-super-jobs",
+      max_batch_size: 100,
+      max_batch_timeout: 5,
+      max_retries: 5,
+      dead_letter_queue: "id-super-jobs-dlq",
+    }],
+  });
   assert.equal("kv_namespaces" in cfg, false);
   assert.equal("routes" in cfg, false);
 

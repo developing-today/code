@@ -79,6 +79,60 @@
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
+      "id": "id.rust.id-store-postgres.integration",
+      "paths": [
+        "pkgs/id/crates/id-store-postgres/tests/postgres_profile_20261231_1554z.rs",
+        "pkgs/id/crates/id-store-postgres/tests/postgres_profile_contract_0752z.rs",
+        "pkgs/id/crates/id-store-postgres/tests/store_postgres_contract_0550z.rs",
+        "pkgs/id/crates/id-store-postgres/tests/store_postgres_profile_1346z.rs",
+        "pkgs/id/crates/id-store-postgres/tests/store_postgres_profile_1416z.rs",
+        "pkgs/id/crates/id-store-postgres/tests/store_postgres_profile_20261229_1713z.rs"
+      ],
+      "invocation": "cd pkgs/id && cargo test --locked -p id-store-postgres --tests",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "native-formats / Run PostgreSQL profile contracts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
+      "id": "id.nav-worker.package-tests",
+      "paths": [
+        "pkgs/id/nav-worker/test/parity.test.ts",
+        "pkgs/id/nav-worker/test/payload.test.ts",
+        "pkgs/id/nav-worker/test/release-cli.test.ts",
+        "pkgs/id/nav-worker/test/worker.test.ts"
+      ],
+      "invocation": "cd pkgs/id/nav-worker && npm test",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "source-contracts / Test the navigation Worker without publishing",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
+      "id": "id.scripts.roc-and-artifact-contracts",
+      "paths": [
+        "pkgs/id/scripts/test_check_roc_zero_dependencies.py",
+        "pkgs/id/scripts/test_generate_roc_validators_manifest.py",
+        "pkgs/id/scripts/test_reconcile_roc_arcade_catalog.py",
+        "pkgs/id/scripts/test_roc_graph_attach.py",
+        "pkgs/id/scripts/test_shared_cargo_artifacts.py"
+      ],
+      "invocation": "python3 pkgs/id/scripts/test_check_roc_zero_dependencies.py -v && python3 pkgs/id/scripts/test_generate_roc_validators_manifest.py -v && python3 pkgs/id/scripts/test_reconcile_roc_arcade_catalog.py -v && python3 pkgs/id/scripts/test_roc_graph_attach.py -v && python3 pkgs/id/scripts/test_shared_cargo_artifacts.py -v",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "source-contracts / Test Roc catalogs, dependencies, graph and shared Cargo artifacts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
       "id": "id.hosted-worker.package-tests",
       "paths": [
         "pkgs/id/hosted-worker/test/*.test.ts",
@@ -257,13 +311,53 @@
       "related_issues": [34294]
     },
     {
+      "id": "id.benchmarks.vm.vendored",
+      "paths": ["pkgs/id/benchmarks/vm/vendored-probe.test.mjs"],
+      "invocation": "node --test pkgs/id/benchmarks/vm/vendored-probe.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/vm-bench.yml",
+        "job_step": "vendored / Test inventory integrity and worker isolation",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [36101]
+    },
+    {
+      "id": "id.benchmarks.vm.roc-presenter",
+      "paths": ["pkgs/id/benchmarks/vm/roc-presenter.test.mjs"],
+      "invocation": "node --test pkgs/id/benchmarks/vm/roc-presenter.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "web-wasm / Measure five ordinary Roc guests in the real Chromium renderer",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [36101]
+    },
+    {
+      "id": "id.benchmarks.vm.adapters",
+      "paths": ["pkgs/id/benchmarks/vm/measure-adapters.test.mjs"],
+      "invocation": "node --test pkgs/id/benchmarks/vm/measure-adapters.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/vm-bench.yml",
+        "job_step": "vm-bench / Measure every registered adapter and profile in Node",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [36101]
+    },
+    {
       "id": "id.benchmarks.vm.node",
       "paths": [
-        "pkgs/id/benchmarks/vm/run_vm_bench.test.mjs",
         "pkgs/id/benchmarks/vm/host-bridge.test.mjs",
-        "pkgs/id/benchmarks/vm/native-compare/run_native_compare.test.mjs"
+        "pkgs/id/benchmarks/vm/native-compare/run_native_compare.test.mjs",
+        "pkgs/id/benchmarks/vm/resources.test.mjs",
+        "pkgs/id/benchmarks/vm/run_vm_bench.test.mjs"
       ],
-      "invocation": "node --test pkgs/id/benchmarks/vm/run_vm_bench.test.mjs pkgs/id/benchmarks/vm/host-bridge.test.mjs pkgs/id/benchmarks/vm/native-compare/run_native_compare.test.mjs",
+      "invocation": "node --test pkgs/id/benchmarks/vm/resources.test.mjs pkgs/id/benchmarks/vm/run_vm_bench.test.mjs pkgs/id/benchmarks/vm/native-compare/run_native_compare.test.mjs && node --test pkgs/id/benchmarks/vm/host-bridge.test.mjs",
       "venue": {
         "workflow": ".github/workflows/vm-bench.yml",
         "job_step": "vm-bench-arm64 / Run VM benchmark and native-compare unit tests (ARM64)",
@@ -271,7 +365,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "The ARM64 job includes native-compare as well as the VM runner and host bridge.",
+      "notes": "Both architectures run host-bridge.test.mjs in .github/actions/vm-bench-stdio with the compiled CHIP-8 binary. ARM64 also runs native-compare.",
       "related_issues": [34294]
     },
     {
@@ -290,22 +384,34 @@
     },
     {
       "id": "id.rust.id-import-local.integration",
-      "paths": ["pkgs/id/crates/id-import-local/tests/manifest_intake_0009z.rs"],
-      "invocation": "cd pkgs/id && cargo test --locked -p id-import-local --test manifest_intake_0009z",
+      "paths": [
+        "pkgs/id/crates/id-import-local/tests/import_local_filing_1050z.rs",
+        "pkgs/id/crates/id-import-local/tests/import_local_scale_0354z.rs",
+        "pkgs/id/crates/id-import-local/tests/manifest_intake_0009z.rs"
+      ],
+      "invocation": "cd pkgs/id && cargo test --locked -p id-import-local --tests",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "native-formats / Run local intake manifest tests",
+        "job_step": "native-formats / Run local intake tests",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
       "related_issues": [34626, 6188],
-      "notes": "The root integration shards do not enumerate this member's tests. Manual dispatch selects the manifest target explicitly."
+      "notes": "Select all local intake integration targets, including filing and scale contracts."
     },
     {
       "id": "id.rust.pcap-vectors",
       "paths": [
         "pkgs/id/crates/id-pcap/tests/conformance_vectors.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_cloud_archive_bounds_2342z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_cloud_obs_0257z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_cloud_observability_2358z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_commitment_bounds_1255z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_commitments_observability_2201z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_merkle_archive_20261229_1702z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_merkle_integrity_0959z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_observability_0543z.rs",
         "pkgs/id/crates/id-pcap/tests/pcap_observability_1342z.rs",
         "pkgs/id/crates/id-pcap/tests/pcap_observability_1509z.rs",
         "pkgs/id/crates/id-pcap/tests/pcap_observability_1558z.rs",
@@ -329,14 +435,32 @@
       "paths": [
         "pkgs/id/crates/id-wire/tests/thin_codec_bounds_0502z.rs",
         "pkgs/id/crates/id-wire/tests/thin_codec_contract_1707z.rs",
+        "pkgs/id/crates/id-wire/tests/thin_codec_contract_20261229_2019z.rs",
+        "pkgs/id/crates/id-wire/tests/thin_codec_standards_2312z.rs",
         "pkgs/id/crates/id-wire/tests/thin_frame_edge_0207z.rs",
+        "pkgs/id/crates/id-wire/tests/thin_golden_bounds_1750z.rs",
+        "pkgs/id/crates/id-wire/tests/thin_wire_codec_20261230_0001z.rs",
+        "pkgs/id/crates/id-wire/tests/thin_wire_codec_bounds_1108z.rs",
+        "pkgs/id/crates/id-wire/tests/thin_wire_codec_parity_1931z.rs",
         "pkgs/id/crates/id-wire/tests/wire_bounds_2056z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_cloud_perf_2358z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_codec_0523z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_codec_parity_0818z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_codec_standards_1708z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_codec_standards_20261229_1829z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_codec_standards_20261231_1518z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_core_0514z.rs",
         "pkgs/id/crates/id-wire/tests/wire_core_contract_1216z.rs",
         "pkgs/id/crates/id-wire/tests/wire_framing_0952z.rs",
         "pkgs/id/crates/id-wire/tests/wire_perf_hardening_1342z.rs",
         "pkgs/id/crates/id-wire/tests/wire_protocol_contract_1118z.rs",
         "pkgs/id/crates/id-wire/tests/wire_standards_1618z.rs",
-        "pkgs/id/crates/id-wire/tests/wire_standards_1808z.rs"
+        "pkgs/id/crates/id-wire/tests/wire_standards_1808z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_thin_codec_1227z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_thin_codec_1447z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_thin_frame_1501z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_thin_parity_0119z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_thin_standards_0127z.rs"
       ],
       "invocation": "cd pkgs/id && cargo test --locked -p id-wire -p id-pcap --tests",
       "venue": {
@@ -882,10 +1006,10 @@
     {
       "id": "id.rust.id-import-atproto.integration",
       "paths": ["pkgs/id/crates/id-import-atproto/tests/live_file_inventory.rs"],
-      "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-shard-0 ./pkgs/id#checks.x86_64-linux.test-shard-1 ./pkgs/id#checks.x86_64-linux.test-shard-2 ./pkgs/id#checks.x86_64-linux.test-shard-3",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check",
+        "job_step": "check-matrix / Run flake check test-shard-0..3",
         "state": "active",
         "dispatchable": true
       },
@@ -896,13 +1020,13 @@
       "paths": ["pkgs/id/nix/tests/signed-world-services-contract.nix"],
       "invocation": "nix build ./pkgs/id#checks.x86_64-linux.signed-world-services-contract",
       "venue": {
-        "workflow": ".github/workflows/id-e2e-nightly.yml",
-        "job_step": "Run nix flake check (watchdog, log capture)",
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "lint-and-static / Run batched lint, static, and web flake checks (signed-world-services-contract)",
         "state": "not yet audited",
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Pure Nix topology oracle for four additional disposable signed fixture services, exact Host/bind, and preserved lobby instances. Not runtime/browser/VM evidence. The existing nixos-playwright-e2e check separately probes the services over the VM network."
+      "notes": "Pure Nix topology oracle for four additional disposable signed fixture services, exact Host/bind, and preserved lobby instances. Not runtime/browser/VM evidence. The two NixOS Playwright jobs separately probe the services over the VM network."
     },
     {
       "id": "id.signed-world.fixture-args",
@@ -910,7 +1034,7 @@
       "invocation": "rustc --edition 2024 --test crates/id-web/examples/support/signed_world_args.rs -o $TMPDIR/signed-world-args-tests && $TMPDIR/signed-world-args-tests (test-e2e flake check)",
       "venue": {
         "workflow": ".github/workflows/id-e2e-nightly.yml",
-        "job_step": "full pkgs/id flake check / test-e2e buildPhase",
+        "job_step": "check / Run heavy check test-e2e (watchdog, log capture)",
         "state": "not yet audited",
         "dispatchable": true
       },
@@ -936,7 +1060,7 @@
       "invocation": "cd pkgs/id && cargo nextest run --all-features --lib (via just test-unit; id-caps is a default member)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (Run PR check (test-unit))",
+        "job_step": "check-matrix / Run flake check test-unit",
         "state": "active",
         "dispatchable": true
       },
@@ -1008,10 +1132,10 @@
         "pkgs/id/crates/id-web/src/collab/graph/tests/recorded.rs",
         "pkgs/id/crates/id-web/src/collab/graph/tests/session.rs"
       ],
-      "invocation": "cd pkgs/id && cargo test --all-features --lib",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-unit",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (Run PR check (test-unit))",
+        "job_step": "check-matrix / Run flake check test-unit",
         "state": "active",
         "dispatchable": true
       },
@@ -1021,15 +1145,15 @@
     {
       "id": "id.rust.integration",
       "paths": ["pkgs/id/tests/*.rs"],
-      "invocation": "bash scripts/test-shard-sandbox.sh <shard> 4 (four partitions; includes invitation_refusals) or cargo test -p id --test invitation_refusals",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-shard-0 ./pkgs/id#checks.x86_64-linux.test-shard-1 ./pkgs/id#checks.x86_64-linux.test-shard-2 ./pkgs/id#checks.x86_64-linux.test-shard-3",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (test-shard-0..3)",
+        "job_step": "check-matrix / Run flake check test-shard-0..3",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "PR shards skip serve_tests; the separate test-int flake check runs cargo test --all-features --test cli_integration outside the PR list. The signed packaged-app invitation_refusals target exercises the id binary against an in-process signed-world host."
+      "notes": "The four shards partition the root targets, including invitation_refusals. They omit serve_tests, which run in the nightly nixos-integration VM."
     },
     {
       "id": "id.rust.crash-gate",
@@ -1037,7 +1161,7 @@
       "invocation": "cargo test --release --features web --test crash with sampled, sweep, control, and ingest filters",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (crash-gate-{sampled,sweep,control,ingest}; full flake aggregate)",
+        "job_step": "check-matrix / Run flake check crash-gate-sampled",
         "state": "active",
         "dispatchable": true
       },
@@ -1051,10 +1175,10 @@
         "pkgs/id/crates/id-sync/tests/substrate_transport_path.rs",
         "pkgs/id/crates/id-cli/tests/walk_cli_path.rs"
       ],
-      "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-shard-0 ./pkgs/id#checks.x86_64-linux.test-shard-1 ./pkgs/id#checks.x86_64-linux.test-shard-2 ./pkgs/id#checks.x86_64-linux.test-shard-3",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check",
+        "job_step": "check-matrix / Run flake check test-shard-0..3",
         "state": "active",
         "dispatchable": true
       },
@@ -1067,14 +1191,14 @@
       "paths": ["pkgs/id/tests/planted-bug-check.sh", "pkgs/id/tests/planted/*.patch"],
       "invocation": "bash pkgs/id/tests/planted-bug-check.sh (the planted-bug-check flake check stages a throwaway git repo around pkgs/id and runs the script there; also run by pkgs/id/check-all in non-quick mode)",
       "venue": {
-        "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (nightly schedule + workflow_dispatch)",
+        "workflow": ".github/workflows/id-e2e-nightly.yml",
+        "job_step": "check / Run heavy check planted-bug-check (watchdog, log capture)",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
       "related_issues": [8037, 1395],
-      "notes": "Mutation proof for the membership/voiding suites (#1395): the unmutated baseline must pass, then each planted mutation (voiding-authority, frontier-mapping, delegation-voiding, tag-fold-clear) must make its judged suites fail. Nightly-only: excluded from the fast PR list in check-id-pr-checks.sh because it runs the judged suites five times over."
+      "notes": "Mutation proof for the membership/voiding suites (#1395): the unmutated baseline must pass, then each planted mutation (voiding-authority, frontier-mapping, delegation-voiding, tag-fold-clear) must make its judged suites fail. It runs in the scheduled or manually dispatched heavy matrix."
     },
     {
       "id": "id.web.unit",
@@ -1082,7 +1206,7 @@
       "invocation": "cd pkgs/id/web && bun run test (vitest run)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (test-web-unit)",
+        "job_step": "lint-and-static / Run batched lint, static, and web flake checks (test-web-unit)",
         "state": "active",
         "dispatchable": true
       },
@@ -1155,7 +1279,7 @@
       "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc, packages/id-journal/tests/package.roc, packages/id-ui/tests/package.roc, portable kit consumers, Stitch & Row Counter and other generated app and utility cores, the documented zero-dependency package import guard, the shared-helper copy guard, the app host shape check and generated host ABI drift gate",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (roc-test)",
+        "job_step": "check-matrix / Run flake check roc-test",
         "state": "active",
         "dispatchable": true
       },
@@ -1225,7 +1349,7 @@
       "invocation": "roc-examples flake check: rebuild examples, run sandbox/world tests, cargo test --test toolchain_pin, cargo test -p id-worlds --features sandbox-exec --lib host::host_recovery_tests -- --ignored --nocapture",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (roc-examples)",
+        "job_step": "check-matrix / Run flake check roc-examples",
         "state": "active",
         "dispatchable": true
       },
@@ -1251,7 +1375,7 @@
       "invocation": "cargo test --manifest-path examples/rust-world/Cargo.toml (test-rust-examples flake check)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (test-rust-examples)",
+        "job_step": "check-matrix / Run flake check test-rust-examples",
         "state": "active",
         "dispatchable": true
       },
@@ -1265,7 +1389,7 @@
       "invocation": "cargo test --manifest-path examples/rust-counter/Cargo.toml (test-rust-examples flake check); counter.wasm rebuilt from source and sandbox-tested in the rust-counter-wasm flake check",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (test-rust-examples)",
+        "job_step": "check-matrix / Run flake check test-rust-examples",
         "state": "active",
         "dispatchable": true
       },
@@ -1279,7 +1403,7 @@
       "invocation": "cargo test --manifest-path examples/rust-colony/Cargo.toml (test-rust-examples flake check)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (test-rust-examples)",
+        "job_step": "check-matrix / Run flake check test-rust-examples",
         "state": "active",
         "dispatchable": true
       },
@@ -1293,7 +1417,7 @@
       "invocation": "cargo test --manifest-path examples/flock-rapier-replay/Cargo.toml --locked (test-rust-examples flake check)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (test-rust-examples)",
+        "job_step": "check-matrix / Run flake check test-rust-examples",
         "state": "active",
         "dispatchable": true
       },
@@ -1311,7 +1435,7 @@
       "invocation": "cargo test --manifest-path examples/flock-comparison/Cargo.toml --locked (test-rust-examples flake check)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (test-rust-examples)",
+        "job_step": "check-matrix / Run flake check test-rust-examples",
         "state": "active",
         "dispatchable": true
       },
@@ -1330,7 +1454,7 @@
       "invocation": "cargo test --manifest-path examples/flock-component/Cargo.toml --locked (test-rust-examples flake check)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (test-rust-examples)",
+        "job_step": "check-matrix / Run flake check test-rust-examples",
         "state": "active",
         "dispatchable": true
       },
@@ -1353,12 +1477,12 @@
       "invocation": "node node_modules/@playwright/test/cli.js test <spec> (test-e2e flake check; signed-world specs use Firefox, plain counter uses its dedicated config)",
       "venue": {
         "workflow": ".github/workflows/id-e2e-nightly.yml",
-        "job_step": "Run nix flake check (watchdog, log capture)",
+        "job_step": "check / Run heavy check test-e2e (watchdog, log capture)",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "The test-e2e buildPhase invokes each signed-world/*.spec.ts file separately with signed-world.config.ts and the Firefox project, then invokes signed-world-text/plain-counter.spec.ts with the same config and the text-counter fixture. id-e2e-nightly.yml runs the full pkgs/id flake check."
+      "notes": "The test-e2e buildPhase invokes each signed-world/*.spec.ts file separately with signed-world.config.ts and the Firefox project, then invokes signed-world-text/plain-counter.spec.ts with the same config and the text-counter fixture. The nightly heavy matrix runs the test-e2e derivation."
     },
     {
       "id": "id.rust.workspace-integration",
@@ -1390,15 +1514,15 @@
         "pkgs/id/crates/id-store/tests/graph_index_secondary/transactional_recovery.rs",
         "pkgs/id/crates/id-worlds/tests/host_migration_atomicity/prepared_resume.rs"
       ],
-      "invocation": "cd pkgs/id && cargo test --locked --profile ci-check --features web,sandbox-exec,ssh,world-state -- --skip serve_tests",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-shard-0 ./pkgs/id#checks.x86_64-linux.test-shard-1 ./pkgs/id#checks.x86_64-linux.test-shard-2 ./pkgs/id#checks.x86_64-linux.test-shard-3 ./pkgs/id#checks.x86_64-linux.test-crate-integration ./pkgs/id#checks.x86_64-linux.test-unit",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check",
+        "job_step": "check-matrix / Run flake check test-shard-0..3, test-crate-integration, test-unit",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "The id-web runtime derivation's check phase runs Cargo from the workspace root with the web variant features and no package selector. These are default members. The nested transactional_recovery module is included by graph_index_secondary.rs. This mapping describes target discovery, not a passing verdict or coverage of serve_tests. host_migration_atomicity.rs includes prepared_resume.rs."
+      "notes": "Cargo metadata identifies the default-member integration targets. The dedicated crate recipe owns six explicit tests. The four shards cover the remaining targets in these paths. test-unit covers the id-worlds library modules under src/. graph_index_secondary.rs includes transactional_recovery.rs and host_migration_atomicity.rs includes prepared_resume.rs. Serve tests run in nixos-integration."
     },
     {
       "id": "id.web.playwright",
@@ -1406,12 +1530,12 @@
       "invocation": "node node_modules/@playwright/test/cli.js test <spec> (one invocation per spec)",
       "venue": {
         "workflow": ".github/workflows/id-e2e-nightly.yml",
-        "job_step": "full-flake-check / Run full nix flake check",
+        "job_step": "check / Run heavy check test-e2e (watchdog, log capture)",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Also included in id-check full flake on main, not its PR check list; moved off PR path for runtime (#292)."
+      "notes": "The standalone test-e2e derivation runs Firefox. The two Playwright VM checks run Chromium and Firefox against both instances."
     },
     {
       "id": "id.nixos.vm",
@@ -1422,10 +1546,10 @@
         "pkgs/id/nix/tests/integration-test.nix",
         "pkgs/id/nix/tests/playwright-e2e-test.nix"
       ],
-      "invocation": "nix flake check for nixos-serve, nixos-world-host, nixos-e2e, nixos-integration, and nixos-playwright-e2e (runNixOSTest)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.nixos-serve ./pkgs/id#checks.x86_64-linux.nixos-world-host ./pkgs/id#checks.x86_64-linux.nixos-e2e ./pkgs/id#checks.x86_64-linux.nixos-integration ./pkgs/id#checks.x86_64-linux.nixos-playwright-e2e-chromium ./pkgs/id#checks.x86_64-linux.nixos-playwright-e2e-firefox",
       "venue": {
         "workflow": ".github/workflows/id-e2e-nightly.yml",
-        "job_step": "full-flake-check / Run full nix flake check",
+        "job_step": "check / Run heavy check nixos-serve, nixos-world-host, nixos-e2e, nixos-integration, nixos-playwright-e2e-chromium, nixos-playwright-e2e-firefox (watchdog, log capture)",
         "state": "active",
         "dispatchable": true
       },
@@ -1565,10 +1689,10 @@
     {
       "id": "id.native-shell.transcript",
       "paths": ["pkgs/id/crates/id-native-shell/tests/*.rs", "pkgs/id/crates/id-native-shell/src/tag_suggestions.rs"],
-      "invocation": "nix flake check ./pkgs/id (check test-native-shell runs cargo nextest -p id-native-shell)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-native-shell",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (test-native-shell)",
+        "job_step": "check-matrix / Run flake check test-native-shell",
         "state": "active",
         "dispatchable": true
       },
@@ -1578,10 +1702,10 @@
     {
       "id": "id.android-remote.session",
       "paths": ["pkgs/id/crates/id-android-remote/src/lib.rs", "pkgs/id/crates/id-android-remote/tests/*.rs"],
-      "invocation": "nix flake check ./pkgs/id (check test-android-remote runs cargo test -p id-android-remote)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-android-remote",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check",
+        "job_step": "check-matrix / Run flake check test-android-remote",
         "state": "active",
         "dispatchable": true
       },
@@ -1606,10 +1730,10 @@
     {
       "id": "id.tui-shell.capability-statement",
       "paths": ["pkgs/id/crates/id-tui-shell/tests/*.rs"],
-      "invocation": "nix flake check ./pkgs/id (check test-tui-shell runs cargo nextest -p id-tui-shell)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-tui-shell",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (test-tui-shell)",
+        "job_step": "check-matrix / Run flake check test-tui-shell",
         "state": "active",
         "dispatchable": true
       },
@@ -1620,11 +1744,20 @@
       "id": "id.rust.id-hw-shell.integration",
       "paths": [
         "pkgs/id/crates/id-hw-shell/tests/capability_error_0329z.rs",
-        "pkgs/id/crates/id-hw-shell/tests/live_wake.rs",
         "pkgs/id/crates/id-hw-shell/tests/hw_shell_contract.rs",
         "pkgs/id/crates/id-hw-shell/tests/hw_shell_contract_1142z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/hw_shell_contract_fold_0829z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/hw_shell_parity_0243z.rs",
         "pkgs/id/crates/id-hw-shell/tests/hw_shell_parity_1245z.rs",
-        "pkgs/id/crates/id-hw-shell/tests/hw_shell_parity_1530z.rs"
+        "pkgs/id/crates/id-hw-shell/tests/hw_shell_parity_1530z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/hw_thin_profile_1105z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/hw_thin_profile_20261229_1741z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/live_wake.rs",
+        "pkgs/id/crates/id-hw-shell/tests/thin_profile_0440z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/thin_profile_1622z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/thin_profile_20261231_1623z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/thin_profile_parity_1835z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/thin_profile_parity_20270101_0308z.rs"
       ],
       "invocation": "nix build ./pkgs/id#checks.x86_64-linux.test-hw-shell --no-link -L",
       "venue": {
@@ -1639,10 +1772,10 @@
     {
       "id": "id.bevy-bridge.replay-oracle",
       "paths": ["pkgs/id/crates/id-bevy-bridge/tests/*.rs"],
-      "invocation": "nix flake check ./pkgs/id (check test-bevy-bridge runs cargo nextest -p id-bevy-bridge)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-bevy-bridge",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (test-bevy-bridge)",
+        "job_step": "check-matrix / Run flake check test-bevy-bridge",
         "state": "active",
         "dispatchable": true
       },
@@ -1653,10 +1786,10 @@
     {
       "id": "id.bevy-presenter.e2e",
       "paths": ["pkgs/id/crates/id-bevy-presenter/tests/*.rs"],
-      "invocation": "nix flake check ./pkgs/id (check test-bevy-presenter runs cargo nextest -p id-bevy-presenter)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-bevy-presenter",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (test-bevy-presenter)",
+        "job_step": "check-matrix / Run flake check test-bevy-presenter",
         "state": "active",
         "dispatchable": true
       },
@@ -1713,7 +1846,7 @@
       "invocation": "just-recipes-drift flake check: just-recipes-check && bash scripts/just-recipes-check-test.sh (pkgs/id/flake.nix, via .github/scripts/id-pr-checks.txt)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (just-recipes-drift)",
+        "job_step": "lint-and-static / Run batched lint, static, and web flake checks (just-recipes-drift)",
         "state": "active",
         "dispatchable": true
       },
@@ -1727,13 +1860,13 @@
       "invocation": "bash scripts/build-sh-test.sh (build-sh-test flake check, pkgs/id/flake.nix, via .github/scripts/id-pr-checks.txt)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (build-sh-test)",
+        "job_step": "lint-and-static / Run batched lint, static, and web flake checks (build-sh-test)",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
       "related_issues": [18073],
-      "notes": "Registered by #18073 (boundary-external census, lane 0900-JV): the build.sh variant-handling fixture suite (#6869 regression pins; stubs cargo and exercises every variant) has its own pkgs/id flake check and a row in .github/scripts/id-pr-checks.txt, so id-check.yml runs it on PRs, but no registry entry named it in any status; checker discovery is pattern-based and did not surface it. The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #18073 (boundary-external census, lane 0900-JV): the build.sh variant-handling fixture suite (#6869 regression pins; stubs cargo and exercises every variant) has its own pkgs/id flake check and a row in .github/scripts/id-pr-checks.txt, so id-check.yml runs it in the static batch, but no registry entry named it in any status; checker discovery is pattern-based and did not surface it. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "id.scripts.prod-lines-check-test",
@@ -1741,7 +1874,7 @@
       "invocation": "prod-lines-check flake check: just prod-lines-check runs bash scripts/prod-lines-check.sh && bash scripts/prod-lines-check-test.sh (pkgs/id/justfile + pkgs/id/flake.nix, via .github/scripts/id-pr-checks.txt)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (prod-lines-check)",
+        "job_step": "lint-and-static / Run batched lint, static, and web flake checks (prod-lines-check)",
         "state": "active",
         "dispatchable": true
       },
@@ -1752,16 +1885,16 @@
     {
       "id": "id.scripts.test-shard-sandbox-test",
       "paths": ["pkgs/id/scripts/test-shard-sandbox-test.sh"],
-      "invocation": "bash scripts/test-shard-sandbox-test.sh (test-shard-0 flake check, pkgs/id/flake.nix, via .github/scripts/id-pr-checks.txt)",
+      "invocation": "bash scripts/test-shard-sandbox-test.sh (test-shard-1 flake check, pkgs/id/flake.nix, via .github/scripts/id-pr-checks.txt)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (test-shard-0)",
+        "job_step": "check-matrix / Run flake check test-shard-1",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
       "related_issues": [18073],
-      "notes": "Registered by #18073 (boundary-external census, lane 0900-JV): the sandbox gate suite for the test-shard runner runs as the first step of the test-shard-0 flake check; the id.rust.integration entry names the runner invocation (bash scripts/test-shard-sandbox.sh <shard> 4) but not this suite's path. The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #18073 (boundary-external census, lane 0900-JV): the sandbox gate suite for the test-shard runner runs as the first step of the test-shard-1 flake check; the id.rust.integration entry names the runner invocation (bash scripts/test-shard-sandbox.sh <shard> 4) but not this suite's path. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "id.scripts.roc-parity",
@@ -1769,7 +1902,7 @@
       "invocation": "bash scripts/roc-test.sh (roc-test flake check, via .github/scripts/id-pr-checks.txt) runs bash scripts/key-parity-test.sh and bash scripts/term-parity-test.sh",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (roc-test)",
+        "job_step": "check-matrix / Run flake check roc-test",
         "state": "active",
         "dispatchable": true
       },
@@ -1819,6 +1952,20 @@
       "status": "uncovered-in-fact",
       "phase3_issue": 6187,
       "reason": "The mcpx workflow's non-gating flake-detection venue is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main run concluded failure (2026-11-30T13:57:41Z), so no green run evidences this suite (#1973). The earlier disabled claim was stale (#17898)."
+    },
+    {
+      "id": "mcpx.scripts.ci-operator-args",
+      "paths": ["pkgs/mcpx/scripts/test_ci_operator_args.py"],
+      "invocation": "cd pkgs/mcpx && python3 scripts/test_ci_operator_args.py",
+      "venue": {
+        "workflow": ".github/workflows/mcpx.yml",
+        "job_step": "test / Unit and end-to-end tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [36101],
+      "notes": "The unit matrix leg runs this script before the Go package tests and propagates its exit status."
     },
     {
       "id": "mcpx.scripts.gotest-report",
@@ -4782,17 +4929,37 @@
     {
       "id": "mcpx.worker",
       "paths": [
+        "pkgs/mcpx/worker/test/admin-enroll.test.ts",
+        "pkgs/mcpx/worker/test/atlas-mcp.test.ts",
+        "pkgs/mcpx/worker/test/authz-adapter.test.ts",
         "pkgs/mcpx/worker/test/bootstrap-rpc.test.ts",
+        "pkgs/mcpx/worker/test/cf-mcp.test.ts",
+        "pkgs/mcpx/worker/test/chatgpt-consent.test.ts",
+        "pkgs/mcpx/worker/test/command-log.test.ts",
+        "pkgs/mcpx/worker/test/consent.test.ts",
+        "pkgs/mcpx/worker/test/device-auth.test.ts",
         "pkgs/mcpx/worker/test/filter.test.ts",
         "pkgs/mcpx/worker/test/fleet-mcp.test.ts",
+        "pkgs/mcpx/worker/test/fleet-parity.test.ts",
+        "pkgs/mcpx/worker/test/git-http.test.ts",
+        "pkgs/mcpx/worker/test/git-replica-mcp.test.ts",
+        "pkgs/mcpx/worker/test/id-key-vault.test.ts",
         "pkgs/mcpx/worker/test/id-mcp.test.ts",
+        "pkgs/mcpx/worker/test/id-parity.test.ts",
         "pkgs/mcpx/worker/test/launchpad-mcp.test.ts",
         "pkgs/mcpx/worker/test/m4-hardening.test.ts",
         "pkgs/mcpx/worker/test/managed-mcp.test.ts",
+        "pkgs/mcpx/worker/test/oauth-host-enroll.test.ts",
         "pkgs/mcpx/worker/test/oauth-m4.test.ts",
         "pkgs/mcpx/worker/test/oauth.test.ts",
+        "pkgs/mcpx/worker/test/oidc-exchange.test.ts",
+        "pkgs/mcpx/worker/test/pair-grants.test.ts",
+        "pkgs/mcpx/worker/test/pm-mcp.test.ts",
         "pkgs/mcpx/worker/test/promote.test.ts",
         "pkgs/mcpx/worker/test/proxy.test.ts",
+        "pkgs/mcpx/worker/test/turso-mcp.test.ts",
+        "pkgs/mcpx/worker/test/unified-adapters.test.ts",
+        "pkgs/mcpx/worker/test/upstream-proxy.test.ts",
         "pkgs/mcpx/worker/test/version.test.ts"
       ],
       "invocation": "cd pkgs/mcpx/worker && npm test",
@@ -4800,7 +4967,7 @@
         "workflow": ".github/workflows/mcpx-worker-tests.yml",
         "job_step": "test / Run Worker tests",
         "state": "active",
-        "dispatchable": false
+        "dispatchable": true
       },
       "status": "mapped",
       "notes": "The Worker Vitest configuration includes test/**/*.test.ts. The release-version suite has its own row."
@@ -4890,23 +5057,23 @@
         "pkgs/id/crates/id-core/tests/setup_ceremony_stage_order_enforcement.rs",
         "pkgs/id/crates/id-core/tests/setup_ceremony_transcription_wrong_and_bad_code.rs"
       ],
-      "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-shard-0 ./pkgs/id#checks.x86_64-linux.test-shard-1 ./pkgs/id#checks.x86_64-linux.test-shard-2 ./pkgs/id#checks.x86_64-linux.test-shard-3",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check",
+        "job_step": "check-matrix / Run flake check test-shard-0..3",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Existing nightly full-flake check runs test-sandbox over default workspace members; this crate's integration targets are distinct from the five explicit PR targets added by #10329. The graph-deletion suite covers request delivery attestations, authenticated grant/decline, idempotent retry, and irreversible local deletion."
+      "notes": "The shards select default-member tests outside the dedicated crate recipe. The graph-deletion suite covers request delivery attestations, authenticated grant/decline, idempotent retry, and irreversible local deletion."
     },
     {
       "id": "id.rust.id-directory.atlas-reader-grant",
       "paths": ["pkgs/id/crates/id-directory/tests/atlas_reader_grant.rs"],
-      "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-shard-0 ./pkgs/id#checks.x86_64-linux.test-shard-1 ./pkgs/id#checks.x86_64-linux.test-shard-2 ./pkgs/id#checks.x86_64-linux.test-shard-3",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "test-sandbox / cargo nextest --all-features",
+        "job_step": "check-matrix / Run flake check test-shard-0..3",
         "state": "active",
         "dispatchable": true
       },
@@ -4919,10 +5086,10 @@
         "pkgs/id/crates/id-events/tests/append_list_state_machine.rs",
         "pkgs/id/crates/id-events/tests/deletion_state_machine.rs"
       ],
-      "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-shard-0 ./pkgs/id#checks.x86_64-linux.test-shard-1 ./pkgs/id#checks.x86_64-linux.test-shard-2 ./pkgs/id#checks.x86_64-linux.test-shard-3",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check",
+        "job_step": "check-matrix / Run flake check test-shard-0..3",
         "state": "active",
         "dispatchable": true
       },
@@ -4935,7 +5102,7 @@
       "invocation": "cargo test --manifest-path pkgs/id/Cargo.toml -p id-events --lib chat_anchor_navigation_tests",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check",
+        "job_step": "check-matrix / Run flake check test-unit",
         "state": "active",
         "dispatchable": true
       },
@@ -4948,10 +5115,10 @@
         "pkgs/id/crates/id-events/src/event_store/persistence_tests.rs",
         "pkgs/id/crates/id-store/src/turso.rs"
       ],
-      "invocation": "nix flake check ./pkgs/id (test-sandbox runs cargo nextest --all-features for default workspace members); targeted: cargo test -p id-events --lib event_store::persistence_tests; cargo test -p id-store --lib turso::tests",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-unit (targeted Cargo invocations select the two library suites)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check",
+        "job_step": "check-matrix / Run flake check test-unit",
         "state": "active",
         "dispatchable": true
       },
@@ -4964,7 +5131,7 @@
       "invocation": "cargo test --manifest-path pkgs/id/Cargo.toml -p id-store --lib resolution_chain",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check",
+        "job_step": "check-matrix / Run flake check test-unit",
         "state": "active",
         "dispatchable": true
       },
@@ -4978,10 +5145,10 @@
         "pkgs/id/crates/id-currency-registry/tests/factory_acceptance.rs",
         "pkgs/id/crates/id-currency-registry/tests/grants_acceptance.rs"
       ],
-      "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-shard-0 ./pkgs/id#checks.x86_64-linux.test-shard-1 ./pkgs/id#checks.x86_64-linux.test-shard-2 ./pkgs/id#checks.x86_64-linux.test-shard-3",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check",
+        "job_step": "check-matrix / Run flake check test-shard-0..3",
         "state": "active",
         "dispatchable": true
       },
@@ -5002,10 +5169,10 @@
         "pkgs/id/crates/id-render/tests/target_corpus.rs",
         "pkgs/id/crates/id-render/tests/tooling.rs"
       ],
-      "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-shard-0 ./pkgs/id#checks.x86_64-linux.test-shard-1 ./pkgs/id#checks.x86_64-linux.test-shard-2 ./pkgs/id#checks.x86_64-linux.test-shard-3",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check",
+        "job_step": "check-matrix / Run flake check test-shard-0..3",
         "state": "active",
         "dispatchable": true
       },
@@ -5045,10 +5212,10 @@
         "pkgs/id/crates/id-sync/tests/forwarding_sink.rs",
         "pkgs/id/crates/id-sync/tests/id_env_v1.rs"
       ],
-      "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-shard-0 ./pkgs/id#checks.x86_64-linux.test-shard-1 ./pkgs/id#checks.x86_64-linux.test-shard-2 ./pkgs/id#checks.x86_64-linux.test-shard-3",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check",
+        "job_step": "check-matrix / Run flake check test-shard-0..3",
         "state": "active",
         "dispatchable": true
       },
@@ -5075,10 +5242,10 @@
         "pkgs/id/crates/id-store/tests/sidecar_snapshot.rs",
         "pkgs/id/crates/id-store/tests/stream_subscribe.rs"
       ],
-      "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-shard-0 ./pkgs/id#checks.x86_64-linux.test-shard-1 ./pkgs/id#checks.x86_64-linux.test-shard-2 ./pkgs/id#checks.x86_64-linux.test-shard-3",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check",
+        "job_step": "check-matrix / Run flake check test-shard-0..3",
         "state": "active",
         "dispatchable": true
       },
@@ -5087,10 +5254,10 @@
     {
       "id": "id.rust.id-directory.integration",
       "paths": ["pkgs/id/crates/id-directory/tests/derived_visibility.rs"],
-      "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-shard-0 ./pkgs/id#checks.x86_64-linux.test-shard-1 ./pkgs/id#checks.x86_64-linux.test-shard-2 ./pkgs/id#checks.x86_64-linux.test-shard-3",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check",
+        "job_step": "check-matrix / Run flake check test-shard-0..3",
         "state": "active",
         "dispatchable": true
       },
@@ -5107,10 +5274,10 @@
         "pkgs/id/crates/id-import-notion/tests/recorded_fidelity.rs",
         "pkgs/id/crates/id-import-notion/tests/recorded_harness.rs"
       ],
-      "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-shard-0 ./pkgs/id#checks.x86_64-linux.test-shard-1 ./pkgs/id#checks.x86_64-linux.test-shard-2 ./pkgs/id#checks.x86_64-linux.test-shard-3",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check",
+        "job_step": "check-matrix / Run flake check test-shard-0..3",
         "state": "active",
         "dispatchable": true
       },
@@ -5159,15 +5326,15 @@
         "pkgs/id/crates/id-store/tests/store_traits.rs",
         "pkgs/id/crates/id-web/tests/web_router_security.rs"
       ],
-      "invocation": "nix flake check ./pkgs/id (check test-crate-integration runs cargo nextest --all-features for roc_import_policy, aliases, probe_petname_load, store_traits, and web_router_security)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-crate-integration",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (test-crate-integration)",
+        "job_step": "check-matrix / Run flake check test-crate-integration",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Wired by #10329: test-crate-integration is a named pkgs/id flake check included in the id PR-check list; its just recipe runs the listed member-crate targets, including the MCP bridge surface and id-caps/roc_import_policy."
+      "notes": "Wired by #10329: test-crate-integration is a named pkgs/id matrix check; its just recipe runs the listed member-crate targets, including the MCP bridge surface and id-caps/roc_import_policy."
     },
     {
       "id": "id.rust.crate-tests",
@@ -5209,24 +5376,24 @@
         "pkgs/id/crates/id-worlds/tests/replication_lag_reconnect.rs",
         "pkgs/id/crates/id-worlds/tests/replication_partition_heal.rs"
       ],
-      "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest run --all-features for default workspace members, which includes every crate listed here)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-shard-0 ./pkgs/id#checks.x86_64-linux.test-shard-1 ./pkgs/id#checks.x86_64-linux.test-shard-2 ./pkgs/id#checks.x86_64-linux.test-shard-3",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check",
+        "job_step": "check-matrix / Run flake check test-shard-0..3",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
       "related_issues": [17808],
-      "notes": "Registered by #17808: these member-crate integration suites always ran under the test-sandbox nextest invocation in the full flake check (all listed crates are default workspace members), but no registry row enumerated them, so check-suite-registry.sh flagged them as unwired. The deterministic replication chaos harness added in #19878 is included in that same invocation; no venue change."
+      "notes": "The shard runner selects these default-member targets from Cargo metadata, including the deterministic replication chaos harness added in #19878. The original mapping in #17808 referred to the retired full flake invocation."
     },
     {
       "id": "id.rust.hw-shell-tests",
       "paths": ["pkgs/id/crates/id-hw-shell/tests/suite_session.rs"],
-      "invocation": "nix flake check ./pkgs/id (check test-hw-shell runs cargo nextest run -p id-hw-shell)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-hw-shell",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check",
+        "job_step": "check-matrix / Run flake check test-hw-shell",
         "state": "active",
         "dispatchable": true
       },
@@ -5237,15 +5404,15 @@
     {
       "id": "id.web.build-manifest",
       "paths": ["pkgs/id/web/scripts/build-manifest.test.sh"],
-      "invocation": "nix flake check ./pkgs/id (check test-web-unit runs bun run test and sh web/scripts/build-manifest.test.sh)",
+      "invocation": "nix build --no-link ./pkgs/id#checks.x86_64-linux.test-web-unit",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (test-web-unit)",
+        "job_step": "lint-and-static / Run batched lint, static, and web flake checks (test-web-unit)",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Wired by #10329 into test-web-unit, which is included in the id PR-check list and runs through the id flake check."
+      "notes": "test-web-unit runs the unit suite and the build-manifest regression test in the static batch."
     },
     {
       "id": "mcpx.scripts.spec-parity",

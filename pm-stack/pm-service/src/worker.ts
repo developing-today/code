@@ -430,7 +430,13 @@ export async function handlePmServiceFetch(
     }
     if (path === ENROLL_DEVICE_API_PATH) {
       return withSessionCookie(
-        await handleEnrollDeviceAdmin(req, principal, registry, PM_MCPX_ORIGIN, env.MCPX as McpxDeviceRpcBinding | undefined),
+        await handleEnrollDeviceAdmin(
+          req,
+          principal,
+          registry,
+          PM_MCPX_ORIGIN,
+          env.MCPX as McpxDeviceRpcBinding | undefined,
+        ),
       );
     }
     return withSessionCookie(
