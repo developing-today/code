@@ -8,7 +8,7 @@
 //! digest tamper sensitivity, and strict serde validation of `Namespace`,
 //! `ObjectKind`, and `CreationRights`.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeSet;
 
