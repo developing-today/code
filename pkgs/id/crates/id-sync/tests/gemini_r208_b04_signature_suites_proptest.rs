@@ -66,10 +66,7 @@ fn make_body_entries(
     entries
 }
 
-fn sign_entries(
-    entries: &[(Value, Value)],
-    key: &SigningKey,
-) -> Result<Vec<u8>, TestCaseError> {
+fn sign_entries(entries: &[(Value, Value)], key: &SigningKey) -> Result<Vec<u8>, TestCaseError> {
     let body = Value::Map(entries.to_vec());
     let body_bytes = encode_canonical(&body)
         .map_err(|e| TestCaseError::fail(format!("canonical body encode failed: {e}")))?;

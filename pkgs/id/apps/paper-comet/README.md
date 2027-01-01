@@ -88,14 +88,14 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/paper-comet/stdio/build.sh
 
 Verified line-by-line at `86e4be27a677` against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), platform entrypoints, and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (0 code drift):
 
-| Field | Declared value | Verified source |
-| --- | --- | --- |
-| `[app].id` / `name` / `version` | `paper-comet` / `Paper Comet` / `0.1.0` | `app.toml:2-4`, `game/Game.roc:1108` (`app_id: "paper-comet"`, `result_kind: "completion"`, `players: ["pilot"]`) |
-| `[app].primary_genre` / `genres` | `arcade` / `["arcade", "action"]` | `app.toml:6-7` |
-| `[program].kind` / `source` | `roc-world` / `program/` | `app.toml:10-11`, [`program/main.roc`](program/main.roc) (`Game.program`, `game/Game.roc:148-158`), [`program/build.sh`](program/build.sh) -> `build-midway.sh` |
-| `[interfaces.web].mode` / `route` | `adapter` / `/paper-comet` | `app.toml:14-15`, [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) -> `build-midway.sh` |
-| `[platforms].supported` / `wasm_bundle` | 3 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`) / `web/paper-comet-web.wasm` | `app.toml:18-21`, [`stdio/main.roc`](stdio/main.roc) (`Inspect.stdio(Game.program)`), [`stdio/build.sh`](stdio/build.sh) |
-| `[platforms].purity` / `permissions` | `impure` / `["time.tick"]` | `app.toml:22-23`, `wants = \|m\|` at `game/Game.roc:1111-1112` (`RocCap.beat_subscription`); `140` inline `expect` checks (L1277–L1510) |
+| Field                                   | Declared value                                                                      | Verified source                                                                                                                                                 |
+| --------------------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app].id` / `name` / `version`         | `paper-comet` / `Paper Comet` / `0.1.0`                                             | `app.toml:2-4`, `game/Game.roc:1108` (`app_id: "paper-comet"`, `result_kind: "completion"`, `players: ["pilot"]`)                                               |
+| `[app].primary_genre` / `genres`        | `arcade` / `["arcade", "action"]`                                                   | `app.toml:6-7`                                                                                                                                                  |
+| `[program].kind` / `source`             | `roc-world` / `program/`                                                            | `app.toml:10-11`, [`program/main.roc`](program/main.roc) (`Game.program`, `game/Game.roc:148-158`), [`program/build.sh`](program/build.sh) -> `build-midway.sh` |
+| `[interfaces.web].mode` / `route`       | `adapter` / `/paper-comet`                                                          | `app.toml:14-15`, [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) -> `build-midway.sh`                                                           |
+| `[platforms].supported` / `wasm_bundle` | 3 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`) / `web/paper-comet-web.wasm` | `app.toml:18-21`, [`stdio/main.roc`](stdio/main.roc) (`Inspect.stdio(Game.program)`), [`stdio/build.sh`](stdio/build.sh)                                        |
+| `[platforms].purity` / `permissions`    | `impure` / `["time.tick"]`                                                          | `app.toml:22-23`, `wants = \|m\|` at `game/Game.roc:1111-1112` (`RocCap.beat_subscription`); `140` inline `expect` checks (L1277–L1510)                         |
 
 ## Host ABI & Platform Contracts
 
