@@ -99,6 +99,7 @@ GLOBAL_EXACT_FILES: frozenset[str] = frozenset(
         ".github/scripts/check-id-pr-checks.sh",
         ".github/scripts/id-pr-checks-matrix.sh",
         ".github/scripts/id-changed-checks.py",
+        ".github/scripts/id-native-linker.sh",
         ".github/scripts/check-crash-gate-coverage.sh",
         ".github/scripts/check-id-source-snapshot.sh",
     }
@@ -124,6 +125,16 @@ ID_EXPLORER_WEB_PREFIXES: tuple[str, ...] = (
     "pkgs/id-explorer/player/",
     "pkgs/id-explorer/src/",
 )
+
+
+# These sibling files supply the Nix cartridge closure for both shell suites.
+# Check this boundary against the packaged inventory in id-changed-checks.test.sh.
+def is_cartridge_sibling(path: str) -> bool:
+    return path.startswith(("pkgs/id-explorer/platforms/", "pkgs/id-explorer/system/")) or path in (
+        "pkgs/id-explorer/src/board-specs.mjs",
+        "pkgs/id-explorer/store/icon.svg",
+    )
+
 
 CORE_RUST_MATRIX_CHECKS: tuple[str, ...] = (
     "clippy-lint",
@@ -219,6 +230,7 @@ NATIVE_FORMATS_DEP_TRIGGERS: frozenset[str] = frozenset(
         "id-wire",
         "id-pcap",
         "id-import-local",
+        "id-store-postgres",
         "id-core",
         "id-sync",
         "id-caps",
@@ -459,6 +471,9 @@ def load_changed_files_from_compare_json(path: Path) -> tuple[list[str] | None, 
             f"compare JSON has {len(files)} files (>={COMPARE_API_TRUNCATION_LIMIT}, API truncation limit); fail-closed to full",
         )
 
+    if status == "identical" and files:
+        return None, "identical comparison includes file changes; fail-closed to full"
+
     paths: list[str] = []
     seen: set[str] = set()
     for idx, entry in enumerate(files):
@@ -475,7 +490,13 @@ def load_changed_files_from_compare_json(path: Path) -> tuple[list[str] | None, 
             seen.add(norm)
             paths.append(norm)
 
+        kind = entry.get("status")
+        if kind is not None and kind not in ("added", "modified", "removed", "changed", "renamed", "copied", "unchanged"):
+            return None, f"compare JSON files[{idx}] has unknown change type; fail-closed to full"
         prev = entry.get("previous_filename")
+        if kind in ("renamed", "copied") and prev is None:
+            # The source could be the only ID path in the entire comparison.
+            return None, f"compare JSON files[{idx}] missing previous_filename; fail-closed to full"
         if prev is not None:
             if not isinstance(prev, str) or not prev.strip():
                 return (
@@ -527,7 +548,7 @@ def full_id_check_result(
         "changed_files_count": changed_files_count,
         "matrix_checks": list(canonical_matrix),
         "run_matrix": bool(canonical_matrix),
-        "run_warmup": any(c != "roc-test" for c in canonical_matrix),
+        "run_warmup": any(c not in {"roc-test", "test-rust-examples"} for c in canonical_matrix),
         "run_no_world": True,
         "run_lint_and_static": True,
         "run_source_contracts": True,
@@ -567,7 +588,7 @@ def classify_only_checks(
         "changed_files_count": None,
         "matrix_checks": matrix_checks,
         "run_matrix": bool(matrix_checks),
-        "run_warmup": any(c != "roc-test" for c in matrix_checks),
+        "run_warmup": any(c not in {"roc-test", "test-rust-examples"} for c in matrix_checks),
         "run_no_world": False,
         "run_lint_and_static": run_lint,
         "run_source_contracts": False,
@@ -613,9 +634,24 @@ def classify_id_check(
             selected_matrix.add("roc-test")
             continue
 
+        # The source-contracts job imports these adapters directly. Treat
+        # the canonical system definitions and bundled notices as inputs
+        # even when no files in pkgs/id changed.
+        if is_cartridge_sibling(path):
+            categories.add("cartridge-contracts")
+            # Test modules are outside the packaged closure.
+            # Genesis ships a .md ROM, so do not filter by suffix here.
+            if not path.startswith("pkgs/id-explorer/platforms/test/"):
+                selected_matrix.update(("test-native-shell", "test-tui-shell"))
+            run_source_contracts = True
+            run_lint_and_static = True
+            continue
+
         # 2. Sibling id-explorer modules imported by test-web-unit.
         if path.startswith(ID_EXPLORER_WEB_PREFIXES):
             categories.add("id-explorer-web")
+            if path.startswith("pkgs/id-explorer/src/"):
+                run_source_contracts = True
             run_lint_and_static = True
             continue
 
@@ -813,7 +849,7 @@ def classify_id_check(
         "changed_files_count": len(paths),
         "matrix_checks": matrix_checks,
         "run_matrix": bool(matrix_checks),
-        "run_warmup": any(c != "roc-test" for c in matrix_checks),
+        "run_warmup": any(c not in {"roc-test", "test-rust-examples"} for c in matrix_checks),
         "run_no_world": run_no_world,
         "run_lint_and_static": run_lint_and_static,
         "run_source_contracts": run_source_contracts,
@@ -838,7 +874,11 @@ def classify_id_e2e_nightly(paths: list[str]) -> dict[str, Any]:
                 "changed_files_count": len(paths),
                 "run_e2e": True,
             }
-        if path.startswith("pkgs/id-explorer/") and not path.endswith(".md"):
+        if path.startswith("pkgs/id-explorer/") and (
+            not path.endswith(".md") or path.startswith(
+                ("pkgs/id-explorer/platforms/notices/", "pkgs/id-explorer/platforms/fixtures/")
+            )
+        ):
             return {
                 "mode": "filtered",
                 "reason": f"relevant pkgs/id-explorer code changed: {path}",
