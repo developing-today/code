@@ -84,3 +84,28 @@ pub fn present(mut game: Session) -> Result<()> {
     ratatui::restore();
     result
 }
+
+#[test]
+fn all_cartridges_draw_credited_terminal_frames() -> Result<()> {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    super::cartridges::exercise_all(|game| {
+        let mut terminal = Terminal::new(TestBackend::new(160, 40))?;
+        terminal.draw(|frame| draw(frame, &game))?;
+        let buffer = terminal.backend().buffer();
+        let row = |y: u16| {
+            (0..160)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        };
+        let header = (0..3).map(row).collect::<String>();
+        assert!(header.contains("--cartridge-notices"));
+        assert!(row(38).contains("Paused · Saved"));
+        assert!((3..38).any(|y| {
+            let cell = &buffer[(80, y)];
+            cell.symbol() == "▀" && matches!(cell.fg, Color::Rgb(_, _, _))
+        }));
+        Ok(())
+    })
+}

@@ -653,6 +653,11 @@
                 echo "${name} passed at $(date)" > $out/result.txt
               '';
             }
+            // pkgs.lib.optionalAttrs (name == "native-shell-suite" || name == "test-tui-shell") {
+              # Exercise the same file closure and host as the packaged binary.
+              ID_CARTRIDGE_ROOT = cartridgeAssets;
+              ID_CARTRIDGE_NODE = "${pkgs.nodejs_24}/bin/node";
+            }
             // pkgs.lib.optionalAttrs needsCargoSetup { cargoVendorDir = checkCargoVendorDir; }
             // pkgs.lib.optionalAttrs useSharedCargoArtifacts { cargoArtifacts = checkCargoArtifacts; }
             // pkgs.lib.optionalAttrs installWebDeps {
