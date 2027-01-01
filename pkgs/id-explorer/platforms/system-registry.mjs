@@ -1336,14 +1336,14 @@ export const BUILTIN_SYSTEMS = Object.freeze([
     compatibility: {
       upstreamName: "PICO-8",
       tier: "clean-room-subset",
-      guestFormat: "PICO-8 text cartridge (.p8)",
+      guestFormat: "PICO-8 text or RGBA cartridge (.p8 and .p8.png)",
       scope:
-        "Clean-room sandboxed PICO-8 Lua-subset interpreter for .p8 text carts (128x128 16-color, 32 KiB RAM, event-driven WebAudio tone synthesis). Fails closed on .p8.png and #include; no official PICO-8 binary or BBS access. Not an ID/Roc app platform.",
+        "Clean-room sandboxed PICO-8 Lua-subset interpreter for .p8 text and noninterlaced RGBA8 .p8.png carts with plain ASCII Lua (128x128 16-color, 32 KiB RAM, event-driven WebAudio tone synthesis). Rejects compressed Lua, embedded PNG audio and #include. No official PICO-8 binary or BBS access. Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/pico8.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/pico8.mjs",
     status: "active",
-    extensions: [".p8"],
+    extensions: [".p8", ".png"],
     limits: {
       maxRomBytes: 262144,
       maxMemoryBytes: 32768,

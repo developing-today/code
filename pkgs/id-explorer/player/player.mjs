@@ -332,7 +332,12 @@ function appLink(appId) {
   return url.href;
 }
 const surface = $("surface");
-const game = midway.get(id);
+// The local pad and paired input validator must accept the same commands.
+const definition = midway.get(id);
+const game = id === "crest-tricks" ? {
+  ...definition,
+  keys: [...definition.keys, ["help","Help"], ["c","Concede"]],
+} : definition;
 const classic = classics.get(id);
 const playable = game || classic;
 const dedicatedUtilityApps = new Set(["awg-wire-drop", "obsidian", "checklist", "todo", "notebook"]);
@@ -1323,6 +1328,15 @@ keyPad.addEventListener("touchstart", event => {
   if (event.cancelable && event.target.closest("button[data-held]")) event.preventDefault();
 }, {passive:false});
 
+// Roc lists legal commands on the last line, including hint and reset limits.
+function syncCrestControls(view) {
+  const actions = view.trimEnd().split("\n").at(-1);
+  for (const button of keyPad.querySelectorAll("button[data-key]")) {
+    const command = button.dataset.key === "h" ? "Hint" : button.textContent;
+    button.disabled = !actions.includes(`[${command}]`);
+  }
+}
+
 // Read allowances from the guest so paid reveals survive reload and undo.
 function syncFleetControls(view) {
   const state = app.records();
@@ -1629,9 +1643,10 @@ function controls(kind) {
     if (id === "connect-four" && !isAddedReset && /^[0-6]$/.test(key)) {
       b.setAttribute("aria-label", "Column " + (Number(key) + 1));
     }
-    if (game?.family && !isAddedReset && !(id === "wildfire-spread" && key.length > 1) && !(id === "crown-crossing" && key === "help") && !(id === "crank-castle" && Object.hasOwn(castleActions,key))) b.dataset.bind=key.toUpperCase();
-    const shortcut = key === " " ? "Space" : key;
-    if (screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
+    if (id === "crest-tricks") b.setAttribute("aria-label", b.textContent);
+    if (game?.family && !isAddedReset && !(id === "wildfire-spread" && key.length > 1) && !(["crown-crossing","crest-tricks"].includes(id) && key === "help") && !(id === "crank-castle" && Object.hasOwn(castleActions,key))) b.dataset.bind=key.toUpperCase();
+    const shortcut = id === "crest-tricks" && key === "help" ? "?" : key === " " ? "Space" : key;
+    if (shortcut === "?" || screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
     if (matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches) b.title = shortcut;
     // After a swipe, some touch browsers suppress the next compatibility
     // click. Activate the Abyss pad on a release inside its button, and
@@ -1865,6 +1880,7 @@ function controls(kind) {
   }
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(app.view());
   if (id==="domino-docks") syncDominoHint(app.view());
+  if (id==="crest-tricks") syncCrestControls(app.view());
   if (id==="fleet-five") syncFleetControls(app.view());
   if (id==="drift-salvage") syncDriftControls();
   if (isDedicatedUtility || shouldHideCommandLine(id)) $("line").hidden=true;
@@ -2166,7 +2182,15 @@ async function newPacifismRun(event) {
   surface.focus({preventScroll:true});
 }
 function input(text,repeating=false,computerSeat) {
-  if (replayActive || typeof text !== "string" || pair?.input(text) || table?.busy()) return;
+  if (replayActive || typeof text !== "string") return;
+  if (id === "crest-tricks") {
+    const key = gameKey(text);
+    if (key === "c" || key === "n") {
+      if (keyPad.querySelector(`[data-key="${key}"]`)?.disabled) return;
+      if (key === "c" && !confirm("Concede this match? You will lose and incur 10 points of debt.")) return;
+    }
+  }
+  if (pair?.input(text) || table?.busy()) return;
   if (id==="tunnel-digger" && awaitingStart && !["restart","reset"].includes(text)) $("pause").click();
   playerAudio?.onInput(text, {
     isCalculator: calculators.has(id),
@@ -2757,6 +2781,7 @@ function paint(preserve = false, steering = false) {
   if (id === "glass-orchard") syncOrchardControls(view);
   if (id === "crank-castle") syncCastleControls(view);
   if (id==="domino-docks") syncDominoHint(view);
+  if (id==="crest-tricks") syncCrestControls(view);
   if (id==="fleet-five") syncFleetControls(view);
   syncDeclaredDeck(view);
   if (id === "hearts" && toolForm) toolForm = syncHeartsForm(toolForm, app.records(), view, command => { if (!replayActive) typed(command); });
@@ -4698,6 +4723,12 @@ surface.onkeydown = e=>{
       deck.onkeydown?.(e);
       return;
     }
+  }
+  if (id === "crest-tricks" && e.repeat && gameKey(e.key) === "c") return;
+  if (id === "crest-tricks" && e.key === "?") {
+    e.preventDefault();
+    input("help");
+    return;
   }
   if (touch && illustrated && touch.key(e.key)) { e.preventDefault(); return; }
   // The vault interprets unstructured key input as a replacement note.
