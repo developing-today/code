@@ -36,6 +36,18 @@ class NightlyCacheTest(unittest.TestCase):
         self.assertIn("actions/cache/save@", WARMUP)
         self.assertIn("fallback = true", MATRIX)
 
+    def test_planted_check_only_reuses_crane_inputs(self):
+        planted = MATRIX.split("- name: Resolve planted check", 1)[1].split("- uses: actions/download-artifact@", 1)[0]
+        self.assertIn("for package in check-cargo-artifacts check-cargo-vendor-dir", planted)
+        self.assertNotIn("id-web-unchecked", planted)
+        self.assertNotIn("#checks.", planted)
+        self.assertIn("nix build --no-link --max-jobs 0", planted)
+        self.assertIn("nix store verify", planted)
+        self.assertIn("id-check-cargo-nix-cache-v4-", planted)
+        self.assertIn("steps.planted_deps.outputs.save == 'true'", planted)
+        for step in ("planted_key", "planted_restore", "planted_deps", "planted_save"):
+            self.assertIn(f"steps.{step}.outcome == 'failure'", MATRIX)
+
     def test_publication_receipt(self):
         # Execute the actual workflow check against a local stand-in for gh.
         verifier = WARMUP.split("- name: Verify the published artifact", 1)[1]
