@@ -44,9 +44,7 @@ _GITHUB_PATH_RE = re.compile(
     r"^/[^/]+/[^/]+/(?:tree|commit)/([0-9a-f]{40})(?:/.*)?$"
     r"|^/[^/]+/[^/]+/blob/([0-9a-f]{40})/(?:[^/]+/)*[^/]+$"
 )
-_RAW_GITHUB_PATH_RE = re.compile(
-    r"^/[^/]+/[^/]+/([0-9a-f]{40})/(?:[^/]+/)*[^/]+$"
-)
+_RAW_GITHUB_PATH_RE = re.compile(r"^/[^/]+/[^/]+/([0-9a-f]{40})/(?:[^/]+/)*[^/]+$")
 _FORBIDDEN_REF_RE = re.compile(
     r"/(?:tree|blob)/(?:main|master)(?:/|$)|/refs/(?:heads|tags)/",
     re.IGNORECASE,
@@ -192,8 +190,7 @@ def _validate_url_segment_iteratively(raw_seg: str, label: str, url: str) -> Non
                 f"{label} must not contain control or format characters: {url!r}"
             )
         if any(
-            ch in ('"', "'", "<", ">") or (ch != " " and ch.isspace())
-            for ch in cur
+            ch in ('"', "'", "<", ">") or (ch != " " and ch.isspace()) for ch in cur
         ):
             raise ValueError(
                 f"{label} must not contain forbidden delimiter or whitespace characters: {url!r}"
@@ -215,9 +212,7 @@ def _validate_url_segment_iteratively(raw_seg: str, label: str, url: str) -> Non
         if next_val == cur:
             return
         cur = next_val
-    raise ValueError(
-        f"{label} contains excessively nested percent-encoding: {url!r}"
-    )
+    raise ValueError(f"{label} contains excessively nested percent-encoding: {url!r}")
 
 
 def validate_commit_pinned_url(
@@ -265,9 +260,7 @@ def validate_commit_pinned_url(
         )
     path = parsed.path
     if "//" in path:
-        raise ValueError(
-            f"{label} must not contain empty path segments: {url!r}"
-        )
+        raise ValueError(f"{label} must not contain empty path segments: {url!r}")
     for seg in path.split("/"):
         _validate_url_segment_iteratively(seg, label, url)
     if _FORBIDDEN_REF_RE.search(path):
@@ -285,9 +278,7 @@ def validate_commit_pinned_url(
             else f"/{require_vendor_org}/"
         )
         if not path.startswith(expected_prefix):
-            raise ValueError(
-                f"{label} must be under {expected_prefix!r}: {url!r}"
-            )
+            raise ValueError(f"{label} must be under {expected_prefix!r}: {url!r}")
     if require_blob:
         if host not in ("github.com", "www.github.com"):
             raise ValueError(
@@ -413,7 +404,9 @@ def resolve_license_and_provenance(
         license_file = "LICENSE-APACHE-2.0"
     else:
         license_file = "LICENSE-MIT"
-    license_url = f"{REPO_BASE_URL}/blob/{source_commit}/{quote(license_file, safe='/')}"
+    license_url = (
+        f"{REPO_BASE_URL}/blob/{source_commit}/{quote(license_file, safe='/')}"
+    )
     validate_commit_pinned_url(
         license_url,
         source_commit,
@@ -493,7 +486,9 @@ def validate_packaged_source_fields(
         if require_license_url or "licenseUrl" in row:
             lic_url = row.get("licenseUrl")
             if not isinstance(lic_url, str) or not lic_url:
-                raise ValueError(f"packaged.json {app_id} missing commit-pinned licenseUrl")
+                raise ValueError(
+                    f"packaged.json {app_id} missing commit-pinned licenseUrl"
+                )
             validate_commit_pinned_url(
                 lic_url,
                 commit,
@@ -531,7 +526,11 @@ def normalize_for_check(rows: list[dict]) -> list[dict]:
             f"{REPO_BASE_URL}/tree/{_CHECK_NORMALIZED_SHA}/{source_path}"
         )
         lic_url = copy.get("licenseUrl")
-        if isinstance(lic_url, str) and isinstance(old_commit, str) and SHA40_RE.fullmatch(old_commit):
+        if (
+            isinstance(lic_url, str)
+            and isinstance(old_commit, str)
+            and SHA40_RE.fullmatch(old_commit)
+        ):
             copy["licenseUrl"] = lic_url.replace(
                 f"/blob/{old_commit}/", f"/blob/{_CHECK_NORMALIZED_SHA}/", 1
             )
@@ -628,13 +627,20 @@ def validate_catalog_metadata(
                 validate_store_asset_path(app_id, field, val, resolved_store_dir)
     for sha_field in ("sbomSha256", "buildSha256"):
         val = meta.get(sha_field)
-        if val is not None and (not isinstance(val, str) or not re.fullmatch(r"[0-9a-f]{64}", val)):
+        if val is not None and (
+            not isinstance(val, str) or not re.fullmatch(r"[0-9a-f]{64}", val)
+        ):
             raise ValueError(f"invalid {sha_field} for {app_id}: {val!r}")
     pgid = meta.get("provenanceGraphId")
-    if pgid is not None and (not isinstance(pgid, str) or not re.fullmatch(r"content/raw-blake3-256\.[0-9a-f]{64}", pgid)):
+    if pgid is not None and (
+        not isinstance(pgid, str)
+        or not re.fullmatch(r"content/raw-blake3-256\.[0-9a-f]{64}", pgid)
+    ):
         raise ValueError(f"invalid provenanceGraphId for {app_id}: {pgid!r}")
     att = meta.get("attestationDigest")
-    if att is not None and (not isinstance(att, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", att)):
+    if att is not None and (
+        not isinstance(att, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", att)
+    ):
         raise ValueError(f"invalid attestationDigest for {app_id}: {att!r}")
 
 
@@ -1265,9 +1271,7 @@ def build_vendored_cartridges_index(
                 cart_blob_url = (
                     f"{REPO_BASE_URL}/blob/{repo_commit}/{quote(rel_path, safe='/')}"
                 )
-                lic_blob_url = (
-                    f"{REPO_BASE_URL}/blob/{repo_commit}/{quote(license_file, safe='/')}"
-                )
+                lic_blob_url = f"{REPO_BASE_URL}/blob/{repo_commit}/{quote(license_file, safe='/')}"
                 raw_cartridges.append(
                     {
                         "cartridgeId": cid,

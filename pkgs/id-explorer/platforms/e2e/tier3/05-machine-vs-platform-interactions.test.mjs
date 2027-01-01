@@ -46,7 +46,7 @@ import {
   startStaticExplorerServer,
 } from "../helpers/env.mjs";
 import {
-  ALL_20_SYSTEMS,
+  ALL_SYSTEM_IDS,
   CHIP8_FAMILY_SYSTEMS,
   assertCompactTypedFrame,
   createSwitcherAdapterFactory,
@@ -1762,7 +1762,7 @@ test(
 test(
   oracleName(
     "ORA-CONF-21467",
-    "8-surface cross-contract join across 18 TOMLs, check_declarations.py, id-caps catalog.rs, 20-system registry, listings/profiles, notices, cabinets, and #21467 conformance",
+    "8-surface cross-contract join across 18 TOMLs, check_declarations.py, id-caps catalog.rs, 25-system registry, listings/profiles, notices, cabinets, and #21467 conformance",
   ),
   async () => {
     const root = getRepoRoot();
@@ -1844,7 +1844,7 @@ test(
 
     const origin = "https://developing.today";
     const synthetic20 = [];
-    for (const systemId of ALL_20_SYSTEMS) {
+    for (const systemId of ALL_SYSTEM_IDS) {
       const desc = defaultRegistry.get(systemId);
       assert.ok(desc, `defaultRegistry missing '${systemId}'`);
       assert.equal(desc.runtimeKind, "cartridge-machine");
@@ -1900,9 +1900,9 @@ test(
     assert.deepEqual(platformListings.map((x) => x.id).sort(), [...EXPECTED_8_PROFILE_PLATFORMS]);
     assert.deepEqual(machineListings.map((x) => x.id).sort(), [...EXPECTED_2_CARTRIDGE_PREVIEWS]);
 
-    const all20Routes = new Set(ALL_20_SYSTEMS.map((id) => `/try/system/${id}/`));
+    const all20Routes = new Set(ALL_SYSTEM_IDS.map((id) => `/try/system/${id}/`));
     for (const plat of platformListings) {
-      assert.equal(ALL_20_SYSTEMS.includes(plat.id), false);
+      assert.equal(ALL_SYSTEM_IDS.includes(plat.id), false);
       assert.equal(all20Routes.has(plat.consoleRoute), false);
       assert.equal(profileById.get(plat.id)?.rocAppPlatform, true);
     }

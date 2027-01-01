@@ -9,8 +9,11 @@ fi
 
 host=$(rustc -vV | sed -n 's/^host: //p')
 case "$host" in
-  x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu) ;;
-  *) echo "unsupported native linker host: $host" >&2; exit 1 ;;
+x86_64-unknown-linux-gnu | aarch64-unknown-linux-gnu) ;;
+*)
+  echo "unsupported native linker host: $host" >&2
+  exit 1
+  ;;
 esac
 # Prefer the runner toolchain. Rust also ships an LLD driver with rustc.
 lld=$(command -v ld.lld || true)
@@ -27,4 +30,4 @@ printf 'int main(void) {return 0;}\n' | cc "-B$dir" -fuse-ld=lld -x c - -o "$dir
 key="CARGO_TARGET_${host^^}_RUSTFLAGS"
 key=${key//-/_}
 printf '%s=%s-C link-arg=-B%s -C link-arg=-fuse-ld=lld\n' \
-  "$key" "${!key:+${!key} }" "$dir" >> "$GITHUB_ENV"
+  "$key" "${!key:+${!key} }" "$dir" >>"$GITHUB_ENV"

@@ -36,15 +36,16 @@ While our sibling article on [Jetpack Benchmark 1.4–1.6-alpha04](./android-jet
 
 Android Gradle Plugin 9.x eliminated several long-standing footguns where apps shipped "minified" builds that silently disabled most R8 optimizations ([Enable app optimization with R8](https://developer.android.com/topic/performance/app-optimization/enable-app-optimization), Dec 21, 2026; [R8 Analyzer Configuration](https://developer.android.com/agents/skills/performance/r8-analyzer/references/configuration), Dec 17, 2026):
 
-| Milestone | Behavioral / DSL Change | Operational Impact |
-| :--- | :--- | :--- |
-| **AGP 8.12–8.13** | `android.r8.optimizedResourceShrinking=true` opt-in property | Unifies code and resource reference graphs so resources referenced *only* by dead code are removed |
-| **AGP 9.0** | Removed legacy `proguard-android.txt`; **optimized resource shrinking enabled by default** whenever `isShrinkResources = true` | Eliminates the classic trap where `proguard-android.txt` kept `-dontoptimize` active in release builds |
-| **AGP 9.3+** | Introduced single-block **`optimization { enable = true }`** DSL + **`src/<variant>/keepRules/*.keep`** source set | Enables R8 code shrinking, resource shrinking, optimized resource shrinking, and `proguard-android-optimize.txt` (opt-out via `keepRules { includeDefault = false }`) in one block |
-| **Default Mode** | **R8 Full Mode** (`android.enableR8.fullMode=true`) active by default | Aggressive devirtualization, class merging, visibility widening, and strict reflection assumptions |
-| **Keep Annotations** | **Jetpack Keep annotations (alpha)** | Allows declaring reflection sites directly in Kotlin/Java source to generate narrow, conditional keep rules instead of broad wildcard rules |
+| Milestone            | Behavioral / DSL Change                                                                                                        | Operational Impact                                                                                                                                                                 |
+| :------------------- | :----------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **AGP 8.12–8.13**    | `android.r8.optimizedResourceShrinking=true` opt-in property                                                                   | Unifies code and resource reference graphs so resources referenced _only_ by dead code are removed                                                                                 |
+| **AGP 9.0**          | Removed legacy `proguard-android.txt`; **optimized resource shrinking enabled by default** whenever `isShrinkResources = true` | Eliminates the classic trap where `proguard-android.txt` kept `-dontoptimize` active in release builds                                                                             |
+| **AGP 9.3+**         | Introduced single-block **`optimization { enable = true }`** DSL + **`src/<variant>/keepRules/*.keep`** source set             | Enables R8 code shrinking, resource shrinking, optimized resource shrinking, and `proguard-android-optimize.txt` (opt-out via `keepRules { includeDefault = false }`) in one block |
+| **Default Mode**     | **R8 Full Mode** (`android.enableR8.fullMode=true`) active by default                                                          | Aggressive devirtualization, class merging, visibility widening, and strict reflection assumptions                                                                                 |
+| **Keep Annotations** | **Jetpack Keep annotations (alpha)**                                                                                           | Allows declaring reflection sites directly in Kotlin/Java source to generate narrow, conditional keep rules instead of broad wildcard rules                                        |
 
 ### Canonical AGP 9.3+ Kotlin DSL (`build.gradle.kts`)
+
 ```kotlin
 android {
     buildTypes {
@@ -56,6 +57,7 @@ android {
     }
 }
 ```
+
 Custom keep rules are placed in `src/main/keepRules/custom-rules.keep` (or `src/<variant>/keepRules/*.keep`) rather than scattering `proguardFiles(...)` calls across build scripts ([About keep rules](https://developer.android.com/topic/performance/app-optimization/keep-rules-overview), Dec 9, 2026). Legacy `isMinifyEnabled = true` / `isShrinkResources = true` remains supported on AGP 9.3+ for backward compatibility, but Google's Dec 2026 R8 Analyzer explicitly treats `optimization { enable = true }` as the preferred canonical configuration.
 
 ---
@@ -64,15 +66,16 @@ Custom keep rules are placed in `src/main/keepRules/custom-rules.keep` (or `src/
 
 A common misconception is that Baseline Profiles and Startup Profiles are redundant. They operate at **different pipeline stages** and compound multiplicatively ([Baseline Profiles Overview](https://developer.android.com/topic/performance/baselineprofiles/overview); [Droidly Dec 2026 guide](https://droidly.io/articles/baseline-profiles)):
 
-| Mechanism | Pipeline Stage | Input File | Artifact / Effect | Reported Gain (Google / Case Studies) |
-| :--- | :--- | :--- | :--- | :--- |
-| **R8 Full Mode + Optimized Resource Shrinking** | Build time (D8/R8) | `*.keep` + merged library rules | Shrinks, inlines, devirtualizes, obfuscates, and prunes dead code + resources jointly | Smaller DEX/APK; ~12 percentage points of cold-start reduction in Grab case study |
-| **Startup Profiles + DEX Layout Optimization** | Build time (R8, enabled by default from AGP 8.3 when R8 is on) | `startup-prof.txt` (`includeInStartupProfile = true`) | Packs startup-critical classes into primary **`classes.dex`** to avoid multi-DEX page faults on cold start | **+15–30% faster startup** on top of Baseline Profiles (more on large multi-DEX apps) |
-| **R8 Profile Rule Rewriting** | Build time (D8/R8) | Unobfuscated `baseline-prof.txt` & `startup-prof.txt` | Maps human-readable class/method rules from an unminified capture build onto obfuscated/inlined release symbols | **~30% higher method coverage**, **~15% better app performance** |
-| **Baseline Profiles** | Install time (Play API 28+ / `androidx.profileinstaller` 1.4.1 API 24+) | Binary `assets/dexopt/baseline.prof` | ART performs partial AOT (`speed-profile`) at install *before* first launch and before Cloud Profiles aggregate | **~30% faster code execution** from first launch; eliminates day-1 JIT/interpreter jank |
+| Mechanism                                       | Pipeline Stage                                                          | Input File                                            | Artifact / Effect                                                                                               | Reported Gain (Google / Case Studies)                                                   |
+| :---------------------------------------------- | :---------------------------------------------------------------------- | :---------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------- |
+| **R8 Full Mode + Optimized Resource Shrinking** | Build time (D8/R8)                                                      | `*.keep` + merged library rules                       | Shrinks, inlines, devirtualizes, obfuscates, and prunes dead code + resources jointly                           | Smaller DEX/APK; ~12 percentage points of cold-start reduction in Grab case study       |
+| **Startup Profiles + DEX Layout Optimization**  | Build time (R8, enabled by default from AGP 8.3 when R8 is on)          | `startup-prof.txt` (`includeInStartupProfile = true`) | Packs startup-critical classes into primary **`classes.dex`** to avoid multi-DEX page faults on cold start      | **+15–30% faster startup** on top of Baseline Profiles (more on large multi-DEX apps)   |
+| **R8 Profile Rule Rewriting**                   | Build time (D8/R8)                                                      | Unobfuscated `baseline-prof.txt` & `startup-prof.txt` | Maps human-readable class/method rules from an unminified capture build onto obfuscated/inlined release symbols | **~30% higher method coverage**, **~15% better app performance**                        |
+| **Baseline Profiles**                           | Install time (Play API 28+ / `androidx.profileinstaller` 1.4.1 API 24+) | Binary `assets/dexopt/baseline.prof`                  | ART performs partial AOT (`speed-profile`) at install _before_ first launch and before Cloud Profiles aggregate | **~30% faster code execution** from first launch; eliminates day-1 JIT/interpreter jank |
 
 ### Critical Coupling Rules
-1. **Capture Unobfuscated, Ship Obfuscated**: Profile capture *must* run against an unminified, unobfuscated build (`baseline-prof.txt` must contain readable class names, never `La/b/c;`), while the release build *must* run R8 with obfuscation and optimization enabled so R8 can rewrite rules and perform DEX layout optimization.
+
+1. **Capture Unobfuscated, Ship Obfuscated**: Profile capture _must_ run against an unminified, unobfuscated build (`baseline-prof.txt` must contain readable class names, never `La/b/c;`), while the release build _must_ run R8 with obfuscation and optimization enabled so R8 can rewrite rules and perform DEX layout optimization.
 2. **Startup Profiles Are App-Only and Capacity-Bounded**: Libraries (such as Jetpack Compose) can ship Baseline Profiles that merge into the app, but **libraries cannot contribute Startup Profiles**. Keep `includeInStartupProfile = true` restricted strictly to launcher, notification, and deep-link cold-start paths; once startup code overflows primary `classes.dex`, DEX layout gains degrade sharply ([Nov 2026 checklist](https://medium.com/@androidlab/how-grab-cut-anrs-by-32-an-r8-and-baseline-profiles-checklist-for-faster-app-startup-a596d37568a2)).
 3. **Cooperation with Play Cloud Profiles**: Baseline Profiles cover the cold-start window immediately after install or app update, before enough fleet telemetry accumulates for Google Play Cloud Profiles.
 
@@ -80,7 +83,7 @@ A common misconception is that Baseline Profiles and Startup Profiles are redund
 
 ## 4. Benchmarks & Production Evidence
 
-*Evidence classification*: Distinguish Google official documentation guidance from third-party production case studies.
+_Evidence classification_: Distinguish Google official documentation guidance from third-party production case studies.
 
 - **Google Official Figures** ([Baseline Profiles Overview](https://developer.android.com/topic/performance/baselineprofiles/overview)):
   - Install-time Baseline Profiles: **~30% faster code execution** on first launch.
@@ -96,7 +99,9 @@ A common misconception is that Baseline Profiles and Startup Profiles are redund
 ## 5. Failure Modes & R8 Full-Mode Gotchas (Especially for Rust / JNI / UniFFI Apps)
 
 ### 5.1 Standard R8 Full-Mode Breakages
+
 Switching from compat mode (`android.enableR8.fullMode=false`) to default full mode commonly breaks reflection-heavy code:
+
 1. **Stripped Default Constructors**: Classes instantiated via `getDeclaredConstructor().newInstance()` lose `<init>()` unless explicitly kept.
 2. **Stripped Generic `Signature` Attributes**: Breaks Gson `TypeToken` deserialization (`IllegalStateException`) unless `Signature` is kept on explicitly kept model classes (prefer compile-time `kotlinx.serialization` over reflection-based Gson/Moshi).
 3. **Visibility Widening & Inlining**: R8 may change `private` member visibility to inline aggressively, breaking reflection lookups that assert `private` modifiers.
@@ -104,10 +109,12 @@ Switching from compat mode (`android.enableR8.fullMode=false`) to default full m
 5. **Over-Broad Third-Party Consumer Rules**: A single transitive dependency shipping `-keep class ** { *; }` silently disables shrinking across large subgraphs. Inspect merged rules (`-printconfiguration`) and unused-rule reports in CI.
 
 ### 5.2 JNI, `jni-rs`, and UniFFI Boundary Pitfalls
+
 In Rust-backed Android apps (`id`, `Launchpad`, `Roc` native hosts), R8 **cannot see into compiled native `.so` binaries** (`libid.so`, `libuniffi_*.so`):
+
 - **Reverse JNI Calls (`FindClass` / `GetMethodID` / `GetFieldID`)**: If Rust calls back into a Kotlin/Java class, callback interface, or exception constructor via `jni-rs` (`bind_java_type!`) or UniFFI foreign-trait trampolines, R8 full mode will rename, inline, or delete that Kotlin target unless guarded with narrow `@Keep` / Jetpack Keep annotations or explicit `.keep` rules scoped to the exact FFI package.
 - **Native-Method Signature Mismatch**: `external fun` declarations bind by mangled class+method name (`Java_pkg_Class_method`) unless registered dynamically via `JNI_OnLoad` + `RegisterNatives`. Renaming the declaring Kotlin class breaks static JNI symbol resolution at runtime (`UnsatisfiedLinkError`).
-- **Startup Profile Blind Spot for Native Init**: Baseline/Startup Profiles only optimize ART bytecode (`.dex`), *not* `System.loadLibrary()` ELF loading, 16 KB `PT_LOAD` page mapping, or Rust static initializers. Heavy synchronous `System.loadLibrary()` calls in `Application.onCreate()` will stall cold start even with a perfect Startup Profile; defer non-critical `.so` loading off the main thread or behind lazy initialization.
+- **Startup Profile Blind Spot for Native Init**: Baseline/Startup Profiles only optimize ART bytecode (`.dex`), _not_ `System.loadLibrary()` ELF loading, 16 KB `PT_LOAD` page mapping, or Rust static initializers. Heavy synchronous `System.loadLibrary()` calls in `Application.onCreate()` will stall cold start even with a perfect Startup Profile; defer non-critical `.so` loading off the main thread or behind lazy initialization.
 
 ---
 
@@ -125,7 +132,7 @@ In Rust-backed Android apps (`id`, `Launchpad`, `Roc` native hosts), R8 **cannot
 1. **Adopt AGP 9.3+ `optimization { enable = true }` + `src/main/keepRules/` for `id` & `Launchpad` Android**:
    - Standardize release build configs on `optimization { enable = true }` (guaranteed R8 full mode + optimized resource shrinking + default Android optimize rules) and migrate ad-hoc `proguard-rules.pro` files into `src/main/keepRules/` with CI checks forbidding broad wildcard `-keep` rules from transitive dependencies.
 2. **Establish a Strict FFI/JNI Keep-Rule Contract (`jni-rs` / UniFFI / Diplomat)**:
-   - Isolate all Rust-to-Kotlin callback trampolines, exception types, and `external fun` entry points into a dedicated `*.ffi` package (or annotate with Jetpack Keep annotations), paired with an automated release-APK smoke test that exercises every Rust<->Kotlin boundary *after* R8 full-mode shrinking.
+   - Isolate all Rust-to-Kotlin callback trampolines, exception types, and `external fun` entry points into a dedicated `*.ffi` package (or annotate with Jetpack Keep annotations), paired with an automated release-APK smoke test that exercises every Rust<->Kotlin boundary _after_ R8 full-mode shrinking.
 3. **Ship Both Baseline & Startup Profiles + `ProfileVerifier` Check**:
    - Keep `includeInStartupProfile = true` tightly scoped to the initial `id`/`Launchpad` screen and deep-link handlers so startup classes fit cleanly inside primary `classes.dex`, keeping total DEX well below Google Play's 10 MB threshold ahead of Feb 2027 memory rules.
 4. **Defer Native `.so` Initialization Off Main-Thread `onCreate`**:

@@ -105,9 +105,22 @@ Scoring: **100 points** per cleared room + **50 points** par bonus (maximum **12
   "par": 5,
   "score": 150,
   "cleared_rooms": [1],
-  "active_rules": ["HERO IS YOU", "ROCK IS PUSH", "WALL IS STOP", "FLAG IS WIN"],
+  "active_rules": [
+    "HERO IS YOU",
+    "ROCK IS PUSH",
+    "WALL IS STOP",
+    "FLAG IS WIN"
+  ],
   "rule_breaks": 0,
-  "graph_records": ["id.axiom-blocks/v1:room:1:status:cleared", "id.axiom-blocks/v1:room:1:cleared:true", "id.axiom-blocks/v1:room:1:par_achieved:true", "id.axiom-blocks/v1:rule:1:hero_is_you:cell_0_across", "id.axiom-blocks/v1:run:cleared_count:1", "id.axiom-blocks/v1:run:total_moves:5", "id.axiom-blocks/v1:run:rule_breaks:0"],
+  "graph_records": [
+    "id.axiom-blocks/v1:room:1:status:cleared",
+    "id.axiom-blocks/v1:room:1:cleared:true",
+    "id.axiom-blocks/v1:room:1:par_achieved:true",
+    "id.axiom-blocks/v1:rule:1:hero_is_you:cell_0_across",
+    "id.axiom-blocks/v1:run:cleared_count:1",
+    "id.axiom-blocks/v1:run:total_moves:5",
+    "id.axiom-blocks/v1:run:rule_breaks:0"
+  ],
   "replay_trace": {
     "schema": "id.replay-overlay/v1",
     "maxAttempts": 32,

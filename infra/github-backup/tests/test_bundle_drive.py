@@ -24,21 +24,27 @@ ARGS = ["copyto", "bundle", "gdrive:backups/content.bundle"]
 class DriveRetryTests(unittest.TestCase):
     def test_throttle_recovers_on_the_same_copy_with_one_total_timeout(self):
         with (
-            mock.patch.object(bundle_drive.subprocess, "run", side_effect=[THROTTLED, result()]) as run,
+            mock.patch.object(
+                bundle_drive.subprocess, "run", side_effect=[THROTTLED, result()]
+            ) as run,
             mock.patch.object(bundle_drive, "time") as clock,
             mock.patch.object(bundle_drive, "RUN_TIMEOUT_SECONDS", 240),
         ):
             clock.monotonic.side_effect = [0, 1, 2, 32]
             bundle_drive._run_rclone(ARGS)
         clock.sleep.assert_called_once_with(30)
-        self.assertEqual([c.args[0] for c in run.call_args_list], [["rclone", *ARGS]] * 2)
+        self.assertEqual(
+            [c.args[0] for c in run.call_args_list], [["rclone", *ARGS]] * 2
+        )
         self.assertEqual([c.kwargs["timeout"] for c in run.call_args_list], [239, 208])
 
     def test_retry_limit_or_deadline_fails_loudly(self):
         for timeout, attempts in [(600, 3), (25, 1)]:
             with (
                 self.subTest(timeout=timeout),
-                mock.patch.object(bundle_drive.subprocess, "run", return_value=THROTTLED) as run,
+                mock.patch.object(
+                    bundle_drive.subprocess, "run", return_value=THROTTLED
+                ) as run,
                 mock.patch.object(bundle_drive, "time") as clock,
                 mock.patch.object(bundle_drive, "RUN_TIMEOUT_SECONDS", timeout),
             ):
@@ -49,10 +55,17 @@ class DriveRetryTests(unittest.TestCase):
                 self.assertEqual(clock.sleep.call_count, attempts - 1)
 
     def test_permanent_errors_and_non_status_numbers_are_not_retried(self):
-        for detail in ("HTTP 403", "permission denied", "bundle 429 failed", "HTTP 4290"):
+        for detail in (
+            "HTTP 403",
+            "permission denied",
+            "bundle 429 failed",
+            "HTTP 4290",
+        ):
             with (
                 self.subTest(detail=detail),
-                mock.patch.object(bundle_drive.subprocess, "run", return_value=result(1, detail)) as run,
+                mock.patch.object(
+                    bundle_drive.subprocess, "run", return_value=result(1, detail)
+                ) as run,
                 mock.patch.object(bundle_drive.time, "sleep") as sleep,
             ):
                 with self.assertRaisesRegex(RuntimeError, detail):
@@ -76,8 +89,12 @@ class DriveRetryTests(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as root,
-            mock.patch.object(bundle_drive, "load_plan", return_value=([{"repo": "owner/repo"}], [])),
-            mock.patch.object(bundle_drive.bundle_cold, "create_bundle", side_effect=create_bundle),
+            mock.patch.object(
+                bundle_drive, "load_plan", return_value=([{"repo": "owner/repo"}], [])
+            ),
+            mock.patch.object(
+                bundle_drive.bundle_cold, "create_bundle", side_effect=create_bundle
+            ),
             mock.patch.object(bundle_drive.subprocess, "run", side_effect=copy) as run,
             mock.patch.object(bundle_drive.time, "sleep") as sleep,
         ):
@@ -85,7 +102,9 @@ class DriveRetryTests(unittest.TestCase):
                 bundle_drive.upload_repo("owner/repo", root, "backups")
             sleep.assert_called_once_with(30)
             self.assertEqual(run.call_count, 3)
-            self.assertEqual(list((Path(root) / "cold-bundles" / "owner").iterdir()), [])
+            self.assertEqual(
+                list((Path(root) / "cold-bundles" / "owner").iterdir()), []
+            )
 
 
 if __name__ == "__main__":

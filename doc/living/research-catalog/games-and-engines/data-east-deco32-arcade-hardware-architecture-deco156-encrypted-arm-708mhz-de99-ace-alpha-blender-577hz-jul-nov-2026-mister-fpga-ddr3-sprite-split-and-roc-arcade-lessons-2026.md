@@ -19,26 +19,28 @@ After decades of being MAME-only (`deco32.cpp`, later split across `captaven.cpp
 
 ## 1. Hardware Architecture & Board Variants
 
-| Subsystem | `Night Slashers` (1994) | `Tattoo Assassins` (1994) | Architectural Notes |
-| :--- | :--- | :--- | :--- |
-| **Main CPU** | `DECO 156` encrypted ARM (`7.0805 MHz`) | `DECO 156` encrypted ARM (`7.0805 MHz`) | On-the-fly opcode decryption (modeled on OpenCores `Amber ARMv2a` core in 2026 MiSTer FPGA builds) |
-| **Playfields** | 4 playfields (2x `DECO16IC`: 16x16 & 8x8 tiles, per-row/col scroll, joint-8bpp portrait mode) | 4 playfields (2x `DECO16IC`, `DECO56` encrypted tiles decrypted on download) | Joint-8bpp mode drives full-color character bio & story-art screens |
-| **Sprites** | Dual `DECO 52`/`153` sprite chips (`5bpp` + `4bpp`, per-pixel priority mixing) | Dual sprite generators backed by DDR3 on MiSTer | Peak bursts hit ~256 simultaneous sprites (e.g., Hong Hua's jump/special in `Night Slashers`) |
-| **Color / Alpha** | `DE99` "Ace" palette & alpha-blending ASIC | `DE99` / Ace color mixing + `93C46` EEPROM | Hardware variable-alpha fog/mist, translucent carriages, character shadows, and scene fades |
-| **Audio** | `Z80` + Yamaha `YM2151` (OPM) + 2x OKI `MSM6295` ADPCM | Data East pinball sound board: `68B09E` (`mc6809i`) + `BSMT2000` | Modular sound-board swap across the same `DECO 156` + `DECO16IC` core |
-| **Timing / I/O** | `57.7 Hz` original refresh (3-player controls, `93C46` EEPROM) | `57.7 Hz` original (or `60 Hz` OSD toggle), 6-button fighter + `DECO104` protection | Non-60 Hz `57.7 Hz` timing requires careful VBlank-aligned pacing on 60 Hz displays |
+| Subsystem         | `Night Slashers` (1994)                                                                       | `Tattoo Assassins` (1994)                                                           | Architectural Notes                                                                                |
+| :---------------- | :-------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------- |
+| **Main CPU**      | `DECO 156` encrypted ARM (`7.0805 MHz`)                                                       | `DECO 156` encrypted ARM (`7.0805 MHz`)                                             | On-the-fly opcode decryption (modeled on OpenCores `Amber ARMv2a` core in 2026 MiSTer FPGA builds) |
+| **Playfields**    | 4 playfields (2x `DECO16IC`: 16x16 & 8x8 tiles, per-row/col scroll, joint-8bpp portrait mode) | 4 playfields (2x `DECO16IC`, `DECO56` encrypted tiles decrypted on download)        | Joint-8bpp mode drives full-color character bio & story-art screens                                |
+| **Sprites**       | Dual `DECO 52`/`153` sprite chips (`5bpp` + `4bpp`, per-pixel priority mixing)                | Dual sprite generators backed by DDR3 on MiSTer                                     | Peak bursts hit ~256 simultaneous sprites (e.g., Hong Hua's jump/special in `Night Slashers`)      |
+| **Color / Alpha** | `DE99` "Ace" palette & alpha-blending ASIC                                                    | `DE99` / Ace color mixing + `93C46` EEPROM                                          | Hardware variable-alpha fog/mist, translucent carriages, character shadows, and scene fades        |
+| **Audio**         | `Z80` + Yamaha `YM2151` (OPM) + 2x OKI `MSM6295` ADPCM                                        | Data East pinball sound board: `68B09E` (`mc6809i`) + `BSMT2000`                    | Modular sound-board swap across the same `DECO 156` + `DECO16IC` core                              |
+| **Timing / I/O**  | `57.7 Hz` original refresh (3-player controls, `93C46` EEPROM)                                | `57.7 Hz` original (or `60 Hz` OSD toggle), 6-button fighter + `DECO104` protection | Non-60 Hz `57.7 Hz` timing requires careful VBlank-aligned pacing on 60 Hz displays                |
 
-*Verification note*: All chip designations (`DECO 156`, `DECO 52`/`153`, `DECO16IC`, `DECO56`, `DE99` Ace, `DECO104`, `68B09E`, `BSMT2000`, `YM2151`, `MSM6295`), `7.0805 MHz` clock, `57.7 Hz` refresh rate, and 2026 MiSTer FPGA details are verified directly from `Arcade-NightSlashers_MiSTer` and `rm-TattooAssassins_MiSTer` ([Arcade-NightSlashers_MiSTer](https://github.com/derpyder/Arcade-NightSlashers_MiSTer), [rm-TattooAssassins_MiSTer](https://github.com/rmonic79/rm-TattooAssassins_MiSTer)).
+_Verification note_: All chip designations (`DECO 156`, `DECO 52`/`153`, `DECO16IC`, `DECO56`, `DE99` Ace, `DECO104`, `68B09E`, `BSMT2000`, `YM2151`, `MSM6295`), `7.0805 MHz` clock, `57.7 Hz` refresh rate, and 2026 MiSTer FPGA details are verified directly from `Arcade-NightSlashers_MiSTer` and `rm-TattooAssassins_MiSTer` ([Arcade-NightSlashers_MiSTer](https://github.com/derpyder/Arcade-NightSlashers_MiSTer), [rm-TattooAssassins_MiSTer](https://github.com/rmonic79/rm-TattooAssassins_MiSTer)).
 
 ---
 
 ## 2. 2026 MiSTer FPGA Engineering Breakthroughs & Failure Modes
 
 ### 2.1 Solving SDRAM Bandwidth Starvation via DDR3 Sprite Offload (`v1.3`, July 7, 2026)
-- **Failure mode**: On Terasic DE10-Nano (Cyclone V), sharing a single SDRAM bus across four scrolling playfields *and* dual 5bpp/4bpp sprite generators caused per-scanline "combing" / tearing artifacts on CRT and V-Integer HDMI output. Adding per-scanline render-lead (`v1.2`) fixed attract mode and normal gameplay, but **Hong Hua's ~256-sprite special** still saturated SDRAM and starved the ground playfield ([Arcade-NightSlashers_MiSTer](https://github.com/derpyder/Arcade-NightSlashers_MiSTer)).
+
+- **Failure mode**: On Terasic DE10-Nano (Cyclone V), sharing a single SDRAM bus across four scrolling playfields _and_ dual 5bpp/4bpp sprite generators caused per-scanline "combing" / tearing artifacts on CRT and V-Integer HDMI output. Adding per-scanline render-lead (`v1.2`) fixed attract mode and normal gameplay, but **Hong Hua's ~256-sprite special** still saturated SDRAM and starved the ground playfield ([Arcade-NightSlashers_MiSTer](https://github.com/derpyder/Arcade-NightSlashers_MiSTer)).
 - **Fix (`v1.3`)**: At core boot (~1-second black gap), the core copies both sprite ROM sets into the otherwise-idle **HPS DDR3** memory, reserving the entire 4-bank SDRAM bandwidth for the four `DECO16IC` playfields. `rm-TattooAssassins_MiSTer` (Nov 2026) adopted the same split—4-bank `JTFRAME SDRAM64` for tile ROMs and **DDR3** for sprite + sound ROMs—while adding 16-slot savestates and VBlank-synchronized clean pause ([rm-TattooAssassins_MiSTer](https://github.com/rmonic79/rm-TattooAssassins_MiSTer)).
 
 ### 2.2 On-the-Fly Decryption & Blank-EEPROM Self-Init
+
 - **No pre-decrypted ROMs**: Both 2026 cores decrypt the `DECO 156` ARM opcodes on-the-fly (`rm-TattooAssassins_MiSTer` also decrypts `DECO56` tiles during ROM download), preserving strict compatibility with canonical MAME romsets (`0.284+`).
 - **Region-EEPROM pitfall**: Shipping a preloaded EEPROM image forced Overseas defaults onto Japanese/Korean `Night Slashers` sets (`nslasherj`/`nslashers`); shipping a blank `93C46` EEPROM lets each region ROM self-initialize cleanly on first boot.
 - **Residual hardware quirks**: `Night Slashers` still tracks two minor open quirks—a hardware-only palette-write timing issue on the title-screen starfield twinkle and an occasional right-edge sprite column wrap.
