@@ -296,6 +296,7 @@ jobs:
           # including new ones, and verify the partition before invoking Go.
           e2e=$(go list ./internal/e2e)
           if [[ "$SUITE" == unit ]]; then
+            python3 scripts/test_ci_operator_args.py || rc=1
             python3 scripts/test_gotest_report.py || rc=1
             python3 scripts/test_conformance_record.py || rc=1
             go list ./... >"$RUNNER_TEMP/packages"

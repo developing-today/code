@@ -1,4 +1,7 @@
-"""Install the digest-checked Roc compiler used by MCPX CI on both runner OSes."""
+"""Install the digest-checked Roc compiler used by MCPX CI on both runner OSes.
+
+No arguments. Reject extras before touching the cache or network (#3352).
+"""
 
 import hashlib
 import os
@@ -65,6 +68,7 @@ def install():
 
 if __name__ == "__main__":
     if len(sys.argv) != 1:
+        print(f"unexpected arguments: {sys.argv[1:]!r}", file=sys.stderr)
         print("usage: python3 pkgs/mcpx/scripts/ci-roc.py", file=sys.stderr)
         sys.exit(2)
     install()
