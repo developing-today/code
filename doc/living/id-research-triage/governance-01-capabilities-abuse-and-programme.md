@@ -45,3 +45,8 @@
 - **Sources**: `pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)`
 - **Acceptance criteria**:
   1. Add a lightweight reflection-memo template and checklist step to the aggregation pass runbook covering 3-month, 1-year, 2-year, and 5-year routine-user expectations.
+
+## Fleet Schedule & CI Cross-References
+
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 6 PM-stack process intervals L865–L936, 17 entries; Surface 4 GitHub Actions schedules L732–L844 verified 98/98 across 193 `.github/workflows/*.yml` files).
+- **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../patch-series-exchange.md).
