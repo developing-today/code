@@ -20,7 +20,16 @@ test("oracle: deterministic recovery archive preserves verified capture and refu
   for (const name of ["first", "second"]) execFileSync("python3", [pack, page, file(name)]);
   assert.deepEqual(await readFile(file("first")), await readFile(file("second")));
   assert.equal(spawnSync("python3", [pack, page, file("first")]).status, 1);
-  assert.equal(spawnSync("python3", [pack, "--bad", file("none")]).status, 2);
+  for (const [args, name] of [
+    [[], "STAGED-HTML"], [[page], "NEW-ARCHIVE.zip"],
+    [["--bad", file("none")], "--bad"], [[page, "--output=bad.zip"], "--output=bad.zip"],
+    [[page, "wrong.ext"], "wrong.ext"], [[page, file("none"), "extra"], "extra"],
+  ]) {
+    const result = spawnSync("python3", [pack, ...args], { encoding: "utf8" });
+    assert.equal(result.status, 2, result.stderr);
+    assert.ok(result.stderr.includes(name), result.stderr);
+  }
+  await assert.rejects(readFile(file("none")), { code: "ENOENT" });
   execFileSync("python3", ["-m", "zipfile", "-e", file("first"), dir]);
   const root = join(dir, "offline-recovery-v1");
   const consoleFile = join(root, "cartridges/ID-Cartridges.html");
