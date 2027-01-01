@@ -176,16 +176,34 @@ def _resume_salvage(source, destination, expected, ref):
         if not 2 <= len(history) <= MAX_SALVAGE_PARTITIONS:
             return False
         commits = []
+        groups = {}
+        previous_archive = None
         for line in history:
             # Match exactly one parent. A merge could introduce an entire
             # unpartitioned side history in a single step.
             match = re.fullmatch(
-                r"([0-9a-f]{40}) ([0-9a-f]{40}) salvage partition \d+/\d+ of [0-9a-f]{40}",
+                r"([0-9a-f]{40}) ([0-9a-f]{40}) salvage partition "
+                r"([1-9][0-9]{0,2})/([1-9][0-9]{0,2}) of ([0-9a-f]{40})",
                 line,
             )
             if not match or (commits and commits[-1] != match[2]):
                 return False
+            ordinal, total, archive = int(match[3]), int(match[4]), match[5]
+            if archive != previous_archive:
+                # A source archive must have exactly one contiguous group.
+                if archive in groups:
+                    return False
+                groups[archive] = []
+                previous_archive = archive
+            groups[archive].append((ordinal, total))
             commits.append(match[1])
+        # The affected ref has 101 partitions of one source commit,
+        # followed by a single partition of the cleanup commit. Validate
+        # every complete group before publishing even the first chunk.
+        for group in groups.values():
+            for index, (ordinal, total) in enumerate(group, start=1):
+                if ordinal != index or total != len(group):
+                    return False
         if commits[-1] != expected[ref] or (current and current not in commits):
             return False
         start = commits.index(current) + 1 if current else 0

@@ -568,7 +568,11 @@ class PlainMirrorTests(unittest.TestCase):
             git("-C", work, "switch", "-c", archive)
             partitions = []
             for i in range(1, 6):
-                subject = f"salvage partition {i}/5 of " + "a" * 40
+                # Two complete consecutive archives, like #35496's 101 + 1.
+                if i < 5:
+                    subject = f"salvage partition {i}/4 of " + "a" * 40
+                else:
+                    subject = "salvage partition 1/1 of " + "b" * 40
                 git("-C", work, "commit", "--allow-empty", "-m", subject)
                 partitions.append(git("-C", work, "rev-parse", "HEAD"))
             git("-C", work, "switch", "main")
@@ -617,6 +621,13 @@ class PlainMirrorTests(unittest.TestCase):
             (None, [left, right.replace(first, first + " " + other)]),
             (None, [left, right.replace("salvage partition", "ordinary commit")]),
             (None, [left, right.replace(first, other)]),
+            (None, [left, right.replace("2/2", "1/2")]),
+            (None, [left, right.replace("2/2", "3/2")]),
+            (None, [left, right.replace("2/2", "2/3")]),
+            (None, [left.replace("1/2", "1/3"), right.replace("2/2", "2/3")]),
+            (None, [left, right.replace(other, base)]),
+            (None, [left.replace("1/2", "1/1"), right.replace("2/2", "1/1")]),
+            (None, [left.replace("1/2", "0/2"), right]),
         ):
             with (
                 self.subTest(current=current, log=log),
