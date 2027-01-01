@@ -15,7 +15,7 @@ Production sites: 94 — routed through the helper: 39;
 gate, not yet routed (follow-up filed): 0; not-a-gate: 52;
 the mechanism itself / its wiring: 3.
 
-> **Status update (`e053ae92e2`, 2026-12-28 UTC):** Re-audited statically against `e053ae92e254e58993550e436e22bdef8493b6d8` (`compiled_by_producer: false`). The table below preserves the historical `160e2d6f38` (2026-11-11) disposition snapshot (`94` production sites, `39` routed through `parse_json_without_duplicate_keys`). On current `origin/main` (`e053ae92e2`), `87/95` cited `file:line` references have shifted (several past current EOF after refactors, e.g. `crates/id-cli/src/commands/world/journal.rs` and `manifest_apply.rs`), and non-`#[cfg(test)]` code under `pkgs/id/src` and `pkgs/id/crates` now contains **50** `parse_json_without_duplicate_keys` references and **406** `serde_json::from_{str,value,slice,reader}` call sites.
+> **Status update (`69bac7ace4e6`, 2026-12-30 UTC):** Re-audited statically against `69bac7ace4e6573cd8e921d53471163020e73e11` (`compiled_by_producer: false`). The table below preserves the historical `160e2d6f38` (2026-11-11) disposition snapshot (`94` production sites, `39` routed through `parse_json_without_duplicate_keys`). On current `origin/main` (`69bac7ace4e6`), `93/95` cited `file:line` references have shifted (0 missing files; 4 cited lines now sit past current EOF after refactors: `crates/id-cli/src/commands/world/journal.rs:983` [479 lines] and `crates/id-cli/src/commands/world/manifest_apply.rs:1245`, `:1247`, `:1350` [322 lines]), and non-test production code under `pkgs/id/src` and `pkgs/id/crates` (excluding `tests/`, `*_tests.rs`/`*_test.rs`/`tests.rs`/`test_support.rs`, `#[cfg(test)]` blocks, and comments) now contains **51** `parse_json_without_duplicate_keys` references and **351** `serde_json::from_{str,value,slice,reader}` call sites.
 
 ## Dispositions
 
@@ -240,3 +240,12 @@ replication payload's lines, and `validate_directory_payload`
 (`crates/id-worlds/src/world/replication_receiver.rs`), which decodes
 a replicated directory sidecar chunk. They are not in the table, so
 the counts above are unchanged by them.
+
+## Host ABI & Capability Boundary
+
+JSON payloads parsed at the host/guest boundary correspond to three living Roc host ABI contracts:
+
+- **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](../../examples/roc-world/ABI.md), [`host.zig`](../../examples/roc-world/host/src/host.zig), and [`sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../../examples/roc-web-wasm/ABI.md) and [`host.zig`](../../examples/roc-web-wasm/host/src/host.zig).
+- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).

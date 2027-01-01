@@ -7,7 +7,7 @@ import lib.RocText
 ## Local-first flashcards with portable deck content and private progress.
 ## The scheduler is an explicit-day Leitner box model with fixed intervals.
 
-AnswerMode := [ReferenceOnly, RetainedCopy]
+AnswerMode : [ReferenceOnly, RetainedCopy]
 SourceRelation : { source_id : Str, revision_id : Str, provenance_id : Str, sha256 : Str, selector_exact_sha256 : Str, selector_prefix_sha256 : Str, selector_suffix_sha256 : Str }
 Card : { id : Str, front : Str, back : Str, answer_mode : AnswerMode, source_relation : [None, Some(SourceRelation)] }
 Review : { card_id : Str, box : U64, due_day : U64, interval : U64 }
@@ -829,13 +829,13 @@ deck_card_json = |card| {
 }
 
 deck_export : List(Card) -> Str
-deck_export = |cards| encode_json_safe(RocJson.Object([
+deck_export = |cards| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.Number("2") },
     { key: "cards", value: RocJson.Array(List.map(cards, deck_card_json)) },
-]))
+]), "{}")
 
 progress_export : U64, List(Review) -> Str
-progress_export = |day, reviews| encode_json_safe(RocJson.Object([
+progress_export = |day, reviews| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.Number("1") },
     { key: "day", value: RocJson.Number(U64.to_str(day)) },
     { key: "reviews", value: RocJson.Array(List.map(reviews, |r| RocJson.Object([
@@ -844,12 +844,12 @@ progress_export = |day, reviews| encode_json_safe(RocJson.Object([
         { key: "due_day", value: RocJson.Number(U64.to_str(r.due_day)) },
         { key: "interval", value: RocJson.Number(U64.to_str(r.interval)) },
     ]))) },
-]))
+]), "{}")
 
 ## Host-level restart is private and must keep the author's deck. The
 ## public deck and the portable grades remain independently shareable.
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "session", value: RocJson.Number("1") },
     { key: "deck", value: RocJson.String(deck_export(model.cards)) },
     { key: "progress", value: RocJson.String(progress_export(model.day, model.reviews)) },
@@ -873,7 +873,7 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "quiz_use_deck", value: RocJson.Bool(model.quiz_use_deck) },
     { key: "quiz_best", value: RocJson.Number(U64.to_str(model.quiz_best)) },
     { key: "quiz_quarters", value: RocJson.Number(U64.to_str(model.quiz_quarters)) },
-]))
+]), "{}")
 
 restore : Str -> Model
 restore = |raw| {
@@ -904,9 +904,9 @@ restore = |raw| {
                         ## Legacy session-1 snapshots have no quiz fields; defaults
                         ## restore them idle. New snapshots resume a run exactly,
                         ## so a host restart cannot refund a life or a hint.
-                        quiz_active = json_bool_or(doc, "quiz_active", Bool.False)
-                        quiz_over = json_bool_or(doc, "quiz_over", Bool.False)
-                        quiz_won = json_bool_or(doc, "quiz_won", Bool.False)
+                        quiz_active = RocJson.get_bool_or(doc, "quiz_active", Bool.False)
+                        quiz_over = RocJson.get_bool_or(doc, "quiz_over", Bool.False)
+                        quiz_won = RocJson.get_bool_or(doc, "quiz_won", Bool.False)
                         quiz_round = json_u64_or(doc, "quiz_round", 0)
                         quiz_rounds_total = json_u64_or(doc, "quiz_rounds_total", 0)
                         quiz_needed = json_u64_or(doc, "quiz_needed", 0)
@@ -914,12 +914,12 @@ restore = |raw| {
                         quiz_lives = json_u64_or(doc, "quiz_lives", 0)
                         quiz_streak = json_u64_or(doc, "quiz_streak", 0)
                         quiz_correct = json_u64_or(doc, "quiz_correct", 0)
-                        quiz_answered = json_bool_or(doc, "quiz_answered", Bool.False)
-                        quiz_hint_used = json_bool_or(doc, "quiz_hint_used", Bool.False)
+                        quiz_answered = RocJson.get_bool_or(doc, "quiz_answered", Bool.False)
+                        quiz_hint_used = RocJson.get_bool_or(doc, "quiz_hint_used", Bool.False)
                         quiz_front = RocJson.get_string_or(doc, "quiz_front", "")
                         quiz_back = RocJson.get_string_or(doc, "quiz_back", "")
                         quiz_deck_cursor = json_u64_or(doc, "quiz_deck_cursor", 0)
-                        quiz_use_deck = json_bool_or(doc, "quiz_use_deck", Bool.False)
+                        quiz_use_deck = RocJson.get_bool_or(doc, "quiz_use_deck", Bool.False)
                         quiz_best = json_u64_or(doc, "quiz_best", 0)
                         quiz_quarters = json_u64_or(doc, "quiz_quarters", 0)
                         quiz_bounds = quiz_round <= quiz_max_rounds and quiz_rounds_total <= quiz_max_rounds
@@ -981,7 +981,7 @@ records = |model| {
     ## answers, so it (and typed import/progress text) is redacted until
     ## the run ends. The quiz answer appears only once the round has
     ## been answered or revealed at the cost of a life.
-    encode_json_safe(RocJson.Object(List.concat(
+    RocJson.encode_or(RocJson.Object(List.concat(
         [
             { key: "app_id", value: RocJson.String("study") },
             { key: "day", value: RocJson.Number(U64.to_str(model.day)) },
@@ -1013,7 +1013,7 @@ records = |model| {
             { key: "last_msg", value: RocJson.String(if Str.starts_with(model.last_msg, "DECK_JSON ") { "DECK_READY" } else if Str.starts_with(model.last_msg, "PROGRESS_JSON ") { "PROGRESS_READY" } else { model.last_msg }) },
         ],
         card_fields,
-    )))
+    )), "{}")
 }
 
 view : Model -> Str
@@ -1200,21 +1200,6 @@ json_u64_or = |doc, key, fallback| match RocJson.get(doc, key) {
         Err(_) => fallback
     }
     Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |doc, key, fallback| match RocJson.get(doc, key) {
-    Ok(value) => match RocJson.as_bool(value) {
-        Ok(flag) => flag
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |value| match RocJson.encode(value) {
-    Ok(text) => text
-    Err(_) => "{}"
 }
 
 # Model oracle: a varied sequence of day moves preserves monotonicity and the upper bound.

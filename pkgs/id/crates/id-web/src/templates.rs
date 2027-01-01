@@ -52,6 +52,8 @@ pub fn render_page(title: &str, content: &str, scripts: &str, assets: &AssetUrls
 
     html.push_str("<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"sneak\">\n<head>\n");
     html.push_str("    <meta charset=\"UTF-8\">\n");
+    html.push_str("    <link rel=\"icon\" type=\"image/png\" href=\"/assets/mark-green.png\">\n");
+    html.push_str("    <link rel=\"apple-touch-icon\" href=\"/assets/mark-green.png\">\n");
     html.push_str(
         "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n",
     );
@@ -623,7 +625,7 @@ pub fn render_editor_mode(
     html.push_str("                </span>\n");
     html.push_str("            </span>\n");
     // Rename button
-    html.push_str("            <button class=\"btn btn-ghost btn-xs font-mono\" id=\"rename-btn\" title=\"Rename file\" aria-label=\"Rename file\" onclick=\"window.idApp?.renameFile?.()\">rename</button>\n");
+    html.push_str("            <button class=\"btn btn-ghost btn-xs font-mono\" id=\"rename-btn\" title=\"Rename file\" aria-label=\"Rename file\" onclick=\"window.idApp?.renameFile?.()\" disabled>rename</button>\n");
     // Copy button
     html.push_str("            <button class=\"btn btn-ghost btn-xs font-mono\" id=\"copy-btn\" title=\"Copy file\" aria-label=\"Copy file\" onclick=\"window.idApp?.copyFile?.()\">copy</button>\n");
     html.push_str("            <a href=\"/files\" data-nav>files</a>\n");
@@ -719,6 +721,8 @@ pub fn render_editor_page_mode(
 
     html.push_str("<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"sneak\">\n<head>\n");
     html.push_str("    <meta charset=\"UTF-8\">\n");
+    html.push_str("    <link rel=\"icon\" type=\"image/png\" href=\"/assets/mark-green.png\">\n");
+    html.push_str("    <link rel=\"apple-touch-icon\" href=\"/assets/mark-green.png\">\n");
     html.push_str(
         "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n",
     );
@@ -1278,6 +1282,8 @@ fn render_program_shell(title: &str, content: &str, assets: &AssetUrls) -> Strin
     let mut html = String::with_capacity(4096);
     html.push_str("<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"sneak\">\n<head>\n");
     html.push_str("    <meta charset=\"UTF-8\">\n");
+    html.push_str("    <link rel=\"icon\" type=\"image/png\" href=\"/assets/mark-green.png\">\n");
+    html.push_str("    <link rel=\"apple-touch-icon\" href=\"/assets/mark-green.png\">\n");
     html.push_str(
         "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n",
     );
@@ -2276,8 +2282,9 @@ mod tests {
     fn test_render_editor_has_rename_button() {
         let html = render_editor("abc123", "test.md", "<p>hello</p>", "testhash123");
         assert!(
-            html.contains("id=\"rename-btn\""),
-            "editor should have rename button"
+            html.lines()
+                .any(|line| line.contains("id=\"rename-btn\"") && line.contains(" disabled>")),
+            "editor rename must wait for the initial collaboration view"
         );
         assert!(
             html.contains("renameFile"),

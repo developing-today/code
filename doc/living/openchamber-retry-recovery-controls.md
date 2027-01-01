@@ -57,3 +57,15 @@ living document (gap pass, 2026-11-11).
 - Build: developing-today-forks/openchamber PR #385
 - Review: developing-today-forks/openchamber#388 (closed)
 - Origin: OpenCode session opencode:ses_eabfb2c22ffem (2026-10-19)
+
+## Schedule-registry cross-reference
+
+Recurring fleet delivery, dispatch health, stale-run sweeper, and OpenCode configuration guard jobs adjacent to OpenChamber session recovery are tracked in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):
+
+- **Surface 4 (GitHub Actions schedules):**
+  - `fleet-delivery.yml` (`7,37 * * * *` every 30 minutes UTC + `workflow_dispatch`).
+  - `dispatch-health-probe.yml` (`*/30 * * * *` every 30 minutes UTC + `workflow_dispatch`).
+  - `stale-run-sweeper.yml` (`23 */2 * * *` every 2 hours UTC + `workflow_dispatch`).
+  - `opencode-config-guard.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+
+- **Patch-series exchange contract:** [doc/living/patch-series-exchange.md](./patch-series-exchange.md).

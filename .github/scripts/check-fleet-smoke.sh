@@ -80,6 +80,19 @@ wf_has() { wf_live | grep -qF "$1"; }
 # command, not echo or quote it. grep without -q consumes wf_live's
 # output so pipefail cannot SIGPIPE the verdict.
 wf_line() { wf_live | grep -E "$1" >/dev/null; }
+
+# Keep the default single pending slot. A per-run key, cancellation or
+# queue: max would defeat the bounded main smoke policy (#35894).
+concurrency="$(wf_live | awk '
+  /^[^[:space:]]/ { active = /^concurrency:$/ }
+  active && NF { print }
+')"
+if [[ $concurrency != 'concurrency:
+  group: fleet-smoke-${{ github.ref }}
+  cancel-in-progress: false' ]]; then
+  err "fleet-smoke must keep one active and one latest pending run per ref"
+fi
+
 on_block="$(awk '/^on:/{inon=1; print; next} inon && /^[^[:space:]#]/{inon=0} inon{print}' "$WF" | grep -v '^[[:space:]]*#' || true)"
 has_trigger() {
   printf '%s\n' "$on_block" | grep -qE "^[[:space:]]+$1:" ||

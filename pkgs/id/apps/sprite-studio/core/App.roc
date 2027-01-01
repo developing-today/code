@@ -419,8 +419,8 @@ chal_target_lines = |level, variant| {
     size = chal_size(level)
     glyphs = Str.to_utf8(".123456789")
     List.map_with_index(List.repeat(0, size), |_empty, y| {
-        row = List.map(List.repeat(0, size), |_c| 0)
-        Str.from_utf8_lossy(List.map_with_index(row, |_z, x| List.get(glyphs, chal_ink(level, variant, x, y)) ?? 46))
+        pixels = List.map(List.repeat(0, size), |_c| 0)
+        Str.from_utf8_lossy(List.map_with_index(pixels, |_z, x| List.get(glyphs, chal_ink(level, variant, x, y)) ?? 46))
     })
 }
 

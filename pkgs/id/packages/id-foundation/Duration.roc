@@ -2,7 +2,10 @@ import Decimal
 
 ## Round-trip elapsed seconds as H:MM:SS with hours that can exceed one day.
 Duration := {}.{
-    Parts := { hours : U64, minutes : U64, seconds : U64 }.{}
+    Parts := { hours : U64, minutes : U64, seconds : U64 }.{
+        is_eq : Parts, Parts -> Bool
+        is_eq = |a, b| a.hours == b.hours and a.minutes == b.minutes and a.seconds == b.seconds
+    }
 
     ## Decompose elapsed seconds into total hours, minutes (0..59), and seconds (0..59).
     parts : U64 -> Parts
@@ -15,6 +18,28 @@ Duration := {}.{
     ## Combine hours, minutes (0..59), and seconds (0..59) into elapsed seconds.
     from_hms : U64, U64, U64 -> Try(U64, [InvalidDuration, Overflow])
     from_hms = |hours, minutes, seconds| combine_hms(hours, minutes, seconds)
+
+    ## Decompose elapsed seconds into hours, minutes (0..59), and seconds (0..59).
+    to_parts : U64 -> Parts
+    to_parts = |total_seconds| {
+        hours = total_seconds / 3600
+        minutes = (total_seconds / 60) % 60
+        seconds = total_seconds % 60
+        { hours, minutes, seconds }
+    }
+
+    ## Overflow-safe addition of two durations in seconds.
+    saturating_add : U64, U64 -> U64
+    saturating_add = |a, b| {
+        if a > 18446744073709551615 - b { 18446744073709551615 }
+        else { a + b }
+    }
+
+    ## Underflow-safe subtraction of two durations in seconds.
+    saturating_sub : U64, U64 -> U64
+    saturating_sub = |a, b| {
+        if a <= b { 0 } else { a - b }
+    }
 
     format : U64 -> Str
     format = |seconds| {
@@ -297,6 +322,44 @@ Duration := {}.{
     ## True when `step > 0` and `seconds` is an exact multiple of `step`.
     is_multiple_of : U64, U64 -> Bool
     is_multiple_of = |seconds, step| step > 0 and seconds % step == 0
+
+    ## Decompose elapsed seconds into whole 7-day weeks and sub-week remainder seconds.
+    split_weeks : U64 -> { weeks : U64, remainder : U64 }
+    split_weeks = |seconds| {
+        weeks: seconds / 604800,
+        remainder: seconds % 604800,
+    }
+
+    ## True when `a` is strictly longer than `b`.
+    is_longer_than : U64, U64 -> Bool
+    is_longer_than = |a, b| a > b
+
+    ## True when `a` is strictly shorter than `b`.
+    is_shorter_than : U64, U64 -> Bool
+    is_shorter_than = |a, b| a < b
+
+    ## True when `a` and `b` are within `tolerance` seconds of each other (inclusive).
+    within_tolerance : U64, U64, U64 -> Bool
+    within_tolerance = |a, b, tolerance| Duration.diff(a, b) <= tolerance
+
+    ## Remaining fraction of `target` left after `elapsed` seconds, in permille (`0..1000`).
+    remaining_permille : U64, U64 -> U64
+    remaining_permille = |elapsed, target| 1000 - Duration.progress_permille(elapsed, target)
+
+    ## Compact display: M:SS under one hour, H:MM:SS for one hour or longer.
+    format_short : U64 -> Str
+    format_short = |seconds|
+        if seconds < 3600 {
+            Str.join_with([(seconds / 60).to_str(), two(seconds % 60)], ":")
+        } else {
+            Duration.format(seconds)
+        }
+
+    ## Overflow-checked addition of two elapsed-second counts.
+    add_checked : U64, U64 -> Try(U64, [Overflow])
+    add_checked = |a, b|
+        if a > 18446744073709551615 - b { Err(Overflow) }
+        else { Ok(a + b) }
 }
 
 combine_hms : U64, U64, U64 -> Try(U64, [InvalidDuration, Overflow])
@@ -505,3 +568,52 @@ expect Duration.is_multiple_of(0, 60)
 expect Duration.is_multiple_of(120, 60)
 expect !Duration.is_multiple_of(125, 60)
 expect !Duration.is_multiple_of(120, 0)
+
+expect {
+    w = Duration.split_weeks(1209665)
+    w.weeks == 2 and w.remainder == 65
+}
+expect {
+    w = Duration.split_weeks(0)
+    w.weeks == 0 and w.remainder == 0
+}
+expect Duration.is_longer_than(61, 60)
+expect !Duration.is_longer_than(60, 60)
+expect Duration.is_shorter_than(59, 60)
+expect !Duration.is_shorter_than(60, 60)
+expect Duration.within_tolerance(100, 105, 5)
+expect Duration.within_tolerance(105, 100, 5)
+expect !Duration.within_tolerance(100, 106, 5)
+expect Duration.remaining_permille(0, 100) == 1000
+expect Duration.remaining_permille(25, 100) == 750
+expect Duration.remaining_permille(100, 100) == 0
+expect Duration.remaining_permille(150, 100) == 0
+expect Duration.remaining_permille(0, 0) == 0
+expect Duration.to_parts(0) == { hours: 0, minutes: 0, seconds: 0 }
+expect Duration.to_parts(3661) == { hours: 1, minutes: 1, seconds: 1 }
+expect Duration.from_hms(1, 1, 1) == Ok(3661)
+expect Duration.from_hms(0, 60, 0) == Err(InvalidDuration)
+expect Duration.from_hms(0, 0, 60) == Err(InvalidDuration)
+expect Duration.from_hms(18446744073709551615, 0, 0) == Err(Overflow)
+expect Duration.saturating_add(18446744073709551610, 10) == 18446744073709551615
+expect Duration.saturating_sub(5, 10) == 0
+expect Duration.saturating_sub(10, 4) == 6
+expect Duration.format(0) == "0:00:00"
+expect Duration.format(3661) == "1:01:01"
+expect Duration.format(90069) == "25:01:09"
+expect Duration.format_short(0) == "0:00"
+expect Duration.format_short(65) == "1:05"
+expect Duration.format_short(3599) == "59:59"
+expect Duration.format_short(3600) == "1:00:00"
+expect Duration.parse("0:00:00") == Ok(0)
+expect Duration.parse("25:01:09") == Ok(90069)
+expect Duration.parse("5124095576030431:00:15") == Ok(18446744073709551615)
+expect Duration.parse("5124095576030431:00:16") == Err(Overflow)
+expect Duration.parse("0:60:00") == Err(InvalidDuration)
+expect Duration.parse("0:00:60") == Err(InvalidDuration)
+expect Duration.parse("0:5:00") == Err(InvalidDuration)
+expect Duration.parse("00:00") == Err(InvalidDuration)
+expect Duration.add_checked(10, 25) == Ok(35)
+expect Duration.add_checked(18446744073709551615, 1) == Err(Overflow)
+expect Duration.sub_saturating(10, 4) == 6
+expect Duration.sub_saturating(4, 10) == 0

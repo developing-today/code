@@ -2,7 +2,7 @@
 
 Render structured content to a PDF 1.4 document in memory. File writing and download belong to the caller.
 
-- `Pdf`: compose documents (`doc`, `doc_with_size`, `letter`, `a4`, `default_margin`) from blocks (`heading`, `paragraph`, `bullet_list`, `numbered_list`, `table`, `rule`, `spacer`, `page_break`), then render (`render_str`, `render_bytes`, `render_with_budget`, `render_with_page_limit`) or inspect budgets (`source_usage`, `page_count_with_budget`). The consumer checks page count and independently compares the cross-reference table with actual byte positions.
+- [Pdf](Pdf.roc): compose documents (`doc`, `doc_with_size`, `letter`, `a4`, `default_margin`) from blocks (`heading`, `paragraph`, `bullet_list`, `numbered_list`, `table`, `rule`, `spacer`, `page_break`), then render (`render_str`, `render_bytes`, `render_with_budget`, `render_with_page_limit`) or inspect budgets (`source_usage`, `page_count_with_budget`). The consumer checks page count and independently compares the cross-reference table with actual byte positions.
 
 The [manifest](package.roc) declares no package dependencies; this code performs no host effects.
 
@@ -130,3 +130,29 @@ outside the source report the source page count.
 - `Pdf.pdf_escape : Str -> Str` — escapes a string for PDF literal text `(...)`, keeping printable ASCII (`0x20..0x7E`) verbatim, escaping `\`, `(`, and `)`, normalizing tabs to spaces, stripping control bytes, emitting supported WinAnsi glyphs as three-digit octal escapes, and mapping unsupported non-ASCII UTF-8 to `?`.
 - `Pdf.normalized_glyph_count : List(U8) -> U64` — counts glyphs after normalization to ASCII and recognized two- or three-byte WinAnsi sequences.
 - `Pdf.extended_winansi : List(U8), U64 -> Try({ code : U8, width : U64 }, [Unsupported])` — looks up a supported multi-byte UTF-8 sequence starting at the given byte index against PDF Reference 1.7 Appendix D WinAnsi (Windows code page 1252).
+
+## Testing
+
+Run the package inline tests and consumer test suite from the repository root:
+
+```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-pdf/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-pdf/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-pdf/tests/package.roc
+```
+
+- [tests/package.roc](tests/package.roc) imports this package via the `pdf` alias (`package [Consumer] { pdf: "../package.roc" }`).
+- [tests/Consumer.roc](tests/Consumer.roc) exercises the `Pdf` API with 31 `expect` assertions, alongside 11 inline `expect` assertions in [Pdf.roc](Pdf.roc) (42 total).
+
+## Host ABI & Platform Contract
+
+`id-pdf` is a pure Roc library package declared in [`package.roc`](./package.roc) with exported modules `[Pdf]` and an empty dependency map (`{}`). It imports no host platform, declares no runtime capabilities or `wants` manifest entries, and performs no direct host I/O.
+
+Any guest application that depends on this package remains responsible for its own `app.toml` capability declarations and host ABI wiring as specified in [`ABI.md`](../../examples/roc-world/ABI.md) and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+
+## Scheduled CI & Fleet Registry
+
+Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
+
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.

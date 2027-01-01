@@ -27,21 +27,39 @@ AI client
      state descriptor
 ```
 
-`workers_dev` is off; `mcpx.security.cab` (a Worker route) is the
-only public door.
+`workers_dev` is off. `mcpx.security.cab` (a Worker route) is the
+canonical door and OAuth issuer; since 2026-12-31 the same Worker
+also answers at the conventional `mcp` hostname on every zone —
+`mcp.security.cab` (route), `mcp.developing.today` and
+`mcp.developing-today.com` (Workers custom domains, declared in
+`infra/cloudflare/workers.tf` with redirect carve-outs) — so
+`https://mcp.<zone>/mcp` is the same endpoint with the same auth.
+OAuth discovery/issuer/resource identifiers stay canonicalized to
+`mcpx.security.cab` on every hostname.
 
 ## Origin lockdown
 
 The mcpx daemon listens on loopback only and is unauthenticated —
 it trusts its only caller, the local bridge proxy. This door is the
 security boundary: it exposes `/mcp` (and its bare-path twin `/`)
-only, behind OAuth/machine-bearer auth (plus unauthenticated `/version`,
+only, behind OAuth/machine-bearer auth (plus unauthenticated `GET /version`,
 which reports the `VERSION` var stamped per deploy or `"unknown"` when
-unset, and `/healthz` probes). Upstream `/mcp` proxying targets
+unset and returns `405 {"error":"method not allowed"}` on non-GET, and
+`/healthz`, which returns `200 {"ok":true,"service":"mcpx"}` for any HTTP
+method). Upstream `/mcp` proxying targets
 `BRIDGE_BASE` (`https://mcpx-link.security.cab` in `wrangler.toml`)
-with `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET` and fails closed
-when any of the three is missing. The daemon's `/v1/*` API is never
-proxied and has no public path.
+with `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET`, failing closed with
+`500 {"error":"bridge credentials are not configured"}` when any of the
+three is missing. Wrong HTTP methods on `/register`, `/token`, `/revoke`,
+`/logout`, `/oauth/bootstrap/mint`, `/oauth/bootstrap/exchange` (non-POST)
+or `/authorize` (non-GET/POST) return `405 {"error":"method not allowed"}`;
+unknown paths return `404 {"error":"not found"}`. On `/mcp` (and `/`),
+non-POST requests without bridge scope return `405 {"error":"method not allowed"}`
+with `Allow: POST`, pure-bridge requests without `"mcpx"` or `"fleet:*"`
+scope return `403 {"error":"insufficient_scope",...}` (`Cache-Control: no-store`),
+and malformed JSON-RPC bodies on hosted-only (non-bridge) tokens return
+`400` with JSON-RPC `-32700` `"Parse error"` (`Cache-Control: no-store`).
+The daemon's `/v1/*` API is never proxied and has no public path.
 
 Alongside the laptop bridge upstream, `/mcp` also serves direct private
 MCP adapters in `src/index.ts` gated by token scope and capabilities

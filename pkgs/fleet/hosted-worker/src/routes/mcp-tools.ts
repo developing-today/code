@@ -5,6 +5,11 @@
 import type { AuthDeps, CallerContext } from "../auth.ts";
 import { readJsonBody } from "../body.ts";
 import { FailClosed } from "../errors.ts";
+import {
+  EXTENDED_HOST_POOL_AGENT_TOOLS,
+  callExtendedHostPoolAgentTool,
+  getExtendedToolDef,
+} from "../extended-mcp-tools.ts";
 import { callFleetTool, listToolsForCaller, resolveEffectiveCaller } from "../mcp-tools.ts";
 import type { RouteDef } from "../router.ts";
 
@@ -46,7 +51,13 @@ async function listTools(req: Request, ctx: CallerContext | null, deps: AuthDeps
         }
       : undefined;
   const effective = resolveEffectiveCaller(req, me, bodyCaller, deps.config);
+  const scopeSet = new Set(effective.scopes);
   const tools = listToolsForCaller(effective);
+  const extended = EXTENDED_HOST_POOL_AGENT_TOOLS.filter((t) => scopeSet.has(t.requiredScope)).map((t) => ({
+    name: t.name,
+    description: t.description,
+    inputSchema: t.inputSchema,
+  }));
   return json({
     ok: true,
     caller: {
@@ -56,7 +67,7 @@ async function listTools(req: Request, ctx: CallerContext | null, deps: AuthDeps
       repos: effective.repos,
       capabilities: effective.capabilities,
     },
-    tools,
+    tools: [...tools, ...extended],
   });
 }
 
@@ -68,6 +79,26 @@ async function callTool(req: Request, ctx: CallerContext | null, deps: AuthDeps)
   }
   const body = parsed as Record<string, unknown>;
   const effective = resolveEffectiveCaller(req, me, body["caller"], deps.config);
+  const toolName = typeof body["name"] === "string" ? body["name"].trim() : "";
+  const extDef = getExtendedToolDef(toolName);
+  if (extDef) {
+    if (!effective.scopes.includes(extDef.requiredScope)) {
+      return json(
+        {
+          ok: false,
+          error: "missing_scope",
+          message: `tool '${toolName}' requires scope '${extDef.requiredScope}'`,
+        },
+        403,
+      );
+    }
+    const rawArgs =
+      body["arguments"] && typeof body["arguments"] === "object" && !Array.isArray(body["arguments"])
+        ? (body["arguments"] as Record<string, unknown>)
+        : {};
+    const extRes = await callExtendedHostPoolAgentTool(deps, toolName, rawArgs);
+    return json(extRes.body, extRes.status);
+  }
   const result = await callFleetTool(deps, effective, body);
   return json(result.body, result.status);
 }

@@ -10,7 +10,14 @@ as `apps/<app>/game/main.roc`.
 
 ## Text, lists and numbers (`lib`)
 
-Alias: `lib: "../../../examples/roc-world/package.roc"`.
+Alias: `lib: "../../../examples/roc-world/package.roc"` (exposes all 14 pure
+shared modules: `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`,
+`RocList`, `RocNum`, `RocApart`, `Term`, `Ui`, `Line`, `Viewer`, and `Pointer`;
+by contrast, `platform.roc` exposes 9 modules for `x64musl` and `wasm32` with
+16 `plaza_*` exports, and the capability-free `wasm32`-only sibling
+`platform-pure.roc` exposes 8 modules — omitting `RocCap`, `wants`, and
+`plaza_wants` while retaining the three v1 startup getters `plaza_abi_version`,
+`plaza_compiler_dialect_version`, and `plaza_state_codec_version`).
 
 | Need                                                  | Call                                                              |
 | ----------------------------------------------------- | ----------------------------------------------------------------- |
@@ -31,21 +38,22 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 
 ## JSON (`lib` and `json`)
 
-| Need                                                      | Call                                                                        |
-| --------------------------------------------------------- | --------------------------------------------------------------------------- |
-| Read a member with a fallback                             | `RocJson.get_string_or`, `get_bool_or`, `get_array_or`, `get_u64_or`        |
-| Read a member's number with `U64.from_str`, or a fallback | `RocJson.get_number_u64_or(value, key, fallback)`                           |
-| Whether a member's number reads with `U64.from_str`       | `RocJson.has_number_u64(value, key)`                                        |
-| A number value read with `U64.from_str`, or a fallback    | `RocJson.as_number_u64_or(value, fallback)`                                 |
-| A string value, or a fallback                             | `RocJson.as_string_or(value, fallback)`                                     |
-| Read a member's number as at most N digits, or a fallback | `RocJson.get_digits_u64_or(value, key, max_digits, fallback)`               |
-| A member, or `Null`                                       | `RocJson.get_or_null(value, key)`                                           |
-| A member's array as strings, or a fallback                | `RocJson.get_strings_or(value, key, fallback)`                              |
-| An array of strings                                       | `RocJson.from_strings(items)`                                               |
-| Encode, or a fallback when too large                      | `RocJson.encode_or(value, fallback)`                                        |
-| Quote a string as a JSON token                            | `JsonText.quote(text)` with `json: "../../../packages/id-json/package.roc"` |
-| A mouse or touch release: button, click, cell             | `Pointer.read(event)`, then `.release`, `.button`, `.is_click`, `.x`, `.y`  |
-| A click event for a test to feed to `update`              | `Pointer.click(button, x, y)`                                               |
+| Need                                                                             | Call                                                                        |
+| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Read a member with a fallback                                                    | `RocJson.get_string_or`, `get_bool_or`, `get_array_or`, `get_u64_or`        |
+| Read a member's number with `U64.from_str`, or a fallback                        | `RocJson.get_number_u64_or(value, key, fallback)`                           |
+| Whether a member's number reads with `U64.from_str`                              | `RocJson.has_number_u64(value, key)`                                        |
+| A number value read with `U64.from_str`, or a fallback                           | `RocJson.as_number_u64_or(value, fallback)`                                 |
+| A string value, or a fallback                                                    | `RocJson.as_string_or(value, fallback)`                                     |
+| Read a member's number as at most N digits, or a fallback                        | `RocJson.get_digits_u64_or(value, key, max_digits, fallback)`               |
+| A member, or `Null`                                                              | `RocJson.get_or_null(value, key)`                                           |
+| A member's array as strings, or a fallback                                       | `RocJson.get_strings_or(value, key, fallback)`                              |
+| An array of strings                                                              | `RocJson.from_strings(items)`                                               |
+| Encode, or a fallback when too large                                             | `RocJson.encode_or(value, fallback)`                                        |
+| Quote a string as a JSON token                                                   | `JsonText.quote(text)` with `json: "../../../packages/id-json/package.roc"` |
+| A mouse or touch release: button, click, cell                                    | `Pointer.read(event)`, then `.release`, `.button`, `.is_click`, `.x`, `.y`  |
+| A click event for a test to feed to `update`                                     | `Pointer.click(button, x, y)`                                               |
+| Pre-v2 viewer projection identity (`Seat`, `Role`, `Spectator`, `PublicArchive`) | `Viewer.is_eq`, `participant_id`, `is_seat`, `has_role`, `is_public`        |
 
 ## Seeds, hashes and games
 
@@ -75,7 +83,7 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 `HiddenView` returns `Redacted(length)` for a hidden hand and `FaceDown` for a
 hidden card, and conceals everything when the viewer or a mask is out of
 range. It only shapes what is shown: the host must still bind the viewer to
-a seat, and the full model must never be sent.
+a seat, and the full model must never be sent. Likewise, `Viewer` (`examples/roc-world/Viewer.roc`, exposed by `package.roc` and excluded from both `platform.roc`'s 9-module surface and `platform-pure.roc`'s 8-module capability-free `wasm32`-only surface) mirrors the pre-v2 viewer projection vocabulary in [`ABI.md`](../../examples/roc-world/ABI.md#viewer-projection-contract-pre-v2) without enabling ABI v2 entrypoints, changing `plaza_abi_version() -> 1`, or authenticating the caller.
 
 The book's [app development guide](../development/app-development.md) walks
 through the Midway kit.

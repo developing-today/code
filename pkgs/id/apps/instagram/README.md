@@ -46,8 +46,7 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app instagram
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
   (`App.program`, `core/App.roc:130-140`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)
-  ([`#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol)).
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
   (`App.stdio_program`, `core/App.roc:142-147`) targeting the native `x64musl` 3-callback stdio platform
@@ -64,3 +63,7 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app instagram
 ## Offline preview
 
 Launch with seed `18446744073709551615` (U64 max) to use seed-zero rules without live subscriptions or requests. Try `album Travel` as participant 1. Offline snapshots carry `"local_only":true` alongside the usual saved data. Ordinary launches and older saves keep their live subscriptions.
+
+## Scheduled CI coverage
+
+Automated CI verification and scheduled checks for `pkgs/id/` apps are cataloged in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) and enforced by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml).

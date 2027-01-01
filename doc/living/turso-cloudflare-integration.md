@@ -81,6 +81,8 @@ Measured empirically against `https://api.turso.tech/v1/organizations/dezren39` 
 | `other`                        |        5 |    `97.50 MB` (`0.098 GB`) |        `11,911` |          `0` | `muse-meta` (`96.94 MB`), `notes-submissions`, `voice-line-ledger`, `bedside-and-away`, `great-star-lord`                    |
 | `d1-backup-*`                  |        1 |    `19.17 MB` (`0.019 GB`) |       `406,238` |    `368,293` | `d1-backup-fleet-queue-backup` (`19.17 MB`)                                                                                  |
 
+- **Post-audit cutover status (2026-12-24 / 2026-12-27):** The `fleet-queue` row above reflects the `2026-12-21` Turso inventory snapshot only. Per [`doc/fleet/queue-turso-cutover.md`](../fleet/queue-turso-cutover.md) and [`infra/turso-mesh-backup/README.md`](../../infra/turso-mesh-backup/README.md), the former live Turso `fleet-queue` database was deleted on `2026-12-24` after cutover to Cloudflare D1 `fleet-queue` (`c17186b0-e27f-4b0b-9429-54c1ecf2f4fb`, reached via `https://d1-gateway.developing-today.workers.dev/db/fleet-queue`, tracked in `#22556`), and `.github/workflows/fleet-queue-backup-d1.yml` now publishes Drive-only file snapshots (`#32787`).
+
 ## Schedule Registry References
 
-- [`doc/fleet-schedule-registry.md`](../fleet-schedule-registry.md) — Surface 1 (Muse cron: `turso-cloudflare-idea-engine`, `interval@4h`, 6×/day, enabled; `turso-v2-meter-recheck`) and Surface 4 (GitHub Actions: `fleet-queue-backup-d1.yml`).
+- [`doc/fleet-schedule-registry.md`](../fleet-schedule-registry.md) — Surface 1 (Muse cron: `turso-cloudflare-idea-engine`, `interval@4h`, 6×/day, enabled; `turso-v2-meter-recheck`) and Surface 4 (GitHub Actions: `fleet-queue-backup-d1.yml`, Drive-only file snapshots per `#32787` on daily `15 2 * * *` and catch-up `45 10,16,22 * * *` UTC).

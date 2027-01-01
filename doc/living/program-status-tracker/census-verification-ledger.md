@@ -276,3 +276,13 @@ All statuses follow the strict scope filter and mandatory empirical validation r
 - r1 (2026-12-20): Initial complete verification ledger covering all 66 goals, 88 memory topics, 4 other memory areas, and 6 closed-issue empirical audits at `main` `5df45a58`.
 
 - r2 (2026-12-20): Wave 2–5 update — recorded merged PRs `#28651` (`#25900` closed), `#28652` (`#25964` closed), `#28654` (`roc-arcade-program` + 298-entry `INDEX.md`), `#28656` (live `id-hosted-worker` + `#27692` latency), `#28657`/`#28681`/`#28684`/`#28685` (62 Drive series landed), Draft PRs `#28655`/`#28683`/`#28686`, Root Epics `#28658`/`#28659`, and issues `#28660`–`#28669`, `#28687`. Total rows remain 164 (26 / 6 / 18 / 12 / 102).
+
+## Schedule-registry cross-reference
+
+Recurring drift-census and repository documentation jobs related to this program-status verification ledger are tracked in [doc/fleet-schedule-registry.md](../../fleet-schedule-registry.md):
+
+- **Surface 4 (GitHub Actions schedules):**
+  - `drift-census.yml` (`17 8 * * *` daily UTC + `workflow_dispatch`).
+  - `fleet-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+  - `pm-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+  - `code-book-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).

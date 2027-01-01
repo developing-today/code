@@ -81,3 +81,12 @@ play (score, correct, streak, lives, win/lose consistency).
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+
+## Manifest Drift Audit
+
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (926 lines), platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`), build scripts (`program/build.sh`, `web/build.sh`, `stdio/build.sh`), and [`test-web.mjs`](test-web.mjs) at base commit `1642f2d48bf5` confirms **zero manifest/source drift**:
+
+- **Identity & routing:** `id = "yarn-yardage-scaler"`, `name = "Yarn Yardage & Substitution Scaler"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/yarn-yardage-scaler"`.
+- **Platforms & bundle:** `supported` matches all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, and `wasm_bundle = "web/yarn-yardage-scaler-web.wasm"` matches `web/build.sh`.
+- **Purity, capabilities & source anchors:** `purity = "pure"` and `permissions = []` match `wants = |_model| "{}"` (`core/App.roc:77-78`), with `App.program` (`18`), `App.stdio_program` (`25`), `app_id` / `title` (`47-48`), `layout` (`86-87`), `records` (`92-93`), `snapshot` (`711`), `restore` (`726`), and `54` inline `expect` checks (`740-926`).
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app yarn-yardage-scaler` alongside `roc test pkgs/id/apps/yarn-yardage-scaler/core/main.roc` and `node pkgs/id/apps/yarn-yardage-scaler/test-web.mjs`.

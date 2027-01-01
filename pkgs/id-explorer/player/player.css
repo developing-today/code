@@ -986,7 +986,32 @@ body:has(#game-dialog[open]) {
 [data-midway] #keys.club-keys {
   grid-template-columns: repeat(var(--key-count, 4), minmax(0, 1fr));
 }
-[data-midway="crank-castle"] #keys button:nth-child(n + 4) {
+[data-midway="fleet-five"] #keys.club-keys {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+[data-midway="ice-crown"] #keys.club-keys {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+[data-midway="ice-crown"] #keys button,
+[data-midway="euchre-table"] #keys button,
+[data-midway="fleet-five"] #keys button {
+  padding-inline: 2px;
+  white-space: normal;
+  min-height: 44px;
+}
+[data-midway="crank-castle"] #keys.club-keys {
+  display: flex;
+  flex-wrap: wrap;
+}
+[data-midway="crank-castle"] #keys button {
+  flex: 1 0 auto;
+  padding-inline: 4px;
+}
+[data-midway="crank-castle"] #keys button[data-bind] {
+  flex: 1 1 16%;
+  font-size: 0.875rem;
+}
+[data-midway="crank-castle"] #keys button:nth-child(n + 6):nth-child(-n + 10) {
   border-color: #9665b0;
   color: #e7c5ff;
   background: #352341;
@@ -2383,7 +2408,10 @@ body:not([data-focus])[data-session-tab="share"] #controls :is(#manage-slots, #p
 body[data-super-cabinet="1"][data-cabinet="play"] #cabinet-tools {
   display: none;
 }
-body[data-cabinet] :is(#browse, #games, #offline, #focus-game, #midway a, [data-public-room]),
+/* A standalone game's Options owns the discussion and starting-deal
+   composer. The Store and Super supply their own surrounding UI. */
+body[data-cabinet]:not([data-direct-game="page"][data-cabinet="tools"]) [data-public-room],
+body[data-cabinet] :is(#browse, #games, #offline, #focus-game, #midway a),
 body[data-cabinet] .bc :is(.bc-back, .bc-banner),
 body[data-cabinet="play"] main:not(.bc) > header > :not(#pause, #step, #cabinet-tools, .cabinet-offline),
 body[data-cabinet="play"] main:not(.bc) > :is(#midway, #player-card, #autosave),
@@ -2553,6 +2581,14 @@ body[data-cabinet="play"] #controls #keys button {
 }
 body[data-cabinet="play"] #controls #keys .direction-pad button {
   min-height: 0;
+}
+/* Signal Circuit keeps movement in one row above the gate controls. */
+#controls #keys:has([data-key="xor"]):has([data-key="rot"]) {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+#controls #keys:has([data-key="xor"]):has([data-key="rot"]) button {
+  min-height: 44px;
 }
 /* Bubble Keep's declared Jump/Bubble pad also exists when the guest is
    presented outside the curated Midway registry. Select the actual pad. */

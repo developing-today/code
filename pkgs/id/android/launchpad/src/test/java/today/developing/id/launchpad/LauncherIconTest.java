@@ -119,7 +119,7 @@ public class LauncherIconTest {
             assertEquals(".LaunchpadActivity", attr(alias, "targetActivity"));
             assertEquals("true", attr(alias, "exported"));
             assertEquals("@mipmap/launchpad_icon_" + color, attr(alias, "icon"));
-            assertEquals("@mipmap/launchpad_icon_" + color, attr(alias, "roundIcon"));
+            assertEquals("@mipmap/launchpad_icon_" + color + "_round", attr(alias, "roundIcon"));
             assertEquals(
                     "enabled default for " + name,
                     MarkColor.GREEN.equals(color) ? "true" : "false",

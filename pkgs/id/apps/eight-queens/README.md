@@ -12,7 +12,7 @@ Place 8 queens on an 8×8 board so that no queen attacks another — no two shar
 
 ## Portability
 
-This pure solo puzzle (`id = "eight-queens"`, `name = "Eight Queens"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"` at `game/Game.roc:68`, 27 inline `expect` tests in `game/Game.roc`) has no timer or network seats and targets all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) at web route `/eight-queens` (`[interfaces.web] mode = "adapter"`) with `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/eight-queens-web.wasm"`. The save stores the placed queens in move order plus the found-solution keys (each key is the queen's column for rows 0–7) in the legacy `Q1<placed>:<found>` format; once `next` has banked a score, an optional `;<round>.<banked>` suffix is appended, and legacy saves without it restore as round 1 with nothing banked. Loading replays the placements and checks the exact encoding; bad data restarts with an empty board.
+This pure solo puzzle (`id = "eight-queens"`, `name = "Eight Queens"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"` at `game/Game.roc:68`, 27 inline `expect` tests in `game/Game.roc`) has no timer or network seats and targets all 8 platforms declared in [`app.toml`](app.toml) (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) at web route `/eight-queens` (`[interfaces.web] mode = "adapter"`) with `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/eight-queens-web.wasm"`. The save stores the placed queens in move order plus the found-solution keys (each key is the queen's column for rows 0–7) in the legacy `Q1<placed>:<found>` format; once `next` has banked a score, an optional `;<round>.<banked>` suffix is appended, and legacy saves without it restore as round 1 with nothing banked. Loading replays the placements and checks the exact encoding; bad data restarts with an empty board.
 
 ## Build and test
 
@@ -20,29 +20,58 @@ From the repository root inside the `pkgs/id` Nix development shell:
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/eight-queens/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/eight-queens/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/eight-queens/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/eight-queens/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/eight-queens/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/eight-queens/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/eight-queens/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app eight-queens
 ```
+
+## Manifest (`app.toml`)
+
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc), platform entrypoints, and [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh):
+
+| Field                                       | Declared value                                                                                                       | Verified source                                                                                                                             |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app].id` / `name` / `version`             | `eight-queens` / `Eight Queens` / `0.1.0`                                                                            | `app.toml:2-4`, [`game/Game.roc`](game/Game.roc)                                                                                            |
+| `[app].description`                         | Place 8 queens on an 8x8 board so none attacks another, with conflict counting, undo, and a found-solutions counter. | `app.toml:5`                                                                                                                                |
+| `[app].primary_genre` / `genres`            | `puzzle` / `["puzzle", "logic"]`                                                                                     | `app.toml:6-7`                                                                                                                              |
+| `[program].kind` / `source`                 | `roc-world` / `program/`                                                                                             | `app.toml:10-11`, [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) -> `build-midway.sh` (`eight-queens.wasm`) |
+| `[interfaces.web].mode` / `route`           | `adapter` / `/eight-queens`                                                                                          | `app.toml:14-15`, [`web/main.roc`](web/main.roc)                                                                                            |
+| `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`            | `app.toml:18` (8 platforms)                                                                                                                 |
+| `[platforms].default_surface` / `line_mode` | `text` / `true`                                                                                                      | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc), [`stdio/build.sh`](stdio/build.sh) -> `build-midway.sh` (`eight-queens-stdio`)        |
+| `[platforms].wasm_bundle`                   | `web/eight-queens-web.wasm`                                                                                          | `app.toml:21`, [`web/build.sh`](web/build.sh) -> `build-midway.sh` (`eight-queens-web.wasm`)                                                |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                        | `app.toml:22-23`, `wants =                                                                                                                  | _m  | "{}"`at`game/Game.roc:67-68` (`27`inline`expect` checks) |
 
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`, `game/Game.roc:29-39`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
+  (`Game.program`, `game/Game.roc:29-39`) targeting the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports plus `memory`, including `plaza_abi_version() -> 1` and paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`, `game/Game.roc:29-39`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol)
+  (`Game.program`, `game/Game.roc:29-39`) targeting the Web Wasm ABI v1 (14 `web_*` exports plus `memory`, with `web_abi_version() -> 1`, 12 required and 2 optional diagnostic exports) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)
   (`wasm_bundle = "web/eight-queens-web.wasm"`).
-- **Stdio (`stdio/main.roc`)**: binds
-  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Game.stdio_program`, `game/Game.roc:41-50`) targeting the native `x64musl` 3-callback stdio platform
-  (`roc_init`, `roc_update`, `roc_view`), driven by
+- **Stdio (`stdio/main.roc:12`)**: wraps `Game.program` (`game/Game.roc:29-39`) via
+  `Inspect.stdio(Game.program)` from [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc)
+  against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (targeting the native `x64musl` 3-callback stdio platform `roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Wants & capability parity**: `game/Game.roc:67-68` returns `wants = |_m| "{}"`
   (zero runtime host subscriptions or capability requests per
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
-  matching `app.toml:22-23` (`purity = "pure"`, `permissions = []`; 27 inline `expect` checks in `game/Game.roc`).
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
+  matching [`app.toml`](app.toml) (`app.toml:22-23`: `purity = "pure"`, `permissions = []`; 27 inline `expect` checks in `game/Game.roc`).
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences (manifest census via [`roc_app_census.py`](../../scripts/roc_app_census.py); flat `r3` patch-series handoff follows the [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)).
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC) plus manual `workflow_dispatch`.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC) plus manual `workflow_dispatch`.

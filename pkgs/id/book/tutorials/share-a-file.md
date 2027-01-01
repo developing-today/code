@@ -109,3 +109,13 @@ id --data-dir .iroh/node-b get <NODE_A_ID> missing.txt
 ```
 
 The command fails with a not-found error — `file not found on remote` for a missing name on a reachable node — printed as `Error: <message>` on stderr with exit code 1. Nothing is written locally: no partial file and no entry in node B's list. Start node A's `serve` again, check the name with `id --data-dir .iroh/node-a list`, and re-run the `get`.
+
+## Living Roc Host ABI Cross-Reference
+
+Peer-to-peer file sharing workflows in `pkgs/id/` feed blobs and world bundles consumed by runtimes implementing the living Roc host ABI contracts audited at `82fc60566434`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`, `12` required + `2` optional diagnostic exports `web_error_ptr`/`web_error_len`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (native `x64musl` 3-callback stdio platform: `roc_init`, `roc_update`, `roc_view`).
+- **Capability protocol:** [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md), [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily + `workflow_dispatch`, `5`-`60` min per-job timeouts), and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily + `workflow_dispatch`).

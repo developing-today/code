@@ -1,10 +1,14 @@
 # id-midway-kit
 
 The save, replay and result plumbing that seeded one-seat Midway games share.
-It is pure Roc: it reads no clock, file or host. Its dependencies are
-[id-json](../id-json/README.md) for string escaping and the pure
-[roc-world helpers](../../examples/roc-world/package.roc) for canonical
-integer parsing and JSON replay.
+It is pure Roc: it reads no clock, file or host. [`package.roc`](package.roc) exports five modules ([`Tape.roc`](Tape.roc),
+[`Record.roc`](Record.roc), [`Inspect.roc`](Inspect.roc),
+[`CommandLog.roc`](CommandLog.roc), and [`HistorySave.roc`](HistorySave.roc)).
+Its dependencies are [id-json](../id-json/README.md) (`json: "../id-json/package.roc"`)
+for string escaping and the pure
+[roc-world helpers](../../examples/roc-world/package.roc)
+(`lib: "../../examples/roc-world/package.roc"`) for canonical integer parsing
+and JSON replay.
 
 ```roc
 import kit.Tape
@@ -90,9 +94,6 @@ string via `id-json`.
   `reef-rush`, `ribbon-rush`, and `volt-vault`.
 - **`Inspect` only (70):** 70 additional Midway games importing `id-midway-kit`
   solely for `Inspect.stdio` in `stdio/main.roc`.
-
-The consumer tests are in [tests/Consumer.roc](tests/Consumer.roc); run them
-with `roc test packages/id-midway-kit/tests/package.roc`.
 
 ## Inspect
 
@@ -185,9 +186,28 @@ snapshot = |model| HistorySave.with_list(snapshot_body(model), "audio_cues", mod
 restore = |text| HistorySave.keep_list(text, "audio_cues", restore_body(text), |m| m.cues, |m, cues| { ..m, cues }, snapshot)
 ```
 
+## Testing
+
+Run with the repository-pinned Roc compiler from the repository root:
+
+```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-midway-kit/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-midway-kit/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-midway-kit/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-midway-kit/tests/package.roc
+```
+
+The [package manifest](package.roc) has 0 inline `expect` checks across its 5 library modules, and the [consumer test manifest](tests/package.roc) (`kit: "../package.roc"`) exposes [`tests/Consumer.roc`](tests/Consumer.roc) (33 `expect`s).
+
+## Host ABI & Platform Contract
+
+- **Pure Roc library boundary:** [`package.roc`](package.roc) declares `package [Tape, Record, Inspect, CommandLog, HistorySave] { json: "../id-json/package.roc", lib: "../../examples/roc-world/package.roc" }` with only pure Roc sibling package dependencies (`json` and `lib`), zero host imports, and zero runtime capabilities.
+- **Distinct from host-bound app contracts:** Unlike Wasm guests targeting [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (Plaza ABI v1) or [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (Web Wasm ABI v1), or native stdio apps targeting [`pkgs/id/examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md), this package exports no host entry points (`layout`, `records`, `snapshot`, `restore`) and declares no capability `wants` (see [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+
 ## Scheduled Checks & Fleet Registry
 
 Recurring CI verification covering the shared `id-midway-kit` Roc package (`pkgs/id/packages/id-midway-kit`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
 
-- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
-- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`id roc game`, daily at `07:17 UTC` via `17 7 * * *` and on `workflow_dispatch`; `5`–`180` minute per-job timeouts)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *` and on `workflow_dispatch`; `5`–`60` minute per-job timeouts)
+- [Patch-Series Exchange Protocol](../../../../doc/living/patch-series-exchange.md) — governs producer/consumer patch bundles for `pkgs/id/` changes.

@@ -1,6 +1,12 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { type Env } from "../src/index";
-import { base64urlEncode, resolveClientRecord, sha256Hex, type AgentRecord, type EnrollmentAuditRecord } from "../src/oauth";
+import {
+  base64urlEncode,
+  resolveClientRecord,
+  sha256Hex,
+  type AgentRecord,
+  type EnrollmentAuditRecord,
+} from "../src/oauth";
 import { DEVICE_GRANT_TYPE, DEVICE_PICKUP_TTL_S, DEVICE_POLL_INTERVAL_S, type DeviceRecord } from "../src/device-auth";
 import { MemoryKV } from "./memory-kv";
 
@@ -111,6 +117,7 @@ describe("RFC 8414 / 9728 metadata", () => {
       expect(body.device_authorization_endpoint).toBe("https://mcpx.security.cab/oauth/device_authorization");
       expect(body.grant_types_supported).toContain(DEVICE_GRANT_TYPE);
       expect(body.client_id_metadata_document_supported).toBe(true);
+      expect(body.authorization_response_iss_parameter_supported).toBe(true);
     }
 
     const prm = await worker.fetch(new Request("https://mcpx.security.cab/.well-known/oauth-protected-resource"), env);
@@ -405,11 +412,53 @@ describe("Client ID Metadata Documents (CIMD)", () => {
     expect(await resolveClientRecord(env, "https://10.0.0.1/client.json", fetchMock as typeof fetch)).toBeNull();
 
     // 3xx redirect rejected.
-    expect(await resolveClientRecord(env, "https://redir.example.org/client.json", fetchMock as typeof fetch)).toBeNull();
+    expect(
+      await resolveClientRecord(env, "https://redir.example.org/client.json", fetchMock as typeof fetch),
+    ).toBeNull();
 
     // Mismatched client_id rejected.
     expect(
       await resolveClientRecord(env, "https://mismatch.example.org/client.json", fetchMock as typeof fetch),
     ).toBeNull();
+  });
+
+  it("accepts ChatGPT-shaped CIMD (private_key_jwt preferred, none supported) as a public client (oracle: CIMD + RFC 7591 metadata)", async () => {
+    const chatgptUrl = "https://chatgpt.com/oauth/client.json";
+    const pkjwtOnlyUrl = "https://pkjwt-only.example.org/client.json";
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === chatgptUrl) {
+        return new Response(
+          JSON.stringify({
+            client_id: chatgptUrl,
+            client_name: "ChatGPT",
+            redirect_uris: ["https://chatgpt.com/connector/oauth/callback"],
+            token_endpoint_auth_method: "private_key_jwt",
+            token_endpoint_auth_methods_supported: ["none", "private_key_jwt"],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url === pkjwtOnlyUrl) {
+        return new Response(
+          JSON.stringify({
+            client_id: pkjwtOnlyUrl,
+            redirect_uris: ["https://pkjwt-only.example.org/cb"],
+            token_endpoint_auth_method: "private_key_jwt",
+            token_endpoint_auth_methods_supported: ["private_key_jwt"],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const chatgpt = await resolveClientRecord(env, chatgptUrl, fetchMock as typeof fetch);
+    expect(chatgpt?.client_name).toBe("ChatGPT");
+    // Treated as a public client; PKCE stays mandatory at /authorize.
+    expect(chatgpt?.token_endpoint_auth_method).toBe("none");
+
+    // A document that cannot do "none" at all is still rejected.
+    expect(await resolveClientRecord(env, pkjwtOnlyUrl, fetchMock as typeof fetch)).toBeNull();
   });
 });

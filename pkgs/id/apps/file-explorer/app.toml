@@ -2,7 +2,7 @@
 id = "file-explorer"
 name = "File Explorer"
 version = "0.1.0"
-description = "Two-pane id-layout File Explorer over the content-addressed ID store and grant-gated local filesystem with BLAKE3 digests, tags, open-with dispatch, and path traversal refusal."
+description = "Preview sample ID Store files, filter by tag, and explore simulated local access and traversal checks. No device files are read or opened."
 primary_genre = "productivity"
 genres = ["productivity", "dev-tool"]
 

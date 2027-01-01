@@ -77,13 +77,36 @@ distinct colour per seat, an inverted cursor, a free-cell count, and a
 scoreboard line per seat. SSH and the browser render the same validated cell
 grid; the guest never emits escape sequences or markup.
 
+## Callback & Wire Contracts
+
+Verified line-by-line against [`main.roc`](main.roc):
+
+- **`init` / `update`** ([`main.roc`](main.roc):24-63, 141-210): `init` ignores `_seed` and allocates a `16`×`8` `RocGrid` filled with `'.'` (byte `46`) and empty `seats` (`max_seats = 8`, marks `A`–`H`). `update` enforces `pid == 0` for JSON presence events (`event == "joined"` / `"left"`, sanitizing `participant.name` to up to 16 ASCII `[0-9A-Za-z_-]` bytes) and parses non-zero `pid` input via `Key.parse` (auto-seating unnamed acting players as `"p<pid>"`).
+- **`view` / `layout`** ([`main.roc`](main.roc):65-109): `view` renders via `Screen.render_rows_json(24, 19, rows)` (24 columns × 19 rows: boxed 16×8 grid with lowercase `a`–`h` cursor overlays, `free=<n> [hjkl/space]` status line, and per-seat `<mark> <name> <cells> <online|away>` lines); `layout` delegates identically to `view` regardless of `_width` and `_height`.
+- **`records`** ([`main.roc`](main.roc):111-115, 268-272): emits compact JSON `{"width":16,"height":8,"cells":"<128-char grid>","seats":[...]}` where each seat object has `{"mark":"<A-H>","name":"<str>","cells":<U64>,"online":<bool>,"x":<U64>,"y":<U64>}`.
+- **`wants`** ([`main.roc`](main.roc):118-119): emits `{"v":1,"subscribe":["players"],"requests":[]}`.
+- **`snapshot` / `restore`** ([`main.roc`](main.roc):121-137): `utf8-text-v1` newline-delimited checkpoint — line 0 is the 128-byte grid cell string (`'.'` for empty), followed by one seat `name` per line; `restore` recreates up to `8` seats (`A`–`H`) with `pid: 0`, `x: 0`, `y: 0`, and `online: Bool.False`.
+
 ## Host ABI & Platform Contract
 
-- Targets the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1: `init`, `update`,
-  `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) specified in
+- Targets the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports plus `memory`:
+  `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`,
+  memory/length/error helpers, `plaza_abi_version() -> 1`, and paired profile getters
+  `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) specified in
   [`../roc-world/ABI.md`](../roc-world/ABI.md) via
   [`../roc-world/platform.roc`](../roc-world/platform.roc).
+- Capability protocol: `wants` (`main.roc:118-119`) emits
+  `{"v":1,"subscribe":["players"],"requests":[]}` under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../roc-world/ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol).
 - Distinct from the Web Wasm contract in
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (`web_*`, v1) and the
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (14 `web_*` exports plus `memory`, with `web_abi_version() -> 1`, 12 required and 2 optional diagnostic exports) and the
   native `x64musl` 3-callback stdio platform in
   [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).
+
+## Schedule & CI Governance
+
+- Fleet schedule registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- Roc game CI workflow: [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` / daily `07:17 UTC` + manual `workflow_dispatch`, per-job timeouts `5`–`180` min)
+- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` / daily `08:41 UTC` + manual `workflow_dispatch`, per-job timeouts `5`–`60` min)
+- Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)

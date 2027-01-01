@@ -5,6 +5,8 @@
 //! `install()`, offline delivery blocking (`may_deliver() == false`), and
 //! indistinguishable `Projection::Unavailable` on denied/unregistered collections.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id_core::reader_policy::{
     Decision, GrantChange, Operation, Projection, ReaderPolicy, ReaderPolicyError,
 };

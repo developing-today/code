@@ -1213,7 +1213,7 @@ move_award = |before, after, move|
     } else {
         piece = cell_at(before.board, move.from)
         landed = cell_at(before.board, move.to)
-        captured =
+        capture_value =
             if is_pawn(piece) and before.ep < 64 and move.to == before.ep and landed == empty_cell and (move.to % 8) != (move.from % 8) {
                 100
             } else {
@@ -1221,7 +1221,7 @@ move_award = |before, after, move|
             }
         promo_points = if move.promo != 0 { (piece_value(move.promo) - 100) / 10 } else { 0 }
         check_points = if in_check(after.board, enemy_of(before.turn)) { 25 } else { 0 }
-        captured / 10 + promo_points + check_points
+        capture_value / 10 + promo_points + check_points
     }
 
 ## A game ends: pay the win bonus and move the ladder. Beating the
@@ -1419,11 +1419,11 @@ ai_choose = |pos, rng, side, level| {
     if List.is_empty(moves) {
         { move: fallback, rng: rng_drawn }
     } else if (level == 1 and rng_drawn % 4 == 0) or (level == 2 and rng_drawn % 10 == 0) {
-        picked = match List.get(moves, (rng_drawn / 4) % List.len(moves)) {
+        chosen_move = match List.get(moves, (rng_drawn / 4) % List.len(moves)) {
             Ok(move) => move
             Err(_) => first_move
         }
-        { move: picked, rng: rng_drawn }
+        { move: chosen_move, rng: rng_drawn }
     } else {
         scored = List.fold(
             moves,

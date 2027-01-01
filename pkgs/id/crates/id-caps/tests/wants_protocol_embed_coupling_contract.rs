@@ -301,3 +301,77 @@ proptest! {
         prop_assert_eq!(decoded, eval);
     }
 }
+
+// ---- fix-forward r11 content-compare union (published/wants-protocol-drift-20261224-232112-embed-coupling-contract-v2) ----
+// Assertions unique to this generation, composed onto the generation
+// already on main; main's items above are untouched. Provenance:
+// run-2026-12-22-aggregate/compare_cc_r11.json + analyze_cc_r11.json.
+
+#[test]
+fn embed_coupling_wire_tags_and_direction_helpers_are_pinned_cc11() -> Result<(), String> {
+    let directions = [
+        (CouplingDirection::HostToChild, "host_to_child", true),
+        (CouplingDirection::ChildToHost, "child_to_host", false),
+        (CouplingDirection::Both, "both", true),
+    ];
+    for (dir, wire, carries) in directions {
+        assert_eq!(dir.carries_host_data(), carries);
+        let encoded =
+            serde_json::to_string(&dir).map_err(|err| format!("serialize direction: {err}"))?;
+        assert_eq!(encoded, format!("\"{wire}\""));
+        let decoded: CouplingDirection = serde_json::from_str(&encoded)
+            .map_err(|err| format!("deserialize direction: {err}"))?;
+        assert_eq!(decoded, dir);
+    }
+    assert!(CouplingDirection::HostToChild < CouplingDirection::ChildToHost);
+    assert!(CouplingDirection::ChildToHost < CouplingDirection::Both);
+
+    for (kind, wire) in [
+        (EmbedKind::ViewportOnly, "viewport_only"),
+        (EmbedKind::DataCoupled, "data_coupled"),
+    ] {
+        let encoded =
+            serde_json::to_string(&kind).map_err(|err| format!("serialize kind: {err}"))?;
+        assert_eq!(encoded, format!("\"{wire}\""));
+        let decoded: EmbedKind =
+            serde_json::from_str(&encoded).map_err(|err| format!("deserialize kind: {err}"))?;
+        assert_eq!(decoded, kind);
+    }
+
+    let sep = EmbedDisclosure::Separate {
+        host: profile(&["layout.self"]),
+        child: profile(&["Ui"]),
+    };
+    let sep_val = serde_json::to_value(&sep).map_err(|err| format!("to_value sep: {err}"))?;
+    assert_eq!(
+        sep_val.get("shape").and_then(|v| v.as_str()),
+        Some("separate")
+    );
+
+    let uni = EmbedDisclosure::Union {
+        merged: profile(&["layout.self", "Ui"]),
+    };
+    let uni_val = serde_json::to_value(&uni).map_err(|err| format!("to_value union: {err}"))?;
+    assert_eq!(uni_val.get("shape").and_then(|v| v.as_str()), Some("union"));
+
+    let unann = EmbedRefusal::UnannotatedProviders {
+        names: BTreeSet::from(["odd.cap".to_owned()]),
+    };
+    let unann_val =
+        serde_json::to_value(&unann).map_err(|err| format!("to_value refusal: {err}"))?;
+    assert_eq!(
+        unann_val.get("reason").and_then(|v| v.as_str()),
+        Some("unannotated_providers")
+    );
+
+    let uncert = EmbedRefusal::UncertifiedScan {
+        side: "child".to_owned(),
+    };
+    let uncert_val =
+        serde_json::to_value(&uncert).map_err(|err| format!("to_value refusal: {err}"))?;
+    assert_eq!(
+        uncert_val.get("reason").and_then(|v| v.as_str()),
+        Some("uncertified_scan")
+    );
+    Ok(())
+}

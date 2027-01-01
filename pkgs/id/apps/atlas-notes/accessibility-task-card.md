@@ -56,3 +56,17 @@ synthetic-safe trace or recording and the Fleet run for the software baseline
 if available. Keep general renderer fixes in
 [#22028](https://github.com/developing-today/code/issues/22028) and general
 conformance in [#21467](https://github.com/developing-today/code/issues/21467).
+
+## Manifest, Host ABI & Capability Contract
+
+Verified against [`app.toml`](app.toml):
+
+- **Identity & runtime:** `id = "atlas-notes"` (`Atlas Notes`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`), `[program]` `kind = "local-service"` (`source = "serve.py"`), `[interfaces.web]` `mode = "direct"` (`route = "/atlas-notes"`, `assets = ["web/index.html", "web/ui.js"]`), and `34` CLI commands under `[interfaces.cli]`.
+- **Host ABI & `wants` boundary:** `[platforms]` explicitly sets `supported = []` so the world-pane mux does not treat this local Python service as a legacy `roc-world` Wasm guest. Unlike Roc Wasm/stdio guests targeting [Plaza ABI v1](../../examples/roc-world/ABI.md) (`16` `plaza_*` exports + linear `memory`), [`roc-web-wasm` ABI v1](../../examples/roc-web-wasm/ABI.md) (`14` `web_*` exports + linear `memory`), or [`roc-stdio`](../../examples/roc-stdio/README.md), `atlas-notes` exports no Wasm ABI symbols and performs no guest `wants` negotiation ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via:
+
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts)
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`id roc game`, daily at `07:17 UTC` via `17 7 * * *`, plus `workflow_dispatch`)

@@ -725,6 +725,14 @@ impl TursoBackend {
         r.map(|_| ())
     }
 
+    /// Whether this backend is executing inside an open Hrana
+    /// transaction stream (`begin_stream`). Multi-statement helpers
+    /// check this to avoid emitting illegal nested `BEGIN IMMEDIATE`
+    /// / `COMMIT` pairs inside a caller's active transaction.
+    pub(crate) fn in_stream(&self) -> bool {
+        self.stream.is_some()
+    }
+
     /// #8276: install the GitHub dep probe used by the dep
     /// rechecker for pr/issue/ci deps.
     pub fn set_gh_probe(&mut self, probe: std::sync::Arc<dyn DepProbe>) {
@@ -1143,7 +1151,8 @@ pub(crate) const SCHEMA: [&str; 50] = [
         resolution_reason TEXT, resolution_ref TEXT, resolved_by TEXT, resolved_at TEXT)",
     // NOT unique: the PG data itself carries duplicate (queue, dedupe_key)
     // pairs from before dedupe was enforced, and the backup load must
-    // accept them as-is; enqueue dedupe is a read-then-insert check.
+    // accept them as-is. Enqueue admission serializes its read and insert
+    // with BEGIN IMMEDIATE (#35326), preserving those historical rows.
     "CREATE INDEX IF NOT EXISTS tasks_queue_dedupe \
         ON tasks(queue, dedupe_key) WHERE dedupe_key IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS tasks_claim_scan \
@@ -1813,22 +1822,28 @@ pub(crate) fn event(
         )?;
         return Ok(());
     };
-    t.exec_batch(&[
-        ("BEGIN IMMEDIATE", vec![]),
-        (
-            "INSERT INTO events (worker_id, task_id, kind, detail, created_at) \
-             VALUES (?, ?, ?, ?, ?)",
-            vec![
-                arg_str(worker),
-                task_id.map(Arg::Int).unwrap_or(Arg::Null),
-                Arg::Text(kind.to_string()),
-                Arg::Text(detail.to_string()),
-                Arg::Text(now_iso()),
-            ],
-        ),
-        (HISTORY_INSERT_SQL, vec![arg_str(from), arg_str(to)]),
-        ("COMMIT", vec![]),
-    ])?;
+    let insert_event = (
+        "INSERT INTO events (worker_id, task_id, kind, detail, created_at) \
+         VALUES (?, ?, ?, ?, ?)",
+        vec![
+            arg_str(worker),
+            task_id.map(Arg::Int).unwrap_or(Arg::Null),
+            Arg::Text(kind.to_string()),
+            Arg::Text(detail.to_string()),
+            Arg::Text(now_iso()),
+        ],
+    );
+    let insert_history = (HISTORY_INSERT_SQL, vec![arg_str(from), arg_str(to)]);
+    if t.in_stream() {
+        t.exec_batch(&[insert_event, insert_history])?;
+    } else {
+        t.exec_batch(&[
+            ("BEGIN IMMEDIATE", vec![]),
+            insert_event,
+            insert_history,
+            ("COMMIT", vec![]),
+        ])?;
+    }
     // #14170 Q5: every transition refreshes the task's label cache
     // from the mirror, after the transition has committed. Fail-open:
     // the mirror never gates work (#8575), so a missing mirror table

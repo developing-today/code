@@ -88,10 +88,14 @@ archive for later reads. `read` accepts only paths issued by that pack.
 
 Both readers reject path traversal, duplicate normalized names, special files,
 encrypted members, ZIPs over 256 MiB, and more than 20,000 members. The CLI
-bounds uncompressed members to 128 MiB each and 1 GiB total. The browser
-supports standard single-volume ZIPs with UTF-8 or ASCII names and stored or
-deflated images, up to 32 MiB per image and 512 MiB total raster and tile
-metadata. Large collections can be imported one pack at a time.
+([`packs.py`](packs.py)) bounds uncompressed members to 128 MiB each, 1 GiB
+total, 100,000 frames (`MAX_FRAMES`), and 4 MiB for remote catalog/page fetches
+or XML/TSX descriptors. The browser reader ([`import-zip.mjs`](import-zip.mjs))
+supports standard single-volume ZIPs with UTF-8 or ASCII names (up to 1,024
+bytes per entry name) and stored or deflated images, up to 32 MiB per image,
+64 megapixels per image (`width * height <= 64 * 1024 * 1024`), and 512 MiB
+total raster and tile metadata. Large collections can be imported one pack at a
+time.
 
 ## Offline verification
 
@@ -101,3 +105,16 @@ Run on a Fleet runner with Python 3.10+ and Node 24+.
 python3 -m unittest discover -s .
 node --test test-import-zip.mjs
 ```
+
+## Host ABI & Platform Contract
+
+- **Offline tooling boundary:** [`packs.py`](packs.py) (Python 3.10+ stdlib CLI), [`import-zip.mjs`](import-zip.mjs) (browser ESM reader), and [`catalog.json`](catalog.json) (221 entries: 205 current, 16 `legacy: true`) are standalone asset-import utilities outside the Wasm and native stdio guest runtimes.
+- **Pure Roc package separation:** The parent [`id-sprites`](../../package.roc) package (`package [Sprites, Gallery] {}`) has zero external dependencies, zero host imports, and zero runtime capabilities.
+- **Distinct from host-bound app contracts:** Neither these tools nor `id-sprites` export [Plaza ABI v1](../../../../examples/roc-world/ABI.md) (`16` `plaza_*` exports + linear `memory`), [`roc-web-wasm` ABI v1](../../../../examples/roc-web-wasm/ABI.md) (`14` `web_*` exports + linear `memory`), or native `x64musl` 3-callback [`roc-stdio`](../../../../examples/roc-stdio/README.md) callbacks, and they declare no guest `wants` capabilities ([`WANTS_PROTOCOL.md`](../../../../crates/id-caps/WANTS_PROTOCOL.md)).
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` (including `id-sprites` tooling) is tracked in the [Fleet Schedule Registry](../../../../../../doc/fleet-schedule-registry.md) and runs via:
+
+- [`.github/workflows/id-check.yml`](../../../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts)
+- [`.github/workflows/id-roc-game.yml`](../../../../../../.github/workflows/id-roc-game.yml) (`id roc game`, daily at `07:17 UTC` via `17 7 * * *`, plus `workflow_dispatch`)

@@ -22,15 +22,16 @@ The ID programme has been designing in public across dated design records, book 
 
 ## December pickup and canonical inventory
 
-The [current issue map](current-issue-map.md) carries the operational pickup order and gates. Foundational research rank below measures dependency leverage. The inventory now covers **660 ideas and 531 directed edges**.
+The [current issue map](current-issue-map.md) carries the operational pickup order and gates. Foundational research rank below measures dependency leverage. The inventory now covers **680 ideas and 565 directed edges** (re-verified at `f77e491672`).
 
-| Snapshot                                    | Tier 1 | Tier 2 | Tier 3 | Tier 4 | Recorded | Open-issue | Partially landed | Inferred | Set aside | Landed |
-| ------------------------------------------- | -----: | -----: | -----: | -----: | -------: | ---------: | ---------------: | -------: | --------: | -----: |
-| December 10 pickup census                   |     39 |    128 |    484 |      9 |      446 |        179 |               17 |        9 |         9 |      0 |
-| App acceptance update                       |     39 |    128 |    484 |      9 |      446 |        178 |               18 |        9 |         9 |      0 |
-| December 11 MCP presence removal (#22376)   |     39 |    128 |    484 |      9 |      435 |        183 |               18 |        9 |         9 |      6 |
-| December 11 app and platform reconciliation |     39 |    128 |    499 |      9 |      160 |        460 |               28 |        9 |         9 |      9 |
-| Phase 4 Pass 4 merge-up (2026-12-18)        |     39 |    131 |    501 |      9 |      157 |        415 |               58 |        8 |        10 |     32 |
+| Snapshot                                     | Tier 1 | Tier 2 | Tier 3 | Tier 4 | Recorded | Open-issue | Partially landed | Inferred | Set aside | Landed |
+| -------------------------------------------- | -----: | -----: | -----: | -----: | -------: | ---------: | ---------------: | -------: | --------: | -----: |
+| December 10 pickup census                    |     39 |    128 |    484 |      9 |      446 |        179 |               17 |        9 |         9 |      0 |
+| App acceptance update                        |     39 |    128 |    484 |      9 |      446 |        178 |               18 |        9 |         9 |      0 |
+| December 11 MCP presence removal (#22376)    |     39 |    128 |    484 |      9 |      435 |        183 |               18 |        9 |         9 |      6 |
+| December 11 app and platform reconciliation  |     39 |    128 |    499 |      9 |      160 |        460 |               28 |        9 |         9 |      9 |
+| Phase 4 Pass 4 merge-up (2026-12-18)         |     39 |    131 |    501 |      9 |      157 |        415 |               58 |        8 |        10 |     32 |
+| Inventory recount (2026-12-31, `f77e491672`) |     39 |    131 |    501 |      9 |      122 |        342 |              101 |        8 |        11 |     96 |
 
 IDEA-0318 is landed by [PR #22454](https://github.com/developing-today/code/pull/22454):
 `presence.set` is removed from the pinned v1 surface instead of adding a protocol
@@ -77,7 +78,7 @@ The [BagIt wrapper](https://github.com/developing-today/code/pull/22578) and [Me
 
 ## The dependency graph
 
-All **680** canonical entries participate in one machine-checked directed acyclic graph (**565** symmetric directed edges encoded as canonical `IDEA-####` tokens in `depends_on` and `unblocks`, `0` cycles, `0` self-loops, `0` dangling IDs, `100%` bidirectional `depends_on <-> unblocks` symmetry, `9` fully `landed` rows in this update, `0` `landed -> actionable` violations, and `0` new Tier 1 prerequisites pointing to Tier > 1; the `4` upstream-owned Tier 1 -> Tier > 1 edges (`IDEA-0510`->`IDEA-0509`, `IDEA-0513`->`IDEA-0506`, `IDEA-0533`->`IDEA-0471`, `IDEA-0533`->`IDEA-0473`) are kept verbatim). Upstream's own edges are kept as written; where upstream recorded only one direction of an edge, the missing reciprocal token was added.
+All **680** canonical entries participate in one machine-checked directed acyclic graph (**565** symmetric directed edges encoded as canonical `IDEA-####` tokens in `depends_on` and `unblocks`, `0` cycles, `0` self-loops, `0` dangling IDs, `100%` bidirectional `depends_on <-> unblocks` symmetry, `96` fully `landed` rows as of `f77e491672`, `0` `landed -> actionable` violations, and `0` new Tier 1 prerequisites pointing to Tier > 1; the `4` upstream-owned Tier 1 -> Tier > 1 edges (`IDEA-0510`->`IDEA-0509`, `IDEA-0513`->`IDEA-0506`, `IDEA-0533`->`IDEA-0471`, `IDEA-0533`->`IDEA-0473`) are kept verbatim). Upstream's own edges are kept as written; where upstream recorded only one direction of an edge, the missing reciprocal token was added.
 
 Read at cluster level (a conceptual reading of the themes; not every arrow below is an encoded `IDEA-####` edge, because upstream rows keep upstream's free-text prerequisites), the Phase 2 dependency direction unifies Phase 0's substrate with the Phase 1 contract layers:
 
@@ -254,3 +255,13 @@ The nine recorded set-asides remain unchanged so rejected, superseded, or duplic
 - 2026-12-06 — Phase 4 foundational contract sync & Pass 1 reflection memo: promoted 11 foundational contract rows (`IDEA-0446`, `0447`, `0449`, `0450`, `0451`, `0452`, `0529`, `0533`, `0534`, `0539`, `0615`) to `partially-landed` with landed `id-caps`/`id-core`/`id-store` module paths, appended 6 standing 3m/1y/2y/5y reflection follow-ups (`IDEA-0651..IDEA-0656`), and recomputed the unified DAG and Priority-Queue Kahn tables (`652` entries, `516` symmetric edges, next free `IDEA-0657`; reflection records in [Routine-user reflection memo: 3 months, 1 year, 2 years, and 5 years](research-reflection-memo.md) and `doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md`). Refs #18437.
 - 2026-12-03 — Phase 2 aggregation (this branch), rebased onto upstream's inventory (`IDEA-0001..IDEA-0541`, numbering authoritative): this branch's 109 surviving ideas renumbered `IDEA-0542..IDEA-0650`, 9 merged into upstream rows, graph/priority order/candidate manifest recomputed (646 entries, 498 edges, 85 candidates, 75 cross-links; old-to-new table in the aggregation record §8). Upstream rows kept verbatim apart from additive symmetric `depends_on`/`unblocks` tokens; live-GitHub status observations recorded as proposals only. Refs #18437.
 - 2026-12-02 — created: Phase 0 inventory (457 entries) from the six-shard corpus mine, with the dependency graph, the priority order and its rule, and the 16-entry gap pass. Refs #18437.
+
+## Living Roc Host ABI Cross-Reference
+
+Inventory entries covering Roc world sandboxes, browser Wasm hosts, and stdio examples under `pkgs/id/` remain anchored to the living Roc host ABI contracts audited at `a767c472d8b2`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`, `12` required + `2` optional diagnostic exports `web_error_ptr`/`web_error_len`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (native `x64musl` 3-callback stdio platform: `roc_init`, `roc_update`, `roc_view`).
+- **Capability protocol:** [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md), [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily + `workflow_dispatch`, `5`-`60` min per-job timeouts), and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily + `workflow_dispatch`).

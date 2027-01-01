@@ -74,10 +74,26 @@ Travel fuel costs (`Sector.distance`): `0` to the same port, `3` between
 
 ## Testing
 
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
+
 ```sh
-cd pkgs/id/packages/id-star-sector
-roc test tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-star-sector/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-star-sector/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-star-sector/tests/package.roc
 ```
 
-The [consumer suite](tests/package.roc) exposes 3 test modules (`Consumer`,
-`OpportunityConsumer`, and `LedgerConsumer`).
+- [package.roc](package.roc) exports `[Sector]` with zero package dependencies (`0` inline `expect` assertions in [`Sector.roc`](Sector.roc)).
+- [tests/package.roc](tests/package.roc) imports this package via the `sector` alias (`package [Consumer, OpportunityConsumer, LedgerConsumer] { sector: "../package.roc" }`).
+- Consumer test modules (49 `expect` assertions total):
+  - [tests/Consumer.roc](tests/Consumer.roc) — 40 `expect` assertions.
+  - [tests/OpportunityConsumer.roc](tests/OpportunityConsumer.roc) — 5 `expect` assertions.
+  - [tests/LedgerConsumer.roc](tests/LedgerConsumer.roc) — 4 `expect` assertions.
+- Companion consumer example: [star-sector-stdio](../../examples/star-sector-stdio/README.md).
+
+## Scheduled CI & Fleet Registry
+
+Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
+
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC, plus `workflow_dispatch`.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC, plus `workflow_dispatch`.
+- [doc/living/patch-series-exchange.md](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

@@ -111,7 +111,7 @@ export const LOWRES_NX_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "LowRes NX structured BASIC program (.nx)",
     scope:
-      "Clean-room sandboxed structured-BASIC subset interpreter (160x128 16-color, fixed_bytecode_vm = false, frame-yielding WAIT VBL, muted-metadata audio, zero upstream C/ObjC code). Not an ID/Roc app platform.",
+      "Clean-room sandboxed structured-BASIC subset interpreter (160x128 16-color, fixed_bytecode_vm = false, frame-yielding WAIT VBL, event-driven WebAudio tone synthesis, zero upstream C/ObjC code). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/lowres-nx.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/lowres-nx.mjs",
@@ -130,14 +130,16 @@ export const LOWRES_NX_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "4bpp-16color",
     input: ["gamepad-2", "keyboard", "pointer"],
     stepMode: "frame",
-    audio: "muted-metadata",
+    audio: "tone",
     save: true,
     resetSameRom: true,
   },
   license: {
     spdx: "MIT",
-    upstreamUrl: "https://github.com/timoinutilis/lowres-nx",
+    upstreamUrl: "https://github.com/timoinutilis/lowres-nx/tree/63d5988f74e1eea2ecd6ea0445a8ce260b0a9822",
     revision: "63d5988f74e1eea2ecd6ea0445a8ce260b0a9822",
+    vendorUrl: "https://github.com/developing-today-vendored/lowres-nx/tree/63d5988f74e1eea2ecd6ea0445a8ce260b0a9822",
+    licenseUrl: "https://github.com/timoinutilis/lowres-nx/blob/63d5988f74e1eea2ecd6ea0445a8ce260b0a9822/LICENSE",
     noticesPath: "pkgs/id-explorer/platforms/notices/lowres-nx.json",
   },
   cabinetRoute: "/try/system/lowres-nx/",
@@ -177,7 +179,12 @@ function tokenizeLine(rawLine, lineNo) {
       let closed = false;
       while (i < n) {
         if (rawLine[i] === '"') {
-          if (rawLine[i + 1] === '"') { val += '"'; i += 2; continue; }
+          if (rawLine[i + 1] === '"') {
+            val += '"';
+            if (val.length > MAX_STRING_LEN) throw makeError("memory_limit", "escaped string literal too long");
+            i += 2;
+            continue;
+          }
           i++;
           closed = true;
           break;
@@ -255,6 +262,7 @@ function tokenizeLine(rawLine, lineNo) {
     }
     throw makeError("syntax_error", `unexpected character '${ch}' at line ${lineNo}`);
   }
+  if (tokens.length > MAX_TOKENS_PER_LINE) throw makeError("syntax_error", "too many tokens");
   return tokens;
 }
 
@@ -654,6 +662,151 @@ function parseSingleStmt(tokens, lineNo) {
   return { op: "ASSIGN", name: targetTok.value, indices, value: r.expr, line: lineNo };
 }
 
+// Compile a bounded, non-recursive subset of BASIC subprograms to the same
+// instructions as handwritten code. Never run guest statements in JavaScript.
+// A scalar lvalue aliases its caller. A literal gets a private writable slot.
+// The original cartridge, not this expansion, remains the replay identity.
+function lowerSubprograms(lines) {
+  const subs = new Map(), main = [], occupied = new Set(), arrays = new Set();
+  const fail = (n, message) => { throw makeError("syntax_error", message + " at line " + n); };
+  const scalar = t => t?.type === "ID" && !["CALL", "SUB", "END", "FOR", "TO", "STEP", "NEXT", "LET",
+    "PRINT", "WAIT", "MOD", "AND", "OR", "NOT", "VBL"].includes(t.value);
+  const punct = (t, value) => t?.type === "PUNCT" && t.value === value;
+  function render(t) {
+    if (t.type === "STR") return '"' + t.value.replaceAll('"', '""') + '"';
+    if (t.type === "NUM" && !Number.isSafeInteger(t.value)) fail(t.line, "expected integer");
+    return String(t.value);
+  }
+  function signature(tokens, n, declaration) {
+    const name = tokens[1];
+    if (!scalar(name) || name.value.endsWith("$")) fail(n, "invalid subprogram name");
+    const args = [];
+    if (tokens.length !== 2) {
+      if (!punct(tokens[2], "(") || !punct(tokens.at(-1), ")")) fail(n, "expected argument list");
+      const end = tokens.length - 1;
+      for (let i = 3; i < end;) {
+        const t = tokens[i++];
+        if (scalar(t)) {
+          let ref = t.value;
+          if (!declaration && punct(tokens[i], "(")) {
+            if (!arrays.has(t.value)) fail(n, "expected a previously declared one-dimensional array");
+            const index = tokens[i + 1];
+            if (index?.type !== "NUM" || !punct(tokens[i + 2], ")") || i + 2 >= end) {
+              fail(n, "expected a constant array subscript");
+            }
+            ref += "(" + render(index) + ")";
+            i += 3;
+          }
+          args.push({ ref, string: t.value.endsWith("$") });
+        } else if (!declaration && (t.type === "NUM" || t.type === "STR")) {
+          args.push({ value: render(t), string: t.type === "STR" });
+        } else fail(n, "expected a scalar argument");
+        if (i < end && (!punct(tokens[i++], ",") || i === end)) fail(n, "invalid argument separator");
+      }
+    }
+    return { name: name.value, args, line: n };
+  }
+
+  let current = null;
+  const loops = [];
+  for (const [i, raw] of lines.entries()) {
+    const n = i + 1, tokens = tokenizeLine(raw, n);
+    if (!tokens.length) continue;
+    for (const t of tokens) {
+      if (t.type !== "ID") continue;
+      if (FORBIDDEN_COMMANDS.has(t.value)) throw makeError("forbidden_command", "forbidden command at line " + n);
+      occupied.add(t.value);
+    }
+    const kw = tokens[0].type === "ID" ? tokens[0].value : null;
+    if (kw === "SUB") {
+      if (current) fail(n, "nested SUB");
+      const def = signature(tokens, n, true);
+      if (subs.has(def.name)) fail(n, "duplicate SUB");
+      const locals = new Set(def.args.map(a => a.ref));
+      if (locals.size !== def.args.length) fail(n, "duplicate parameter");
+      current = { ...def, locals, body: [] };
+      subs.set(def.name, current);
+    } else if (kw === "END" && tokens[1]?.type === "ID" && tokens[1].value === "SUB") {
+      if (!current || tokens.length !== 2 || loops.length) fail(n, "unexpected END SUB");
+      current = null;
+    } else if (current) {
+      // Restrict control flow to paired FORs. A jump must never leave a
+      // local scope or enter an expansion from a different call site.
+      if (kw === "CALL") fail(n, "nested CALL is unsupported");
+      const stmt = parseSingleStmt(tokens, n);
+      if (stmt.op === "FOR") {
+        if (!scalar(tokens[1])) fail(n, "invalid loop variable");
+        if (loops.length >= MAX_LOOP_DEPTH) throw makeError("stack_overflow", "SUB loop depth exceeded");
+        loops.push(stmt.varName);
+      } else if (stmt.op === "NEXT") {
+        if (!loops.length || (stmt.varName && stmt.varName !== loops.at(-1))) fail(n, "unmatched NEXT");
+        loops.pop();
+      } else if (!["ASSIGN", "PRINT"].includes(stmt.op) || stmt.indices) {
+        fail(n, "unsupported SUB statement");
+      }
+      for (let j = 0; j < tokens.length; j++) {
+        const t = tokens[j];
+        if (t.type !== "ID") continue;
+        if (j === 0 && ["LET", "PRINT", "FOR", "NEXT"].includes(kw)) continue;
+        if (kw === "FOR" && ["TO", "STEP"].includes(t.value)) continue;
+        if (!scalar(t) || punct(tokens[j + 1], "(")) fail(n, "expected local scalar");
+        current.locals.add(t.value);
+        if (current.locals.size > MAX_VARS) throw makeError("memory_limit", "too many local variables");
+      }
+      current.body.push(tokens);
+    } else if (kw === "CALL") {
+      main.push(signature(tokens, n, false));
+    } else {
+      if (tokens.some(t => t.type === "ID" && ["CALL", "SUB", "GLOBAL"].includes(t.value))) {
+        fail(n, "expected standalone CALL or SUB");
+      }
+      if (kw === "DIM") {
+        for (const item of parseSingleStmt(tokens, n).decls) {
+          if (item.dims.length === 1) arrays.add(item.name);
+        }
+      }
+      main.push(raw);
+    }
+  }
+  if (current) fail(current.line, "unclosed SUB");
+
+  const output = [];
+  let bytes = 0, next = 0;
+  function emit(line) {
+    bytes += utf8ByteLength(line) + (output.length ? 1 : 0);
+    if (bytes > MAX_ROM_BYTES) throw makeError("oversized_cartridge", "expanded program exceeds ROM limit");
+    if (output.length >= MAX_LINES) throw makeError("too_many_lines", "expanded program exceeds line limit");
+    output.push(line);
+  }
+  for (const item of main) {
+    if (typeof item === "string") { emit(item); continue; }
+    const def = subs.get(item.name);
+    if (!def || item.args.length !== def.args.length) fail(item.line, "missing SUB or wrong argument count");
+    const bindings = new Map();
+    let p = 0;
+    for (const local of def.locals) {
+      const arg = item.args[p++], string = local.endsWith("$");
+      if (arg && arg.string !== string) fail(item.line, "wrong argument type");
+      if (arg?.ref) {
+        // The array's actual dimension can be a runtime expression. Resolve
+        // the element before entering the body even when never read there.
+        // A self-assignment checks both access paths without a scratch slot.
+        if (arg.ref.includes("(")) emit(arg.ref + "=" + arg.ref);
+        bindings.set(local, arg.ref);
+        continue;
+      }
+      let slot;
+      do { slot = "NXLOCAL" + next++ + (string ? "$" : ""); } while (occupied.has(slot));
+      bindings.set(local, slot);
+      emit(slot + "=" + (arg?.value ?? (string ? '""' : "0")));
+    }
+    for (const row of def.body) {
+      emit(row.map(t => t.type === "ID" ? bindings.get(t.value) ?? t.value : render(t)).join(" "));
+    }
+  }
+  return output;
+}
+
 /**
  * Parse and statically validate a LowRes NX (.nx) BASIC program.
  */
@@ -681,15 +834,20 @@ export function parseLowresNx(inputBytes) {
     return { ok: false, code: "invalid_utf8", reason: "LowRes NX program is not valid UTF-8" };
   }
 
-  const rawLines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+  let rawLines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
   if (rawLines.length > MAX_LINES) {
     return { ok: false, code: "too_many_lines", reason: `LowRes NX program exceeds ${MAX_LINES} lines` };
   }
 
   const stmts = [];
   const labels = new Map();
-
+  const lineCount = rawLines.length;
+  let coreBytes;
   try {
+    if (rawLines.some(line => /^[ \t]*(?:SUB|CALL)[ \t]+[A-Za-z_]/i.test(line))) {
+      rawLines = lowerSubprograms(rawLines);
+      coreBytes = new TextEncoder().encode(rawLines.join("\n"));
+    }
     for (let li = 0; li < rawLines.length; li++) {
       const lineNo = li + 1;
       const tokens = tokenizeLine(rawLines[li], lineNo);
@@ -802,6 +960,9 @@ export function parseLowresNx(inputBytes) {
       stmts[top.startIdx].endIdx = i;
       stmts[i].startIdx = top.startIdx;
     } else if (s.op === "FOR") {
+      if (blockStack.filter(block => block.kind === "FOR").length >= MAX_LOOP_DEPTH) {
+        return { ok: false, code: "stack_overflow", reason: "FOR loop depth exceeded" };
+      }
       blockStack.push({ kind: "FOR", startIdx: i });
     } else if (s.op === "NEXT") {
       const top = blockStack[blockStack.length - 1];
@@ -818,12 +979,15 @@ export function parseLowresNx(inputBytes) {
     return { ok: false, code: "syntax_error", reason: `unclosed ${unclosed.kind} block` };
   }
 
-  return { ok: true, stmts, labels, lineCount: rawLines.length, stmtCount: stmts.length };
+  return { ok: true, stmts, labels, lineCount, stmtCount: stmts.length, coreBytes };
 }
 
 // ---------- WASM Core Validation & ABI v1 Binding ----------
 
-export const LOWRES_NX_CORE_WASM_URL = new URL("../fixtures/lowres-nx/core/lowres_nx_core.wasm", import.meta.url);
+export const LOWRES_NX_CORE_WASM_URL =
+  typeof import.meta.url === "string"
+    ? new URL("../fixtures/lowres-nx/core/lowres_nx_core.wasm", import.meta.url)
+    : null;
 export const LOWRES_NX_CORE_MAX_MEMORY_BYTES = 8 * 1024 * 1024; // 8 MiB (128 pages)
 export const LOWRES_NX_MAX_CORE_WASM_BYTES = 4 * 1024 * 1024;
 const WASM_PAGE_BYTES = 65_536;
@@ -1059,6 +1223,12 @@ export function validateLowresNxCoreWasm(
 }
 
 function compileCoreModule(rawCoreBytes) {
+  if (rawCoreBytes instanceof WebAssembly.Module) {
+    if (WebAssembly.Module.imports(rawCoreBytes).length !== 0) {
+      return { ok: false, code: "imports_forbidden", reason: "LowRes NX core WASM must have zero imports" };
+    }
+    return { ok: true, mod: rawCoreBytes, digest: null };
+  }
   const valid = validateLowresNxCoreWasm(rawCoreBytes);
   if (!valid.ok) return valid;
   const bytes = toBytes(rawCoreBytes);
@@ -1614,7 +1784,14 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
   if (!descRes.ok) throw new Error(`invalid LowRes NX descriptor: ${descRes.errors.join("; ")}`);
   const descriptor = descRes.value;
 
-  const rawCoreWasmBytes = extra.coreWasmBytes !== undefined ? extra.coreWasmBytes : baseOpts.coreWasmBytes;
+  const rawCoreWasmBytes =
+    extra.coreWasmModule !== undefined
+      ? extra.coreWasmModule
+      : baseOpts.coreWasmModule !== undefined
+        ? baseOpts.coreWasmModule
+        : extra.coreWasmBytes !== undefined
+          ? extra.coreWasmBytes
+          : baseOpts.coreWasmBytes;
   let defaultCoreBytes = rawCoreWasmBytes !== undefined ? rawCoreWasmBytes : null;
   let cachedMod = null;
   let cachedModDigest = null;
@@ -1632,15 +1809,89 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
   let abiMs = 0;
   let budgetMisses = 0;
   let lastErrorCode = null;
+  let varCacheGen = 0;
+  let cachedVarsGen = -1;
+  let cachedVars = null;
+
+  const FORBIDDEN_VAR_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+  const EMPTY_FROZEN_VARS = Object.freeze({});
+
+  function freezeVariableTree(root) {
+    if (root === null || typeof root !== "object") return root;
+    const stack = [root];
+    const seen = new Set();
+    while (stack.length > 0) {
+      const cur = stack.pop();
+      if (cur === null || typeof cur !== "object" || seen.has(cur)) continue;
+      seen.add(cur);
+      if (Array.isArray(cur)) {
+        for (let i = 0; i < cur.length; i++) {
+          const el = cur[i];
+          if (el !== null && typeof el === "object" && !seen.has(el)) {
+            stack.push(el);
+          }
+        }
+      } else {
+        const keys = Object.keys(cur);
+        for (let i = 0; i < keys.length; i++) {
+          const v = cur[keys[i]];
+          if (v !== null && typeof v === "object" && !seen.has(v)) {
+            stack.push(v);
+          }
+        }
+      }
+      Object.freeze(cur);
+    }
+    return root;
+  }
+
+  function extractLnx1Variables(bytes) {
+    if (bytes.length < 40 || bytes[0] !== 0x4c || bytes[1] !== 0x4e || bytes[2] !== 0x58 || bytes[3] !== 0x31) {
+      return EMPTY_FROZEN_VARS;
+    }
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const varCount = dv.getUint16(28, true);
+    let pos = 40 + FB_PIXELS + 48 + STORAGE_BYTES;
+    if (pos > bytes.length) return EMPTY_FROZEN_VARS;
+    const out = {};
+    for (let i = 0; i < varCount; i++) {
+      if (pos + 2 > bytes.length) break;
+      const nl = dv.getUint16(pos, true); pos += 2;
+      if (pos + nl + 1 > bytes.length) break;
+      const name = TEXT_DECODER.decode(bytes.subarray(pos, pos + nl)); pos += nl;
+      const tag = bytes[pos++];
+      let val;
+      if (tag === 0) {
+        if (pos + 8 > bytes.length) break;
+        const v = dv.getFloat64(pos, true); pos += 8;
+        val = Number.isFinite(v) ? (Object.is(v, -0) ? 0 : v) : null;
+      } else {
+        if (pos + 2 > bytes.length) break;
+        const sl = dv.getUint16(pos, true); pos += 2;
+        if (pos + sl > bytes.length) break;
+        val = TEXT_DECODER.decode(bytes.subarray(pos, pos + sl)); pos += sl;
+      }
+      if (name && !FORBIDDEN_VAR_KEYS.has(name)) {
+        out[name] = val;
+      }
+    }
+    return freezeVariableTree(out);
+  }
 
   function ensureCompiledModule(overrideBytes) {
     const raw = overrideBytes !== undefined && overrideBytes !== null ? overrideBytes : defaultCoreBytes;
     if (!raw) {
-      return { ok: false, code: "missing_core_wasm", reason: "coreWasmBytes is required to run lowres-nx WASM core" };
+      return { ok: false, code: "missing_core_wasm", reason: "coreWasmBytes or coreWasmModule is required to run lowres-nx WASM core" };
+    }
+    if (raw instanceof WebAssembly.Module) {
+      if (WebAssembly.Module.imports(raw).length !== 0) {
+        return { ok: false, code: "imports_forbidden", reason: "LowRes NX core WASM must have zero imports" };
+      }
+      return { ok: true, mod: raw };
     }
     const bytes = toBytes(raw);
     if (!bytes) {
-      return { ok: false, code: "invalid_input", reason: "coreWasmBytes must be Uint8Array or ArrayBuffer" };
+      return { ok: false, code: "invalid_input", reason: "coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module" };
     }
     const digest = sha256Hex(bytes);
     if (cachedMod && cachedModDigest === digest) {
@@ -1736,7 +1987,11 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
         return parsed;
       }
 
-      const modRes = ensureCompiledModule(meta.coreWasmBytes);
+      const metaCore =
+        meta.coreWasmModule !== undefined && meta.coreWasmModule !== null
+          ? meta.coreWasmModule
+          : meta.coreWasmBytes;
+      const modRes = ensureCompiledModule(metaCore);
       if (!modRes.ok) {
         loadMs = nowMs() - t0;
         lastErrorCode = modRes.code;
@@ -1753,13 +2008,14 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
       const ex = instRes.exports;
       const romPtr = ex.lowres_nx_get_rom_ptr() >>> 0;
       const romCap = ex.lowres_nx_get_rom_cap() >>> 0;
-      if (copy.length > romCap) {
+      const program = parsed.coreBytes ?? copy;
+      if (program.length > romCap) {
         loadMs = nowMs() - t0;
         lastErrorCode = "oversized_cartridge";
         return { ok: false, code: "oversized_cartridge", reason: `ROM exceeds core capacity (${romCap})` };
       }
-      new Uint8Array(instRes.memory.buffer, romPtr, copy.length).set(copy);
-      const rc = ex.lowres_nx_load_rom(copy.length) >>> 0;
+      new Uint8Array(instRes.memory.buffer, romPtr, program.length).set(program);
+      const rc = ex.lowres_nx_load_rom(program.length) >>> 0;
       loadMs = nowMs() - t0;
       if (rc !== 0) {
         const code = CORE_ERROR_CODES[rc] || "syntax_error";
@@ -1767,8 +2023,8 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
         return { ok: false, code, reason: `lowres-nx core rejected program (${code})` };
       }
 
-      if (meta.coreWasmBytes !== undefined && meta.coreWasmBytes !== null) {
-        defaultCoreBytes = meta.coreWasmBytes;
+      if (metaCore !== undefined && metaCore !== null) {
+        defaultCoreBytes = metaCore;
       }
       core = instRes;
       pinnedBytes = copy;
@@ -1784,6 +2040,7 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
       abiMs = 0;
       budgetMisses = 0;
       lastErrorCode = null;
+      varCacheGen += 1;
       return { ok: true, sha256: loadedSha256, cartId: loadedCartId };
     },
     runFrame() {
@@ -1798,9 +2055,13 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
           frameDirty: ex.lowres_nx_get_frame_dirty() !== 0,
         };
       }
+      varCacheGen += 1;
       return runOneFrame();
     },
-    step: runOneFrame,
+    step() {
+      varCacheGen += 1;
+      return runOneFrame();
+    },
     tickTimer() {
       if (!loaded || !core) return { ok: false, frameCount: 0 };
       return { ok: true, paused, frameCount: core.exports.lowres_nx_get_frame_count() >>> 0 };
@@ -1847,6 +2108,7 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
       joyMask = 0;
       paused = false;
       lastErrorCode = null;
+      varCacheGen += 1;
       return { ok: true, sha256: loadedSha256 };
     },
     eject() {
@@ -1863,6 +2125,8 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
       abiMs = 0;
       budgetMisses = 0;
       lastErrorCode = null;
+      varCacheGen += 1;
+      cachedVars = null;
     },
     snapshot() {
       if (!loaded || !core) return { ok: false, code: "not_loaded", reason: "no active cartridge to snapshot" };
@@ -1935,6 +2199,7 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
       joyMask = ex.lowres_nx_get_joy_mask() >>> 0;
       paused = p.paused;
       lastErrorCode = null;
+      varCacheGen += 1;
       return { ok: true };
     },
     getDiagnostics() {
@@ -1976,6 +2241,46 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
       return new Uint8Array(core.memory.buffer.slice(ptr, ptr + len));
     },
     getAudioEvents: readAudioEventsFromCore,
+    getVariables() {
+      if (!loaded || !core) return EMPTY_FROZEN_VARS;
+      if (cachedVars && cachedVarsGen === varCacheGen) return cachedVars;
+      try {
+        const ex = core.exports;
+        const n = ex.lowres_nx_save_state() >>> 0;
+        if (n === 0) return EMPTY_FROZEN_VARS;
+        const ptr = ex.lowres_nx_get_state_ptr() >>> 0;
+        const raw = new Uint8Array(core.memory.buffer, ptr, n);
+        cachedVars = extractLnx1Variables(raw);
+        cachedVarsGen = varCacheGen;
+        return cachedVars;
+      } catch {
+        return EMPTY_FROZEN_VARS;
+      }
+    },
+    readVariable(name) {
+      if (!loaded || !core || typeof name !== "string" || name.length === 0 || FORBIDDEN_VAR_KEYS.has(name)) {
+        return undefined;
+      }
+      if (!cachedVars || cachedVarsGen !== varCacheGen) {
+        try {
+          const ex = core.exports;
+          const n = ex.lowres_nx_save_state() >>> 0;
+          if (n === 0) return undefined;
+          const ptr = ex.lowres_nx_get_state_ptr() >>> 0;
+          const raw = new Uint8Array(core.memory.buffer, ptr, n);
+          cachedVars = extractLnx1Variables(raw);
+          cachedVarsGen = varCacheGen;
+        } catch {
+          return undefined;
+        }
+      }
+      if (Object.prototype.hasOwnProperty.call(cachedVars, name)) return cachedVars[name];
+      const upper = name.toUpperCase();
+      if (!FORBIDDEN_VAR_KEYS.has(upper) && Object.prototype.hasOwnProperty.call(cachedVars, upper)) {
+        return cachedVars[upper];
+      }
+      return undefined;
+    },
     getDebugState() {
       if (!loaded || !core) {
         return {
@@ -2033,6 +2338,30 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
         out[i] = ex.lowres_nx_read_byte(start + i) & 0xff;
       }
       return out;
+    },
+    writeMemory(offset, byte) {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return false;
+      }
+      const totalSize = FB_PIXELS + 48 + STORAGE_BYTES;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset < 0 || offset >= totalSize) return false;
+      try {
+        const ex = core.exports;
+        let ptr;
+        if (offset < FB_PIXELS) {
+          ptr = (ex.lowres_nx_get_fb_idx_ptr() >>> 0) + offset;
+        } else if (offset < FB_PIXELS + 48) {
+          ptr = (ex.lowres_nx_get_palette_ptr() >>> 0) + (offset - FB_PIXELS);
+        } else {
+          ptr = (ex.lowres_nx_get_storage_ptr() >>> 0) + (offset - FB_PIXELS - 48);
+        }
+        if (ptr >= core.memory.buffer.byteLength) return false;
+        new Uint8Array(core.memory.buffer)[ptr] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
     },
     getVramSnapshot() {
       return {

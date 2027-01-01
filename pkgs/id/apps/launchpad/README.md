@@ -167,3 +167,10 @@ JS
   [`../../examples/roc-html/platform.roc`](../../examples/roc-html/platform.roc)
   (`App.program`, `core/App.roc:9-19`) for the `roc-html` semantic document adapter.
 - **Capabilities (`wants`)**: `core/App.roc:171-172` unconditionally returns `wants = |_m| "{}"` (zero host subscriptions or outbound requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)), matching `purity = "pure"` and `permissions = []` in `app.toml:22-23` (39 inline `expect` checks).
+
+## `app.toml` Manifest Drift Audit
+
+- **Audit timestamp:** `2026-12-31T08:08:00Z` / `2026-12-31T02:08:00-06:00` (base commit `8e0c3a05e225ea5a866f67e709eb91af882052bb`; model: `Gemini` generic runtime name)
+- **Manifest fields verified (`tomllib.load`):** `id = "launchpad"`, `name = "ID Launchpad"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"`, `route = "/try/store"`, 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/launchpad-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Source parity (`core/App.roc`, 1,561 lines; 39 inline `expect` checks at `L1118-1538`):** `app_id = "launchpad"` and `title = "ID Launchpad"` (`L70-71`), `program` (`L9-19`), `stdio_program` (`L21-30`), `wants = |_m| "{}"` (`L171-172`), `records` (`L174-175`), and `program/main.roc`, `web/main.roc`, `stdio/main.roc`, and `html/main.roc` match declared entrypoints.
+- **Discrepancies:** None (0 code-level drift).

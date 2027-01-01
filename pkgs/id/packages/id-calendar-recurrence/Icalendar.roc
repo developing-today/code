@@ -247,8 +247,8 @@ fold_from = |bytes, index, end, column, result| {
     }
 }
 
-stamp : Icalendar.Stamp
-stamp = { date: { year: 2026, month: 1, day: 1 }, hour: 9, minute: 8, second: 7 }
+sample_stamp : Icalendar.Stamp
+sample_stamp = { date: { year: 2026, month: 1, day: 1 }, hour: 9, minute: 8, second: 7 }
 
 sample : Icalendar.Event
 sample = {
@@ -256,14 +256,14 @@ sample = {
     end: Icalendar.End.NoEnd,
 }
 
-expect match Icalendar.export(stamp, [sample]) {
+expect match Icalendar.export(sample_stamp, [sample]) {
     Err(_) => Bool.False
     Ok(text) =>
         text ==
             "BEGIN:VCALENDAR\r\nPRODID:-//developing.today//ID Calendar//EN\r\nVERSION:2.0\r\nCALSCALE:GREGORIAN\r\nBEGIN:VEVENT\r\nUID:event-1@example.test\r\nDTSTAMP:20260101T090807Z\r\nDTSTART;VALUE=DATE:20260102\r\nSUMMARY:Unescaped\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
 }
 
-expect match Icalendar.export(stamp, [{
+expect match Icalendar.export(sample_stamp, [{
     ..sample, title: "Café, milk; tea\\bag\r\nsecond\rthird\nfourth",
     end: Icalendar.End.Exclusive({ year: 2026, month: 1, day: 3 }),
 }]) {
@@ -273,7 +273,7 @@ expect match Icalendar.export(stamp, [{
         Str.contains(text, "SUMMARY:Café\\, milk\\; tea\\\\bag\\nsecond\\nthird\\nfourth\r\n")
 }
 
-expect match Icalendar.export(stamp, [{
+expect match Icalendar.export(sample_stamp, [{
     ..sample, title: Str.concat(Str.join_with(List.repeat("a", 66), ""), "é🔥tail"),
 }]) {
     Err(_) => Bool.False
@@ -286,7 +286,7 @@ expect match Icalendar.export(stamp, [{
     }
 }
 
-expect match Icalendar.export(stamp, [sample, sample]) {
+expect match Icalendar.export(sample_stamp, [sample, sample]) {
     Err(Icalendar.Failure.BadEvent(problem)) => match problem.reason {
         Icalendar.EventProblem.DuplicateUid => problem.ordinal == 2
         _ => Bool.False
@@ -294,7 +294,7 @@ expect match Icalendar.export(stamp, [sample, sample]) {
     _ => Bool.False
 }
 
-expect match Icalendar.export(stamp, [{ ..sample, uid: "bad\nUID" }]) {
+expect match Icalendar.export(sample_stamp, [{ ..sample, uid: "bad\nUID" }]) {
     Err(Icalendar.Failure.BadEvent(problem)) => match problem.reason {
         Icalendar.EventProblem.BadUid => problem.ordinal == 1
         _ => Bool.False
@@ -302,7 +302,7 @@ expect match Icalendar.export(stamp, [{ ..sample, uid: "bad\nUID" }]) {
     _ => Bool.False
 }
 
-expect match Icalendar.export(stamp, [{ ..sample, end: Icalendar.End.Exclusive(sample.start) }]) {
+expect match Icalendar.export(sample_stamp, [{ ..sample, end: Icalendar.End.Exclusive(sample.start) }]) {
     Err(Icalendar.Failure.BadEvent(problem)) => match problem.reason {
         Icalendar.EventProblem.BadDateOrder => problem.ordinal == 1
         _ => Bool.False
@@ -310,7 +310,7 @@ expect match Icalendar.export(stamp, [{ ..sample, end: Icalendar.End.Exclusive(s
     _ => Bool.False
 }
 
-expect match Icalendar.export(stamp, [{ ..sample, start: { year: 2100, month: 2, day: 29 } }]) {
+expect match Icalendar.export(sample_stamp, [{ ..sample, start: { year: 2100, month: 2, day: 29 } }]) {
     Err(Icalendar.Failure.BadEvent(problem)) => match problem.reason {
         Icalendar.EventProblem.BadDate => problem.ordinal == 1
         _ => Bool.False
@@ -318,7 +318,7 @@ expect match Icalendar.export(stamp, [{ ..sample, start: { year: 2100, month: 2,
     _ => Bool.False
 }
 
-expect match Icalendar.export(stamp, [{ ..sample, title: Str.from_utf8_lossy([88, 27, 89]) }]) {
+expect match Icalendar.export(sample_stamp, [{ ..sample, title: Str.from_utf8_lossy([88, 27, 89]) }]) {
     Err(Icalendar.Failure.BadEvent(problem)) => match problem.reason {
         Icalendar.EventProblem.BadTitleControl => problem.ordinal == 1
         _ => Bool.False
@@ -326,7 +326,7 @@ expect match Icalendar.export(stamp, [{ ..sample, title: Str.from_utf8_lossy([88
     _ => Bool.False
 }
 
-expect match Icalendar.export(stamp, [{ ..sample, title: Str.join_with(List.repeat("a", 513), "") }]) {
+expect match Icalendar.export(sample_stamp, [{ ..sample, title: Str.join_with(List.repeat("a", 513), "") }]) {
     Err(Icalendar.Failure.BadEvent(problem)) => match problem.reason {
         Icalendar.EventProblem.TitleTooLong => problem.ordinal == 1
         _ => Bool.False
@@ -334,15 +334,15 @@ expect match Icalendar.export(stamp, [{ ..sample, title: Str.join_with(List.repe
     _ => Bool.False
 }
 
-expect match Icalendar.export({ ..stamp, hour: 24 }, [sample]) {
+expect match Icalendar.export({ ..sample_stamp, hour: 24 }, [sample]) {
     Err(Icalendar.Failure.BadStamp) => Bool.True
     _ => Bool.False
 }
-expect match Icalendar.export(stamp, []) {
+expect match Icalendar.export(sample_stamp, []) {
     Err(Icalendar.Failure.EmptyCalendar) => Bool.True
     _ => Bool.False
 }
-expect match Icalendar.export(stamp, List.repeat(sample, 129)) {
+expect match Icalendar.export(sample_stamp, List.repeat(sample, 129)) {
     Err(Icalendar.Failure.TooManyEvents) => Bool.True
     _ => Bool.False
 }
@@ -661,7 +661,7 @@ expect {
         ..sample, uid: "next@id", title: "Other",
         end: Icalendar.End.Exclusive({ year: 2026, month: 1, day: 3 }),
     }
-    match Icalendar.export(stamp, [{ ..sample, title: first_title }, next_event]) {
+    match Icalendar.export(sample_stamp, [{ ..sample, title: first_title }, next_event]) {
         Err(_) => Bool.False
         Ok(text) => match Icalendar.parse(text) {
             Err(_) => Bool.False

@@ -38,3 +38,8 @@ RFC 9805 updates RFC 2711 to formally deprecate the IPv6 Router Alert option (ca
 - Confirm no newly authored IPv6 protocol parser/emitter emits the Hop-by-Hop Router Alert option.
 - Restrict legacy Router Alert acceptance strictly to the Appendix A allowlist (primarily MLDv2 and MRD in production deployments).
 - Reject experimental IPv6 Router Alert Option Values now marked `Reserved` by IANA.
+
+## Fleet Schedule & CI Cross-Reference
+
+- Canonical schedule registry: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (re-audited statically at `e9ba3e44b2cf` in `20270101-1904z`: Surface 6 `17/17` rows / `14/14` literal repo paths verified; Surface 4 `L732–L843` matches `98/98` active cron workflows across `193` `.github/workflows/*.yml` files, with `.github/workflows/id-mark-assets.yml` registered at `L843`; `compiled_by_producer: false`).
+- Scheduled repository checks covering living documentation and book builds: [`drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *` UTC, `workflow_dispatch`) and [`code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *` UTC, `workflow_dispatch`).

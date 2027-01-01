@@ -28,17 +28,20 @@ Inputs are ASCII-trimmed before matching:
 
 ## Host ABI & Platform Contracts
 
-Declared in `pkgs/id/apps/galley-rush/app.toml` and verified against `game/Game.roc` and the host adapters (see `../../docs/ABI.md` and `../../docs/WANTS_PROTOCOL.md`):
+Declared in [`app.toml`](app.toml) (`app.toml:22-23`) and verified against `game/Game.roc` and the host adapters (see [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)):
 
 - **Manifest & Routing**: `id = "galley-rush"`, `name = "Galley Rush"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/galley-rush"`), `wasm_bundle = "web/galley-rush-web.wasm"`.
 - **Supported Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "text"`, `line_mode = true`). Hotseat only in this slice; it does not claim paired network seats.
 - **Purity & Permissions**: `purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `game/Game.roc:399` (33 inline `expect` tests).
-- **Adapter Bindings**: `program/main.roc` and `web/main.roc` export `program = Game.program`; `stdio/main.roc` wraps `Game.program` in a custom line-oriented `program = { init, update, view }`.
+- **Adapter Bindings**: `program/main.roc` (against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)) and `web/main.roc` (against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)) export `program = Game.program`; `stdio/main.roc` wraps `Game.program` in a custom line-oriented `program = { init, update, view }` against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig).
 
 Build and test commands (from repository root):
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/galley-rush/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/galley-rush/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/galley-rush/game/main.roc
+python3 pkgs/id/scripts/roc_app_census.py
 nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/galley-rush/program && ./build.sh'
 nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/galley-rush/web && ./build.sh'
 nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/galley-rush/stdio && ./build.sh'
@@ -55,3 +58,17 @@ invalid text input explains the choices. Snapshot v3 carries solo;
 v1/v2 saves restore as two-cook.
 
 Arcade-quarter pass (lane AAA): state-aware verbatim `Buttons:` rows (no unaffordable/spent `[Hint]`, no locked `[Swap]`/`[Solo]`), capped escalating hints, restart/hint debt surviving reset and snapshot restore, level escalation/ease on `next`, loss grade capped D/F (S needs 1450 effective pts), `records` shows only the clue in rush rounds, and loud zero-change `ERROR` for junk input. Snapshot v4; v1–v3 still restore.
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `galley-rush` Roc Plaza arcade app (`pkgs/id/apps/galley-rush`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) (manifest census via [`roc_app_census.py`](../../scripts/roc_app_census.py); patch-series handoff follows the [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
+
+## Manifest Drift Audit
+
+- **Audit Anchor:** `767c6aae9474` (`origin/main`)
+- **Manifest (`app.toml`):** `id = "galley-rush"`, `name = "Galley Rush"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres` = [`arcade`, `action`], `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/galley-rush"`), `[platforms]` (all 8 standard targets, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/galley-rush-web.wasm"`, `purity = "pure"`, `permissions = []`).
+- **Source Verification:** `game/Game.roc` (862 lines) exports `program` (`L47`), declares `wants = |_model| "{}"` (`L398-399`), and defines 33 inline `expect` assertions (`L570-853`). Entrypoints `program/main.roc:L10` (`Game.program`), `web/main.roc:L10` (`Game.program`), and `stdio/main.roc:L10` (line-oriented `{ init, update, view }` wrapper over `Game.program`) match the manifest.
+- **Drift Status:** No code-level manifest drift detected (static producer audit; `compiled_by_producer: false`).

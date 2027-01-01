@@ -124,15 +124,21 @@ export const tables = {
     for (const row of rows) for (const { t, tone } of row) if (t && known[t] !== "right" && !(known[t] === "near" && tone === "miss")) known[t] = tone;
     const open = rows.findIndex(row => row.every(({ t }) => !t));
     if (!over && open >= 0) rows[open] = [...word.toUpperCase().padEnd(5)].map(t => ({ t: t.trim(), tone: "typing" }));
-    const letter = ch => key(ch.toUpperCase(), { round: stamp, word: (word + ch).slice(0, 5) }, { tone: known[ch.toUpperCase()], off: over || word.length > 4 });
+    const feedback = (t, tone) => {
+      const status = { right: "correct", near: "present elsewhere", miss: "absent" }[tone];
+      return status ? { tone: `lexicon ${tone}`, name: `${t}, ${status}` } : { tone };
+    };
+    const letter = ch => key(ch.toUpperCase(), { round: stamp, word: (word + ch).slice(0, 5) }, {
+      ...feedback(ch.toUpperCase(), known[ch.toUpperCase()]), off: over || word.length > 4,
+    });
     return {
       status: over ? r.won ? `Solved in ${r.attempts}!` : `The word was ${(r.answer ?? "").toUpperCase()}` : `Day ${r.day} · guess ${r.attempts + 1} of ${rows.length}`,
-      cells: { columns: 5, look: "letters", items: rows.flat() },
+      cells: { columns: 5, look: "letters", items: rows.flat().map(({ t, tone }) => ({ t, ...feedback(t, tone) })) },
       groups: [...keyboard.map((row, i) => group(undefined, [i === 2 && key("Enter", word, { off: word.length !== 5 || over, tone: "primary wide-key", then: { word: "" } }), ...[...row].map(letter),
         i === 2 && key("⌫", { round: stamp, word: word.slice(0, -1) }, { off: !word, tone: "wide-key", name: "Delete" })], "keys")),
         keys(key("Clue", "clue", { off: r.clue_revealed || over }), key("Hard mode", "hard", { on: r.hard_mode }), key("Next day", `day ${r.day % 365 + 1}`, { tone: over ? "primary" : "" }), key("Sprint", "sprint"), key("My results", "stats"))],
       notes: [message(text), r.clue_revealed ? find(text, /^(Clue: .+)$/m) : ""].filter(Boolean),
-      guide: "Guess the five-letter word. Green letters are in place, yellow ones are elsewhere in the word.",
+      guide: "Guess the five-letter word. Double underline means correct, dotted means present elsewhere, and a strike means absent.",
     };
   },
   "lexicon-ledger"({ r, text, state }) {

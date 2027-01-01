@@ -4,6 +4,13 @@
 //!
 //! Run telemetry: model=Gemini (generic runtime), UTC=2026-12-26T12:45:07Z,
 //! local=2026-12-26T06:45:07-06:00.
+//!
+//! # ABI Boundary Note
+//!
+//! Host-side Rust property tests exercising `LoginBindingStore` and
+//! `id_core::login_binding` types strictly above the Roc host ABI defined in
+//! `pkgs/id/examples/roc-world/ABI.md` and `pkgs/id/examples/roc-world/platform.roc`.
+//! No C/Wasm FFI symbols or Roc platform bindings are declared or crossed here.
 
 use std::sync::Arc;
 

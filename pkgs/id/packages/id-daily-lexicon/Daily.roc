@@ -25,9 +25,9 @@ Daily := {}.{
     ## Lowercase ASCII only; reserve exact matches before awarding repeats
     ## from the residual answer multiset, from left to right.
     grade : Str, Str -> Try(List(Mark), Failure)
-    grade = |answer, guess| {
+    grade = |answer, attempt| {
         target = Str.to_utf8(answer)
-        letters = Str.to_utf8(guess)
+        letters = Str.to_utf8(attempt)
         if !valid(target) { Err(Failure.BadAnswer) }
         else if !valid(letters) { Err(Failure.BadGuess) }
         else {

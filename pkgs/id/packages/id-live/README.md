@@ -135,3 +135,9 @@ with the pinned compiler to exercise the public contracts.
 
 - **Exposed package modules (`package.roc`)**: `package [Controls, Frame, Sequence, Interpolate, Seed, TickLoop, FrameBudget] { foundation: "../id-foundation/package.roc" }` (`Seed.roc` imports `foundation.Ascii`; `TickLoop.roc` imports `foundation.JsonString` and `Seed`; all other modules have zero imports).
 - [Consumer tests](tests/package.roc) expose `Consumer`, `SequenceDeltaConsumer`, and `FrameBudgetInterp0110z` for frame budgets and interpolation.
+
+## Schedule & CI Governance
+
+- Fleet schedule registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+- Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)

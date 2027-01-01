@@ -1,6 +1,8 @@
 //! Cross-module property-based tests for `agent_delegation`, `agent_majority`,
 //! and `used_caps` invariants (`id-caps` audit 2026-12-24T15:00:49Z).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;

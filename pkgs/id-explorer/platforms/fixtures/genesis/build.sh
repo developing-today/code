@@ -54,6 +54,9 @@ zig build-exe "${HERE}/core/genesis_core.zig" \
   --export=genesis_get_fuel_used \
   --export=genesis_get_budget_misses \
   --export=genesis_get_frame_dirty \
+  --export=genesis_get_audio_ptr \
+  --export=genesis_get_audio_len \
+  --export=genesis_get_audio_sample_rate \
   -femit-bin="${HERE}/core/genesis_core.wasm"
 
 node "${HERE}/build_fixtures.mjs"

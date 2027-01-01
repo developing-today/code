@@ -30,6 +30,8 @@ describes only that dated input series and daily event order.
 
 ## Exported API (`Catchment`)
 
+Exported by [`package.roc`](package.roc) (`package [Catchment] {}`) from [`Catchment.roc`](Catchment.roc):
+
 - **Types**:
   - `Day := { inflow : U64, demand : U64 }`
   - `Balance := { stored : U64, delivered : U64, spilled : U64, unmet : U64 }`
@@ -45,10 +47,18 @@ describes only that dated input series and daily event order.
 Run with the repository-pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-catchment/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-catchment/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-catchment/tests/package.roc
 ```
 
-The [consumer test manifest](tests/package.roc) exposes `Consumer`.
+The [package manifest](package.roc) has 0 inline `expect` checks in [`Catchment.roc`](Catchment.roc), and the [consumer test manifest](tests/package.roc) (`catchment: "../package.roc"`) exposes [`tests/Consumer.roc`](tests/Consumer.roc) (11 `expect`s, 11 total).
+
+## Host ABI & Platform Contract
+
+`id-catchment` is a pure Roc library package declared in [`package.roc`](./package.roc) with exported modules `[Catchment]` and an empty dependency map (`{}`). It imports no host platform, declares no runtime capabilities or `wants` manifest entries, and performs no direct host I/O.
+
+Any guest application that depends on this package remains responsible for its own `app.toml` capability declarations and host ABI wiring as specified in [`ABI.md`](../../examples/roc-world/ABI.md) and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 
 ## Scheduled CI & Fleet Registry
 

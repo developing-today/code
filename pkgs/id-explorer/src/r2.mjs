@@ -61,6 +61,8 @@ export function reserve(catalog, actor, command, now = Date.now()) {
   check(Number.isSafeInteger(size) && size > MiB && size <= MAX_PACKAGE, "Expected a file over 1 MiB and up to 64 MiB.", 413);
   check(typeof sha256 === "string" && /^[a-f0-9]{64}$/.test(sha256), "Invalid SHA-256.");
   check(new TextEncoder().encode(JSON.stringify(listing)).length <= 65536, "Manifest exceeds 64 KiB.", 413);
+  const metadataJson = JSON.stringify(command);
+  check(new TextEncoder().encode(metadataJson).length <= 512 * 1024, "Upload metadata exceeds 512 KiB.", 413);
   const usage = catalog.one(`SELECT coalesce(sum(size), 0) AS total,
     coalesce(sum(size) FILTER(WHERE actor = ? AND NOT
       (phase = 'live' AND namespace = ? AND name = ?)), 0) AS owned,
@@ -74,7 +76,7 @@ export function reserve(catalog, actor, command, now = Date.now()) {
   const upload = crypto.randomUUID();
   catalog.rows(`INSERT INTO package_objects(token, actor, namespace, name, size, phase, expires, metadata)
     VALUES (?, ?, ?, ?, ?, 'ready', ?, ?)`,
-    upload, actor.id, namespace, name, size, now + READY_TTL, JSON.stringify(command));
+    upload, actor.id, namespace, name, size, now + READY_TTL, metadataJson);
   return { upload };
 }
 
@@ -110,12 +112,14 @@ export async function putPackage(request, catalog, storage, actor, bucket, initi
     // Recheck grants after the asynchronous transfer and before publication.
     // A private first release also reopens its exact admitted build
     // and verifies the uploader session after R2 has consumed the body.
-    if (initial) await initial.recheck(token);
-    return storage.transactionSync(() => {
+    if (initial?.recheck) await initial.recheck(token);
+    const committed = storage.transactionSync(() => {
       const result = catalog.publish(actor, command, token, Date.now(), initial?.draft, initial?.beforeCommit);
-      initial?.onPublished?.(result.id);
+      initial?.onPublished?.(result.id, command);
       return result;
     });
+    initial?.onCommitted?.(committed, command);
+    return committed;
   } catch (error) {
     catalog.rows("UPDATE package_objects SET phase = 'trash' WHERE token = ? AND phase = 'writing'", token);
     throw error;

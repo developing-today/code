@@ -7,14 +7,24 @@ import { fileURLToPath } from "node:url";
 import {
   FIRST_LOAD_NOTICE_STORAGE_KEY,
   buildLocalCartridgeEntry,
+  canLoadCartridgeEntry,
+  createRocAppAdapter,
+  deriveCommitPinnedRawUrl,
   extractLaunchQueryParams,
   extractPublishedCartridgesFromStore,
   fetchCartridgeBytes,
+  fetchRocAppsCatalog,
+  filterUnifiedCatalog,
   loadLocalCartridgeWithAdapter,
   maybeShowFirstLoadNotice,
   mergeAndFilterCartridges,
+  normalizeRocAppEntry,
+  normalizeVendoredCartridgeEntry,
+  paginateCatalogItems,
   resolveSaveLookupIdentity,
+  resolveVendoredRawUrl,
   sanitizeLocalFilenameToSlug,
+  stepSingleFrame,
   syncFirstLoadNoticePreference,
   verifyPinnedEntrySha256,
 } from "../../system/system.mjs";
@@ -492,3 +502,387 @@ test("F15+F17 fetchCartridgeBytes downloads published cartridges via POST /try/s
   );
   assert.equal(called, false);
 });
+
+test("R6 F1 deriveCommitPinnedRawUrl & normalizeVendoredCartridgeEntry make all 1,381+ vendored cartridges loadable with strict 40-hex commit pinning (oracle: R6 F1 vendored cartridge loadability)", () => {
+  const sha40 = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+  assert.equal(
+    deriveCommitPinnedRawUrl(`https://github.com/developing-today-vendored/gb-demo/blob/${sha40}/roms/game.gb`),
+    `https://raw.githubusercontent.com/developing-today-vendored/gb-demo/${sha40}/roms/game.gb`,
+  );
+  // Rejects branch/tag refs, short SHAs, http:, credentials, and path traversal
+  assert.equal(deriveCommitPinnedRawUrl("https://github.com/org/repo/blob/main/game.gb"), null);
+  assert.equal(deriveCommitPinnedRawUrl("https://github.com/org/repo/blob/v1.0.0/game.gb"), null);
+  assert.equal(deriveCommitPinnedRawUrl("https://github.com/org/repo/blob/deadbeef/game.gb"), null);
+  assert.equal(deriveCommitPinnedRawUrl(`http://github.com/org/repo/blob/${sha40}/game.gb`), null);
+  assert.equal(deriveCommitPinnedRawUrl(`https://user:pass@github.com/org/repo/blob/${sha40}/game.gb`), null);
+  assert.equal(deriveCommitPinnedRawUrl(`https://github.com/org/repo/blob/${sha40}/../secret.gb`), null);
+
+  // Verify against the REAL vendored-cartridges.json corpus (all 1,381+ entries)
+  const vendoredPath = path.resolve(here, "../../src/vendored-cartridges.json");
+  const vendoredDoc = JSON.parse(fs.readFileSync(vendoredPath, "utf8"));
+  const list = Array.isArray(vendoredDoc.cartridges) ? vendoredDoc.cartridges : vendoredDoc;
+  assert.ok(list.length >= 1000, `expected >= 1000 vendored cartridges, got ${list.length}`);
+
+  let loadableCount = 0;
+  for (const raw of list) {
+    const norm = normalizeVendoredCartridgeEntry(raw, null);
+    assert.ok(norm, `failed to normalize ${raw?.cartridgeId}`);
+    assert.ok(norm.rawUrl && norm.rawUrl.startsWith("https://raw.githubusercontent.com/"), `missing rawUrl for ${norm.cartridgeId}`);
+    assert.ok(norm.proxyUrl && norm.proxyUrl.startsWith("/try/system/rom?id="), `missing proxyUrl for ${norm.cartridgeId}`);
+    if (canLoadCartridgeEntry(norm, norm.systemId)) loadableCount += 1;
+  }
+  assert.equal(loadableCount, list.length, "100% of vendored cartridges must be loadable");
+
+  // Mirrored prefers vendorUrl; unmirrored prefers upstreamUrl
+  const sha40b = "1111111111222222222233333333334444444444";
+  assert.match(
+    resolveVendoredRawUrl({
+      mirrored: true,
+      vendorUrl: `https://github.com/developing-today-vendored/x/blob/${sha40}/a.nes`,
+      upstreamUrl: `https://github.com/upstream/x/blob/${sha40b}/a.nes`,
+    }),
+    /developing-today-vendored/,
+  );
+  assert.match(
+    resolveVendoredRawUrl({
+      mirrored: false,
+      vendorUrl: `https://github.com/developing-today-vendored/x/blob/${sha40}/a.nes`,
+      upstreamUrl: `https://github.com/upstream/x/blob/${sha40b}/a.nes`,
+    }),
+    /\/upstream\//,
+  );
+});
+
+test("R6 F1 fetchCartridgeBytes uses /try/system/rom proxy with rawUrl fallback and enforces strict SHA-256 verification (oracle: R6 F1 fail-closed ROM integrity)", async () => {
+  const romBytes = new Uint8Array([0x4e, 0x45, 0x53, 0x1a, 0x01, 0x00, 0x00, 0x00]);
+  const expectedSha = sha256Hex(romBytes);
+  const sha40 = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+  const entry = normalizeVendoredCartridgeEntry({
+    cartridgeId: "nes/demo-rom",
+    systemId: "nes",
+    title: "Demo NES",
+    sha256: expectedSha,
+    mirrored: true,
+    vendorUrl: `https://github.com/developing-today-vendored/nes-demo/blob/${sha40}/demo.nes`,
+  });
+
+  // 1. Proxy fails (502) -> falls back to commit-pinned rawUrl and verifies SHA-256
+  const requested = [];
+  const bytes = await fetchCartridgeBytes(entry, async (url) => {
+    requested.push(url);
+    if (url.startsWith("/try/system/rom")) {
+      return { ok: false, status: 502, async arrayBuffer() { return new ArrayBuffer(0); } };
+    }
+    return { ok: true, status: 200, async arrayBuffer() { return romBytes.buffer.slice(0); } };
+  });
+  assert.deepEqual(bytes, romBytes);
+  assert.equal(requested.length, 2);
+  assert.equal(requested[0], "/try/system/rom?id=nes%2Fdemo-rom");
+  assert.equal(requested[1], entry.rawUrl);
+
+  // 2. Tampered bytes from upstream -> ALWAYS rejected with sha256_mismatch!
+  const tampered = new Uint8Array([0xde, 0xad, 0xbe, 0xef]);
+  await assert.rejects(
+    () =>
+      fetchCartridgeBytes(entry, async () => ({
+        ok: true,
+        status: 200,
+        async arrayBuffer() { return tampered.buffer.slice(0); },
+      })),
+    (err) => err?.code === "sha256_mismatch",
+  );
+});
+
+test("R6 F1 Roc apps catalog, ?app= query param, cross-system search, and pagination remove the 60-item cap (oracle: R6 F1 unified catalog & Roc runner)", async () => {
+  // 1. ?app=<id> query param parsed and stripped cleanly
+  const q = extractLaunchQueryParams("?app=rally&return=super");
+  assert.equal(q.rocAppId, "rally");
+  assert.equal(q.cleanSearch, "");
+  assert.equal(q.framingParams.get("return"), "super");
+
+  // 2. fetchRocAppsCatalog merges /try/player/catalog.json + /try/store/api
+  const rocApps = await fetchRocAppsCatalog(async (url) => {
+    if (url === "/try/player/catalog.json") {
+      return {
+        ok: true,
+        async json() {
+          return [
+            { id: "rally", name: "Rally", category: "game", wasmSha256: "a".repeat(64) },
+            { id: "local-svc", service: true },
+          ];
+        },
+      };
+    }
+    return {
+      ok: true,
+      async json() {
+        return { listings: [{ id: "rally", author: "DT Team", tags: ["racing", "arcade"] }] };
+      },
+    };
+  });
+  assert.equal(rocApps.length, 1);
+  assert.equal(rocApps[0].isRocApp, true);
+  assert.equal(rocApps[0].playerUrl, "/try/player/?app=rally");
+  assert.equal(rocApps[0].wasmUrl, "/try/player/apps/rally-web.wasm");
+  assert.deepEqual(rocApps[0].tags, ["racing", "arcade"]);
+  assert.equal(canLoadCartridgeEntry(rocApps[0]), true);
+
+  // 3. Embedded createRocAppAdapter supports pause, step, debugState, readMemory, writeMemory
+  const fakeMem = new Uint8Array(64);
+  fakeMem[0] = 0x55;
+  const mockWebWasmApp = {
+    async instantiate() {
+      return {
+        model: 42,
+        ex: { memory: { buffer: fakeMem.buffer } },
+        abiVersion: () => 1,
+        sendHostEvent: () => {},
+        update: () => {},
+        layout: () => JSON.stringify({ kind: "text", version: 1, lines: ["Hello Roc"] }),
+        view: () => "Hello Roc",
+        snapshot: () => "snap1",
+        restore: () => {},
+        reset: () => {},
+      };
+    },
+  };
+  const rocAdapter = createRocAppAdapter({ appEntry: rocApps[0], WebWasmAppClass: mockWebWasmApp });
+  const fakeWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+  assert.equal((await rocAdapter.load(fakeWasm)).ok, true);
+  assert.equal(rocAdapter.getTextOutput(), "Hello Roc");
+  rocAdapter.pause();
+  assert.equal(rocAdapter.runFrame().paused, true);
+  assert.equal(rocAdapter.step().ok, true);
+  assert.equal(rocAdapter.readMemory(0, 1)[0], 0x55);
+  assert.equal(rocAdapter.writeMemory(0, 0x99).ok, true);
+  assert.equal(rocAdapter.readMemory(0, 1)[0], 0x99);
+  assert.equal(rocAdapter.getDebugState().memorySize, 64);
+
+  // 4. Unified cross-system filtering & pagination (no hard 60-item cap)
+  const manyCarts = Array.from({ length: 145 }, (_, i) => ({
+    cartridgeId: `gb/game-${i}`,
+    systemId: "gb",
+    slug: `game-${i}`,
+    title: `GB Game ${i}`,
+    isVendored: true,
+  }));
+  const allScope = filterUnifiedCatalog({
+    scope: "all",
+    vendoredAll: manyCarts,
+    rocApps,
+    query: "",
+  });
+  assert.equal(allScope.length, 146);
+  const crossSearch = filterUnifiedCatalog({
+    scope: "all",
+    vendoredAll: manyCarts,
+    rocApps,
+    query: "rally",
+  });
+  assert.equal(crossSearch.length, 1);
+  assert.equal(crossSearch[0].appId, "rally");
+
+  const page1 = paginateCatalogItems(allScope, 60);
+  assert.equal(page1.shown, 60);
+  assert.equal(page1.remaining, 86);
+  assert.equal(page1.hasMore, true);
+  const page3 = paginateCatalogItems(allScope, 180);
+  assert.equal(page3.shown, 146);
+  assert.equal(page3.hasMore, false);
+
+  // 5. Verify new UI hooks in index.html and controller-pad.mjs staging in build-starter.sh
+  const html = fs.readFileSync(indexHtmlPath, "utf8");
+  for (const id of [
+    "vm-controller-pad",
+    "btn-step-instr",
+    "btn-toggle-controller",
+    "catalog-scope-bar",
+    "btn-load-more-catalog",
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `expected id="${id}" in system/index.html`);
+  }
+  const buildSh = fs.readFileSync(path.resolve(here, "../../build-starter.sh"), "utf8");
+  assert.ok(buildSh.includes("controller-pad.mjs"), "build-starter.sh must stage controller-pad.mjs");
+});
+
+test("R6 M1 iter2 security & robustness regressions: raw .., %252e%252e, %5c, query/fragment/port smuggling, NaN writeMemory, and dbg.flags.paused stepSingleFrame (oracle: M1 Challenger 1 & 2 iter1 defects)", async () => {
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+  const maliciousUrls = [
+    // C1-D1: raw .. before new URL() normalization
+    `https://github.com/org/repo/blob/${sha}/sub/../foo.rom`,
+    `https://raw.githubusercontent.com/org/repo/${sha}/a/b/../../foo.rom`,
+    `https://github.com/org/repo/blob/${sha}/sub\\..\\foo.rom`,
+    // C1-D2: double-encoded traversal and encoded backslash
+    `https://github.com/org/repo/blob/${sha}/%252e%252e/foo.rom`,
+    `https://github.com/org/repo/blob/${sha}/a%5cb.rom`,
+    `https://raw.githubusercontent.com/org/repo/${sha}/%252e%252e/foo.rom`,
+    `https://raw.githubusercontent.com/org/repo/${sha}/a%5cb.rom`,
+    // C1-D3: query smuggling, fragment smuggling, custom port
+    `https://github.com/org/repo/blob/${sha}/foo.rom?token=evil`,
+    `https://github.com/org/repo/blob/${sha}/foo.rom#evil`,
+    `https://github.com:8443/org/repo/blob/${sha}/foo.rom`,
+    `https://raw.githubusercontent.com/org/repo/${sha}/foo.rom?token=evil`,
+    `https://raw.githubusercontent.com/org/repo/${sha}/foo.rom#evil`,
+    `https://raw.githubusercontent.com:8443/org/repo/${sha}/foo.rom`,
+  ];
+
+  for (const url of maliciousUrls) {
+    assert.equal(deriveCommitPinnedRawUrl(url), null, `system.mjs must reject ${url}`);
+  }
+
+  // Verify 100% of real vendored-cartridges.json entries still pass deriveCommitPinnedRawUrl
+  const vendoredJson = JSON.parse(
+    fs.readFileSync(path.resolve(here, "../../src/vendored-cartridges.json"), "utf8"),
+  );
+  const cartridges = Array.isArray(vendoredJson?.cartridges) ? vendoredJson.cartridges : vendoredJson;
+  assert.ok(cartridges.length >= 1300, `expected >=1300 real cartridges, got ${cartridges.length}`);
+  for (const entry of cartridges) {
+    const resolved = resolveVendoredRawUrl(entry);
+    assert.ok(
+      resolved && resolved.startsWith("https://raw.githubusercontent.com/"),
+      `expected valid commit-pinned rawUrl for ${entry.cartridgeId}, got ${resolved}`,
+    );
+  }
+
+  // C1-D4: createRocAppAdapter.writeMemory rejects NaN / non-finite offset & byte
+  const fakeMem = new Uint8Array(32);
+  const mockWebWasmApp = {
+    async instantiate() {
+      return {
+        model: 1,
+        ex: { memory: { buffer: fakeMem.buffer } },
+        abiVersion: () => 1,
+        sendHostEvent: () => {},
+        update: () => {},
+        layout: () => JSON.stringify({ kind: "text", version: 1, lines: ["ok"] }),
+        view: () => "ok",
+        snapshot: () => "s",
+        restore: () => {},
+        reset: () => {},
+      };
+    },
+  };
+  const rocAdapter = createRocAppAdapter({
+    appEntry: { appId: "demo", title: "Demo" },
+    WebWasmAppClass: mockWebWasmApp,
+  });
+  await rocAdapter.load(new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
+  assert.equal(rocAdapter.writeMemory(NaN, 0x11).ok, false);
+  assert.equal(rocAdapter.writeMemory(Infinity, 0x11).ok, false);
+  assert.equal(rocAdapter.writeMemory(-Infinity, 0x11).ok, false);
+  assert.equal(rocAdapter.writeMemory(0, NaN).ok, false);
+  assert.equal(rocAdapter.writeMemory(0, Infinity).ok, false);
+  assert.equal(rocAdapter.writeMemory(0, 0x42).ok, true);
+  assert.equal(rocAdapter.readMemory(0, 1)[0], 0x42);
+
+  // C2 minor observation: stepSingleFrame detects dbg.flags.paused === true without redundant runFrame()
+  let runFrameCalls = 0;
+  let paused = true;
+  const gbLikeAdapter = {
+    getDebugState() {
+      return { flags: { paused } };
+    },
+    resume() {
+      paused = false;
+    },
+    pause() {
+      paused = true;
+    },
+    runFrame() {
+      runFrameCalls += 1;
+      if (paused) return { ok: true, paused: true };
+      return { ok: true, frame: runFrameCalls };
+    },
+  };
+  const stepRes = stepSingleFrame(gbLikeAdapter);
+  assert.equal(stepRes.ok, true);
+  assert.equal(runFrameCalls, 1, "stepSingleFrame must not call runFrame() twice when dbg.flags.paused is true");
+  assert.equal(paused, true, "adapter must remain paused after stepSingleFrame");
+});
+
+test("R7 G4: /try/system/index.html has no inline <style> blocks and system.css defines all moved UI/debugger selectors (oracle: CSP style-src 'self')", () => {
+  const indexHtml = fs.readFileSync(indexHtmlPath, "utf8");
+  const systemCssPath = path.resolve(here, "../../system/system.css");
+  const systemCss = fs.readFileSync(systemCssPath, "utf8");
+
+  assert.equal(
+    /<style[\s>]/i.test(indexHtml),
+    false,
+    "system/index.html must not contain any inline <style> blocks blocked by CSP style-src 'self'",
+  );
+
+  const requiredSelectors = [
+    ".sr-only",
+    ".active-app-banner",
+    ".cartridge-dropzone",
+    ".cartridge-list",
+    ".debugger-drawer",
+    ".dbg-hex-view",
+    ".notice-pref-row",
+  ];
+  for (const sel of requiredSelectors) {
+    assert.ok(
+      systemCss.includes(sel),
+      `system/system.css must define selector ${sel} moved from index.html`,
+    );
+  }
+});
+
+test("R7 G2B: maybeShowFirstLoadNotice derives third-party cartridge copyright and passes licenseUrl (oracle: Area 2 attribution)", async () => {
+  const calls = [];
+  const mockNoticeModule = {
+    isFirstLoadNoticeHidden: () => false,
+    showWebNoticeToast: (opts) => {
+      calls.push(opts);
+    },
+  };
+
+  // Explicit copyright & licenseUrl on third-party cartridge
+  const res1 = await maybeShowFirstLoadNotice({
+    container: {},
+    sys: { displayName: "NES", license: { spdx: "MIT", upstreamUrl: "https://example.com/sys" } },
+    cartEntry: {
+      title: "Homebrew Hero",
+      spdx: "BSD-3-Clause",
+      author: "Jane Homebrew",
+      copyright: "Copyright 2026 Jane Homebrew",
+      licenseUrl: "https://github.com/example/hero/blob/0123456789abcdef0123456789abcdef01234567/LICENSE",
+      upstreamUrl: "https://github.com/example/hero",
+      vendorUrl: "https://github.com/developing-today-vendored/hero",
+    },
+    loadNoticeModule: async () => mockNoticeModule,
+  });
+  assert.equal(res1.shown, true);
+  assert.equal(calls[0].copyright, "Copyright 2026 Jane Homebrew");
+  assert.equal(
+    calls[0].licenseUrl,
+    "https://github.com/example/hero/blob/0123456789abcdef0123456789abcdef01234567/LICENSE",
+  );
+
+  // Author-only third-party cartridge derives copyright from author instead of hardcoding developing.today
+  const res2 = await maybeShowFirstLoadNotice({
+    container: {},
+    sys: { displayName: "CHIP-8", license: { spdx: "CC0-1.0" } },
+    cartEntry: {
+      title: "Octojam Demo",
+      spdx: "CC0-1.0",
+      author: "John Earnest",
+    },
+    loadNoticeModule: async () => mockNoticeModule,
+  });
+  assert.equal(res2.shown, true);
+  assert.equal(calls[1].copyright, "Copyright John Earnest");
+  assert.equal(calls[1].licenseUrl, null);
+
+  // First-party fallback when cartEntry has neither copyright nor author
+  const res3 = await maybeShowFirstLoadNotice({
+    container: {},
+    sys: { displayName: "WASM-4" },
+    cartEntry: null,
+    loadNoticeModule: async () => mockNoticeModule,
+  });
+  assert.equal(res3.shown, true);
+  assert.equal(calls[2].copyright, "Copyright developing.today LLC & contributors to the project.");
+});
+
+

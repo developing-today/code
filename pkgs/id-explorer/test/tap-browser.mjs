@@ -47,5 +47,26 @@ export async function checkTap(page,base) {
       assert.deepEqual(await state(),frames[i],id+" tap vs "+keys);
     }
   }
+  await checkOtterCosts(page,base);
   console.log("Club board taps match the pad for stones, edges, cards, holds and rolls");
+}
+
+export async function checkOtterCosts(page,base) {
+  await page.goto(base+"?app=glimmer-otter&seed=0");
+  await page.waitForSelector('body[data-state="ready"]');
+  const press = name => page.getByText(name,{exact:true}).tap();
+  const stick = page.getByText("Pad: Stick",{exact:true});
+  const switched = await stick.isVisible();
+  if (switched) await stick.tap();
+  await press("East");
+  await press("Hint up to 25 pts");
+  const surface = page.locator("#surface");
+  assert.match(await surface.innerText(),/Hint: nearest pearl.*0 pts paid, no debt, 2 left/);
+  await press("Undo");
+  const undo = /Undo \(0 pts off restored score, 25 cap, no debt, 19 left\)/;
+  assert.match(await surface.innerText(),undo);
+  await page.reload();
+  await page.waitForSelector('body[data-state="ready"]');
+  assert.match(await surface.innerText(),undo);
+  if (switched) await page.getByText("Pad: D-pad",{exact:true}).tap();
 }

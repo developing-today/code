@@ -16,6 +16,26 @@ const choices = (label, names, act, chosen) => group(label, names.map(name => ke
 const ghost = { icon: "👻" };
 
 export const arcade = {
+  "sundial-sprint"({ r, text }) {
+    const lines = text.split("\n"), dial = lines.slice(2, 9);
+    const hasDial = dial.length === 7 && dial[3].includes("+");
+    const playing = r.app_result?.outcome === "in_progress";
+    return {
+      arcade: true,
+      status: `${r.ticks} of 24 beats · Heat ${r.heat}/3 · ${r.score} pts`,
+      tiles: hasDial ? { rows: dial, look: {
+        ".": { icon: "•", color: "#ffbf69" },
+        "=": { icon: "=", fill: "#154b57", color: "#80ffdf" },
+      } } : undefined,
+      shown: hasDial ? undefined : text.split("\nButtons:")[0],
+      notes: hasDial ? [lines[1], ...lines.slice(9, 12)] : [],
+      groups: [
+        playing && group("Steer", [key("CCW", "a"), key("Hold", "s"), key("CW", "d")], "row"),
+        keys(playing ? key("Dash", "x", { tone: "primary" }) : key("Next", "next", { tone: "primary" }), key("Help", "help"), key("Reset", "reset")),
+      ].filter(Boolean),
+      guide: "Stay in the shade. A turns counterclockwise, S holds, D turns clockwise and X dashes.",
+    };
+  },
   "canopy-courier"({ r, text }) {
     const lines = text.split("\n"), beat = lines.findIndex(line => line.startsWith("Beats:"));
     const rows = rowsOf(text, /^\|(.+)\|$/).map(row => row.split(" ").join(""));
@@ -286,16 +306,24 @@ export const arcade = {
     };
   },
   "sand-factory"({ r, text, state }) {
-    const lines = text.split("\n"), rows = lines.filter(line => /^#.{22}#$/.test(line)), over = r.app_result ? !["in_progress"].includes(r.app_result.outcome) && /won|lost/.test(r.app_result.outcome) : false;
+    const lines = text.split("\n"), rows = lines.filter(line => /^#.{22}#$/.test(line)), phase = r.app_result?.outcome;
+    const free = r.mode === "sandbox" || (r.mode === "contract" && ["won", "lost"].includes(phase));
+    const paid = r.mode === "contract" && phase === "in_progress" && Number.isInteger(r.budget_left);
+    const available = free || (paid && r.budget_left >= 3);
+    const hint = free ? "Hint · free" : !paid ? "Hint unavailable" : !available ? "Hint needs 3 budget"
+      : r.hints ? "Repeat same hint · 3 budget" : "Hint · 3 budget";
+    // The guest includes both a notice and a footer. Only the notice contains a free tip.
+    const tip = lines.find(line => /^(Purchased tip: |HINT \(-3 budget, |HINT: (?!free |type hint)|Hint costs 3 budget)/.test(line));
     const kinds = { s: "Sand", "~": "Water", "#": "Stone", ">": "Belt →", "<": "Belt ←", F: "Furnace", C: "Hopper", E: "Emitter", L: "Lava", "^": "Fire", S: "Steam", a: "Acid", w: "Wood", o: "Oil", g: "Glass", i: "Iron", "*": "Ice", p: "Plant", G: "Gold" };
     const tool = state.tool ?? "s", from = state.from ?? 0;
     return {
-      status: `${r.mode === "contract" ? `Contract ${r.contract}` : "Sandbox"} · tick ${r.tick} · budget ${r.budget_left}`,
+      status: `${r.mode === "contract" ? `Contract ${r.contract}` : "Sandbox"} · tick ${r.tick} · budget ${r.budget_left}${tip ? ` · ${tip}` : ""}`,
       tiles: rows.length && { rows, drag: true, tap: (x, y) => tool === "erase" ? `paint . ${x} ${y}` : rows[y]?.[x] === tool ? null : `paint ${tool} ${x} ${y}`,
         look: { ".": { fill: "#101b2e" }, "#": { fill: "#56657d" }, s: { fill: "#e0b45c" }, "~": { fill: "#2f7fd0" }, "^": { fill: "#ff7a2e" }, S: { fill: "#b9c9dd" }, a: { fill: "#7ed957" }, w: { fill: "#8a5a33" }, o: { fill: "#3b2f26" }, g: { fill: "#a9ecff" }, i: { fill: "#8a99b0" }, L: { fill: "#e2411e" }, "*": { fill: "#cdeeff" }, p: { fill: "#3f9d4f" }, G: { fill: "#ffd700" }, ">": { icon: "→", fill: "#33404f" }, "<": { icon: "←", fill: "#33404f" }, E: { icon: "⏬", fill: "#33404f" }, C: { icon: "📥", fill: "#1d4a3a" }, F: { icon: "🔥", fill: "#5c2430" }, "@": { icon: "+", color: "#fff" } } },
       shown: rows.length ? undefined : text,
-      notes: [find(text, /^(GOAL: .+)$/m).replace("GOAL:", "Goal:"), lines.at(-2)].filter(Boolean),
+      notes: [find(text, /^(GOAL: .+)$/m).replace("GOAL:", "Goal:"), paid && `${r.hints} used · Hints lower your grade.`].filter(Boolean),
       groups: [keys({ t: "Run", do: "step 1", loop: 160 }, key("Step 10", "step 10"), key("Undo", "undo"), key("Start again", "clear")),
+        keys(key(hint, "hint", { off: !available })),
         group("Draw with", [...Object.entries(kinds).map(([id, name]) => key(name, { tool: id }, { on: tool === id })), key("Eraser", { tool: "erase" }, { on: tool === "erase" })]),
         choices("Brush", ["1", "2", "3"], n => `brush ${n}`, find(text, /Brush (\d)/)), choices("Contract", ["1", "2", "3", "4"], n => `contract ${n}`, r.mode === "contract" ? String(r.contract) : ""), choices("Mode", ["contract", "sandbox"], name => `mode ${name}`, r.mode)],
       guide: "Drag to draw machines and materials, then press Run. Lava turns sand into glass; belts carry it to the hopper.",

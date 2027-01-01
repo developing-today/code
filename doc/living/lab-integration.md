@@ -54,3 +54,12 @@ Integration proceeds in phases; each phase names what lands, where, and the proo
 3. What may the cluster NOT host? (Anything that must never depend on basement power/connectivity — e.g. is the PM stack's dead-man's-switch class of service excluded by design?)
 4. Power/bring-up pace: is 3–5 machines still the target for the first fully-integrated phase, with the rest of the ~12 as a long tail?
 5. OCI free-tier fleet (X5.2 #507, cloud-extension epic code#1091): part of "fully using" for this program, or a separate track?
+
+## Scheduled CI and fleet schedule registry
+
+Recurring cluster backup, observability, and GitOps reconciliation schedules introduced as phases land are tracked in the canonical [Fleet Schedule Registry](../fleet-schedule-registry.md). Current scheduled GitHub Actions workflows covering lab documentation, lab ops hub checks, and fleet delivery (tracked in Surface 4 of the registry) include:
+
+- [`fleet-docs.yml`](../../.github/workflows/fleet-docs.yml) — scheduled daily at `17 7 * * *` (07:17 UTC).
+- [`lab-docs.yml`](../../.github/workflows/lab-docs.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [`lab-ops-hub.yml`](../../.github/workflows/lab-ops-hub.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [`fleet-delivery.yml`](../../.github/workflows/fleet-delivery.yml) — scheduled every 30 minutes at `7,37 * * * *` (:07 and :37 UTC).

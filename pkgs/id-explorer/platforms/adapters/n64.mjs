@@ -19,6 +19,7 @@ import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
 } from "../system-registry.mjs";
 
@@ -34,10 +35,10 @@ export const N64_PAGE_BYTES = 65_536;
 export const N64_CYCLES_PER_FRAME = 300_000;
 export const N64_DEFAULT_MAX_FUEL = 300_000;
 export const N64_MAX_FUEL_PER_FRAME = 1_000_000;
-export const N64_CORE_WASM_URL = new URL(
-  "../fixtures/n64/core/n64_core.wasm",
-  import.meta.url
-);
+export const N64_CORE_WASM_URL =
+  typeof import.meta.url === "string"
+    ? new URL("../fixtures/n64/core/n64_core.wasm", import.meta.url)
+    : null;
 
 const BUDGET_MS = 1000 / 60;
 
@@ -53,7 +54,7 @@ export const N64_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Nintendo 64 big-endian homebrew ROM (.z64)",
     scope:
-      "Clean-room Zig WASM MIPS R4300i big-endian firmware-free HLE homebrew subset (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes, RSP/RDP/audio omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM MIPS R4300i big-endian firmware-free HLE homebrew subset (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, AI RDRAM stereo PCM DMA, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes, RSP/RDP omitted). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/n64.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/n64.mjs",
@@ -72,16 +73,11 @@ export const N64_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "rgba8888",
     input: ["gamepad-14"],
     stepMode: "instruction",
-    audio: "none",
+    audio: "pcm",
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/ares-emulator/ares",
-    revision: "620acad1fa87ad7e04abc1994621e21932693064",
-    noticesPath: "pkgs/id-explorer/platforms/notices/n64.json",
-  },
+  license: defaultRegistry.get("n64").license,
   cabinetRoute: "/try/system/n64/",
 });
 
@@ -269,25 +265,26 @@ const B64_LOOKUP = (() => {
   return tbl;
 })();
 
+const NativeBuffer = typeof Buffer !== "undefined" ? Buffer : null;
+const NativeBufferFrom = NativeBuffer ? NativeBuffer.from.bind(NativeBuffer) : null;
+const NativeBufferToString = NativeBuffer ? NativeBuffer.prototype.toString : null;
+
 function encodeBase64(bytes) {
-  const len = bytes.length;
-  const parts = [];
-  for (let i = 0; i < len; i += 3) {
-    const b0 = bytes[i];
-    const b1 = i + 1 < len ? bytes[i + 1] : 0;
-    const b2 = i + 2 < len ? bytes[i + 2] : 0;
-    const n = (b0 << 16) | (b1 << 8) | b2;
-    parts.push(
-      B64_ALPHABET[(n >>> 18) & 63],
-      B64_ALPHABET[(n >>> 12) & 63],
-      i + 1 < len ? B64_ALPHABET[(n >>> 6) & 63] : "=",
-      i + 2 < len ? B64_ALPHABET[n & 63] : "="
+  if (NativeBufferFrom && NativeBufferToString) {
+    return NativeBufferToString.call(
+      NativeBufferFrom(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+      "base64",
     );
   }
-  return parts.join("");
+  const CHUNK = 0x8000;
+  const chunks = [];
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, Math.min(bytes.length, i + CHUNK))));
+  }
+  return btoa(chunks.join(""));
 }
 
-function decodeCanonicalBase64(str, maxDecodedBytes) {
+function decodeCanonicalBase64(str, expectedBytes) {
   if (typeof str !== "string" || str.length === 0 || (str.length & 3) !== 0) {
     return null;
   }
@@ -295,7 +292,14 @@ function decodeCanonicalBase64(str, maxDecodedBytes) {
   if (str.charCodeAt(str.length - 1) === 61) pad += 1;
   if (str.charCodeAt(str.length - 2) === 61) pad += 1;
   const outLen = (str.length >>> 2) * 3 - pad;
-  if (outLen > maxDecodedBytes) return null;
+  if (outLen !== expectedBytes) return null;
+  if (NativeBufferFrom && NativeBufferToString) {
+    // Buffer's decoder alone accepts alternate alphabets and stray padding.
+    // Require the exact canonical spelling before touching the state buffer.
+    const bytes = NativeBufferFrom(str, "base64");
+    if (bytes.byteLength !== outLen || NativeBufferToString.call(bytes, "base64") !== str) return null;
+    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
 
   const out = new Uint8Array(outLen);
   let outPos = 0;
@@ -681,13 +685,18 @@ function sliceWasmBytes(core, ptr, len) {
   return new Uint8Array(buf, ptr, len);
 }
 
-function instantiateN64Core(wasmBytes, maxMemoryBytes) {
-  const pre = validateN64CoreWasm(wasmBytes, { maxMemoryBytes });
-  if (!pre.ok) return pre;
+function instantiateN64Core(wasmSource, maxMemoryBytes) {
+  const isPrecomp = wasmSource instanceof WebAssembly.Module;
+  let coreDigest = null;
+  if (!isPrecomp) {
+    const pre = validateN64CoreWasm(wasmSource, { maxMemoryBytes });
+    if (!pre.ok) return pre;
+    coreDigest = pre.digest;
+  }
 
   let mod;
   try {
-    mod = new WebAssembly.Module(wasmBytes);
+    mod = isPrecomp ? wasmSource : new WebAssembly.Module(wasmSource);
   } catch (err) {
     return {
       ok: false,
@@ -776,18 +785,30 @@ function instantiateN64Core(wasmBytes, maxMemoryBytes) {
     };
   }
 
+  const hasAudio =
+    typeof exports.n64_get_audio_ptr === "function" &&
+    typeof exports.n64_get_audio_len === "function" &&
+    typeof exports.n64_get_audio_sample_rate === "function";
+  const dmemPtr =
+    typeof exports.n64_get_dmem_ptr === "function" ? exports.n64_get_dmem_ptr() >>> 0 : null;
+  const imemPtr =
+    typeof exports.n64_get_imem_ptr === "function" ? exports.n64_get_imem_ptr() >>> 0 : null;
+
   return {
     ok: true,
     instance,
-    coreDigest: pre.digest,
+    coreDigest,
     fbPtr,
     fbLen,
     rdramPtr,
     rdramLen,
+    dmemPtr,
+    imemPtr,
     romPtr,
     romCap,
     statePtr,
     stateLen,
+    hasAudio,
   };
 }
 
@@ -833,14 +854,26 @@ export function createN64Adapter(arg) {
   );
 
   let configuredCoreBytes = null;
-  if (arg && typeof arg === "object" && !Array.isArray(arg) && "coreWasmBytes" in arg) {
-    const rawCore = arg.coreWasmBytes;
+  if (arg && typeof arg === "object" && !Array.isArray(arg)) {
+    const rawCore =
+      "coreWasmModule" in arg && arg.coreWasmModule !== undefined
+        ? arg.coreWasmModule
+        : "coreWasmBytes" in arg
+          ? arg.coreWasmBytes
+          : undefined;
     if (rawCore !== undefined && rawCore !== null) {
-      const b = toBytes(rawCore);
-      if (!b) {
-        throw new TypeError("coreWasmBytes must be a Uint8Array or ArrayBuffer");
+      if (rawCore instanceof WebAssembly.Module) {
+        if (WebAssembly.Module.imports(rawCore).length !== 0) {
+          throw new Error("N64 core WASM module must have 0 imports");
+        }
+        configuredCoreBytes = rawCore;
+      } else {
+        const b = toBytes(rawCore);
+        if (!b) {
+          throw new TypeError("coreWasmBytes must be a Uint8Array, ArrayBuffer, or WebAssembly.Module");
+        }
+        configuredCoreBytes = cloneBytes(b);
       }
-      configuredCoreBytes = cloneBytes(b);
     }
   }
 
@@ -940,29 +973,38 @@ export function createN64Adapter(arg) {
       }
 
       let activeCoreBytes = configuredCoreBytes;
-      if (meta && typeof meta === "object" && meta.coreWasmBytes !== undefined) {
-        const metaCore = toBytes(meta.coreWasmBytes);
-        if (!metaCore) {
-          lastErrorCode = "invalid_core_wasm";
-          return {
-            ok: false,
-            code: "invalid_core_wasm",
-            reason: "meta.coreWasmBytes must be Uint8Array or ArrayBuffer",
-          };
+      if (meta && typeof meta === "object") {
+        const rawMetaCore =
+          meta.coreWasmModule !== undefined ? meta.coreWasmModule : meta.coreWasmBytes;
+        if (rawMetaCore !== undefined) {
+          if (rawMetaCore instanceof WebAssembly.Module) {
+            activeCoreBytes = rawMetaCore;
+          } else {
+            const metaCore = toBytes(rawMetaCore);
+            if (!metaCore) {
+              lastErrorCode = "invalid_core_wasm";
+              return {
+                ok: false,
+                code: "invalid_core_wasm",
+                reason: "meta.coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module",
+              };
+            }
+            activeCoreBytes = cloneBytes(metaCore);
+          }
         }
-        activeCoreBytes = cloneBytes(metaCore);
       }
       if (!activeCoreBytes) {
         lastErrorCode = "missing_core_wasm";
         return {
           ok: false,
           code: "missing_core_wasm",
-          reason: "N64 adapter requires explicit coreWasmBytes",
+          reason: "N64 adapter requires explicit coreWasmBytes or coreWasmModule",
         };
       }
 
       const romClone = cloneBytes(romBytes);
-      const coreClone = cloneBytes(activeCoreBytes);
+      const coreClone =
+        activeCoreBytes instanceof WebAssembly.Module ? activeCoreBytes : cloneBytes(activeCoreBytes);
       const boot = loadIntoFreshCore(romClone, coreClone);
       if (!boot.ok) {
         lastErrorCode = boot.code;
@@ -1144,6 +1186,23 @@ export function createN64Adapter(arg) {
       };
     },
 
+    getAudioPcm() {
+      if (!loaded || !core || !coreLayout || !coreLayout.hasAudio) return null;
+      const frames = core.exports.n64_get_audio_len() >>> 0;
+      if (frames === 0) return null;
+      const ptr = core.exports.n64_get_audio_ptr() >>> 0;
+      const sampleRate = core.exports.n64_get_audio_sample_rate() >>> 0;
+      const sampleCount = frames * 2;
+      const bytes = sliceWasmBytes(core, ptr, sampleCount * 2);
+      if (!bytes) return null;
+      const samples = new Int16Array(sampleCount);
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let i = 0; i < sampleCount; i += 1) {
+        samples[i] = dv.getInt16(i * 2, true);
+      }
+      return { sampleRate, channels: 2, samples };
+    },
+
     pause() {
       paused = true;
     },
@@ -1156,7 +1215,11 @@ export function createN64Adapter(arg) {
       if (!loaded || !pinnedRomBytes || !pinnedCoreBytes) {
         return { ok: false, code: "not_loaded", reason: "No N64 ROM loaded to reset" };
       }
-      const boot = loadIntoFreshCore(cloneBytes(pinnedRomBytes), cloneBytes(pinnedCoreBytes));
+      const coreInput =
+        pinnedCoreBytes instanceof WebAssembly.Module
+          ? pinnedCoreBytes
+          : cloneBytes(pinnedCoreBytes);
+      const boot = loadIntoFreshCore(cloneBytes(pinnedRomBytes), coreInput);
       if (!boot.ok) {
         lastErrorCode = boot.code;
         return boot;
@@ -1404,12 +1467,54 @@ export function createN64Adapter(arg) {
       ) {
         return new Uint8Array(0);
       }
-      const start = Math.max(0, Math.min(N64_RDRAM_BYTES, Math.trunc(offset)));
-      const end = Math.max(start, Math.min(N64_RDRAM_BYTES, start + Math.trunc(length)));
+      const reqOff = Math.trunc(offset);
+      const reqLen = Math.trunc(length);
+      if (reqOff >= 0x04000000 && reqOff < 0x04001000 && coreLayout.dmemPtr !== null) {
+        const localStart = reqOff - 0x04000000;
+        const count = Math.min(4096 - localStart, reqLen);
+        if (count <= 0) return new Uint8Array(0);
+        const view = sliceWasmBytes(core, coreLayout.dmemPtr + localStart, count);
+        return view ? new Uint8Array(view) : new Uint8Array(0);
+      }
+      if (reqOff >= 0x04001000 && reqOff < 0x04002000 && coreLayout.imemPtr !== null) {
+        const localStart = reqOff - 0x04001000;
+        const count = Math.min(4096 - localStart, reqLen);
+        if (count <= 0) return new Uint8Array(0);
+        const view = sliceWasmBytes(core, coreLayout.imemPtr + localStart, count);
+        return view ? new Uint8Array(view) : new Uint8Array(0);
+      }
+      const start = Math.max(0, Math.min(N64_RDRAM_BYTES, reqOff));
+      const end = Math.max(start, Math.min(N64_RDRAM_BYTES, start + reqLen));
       const count = end - start;
       if (count === 0) return new Uint8Array(0);
       const view = sliceWasmBytes(core, coreLayout.rdramPtr + start, count);
       return view ? new Uint8Array(view) : new Uint8Array(0);
+    },
+
+    writeMemory(offset, byte) {
+      if (!loaded || !core || !coreLayout) return false;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset >= 0x04000000 && offset < 0x04001000 && coreLayout.dmemPtr !== null) {
+        const view = sliceWasmBytes(core, coreLayout.dmemPtr + (offset - 0x04000000), 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      }
+      if (offset >= 0x04001000 && offset < 0x04002000 && coreLayout.imemPtr !== null) {
+        const view = sliceWasmBytes(core, coreLayout.imemPtr + (offset - 0x04001000), 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      }
+      if (offset < 0 || offset >= N64_RDRAM_BYTES) return false;
+      try {
+        const view = sliceWasmBytes(core, coreLayout.rdramPtr + offset, 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
     },
 
     getVramSnapshot() {
@@ -1440,6 +1545,7 @@ export function createAdapter(options) {
   }
   for (const key of Object.keys(options)) {
     if (
+      key !== "coreWasmModule" &&
       key !== "coreWasmBytes" &&
       key !== "systemDescriptor" &&
       key !== "descriptor" &&
@@ -1450,7 +1556,9 @@ export function createAdapter(options) {
     }
   }
   const n64Opts = { systemDescriptor: descriptor };
-  if ("coreWasmBytes" in options && options.coreWasmBytes !== undefined) {
+  if ("coreWasmModule" in options && options.coreWasmModule !== undefined) {
+    n64Opts.coreWasmModule = options.coreWasmModule;
+  } else if ("coreWasmBytes" in options && options.coreWasmBytes !== undefined) {
     n64Opts.coreWasmBytes = options.coreWasmBytes;
   }
   return createN64Adapter(n64Opts);

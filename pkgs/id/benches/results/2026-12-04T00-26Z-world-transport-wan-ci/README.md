@@ -9,3 +9,11 @@
 bench session_roundtrip_join_iroh_wan unit=us_per_join median=76367.000 min=34654.000 reps=5
 bench session_roundtrip_iroh_wan unit=us_per_roundtrip median=30723.000 min=24045.000 p95=30999.000 reps=500
 ```
+
+## Fleet Schedule & CI References
+
+Automated benchmark and verification schedules for `pkgs/id` are tracked in the central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-bench.yml](../../../../../.github/workflows/id-bench.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).

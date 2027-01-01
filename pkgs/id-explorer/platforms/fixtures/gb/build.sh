@@ -51,6 +51,9 @@ zig build-exe "${HERE}/core/gb_core.zig" \
   --export=gb_get_ly \
   --export=gb_get_mapper \
   --export=gb_read_byte \
+  --export=gb_get_audio_ptr \
+  --export=gb_get_audio_len \
+  --export=gb_get_audio_sample_rate \
   -femit-bin="${HERE}/core/gb_core.wasm"
 
 node "${HERE}/build_fixtures.mjs"

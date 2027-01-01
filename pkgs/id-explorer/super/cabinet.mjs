@@ -1,4 +1,15 @@
 import {hasArcadeControls} from './arcade-games.mjs'
+import {
+  DEFAULT_BOARD_ID,
+  computeKda,
+  computeWinRate,
+  formatMetricValue,
+  isPoolExcludedScope,
+  isValidAppScope,
+  isValidBoardId,
+  isVerifiedTier,
+  normalizeVerificationTier,
+} from '../src/board-specs.mjs'
 
 const VALID_CABINET_ID_RE=/^[a-z0-9][a-z0-9-]{0,79}$/
 const GENRE_SLUG_RE=/^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -321,7 +332,7 @@ export function cabinetPreviewMeta(game={}){
 
 const runKey=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{8,128}$/.test(id)
 const nameOf=row=>{
-  for(const name of [row?.displayName,row?.name]){
+  for(const name of [row?.displayName,row?.name,row?.player]){
     if(typeof name==='string'&&name.trim()&&!/^(?:[ug]-[a-f0-9]+|[a-f0-9]{64})$/i.test(name.trim()))return name.trim().slice(0,32)
   }
   return 'Player'
@@ -329,12 +340,13 @@ const nameOf=row=>{
 
 // Merge cached offline plays with the Cloudflare archive before ranking. Server
 // replication of the same run must never increment a player's play count.
+const runMatchesCabinetApp=(r,id)=>Boolean(r&&(r.appId===id||(typeof r.sourceAppId==='string'&&r.sourceAppId===id)))
 export function personalPlays(id,owner,local=[],remote=[]){
   const rows=new Map()
   const signed=/^u-[a-f0-9]{64}$/.test(owner)
   if(!signed&&owner!=='local')return []
   for(const r of [...(signed?remote:[]),...local]){
-    if(!r||r.appId!==id||!runKey(r.runId)||!Number.isSafeInteger(r.frameCount)||r.frameCount<2)continue
+    if(!runMatchesCabinetApp(r,id)||!runKey(r.runId)||!Number.isSafeInteger(r.frameCount)||r.frameCount<2)continue
     if(r.owner!==owner)continue
     const prior=rows.get(r.runId)
     const localCopy=r.local===true&&r.replayable===true
@@ -377,33 +389,66 @@ function stripPoolInvisible(text){
 }
 function isPoolExcludedId(value,opts={failClosedPercent:true}){
   if(typeof value!=='string')return false
+  if(isPoolExcludedScope(value))return true
   const failClosedPercent=opts?.failClosedPercent!==false
   if(typeof value.isWellFormed==='function'&&!value.isWellFormed())return true
+  const normToken=s=>
+    stripPoolInvisible(stripPoolInvisible(s.normalize('NFD')).normalize('NFKC'))
+      .trim().toLowerCase().replace(POOL_SEP_RE,'-').replace(/^-+|-+$/g,'')
+  const matchesToken=norm=>POOL_IDS.has(norm)||POOL_IDS_FLAT.has(norm.replace(/-/g,''))
   let text=stripPoolInvisible(value)
   for(let i=0;i<MAX_PERCENT_DECODE_ROUNDS&&text.includes('%');i++){
     try{
       const decoded=decodeURIComponent(text)
       if(decoded===text)break
       text=stripPoolInvisible(decoded)
-    }catch{break}
+    }catch{
+      if(failClosedPercent)return true
+      break
+    }
   }
   if(failClosedPercent&&text.includes('%'))return true
-  text=text.replace(POOL_SEP_RE,'-').replace(/^-+|-+$/g,'')
-  const norm=stripPoolInvisible(stripPoolInvisible(text.normalize('NFD')).normalize('NFKC'))
-    .trim().toLowerCase().replace(POOL_SEP_RE,'-').replace(/^-+|-+$/g,'')
-  return POOL_IDS.has(norm)||POOL_IDS_FLAT.has(norm.replace(/-/g,''))
+  const fullNorm=normToken(text.replace(POOL_SEP_RE,'-').replace(/^-+|-+$/g,''))
+  if(matchesToken(fullNorm))return true
+  const canonical=stripPoolInvisible(stripPoolInvisible(text.normalize('NFD')).normalize('NFKC'))
+  if(/[/:\\]/.test(canonical)){
+    const parts=canonical.split(/[/:\\]+/).filter(Boolean)
+    for(const seg of parts){
+      if(matchesToken(normToken(seg)))return true
+    }
+    if(parts.length>=2&&matchesToken(normToken(parts.slice(1).join('-'))))return true
+  }
+  return false
 }
 
-export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=null,limit=10,offset=0,signal,owner=null,readLocal=null}={}){
+export async function fetchCabinetScores(game,{
+  fetchImpl=globalThis.fetch,
+  local=null,
+  limit=10,
+  offset=0,
+  signal,
+  owner=null,
+  readLocal=null,
+  boardId=DEFAULT_BOARD_ID,
+  includeSelfReported=false,
+  includeOffline=false,
+  trust=null,
+}={}){
   const id=String(game?.id||'').trim()
   const cached=id&&typeof local==='function'?local('cabinet.scores.'+id,null):null
   const size=Math.max(1,Math.min(250,Math.floor(Number(limit)||10)))
   const startOffset=Math.max(0,Math.floor(Number(offset)||0))
-  const valid=/^[a-z0-9][a-z0-9_-]{0,79}$/.test(id)&&!isPoolExcludedId(id)
-  if(isPoolExcludedId(id)){
+  const activeBoardId=typeof boardId==='string'&&isValidBoardId(boardId)?boardId:DEFAULT_BOARD_ID
+  const explicitTrust=typeof trust==='string'&&trust.trim()?trust.trim():null
+  const wantSelfReported=includeSelfReported===true||explicitTrust==='self_reported'||explicitTrust==='all'
+  const wantOffline=includeOffline===true||explicitTrust==='offline'
+  const effectiveTrust=explicitTrust||'verified_tier'
+  const valid=isValidAppScope(id)&&!isPoolExcludedId(id)&&!isPoolExcludedScope(id)
+  if(isPoolExcludedId(id)||isPoolExcludedScope(id)){
     return {online:false,scores:[],replays:[],personal:[],totalPlayers:null,viewerRank:null,viewerWindow:[],
       offset:startOffset,rawCount:0,hasMore:false,nextCursor:null,publicPlays:0,more:false,moreMine:false,
-      errors:{},error:null}
+      boardId:activeBoardId,boardSpec:null,boards:[],selfReportedAvailable:false,verificationTiers:[],
+      includeSelfReported:false,errors:{},error:null}
   }
   const signed=/^u-[a-f0-9]{64}$/.test(owner)
   async function read(url,field,personal=false,legacyURL=null) {
@@ -424,8 +469,20 @@ export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=
   }
   const encodedId=valid?encodeURIComponent(id):''
   const runsURL=valid?'/try/runs?appId='+encodedId+'&limit=50':''
-  const leagueBase='/try/league/api?scope='+encodedId+'&cohort=all&filter=global&trust=all&includeOffline=1'
-  const leagueURL=leagueBase+'&aroundViewer=1&limit='+size+(startOffset>0?'&offset='+startOffset:'')
+  const baseParams=new URLSearchParams()
+  baseParams.set('scope',id)
+  if(activeBoardId!==DEFAULT_BOARD_ID)baseParams.set('boardId',activeBoardId)
+  baseParams.set('cohort','all')
+  baseParams.set('filter','global')
+  baseParams.set('trust',effectiveTrust)
+  if(wantSelfReported)baseParams.set('includeSelfReported','1')
+  if(wantOffline)baseParams.set('includeOffline','1')
+  const leagueBase=valid?'/try/league/api?'+baseParams.toString():''
+  const pageParams=new URLSearchParams(baseParams)
+  pageParams.set('aroundViewer','1')
+  pageParams.set('limit',String(size))
+  if(startOffset>0)pageParams.set('offset',String(startOffset))
+  const leagueURL=valid?'/try/league/api?'+pageParams.toString():''
   const [board,runs,mine,device]=await Promise.allSettled([
     valid?read(leagueURL,'rows',signed,startOffset===0?leagueBase:null):Promise.reject(Error('Unavailable')),
     valid?read(runsURL,'items'):Promise.reject(Error('Unavailable')),
@@ -433,24 +490,86 @@ export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=
     valid&&readLocal?Promise.resolve().then(()=>readLocal(id,owner)):[],
   ])
   const personal=personalPlays(id,owner,device.value??[],mine.value?.items??[])
-  const sections=[['rows','Verified'],['selfReportedRows','Self-reported'],['stepAssistedRows','Step-assisted'],['offlineRows','Offline']]
+  const sections=[['rows','Verified']]
+  if(wantSelfReported)sections.push(['selfReportedRows','Self-reported'])
+  if(effectiveTrust==='all'||effectiveTrust==='step_assisted')sections.push(['stepAssistedRows','Step-assisted'])
+  if(wantOffline)sections.push(['offlineRows','Offline'])
+  const normProv=v=>typeof v==='string'?v.trim().toLowerCase().replace(/[\s-]+/g,'_'):''
+  const VERIFIED_PROV_SET=new Set([
+    'audited','verified','verified_tier',
+    'verified_roc','verified_replay','verified_ram_watch','verified_host_abi',
+  ])
+  const classifyRawProvenance=r=>{
+    const fields=[r?.verificationTier,r?.trust,r?.tier].filter(v=>v!==undefined&&v!==null&&v!=='')
+    let hasSelf=false,hasOffline=false,hasStep=false,hasUnknown=false,hasVerified=false
+    for(const raw of fields){
+      if(typeof raw!=='string'){hasUnknown=true;continue}
+      const tok=normProv(raw)
+      if(!tok){hasUnknown=true;continue}
+      if(VERIFIED_PROV_SET.has(tok)){hasVerified=true;continue}
+      if(tok==='self_reported'){hasSelf=true;continue}
+      if(tok==='offline'){hasOffline=true;continue}
+      if(tok==='step_assisted'){hasStep=true;continue}
+      hasUnknown=true
+    }
+    return {hasSelf,hasOffline,hasStep,hasUnknown,hasVerified}
+  }
   const tierOf=(raw,fallback)=>{
     if(raw==null||raw==='')return fallback
-    if(raw==='audited'||raw==='verified'||raw==='verified_tier'||raw==='Verified')return 'Verified'
-    if(raw==='self_reported'||raw==='self-reported'||raw==='Self-reported')return 'Self-reported'
-    if(raw==='step_assisted'||raw==='step-assisted'||raw==='Step-assisted')return 'Step-assisted'
-    if(raw==='offline'||raw==='Offline')return 'Offline'
+    const tok=normProv(raw)
+    if(VERIFIED_PROV_SET.has(tok))return 'Verified'
+    if(tok==='self_reported')return 'Self-reported'
+    if(tok==='step_assisted')return 'Step-assisted'
+    if(tok==='offline')return 'Offline'
     return 'Self-reported'
   }
+  const isRowHidden=(norm,raw=null)=>{
+    const rp=classifyRawProvenance(raw)
+    const np=classifyRawProvenance(norm)
+    if(!wantSelfReported&&(norm?.verificationTier==='self_reported'||norm?.tier==='Self-reported'||rp.hasSelf||rp.hasUnknown||np.hasSelf||np.hasUnknown))return true
+    if(!wantOffline&&(norm?.tier==='Offline'||rp.hasOffline||np.hasOffline))return true
+    if(effectiveTrust!=='all'&&effectiveTrust!=='step_assisted'&&(norm?.tier==='Step-assisted'||rp.hasStep||np.hasStep))return true
+    return false
+  }
   const normalizeRow=(r,fallback)=>{
-    const tier=tierOf(r.trust??r.tier,fallback)
-    const id=runKey(r.receipt?.runId)?r.receipt.runId:runKey(r.runId)?r.runId:null
-    const norm={player:nameOf(r),score:r.score,rank:r.rank,tier,id}
-    cabinetRowKeys.set(norm,computeCabinetRowKey({...r,tier,id,player:norm.player},tier))
+    const prov=classifyRawProvenance(r)
+    let verificationTier=normalizeVerificationTier(r.verificationTier,r.trust??r.tier)
+    let tier=tierOf(r.verificationTier??r.trust??r.tier,fallback)
+    if(prov.hasOffline){
+      tier='Offline'
+      verificationTier='self_reported'
+    }else if(prov.hasSelf||prov.hasUnknown){
+      tier='Self-reported'
+      verificationTier='self_reported'
+    }else if(prov.hasStep){
+      tier='Step-assisted'
+    }
+    const rid=runKey(r.receipt?.runId)?r.receipt.runId:runKey(r.runId)?r.runId:null
+    const norm={
+      player:nameOf(r),
+      score:r.score,
+      rank:r.rank,
+      tier,
+      verificationTier,
+      id:rid,
+      metric:r.metric??null,
+      metrics:r.metrics??null,
+      matchStats:r.matchStats??null,
+    }
+    cabinetRowKeys.set(norm,computeCabinetRowKey({...r,tier,id:rid,player:norm.player},tier))
     return norm
   }
   const boardValue=board.status==='fulfilled'?board.value:null
-  let scores=cached?.scores??[]
+  let scores=(Array.isArray(cached?.scores)?cached.scores:[]).filter(r=>{
+    if(!r||isRowHidden(r,r))return false
+    if(typeof r.score!=='number'||!Number.isFinite(r.score))return false
+    if(!wantSelfReported){
+      const p=classifyRawProvenance(r)
+      const allowed=p.hasVerified||(wantOffline&&p.hasOffline)||((effectiveTrust==='all'||effectiveTrust==='step_assisted')&&p.hasStep)
+      if(!allowed)return false
+    }
+    return true
+  })
   if(boardValue){
     const seen=new Set()
     const bucketCount=new Map()
@@ -460,6 +579,7 @@ export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=
       for(const r of list){
         if(!Number.isFinite(r?.score))continue
         const norm=normalizeRow(r,fallback)
+        if(isRowHidden(norm,r))continue
         const key=cabinetRowKey(norm,norm.tier)
         if(seen.has(key))continue
         const used=bucketCount.get(norm.tier)||0
@@ -473,20 +593,25 @@ export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=
   }
   const totalPlayers=safePosInt(boardValue?.totalPlayers)??safePosInt(cached?.totalPlayers)
   const viewerRankRaw=boardValue?.viewerRank
-  const viewerRank=viewerRankRaw&&safePosInt(viewerRankRaw.rank)
+  let viewerRank=viewerRankRaw&&safePosInt(viewerRankRaw.rank)
     ?{rank:viewerRankRaw.rank,
       totalPlayers:safePosInt(viewerRankRaw.totalPlayers)??totalPlayers??null,
       score:Number.isFinite(viewerRankRaw.score)?viewerRankRaw.score:null,
       runId:runKey(viewerRankRaw.runId)?viewerRankRaw.runId:null,
       trust:typeof viewerRankRaw.trust==='string'?viewerRankRaw.trust:null,
-      row:viewerRankRaw.row?normalizeRow(viewerRankRaw.row,tierOf(viewerRankRaw.row.trust??viewerRankRaw.trust,'Verified')):null}
+      verificationTier:normalizeVerificationTier(viewerRankRaw.verificationTier,viewerRankRaw.trust),
+      row:viewerRankRaw.row?normalizeRow(viewerRankRaw.row,tierOf(viewerRankRaw.row.verificationTier??viewerRankRaw.row.trust??viewerRankRaw.tier,'Verified')):null}
     :null
+  if(viewerRank&&(isRowHidden(viewerRank,viewerRankRaw)||(viewerRank.row&&isRowHidden(viewerRank.row,viewerRankRaw.row)))){
+    viewerRank=null
+  }
   const viewerWindow=[]
   if(Array.isArray(boardValue?.viewerWindow)){
     const winSeen=new Set()
     for(const r of boardValue.viewerWindow){
       if(!Number.isFinite(r?.score))continue
-      const norm=normalizeRow(r,tierOf(r.trust??r.tier,'Verified'))
+      const norm=normalizeRow(r,tierOf(r.verificationTier??r.trust??r.tier,'Verified'))
+      if(isRowHidden(norm,r))continue
       const key=cabinetRowKey(norm,norm.tier)
       if(winSeen.has(key))continue
       winSeen.add(key)
@@ -497,12 +622,18 @@ export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=
   const hasMore=Boolean(boardValue?.hasMore)
   const nextCursor=boardValue?.nextCursor??null
   const resolvedOffset=Number.isSafeInteger(boardValue?.offset)?boardValue.offset:startOffset
-  const plays=(runs.value?.items??[]).filter(r=>r?.appId===id&&runKey(r.runId))
+  const plays=(runs.value?.items??[]).filter(r=>runMatchesCabinetApp(r,id)&&runKey(r.runId))
   const replays=runs.status==='fulfilled'?plays.filter(r=>r.endedAt!=null)
     .map(r=>({id:r.runId,player:nameOf(r),at:r.endedAt,score:r.score,offline:!!r.offline,replay:'server'})):cached?.replays??[]
   const errors={leaderboard:board.reason?.message,replays:runs.reason?.message,personal:mine.reason?.message||device.reason?.message}
   return {online:board.status==='fulfilled'||runs.status==='fulfilled',scores,replays,personal,
     totalPlayers,viewerRank,viewerWindow,offset:resolvedOffset,rawCount,hasMore,nextCursor,
+    boardId:boardValue?.boardId??activeBoardId,
+    boardSpec:boardValue?.boardSpec??null,
+    boards:Array.isArray(boardValue?.boards)?boardValue.boards:[],
+    selfReportedAvailable:boardValue?.selfReportedAvailable!==false,
+    verificationTiers:Array.isArray(boardValue?.verificationTiers)?boardValue.verificationTiers:[],
+    includeSelfReported:wantSelfReported,
     publicPlays:plays.length,more:!!runs.value?.nextCursor,moreMine:!!mine.value?.nextCursor,
     errors,error:errors.leaderboard||errors.replays||null}
 }
@@ -513,7 +644,7 @@ const NON_APP_REPLAY_KINDS=new Set(['cartridge-machine','fixture-subset','platfo
 export function isReplayCapable(game){
   if(!game||typeof game!=='object')return false
   const id=typeof game.id==='string'?game.id.trim():''
-  if(!id||isPoolExcludedId(id))return false
+  if(!id||isPoolExcludedId(id)||isPoolExcludedScope(id))return false
   if(
     NON_APP_REPLAY_KINDS.has(normToken(game.kind))||
     NON_APP_REPLAY_KINDS.has(normToken(game.runtimeKind))||
@@ -521,7 +652,12 @@ export function isReplayCapable(game){
     NON_APP_REPLAY_KINDS.has(normToken(game.leaderboardSupport?.reason))
   )return false
   if(game.leaderboardSupport?.excluded===true)return false
+  const isCartridge=
+    normToken(game.kind)==='cartridge'||
+    normToken(game.programKind)==='cartridge'||
+    (typeof game.systemId==='string'&&game.systemId.trim()!=='')
   return Boolean(
+    isCartridge||
     game.hasReplayOverlay===true||
     game.verified===true||
     game.leaderboardSupport?.eligible===true||
@@ -697,6 +833,88 @@ export function cabinetBack(api,host=globalThis.window,opts={}){
   })
 }
 
+export function createCabinetAmbienceDucker(api, dialog = null, game = null){
+  let ducked=false
+  let restored=false
+  let mutedByCabinet=false
+  let muteTarget=null
+  let duckFn=null
+  const gameId=game?.id??api?.currentGame?.id??null
+
+  function emitDuckEvent(isDucked){
+    try{
+      if(typeof globalThis.dispatchEvent==='function'&&typeof CustomEvent==='function'){
+        globalThis.dispatchEvent(new CustomEvent('id-super-cabinet-audio',{
+          detail:{ducked:Boolean(isDucked),gameId},
+        }))
+      }
+    }catch{}
+  }
+
+  function resolveAudioTarget(){
+    if(typeof api?.duckAmbience==='function')return {kind:'fn',fn:v=>api.duckAmbience(v)}
+    if(typeof api?.setAmbienceDucked==='function')return {kind:'fn',fn:v=>api.setAmbienceDucked(v)}
+    const atmo=api?.atmosphere||api?.atmo||api
+    if(typeof atmo?.setDucked==='function')return {kind:'fn',fn:v=>atmo.setDucked(v)}
+    if(typeof atmo?.muted==='function'&&typeof atmo?.mute==='function')return {kind:'mute',target:atmo}
+    return null
+  }
+
+  function duck(){
+    if(ducked)return false
+    ducked=true
+    restored=false
+    const resolved=resolveAudioTarget()
+    if(resolved?.kind==='fn'){
+      duckFn=resolved.fn
+      try{duckFn(true)}catch{}
+    }else if(resolved?.kind==='mute'){
+      muteTarget=resolved.target
+      let alreadyMuted=false
+      try{alreadyMuted=Boolean(muteTarget.muted())}catch{alreadyMuted=true}
+      if(!alreadyMuted){
+        try{
+          muteTarget.mute()
+          mutedByCabinet=true
+        }catch{
+          mutedByCabinet=false
+        }
+      }
+    }
+    emitDuckEvent(true)
+    return true
+  }
+
+  function restore(){
+    if(!ducked||restored)return false
+    restored=true
+    ducked=false
+    if(duckFn){
+      const fn=duckFn
+      duckFn=null
+      try{fn(false)}catch{}
+    }else if(mutedByCabinet&&muteTarget){
+      const target=muteTarget
+      mutedByCabinet=false
+      muteTarget=null
+      try{
+        if(Boolean(target.muted()))target.mute()
+      }catch{}
+    }else{
+      mutedByCabinet=false
+      muteTarget=null
+    }
+    emitDuckEvent(false)
+    return true
+  }
+
+  return {
+    duck,
+    restore,
+    isDucked:()=>ducked,
+  }
+}
+
 export function cabinetView(api,dialog,frame,prefs,game=null){
   const backCapture=createBackCapture()
   cabinetBack(api,undefined,{
@@ -706,6 +924,10 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     },
   })
   const activeGame=game??api?.currentGame??null
+  const ambienceDucker=createCabinetAmbienceDucker(api,dialog,activeGame)
+  ambienceDucker.duck()
+  const onDialogCloseDuck=()=>ambienceDucker.restore()
+  dialog?.addEventListener?.('close',onDialogCloseDuck)
   const header=dialog.querySelector('header'),exit=header.querySelector('#exit')
   let disposed=false,owned=false
   const iconChain=activeGame?resolveCabinetImageChain(activeGame,globalThis.location?.origin):[]
@@ -834,7 +1056,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     scoresBtn.setAttribute('aria-expanded','false')
     scoresBtn.setAttribute('aria-label','Toggle leaderboard and replays')
   }
-  let drawer=null,drawerTab='leaderboard',loaded=null,loadingMore=false
+  let drawer=null,drawerTab='leaderboard',loaded=null,loadingMore=false,activeBoardId=DEFAULT_BOARD_ID,showSelfReported=false
   // Cabinet fullscreen is its own state, distinct from Super's. Opening an
   // app defaults to cabinet-fullscreen: the dialog fills the viewport (CSS)
   // and, when nothing is natively fullscreen yet, native fullscreen is
@@ -963,15 +1185,72 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
         }
         item.className='cabinet-score-row'
         const date=row.at?new Date(row.at).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):''
+        const metricKey=row.metric||loaded?.boardSpec?.metric||'points'
+        const metricUnit=metricKey==='timeMs'||metricKey==='bestLapMs'||metricKey==='ms'?'ms':
+          metricKey==='kda'?'kda':metricKey==='elo'?'elo':metricKey==='completionPct'||metricKey==='pct'?'pct':
+          metricKey==='winRate'||metricKey==='ratio'?'ratio':metricKey==='moves'?'moves':'points'
+        const scoreStr=Number.isFinite(row.score)?(loaded?.boardSpec?.metric?formatMetricValue(row.score,{unit:metricUnit}):String(row.score)):''
+        const tierLabel=row.verificationTier==='verified_roc'?'Verified · Roc':
+          row.verificationTier==='verified_replay'?'Verified · Replay':
+          row.verificationTier==='verified_ram_watch'?'Verified · RAM Watch':
+          row.verificationTier==='verified_host_abi'?'Verified · Host ABI':
+          row.verificationTier==='self_reported'?'Self-reported':row.tier||''
+        const detailParts=[]
+        const stats={...(row.metrics||{}),...(row.matchStats||{})}
+        if(Number.isFinite(stats.wins)||Number.isFinite(stats.losses)){
+          const w=Number.isFinite(stats.wins)?stats.wins:0
+          const l=Number.isFinite(stats.losses)?stats.losses:0
+          const d=Number.isFinite(stats.draws)?stats.draws:0
+          detailParts.push(d>0?`${w}W-${l}L-${d}D`:`${w}W-${l}L`)
+        }
+        if(Number.isFinite(stats.kills)&&stats.kills>=0&&Number.isFinite(stats.deaths)&&stats.deaths>=0&&(stats.assists===undefined||(Number.isFinite(stats.assists)&&stats.assists>=0))){
+          const a=Number.isFinite(stats.assists)?stats.assists:0
+          const kdaVal=computeKda(stats.kills,stats.deaths,a)
+          detailParts.push(`${stats.kills}/${stats.deaths}/${a} · KDA ${Number.isFinite(kdaVal)?kdaVal.toFixed(2):'0.00'}`)
+        }
+        if(Number.isFinite(stats.laps))detailParts.push(`${stats.laps} laps`)
+        if(stats.level!==undefined&&stats.level!==null&&stats.level!=='')detailParts.push(`Lv ${stats.level}`)
         item.textContent=(ranked?(row.rank??index+1)+'. ':'')+row.player+
-          (Number.isFinite(row.score)?' · '+row.score:'')+
-          (row.tier?' · '+row.tier:'')+
+          (scoreStr?' · '+scoreStr:'')+
+          (detailParts.length?' · '+detailParts.join(' · '):'')+
+          (tierLabel?' · '+tierLabel:'')+
           (row.offline?' · Offline *':'')+
           (date?' · '+date:'')+(row.finished===false?' · Partial':'')+(watch?' · Watch':'')
         drawer.append(item)
       }
     }
     if(drawerTab==='leaderboard'){
+      const controls=document.createElement('div')
+      controls.className='cabinet-board-controls'
+      if((Array.isArray(loaded.boards)&&loaded.boards.length>1)||loaded.boardSpec){
+        const sel=document.createElement('select')
+        sel.className='cabinet-board-select'
+        sel.setAttribute('aria-label','Select leaderboard')
+        const boardList=Array.isArray(loaded.boards)&&loaded.boards.length?loaded.boards:[loaded.boardSpec]
+        for(const b of boardList){
+          if(!b?.boardId)continue
+          const opt=document.createElement('option')
+          opt.value=b.boardId
+          opt.textContent=(b.label||b.boardId)+(b.direction==='asc'?' (ASC)':' (DESC)')
+          if(b.boardId===activeBoardId)opt.selected=true
+          sel.append(opt)
+        }
+        sel.onchange=()=>{activeBoardId=sel.value||DEFAULT_BOARD_ID;void refresh()}
+        controls.append(sel)
+      }
+      if(!isPoolExcludedId(activeGame?.id||'')&&loaded.selfReportedAvailable!==false){
+        const toggleLabel=document.createElement('label')
+        toggleLabel.className='cabinet-self-reported-toggle'
+        const cb=document.createElement('input')
+        cb.type='checkbox'
+        cb.checked=showSelfReported
+        cb.onchange=()=>{showSelfReported=Boolean(cb.checked);void refresh()}
+        const span=document.createElement('span')
+        span.textContent='Show unverified / self-reported'
+        toggleLabel.append(cb,span)
+        controls.append(toggleLabel)
+      }
+      if(controls.children.length)drawer.append(controls)
       if(loaded.viewerRank){
         const vr=loaded.viewerRank
         const banner=document.createElement('p')
@@ -987,7 +1266,8 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
         total.textContent=loaded.totalPlayers.toLocaleString()+' ranked players on Cloudflare'
         drawer.append(total)
       }
-      for(const tier of ['Verified','Self-reported','Step-assisted','Offline']){
+      const visibleTiers=showSelfReported?['Verified','Self-reported','Step-assisted','Offline']:['Verified']
+      for(const tier of visibleTiers){
         group(tier+' scores',loaded.scores.filter(r=>(r.tier||'Verified')===tier)
           .map(row=>({...row,replay:row.id?'server':''})),true)
       }
@@ -1051,7 +1331,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     loaded=null
     renderDrawer()
     const stop=setTimeout(()=>current.abort(),10000)
-    const data=await fetchCabinetScores(activeGame,{local:api.local,signal:current.signal,owner,readLocal,limit:50,offset:0})
+    const data=await fetchCabinetScores(activeGame,{local:api.local,signal:current.signal,owner,readLocal,limit:50,offset:0,boardId:activeBoardId,includeSelfReported:showSelfReported})
     clearTimeout(stop)
     if(disposed||!drawer||request!==current||owner!==currentOwner())return
     loaded=data
@@ -1068,7 +1348,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     const stop=setTimeout(()=>current.abort(),10000)
     let data
     try{
-      data=await fetchCabinetScores(activeGame,{local:api.local,signal:current.signal,owner,readLocal,limit:50,offset:nextOffset})
+      data=await fetchCabinetScores(activeGame,{local:api.local,signal:current.signal,owner,readLocal,limit:50,offset:nextOffset,boardId:activeBoardId,includeSelfReported:showSelfReported})
     }catch(err){
       clearTimeout(stop)
       if(disposed||!drawer||request!==current||owner!==currentOwner()){loadingMore=false;return}
@@ -1303,6 +1583,8 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   applyCabinetFull()
   api.onClose(()=>{
     disposed=true
+    dialog?.removeEventListener?.('close',onDialogCloseDuck)
+    ambienceDucker.restore()
     request?.abort()
     closeReplaySheet()
     globalThis.removeEventListener?.('message',onCabinetMessage)

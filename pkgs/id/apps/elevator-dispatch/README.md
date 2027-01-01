@@ -60,3 +60,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/elevator-dispatch/stdio/build.
   513–514), matching `purity = "pure"` and `permissions = []` in `app.toml`
   per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   (verified by 36 inline `expect` tests in `game/Game.roc`).
+
+## Manifest Drift Audit (`app.toml`)
+
+- **Audited against `origin/main` (`58641938f86a`) on `2026-12-30T19:13:07Z`:**
+  - [`app.toml`](app.toml) parses cleanly: `id = "elevator-dispatch"`, `name = "Elevator Dispatch"`, `version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/elevator-dispatch"`, `wasm_bundle = "web/elevator-dispatch-web.wasm"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
+  - [`game/Game.roc`](game/Game.roc) exports `program` (`game/Game.roc:56`), implements `wants = |_m| "{}"` (`game/Game.roc:513-514`), and contains `36` inline `expect` assertions (`game/Game.roc:692-902`); zero code-level manifest drift observed.

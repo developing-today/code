@@ -66,3 +66,16 @@ Multi-platform Roc provenance-tracked recommendations and merged sidebar feed ap
 - **Capability protocol (`core/App.roc:224-225`)**: returns `wants = |_model| "{}"`
   per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching
   [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`, 13 inline `expect` checks).
+
+## Manifest Drift Audit
+
+Audited at base `e6b22780c3ffe178a497f8c2624412f7d1be7dff` (run `20270101-202050z`, model `Gemini`, `2027-01-01T20:20:50Z` / `2027-01-01T14:20:50-06:00`, seed `Gemini|2027-01-01T20:20:50Z|2027-01-01T14:20:50-06:00`):
+
+- **Manifest:** `app.toml` parses cleanly (`tomllib`).
+- **Identity:** `id = "recommendations"`, `name = "Recommendations"`, `version = "0.1.0"`.
+- **Classification:** `primary_genre = "productivity"`, `genres = ["productivity", "collaboration"]`.
+- **Program & Interface:** `program.kind = "roc-world"`, `program.source = "program/"`, `interfaces.web.mode = "adapter"`, `interfaces.web.route = "/recommendations"`.
+- **Platforms:** 8 declared (`roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/recommendations-web.wasm"`.
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`.
+- **Source Verification (`core/App.roc`):** `wants = |_model| "{}"` (lines 225-225); **13** inline `expect` blocks.
+- **Drift Result:** **0 code/manifest drift** detected between `app.toml` and `core/App.roc`.

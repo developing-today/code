@@ -5,7 +5,10 @@ switch, checked and debugged on this Mac. This page describes mechanisms, which
 change only when the code does. Point-in-time findings, with their dates, are in
 [`2026-10-19-reliability-review.md`](2026-10-19-reliability-review.md); the MCP
 servers behind mcpx are in [`mcp.md`](mcp.md). The fleet's remote databases are
-Turso; their creation rule, inventory and conversion debt are in
+Turso (plus Cloudflare D1 for the live `fleet-queue` store, migrated off Turso
+with the former Turso `fleet-queue` deleted on 2026-12-24; see
+[`queue-turso-cutover.md`](queue-turso-cutover.md), `#22556`); the Turso
+creation rule, inventory and conversion debt are in
 [`turso-databases.md`](turso-databases.md). Timed Mac launchd jobs (Surface 5,
 `#11805`: `git-maintenance`, `opencode-prune-report`, `opencode-tmp-guard`) and
 Linux systemd timers (Surface 2) are inventoried in
@@ -84,7 +87,9 @@ terminal, so closing that terminal does not stop it; it is reparented to launchd
 and has no idle exit (dezren39/nix#669).
 Both open the one database `~/.local/share/opencode/opencode.db` (`OPENCODE_DB`,
 forced by the wrapper in `flake.nix`). The fleet's _remote_ databases are Turso
-ones; before creating or converting any of them, read
+ones (plus Cloudflare D1 for the live `fleet-queue` store per
+[`queue-turso-cutover.md`](queue-turso-cutover.md), `#22556`); before creating
+or converting any Turso database, read
 [`turso-databases.md`](turso-databases.md) — every new fleet Turso database must
 be created with `--tursodb` at birth, and libsql databases cannot be converted in
 place.

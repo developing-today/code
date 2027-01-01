@@ -28,12 +28,12 @@ The view always declares its actions as a verbatim `Buttons:` row (e.g. `Buttons
 
 ## Manifest & Platforms
 
-Declared in `app.toml`:
+Declared in [`app.toml`](app.toml) and [`game/Game.roc`](game/Game.roc):
 
 - **Identity:** `id = "rogue-fov-dungeon"`, `name = "Rogue FOV Dungeon"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/rogue-fov-dungeon"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/rogue-fov-dungeon-web.wasm"`)
-- **Purity & wants:** `purity = "pure"`, `permissions = []` (`app.toml:22-23`; `game/Game.roc:1382-1383` declares `wants = |_m| "{}"`; 49 inline `expect` checks in `game/Game.roc`)
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`app.toml:22-23`; `game/Game.roc:1382-1383` declares `wants = |_m| "{}"`; 48 inline `expect` checks in `game/Game.roc`)
 - **Build & test:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`. From the repository root:
 
 ```sh
@@ -42,6 +42,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/rogue-fov-dungeon/program/buil
 nix develop ./pkgs/id --command bash pkgs/id/apps/rogue-fov-dungeon/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/rogue-fov-dungeon/stdio/build.sh
 node pkgs/id/apps/rogue-fov-dungeon/test-web.mjs
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app rogue-fov-dungeon
 ```
 
 ## Host ABI & Platform Contracts
@@ -65,5 +66,20 @@ node pkgs/id/apps/rogue-fov-dungeon/test-web.mjs
   wired into `Game.program` at `game/Game.roc:73-83`) per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
   [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
-  and [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol)
+  and [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)
   — no host capability requests or runtime subscriptions.
+
+## Manifest (`app.toml`) Audit
+
+Line-by-line audit of `app.toml` against `game/Game.roc`, `program/main.roc`, `web/main.roc`, `stdio/main.roc`, and `web/build.sh` at `84e8413a79490391728ac4649736b21891a39e64` (`2027-01-01T09:00:37Z`): **zero drift**.
+
+| Manifest Field                              | Declared Value                                                                                                        | Source Verification                                                                                                     | Status |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------ |
+| `[app].id` / `name` / `version`             | `"rogue-fov-dungeon"` / `"Rogue FOV Dungeon"` / `"0.1.0"`                                                             | `game/Game.roc:1560`, `L1598` emit `"app_id":"rogue-fov-dungeon"`                                                       | Match  |
+| `[app].primary_genre` / `genres`            | `"roguelike"` / `["roguelike", "adventure"]`                                                                          | Matches 5-floor shadowcast FOV roguelike in `game/Game.roc`                                                             | Match  |
+| `[program].kind` / `source`                 | `"roc-world"` / `"program/"`                                                                                          | `program/main.roc:10` binds `Game.program` (`game/Game.roc:73-83`)                                                      | Match  |
+| `[interfaces.web].mode` / `route`           | `"adapter"` / `"/rogue-fov-dungeon"`                                                                                  | `web/main.roc:10` binds `Game.program`; route matches `app.id`                                                          | Match  |
+| `[platforms].supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` (`Inspect.stdio_full(Game.program, "rogue-fov-dungeon")`) | Match  |
+| `[platforms].default_surface` / `line_mode` | `"text"` / `true`                                                                                                     | Text-first dungeon view and line commands in `game/Game.roc` (2,437 lines, 48 `expect` tests)                           | Match  |
+| `[platforms].wasm_bundle`                   | `"web/rogue-fov-dungeon-web.wasm"`                                                                                    | `web/build.sh:9` invokes `build-midway.sh` emitting `web/rogue-fov-dungeon-web.wasm`                                    | Match  |
+| `[platforms].purity` / `permissions`        | `"pure"` / `[]`                                                                                                       | `game/Game.roc:1382-1383` `wants` returns `"{}"` (no host capabilities requested)                                       | Match  |

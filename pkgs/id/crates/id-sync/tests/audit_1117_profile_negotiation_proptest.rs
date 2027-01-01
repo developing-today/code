@@ -299,3 +299,73 @@ fn profile_monotonicity_downgrade_floor_and_role_guards() {
         Err(NegotiationError::WrongRole)
     ));
 }
+
+// ---- fix-forward r11 content-compare union (published/id-sync-audit-1117-profile-negotiation-v2) ----
+// Assertions unique to this generation, composed onto the generation
+// already on main; main's items above are untouched. Provenance:
+// run-2026-12-22-aggregate/compare_cc_r11.json + analyze_cc_r11.json.
+
+#[test]
+fn profile_monotonicity_downgrade_floor_and_role_guards_cc11() {
+    let ordered = [
+        WireProfile::Thin,
+        WireProfile::Standard,
+        WireProfile::Rich,
+        WireProfile::Server,
+    ];
+    for pair in ordered.windows(2) {
+        let lo = pair[0];
+        let hi = pair[1];
+        assert!(lo < hi);
+        assert!(lo.limits().max_frame_bytes <= hi.limits().max_frame_bytes);
+        assert!(lo.limits().max_rooms <= hi.limits().max_rooms);
+        assert_eq!(
+            lo.capabilities_mask() & hi.capabilities_mask(),
+            lo.capabilities_mask()
+        );
+    }
+
+    // Room ID length boundaries.
+    assert!(validate_room_id("").is_err());
+    let max_room = "a".repeat(MAX_ROOM_ID_LEN);
+    assert!(validate_room_id(&max_room).is_ok());
+    let over_room = "a".repeat(MAX_ROOM_ID_LEN + 1);
+    assert!(validate_room_id(&over_room).is_err());
+
+    // Thin profile rejects Global interest scope.
+    assert!(
+        InterestScope::Global
+            .validate_for_profile(WireProfile::Thin)
+            .is_err()
+    );
+    let two_rooms: BTreeSet<String> = ["room-a".to_owned(), "room-b".to_owned()].into();
+    let multi = InterestScope::Rooms(two_rooms.into_iter().collect());
+    assert!(multi.validate_for_profile(WireProfile::Thin).is_err());
+
+    // Responder with Rich floor rejects Thin-only initiator.
+    let thin_cfg = NegotiationConfig::for_profile(WireProfile::Thin);
+    let rich_cfg = NegotiationConfig::for_profile(WireProfile::Rich);
+    let mut initiator = ProfileSession::new(SessionRole::Initiator, thin_cfg, false).unwrap();
+    let mut responder = ProfileSession::new(SessionRole::Responder, rich_cfg, false).unwrap();
+    let hello = initiator
+        .start_hello([1u8; 32], Some([2u8; 32]), 100, [7u8; 16])
+        .unwrap();
+    assert!(
+        responder
+            .accept_hello_frame(&hello, [2u8; 32], Some([1u8; 32]), 100)
+            .is_err()
+    );
+    assert!(matches!(responder.state(), SessionState::Rejected(_)));
+
+    // Wrong role guards.
+    let mut bad_responder = ProfileSession::new(
+        SessionRole::Responder,
+        NegotiationConfig::server_all_profiles(),
+        false,
+    )
+    .unwrap();
+    assert!(matches!(
+        bad_responder.start_hello([2u8; 32], None, 100, [9u8; 16]),
+        Err(NegotiationError::WrongRole)
+    ));
+}

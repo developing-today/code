@@ -28,7 +28,7 @@ Tempo is kept in hundredths of a BPM and times in hundredths of a millisecond. E
 
 ## Snapshots
 
-`snapshot` encodes the state as eight space-separated fields:
+`snapshot` ([`core/App.roc`](core/App.roc) L790–L791) encodes the state as eight space-separated fields:
 `metronome <bpm> <beats>/<unit> <accents> <taps> <show> <target>
 <score>,<lives>,<level>,<hints>,<seed>,<check>`, where
 `<accents>` and `<taps>` are comma-separated lists or `-` when empty,
@@ -41,7 +41,7 @@ banked round per level plus the current one, each paying at most
 between them), and unreachable combinations such as a cleared round at
 zero lives are rejected, so an inflated or impossible state is refused
 even with a recomputed checksum. A hint debt with no challenge in
-progress is a reachable state and round-trips. `restore` replays the
+progress is a reachable state and round-trips. `restore` ([`core/App.roc`](core/App.roc) L802–L849, accepting 6-, 7-, or 8-field snapshots at L806 and rejecting `lives == 0` when `challenge_done` at L842) replays the
 fields through `sig`, `bpm`, `accent`, `challenge` (before the taps, so they
 score rather than set the tempo), `taps`, and `beats` from `init(0)`, applies
 the arcade field, and checks that `snapshot(state) == text`; otherwise it
@@ -50,9 +50,14 @@ seven-field snapshots without the arcade field still restore exactly as
 before, with arcade defaults (score 0, three lives, level 1, no hint used,
 seed 0) — including legacy challenge runs of up to nine taps.
 
+### Records & Status-Wrapped Snapshots
+
+- **Records (`core/App.roc:142-143`):** `records = |model| Panel.records(panel(model))` delegates to [`Panel.records`](../../packages/id-app-kit/Panel.roc) (`Panel.roc:189-190, 202-227`), emitting JSON with `app_id` (`"metronome-tap-tempo"`), `message` (`Str`), `ok` (`Bool`), and `lines` (`List(Str)`), with a `"{}"` fallback if JSON encoding fails.
+- **Status-wrapped snapshots (`core/App.roc:20`):** `program = Panel.keep_status(...)` (`Panel.roc:154-200`) appends `\n#status <1|0> <escaped_message>` to `program.snapshot` so `restore` preserves `message` and `ok` whenever the inner snapshot body round-trips cleanly, while remaining backward-compatible with legacy snapshots lacking `#status`.
+
 ## Manifest and capabilities
 
-In `app.toml`, `metronome-tap-tempo` (`name = "Metronome & Tap Tempo"`, `version = "0.1.0"`, `[program]` `kind = "roc-world"`, `source = "program/"`)
+In [`app.toml`](app.toml), `metronome-tap-tempo` (`name = "Metronome & Tap Tempo"`, `version = "0.1.0"`, `[program]` `kind = "roc-world"`, `source = "program/"`)
 declares `primary_genre = "calculator"`,
 `genres = ["calculator", "everyday-tool"]`, `route = "/metronome-tap-tempo"`
 (`mode = "adapter"`), `supported = ["roc-world", "roc-web-wasm", "roc-stdio",
@@ -61,13 +66,30 @@ declares `primary_genre = "calculator"`,
 `wasm_bundle = "web/metronome-tap-tempo-web.wasm"`, `purity = "pure"`, and
 `permissions = []`. `wants` returns `"{}"`.
 
+### Manifest (`app.toml`) Audit
+
+| Field                                     | Declared in `app.toml`                                                                                                | Source & Contract Verification                                                                                                               |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.id` / `name` / `version`             | `metronome-tap-tempo` / `Metronome & Tap Tempo` / `0.1.0`                                                             | Matches `title` (`L65`) and `app_id` (`L66`) in [`core/App.roc`](core/App.roc) (`91` inline `expect` checks)                                 |
+| `app.primary_genre` / `genres`            | `calculator` / `["calculator", "everyday-tool"]`                                                                      | Matches calculator catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`)                                                               |
+| `program.kind` / `source`                 | `roc-world` / `program/`                                                                                              | [`program/main.roc`](program/main.roc) (`L10`) exposes `App.program` (`core/App.roc:10-20`, wrapped via `Panel.keep_status`)                 |
+| `interfaces.web`                          | `mode = "adapter"`, `route = "/metronome-tap-tempo"`                                                                  | [`web/main.roc`](web/main.roc) (`L10`) exposes `App.program`; builds `web/metronome-tap-tempo-web.wasm`                                      |
+| `platforms.supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L10`) exposes `App.stdio_program` (`core/App.roc:22-31`); build scripts in `program/`, `web/`, `stdio/` |
+| `platforms.default_surface` / `line_mode` | `semantic` / `true`                                                                                                   | Semantic panel output with line-oriented command interface in `core/App.roc`                                                                 |
+| `platforms.purity` / `permissions`        | `pure` / `[]` (`app.toml:22-23`)                                                                                      | Matches `wants = \|_model\| "{}"` in [`core/App.roc`](core/App.roc) (`L127-128`)                                                             |
+
 ## Build and test
 
-From the repository root (remote CI is the supported verification path;
-`core/App.roc` contains 91 `expect` checks):
+From the repository root (remote CI is the supported verification path; `core/App.roc` has 1,188 lines and 91 col-0 `expect` checks at `L853–1188`, re-audited line-by-line against `app.toml` on `2027-01-01T16:59:08Z` / `2027-01-01T10:59:08-06:00` at `0aadb155cef3` by `Gemini` — 0 manifest/source drift):
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/stdio/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/metronome-tap-tempo/core/main.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app metronome-tap-tempo
 nix develop ./pkgs/id --command bash pkgs/id/apps/metronome-tap-tempo/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/metronome-tap-tempo/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/metronome-tap-tempo/stdio/build.sh
@@ -79,11 +101,15 @@ The build scripts emit `program/metronome-tap-tempo.wasm`,
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (Wasm32 8-callback Plaza guest ABI v1: `plaza_*`, `plaza_abi_version() -> 1`, compiled to `program/metronome-tap-tempo.wasm`), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser Web Wasm ABI v1: `web_*`), and [roc-stdio/README.md](../../examples/roc-stdio/README.md) (stdio host adapter driven by [stdio_host.zig](../../examples/roc-stdio/host/src/stdio_host.zig)).
-- **Capabilities (`wants`) protocol**: [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md), [roc-world/ABI.md#capability-protocol](../../examples/roc-world/ABI.md#capability-protocol), and [roc-web-wasm/ABI.md#capability-protocol](../../examples/roc-web-wasm/ABI.md#capability-protocol) — `wants` in [core/App.roc](core/App.roc) (`core/App.roc:127-128`, `wants = |_model| "{}"`, wrapped via `Panel.keep_status`) returns `"{}"` unconditionally, matching `purity = "pure"` and `permissions = []` in [app.toml](app.toml) (`app.toml:22-23`).
+- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (Wasm32 8-callback Plaza guest ABI v1: 16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, plus paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`, compiled to `program/metronome-tap-tempo.wasm`), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser Web Wasm ABI v1: 14 `web_*` exports + `memory`, `web_abi_version() -> 1`, 12 required + 2 optional diagnostic exports), and [roc-stdio/README.md](../../examples/roc-stdio/README.md) (stdio host adapter driven by [stdio_host.zig](../../examples/roc-stdio/host/src/stdio_host.zig)).
+- **Capabilities (`wants`) protocol**: [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) and [roc-world/ABI.md#capability-protocol](../../examples/roc-world/ABI.md#capability-protocol) — `wants` in [core/App.roc](core/App.roc) (`core/App.roc:127-128`, `wants = |_model| "{}"`, wrapped via `Panel.keep_status`) returns `"{}"` unconditionally, matching `purity = "pure"` and `permissions = []` in [app.toml](app.toml) (`app.toml:22-23`).
 - **Platform bindings**:
   - [program/main.roc](program/main.roc) — binds `App.program` (`core/App.roc:10-20`) to [roc-world/platform.roc](../../examples/roc-world/platform.roc).
   - [web/main.roc](web/main.roc) — binds `App.program` to [roc-web-wasm/platform.roc](../../examples/roc-web-wasm/platform.roc) (`wasm_bundle = "web/metronome-tap-tempo-web.wasm"`).
   - [stdio/main.roc](stdio/main.roc) — binds `App.stdio_program` (`core/App.roc:22-31`) to [roc-stdio/platform.roc](../../examples/roc-stdio/platform.roc).
 - **Manifest parity ([app.toml](app.toml))**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `07:17 UTC` via `17 7 * * *`, plus `workflow_dispatch`, invoking [`roc_app_census.py`](../../scripts/roc_app_census.py)), and follows [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).

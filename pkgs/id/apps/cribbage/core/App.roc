@@ -1184,15 +1184,15 @@ button_auto = |model, count, strong| List.fold(RocList.indices(count), model, |m
     }
 })
 
-cards : Str -> List(U64)
-cards = |text| parse_cards(text)
+test_cards : Str -> List(U64)
+test_cards = |text| parse_cards(text)
 
 score_of : Str, Str, Bool -> U64
-score_of = |hand, up, is_crib| score_hand(cards(hand), parse_card(up), is_crib).points
+score_of = |hand, up, is_crib| score_hand(test_cards(hand), parse_card(up), is_crib).points
 
 peg_of : Str -> { points : U64, why : Str }
 peg_of = |text| {
-    played = cards(text)
+    played = test_cards(text)
     peg_points(played, List.fold(played, 0, |acc, c| acc + pip(c)))
 }
 
@@ -1204,12 +1204,12 @@ expect crib_rank(parse_card("AC")) == 1 and pip(parse_card("AC")) == 1 and pip(p
 
 # The show: the 29 hand, a nothing hand, flushes in a hand and a crib, a
 # double run of four, and nobs.
-expect score_hand(cards("5C 5D 5S JH"), parse_card("5H"), Bool.False) == { points: 29, note: "fifteens 16, pairs 12, nobs 1" }
-expect score_hand(cards("2C 4D 6S 8H"), parse_card("KC"), Bool.False) == { points: 0, note: "nineteen" }
+expect score_hand(test_cards("5C 5D 5S JH"), parse_card("5H"), Bool.False) == { points: 29, note: "fifteens 16, pairs 12, nobs 1" }
+expect score_hand(test_cards("2C 4D 6S 8H"), parse_card("KC"), Bool.False) == { points: 0, note: "nineteen" }
 expect score_of("2H 4H 6H 8H", "KC", Bool.False) == 4 and score_of("2H 4H 6H 8H", "KC", Bool.True) == 0
 expect score_of("2H 4H 6H 8H", "KH", Bool.False) == 5 and score_of("2H 4H 6H 8H", "KH", Bool.True) == 5
-expect score_hand(cards("3C 4D 5S 5H"), parse_card("6C"), Bool.False) == { points: 14, note: "fifteens 4, pairs 2, runs 8" }
-expect score_hand(cards("JC 2D 4S 9H"), parse_card("KC"), Bool.False) == { points: 3, note: "fifteens 2, nobs 1" }
+expect score_hand(test_cards("3C 4D 5S 5H"), parse_card("6C"), Bool.False) == { points: 14, note: "fifteens 4, pairs 2, runs 8" }
+expect score_hand(test_cards("JC 2D 4S 9H"), parse_card("KC"), Bool.False) == { points: 3, note: "fifteens 2, nobs 1" }
 expect score_of("JC 2D 4S 9H", "KD", Bool.False) == 2
 
 # Pegging: fifteen, a pair, a pair royal, a run with fifteen, thirty-one,
@@ -1290,8 +1290,8 @@ expect {
 # scores one for the go and the other seat leads the next count.
 expect {
     base = lay_away(init(42))
-    over = { ..base, hands: [cards("KC"), cards("KD 9S")], count: 25, sequence: [], turn: 1 }
-    go = { ..base, hands: [cards("KC"), cards("5D 9S")], count: 20, sequence: [], turn: 1, scores: [0, 0] }
+    over = { ..base, hands: [test_cards("KC"), test_cards("KD 9S")], count: 25, sequence: [], turn: 1 }
+    go = { ..base, hands: [test_cards("KC"), test_cards("5D 9S")], count: 20, sequence: [], turn: 1, scores: [0, 0] }
     after = run(go, ["as p2", "play 9S"])
     run(over, ["as p2", "play KD"]).last_msg == "ERROR: count_over_31"
     and after.scores == [0, 1]
@@ -1303,7 +1303,7 @@ expect {
 # Thirty-one scores two and starts the count again with the other seat.
 expect {
     base = lay_away(init(42))
-    hit = { ..base, hands: [cards("KC 2H"), cards("AC 3D")], count: 30, sequence: [], turn: 1, scores: [0, 0] }
+    hit = { ..base, hands: [test_cards("KC 2H"), test_cards("AC 3D")], count: 30, sequence: [], turn: 1, scores: [0, 0] }
     after = run(hit, ["as p2", "play AC"])
     after.scores == [0, 2] and after.count == 0 and after.turn == 0
 }
@@ -1311,7 +1311,7 @@ expect {
 # Reaching 121 ends the game at once; a loser below 91 is skunked.
 expect {
     base = lay_away(init(42))
-    near = { ..base, hands: [cards("2H"), cards("KD 3S")], count: 5, sequence: [{ seat: 0, card: parse_card("5C") }], turn: 1, scores: [80, 119] }
+    near = { ..base, hands: [test_cards("2H"), test_cards("KD 3S")], count: 5, sequence: [{ seat: 0, card: parse_card("5C") }], turn: 1, scores: [80, 119] }
     close = { ..near, scores: [95, 119] }
     won = run(near, ["as p2", "play KD"])
     won.phase == "over"
@@ -1426,7 +1426,7 @@ expect {
 expect {
     m = init(42)
     text = Str.join_with(projection(m, "p1"), "\n")
-    peg = { ..lay_away(m), hands: [cards("2H"), cards("KD 3S")], count: 5, sequence: [{ seat: 0, card: parse_card("5C") }], turn: 1, scores: [101, 80] }
+    peg = { ..lay_away(m), hands: [test_cards("2H"), test_cards("KD 3S")], count: 5, sequence: [{ seat: 0, card: parse_card("5C") }], turn: 1, scores: [101, 80] }
     peg_text = Str.join_with(projection(peg, "p2"), "\n")
     Str.contains(text, "GOAL: first to 121")
     and Str.contains(text, "p1 needs 121, p2 needs 121")
@@ -1444,8 +1444,8 @@ expect {
 # keeps the three fives and the jack rather than breaking them up.
 expect {
     base = lay_away(init(42))
-    peg = { ..base, viewer: "solo", hands: [cards("2H 9C"), cards("KD 2C")], count: 5, sequence: [{ seat: 0, card: parse_card("5C") }], turn: 1, scores: [0, 0] }
-    rich = { ..init(42), hands: [cards("5C 5D 5S JH 2C 9D"), hand_of(init(42), 1)] }
+    peg = { ..base, viewer: "solo", hands: [test_cards("2H 9C"), test_cards("KD 2C")], count: 5, sequence: [{ seat: 0, card: parse_card("5C") }], turn: 1, scores: [0, 0] }
+    rich = { ..init(42), hands: [test_cards("5C 5D 5S JH 2C 9D"), hand_of(init(42), 1)] }
     best = best_discard(rich, 0)
     cpu_card(peg) == parse_card("KD")
     and ((best.a == parse_card("2C") and best.b == parse_card("9D")) or (best.a == parse_card("9D") and best.b == parse_card("2C")))

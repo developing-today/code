@@ -82,6 +82,10 @@ From the repository root (remote CI is the supported verification path):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/canasta/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/canasta/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/canasta/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/canasta/stdio/main.roc
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app canasta
 nix develop ./pkgs/id --command bash pkgs/id/apps/canasta/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/canasta/stdio/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/canasta/program/build.sh
@@ -120,7 +124,16 @@ node pkgs/id/apps/canasta/test-web.mjs
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capabilities (`wants`)**: `game/Game.roc:748-749` returns `"{}"` (no live host
   subscriptions or requests), matching `purity = "pure"` and `permissions = []`
-  in `app.toml` under the host capability contract in
+  in [`app.toml`](app.toml) (`app.toml:22-23`) under the host capability contract in
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)
   (14 inline `expect` checks in `game/Game.roc`).
+
+## Manifest Drift Audit
+
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (925 lines), platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`), build scripts (`program/build.sh`, `web/build.sh`, `stdio/build.sh`), and [`test-web.mjs`](test-web.mjs) at base commit `53be748209f8` confirms **zero manifest/source drift**:
+
+- **Identity & routing:** `id = "canasta"`, `name = "Canasta"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/canasta"`.
+- **Platforms & bundle:** `supported` matches all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/canasta-web.wasm"` matches `web/build.sh`.
+- **Purity, capabilities & source anchors:** `purity = "pure"` and `permissions = []` match `wants = |_model| "{}"` (`game/Game.roc:748-749`), with `Game.program` (`61`), `Game.stdio_program` (`67`), `layout` (`745-746`), `records` (`776-803`, emitting `"app_id": "canasta"`), `snapshot` (`815`), `restore` (`818`), and `14` inline `expect` checks (`840-921`).
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app canasta` alongside `roc test pkgs/id/apps/canasta/game/main.roc` and `node pkgs/id/apps/canasta/test-web.mjs`.

@@ -94,3 +94,19 @@ bash apps/layout/stdio/build.sh
 - **Scheduled `pkgs/id` workflows:**
   - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
   - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)
+
+### Manifest (`app.toml`) Audit
+
+Line-by-line parity check against `pkgs/id/apps/layout/app.toml`, `core/App.roc` (1,510 lines, 10 inline `expect` checks at `L1349-1493`), and platform build scripts (`base_sha` `64b3b218a72b36d1a400b927aca289359f1d7169`, 0 new code-level drift; existing `layout.self` spec-vs-manifest note preserved above):
+
+| Manifest field (`app.toml`)                 | Declared value                                                                                            | Verified source / artifact                                                                                                       |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `[app] id` / `name` / `version`             | `"layout"` / `"Layout"` / `"0.1.0"`                                                                       | `README.md` & manifest metadata                                                                                                  |
+| `[app] purity` / `default_composition_mode` | `"pure"` / `"embed"`                                                                                      | `core/App.roc:14` (pure embed-only workspace compositor)                                                                         |
+| `[app] primary_genre` / `genres`            | `"productivity"` / `["productivity", "utility"]`                                                          | Recursive embed-only workspace layout meta-app                                                                                   |
+| `[program] kind` / `source`                 | `"roc-world"` / `"program/"`                                                                              | `program/main.roc:13` (`App.program_pure`, `core/App.roc:62`) & `program/build.sh` (`layout.wasm`)                               |
+| `[interfaces.web] mode` / `route`           | `"adapter"` / `"/layout"`                                                                                 | `web/main.roc:12` (`App.program`, `core/App.roc:75`) & `web/build.sh`                                                            |
+| `[platforms] supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `program/main.roc`, `web/main.roc`, `stdio/main.roc:12` (`App.stdio_program`, `core/App.roc:83`)                                 |
+| `[platforms] default_surface` / `line_mode` | `"semantic"` / `true`                                                                                     | `core/App.roc:869-870` (`layout`) & `stdio/build.sh` (`layout-stdio`)                                                            |
+| `[platforms] wasm_bundle`                   | `"web/layout-web.wasm"`                                                                                   | `web/build.sh` emits `layout-web.wasm`                                                                                           |
+| `[platforms] purity` / `permissions`        | `"pure"` / `["layout.self"]`                                                                              | `core/App.roc:122-123` (`wants = \|_model\| "{}"`) & `program/main.roc:9` (`platform-pure.roc`; see spec-vs-manifest note above) |

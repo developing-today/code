@@ -82,3 +82,10 @@ legacy snapshots restore exactly as before.
 - **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
 - **Runtime `wants` (`game/Game.roc:409-410`)**: `wants = |_m| "{}"` emits an empty capability request object on every state, conforming to the [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol).
 - **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.
+
+## Manifest Drift Audit
+
+- **Audit Anchor:** `e31e9bc99ced` (`origin/main`)
+- **Manifest (`app.toml`):** `id = "harbor-auction"`, `name = "Harbor Auction"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres` = [`card`, `strategy`], `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/harbor-auction"`), `[platforms]` (all 8 standard targets, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/harbor-auction-web.wasm"`, `purity = "pure"`, `permissions = []`).
+- **Source Verification:** `game/Game.roc` (678 lines) exports `program` (`L16-26`), defines `wants = |_m| "{}"` (`L409-410`), and contains 39 inline `expect` assertions (`L463-670`). Entrypoints `program/main.roc:L10` (`Game.program`), `web/main.roc:L10` (`Game.program`), and `stdio/main.roc:L12` (`Inspect.stdio(Game.program)`) match the manifest.
+- **Drift Status:** No code-level manifest drift detected (static producer audit; `compiled_by_producer: false`).

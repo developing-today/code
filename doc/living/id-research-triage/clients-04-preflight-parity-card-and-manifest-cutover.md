@@ -8,6 +8,11 @@
 - **Dedupe evidence**: Checked open GitHub issues via `repo:developing-today/code is:issue is:open IDEA-0683 OR "Parity Card" OR "world preflight"`. Found direct umbrella tracker `#27653` plus overlapping open issues `#23081`, `#21464`, and `#21467`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+> **Status update (2026-12-30, verified at `93629170ec`)**: Leg 2 of `IDEA-0683` (the standalone read-only `id world preflight` CLI subcommand) has landed since the `2026-12-29` (`387f94106a`) snapshot:
+>
+> - **Landed (`id world preflight`)**: `WorldCommand::Preflight` (`--manifest`, `--expect-manifest-digest`, `--json`) is wired at `pkgs/id/crates/id-cli/src/cli/world.rs:1342-1353`, backed by `inspect_manifest` in `pkgs/id/crates/id-cli/src/commands/world/preflight.rs` (71 lines) using `id_caps::session_synth::{BuiltinSurface, MAX_PREFLIGHT_MANIFEST_BYTES, WorldPreflightManifest, cli_terminal_platform_declaration, default_surface_identity}`.
+> - **Still open**: Browser shell Parity Card UX wiring, migrating `pkgs/id/examples/tutorials/notes-wall/app.toml` (23 lines, no inline `[specializations]` section yet) off its sidecar `pkgs/id/examples/tutorials/notes-wall/specializations.toml` (27 lines), and backfilling `IDEA-0683` in `pkgs/id/book/research/idea-inventory.toml` (still `status = "recorded"` with no `issues` link).
+
 ## 1. Entry Accounting Table (1 Entry)
 
 | Entry ID    | Tier | Disposition                                                                                      | Target Packet / Existing Issue / Reason                                                                                                                                                                                                                                                                               |
@@ -33,3 +38,14 @@
   1. Wire browser shell UI to render pre-connect Parity Cards, consent diffs, and per-slot purity badges from `GET /.well-known/id/world/{world_id}/preflight` and `POST /api/caps/*`.
   2. Add the standalone read-only `id world preflight` CLI subcommand in `id-cli`.
   3. Migrate `pkgs/id/examples/tutorials/notes-wall` from sidecar `specializations.toml` to inline `app.toml` `[specializations]` with scoped `fs.sandbox.write` export.
+
+## Fleet Schedule Registry & CI Cross-Reference
+
+Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (verified at `2c0addfd2f2a`: `Surface 9` OpenClaw gateway fleet trials L982–L998 and `Surface 4` GitHub Actions schedules 95/95 exact match).
+
+Relevant scheduled workflows:
+
+- [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`)
+- [`id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`, cron `41 8 * * *`, `workflow_dispatch`)
+- [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, cron `17 7 * * *`, `workflow_dispatch`)
+- [`code-book-docs.yml`](../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *`, `workflow_dispatch`)

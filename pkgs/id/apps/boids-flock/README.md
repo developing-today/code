@@ -1,7 +1,7 @@
 # Boids Flock
 
 An emergent flocking game for Plaza (`id = "boids-flock"`, `name = "Boids Flock"`,
-`version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`,
+`version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`,
 `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`,
 `route = "/boids-flock"`) on `roc-world`,
 `roc-web-wasm`, line-oriented `roc-stdio`, and the gateway targets `roc-html`,
@@ -115,7 +115,7 @@ paused and non-click pointer events stay silent.
 
 ## Wants protocol
 
-While running, `wants(model)` (`game/Game.roc:988`) subscribes to a 10 Hz host tick:
+While running, `wants(model)` (`game/Game.roc:992-998`; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) subscribes to a 10 Hz host tick:
 
 ```json
 { "v": 1, "subscribe": ["time.tick:100"], "requests": [] }
@@ -176,8 +176,10 @@ exactly as before.
 From the repository root (remote CI is the supported verification path):
 
 ```sh
-# Run the 39 inline `expect` tests in game/Game.roc
+# Typecheck and run the 42 inline `expect` tests in game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/boids-flock/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/boids-flock/game/main.roc
+python3 pkgs/id/scripts/roc_app_census.py --check
 nix develop ./pkgs/id --command bash pkgs/id/apps/boids-flock/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/boids-flock/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/boids-flock/stdio/build.sh
@@ -197,7 +199,7 @@ own small integer stepper rather than the `id-sim-sdk`, `id-scene` and
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
   (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
   (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
@@ -208,3 +210,7 @@ own small integer stepper rather than the `id-sim-sdk`, `id-scene` and
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+
+## Scheduled CI coverage
+
+Automated CI verification and scheduled checks for `pkgs/id/` apps are cataloged in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) and enforced by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml).

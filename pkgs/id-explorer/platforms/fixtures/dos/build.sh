@@ -54,6 +54,9 @@ zig build-exe "${HERE}/core/dos_core.zig" \
   --export=dos_get_fuel_used \
   --export=dos_get_budget_misses \
   --export=dos_get_frame_dirty \
+  --export=dos_get_audio_ptr \
+  --export=dos_get_audio_len \
+  --export=dos_get_audio_sample_rate \
   -femit-bin="${HERE}/core/dos_core.wasm"
 
 node "${HERE}/build_fixtures.mjs"

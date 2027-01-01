@@ -387,3 +387,50 @@ fn export_rejects_empty_role_and_empty_program_hash() {
         })
     );
 }
+
+// ---- fix-forward r11 content-compare union (published/id-worlds-world-template-proptest-v1) ----
+// Assertions unique to this generation, composed onto the generation
+// already on main; main's items above are untouched. Provenance:
+// run-2026-12-22-aggregate/compare_cc_r11.json + analyze_cc_r11.json.
+
+#[test]
+fn export_rejects_empty_role_and_empty_program_hash_cc11() {
+    let bad_role = TemplateSource {
+        programs: Vec::new(),
+        roles: vec![SourcedRole {
+            definition: RoleDefinition {
+                name: String::new(),
+                description: "invalid".to_owned(),
+            },
+            members: Vec::new(),
+        }],
+        credentials: Vec::new(),
+        per_user_data: Vec::new(),
+        grants: Vec::new(),
+        state: BTreeMap::new(),
+    };
+    assert_eq!(
+        export_template(&bad_role),
+        Err(TemplateError::EmptyRoleName)
+    );
+
+    let bad_prog = TemplateSource {
+        programs: vec![ProgramIdentity {
+            author: "alice".to_owned(),
+            name: "demo".to_owned(),
+            version: 1,
+            content_hash: String::new(),
+        }],
+        roles: Vec::new(),
+        credentials: Vec::new(),
+        per_user_data: Vec::new(),
+        grants: Vec::new(),
+        state: BTreeMap::new(),
+    };
+    assert_eq!(
+        export_template(&bad_prog),
+        Err(TemplateError::EmptyProgramHash {
+            program: "alice/demo".to_owned(),
+        })
+    );
+}

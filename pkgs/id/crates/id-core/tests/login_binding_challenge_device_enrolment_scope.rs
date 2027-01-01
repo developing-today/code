@@ -5,6 +5,15 @@
     missing_docs,
     missing_debug_implementations
 )]
+//! ABI.md drift audit (Run 20270101-093018, base e3eccc0800bc):
+//! Pure Rust `id-core` integration test suite for `login_binding` challenge
+//! and device enrolment scopes; no `extern "C"`, `#[no_mangle]`, or Roc
+//! host/WASM linear-memory FFI surface is exercised or exposed here.
+//! Verified against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` (0 ABI drift; Refs #20792, #20785).
 
 use ed25519_dalek::SigningKey;
 use id_core::login_binding::{

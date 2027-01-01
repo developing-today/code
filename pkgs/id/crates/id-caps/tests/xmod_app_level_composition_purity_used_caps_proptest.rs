@@ -1,6 +1,8 @@
 //! Cross-module property-based invariants across `app_level`,
 //! `composition_purity`, and `used_caps`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use id_caps::app_level::{

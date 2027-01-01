@@ -17,6 +17,14 @@
 //! - `filter_response_headers` allowlist, RFC 9110 joining, tombstone dropping
 //!   on overflow, and `http_request_result_value` `MAX_EVENT_BYTES` budgeting.
 //! - Property-based invariants (`proptest!`).
+//!
+//! ABI drift-audit scope (Run 223, 2026-12-31T12:06:40Z):
+//! Pure Rust contract test suite pinning `id_caps::http_request` wire validation
+//! and response budgeting; defines no `extern "C"` FFI exports, host shims, or Roc
+//! platform bindings. Audited against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and `pkgs/id/examples/roc-stdio/platform.roc`:
+//! zero ABI drift observed.
 
 use std::collections::BTreeMap;
 

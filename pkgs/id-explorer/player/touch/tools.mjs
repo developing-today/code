@@ -50,7 +50,7 @@ export const tools = {
   "ev-charging-planner": ["Charge: charge {Battery, kWh|60} {From, %|20} {To, %|80} {Charger, kW|7.4} {Price, cents per kWh|30} {Range, km per kWh|5}"],
   "fence-post-calc": ["Fence: posts {Length, m|12} {Longest gap, m|1.8}", "Railing: balusters {Length, mm|2000} {Baluster width, mm|90}"],
   "file-drop-share": ["Share text: text {File name|note.txt} {Text*|Meet at noon}", "Share a file: drop {File name|photo.jpg} {Size|64KB} {For how long|1h} {Downloads allowed|5}"],
-  "file-explorer": ["Open: open {File|readme.md}", "Filter by tag: filter {Tag|docs}"],
+  "file-explorer": ["Filter by tag: filter {Tag|docs}"],
   "floor-pack": ["Boxes: floor {Length, ft|15} {Width, ft|12} {Sq ft in a box|20} {Price of a box|36.50} {Spare, %|10}"],
   "focus-blocks": ["Plan: focus {Start|09:00} {Work, minutes|25} {Break, minutes|5} {Blocks|4}"],
   "frame-mitre-calc": ["Frame: frame {Picture width, cm|30} {Picture height, cm|40} {Frame width, cm|3} {Mat border, cm|5}"],

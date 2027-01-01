@@ -32,3 +32,9 @@ actions that require a browser out of the offline notebook.
 Verified when graph-generated links round-trip to the same ID and API
 request, malformed or redirected links cannot select an object, and a
 room post or collection opens from Android Share without an account.
+
+## Implementation Sync & Scheduled CI
+
+- **Offline WebView routing ([`OfflineAssets.java`](../../src/main/java/today/developing/id/launchpad/OfflineAssets.java))**: Serves staged player assets under `ROOT = "https://appassets.androidplatform.net/try/player/"` (`PATH = "try/player/"`), validates app IDs against `VALID_ID = [a-z0-9][a-z0-9-]{0,79}` and seeds up to `MAX_SEED = 9_999_999_999_999_999L`, and restricts modules to `apps/<id>-web.wasm` and scripts to `(?:(?:club|touch)/)?[a-z0-9-]+.mjs`.
+- **Differential refresh & storage bounds ([`OfflineBundleRefresh.java`](../../src/main/java/today/developing/id/launchpad/OfflineBundleRefresh.java), [`OfflineBundleStore.java`](../../src/main/java/today/developing/id/launchpad/OfflineBundleStore.java))**: Enforces `MAX_CATALOG_BYTES = 4 MiB`, `MAX_JSON_DEPTH = 64`, `MAX_MODULE_BYTES = 64 MiB`, `MAX_MANIFEST_BYTES = 256 KiB`, and Wasm v1 magic header `WASM_V1` (`\0asm\1\0\0\0`).
+- **Scheduled CI & governance**: Verified nightly by [`.github/workflows/id-launchpad-android-tests.yml`](../../../../../../.github/workflows/id-launchpad-android-tests.yml) (`29 7 * * *` / daily `07:29 UTC` + `workflow_dispatch`, `30 min` timeout; Surface 4 in [`doc/fleet-schedule-registry.md`](../../../../../../doc/fleet-schedule-registry.md)); flat `r3` patch-series handoff follows [`doc/living/patch-series-exchange.md`](../../../../../../doc/living/patch-series-exchange.md).

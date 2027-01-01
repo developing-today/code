@@ -460,11 +460,11 @@ step_ball = |model| {
         { ..moved, x: nx, downward: Bool.False, rightward: heading, combo: 0 }
     } else if ny > paddle_row {
         lives = if model.lives == 0 { 0 } else { model.lives - 1 }
-        lost = { ..moved, lives: lives, combo: 0 }
+        after_loss = { ..moved, lives: lives, combo: 0 }
         if lives == 0 {
-            { ..lost, x: nx, y: ny, notice: "Ball lost - out of lives. [Next] or [Reset] starts an eased new game." }
+            { ..after_loss, x: nx, y: ny, notice: "Ball lost - out of lives. [Next] or [Reset] starts an eased new game." }
         } else {
-            serve({ ..lost, notice: "Ball lost! ${lives.to_str()} lives left - served again, get under it." })
+            serve({ ..after_loss, notice: "Ball lost! ${lives.to_str()} lives left - served again, get under it." })
         }
     } else {
         { ..moved, x: nx, y: ny }

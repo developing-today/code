@@ -83,14 +83,15 @@ The web variant embeds the frontend at compile time, so the frontend is built fi
 cd web && bun install && bun run build
 ```
 
-The `web/package.json` build script is four steps:
+The `web/package.json` build script is five steps:
 
-| Script           | Command                                                                                                                              |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `build:js`       | `bun build src/main.ts --outdir=dist --minify --sourcemap=external --entry-naming=[name].[hash].js`                                  |
-| `build:sw`       | `bun build src/sw.ts --outdir=dist --minify --entry-naming=[name].js`                                                                |
-| `build:css`      | `node_modules/.bin/tailwindcss -i src/input.css -o dist/styles.css --minify`                                                         |
-| `build:manifest` | `bun run scripts/build-manifest.ts` — renames the stylesheet to its hashed name and writes the asset manifest the templates consume. |
+| Script           | Command                                                                                                                                |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `build:js`       | `bun build src/main.ts --outdir=dist --minify --sourcemap=external --entry-naming=[name].[hash].js`                                    |
+| `build:sw`       | `bun build src/sw.ts --outdir=dist --minify --entry-naming=[name].js`                                                                  |
+| `build:css`      | `node_modules/.bin/tailwindcss -i src/input.css -o dist/styles.css --minify`                                                           |
+| `build:manifest` | `bun run scripts/build-manifest.ts` — renames the stylesheet to its hashed name and writes the asset manifest the templates consume.   |
+| `build:assets`   | `bun run scripts/build-assets.mjs` — copies `src/assets/mark-<color>.png` colorway images into `dist/` for `/assets/mark-<color>.png`. |
 
 Output lands in `web/dist`. The root package's `build.rs` enforces the ordering: with the `web` feature on, a release-profile build fails when `web/dist` is missing or holds nothing but its `.gitkeep` placeholder, and the failure message names the `bun install && bun run build` command above. A non-release build creates the directory when it is absent, so `cargo check` and `cargo test` compile on a clean checkout.
 
@@ -195,3 +196,11 @@ The serve recipes in the justfile:
 `id serve` itself defaults to web port `3000` on bind address `127.0.0.1`; the full flag set is in [serve and publications](../reference/cli-serve.md).
 
 On the NixOS host configuration, `nixos/services/id-mail/default.nix` configures the primary `id` instance on port `3005` (`services.id.instances.primary.port = 3005`). A second demo node on loopback port `3210` appears only in operator standing notes and is not configured in the repository. Neither number is a binary default; a stock `id serve --web` with no `--port` flag listens on `3000`.
+
+## Canonical living specifications and CI
+
+- **Plaza ABI v1 (`roc-world`):** [`ABI.md`](../../examples/roc-world/ABI.md) defines `16` `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and `8` `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`host.zig`](../../examples/roc-world/host/src/host.zig) and [`sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI v1 (`roc-web-wasm`):** [`ABI.md`](../../examples/roc-web-wasm/ABI.md) defines `14` `web_*` exports (`12` required + `2` optional diagnostic exports `web_error_ptr`/`web_error_len`) + linear `memory` (`web_abi_version() -> 1`) and the same `8` `roc_*` guest callbacks, verified in [`host.zig`](../../examples/roc-web-wasm/host/src/host.zig).
+- **Native stdio (`roc-stdio`):** [`platform.roc`](../../examples/roc-stdio/platform.roc) defines the `3`-callback native `x64musl` and `arm64musl` platform (`roc_init`, `roc_update`, `roc_view`), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) specify guest `roc_wants` declarations, ceilings, and refusal semantics.
+- **Scheduled CI & patch-series exchange:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks scheduled workflows including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily + `workflow_dispatch`, `5`–`60` min per-job timeouts) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily + `workflow_dispatch`); patch bundles follow [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).

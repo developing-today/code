@@ -69,7 +69,7 @@ Two service workers exist:
 - The aggregator PWA: `aggregator/src/sw-source.ts`, served as `/sw.js`, with the client in `aggregator/src/assets/push-client.js`.
 - The console app: `console/public/sw.js`, with `console/src/push.ts` and `console/src/notify.ts`, wrapped as an Android TWA from `console/android/`.
 
-Which of the two service workers owns a given phone's subscription in production is UNVERIFIED from the code surveyed. Trace a concrete delivery through the subscription row in the alerts store, not through an assumption about the app.
+Which of the two service workers owns a given phone's subscription in production is UNVERIFIED from the code surveyed. Trace a concrete delivery through the subscription row in the unified push registry (`pm-stack/aggregator/src/push-registry.ts`, table `push_endpoints`, #14084 S1, which replaced `alerts.push_subscriptions`; backed by `fleet-platform` Cloudflare D1 via `d1-gateway`, formerly Turso), not through an assumption about the app.
 
 ## Step 6: Follow the tap to the answer
 
@@ -91,7 +91,7 @@ The relay leg exists in code:
 
 The leg ends there today. `pm-stack/platform/workers.json` records the `pm-notify` Worker as in service, deployed via GitHub Actions (`pm-notify-deploy.yml`, #14950; originally deployed by hand on 2026-11-26) at `https://pm-notify.developing-today.workers.dev` (D5 resolved as to deployment). With no `PM_AGG_NOTIFY_RELAY_URL` set, the aggregator side is inert. With no heartbeats, the relay side is inert.
 
-The relay routes in its README's route table are routed in code: `POST /mirror/event` (step 2 of the relay build), and `GET /answer/&lt;ledgerId&gt;` and `POST /api/needs-drew/&lt;ledgerId&gt;/answer` (step 3) are in the source header's closed route list; everything else in the relay returns 404. Phone answers still go to the laptop aggregator, as in Step 6, until the laptop-side relay wiring lands. Any document that presents edge answering as live end-to-end is ahead of that wiring.
+The full closed route set in `pm-stack/notify-relay/src/index.ts` routes: shared-secret endpoints `POST /mirror/subscriptions`, `POST /mirror/event` (step 2), `POST /heartbeat`, `GET /answers`, `POST /answers/ack`, and `POST /notify` (the laptop-independent hosted notify door, #14950); token-authenticated answer intake `GET /answer/&lt;ledgerId&gt;` and `POST /api/needs-drew/&lt;ledgerId&gt;/answer` or `POST /api/needs-user/&lt;ledgerId&gt;/answer` (step 3); and unauthenticated `GET /status` and `GET /version` (#15793). Everything else in the relay returns 404. Phone answers still go to the laptop aggregator, as in Step 6, until the laptop-side relay wiring lands. Any document that presents edge answering as live end-to-end is ahead of that wiring.
 
 Whether any other watchdog covers total laptop silence is UNVERIFIED in the surveys.
 

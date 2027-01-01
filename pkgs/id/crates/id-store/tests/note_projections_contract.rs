@@ -1,4 +1,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! # ABI.md Drift Audit (`2027-01-01T04:11:53Z`)
+//!
+//! Audited against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` at base `bbb63250d731a4375bc39c60fab92102558665ee`.
+//!
+//! - **Surface**: Pure Rust `id-store` contract test suite for `note_projections` (`CalendarDate`,
+//!   `outline_entries`); defines no `extern "C"`, `#[no_mangle]`, `roc_fx_*`, or `roc_alloc`
+//!   FFI symbols.
+//! - **Drift Status**: Zero ABI drift detected; no Roc host/guest ABI surface is touched.
 
 use id_store::note_blocks::{Block, BlockId, BlockKind, BlockTree};
 use id_store::note_projections::{CalendarDate, DateError, outline_entries};

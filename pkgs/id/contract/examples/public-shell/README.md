@@ -70,3 +70,19 @@ loads `suite.json` as an external manifest and checks the declared cases in
 an incompatible contract pin, and broken frame continuity must each fail.
 The golden manifest passes. These checks cover the checker; they do not turn
 the independent behavior references above into observed runtime results.
+
+Current checked-in `suite.json` pin (`id-shell-conformance-suite`, `version = 1`): `contract.version = 1`, `contract.revision = 30`, covering 3 shells (`external-example-join-read-act`, `external-example-reconnect`, and `external-example-stale-state-and-handoff`).
+
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`95` scheduled workflows across `188` workflow files on `main`).
+- [ID CI Check Workflow](../../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks (daily cron `41 8 * * *` / `08:41 UTC` plus `workflow_dispatch`, job timeouts `5`–`60` min).
+- [Patch Series Exchange Contract](../../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
+
+## Plaza, Web Wasm, and Stdio ABI Cross-References
+
+External shells speak the wire contract checked by `id world contract --check-suite`, while the underlying hosted guest modules execute on the world host under the pinned platform ABI contracts:
+
+- **Plaza Wasm ABI (`roc-world`):** [`examples/roc-world/ABI.md`](../../../examples/roc-world/ABI.md) specifies exported linear `memory` and the 16 `plaza_*` host/guest symbols implemented across [`examples/roc-world/host/src/host.zig`](../../../examples/roc-world/host/src/host.zig), [`examples/roc-world/platform.roc`](../../../examples/roc-world/platform.roc), and [`crates/id-worlds/src/sandbox.rs`](../../../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI (`roc-web-wasm`):** [`examples/roc-web-wasm/ABI.md`](../../../examples/roc-web-wasm/ABI.md) specifies exported linear `memory` and the 14 `web_*` exports implemented across [`examples/roc-web-wasm/host/src/host.zig`](../../../examples/roc-web-wasm/host/src/host.zig) and [`examples/roc-web-wasm/platform.roc`](../../../examples/roc-web-wasm/platform.roc).
+- **Stdio platform (`roc-stdio`):** [`examples/roc-stdio/platform.roc`](../../../examples/roc-stdio/platform.roc) exposes the 3 pure guest entrypoints (`roc_init`, `roc_update`, `roc_view`).

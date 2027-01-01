@@ -80,7 +80,7 @@ proptest! {
             let high = (centre + spread).min(latest);
             prop_assert!(delay >= low && delay <= high);
         } else {
-            prop_assert!(first <= u64::MAX);
+            prop_assert!(first <= granted_at.saturating_add(ttl_ms));
         }
     }
 

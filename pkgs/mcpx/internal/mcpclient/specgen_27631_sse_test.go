@@ -47,7 +47,10 @@ func TestSpecGen27631SSEFrameFixtures(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			tr := &HTTPTransport{incoming: make(chan inbound, 8), closed: make(chan struct{})}
-			st := tr.readSSE(context.TODO(), strings.NewReader(c.stream), nil)
+			st, err := tr.readSSE(context.TODO(), strings.NewReader(c.stream), nil)
+			if err != nil {
+				t.Fatalf("readSSE: %v", err)
+			}
 			var got []string
 			for {
 				select {

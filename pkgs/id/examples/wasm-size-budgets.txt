@@ -162,3 +162,5 @@ text-counter 655360 # measured 551753 bytes, 2026-12-25
 checkers 458752 # measured 414632 bytes, 2026-12-25
 lexicon-ledger 524288 # measured 438318 bytes, 2026-12-25
 instagram 458752 # measured 416894 bytes, 2026-12-25
+signal-circuit 2031616 # measured 1746439 bytes, 2026-12-31
+mirror-vault 458752 # measured 410093 bytes, 2026-12-31

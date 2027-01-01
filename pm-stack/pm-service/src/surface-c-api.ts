@@ -30,10 +30,12 @@ import type { AgentCredentialStore } from "./agent-credential-store.ts";
 import {
   exchangeClientCredentials,
   issueAgentCredential,
+  listAgentCredentials,
   revokeAgentCredential,
   type AccessTokenClaims,
   type AgentCredentialDeps,
 } from "./agent-credentials.ts";
+import { authorizePmRoute } from "./authz-gate.ts";
 import type { ResolvedPrincipal } from "./front-door.ts";
 
 export interface SurfaceCDeps {
@@ -47,6 +49,16 @@ export interface SurfaceCDeps {
   generateJti?: () => string;
   generateSecret?: () => string;
   auditLifecycle: AgentCredentialDeps["auditLifecycle"];
+  /** Operator-console breadth across tenants (see agent-credentials.ts). */
+  operatorManagement?: AgentCredentialDeps["operatorManagement"];
+  /** Recent lifecycle audit events for the management UI. */
+  listAudit?: () => Promise<unknown[]>;
+  /**
+   * False when only management is composed (no token signer yet):
+   * the exchange and whoami answer an honest 503 while list /
+   * mint / revoke / audit work. Defaults to true.
+   */
+  exchangeConfigured?: boolean;
 }
 
 const json = (body: unknown, status = 200): Response =>
@@ -80,10 +92,37 @@ export function createSurfaceCHandler(deps: SurfaceCDeps): (req: Request) => Pro
     generateJti: deps.generateJti,
     generateSecret: deps.generateSecret,
     auditLifecycle: deps.auditLifecycle,
+    operatorManagement: deps.operatorManagement,
   };
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
     const path = url.pathname;
+    // Browser mutations must be same-origin when an Origin is sent
+    // (the console pages always send one); non-browser callers
+    // without an Origin keep the session-cookie contract.
+    const origin = req.headers.get("origin");
+    if (origin !== null && origin !== url.origin) return json({ error: "invalid_origin" }, 403);
+
+    if (req.method === "GET" && path === "/api/agent-credentials") {
+      const session = await deps.resolveOwnerSession(req);
+      if (session === null) return json({ error: "unauthenticated" }, 401);
+      const result = await listAgentCredentials(session, credentialDeps);
+      if (!result.ok) return json({ error: result.reason }, 403);
+      return json({ credentials: result.credentials });
+    }
+
+    if (req.method === "GET" && path === "/api/agent-credentials/audit") {
+      const session = await deps.resolveOwnerSession(req);
+      if (session === null) return json({ error: "unauthenticated" }, 401);
+      if (
+        !session.roles.some((role) => role === "owner" || role === "orchestrator") ||
+        !authorizePmRoute(session, "pm:agent-credentials:admin", session.bindingId).allowed
+      ) {
+        return json({ error: "not_minting_role" }, 403);
+      }
+      if (!deps.listAudit) return json({ error: "audit_unavailable" }, 503);
+      return json({ events: await deps.listAudit() });
+    }
 
     if (req.method === "POST" && path === "/api/agent-credentials") {
       const session = await deps.resolveOwnerSession(req);
@@ -115,6 +154,8 @@ export function createSurfaceCHandler(deps: SurfaceCDeps): (req: Request) => Pro
     }
 
     if (req.method === "POST" && path === "/oauth/token") {
+      if (deps.exchangeConfigured === false)
+        return json({ error: "agent sign-in exchange is not configured yet" }, 503);
       const body = await readBody(req);
       if (asString(body.grant_type) !== "client_credentials") return json({ error: "unsupported_grant_type" }, 400);
       const result = await exchangeClientCredentials(
@@ -134,6 +175,8 @@ export function createSurfaceCHandler(deps: SurfaceCDeps): (req: Request) => Pro
     }
 
     if (req.method === "GET" && path === "/api/agent/whoami") {
+      if (deps.exchangeConfigured === false)
+        return json({ error: "agent sign-in exchange is not configured yet" }, 503);
       const authorization = req.headers.get("authorization") ?? "";
       const token = authorization.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : "";
       const tenantId = req.headers.get("x-tenant-id") ?? "";

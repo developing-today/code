@@ -4,15 +4,16 @@
 - **Generated (UTC)**: `2026-12-09T20:52:02Z`
 - **Tracking**: Refs #20788, Refs #18437, Refs #20785
 - **Scope**: 10 un-issued `store-and-data` entries from `pkgs/id/book/research/idea-inventory.toml` (`IDEA-0029`, `IDEA-0156`, `IDEA-0158`, `IDEA-0161`, `IDEA-0166`, `IDEA-0167`, `IDEA-0177`, `IDEA-0179`, `IDEA-0568`, `IDEA-0637`).
-- **Dedupe evidence**: Checked live GitHub issues (closed `#13880`, closed `#14037`, open `#21519`, `#21508`, `#5683`, `#14790`) and `pkgs/id/crates/id-core/src/boundary.rs:7`, `pkgs/id/crates/id-store/src/grant_authority.rs:27`, `pkgs/id/crates/id-store/src/graph_index.rs:442`.
+- **Dedupe evidence**: Checked live GitHub issues (closed `#13880`, closed `#14037`, open `#21519`, `#21508`, `#5683`, `#14790`) and `pkgs/id/crates/id-core/src/boundary.rs:7`, `pkgs/id/crates/id-store/src/grant_authority.rs:27`, `pkgs/id/crates/id-store/src/graph_index.rs:442` (since refactored into `graph_index/mod.rs` and `graph_index/secondary.rs`).
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (`2026-12-27`, verified at `6b927894a9`)**: Several items triaged above as unlanded have since landed in `pkgs/id/`:
+> **Status update (`2026-12-30`, verified at `b45fefb9a0`)**: Six of the ten scoped entries (`IDEA-0156`, `IDEA-0166`, `IDEA-0167`, `IDEA-0177`, `IDEA-0568`, `IDEA-0637`) are now `status = "landed"` in `pkgs/id/book/research/idea-inventory.toml`:
 >
-> - **`IDEA-0637` (Packet S4-A)**: Throttled, resumable expand-contract schema migration landed in `pkgs/id/crates/id-core/src/graph/schema_migration.rs` (831 lines; `MigrationPlan`, `TickBudget`, `Phase`, `Watermark`, `ReadFrom`, `WriteRoute`, `#22947`) and `pkgs/id/crates/id-core/src/graph/lens_migration.rs` (415 lines; `LensMigration`, `RoutedWrite`, `LensRecordError`, `#22023`).
-> - **`IDEA-0177` & `IDEA-0158` (Packet S4-B)**: Durable selective-sharing grant persistence landed in `pkgs/id/crates/id-store/src/grant_store.rs` (462 lines; `GrantStore`, `#14790` / `#22244`), and the shared boundary-enforcement surface adapter landed in `pkgs/id/crates/id-core/src/boundary_surfaces.rs` (969 lines; `Surface`, `FrameworkOutcome`, `EvidenceClass`, `DecisionLogEntry`, `SurfaceCheck`, `check_surface`, `#5683` step 6 / `#7787`). `IDEA-0161` (derived-visibility non-interference reader profiles) remains open.
-> - **`IDEA-0568` (`GraphIndex` path drift)**: The cited `pkgs/id/crates/id-store/src/graph_index.rs` file was refactored into `pkgs/id/crates/id-store/src/graph_index/mod.rs` (1,357 lines; `GraphReadSession`, `scan_type_time`, `scan_author_seq`, `scan_willow_3d`, `is_retracted`) and `pkgs/id/crates/id-store/src/graph_index/secondary.rs` (1,380 lines; secondary covering tables, incremental retractions, and Willow 3D prefix pruning).
-> - **Still open**: Packet S4-C (`IDEA-0179` private inbox mailbox profile) and Packet S4-D (`IDEA-0156`, `IDEA-0166`, `IDEA-0167`).
+> - **`IDEA-0637` (Packet S4-A — `landed`)**: Throttled, resumable expand-contract schema migration landed in `pkgs/id/crates/id-core/src/graph/schema_migration.rs` (831 lines; `MigrationPlan`, `TickBudget`, `Phase`, `Watermark`, `ReadFrom`, `WriteRoute`, `#22947`) and `pkgs/id/crates/id-core/src/graph/lens_migration.rs` (415 lines; `LensMigration`, `RoutedWrite`, `LensRecordError`, `#22023`).
+> - **`IDEA-0177` (`landed`) & `IDEA-0158` (Packet S4-B)**: Durable selective-sharing grant persistence landed in `pkgs/id/crates/id-store/src/grant_store.rs` (462 lines; `GrantStore`, `#14790` / `#22244`), and the shared boundary-enforcement surface adapter landed in `pkgs/id/crates/id-core/src/boundary_surfaces.rs` (969 lines; `Surface`, `FrameworkOutcome`, `EvidenceClass`, `DecisionLogEntry`, `SurfaceCheck`, `check_surface`, `#5683` step 6 / `#7787`). `IDEA-0161` (derived-visibility non-interference reader profiles) and remaining boundary storage/evaluation slices of `IDEA-0158` remain open.
+> - **`IDEA-0568` (`landed`, `#21519` — `GraphIndex` path drift)**: The cited `pkgs/id/crates/id-store/src/graph_index.rs` file was refactored into `pkgs/id/crates/id-store/src/graph_index/mod.rs` (1,357 lines; `GraphReadSession`, `scan_type_time`, `scan_author_seq`, `scan_willow_3d`, `is_retracted`) and `pkgs/id/crates/id-store/src/graph_index/secondary.rs` (1,380 lines; secondary covering tables, incremental retractions, and Willow 3D prefix pruning).
+> - **`IDEA-0156`, `IDEA-0166`, & `IDEA-0167` (Packet S4-D — `landed`)**: Backlinks as head-based projections and provenance note forks (`IDEA-0156` / `#22223`; head-based backlink navigation in `pkgs/id/crates/id-core/src/graph/navigation.rs`, 2,023 lines, covered by `pkgs/id/crates/id-core/tests/graph_nav_wire_neighbors_and_backlinks.rs`, 95 lines) as well as local and cross-store friendly-name resolution (`IDEA-0166` / `#22234`, `IDEA-0167` / `#22235`) are now marked `status = "landed"` in `idea-inventory.toml`.
+> - **Still open**: Packet S4-C (`IDEA-0179` private inbox mailbox profile), `IDEA-0161` (derived-visibility non-interference reader profiles), and remaining boundary storage/evaluation slices of `IDEA-0158`.
 
 ## 1. Entry Accounting Table (10 Entries)
 
@@ -70,3 +71,11 @@
 - **Acceptance sketch**:
   1. Implement head-based backlink query projection and provenance-linked note-fork objects.
   2. Add local per-store friendly-name index with ambiguity ranking and cross-store fan-out resolution hook.
+
+## Fleet Schedule & CI Cross-References
+
+- Canonical schedule inventory: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 3 Jules schedules L722–L731, 1 retired entry; Surface 4 GitHub Actions schedules L732–L844 verified 98/98 across 193 `.github/workflows/*.yml` files)
+- Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../patch-series-exchange.md)
+- Scheduled `id` workspace check (`id`): [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC, `workflow_dispatch`)
+- Scheduled `id` docs build (`id docs`): [`.github/workflows/id-docs.yml`](../../../.github/workflows/id-docs.yml) (`pull_request`, `push` to `main`, `17 7 * * *` UTC, `workflow_dispatch`)
+- Scheduled drift census (`drift census`): [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC, `workflow_dispatch`)

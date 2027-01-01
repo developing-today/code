@@ -29,6 +29,7 @@ function playHoursFromMs(ms) {
 // backed by the same database must invalidate one another's snapshot.
 const shared = new WeakMap();
 const publicationWatchers = new WeakMap();
+const seedPlacementCache = new Map();
 const decisionId = /^content\/raw-blake3-256\.[a-f0-9]{64}$/;
 const rationales = new Set(["impersonation", "misattribution", "fraud-deception",
   "abusive-content", "not-substantiated", "other-with-note"]);
@@ -771,6 +772,7 @@ export class Catalog {
     }
     refreshPageIndex(this, id, visiblePackage);
     if (beforeCommit || existing?.sha256 !== sha256) this.#publicationChanged(id);
+    this.#ensureSeedPlacements(now, "system:seed");
     const existingPlacement = this.one("SELECT * FROM cabinet_placements WHERE id = ?", id);
     let placement;
     if (existingPlacement) {
@@ -1372,6 +1374,120 @@ export class Catalog {
     };
   }
 
+  #upsertPlacement(p, updatedAt = p.placedAt) {
+    this.rows(
+      `INSERT INTO cabinet_placements(
+        id, title, slot_x, slot_y, slot_index, world_x, world_y, slot_dx, slot_dy,
+        family_accent, kind, vm_family, origin, is_vm_host, placed_at, seed, telemetry, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        title = excluded.title,
+        slot_x = excluded.slot_x,
+        slot_y = excluded.slot_y,
+        slot_index = excluded.slot_index,
+        world_x = excluded.world_x,
+        world_y = excluded.world_y,
+        slot_dx = excluded.slot_dx,
+        slot_dy = excluded.slot_dy,
+        family_accent = excluded.family_accent,
+        kind = excluded.kind,
+        vm_family = excluded.vm_family,
+        origin = excluded.origin,
+        is_vm_host = excluded.is_vm_host,
+        placed_at = excluded.placed_at,
+        seed = excluded.seed,
+        telemetry = excluded.telemetry,
+        updated_at = excluded.updated_at`,
+      p.id,
+      p.title ?? "",
+      p.slot.x,
+      p.slot.y,
+      p.slot.slotIndex,
+      p.worldPos.x,
+      p.worldPos.y,
+      p.slotOffset?.dx ?? 0,
+      p.slotOffset?.dy ?? 0,
+      p.familyAccent,
+      p.kind,
+      p.vmFamily ?? null,
+      p.origin,
+      p.isVmHost ? 1 : 0,
+      p.placedAt,
+      p.seed,
+      p.telemetry ? JSON.stringify(p.telemetry) : null,
+      updatedAt,
+    );
+  }
+
+  #ensureSeedPlacements(now = Date.now(), actorId = "system:seed") {
+    if (this.seeds.size === 0) return;
+    const existingRows = this.rows("SELECT id FROM cabinet_placements");
+    const existingIds = new Set(existingRows.map((r) => r.id));
+    const missingSeeds = [];
+    for (const seed of this.seeds.values()) {
+      if (!existingIds.has(seed.id)) missingSeeds.push(seed);
+    }
+    if (missingSeeds.length === 0) return;
+
+    const timestamp = new Date(now).toISOString();
+    shared.delete(this.#sql);
+
+    if (existingIds.size === 0) {
+      const descriptors = missingSeeds.map((seed) => this.#cabinetDescriptor(seed));
+      const cacheKey = descriptors
+        .map((d) => `${d.id}:${d.kind}:${d.vmFamily ?? ""}:${d.origin}:${d.isVmHost ? 1 : 0}`)
+        .join("|");
+      let template = seedPlacementCache.get(cacheKey);
+      if (!template) {
+        let state = createPlacementState();
+        const placements = [];
+        const history = [];
+        for (const descriptor of descriptors) {
+          const placed = placeNextCabinet(state, descriptor, {
+            reason: "auto",
+            actor: "system:seed",
+            timestamp: "1970-01-01T00:00:00.000Z",
+          });
+          state = placed.state;
+          placements.push(placed.placement);
+          history.push(placed.historyEntry);
+        }
+        template = { placements, history };
+        seedPlacementCache.set(cacheKey, template);
+      }
+      const seqMap = new Map();
+      for (const row of this.rows("SELECT id, max(seq) AS max_seq FROM cabinet_location_history GROUP BY id")) {
+        seqMap.set(row.id, row.max_seq);
+      }
+      for (let i = 0; i < template.placements.length; i++) {
+        const p = { ...template.placements[i], placedAt: timestamp };
+        this.#insertPlacement(p, timestamp);
+        const h = template.history[i];
+        const nextSeq = (seqMap.get(h.id) ?? 0) + 1;
+        seqMap.set(h.id, nextSeq);
+        this.#insertHistoryEntry({
+          ...h,
+          seq: nextSeq,
+          timestamp,
+          actor: actorId,
+        });
+      }
+      return;
+    }
+
+    let state = this.#loadPlacementState();
+    for (const seed of missingSeeds) {
+      const placed = placeNextCabinet(state, this.#cabinetDescriptor(seed), {
+        reason: "auto",
+        actor: actorId,
+        timestamp,
+      });
+      state = placed.state;
+      this.#insertPlacement(placed.placement, timestamp);
+      this.#insertHistoryEntry(placed.historyEntry);
+    }
+  }
+
   #loadPlacementState() {
     const state = createPlacementState();
     const rows = this.rows("SELECT * FROM cabinet_placements ORDER BY placed_at ASC, id ASC");
@@ -1391,6 +1507,7 @@ export class Catalog {
   }
 
   listPlacements({ includeOverlay = false } = {}) {
+    this.#ensureSeedPlacements();
     const state = this.#loadPlacementState();
     const placements = state.placementOrder.map((id) => state.placements[id]);
     return includeOverlay
@@ -1412,6 +1529,21 @@ export class Catalog {
       safeLimit,
     );
     return { id, history: rows.map((row) => this.#historyFromRow(row)) };
+  }
+
+  maxHistoryRowId() {
+    return Number(this.one("SELECT coalesce(max(rowid), 0) AS n FROM cabinet_location_history")?.n ?? 0);
+  }
+
+  historyAfterRowId(rowId, limit = 500) {
+    const safeAfter = Number.isSafeInteger(rowId) && rowId >= 0 ? rowId : 0;
+    const safeLimit = Math.max(1, Math.min(5000, Number.isSafeInteger(limit) ? limit : 500));
+    const rows = this.rows(
+      "SELECT * FROM cabinet_location_history WHERE rowid > ? ORDER BY rowid ASC LIMIT ?",
+      safeAfter,
+      safeLimit,
+    );
+    return rows.map((row) => this.#historyFromRow(row));
   }
 
   getArcadeLayout() {
@@ -1481,6 +1613,7 @@ export class Catalog {
     requireValue(!actor.guest && actor.admin === true, "Administrator required.", 403);
     const { id } = command ?? {};
     requireValue(typeof id === "string" && id.length > 0 && id.length <= 256, "Invalid listing ID.");
+    this.#ensureSeedPlacements(now, "system:seed");
     const state = this.#loadPlacementState();
     requireValue(Object.hasOwn(state.placements, id), "Cabinet has no placement.", 404);
     const timestamp = new Date(now).toISOString();
@@ -1516,6 +1649,7 @@ export class Catalog {
     const cycles = command?.cycles ?? 1;
     requireValue(mode === "nudge" || mode === "reroll", "Invalid shuffle mode.");
     requireValue(Number.isInteger(cycles) && cycles >= 1 && cycles <= 3, "Shuffle cycles must be 1, 2, or 3.");
+    this.#ensureSeedPlacements(now, "system:seed");
     const state = this.#loadPlacementState();
     if (state.placementOrder.length === 0) {
       return { ok: true, count: 0, placements: [], historyCount: 0 };
@@ -1644,6 +1778,117 @@ export class Catalog {
           normalized[i],
           now,
           actor.id,
+        );
+      }
+    }
+    return { ok: true, slots: normalized };
+  }
+
+  applyExternalPlacements(placements, { history = [], replace = false, now = Date.now() } = {}) {
+    const list = Array.isArray(placements) ? placements : [];
+    const timestamp = new Date(now).toISOString();
+    shared.delete(this.#sql);
+    if (replace) {
+      this.rows("DELETE FROM cabinet_placements");
+    }
+    let applied = 0;
+    for (const p of list) {
+      if (
+        !p ||
+        typeof p.id !== "string" ||
+        !p.id ||
+        p.id.length > 256 ||
+        !p.slot ||
+        !Number.isInteger(p.slot.x) ||
+        !Number.isInteger(p.slot.y) ||
+        !Number.isInteger(p.slot.slotIndex) ||
+        !p.worldPos ||
+        !Number.isFinite(p.worldPos.x) ||
+        !Number.isFinite(p.worldPos.y)
+      ) {
+        continue;
+      }
+      this.#upsertPlacement(
+        {
+          id: p.id,
+          title: typeof p.title === "string" ? p.title : "",
+          slot: { x: p.slot.x, y: p.slot.y, slotIndex: p.slot.slotIndex },
+          worldPos: { x: p.worldPos.x, y: p.worldPos.y },
+          slotOffset: {
+            dx: Number.isFinite(p.slotOffset?.dx) ? p.slotOffset.dx : 0,
+            dy: Number.isFinite(p.slotOffset?.dy) ? p.slotOffset.dy : 0,
+          },
+          familyAccent: typeof p.familyAccent === "string" && p.familyAccent ? p.familyAccent : "#64d898",
+          kind: typeof p.kind === "string" && p.kind ? p.kind : "roc",
+          vmFamily: typeof p.vmFamily === "string" && p.vmFamily ? p.vmFamily : null,
+          origin: typeof p.origin === "string" && p.origin ? p.origin : "repo",
+          isVmHost: Boolean(p.isVmHost),
+          placedAt: typeof p.placedAt === "string" && p.placedAt ? p.placedAt : timestamp,
+          seed: typeof p.seed === "string" && p.seed ? p.seed : p.id,
+          telemetry: p.telemetry ?? null,
+        },
+        timestamp,
+      );
+      applied++;
+    }
+    const histList = Array.isArray(history) ? history : [];
+    let historyApplied = 0;
+    if (histList.length > 0) {
+      const seqMap = new Map();
+      for (const row of this.rows("SELECT id, max(seq) AS max_seq FROM cabinet_location_history GROUP BY id")) {
+        seqMap.set(row.id, row.max_seq);
+      }
+      for (const h of histList) {
+        if (!h || typeof h.id !== "string" || !h.id || !h.nextSlot || !h.nextWorldPos) continue;
+        const nextSeq = (seqMap.get(h.id) ?? 0) + 1;
+        seqMap.set(h.id, nextSeq);
+        this.#insertHistoryEntry({
+          id: h.id,
+          seq: nextSeq,
+          timestamp: typeof h.timestamp === "string" && h.timestamp ? h.timestamp : timestamp,
+          actor: typeof h.actor === "string" && h.actor ? h.actor : "super-world",
+          reason: typeof h.reason === "string" && h.reason ? h.reason : "admin-move",
+          prevSlot: h.prevSlot ?? null,
+          nextSlot: h.nextSlot,
+          prevWorldPos: h.prevWorldPos ?? null,
+          nextWorldPos: h.nextWorldPos,
+          prevSlotOffset: h.prevSlotOffset ?? null,
+          nextSlotOffset: h.nextSlotOffset ?? { dx: 0, dy: 0 },
+          telemetry: h.telemetry ?? null,
+        });
+        historyApplied++;
+      }
+    }
+    return { ok: true, count: applied, historyCount: historyApplied };
+  }
+
+  applyExternalArcadeLayout(rawSlots, actorId = "super-world", now = Date.now()) {
+    if (rawSlots !== null) {
+      requireValue(Array.isArray(rawSlots) && rawSlots.length <= 24, "Arcade layout accepts up to 24 slots.");
+    }
+    const seen = new Set();
+    const normalized = new Array(24).fill(null);
+    if (Array.isArray(rawSlots)) {
+      for (let i = 0; i < rawSlots.length; i++) {
+        const val = rawSlots[i];
+        if (val === null || val === undefined || val === "") continue;
+        requireValue(typeof val === "string" && val.length > 0 && val.length <= 256, "Invalid arcade slot listing ID.");
+        requireValue(!seen.has(val), `Duplicate listing "${val}" in arcade layout.`);
+        seen.add(val);
+        normalized[i] = val;
+      }
+    }
+    shared.delete(this.#sql);
+    this.rows("DELETE FROM arcade_layout");
+    const safeActor = typeof actorId === "string" && actorId ? actorId : "super-world";
+    for (let i = 0; i < 24; i++) {
+      if (normalized[i] !== null) {
+        this.rows(
+          "INSERT INTO arcade_layout(slot, id, updated_at, updated_by) VALUES (?, ?, ?, ?)",
+          i,
+          normalized[i],
+          now,
+          safeActor,
         );
       }
     }

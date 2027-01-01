@@ -1,6 +1,6 @@
 # Roc app conventions
 
-Source: `pkgs/id/apps/*/` (the 379 packaged apps), `pkgs/id/packages/id-app-kit/`, `pkgs/id/packages/id-midway-kit/`, `pkgs/id/packages/id-utility-kit/` and `pkgs/id/scripts/roc-check-apps.sh` — provenance only; this chapter is complete without following it.
+Source: `pkgs/id/apps/*/` (the 387 packaged apps), `pkgs/id/packages/id-app-kit/`, `pkgs/id/packages/id-midway-kit/`, `pkgs/id/packages/id-utility-kit/` and `pkgs/id/scripts/roc-check-apps.sh` — provenance only; this chapter is complete without following it.
 
 Every packaged Roc app under `pkgs/id/apps/` has the same shape. Its rules
 live in one platform-agnostic package. Each host gets a thin `main.roc`, and
@@ -81,11 +81,18 @@ Model : Game.State
 program = Game.program
 ```
 
-`program/main.roc` differs only in its platform, `roc-world/platform.roc`.
-An app with a `core/` package uses `core:` and `App` instead, and a host on
-`roc-world/platform-pure.roc` exports `program_pure`. Anything more belongs
-in the package, not in the host: `scripts/roc_app_host_shape.py`, run by
-`roc-test.sh`, fails a web or program host of any other shape.
+`program/main.roc` uses `roc-world/platform.roc`. An app with a `core/`
+package uses `core:` and `App`. A host on `roc-world/platform-pure.roc`
+exports `program_pure`.
+
+A browser that needs a dedicated view may forward `App.web_program` or
+`Game.web_program`. Define it in the package as
+`web_program = { ..program, view: web_view }`. The guard in
+`scripts/roc_app_host_shape.py` checks the forwarding declaration and the
+view override during `roc-test.sh`. Apps with both Wasm targets must also
+pass `web-world-parity.mjs`, which compares the view and both layouts.
+Bridge forwards `App.program` on both targets, so each presents the legal
+actions for the current seat. It retains a text layout and stdio view.
 
 The stdio host is where apps differ. Pick the first row that fits:
 
@@ -170,3 +177,12 @@ Match it instead, as in
 `expect match Stack.pop(s) { Ok(n) => n == 2  Err(_) => Bool.False }`, or
 compare its fields. Dispatch the `--changed origin/main` check above before
 merging a branch, so a break like this never reaches main.
+
+## Host ABI & Platform Contract
+
+Every catalog app listed in the [app roster](app-roster.md) targets up to three living Roc host ABI contracts:
+
+- **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](../../examples/roc-world/ABI.md), [`host.zig`](../../examples/roc-world/host/src/host.zig), and [`sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](../../examples/roc-web-wasm/ABI.md) and [`host.zig`](../../examples/roc-web-wasm/host/src/host.zig).
+- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](../../examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).

@@ -10,6 +10,14 @@
 //! - Out-of-range resume clamping and platform-ceiling clamping over owner-tuned limits.
 //! - `meta_client::expect_ok`, `capped_response_error`, and `postcard` /
 //!   `decode_meta_exact` round-trip fidelity across response variants.
+//!
+//! ABI boundary note (Refs #20792, #20785): host-side Rust property test
+//! suite operating strictly above the Roc guest-to-host ABI boundary;
+//! defines no `extern "C"`, `roc_fx_*`, or `#[no_mangle]` FFI exports.
+//! Authoritative ABI contracts and Roc platform bindings live in
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`.
 
 use id_sync::meta_client::{
     MAX_RESPONSE_BYTES, META_RESPONSE_TIMEOUT, capped_response_error, expect_ok,

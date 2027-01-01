@@ -28,7 +28,10 @@ export const ZM_MAX_INPUT_LINE_CHARS = 1024;
 export const ZM_PREVIEW_WIDTH = 320;
 export const ZM_PREVIEW_HEIGHT = 200;
 export const ZM_FB_BYTES = ZM_PREVIEW_WIDTH * ZM_PREVIEW_HEIGHT * 4;
-export const ZM_CORE_WASM_URL = new URL("../fixtures/zmachine/core/zmachine_core.wasm", import.meta.url);
+export const ZM_CORE_WASM_URL =
+  typeof import.meta.url === "string"
+    ? new URL("../fixtures/zmachine/core/zmachine_core.wasm", import.meta.url)
+    : null;
 
 export const ZMACHINE_SYSTEM_DESCRIPTOR = deepFreeze({
   systemId: "zmachine",
@@ -67,8 +70,10 @@ export const ZMACHINE_SYSTEM_DESCRIPTOR = deepFreeze({
   },
   license: {
     spdx: "MIT",
-    upstreamUrl: "https://inform-fiction.org/zmachine/standards/z1point1/",
-    revision: "clean-room-spec-v1",
+    upstreamUrl: "https://github.com/curiousdannii/ifvms.js/tree/6ac63e6b61144d4353a168df16c4ad5c22526f88",
+    revision: "6ac63e6b61144d4353a168df16c4ad5c22526f88",
+    vendorUrl: "https://github.com/developing-today-vendored/ifvms.js/tree/6ac63e6b61144d4353a168df16c4ad5c22526f88",
+    licenseUrl: "https://github.com/curiousdannii/ifvms.js/blob/6ac63e6b61144d4353a168df16c4ad5c22526f88/LICENSE",
     noticesPath: "pkgs/id-explorer/platforms/notices/zmachine.json",
   },
   cabinetRoute: "/try/system/zmachine/",
@@ -132,7 +137,7 @@ const REQUIRED_CORE_EXPORTS = Object.freeze([
   "zmachine_get_frame_dirty",
 ]);
 
-const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes"]);
+const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes", "coreWasmModule"]);
 
 const WASM_SECTION_ORDER = Object.freeze({
   1: 1,
@@ -436,13 +441,18 @@ export function validateZmachineStory(
   };
 }
 
-function instantiateZmachineCore(coreBytes, maxMemoryBytes = ZM_CORE_MAX_MEMORY_BYTES) {
-  const check = validateZmachineCoreWasm(coreBytes, { maxMemoryBytes });
-  if (!check.ok) return check;
+function instantiateZmachineCore(coreSource, maxMemoryBytes = ZM_CORE_MAX_MEMORY_BYTES) {
+  const isPrecomp = coreSource instanceof WebAssembly.Module;
+  let coreDigest = null;
+  if (!isPrecomp) {
+    const check = validateZmachineCoreWasm(coreSource, { maxMemoryBytes });
+    if (!check.ok) return check;
+    coreDigest = check.digest;
+  }
 
   let mod;
   try {
-    mod = new WebAssembly.Module(coreBytes);
+    mod = isPrecomp ? coreSource : new WebAssembly.Module(coreSource);
   } catch (err) {
     return { ok: false, code: "wasm_compile_error", reason: `WASM compile failed: ${safeErrorMessage(err)}` };
   }
@@ -493,29 +503,30 @@ function instantiateZmachineCore(coreBytes, maxMemoryBytes = ZM_CORE_MAX_MEMORY_
     ok: true,
     memory: exportsObj.memory,
     exports: exportsObj,
-    coreDigest: check.digest,
+    coreDigest,
   };
 }
 
 export function createZmachineAdapter(arg = ZMACHINE_SYSTEM_DESCRIPTOR) {
   if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
     throw new Error(
-      "Invalid createZmachineAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes }"
+      "Invalid createZmachineAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes, coreWasmModule }"
     );
   }
   let rawDescriptor = ZMACHINE_SYSTEM_DESCRIPTOR;
   let hasProvidedCoreBytes = false;
   let providedCoreBytes = undefined;
-  if ("coreWasmBytes" in arg || "systemDescriptor" in arg) {
+  if ("coreWasmModule" in arg || "coreWasmBytes" in arg || "systemDescriptor" in arg) {
     for (const key of Object.keys(arg)) {
       if (!ALLOWED_ADAPTER_OPTION_KEYS.has(key)) {
-        throw new Error(`Unknown createZmachineAdapter option '${key}' (allowed: systemDescriptor, coreWasmBytes)`);
+        throw new Error(`Unknown createZmachineAdapter option '${key}' (allowed: systemDescriptor, coreWasmBytes, coreWasmModule)`);
       }
     }
     if (arg.systemDescriptor !== undefined) rawDescriptor = arg.systemDescriptor;
-    if (arg.coreWasmBytes !== undefined) {
+    const rawCore = arg.coreWasmModule !== undefined ? arg.coreWasmModule : arg.coreWasmBytes;
+    if (rawCore !== undefined) {
       hasProvidedCoreBytes = true;
-      providedCoreBytes = arg.coreWasmBytes;
+      providedCoreBytes = rawCore;
     }
   } else if ("systemId" in arg) {
     rawDescriptor = arg;
@@ -532,18 +543,25 @@ export function createZmachineAdapter(arg = ZMACHINE_SYSTEM_DESCRIPTOR) {
 
   let defaultCoreBytes = null;
   if (hasProvidedCoreBytes) {
-    const rawCore = toBytes(providedCoreBytes);
-    if (!rawCore) {
-      throw new Error(
-        "Invalid Z-machine core WASM (invalid_input): coreWasmBytes must be Uint8Array or ArrayBuffer"
-      );
+    if (providedCoreBytes instanceof WebAssembly.Module) {
+      if (WebAssembly.Module.imports(providedCoreBytes).length !== 0) {
+        throw new Error("Invalid Z-machine core WASM (imports_forbidden): module must have 0 imports");
+      }
+      defaultCoreBytes = providedCoreBytes;
+    } else {
+      const rawCore = toBytes(providedCoreBytes);
+      if (!rawCore) {
+        throw new Error(
+          "Invalid Z-machine core WASM (invalid_input): coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module"
+        );
+      }
+      const cloned = new Uint8Array(rawCore);
+      const check = validateZmachineCoreWasm(cloned, { maxMemoryBytes: ZM_CORE_MAX_MEMORY_BYTES });
+      if (!check.ok) {
+        throw new Error(`Invalid Z-machine core WASM (${check.code}): ${check.reason}`);
+      }
+      defaultCoreBytes = cloned;
     }
-    const cloned = new Uint8Array(rawCore);
-    const check = validateZmachineCoreWasm(cloned, { maxMemoryBytes: ZM_CORE_MAX_MEMORY_BYTES });
-    if (!check.ok) {
-      throw new Error(`Invalid Z-machine core WASM (${check.code}): ${check.reason}`);
-    }
-    defaultCoreBytes = cloned;
   }
 
   let core = null;
@@ -652,13 +670,21 @@ export function createZmachineAdapter(arg = ZMACHINE_SYSTEM_DESCRIPTOR) {
     }
 
     let candidateCoreBytes = defaultCoreBytes;
-    if (meta && typeof meta === "object" && !Array.isArray(meta) && meta.coreWasmBytes !== undefined) {
-      const rawMetaCore = toBytes(meta.coreWasmBytes);
-      if (!rawMetaCore) {
-        lastErrorCode = "invalid_input";
-        return { ok: false, code: "invalid_input", reason: "meta.coreWasmBytes must be Uint8Array or ArrayBuffer" };
+    if (meta && typeof meta === "object" && !Array.isArray(meta)) {
+      const rawMetaCore =
+        meta.coreWasmModule !== undefined ? meta.coreWasmModule : meta.coreWasmBytes;
+      if (rawMetaCore !== undefined) {
+        if (rawMetaCore instanceof WebAssembly.Module) {
+          candidateCoreBytes = rawMetaCore;
+        } else {
+          const rawMetaBytes = toBytes(rawMetaCore);
+          if (!rawMetaBytes) {
+            lastErrorCode = "invalid_input";
+            return { ok: false, code: "invalid_input", reason: "meta.coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module" };
+          }
+          candidateCoreBytes = new Uint8Array(rawMetaBytes);
+        }
       }
-      candidateCoreBytes = new Uint8Array(rawMetaCore);
     }
     if (!candidateCoreBytes) {
       lastErrorCode = "missing_core_wasm";
@@ -1105,6 +1131,21 @@ export function createZmachineAdapter(arg = ZMACHINE_SYSTEM_DESCRIPTOR) {
       if (!memView) return new Uint8Array(0);
       return memView.slice(start, end);
     },
+    writeMemory(offset, byte) {
+      if (!loaded || !core) return false;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      const totalSize = core.exports.zmachine_get_mem_len() >>> 0;
+      if (offset < 0 || offset >= totalSize) return false;
+      try {
+        const memPtr = core.exports.zmachine_get_mem_ptr() >>> 0;
+        const view = sliceWasmBytes(core, memPtr + offset, 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
+    },
     getVramSnapshot() {
       if (loaded && core) {
         syncFramebufferFromCore();
@@ -1125,6 +1166,20 @@ export function createAdapter(options, extraOpts) {
     "Z-machine",
     ZMACHINE_SYSTEM_DESCRIPTOR
   );
+  const coreWasmModule =
+    extraOpts &&
+    typeof extraOpts === "object" &&
+    !Array.isArray(extraOpts) &&
+    "coreWasmModule" in extraOpts &&
+    extraOpts.coreWasmModule !== undefined
+      ? extraOpts.coreWasmModule
+      : options &&
+          typeof options === "object" &&
+          !Array.isArray(options) &&
+          "coreWasmModule" in options &&
+          options.coreWasmModule !== undefined
+        ? options.coreWasmModule
+        : undefined;
   const coreWasmBytes =
     extraOpts &&
     typeof extraOpts === "object" &&
@@ -1139,6 +1194,12 @@ export function createAdapter(options, extraOpts) {
           options.coreWasmBytes !== undefined
         ? options.coreWasmBytes
         : undefined;
+  if (coreWasmModule !== undefined) {
+    return createZmachineAdapter({
+      systemDescriptor: descriptor,
+      coreWasmModule,
+    });
+  }
   if (coreWasmBytes !== undefined) {
     return createZmachineAdapter({
       systemDescriptor: descriptor,

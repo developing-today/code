@@ -43,12 +43,13 @@ and [Automation and automated scaling](automation-and-scaling.md).
   `cfargotunnel.com` address, proxied — recorded in
   `nixos/services/lab-tunnel/default.nix`),
   `dispatch.security.cab`, `pm.security.cab`,
-  `mail.security.cab` (plus the id-mail route names in
-  `nixos/services/id-mail/worker/config.json`), and
+  `mail.security.cab` (plus the id-mail route names
+  in `nixos/services/id-mail/worker/worker-config.json`), and
   `sandbox-link.security.cab`. What those names front is
   [The pipes into Cloudflare and externally](pipes-to-cloudflare.md).
 - Worker custom domains and routes are declared per project in
-  the **28 wrangler configuration files** in the tree.
+  the **39 wrangler configuration files** in the tree
+  (28 at the 2026-11-23 census).
 
 ## Tooling direction
 

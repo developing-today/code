@@ -5,6 +5,9 @@
 // runs identically in Cloudflare Workers, browsers, and Node.js.
 
 import { checkSpdxPolicy, defaultRegistry } from "./system-registry.mjs";
+import { parseLk12Disk } from "./cart-liko12.mjs";
+import { parseP8Cartridge } from "./cart-pico8.mjs";
+import { parseTicCartridge } from "./cart-tic80.mjs";
 import { sha256Hex } from "./sha256.mjs";
 
 // Local Vircon32 & ZZT binary format constants (kept self-contained so this module
@@ -208,6 +211,18 @@ function selectEntryFile(normalizedFiles, explicitEntry, acceptedExtensions) {
   }
   if (Array.isArray(acceptedExtensions) && acceptedExtensions.length > 0) {
     for (const ext of acceptedExtensions) {
+      if (ext === ".ts") {
+        const mainMatch = normalizedFiles.find((f) => {
+          const lp = f.path.toLowerCase();
+          return lp === "main.ts" || lp.endsWith("/main.ts");
+        });
+        if (mainMatch) return { ok: true, entry: mainMatch };
+        const progMatch = normalizedFiles.find((f) => {
+          const lp = f.path.toLowerCase();
+          return lp.endsWith(".ts") && !lp.endsWith(".g.ts") && !lp.endsWith(".d.ts");
+        });
+        if (progMatch) return { ok: true, entry: progMatch };
+      }
       const match = normalizedFiles.find((f) => f.path.toLowerCase().endsWith(ext));
       if (match) return { ok: true, entry: match };
     }
@@ -1155,23 +1170,2084 @@ function compileZzt(_files, entry, options) {
 }
 
 // ============================================================================
-// 12. MakeCode Arcade (.mkcd) Bundle Packer
+// 12. MakeCode Arcade (.mkcd / PXT-TS main.ts / pxt.json) Compiler & Packer
 // ============================================================================
-function compileMakeCodeArcade(_files, entry, options) {
-  const text = decodeUtf8Text(entry.bytes, entry.path);
-  const parsed = JSON.parse(text);
+const ARCADE_MAX_DEPTH = 32;
+const ARCADE_MAX_SPRITES = 64;
+const ARCADE_MAX_SPRITE_DIM = 64;
+const ARCADE_MAX_EXPR_DEPTH = 24;
+const ARCADE_MAX_PARSE_DEPTH = 64;
+const ARCADE_MAX_CMDS = 8192;
+const ARCADE_MAX_COMPILED_CMDS = 4096;
+const PXT_DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const ARCADE_IDENT_FIELDS = new Set(["op", "name", "id", "var", "sprite", "kind", "prop"]);
+const ARCADE_FORBIDDEN_TOP_KEYS = new Set([
+  "extensions", "packages", "cloud", "dependencies", "pxt", "github", "cdn",
+  "url", "href", "src", "script", "eval", "import", "fetch", "network",
+]);
+const ARCADE_FORBIDDEN_URL_RE = /(?:https?:|wss?:|ftp:|file:|vbscript:|blob:|javascript:|data:)/i;
+const ARCADE_FORBIDDEN_PROTO_REL_URL_RE = /(?:^|[\s"'(=])\/\/[a-z0-9.-]+\.[a-z]{2,}(?:[/:?#\s"')>,;]|$)/i;
+const ARCADE_FORBIDDEN_TOKEN_RE = /\b(?:eval|Function|fetch|XMLHttpRequest|WebSocket|globalThis|localStorage|require|import|cookie)\b/;
+const ARCADE_FORBIDDEN_CALL_RE = new RegExp(
+  "\\b(?:ev" + "al|func" + "tion|fet" + "ch|xmlhttp" + "request|web" + "socket|globalthis|localstorage|req" + "uire|imp" + "ort)\\s*\\(|\\b(?:window|document|process|globalthis|localstorage)\\s*[.\\[]|\\b(?:ev" + "al|xmlhttp" + "request|web" + "socket|globalthis|localstorage)\\b",
+  "i",
+);
+const ARCADE_FORBIDDEN_IDENT_RE = new RegExp(
+  "\\b(?:window|document|process|ev" + "al|func" + "tion|fet" + "ch|xmlhttp" + "request|web" + "socket|globalthis|localstorage|req" + "uire|imp" + "ort|cookie)\\b",
+  "i",
+);
+const ARCADE_HEX_ROW_RE = /^[0-9a-fA-F.]+$/;
+const ARCADE_CMD_EXPR_FIELDS = [
+  "value", "by", "cond", "count", "color", "x", "y", "w", "h",
+  "x0", "y0", "x1", "y1", "dx", "dy", "vx", "vy", "text", "freq", "durationMs",
+];
+const PXT_FORBIDDEN_IDENT_RE = new RegExp(
+  "^(?:window|document|process|ev" + "al|func" + "tion|fet" + "ch|xmlhttp" + "request|web" + "socket|globalthis|localstorage|req" + "uire|imp" + "ort|cookie)$",
+  "i",
+);
+const PXT_FORBIDDEN_HOST_CALLS = new Set(["eval", "Function", "fetch", "require", "import"]);
+const PXT_FORBIDDEN_HOST_IDENTS = new Set(["XMLHttpRequest", "WebSocket", "globalThis", "localStorage", "document", "window"]);
+const PXT_FORBIDDEN_STR_URL_RE = /(?:https?:|wss?:|ftp:|file:|vbscript:|blob:|javascript:|data:|\/\/[a-z0-9.-]+\.[a-z]{2,})/gi;
+const PXT_FORBIDDEN_STR_TOKEN_RE = /\b(?:eval|Function|fetch|XMLHttpRequest|WebSocket|globalThis|localStorage|require|import|cookie|window|document|process)\b/gi;
+const PXT_ARCADE_MAX_SPRITES = ARCADE_MAX_SPRITES;
+const PXT_ARCADE_MAX_FUNCS = 64;
+const PXT_BUTTON_MAP = Object.freeze({
+  a: "a",
+  b: "b",
+  up: "up",
+  down: "down",
+  left: "left",
+  right: "right",
+});
+const PXT_FALLBACK_KIND_COLOR = Object.freeze({
+  player: "7",
+  food: "5",
+  enemy: "2",
+  projectile: "4",
+});
+const PXT_MUSIC_PRESETS = Object.freeze({
+  bading: { freq: 523, durationMs: 80 },
+  pewpew: { freq: 880, durationMs: 60 },
+  powerdown: { freq: 220, durationMs: 140 },
+  powerup: { freq: 660, durationMs: 120 },
+  magicwand: { freq: 784, durationMs: 100 },
+  jumpup: { freq: 587, durationMs: 80 },
+  jumpdown: { freq: 330, durationMs: 80 },
+  wawawawaa: { freq: 196, durationMs: 180 },
+  beamup: { freq: 698, durationMs: 100 },
+  smallcrash: { freq: 147, durationMs: 90 },
+  bigcrash: { freq: 110, durationMs: 160 },
+  buzzer: { freq: 165, durationMs: 120 },
+  siren: { freq: 740, durationMs: 120 },
+});
+
+function hasArcadeForbiddenUrl(str) {
+  const noCtrl = str.replace(/[\x00-\x1f\x7f-\x9f\p{Cf}]+/gu, "");
+  const compact = noCtrl.replace(/\s+/g, "");
+  return ARCADE_FORBIDDEN_URL_RE.test(compact) || ARCADE_FORBIDDEN_PROTO_REL_URL_RE.test(noCtrl);
+}
+
+function hasArcadeForbiddenToken(str) {
+  const stripped = str.replace(/[\x00-\x1f\x7f-\x9f\p{Cf}]+/gu, "").replace(/\/\*[\s\S]*?\*\//g, " ");
+  return (
+    ARCADE_FORBIDDEN_TOKEN_RE.test(str) ||
+    ARCADE_FORBIDDEN_CALL_RE.test(str) ||
+    ARCADE_FORBIDDEN_TOKEN_RE.test(stripped) ||
+    ARCADE_FORBIDDEN_CALL_RE.test(stripped)
+  );
+}
+
+function preflightArcadeJsonScan(text, maxDepth = ARCADE_MAX_DEPTH) {
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  let strStart = -1;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    if (inStr) {
+      if (esc) {
+        esc = false;
+      } else if (ch === 0x5c) {
+        esc = true;
+      } else if (ch === 0x22) {
+        const token = text.slice(strStart + 1, i);
+        if (PXT_DANGEROUS_KEYS.has(token)) {
+          return { ok: false, code: "forbidden_key", reason: `forbidden key '${token}' in bundle` };
+        }
+        if (hasArcadeForbiddenUrl(token)) {
+          return { ok: false, code: "forbidden_url", reason: "embedded URL/scheme rejected in offline bundle" };
+        }
+        if (hasArcadeForbiddenToken(token)) {
+          return { ok: false, code: "forbidden_token", reason: "forbidden host/script token in bundle" };
+        }
+        inStr = false;
+      }
+      continue;
+    }
+    if (ch === 0x22) {
+      inStr = true;
+      strStart = i;
+    } else if (ch === 0x7b || ch === 0x5b) {
+      depth += 1;
+      if (depth > maxDepth) {
+        return { ok: false, code: "json_too_deep", reason: `JSON nesting exceeds max depth ${maxDepth}` };
+      }
+    } else if (ch === 0x7d || ch === 0x5d) {
+      depth -= 1;
+      if (depth < 0) return { ok: false, code: "invalid_json", reason: "unbalanced closing bracket" };
+    }
+  }
+  if (inStr || depth !== 0) {
+    return { ok: false, code: "invalid_json", reason: "truncated or unbalanced JSON" };
+  }
+  return { ok: true };
+}
+
+function validateArcadeNoDangerousRecursive(val, depth = 0, parentKey = "") {
+  if (depth > ARCADE_MAX_DEPTH) {
+    return { ok: false, code: "json_too_deep", reason: "bundle object nesting too deep" };
+  }
+  if (val === null || typeof val !== "object") {
+    if (typeof val === "string") {
+      if (ARCADE_IDENT_FIELDS.has(parentKey)) {
+        if (PXT_DANGEROUS_KEYS.has(val)) {
+          return { ok: false, code: "forbidden_key", reason: `forbidden identifier '${val}'` };
+        }
+        if (ARCADE_FORBIDDEN_IDENT_RE.test(val)) {
+          return { ok: false, code: "forbidden_token", reason: "forbidden identifier token rejected" };
+        }
+      }
+      if (hasArcadeForbiddenUrl(val)) return { ok: false, code: "forbidden_url", reason: "embedded URL rejected" };
+      if (hasArcadeForbiddenToken(val)) return { ok: false, code: "forbidden_token", reason: "forbidden token rejected" };
+    }
+    return { ok: true };
+  }
+  if (Array.isArray(val)) {
+    for (const item of val) {
+      const r = validateArcadeNoDangerousRecursive(item, depth + 1, parentKey);
+      if (!r.ok) return r;
+    }
+    return { ok: true };
+  }
+  for (const key of Object.getOwnPropertyNames(val)) {
+    if (PXT_DANGEROUS_KEYS.has(key)) return { ok: false, code: "forbidden_key", reason: `forbidden key '${key}'` };
+    if (hasArcadeForbiddenUrl(key)) return { ok: false, code: "forbidden_url", reason: "embedded URL rejected in key" };
+    if (hasArcadeForbiddenToken(key) || ARCADE_FORBIDDEN_IDENT_RE.test(key)) {
+      return { ok: false, code: "forbidden_token", reason: "forbidden token rejected in key" };
+    }
+    const r = validateArcadeNoDangerousRecursive(val[key], depth + 1, key);
+    if (!r.ok) return r;
+  }
+  return { ok: true };
+}
+
+function validateArcadeSpriteMap(rawSprites) {
+  if (!rawSprites || typeof rawSprites !== "object" || Array.isArray(rawSprites)) {
+    return { ok: false, code: "invalid_sprites", reason: "sprites must be an object map" };
+  }
+  const names = Object.keys(rawSprites);
+  if (names.length > ARCADE_MAX_SPRITES) {
+    return { ok: false, code: "too_many_sprites", reason: `sprite count ${names.length} exceeds ${ARCADE_MAX_SPRITES}` };
+  }
+  for (const name of names) {
+    if (PXT_DANGEROUS_KEYS.has(name)) {
+      return { ok: false, code: "forbidden_key", reason: `forbidden sprite key '${name}'` };
+    }
+    const def = rawSprites[name];
+    if (!def || typeof def !== "object" || !Array.isArray(def.rows) || def.rows.length === 0) {
+      return { ok: false, code: "invalid_sprite", reason: `sprite '${name}' must have non-empty rows array` };
+    }
+    const h = def.rows.length;
+    if (h > ARCADE_MAX_SPRITE_DIM) {
+      return { ok: false, code: "sprite_too_large", reason: `sprite '${name}' height ${h} exceeds ${ARCADE_MAX_SPRITE_DIM}` };
+    }
+    const w = typeof def.rows[0] === "string" ? def.rows[0].length : 0;
+    if (w === 0 || w > ARCADE_MAX_SPRITE_DIM) {
+      return { ok: false, code: "sprite_too_large", reason: `sprite '${name}' width ${w} out of bounds [1, ${ARCADE_MAX_SPRITE_DIM}]` };
+    }
+    for (let y = 0; y < h; y++) {
+      const row = def.rows[y];
+      if (typeof row !== "string" || row.length !== w || !ARCADE_HEX_ROW_RE.test(row)) {
+        return { ok: false, code: "invalid_sprite", reason: `sprite '${name}' row ${y} invalid` };
+      }
+    }
+  }
+  return { ok: true };
+}
+
+function validateArcadeExprDepth(expr, depth = 0) {
+  if (depth > ARCADE_MAX_EXPR_DEPTH) {
+    return { ok: false, code: "expr_depth_exceeded", reason: `expression depth exceeds max ${ARCADE_MAX_EXPR_DEPTH}` };
+  }
+  if (!expr || typeof expr !== "object" || Array.isArray(expr)) {
+    return { ok: true };
+  }
+  if (Object.prototype.hasOwnProperty.call(expr, "not")) {
+    return validateArcadeExprDepth(expr.not, depth + 1);
+  }
+  if (Object.prototype.hasOwnProperty.call(expr, "bin") && Array.isArray(expr.bin)) {
+    const r1 = validateArcadeExprDepth(expr.bin[1], depth + 1);
+    if (!r1.ok) return r1;
+    return validateArcadeExprDepth(expr.bin[2], depth + 1);
+  }
+  if (Object.prototype.hasOwnProperty.call(expr, "rand") && Array.isArray(expr.rand)) {
+    const r1 = validateArcadeExprDepth(expr.rand[0], depth + 1);
+    if (!r1.ok) return r1;
+    return validateArcadeExprDepth(expr.rand[1], depth + 1);
+  }
+  return { ok: true };
+}
+
+function validateArcadeCmdListExprDepth(cmds, cmdDepth = 0, cmdBudget = { count: 0 }) {
+  if (cmdDepth > ARCADE_MAX_DEPTH) {
+    return { ok: false, code: "json_too_deep", reason: `command nesting exceeds max depth ${ARCADE_MAX_DEPTH}` };
+  }
+  if (!Array.isArray(cmds)) return { ok: true };
+  for (const cmd of cmds) {
+    cmdBudget.count += 1;
+    if (cmdBudget.count > ARCADE_MAX_CMDS) {
+      return {
+        ok: false,
+        code: "pool_exhausted",
+        reason: `MakeCode Arcade bundle command count exceeds max ${ARCADE_MAX_CMDS}`,
+      };
+    }
+    if (!cmd || typeof cmd !== "object" || Array.isArray(cmd)) continue;
+    for (const field of ARCADE_CMD_EXPR_FIELDS) {
+      if (Object.prototype.hasOwnProperty.call(cmd, field)) {
+        const er = validateArcadeExprDepth(cmd[field], 0);
+        if (!er.ok) return er;
+      }
+    }
+    if (Array.isArray(cmd.then)) {
+      const r = validateArcadeCmdListExprDepth(cmd.then, cmdDepth + 1, cmdBudget);
+      if (!r.ok) return r;
+    }
+    if (Array.isArray(cmd.else)) {
+      const r = validateArcadeCmdListExprDepth(cmd.else, cmdDepth + 1, cmdBudget);
+      if (!r.ok) return r;
+    }
+    if (Array.isArray(cmd.body)) {
+      const r = validateArcadeCmdListExprDepth(cmd.body, cmdDepth + 1, cmdBudget);
+      if (!r.ok) return r;
+    }
+  }
+  return { ok: true };
+}
+
+function validateArcadeBundleExprDepth(data) {
+  const cmdBudget = { count: 0 };
+  const rStart = validateArcadeCmdListExprDepth(data.onStart, 0, cmdBudget);
+  if (!rStart.ok) return rStart;
+  const rUpdate = validateArcadeCmdListExprDepth(data.onUpdate, 0, cmdBudget);
+  if (!rUpdate.ok) return rUpdate;
+  if (data.functions && typeof data.functions === "object" && !Array.isArray(data.functions)) {
+    for (const fnBody of Object.values(data.functions)) {
+      const rFn = validateArcadeCmdListExprDepth(fnBody, 0, cmdBudget);
+      if (!rFn.ok) return rFn;
+    }
+  }
+  return { ok: true };
+}
+
+function sanitizeArcadeIdent(raw, prefix = "v_") {
+  let s = String(raw || "").replace(/[^A-Za-z0-9_]/g, "_");
+  if (!s || /^[0-9]/.test(s)) s = `${prefix}${s}`;
+  if (s.length > 48) s = s.slice(0, 48);
+  if (PXT_DANGEROUS_KEYS.has(s) || PXT_FORBIDDEN_IDENT_RE.test(s)) {
+    s = `${prefix}${s}`.slice(0, 48);
+  }
+  return s;
+}
+
+function isUnsafeArcadeString(candidate) {
+  if (!candidate) return false;
+  if (PXT_DANGEROUS_KEYS.has(candidate) || PXT_DANGEROUS_KEYS.has(candidate.toLowerCase())) {
+    return true;
+  }
+  if (hasArcadeForbiddenUrl(candidate) || hasArcadeForbiddenToken(candidate)) {
+    return true;
+  }
+  const jsonToken = JSON.stringify(candidate).slice(1, -1);
+  if (
+    PXT_DANGEROUS_KEYS.has(jsonToken) ||
+    hasArcadeForbiddenUrl(jsonToken) ||
+    hasArcadeForbiddenToken(jsonToken)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function sanitizeArcadeString(raw, maxLen = 64, fallback = "") {
+  let s = String(raw ?? "")
+    .replace(/[\t\r\n]+/g, " ")
+    .replace(/[\x00-\x1f\x7f-\x9f\p{Cf}]+/gu, "");
+  for (let pass = 0; pass < 8; pass++) {
+    const prev = s;
+    s = s
+      .replace(/\/\*[\s\S]*?\*\//g, " ")
+      .replace(PXT_FORBIDDEN_STR_URL_RE, "")
+      .replace(PXT_FORBIDDEN_STR_TOKEN_RE, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (s === prev) break;
+  }
+  if (s.length > maxLen) s = s.slice(0, maxLen).trim();
+  if (isUnsafeArcadeString(s)) {
+    s = "";
+  }
+  if (!s) {
+    const fb = String(fallback ?? "")
+      .replace(/[\t\r\n]+/g, " ")
+      .replace(/[\x00-\x1f\x7f-\x9f\p{Cf}]+/gu, "")
+      .trim()
+      .slice(0, maxLen)
+      .trim();
+    return isUnsafeArcadeString(fb) ? "" : fb;
+  }
+  return s;
+}
+
+function parsePxtImgRows(rawTemplate, contextLabel = "img") {
+  const lines = String(rawTemplate || "").split(/\r?\n/);
+  const cleaned = [];
+  for (const line of lines) {
+    const compact = line.replace(/[ \t\r]+/g, "");
+    if (!compact) continue;
+    if (!/^[0-9a-fA-F.]+$/.test(compact)) {
+      throw new Error(`MakeCode Arcade ${contextLabel} contains invalid pixel characters: '${compact.slice(0, 24)}'`);
+    }
+    cleaned.push(compact.toLowerCase());
+  }
+  if (cleaned.length === 0) {
+    throw new Error(`MakeCode Arcade ${contextLabel} literal is empty`);
+  }
+  const height = Math.min(cleaned.length, 64);
+  const sliced = cleaned.slice(0, height);
+  let maxWidth = 0;
+  for (const row of sliced) {
+    if (row.length > maxWidth) maxWidth = row.length;
+  }
+  const width = Math.min(Math.max(maxWidth, 1), 64);
+  const rows = sliced.map((r) => (r.length >= width ? r.slice(0, width) : r.padEnd(width, ".")));
+  return { rows, width, height };
+}
+
+function makeFallbackSpriteRows(kind) {
+  const ch = PXT_FALLBACK_KIND_COLOR[String(kind || "").toLowerCase()] || "9";
+  const c = ch;
+  return {
+    width: 8,
+    height: 8,
+    rows: [
+      `..${c}${c}${c}${c}..`,
+      `.${c}${c}${c}${c}${c}${c}.`,
+      `${c}${c}1${c}${c}1${c}${c}`,
+      `${c}${c}${c}${c}${c}${c}${c}${c}`,
+      `${c}${c}${c}${c}${c}${c}${c}${c}`,
+      `${c}${c}1${c}${c}1${c}${c}`,
+      `.${c}${c}${c}${c}${c}${c}.`,
+      `..${c}${c}${c}${c}..`,
+    ],
+  };
+}
+
+function tokenizePxtTs(src, fileLabel = "main.ts") {
+  const tokens = [];
+  let titleFromComment = null;
+  let i = 0;
+  const n = src.length;
+  let line = 1;
+
+  while (i < n) {
+    const ch = src[i];
+    if (ch === " " || ch === "\t" || ch === "\r") {
+      i++;
+      continue;
+    }
+    if (ch === "\n") {
+      line++;
+      i++;
+      continue;
+    }
+    // Line comment
+    if (ch === "/" && i + 1 < n && src[i + 1] === "/") {
+      const start = i + 2;
+      i += 2;
+      while (i < n && src[i] !== "\n") i++;
+      if (!titleFromComment) {
+        const comment = src.slice(start, i).trim();
+        const m = /^title:\s*(.+)$/i.exec(comment);
+        if (m) titleFromComment = m[1].trim();
+      }
+      continue;
+    }
+    // Block comment
+    if (ch === "/" && i + 1 < n && src[i + 1] === "*") {
+      const openLine = line;
+      i += 2;
+      let closed = false;
+      while (i < n) {
+        if (src[i] === "\n") line++;
+        if (src[i] === "*" && i + 1 < n && src[i + 1] === "/") {
+          i += 2;
+          closed = true;
+          break;
+        }
+        i++;
+      }
+      if (!closed) {
+        throw new Error(`${fileLabel}:${openLine}: unclosed block comment`);
+      }
+      continue;
+    }
+    // String literal
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      const openLine = line;
+      i++;
+      let val = "";
+      let closed = false;
+      while (i < n) {
+        const c = src[i];
+        if (c === "\n") {
+          throw new Error(`${fileLabel}:${openLine}: unclosed string literal`);
+        }
+        if (c === "\\") {
+          if (i + 1 >= n) break;
+          const esc = src[i + 1];
+          if (esc === "n") val += "\n";
+          else if (esc === "t") val += "\t";
+          else if (esc === "r") val += "\r";
+          else val += esc;
+          i += 2;
+          continue;
+        }
+        if (c === quote) {
+          i++;
+          closed = true;
+          break;
+        }
+        val += c;
+        i++;
+      }
+      if (!closed) {
+        throw new Error(`${fileLabel}:${openLine}: unclosed string literal`);
+      }
+      tokens.push({ type: "string", value: val, line: openLine });
+      continue;
+    }
+    // Template literal
+    if (ch === "`") {
+      const openLine = line;
+      i++;
+      let val = "";
+      let closed = false;
+      while (i < n) {
+        const c = src[i];
+        if (c === "\n") line++;
+        if (c === "\\") {
+          if (i + 1 >= n) break;
+          val += src[i + 1];
+          i += 2;
+          continue;
+        }
+        if (c === "`") {
+          i++;
+          closed = true;
+          break;
+        }
+        val += c;
+        i++;
+      }
+      if (!closed) {
+        throw new Error(`${fileLabel}:${openLine}: unclosed template literal`);
+      }
+      tokens.push({ type: "template", value: val, line: openLine });
+      continue;
+    }
+    // Number
+    if (ch >= "0" && ch <= "9") {
+      const start = i;
+      if (ch === "0" && i + 1 < n && (src[i + 1] === "x" || src[i + 1] === "X")) {
+        i += 2;
+        while (i < n && /[0-9a-fA-F]/.test(src[i])) i++;
+        const num = parseInt(src.slice(start, i), 16);
+        tokens.push({ type: "number", value: Number.isFinite(num) ? num : 0, line });
+      } else {
+        while (i < n && src[i] >= "0" && src[i] <= "9") i++;
+        if (i < n && src[i] === "." && i + 1 < n && src[i + 1] >= "0" && src[i + 1] <= "9") {
+          i++;
+          while (i < n && src[i] >= "0" && src[i] <= "9") i++;
+        }
+        const num = Number(src.slice(start, i));
+        tokens.push({ type: "number", value: Number.isFinite(num) ? num : 0, line });
+      }
+      continue;
+    }
+    // Identifier
+    if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_" || ch === "$") {
+      const start = i;
+      i++;
+      while (
+        i < n &&
+        ((src[i] >= "a" && src[i] <= "z") ||
+          (src[i] >= "A" && src[i] <= "Z") ||
+          (src[i] >= "0" && src[i] <= "9") ||
+          src[i] === "_" ||
+          src[i] === "$")
+      ) {
+        i++;
+      }
+      tokens.push({ type: "ident", value: src.slice(start, i), line });
+      continue;
+    }
+    // 3-char operators
+    const three = src.slice(i, i + 3);
+    if (three === "===" || three === "!==") {
+      tokens.push({ type: "punct", value: three, line });
+      i += 3;
+      continue;
+    }
+    // 2-char operators
+    const two = src.slice(i, i + 2);
+    if (
+      two === "==" ||
+      two === "!=" ||
+      two === "<=" ||
+      two === ">=" ||
+      two === "&&" ||
+      two === "||" ||
+      two === "+=" ||
+      two === "-=" ||
+      two === "*=" ||
+      two === "/=" ||
+      two === "++" ||
+      two === "--" ||
+      two === "=>"
+    ) {
+      tokens.push({ type: "punct", value: two, line });
+      i += 2;
+      continue;
+    }
+    // 1-char punctuation
+    if ("(){}[],;:.?+-*/%!<>|&=".includes(ch)) {
+      tokens.push({ type: "punct", value: ch, line });
+      i++;
+      continue;
+    }
+    throw new Error(`${fileLabel}:${line}: unexpected character '${ch}'`);
+  }
+
+  return { tokens, titleFromComment };
+}
+
+function verifyPxtTokensSafeAndBalanced(tokens, fileLabel = "main.ts") {
+  const stack = [];
+  const match = { "(": ")", "{": "}", "[": "]" };
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type === "punct") {
+      if (t.value === "(" || t.value === "{" || t.value === "[") {
+        stack.push({ ch: t.value, line: t.line });
+      } else if (t.value === ")" || t.value === "}" || t.value === "]") {
+        if (stack.length === 0) {
+          throw new Error(`${fileLabel}:${t.line}: unmatched closing '${t.value}'`);
+        }
+        const top = stack.pop();
+        if (match[top.ch] !== t.value) {
+          throw new Error(`${fileLabel}:${t.line}: mismatched delimiter '${top.ch}' (line ${top.line}) and '${t.value}'`);
+        }
+      }
+    } else if (t.type === "ident") {
+      const next = tokens[i + 1];
+      const prev = i > 0 ? tokens[i - 1] : null;
+      const isMemberProp = prev && prev.type === "punct" && prev.value === ".";
+      if (!isMemberProp && PXT_FORBIDDEN_HOST_CALLS.has(t.value) && next && next.type === "punct" && next.value === "(") {
+        throw new Error(`${fileLabel}:${t.line}: offline sandbox forbids host/network call '${t.value}(...)'`);
+      }
+      if (!isMemberProp && t.value === "new" && next && next.type === "ident" && (next.value === "Function" || next.value === "XMLHttpRequest" || next.value === "WebSocket")) {
+        throw new Error(`${fileLabel}:${t.line}: offline sandbox forbids 'new ${next.value}'`);
+      }
+      if (!isMemberProp && t.value === "process" && next && next.type === "punct" && (next.value === "." || next.value === "[")) {
+        throw new Error(`${fileLabel}:${t.line}: offline sandbox forbids host API 'process${next.value}...'`);
+      }
+      if (!isMemberProp && PXT_FORBIDDEN_HOST_IDENTS.has(t.value)) {
+        throw new Error(`${fileLabel}:${t.line}: offline sandbox forbids host API '${t.value}'`);
+      }
+    }
+  }
+  if (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    throw new Error(`${fileLabel}:${top.line}: unclosed '${top.ch}'`);
+  }
+}
+
+function extractPxtAssetImages(files) {
+  const assets = new Map();
+  for (const f of files) {
+    if (!f.path.toLowerCase().endsWith(".ts")) continue;
+    let src;
+    try {
+      src = decodeUtf8Text(f.bytes, f.path);
+    } catch {
+      continue;
+    }
+    let toks;
+    try {
+      toks = tokenizePxtTs(src, f.path).tokens;
+    } catch {
+      continue;
+    }
+    for (let i = 0; i < toks.length; i++) {
+      // Pattern 1: case "Name": return img`...`
+      if (toks[i].type === "ident" && toks[i].value === "case") {
+        const names = [];
+        let j = i;
+        while (j < toks.length && toks[j].type === "ident" && toks[j].value === "case") {
+          if (j + 2 < toks.length && toks[j + 1].type === "string" && toks[j + 2].type === "punct" && toks[j + 2].value === ":") {
+            names.push(toks[j + 1].value);
+            j += 3;
+          } else {
+            break;
+          }
+        }
+        if (
+          names.length > 0 &&
+          j + 2 < toks.length &&
+          toks[j].type === "ident" &&
+          toks[j].value === "return" &&
+          toks[j + 1].type === "ident" &&
+          toks[j + 1].value === "img" &&
+          toks[j + 2].type === "template"
+        ) {
+          try {
+            const parsed = parsePxtImgRows(toks[j + 2].value, `asset '${names[0]}'`);
+            for (const nm of names) {
+              assets.set(nm, parsed);
+              assets.set(nm.toLowerCase(), parsed);
+            }
+          } catch {
+            // Skip malformed optional asset in companion file
+          }
+          i = j + 2;
+          continue;
+        }
+      }
+      // Pattern 2: const/let Name = img`...`
+      if (
+        (toks[i].type === "ident" && (toks[i].value === "const" || toks[i].value === "let")) &&
+        i + 4 < toks.length &&
+        toks[i + 1].type === "ident" &&
+        toks[i + 2].type === "punct" &&
+        toks[i + 2].value === "=" &&
+        toks[i + 3].type === "ident" &&
+        toks[i + 3].value === "img" &&
+        toks[i + 4].type === "template"
+      ) {
+        try {
+          const parsed = parsePxtImgRows(toks[i + 4].value, `asset '${toks[i + 1].value}'`);
+          assets.set(toks[i + 1].value, parsed);
+          assets.set(toks[i + 1].value.toLowerCase(), parsed);
+        } catch {
+          // Ignore malformed asset
+        }
+      }
+    }
+  }
+  return assets;
+}
+
+function scalePxtVelocity(expr) {
+  if (typeof expr === "number" && Number.isFinite(expr)) {
+    return Math.round((expr / 30) * 100) / 100;
+  }
+  return { bin: ["/", expr, 30] };
+}
+
+function compileMakeCodePxtTs(files, programFile, pxtMeta, options) {
+  const src = decodeUtf8Text(programFile.bytes, programFile.path);
+  if (!src.trim()) {
+    throw new Error("MakeCode Arcade TypeScript source is empty");
+  }
+  const { tokens, titleFromComment } = tokenizePxtTs(src, programFile.path);
+  if (tokens.length === 0) {
+    throw new Error("MakeCode Arcade TypeScript source is empty");
+  }
+  verifyPxtTokensSafeAndBalanced(tokens, programFile.path);
+
+  const assetImages = extractPxtAssetImages(files);
+
+  // Build AST via clean bounded recursive descent parser
+  let pos = 0;
+  let parseDepth = 0;
+  const withParseDepth = (fn) => {
+    parseDepth += 1;
+    if (parseDepth > ARCADE_MAX_PARSE_DEPTH) {
+      parseDepth -= 1;
+      throw new Error(`${programFile.path}: MakeCode Arcade source exceeds maximum nesting depth`);
+    }
+    try {
+      return fn();
+    } finally {
+      parseDepth -= 1;
+    }
+  };
+  const peek = (offset = 0) => tokens[pos + offset] || null;
+  const at = (type, value) => {
+    const t = peek();
+    return Boolean(t && t.type === type && (value === undefined || t.value === value));
+  };
+  const next = () => tokens[pos++];
+  const expect = (type, value) => {
+    const t = peek();
+    if (!t || t.type !== type || (value !== undefined && t.value !== value)) {
+      const got = t ? `'${t.value}' (line ${t.line})` : "end of file";
+      throw new Error(`${programFile.path}: expected ${value !== undefined ? `'${value}'` : type}, got ${got}`);
+    }
+    return next();
+  };
+  const matchPunct = (v) => {
+    if (at("punct", v)) {
+      next();
+      return true;
+    }
+    return false;
+  };
+  const matchIdent = (v) => {
+    if (at("ident", v)) {
+      next();
+      return true;
+    }
+    return false;
+  };
+
+  function skipTypeAnnotation() {
+    if (!matchPunct(":")) return;
+    let angleDepth = 0;
+    let parenDepth = 0;
+    let bracketDepth = 0;
+    while (pos < tokens.length) {
+      const t = peek();
+      if (t.type === "punct") {
+        if (t.value === "<") { angleDepth++; next(); continue; }
+        if (t.value === ">" && angleDepth > 0) { angleDepth--; next(); continue; }
+        if (t.value === "(") { parenDepth++; next(); continue; }
+        if (t.value === ")") {
+          if (parenDepth === 0) break;
+          parenDepth--;
+          next();
+          continue;
+        }
+        if (t.value === "[") { bracketDepth++; next(); continue; }
+        if (t.value === "]") {
+          if (bracketDepth === 0) break;
+          bracketDepth--;
+          next();
+          continue;
+        }
+        if (angleDepth === 0 && parenDepth === 0 && bracketDepth === 0) {
+          if (t.value === "=" || t.value === "," || t.value === ";" || t.value === "{" || t.value === "}") {
+            break;
+          }
+          if (t.value === "." || t.value === "|" || t.value === "&" || t.value === "=>") {
+            next();
+            continue;
+          }
+          break;
+        }
+      } else if (t.type === "ident") {
+        next();
+        continue;
+      } else {
+        if (angleDepth === 0 && parenDepth === 0 && bracketDepth === 0) break;
+      }
+      next();
+    }
+  }
+
+  function skipBalancedBlock() {
+    expect("punct", "{");
+    let depth = 1;
+    while (pos < tokens.length && depth > 0) {
+      const t = next();
+      if (t.type === "punct" && t.value === "{") depth++;
+      else if (t.type === "punct" && t.value === "}") depth--;
+    }
+  }
+
+  function parseParamList() {
+    expect("punct", "(");
+    const params = [];
+    while (!at("punct", ")") && pos < tokens.length) {
+      if (at("ident")) {
+        const pName = next().value;
+        matchPunct("?");
+        skipTypeAnnotation();
+        if (matchPunct("=")) parseExpr();
+        params.push(pName);
+      } else {
+        next();
+      }
+      if (!matchPunct(",")) break;
+    }
+    expect("punct", ")");
+    return params;
+  }
+
+  function parseBlock() {
+    return withParseDepth(() => {
+      expect("punct", "{");
+      const body = [];
+      while (!at("punct", "}") && pos < tokens.length) {
+        const stmt = parseStmt();
+        if (stmt) body.push(stmt);
+      }
+      expect("punct", "}");
+      return body;
+    });
+  }
+
+  function parseStmt() {
+    return withParseDepth(() => {
+      while (matchPunct(";")) { /* skip empty semicolons */ }
+      if (pos >= tokens.length || at("punct", "}")) return null;
+
+      if (matchIdent("export")) {
+        // Allow export const/let/function/namespace
+      }
+
+      if (at("ident", "namespace")) {
+        next();
+        if (at("ident")) next();
+        skipBalancedBlock();
+        return { kind: "noop" };
+      }
+      if (at("ident", "enum") || at("ident", "interface")) {
+        next();
+        if (at("ident")) next();
+        skipBalancedBlock();
+        return { kind: "noop" };
+      }
+      if (at("ident", "type") && peek(1)?.type === "ident" && peek(2)?.value === "=") {
+        const contPuncts = new Set(["=", "|", "&", "<", ","]);
+        let curLine = peek().line;
+        let prev = next();
+        let delimDepth = 0;
+        while (pos < tokens.length) {
+          const cur = peek();
+          if (delimDepth === 0 && cur.type === "punct" && (cur.value === ";" || cur.value === "}")) {
+            break;
+          }
+          if (delimDepth === 0 && cur.line !== curLine && !(prev.type === "punct" && contPuncts.has(prev.value))) {
+            break;
+          }
+          prev = next();
+          curLine = prev.line;
+          if (prev.type === "punct") {
+            if (prev.value === "{" || prev.value === "(" || prev.value === "[") delimDepth++;
+            else if (prev.value === "}" || prev.value === ")" || prev.value === "]") delimDepth = Math.max(0, delimDepth - 1);
+          }
+        }
+        matchPunct(";");
+        return { kind: "noop" };
+      }
+
+      if (at("ident", "function")) {
+        next();
+        const name = expect("ident").value;
+        const params = parseParamList();
+        skipTypeAnnotation();
+        const body = parseBlock();
+        return { kind: "funcDecl", name, params, body };
+      }
+
+      if (at("ident", "let") || at("ident", "const") || at("ident", "var")) {
+        next();
+        const name = expect("ident").value;
+        skipTypeAnnotation();
+        let init = { kind: "lit", value: 0 };
+        if (matchPunct("=")) {
+          init = parseExpr();
+        }
+        matchPunct(";");
+        return { kind: "varDecl", name, init };
+      }
+
+      if (at("ident", "if")) {
+        next();
+        expect("punct", "(");
+        const cond = parseExpr();
+        expect("punct", ")");
+        const thenBody = at("punct", "{") ? parseBlock() : [parseStmt()].filter(Boolean);
+        let elseBody = [];
+        if (matchIdent("else")) {
+          elseBody = at("punct", "{") ? parseBlock() : [parseStmt()].filter(Boolean);
+        }
+        return { kind: "if", cond, thenBody, elseBody };
+      }
+
+      if (at("ident", "while")) {
+        next();
+        expect("punct", "(");
+        const cond = parseExpr();
+        expect("punct", ")");
+        const body = at("punct", "{") ? parseBlock() : [parseStmt()].filter(Boolean);
+        return { kind: "while", cond, body };
+      }
+
+      if (at("ident", "for")) {
+        next();
+        expect("punct", "(");
+        let init = null;
+        if (!at("punct", ";")) {
+          if (at("ident", "let") || at("ident", "const") || at("ident", "var")) {
+            next();
+            const name = expect("ident").value;
+            skipTypeAnnotation();
+            if (matchIdent("of") || matchIdent("in")) {
+              const iterable = parseExpr();
+              expect("punct", ")");
+              const body = at("punct", "{") ? parseBlock() : [parseStmt()].filter(Boolean);
+              return { kind: "forOf", name, iterable, body };
+            }
+            const initExpr = matchPunct("=") ? parseExpr() : { kind: "lit", value: 0 };
+            init = { kind: "varDecl", name, init: initExpr };
+          } else if (at("ident") && peek(1)?.type === "ident" && (peek(1).value === "of" || peek(1).value === "in")) {
+            const name = next().value;
+            next();
+            const iterable = parseExpr();
+            expect("punct", ")");
+            const body = at("punct", "{") ? parseBlock() : [parseStmt()].filter(Boolean);
+            return { kind: "forOf", name, iterable, body };
+          } else {
+            init = parseExprStmtNoSemi();
+          }
+        }
+        expect("punct", ";");
+        const cond = at("punct", ";") ? { kind: "lit", value: true } : parseExpr();
+        expect("punct", ";");
+        const update = at("punct", ")") ? null : parseExprStmtNoSemi();
+        expect("punct", ")");
+        const body = at("punct", "{") ? parseBlock() : [parseStmt()].filter(Boolean);
+        return { kind: "for", init, cond, update, body };
+      }
+
+      if (at("ident", "return")) {
+        next();
+        if (!at("punct", ";") && !at("punct", "}")) {
+          parseExpr();
+        }
+        matchPunct(";");
+        return { kind: "noop" };
+      }
+
+      if (at("ident", "break") || at("ident", "continue")) {
+        next();
+        matchPunct(";");
+        return { kind: "noop" };
+      }
+
+      if (at("punct", "{")) {
+        const body = parseBlock();
+        return { kind: "block", body };
+      }
+
+      const stmt = parseExprStmtNoSemi();
+      matchPunct(";");
+      return stmt;
+    });
+  }
+
+  function parseExprStmtNoSemi() {
+    const expr = parseExpr();
+    const t = peek();
+    if (t && t.type === "punct" && (t.value === "=" || t.value === "+=" || t.value === "-=" || t.value === "*=" || t.value === "/=")) {
+      const op = next().value;
+      const rhs = parseExpr();
+      return { kind: "assign", target: expr, op, value: rhs };
+    }
+    if (t && t.type === "punct" && (t.value === "++" || t.value === "--")) {
+      const op = next().value;
+      return { kind: "update", target: expr, op };
+    }
+    return { kind: "exprStmt", expr };
+  }
+
+  function parseExpr() {
+    return withParseDepth(() => parseOr());
+  }
+
+  function parseOr() {
+    let left = parseAnd();
+    while (matchPunct("||")) {
+      left = { kind: "bin", op: "||", left, right: parseAnd() };
+    }
+    return left;
+  }
+
+  function parseAnd() {
+    let left = parseEq();
+    while (matchPunct("&&")) {
+      left = { kind: "bin", op: "&&", left, right: parseEq() };
+    }
+    return left;
+  }
+
+  function parseEq() {
+    let left = parseRel();
+    while (at("punct", "==") || at("punct", "!=") || at("punct", "===") || at("punct", "!==")) {
+      const raw = next().value;
+      const op = raw === "===" ? "==" : raw === "!==" ? "!=" : raw;
+      left = { kind: "bin", op, left, right: parseRel() };
+    }
+    return left;
+  }
+
+  function parseRel() {
+    let left = parseAdd();
+    while (at("punct", "<") || at("punct", "<=") || at("punct", ">") || at("punct", ">=")) {
+      const op = next().value;
+      left = { kind: "bin", op, left, right: parseAdd() };
+    }
+    return left;
+  }
+
+  function parseAdd() {
+    let left = parseMul();
+    while (at("punct", "+") || at("punct", "-")) {
+      const op = next().value;
+      left = { kind: "bin", op, left, right: parseMul() };
+    }
+    return left;
+  }
+
+  function parseMul() {
+    let left = parseUnary();
+    while (at("punct", "*") || at("punct", "/") || at("punct", "%")) {
+      const op = next().value;
+      left = { kind: "bin", op, left, right: parseUnary() };
+    }
+    return left;
+  }
+
+  function parseUnary() {
+    if (matchPunct("!")) {
+      return withParseDepth(() => ({ kind: "not", arg: parseUnary() }));
+    }
+    if (matchPunct("-")) {
+      return withParseDepth(() => {
+        const arg = parseUnary();
+        if (arg.kind === "lit" && typeof arg.value === "number") {
+          return { kind: "lit", value: -arg.value };
+        }
+        return { kind: "bin", op: "-", left: { kind: "lit", value: 0 }, right: arg };
+      });
+    }
+    if (matchPunct("+")) {
+      return withParseDepth(() => parseUnary());
+    }
+    return parsePostfix();
+  }
+
+  function parsePostfix() {
+    let node = parsePrimary();
+    while (pos < tokens.length) {
+      if (matchPunct(".")) {
+        const prop = expect("ident").value;
+        node = { kind: "member", object: node, property: prop };
+        if (at("template")) {
+          const tpl = next().value;
+          node = { kind: "taggedTemplate", tag: node, raw: tpl };
+        }
+      } else if (at("punct", "(")) {
+        next();
+        const args = [];
+        while (!at("punct", ")") && pos < tokens.length) {
+          args.push(parseExpr());
+          if (!matchPunct(",")) break;
+        }
+        expect("punct", ")");
+        node = { kind: "call", callee: node, args };
+      } else if (at("punct", "[")) {
+        next();
+        const idx = parseExpr();
+        expect("punct", "]");
+        node = { kind: "index", object: node, index: idx };
+      } else if (at("template") && node.kind === "ident") {
+        const tpl = next().value;
+        node = { kind: "taggedTemplate", tag: node, raw: tpl };
+      } else {
+        break;
+      }
+    }
+    return node;
+  }
+
+  function parsePrimary() {
+    const t = peek();
+    if (!t) {
+      throw new Error(`${programFile.path}: unexpected end of input in expression`);
+    }
+    if (t.type === "number") {
+      next();
+      return { kind: "lit", value: t.value };
+    }
+    if (t.type === "string" || t.type === "template") {
+      next();
+      return { kind: "lit", value: t.value };
+    }
+    if (t.type === "ident") {
+      if (t.value === "true") { next(); return { kind: "lit", value: true }; }
+      if (t.value === "false") { next(); return { kind: "lit", value: false }; }
+      if (t.value === "null" || t.value === "undefined") { next(); return { kind: "lit", value: null }; }
+      if (t.value === "function") {
+        next();
+        if (at("ident")) next(); // optional fn name
+        const params = parseParamList();
+        skipTypeAnnotation();
+        const body = parseBlock();
+        return { kind: "fnExpr", params, body };
+      }
+      // Single-arg arrow function: x => ...
+      if (peek(1)?.type === "punct" && peek(1).value === "=>") {
+        const pName = next().value;
+        next(); // =>
+        const body = at("punct", "{") ? parseBlock() : [{ kind: "exprStmt", expr: parseExpr() }];
+        return { kind: "fnExpr", params: [pName], body };
+      }
+      next();
+      return { kind: "ident", name: t.value };
+    }
+    if (t.type === "punct" && t.value === "(") {
+      // Check for arrow function `(a, b) => ...`
+      const saved = pos;
+      let isArrow = false;
+      let depth = 0;
+      let scan = pos;
+      while (scan < tokens.length) {
+        if (tokens[scan].type === "punct" && tokens[scan].value === "(") {
+          depth++;
+          if (depth > ARCADE_MAX_PARSE_DEPTH) break;
+        } else if (tokens[scan].type === "punct" && tokens[scan].value === ")") {
+          depth--;
+          if (depth === 0) {
+            if (tokens[scan + 1]?.type === "punct" && tokens[scan + 1].value === "=>") {
+              isArrow = true;
+            }
+            break;
+          }
+        }
+        scan++;
+      }
+      if (isArrow) {
+        const params = parseParamList();
+        expect("punct", "=>");
+        const body = at("punct", "{") ? parseBlock() : [{ kind: "exprStmt", expr: parseExpr() }];
+        return { kind: "fnExpr", params, body };
+      }
+      pos = saved;
+      next(); // (
+      const inner = parseExpr();
+      expect("punct", ")");
+      return inner;
+    }
+    if (t.type === "punct" && t.value === "[") {
+      next();
+      const elems = [];
+      while (!at("punct", "]") && pos < tokens.length) {
+        elems.push(parseExpr());
+        if (!matchPunct(",")) break;
+      }
+      expect("punct", "]");
+      return { kind: "array", elements: elems };
+    }
+    throw new Error(`${programFile.path}:${t.line}: unexpected token '${t.value}' in expression`);
+  }
+
+  const astStmts = [];
+  while (pos < tokens.length) {
+    const stmt = parseStmt();
+    if (stmt) astStmts.push(stmt);
+  }
+
+  // ---- Lower AST -> id.arcade-bundle/v1 ----
+  const sprites = {};
+  const spriteKeyToDef = new Map();
+  let spriteDefSeq = 0;
+  let projEntitySeq = 0;
+  let intervalSeq = 0;
+
+  // Map PXT variable name -> { id, kind, width, height }
+  const spriteVars = new Map();
+  // List of all created sprite entities for onOverlap expansion
+  const spriteEntities = [];
+  const clampSprites = new Set();
+  const functions = {};
+  const declaredFuncs = new Map();
+
+  let bgColor = 15;
+  let bgColorSet = false;
+  let hasDynamicBg = false;
+  let usesLife = false;
+  let lifeInitialized = false;
+
+  const onStart = [];
+  const onUpdateMoves = [];
+  const onUpdateButtonEvents = [];
+  const onUpdateUser = [];
+  const deferredOverlaps = [];
+  const deferredLifeZero = [];
+  const trackedButtonEvents = new Set();
+
+  let emittedCmdCount = 0;
+  function chargeCmdBudget(delta = 1) {
+    emittedCmdCount += delta;
+    if (emittedCmdCount > ARCADE_MAX_COMPILED_CMDS) {
+      throw new Error(
+        `${programFile.path}: MakeCode Arcade compiled program exceeds maximum command budget (${ARCADE_MAX_COMPILED_CMDS})`,
+      );
+    }
+  }
+  function emitCmd(targetArr, cmd) {
+    chargeCmdBudget(1);
+    targetArr.push(cmd);
+  }
+  function emitCmdFront(targetArr, cmd) {
+    chargeCmdBudget(1);
+    targetArr.unshift(cmd);
+  }
+
+  function registerSpriteDef(parsedSprite) {
+    const key = parsedSprite.rows.join("|");
+    if (spriteKeyToDef.has(key)) {
+      return {
+        defName: spriteKeyToDef.get(key),
+        width: parsedSprite.width,
+        height: parsedSprite.height,
+      };
+    }
+    if (spriteDefSeq >= PXT_ARCADE_MAX_SPRITES) {
+      const firstDef = Object.keys(sprites)[0];
+      return { defName: firstDef, width: parsedSprite.width, height: parsedSprite.height };
+    }
+    const defName = `spr_${spriteDefSeq++}`;
+    sprites[defName] = { rows: parsedSprite.rows };
+    spriteKeyToDef.set(key, defName);
+    return { defName, width: parsedSprite.width, height: parsedSprite.height };
+  }
+
+  function resolveMemberChain(node) {
+    const parts = [];
+    let cur = node;
+    while (cur && cur.kind === "member") {
+      parts.unshift(cur.property);
+      cur = cur.object;
+    }
+    if (cur && cur.kind === "ident") {
+      parts.unshift(cur.name);
+      return parts;
+    }
+    return null;
+  }
+
+  function resolveSpriteKind(node) {
+    if (!node) return "player";
+    const chain = resolveMemberChain(node);
+    if (chain && chain.length >= 2 && chain[0] === "SpriteKind") {
+      return sanitizeArcadeIdent(chain[1].toLowerCase(), "k_");
+    }
+    if (node.kind === "ident") {
+      return sanitizeArcadeIdent(node.name.toLowerCase(), "k_");
+    }
+    if (node.kind === "lit" && typeof node.value === "string") {
+      return sanitizeArcadeIdent(node.value.toLowerCase(), "k_");
+    }
+    return "player";
+  }
+
+  function resolveImageNode(node, kindHint = "player") {
+    if (node && node.kind === "taggedTemplate") {
+      const chain = resolveMemberChain(node.tag);
+      if (chain && chain.length === 1 && chain[0] === "img") {
+        return registerSpriteDef(parsePxtImgRows(node.raw, "img"));
+      }
+      if (chain && chain.length === 2 && chain[0] === "assets" && (chain[1] === "image" || chain[1] === "tile")) {
+        const assetName = String(node.raw || "").trim();
+        const found = assetImages.get(assetName) || assetImages.get(assetName.toLowerCase());
+        if (found) return registerSpriteDef(found);
+        return registerSpriteDef(makeFallbackSpriteRows(kindHint));
+      }
+    }
+    if (node && node.kind === "ident") {
+      const found = assetImages.get(node.name) || assetImages.get(node.name.toLowerCase());
+      if (found) return registerSpriteDef(found);
+    }
+    return registerSpriteDef(makeFallbackSpriteRows(kindHint));
+  }
+
+  function resolveSpriteEntityId(node, paramAliases) {
+    if (!node || node.kind !== "ident") return null;
+    if (paramAliases && paramAliases.has(node.name)) {
+      return paramAliases.get(node.name);
+    }
+    const info = spriteVars.get(node.name);
+    return info ? info.id : null;
+  }
+
+  function registerSpriteEntity(varName, defInfo, kind) {
+    const id = sanitizeArcadeIdent(varName, "s_");
+    const existing = spriteEntities.find((e) => e.id === id);
+    if (existing) {
+      existing.kind = kind;
+      existing.width = defInfo.width;
+      existing.height = defInfo.height;
+      spriteVars.set(varName, existing);
+      return existing;
+    }
+    const ent = { id, kind, width: defInfo.width, height: defInfo.height, varName };
+    spriteVars.set(varName, ent);
+    spriteEntities.push(ent);
+    return ent;
+  }
+
+  function lowerExpr(node, paramAliases = null, exprDepth = 0) {
+    if (exprDepth > ARCADE_MAX_EXPR_DEPTH) {
+      throw new Error(`${programFile.path}: MakeCode Arcade expression exceeds maximum nesting depth (${ARCADE_MAX_EXPR_DEPTH})`);
+    }
+    if (!node) return 0;
+    if (node.kind === "lit") {
+      if (typeof node.value === "string") {
+        return sanitizeArcadeString(node.value, 32, "");
+      }
+      if (typeof node.value === "number" && Number.isFinite(node.value)) {
+        return node.value;
+      }
+      if (typeof node.value === "boolean" || node.value === null) {
+        return node.value;
+      }
+      return 0;
+    }
+    if (node.kind === "ident") {
+      return { var: sanitizeArcadeIdent(node.name, "v_") };
+    }
+    if (node.kind === "not") {
+      return { not: lowerExpr(node.arg, paramAliases, exprDepth + 1) };
+    }
+    if (node.kind === "bin") {
+      const l = lowerExpr(node.left, paramAliases, exprDepth + 1);
+      const r = lowerExpr(node.right, paramAliases, exprDepth + 1);
+      if (typeof l === "number" && typeof r === "number") {
+        if (node.op === "+") return l + r;
+        if (node.op === "-") return l - r;
+        if (node.op === "*") return l * r;
+        if (node.op === "/" && r !== 0) return l / r;
+        if (node.op === "%" && r !== 0) return l % r;
+      }
+      return { bin: [node.op, l, r] };
+    }
+    if (node.kind === "member") {
+      const entId = resolveSpriteEntityId(node.object, paramAliases);
+      if (entId) {
+        const p = node.property;
+        if (p === "x" || p === "left") return { prop: [entId, "x"] };
+        if (p === "y" || p === "top") return { prop: [entId, "y"] };
+        if (p === "vx") return { prop: [entId, "vx"] };
+        if (p === "vy") return { prop: [entId, "vy"] };
+        const entInfo = spriteEntities.find((e) => e.id === entId);
+        if (p === "width") return entInfo ? entInfo.width : 8;
+        if (p === "height") return entInfo ? entInfo.height : 8;
+        if (p === "right") return { bin: ["+", { prop: [entId, "x"] }, entInfo ? entInfo.width : 8] };
+        if (p === "bottom") return { bin: ["+", { prop: [entId, "y"] }, entInfo ? entInfo.height : 8] };
+      }
+      const chain = resolveMemberChain(node);
+      if (chain && chain.length === 2 && chain[0] === "Math") {
+        if (chain[1] === "PI") return 3.14159;
+      }
+      return 0;
+    }
+    if (node.kind === "call") {
+      const chain = resolveMemberChain(node.callee);
+      if (chain) {
+        const key = chain.join(".");
+        if (key === "randint" || key === "Math.randomRange") {
+          const lo = lowerExpr(node.args[0] || { kind: "lit", value: 0 }, paramAliases, exprDepth + 1);
+          const hi = lowerExpr(node.args[1] || { kind: "lit", value: 1 }, paramAliases, exprDepth + 1);
+          return { rand: [lo, hi] };
+        }
+        if (key === "info.score") {
+          return { score: true };
+        }
+        if (key === "info.life") {
+          usesLife = true;
+          return { var: "__life" };
+        }
+        if (key === "scene.screenWidth") return 160;
+        if (key === "scene.screenHeight") return 120;
+        if (chain.length === 3 && chain[0] === "controller" && chain[2] === "isPressed") {
+          const btn = PXT_BUTTON_MAP[chain[1].toLowerCase()];
+          if (btn) return { btn };
+        }
+        if (key === "Math.min" && node.args.length >= 2) {
+          const a = lowerExpr(node.args[0], paramAliases, exprDepth + 1);
+          const b = lowerExpr(node.args[1], paramAliases, exprDepth + 1);
+          if (typeof a === "number" && typeof b === "number") return Math.min(a, b);
+          return a;
+        }
+        if (key === "Math.max" && node.args.length >= 2) {
+          const a = lowerExpr(node.args[0], paramAliases, exprDepth + 1);
+          const b = lowerExpr(node.args[1], paramAliases, exprDepth + 1);
+          if (typeof a === "number" && typeof b === "number") return Math.max(a, b);
+          return a;
+        }
+        if (key === "Math.abs" && node.args.length >= 1) {
+          const a = lowerExpr(node.args[0], paramAliases, exprDepth + 1);
+          if (typeof a === "number") return Math.abs(a);
+          return a;
+        }
+        if ((key === "Math.floor" || key === "Math.round" || key === "Math.ceil") && node.args.length >= 1) {
+          const a = lowerExpr(node.args[0], paramAliases, exprDepth + 1);
+          if (typeof a === "number") {
+            return key === "Math.floor" ? Math.floor(a) : key === "Math.ceil" ? Math.ceil(a) : Math.round(a);
+          }
+          return a;
+        }
+      }
+      return 0;
+    }
+    return 0;
+  }
+
+  function lowerSpriteCreateCall(varName, callNode, outCmds, paramAliases) {
+    const chain = resolveMemberChain(callNode.callee);
+    if (!chain || chain[0] !== "sprites") return false;
+    const method = chain[1];
+    if (method === "create") {
+      const kind = resolveSpriteKind(callNode.args[1]);
+      const defInfo = resolveImageNode(callNode.args[0], kind);
+      const ent = registerSpriteEntity(varName, defInfo, kind);
+      const cx = Math.floor((160 - defInfo.width) / 2);
+      const cy = Math.floor((120 - defInfo.height) / 2);
+      emitCmd(outCmds, { op: "sprite.create", id: ent.id, sprite: defInfo.defName, x: cx, y: cy, kind: ent.kind });
+      return true;
+    }
+    if (method === "createProjectileFromSide") {
+      const defInfo = resolveImageNode(callNode.args[0], "projectile");
+      const ent = registerSpriteEntity(varName, defInfo, "projectile");
+      const vxExpr = lowerExpr(callNode.args[1] || { kind: "lit", value: 0 }, paramAliases);
+      const vyExpr = lowerExpr(callNode.args[2] || { kind: "lit", value: 0 }, paramAliases);
+      let sx = { rand: [8, Math.max(8, 152 - defInfo.width)] };
+      let sy = { rand: [8, Math.max(8, 112 - defInfo.height)] };
+      if (typeof vxExpr === "number" && vxExpr > 0) sx = 0;
+      else if (typeof vxExpr === "number" && vxExpr < 0) sx = Math.max(0, 160 - defInfo.width);
+      if (typeof vyExpr === "number" && vyExpr > 0) sy = 0;
+      else if (typeof vyExpr === "number" && vyExpr < 0) sy = Math.max(0, 120 - defInfo.height);
+      emitCmd(outCmds, { op: "sprite.create", id: ent.id, sprite: defInfo.defName, x: sx, y: sy, kind: "projectile" });
+      emitCmd(outCmds, { op: "sprite.setVel", id: ent.id, vx: scalePxtVelocity(vxExpr), vy: scalePxtVelocity(vyExpr) });
+      return true;
+    }
+    if (method === "createProjectileFromSprite") {
+      const defInfo = resolveImageNode(callNode.args[0], "projectile");
+      const ent = registerSpriteEntity(varName, defInfo, "projectile");
+      const fromId = resolveSpriteEntityId(callNode.args[1], paramAliases);
+      const vxExpr = lowerExpr(callNode.args[2] || { kind: "lit", value: 0 }, paramAliases);
+      const vyExpr = lowerExpr(callNode.args[3] || { kind: "lit", value: 0 }, paramAliases);
+      const sx = fromId ? { prop: [fromId, "x"] } : 80;
+      const sy = fromId ? { prop: [fromId, "y"] } : 60;
+      emitCmd(outCmds, { op: "sprite.create", id: ent.id, sprite: defInfo.defName, x: sx, y: sy, kind: "projectile" });
+      emitCmd(outCmds, { op: "sprite.setVel", id: ent.id, vx: scalePxtVelocity(vxExpr), vy: scalePxtVelocity(vyExpr) });
+      return true;
+    }
+    return false;
+  }
+
+  function lowerStmts(stmts, outCmds, paramAliases = null, isTopLevel = false, blockDepth = 0) {
+    if (blockDepth > ARCADE_MAX_DEPTH) {
+      throw new Error(`${programFile.path}: MakeCode Arcade block nesting exceeds maximum depth (${ARCADE_MAX_DEPTH})`);
+    }
+    for (const stmt of stmts) {
+      if (!stmt || stmt.kind === "noop") continue;
+
+      if (stmt.kind === "block") {
+        lowerStmts(stmt.body, outCmds, paramAliases, false, blockDepth + 1);
+        continue;
+      }
+
+      if (stmt.kind === "funcDecl") {
+        const safeFn = sanitizeArcadeIdent(stmt.name, "fn_");
+        if (Object.keys(functions).length < PXT_ARCADE_MAX_FUNCS) {
+          const fnBody = [];
+          lowerStmts(stmt.body, fnBody, paramAliases, false, blockDepth + 1);
+          functions[safeFn] = fnBody;
+          declaredFuncs.set(stmt.name, safeFn);
+        }
+        continue;
+      }
+
+      if (stmt.kind === "varDecl") {
+        if (stmt.init && stmt.init.kind === "call" && lowerSpriteCreateCall(stmt.name, stmt.init, outCmds, paramAliases)) {
+          continue;
+        }
+        if (stmt.init && stmt.init.kind === "lit" && stmt.init.value === null) {
+          emitCmd(outCmds, { op: "set", name: sanitizeArcadeIdent(stmt.name, "v_"), value: 0 });
+          continue;
+        }
+        emitCmd(outCmds, {
+          op: "set",
+          name: sanitizeArcadeIdent(stmt.name, "v_"),
+          value: lowerExpr(stmt.init, paramAliases),
+        });
+        continue;
+      }
+
+      if (stmt.kind === "assign") {
+        if (stmt.target.kind === "ident") {
+          if (stmt.op === "=" && stmt.value.kind === "call" && lowerSpriteCreateCall(stmt.target.name, stmt.value, outCmds, paramAliases)) {
+            continue;
+          }
+          const safeVar = sanitizeArcadeIdent(stmt.target.name, "v_");
+          const val = lowerExpr(stmt.value, paramAliases);
+          if (stmt.op === "=") {
+            emitCmd(outCmds, { op: "set", name: safeVar, value: val });
+          } else if (stmt.op === "+=") {
+            emitCmd(outCmds, { op: "inc", name: safeVar, by: val });
+          } else if (stmt.op === "-=") {
+            emitCmd(outCmds, {
+              op: "inc",
+              name: safeVar,
+              by: typeof val === "number" ? -val : { bin: ["-", 0, val] },
+            });
+          } else {
+            const binOp = stmt.op[0];
+            emitCmd(outCmds, { op: "set", name: safeVar, value: { bin: [binOp, { var: safeVar }, val] } });
+          }
+          continue;
+        }
+        if (stmt.target.kind === "member") {
+          const entId = resolveSpriteEntityId(stmt.target.object, paramAliases);
+          if (entId) {
+            const prop = stmt.target.property;
+            const val = lowerExpr(stmt.value, paramAliases);
+            if (prop === "x" || prop === "left") {
+              if (stmt.op === "=") emitCmd(outCmds, { op: "sprite.setPos", id: entId, x: val });
+              else if (stmt.op === "+=") emitCmd(outCmds, { op: "sprite.move", id: entId, dx: val, dy: 0 });
+              else if (stmt.op === "-=") emitCmd(outCmds, { op: "sprite.move", id: entId, dx: typeof val === "number" ? -val : { bin: ["-", 0, val] }, dy: 0 });
+            } else if (prop === "y" || prop === "top") {
+              if (stmt.op === "=") emitCmd(outCmds, { op: "sprite.setPos", id: entId, y: val });
+              else if (stmt.op === "+=") emitCmd(outCmds, { op: "sprite.move", id: entId, dx: 0, dy: val });
+              else if (stmt.op === "-=") emitCmd(outCmds, { op: "sprite.move", id: entId, dx: 0, dy: typeof val === "number" ? -val : { bin: ["-", 0, val] } });
+            } else if (prop === "vx") {
+              emitCmd(outCmds, { op: "sprite.setVel", id: entId, vx: scalePxtVelocity(val) });
+            } else if (prop === "vy") {
+              emitCmd(outCmds, { op: "sprite.setVel", id: entId, vy: scalePxtVelocity(val) });
+            }
+          }
+          continue;
+        }
+        continue;
+      }
+
+      if (stmt.kind === "update") {
+        if (stmt.target.kind === "ident") {
+          const safeVar = sanitizeArcadeIdent(stmt.target.name, "v_");
+          emitCmd(outCmds, { op: "inc", name: safeVar, by: stmt.op === "++" ? 1 : -1 });
+        }
+        continue;
+      }
+
+      if (stmt.kind === "if") {
+        const cond = lowerExpr(stmt.cond, paramAliases);
+        const thenCmds = [];
+        const elseCmds = [];
+        lowerStmts(stmt.thenBody, thenCmds, paramAliases, false, blockDepth + 1);
+        if (stmt.elseBody.length > 0) {
+          lowerStmts(stmt.elseBody, elseCmds, paramAliases, false, blockDepth + 1);
+        }
+        const cmd = { op: "if", cond, then: thenCmds };
+        if (elseCmds.length > 0) cmd.else = elseCmds;
+        emitCmd(outCmds, cmd);
+        continue;
+      }
+
+      if (stmt.kind === "while") {
+        const bodyCmds = [];
+        lowerStmts(stmt.body, bodyCmds, paramAliases, false, blockDepth + 1);
+        emitCmd(outCmds, { op: "while", cond: lowerExpr(stmt.cond, paramAliases), body: bodyCmds });
+        continue;
+      }
+
+      if (stmt.kind === "for") {
+        if (stmt.init) lowerStmts([stmt.init], outCmds, paramAliases, false, blockDepth + 1);
+        const bodyCmds = [];
+        lowerStmts(stmt.body, bodyCmds, paramAliases, false, blockDepth + 1);
+        if (stmt.update) lowerStmts([stmt.update], bodyCmds, paramAliases, false, blockDepth + 1);
+        emitCmd(outCmds, { op: "while", cond: lowerExpr(stmt.cond, paramAliases), body: bodyCmds });
+        continue;
+      }
+
+      if (stmt.kind === "forOf") {
+        if (stmt.iterable && stmt.iterable.kind === "array" && Array.isArray(stmt.iterable.elements)) {
+          const safeVar = sanitizeArcadeIdent(stmt.name, "v_");
+          const boundedElems = stmt.iterable.elements.slice(0, 16);
+          for (const elem of boundedElems) {
+            emitCmd(outCmds, { op: "set", name: safeVar, value: lowerExpr(elem, paramAliases) });
+            lowerStmts(stmt.body, outCmds, paramAliases, false, blockDepth + 1);
+          }
+        } else {
+          // Dynamic/unsupported iterable (e.g. tiles.getTilesByType): validate expr safely, lower as bounded no-op.
+          lowerExpr(stmt.iterable, paramAliases);
+        }
+        continue;
+      }
+
+      if (stmt.kind === "exprStmt" && stmt.expr && stmt.expr.kind === "call") {
+        const call = stmt.expr;
+        const chain = resolveMemberChain(call.callee);
+
+        // Unassigned sprites.createProjectileFromSide / FromSprite / create
+        if (chain && chain[0] === "sprites" && (chain[1] === "create" || chain[1] === "createProjectileFromSide" || chain[1] === "createProjectileFromSprite")) {
+          const autoName = `proj_${projEntitySeq++}`;
+          lowerSpriteCreateCall(autoName, call, outCmds, paramAliases);
+          continue;
+        }
+
+        // Sprite instance method call: s.setPosition / setVelocity / setStayInScreen / setFlag / say / destroy / setKind
+        if (call.callee.kind === "member") {
+          const entId = resolveSpriteEntityId(call.callee.object, paramAliases);
+          if (entId) {
+            const m = call.callee.property;
+            if (m === "setPosition") {
+              const x = lowerExpr(call.args[0] || { kind: "lit", value: 0 }, paramAliases);
+              const y = lowerExpr(call.args[1] || { kind: "lit", value: 0 }, paramAliases);
+              emitCmd(outCmds, { op: "sprite.setPos", id: entId, x, y });
+            } else if (m === "setVelocity") {
+              const vx = scalePxtVelocity(lowerExpr(call.args[0] || { kind: "lit", value: 0 }, paramAliases));
+              const vy = scalePxtVelocity(lowerExpr(call.args[1] || { kind: "lit", value: 0 }, paramAliases));
+              emitCmd(outCmds, { op: "sprite.setVel", id: entId, vx, vy });
+            } else if (m === "setStayInScreen") {
+              const flagVal = call.args[0];
+              if (!flagVal || flagVal.kind !== "lit" || flagVal.value !== false) {
+                clampSprites.add(entId);
+              }
+            } else if (m === "setFlag") {
+              const flagChain = resolveMemberChain(call.args[0]);
+              const flagOn = call.args[1];
+              if (flagChain && flagChain[flagChain.length - 1] === "StayInScreen" && (!flagOn || flagOn.kind !== "lit" || flagOn.value !== false)) {
+                clampSprites.add(entId);
+              }
+            } else if (m === "say" || m === "sayText") {
+              const rawTxt = lowerExpr(call.args[0] || { kind: "lit", value: "" }, paramAliases);
+              const text = typeof rawTxt === "string" ? sanitizeArcadeString(rawTxt, 24, "") : rawTxt;
+              emitCmd(outCmds, { op: "sprite.say", id: entId, text });
+            } else if (m === "destroy") {
+              emitCmd(outCmds, { op: "sprite.setPos", id: entId, x: -128, y: -128 });
+              emitCmd(outCmds, { op: "sprite.setVel", id: entId, vx: 0, vy: 0 });
+            } else if (m === "setKind") {
+              const ent = spriteEntities.find((e) => e.id === entId);
+              if (ent) ent.kind = resolveSpriteKind(call.args[0]);
+            }
+            continue;
+          }
+        }
+
+        if (!chain) continue;
+        const full = chain.join(".");
+
+        if (full === "scene.setBackgroundColor") {
+          const c = lowerExpr(call.args[0] || { kind: "lit", value: 0 }, paramAliases);
+          if (typeof c === "number" && Number.isInteger(c)) {
+            const clamped = c & 0x0f;
+            if (isTopLevel && !bgColorSet) {
+              bgColor = clamped;
+              bgColorSet = true;
+            } else if (!isTopLevel) {
+              hasDynamicBg = true;
+            } else {
+              bgColor = clamped;
+            }
+            emitCmd(outCmds, { op: "set", name: "__bg", value: clamped });
+            emitCmd(outCmds, { op: "scene.bg", color: clamped });
+          } else {
+            hasDynamicBg = true;
+            emitCmd(outCmds, { op: "set", name: "__bg", value: c });
+            emitCmd(outCmds, { op: "scene.bg", color: c });
+          }
+          continue;
+        }
+
+        if (full === "controller.moveSprite") {
+          const entId = resolveSpriteEntityId(call.args[0], paramAliases);
+          if (entId) {
+            const vx = call.args[1] ? lowerExpr(call.args[1], paramAliases) : 100;
+            const vy = call.args[2] ? lowerExpr(call.args[2], paramAliases) : 100;
+            const stepX = scalePxtVelocity(vx);
+            const stepY = scalePxtVelocity(vy);
+            if (stepX !== 0) {
+              const negX = typeof stepX === "number" ? -stepX : { bin: ["-", 0, stepX] };
+              const leftThen = [];
+              emitCmd(leftThen, { op: "sprite.move", id: entId, dx: negX, dy: 0 });
+              emitCmd(onUpdateMoves, { op: "if", cond: { btn: "left" }, then: leftThen });
+              const rightThen = [];
+              emitCmd(rightThen, { op: "sprite.move", id: entId, dx: stepX, dy: 0 });
+              emitCmd(onUpdateMoves, { op: "if", cond: { btn: "right" }, then: rightThen });
+            }
+            if (stepY !== 0) {
+              const negY = typeof stepY === "number" ? -stepY : { bin: ["-", 0, stepY] };
+              const upThen = [];
+              emitCmd(upThen, { op: "sprite.move", id: entId, dx: 0, dy: negY });
+              emitCmd(onUpdateMoves, { op: "if", cond: { btn: "up" }, then: upThen });
+              const downThen = [];
+              emitCmd(downThen, { op: "sprite.move", id: entId, dx: 0, dy: stepY });
+              emitCmd(onUpdateMoves, { op: "if", cond: { btn: "down" }, then: downThen });
+            }
+          }
+          continue;
+        }
+
+        if (chain.length === 3 && chain[0] === "controller" && chain[2] === "onEvent") {
+          const btn = PXT_BUTTON_MAP[chain[1].toLowerCase()];
+          const evChain = resolveMemberChain(call.args[0]);
+          const evKind = evChain ? evChain[evChain.length - 1].toLowerCase() : "pressed";
+          const fnArg = call.args[1];
+          if (btn && fnArg && fnArg.kind === "fnExpr") {
+            const bodyCmds = [];
+            lowerStmts(fnArg.body, bodyCmds, paramAliases, false, blockDepth + 1);
+            const prevVar = `__prev_btn_${btn}`;
+            if (!trackedButtonEvents.has(btn)) {
+              trackedButtonEvents.add(btn);
+              emitCmd(onStart, { op: "set", name: prevVar, value: false });
+            }
+            let cond = { btn };
+            if (evKind === "pressed") {
+              cond = { bin: ["&&", { btn }, { not: { var: prevVar } }] };
+            } else if (evKind === "released") {
+              cond = { bin: ["&&", { not: { btn } }, { var: prevVar }] };
+            }
+            emitCmd(onUpdateButtonEvents, { op: "if", cond, then: bodyCmds });
+          }
+          continue;
+        }
+
+        if (full === "game.onUpdate" || full === "forever") {
+          const fnArg = call.args[0];
+          if (fnArg && fnArg.kind === "fnExpr") {
+            lowerStmts(fnArg.body, onUpdateUser, paramAliases, false, blockDepth + 1);
+          }
+          continue;
+        }
+
+        if (full === "game.onUpdateInterval") {
+          const msVal = lowerExpr(call.args[0] || { kind: "lit", value: 500 }, paramAliases);
+          const fnArg = call.args[1];
+          if (fnArg && fnArg.kind === "fnExpr") {
+            const frames = typeof msVal === "number" && msVal > 0 ? Math.max(1, Math.round(msVal / (1000 / 30))) : 15;
+            const ivVar = `__iv_${intervalSeq++}`;
+            emitCmd(onStart, { op: "set", name: ivVar, value: 0 });
+            const bodyCmds = [];
+            emitCmd(bodyCmds, { op: "set", name: ivVar, value: 0 });
+            lowerStmts(fnArg.body, bodyCmds, paramAliases, false, blockDepth + 1);
+            emitCmd(onUpdateUser, { op: "inc", name: ivVar, by: 1 });
+            emitCmd(onUpdateUser, { op: "if", cond: { bin: [">=", { var: ivVar }, frames] }, then: bodyCmds });
+          }
+          continue;
+        }
+
+        if (full === "sprites.onOverlap") {
+          const kindA = resolveSpriteKind(call.args[0]);
+          const kindB = resolveSpriteKind(call.args[1]);
+          const fnArg = call.args[2];
+          if (fnArg && fnArg.kind === "fnExpr") {
+            deferredOverlaps.push({
+              kindA,
+              kindB,
+              paramA: fnArg.params[0] || null,
+              paramB: fnArg.params[1] || null,
+              body: fnArg.body,
+            });
+          }
+          continue;
+        }
+
+        if (full === "info.setScore") {
+          emitCmd(outCmds, { op: "info.setScore", value: lowerExpr(call.args[0] || { kind: "lit", value: 0 }, paramAliases) });
+          continue;
+        }
+        if (full === "info.changeScoreBy") {
+          emitCmd(outCmds, { op: "info.changeScore", by: lowerExpr(call.args[0] || { kind: "lit", value: 1 }, paramAliases) });
+          continue;
+        }
+        if (full === "info.setLife") {
+          usesLife = true;
+          lifeInitialized = true;
+          emitCmd(outCmds, { op: "set", name: "__life", value: lowerExpr(call.args[0] || { kind: "lit", value: 3 }, paramAliases) });
+          continue;
+        }
+        if (full === "info.changeLifeBy") {
+          usesLife = true;
+          emitCmd(outCmds, { op: "inc", name: "__life", by: lowerExpr(call.args[0] || { kind: "lit", value: -1 }, paramAliases) });
+          continue;
+        }
+        if (full === "info.onLifeZero") {
+          usesLife = true;
+          const fnArg = call.args[0];
+          if (fnArg && fnArg.kind === "fnExpr") {
+            deferredLifeZero.push(fnArg.body);
+          }
+          continue;
+        }
+
+        if (full === "music.playTone") {
+          const freq = lowerExpr(call.args[0] || { kind: "lit", value: 440 }, paramAliases);
+          const durationMs = lowerExpr(call.args[1] || { kind: "lit", value: 120 }, paramAliases);
+          emitCmd(outCmds, { op: "music.playTone", freq, durationMs });
+          continue;
+        }
+        if (chain[0] === "music") {
+          if (chain.length === 3 && chain[2] === "play") {
+            const preset = PXT_MUSIC_PRESETS[chain[1].toLowerCase()] || { freq: 440, durationMs: 80 };
+            emitCmd(outCmds, { op: "music.playTone", freq: preset.freq, durationMs: preset.durationMs });
+          } else if (chain.length === 2 && (chain[1] === "play" || chain[1] === "playMelody" || chain[1] === "playSoundEffect")) {
+            emitCmd(outCmds, { op: "music.playTone", freq: 440, durationMs: 80 });
+          }
+          continue;
+        }
+
+        if (chain.length === 1 && declaredFuncs.has(chain[0])) {
+          emitCmd(outCmds, { op: "call", name: declaredFuncs.get(chain[0]) });
+          continue;
+        }
+      }
+    }
+  }
+
+  lowerStmts(astStmts, onStart, null, true);
+
+  if (usesLife && !lifeInitialized) {
+    emitCmdFront(onStart, { op: "set", name: "__life", value: 3 });
+  }
+  if (deferredLifeZero.length > 0) {
+    emitCmdFront(onStart, { op: "set", name: "__life_zero", value: false });
+  }
+  if (hasDynamicBg) {
+    emitCmdFront(onStart, { op: "set", name: "__bg", value: bgColor });
+  }
+
+  // Assemble onUpdate in deterministic phase order:
+  // 1. Per-frame background clear
+  // 2. Controller movement + button events (+ previous-state tracking)
+  // 3. Screen-stay clamps
+  // 4. User game.onUpdate / forever / game.onUpdateInterval blocks
+  // 5. Overlap handlers expanded over concrete (kindA, kindB) pairs
+  // 6. Life-zero check
+  const onUpdate = [];
+  emitCmd(onUpdate, { op: "scene.bg", color: hasDynamicBg ? { var: "__bg" } : bgColor });
+  for (const c of onUpdateMoves) onUpdate.push(c);
+  for (const c of onUpdateButtonEvents) onUpdate.push(c);
+  for (const btn of trackedButtonEvents) {
+    emitCmd(onUpdate, { op: "set", name: `__prev_btn_${btn}`, value: { btn } });
+  }
+  for (const entId of clampSprites) {
+    emitCmd(onUpdate, { op: "sprite.clamp", id: entId });
+  }
+  for (const c of onUpdateUser) onUpdate.push(c);
+
+  let overlapPairChecks = 0;
+  for (const ov of deferredOverlaps) {
+    if (!ov.body || ov.body.length === 0) continue;
+    const listA = spriteEntities.filter((e) => e.kind === ov.kindA);
+    const listB = spriteEntities.filter((e) => e.kind === ov.kindB);
+    for (const entA of listA) {
+      for (const entB of listB) {
+        if (entA.id === entB.id) continue;
+        overlapPairChecks += 1;
+        if (overlapPairChecks > ARCADE_MAX_COMPILED_CMDS) {
+          throw new Error(
+            `${programFile.path}: MakeCode Arcade compiled program exceeds maximum command budget (${ARCADE_MAX_COMPILED_CMDS})`,
+          );
+        }
+        const aliases = new Map();
+        if (ov.paramA) aliases.set(ov.paramA, entA.id);
+        if (ov.paramB) aliases.set(ov.paramB, entB.id);
+        const bodyCmds = [];
+        lowerStmts(ov.body, bodyCmds, aliases, false);
+        if (bodyCmds.length > 0) {
+          emitCmd(onUpdate, {
+            op: "if",
+            cond: { overlaps: [entA.id, entB.id] },
+            then: bodyCmds,
+          });
+        }
+      }
+    }
+  }
+
+  if (deferredLifeZero.length > 0) {
+    const lzBody = [];
+    emitCmd(lzBody, { op: "set", name: "__life_zero", value: true });
+    for (const bodyAst of deferredLifeZero) {
+      lowerStmts(bodyAst, lzBody, null, false);
+    }
+    emitCmd(onUpdate, {
+      op: "if",
+      cond: { bin: ["&&", { bin: ["<=", { var: "__life" }, 0] }, { not: { var: "__life_zero" } }] },
+      then: lzBody,
+    });
+  }
+
+  const rawTitle =
+    (pxtMeta && typeof pxtMeta.name === "string" && pxtMeta.name.trim() && pxtMeta.name.trim().toLowerCase() !== "untitled"
+      ? pxtMeta.name
+      : null) ||
+    (pxtMeta && typeof pxtMeta.description === "string" && pxtMeta.description.trim() ? pxtMeta.description : null) ||
+    options?.title ||
+    titleFromComment ||
+    "Arcade Game";
+
+  const bundle = {
+    schema: "id.arcade-bundle/v1",
+    title: sanitizeArcadeString(rawTitle, 64, "Arcade Game"),
+    bgColor: bgColor & 0x0f,
+    sprites,
+    onStart,
+    onUpdate,
+    ...(Object.keys(functions).length > 0 ? { functions } : {}),
+  };
+
+  const jsonText = JSON.stringify(bundle);
+  const scan = preflightArcadeJsonScan(jsonText, ARCADE_MAX_DEPTH);
+  if (!scan.ok) {
+    throw new Error(`${programFile.path}: compiled bundle exceeds offline sandbox bounds (${scan.code}): ${scan.reason}`);
+  }
+  const exprCheck = validateArcadeBundleExprDepth(bundle);
+  if (!exprCheck.ok) {
+    throw new Error(`${programFile.path}: compiled bundle exceeds bounds (${exprCheck.code}): ${exprCheck.reason}`);
+  }
+  return utf8Encode.encode(jsonText);
+}
+
+function findCompanionPxtJson(files, tsPath) {
+  const dir = tsPath.includes("/") ? tsPath.slice(0, tsPath.lastIndexOf("/") + 1) : "";
+  const sameDir = files.find((f) => f.path.toLowerCase() === `${dir}pxt.json`.toLowerCase());
+  if (sameDir) return sameDir;
+  return files.find((f) => f.path.toLowerCase() === "pxt.json" || f.path.toLowerCase().endsWith("/pxt.json")) || null;
+}
+
+function findCompanionMainTs(files, refPath) {
+  const dir = refPath.includes("/") ? refPath.slice(0, refPath.lastIndexOf("/") + 1) : "";
+  const isMain = (p) => {
+    const lower = p.toLowerCase();
+    return lower === "main.ts" || lower.endsWith("/main.ts");
+  };
+  const isProgramTs = (p) => {
+    const lower = p.toLowerCase();
+    return lower.endsWith(".ts") && !lower.endsWith(".g.ts") && !lower.endsWith(".d.ts");
+  };
+  return (
+    files.find((f) => f.path.toLowerCase() === `${dir}main.ts`.toLowerCase()) ||
+    files.find((f) => isMain(f.path)) ||
+    files.find((f) => f.path.toLowerCase().startsWith(dir.toLowerCase()) && isProgramTs(f.path)) ||
+    files.find((f) => isProgramTs(f.path)) ||
+    null
+  );
+}
+
+function packArcadeBundleJson(parsed, options, rawText = null) {
+  if (typeof rawText === "string") {
+    const scan = preflightArcadeJsonScan(rawText, ARCADE_MAX_DEPTH);
+    if (!scan.ok) {
+      throw new Error(`MakeCode Arcade bundle rejected (${scan.code}): ${scan.reason}`);
+    }
+  }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("MakeCode Arcade source must be a JSON object");
+  }
+  for (const key of Object.getOwnPropertyNames(parsed)) {
+    if (PXT_DANGEROUS_KEYS.has(key)) {
+      throw new Error(`MakeCode Arcade bundle contains forbidden key '${key}'`);
+    }
+    if (ARCADE_FORBIDDEN_TOP_KEYS.has(key.toLowerCase())) {
+      throw new Error(`MakeCode Arcade bundle contains forbidden offline field '${key}'`);
+    }
   }
   const bundle = {
     schema: parsed.schema || "id.arcade-bundle/v1",
     title: parsed.title || options?.title || "Arcade Game",
+    ...(Number.isInteger(parsed.bgColor) ? { bgColor: parsed.bgColor & 0x0f } : {}),
     sprites: parsed.sprites ?? {},
     onStart: parsed.onStart ?? [],
     onUpdate: parsed.onUpdate ?? [],
     ...(parsed.functions !== undefined ? { functions: parsed.functions } : {}),
   };
   return utf8Encode.encode(JSON.stringify(bundle));
+}
+
+function compileMakeCodeArcade(files, entry, options) {
+  const lowerPath = entry.path.toLowerCase();
+  if (lowerPath.endsWith(".mkcd")) {
+    const text = decodeUtf8Text(entry.bytes, entry.path);
+    const scan = preflightArcadeJsonScan(text, ARCADE_MAX_DEPTH);
+    if (!scan.ok) {
+      throw new Error(`MakeCode Arcade bundle rejected (${scan.code}): ${scan.reason}`);
+    }
+    const parsed = JSON.parse(text);
+    return packArcadeBundleJson(parsed, options, text);
+  }
+  if (lowerPath.endsWith(".json")) {
+    const text = decodeUtf8Text(entry.bytes, entry.path);
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("MakeCode Arcade source must be a JSON object");
+    }
+    if (
+      parsed.schema === "id.arcade-bundle/v1" ||
+      (Array.isArray(parsed.onStart) && Array.isArray(parsed.onUpdate))
+    ) {
+      return packArcadeBundleJson(parsed, options, text);
+    }
+    const baseName = lowerPath.includes("/") ? lowerPath.slice(lowerPath.lastIndexOf("/") + 1) : lowerPath;
+    if (
+      baseName === "pxt.json" ||
+      Array.isArray(parsed.files) ||
+      Array.isArray(parsed.supportedTargets) ||
+      typeof parsed.preferredEditor === "string"
+    ) {
+      const programFile = findCompanionMainTs(files, entry.path);
+      if (!programFile) {
+        throw new Error("MakeCode Arcade pxt.json requires a companion main.ts source file");
+      }
+      return compileMakeCodePxtTs(files, programFile, parsed, options);
+    }
+    throw new Error("MakeCode Arcade JSON source must be an id.arcade-bundle/v1 bundle or pxt.json manifest");
+  }
+  if (lowerPath.endsWith(".ts")) {
+    let programFile = entry;
+    if (lowerPath.endsWith(".g.ts") || lowerPath.endsWith(".d.ts")) {
+      const mainTs = findCompanionMainTs(files, entry.path);
+      if (!mainTs) {
+        throw new Error("MakeCode Arcade pxt.json requires a companion main.ts source file");
+      }
+      programFile = mainTs;
+    } else if (!options?._explicitEntry) {
+      const pxtCandidate = findCompanionPxtJson(files, entry.path);
+      if (pxtCandidate) {
+        const mainTs = findCompanionMainTs(files, pxtCandidate.path);
+        if (mainTs) programFile = mainTs;
+      }
+    }
+    let pxtMeta = null;
+    const pxtFile = findCompanionPxtJson(files, programFile.path);
+    if (pxtFile) {
+      const pxtText = decodeUtf8Text(pxtFile.bytes, pxtFile.path);
+      const parsedMeta = JSON.parse(pxtText);
+      if (!parsedMeta || typeof parsedMeta !== "object" || Array.isArray(parsedMeta)) {
+        throw new Error(`MakeCode Arcade ${pxtFile.path} must be a JSON object`);
+      }
+      pxtMeta = parsedMeta;
+    }
+    return compileMakeCodePxtTs(files, programFile, pxtMeta, options);
+  }
+  throw new Error(`Unsupported MakeCode Arcade source file '${entry.path}'`);
 }
 
 // ============================================================================
@@ -2067,6 +4143,1516 @@ function compileDos(_files, entry) {
 }
 
 // ============================================================================
+// Clean-Room Pure-ESM WebAssembly Text Format (.wat) -> WASM 1.0 Compiler
+// (Supports WASM-4 & MicroW8 cartridges in-runtime with zero external toolchain)
+// ============================================================================
+const WAT_VAL_TYPES = Object.freeze({
+  i32: 0x7f,
+  i64: 0x7e,
+  f32: 0x7d,
+  f64: 0x7c,
+});
+
+const WAT_MEM_OPS = Object.freeze({
+  "i32.load": [0x28, 2],
+  "i64.load": [0x29, 3],
+  "f32.load": [0x2a, 2],
+  "f64.load": [0x2b, 3],
+  "i32.load8_s": [0x2c, 0],
+  "i32.load8_u": [0x2d, 0],
+  "i32.load16_s": [0x2e, 1],
+  "i32.load16_u": [0x2f, 1],
+  "i64.load8_s": [0x30, 0],
+  "i64.load8_u": [0x31, 0],
+  "i64.load16_s": [0x32, 1],
+  "i64.load16_u": [0x33, 1],
+  "i64.load32_s": [0x34, 2],
+  "i64.load32_u": [0x35, 2],
+  "i32.store": [0x36, 2],
+  "i64.store": [0x37, 3],
+  "f32.store": [0x38, 2],
+  "f64.store": [0x39, 3],
+  "i32.store8": [0x3a, 0],
+  "i32.store16": [0x3b, 1],
+  "i64.store8": [0x3c, 0],
+  "i64.store16": [0x3d, 1],
+  "i64.store32": [0x3e, 2],
+});
+
+const WAT_SIMPLE_OPS = Object.freeze({
+  unreachable: 0x00,
+  nop: 0x01,
+  return: 0x0f,
+  drop: 0x1a,
+  select: 0x1b,
+  "i32.eqz": 0x45,
+  "i32.eq": 0x46,
+  "i32.ne": 0x47,
+  "i32.lt_s": 0x48,
+  "i32.lt_u": 0x49,
+  "i32.gt_s": 0x4a,
+  "i32.gt_u": 0x4b,
+  "i32.le_s": 0x4c,
+  "i32.le_u": 0x4d,
+  "i32.ge_s": 0x4e,
+  "i32.ge_u": 0x4f,
+  "i64.eqz": 0x50,
+  "i64.eq": 0x51,
+  "i64.ne": 0x52,
+  "i64.lt_s": 0x53,
+  "i64.lt_u": 0x54,
+  "i64.gt_s": 0x55,
+  "i64.gt_u": 0x56,
+  "i64.le_s": 0x57,
+  "i64.le_u": 0x58,
+  "i64.ge_s": 0x59,
+  "i64.ge_u": 0x5a,
+  "f32.eq": 0x5b,
+  "f32.ne": 0x5c,
+  "f32.lt": 0x5d,
+  "f32.gt": 0x5e,
+  "f32.le": 0x5f,
+  "f32.ge": 0x60,
+  "f64.eq": 0x61,
+  "f64.ne": 0x62,
+  "f64.lt": 0x63,
+  "f64.gt": 0x64,
+  "f64.le": 0x65,
+  "f64.ge": 0x66,
+  "i32.clz": 0x67,
+  "i32.ctz": 0x68,
+  "i32.popcnt": 0x69,
+  "i32.add": 0x6a,
+  "i32.sub": 0x6b,
+  "i32.mul": 0x6c,
+  "i32.div_s": 0x6d,
+  "i32.div_u": 0x6e,
+  "i32.rem_s": 0x6f,
+  "i32.rem_u": 0x70,
+  "i32.and": 0x71,
+  "i32.or": 0x72,
+  "i32.xor": 0x73,
+  "i32.shl": 0x74,
+  "i32.shr_s": 0x75,
+  "i32.shr_u": 0x76,
+  "i32.rotl": 0x77,
+  "i32.rotr": 0x78,
+  "i64.clz": 0x79,
+  "i64.ctz": 0x7a,
+  "i64.popcnt": 0x7b,
+  "i64.add": 0x7c,
+  "i64.sub": 0x7d,
+  "i64.mul": 0x7e,
+  "i64.div_s": 0x7f,
+  "i64.div_u": 0x80,
+  "i64.rem_s": 0x81,
+  "i64.rem_u": 0x82,
+  "i64.and": 0x83,
+  "i64.or": 0x84,
+  "i64.xor": 0x85,
+  "i64.shl": 0x86,
+  "i64.shr_s": 0x87,
+  "i64.shr_u": 0x88,
+  "i64.rotl": 0x89,
+  "i64.rotr": 0x8a,
+  "f32.abs": 0x8b,
+  "f32.neg": 0x8c,
+  "f32.ceil": 0x8d,
+  "f32.floor": 0x8e,
+  "f32.trunc": 0x8f,
+  "f32.nearest": 0x90,
+  "f32.sqrt": 0x91,
+  "f32.add": 0x92,
+  "f32.sub": 0x93,
+  "f32.mul": 0x94,
+  "f32.div": 0x95,
+  "f32.min": 0x96,
+  "f32.max": 0x97,
+  "f32.copysign": 0x98,
+  "f64.abs": 0x99,
+  "f64.neg": 0x9a,
+  "f64.ceil": 0x9b,
+  "f64.floor": 0x9c,
+  "f64.trunc": 0x9d,
+  "f64.nearest": 0x9e,
+  "f64.sqrt": 0x9f,
+  "f64.add": 0xa0,
+  "f64.sub": 0xa1,
+  "f64.mul": 0xa2,
+  "f64.div": 0xa3,
+  "f64.min": 0xa4,
+  "f64.max": 0xa5,
+  "f64.copysign": 0xa6,
+  "i32.wrap_i64": 0xa7,
+  "i32.trunc_f32_s": 0xa8,
+  "i32.trunc_f32_u": 0xa9,
+  "i32.trunc_f64_s": 0xaa,
+  "i32.trunc_f64_u": 0xab,
+  "i64.extend_i32_s": 0xac,
+  "i64.extend_i32_u": 0xad,
+  "i64.trunc_f32_s": 0xae,
+  "i64.trunc_f32_u": 0xaf,
+  "i64.trunc_f64_s": 0xb0,
+  "i64.trunc_f64_u": 0xb1,
+  "f32.convert_i32_s": 0xb2,
+  "f32.convert_i32_u": 0xb3,
+  "f32.convert_i64_s": 0xb4,
+  "f32.convert_i64_u": 0xb5,
+  "f32.demote_f64": 0xb6,
+  "f64.convert_i32_s": 0xb7,
+  "f64.convert_i32_u": 0xb8,
+  "f64.convert_i64_s": 0xb9,
+  "f64.convert_i64_u": 0xba,
+  "f64.promote_f32": 0xbb,
+  "i32.reinterpret_f32": 0xbc,
+  "i64.reinterpret_f64": 0xbd,
+  "f32.reinterpret_i32": 0xbe,
+  "f64.reinterpret_i64": 0xbf,
+});
+
+function watEncodeU32(out, value) {
+  if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) {
+    throw new Error(`WAT u32 out of range: ${value}`);
+  }
+  let v = value >>> 0;
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) b |= 0x80;
+    out.push(b);
+  } while (v !== 0);
+}
+
+function watEncodeI32(out, value) {
+  let v = value | 0;
+  while (true) {
+    const b = v & 0x7f;
+    v >>= 7;
+    if ((v === 0 && (b & 0x40) === 0) || (v === -1 && (b & 0x40) !== 0)) {
+      out.push(b);
+      return;
+    }
+    out.push(b | 0x80);
+  }
+}
+
+function watEncodeI64(out, bigVal) {
+  let v = BigInt.asIntN(64, bigVal);
+  while (true) {
+    const b = Number(v & 0x7fn);
+    v >>= 7n;
+    if ((v === 0n && (b & 0x40) === 0) || (v === -1n && (b & 0x40) !== 0)) {
+      out.push(b);
+      return;
+    }
+    out.push(b | 0x80);
+  }
+}
+
+function watEncodeF32(out, num) {
+  const buf = new ArrayBuffer(4);
+  new DataView(buf).setFloat32(0, num, true);
+  const bytes = new Uint8Array(buf);
+  out.push(bytes[0], bytes[1], bytes[2], bytes[3]);
+}
+
+function watEncodeF64(out, num) {
+  const buf = new ArrayBuffer(8);
+  new DataView(buf).setFloat64(0, num, true);
+  const bytes = new Uint8Array(buf);
+  for (let i = 0; i < 8; i += 1) out.push(bytes[i]);
+}
+
+function watEncodeBytesVec(out, bytes) {
+  watEncodeU32(out, bytes.length);
+  for (let i = 0; i < bytes.length; i += 1) out.push(bytes[i]);
+}
+
+function watEncodeName(out, name) {
+  watEncodeBytesVec(out, utf8Encode.encode(name));
+}
+
+function watEncodeSection(out, id, payload) {
+  out.push(id);
+  watEncodeU32(out, payload.length);
+  for (let i = 0; i < payload.length; i += 1) out.push(payload[i]);
+}
+
+function watCleanNumToken(raw) {
+  if (typeof raw !== "string" || raw.length === 0) return null;
+  if (raw.includes("__") || raw.startsWith("_") || raw.endsWith("_")) return null;
+  return raw.replace(/_/g, "");
+}
+
+function watParseU32(raw, label = "u32") {
+  const s = watCleanNumToken(raw);
+  if (s === null) throw new Error(`WAT invalid ${label}: '${raw}'`);
+  let big;
+  if (/^0[xX][0-9a-fA-F]+$/.test(s)) {
+    big = BigInt(s);
+  } else if (/^\d+$/.test(s)) {
+    big = BigInt(s);
+  } else {
+    throw new Error(`WAT invalid ${label}: '${raw}'`);
+  }
+  if (big < 0n || big > 0xffffffffn) throw new Error(`WAT ${label} out of range: '${raw}'`);
+  return Number(big);
+}
+
+function watParseI32(raw) {
+  const s = watCleanNumToken(raw);
+  if (s === null) throw new Error(`WAT invalid i32 literal: '${raw}'`);
+  let sign = 1n;
+  let body = s;
+  if (body.startsWith("+")) body = body.slice(1);
+  else if (body.startsWith("-")) {
+    sign = -1n;
+    body = body.slice(1);
+  }
+  let big;
+  if (/^0[xX][0-9a-fA-F]+$/.test(body)) {
+    big = sign * BigInt(body);
+  } else if (/^\d+$/.test(body)) {
+    big = sign * BigInt(body);
+  } else {
+    throw new Error(`WAT invalid i32 literal: '${raw}'`);
+  }
+  if (big < -2147483648n || big > 4294967295n) {
+    throw new Error(`WAT i32 literal out of range: '${raw}'`);
+  }
+  return Number(BigInt.asIntN(32, big));
+}
+
+function watParseI64(raw) {
+  const s = watCleanNumToken(raw);
+  if (s === null) throw new Error(`WAT invalid i64 literal: '${raw}'`);
+  let sign = 1n;
+  let body = s;
+  if (body.startsWith("+")) body = body.slice(1);
+  else if (body.startsWith("-")) {
+    sign = -1n;
+    body = body.slice(1);
+  }
+  let big;
+  if (/^0[xX][0-9a-fA-F]+$/.test(body)) {
+    big = sign * BigInt(body);
+  } else if (/^\d+$/.test(body)) {
+    big = sign * BigInt(body);
+  } else {
+    throw new Error(`WAT invalid i64 literal: '${raw}'`);
+  }
+  if (big < -9223372036854775808n || big > 18446744073709551615n) {
+    throw new Error(`WAT i64 literal out of range: '${raw}'`);
+  }
+  return BigInt.asIntN(64, big);
+}
+
+function watParseFloat(raw) {
+  const s = watCleanNumToken(raw);
+  if (s === null) throw new Error(`WAT invalid float literal: '${raw}'`);
+  if (s === "inf" || s === "+inf") return Infinity;
+  if (s === "-inf") return -Infinity;
+  if (s === "nan" || s === "+nan" || s === "-nan" || /^[+-]?nan:0x[0-9a-fA-F]+$/i.test(s)) return NaN;
+  const hexFloat = /^([+-]?)0[xX]([0-9a-fA-F]+)(?:\.([0-9a-fA-F]*))?(?:[pP]([+-]?\d+))?$/.exec(s);
+  if (hexFloat) {
+    const neg = hexFloat[1] === "-" ? -1 : 1;
+    const intPart = Number.parseInt(hexFloat[2], 16);
+    const fracStr = hexFloat[3] || "";
+    let fracPart = 0;
+    for (let i = 0; i < fracStr.length; i += 1) {
+      fracPart += Number.parseInt(fracStr[i], 16) * Math.pow(16, -(i + 1));
+    }
+    const exp = hexFloat[4] ? Number.parseInt(hexFloat[4], 10) : 0;
+    return neg * (intPart + fracPart) * Math.pow(2, exp);
+  }
+  if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(s)) {
+    const v = Number(s);
+    if (!Number.isNaN(v)) return v;
+  }
+  throw new Error(`WAT invalid float literal: '${raw}'`);
+}
+
+function watTokenize(source) {
+  const tokens = [];
+  const len = source.length;
+  let i = 0;
+
+  while (i < len) {
+    const ch = source[i];
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      i += 1;
+      continue;
+    }
+    if (ch === ";" && source[i + 1] === ";") {
+      i += 2;
+      while (i < len && source[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "(" && source[i + 1] === ";") {
+      let depth = 1;
+      i += 2;
+      while (i < len && depth > 0) {
+        if (source[i] === "(" && source[i + 1] === ";") {
+          depth += 1;
+          i += 2;
+        } else if (source[i] === ";" && source[i + 1] === ")") {
+          depth -= 1;
+          i += 2;
+        } else {
+          i += 1;
+        }
+      }
+      if (depth !== 0) throw new Error("WAT unterminated block comment '(; ... ;)'");
+      continue;
+    }
+    if (ch === "(") {
+      tokens.push({ kind: "lparen" });
+      i += 1;
+      continue;
+    }
+    if (ch === ")") {
+      tokens.push({ kind: "rparen" });
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      i += 1;
+      const bytes = [];
+      let closed = false;
+      while (i < len) {
+        const c = source[i];
+        if (c === '"') {
+          i += 1;
+          closed = true;
+          break;
+        }
+        if (c === "\\") {
+          i += 1;
+          if (i >= len) throw new Error("WAT unterminated string escape");
+          const esc = source[i];
+          if (esc === "t") { bytes.push(0x09); i += 1; }
+          else if (esc === "n") { bytes.push(0x0a); i += 1; }
+          else if (esc === "r") { bytes.push(0x0d); i += 1; }
+          else if (esc === '"') { bytes.push(0x22); i += 1; }
+          else if (esc === "'") { bytes.push(0x27); i += 1; }
+          else if (esc === "\\") { bytes.push(0x5c); i += 1; }
+          else if (esc === "u" && source[i + 1] === "{") {
+            const endBrace = source.indexOf("}", i + 2);
+            if (endBrace < 0) throw new Error("WAT unterminated \\u{...} string escape");
+            const hexCode = watCleanNumToken(source.slice(i + 2, endBrace));
+            if (!hexCode || !/^[0-9a-fA-F]+$/.test(hexCode)) {
+              throw new Error(`WAT invalid unicode escape '\\u{${source.slice(i + 2, endBrace)}}'`);
+            }
+            const cp = Number.parseInt(hexCode, 16);
+            if (!Number.isInteger(cp) || cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+              throw new Error(`WAT invalid unicode scalar value 0x${hexCode}`);
+            }
+            const encoded = utf8Encode.encode(String.fromCodePoint(cp));
+            for (let k = 0; k < encoded.length; k += 1) bytes.push(encoded[k]);
+            i = endBrace + 1;
+          } else if (i + 1 < len && /^[0-9a-fA-F]{2}$/.test(source.slice(i, i + 2))) {
+            bytes.push(Number.parseInt(source.slice(i, i + 2), 16));
+            i += 2;
+          } else {
+            throw new Error(`WAT invalid string escape '\\${esc}'`);
+          }
+          continue;
+        }
+        const code = source.charCodeAt(i);
+        if (code < 0x20 || code === 0x7f) {
+          throw new Error("WAT unescaped control character in string literal");
+        }
+        const cp = source.codePointAt(i);
+        const charStr = String.fromCodePoint(cp);
+        const encoded = utf8Encode.encode(charStr);
+        for (let k = 0; k < encoded.length; k += 1) bytes.push(encoded[k]);
+        i += charStr.length;
+      }
+      if (!closed) throw new Error("WAT unterminated string literal");
+      const rawBytes = Uint8Array.from(bytes);
+      let text = null;
+      try {
+        text = utf8Decode.decode(rawBytes);
+      } catch {
+        text = null;
+      }
+      tokens.push({ kind: "string", bytes: rawBytes, text });
+      continue;
+    }
+
+    const start = i;
+    while (i < len) {
+      const c = source[i];
+      if (
+        c === " " || c === "\t" || c === "\r" || c === "\n" ||
+        c === "(" || c === ")" || c === '"' ||
+        (c === ";" && source[i + 1] === ";")
+      ) {
+        break;
+      }
+      i += 1;
+    }
+    const atom = source.slice(start, i);
+    if (!atom) throw new Error(`WAT unexpected character '${ch}'`);
+    tokens.push({ kind: "atom", value: atom });
+  }
+  return tokens;
+}
+
+function watParseSexprs(tokens) {
+  const stack = [[]];
+  for (const tok of tokens) {
+    if (tok.kind === "lparen") {
+      if (stack.length > 256) throw new Error("WAT S-expression nesting exceeds maximum depth");
+      const next = [];
+      stack[stack.length - 1].push(next);
+      stack.push(next);
+    } else if (tok.kind === "rparen") {
+      if (stack.length <= 1) throw new Error("WAT unexpected ')'");
+      stack.pop();
+    } else {
+      stack[stack.length - 1].push(tok);
+    }
+  }
+  if (stack.length !== 1) throw new Error("WAT unclosed '(' in module");
+  return stack[0];
+}
+
+function watIsAtom(node, expected = null) {
+  if (!node || Array.isArray(node) || node.kind !== "atom") return false;
+  return expected === null ? true : node.value === expected;
+}
+
+function watIsIdent(node) {
+  return watIsAtom(node) && node.value.startsWith("$") && node.value.length > 1;
+}
+
+function watIsString(node) {
+  return Boolean(node && !Array.isArray(node) && node.kind === "string");
+}
+
+function watRequireUtf8String(node, label) {
+  if (!watIsString(node) || node.text === null) {
+    throw new Error(`WAT expected valid UTF-8 string for ${label}`);
+  }
+  return node.text;
+}
+
+function watParseValType(node, label = "value type") {
+  if (!watIsAtom(node) || !Object.prototype.hasOwnProperty.call(WAT_VAL_TYPES, node.value)) {
+    throw new Error(`WAT invalid ${label}: '${node?.value ?? "list"}'`);
+  }
+  return WAT_VAL_TYPES[node.value];
+}
+
+function watParseMemoryLimits(nodes, startIdx, defaultMaxPages = null) {
+  let idx = startIdx;
+  if (idx >= nodes.length || !watIsAtom(nodes[idx])) {
+    throw new Error("WAT memory declaration requires initial page count");
+  }
+  const min = watParseU32(nodes[idx++].value, "memory min pages");
+  let max = null;
+  if (idx < nodes.length && watIsAtom(nodes[idx])) {
+    max = watParseU32(nodes[idx++].value, "memory max pages");
+    if (max < min) throw new Error(`WAT memory max (${max}) < min (${min})`);
+  } else if (defaultMaxPages !== null && min <= defaultMaxPages) {
+    max = defaultMaxPages;
+  }
+  if (idx !== nodes.length) {
+    throw new Error("WAT unexpected trailing tokens in memory declaration");
+  }
+  return { min, max };
+}
+
+function watParseGlobalType(node) {
+  if (Array.isArray(node)) {
+    if (node.length !== 2 || !watIsAtom(node[0], "mut")) {
+      throw new Error("WAT invalid mutable global type (expected '(mut <valtype>)')");
+    }
+    return { valtype: watParseValType(node[1], "global type"), mutable: true };
+  }
+  return { valtype: watParseValType(node, "global type"), mutable: false };
+}
+
+function watParseTypeUse(nodes, startIdx, types, typeNameToIdx, internType) {
+  let idx = startIdx;
+  let explicitTypeIdx = null;
+  if (idx < nodes.length && Array.isArray(nodes[idx]) && watIsAtom(nodes[idx][0], "type")) {
+    const tNode = nodes[idx++];
+    if (tNode.length !== 2 || !watIsAtom(tNode[1])) {
+      throw new Error("WAT invalid (type ...) reference");
+    }
+    const ref = tNode[1].value;
+    if (ref.startsWith("$")) {
+      if (!typeNameToIdx.has(ref)) throw new Error(`WAT unknown type identifier '${ref}'`);
+      explicitTypeIdx = typeNameToIdx.get(ref);
+    } else {
+      explicitTypeIdx = watParseU32(ref, "type index");
+      if (explicitTypeIdx >= types.length) throw new Error(`WAT type index ${explicitTypeIdx} out of range`);
+    }
+  }
+
+  const params = [];
+  const paramNames = [];
+  while (idx < nodes.length && Array.isArray(nodes[idx]) && watIsAtom(nodes[idx][0], "param")) {
+    const pNode = nodes[idx++];
+    if (pNode.length < 2) throw new Error("WAT empty (param ...)");
+    if (watIsIdent(pNode[1])) {
+      if (pNode.length !== 3) throw new Error("WAT named (param $id <type>) must have exactly one type");
+      paramNames.push(pNode[1].value);
+      params.push(watParseValType(pNode[2], "param type"));
+    } else {
+      for (let k = 1; k < pNode.length; k += 1) {
+        paramNames.push(null);
+        params.push(watParseValType(pNode[k], "param type"));
+      }
+    }
+  }
+
+  const results = [];
+  while (idx < nodes.length && Array.isArray(nodes[idx]) && watIsAtom(nodes[idx][0], "result")) {
+    const rNode = nodes[idx++];
+    if (rNode.length < 2) throw new Error("WAT empty (result ...)");
+    for (let k = 1; k < rNode.length; k += 1) {
+      results.push(watParseValType(rNode[k], "result type"));
+    }
+  }
+  if (results.length > 1) {
+    throw new Error("WAT MVP functions support at most one result value");
+  }
+
+  let typeIdx;
+  if (explicitTypeIdx !== null) {
+    const sig = types[explicitTypeIdx];
+    if (params.length > 0 || results.length > 0) {
+      if (
+        sig.params.length !== params.length ||
+        sig.results.length !== results.length ||
+        sig.params.some((v, k) => v !== params[k]) ||
+        sig.results.some((v, k) => v !== results[k])
+      ) {
+        throw new Error("WAT inline param/result signature does not match referenced (type ...)");
+      }
+    } else {
+      for (const p of sig.params) {
+        params.push(p);
+        paramNames.push(null);
+      }
+      for (const r of sig.results) results.push(r);
+    }
+    typeIdx = explicitTypeIdx;
+  } else {
+    typeIdx = internType(params, results);
+  }
+
+  return { typeIdx, params, results, paramNames, nextIdx: idx };
+}
+
+/**
+ * Clean-room pure-ESM WebAssembly Text Format (.wat) -> WebAssembly 1.0 binary compiler.
+ */
+export function compileWatToWasm(sourceText, options = {}) {
+  if (typeof sourceText !== "string" || !sourceText.trim()) {
+    throw new Error("WAT source must be a non-empty string");
+  }
+  const defaultMemoryMaxPages = Number.isInteger(options?.defaultMemoryMaxPages)
+    ? options.defaultMemoryMaxPages
+    : null;
+
+  const tokens = watTokenize(sourceText);
+  const topExprs = watParseSexprs(tokens);
+  if (topExprs.length !== 1 || !Array.isArray(topExprs[0]) || !watIsAtom(topExprs[0][0], "module")) {
+    throw new Error("WAT source must contain a single top-level (module ...) form");
+  }
+
+  const moduleForm = topExprs[0];
+  let fieldStart = 1;
+  if (fieldStart < moduleForm.length && watIsIdent(moduleForm[fieldStart])) {
+    fieldStart += 1;
+  }
+
+  const types = [];
+  const typeNameToIdx = new Map();
+  const internType = (params, results) => {
+    for (let i = 0; i < types.length; i += 1) {
+      const t = types[i];
+      if (
+        t.params.length === params.length &&
+        t.results.length === results.length &&
+        t.params.every((v, k) => v === params[k]) &&
+        t.results.every((v, k) => v === results[k])
+      ) {
+        return i;
+      }
+    }
+    const idx = types.length;
+    types.push({ params: [...params], results: [...results] });
+    return idx;
+  };
+
+  const fields = moduleForm.slice(fieldStart);
+
+  // Pass 0: register explicit (type ...) declarations so forward type refs work
+  for (const field of fields) {
+    if (!Array.isArray(field) || field.length === 0 || !watIsAtom(field[0])) {
+      throw new Error("WAT module field must be a non-empty S-expression");
+    }
+    if (field[0].value !== "type") continue;
+    let idx = 1;
+    let typeId = null;
+    if (idx < field.length && watIsIdent(field[idx])) {
+      typeId = field[idx++].value;
+      if (typeNameToIdx.has(typeId)) throw new Error(`WAT duplicate type identifier '${typeId}'`);
+    }
+    if (idx !== field.length - 1 || !Array.isArray(field[idx]) || !watIsAtom(field[idx][0], "func")) {
+      throw new Error("WAT (type ...) expects (func (param ...)* (result ...)*)");
+    }
+    const funcForm = field[idx];
+    const params = [];
+    const results = [];
+    for (let k = 1; k < funcForm.length; k += 1) {
+      const part = funcForm[k];
+      if (Array.isArray(part) && watIsAtom(part[0], "param")) {
+        if (watIsIdent(part[1])) {
+          if (part.length !== 3) throw new Error("WAT named param requires a single type");
+          params.push(watParseValType(part[2], "param type"));
+        } else {
+          for (let j = 1; j < part.length; j += 1) params.push(watParseValType(part[j], "param type"));
+        }
+      } else if (Array.isArray(part) && watIsAtom(part[0], "result")) {
+        for (let j = 1; j < part.length; j += 1) results.push(watParseValType(part[j], "result type"));
+      } else {
+        throw new Error("WAT unexpected form inside (type (func ...))");
+      }
+    }
+    const typeIdx = types.length;
+    types.push({ params, results });
+    if (typeId) typeNameToIdx.set(typeId, typeIdx);
+  }
+
+  const funcImports = [];
+  const memImports = [];
+  const globalImports = [];
+  const definedFuncs = [];
+  const definedMems = [];
+  const definedGlobals = [];
+  const explicitExports = [];
+  const dataSegments = [];
+  let startRef = null;
+
+  // Pass 1: collect imports, definitions, exports, data, start
+  for (const field of fields) {
+    const tag = field[0].value;
+    if (tag === "type") continue;
+
+    if (tag === "import") {
+      if (field.length !== 4 || !Array.isArray(field[3]) || field[3].length === 0 || !watIsAtom(field[3][0])) {
+        throw new Error("WAT (import \"mod\" \"name\" (func|memory|global ...)) malformed");
+      }
+      const mod = watRequireUtf8String(field[1], "import module");
+      const name = watRequireUtf8String(field[2], "import field");
+      const desc = field[3];
+      const descKind = desc[0].value;
+      let dIdx = 1;
+      let id = null;
+      if (dIdx < desc.length && watIsIdent(desc[dIdx])) id = desc[dIdx++].value;
+
+      if (descKind === "func") {
+        const sig = watParseTypeUse(desc, dIdx, types, typeNameToIdx, internType);
+        if (sig.nextIdx !== desc.length) throw new Error("WAT unexpected trailing tokens in func import");
+        funcImports.push({ mod, name, id, typeIdx: sig.typeIdx, inlineExports: [] });
+      } else if (descKind === "memory") {
+        const limits = watParseMemoryLimits(desc, dIdx, null);
+        memImports.push({ mod, name, id, min: limits.min, max: limits.max, inlineExports: [] });
+      } else if (descKind === "global") {
+        if (dIdx !== desc.length - 1) throw new Error("WAT malformed global import");
+        const gType = watParseGlobalType(desc[dIdx]);
+        globalImports.push({ mod, name, id, ...gType, inlineExports: [] });
+      } else {
+        throw new Error(`WAT unsupported import descriptor '${descKind}'`);
+      }
+      continue;
+    }
+
+    if (tag === "func") {
+      let idx = 1;
+      let id = null;
+      if (idx < field.length && watIsIdent(field[idx])) id = field[idx++].value;
+
+      const inlineExports = [];
+      while (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "export")) {
+        const ex = field[idx++];
+        if (ex.length !== 2) throw new Error("WAT inline (export \"name\") expects one string");
+        inlineExports.push(watRequireUtf8String(ex[1], "export name"));
+      }
+
+      if (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "import")) {
+        const imp = field[idx++];
+        if (imp.length !== 3) throw new Error("WAT inline (import \"mod\" \"name\") expects two strings");
+        const mod = watRequireUtf8String(imp[1], "import module");
+        const name = watRequireUtf8String(imp[2], "import field");
+        const sig = watParseTypeUse(field, idx, types, typeNameToIdx, internType);
+        if (sig.nextIdx !== field.length) throw new Error("WAT imported func cannot have body");
+        funcImports.push({ mod, name, id, typeIdx: sig.typeIdx, inlineExports });
+        continue;
+      }
+
+      const sig = watParseTypeUse(field, idx, types, typeNameToIdx, internType);
+      idx = sig.nextIdx;
+
+      const localDecls = [];
+      while (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "local")) {
+        const lNode = field[idx++];
+        if (lNode.length < 2) throw new Error("WAT empty (local ...)");
+        if (watIsIdent(lNode[1])) {
+          if (lNode.length !== 3) throw new Error("WAT named (local $id <type>) must have one type");
+          localDecls.push({ name: lNode[1].value, valtype: watParseValType(lNode[2], "local type") });
+        } else {
+          for (let k = 1; k < lNode.length; k += 1) {
+            localDecls.push({ name: null, valtype: watParseValType(lNode[k], "local type") });
+          }
+        }
+      }
+
+      definedFuncs.push({
+        id,
+        typeIdx: sig.typeIdx,
+        params: sig.params,
+        results: sig.results,
+        paramNames: sig.paramNames,
+        localDecls,
+        bodyNodes: field.slice(idx),
+        inlineExports,
+      });
+      continue;
+    }
+
+    if (tag === "memory") {
+      let idx = 1;
+      let id = null;
+      if (idx < field.length && watIsIdent(field[idx])) id = field[idx++].value;
+
+      const inlineExports = [];
+      while (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "export")) {
+        const ex = field[idx++];
+        if (ex.length !== 2) throw new Error("WAT inline (export \"name\") expects one string");
+        inlineExports.push(watRequireUtf8String(ex[1], "export name"));
+      }
+
+      if (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "import")) {
+        const imp = field[idx++];
+        if (imp.length !== 3) throw new Error("WAT inline memory import expects module and field strings");
+        const mod = watRequireUtf8String(imp[1], "import module");
+        const name = watRequireUtf8String(imp[2], "import field");
+        const limits = watParseMemoryLimits(field, idx, null);
+        memImports.push({ mod, name, id, min: limits.min, max: limits.max, inlineExports });
+        continue;
+      }
+
+      if (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "data")) {
+        const dNode = field[idx++];
+        if (idx !== field.length) throw new Error("WAT unexpected trailing tokens after inline memory data");
+        const chunks = [];
+        for (let k = 1; k < dNode.length; k += 1) {
+          if (!watIsString(dNode[k])) throw new Error("WAT inline (data ...) expects string literals");
+          chunks.push(dNode[k].bytes);
+        }
+        const raw = concatBytes(chunks);
+        const pages = Math.max(1, Math.ceil(raw.byteLength / 65536));
+        const max = defaultMemoryMaxPages !== null && pages <= defaultMemoryMaxPages ? defaultMemoryMaxPages : pages;
+        definedMems.push({ id, min: pages, max, inlineExports });
+        dataSegments.push({
+          memRef: null,
+          offsetNodes: [[{ kind: "atom", value: "i32.const" }, { kind: "atom", value: "0" }]],
+          bytes: raw,
+        });
+        continue;
+      }
+
+      const limits = watParseMemoryLimits(field, idx, defaultMemoryMaxPages);
+      definedMems.push({ id, min: limits.min, max: limits.max, inlineExports });
+      continue;
+    }
+
+    if (tag === "global") {
+      let idx = 1;
+      let id = null;
+      if (idx < field.length && watIsIdent(field[idx])) id = field[idx++].value;
+
+      const inlineExports = [];
+      while (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "export")) {
+        const ex = field[idx++];
+        if (ex.length !== 2) throw new Error("WAT inline (export \"name\") expects one string");
+        inlineExports.push(watRequireUtf8String(ex[1], "export name"));
+      }
+
+      if (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "import")) {
+        const imp = field[idx++];
+        if (imp.length !== 3) throw new Error("WAT inline global import expects module and field strings");
+        const mod = watRequireUtf8String(imp[1], "import module");
+        const name = watRequireUtf8String(imp[2], "import field");
+        if (idx !== field.length - 1) throw new Error("WAT malformed inline global import");
+        const gType = watParseGlobalType(field[idx]);
+        globalImports.push({ mod, name, id, ...gType, inlineExports });
+        continue;
+      }
+
+      if (idx >= field.length) throw new Error("WAT global missing type and initializer");
+      const gType = watParseGlobalType(field[idx++]);
+      const initNodes = field.slice(idx);
+      if (initNodes.length === 0) throw new Error("WAT global missing initializer expression");
+      definedGlobals.push({ id, ...gType, initNodes, inlineExports });
+      continue;
+    }
+
+    if (tag === "export") {
+      if (field.length !== 3 || !Array.isArray(field[2]) || field[2].length !== 2 || !watIsAtom(field[2][0]) || !watIsAtom(field[2][1])) {
+        throw new Error("WAT (export \"name\" (func|memory|global $id)) malformed");
+      }
+      const name = watRequireUtf8String(field[1], "export name");
+      const kind = field[2][0].value;
+      if (kind !== "func" && kind !== "memory" && kind !== "global") {
+        throw new Error(`WAT unsupported export kind '${kind}'`);
+      }
+      explicitExports.push({ name, kind, ref: field[2][1].value });
+      continue;
+    }
+
+    if (tag === "data") {
+      let idx = 1;
+      if (idx < field.length && watIsIdent(field[idx])) idx += 1;
+      let memRef = null;
+      if (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "memory")) {
+        if (field[idx].length !== 2 || !watIsAtom(field[idx][1])) {
+          throw new Error("WAT invalid (memory ...) index in (data ...)");
+        }
+        memRef = field[idx][1].value;
+        idx += 1;
+      }
+      let offsetNodes;
+      if (idx < field.length && Array.isArray(field[idx]) && watIsAtom(field[idx][0], "offset")) {
+        offsetNodes = field[idx].slice(1);
+        idx += 1;
+      } else if (idx < field.length && Array.isArray(field[idx])) {
+        offsetNodes = [field[idx]];
+        idx += 1;
+      } else {
+        throw new Error("WAT (data ...) requires an offset expression such as (i32.const 0)");
+      }
+      const chunks = [];
+      while (idx < field.length) {
+        if (!watIsString(field[idx])) {
+          throw new Error("WAT (data ...) payload must consist of string literals");
+        }
+        chunks.push(field[idx].bytes);
+        idx += 1;
+      }
+      dataSegments.push({ memRef, offsetNodes, bytes: concatBytes(chunks) });
+      continue;
+    }
+
+    if (tag === "start") {
+      if (field.length !== 2 || !watIsAtom(field[1])) {
+        throw new Error("WAT (start $func) expects a single function reference");
+      }
+      if (startRef !== null) throw new Error("WAT duplicate (start ...) section");
+      startRef = field[1].value;
+      continue;
+    }
+
+    throw new Error(`WAT unsupported module field '${tag}'`);
+  }
+
+  // Build unified index spaces (imports precede defined entries per W3C WASM spec)
+  const funcNameToIdx = new Map();
+  const memNameToIdx = new Map();
+  const globalNameToIdx = new Map();
+  const allExports = [];
+
+  const registerId = (map, id, idx, kind) => {
+    if (!id) return;
+    if (map.has(id)) throw new Error(`WAT duplicate ${kind} identifier '${id}'`);
+    map.set(id, idx);
+  };
+
+  for (let i = 0; i < funcImports.length; i += 1) {
+    registerId(funcNameToIdx, funcImports[i].id, i, "function");
+    for (const ex of funcImports[i].inlineExports) allExports.push({ name: ex, kind: 0x00, idx: i });
+  }
+  for (let i = 0; i < definedFuncs.length; i += 1) {
+    const fIdx = funcImports.length + i;
+    registerId(funcNameToIdx, definedFuncs[i].id, fIdx, "function");
+    for (const ex of definedFuncs[i].inlineExports) allExports.push({ name: ex, kind: 0x00, idx: fIdx });
+  }
+
+  for (let i = 0; i < memImports.length; i += 1) {
+    registerId(memNameToIdx, memImports[i].id, i, "memory");
+    for (const ex of memImports[i].inlineExports) allExports.push({ name: ex, kind: 0x02, idx: i });
+  }
+  for (let i = 0; i < definedMems.length; i += 1) {
+    const mIdx = memImports.length + i;
+    registerId(memNameToIdx, definedMems[i].id, mIdx, "memory");
+    for (const ex of definedMems[i].inlineExports) allExports.push({ name: ex, kind: 0x02, idx: mIdx });
+  }
+
+  for (let i = 0; i < globalImports.length; i += 1) {
+    registerId(globalNameToIdx, globalImports[i].id, i, "global");
+    for (const ex of globalImports[i].inlineExports) allExports.push({ name: ex, kind: 0x03, idx: i });
+  }
+  for (let i = 0; i < definedGlobals.length; i += 1) {
+    const gIdx = globalImports.length + i;
+    registerId(globalNameToIdx, definedGlobals[i].id, gIdx, "global");
+    for (const ex of definedGlobals[i].inlineExports) allExports.push({ name: ex, kind: 0x03, idx: gIdx });
+  }
+
+  const totalFuncs = funcImports.length + definedFuncs.length;
+  const totalMems = memImports.length + definedMems.length;
+  const totalGlobals = globalImports.length + definedGlobals.length;
+
+  const resolveIndex = (ref, nameMap, total, kind) => {
+    if (typeof ref !== "string" || !ref) throw new Error(`WAT missing ${kind} index`);
+    if (ref.startsWith("$")) {
+      if (!nameMap.has(ref)) throw new Error(`WAT unknown ${kind} identifier '${ref}'`);
+      return nameMap.get(ref);
+    }
+    const idx = watParseU32(ref, `${kind} index`);
+    if (idx >= total) throw new Error(`WAT ${kind} index ${idx} out of range (${total})`);
+    return idx;
+  };
+
+  for (const ex of explicitExports) {
+    if (ex.kind === "func") {
+      allExports.push({ name: ex.name, kind: 0x00, idx: resolveIndex(ex.ref, funcNameToIdx, totalFuncs, "function") });
+    } else if (ex.kind === "memory") {
+      allExports.push({ name: ex.name, kind: 0x02, idx: resolveIndex(ex.ref, memNameToIdx, totalMems, "memory") });
+    } else if (ex.kind === "global") {
+      allExports.push({ name: ex.name, kind: 0x03, idx: resolveIndex(ex.ref, globalNameToIdx, totalGlobals, "global") });
+    }
+  }
+
+  const seenExportNames = new Set();
+  for (const ex of allExports) {
+    if (seenExportNames.has(ex.name)) throw new Error(`WAT duplicate export name '${ex.name}'`);
+    seenExportNames.add(ex.name);
+  }
+
+  const parseMemArgs = (nodes, pos, naturalAlignLog2) => {
+    let offset = 0;
+    let alignLog2 = naturalAlignLog2;
+    let idx = pos;
+    let seenOffset = false;
+    let seenAlign = false;
+    while (idx < nodes.length && watIsAtom(nodes[idx])) {
+      const val = nodes[idx].value;
+      if (!seenOffset && val.startsWith("offset=")) {
+        offset = watParseU32(val.slice(7), "memory offset");
+        seenOffset = true;
+        idx += 1;
+      } else if (!seenAlign && val.startsWith("align=")) {
+        const alignBytes = watParseU32(val.slice(6), "memory align");
+        if (alignBytes === 0 || (alignBytes & (alignBytes - 1)) !== 0) {
+          throw new Error(`WAT invalid memory alignment '${val}' (must be power of 2)`);
+        }
+        const log2 = Math.round(Math.log2(alignBytes));
+        if (log2 > naturalAlignLog2) {
+          throw new Error(`WAT memory alignment ${alignBytes} exceeds natural width ${1 << naturalAlignLog2}`);
+        }
+        alignLog2 = log2;
+        seenAlign = true;
+        idx += 1;
+      } else {
+        break;
+      }
+    }
+    return { offset, alignLog2, nextPos: idx };
+  };
+
+  const compileInstructions = (nodes, out, localNameToIdx, localCount, labelStack, isConstExpr = false) => {
+    const resolveLocal = (ref) => {
+      if (isConstExpr) throw new Error("WAT local instructions are not allowed in constant expressions");
+      return resolveIndex(ref, localNameToIdx, localCount, "local");
+    };
+    const resolveLabel = (ref) => {
+      if (typeof ref !== "string" || !ref) throw new Error("WAT missing branch label");
+      if (ref.startsWith("$")) {
+        for (let depth = 0; depth < labelStack.length; depth += 1) {
+          if (labelStack[labelStack.length - 1 - depth].name === ref) return depth;
+        }
+        throw new Error(`WAT unknown branch label '${ref}'`);
+      }
+      const depth = watParseU32(ref, "branch depth");
+      if (depth > labelStack.length) throw new Error(`WAT branch depth ${depth} exceeds block nesting`);
+      return depth;
+    };
+
+    const parseBlockHeader = (seq, startIdx) => {
+      let idx = startIdx;
+      let labelName = null;
+      if (idx < seq.length && watIsIdent(seq[idx])) labelName = seq[idx++].value;
+      let blockType = 0x40;
+      if (idx < seq.length && Array.isArray(seq[idx]) && watIsAtom(seq[idx][0], "result")) {
+        const rNode = seq[idx++];
+        if (rNode.length !== 2) throw new Error("WAT block (result ...) expects a single value type");
+        blockType = watParseValType(rNode[1], "block result type");
+      }
+      return { labelName, blockType, nextIdx: idx };
+    };
+
+    const emitOpWithImmediates = (op, seq, immPos) => {
+      if (op === "i32.const") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error("WAT i32.const requires an integer literal");
+        out.push(0x41);
+        watEncodeI32(out, watParseI32(seq[immPos].value));
+        return immPos + 1;
+      }
+      if (op === "i64.const") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error("WAT i64.const requires an integer literal");
+        out.push(0x42);
+        watEncodeI64(out, watParseI64(seq[immPos].value));
+        return immPos + 1;
+      }
+      if (op === "f32.const") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error("WAT f32.const requires a float literal");
+        out.push(0x43);
+        watEncodeF32(out, watParseFloat(seq[immPos].value));
+        return immPos + 1;
+      }
+      if (op === "f64.const") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error("WAT f64.const requires a float literal");
+        out.push(0x44);
+        watEncodeF64(out, watParseFloat(seq[immPos].value));
+        return immPos + 1;
+      }
+      if (op === "global.get" || op === "get_global") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error(`WAT ${op} requires global index/id`);
+        out.push(0x23);
+        watEncodeU32(out, resolveIndex(seq[immPos].value, globalNameToIdx, totalGlobals, "global"));
+        return immPos + 1;
+      }
+      if (isConstExpr) {
+        throw new Error(`WAT instruction '${op}' is not valid in constant expression`);
+      }
+      if (op === "global.set" || op === "set_global") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error(`WAT ${op} requires global index/id`);
+        out.push(0x24);
+        watEncodeU32(out, resolveIndex(seq[immPos].value, globalNameToIdx, totalGlobals, "global"));
+        return immPos + 1;
+      }
+      if (op === "local.get" || op === "get_local") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error(`WAT ${op} requires local index/id`);
+        out.push(0x20);
+        watEncodeU32(out, resolveLocal(seq[immPos].value));
+        return immPos + 1;
+      }
+      if (op === "local.set" || op === "set_local") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error(`WAT ${op} requires local index/id`);
+        out.push(0x21);
+        watEncodeU32(out, resolveLocal(seq[immPos].value));
+        return immPos + 1;
+      }
+      if (op === "local.tee" || op === "tee_local") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error(`WAT ${op} requires local index/id`);
+        out.push(0x22);
+        watEncodeU32(out, resolveLocal(seq[immPos].value));
+        return immPos + 1;
+      }
+      if (op === "call") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error("WAT call requires function index/id");
+        out.push(0x10);
+        watEncodeU32(out, resolveIndex(seq[immPos].value, funcNameToIdx, totalFuncs, "function"));
+        return immPos + 1;
+      }
+      if (op === "br" || op === "br_if") {
+        if (immPos >= seq.length || !watIsAtom(seq[immPos])) throw new Error(`WAT ${op} requires label or depth`);
+        out.push(op === "br" ? 0x0c : 0x0d);
+        watEncodeU32(out, resolveLabel(seq[immPos].value));
+        return immPos + 1;
+      }
+      if (op === "br_table") {
+        const targets = [];
+        let k = immPos;
+        while (k < seq.length && watIsAtom(seq[k])) {
+          targets.push(resolveLabel(seq[k].value));
+          k += 1;
+        }
+        if (targets.length === 0) throw new Error("WAT br_table requires at least a default target label");
+        const def = targets.pop();
+        out.push(0x0e);
+        watEncodeU32(out, targets.length);
+        for (const t of targets) watEncodeU32(out, t);
+        watEncodeU32(out, def);
+        return k;
+      }
+      if (op === "memory.size") {
+        out.push(0x3f, 0x00);
+        return immPos;
+      }
+      if (op === "memory.grow") {
+        out.push(0x40, 0x00);
+        return immPos;
+      }
+      if (Object.prototype.hasOwnProperty.call(WAT_MEM_OPS, op)) {
+        const [opcode, natAlign] = WAT_MEM_OPS[op];
+        const { offset, alignLog2, nextPos } = parseMemArgs(seq, immPos, natAlign);
+        out.push(opcode);
+        watEncodeU32(out, alignLog2);
+        watEncodeU32(out, offset);
+        return nextPos;
+      }
+      if (Object.prototype.hasOwnProperty.call(WAT_SIMPLE_OPS, op)) {
+        out.push(WAT_SIMPLE_OPS[op]);
+        return immPos;
+      }
+      throw new Error(`WAT unknown or unsupported instruction '${op}'`);
+    };
+
+    let idx = 0;
+    while (idx < nodes.length) {
+      const node = nodes[idx];
+
+      // Folded S-expression instruction: `(op ...)`
+      if (Array.isArray(node)) {
+        if (node.length === 0 || !watIsAtom(node[0])) {
+          throw new Error("WAT folded instruction must begin with an opcode atom");
+        }
+        const op = node[0].value;
+        if (op === "block" || op === "loop") {
+          if (isConstExpr) throw new Error(`WAT '${op}' not allowed in constant expression`);
+          const hdr = parseBlockHeader(node, 1);
+          out.push(op === "block" ? 0x02 : 0x03, hdr.blockType);
+          labelStack.push({ name: hdr.labelName, kind: op });
+          compileInstructions(node.slice(hdr.nextIdx), out, localNameToIdx, localCount, labelStack, false);
+          labelStack.pop();
+          out.push(0x0b);
+          idx += 1;
+          continue;
+        }
+        if (op === "if") {
+          if (isConstExpr) throw new Error("WAT 'if' not allowed in constant expression");
+          const hdr = parseBlockHeader(node, 1);
+          let k = hdr.nextIdx;
+          const condNodes = [];
+          while (
+            k < node.length &&
+            !(Array.isArray(node[k]) && watIsAtom(node[k][0], "then"))
+          ) {
+            condNodes.push(node[k]);
+            k += 1;
+          }
+          if (condNodes.length > 0) {
+            compileInstructions(condNodes, out, localNameToIdx, localCount, labelStack, false);
+          }
+          if (k >= node.length || !Array.isArray(node[k]) || !watIsAtom(node[k][0], "then")) {
+            throw new Error("WAT folded (if ...) requires a (then ...) clause");
+          }
+          const thenBody = node[k++].slice(1);
+          let elseBody = null;
+          if (k < node.length) {
+            if (!Array.isArray(node[k]) || !watIsAtom(node[k][0], "else")) {
+              throw new Error("WAT unexpected clause after (then ...) in folded (if ...)");
+            }
+            elseBody = node[k++].slice(1);
+          }
+          if (k !== node.length) throw new Error("WAT unexpected trailing tokens in folded (if ...)");
+          out.push(0x04, hdr.blockType);
+          labelStack.push({ name: hdr.labelName, kind: "if" });
+          compileInstructions(thenBody, out, localNameToIdx, localCount, labelStack, false);
+          if (elseBody !== null) {
+            out.push(0x05);
+            compileInstructions(elseBody, out, localNameToIdx, localCount, labelStack, false);
+          }
+          labelStack.pop();
+          out.push(0x0b);
+          idx += 1;
+          continue;
+        }
+
+        // Standard folded op: parse immediates, emit nested operand sub-expressions first, then emit op
+        // Note: immediates appear right after opcode before nested S-expression operands.
+        let immEnd = 1;
+        if (
+          op === "i32.const" || op === "i64.const" || op === "f32.const" || op === "f64.const" ||
+          op === "local.get" || op === "local.set" || op === "local.tee" ||
+          op === "get_local" || op === "set_local" || op === "tee_local" ||
+          op === "global.get" || op === "global.set" ||
+          op === "get_global" || op === "set_global" ||
+          op === "call" || op === "br" || op === "br_if"
+        ) {
+          if (node.length < 2 || !watIsAtom(node[1])) {
+            throw new Error(`WAT folded (${op} ...) missing immediate operand`);
+          }
+          immEnd = 2;
+        } else if (op === "br_table") {
+          while (immEnd < node.length && watIsAtom(node[immEnd])) immEnd += 1;
+        } else if (Object.prototype.hasOwnProperty.call(WAT_MEM_OPS, op)) {
+          while (
+            immEnd < node.length &&
+            watIsAtom(node[immEnd]) &&
+            (node[immEnd].value.startsWith("offset=") || node[immEnd].value.startsWith("align="))
+          ) {
+            immEnd += 1;
+          }
+        }
+
+        const foldedOperands = node.slice(immEnd);
+        for (const arg of foldedOperands) {
+          if (!Array.isArray(arg)) {
+            throw new Error(`WAT unexpected non-expression argument '${arg?.value ?? ""}' in folded (${op} ...)`);
+          }
+          compileInstructions([arg], out, localNameToIdx, localCount, labelStack, isConstExpr);
+        }
+        const consumed = emitOpWithImmediates(op, node.slice(0, immEnd), 1);
+        if (consumed !== immEnd) {
+          throw new Error(`WAT malformed immediates in folded (${op} ...)`);
+        }
+        idx += 1;
+        continue;
+      }
+
+      // Flat instruction
+      if (!watIsAtom(node)) {
+        throw new Error("WAT unexpected string literal in instruction stream");
+      }
+      const op = node.value;
+      if (op === "block" || op === "loop" || op === "if") {
+        if (isConstExpr) throw new Error(`WAT '${op}' not allowed in constant expression`);
+        const hdr = parseBlockHeader(nodes, idx + 1);
+        out.push(op === "block" ? 0x02 : op === "loop" ? 0x03 : 0x04, hdr.blockType);
+        labelStack.push({ name: hdr.labelName, kind: op });
+        idx = hdr.nextIdx;
+        continue;
+      }
+      if (op === "else") {
+        if (isConstExpr || labelStack.length === 0 || labelStack[labelStack.length - 1].kind !== "if") {
+          throw new Error("WAT 'else' without matching 'if'");
+        }
+        idx += 1;
+        if (idx < nodes.length && watIsIdent(nodes[idx])) {
+          const expectedName = labelStack[labelStack.length - 1].name;
+          if (expectedName && nodes[idx].value !== expectedName) {
+            throw new Error(`WAT 'else' label '${nodes[idx].value}' does not match '${expectedName}'`);
+          }
+          idx += 1;
+        }
+        labelStack[labelStack.length - 1].kind = "else";
+        out.push(0x05);
+        continue;
+      }
+      if (op === "end") {
+        if (isConstExpr || labelStack.length === 0) {
+          throw new Error("WAT unexpected 'end' without matching block/loop/if");
+        }
+        const top = labelStack.pop();
+        idx += 1;
+        if (idx < nodes.length && watIsIdent(nodes[idx])) {
+          if (top.name && nodes[idx].value !== top.name) {
+            throw new Error(`WAT 'end' label '${nodes[idx].value}' does not match '${top.name}'`);
+          }
+          idx += 1;
+        }
+        out.push(0x0b);
+        continue;
+      }
+
+      idx = emitOpWithImmediates(op, nodes, idx + 1);
+    }
+  };
+
+  // Emit WebAssembly 1.0 binary
+  const binary = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+
+  // Section 1: Type
+  if (types.length > 0) {
+    const sec = [];
+    watEncodeU32(sec, types.length);
+    for (const t of types) {
+      sec.push(0x60);
+      watEncodeU32(sec, t.params.length);
+      for (const p of t.params) sec.push(p);
+      watEncodeU32(sec, t.results.length);
+      for (const r of t.results) sec.push(r);
+    }
+    watEncodeSection(binary, 1, sec);
+  }
+
+  // Section 2: Import
+  const totalImports = funcImports.length + memImports.length + globalImports.length;
+  if (totalImports > 0) {
+    const sec = [];
+    watEncodeU32(sec, totalImports);
+    for (const imp of funcImports) {
+      watEncodeName(sec, imp.mod);
+      watEncodeName(sec, imp.name);
+      sec.push(0x00);
+      watEncodeU32(sec, imp.typeIdx);
+    }
+    for (const imp of memImports) {
+      watEncodeName(sec, imp.mod);
+      watEncodeName(sec, imp.name);
+      sec.push(0x02);
+      if (imp.max !== null) {
+        sec.push(0x01);
+        watEncodeU32(sec, imp.min);
+        watEncodeU32(sec, imp.max);
+      } else {
+        sec.push(0x00);
+        watEncodeU32(sec, imp.min);
+      }
+    }
+    for (const imp of globalImports) {
+      watEncodeName(sec, imp.mod);
+      watEncodeName(sec, imp.name);
+      sec.push(0x03, imp.valtype, imp.mutable ? 0x01 : 0x00);
+    }
+    watEncodeSection(binary, 2, sec);
+  }
+
+  // Section 3: Function
+  if (definedFuncs.length > 0) {
+    const sec = [];
+    watEncodeU32(sec, definedFuncs.length);
+    for (const fn of definedFuncs) watEncodeU32(sec, fn.typeIdx);
+    watEncodeSection(binary, 3, sec);
+  }
+
+  // Section 5: Memory
+  if (definedMems.length > 0) {
+    const sec = [];
+    watEncodeU32(sec, definedMems.length);
+    for (const mem of definedMems) {
+      if (mem.max !== null) {
+        sec.push(0x01);
+        watEncodeU32(sec, mem.min);
+        watEncodeU32(sec, mem.max);
+      } else {
+        sec.push(0x00);
+        watEncodeU32(sec, mem.min);
+      }
+    }
+    watEncodeSection(binary, 5, sec);
+  }
+
+  // Section 6: Global
+  if (definedGlobals.length > 0) {
+    const sec = [];
+    watEncodeU32(sec, definedGlobals.length);
+    for (const g of definedGlobals) {
+      sec.push(g.valtype, g.mutable ? 0x01 : 0x00);
+      compileInstructions(g.initNodes, sec, new Map(), 0, [], true);
+      sec.push(0x0b);
+    }
+    watEncodeSection(binary, 6, sec);
+  }
+
+  // Section 7: Export
+  if (allExports.length > 0) {
+    const sec = [];
+    watEncodeU32(sec, allExports.length);
+    for (const ex of allExports) {
+      watEncodeName(sec, ex.name);
+      sec.push(ex.kind);
+      watEncodeU32(sec, ex.idx);
+    }
+    watEncodeSection(binary, 7, sec);
+  }
+
+  // Section 8: Start
+  if (startRef !== null) {
+    const sec = [];
+    watEncodeU32(sec, resolveIndex(startRef, funcNameToIdx, totalFuncs, "function"));
+    watEncodeSection(binary, 8, sec);
+  }
+
+  // Section 10: Code
+  if (definedFuncs.length > 0) {
+    const sec = [];
+    watEncodeU32(sec, definedFuncs.length);
+    for (const fn of definedFuncs) {
+      const localNameToIdx = new Map();
+      for (let p = 0; p < fn.paramNames.length; p += 1) {
+        if (fn.paramNames[p]) {
+          if (localNameToIdx.has(fn.paramNames[p])) {
+            throw new Error(`WAT duplicate param name '${fn.paramNames[p]}'`);
+          }
+          localNameToIdx.set(fn.paramNames[p], p);
+        }
+      }
+      for (let l = 0; l < fn.localDecls.length; l += 1) {
+        const lName = fn.localDecls[l].name;
+        if (lName) {
+          if (localNameToIdx.has(lName)) {
+            throw new Error(`WAT duplicate local name '${lName}'`);
+          }
+          localNameToIdx.set(lName, fn.params.length + l);
+        }
+      }
+
+      // Run-length compress local declarations
+      const compressedLocals = [];
+      for (const decl of fn.localDecls) {
+        if (compressedLocals.length > 0 && compressedLocals[compressedLocals.length - 1].valtype === decl.valtype) {
+          compressedLocals[compressedLocals.length - 1].count += 1;
+        } else {
+          compressedLocals.push({ count: 1, valtype: decl.valtype });
+        }
+      }
+
+      const body = [];
+      watEncodeU32(body, compressedLocals.length);
+      for (const group of compressedLocals) {
+        watEncodeU32(body, group.count);
+        body.push(group.valtype);
+      }
+
+      const labelStack = [];
+      compileInstructions(
+        fn.bodyNodes,
+        body,
+        localNameToIdx,
+        fn.params.length + fn.localDecls.length,
+        labelStack,
+        false,
+      );
+      if (labelStack.length !== 0) {
+        throw new Error("WAT unclosed block/loop/if in function body");
+      }
+      body.push(0x0b);
+
+      watEncodeU32(sec, body.length);
+      for (let k = 0; k < body.length; k += 1) sec.push(body[k]);
+    }
+    watEncodeSection(binary, 10, sec);
+  }
+
+  // Section 11: Data
+  if (dataSegments.length > 0) {
+    if (totalMems === 0) throw new Error("WAT (data ...) segment requires a declared or imported memory");
+    const sec = [];
+    watEncodeU32(sec, dataSegments.length);
+    for (const seg of dataSegments) {
+      const memIdx = seg.memRef !== null
+        ? resolveIndex(seg.memRef, memNameToIdx, totalMems, "memory")
+        : 0;
+      if (memIdx !== 0) throw new Error("WAT MVP active data segments only support memory index 0");
+      watEncodeU32(sec, memIdx);
+      compileInstructions(seg.offsetNodes, sec, new Map(), 0, [], true);
+      sec.push(0x0b);
+      watEncodeBytesVec(sec, seg.bytes);
+    }
+    watEncodeSection(binary, 11, sec);
+  }
+
+  return Uint8Array.from(binary);
+}
+
+function compileWatCartridge(_files, entry, systemId) {
+  const sourceText = decodeUtf8Text(entry.bytes, entry.path);
+  return compileWatToWasm(sourceText, {
+    defaultMemoryMaxPages: systemId === "microw8" ? 4 : null,
+  });
+}
+
+// ============================================================================
 // System Compiler Registry (All 25 Built-in Systems)
 // ============================================================================
 const ISOLATED_TOOLCHAINS = Object.freeze({
@@ -2153,7 +5739,7 @@ const IN_RUNTIME_SPECS = Object.freeze({
     compile: compileZzt,
   }),
   "makecode-arcade": Object.freeze({
-    acceptedSourceExtensions: Object.freeze([".mkcd", ".json"]),
+    acceptedSourceExtensions: Object.freeze([".mkcd", ".ts", ".json"]),
     compile: compileMakeCodeArcade,
   }),
   zmachine: Object.freeze({
@@ -2266,7 +5852,6 @@ const GB_RAM_SIZE_BYTES = Object.freeze({
 
 const NES_SUPPORTED_MAPPERS = new Set([0, 2, 3]);
 const GENESIS_CONSOLE_SIGNATURES = new Set(["SEGA MEGA DRIVE ", "SEGA GENESIS    "]);
-const ARCADE_FORBIDDEN_TOP_KEYS = new Set(["url", "href", "src", "script", "eval", "import", "fetch", "network"]);
 
 function readU16LE(b, o) {
   return b[o] | (b[o + 1] << 8);
@@ -2477,148 +6062,6 @@ function validateMicrow8Pure(bytes, maxMemoryBytes = 256 * 1024) {
       if (state.pos !== secEnd) return { ok: false, code: "corrupt_section", reason: "memory section trailing bytes" };
     }
     state.pos = secEnd;
-  }
-  return { ok: true };
-}
-
-function validateTic80Pure(bytes) {
-  let offset = 0;
-  let hasCodeChunk = false;
-  while (offset < bytes.length) {
-    if (offset + 4 > bytes.length) {
-      return { ok: false, code: "truncated_chunk_header", reason: `truncated chunk header at byte ${offset}` };
-    }
-    const type = bytes[offset] & 0x1f;
-    const size = bytes[offset + 1] | (bytes[offset + 2] << 8);
-    offset += 4;
-    if (offset + size > bytes.length) {
-      return { ok: false, code: "truncated_chunk_payload", reason: `chunk type ${type} exceeds cartridge length` };
-    }
-    if (type === 16) {
-      return { ok: false, code: "unsupported_compression", reason: "TIC-80 CODE_ZIP (chunk 16) is not supported" };
-    }
-    if (type === 5) hasCodeChunk = true;
-    offset += size;
-  }
-  if (!hasCodeChunk) {
-    return { ok: false, code: "missing_code_chunk", reason: "TIC-80 cartridge contains no CODE chunk (type 5)" };
-  }
-  return { ok: true };
-}
-
-function validatePico8Pure(bytes) {
-  const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes).replace(/^\uFEFF/, "");
-  const lines = text.split(/\r?\n/);
-  const firstLine = (lines[0] || "").trim().toLowerCase();
-  if (!firstLine.startsWith("pico-8 cartridge")) {
-    return { ok: false, code: "invalid_header", reason: "missing 'pico-8 cartridge' header" };
-  }
-  const secondLine = (lines[1] || "").trim().toLowerCase();
-  if (!/^version\s+\d+\s*$/.test(secondLine)) {
-    return { ok: false, code: "invalid_header", reason: "missing 'version <n>' line in .p8 header" };
-  }
-  const knownSections = new Set(["__lua__", "__gfx__", "__gff__", "__map__", "__sfx__", "__music__", "__label__"]);
-  const sections = new Map();
-  let current = null;
-  for (let i = 2; i < lines.length; i += 1) {
-    const trimmed = lines[i].trim();
-    if (knownSections.has(trimmed)) {
-      current = trimmed;
-      if (!sections.has(current)) sections.set(current, []);
-      continue;
-    }
-    if (current) sections.get(current).push(lines[i]);
-  }
-  const hexRules = [
-    ["__gfx__", 128, 128],
-    ["__gff__", 2, 256],
-    ["__map__", 32, 256],
-    ["__label__", 128, 128],
-  ];
-  for (const [sec, maxRows, maxCols] of hexRules) {
-    const secLines = sections.get(sec) || [];
-    for (let r = 0; r < secLines.length; r += 1) {
-      const ln = secLines[r].trim();
-      if (!ln) continue;
-      if (r >= maxRows || ln.length > maxCols || !/^[0-9a-fA-F]+$/.test(ln)) {
-        return { ok: false, code: "malformed_section", reason: `malformed hex data in ${sec} line ${r + 1}` };
-      }
-    }
-  }
-  for (const sec of ["__sfx__", "__music__"]) {
-    const secLines = sections.get(sec) || [];
-    for (let r = 0; r < secLines.length; r += 1) {
-      const ln = secLines[r].trim();
-      if (!ln) continue;
-      if (!/^[0-9a-fA-F\s]+$/.test(ln)) {
-        return { ok: false, code: "malformed_section", reason: `malformed hex data in ${sec} line ${r + 1}` };
-      }
-    }
-  }
-  const luaSrc = (sections.get("__lua__") || []).join("\n");
-  if (/^\s*#include\b/m.test(luaSrc)) {
-    return { ok: false, code: "unsupported_multicart", reason: "#include multi-cart references are not supported" };
-  }
-  return { ok: true };
-}
-
-function validateLiko12Pure(bytes) {
-  for (let i = 0; i < bytes.length; i += 1) {
-    if (bytes[i] === 0x00) return { ok: false, code: "binary_or_null", reason: "LIKO-12 disk contains null byte" };
-    if (bytes[i] === 0x1b && i + 2 < bytes.length && (
-      (bytes[i + 1] === 0x4c && bytes[i + 2] === 0x4a) ||
-      (i + 3 < bytes.length && bytes[i + 1] === 0x4c && bytes[i + 2] === 0x75 && bytes[i + 3] === 0x61)
-    )) {
-      return { ok: false, code: "bytecode_forbidden", reason: "binary Lua/LuaJIT bytecode is forbidden" };
-    }
-  }
-  let text;
-  try {
-    text = utf8Decode.decode(bytes);
-  } catch {
-    return { ok: false, code: "invalid_utf8", reason: "LIKO-12 disk is not valid UTF-8" };
-  }
-  const lines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
-  const headerMatch = (lines[0] || "").match(/^LK12;(OSData|OSGame);(.*)$/);
-  if (!headerMatch) {
-    return { ok: false, code: "invalid_magic", reason: "missing LK12;OSData; or LK12;OSGame; header" };
-  }
-  const hasUnsafePath = (s) => s.includes("..") || s.includes("/") || s.includes("\\") || /[\x00-\x1f\x7f]/.test(s);
-  for (const part of headerMatch[2].split(";").filter(Boolean)) {
-    const eq = part.indexOf("=");
-    if (eq > 0) {
-      if (hasUnsafePath(part.slice(0, eq).trim()) || hasUnsafePath(part.slice(eq + 1).trim())) {
-        return { ok: false, code: "path_traversal", reason: `unsafe metadata '${part}' in LK12 header` };
-      }
-    } else if (hasUnsafePath(part)) {
-      return { ok: false, code: "path_traversal", reason: `unsafe header field '${part}'` };
-    }
-  }
-  const sections = new Map();
-  let curSection = null;
-  let curLines = [];
-  for (let i = 1; i < lines.length; i += 1) {
-    const secMatch = lines[i].match(/^___(.*)___([ \t]*)$/);
-    if (secMatch) {
-      const name = secMatch[1];
-      if (hasUnsafePath(name)) return { ok: false, code: "path_traversal", reason: `unsafe section name '${name}'` };
-      if (secMatch[2].length > 0 || name === "" || name === "." || !/^[a-zA-Z0-9_.-]+$/.test(name)) {
-        return { ok: false, code: "invalid_section", reason: `invalid section name '${name}'` };
-      }
-      if (curSection !== null) sections.set(curSection, curLines.join("\n"));
-      if (sections.has(name) || curSection === name) {
-        return { ok: false, code: "duplicate_section", reason: `duplicate section '${name}'` };
-      }
-      if (sections.size >= 32) return { ok: false, code: "too_many_sections", reason: "too many LIKO-12 sections" };
-      curSection = name;
-      curLines = [];
-      continue;
-    }
-    if (curSection !== null) curLines.push(lines[i]);
-  }
-  if (curSection !== null) sections.set(curSection, curLines.join("\n"));
-  if (!(sections.get("luacode") ?? "").trim()) {
-    return { ok: false, code: "missing_luacode", reason: "LIKO-12 disk missing ___luacode___ section" };
   }
   return { ok: true };
 }
@@ -3134,6 +6577,9 @@ function validateMakeCodeArcadePure(bytes) {
   } catch {
     return { ok: false, code: "invalid_utf8", reason: "arcade bundle must be valid UTF-8 JSON" };
   }
+  const scan = preflightArcadeJsonScan(text, ARCADE_MAX_DEPTH);
+  if (!scan.ok) return scan;
+
   let data;
   try {
     data = JSON.parse(text);
@@ -3143,6 +6589,9 @@ function validateMakeCodeArcadePure(bytes) {
   if (!data || typeof data !== "object" || Array.isArray(data)) {
     return { ok: false, code: "invalid_schema", reason: "arcade bundle root must be an object" };
   }
+  const recCheck = validateArcadeNoDangerousRecursive(data, 0);
+  if (!recCheck.ok) return recCheck;
+
   for (const key of Object.keys(data)) {
     if (ARCADE_FORBIDDEN_TOP_KEYS.has(key.toLowerCase())) {
       return { ok: false, code: "forbidden_field", reason: `forbidden offline bundle field '${key}'` };
@@ -3154,12 +6603,23 @@ function validateMakeCodeArcadePure(bytes) {
   if (typeof data.title !== "string" || !data.title.trim() || data.title.length > 64) {
     return { ok: false, code: "invalid_title", reason: "bundle title must be 1..64 chars" };
   }
+  const spritesInput = "sprites" in data ? data.sprites : {};
+  const sprRes = validateArcadeSpriteMap(spritesInput);
+  if (!sprRes.ok) return sprRes;
+
   if (!Array.isArray(data.onStart) || !Array.isArray(data.onUpdate)) {
     return { ok: false, code: "invalid_program", reason: "bundle must provide onStart and onUpdate arrays" };
   }
-  if ("sprites" in data && (!data.sprites || typeof data.sprites !== "object" || Array.isArray(data.sprites))) {
-    return { ok: false, code: "invalid_sprites", reason: "sprites must be an object map" };
+  if (data.functions && typeof data.functions === "object" && !Array.isArray(data.functions)) {
+    for (const [k, v] of Object.entries(data.functions)) {
+      if (!Array.isArray(v)) {
+        return { ok: false, code: "invalid_program", reason: `function '${k}' must be a command array` };
+      }
+    }
   }
+  const exprCheck = validateArcadeBundleExprDepth(data);
+  if (!exprCheck.ok) return exprCheck;
+
   return { ok: true };
 }
 
@@ -3452,13 +6912,13 @@ export function validateCartridgeArtifact(systemId, bytes, opts = {}) {
       res = { ok: true };
       break;
     case "tic80":
-      res = validateTic80Pure(bytes);
+      res = parseTicCartridge(bytes, { maxRomBytes: info.maxRomBytes });
       break;
     case "pico8":
-      res = validatePico8Pure(bytes);
+      res = parseP8Cartridge(bytes, { maxRomBytes: info.maxRomBytes });
       break;
     case "liko12":
-      res = validateLiko12Pure(bytes);
+      res = parseLk12Disk(bytes);
       break;
     case "pyxel":
       res = validatePyxelPure(bytes);
@@ -3801,6 +7261,48 @@ export async function compileCartridgeSource(params) {
     if (!buildProof) {
       const prep = prepareCartridgeIsolatedBuild({ systemId, files, entry, options, service });
       if (!prep.ok) return prep;
+
+      // Clean-room pure-ESM in-runtime .wat compiler for WASM-4 & MicroW8 cartridges
+      if (
+        (systemId === "wasm4" || systemId === "microw8") &&
+        prep.entryFile.path.toLowerCase().endsWith(".wat")
+      ) {
+        let compiledBytes;
+        try {
+          compiledBytes = compileWatCartridge(prep.normalizedFiles, prep.entryFile, systemId);
+        } catch (err) {
+          return {
+            ok: false,
+            code: "compile_error",
+            reason: err instanceof Error ? err.message : String(err),
+          };
+        }
+        const validation = validateCartridgeArtifact(systemId, compiledBytes, options || {});
+        if (!validation.ok) {
+          return {
+            ok: false,
+            code: validation.code || "validation_failed",
+            reason: `Compiled ${systemId} .wat artifact failed adapter validation: ${validation.reason}`,
+          };
+        }
+        const stem = prep.entryFile.path.split("/").pop().replace(/\.[^.]+$/, "") || systemId;
+        return {
+          ok: true,
+          mode: COMPILER_MODES.IN_RUNTIME,
+          compilerMode: "in-runtime",
+          status: "compiled",
+          systemId,
+          profileId: info.profileId,
+          extension: info.defaultExtension,
+          artifactFilename: `${stem}${info.defaultExtension}`,
+          artifactBytes: compiledBytes,
+          artifactSha256: sha256Hex(compiledBytes),
+          sizeBytes: compiledBytes.byteLength,
+          validation,
+          buildPlan: prep.buildPlan,
+        };
+      }
+
       return {
         ok: false,
         code: "isolated_build_required",
@@ -3833,7 +7335,8 @@ export async function compileCartridgeSource(params) {
 
   let compiledBytes;
   try {
-    compiledBytes = IN_RUNTIME_SPECS[systemId].compile(normalizedFiles, entryFile, options || {});
+    const compileOpts = { ...(options || {}), _explicitEntry: Boolean(entry) };
+    compiledBytes = IN_RUNTIME_SPECS[systemId].compile(normalizedFiles, entryFile, compileOpts);
   } catch (err) {
     return {
       ok: false,

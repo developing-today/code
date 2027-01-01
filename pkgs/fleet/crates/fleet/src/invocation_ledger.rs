@@ -11,8 +11,11 @@ const FILE: &str = "invocations.jsonl";
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 const KEEP: usize = 4;
 
+const MAX_POSITIONAL_WORD_LEN: usize = 64;
+
 pub fn path() -> PathBuf {
     std::env::var_os("FLEET_INVOCATION_LEDGER")
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| Config::state_dir().join(FILE))
 }
@@ -91,11 +94,31 @@ fn ensure_regular_or_absent(path: &Path) -> std::io::Result<Option<std::fs::Meta
     }
 }
 
+fn ensure_real_directory(dir: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!(
+                        "refusing symlinked or non-directory ledger parent: {}",
+                        dir.display()
+                    ),
+                ));
+            }
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir_all(dir),
+        Err(error) => Err(error),
+    }
+}
+
 fn is_safe_command_word(arg: &str) -> bool {
     !arg.is_empty()
         && !arg.starts_with('-')
         && !arg.contains('=')
         && !arg.contains("://")
+        && arg.len() <= MAX_POSITIONAL_WORD_LEN
         && !arg.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
@@ -163,7 +186,7 @@ pub fn append(path: &Path, value: &serde_json::Value) -> std::io::Result<()> {
     }
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
+            ensure_real_directory(parent)?;
         }
     }
     let existing = ensure_regular_or_absent(path)?;
@@ -283,6 +306,50 @@ mod tests {
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "untouched");
 
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn record_stops_before_key_value_or_control_char_positional_args() {
+        let rec = record(
+            "fleet",
+            &["queue".into(), "TOKEN=do-not-log".into(), "list".into()],
+            0,
+            1,
+        );
+        assert_eq!(rec["command"], "queue");
+        assert!(rec["subcommand"].is_null());
+        assert!(!rec.to_string().contains("do-not-log"));
+
+        let ctrl = record("fleet", &["queue".into(), "bad\narg".into()], 0, 1);
+        assert_eq!(ctrl["command"], "queue");
+        assert!(ctrl["subcommand"].is_null());
+    }
+
+    #[test]
+    fn append_rejects_non_object_json_values() {
+        let dir = std::env::temp_dir().join(format!("fleet-ledger-array-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join(FILE);
+        let err = append(&path, &serde_json::json!(["not", "an", "object"])).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn append_rejects_symlinked_parent_directory() {
+        use std::os::unix::fs::symlink;
+
+        let dir = std::env::temp_dir().join(format!("fleet-ledger-psym-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let real_parent = dir.join("real");
+        std::fs::create_dir_all(&real_parent).unwrap();
+        let sym_parent = dir.join("sym");
+        symlink(&real_parent, &sym_parent).unwrap();
+
+        let err = append(&sym_parent.join(FILE), &record("fleet", &[], 0, 1)).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
         let _ = std::fs::remove_dir_all(dir);
     }
 

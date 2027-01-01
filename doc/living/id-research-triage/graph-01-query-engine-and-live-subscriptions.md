@@ -7,11 +7,12 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21460`, `#805`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (2026-12-27, `main` at `c5d3918d04`):** Two core query-engine packets triaged at `842e72beb099` now have landed implementations in `pkgs/id/crates/id-core/`:
+> **Status update (2026-12-30, `main` at `bb5a4ab491`):** Core query-engine, live-subscription (`GraphSub` v1), and native graph-navigation slices triaged at `842e72beb099` now have landed implementations in `pkgs/id/crates/id-core/`:
 >
-> - **`IDEA-0566` (Packet G1-A, `#21519`):** Keyset-resumable graph query cursors bound to query, frontier, authority generation, capability scope, and last-row assertion identities are implemented in `pkgs/id/crates/id-core/src/graph/query.rs` and `pkgs/id/crates/id-core/src/graph/cursor.rs` (tested by `pkgs/id/crates/id-core/tests/graph_query_keyset_cursor_resume.rs`).
-> - **`IDEA-0570` (Packet G1-B, `#21524`):** Bounded stratified Datalog evaluation over graph snapshots (`Program`, `Rule`, `Literal`, `DatalogLimits`, `DerivedTuple`, `Evaluation`, `evaluate`, building on `pkgs/id/crates/id-core/src/graph/reach.rs`) is implemented in `pkgs/id/crates/id-core/src/graph/datalog.rs` (tested by `pkgs/id/crates/id-core/tests/graph_datalog_stratified.rs`).
-> - **Still open:** `IDEA-0567` (`#21460` capability-cohort coalesced live fan-out) and Packets G1-C, G1-D, and G1-E.
+> - **`IDEA-0566` (Packet G1-A, `#21519`):** Keyset-resumable graph query cursors bound to query, frontier, authority generation, capability scope, and last-row assertion identities are implemented in `pkgs/id/crates/id-core/src/graph/query.rs` (1,852 lines) and `pkgs/id/crates/id-core/src/graph/cursor.rs` (491 lines; tested by `pkgs/id/crates/id-core/tests/graph_query_keyset_cursor_resume.rs`).
+> - **`IDEA-0570` (Packet G1-B, `#21524`):** Bounded stratified Datalog evaluation over graph snapshots (`Program`, `Rule`, `Literal`, `DatalogLimits`, `DerivedTuple`, `Evaluation`, `evaluate`, building on `pkgs/id/crates/id-core/src/graph/reach.rs`) is implemented in `pkgs/id/crates/id-core/src/graph/datalog.rs` (1,276 lines; tested by `pkgs/id/crates/id-core/tests/graph_datalog_stratified.rs`).
+> - **`IDEA-0567` (`#21460`, `GraphSub` v1 live subscriptions — partially landed):** Pure subscription state machine (`LiveSubHost`, `VisKey`, `Support`, `DeltaOp`, `CausalWatermark` in `pkgs/id/crates/id-core/src/graph/live_sub.rs`, 1,589 lines), wire frames and host/client session mirror (`MAX_FRAME_BYTES`, `SubRegister`, `CapVerifier`, `CursorTracker` in `pkgs/id/crates/id-core/src/graph/live_sub_wire.rs`, 1,329 lines), conjunctive query feeds (`QueryFeed`, `row_key`, `decode_row_key` in `pkgs/id/crates/id-core/src/graph/live_query.rs`, 2,360 lines), and live-query quota accounting (`LiveQuota`, `LiveUsage`, `LiveQuotaError`, `LiveCharge` in `pkgs/id/crates/id-core/src/graph/live_query_quota.rs`, 418 lines) have landed; carrier wiring and capability-cohort DBSP fan-out remain open.
+> - **Packets G1-C & G1-D (`IDEA-0233`, `IDEA-0238`, `#7612` / `#5831` — partially landed):** Store-agnostic typed graph navigation (`NavGraph`, `NodeKind`, `EdgeKind`, `neighbors`, `backlinks`, `threads_for_object`, `history_for_object`, `path`, `Request` in `pkgs/id/crates/id-core/src/graph/navigation.rs`, 2,023 lines) and its shared wire executor (`WireGraph`, `WireRequest`, `WireResponse`, `execute`, `execute_json` in `pkgs/id/crates/id-core/src/graph/navigation_wire.rs`, 1,172 lines) have landed; federated remote fan-out (`IDEA-0239`), disclosure-identical low-visibility projections (`IDEA-0227`), structured end-to-end result explanations (`IDEA-0230`), and Packet G1-E (`IDEA-0225`, `IDEA-0226` / `#805`) remain open.
 
 ## 1. Entry Accounting Table (10 Entries)
 
@@ -69,3 +70,14 @@
 - **Problem statement**: Node-to-node graph updates still transfer whole objects instead of delta/binary frames (`#805`), and board backlinks/jump-through only resolve locally.
 - **Acceptance criteria**:
   1. Implement delta/binary graph update framing and cross-server resolution for all three board edge kinds.
+
+## Fleet Schedule Registry & CI Cross-Reference
+
+Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (verified at `dad52fb9c065`: `Surface 9` OpenClaw gateway fleet trials L985–L1001 and `Surface 4` GitHub Actions schedules L732–L843, 98/98 exact match across 193 `.github/workflows/*.yml` files).
+
+Relevant scheduled workflows:
+
+- [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`)
+- [`id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`, cron `41 8 * * *`, `workflow_dispatch`)
+- [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, `pull_request`, `push` to `main`, cron `17 7 * * *`, `workflow_dispatch`)
+- [`code-book-docs.yml`](../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *`, `workflow_dispatch`)

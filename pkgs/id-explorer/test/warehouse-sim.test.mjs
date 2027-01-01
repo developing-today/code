@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   VM_FAMILIES,
+  SCALE_PRESETS,
   DEFAULT_SIM_CONFIG,
   generateNextCabinetDescriptor,
   toEngineOptions,
@@ -507,3 +508,83 @@ test("Oracle: cancellation and capture loss discard the gesture and its late rel
   send("pointerup", 4);
   assert.equal(snapshot().selectedId, target.id);
 });
+
+test("Oracle: G8 SCALE_PRESETS (1x/10x/100x) progressive batch execution, fast mega-scale transition, and clean cancellation on Pause/Reset", () => {
+  // Verify exact 1x / 10x / 100x preset ratios & targets
+  assert.deepEqual(Object.keys(SCALE_PRESETS), ["1x", "10x", "100x"]);
+  assert.equal(SCALE_PRESETS["1x"].label, "1x Now");
+  assert.equal(SCALE_PRESETS["10x"].targetCount, SCALE_PRESETS["1x"].targetCount * 10);
+  assert.equal(SCALE_PRESETS["100x"].targetCount, SCALE_PRESETS["1x"].targetCount * 100);
+
+  const ctrl = createSimController({ seed: "preset-test-1" });
+  assert.throws(() => ctrl.startPreset("bogus-scale"), /Unknown scale preset/);
+
+  // Seed some initial cabinets first to verify startPreset resets cleanly
+  ctrl.step(5);
+  assert.equal(ctrl.getSnapshot().tick, 5);
+
+  // Start 1x preset with a bounded test targetCount to verify chunked batch progression
+  const started = ctrl.startPreset("1x", { targetCount: 45, batchSize: 15 });
+  assert.equal(started.tick, 0, "startPreset must reset tick to 0");
+  assert.equal(started.placements.length, 0);
+  assert.equal(started.presetRun?.key, "1x");
+  assert.equal(started.presetRun?.running, true);
+  assert.equal(started.presetRun?.completed, false);
+
+  // Advance batch by batch (disabling time budget cap so batchSize is deterministic)
+  const b1 = ctrl.advancePresetBatch(15, 0);
+  assert.equal(b1.tick, 15);
+  assert.equal(b1.presetRun?.running, true);
+
+  const b2 = ctrl.advancePresetBatch(15, 0);
+  assert.equal(b2.tick, 30);
+  assert.equal(b2.presetRun?.running, true);
+
+  const b3 = ctrl.advancePresetBatch(15, 0);
+  assert.equal(b3.tick, 45);
+  assert.equal(b3.placements.length, 45);
+  assert.equal(b3.presetRun?.running, false);
+  assert.equal(b3.presetRun?.completed, true);
+
+  // Clean cancellation via Pause
+  ctrl.startPreset("10x", { targetCount: 500, batchSize: 20 });
+  ctrl.advancePresetBatch(20, 0);
+  assert.equal(ctrl.getSnapshot().presetRun?.running, true);
+  ctrl.pause();
+  assert.equal(ctrl.getSnapshot().presetRun?.running, false, "pause() must cleanly cancel running preset");
+  const afterPauseTick = ctrl.getSnapshot().tick;
+  ctrl.advancePresetBatch(20, 0);
+  assert.equal(ctrl.getSnapshot().tick, afterPauseTick, "cancelled preset must not advance further");
+
+  // Clean cancellation via Reset
+  ctrl.startPreset("100x", { targetCount: 600, batchSize: 20 });
+  ctrl.advancePresetBatch(20, 0);
+  ctrl.reset();
+  assert.equal(ctrl.getSnapshot().tick, 0);
+  assert.equal(ctrl.getSnapshot().presetRun, null, "reset() must clear presetRun");
+
+  // Verify fast-incremental mega-scale continuation (>400 cabinets) produces unique valid slots
+  ctrl.startPreset("10x", { targetCount: 450, batchSize: 150 });
+  while (ctrl.getSnapshot().presetRun?.running) {
+    ctrl.advancePresetBatch(150, 0);
+  }
+  const megaSnap = ctrl.getSnapshot();
+  assert.equal(megaSnap.tick, 450);
+  assert.equal(megaSnap.placements.length, 450);
+  assert.equal(megaSnap.presetRun?.completed, true);
+  const slotKeys = new Set(megaSnap.placements.map((p) => `${p.slot.x},${p.slot.y},${p.slot.slotIndex}`));
+  assert.equal(slotKeys.size, 450, "all 450 placements across exact+fast phases must have unique slots");
+});
+
+test("Oracle: G8 warehouse-sim/index.html exposes Scale Presets (1x Now, 10x, 100x) toolbar controls", () => {
+  const html = fs.readFileSync(path.join(ROOT, "warehouse-sim/index.html"), "utf8");
+  assert.match(html, /aria-label="Scale Presets"/);
+  assert.match(html, /id="btn-preset-1x"/);
+  assert.match(html, /id="btn-preset-10x"/);
+  assert.match(html, /id="btn-preset-100x"/);
+  assert.match(html, /id="preset-status"/);
+  assert.match(html, />[\s\n]*1x Now[\s\n]*</);
+  assert.match(html, />[\s\n]*10x[\s\n]*</);
+  assert.match(html, />[\s\n]*100x[\s\n]*</);
+});
+

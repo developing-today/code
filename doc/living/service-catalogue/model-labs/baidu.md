@@ -8,3 +8,11 @@
 - **Value today:** Mixed — inside China, Qianfan is very cheap flagship access and the free-token grant is generous. For a US-based user the value collapses: yuan-only billing, real-name verification, the 5.1 flagship missing from the international catalogue, and no published statement on whether API inputs train the models. The durable value is the Apache-2.0 ERNIE 4.5 weights and the free consumer chat for Chinese-language work.
 - **Watch / caveats:** ERNIE 5.x weights are closed and will likely stay that way; 128K context on 5.1 trails the 1M windows of Kimi/MiMo/Qwen flagships. Free quota excludes batch inference. Signup may require a Chinese phone number or business licence depending on route.
 - **Sources:** https://skeletonkey.run/apis/baidu-qianfan/ ; https://www.aichatdaily.com/tools/ernie-bot ; https://www.reviewramble.com/models/ernie-5-1 ; https://modelbrief.app/ernie-5-5-flash-preview/
+
+## Living Roc Host ABI Cross-Reference
+
+External model-lab provider integrations consumed by `id` world services and interactive shells under `pkgs/id/` run over host platforms implementing the living Roc host ABI contracts audited at `cb6612ec44e6`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../../../pkgs/id/examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view` on `x64musl` and `arm64musl`).

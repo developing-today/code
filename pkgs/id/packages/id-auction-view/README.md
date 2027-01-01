@@ -32,16 +32,20 @@ This package does not place, price, authorize, or settle any bids.
 
 ## Testing
 
-The package test harness lives in [`tests/package.roc`](tests/package.roc)
-(`package [Consumer] { auction: "../package.roc" }`) with 8 `expect` cases in
-[`tests/Consumer.roc`](tests/Consumer.roc) covering empty snapshots, ranking
-and tie-break ordering, paginated `offset`/`limit` slicing, out-of-range
-offsets, and all five `Failure` variants (`BadLimit`, `TooManyBids`, `BadBid`,
-`DuplicateId`, `DuplicateSequence`).
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-auction-view/tests/Consumer.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-auction-view/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-auction-view/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-auction-view/tests/package.roc
 ```
+
+- [`package.roc`](package.roc) exports `[BidTable]` with zero package dependencies (`0` inline `expect` assertions in [`BidTable.roc`](BidTable.roc)).
+- [`tests/package.roc`](tests/package.roc) (`package [Consumer] { auction: "../package.roc" }`) runs `8` `expect` cases in [`tests/Consumer.roc`](tests/Consumer.roc) covering empty snapshots, ranking and tie-break ordering, paginated `offset`/`limit` slicing, out-of-range offsets, and all five `Failure` variants (`BadLimit`, `TooManyBids`, `BadBid`, `DuplicateId`, `DuplicateSequence`).
+
+## Host ABI & Platform Contract
+
+[`package.roc`](package.roc) declares `package [BidTable] {}` with zero host dependencies and zero runtime capability requirements (`purity = "pure"`, `permissions = []`). Downstream apps embedding `id-auction-view` inherit no extra host surface or capability grants under [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), or the [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governance contract.
 
 ## Scheduled CI & Fleet Registry
 

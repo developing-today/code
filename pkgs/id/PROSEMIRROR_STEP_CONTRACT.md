@@ -417,15 +417,15 @@ export ID_PM_FOLD_CLI="$PWD/web/src/test-fixtures/fold-graph-editor.ts"
   bun run test src/collab-graph-live.test.ts src/collab-graph-editor.test.ts src/collab-graph.test.ts src/collab.test.ts src/editor.test.ts src/collab-step-budget.test.ts src/prosemirror-step-corpus.test.ts
   ID_GRAPH_EDITOR_WRITE="$out/seed.json" bun run test src/collab-graph-native.test.ts
 )
-cargo test --locked -p id-store --lib collab_graph
-cargo test --locked -p id-store --test collab_graph --test collab_witness
+nix develop . --command cargo test --locked -p id-store --lib collab_graph
+nix develop . --command cargo test --locked -p id-store --test collab_graph --test collab_witness
 ID_GRAPH_EDITOR_WRITE="$out/seed.json" ID_GRAPH_EDITOR_READ="$out/receipts.json" \
-  cargo test --locked -p id-web --lib collab::graph -- --include-ignored
+  nix develop . --command cargo test --locked -p id-web --lib collab::graph -- --include-ignored
 (cd web && ID_GRAPH_EDITOR_READ="$out/receipts.json" bun run test src/collab-graph-native.test.ts)
-cargo test --locked -p id-cli --lib test_cli_parse_cat
-cargo test --locked -p id --no-default-features --lib graph::document::tests
+nix develop . --command cargo test --locked -p id-cli --lib test_cli_parse_cat
+nix develop . --command cargo test --locked -p id --no-default-features --lib graph::document::tests
 ID_GRAPH_EDITOR_READ="$out/receipts.json" \
-  cargo test --locked -p id --no-default-features --test collab_graph_cat -- --include-ignored
+  nix develop . --command cargo test --locked -p id --no-default-features --test collab_graph_cat -- --include-ignored
 ```
 
 Each invocation of the editor exchange runs one direction. Require both
@@ -454,7 +454,7 @@ test -s apps/tic-tac-toe/program/tic-tac-toe.wasm
   npm install --no-save --no-package-lock --include=dev ws@8
   node node_modules/playwright-core/cli.js install chromium --only-shell
 )
-cargo build --locked -p id-web --example collab_graph_peer --example collab_graph_authority
+nix develop . --command cargo build --locked -p id-web --example collab_graph_peer --example collab_graph_authority
 bin="${CARGO_TARGET_DIR:-$PWD/target}/debug/examples"
 export ID_GRAPH_BROWSER_BRIDGE="$bin/collab_graph_peer"
 export ID_GRAPH_AUTHORITY="$bin/collab_graph_authority"
@@ -529,3 +529,18 @@ independent of the Worker.
 
 These are private checks only. They neither provision a live caller
 directory nor activate a production graph session service.
+
+## Host ABI & Platform Contract
+
+Alongside collaborative document step validation in `id-web` and `id-store`, Roc guest worlds and browser apps execute against three living host ABI contracts:
+
+- **Plaza ABI v1 (`roc-world`):** 16 `plaza_*` exports + linear `memory` (`plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and 8 `roc_*` guest callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), verified in [`ABI.md`](examples/roc-world/ABI.md), [`host.zig`](examples/roc-world/host/src/host.zig), and [`sandbox.rs`](crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI v1 (`roc-web-wasm`):** 14 `web_*` exports + linear `memory` (`web_abi_version() -> 1`) and the same 8 `roc_*` guest callbacks, verified in [`ABI.md`](examples/roc-web-wasm/ABI.md) and [`host.zig`](examples/roc-web-wasm/host/src/host.zig).
+- **Native stdio (`roc-stdio`):** 3-callback native `x64musl` and `arm64musl` platform (`roc_init`, `roc_update`, `roc_view`) in [`platform.roc`](examples/roc-stdio/platform.roc), omitting `layout`, `records`, `wants`, `snapshot`, and `restore`.
+- **Capability governance:** Runtime capability negotiation (`roc_wants`) is governed by [`WANTS_PROTOCOL.md`](crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](examples/roc-world/ABI.md#capability-protocol).
+
+## Scheduled Verification & Exchange Cross-References
+
+- **Workspace CI workflow:** [`.github/workflows/id-check.yml`](../../.github/workflows/id-check.yml) runs on a daily `41 8 * * *` (`08:41 UTC`) schedule and `workflow_dispatch` (`5–60 min` per-job timeouts covering `pkgs/id` workspace verification).
+- **Fleet schedule registry:** Indexed under Surface 4 in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md).
+- **Patch-series exchange contract:** Living specification updates follow the flat `r3` exchange layout in [`doc/living/patch-series-exchange.md`](../../doc/living/patch-series-exchange.md).

@@ -115,3 +115,19 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/awg-wire-drop/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/awg-wire-drop/stdio/build.sh
 nix develop ./pkgs/id --command node pkgs/id/apps/awg-wire-drop/test-web.mjs
 ```
+
+### Manifest (`app.toml`) Audit
+
+Line-by-line parity check against `pkgs/id/apps/awg-wire-drop/app.toml`, `core/App.roc` (1,122 lines, 50 inline `expect` checks at `L926-1115`), and platform build scripts (`base_sha` `08636e07f4e2734429942eaf64f550aeecf36b23`, 0 code-level drift):
+
+| Manifest field (`app.toml`)                 | Declared value                                                                                            | Verified source / artifact                                                                        |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `[app] id`                                  | `"awg-wire-drop"`                                                                                         | `core/App.roc:81` (`app_id = "awg-wire-drop"`) & `records` (`L153-154`)                           |
+| `[app] name` / `version`                    | `"Wire Gauge Ampacity & Voltage-Drop Calculator"` / `"0.1.0"`                                             | `core/App.roc:80` (`title`) & manifest metadata                                                   |
+| `[app] primary_genre` / `genres`            | `"calculator"` / `["calculator", "everyday-tool"]`                                                        | Wire gauge ampacity & voltage-drop calculator                                                     |
+| `[program] kind` / `source`                 | `"roc-world"` / `"program/"`                                                                              | `program/main.roc` (`App.program`, `core/App.roc:19`) & `program/build.sh` (`awg-wire-drop.wasm`) |
+| `[interfaces.web] mode` / `route`           | `"adapter"` / `"/awg-wire-drop"`                                                                          | `web/main.roc` (`App.program`), `web/build.sh`, & `test-web.mjs`                                  |
+| `[platforms] supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `program/main.roc`, `web/main.roc`, `stdio/main.roc` (`App.stdio_program`)                        |
+| `[platforms] default_surface` / `line_mode` | `"semantic"` / `true`                                                                                     | `core/App.roc:108-109` (`layout`) & `stdio/build.sh` (`awg-wire-drop-stdio`)                      |
+| `[platforms] wasm_bundle`                   | `"web/awg-wire-drop-web.wasm"`                                                                            | `web/build.sh` emits `awg-wire-drop-web.wasm`                                                     |
+| `[platforms] purity` / `permissions`        | `"pure"` / `[]`                                                                                           | `core/App.roc:99-100` (`wants = \|_model\| "{}"`)                                                 |

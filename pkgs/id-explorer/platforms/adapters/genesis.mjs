@@ -21,6 +21,7 @@ import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
 } from "../system-registry.mjs";
 
@@ -38,10 +39,10 @@ export const GENESIS_PAGE_BYTES = 65_536;
 export const GENESIS_CYCLES_PER_FRAME = 127_856;
 export const GENESIS_DEFAULT_MAX_FUEL = 200_000;
 export const GENESIS_MAX_FUEL_PER_FRAME = 2_000_000;
-export const GENESIS_CORE_WASM_URL = new URL(
-  "../fixtures/genesis/core/genesis_core.wasm",
-  import.meta.url,
-);
+export const GENESIS_CORE_WASM_URL =
+  typeof import.meta.url === "string"
+    ? new URL("../fixtures/genesis/core/genesis_core.wasm", import.meta.url)
+    : null;
 
 const BUDGET_MS = 1000 / 60;
 
@@ -57,7 +58,7 @@ export const GENESIS_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Sega Genesis / Mega Drive homebrew ROM (.md, .bin, .gen)",
     scope:
-      "Clean-room Zig WASM Motorola 68000 + VDP homebrew subset (320x224 9-bit CRAM, 64 KiB 68K RAM, 64 KiB VRAM, Plane A/B 4bpp tiles, Level 6 VBlank IRQ, Joypad 1 TH-muxed input, zero proprietary Sega TMSS/BIOS bytes, audio omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM Motorola 68000 + VDP + SN76489 PSG + YM2612 OPN2 FM/DAC homebrew subset (320x224 9-bit CRAM, 64 KiB 68K RAM, 64 KiB VRAM, Plane A/B 4bpp tiles, Level 6 VBlank IRQ, Joypad 1 TH-muxed input, zero proprietary Sega TMSS/BIOS bytes). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/genesis.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/genesis.mjs",
@@ -76,16 +77,11 @@ export const GENESIS_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "rgba8888",
     input: ["gamepad-8"],
     stepMode: "instruction",
-    audio: "none",
+    audio: "pcm",
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/pixel-clover/sandopolis",
-    revision: "79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf",
-    noticesPath: "pkgs/id-explorer/platforms/notices/genesis.json",
-  },
+  license: defaultRegistry.get("genesis").license,
   cabinetRoute: "/try/system/genesis/",
 });
 
@@ -723,13 +719,18 @@ export function validateGenesisRom(
 
 // ---------- WASM Core Instantiation ----------
 
-function instantiateGenesisCore(coreBytes, maxMemoryBytes) {
-  const check = validateGenesisCoreWasm(coreBytes, { maxMemoryBytes });
-  if (!check.ok) return check;
+function instantiateGenesisCore(coreSource, maxMemoryBytes) {
+  const isPrecomp = coreSource instanceof WebAssembly.Module;
+  let coreDigest = null;
+  if (!isPrecomp) {
+    const check = validateGenesisCoreWasm(coreSource, { maxMemoryBytes });
+    if (!check.ok) return check;
+    coreDigest = check.digest;
+  }
 
   let mod;
   try {
-    mod = new WebAssembly.Module(coreBytes);
+    mod = isPrecomp ? coreSource : new WebAssembly.Module(coreSource);
   } catch (err) {
     return {
       ok: false,
@@ -907,35 +908,36 @@ function instantiateGenesisCore(coreBytes, maxMemoryBytes) {
     };
   }
 
-  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest: check.digest };
+  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest };
 }
 
 // ---------- Adapter Factory ----------
 
-const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes"]);
+const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes", "coreWasmModule"]);
 
 export function createGenesisAdapter(arg = GENESIS_SYSTEM_DESCRIPTOR) {
   if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
     throw new Error(
-      "Invalid createGenesisAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes }",
+      "Invalid createGenesisAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes, coreWasmModule }",
     );
   }
   let rawDescriptor = GENESIS_SYSTEM_DESCRIPTOR;
   let hasProvidedCoreBytes = false;
   let providedCoreBytes = undefined;
 
-  if ("coreWasmBytes" in arg || "systemDescriptor" in arg) {
+  if ("coreWasmModule" in arg || "coreWasmBytes" in arg || "systemDescriptor" in arg) {
     for (const key of Object.keys(arg)) {
       if (!ALLOWED_ADAPTER_OPTION_KEYS.has(key)) {
         throw new Error(
-          `Unknown createGenesisAdapter option '${key}' (allowed: systemDescriptor, coreWasmBytes)`,
+          `Unknown createGenesisAdapter option '${key}' (allowed: systemDescriptor, coreWasmBytes, coreWasmModule)`,
         );
       }
     }
     if (arg.systemDescriptor !== undefined) rawDescriptor = arg.systemDescriptor;
-    if (arg.coreWasmBytes !== undefined) {
+    const rawCore = arg.coreWasmModule !== undefined ? arg.coreWasmModule : arg.coreWasmBytes;
+    if (rawCore !== undefined) {
       hasProvidedCoreBytes = true;
-      providedCoreBytes = arg.coreWasmBytes;
+      providedCoreBytes = rawCore;
     }
   } else if ("systemId" in arg) {
     rawDescriptor = arg;
@@ -956,20 +958,27 @@ export function createGenesisAdapter(arg = GENESIS_SYSTEM_DESCRIPTOR) {
 
   let defaultCoreBytes = null;
   if (hasProvidedCoreBytes) {
-    const rawCore = toBytes(providedCoreBytes);
-    if (!rawCore) {
-      throw new Error(
-        "Invalid Genesis core WASM (invalid_input): coreWasmBytes must be Uint8Array or ArrayBuffer",
-      );
+    if (providedCoreBytes instanceof WebAssembly.Module) {
+      if (WebAssembly.Module.imports(providedCoreBytes).length !== 0) {
+        throw new Error("Invalid Genesis core WASM (imports_forbidden): module must have 0 imports");
+      }
+      defaultCoreBytes = providedCoreBytes;
+    } else {
+      const rawCore = toBytes(providedCoreBytes);
+      if (!rawCore) {
+        throw new Error(
+          "Invalid Genesis core WASM (invalid_input): coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module",
+        );
+      }
+      const cloned = new Uint8Array(rawCore);
+      const check = validateGenesisCoreWasm(cloned, {
+        maxMemoryBytes: descriptor.limits.maxMemoryBytes,
+      });
+      if (!check.ok) {
+        throw new Error(`Invalid Genesis core WASM (${check.code}): ${check.reason}`);
+      }
+      defaultCoreBytes = cloned;
     }
-    const cloned = new Uint8Array(rawCore);
-    const check = validateGenesisCoreWasm(cloned, {
-      maxMemoryBytes: descriptor.limits.maxMemoryBytes,
-    });
-    if (!check.ok) {
-      throw new Error(`Invalid Genesis core WASM (${check.code}): ${check.reason}`);
-    }
-    defaultCoreBytes = cloned;
   }
 
   const rgbaOut = new Uint8Array(GENESIS_FB_BYTES);
@@ -1087,16 +1096,22 @@ export function createGenesisAdapter(arg = GENESIS_SYSTEM_DESCRIPTOR) {
         if (typeof meta !== "object" || Array.isArray(meta)) {
           return { ok: false, code: "invalid_meta", reason: "load meta must be an object" };
         }
-        if (meta.coreWasmBytes !== undefined) {
-          const metaCoreRaw = toBytes(meta.coreWasmBytes);
-          if (!metaCoreRaw) {
-            return {
-              ok: false,
-              code: "invalid_input",
-              reason: "meta.coreWasmBytes must be Uint8Array or ArrayBuffer",
-            };
+        const rawMetaCore =
+          meta.coreWasmModule !== undefined ? meta.coreWasmModule : meta.coreWasmBytes;
+        if (rawMetaCore !== undefined) {
+          if (rawMetaCore instanceof WebAssembly.Module) {
+            coreSource = rawMetaCore;
+          } else {
+            const metaCoreRaw = toBytes(rawMetaCore);
+            if (!metaCoreRaw) {
+              return {
+                ok: false,
+                code: "invalid_input",
+                reason: "meta.coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module",
+              };
+            }
+            coreSource = new Uint8Array(metaCoreRaw);
           }
-          coreSource = new Uint8Array(metaCoreRaw);
         }
         if (typeof meta.cartId === "string" && meta.cartId.length > 0 && meta.cartId.length <= 128) {
           cartId = meta.cartId;
@@ -1107,11 +1122,12 @@ export function createGenesisAdapter(arg = GENESIS_SYSTEM_DESCRIPTOR) {
         return {
           ok: false,
           code: "missing_core_wasm",
-          reason: "Genesis coreWasmBytes must be supplied in adapter options or load(bytes, { coreWasmBytes })",
+          reason: "Genesis coreWasmBytes or coreWasmModule must be supplied in adapter options or load()",
         };
       }
 
-      const coreClone = new Uint8Array(coreSource);
+      const coreClone =
+        coreSource instanceof WebAssembly.Module ? coreSource : new Uint8Array(coreSource);
       const booted = loadCoreWithRom(romClone, coreClone);
       if (!booted.ok) return booted;
 
@@ -1330,6 +1346,31 @@ export function createGenesisAdapter(arg = GENESIS_SYSTEM_DESCRIPTOR) {
         rgba: new Uint8Array(rgbaOut),
         dirty,
       };
+    },
+
+    getAudioPcm() {
+      if (
+        !loaded ||
+        !core ||
+        typeof core.exports.genesis_get_audio_ptr !== "function" ||
+        typeof core.exports.genesis_get_audio_len !== "function" ||
+        typeof core.exports.genesis_get_audio_sample_rate !== "function"
+      ) {
+        return null;
+      }
+      const frames = core.exports.genesis_get_audio_len() >>> 0;
+      if (frames === 0) return null;
+      const ptr = core.exports.genesis_get_audio_ptr() >>> 0;
+      const sampleRate = core.exports.genesis_get_audio_sample_rate() >>> 0;
+      const sampleCount = frames * 2;
+      const bytes = sliceWasmBytes(core, ptr, sampleCount * 2);
+      if (!bytes) return null;
+      const samples = new Int16Array(sampleCount);
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let i = 0; i < sampleCount; i += 1) {
+        samples[i] = dv.getInt16(i * 2, true);
+      }
+      return { sampleRate, channels: 2, samples };
     },
 
     pause() {
@@ -1671,6 +1712,21 @@ export function createGenesisAdapter(arg = GENESIS_SYSTEM_DESCRIPTOR) {
       }
     },
 
+    writeMemory(offset, byte) {
+      if (!loaded || !core) return false;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset < 0 || offset >= GENESIS_RAM_BYTES) return false;
+      try {
+        const ptr = core.exports.genesis_get_ram_ptr() >>> 0;
+        const view = sliceWasmBytes(core, ptr + offset, 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
     getVramSnapshot() {
       if (!loaded || !core) {
         return {
@@ -1727,6 +1783,7 @@ export function createAdapter(options) {
   }
   for (const key of Object.keys(options)) {
     if (
+      key !== "coreWasmModule" &&
       key !== "coreWasmBytes" &&
       key !== "systemDescriptor" &&
       key !== "descriptor" &&
@@ -1737,7 +1794,9 @@ export function createAdapter(options) {
     }
   }
   const opts = { systemDescriptor: descriptor };
-  if (options.coreWasmBytes !== undefined) {
+  if (options.coreWasmModule !== undefined) {
+    opts.coreWasmModule = options.coreWasmModule;
+  } else if (options.coreWasmBytes !== undefined) {
     opts.coreWasmBytes = options.coreWasmBytes;
   }
   return createGenesisAdapter(opts);

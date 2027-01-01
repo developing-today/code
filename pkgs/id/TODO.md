@@ -48,7 +48,7 @@
 ---
 
 - Send files server-to-server: see #1794.
-- Petnames: dropped — already implemented in `src/petname.rs`; the local-vs-shared scope remainder is in #1793. See the disposition on #1294.
+- Petnames: dropped — already implemented in `crates/id-core/src/petname.rs` (with CLI wiring in `crates/id-cli/src/cli/petname.rs` and `crates/id-cli/src/commands/petname.rs`); the local-vs-shared scope remainder is in #1793. See the disposition on #1294.
 
 ---
 
@@ -226,3 +226,11 @@
 - Encryption at rest for world stores and the outbox, and in transit between servers over iroh.
 - Authorization as signed, attenuable, revocable grants (keyhive-style). This builds on the removal and home-server artifacts. Strong-remove concurrency rules come from p2panda-auth.
 - Audit the crypto choices before any release. No hand-rolled ciphersuites.
+
+## Living Roc Host ABI Cross-Reference
+
+Planned world-store, sandbox, and runtime work tracked under `pkgs/id/` remains anchored to the living Roc host ABI contracts audited at `a767c472d8b2`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view`).

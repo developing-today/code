@@ -36,4 +36,28 @@ The `D1` save holds both pending commands and a bounded history of paired inputs
 - **Host capability subscription (`wants`, `game/Game.roc:500-506`, [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)):** `game/Game.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) and emits `{"v":1,"subscribe":["time.tick:600"],"requests":[]}` while racing at the first level (tightening to `time.tick:480` and `time.tick:360` as the leader advances, and 60ms faster per level down to a 240ms floor), and `{}` while moored (`m.a.helm == 64`) or after the race ends (`over(m)`) (78 inline `expect` checks at `game/Game.roc:637-845`).
 - **Host ABI bindings:** `program/main.roc` (`Game.program`) binds `../../../examples/roc-world/platform.roc` (16 `plaza_*` Wasm32 symbols + linear `memory`, Plaza guest ABI v1 in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)); `web/main.roc` (`Game.program`) binds `../../../examples/roc-web-wasm/platform.roc` (import-free Wasm32 module with 14 `web_*` symbols in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)); `stdio/main.roc` (`Inspect.stdio(Game.program)`) wraps `Game.program` via `id-midway-kit` for [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)); `wants` conforms to [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and the [capability protocol](../../examples/roc-world/ABI.md#capability-protocol) (`time.tick` subscription matching `purity = "impure"` and `permissions = ["time.tick"]`); `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`.
 
-Test and build each target from `pkgs/id` using `roc test apps/dockyard-dash/game/main.roc`, `bash apps/dockyard-dash/program/build.sh`, `bash apps/dockyard-dash/web/build.sh`, and `bash apps/dockyard-dash/stdio/build.sh`.
+From the repository root inside the pinned `pkgs/id` Nix development shell:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/dockyard-dash/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/dockyard-dash/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/dockyard-dash/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/dockyard-dash/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/dockyard-dash/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/dockyard-dash/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/dockyard-dash/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app dockyard-dash
+```
+
+## Scheduled CI coverage
+
+Automated CI verification and scheduled checks for `pkgs/id/` apps are cataloged in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) and enforced by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml).
+
+## Manifest Drift Audit
+
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (849 lines), platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`), and Midway build wrappers (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) at base commit `dd8dee0c0386` confirms **zero manifest/source drift**:
+
+- **Identity & routing:** `id = "dockyard-dash"`, `name = "Dockyard Dash"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/dockyard-dash"`.
+- **Platforms & bundle:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/dockyard-dash-web.wasm"`.
+- **Purity, capabilities & source anchors:** `purity = "impure"` and `permissions = ["time.tick"]` match `wants` (`game/Game.roc:500-506`, emitting `{"v":1,"subscribe":["time.tick:${pace}"],"requests":[]}` while active and `"{}"` when moored or over), with `Game.program` (`39`), `layout` (`497-498`), `records` (`508-521`, emitting `"app_id":"dockyard-dash"`), `snapshot` (`548`), `restore` (`569`), and `78` inline `expect` checks (`637-845`).
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app dockyard-dash` alongside `roc test pkgs/id/apps/dockyard-dash/game/main.roc`.

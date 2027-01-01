@@ -61,10 +61,40 @@ below 16 bytes), and `HiddenView.reveal_all(commitments, payloads, hash)`
 verifies every seat in order (returning `Err(RevealMismatch)` on a
 count mismatch or any failing seat without partial reveals).
 
+Historical Battleship snapshots use `legacy_battleship_commit` and
+`legacy_battleship_verify` with their exact existing ASCII salt alphabet,
+8–64 byte rule, pipe delimiter and SHA-256 hexadecimal digest. These
+explicit compatibility functions do not replace the length-prefixed
+format, never try another framing on a failed opening, and are not a
+recommendation for new protocols.
+
+## Testing
+
+Run the external consumer test suite from the repository root with the pinned Roc compiler:
+
+```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-hidden-view/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-hidden-view/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-hidden-view/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-hidden-view/tests/package.roc
+```
+
+- [package.roc](package.roc) exports `[HiddenView]` (`0` inline `expect` assertions in [HiddenView.roc](HiddenView.roc)).
+- [tests/package.roc](tests/package.roc) imports this package via the `hidden` alias and runs [tests/Consumer.roc](tests/Consumer.roc) (`27` `expect` assertions).
+
+## Host ABI & Platform Contract
+
+- **Pure Roc library boundary:** [`package.roc`](package.roc) declares `package [HiddenView] {}` with zero external package dependencies, zero host imports, and zero runtime capabilities.
+- **Distinct from host-bound app contracts:** Unlike Wasm guests targeting [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (Plaza ABI v1) or [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (Web Wasm ABI v1), or native stdio apps targeting [`pkgs/id/examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md), this package exports no host entry points (`layout`, `records`, `snapshot`, `restore`) and declares no capability `wants` (see [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+
 ## Scheduled CI coverage
 
 Nightly CI checks [`HiddenView.roc`](HiddenView.roc) (`commit_checked_all :` witness,
 #26103) in [`scripts-test.yml`](../../../../.github/workflows/scripts-test.yml)
 (scheduled daily at `17 7 * * *` UTC plus `workflow_dispatch`, tracked in
 [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)).
-Local package tests run via `roc test` against [`tests/package.roc`](tests/package.roc) (exposing `Consumer`).
+Package-wide `pkgs/id` validation runs in:
+
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — `id`, daily at `08:41 UTC` (`41 8 * * *`), plus `workflow_dispatch` (`5`–`60` minute per-job timeouts).
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — `id roc game`, daily at `07:17 UTC` (`17 7 * * *`), plus `workflow_dispatch` (`5`–`180` minute per-job timeouts).
+- [Patch-Series Exchange Protocol](../../../../doc/living/patch-series-exchange.md) — governs producer/consumer patch bundles for `pkgs/id/` changes.

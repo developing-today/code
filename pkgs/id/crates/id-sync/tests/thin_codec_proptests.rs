@@ -253,3 +253,140 @@ proptest! {
         let _ = decode_thin_frame(&garbage);
     }
 }
+
+fn arb_label() -> impl Strategy<Value = String> {
+    "[a-zA-Z0-9_-]{1,16}"
+}
+
+fn arb_room_id() -> impl Strategy<Value = String> {
+    "[a-z0-9_-]{1,24}"
+}
+
+fn arb_sync_state() -> impl Strategy<Value = SyncState> {
+    prop::sample::select(vec![
+        SyncState::Live,
+        SyncState::Stale,
+        SyncState::OfflineAuthored,
+    ])
+}
+
+fn arb_thin_message() -> impl Strategy<Value = ThinMessage> {
+    prop_oneof![
+        (
+            arb_room_id(),
+            prop::option::of(prop::collection::vec(
+                any::<u8>(),
+                0..=THIN_MAX_RESUME_TOKEN_BYTES
+            )),
+        )
+            .prop_map(|(room_id, resume_token)| ThinMessage::SubscribeRoom {
+                room_id,
+                resume_token,
+            }),
+        arb_room_id().prop_map(|room_id| ThinMessage::UnsubscribeRoom { room_id }),
+        (
+            arb_room_id(),
+            any::<u64>(),
+            any::<u64>(),
+            prop::collection::vec(arb_label(), 0..=8),
+            prop::collection::vec(any::<u8>(), 0..=32),
+        )
+            .prop_map(|(room_id, epoch, head_seq, presence, resume_token)| {
+                ThinMessage::SnapshotJoin {
+                    room_id,
+                    epoch,
+                    head_seq,
+                    presence,
+                    resume_token,
+                }
+            }),
+        (
+            arb_room_id(),
+            any::<u64>(),
+            any::<u64>(),
+            prop::collection::vec(arb_label(), 0..=6),
+            prop::collection::vec(arb_label(), 0..=6),
+            0_u8..=2,
+        )
+            .prop_map(|(room_id, epoch, seq, joined, left, sync_state)| {
+                ThinMessage::PresenceDelta {
+                    room_id,
+                    epoch,
+                    seq,
+                    joined,
+                    left,
+                    sync_state,
+                }
+            }),
+        (arb_room_id(), any::<u64>(), any::<u64>(), 0_u8..=2).prop_map(
+            |(room_id, epoch, head_seq, sync_state)| ThinMessage::JournalHead {
+                room_id,
+                epoch,
+                head_seq,
+                sync_state,
+            }
+        ),
+        (arb_room_id(), any::<u64>(), arb_label(), arb_label()).prop_map(
+            |(room_id, correlation_seq, form_id, action_id)| ThinMessage::ConfirmAct {
+                room_id,
+                correlation_seq,
+                form_id,
+                action_id,
+            }
+        ),
+        (
+            arb_room_id(),
+            any::<u32>(),
+            1_u16..=8,
+            0_u16..=240,
+            1_u16..=16,
+            1_u16..=12,
+        )
+            .prop_flat_map(
+                |(room_id, frame_id, strip_count, y_offset, width, height)| {
+                    let byte_len = usize::from(width) * usize::from(height) * 2;
+                    (
+                        Just(room_id),
+                        Just(frame_id),
+                        0_u16..strip_count,
+                        Just(strip_count),
+                        Just(y_offset),
+                        Just(width),
+                        Just(height),
+                        prop::collection::vec(any::<u8>(), byte_len..=byte_len),
+                    )
+                }
+            )
+            .prop_map(
+                |(
+                    room_id,
+                    frame_id,
+                    strip_index,
+                    strip_count,
+                    y_offset,
+                    width,
+                    height,
+                    rgb565_bytes,
+                )| {
+                    ThinMessage::DisplayStrip {
+                        room_id,
+                        frame_id,
+                        strip_index,
+                        strip_count,
+                        y_offset,
+                        width,
+                        height,
+                        rgb565_bytes,
+                    }
+                },
+            ),
+    ]
+}
+
+fn arb_thin_qos() -> impl Strategy<Value = QosTier> {
+    prop::sample::select(vec![
+        QosTier::ControlCritical,
+        QosTier::StateReliable,
+        QosTier::PresenceBestEffort,
+    ])
+}

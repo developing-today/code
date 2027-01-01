@@ -27,14 +27,20 @@ While a game is running the inspector commands (`encode`, `hex`, `base32`, `base
 
 `core/App.roc` wraps `program` with `Panel.keep_status`, renders `layout` via `Panel.with_help(panel(model), "Try an example")`, emits `records = |model| Panel.records(panel(model))`, and exports `stdio_program` for line-oriented hosts. `snapshot` returns `model.command` when no game is active or `<snapshot_core> |msg <0|1> <message>` (carrying `|game ...` fields) otherwise; `restore` tries `restore_game` first and falls back to `legacy_restore` requiring `snapshot(restored) == text`.
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root inside the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc        # 51 inline expect checks in core/App.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-node test-web.mjs
+nix develop ./pkgs/id --command roc check pkgs/id/apps/base-encoding-inspect/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/base-encoding-inspect/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/base-encoding-inspect/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/base-encoding-inspect/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/base-encoding-inspect/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/base-encoding-inspect/core/main.roc  # 51 inline expect checks in core/App.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/base-encoding-inspect/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/base-encoding-inspect/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/base-encoding-inspect/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/base-encoding-inspect/test-web.mjs
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app base-encoding-inspect
 ```
 
 ## Host ABI & Platform Contracts
@@ -43,10 +49,34 @@ node test-web.mjs
 
 - **`roc-world`** (`program/main.roc` -> `App.program` at `core/App.roc:21` via `Panel.keep_status`): Binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) implementing the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for host execution and semantic/text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
 - **`roc-web-wasm`** (`web/main.roc` -> `App.program` at `core/App.roc:21`): Binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) implementing the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/base-encoding-inspect`.
-- **`roc-stdio`** (`stdio/main.roc` -> `App.stdio_program` at `core/App.roc:28`): Binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)) for line-mode stdio execution.
+- **`roc-stdio`** (`stdio/main.roc` -> `App.stdio_program` at `core/App.roc:28`): Binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) targeting [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)) for line-mode stdio execution.
 
 ### Capabilities & Wants Contract
 
 - **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
-- **Runtime `wants` (`core/App.roc:78-79`)**: `wants = |_model| "{}"` emits an empty capability request object on every state per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Runtime `wants` (`core/App.roc:78-79`)**: `wants = |_model| "{}"` emits an empty capability request object on every state per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
 - **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md): flat `r3` Drive patch-series publication and verification protocol.
+
+## Manifest (`app.toml`) Audit
+
+Line-by-line audit of `app.toml` against `core/App.roc`, `program/main.roc`, `web/main.roc`, `stdio/main.roc`, and `web/build.sh` at `54eb23d203afb11c34ea711ae79a85d5a04699fc` (`2027-01-01T06:10:07Z`): **zero drift**.
+
+| Manifest Field                              | Declared Value                                                                                                        | Source Verification                                                                                             | Status |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------ |
+| `[app].id` / `name` / `version`             | `"base-encoding-inspect"` / `"Base Encoding Inspector"` / `"0.1.0"`                                                   | `core/App.roc:71` defines `app_id = "base-encoding-inspect"`                                                    | Match  |
+| `[app].primary_genre` / `genres`            | `"productivity"` / `["productivity", "dev-tool"]`                                                                     | Matches encoding/decoding inspector and challenge mode in `core/App.roc`                                        | Match  |
+| `[program].kind` / `source`                 | `"roc-world"` / `"program/"`                                                                                          | `program/main.roc:10` binds `App.program` (`core/App.roc:11`, `L21` via `Panel.keep_status`)                    | Match  |
+| `[interfaces.web].mode` / `route`           | `"adapter"` / `"/base-encoding-inspect"`                                                                              | `web/main.roc:10` binds `App.program`; route matches `app.id`                                                   | Match  |
+| `[platforms].supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10` (`App.stdio_program` at `core/App.roc:23`, `L28`) | Match  |
+| `[platforms].default_surface` / `line_mode` | `"semantic"` / `true`                                                                                                 | Semantic panel layout and line commands in `core/App.roc` (1,474 lines, 51 `expect` tests)                      | Match  |
+| `[platforms].wasm_bundle`                   | `"web/base-encoding-inspect-web.wasm"`                                                                                | `web/build.sh:16` builds `--output=base-encoding-inspect-web.wasm` in `web/`                                    | Match  |
+| `[platforms].purity` / `permissions`        | `"pure"` / `[]`                                                                                                       | `core/App.roc:78-79` `wants` returns `"{}"` (no host capabilities requested)                                    | Match  |

@@ -9,7 +9,13 @@ import {
 const STATE_COOKIE = "__Host-pm_oauth_state";
 const NEXT_COOKIE = "__Host-pm_oauth_next";
 const MAX_PENDING_MS = 10 * 60 * 1000;
-const ALLOWED_RETURN_PATHS = new Set(["/settings/mcpx-clients", "/agent-credentials"]);
+const ALLOWED_RETURN_PATHS = new Set([
+  "/settings/mcpx-clients",
+  "/settings/hosts",
+  "/settings/pools",
+  "/settings/enroll",
+  "/agent-credentials",
+]);
 
 /** Strictly allowlist same-origin HTML page paths that may be resumed after login. */
 export function safeReturnPath(raw: string | null | undefined): string | null {

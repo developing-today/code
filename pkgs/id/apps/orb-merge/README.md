@@ -96,6 +96,8 @@ From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/orb-merge/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/orb-merge/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/orb-merge/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/orb-merge/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/orb-merge/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/orb-merge/stdio/main.roc
@@ -121,7 +123,29 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app orb-merge
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capability protocol (`game/Game.roc:1175`)**: `wants = |_m| "{}"` declares
+- **Capability protocol (`game/Game.roc:1174-1175`)**: `wants = |_m| "{}"` declares
   zero subscriptions or host capability requests under
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
-  matching `purity = "pure"` and `permissions = []` in `app.toml`.
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
+  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (lines 22–23).
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
+
+## Manifest (`app.toml`) Audit
+
+Audited line-by-line on `2027-01-01T13:15:26Z` / `2027-01-01T07:15:26-06:00` (base `3f95dfa787f61912937943e3be3254c0829a618b`, model `Gemini` generic runtime name, seed `Gemini|2027-01-01T13:15:26Z`):
+
+| Manifest section             | Declared value (`app.toml`)                                                                                                                               | Verified source alignment                                                                                                                                                                                            |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app]`                      | `id = "orb-merge"`, `name = "Orb Merge"`, `version = "0.1.0"`, `primary_genre = "casual"`, `genres = ["casual", "physics", "merge", "replay-overlay"]`    | Matches `records` `"app_id": "orb-merge"` (`game/Game.roc:1474-1475+`) and directory `pkgs/id/apps/orb-merge/`.                                                                                                      |
+| `[program]`                  | `kind = "roc-world"`, `source = "program/"`                                                                                                               | `program/main.roc:10` binds `Game.program` (`game/Game.roc:48-58`); `program/build.sh` delegates to `../../scripts/build-midway.sh`.                                                                                 |
+| `[interfaces.web]`           | `mode = "adapter"`, `route = "/orb-merge"`                                                                                                                | `web/main.roc:10` binds `Game.program` with `wasm_bundle = "web/orb-merge-web.wasm"`; `web/build.sh` delegates to `../../scripts/build-midway.sh`.                                                                   |
+| `[platforms]` (targets)      | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; `default_surface = "text"`; `line_mode = true` | `stdio/main.roc:10` binds `Game.stdio_program` (`game/Game.roc:60-65`); `stdio/build.sh` delegates to `../../scripts/build-midway.sh`. `game/Game.roc` has 2,364 lines and 57 inline `expect` checks (`L1681-2354`). |
+| `[platforms]` (capabilities) | `purity = "pure"`, `permissions = []`                                                                                                                     | `wants =                                                                                                                                                                                                             | _m  | "{}"` (`game/Game.roc:1174-1175`) matches zero runtime capability requests. |

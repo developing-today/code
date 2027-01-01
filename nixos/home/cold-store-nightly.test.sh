@@ -13,6 +13,8 @@ checks=(
   'builtins.readFile ./cold-store-nightly.sh'
   'default = "${coldStoreNightlyPkg}/bin/cold-store-nightly";'
   'COLD_STORE_LAUNCHER=${coldStoreNightlyLauncher}/bin/cold-store-nightly-launcher'
+  'reuseUnchangedTurso = lib.mkOption {'
+  'lib.optional cfg.coldStoreNightly.reuseUnchangedTurso "TURSO_BACKUP_REUSE_UNCHANGED=1"'
 )
 for expected in "${checks[@]}"; do
   if ! grep -Fq -- "${expected}" "${module}"; then

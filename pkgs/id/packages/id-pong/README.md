@@ -29,9 +29,20 @@ side's paddle without reading a host clock.
 
 ## Testing
 
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
+
 ```sh
-cd pkgs/id/packages/id-pong
-roc test tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-pong/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-pong/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-pong/tests/package.roc
 ```
 
-The [consumer suite](tests/package.roc) exposes 2 test modules (`Consumer` and `TextConsumer`).
+- [package.roc](package.roc) exports `[Pong, PongText]` with zero package dependencies and `18` inline `expect` assertions (`9` in [Pong.roc](Pong.roc) and `9` in [PongText.roc](PongText.roc)).
+- [tests/package.roc](tests/package.roc) imports this package via the `pong` alias (`package [Consumer, TextConsumer] { pong: "../package.roc" }`) and runs `8` consumer `expect` assertions (`4` in [tests/Consumer.roc](tests/Consumer.roc) and `4` in [tests/TextConsumer.roc](tests/TextConsumer.roc)) — `26` total across package and consumer tests.
+
+## Schedule & CI Governance
+
+- Fleet schedule registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`, daily `08:41 UTC` + `workflow_dispatch`)
+- Roc game CI workflow: [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`, daily `07:17 UTC` + `workflow_dispatch`)
+- Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)

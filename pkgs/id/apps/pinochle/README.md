@@ -59,10 +59,16 @@ Cards are written rank then suit, in either case: `AS`, `10H` or `TH`, `QS`, `9C
 From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pinochle/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pinochle/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pinochle/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pinochle/stdio/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pinochle/web/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/pinochle/core/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/pinochle/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/pinochle/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/pinochle/stdio/build.sh
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app pinochle
 ```
 
 ## Manifest & Platforms
@@ -92,3 +98,12 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/pinochle/stdio/build.sh
   zero subscriptions or host capability requests under
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
   matching `purity = "pure"` and `permissions = []` in `app.toml`.
+
+## Manifest Drift & Census Verification
+
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) and platform entrypoints confirms zero manifest/source drift:
+
+- **Identity & routing:** `id = "pinochle"`, `name = "Pinochle"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/pinochle"`.
+- **Platforms & purity:** `supported` lists all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/pinochle-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Source anchors:** `App.program` (`core/App.roc:79-89`), `App.stdio_program` (`91-96`), `wants = |_model| "{}"` (`161-162`), `layout` (`677-678`), `records` (`708-709`), `snapshot` (`745-746`), `restore` (`765-766`), and `24` inline `expect` checks.
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app pinochle` alongside the `roc check` and `roc test` commands above.

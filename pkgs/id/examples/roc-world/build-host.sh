@@ -5,6 +5,16 @@ if (($#)); then
   exit 2
 fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
+# Nix stages one immutable host in all six platform directories before
+# building the examples. Recompiling here can encode a different source
+# root in the relocatable object and overwrite the staged siblings.
+if [[ ${ID_ROC_STAGED_HOST+x} ]]; then
+  if [[ ! -f $ID_ROC_STAGED_HOST || ! -s $ID_ROC_STAGED_HOST || ! -f targets/wasm32/host.wasm ]] || ! cmp -s -- "$ID_ROC_STAGED_HOST" targets/wasm32/host.wasm; then
+    echo 'build-host.sh: staged world host mismatch' >&2
+    exit 1
+  fi
+  exit 0
+fi
 ZIG="${ZIG:-zig}"
 if [[ $ZIG == */* ]]; then
   [[ -x $ZIG ]] || {
@@ -30,4 +40,10 @@ fi
   echo 'build-host.sh: build completed without producing targets/wasm32/host.wasm' >&2
   exit 1
 }
+for sibling in html gopher gemini telnet ssh; do
+  if [[ -f "../roc-${sibling}/platform.roc" ]]; then
+    mkdir -p "../roc-${sibling}/targets/wasm32"
+    cp targets/wasm32/host.wasm "../roc-${sibling}/targets/wasm32/host.wasm"
+  fi
+done
 echo "Built targets/wasm32/host.wasm"

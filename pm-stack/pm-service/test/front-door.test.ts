@@ -363,17 +363,21 @@ describe("surface C agent front door (H4 slice)", () => {
     }
   });
 
-  test("lifetime boundaries are inclusive at 15 minutes and 30 days, never one second over", async () => {
+  test("lifetime boundaries are inclusive at 15 minutes and 365 days, never one second over (oracle: P2-4 AGENT_CREDENTIAL_MAX_TTL_SEC)", async () => {
     const exactToken = await mintAgentToken({ exp: AGENT_NOW + 900 });
+    const ninetyDay = agentFixture();
+    ninetyDay.set({ ...ninetyDay.metadata(), issuedAt: AGENT_NOW - (90 * 86400 - 900), expiresAt: AGENT_NOW + 900 });
+    expect((await resolveAgentFrontDoor(exactToken, "binding-1", ninetyDay.deps)).ok).toBe(true);
+
     const exact = agentFixture();
-    exact.set({ ...exact.metadata(), issuedAt: AGENT_NOW - (30 * 86400 - 900), expiresAt: AGENT_NOW + 900 });
+    exact.set({ ...exact.metadata(), issuedAt: AGENT_NOW - (365 * 86400 - 900), expiresAt: AGENT_NOW + 900 });
     expect((await resolveAgentFrontDoor(exactToken, "binding-1", exact.deps)).ok).toBe(true);
 
     const tooLongToken = await mintAgentToken({ exp: AGENT_NOW + 901 });
     expect((await resolveAgentFrontDoor(tooLongToken, "binding-1", agentFixture().deps)).ok).toBe(false);
 
     const tooLongMetadata = agentFixture();
-    tooLongMetadata.set({ ...tooLongMetadata.metadata(), issuedAt: AGENT_NOW - 30 * 86400, expiresAt: AGENT_NOW + 1 });
+    tooLongMetadata.set({ ...tooLongMetadata.metadata(), issuedAt: AGENT_NOW - 365 * 86400, expiresAt: AGENT_NOW + 1 });
     expect(
       (await resolveAgentFrontDoor(await mintAgentToken({ exp: AGENT_NOW + 1 }), "binding-1", tooLongMetadata.deps)).ok,
     ).toBe(false);
@@ -406,7 +410,7 @@ describe("surface C agent front door (H4 slice)", () => {
       { accountId: "other" },
       { expiresAt: AGENT_NOW },
       { issuedAt: AGENT_NOW + 1 },
-      { issuedAt: AGENT_NOW - 30 * 86400, expiresAt: AGENT_NOW + 1 },
+      { issuedAt: AGENT_NOW - 365 * 86400, expiresAt: AGENT_NOW + 1 },
       { expiresAt: NaN },
     ];
     for (const mutation of mutations) {
@@ -437,5 +441,22 @@ describe("surface C agent front door (H4 slice)", () => {
         })
       ).ok,
     ).toBe(false);
+  });
+
+  test("oracle: Surface C attaches canonical single-tenant scopes (never tenant:*) and rejects tenant:* claims", async () => {
+    const validToken = await mintAgentToken();
+    const res = await resolveAgentFrontDoor(validToken, "binding-1", agentFixture().deps);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.principal.scopes).toBeDefined();
+    expect([...res.principal.scopes!].sort()).toEqual(["pm:read", "pm:write", "tenant:binding-1"]);
+    expect(res.principal.scopes!.has("tenant:*")).toBe(false);
+
+    // Wildcard tenant:* claim or request tenant must fail closed.
+    const wildcardClaimToken = await mintAgentToken({ binding_id: "tenant:*", scope: "tenant:*" });
+    const f = agentFixture();
+    f.set({ ...f.metadata(), bindingId: "tenant:*", tenantId: "tenant:*" });
+    expect((await resolveAgentFrontDoor(wildcardClaimToken, "tenant:*", f.deps)).ok).toBe(false);
+    expect(f.audits).toEqual([]);
   });
 });

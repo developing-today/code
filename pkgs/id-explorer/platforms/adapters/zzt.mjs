@@ -37,7 +37,10 @@ export const ZZT_MAX_FLAGS = 64;
 export const ZZT_DEFAULT_FUEL_PER_TURN = 10_000;
 export const ZZT_CORE_MAX_MEMORY_BYTES = 8 * 1024 * 1024; // 8 MiB (128 WASM pages)
 export const ZZT_MAX_CORE_WASM_BYTES = 4 * 1024 * 1024;
-export const ZZT_CORE_WASM_URL = new URL("../fixtures/zzt/core/zzt_core.wasm", import.meta.url);
+export const ZZT_CORE_WASM_URL =
+  typeof import.meta.url === "string"
+    ? new URL("../fixtures/zzt/core/zzt_core.wasm", import.meta.url)
+    : null;
 
 const WASM_PAGE_BYTES = 65536;
 const BUDGET_MS = 1000 / 18;
@@ -55,7 +58,7 @@ export const ZZT_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "Classic ZZT world file (.zzt)",
     scope:
-      "Clean-room classic ZZT board parser and bounded ZZT-OOP interpreter (60x25 boards, dual 640x400 CGA16 framebuffer and 80x25 text screen, muted-metadata audio, no DOS binaries). Not an ID/Roc app platform.",
+      "Clean-room classic ZZT board parser and bounded ZZT-OOP interpreter (60x25 boards, dual 640x400 CGA16 framebuffer and 80x25 text screen, event-driven WebAudio tone synthesis, no DOS binaries). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/zzt.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/zzt.mjs",
@@ -74,14 +77,16 @@ export const ZZT_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "80x25-cga16-dual",
     input: ["keyboard"],
     stepMode: "turn",
-    audio: "muted-metadata",
+    audio: "tone",
     save: true,
     resetSameRom: true,
   },
   license: {
     spdx: "MIT",
-    upstreamUrl: "https://github.com/asiekierka/reconstruction-of-zzt",
+    upstreamUrl: "https://github.com/asiekierka/reconstruction-of-zzt/tree/ef32f440c07e5abe52b924e1ea6b0417f8f1ac6c",
     revision: "ef32f440c07e5abe52b924e1ea6b0417f8f1ac6c",
+    vendorUrl: "https://github.com/developing-today-vendored/reconstruction-of-zzt/tree/ef32f440c07e5abe52b924e1ea6b0417f8f1ac6c",
+    licenseUrl: "https://github.com/asiekierka/reconstruction-of-zzt/blob/ef32f440c07e5abe52b924e1ea6b0417f8f1ac6c/LICENSE.TXT",
     noticesPath: "pkgs/id-explorer/platforms/notices/zzt.json",
   },
   cabinetRoute: "/try/system/zzt/",
@@ -720,13 +725,18 @@ function sliceWasmBytes(core, ptr, len) {
   return new NativeUint8Array(buf, ptr, len);
 }
 
-function instantiateZztCore(coreBytes, maxMemoryBytes) {
-  const check = validateZztCoreWasm(coreBytes, { maxMemoryBytes });
-  if (!check.ok) return check;
+function instantiateZztCore(coreSource, maxMemoryBytes) {
+  const isPrecomp = coreSource instanceof WebAssembly.Module;
+  let coreDigest = null;
+  if (!isPrecomp) {
+    const check = validateZztCoreWasm(coreSource, { maxMemoryBytes });
+    if (!check.ok) return check;
+    coreDigest = check.digest;
+  }
 
   let mod;
   try {
-    mod = new WebAssembly.Module(coreBytes);
+    mod = isPrecomp ? coreSource : new WebAssembly.Module(coreSource);
   } catch (err) {
     return {
       ok: false,
@@ -869,15 +879,15 @@ function instantiateZztCore(coreBytes, maxMemoryBytes) {
     return { ok: false, code: "abi_bounds_error", reason: "invalid text screen buffer bounds" };
   }
 
-  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest: check.digest };
+  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest };
 }
 
-const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes"]);
+const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes", "coreWasmModule"]);
 
 export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
   if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
     throw new Error(
-      "Invalid createZztAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes }"
+      "Invalid createZztAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes, coreWasmModule }"
     );
   }
   let rawDescriptor = ZZT_SYSTEM_DESCRIPTOR;
@@ -893,15 +903,15 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
       }
     }
     if (arg.systemDescriptor !== undefined) rawDescriptor = arg.systemDescriptor;
-    if (arg.coreWasmBytes !== undefined) {
+    const rawCore = arg.coreWasmModule !== undefined ? arg.coreWasmModule : arg.coreWasmBytes;
+    if (rawCore !== undefined) {
       hasProvidedCoreBytes = true;
-      defaultCoreWasmBytes = arg.coreWasmBytes;
+      defaultCoreWasmBytes = rawCore;
     }
   }
 
   const descriptor = assertDescriptorForSystem(rawDescriptor, "zzt", "ZZT");
   const maxFuel = descriptor.limits.maxFuelPerFrame;
-  const rgbaOut = new NativeUint8Array(ZZT_FB_BYTES);
 
   let core = null;
   let pinnedCoreBytes = null;
@@ -913,11 +923,18 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
   let lastErrorCode = null;
 
   if (hasProvidedCoreBytes && defaultCoreWasmBytes !== null) {
-    const b = toBytes(defaultCoreWasmBytes);
-    if (!b) throw new Error("coreWasmBytes must be a Uint8Array or ArrayBuffer");
-    const check = validateZztCoreWasm(b, { maxMemoryBytes: ZZT_CORE_MAX_MEMORY_BYTES });
-    if (!check.ok) throw new Error(`Invalid ZZT coreWasmBytes: ${check.reason}`);
-    pinnedCoreBytes = new NativeUint8Array(b);
+    if (defaultCoreWasmBytes instanceof WebAssembly.Module) {
+      if (WebAssembly.Module.imports(defaultCoreWasmBytes).length !== 0) {
+        throw new Error("Invalid ZZT coreWasmModule: module must have 0 imports");
+      }
+      pinnedCoreBytes = defaultCoreWasmBytes;
+    } else {
+      const b = toBytes(defaultCoreWasmBytes);
+      if (!b) throw new Error("coreWasmBytes must be a Uint8Array, ArrayBuffer, or WebAssembly.Module");
+      const check = validateZztCoreWasm(b, { maxMemoryBytes: ZZT_CORE_MAX_MEMORY_BYTES });
+      if (!check.ok) throw new Error(`Invalid ZZT coreWasmBytes: ${check.reason}`);
+      pinnedCoreBytes = new NativeUint8Array(b);
+    }
   }
 
   function readCoreString(ptr, len) {
@@ -948,12 +965,14 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
     return out;
   }
 
-  function syncFramebufferFromCore() {
-    if (!core) return;
+  // Both callers require a fresh snapshot, never a view into guest memory.
+  // Copy directly from the rendered core once instead of staging another MiB.
+  function copyFramebuffer() {
     core.exports.zzt_render_fb();
     const fbPtr = core.exports.zzt_get_fb_ptr() >>> 0;
     const view = sliceWasmBytes(core, fbPtr, ZZT_FB_BYTES);
-    if (view) rgbaOut.set(view);
+    if (!view) throw new RangeError("ZZT framebuffer outside WASM memory");
+    return new NativeUint8Array(view);
   }
 
   function loadIntoExistingCore(targetCore, clonedRom, romDigest) {
@@ -1009,15 +1028,16 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
       return {
         ok: false,
         code: "missing_core_wasm",
-        reason: "ZZT WASM core bytes (coreWasmBytes) must be supplied to createZztAdapter or load()",
+        reason: "ZZT WASM core bytes (coreWasmBytes or coreWasmModule) must be supplied to createZztAdapter or load()",
       };
     }
-    const coreBytes = toBytes(coreSource);
-    if (!coreBytes) {
+    const isPrecomp = coreSource instanceof WebAssembly.Module;
+    const coreInput = isPrecomp ? coreSource : toBytes(coreSource);
+    if (!coreInput) {
       lastErrorCode = "invalid_input";
-      return { ok: false, code: "invalid_input", reason: "coreWasmBytes must be Uint8Array or ArrayBuffer" };
+      return { ok: false, code: "invalid_input", reason: "coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module" };
     }
-    const nextCore = instantiateZztCore(coreBytes, ZZT_CORE_MAX_MEMORY_BYTES);
+    const nextCore = instantiateZztCore(coreInput, ZZT_CORE_MAX_MEMORY_BYTES);
     if (!nextCore.ok) {
       lastErrorCode = nextCore.code;
       return nextCore;
@@ -1031,7 +1051,7 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
     }
 
     core = nextCore;
-    pinnedCoreBytes = new NativeUint8Array(coreBytes);
+    pinnedCoreBytes = isPrecomp ? coreInput : new NativeUint8Array(coreInput);
     pinnedRomBytes = clonedRom;
     loadedSha256 = romDigest;
     loaded = true;
@@ -1107,7 +1127,9 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
     },
     load(rawBytes, rawMeta) {
       const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
-      const res = initFromBytes(rawBytes, meta.coreWasmBytes);
+      const coreOverride =
+        meta.coreWasmModule !== undefined ? meta.coreWasmModule : meta.coreWasmBytes;
+      const res = initFromBytes(rawBytes, coreOverride);
       if (!res.ok) return res;
       loadedCartId =
         typeof meta.cartId === "string" && meta.cartId.trim()
@@ -1158,11 +1180,10 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
       if (!loaded || !core) {
         return { width: ZZT_WIDTH, height: ZZT_HEIGHT, rgba: new NativeUint8Array(ZZT_FB_BYTES), dirty: false };
       }
-      syncFramebufferFromCore();
       return {
         width: ZZT_WIDTH,
         height: ZZT_HEIGHT,
-        rgba: rgbaOut.slice(),
+        rgba: copyFramebuffer(),
         dirty: core.exports.zzt_get_frame_dirty() !== 0,
       };
     },
@@ -1215,7 +1236,6 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
       pinnedRomBytes = null;
       loadedSha256 = null;
       loadedCartId = null;
-      rgbaOut.fill(0);
       loaded = false;
       paused = false;
       lastErrorCode = null;
@@ -1502,6 +1522,75 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
       }
       return out;
     },
+    writeMemory(offset, byte) {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return false;
+      }
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      const ex = core.exports;
+      const boardCount = ex.zzt_get_board_count() >>> 0;
+      const boardBytes = ZZT_TILES_PER_BOARD * 2;
+      const totalSize = boardCount * boardBytes;
+      if (offset < 0 || offset >= totalSize) return false;
+      try {
+        const stateLen = ex.zzt_save_state() >>> 0;
+        if (stateLen === 0) return false;
+        const statePtr = ex.zzt_get_state_ptr() >>> 0;
+        if (statePtr + stateLen > core.memory.buffer.byteLength) return false;
+        const buf = new NativeUint8Array(core.memory.buffer, statePtr, stateLen);
+        let pos = 64 + 7;
+        if (pos >= stateLen) return false;
+        pos += 1 + buf[pos]; // world_name
+        if (pos >= stateLen) return false;
+        pos += 1 + buf[pos]; // status_message
+        if (pos >= stateLen) return false;
+        const flagCount = buf[pos++];
+        for (let i = 0; i < flagCount; i++) {
+          if (pos >= stateLen) return false;
+          pos += 1 + buf[pos];
+        }
+        if (pos >= stateLen) return false;
+        const dialogCount = buf[pos++];
+        for (let i = 0; i < dialogCount; i++) {
+          if (pos >= stateLen) return false;
+          pos += 1 + buf[pos];
+        }
+        if (pos + 2 > stateLen) return false;
+        const audioCount = buf[pos] | (buf[pos + 1] << 8);
+        pos += 2;
+        for (let i = 0; i < audioCount; i++) {
+          pos += 4;
+          if (pos >= stateLen) return false;
+          pos += 1 + buf[pos];
+        }
+        const targetBoard = Math.floor(offset / boardBytes);
+        const within = offset % boardBytes;
+        for (let b = 0; b <= targetBoard; b++) {
+          if (pos >= stateLen) return false;
+          pos += 1 + buf[pos]; // board name
+          if (pos >= stateLen) return false;
+          pos += 1 + buf[pos]; // board message
+          pos += 4 + 5 + 2; // exits + 5 bytes + time_limit
+          if (pos + 2 > stateLen) return false;
+          const statCount = buf[pos] | (buf[pos + 1] << 8);
+          pos += 2;
+          if (pos + boardBytes > stateLen) return false;
+          if (b === targetBoard) {
+            buf[pos + within] = byte & 0xff;
+            return (ex.zzt_load_state(stateLen) >>> 0) === 0;
+          }
+          pos += boardBytes;
+          for (let s = 0; s < statCount; s++) {
+            pos += 33;
+            if (pos >= stateLen) return false;
+            pos += 1 + buf[pos];
+          }
+        }
+        return false;
+      } catch {
+        return false;
+      }
+    },
     getVramSnapshot() {
       if (!loaded || !core) {
         return {
@@ -1510,11 +1599,10 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
           pixels: new NativeUint8Array(0),
         };
       }
-      syncFramebufferFromCore();
       return {
         width: ZZT_WIDTH,
         height: ZZT_HEIGHT,
-        pixels: new NativeUint8Array(rgbaOut),
+        pixels: copyFramebuffer(),
       };
     },
   });
@@ -1527,12 +1615,21 @@ export function createAdapter(options, extraOpts) {
     "ZZT",
     ZZT_SYSTEM_DESCRIPTOR
   );
+  const coreWasmModule =
+    extraOpts && typeof extraOpts === "object" && extraOpts.coreWasmModule !== undefined
+      ? extraOpts.coreWasmModule
+      : options && typeof options === "object" && options.coreWasmModule !== undefined
+        ? options.coreWasmModule
+        : undefined;
   const coreWasmBytes =
     extraOpts && typeof extraOpts === "object" && extraOpts.coreWasmBytes !== undefined
       ? extraOpts.coreWasmBytes
       : options && typeof options === "object" && options.coreWasmBytes !== undefined
         ? options.coreWasmBytes
         : undefined;
+  if (coreWasmModule !== undefined) {
+    return createZztAdapter({ systemDescriptor: descriptor, coreWasmModule });
+  }
   if (coreWasmBytes !== undefined) {
     return createZztAdapter({ systemDescriptor: descriptor, coreWasmBytes });
   }

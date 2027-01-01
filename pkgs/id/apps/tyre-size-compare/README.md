@@ -10,7 +10,7 @@ Type `challenge` (aliases `play`, `game`, `start`, `retry`, `restart`) for an ei
 
 ## Platforms and capabilities
 
-Declared in `app.toml`:
+Declared in [`app.toml`](app.toml):
 
 - Identity & program: `id = "tyre-size-compare"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`
 - Route: `/tyre-size-compare` (`[interfaces.web]`, `mode = "adapter"`)
@@ -26,22 +26,33 @@ Use `example` to try it, `help` for usage, and `reset` to start over. `core/App.
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory (`pkgs/id/apps/tyre-size-compare/`):
 
 ```sh
-roc test core/main.roc        # 40 expect checks in core/App.roc
+roc test core/main.roc        # 42 expect checks in core/App.roc
 bash program/build.sh         # builds program/tyre-size-compare.wasm
 bash web/build.sh             # builds web/tyre-size-compare-web.wasm
 bash stdio/build.sh           # builds stdio/tyre-size-compare-stdio
+# From the repository root:
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app tyre-size-compare
 ```
 
 ## Host ABI & Platform Contracts
 
 `tyre-size-compare` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside multi-protocol adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/tyre-size-compare"`, `wasm_bundle = "web/tyre-size-compare-web.wasm"`):
 
-- **`roc-world`** (`program/main.roc` -> `App.program` via `Panel.keep_status`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for native/host execution and semantic/text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
-- **`roc-web-wasm`** (`web/main.roc` -> `App.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/tyre-size-compare`.
-- **`roc-stdio`** (`stdio/main.roc` -> `App.stdio_program`): Exposes the line-mode stdio entrypoint directly from `App.stdio_program`.
+- **`roc-world`** ([`program/main.roc`](program/main.roc) -> `App.program` at `core/App.roc:20` via `Panel.keep_status`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for native/host execution and semantic/text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
+- **`roc-web-wasm`** ([`web/main.roc`](web/main.roc) -> `App.program` at `core/App.roc:20`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/tyre-size-compare`.
+- **`roc-stdio`** ([`stdio/main.roc`](stdio/main.roc) -> `App.stdio_program` at `core/App.roc:27`): Exposes the line-mode stdio entrypoint directly from `App.stdio_program`.
 
 ### Capabilities & Wants Contract
 
-- **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
-- **Runtime `wants` (`core/App.roc:34-35`)**: `wants = |_model| "{}"` emits an empty capability request object on every state.
-- **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.
+- **Manifest declaration ([`app.toml`](app.toml))**: `purity = "pure"`, `permissions = []`.
+- **Runtime `wants` ([`core/App.roc`](core/App.roc), lines `34-35`)**: `wants = |_model| "{}"` emits an empty capability request object on every state under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Audit status**: Pure manifest declaration and empty `wants` contract match across [`app.toml`](app.toml) and Roc bindings with zero runtime ABI drift observed.
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` apps are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` exchange contract for manifest drift series.

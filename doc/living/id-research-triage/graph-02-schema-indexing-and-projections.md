@@ -7,12 +7,13 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#2240`, `#6439`, `#2031`, `#3788`, `#6377`, `#6381`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (2026-12-27, `main` at `09672f844e`):** Packet G2-A and related schema-migration plumbing triaged at `842e72beb099` now have landed implementations in `pkgs/id/crates/id-core/src/graph/`:
+> **Status update (2026-12-30, `main` at `69bac7ace4e6`):** Packet G2-A's core schema-lineage (`IDEA-0243` — `landed`) and typed-write (`IDEA-0569` — still `open-issue` in `pkgs/id/book/research/idea-inventory.toml`) modules plus related schema-migration plumbing (`IDEA-0637` — `landed`) have landed, and core slices of Packets G2-C and G2-D (`IDEA-0242`, `IDEA-0231`, `IDEA-0232`) are now `partially-landed` in `pkgs/id/book/research/idea-inventory.toml`:
 >
-> - **`IDEA-0569` (Packet G2-A, `#21521` & `#23175`):** `pkgs/id/crates/id-core/src/graph/external_write.rs` (`SchemaRegistry`, `SchemaDef`, `FieldSpec`, `FieldType`, `Submission`, `ValidateError`) implements the capability-scoped typed write pipeline core.
-> - **`IDEA-0243` (Packet G2-A, `#23175`):** `pkgs/id/crates/id-core/src/graph/schema_lineage.rs` (`schema_preimage`, `schema_id`, `Succession`, `Derivative`, `LineageError`) implements version lineage, signed cross-schema derivatives, and admission fan-out.
-> - **Related expand-contract migration & lens plumbing (`IDEA-0637`, `#22023`, `#22947`):** `pkgs/id/crates/id-core/src/graph/lens_migration.rs` (`LensMigration`, `RoutedWrite`, `forward`, `backward`) and `pkgs/id/crates/id-core/src/graph/schema_migration.rs` (`MigrationPlan`, `TickBudget`, `Phase`, `Watermark`).
-> - **Still open:** Packet G2-B (`IDEA-0636` standalone Cambria lens runtime), Packet G2-C (`#2240` / `#6439`), Packet G2-D (`#2031` / `#3788`), Packet G2-E (`IDEA-0236` / `IDEA-0241`), and Packet G2-F (`#6377` / `#6381`).
+> - **`IDEA-0569` (Packet G2-A, `#21521` & `#23175`):** `pkgs/id/crates/id-core/src/graph/external_write.rs` (495 lines; `SchemaRegistry`, `SchemaDef`, `FieldSpec`, `FieldType`, `Submission`, `ValidateError`) implements the capability-scoped typed write pipeline core.
+> - **`IDEA-0243` (Packet G2-A, `#23175`):** `pkgs/id/crates/id-core/src/graph/schema_lineage.rs` (924 lines; `schema_preimage`, `schema_id`, `Succession`, `Derivative`, `LineageError`) implements version lineage, signed cross-schema derivatives, and admission fan-out.
+> - **Related expand-contract migration & lens plumbing (`IDEA-0637` — `landed`, `#22023`, `#22947`):** `pkgs/id/crates/id-core/src/graph/lens_migration.rs` (415 lines; `LensMigration`, `RoutedWrite`, `forward`, `backward`) and `pkgs/id/crates/id-core/src/graph/schema_migration.rs` (831 lines; `MigrationPlan`, `TickBudget`, `Phase`, `Watermark`).
+> - **Packets G2-C & G2-D (`IDEA-0242`, `IDEA-0231`, `IDEA-0232` — `partially-landed`):** Session headers and segment checkpoints (`IDEA-0242`, `#22304` / `#2240`) landed in `pkgs/id/crates/id-store/src/session_checkpoint.rs` (421 lines; `CheckpointPolicy`, `MacScope`, `SessionHeader`, `SegmentCheckpoint`, `SessionCheckpoint`); the explicit embedder compatibility boundary (`IDEA-0231`, `#22291` / PR `#27534`) landed in `pkgs/id/tests/embedder_boundary.rs` (198 lines) and `pkgs/id/book/library/embedder-boundary.md` (63 lines); and reusable first-app slices (`IDEA-0232`, `#22292` / `#2031`) are `partially-landed`.
+> - **Still open:** Packet G2-B (`IDEA-0636` standalone Cambria lens runtime), Packet G2-C remainder (`IDEA-0234` / `#6439`), Packet G2-D remainder (`#3788`), Packet G2-E (`IDEA-0236` / `IDEA-0241`), and Packet G2-F (`IDEA-0244` / `#6377` / `#6381`).
 
 ## 1. Entry Accounting Table (10 Entries)
 
@@ -78,3 +79,7 @@
 - **Problem statement**: `#6377`/`#6381` need an explicit decision on compile-time `web/dist` embedding vs runtime loading before wiring Atlas-derived file-tag views.
 - **Acceptance criteria**:
   1. Record the embedding ADR and wire `#6381` file-tag views accordingly.
+
+## 3. Fleet Schedule Registry Cross-Reference
+
+Cloudflare Worker cron triggers and scheduled CI workflows for `developing-today/code` are inventoried in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 7 — Cloudflare Worker cron triggers, L937–L969, `17` entries; Surface 4 — GitHub Actions schedules, L732–L844). At snapshot `a3293598e282ba9dd13809d6f7d022fb8618bfd9` (`2027-01-01T16:10:59Z`), Surface 4 matched `98/98` scheduled workflows across `193` workflow files in `.github/workflows/` with zero missing entries. No graph, schema-lens, or Worker cron files were modified by this doc-only cross-reference.

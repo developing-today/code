@@ -31,6 +31,8 @@ zig build-exe "${HERE}/core/n64_core.zig" \
   --export=n64_get_rdram_len \
   --export=n64_get_ram_ptr \
   --export=n64_get_ram_len \
+  --export=n64_get_dmem_ptr \
+  --export=n64_get_imem_ptr \
   --export=n64_get_rom_ptr \
   --export=n64_get_rom_cap \
   --export=n64_get_state_ptr \
@@ -55,6 +57,9 @@ zig build-exe "${HERE}/core/n64_core.zig" \
   --export=n64_get_fuel_used \
   --export=n64_get_budget_misses \
   --export=n64_get_frame_dirty \
+  --export=n64_get_audio_ptr \
+  --export=n64_get_audio_len \
+  --export=n64_get_audio_sample_rate \
   -femit-bin="${HERE}/core/n64_core.wasm"
 
 node "${HERE}/build_fixtures.mjs"

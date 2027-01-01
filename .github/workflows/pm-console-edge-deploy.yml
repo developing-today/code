@@ -46,9 +46,12 @@ on:
     branches: [main]
     paths:
       - "pm-stack/console/**"
+      - "pkgs/id-explorer/src/mail/panel.mjs"
+      - "pkgs/id-explorer/src/bounded-body.mjs"
       - "!pm-stack/console/android/**"
       - "pm-stack/aggregator/src/assets/icons/**"
       - ".github/workflows/pm-console-edge-deploy.yml"
+      - "!**/*.md"
   workflow_dispatch:
     inputs:
       rollback_version:
@@ -76,6 +79,8 @@ jobs:
     # the hosted Worker or request the OIDC route flip.
     if: github.ref == 'refs/heads/main'
     name: deploy pm-console-edge
+    outputs:
+      mail: ${{ steps.standup.outputs.mail }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -172,18 +177,27 @@ jobs:
           # the push changed cannot be read, the stand-up is run: it
           # costs a few minutes and risks nothing.
           scratch=false
+          mail=true
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            mail=false
             if [ "$ASKED" = "true" ]; then scratch=true; fi
           elif ! printf '%s' "${BEFORE:-}" | grep -Eq '^[0-9a-f]{40}$' || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
             scratch=true
-          elif files="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${GITHUB_SHA}" --jq '.files[].filename')"; then
-            if printf '%s\n' "$files" | grep -Eq '^(pm-stack/console/edge/(release\.mjs|release-plan\.mjs|wrangler\.jsonc|package\.json|package-lock\.json|init/.*)|\.github/workflows/pm-console-edge-deploy\.yml)$'; then
+          elif files="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${GITHUB_SHA}" --jq '.files[] | (.filename, .previous_filename // empty)')"; then
+            # GitHub caps comparisons at 300 changed files. When incomplete,
+            # check both shells rather than guessing that the panel is unchanged.
+            if [[ $(wc -l <<< "$files") -lt 300 ]] &&
+               ! grep -Eq '^(pkgs/id-explorer/src/(mail/|bounded-body\.mjs$)|pm-stack/console/(public/index\.html$|edge/(src/(mail-notifications|edge|worker|edge-shared)\.ts|cloudflare\.config\.ts|wrangler\.jsonc)$|test/mail-notifications\.test\.ts$)|\.github/workflows/pm-console-edge-deploy\.yml$)' <<< "$files"; then
+              mail=false
+            fi
+            if grep -Eq '^(pm-stack/console/edge/(release\.mjs|release-plan\.mjs|wrangler\.jsonc|package\.json|package-lock\.json|init/.*)|\.github/workflows/pm-console-edge-deploy\.yml)$' <<< "$files"; then
               scratch=true
             fi
           else
             scratch=true
           fi
           echo "scratch=$scratch" >> "$GITHUB_OUTPUT"
+          echo "mail=$mail" >> "$GITHUB_OUTPUT"
       - name: Stand a scratch Worker up from nothing, deploy this commit to it, and remove it
         if: steps.standup.outputs.scratch == 'true'
         working-directory: pm-stack/console/edge
@@ -266,3 +280,14 @@ jobs:
             --data "{\"sha\":\"${GITHUB_SHA}\"}")"
           printf '%s' "$response" | python3 -c 'import json,os,sys; body=json.load(sys.stdin); assert body.get("ok") is True and body.get("sha") == os.environ["GITHUB_SHA"], "route flip did not confirm the deployed SHA"'
           echo "Flipped the complete M1 front-door route set to hosted after the ${GITHUB_SHA} health gate." >> "$GITHUB_STEP_SUMMARY"
+
+  # Verify the shared panel on both shells and dry-run the private Worker
+  # separately from publishing PM. No provider secrets pass to this job.
+  mail:
+    needs: deploy
+    if: github.event_name == 'push' && needs.deploy.outputs.mail == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/id-mail-intake.yml
+    with:
+      revision: ${{ github.sha }}

@@ -241,3 +241,46 @@ proptest! {
         prop_assert_eq!(alloc.children().len(), 1);
     }
 }
+
+fn limits_for(
+    scopes: &[Scope],
+    work_cap: u64,
+    bytes_cap: u64,
+) -> BTreeMap<(Scope, Dimension), u64> {
+    let mut m = BTreeMap::new();
+    for scope in scopes {
+        m.insert((scope.clone(), Dimension::Work), work_cap);
+        m.insert((scope.clone(), Dimension::Bytes), bytes_cap);
+    }
+    m
+}
+
+fn vec_wb(work: u64, bytes: u64) -> Vector {
+    let mut v = BTreeMap::new();
+    v.insert(Dimension::Work, work);
+    v.insert(Dimension::Bytes, bytes);
+    v
+}
+
+fn make_limits(
+    tenant: &str,
+    peers: u64,
+    work: u64,
+    bytes: u64,
+) -> BTreeMap<(Scope, Dimension), u64> {
+    let mut limits = BTreeMap::new();
+    for scope in [Scope::Node, Scope::Tenant(tenant.to_owned())] {
+        limits.insert((scope.clone(), Dimension::PeerSlots), peers);
+        limits.insert((scope.clone(), Dimension::Work), work);
+        limits.insert((scope, Dimension::Bytes), bytes);
+    }
+    limits
+}
+
+fn make_vec(peers: u64, work: u64, bytes: u64) -> Vector {
+    let mut v = Vector::new();
+    v.insert(Dimension::PeerSlots, peers);
+    v.insert(Dimension::Work, work);
+    v.insert(Dimension::Bytes, bytes);
+    v
+}

@@ -146,3 +146,16 @@ The generator accepts the stock palette exactly by default. `--quantize` explici
 ## Verification
 
 From the stock package, run `bash ensure-gallery.sh`, `roc test Sprites.roc`, `roc test tests/package.roc` and `node --test web/generate.test.mjs web/binding.test.mjs`. The checks cover timeline boundaries, transparency, clipping, slot checks, package import, screen output and source-to-catalog round trips.
+
+## Host ABI & Platform Contract
+
+- **Pure zero-dependency Roc package:** [`package.roc`](package.roc) (`package [Sprites, Gallery] {}`) and [`Sprites.roc`](Sprites.roc) (15 inline `expect` tests) expose no standalone Wasm or native host ABI and declare no runtime capabilities; hosts supply elapsed milliseconds, preferences, and external files.
+- **Downstream host ABIs:** Games importing `id-sprites` compile through one of the three living platform contracts: the 16-export [Plaza ABI v1](../../examples/roc-world/ABI.md) (`plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1`, `plaza_state_codec_version() -> 1`), the 14-export [`roc-web-wasm` ABI v1](../../examples/roc-web-wasm/ABI.md) (`web_abi_version() -> 1`), or the 3-callback native `x64musl` stdio platform ([`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)).
+- **Capability governance:** Runtime capability negotiation (`wants`) for host-bound apps is governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
+
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [Scripts Test Workflow](../../../../.github/workflows/scripts-test.yml) — scheduled daily at `17 7 * * *` (`07:17 UTC`) plus `workflow_dispatch`.
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (`07:17 UTC`) plus `workflow_dispatch`.
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification contract.

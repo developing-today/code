@@ -85,3 +85,9 @@ roc test packages/id-odds/tests/package.roc
 ```
 
 The [consumer suite](tests/package.roc) exposes `Consumer` and `WeightedConsumer`.
+
+## Schedule & CI Governance
+
+- Fleet schedule registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+- Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)

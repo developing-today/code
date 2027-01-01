@@ -588,6 +588,22 @@ cd pm-stack/pm-service && bun test test/reconcile-engine.test.ts
   `PM_MCPX_OWNER_ACCOUNT`, `PM_MCPX_OWNER_BINDING`, `PM_MCPX_OWNER_SUB`,
   `PM_AUTH_DB`, and `PM_OAUTH_ISSUER = "https://accounts.google.com"` are
   all configured.
+- **Agent-login management, all tenants** (`src/agent-credential-d1.ts`,
+  `src/agent-credentials.ts`, `src/surface-c-api.ts`): with
+  `PM_MCPX_MANAGEMENT = "enabled"` and `TENANCY_DB` bound, an
+  owner/orchestrator session manages agent logins for every tenant
+  from `GET /settings/mcpx-clients` (and `GET /agent-credentials`):
+  `GET /api/agent-credentials` lists metadata across tenants
+  (never digests), `POST` mints for any active tenant recorded
+  under that tenant's owner, `DELETE /api/agent-credentials/<jti>`
+  revokes, and `GET /api/agent-credentials/audit` shows lifecycle
+  attribution. Each login still scopes to exactly one tenant;
+  secrets are shown once and only digests stored. Management needs
+  no token signer, so it works before the surface C exchange is
+  composed; `POST /oauth/token` and `GET /api/agent/whoami` answer
+  an honest `503` until then. The PM Android app is a Trusted Web
+  Activity over this console, so it gains the same management with
+  no app release.
 - **Optional Cloudflare Access JWT fallback** (`src/cloudflare-access.ts`):
   verifies RS256-signed `cf-access-jwt-assertion` (or `CF_Authorization`
   cookie) against the team domain JWKS, checking issuer, audience,

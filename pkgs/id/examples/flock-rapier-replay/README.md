@@ -29,7 +29,7 @@ a live authority handoff. Those remain in #22773's later slices.
 From the repository root:
 
 ```sh
-cargo test --manifest-path pkgs/id/examples/flock-rapier-replay/Cargo.toml --locked
+nix develop ./pkgs/id --command cargo test --manifest-path pkgs/id/examples/flock-rapier-replay/Cargo.toml --locked
 ```
 
 ## Public API, constants, and dependency pins
@@ -57,6 +57,28 @@ and `src/lib.rs`:
   `ApplicationEvent { tick, kind, first, second }`, and
   `BodyState { id, x, y, rotation, velocity_x, velocity_y, angular_velocity, sleeping }`.
 
+## Host ABI & Platform Contract
+
+- Runs directly as a standalone native Rust library/test crate
+  (`id-flock-rapier-replay`, `Cargo.toml`, `src/lib.rs`) consuming the
+  checked-in `../flock-roc/migration.flock` trace; invokes no Roc compiler,
+  `plaza_*` / `web_*` Wasm exports, or `roc-stdio` callbacks.
+- Distinct from the guest host contracts in
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1: 16 `plaza_*`
+  exports + linear `memory`, `plaza_abi_version() -> 1`, plus paired profile
+  getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
+  `plaza_state_codec_version() -> 1` for `utf8-text-v1` in
+  [`../roc-world/platform.roc`](../roc-world/platform.roc), or 15 in
+  [`../roc-world/platform-pure.roc`](../roc-world/platform-pure.roc)),
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1: 14
+  `web_*` exports + linear `memory`, `web_abi_version() -> 1` in
+  [`../roc-web-wasm/platform.roc`](../roc-web-wasm/platform.roc)), and
+  [`../roc-stdio/README.md`](../roc-stdio/README.md) (native `x64musl`
+  3-callback stdio in [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc)),
+  and omits guest `wants` capability negotiation
+  ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
+  [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)).
+
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` (including this Rapier 2D replay example) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` (including this Rapier 2D replay example) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), governed for producer patch exchanges by [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md), and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

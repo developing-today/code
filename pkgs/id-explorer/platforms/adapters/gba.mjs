@@ -19,6 +19,7 @@ import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   formatSafeSystemIdLabel,
   validateSystemDescriptor,
 } from "../system-registry.mjs";
@@ -26,9 +27,13 @@ import {
 export const GBA_WIDTH = 240;
 export const GBA_HEIGHT = 160;
 export const GBA_FB_BYTES = GBA_WIDTH * GBA_HEIGHT * 4; // 153,600
+export const GBA_EWRAM_BYTES = 256 * 1024; // 256 KiB
+export const GBA_IWRAM_BYTES = 32 * 1024; // 32 KiB
 export const GBA_SRAM_BYTES = 65_536; // 64 KiB
+export const GBA_GUEST_RAM_BYTES = GBA_EWRAM_BYTES + GBA_IWRAM_BYTES + GBA_SRAM_BYTES; // 360,448
 export const GBA_MIN_ROM_BYTES = 0xc0; // 192
 export const GBA_MAX_ROM_BYTES = 1_048_576; // 1 MiB
+export const GBA_MAX_BUS_READ_BYTES = GBA_MAX_ROM_BYTES; // 1 MiB cap per bus-mode read
 export const GBA_MAX_MEMORY_BYTES = 16_777_216; // 16 MiB
 export const GBA_MAX_CORE_WASM_BYTES = 4 * 1024 * 1024; // 4 MiB
 export const GBA_PAGE_BYTES = 65_536;
@@ -36,7 +41,10 @@ export const GBA_CYCLES_PER_FRAME = 280_896;
 export const GBA_DEFAULT_MAX_FUEL = 400_000;
 export const GBA_MAX_FUEL_PER_FRAME = 2_000_000;
 export const GBA_ROM_BASE = 0x08000000;
-export const GBA_CORE_WASM_URL = new URL("../fixtures/gba/core/gba_core.wasm", import.meta.url);
+export const GBA_CORE_WASM_URL =
+  typeof import.meta.url === "string"
+    ? new URL("../fixtures/gba/core/gba_core.wasm", import.meta.url)
+    : null;
 
 const BUDGET_MS = 1000 / 60;
 
@@ -52,7 +60,7 @@ export const GBA_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Game Boy Advance homebrew ROM (.gba)",
     scope:
-      "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE homebrew subset (240x160 BGR555, video modes 0/3/4, HLE boot/SWI with zero Nintendo BIOS bytes, audio omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE core (240x160 BGR555, video modes 0/1/2/3/4/5, affine BG2/BG3 & affine/double-size OBJ, HLE boot/SWI with zero Nintendo BIOS bytes, 4-channel PSG + DirectSound A/B FIFO 44.1 kHz stereo PCM). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/gba.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/gba.mjs",
@@ -71,16 +79,11 @@ export const GBA_SYSTEM_DESCRIPTOR = deepFreeze({
     displayFormat: "rgba8888",
     input: ["gamepad-10"],
     stepMode: "instruction",
-    audio: "none",
+    audio: "pcm",
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/mgba-emu/mgba",
-    revision: "85da8d5b88a2dbb3dc8b49f6c4011942e7d8427b",
-    noticesPath: "pkgs/id-explorer/platforms/notices/gba.json",
-  },
+  license: defaultRegistry.get("gba").license,
   cabinetRoute: "/try/system/gba/",
 });
 
@@ -840,14 +843,19 @@ export function validateGbaRom(
   };
 }
 
-function instantiateGbaCore(coreBytes, maxMemoryBytes) {
-  const check = validateGbaCoreWasm(coreBytes, { maxMemoryBytes });
-  if (!check.ok) {
-    return check;
+function instantiateGbaCore(coreSource, maxMemoryBytes) {
+  const isPrecomp = coreSource instanceof WebAssembly.Module;
+  let coreDigest = null;
+  if (!isPrecomp) {
+    const check = validateGbaCoreWasm(coreSource, { maxMemoryBytes });
+    if (!check.ok) {
+      return check;
+    }
+    coreDigest = check.digest;
   }
   let mod;
   try {
-    mod = new WebAssembly.Module(coreBytes);
+    mod = isPrecomp ? coreSource : new WebAssembly.Module(coreSource);
   } catch (err) {
     return {
       ok: false,
@@ -981,32 +989,32 @@ function instantiateGbaCore(coreBytes, maxMemoryBytes) {
     };
   }
 
-  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest: check.digest };
+  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest };
 }
 
-const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes"]);
+const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes", "coreWasmModule"]);
 
 /**
  * Create a GBA homebrew adapter instance conforming to Contract #3.
  * Accepts either no arguments, a systemDescriptor object (with systemId),
- * or { systemDescriptor?, coreWasmBytes? }.
+ * or { systemDescriptor?, coreWasmBytes?, coreWasmModule? }.
  */
 export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
   if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
-    throw new Error("Invalid createGbaAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes }");
+    throw new Error("Invalid createGbaAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes, coreWasmModule }");
   }
   let rawDescriptor = GBA_SYSTEM_DESCRIPTOR;
   let hasProvidedCoreBytes = false;
   let providedCoreBytes = undefined;
-  if ("coreWasmBytes" in arg || "systemDescriptor" in arg) {
+  if ("coreWasmModule" in arg || "coreWasmBytes" in arg || "systemDescriptor" in arg) {
     for (const key of Object.keys(arg)) {
       if (!ALLOWED_ADAPTER_OPTION_KEYS.has(key)) {
-        throw new Error(`Unknown createGbaAdapter option '${key}' (allowed: systemDescriptor, coreWasmBytes)`);
+        throw new Error(`Unknown createGbaAdapter option '${key}' (allowed: systemDescriptor, coreWasmBytes, coreWasmModule)`);
       }
     }
     const rawSysDesc = arg.systemDescriptor;
     if (rawSysDesc !== undefined) rawDescriptor = rawSysDesc;
-    const rawCoreOpt = arg.coreWasmBytes;
+    const rawCoreOpt = arg.coreWasmModule !== undefined ? arg.coreWasmModule : arg.coreWasmBytes;
     if (rawCoreOpt !== undefined) {
       hasProvidedCoreBytes = true;
       providedCoreBytes = rawCoreOpt;
@@ -1016,7 +1024,7 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
   } else {
     const keys = Object.keys(arg);
     throw new Error(
-      `Unknown createGbaAdapter option(s): ${keys.length ? keys.join(", ") : "(empty object)"} (expected { systemDescriptor?, coreWasmBytes? } or a system descriptor with systemId)`
+      `Unknown createGbaAdapter option(s): ${keys.length ? keys.join(", ") : "(empty object)"} (expected { systemDescriptor?, coreWasmBytes?, coreWasmModule? } or a system descriptor with systemId)`
     );
   }
 
@@ -1038,18 +1046,26 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
 
   let defaultCoreBytes = null;
   if (hasProvidedCoreBytes) {
-    const rawCore = toBytes(providedCoreBytes);
-    if (!rawCore) {
-      throw new Error("Invalid GBA core WASM (invalid_input): coreWasmBytes must be Uint8Array or ArrayBuffer");
+    if (providedCoreBytes instanceof WebAssembly.Module) {
+      const imps = WebAssembly.Module.imports(providedCoreBytes);
+      if (imps.length !== 0) {
+        throw new Error(`Invalid GBA core WASM (imports_forbidden): defense-in-depth check rejected ${imps.length} WASM import(s)`);
+      }
+      defaultCoreBytes = providedCoreBytes;
+    } else {
+      const rawCore = toBytes(providedCoreBytes);
+      if (!rawCore) {
+        throw new Error("Invalid GBA core WASM (invalid_input): coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module");
+      }
+      const clonedDefaultCore = new Uint8Array(rawCore);
+      const check = validateGbaCoreWasm(clonedDefaultCore, {
+        maxMemoryBytes: descriptor.limits.maxMemoryBytes,
+      });
+      if (!check.ok) {
+        throw new Error(`Invalid GBA core WASM (${check.code}): ${check.reason}`);
+      }
+      defaultCoreBytes = clonedDefaultCore;
     }
-    const clonedDefaultCore = new Uint8Array(rawCore);
-    const check = validateGbaCoreWasm(clonedDefaultCore, {
-      maxMemoryBytes: descriptor.limits.maxMemoryBytes,
-    });
-    if (!check.ok) {
-      throw new Error(`Invalid GBA core WASM (${check.code}): ${check.reason}`);
-    }
-    defaultCoreBytes = clonedDefaultCore;
   }
 
   let core = null;
@@ -1070,23 +1086,29 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
 
   function resolveCoreBytes(overrideBytes) {
     if (overrideBytes !== undefined) {
+      if (overrideBytes instanceof WebAssembly.Module) {
+        return { ok: true, bytes: overrideBytes };
+      }
       const raw = toBytes(overrideBytes);
       if (!raw) {
         return {
           ok: false,
           code: "invalid_input",
-          reason: "coreWasmBytes must be Uint8Array or ArrayBuffer",
+          reason: "coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module",
         };
       }
       return { ok: true, bytes: new Uint8Array(raw) };
     }
     if (defaultCoreBytes) {
+      if (defaultCoreBytes instanceof WebAssembly.Module) {
+        return { ok: true, bytes: defaultCoreBytes };
+      }
       return { ok: true, bytes: new Uint8Array(defaultCoreBytes) };
     }
     return {
       ok: false,
       code: "missing_core_wasm",
-      reason: "no GBA core WASM bytes provided (pass coreWasmBytes to createGbaAdapter() or load())",
+      reason: "no GBA core WASM bytes provided (pass coreWasmBytes or coreWasmModule to createGbaAdapter() or load())",
     };
   }
 
@@ -1147,7 +1169,8 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
             nextCartId = rawCartId.trim();
           }
         }
-        overrideCoreBytes = meta.coreWasmBytes;
+        overrideCoreBytes =
+          meta.coreWasmModule !== undefined ? meta.coreWasmModule : meta.coreWasmBytes;
       }
     } catch (err) {
       if (!loaded) lastErrorCode = "invalid_input";
@@ -2098,10 +2121,25 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         const cyclesLo = ex.gba_get_cycles() >>> 0;
         const cyclesHi =
           typeof ex.gba_get_cycles_hi === "function" ? ex.gba_get_cycles_hi() >>> 0 : 0;
-        const memSize =
-          core.memory && core.memory.buffer && !core.memory.buffer.detached
+        const hasGuestRegions =
+          typeof ex.gba_get_ewram_ptr === "function" && typeof ex.gba_get_iwram_ptr === "function";
+        const memSize = hasGuestRegions
+          ? GBA_GUEST_RAM_BYTES
+          : core.memory && core.memory.buffer && !core.memory.buffer.detached
             ? core.memory.buffer.byteLength
             : 0;
+        const regions = hasGuestRegions
+          ? [
+              { name: "ewram", offset: 0x00000, size: GBA_EWRAM_BYTES },
+              { name: "iwram", offset: GBA_EWRAM_BYTES, size: GBA_IWRAM_BYTES },
+              { name: "sram", offset: GBA_EWRAM_BYTES + GBA_IWRAM_BYTES, size: GBA_SRAM_BYTES },
+            ]
+          : [
+              { name: "rom", offset: ex.gba_get_rom_ptr() >>> 0, size: ex.gba_get_rom_cap() >>> 0 },
+              { name: "sram", offset: ex.gba_get_sram_ptr() >>> 0, size: ex.gba_get_sram_len() >>> 0 },
+              { name: "framebuffer", offset: ex.gba_get_fb_ptr() >>> 0, size: ex.gba_get_fb_len() >>> 0 },
+              { name: "state_buf", offset: ex.gba_get_state_ptr() >>> 0, size: ex.gba_get_state_len() >>> 0 },
+            ];
         return {
           pc,
           sp,
@@ -2122,12 +2160,7 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
           frameCount: ex.gba_get_frame_count() >>> 0,
           memorySize: memSize,
           vramSize: GBA_FB_BYTES,
-          regions: [
-            { name: "rom", offset: ex.gba_get_rom_ptr() >>> 0, size: ex.gba_get_rom_cap() >>> 0 },
-            { name: "sram", offset: ex.gba_get_sram_ptr() >>> 0, size: ex.gba_get_sram_len() >>> 0 },
-            { name: "framebuffer", offset: ex.gba_get_fb_ptr() >>> 0, size: ex.gba_get_fb_len() >>> 0 },
-            { name: "state_buf", offset: ex.gba_get_state_ptr() >>> 0, size: ex.gba_get_state_len() >>> 0 },
-          ],
+          regions,
         };
       } catch {
         return {
@@ -2148,13 +2181,87 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
       if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
         return new Uint8Array(0);
       }
-      const totalSize = core.memory.buffer.byteLength;
-      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
+      if (!Number.isFinite(offset) || !Number.isFinite(length)) {
         return new Uint8Array(0);
       }
       const start = Math.trunc(offset);
       const len = Math.trunc(length);
-      if (start < 0 || len <= 0 || start >= totalSize) {
+      if (start < 0 || len <= 0) {
+        return new Uint8Array(0);
+      }
+      const ex = core.exports;
+      if (typeof ex.gba_read_byte === "function") {
+        try {
+          if (start >= 0x02000000 && start <= 0x0fffffff) {
+            const clampedLen = Math.min(len, GBA_MAX_BUS_READ_BYTES, 0x10000000 - start);
+            const out = new Uint8Array(clampedLen);
+            for (let i = 0; i < clampedLen; i++) {
+              out[i] = ex.gba_read_byte((start + i) >>> 0) & 0xff;
+            }
+            return out;
+          }
+          if (start < GBA_GUEST_RAM_BYTES) {
+            const end = Math.min(GBA_GUEST_RAM_BYTES, start + len);
+            const out = new Uint8Array(end - start);
+            const mem = new Uint8Array(core.memory.buffer);
+            const hasPtrs =
+              typeof ex.gba_get_ewram_ptr === "function" &&
+              typeof ex.gba_get_iwram_ptr === "function";
+            const ewramPtr = hasPtrs ? ex.gba_get_ewram_ptr() >>> 0 : 0;
+            const iwramPtr = hasPtrs ? ex.gba_get_iwram_ptr() >>> 0 : 0;
+            const sramPtr = ex.gba_get_sram_ptr() >>> 0;
+            let dst = 0;
+            let cur = start;
+            while (cur < end) {
+              if (cur < GBA_EWRAM_BYTES) {
+                const segEnd = Math.min(end, GBA_EWRAM_BYTES);
+                const segLen = segEnd - cur;
+                if (hasPtrs && ewramPtr + segEnd <= mem.length) {
+                  out.set(mem.subarray(ewramPtr + cur, ewramPtr + segEnd), dst);
+                } else {
+                  for (let i = 0; i < segLen; i++) {
+                    out[dst + i] = ex.gba_read_byte((0x02000000 + cur + i) >>> 0) & 0xff;
+                  }
+                }
+                dst += segLen;
+                cur = segEnd;
+              } else if (cur < GBA_EWRAM_BYTES + GBA_IWRAM_BYTES) {
+                const segEnd = Math.min(end, GBA_EWRAM_BYTES + GBA_IWRAM_BYTES);
+                const segLen = segEnd - cur;
+                const rel = cur - GBA_EWRAM_BYTES;
+                if (hasPtrs && iwramPtr + rel + segLen <= mem.length) {
+                  out.set(mem.subarray(iwramPtr + rel, iwramPtr + rel + segLen), dst);
+                } else {
+                  for (let i = 0; i < segLen; i++) {
+                    out[dst + i] = ex.gba_read_byte((0x03000000 + rel + i) >>> 0) & 0xff;
+                  }
+                }
+                dst += segLen;
+                cur = segEnd;
+              } else {
+                const segEnd = Math.min(end, GBA_GUEST_RAM_BYTES);
+                const segLen = segEnd - cur;
+                const rel = cur - GBA_EWRAM_BYTES - GBA_IWRAM_BYTES;
+                if (sramPtr + rel + segLen <= mem.length) {
+                  out.set(mem.subarray(sramPtr + rel, sramPtr + rel + segLen), dst);
+                } else {
+                  for (let i = 0; i < segLen; i++) {
+                    out[dst + i] = ex.gba_read_byte((0x0e000000 + rel + i) >>> 0) & 0xff;
+                  }
+                }
+                dst += segLen;
+                cur = segEnd;
+              }
+            }
+            return out;
+          }
+          return new Uint8Array(0);
+        } catch {
+          return new Uint8Array(0);
+        }
+      }
+      const totalSize = core.memory.buffer.byteLength;
+      if (totalSize <= 0 || start >= totalSize) {
         return new Uint8Array(0);
       }
       const end = Math.min(totalSize, start + len);
@@ -2165,11 +2272,184 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
       }
     },
 
+    writeMemory(offset, byte) {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return false;
+      }
+      if (!Number.isInteger(offset) || !Number.isInteger(byte) || offset < 0) {
+        return false;
+      }
+      const ex = core.exports;
+      const mem = new Uint8Array(core.memory.buffer);
+      try {
+        const hasEwram = typeof ex.gba_get_ewram_ptr === "function";
+        const hasIwram = typeof ex.gba_get_iwram_ptr === "function";
+        const hasSram = typeof ex.gba_get_sram_ptr === "function";
+        const ewramPtr = hasEwram ? ex.gba_get_ewram_ptr() >>> 0 : 0;
+        const iwramPtr = hasIwram ? ex.gba_get_iwram_ptr() >>> 0 : 0;
+        const sramPtr = hasSram ? ex.gba_get_sram_ptr() >>> 0 : 0;
+        const sramLen =
+          typeof ex.gba_get_sram_len === "function" ? ex.gba_get_sram_len() >>> 0 : GBA_SRAM_BYTES;
+
+        let targetPtr = -1;
+        if (offset < GBA_EWRAM_BYTES && hasEwram) {
+          targetPtr = ewramPtr + offset;
+        } else if (offset < GBA_EWRAM_BYTES + GBA_IWRAM_BYTES && hasIwram) {
+          targetPtr = iwramPtr + (offset - GBA_EWRAM_BYTES);
+        } else if (offset < GBA_GUEST_RAM_BYTES && hasSram) {
+          const rel = offset - GBA_EWRAM_BYTES - GBA_IWRAM_BYTES;
+          if (rel < sramLen) targetPtr = sramPtr + rel;
+        } else if (offset >= 0x02000000 && offset < 0x02000000 + GBA_EWRAM_BYTES && hasEwram) {
+          targetPtr = ewramPtr + (offset - 0x02000000);
+        } else if (offset >= 0x03000000 && offset < 0x03000000 + GBA_IWRAM_BYTES && hasIwram) {
+          targetPtr = iwramPtr + (offset - 0x03000000);
+        } else if (offset >= 0x0e000000 && offset < 0x0e000000 + sramLen && hasSram) {
+          targetPtr = sramPtr + (offset - 0x0e000000);
+        }
+        if (targetPtr < 0 || targetPtr >= mem.length) return false;
+        mem[targetPtr] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    readMemoryDomain(domain, offset, length) {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return new Uint8Array(0);
+      }
+      if (typeof domain !== "string" || !Number.isFinite(offset) || !Number.isFinite(length)) {
+        return new Uint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0) {
+        return new Uint8Array(0);
+      }
+      const ex = core.exports;
+      const key = domain.toLowerCase();
+      try {
+        if (key === "ewram") {
+          if (start >= GBA_EWRAM_BYTES) return new Uint8Array(0);
+          const end = Math.min(GBA_EWRAM_BYTES, start + len);
+          if (typeof ex.gba_get_ewram_ptr === "function") {
+            const ptr = ex.gba_get_ewram_ptr() >>> 0;
+            if (ptr + end <= core.memory.buffer.byteLength) {
+              return new Uint8Array(core.memory.buffer).slice(ptr + start, ptr + end);
+            }
+          }
+          if (typeof ex.gba_read_byte === "function") {
+            const out = new Uint8Array(end - start);
+            for (let i = 0; i < out.length; i++) {
+              out[i] = ex.gba_read_byte((0x02000000 + start + i) >>> 0) & 0xff;
+            }
+            return out;
+          }
+          return new Uint8Array(0);
+        }
+        if (key === "iwram") {
+          if (start >= GBA_IWRAM_BYTES) return new Uint8Array(0);
+          const end = Math.min(GBA_IWRAM_BYTES, start + len);
+          if (typeof ex.gba_get_iwram_ptr === "function") {
+            const ptr = ex.gba_get_iwram_ptr() >>> 0;
+            if (ptr + end <= core.memory.buffer.byteLength) {
+              return new Uint8Array(core.memory.buffer).slice(ptr + start, ptr + end);
+            }
+          }
+          if (typeof ex.gba_read_byte === "function") {
+            const out = new Uint8Array(end - start);
+            for (let i = 0; i < out.length; i++) {
+              out[i] = ex.gba_read_byte((0x03000000 + start + i) >>> 0) & 0xff;
+            }
+            return out;
+          }
+          return new Uint8Array(0);
+        }
+        if (key === "sram") {
+          if (start >= GBA_SRAM_BYTES) return new Uint8Array(0);
+          const end = Math.min(GBA_SRAM_BYTES, start + len);
+          const ptr = ex.gba_get_sram_ptr() >>> 0;
+          if (ptr + end <= core.memory.buffer.byteLength) {
+            return new Uint8Array(core.memory.buffer).slice(ptr + start, ptr + end);
+          }
+          return new Uint8Array(0);
+        }
+        if (key === "bus") {
+          if (typeof ex.gba_read_byte !== "function" || start > 0x0fffffff) {
+            return new Uint8Array(0);
+          }
+          const clampedLen = Math.min(len, GBA_MAX_BUS_READ_BYTES, 0x10000000 - start);
+          const out = new Uint8Array(clampedLen);
+          for (let i = 0; i < clampedLen; i++) {
+            out[i] = ex.gba_read_byte((start + i) >>> 0) & 0xff;
+          }
+          return out;
+        }
+        if (key === "ram") {
+          if (typeof ex.gba_read_byte === "function") {
+            if (start >= 0x02000000 && start <= 0x0fffffff) {
+              const clampedLen = Math.min(len, GBA_MAX_BUS_READ_BYTES, 0x10000000 - start);
+              const out = new Uint8Array(clampedLen);
+              for (let i = 0; i < clampedLen; i++) {
+                out[i] = ex.gba_read_byte((start + i) >>> 0) & 0xff;
+              }
+              return out;
+            }
+          }
+          const end = Math.min(GBA_GUEST_RAM_BYTES, start + len);
+          if (start >= end) return new Uint8Array(0);
+          const out = new Uint8Array(end - start);
+          if (typeof ex.gba_read_byte === "function") {
+            for (let i = 0; i < out.length; i++) {
+              const pos = start + i;
+              const busAddr =
+                pos < GBA_EWRAM_BYTES
+                  ? 0x02000000 + pos
+                  : pos < GBA_EWRAM_BYTES + GBA_IWRAM_BYTES
+                    ? 0x03000000 + (pos - GBA_EWRAM_BYTES)
+                    : 0x0e000000 + (pos - GBA_EWRAM_BYTES - GBA_IWRAM_BYTES);
+              out[i] = ex.gba_read_byte(busAddr >>> 0) & 0xff;
+            }
+            return out;
+          }
+        }
+      } catch {
+        return new Uint8Array(0);
+      }
+      return new Uint8Array(0);
+    },
+
     getVramSnapshot() {
       return {
         width: GBA_WIDTH,
         height: GBA_HEIGHT,
         pixels: loaded ? new Uint8Array(rgbaOut) : new Uint8Array(0),
+      };
+    },
+
+    getAudioPcm() {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return null;
+      }
+      const ex = core.exports;
+      if (
+        typeof ex.gba_get_audio_len !== "function" ||
+        typeof ex.gba_get_audio_ptr !== "function" ||
+        typeof ex.gba_get_audio_sample_rate !== "function"
+      ) {
+        return null;
+      }
+      const len = ex.gba_get_audio_len() >>> 0;
+      if (len === 0) return null;
+      const ptr = ex.gba_get_audio_ptr() >>> 0;
+      const sampleRate = ex.gba_get_audio_sample_rate() >>> 0;
+      const byteLen = len * 4;
+      const memBuf = core.memory.buffer;
+      if (ptr + byteLen > memBuf.byteLength || (ptr & 1) !== 0) return null;
+      return {
+        sampleRate,
+        channels: 2,
+        samples: new Int16Array(memBuf, ptr, len * 2).slice(),
       };
     },
   });
@@ -2183,6 +2463,7 @@ export function createAdapter(options) {
     return createGbaAdapter(options);
   }
   const isDirectDescriptor =
+    !("coreWasmModule" in options) &&
     !("coreWasmBytes" in options) &&
     !("systemDescriptor" in options) &&
     !("descriptor" in options) &&
@@ -2196,6 +2477,7 @@ export function createAdapter(options) {
   }
   for (const key of Object.keys(options)) {
     if (
+      key !== "coreWasmModule" &&
       key !== "coreWasmBytes" &&
       key !== "systemDescriptor" &&
       key !== "descriptor" &&
@@ -2214,6 +2496,7 @@ export function createAdapter(options) {
   const rawSystemDescriptor = options.systemDescriptor;
   const rawDescriptor = options.descriptor;
   const rawCoreWasmBytes = options.coreWasmBytes;
+  const rawCoreWasmModule = options.coreWasmModule;
   if (rawSystemDescriptor !== undefined && rawDescriptor !== undefined) {
     assertDescriptorForSystem(rawDescriptor, "gba", "GBA");
   }
@@ -2223,10 +2506,16 @@ export function createAdapter(options) {
   if (chosenDesc !== undefined) {
     gbaOpts.systemDescriptor = chosenDesc;
   }
-  if (rawCoreWasmBytes !== undefined) {
+  if (rawCoreWasmModule !== undefined) {
+    gbaOpts.coreWasmModule = rawCoreWasmModule;
+  } else if (rawCoreWasmBytes !== undefined) {
     gbaOpts.coreWasmBytes = rawCoreWasmBytes;
   }
-  if ("systemDescriptor" in gbaOpts || "coreWasmBytes" in gbaOpts) {
+  if (
+    "systemDescriptor" in gbaOpts ||
+    "coreWasmBytes" in gbaOpts ||
+    "coreWasmModule" in gbaOpts
+  ) {
     return createGbaAdapter(gbaOpts);
   }
   return createGbaAdapter();

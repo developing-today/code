@@ -55,33 +55,66 @@ Declared in [`app.toml`](app.toml) and implemented in [`core/App.roc`](core/App.
 - **Build & test:** From the repository root:
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/holdem/core/main.roc
-nix develop ./pkgs/id --command roc test pkgs/id/apps/holdem/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/holdem/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/holdem/core/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/holdem/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/holdem/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/holdem/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/holdem/core/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/holdem/program/main.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app holdem
 nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/stdio/build.sh
-python3 -I pkgs/id/scripts/roc_app_census.py --check --app holdem
 ```
+
+### Manifest (`app.toml`) Audit
+
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), platform entrypoints, and standalone build scripts:
+
+| Field                                       | Declared value                                                                                                                                                           | Verified source                                                                                                                                        |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `[app].id` / `name` / `version`             | `holdem` / `Texas Hold'em` / `0.1.0`                                                                                                                                     | `app.toml:2-4`, `core/App.roc:924`, `core/App.roc:941` (`app_id: "holdem"`)                                                                            |
+| `[app].description`                         | Texas Hold'em for 2 to 6 seats with play chips, per-viewer hole cards, side pots, and a SHA-256 commitment to every shuffled deck checked by a post-hand reveal journal. | `app.toml:5`                                                                                                                                           |
+| `[app].primary_genre` / `genres`            | `card` / `["card", "tabletop"]`                                                                                                                                          | `app.toml:6-7`                                                                                                                                         |
+| `[program].kind` / `source`                 | `roc-world` / `program/`                                                                                                                                                 | `app.toml:10-11`, [`program/main.roc`](program/main.roc) (`App.program`, `core/App.roc:73-83`), [`program/build.sh`](program/build.sh) (`holdem.wasm`) |
+| `[interfaces.web].mode` / `route`           | `adapter` / `/holdem`                                                                                                                                                    | `app.toml:14-15`, [`web/main.roc`](web/main.roc) (`App.program`)                                                                                       |
+| `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`                                                                | `app.toml:18` (8 platforms)                                                                                                                            |
+| `[platforms].default_surface` / `line_mode` | `semantic` / `true`                                                                                                                                                      | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`App.stdio_program`, `core/App.roc:85-94`), [`stdio/build.sh`](stdio/build.sh) (`holdem-stdio`)  |
+| `[platforms].wasm_bundle`                   | `web/holdem-web.wasm`                                                                                                                                                    | `app.toml:21`, [`web/build.sh`](web/build.sh) (`--output=holdem-web.wasm`)                                                                             |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                                                                            | `app.toml:22-23`, `wants = \|_model\| "{}"` at `core/App.roc:158-159` (`31` inline `expect` checks)                                                    |
+
+## `app_result` Schema
+
+`records(model)` ([`core/App.roc`](core/App.roc) L922–L947, verified at `86e4be27a677`) emits a top-level JSON object (`app_id`, `viewer`, `hand`, `phase`, `turn`, `button`, `commitment`, `board`, `pot`, `stacks`, `bets`, `journal`, `steps`, `last_msg` [redacting private `HINT ` messages to `"HINT (private)"`], `app_result`) whose nested `app_result` object contains `app_id: "holdem"`, `result_kind: "match"`, `players` (active seat names), and `outcome` (winning seat name when `phase == "over"`, else `"in_progress"`). `snapshot` ([`core/App.roc`](core/App.roc) L958–L982) emits a 22-key JSON object (`v: "HOLDEM1"`, `seed`, `players`, `start_stack`, `hand_no`, `button`, `stacks`, `bets`, `contrib`, `in_hand`, `folded`, `allin`, `acted`, `phase`, `turn`, `current_bet`, `min_raise`, `winner`, `viewer`, `journal`, `steps`, `last_msg`), and `restore` ([`core/App.roc`](core/App.roc) L987–L1043) rebuilds the deck from `seed`/`hand_no` while enforcing chip conservation (`total(stacks) + total(contrib) == players * start_stack`).
 
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  (`App.program`, `core/App.roc:73-83`) targeting the Wasm32 8-callback Plaza ABI v1
+  (16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, plus paired profile getters
+  `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
+  `plaza_state_codec_version() -> 1` for `utf8-text-v1`) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+  ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`App.program`, `core/App.roc:73-83`) targeting the Web Wasm ABI v1
+  (14 `web_*` exports + `memory`, `web_abi_version() -> 1`, 12 required + 2 optional
+  diagnostic exports) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`App.stdio_program`, `core/App.roc:85-94`) targeting the native `x64musl` and `arm64musl` 3-callback stdio platform (with `stdio/build.sh` building `--target=x64musl`)
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: [`core/App.roc`](core/App.roc) lines 158–159
+  implement `wants = |_model| "{}"` (no host subscriptions or requests under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
+  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (`app.toml:22-23`).
 
 ## Solo play (2026-12-24)
 
@@ -93,3 +126,4 @@ Recurring CI checks for `pkgs/id` apps are cataloged in the [fleet schedule regi
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
 - [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`60` min).
+- Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).

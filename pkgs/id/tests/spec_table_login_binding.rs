@@ -315,3 +315,188 @@ fn spec_table_login_binding_challenge_issuer_lifecycle_and_wire() {
     );
     assert_eq!(issuer.outstanding(), 0);
 }
+
+fn key(seed: u8) -> SigningKey {
+    SigningKey::from_bytes(&[seed; 32])
+}
+fn statement(
+    id_key: &SigningKey,
+    account: AuthAccount,
+    custody: CustodyProfile,
+    generation: u64,
+    prev: Option<[u8; 32]>,
+) -> BindingStatement {
+    BindingStatement {
+        id_public_key: id_key.verifying_key().to_bytes(),
+        account,
+        custody,
+        recovery_commitment: [0xaa; 32],
+        generation,
+        prev,
+    }
+}
+#[test]
+fn table_constants_auth_account_and_custody_tokens() {
+    assert_eq!(BINDING_DOMAIN, "id/login-binding/v1");
+    assert_eq!(CHALLENGE_DOMAIN, "id/login-challenge/v1");
+    assert_eq!(STATEMENT_VERSION, 1);
+    assert_eq!(MAX_TEXT_BYTES, 256);
+    assert_eq!(MAX_SCOPE_ENTRIES, 32);
+    assert_eq!(MAX_OUTSTANDING_CHALLENGES, 4096);
+    assert_eq!(NONCE_LEN, 32);
+
+    assert_eq!(CustodyProfile::ServiceHeld.token(), "a-service-held");
+    assert_eq!(CustodyProfile::UserHeld.token(), "b-user-held");
+    assert_eq!(CustodyProfile::SecurityCode.token(), "c-security-code");
+    assert_eq!(CustodyProfile::PseudoLogin.token(), "d-pseudo-login");
+
+    // Empty issuer/subject/account_id are rejected.
+    assert!(AuthAccount::oidc("", "sub-1").is_err());
+    assert!(AuthAccount::oidc("https://idp.example", "").is_err());
+    assert!(AuthAccount::opaque("").is_err());
+
+    // OIDC subject hashing is deterministic and domain-separated across issuers.
+    let a1 = AuthAccount::oidc("https://idp1.example", "alice").unwrap();
+    let a2 = AuthAccount::oidc("https://idp1.example", "alice").unwrap();
+    let a3 = AuthAccount::oidc("https://idp2.example", "alice").unwrap();
+    assert_eq!(a1, a2);
+    assert_ne!(a1, a3);
+}
+#[test]
+fn table_binding_statement_canonical_roundtrip_and_registry_lifecycle() {
+    let k1 = key(1);
+    let k2 = key(2);
+    let account = AuthAccount::opaque("alice@example.org").unwrap();
+    let other_account = AuthAccount::opaque("bob@example.org").unwrap();
+
+    let stmt1 = statement(&k1, account.clone(), CustodyProfile::UserHeld, 1, None);
+    let bytes1 = stmt1.canonical_bytes().unwrap();
+    let decoded1 = BindingStatement::decode(&bytes1).unwrap();
+    assert_eq!(decoded1, stmt1);
+    let hash1 = stmt1.hash().unwrap();
+
+    let mut registry = BindingRegistry::new();
+    let signed1 = SignedBinding::enrol(stmt1, &k1).unwrap();
+
+    // Enrolment with mismatched authenticated session fails with AccountMismatch.
+    let wrong_session = AuthenticatedAccount::from_verified_login(other_account);
+    assert_eq!(
+        registry.enrol(&wrong_session, signed1.clone()),
+        Err(BindingError::AccountMismatch)
+    );
+
+    // Matching session enrols successfully.
+    let session = AuthenticatedAccount::from_verified_login(account.clone());
+    let stored = registry.enrol(&session, signed1.clone()).unwrap();
+    assert_eq!(stored.statement_hash, hash1);
+    assert_eq!(
+        registry.bound_key(&account),
+        Some(k1.verifying_key().to_bytes())
+    );
+
+    // Re-enrolling an already bound account fails with AlreadyBound.
+    assert_eq!(
+        registry.enrol(&session, signed1),
+        Err(BindingError::AlreadyBound)
+    );
+
+    // Key rotation authorized by current bound key updates generation to 2.
+    let stmt2 = statement(
+        &k2,
+        account.clone(),
+        CustodyProfile::UserHeld,
+        2,
+        Some(hash1),
+    );
+    let signed2 = SignedBinding::update(stmt2, &k2, &k1).unwrap();
+    registry.update(signed2, &NoRecoveryThreshold).unwrap();
+    assert_eq!(
+        registry.bound_key(&account),
+        Some(k2.verifying_key().to_bytes())
+    );
+
+    // History round-trip replays into an identical bound key.
+    let history = registry.history_bytes().unwrap();
+    let replayed = BindingRegistry::from_history_bytes(&history, &NoRecoveryThreshold).unwrap();
+    assert_eq!(
+        replayed.bound_key(&account),
+        Some(k2.verifying_key().to_bytes())
+    );
+}
+#[test]
+fn table_challenge_issuer_verify_expiry_wrong_key_and_replay() {
+    let k1 = key(11);
+    let wrong_key = key(12);
+    let account = AuthAccount::oidc("https://idp.example", "user-42").unwrap();
+    let unbound = AuthAccount::opaque("nobody").unwrap();
+
+    let mut registry = BindingRegistry::new();
+    let stmt = statement(&k1, account.clone(), CustodyProfile::UserHeld, 1, None);
+    let session = AuthenticatedAccount::from_verified_login(account.clone());
+    registry
+        .enrol(&session, SignedBinding::enrol(stmt, &k1).unwrap())
+        .unwrap();
+
+    let mut issuer = ChallengeIssuer::new("https://app.example", 60).unwrap();
+
+    // Issuing for an unbound account fails with NotBound.
+    assert_eq!(
+        issuer.issue(
+            &registry,
+            &unbound,
+            ChallengePurpose::LoginAcceptance,
+            1_000
+        ),
+        Err(BindingError::NotBound)
+    );
+
+    // Valid challenge verifies once, then replay fails with UnknownChallenge.
+    let ch1 = issuer
+        .issue(
+            &registry,
+            &account,
+            ChallengePurpose::LoginAcceptance,
+            1_000,
+        )
+        .unwrap();
+    assert_eq!(issuer.outstanding(), 1);
+    let resp1 = ch1.sign(&k1).unwrap();
+    let verified = issuer.verify(&registry, &resp1, 1_010).unwrap();
+    assert_eq!(verified.signer, k1.verifying_key().to_bytes());
+    assert_eq!(issuer.outstanding(), 0);
+    assert_eq!(
+        issuer.verify(&registry, &resp1, 1_011),
+        Err(BindingError::UnknownChallenge)
+    );
+
+    // Expired challenge is rejected (now >= expires_at).
+    let ch2 = issuer
+        .issue(
+            &registry,
+            &account,
+            ChallengePurpose::PasswordReplacement,
+            2_000,
+        )
+        .unwrap();
+    let resp2 = ch2.sign(&k1).unwrap();
+    assert_eq!(
+        issuer.verify(&registry, &resp2, 2_060),
+        Err(BindingError::Expired)
+    );
+
+    // Wrong signing key is rejected and consumes the nonce.
+    let ch3 = issuer
+        .issue(
+            &registry,
+            &account,
+            ChallengePurpose::LoginAcceptance,
+            3_000,
+        )
+        .unwrap();
+    let bad_resp = ch3.sign(&wrong_key).unwrap();
+    assert!(matches!(
+        issuer.verify(&registry, &bad_resp, 3_005),
+        Err(BindingError::BadSignature { .. })
+    ));
+    assert_eq!(issuer.outstanding(), 0);
+}

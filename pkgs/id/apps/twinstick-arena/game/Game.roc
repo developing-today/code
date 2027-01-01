@@ -496,8 +496,8 @@ tick = |start| {
         rescued = List.fold(RocList.indices(found), { ..resumed, px, py, hostages: List.keep_if(resumed.hostages, |h| !(h.x == px and h.y == py)) }, |m, _i| { ..earn(m, 500 * m.mult), mult: if m.mult >= 5 { 5 } else { m.mult + 1 }, rescued: m.rescued + 1 })
         shielded = { ..rescued, invuln: if rescued.invuln > 0 { rescued.invuln - 1 } else { 0 } }
         fired = fire_step(shielded)
-        flown = List.fold(RocList.indices(pool_size), fired, |m, i| fly(fly(m, i), i))
-        arrived = if flown.phase == "playing" { release(move_enemies(flown)) } else { flown }
+        after_flight = List.fold(RocList.indices(pool_size), fired, |m, i| fly(fly(m, i), i))
+        arrived = if after_flight.phase == "playing" { release(move_enemies(after_flight)) } else { after_flight }
         struck = List.fold(RocList.indices(pool_size), arrived, |m, i| strike(m, i))
         taken = List.keep_if(struck.hostages, |h| List.any(struck.enemies, |e| e.hp > 0 and e.kind != 2 and e.x == h.x and e.y == h.y))
         guarded = { ..struck, hostages: List.keep_if(struck.hostages, |h| !List.any(taken, |t| t.x == h.x and t.y == h.y)), lost: struck.lost + List.len(taken) }
@@ -956,8 +956,8 @@ view = |model| {
         }
     rows = List.map(RocList.indices(12), |y| Str.join_with(List.map(RocList.indices(20), |x| glyph(model, x.to_i64_wrap(), y.to_i64_wrap())), ""))
     legend = "@ you  o bullet  c chaser (50)  s spinner (100, 2 hits)  S spawner (250, 3 hits)  H hostage (500)  + door"
-    fire_label = if model.fire == "stop" { "holding fire" } else { dir_word(model.fire) }
-    sticks = "Move: ${dir_word(model.move)}  Fire: ${fire_label}  Shield: ${model.invuln.to_str()} ticks  Grade so far: ${grade(model)}"
+    fire_status = if model.fire == "stop" { "holding fire" } else { dir_word(model.fire) }
+    sticks = "Move: ${dir_word(model.move)}  Fire: ${fire_status}  Shield: ${model.invuln.to_str()} ticks  Grade so far: ${grade(model)}"
     notice_line = if model.notice == "" { "" } else { "Notice: ${model.notice}" }
     danger_text = danger(model)
     danger_line = if danger_text == "" { "DANGER: none right now - watch the + doors." } else { "DANGER: ${danger_text}" }

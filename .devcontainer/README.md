@@ -59,3 +59,10 @@ Default machine: **2-core** (GitHub Pro includes 180 core-hours/month =
 
 Codespaces shrink to the anywhere/travel/disposable layer; this
 devcontainer stays as the environment spec the farm images mirror.
+
+## Automation & Schedule Registry
+
+Recurring repository automation, flake sync, and CI build schedules—including
+`.github/workflows/daily-flake-sync.yml` (`0 5 * * *`, daily 05:00 UTC) and
+`.github/workflows/nix-ci.yml` (`17 8 * * *`, daily 08:17 UTC)—are tracked in
+the central [Fleet Schedule Registry](../doc/fleet-schedule-registry.md).

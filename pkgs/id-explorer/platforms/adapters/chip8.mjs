@@ -17,6 +17,7 @@ import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   formatSafeSystemIdLabel,
 } from "../system-registry.mjs";
 
@@ -36,10 +37,10 @@ export const CHIP8_SAVE_STATE_VERSION = 3;
 export const CHIP8_CORE_MAX_MEMORY_BYTES = 4 * 1024 * 1024; // 4 MiB
 export const CHIP8_MAX_CORE_WASM_BYTES = 4 * 1024 * 1024; // 4 MiB
 export const CHIP8_PAGE_BYTES = 65_536;
-export const CHIP8_CORE_WASM_URL = new URL(
-  "../fixtures/chip8/core/chip8_core.wasm",
-  import.meta.url,
-);
+export const CHIP8_CORE_WASM_URL =
+  typeof import.meta.url === "string"
+    ? new URL("../fixtures/chip8/core/chip8_core.wasm", import.meta.url)
+    : null;
 
 export const CHIP8_SUPPORTED_PROFILES = Object.freeze([
   CHIP8_PROFILE_ID,
@@ -54,7 +55,7 @@ export const CHIP8_PROFILE_LIMITS = deepFreeze({
     compatibility: {
       upstreamName: "CHIP-8",
       tier: "cartridge-runtime",
-      guestFormat: "CHIP-8 bytecode ROM (.ch8)",
+      guestFormat: "CHIP-8 bytecode ROM (.ch8, .c8)",
       scope:
         "Pure Roc CHIP-8 bytecode VM (64x32 1bpp, 4 KiB RAM, 3584 B ROM cap). Runs CHIP-8 bytecode only; not an ID/Roc app platform.",
     },
@@ -164,7 +165,7 @@ export function buildChip8Descriptor(profileId = CHIP8_PROFILE_ID, overrides = {
     declarationPath: "pkgs/id/platforms/fantasy-console/chip8.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/chip8.mjs",
     status: "active",
-    extensions: [".ch8"],
+    extensions: spec.profileId === CHIP8_PROFILE_ID ? [".ch8", ".c8"] : [".ch8"],
     limits: {
       maxRomBytes: spec.maxRomBytes,
       maxMemoryBytes: spec.maxMemoryBytes,
@@ -184,12 +185,7 @@ export function buildChip8Descriptor(profileId = CHIP8_PROFILE_ID, overrides = {
       save: true,
       resetSameRom: true,
     },
-    license: {
-      spdx: "CC0-1.0",
-      upstreamUrl: "https://github.com/JohnEarnest/chip8Archive",
-      revision: "761e3ffc63f43e6a849e80714122feff2afca208",
-      noticesPath: "pkgs/id-explorer/platforms/notices/chip8-archive.json",
-    },
+    license: defaultRegistry.get("chip8").license,
     cabinetRoute: "/try/system/chip8/",
   });
 }
@@ -205,7 +201,7 @@ export const CHIP8_SYSTEM_DESCRIPTOR = deepFreeze({
   declarationPath: "pkgs/id/platforms/fantasy-console/chip8.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/chip8.mjs",
   status: "active",
-  extensions: [".ch8"],
+  extensions: [".ch8", ".c8"],
   limits: {
     maxRomBytes: CHIP8_MAX_ROM_BYTES,
     maxMemoryBytes: CHIP8_MEM_BYTES,
@@ -225,12 +221,7 @@ export const CHIP8_SYSTEM_DESCRIPTOR = deepFreeze({
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "CC0-1.0",
-    upstreamUrl: "https://github.com/JohnEarnest/chip8Archive",
-    revision: "761e3ffc63f43e6a849e80714122feff2afca208",
-    noticesPath: "pkgs/id-explorer/platforms/notices/chip8-archive.json",
-  },
+  license: defaultRegistry.get("chip8").license,
   cabinetRoute: "/try/system/chip8/",
 });
 
@@ -684,14 +675,20 @@ const REQUIRED_CORE_EXPORTS = [
   "chip8_get_lit_pixels",
 ];
 
-function instantiateChip8Core(rawBytes, maxMemoryBytes = CHIP8_CORE_MAX_MEMORY_BYTES) {
-  const check = validateChip8CoreWasm(rawBytes, { maxMemoryBytes });
-  if (!check.ok) return check;
-  const bytes = toBytes(rawBytes);
+function instantiateChip8Core(rawSource, maxMemoryBytes = CHIP8_CORE_MAX_MEMORY_BYTES) {
+  const isPrecomp = rawSource instanceof WebAssembly.Module;
+  let coreDigest = null;
+  let bytes = null;
+  if (!isPrecomp) {
+    const check = validateChip8CoreWasm(rawSource, { maxMemoryBytes });
+    if (!check.ok) return check;
+    coreDigest = check.digest;
+    bytes = toBytes(rawSource);
+  }
 
   let mod;
   try {
-    mod = new WebAssembly.Module(bytes);
+    mod = isPrecomp ? rawSource : new WebAssembly.Module(bytes);
   } catch (err) {
     return {
       ok: false,
@@ -794,7 +791,7 @@ function instantiateChip8Core(rawBytes, maxMemoryBytes = CHIP8_CORE_MAX_MEMORY_B
     };
   }
 
-  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest: check.digest };
+  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest };
 }
 
 function clampInt(val, min, max, fallback) {
@@ -955,9 +952,11 @@ function parseKeyCode(key) {
 export function createChip8Adapter({
   host = null,
   coreWasmBytes = null,
+  coreWasmModule = null,
   descriptor = CHIP8_SYSTEM_DESCRIPTOR,
   executionTier = null,
   profileId = null,
+  startPaused = true,
 } = {}) {
   const baseDesc =
     descriptor === null || descriptor === undefined || descriptor === CHIP8_SYSTEM_DESCRIPTOR
@@ -978,17 +977,22 @@ export function createChip8Adapter({
       typeof host.restore === "function",
   );
 
-  // Mode 2: instantiate Zig WASM core eagerly if coreWasmBytes provided and no host
+  // Mode 2: instantiate Zig WASM core eagerly if coreWasmModule/coreWasmBytes provided and no host
+  const providedCore = coreWasmModule !== null && coreWasmModule !== undefined ? coreWasmModule : coreWasmBytes;
   let wasmCore = null;
-  if (!hasValidHost && coreWasmBytes !== null && coreWasmBytes !== undefined) {
-    const rawCore = toBytes(coreWasmBytes);
-    if (!rawCore) {
-      throw new Error(
-        "Invalid CHIP-8 core WASM (invalid_input): coreWasmBytes must be Uint8Array or ArrayBuffer",
-      );
+  if (!hasValidHost && providedCore !== null && providedCore !== undefined) {
+    let initRes;
+    if (providedCore instanceof WebAssembly.Module) {
+      initRes = instantiateChip8Core(providedCore, CHIP8_CORE_MAX_MEMORY_BYTES);
+    } else {
+      const rawCore = toBytes(providedCore);
+      if (!rawCore) {
+        throw new Error(
+          "Invalid CHIP-8 core WASM (invalid_input): coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module",
+        );
+      }
+      initRes = instantiateChip8Core(new Uint8Array(rawCore), CHIP8_CORE_MAX_MEMORY_BYTES);
     }
-    const cloned = new Uint8Array(rawCore);
-    const initRes = instantiateChip8Core(cloned, CHIP8_CORE_MAX_MEMORY_BYTES);
     if (!initRes.ok) {
       throw new Error(`Invalid CHIP-8 core WASM (${initRes.code}): ${initRes.reason}`);
     }
@@ -1189,18 +1193,29 @@ export function createChip8Adapter({
       return check;
     }
 
-    // Allow passing coreWasmBytes lazily to load() when no host is attached
-    if (!hasHost() && !hasWasm() && opts && opts.coreWasmBytes !== undefined && opts.coreWasmBytes !== null) {
-      const rawCore = toBytes(opts.coreWasmBytes);
-      if (!rawCore) {
-        lastErrorCode = "invalid_input";
-        return {
-          ok: false,
-          code: "invalid_input",
-          reason: "coreWasmBytes must be Uint8Array or ArrayBuffer",
-        };
+    // Allow passing coreWasmModule/coreWasmBytes lazily to load() when no host is attached
+    const lazyCore =
+      opts && opts.coreWasmModule !== undefined && opts.coreWasmModule !== null
+        ? opts.coreWasmModule
+        : opts && opts.coreWasmBytes !== undefined && opts.coreWasmBytes !== null
+          ? opts.coreWasmBytes
+          : null;
+    if (!hasHost() && !hasWasm() && lazyCore !== null) {
+      let initRes;
+      if (lazyCore instanceof WebAssembly.Module) {
+        initRes = instantiateChip8Core(lazyCore, CHIP8_CORE_MAX_MEMORY_BYTES);
+      } else {
+        const rawCore = toBytes(lazyCore);
+        if (!rawCore) {
+          lastErrorCode = "invalid_input";
+          return {
+            ok: false,
+            code: "invalid_input",
+            reason: "coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module",
+          };
+        }
+        initRes = instantiateChip8Core(new Uint8Array(rawCore), CHIP8_CORE_MAX_MEMORY_BYTES);
       }
-      const initRes = instantiateChip8Core(new Uint8Array(rawCore), CHIP8_CORE_MAX_MEMORY_BYTES);
       if (!initRes.ok) {
         lastErrorCode = initRes.code;
         return initRes;
@@ -1311,7 +1326,7 @@ export function createChip8Adapter({
     }
     activeProfileId = check.profileId;
     loaded = true;
-    paused = true;
+    paused = startPaused !== false;
     cartId = nextCartId;
     cartDigest = check.digest;
     pinnedRom = new Uint8Array(romBytes);
@@ -1444,6 +1459,10 @@ export function createChip8Adapter({
     const rec = readWasmRecords();
     if (rec?.halted) paused = true;
     return { ok: true, skipped: false, frameCount, records: rec };
+  }
+
+  function stepFrame() {
+    return runFrame({ force: true });
   }
 
   function keyDown(key) {
@@ -1739,7 +1758,18 @@ export function createChip8Adapter({
         : {
             systemId: CHIP8_SYSTEM_ID,
           };
-    const check = validateSaveEnvelope(envelope, expected);
+    const rawEnvelope =
+      envelope !== null &&
+      typeof envelope === "object" &&
+      !Array.isArray(envelope) &&
+      envelope.ok === true &&
+      envelope.envelope !== null &&
+      typeof envelope.envelope === "object" &&
+      !Object.prototype.hasOwnProperty.call(envelope, "schema") &&
+      Object.keys(envelope).length === 2
+        ? envelope.envelope
+        : envelope;
+    const check = validateSaveEnvelope(rawEnvelope, expected);
     if (!check.ok) {
       return check;
     }
@@ -2147,11 +2177,60 @@ export function createChip8Adapter({
     }
   }
 
+  function getAudioPcm() {
+    if (!loaded || !wasmCore) return null;
+    const ex = wasmCore.exports;
+    if (
+      typeof ex.chip8_get_audio_len !== "function" ||
+      typeof ex.chip8_get_audio_ptr !== "function" ||
+      typeof ex.chip8_get_audio_sample_rate !== "function"
+    ) {
+      return null;
+    }
+    const len = ex.chip8_get_audio_len() >>> 0;
+    if (len === 0) return null;
+    const ptr = ex.chip8_get_audio_ptr() >>> 0;
+    const sampleRate = ex.chip8_get_audio_sample_rate() >>> 0;
+    const byteLen = len * 4;
+    const memBuf = wasmCore.memory.buffer;
+    if (ptr + byteLen > memBuf.byteLength || (ptr & 1) !== 0) return null;
+    return {
+      sampleRate,
+      channels: 2,
+      samples: new Int16Array(memBuf, ptr, len * 2).slice(),
+    };
+  }
+
+  function writeMemory(offset, value) {
+    if (!loaded || (!hasHost() && !hasWasm())) {
+      return { ok: false, code: "not_loaded", reason: "No cartridge inserted" };
+    }
+    if (!hasWasm()) {
+      return { ok: false, code: "read_only", reason: "Host-backed CHIP-8 memory is read-only" };
+    }
+    if (!Number.isInteger(offset) || !Number.isInteger(value) || value < 0 || value > 0xff) {
+      return { ok: false, code: "invalid_argument", reason: "Address and byte value (0..255) must be integers" };
+    }
+    const ex = wasmCore.exports;
+    const ramLen = ex.chip8_get_ram_len() >>> 0;
+    if (offset < 0 || offset >= ramLen) {
+      return { ok: false, code: "out_of_bounds", reason: `Address 0x${offset.toString(16)} out of RAM bounds (0..0x${(ramLen - 1).toString(16)})` };
+    }
+    const ramPtr = ex.chip8_get_ram_ptr() >>> 0;
+    const view = sliceWasmBytes(wasmCore, ramPtr + offset, 1);
+    if (!view) {
+      return { ok: false, code: "abi_bounds_error", reason: "Unable to map WASM RAM byte" };
+    }
+    view[0] = value & 0xff;
+    return { ok: true, address: offset, value: value & 0xff };
+  }
+
   return Object.freeze({
     describe: currentDescriptor,
     validate,
     load,
     runFrame,
+    stepFrame,
     step,
     tickTimer,
     setInput,
@@ -2159,6 +2238,7 @@ export function createChip8Adapter({
     keyUp,
     sendText,
     getFrame,
+    getAudioPcm,
     pause,
     resume,
     resetSameRom,
@@ -2169,6 +2249,7 @@ export function createChip8Adapter({
     getRecords: () => cachedRecords,
     getDebugState,
     readMemory,
+    writeMemory,
     getVramSnapshot,
   });
 }
@@ -2187,6 +2268,7 @@ export function createAdapter(options, extraOpts) {
     !("systemDescriptor" in options) &&
     !("host" in options) &&
     !("coreWasmBytes" in options) &&
+    !("coreWasmModule" in options) &&
     !("executionTier" in options) &&
     ("limits" in options ||
       "capabilities" in options ||
@@ -2203,12 +2285,15 @@ export function createAdapter(options, extraOpts) {
           : checked.systemId;
     const merged = { descriptor: checked, profileId: prof };
     if (extra?.host !== undefined) merged.host = extra.host;
+    if (extra?.coreWasmModule !== undefined) merged.coreWasmModule = extra.coreWasmModule;
     if (extra?.coreWasmBytes !== undefined) merged.coreWasmBytes = extra.coreWasmBytes;
     if (extra?.executionTier !== undefined) merged.executionTier = extra.executionTier;
     return createChip8Adapter(merged);
   }
 
   const rawHost = extra?.host !== undefined ? extra.host : options.host;
+  const rawCoreWasmModule =
+    extra?.coreWasmModule !== undefined ? extra.coreWasmModule : options.coreWasmModule;
   const rawCoreWasmBytes = extra?.coreWasmBytes !== undefined ? extra.coreWasmBytes : options.coreWasmBytes;
   const rawTier = extra?.executionTier !== undefined ? extra.executionTier : options.executionTier;
   const rawSystemDescriptor = options.systemDescriptor;
@@ -2235,11 +2320,14 @@ export function createAdapter(options, extraOpts) {
       );
     }
   }
+  const rawStartPaused = extra?.startPaused !== undefined ? extra.startPaused : options.startPaused;
   const normalized = {};
   if (rawHost !== undefined) normalized.host = rawHost;
+  if (rawCoreWasmModule !== undefined) normalized.coreWasmModule = rawCoreWasmModule;
   if (rawCoreWasmBytes !== undefined) normalized.coreWasmBytes = rawCoreWasmBytes;
   if (rawTier !== undefined) normalized.executionTier = rawTier;
   if (checkedDesc !== undefined) normalized.descriptor = checkedDesc;
+  if (rawStartPaused !== undefined) normalized.startPaused = rawStartPaused;
   if (rawProfileId !== undefined) {
     normalized.profileId = rawProfileId;
   } else if (rawSystemId !== undefined) {

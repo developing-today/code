@@ -55,7 +55,13 @@ For a quick hotseat check send `uuuxzxzxzxz` one letter at a time. All four play
 From the repository root inside the `pkgs/id` Nix development shell:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/euchre-table/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/euchre-table/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/euchre-table/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/euchre-table/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/euchre-table/stdio/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/euchre-table/game/main.roc   # 33 expect checks in game/Game.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app euchre-table
 nix develop ./pkgs/id --command bash pkgs/id/apps/euchre-table/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/euchre-table/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/euchre-table/stdio/build.sh
@@ -67,7 +73,28 @@ Aliases: `[<][>]`/`left`/`right` move, `play`/`call`/`pass`/`alone`/`reveal`/`au
 
 `euchre-table` targets all 8 `id` host platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `[interfaces.web]` `mode = "adapter"` on route `/euchre-table` (`wasm_bundle = "web/euchre-table-web.wasm"`).
 
-- **`roc-world` Plaza guest (`program/main.roc` -> `Game.program` at `game/Game.roc:20-30`):** binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) to export linear `memory` and the 16 `plaza_*` Wasm32 symbols (Plaza guest ABI v1, wired to the 8-callback Roc `Program` record) specified in [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
-- **`roc-web-wasm` browser host (`web/main.roc` -> `Game.program` at `game/Game.roc:20-30`):** binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) to export an import-free Wasm32 linear-memory module with the 14 `web_*` symbols (12 required + 2 optional diagnostics) specified in [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol).
-- **`roc-stdio` line host (`stdio/main.roc` -> `Inspect.stdio(Game.program)`):** wraps `Game.program` via `id-midway-kit` against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) for the newline-delimited host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **`roc-world` Plaza guest (`program/main.roc` -> `Game.program` at `game/Game.roc:20-30`):** binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) to export linear `memory` and the 16 `plaza_*` Wasm32 symbols (Plaza guest ABI v1, wired to the 8-callback Roc `Program` record) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm` browser host (`web/main.roc` -> `Game.program` at `game/Game.roc:20-30`):** binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) to export an import-free Wasm32 linear-memory module with the 14 `web_*` symbols (12 required + 2 optional diagnostics) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **`roc-stdio` line host (`stdio/main.roc:12` -> `Inspect.stdio(Game.program)`):** wraps `Game.program` via `id-midway-kit` against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) for the newline-delimited host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **`wants` capability contract (`game/Game.roc:630-631`):** returns `"{}"` (no host subscriptions or capability requests; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)), matching `app.toml:22-23` (`purity = "pure"`, `permissions = []`).
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` exchange contract for manifest drift series.
+
+## Manifest (`app.toml`) Audit
+
+Audited line-by-line on `2027-01-01T15:03:07Z` / `2027-01-01T09:03:07-06:00` (base `2da4429b767b694e5d86818ab4bb768b87b82342`, model `Gemini` generic runtime name, seed `Gemini|2027-01-01T15:03:07Z`):
+
+| Manifest section             | Declared value (`app.toml`)                                                                                                                               | Verified source alignment                                                                                                                                                                            |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app]`                      | `id = "euchre-table"`, `name = "Euchre Table"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`                            | Matches `records` (`game/Game.roc:633-634+`) and directory `pkgs/id/apps/euchre-table/`.                                                                                                             |
+| `[program]`                  | `kind = "roc-world"`, `source = "program/"`                                                                                                               | `program/main.roc:10` binds `Game.program` (`game/Game.roc:20-30`); `program/build.sh` delegates to `../../scripts/build-midway.sh`.                                                                 |
+| `[interfaces.web]`           | `mode = "adapter"`, `route = "/euchre-table"`                                                                                                             | `web/main.roc:15` binds `Game.program` with `wasm_bundle = "web/euchre-table-web.wasm"`; `web/build.sh` delegates to `../../scripts/build-midway.sh`.                                                |
+| `[platforms]` (targets)      | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; `default_surface = "text"`; `line_mode = true` | `stdio/main.roc:12` binds `Inspect.stdio(Game.program)`; `stdio/build.sh` delegates to `../../scripts/build-midway.sh`. `game/Game.roc` has 1,119 lines and 33 inline `expect` checks (`L751-1108`). |
+| `[platforms]` (capabilities) | `purity = "pure"`, `permissions = []`                                                                                                                     | `wants =                                                                                                                                                                                             | _m  | "{}"` (`game/Game.roc:630-631`) matches zero runtime capability requests. |

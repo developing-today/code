@@ -8,7 +8,7 @@ economic correctness, or rate-source identity.
 
 ## Exports
 
-- `Quote`
+- [`Quote`](Quote.roc) (exported by [`package.roc`](package.roc))
   - Types:
     - `Rate := { source : Str, target : Str, numerator : U64, denominator : U64, source_id : Str, issued : U64, expires : U64 }`
     - `Request := { source : Str, target : Str, source_minor : U64, at_second : U64 }`
@@ -29,9 +29,22 @@ economic correctness, or rate-source identity.
 
 ## Testing
 
+From the repository root:
+
 ```sh
-cd pkgs/id/packages/id-currency-quote
-roc test tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-currency-quote/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-currency-quote/package.roc
 ```
 
-The [consumer suite](tests/package.roc) exposes `Consumer`.
+The [test manifest](tests/package.roc) imports [`package.roc`](package.roc) under the `currency` alias and runs [`tests/Consumer.roc`](tests/Consumer.roc) (10 `expect` assertions), complementing 28 inline `expect` assertions in [`Quote.roc`](Quote.roc) (38 total).
+
+## Host ABI & Platform Contract
+
+[`package.roc`](package.roc) declares `package [Quote] {}` with zero host dependencies and zero runtime capability requirements (`purity = "pure"`, `permissions = []`). Downstream apps embedding `id-currency-quote` inherit no extra host surface or capability grants under [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), or the [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governance contract.
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).

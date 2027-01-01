@@ -605,9 +605,7 @@ class CfVersionReleaseFixtureTest(unittest.TestCase):
         )
 
     def test_version_checker_gate_and_cf_diagnostics(self):
-        checker = (
-            ROOT / "infra" / "github-backup" / "worker" / "release-version.mjs"
-        )
+        checker = ROOT / "infra" / "github-backup" / "worker" / "release-version.mjs"
         result = self.run_helper(extra_args=("--version-checker", str(checker)))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = self.cf_calls()

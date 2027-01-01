@@ -50,3 +50,8 @@ Because dropping `AS_SET` removes BGP's automatic `AS_PATH` loop rejection at co
 1. **Path/Origin Validation Invariants**: Any routing, federation, or authority-chain validator in `developing-today/code` that models ordered origin paths SHOULD reject unordered/ambiguous set-origin aggregates cleanly (treat-as-withdraw / deterministic invalidation) rather than falling back to heuristic origin guessing.
 2. **Aggregate Origin Determinism**: Any prefix or namespace aggregation rule MUST bind a deterministic origin identifier with explicit loop-discard rules for uncovered sub-ranges.
 3. **Transition Override Isolation**: Any backward-compatibility override for deprecated segment types MUST be opt-in, scoped, and off by default.
+
+## 7. Fleet Schedule & Drift-Governance Cross-References
+
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (Surface 1 Muse cron L298–L451 verified 3/3 in-repo script pointers present; Surface 4 GitHub Actions schedules L732–L843 verified 98/98 matched across 193 `.github/workflows/*.yml` files at `5a4e70340ce2` (`.github/workflows/id-mark-assets.yml` registered at `L843`)).
+- **Scheduled drift & docs verification workflows**: [`.github/workflows/drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`) and [`.github/workflows/code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *`, `workflow_dispatch`).

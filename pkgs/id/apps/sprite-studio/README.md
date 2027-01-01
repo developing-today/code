@@ -181,7 +181,16 @@ the moves spent — or the whole patch is rejected).
 Nightly validation for `pkgs/id` (including the authored ID app transcript oracles
 in `guard` and the full `pkgs/id` flake check) runs via
 [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
-(`41 8 * * *` daily 08:41 UTC + `workflow_dispatch`, 10–360 min per-job timeout).
+(`41 8 * * *` daily 08:41 UTC + `workflow_dispatch`, 5–60 min per-job timeout).
 The canonical inventory of repository and fleet schedules is maintained in
 [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
 (`#17379`).
+
+## Manifest Drift Audit
+
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (1,152 lines), platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`), and build scripts (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) at base commit `dd8dee0c0386` confirms **zero manifest/source drift**:
+
+- **Identity & routing:** `id = "sprite-studio"`, `name = "Sprite Studio"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/sprite-studio"`.
+- **Platforms & bundle:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "screen"`, `line_mode = true`, and `wasm_bundle = "web/sprite-studio-web.wasm"` matches `web/build.sh`.
+- **Purity, capabilities & source anchors:** `purity = "impure"` and `permissions = ["time.tick"]` match `wants` (`core/App.roc:220-225`, subscribing to `time.tick:50` when `m.playing` and returning `"{}"` otherwise), with `App.program` (`46`), `App.stdio_program` (`53`), `snapshot` (`573`), `records` (`580-584`, emitting `"app_id":"sprite-studio"`), `restore` (`734`), `layout` (`813-814`), and `15` inline `expect` checks (`874-1127`).
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app sprite-studio` alongside `roc test pkgs/id/apps/sprite-studio/core/main.roc`.

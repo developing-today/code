@@ -1,7 +1,18 @@
 ## Restore the abandoned signal bell before the fog rolls in.
 Episode := {}.{
-    Room := [Entry, Workshop, BellVault].{}
-    State := { room : Room, lantern : Bool, oil : Bool, lit : Bool, won : Bool }.{}
+    Room := [Entry, Workshop, BellVault].{
+        is_eq : Room, Room -> Bool
+        is_eq = |a, b| match (a, b) {
+            (Room.Entry, Room.Entry) => Bool.True
+            (Room.Workshop, Room.Workshop) => Bool.True
+            (Room.BellVault, Room.BellVault) => Bool.True
+            _ => Bool.False
+        }
+    }
+    State := { room : Room, lantern : Bool, oil : Bool, lit : Bool, won : Bool }.{
+        is_eq : State, State -> Bool
+        is_eq = |a, b| a.room == b.room and a.lantern == b.lantern and a.oil == b.oil and a.lit == b.lit and a.won == b.won
+    }
     Reply := { state : State, text : Str }.{}
 
     start : State

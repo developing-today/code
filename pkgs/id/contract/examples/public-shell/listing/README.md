@@ -38,3 +38,17 @@ a changed artifact with the old report, an unknown publisher, a stale or
 delisted listing, and an unsupported required profile) are covered in
 `crates/id-worlds/src/shell_listing/tests.rs`, and independent-verification
 cases are covered in `crates/id-worlds/src/shell_listing/tests/verification.rs`.
+
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (see the registry for live workflow totals rather than hardcoded counts).
+- [ID CI Check Workflow](../../../../../../.github/workflows/id-check.yml) — nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + manual `workflow_dispatch`, `5`–`60` minute per-job timeouts).
+- [Patch Series Exchange Contract](../../../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
+
+## Living Roc Host ABI Cross-Reference
+
+Public-shell listings and host-compatibility profiles under `pkgs/id/` integrate with the living Roc host ABI contracts audited at `20771b70d47f`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../../../examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view`).

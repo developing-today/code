@@ -10,7 +10,7 @@ From `app.toml`:
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Default surface / Line mode:** `semantic`, `line_mode = true`
 - **WASM bundle:** `web/qr-web.wasm`
-- **Purity / Permissions:** `pure`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and includes 9 inline `expect` checks)
+- **Purity / Permissions:** `pure`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and includes 12 inline `expect` checks)
 
 ## Capabilities & Invariants
 
@@ -38,6 +38,7 @@ Command tokens are lowercased and a single leading `/` is stripped. Unknown comm
 - `format <svg|halfblock|ascii>` — Switch active display format (`ERR invalid_format=<val>` leaves format unchanged).
 - `resolve <uri> <auth> <lapsed>` — Resolve D1 URI (`<auth>` and `<lapsed>` treat `"true"`, `"1"`, or `"yes"` case-insensitively as true); returns `available` only when `valid && auth && !lapsed`, otherwise byte-identical `unavailable`.
 - `quit` — Set `last_msg = "BYE"`.
+- `challenge` — Start the additive 6-round QR/D1 quiz (state in the `game : Str` field, empty while idle; idle view/stdio advertise `[Challenge]`): rounds cover the default 101-char D1 obj URI as v5-M 37x37 Alphanumeric, EC level `M`, uppercase Alphanumeric carrier text, portable `id://any/graph/v2/obj/...` authority, `raw-blake3-256.` + 64 lowercase hex (79 bytes) digest ids, and flipping the last module yielding `ReedSolomonError` (run 1 answers 1, 2, 3, 2, 1, 4). While a game is active only, `answer <n>`/bare `1`–`4`, `hint` (−25 once per round), `next` (mid-game skip costs 1 of 3 lives; after game over banks the score into a harder run with lives 3→2→1 and rotated choices), `help`, and `quit`/`challenge off` (exit to viewer) are intercepted; idle replies are untouched. Correct gains `100 * run + 25 * streak`, win is ≥4/6 with an S/A/B/C grade, running out of lives is `CHALLENGE LOSE`, last life shows `DANGER`, and HUD + `[Answer 1]…[Hint] [Next] [Help]` button row appear in `last_msg`, the semantic view (`Ui.actions` answer/hint/next/help), and `stdio_view`.
 
 ## Records, Snapshot & Restore
 
@@ -66,6 +67,16 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/qr/stdio/build.sh
 - **Manifest & capability parity (`app.toml` vs `core/App.roc`)**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
   - `purity = "pure"`, `permissions = []`.
-  - `wants` (`core/App.roc:134-135`) returns `"{}"` unconditionally (`wants = |_model| "{}"`; verified by `expect` at line 1338), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.
+  - `wants` (`core/App.roc:141-142`) returns `"{}"` unconditionally (`wants = |_model| "{}"`; verified by `expect` at line 1906), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.
 
-- `challenge` — Start the additive 6-round QR/D1 quiz (state in the `game : Str` field, empty while idle; idle view/stdio advertise `[Challenge]`): rounds cover the default 101-char D1 obj URI as v5-M 37x37 Alphanumeric, EC level `M`, uppercase Alphanumeric carrier text, portable `id://any/graph/v2/obj/...` authority, `raw-blake3-256.` + 64 lowercase hex (79 bytes) digest ids, and flipping the last module yielding `ReedSolomonError` (run 1 answers 1, 2, 3, 2, 1, 4). While a game is active only, `answer <n>`/bare `1`–`4`, `hint` (−25 once per round), `next` (mid-game skip costs 1 of 3 lives; after game over banks the score into a harder run with lives 3→2→1 and rotated choices), `help`, and `quit`/`challenge off` (exit to viewer) are intercepted; idle replies are untouched. Correct gains `100 * run + 25 * streak`, win is ≥4/6 with an S/A/B/C grade, running out of lives is `CHALLENGE LOSE`, last life shows `DANGER`, and HUD + `[Answer 1]…[Hint] [Next] [Help]` button row appear in `last_msg`, the semantic view (`Ui.actions` answer/hint/next/help), and `stdio_view`.
+## Manifest (`app.toml`) Audit
+
+Audited line-by-line on `2027-01-01T13:15:26Z` / `2027-01-01T07:15:26-06:00` (base `3f95dfa787f61912937943e3be3254c0829a618b`, model `Gemini` generic runtime name, seed `Gemini|2027-01-01T13:15:26Z`):
+
+| Manifest section             | Declared value (`app.toml`)                                                                                                                                   | Verified source alignment                                                                                                                          |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app]`                      | `id = "qr"`, `name = "QR Code & D1 URI"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`                      | Matches `records` `"app_id": "qr"` (`core/App.roc:1616-1620`) and directory `pkgs/id/apps/qr/`.                                                    |
+| `[program]`                  | `kind = "roc-world"`, `source = "program/"`                                                                                                                   | `program/main.roc:10` binds `App.program` (`core/App.roc:57-67`); `program/build.sh` builds the Wasm32 host bundle.                                |
+| `[interfaces.web]`           | `mode = "adapter"`, `route = "/qr"`                                                                                                                           | `web/main.roc:10` binds `App.program` with `wasm_bundle = "web/qr-web.wasm"`; `web/build.sh` runs `wasm-opt`/`wasm-tools`.                         |
+| `[platforms]` (targets)      | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; `default_surface = "semantic"`; `line_mode = true` | `stdio/main.roc:10` binds `App.stdio_program` (`core/App.roc:69-74`); `core/App.roc` has 2,123 lines and 12 inline `expect` checks (`L1890-2092`). |
+| `[platforms]` (capabilities) | `purity = "pure"`, `permissions = []`                                                                                                                         | `wants =                                                                                                                                           | _model | "{}"` (`core/App.roc:141-142`, asserted at `L1906`) matches zero runtime capability requests. |

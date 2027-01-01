@@ -342,6 +342,34 @@ class LagTests(unittest.TestCase):
             hf._gh_text = original
         self.assertIsNone(got["moved_past_at"])
 
+    def test_lag_above_old_cap_is_measured_within_slo(self):
+        # Regression oracle: run 53146600164 had a 1,173-commit Drive
+        # lag whose first-parent age was under the 26h SLO. Keep enough
+        # compare rows to measure that lag instead of rejecting it at
+        # the former 1,000-commit ceiling.
+        count = 1173
+        chain = [f"{i:040x}" for i in range(1, count)]
+        rows = [(HEAD_A, chain[-1], NOW.isoformat())]
+        rows.extend(
+            (chain[index], chain[index - 1], NOW.isoformat())
+            for index in range(len(chain) - 1, 0, -1)
+        )
+        rows.append((chain[0], B, (NOW - timedelta(hours=8)).isoformat()))
+        listing = "\n".join(f"{sha}\t{parent}\t{when}" for sha, parent, when in rows)
+        original = hf._gh_text
+        try:
+            hf._gh_text = lambda args: (
+                listing
+                if "--paginate" in args
+                else '{"status":"ahead","ahead_by":1173}'
+            )
+            got = hf.fetch_lag("developing-today/code", B, HEAD_A)
+        finally:
+            hf._gh_text = original
+        self.assertEqual(got["relation"], "behind")
+        self.assertEqual(got["behind_by"], count)
+        self.assertEqual(got["moved_past_at"], NOW - timedelta(hours=8))
+
     def test_first_parent_walk(self):
         C = "c" * 40
         t1 = datetime(2026, 11, 25, 9, tzinfo=timezone.utc)

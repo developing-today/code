@@ -14,17 +14,16 @@
 ## Exposed by `platform.roc`, `platform-pure.roc`, and `package.roc`;
 ## omitted from `platform-no-caps.roc` (reduced negative-test fixture).
 
-Param : { key : Str, value : Str }
-
-Command : {
-    raw : Str,
-    command : Str,
-    is_slash : Bool,
-    args : List(Str),
-    params : List(Param),
-}
-
 Line := {}.{
+    Param : { key : Str, value : Str }
+
+    Command : {
+        raw : Str,
+        command : Str,
+        is_slash : Bool,
+        args : List(Str),
+        params : List(Param),
+    }
     ## Default and maximum widths matching `world_presentation.rs`.
     default_width : U64
     default_width = 80

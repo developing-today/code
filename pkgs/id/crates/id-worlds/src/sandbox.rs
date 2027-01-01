@@ -1,7 +1,8 @@
 //! Minimal, capability-free Wasm runner for world state transitions.
 //!
 //! The guest ABI follows `examples/roc-world/ABI.md` (Plaza ABI v1, 16
-//! allowlisted `plaza_*` exports plus linear `memory`):
+//! allowlisted `plaza_*` exports plus linear `memory` and an optional trio
+//! of compiler stack globals):
 //! - Required core exports: `memory`, `plaza_alloc(i32) -> i32`,
 //!   `plaza_free(i32, i32)`, `plaza_init(i64) -> i32`,
 //!   `plaza_update(i32, i32, i32, i32) -> i32` (model, participant, ptr, len),
@@ -820,7 +821,24 @@ impl Sandbox {
             imports.join(", ")
         );
         let mut exports = std::collections::HashSet::new();
+        // Roc's default Wasm32 linker exports these together. Validate even
+        // on cache hits and never use guest stack values for host bounds.
+        let mut stack_globals = 0;
         for export in module.exports() {
+            let name = export.name();
+            if matches!(name, "__stack_pointer" | "__stack_low" | "__stack_high") {
+                ensure!(
+                    matches!(
+                        export.ty(),
+                        wasmtime::ExternType::Global(ty)
+                            if ty.content().is_i32()
+                                && ty.mutability().is_var() == (name == "__stack_pointer")
+                    ),
+                    "invalid Roc stack global `{name}`"
+                );
+                stack_globals += 1;
+                continue;
+            }
             ensure!(
                 matches!(
                     export.name(),
@@ -847,6 +865,11 @@ impl Sandbox {
             );
             exports.insert(export.name());
         }
+        // Wasm validation guarantees unique export names.
+        ensure!(
+            matches!(stack_globals, 0 | 3),
+            "incomplete Roc stack globals"
+        );
         for required in [
             "memory",
             "plaza_alloc",
@@ -2458,6 +2481,47 @@ mod tests {
         ECHO.replacen("(module", &format!("(module {export}"), 1)
     }
 
+    // Oracle: ABI.md permits all three correctly typed linker globals or none.
+    #[test]
+    fn roc_stack_globals_are_optional_and_do_not_change_the_guest_abi() {
+        let guest = abi_guest(
+            r#"(global (export "__stack_pointer") (mut i32) (i32.const 4096))
+               (global (export "__stack_low") i32 (i32.const 128))
+               (global (export "__stack_high") i32 (i32.const 4096))"#,
+        );
+        for module in [ECHO, guest.as_str()] {
+            let mut world = compile(module, SandboxLimits::default())
+                .unwrap()
+                .instantiate(7)
+                .unwrap();
+            assert_eq!(world.view().unwrap(), b"hello");
+        }
+    }
+
+    #[test]
+    fn roc_stack_metadata_requires_exact_types_and_a_complete_set() {
+        // Oracle: reject malformed exports at admission, before instantiation.
+        for export in [
+            r#"(func (export "__stack_pointer") (result i32) (i32.const 0))"#,
+            r#"(global (export "__stack_pointer") i32 (i32.const 0))"#,
+            r#"(global (export "__stack_pointer") (mut i64) (i64.const 0))"#,
+            r#"(global (export "__stack_low") (mut i32) (i32.const 0))"#,
+            r#"(global (export "__stack_high") i64 (i64.const 0))"#,
+        ] {
+            let err = compile(&abi_guest(export), SandboxLimits::default()).unwrap_err();
+            assert!(
+                err.to_string().contains("invalid Roc stack global"),
+                "{err}"
+            );
+        }
+        let partial = abi_guest(
+            r#"(global (export "__stack_low") i32 (i32.const 0))
+               (global (export "__stack_high") i32 (i32.const 4096))"#,
+        );
+        let err = compile(&partial, SandboxLimits::default()).unwrap_err();
+        assert!(err.to_string().contains("incomplete Roc stack globals"));
+    }
+
     // Oracle for IDEA-0010's named-profile getters: the Roc platform ABI
     // records dialect roc-v1 and state codec utf8-text-v1 as version 1.
     fn profile_guest(exports: &str) -> String {
@@ -3645,19 +3709,14 @@ mod tests {
             .await
             .expect("both spinners entered the budget");
 
+            // A Wasmtime epoch can grant the victim its permit before this
+            // thread polls the queue. Time the whole request and verify its
+            // durable wait counter after settlement instead of sampling depth.
+            let started = std::time::Instant::now();
             let mut victim_task = tokio::spawn(async move {
                 victim.update(7, b"light").unwrap();
                 assert_eq!(victim.view().unwrap(), b"hello");
             });
-            tokio::time::timeout(std::time::Duration::from_secs(2), async {
-                while budget.waiting() == 0 {
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .expect("the victim queued behind the two active spinners");
-
-            let started = std::time::Instant::now();
             let completed_before_timeout = match tokio::time::timeout(
                 std::time::Duration::from_millis(250),
                 &mut victim_task,
@@ -3680,6 +3739,10 @@ mod tests {
                 victim_task.await.expect("the timed-out victim eventually completed without panicking");
             }
             let turn_state = budget.snapshot();
+            assert!(
+                turn_state.keys["victim"].waits > 0,
+                "victim never queued behind the two spinners: {turn_state:?}"
+            );
             let yielded = turn_state.keys["spinner-a"].yields
                 + turn_state.keys["spinner-b"].yields;
 
@@ -4188,6 +4251,13 @@ mod tests {
             let (mut store, instance) = conformance_raw_instance(&runner);
             for export in runner.module.exports() {
                 let name = export.name();
+                if matches!(name, "__stack_pointer" | "__stack_low" | "__stack_high") {
+                    let global = instance.get_global(&mut store, name).unwrap();
+                    let ty = global.ty(&store);
+                    assert!(ty.content().is_i32(), "{label}: wrong type for {name}");
+                    assert_eq!(ty.mutability().is_var(), name == "__stack_pointer");
+                    continue;
+                }
                 assert!(
                     name == "memory" || documented.iter().any(|(n, _, _)| n == name),
                     "{label}: export `{name}` is not documented in ABI.md"

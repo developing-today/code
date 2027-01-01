@@ -149,7 +149,7 @@ test("Actions grants: deploy workflows read their granted names, nothing else", 
   assert.equal(((await wrongEvent.json()) as { error: string }).error, "actions_identity_denied");
 
   // A granted workflow cannot read a name outside its grant.
-  const wrongName = await lookup(deploy, "name=turso.platform-api-token-muse-cli");
+  const wrongName = await lookup(deploy, "name=bitwarden-secrets-manager-access-token.bws");
   assert.equal(wrongName.status, 403);
   assert.equal(((await wrongName.json()) as { error: string }).error, "secret_name_denied");
 
@@ -228,9 +228,55 @@ test("Actions grants: deploy workflows read their granted names, nothing else", 
     "name=fleet.hosted-secrets-token",
   );
   assert.equal(mcpxWrongEvent.status, 403);
-  const mcpxWrongName = await lookup(mcpxDeploy, "name=cloudflare.api-token-account-wide");
+  const mcpxWrongName = await lookup(mcpxDeploy, "name=bws.access-token");
   assert.equal(mcpxWrongName.status, 403);
   assert.equal(((await mcpxWrongName.json()) as { error: string }).error, "secret_name_denied");
+  await store.put("mcpx.id-key-vault-kek", "vault-kek-test-value");
+  assert.equal((await lookup(mcpxDeploy, "name=mcpx.id-key-vault-kek")).status, 200);
+  assert.equal((await lookup(mcpxDeploy, "name=cloudflare.api-token-account-wide")).status, 200);
+
+  // id-explorer-deploy.yml reads the four android-signing entries so
+  // its publish job can sign the Launchpad APK in Actions. Push and
+  // workflow_dispatch on main only; the release event (tag ref) and
+  // every other name stay denied.
+  for (const name of [
+    "android-signing.key-alias",
+    "android-signing.keystore-base64",
+    "android-signing.keystore-password",
+    "android-signing.key-password",
+  ]) {
+    await store.put(name, `value-for-${name}`);
+  }
+  const signingQuery = [
+    "android-signing.key-alias",
+    "android-signing.keystore-base64",
+    "android-signing.keystore-password",
+    "android-signing.key-password",
+  ]
+    .map((name) => `name=${name}`)
+    .join("&");
+  const explorerDeploy = await asWorkflow("id-explorer-deploy.yml", "push");
+  const signingRead = await lookup(explorerDeploy, signingQuery);
+  assert.equal(signingRead.status, 200);
+  const signingBody = (await signingRead.json()) as {
+    entries: { name: string; found: boolean; value?: string }[];
+  };
+  assert.equal(signingBody.entries.length, 4);
+  for (const entry of signingBody.entries) {
+    assert.equal(entry.found, true);
+    assert.equal(entry.value, `value-for-${entry.name}`);
+  }
+  const explorerDispatch = await asWorkflow("id-explorer-deploy.yml", "workflow_dispatch");
+  assert.equal((await lookup(explorerDispatch, signingQuery)).status, 200);
+  // The pre-existing Cloudflare grant on the same workflow still reads.
+  assert.equal((await lookup(explorerDeploy, "name=cloudflare.api-token-account-wide")).status, 200);
+  for (const event of ["release", "schedule"]) {
+    const wrongEvent = await lookup(await asWorkflow("id-explorer-deploy.yml", event), signingQuery);
+    assert.equal(wrongEvent.status, 403);
+  }
+  const explorerWrongName = await lookup(explorerDeploy, "name=fleet.hosted-secrets-token");
+  assert.equal(explorerWrongName.status, 403);
+  assert.equal(((await explorerWrongName.json()) as { error: string }).error, "secret_name_denied");
 });
 
 test("Actions grants: vendor-sync.yml reads github-cli.hosts-yml on workflow_dispatch and schedule only", async () => {
@@ -482,4 +528,623 @@ test("Actions OIDC write: pm-service-deploy.yml on main writes only granted name
   const del = await sync(goodToken, { delete: ["pm-service.access-aud"] });
   assert.equal(del.status, 403);
   assert.equal(((await del.json()) as { error: string }).error, "secret_delete_denied");
+});
+
+test("dynamic OIDC grants: org wildcard, workflow, ref, read/write modes, and reserved key hidden from listNames", async () => {
+  const {
+    DYNAMIC_OIDC_GRANTS_KEY,
+    deleteDynamicOidcGrant,
+    loadDynamicOidcGrants,
+    matchesDynamicOidcGrant,
+    upsertDynamicOidcGrant,
+  } = await import("../src/secrets-door.ts");
+  const store = new FixtureSecretsStore();
+  await store.put("cloudflare.api-token-account-wide", "cf-secret");
+  const grant = await upsertDynamicOidcGrant(store, {
+    id: "devtoday-org-read",
+    repo: "developing-today/*",
+    workflow: "*",
+    ref: "refs/heads/main",
+    events: ["push", "workflow_dispatch"],
+    mode: "read",
+    names: ["cloudflare.api-token-account-wide"],
+    tools: ["fleet.secrets.list", "fleet.workflow.dispatch"],
+    description: "Org-wide CI read grant",
+  });
+  assert.equal(grant.id, "devtoday-org-read");
+  assert.deepEqual(await store.listNames(), ["cloudflare.api-token-account-wide"]);
+  assert.equal((await store.listNames()).includes(DYNAMIC_OIDC_GRANTS_KEY), false);
+  assert.equal(
+    matchesDynamicOidcGrant(
+      grant,
+      {
+        repository: "developing-today/new-repo",
+        workflow_ref: "developing-today/new-repo/.github/workflows/deploy.yml@refs/heads/main",
+        ref: "refs/heads/main",
+        event_name: "push",
+      },
+      "read",
+    ),
+    true,
+  );
+  assert.equal(
+    matchesDynamicOidcGrant(
+      grant,
+      {
+        repository: "other-org/new-repo",
+        workflow_ref: "other-org/new-repo/.github/workflows/deploy.yml@refs/heads/main",
+        ref: "refs/heads/main",
+        event_name: "push",
+      },
+      "read",
+    ),
+    false,
+  );
+  assert.equal(
+    matchesDynamicOidcGrant(
+      grant,
+      {
+        repository: "developing-today/new-repo",
+        workflow_ref: "developing-today/new-repo/.github/workflows/deploy.yml@refs/heads/main",
+        ref: "refs/heads/main",
+        event_name: "push",
+      },
+      "write",
+    ),
+    false,
+  );
+  assert.equal(await deleteDynamicOidcGrant(store, "devtoday-org-read"), true);
+  assert.deepEqual(await loadDynamicOidcGrants(store), []);
+});
+
+test("OIDC MCP grant oracle: mode=mcp allows empty names with tools/scopes, derives scopes, and matches workflow claims", async () => {
+  const { deriveScopesFromTools, matchesDynamicOidcGrantForMcp, parseDynamicOidcGrant } = await import(
+    "../src/secrets-door.ts"
+  );
+  const grant = parseDynamicOidcGrant({
+    id: "devtoday-ci-mcp",
+    repo: "developing-today/*",
+    workflow: "ci.yml",
+    ref: "refs/heads/*",
+    events: ["push", "workflow_dispatch"],
+    mode: "mcp",
+    tools: ["fleet.repo.git.push", "fleet.repo.patch.apply", "cf.zones.list"],
+  });
+  assert.equal(grant.mode, "mcp");
+  assert.deepEqual(grant.names, []);
+  const derived = deriveScopesFromTools(grant.tools ?? []);
+  assert.equal(derived.includes("fleet:pr:write"), true);
+  assert.equal(derived.includes("cf:read"), true);
+
+  assert.equal(
+    matchesDynamicOidcGrantForMcp(grant, {
+      repository: "developing-today/code",
+      workflow_ref: "developing-today/code/.github/workflows/ci.yml@refs/heads/feat/x",
+      ref: "refs/heads/feat/x",
+      event_name: "push",
+    }),
+    true,
+  );
+  assert.equal(
+    matchesDynamicOidcGrantForMcp(grant, {
+      repository: "other-org/code",
+      workflow_ref: "other-org/code/.github/workflows/ci.yml@refs/heads/main",
+      ref: "refs/heads/main",
+      event_name: "push",
+    }),
+    false,
+  );
+  assert.throws(
+    () =>
+      parseDynamicOidcGrant({
+        id: "empty-mcp",
+        repo: "developing-today/code",
+        workflow: "ci.yml",
+        ref: "refs/heads/main",
+        events: ["push"],
+        mode: "mcp",
+      }),
+    /mcp grants require at least one tool or scope/,
+  );
+});
+
+test("canonical authz parity oracle: FLEET_SCOPES matches FLEET_CANONICAL_SCOPES and deriveScopesFromTools covers all 29 MCPX scopes", async () => {
+  const { FLEET_CANONICAL_SCOPES, MCPX_CANONICAL_SCOPES } = await import("../../../hosted-primitives/src/authz.ts");
+  const { FLEET_SCOPES } = await import("../src/mcp-tools.ts");
+  const { deriveScopesFromTools } = await import("../src/secrets-door.ts");
+
+  assert.deepEqual([...FLEET_SCOPES], [...FLEET_CANONICAL_SCOPES]);
+
+  const allDerived = new Set(deriveScopesFromTools(["*"]));
+  for (const scope of MCPX_CANONICAL_SCOPES) {
+    assert.equal(allDerived.has(scope), true, `deriveScopesFromTools(['*']) missing ${scope}`);
+  }
+  assert.equal(allDerived.size, MCPX_CANONICAL_SCOPES.length);
+
+  const fleetDerived = new Set(deriveScopesFromTools(["fleet.*"]));
+  assert.deepEqual(fleetDerived, new Set(FLEET_SCOPES));
+
+  // Regression checks for the 12 scopes previously omitted by deriveScopesFromTools.
+  assert.equal(deriveScopesFromTools(["fleet.queue.cancel"]).includes("fleet:queue:admin"), true);
+  assert.equal(deriveScopesFromTools(["fleet.secrets.list"]).includes("fleet:secrets:meta"), true);
+  assert.equal(deriveScopesFromTools(["fleet.bridge.send"]).includes("fleet:bridge"), true);
+  assert.equal(deriveScopesFromTools(["fleet.kv.pipeline"]).includes("fleet:kv"), true);
+  assert.equal(deriveScopesFromTools(["fleet.decisions.feed"]).includes("fleet:decisions"), true);
+  assert.equal(deriveScopesFromTools(["fleet.feed.get"]).includes("fleet:feed"), true);
+  assert.equal(deriveScopesFromTools(["fleet.repo.milestones.create"]).includes("fleet:github:admin"), true);
+  assert.equal(deriveScopesFromTools(["launchpad.catalog.search"]).includes("launchpad:catalog:read"), true);
+  assert.equal(deriveScopesFromTools(["launchpad.app.publish"]).includes("launchpad:write"), true);
+  assert.equal(deriveScopesFromTools(["id.nav"]).includes("id:nav:read"), true);
+  assert.equal(deriveScopesFromTools(["id.record.write"]).includes("id:write"), true);
+  assert.equal(deriveScopesFromTools(["atlas.admin.reindex"]).includes("atlas:admin"), true);
+});
+
+test("OIDC verify oracle: preserves all verified GitHub claims in oidc_claims and enforces strict grant intersection", async () => {
+  const { handleOidcVerifyForMcp, upsertDynamicOidcGrant, MCPX_OIDC_AUDIENCE } = await import("../src/secrets-door.ts");
+  const ACTIONS_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
+
+  const keyPair = await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const pubJwk = {
+    ...(await crypto.subtle.exportKey("jwk", keyPair.publicKey)),
+    kid: "oidc-test-kid",
+    kty: "RSA",
+    alg: "RS256",
+    use: "sig",
+  };
+  const b64u = (obj: unknown) => btoa(JSON.stringify(obj)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  const nowSec = Math.floor(Date.now() / 1000);
+  const fullClaims = {
+    iss: ACTIONS_OIDC_ISSUER,
+    aud: MCPX_OIDC_AUDIENCE,
+    sub: "repo:developing-today/code:ref:refs/heads/feat/oidc",
+    jti: "jti-abc-123",
+    ref: "refs/heads/feat/oidc",
+    head_ref: "feat/oidc",
+    base_ref: "main",
+    ref_type: "branch",
+    sha: "deadbeef1234",
+    repository: "developing-today/code",
+    repository_owner: "developing-today",
+    repository_owner_id: "123",
+    repository_id: "456",
+    repository_visibility: "private",
+    run_id: "7890",
+    run_number: "42",
+    run_attempt: "2",
+    actor: "octocat",
+    actor_id: "99",
+    workflow: "CI",
+    workflow_ref: "developing-today/code/.github/workflows/ci.yml@refs/heads/feat/oidc",
+    job_workflow_ref: "developing-today/code/.github/workflows/ci.yml@refs/heads/feat/oidc",
+    event_name: "push",
+    environment: "production",
+    runner_environment: "github-hosted",
+    custom_extra_claim: "keep-me",
+    iat: nowSec - 10,
+    exp: nowSec + 300,
+  };
+  const header = b64u({ alg: "RS256", kid: "oidc-test-kid", typ: "JWT" });
+  const payload = b64u(fullClaims);
+  const sigBuf = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    keyPair.privateKey,
+    new TextEncoder().encode(`${header}.${payload}`),
+  );
+  let sigBin = "";
+  for (const b of new Uint8Array(sigBuf)) sigBin += String.fromCharCode(b);
+  const sig = btoa(sigBin).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  const jwt = `${header}.${payload}.${sig}`;
+
+  const kv = new Map<string, string>();
+  const store = {
+    get: async (k: string) => kv.get(k) ?? null,
+    put: async (k: string, v: string) => {
+      kv.set(k, v);
+    },
+    delete: async (k: string) => {
+      kv.delete(k);
+    },
+    list: async () => [...kv.keys()],
+  };
+  await upsertDynamicOidcGrant(store, {
+    id: "g-full-claims",
+    repo: "developing-today/code",
+    workflow: "ci.yml",
+    ref: "refs/heads/*",
+    events: ["push"],
+    mode: "mcp",
+    scopes: ["fleet:read"],
+    tools: ["fleet.repo.branches.list"],
+  });
+
+  const deps: any = {
+    secretsStore: store,
+    jwksFetcher: async () => ({ keys: [pubJwk] }),
+    now: () => nowSec * 1000,
+  };
+
+  const res = await handleOidcVerifyForMcp(
+    new Request("https://fleet-hosted.internal/v1/oidc/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ oidc_jwt: jwt, requested_scopes: ["fleet:read", "fleet:pr:merge"] }),
+    }),
+    { kind: "service", bindingId: "b1", roles: [], serviceLabel: "mcpx" } as any,
+    deps,
+  );
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as any;
+  assert.equal(body.ok, true);
+  assert.equal(body.issuer, ACTIONS_OIDC_ISSUER);
+  // Scope intersection cannot widen beyond grant
+  assert.deepEqual(body.scopes, ["fleet:read"]);
+  // Every standard + custom claim preserved in oidc_claims
+  assert.equal(body.oidc_claims.jti, "jti-abc-123");
+  assert.equal(body.oidc_claims.run_attempt, "2");
+  assert.equal(body.oidc_claims.sha, "deadbeef1234");
+  assert.equal(body.oidc_claims.runner_environment, "github-hosted");
+  assert.equal(body.oidc_claims.custom_extra_claim, "keep-me");
+});
+
+test("actions secrets lookup oracle: accepts both repeated name= and CSV names= and rejects unknown keys or disallowed names", async () => {
+  const { handleActionsSecretsLookup, upsertDynamicOidcGrant } = await import("../src/secrets-door.ts");
+  const ACTIONS_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
+  const ACTIONS_OIDC_AUDIENCE = "fleet-secrets-turso-admin";
+
+  const keyPair = await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const pubJwk = {
+    ...(await crypto.subtle.exportKey("jwk", keyPair.publicKey)),
+    kid: "lookup-kid",
+    kty: "RSA",
+    alg: "RS256",
+    use: "sig",
+  };
+  const b64u = (obj: unknown) => btoa(JSON.stringify(obj)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  const nowSec = Math.floor(Date.now() / 1000);
+  const header = b64u({ alg: "RS256", kid: "lookup-kid", typ: "JWT" });
+  const payload = b64u({
+    iss: ACTIONS_OIDC_ISSUER,
+    aud: ACTIONS_OIDC_AUDIENCE,
+    sub: "repo:developing-today/code:ref:refs/heads/main",
+    repository: "developing-today/code",
+    workflow_ref: "developing-today/code/.github/workflows/ci.yml@refs/heads/main",
+    ref: "refs/heads/main",
+    event_name: "push",
+    iat: nowSec - 10,
+    exp: nowSec + 300,
+  });
+  const sigBuf = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    keyPair.privateKey,
+    new TextEncoder().encode(`${header}.${payload}`),
+  );
+  let sigBin = "";
+  for (const b of new Uint8Array(sigBuf)) sigBin += String.fromCharCode(b);
+  const jwt = `${header}.${payload}.${btoa(sigBin).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")}`;
+
+  const kv = new Map<string, string>([
+    ["secret.one", "val-one"],
+    ["secret.two", "val-two"],
+  ]);
+  const store = {
+    get: async (k: string) => kv.get(k) ?? null,
+    put: async (k: string, v: string) => {
+      kv.set(k, v);
+    },
+    delete: async (k: string) => {
+      kv.delete(k);
+    },
+    list: async () => [...kv.keys()],
+  };
+  await upsertDynamicOidcGrant(store, {
+    id: "g-lookup",
+    repo: "developing-today/code",
+    workflow: "ci.yml",
+    ref: "refs/heads/main",
+    events: ["push"],
+    mode: "read",
+    names: ["secret.one", "secret.two"],
+  });
+
+  const deps: any = {
+    secretsStore: store,
+    jwksFetcher: async () => ({ keys: [pubJwk] }),
+    now: () => nowSec * 1000,
+  };
+
+  // Repeated name=
+  const r1 = await handleActionsSecretsLookup(
+    new Request("https://fleet-hosted.internal/v1/secrets/actions/lookup?name=secret.one&name=secret.two", {
+      headers: { authorization: `Bearer ${jwt}` },
+    }),
+    deps,
+  );
+  assert.equal(r1.status, 200);
+  const b1 = (await r1.json()) as any;
+  assert.equal(b1.entries.length, 2);
+
+  // CSV names=
+  const r2 = await handleActionsSecretsLookup(
+    new Request("https://fleet-hosted.internal/v1/secrets/actions/lookup?names=secret.one,secret.two", {
+      headers: { authorization: `Bearer ${jwt}` },
+    }),
+    deps,
+  );
+  assert.equal(r2.status, 200);
+  const b2 = (await r2.json()) as any;
+  assert.equal(b2.entries.length, 2);
+
+  // Unknown query param still rejected
+  await assert.rejects(
+    () =>
+      handleActionsSecretsLookup(
+        new Request("https://fleet-hosted.internal/v1/secrets/actions/lookup?name=secret.one&extra=1", {
+          headers: { authorization: `Bearer ${jwt}` },
+        }),
+        deps,
+      ),
+    (err: any) => err?.status === 403 && err?.code === "secret_name_denied",
+  );
+});
+
+test("Actions OIDC grants oracle (P0-1/P3-1/P3-5): read and write policies for fleet-hosted-deploy, cf-worker-versions-release, pm-service-deploy, and id-explorer-deploy", async () => {
+  // Oracle (P0-1 / P3-1 / P3-5): each workflow on refs/heads/main may read
+  // and write ONLY the exact secrets declared in ACTIONS_GRANTS and
+  // ACTIONS_WRITE_GRANTS under its allowed events; ungranted secrets,
+  // ungranted events, pull_request refs, and delete operations fail closed 403.
+  const {
+    FLEET_HOSTED_HOSTS_TOKEN_NAME,
+    ROC_PROVENANCE_SIGNING_NAMES,
+    TURSO_PLATFORM_MUSE_TOKEN_NAME,
+    TURSO_TELEMETRY_TOKEN_NAME,
+    TURSO_TELEMETRY_URL_NAME,
+  } = await import("../src/secrets-door.ts");
+
+  const harness = await makeHarness();
+  const store = new FixtureSecretsStore();
+  await store.put("cloudflare.api-token-account-wide", "cf-secret-val");
+  await store.put("bitwarden-secrets-manager-access-token.bws", "bws-secret-val");
+  await store.put("fleet.hosted-secrets-token", "secrets-door-val");
+  await store.put(FLEET_HOSTED_HOSTS_TOKEN_NAME, "hosts-token-initial");
+  await store.put(TURSO_PLATFORM_MUSE_TOKEN_NAME, "turso-platform-val");
+  await store.put(TURSO_TELEMETRY_URL_NAME, "https://fleet-host-telemetry-dezren39.turso.io");
+  await store.put(TURSO_TELEMETRY_TOKEN_NAME, "turso-telemetry-jwt-initial");
+  await store.put(ROC_PROVENANCE_SIGNING_NAMES[0], "PRIVATE-PEM-INITIAL");
+  await store.put(ROC_PROVENANCE_SIGNING_NAMES[1], "PUBLIC-PEM-INITIAL");
+
+  const deps: AuthDeps = { ...harness.deps, secretsStore: store };
+  const now = Math.floor(Date.now() / 1000);
+  const signFor = (workflow: string, event_name: string, ref = "refs/heads/main") =>
+    harness.sign({
+      iss: "https://token.actions.githubusercontent.com",
+      aud: "fleet-secrets-turso-admin",
+      sub: `repo:developing-today/code:${event_name}`,
+      iat: now,
+      exp: now + 300,
+      repository: "developing-today/code",
+      ref,
+      event_name,
+      workflow_ref: `developing-today/code/.github/workflows/${workflow}@${ref}`,
+    });
+
+  const lookup = (token: string, query: string) =>
+    dispatch(
+      new Request(`https://fleet-hosted.test/v1/secrets/actions/lookup?${query}`, {
+        headers: { authorization: `Bearer ${token}` },
+      }),
+      deps,
+    );
+
+  const sync = (token: string, body: unknown) =>
+    dispatch(
+      new Request("https://fleet-hosted.test/v1/secrets/actions/sync", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+      }),
+      deps,
+    );
+
+  const fleetReadQuery = [
+    "cloudflare.api-token-account-wide",
+    FLEET_HOSTED_HOSTS_TOKEN_NAME,
+    TURSO_PLATFORM_MUSE_TOKEN_NAME,
+    TURSO_TELEMETRY_URL_NAME,
+    TURSO_TELEMETRY_TOKEN_NAME,
+  ].join(",");
+
+  // 1. fleet-hosted-deploy.yml (push & workflow_dispatch): read 5, write 3.
+  for (const event of ["push", "workflow_dispatch"]) {
+    const tok = await signFor("fleet-hosted-deploy.yml", event);
+    const readRes = await lookup(tok, `names=${fleetReadQuery}`);
+    assert.equal(readRes.status, 200);
+    const readBody = (await readRes.json()) as { entries: { name: string; found: boolean; value?: string }[] };
+    assert.equal(readBody.entries.length, 5);
+    assert.ok(readBody.entries.every((e) => e.found && typeof e.value === "string"));
+
+    const writeRes = await sync(tok, {
+      entries: [
+        { name: FLEET_HOSTED_HOSTS_TOKEN_NAME, value: `hosts-token-${event}` },
+        { name: TURSO_TELEMETRY_URL_NAME, value: `https://telemetry-${event}.turso.io` },
+        { name: TURSO_TELEMETRY_TOKEN_NAME, value: `telemetry-jwt-${event}` },
+      ],
+    });
+    assert.equal(writeRes.status, 200);
+    const writeText = await writeRes.text();
+    assert.equal(writeText.includes(`hosts-token-${event}`), false);
+    assert.equal(writeText.includes(`telemetry-jwt-${event}`), false);
+    const writeBody = JSON.parse(writeText) as { written: string[]; deleted: string[] };
+    assert.deepEqual(writeBody.written, [
+      FLEET_HOSTED_HOSTS_TOKEN_NAME,
+      TURSO_TELEMETRY_URL_NAME,
+      TURSO_TELEMETRY_TOKEN_NAME,
+    ]);
+    assert.deepEqual(writeBody.deleted, []);
+    assert.equal(await store.get(FLEET_HOSTED_HOSTS_TOKEN_NAME), `hosts-token-${event}`);
+
+    // Cannot write read-only Turso platform token or CF deploy token.
+    const denyWritePlatform = await sync(tok, {
+      entries: [{ name: TURSO_PLATFORM_MUSE_TOKEN_NAME, value: "overwrite" }],
+    });
+    assert.equal(denyWritePlatform.status, 403);
+    assert.equal(((await denyWritePlatform.json()) as { error: string }).error, "secret_name_denied");
+
+    // Cannot delete even a write-granted secret.
+    const denyDel = await sync(tok, { delete: [FLEET_HOSTED_HOSTS_TOKEN_NAME] });
+    assert.equal(denyDel.status, 403);
+    assert.equal(((await denyDel.json()) as { error: string }).error, "secret_delete_denied");
+  }
+
+  // 2. cf-worker-versions-release.yml (workflow_dispatch only): read 5, write 3; push denied.
+  const releaseDispatch = await signFor("cf-worker-versions-release.yml", "workflow_dispatch");
+  const releaseRead = await lookup(releaseDispatch, `names=${fleetReadQuery}`);
+  assert.equal(releaseRead.status, 200);
+  assert.equal(((await releaseRead.json()) as { entries: unknown[] }).entries.length, 5);
+
+  const releaseWrite = await sync(releaseDispatch, {
+    entries: [
+      { name: FLEET_HOSTED_HOSTS_TOKEN_NAME, value: "hosts-token-release" },
+      { name: TURSO_TELEMETRY_URL_NAME, value: "https://telemetry-release.turso.io" },
+      { name: TURSO_TELEMETRY_TOKEN_NAME, value: "telemetry-jwt-release" },
+    ],
+  });
+  assert.equal(releaseWrite.status, 200);
+  assert.equal(await store.get(TURSO_TELEMETRY_TOKEN_NAME), "telemetry-jwt-release");
+
+  const releasePush = await signFor("cf-worker-versions-release.yml", "push");
+  assert.equal((await lookup(releasePush, `name=${FLEET_HOSTED_HOSTS_TOKEN_NAME}`)).status, 403);
+  assert.equal(
+    (await sync(releasePush, { entries: [{ name: FLEET_HOSTED_HOSTS_TOKEN_NAME, value: "nope" }] })).status,
+    403,
+  );
+
+  // 3. pm-service-deploy.yml (push & workflow_dispatch): read hosts token only, write denied.
+  for (const event of ["push", "workflow_dispatch"]) {
+    const pmTok = await signFor("pm-service-deploy.yml", event);
+    const pmRead = await lookup(
+      pmTok,
+      `names=cloudflare.api-token-account-wide,fleet.hosted-secrets-token,${FLEET_HOSTED_HOSTS_TOKEN_NAME}`,
+    );
+    assert.equal(pmRead.status, 200);
+    const pmBody = (await pmRead.json()) as { entries: { name: string; found: boolean }[] };
+    assert.equal(pmBody.entries.length, 3);
+    assert.ok(pmBody.entries.every((e) => e.found));
+
+    const pmWriteDenied = await sync(pmTok, {
+      entries: [{ name: FLEET_HOSTED_HOSTS_TOKEN_NAME, value: "unauthorized-write" }],
+    });
+    assert.equal(pmWriteDenied.status, 403);
+    assert.equal(((await pmWriteDenied.json()) as { error: string }).error, "secret_name_denied");
+  }
+
+  // 4. id-explorer-deploy.yml (push & workflow_dispatch): read+write roc.provenance-ed25519-{private,public}-pem; other writes denied.
+  for (const event of ["push", "workflow_dispatch"]) {
+    const expTok = await signFor("id-explorer-deploy.yml", event);
+    const rocRead = await lookup(expTok, `names=${ROC_PROVENANCE_SIGNING_NAMES.join(",")}`);
+    assert.equal(rocRead.status, 200);
+    const rocBody = (await rocRead.json()) as { entries: { name: string; found: boolean; value?: string }[] };
+    assert.equal(rocBody.entries.length, 2);
+    assert.ok(rocBody.entries.every((e) => e.found));
+
+    const rocWrite = await sync(expTok, {
+      entries: [
+        { name: ROC_PROVENANCE_SIGNING_NAMES[0], value: `PRIVATE-PEM-${event}` },
+        { name: ROC_PROVENANCE_SIGNING_NAMES[1], value: `PUBLIC-PEM-${event}` },
+      ],
+    });
+    assert.equal(rocWrite.status, 200);
+    assert.equal(await store.get(ROC_PROVENANCE_SIGNING_NAMES[0]), `PRIVATE-PEM-${event}`);
+    assert.equal(await store.get(ROC_PROVENANCE_SIGNING_NAMES[1]), `PUBLIC-PEM-${event}`);
+
+    // Other secrets (even read-granted ones like CF deploy token or android signing) cannot be written.
+    const expWriteOther = await sync(expTok, {
+      entries: [{ name: "cloudflare.api-token-account-wide", value: "evil" }],
+    });
+    assert.equal(expWriteOther.status, 403);
+    assert.equal(((await expWriteOther.json()) as { error: string }).error, "secret_name_denied");
+
+    const expReadOther = await lookup(expTok, `name=${FLEET_HOSTED_HOSTS_TOKEN_NAME}`);
+    assert.equal(expReadOther.status, 403);
+    assert.equal(((await expReadOther.json()) as { error: string }).error, "secret_name_denied");
+  }
+
+  // Wrong event on id-explorer-deploy.yml is denied for write too.
+  const expRelease = await signFor("id-explorer-deploy.yml", "release");
+  assert.equal(
+    (await sync(expRelease, { entries: [{ name: ROC_PROVENANCE_SIGNING_NAMES[0], value: "nope" }] })).status,
+    403,
+  );
+});
+
+// #36355 managed sync: the recurring Bitwarden -> door producer.
+function managedReq(body: unknown): Request {
+  return bearerReq("/v1/secrets/sync-managed", SECRETS_TOKEN, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+function managedEntries(count: number, value = "v1"): { name: string; value: string }[] {
+  return Array.from({ length: count }, (_, i) => ({
+    name: `managed-${String(i).padStart(3, "0")}`,
+    value,
+  }));
+}
+
+test("managed sync upserts changed only, deletes manifest-scoped, spares hosted-native", async () => {
+  const store = new FixtureSecretsStore();
+  await store.put("fleet.hosted-secrets-token", "hosted-native");
+  const deps = await makeDeps(store);
+  const first = await dispatch(managedReq({ entries: managedEntries(60) }), deps);
+  assert.equal(first.status, 200);
+  const firstBody = (await first.json()) as {
+    written: string[];
+    unchanged: number;
+    deleted: string[];
+    managed: number;
+  };
+  assert.equal(firstBody.written.length, 60);
+  assert.equal(firstBody.managed, 60);
+  assert.deepEqual(firstBody.deleted, []);
+
+  // Second pass: 59 same values, one dropped, one changed.
+  const second = managedEntries(59);
+  second[0] = { name: "managed-000", value: "v2" };
+  const res = await dispatch(managedReq({ entries: second }), deps);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { written: string[]; unchanged: number; deleted: string[] };
+  assert.deepEqual(body.written, ["managed-000"]);
+  assert.equal(body.unchanged, 58);
+  assert.deepEqual(body.deleted, ["managed-059"]);
+  assert.equal(await store.get("managed-059"), null);
+  assert.equal(await store.get("fleet.hosted-secrets-token"), "hosted-native");
+  const names = await store.listNames();
+  assert.ok(names.includes("fleet.hosted-secrets-token"));
+  assert.ok(!names.some((n) => n.startsWith("__fleet_")), "internal keys stay out of list");
+});
+
+test("managed sync refuses tiny sets, explicit deletes, and mass deletes whole", async () => {
+  const store = new FixtureSecretsStore();
+  const deps = await makeDeps(store);
+  const tiny = await dispatch(managedReq({ entries: managedEntries(3) }), deps);
+  assert.equal(tiny.status, 409);
+  const explicit = await dispatch(managedReq({ entries: managedEntries(60), delete: ["managed-000"] }), deps);
+  assert.equal(explicit.status, 400);
+  assert.equal((await dispatch(managedReq({ entries: managedEntries(100) }), deps)).status, 200);
+  // Dropping 40 of 100 managed names trips the delete cap; nothing moves.
+  const mass = await dispatch(managedReq({ entries: managedEntries(60) }), deps);
+  assert.equal(mass.status, 409);
+  assert.notEqual(await store.get("managed-099"), null);
 });

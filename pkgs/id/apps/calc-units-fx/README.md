@@ -8,11 +8,13 @@ Every quantity is a Roc `Dec` value in SI base units with a dimension vector (le
 
 `app.toml` declares `id = "calc-units-fx"`, `name = "Units and currency"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/calc-units-fx"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/calc-units-fx-web.wasm"`, `purity = "pure"`, and `permissions = []`.
 
-- **Source & WANTS contract:** `core/App.roc` (115 inline `expect` checks) implements `wants = |_model| "{}"` at `core/App.roc:1746` (no host subscriptions or capability requests), conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Source & WANTS contract:** `core/App.roc` (128 inline `expect` checks) implements `wants = |_model| "{}"` at `core/App.roc:1746` (no host subscriptions or capability requests), conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Host adapters:**
   - `program/main.roc` (`roc-world`): binds `App.program`
   - `web/main.roc` (`roc-web-wasm`, bundle `web/calc-units-fx-web.wasm`): binds `App.program`
   - `stdio/main.roc` (`roc-stdio`): binds `App.stdio_program`
+
+- **Manifest Census (`app.toml:22-23`)**: audited against [`../../scripts/roc_app_census.py`](../../scripts/roc_app_census.py) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) (`purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:1746` and 128 inline `expect` checks); run `python3 pkgs/id/scripts/roc_app_census.py` from the repository root to re-verify.
 
 ## Commands and limits
 
@@ -56,7 +58,7 @@ The calculator family design marks this app L5 (optional `http.fetch`, degrading
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; `core/App.roc` contains 115 `expect` tests):
+From the repository root (remote CI is the supported verification path; `core/App.roc` contains 128 `expect` tests):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/calc-units-fx/core/main.roc
@@ -69,3 +71,25 @@ printf '1 mi to km
 ```
 
 Build outputs (`program/calc-units-fx.wasm`, `web/calc-units-fx-web.wasm`, and `stdio/calc-units-fx-stdio`) are gitignored.
+
+## Manifest (`app.toml`) Audit
+
+Line-by-line parity check against `pkgs/id/apps/calc-units-fx/app.toml`, `core/App.roc` (2543 lines, 128 inline `expect` tests), `program/main.roc`, `web/main.roc`, `stdio/main.roc`, and `web/build.sh` (audited at `origin/main` `7de87a496888`):
+
+| Manifest Key                  | Declared Value (`app.toml`)                                                                                           | Verified Source / Contract                                                                                    | Status |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------ |
+| `[app].id`                    | `"calc-units-fx"`                                                                                                     | `core/App.roc:1709` (`app_id = "calc-units-fx"` in `records`)                                                 | Match  |
+| `[app].name`                  | `"Units and currency"`                                                                                                | `README.md` title                                                                                             | Match  |
+| `[app].version`               | `"0.1.0"`                                                                                                             | Initial release manifest version                                                                              | Match  |
+| `[app].primary_genre`         | `"calculator"`                                                                                                        | Starter Conformance Library calculator family (#21551)                                                        | Match  |
+| `[app].genres`                | `["calculator", "everyday-tool"]`                                                                                     | Unit arithmetic and offline FX converter                                                                      | Match  |
+| `[program].kind`              | `"roc-world"`                                                                                                         | `program/main.roc:10` binds `App.program` (`core/App.roc:153-163`)                                            | Match  |
+| `[program].source`            | `"program/"`                                                                                                          | `program/main.roc` and `program/build.sh` present                                                             | Match  |
+| `[interfaces.web].mode`       | `"adapter"`                                                                                                           | `web/main.roc:10` binds `App.program` to `roc-web-wasm`                                                       | Match  |
+| `[interfaces.web].route`      | `"/calc-units-fx"`                                                                                                    | Canonical adapter route matching `app.id`                                                                     | Match  |
+| `[platforms].supported`       | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10` (`App.stdio_program` at `core/App.roc:165-170`) | Match  |
+| `[platforms].default_surface` | `"semantic"`                                                                                                          | Semantic layout surface with state-aware actions                                                              | Match  |
+| `[platforms].line_mode`       | `true`                                                                                                                | Line-command expression and challenge protocol                                                                | Match  |
+| `[platforms].wasm_bundle`     | `"web/calc-units-fx-web.wasm"`                                                                                        | `web/build.sh:15` outputs `--output=calc-units-fx-web.wasm`                                                   | Match  |
+| `[platforms].purity`          | `"pure"`                                                                                                              | `wants` returns `"{}"` unconditionally (`core/App.roc:1745-1746`)                                             | Match  |
+| `[platforms].permissions`     | `[]`                                                                                                                  | L1 offline ECB rates only; zero runtime capability requests                                                   | Match  |

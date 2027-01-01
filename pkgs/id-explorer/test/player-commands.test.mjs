@@ -229,3 +229,41 @@ test("oracle: Orbit direction plus fire is one gamepad edge and releases do not 
   assert.deepEqual(right.pressed,["right-fire"]);
   assert.deepEqual(gamepadCommands("orbit",padWith([2,15])),commands("orbit","right-fire"));
 });
+
+test("Signal Circuit arrows and pad use guest commands and preserve typed placements", () => {
+  const id = "signal-circuit";
+  for (const [letter, direction] of [["w","Up"],["a","Left"],["s","Down"],["d","Right"]]) {
+    for (const key of [letter, "Arrow"+direction, direction.toLowerCase()]) {
+      assert.deepEqual(commands(id,key), [direction.toLowerCase()]);
+    }
+  }
+  const keys = commandPad(id).keys.map(([key]) => key);
+  assert.deepEqual(keys, ["up","left","down","right","wire","not","and","or","xor","rot","del","run"]);
+  for (const key of [...keys, "put 3 2 NOT e", "truth"]) assert.deepEqual(commands(id,key), [key]);
+});
+
+for (const [id,actions,moves,primary] of [
+  ["gravity-flip","left right flip wait",["flip","left","flip","right"],"flip"],
+  ["mirror-vault","up left down right slash backslash rotate take test",["up","left","down","right"],"test"],
+  ["hex-pulse","left right hold flip pulse",["flip","left","hold","right"],"hold"],
+  ["well-plunge","left right fall jump shoot",["jump","left","fall","right"],"shoot"],
+]) {
+  test(id+" sends line commands for buttons, keyboard and standard controllers", () => {
+    const {keys} = commandPad(id);
+    assert.deepEqual(keys.map(([token]) => token),actions.split(" "));
+    for (const [token,label] of keys) {
+      assert.equal(label.toLowerCase(),token);
+      assert.deepEqual(commands(id,token),[token]);
+    }
+    const button = index => gamepadCommands(id,{buttons:Array.from({length:16},(_,i)=>({pressed:i===index}))});
+    for (const [i,arrow] of ["ArrowUp","ArrowLeft","ArrowDown","ArrowRight"].entries()) {
+      assert.deepEqual(commands(id,arrow),[moves[i]]);
+      assert.deepEqual(commands(id,"WASD"[i]),[moves[i]]);
+      assert.deepEqual(button([12,14,13,15][i]),[moves[i]]);
+    }
+    assert.deepEqual(button(0),[primary]);
+    for (const key of [" ","Enter"]) assert.deepEqual(commands(id,key),[primary]);
+    for (const text of ["seed 137184","snapshot","restore Example:AbC","/","right 3"])
+      assert.deepEqual(commands(id,text),[text]);
+  });
+}

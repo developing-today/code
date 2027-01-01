@@ -226,3 +226,143 @@ fn spec_table_screen_codec_view_patch_plain_and_compressed() {
         Err(ScreenCodecError::TooLarge)
     ));
 }
+
+fn sample_patch() -> ScreenPatch {
+    ScreenPatch {
+        version: 1,
+        width: 80,
+        height: 24,
+        runs: vec![CellRun {
+            start: 0,
+            cells: vec![
+                sample_cell("H", Some(StyleToken::Heading)),
+                sample_cell("i", None),
+            ],
+        }],
+    }
+}
+fn sample_tagged_patch() -> ScreenPatchV2 {
+    ScreenPatchV2 {
+        version: SCREEN_VERSION_TAGGED,
+        width: 80,
+        height: 24,
+        runs: vec![TaggedCellRun {
+            start: 0,
+            cells: vec![
+                TaggedScreenCell::new(
+                    sample_cell("A", Some(StyleToken::Emphasis)),
+                    vec!["world.title".to_owned()],
+                )
+                .unwrap(),
+            ],
+        }],
+    }
+}
+#[test]
+fn table_codec_constants_and_v1_patch_roundtrip() {
+    assert_eq!(SCREEN_CODEC_VERSION, 1);
+    assert_eq!(SCREEN_CODEC_VERSION_COMPRESSED, 2);
+    assert_eq!(COMPRESSION_NONE, 0);
+    assert_eq!(COMPRESSION_DEFLATE, 1);
+    assert_eq!(MAX_SCREEN_FRAME_BYTES, 1024 * 1024);
+
+    let patch = sample_patch();
+    let encoded = encode_patch(&patch).unwrap();
+    assert_eq!(decode_patch(&encoded).unwrap(), patch);
+
+    // Trailing byte after valid MessagePack frame is rejected.
+    let mut with_trailing = encoded.clone();
+    with_trailing.push(0x00);
+    assert!(matches!(
+        decode_patch(&with_trailing),
+        Err(ScreenCodecError::TrailingBytes)
+    ));
+
+    // Oversize input exceeding MAX_SCREEN_FRAME_BYTES is rejected before decoding.
+    let oversize = vec![0u8; MAX_SCREEN_FRAME_BYTES + 1];
+    assert!(matches!(
+        decode_patch(&oversize),
+        Err(ScreenCodecError::TooLarge)
+    ));
+}
+#[test]
+fn table_tagged_patch_v2_roundtrip_and_non_downgrade_isolation() {
+    let tagged = sample_tagged_patch();
+    let encoded_v2 = encode_tagged_patch(&tagged).unwrap();
+    assert_eq!(decode_tagged_patch(&encoded_v2).unwrap(), tagged);
+
+    // v1 decoder must reject v2 tagged frames (no silent tag drop).
+    assert!(decode_patch(&encoded_v2).is_err());
+
+    // v2 tagged decoder must reject v1 untagged frames.
+    let encoded_v1 = encode_patch(&sample_patch()).unwrap();
+    assert!(decode_tagged_patch(&encoded_v1).is_err());
+
+    // Trailing bytes on tagged frame are rejected.
+    let mut trailing_v2 = encoded_v2;
+    trailing_v2.push(0xff);
+    assert!(matches!(
+        decode_tagged_patch(&trailing_v2),
+        Err(ScreenCodecError::TrailingBytes)
+    ));
+
+    // Invalid semantic tag is rejected prior to wire encoding.
+    let mut invalid_tagged = sample_tagged_patch();
+    invalid_tagged.runs[0].cells[0].tags = vec!["bad tag with spaces".to_owned()];
+    assert!(matches!(
+        encode_tagged_patch(&invalid_tagged),
+        Err(ScreenCodecError::InvalidTags(_))
+    ));
+}
+#[test]
+fn table_view_patch_plain_and_compressed_never_grow_small_frames() {
+    let small_frame = ViewPatchFrame {
+        sequence: 7,
+        view_revision: 3,
+        base_view_revision: Some(2),
+        resume_token: Some("tok-3".to_owned()),
+        patch: sample_patch(),
+    };
+
+    let raw = encode_view_patch(&small_frame).unwrap();
+    let maybe_compressed = encode_view_patch_compressed(&small_frame).unwrap();
+    assert!(
+        maybe_compressed.len() <= raw.len(),
+        "compressed encoding must never exceed uncompressed frame length"
+    );
+    assert_eq!(decode_view_patch(&raw).unwrap(), small_frame);
+    assert_eq!(decode_view_patch(&maybe_compressed).unwrap(), small_frame);
+
+    // Highly repetitive large frame compresses smaller than raw and round-trips identically.
+    let repetitive_cells = vec![sample_cell("X", Some(StyleToken::Code)); 200];
+    let large_frame = ViewPatchFrame {
+        sequence: 42,
+        view_revision: 11,
+        base_view_revision: None,
+        resume_token: None,
+        patch: ScreenPatch {
+            version: 1,
+            width: 80,
+            height: 24,
+            runs: vec![CellRun {
+                start: 0,
+                cells: repetitive_cells,
+            }],
+        },
+    };
+    let large_raw = encode_view_patch(&large_frame).unwrap();
+    let large_compressed = encode_view_patch_compressed(&large_frame).unwrap();
+    assert!(
+        large_compressed.len() < large_raw.len(),
+        "repetitive large frame should emit smaller compressed v2 envelope"
+    );
+    assert_eq!(decode_view_patch(&large_compressed).unwrap(), large_frame);
+
+    // Trailing byte on compressed view frame is rejected.
+    let mut bad_trailing = large_compressed;
+    bad_trailing.push(0x01);
+    assert!(matches!(
+        decode_view_patch(&bad_trailing),
+        Err(ScreenCodecError::TrailingBytes)
+    ));
+}

@@ -1,24 +1,34 @@
 # ID Docs-vs-Code Drift Audit: Slice 49 (`id-import-atproto` crate module docs)
 
 - **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
-- **Batch:** `20792-b16` (Series 1)
-- **Base SHA:** `41e314654146ddb834029316caa54f0bf3dd3119`
-- **Audited crate:** `pkgs/id/crates/id-import-atproto/` (`Cargo.toml`, `src/lib.rs`, `src/*.rs`)
+- **Batch:** `20792-b16` (Series 1; re-audited in `b234`, `b246`, `b254`)
+- **Base SHA:** `e8c9fe53beb97732ff30a169357490b91c633703` (initial snapshot `41e314654146ddb834029316caa54f0bf3dd3119`)
+- **Re-audited (UTC):** `2027-01-01T13:31:00Z` (`compiled_by_producer: false`, statically audited only)
+- **Audited crate:** [`pkgs/id/crates/id-import-atproto/Cargo.toml`](../../../pkgs/id/crates/id-import-atproto/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-import-atproto/src/lib.rs), [`src/main.rs`](../../../pkgs/id/crates/id-import-atproto/src/main.rs) (`src/*.rs`)
 - **Summary:** 8 claims checked -- 8 holds, 0 drifted, 0 unverifiable.
+
+> **Status update (`e8c9fe53be`, 2027-01-01 UTC):** Re-audited statically against `e8c9fe53beb97732ff30a169357490b91c633703` (`compiled_by_producer: false`). All 8 claims continue to **hold** verbatim (`id-import-atproto` remains a leaf crate with zero `id-*` dependencies, CLI binary at `src/main.rs`, 16 `pub mod` exports, and all documented Slices 1-5 symbols present).
 
 ## Claim Table
 
-| # | Source doc | Claimed behavior / surface | Code / artifact evidence at base SHA | Verdict |
-|---|---|---|---|---|
-| 1 | `Cargo.toml` | Leaf crate depending on no other `id-*` workspace crate, with CLI binary `id-import-atproto` at `src/main.rs` | Verified in `pkgs/id/crates/id-import-atproto/Cargo.toml`: zero `id-*` dependencies and `[[bin]]` at `src/main.rs` | HOLDS |
-| 2 | `src/lib.rs` | Exports 16 public modules covering Slices 1-5 (`apply`, `blobs`, `car`, `cbor`, `cid`, `did`, `error`, `live`, `live_verify`, `manifest`, `mst`, `pds`, `plc`, `repo`, `resolve`, `store_file`) | Exact match: all 16 `pub mod` declarations and corresponding `src/*.rs` files exist | HOLDS |
-| 3 | `src/resolve.rs` & `src/plc.rs` | Identity resolution (`Fetcher`, `DnsTxt`, `PLC_DIRECTORY`, `ResolvedIdentity`, `resolve_did`) and `did:plc` audit-log verification (`PlcOperation`, `VerifiedPlcLog`, `verify_log`) | All documented symbols exist in `src/resolve.rs` and `src/plc.rs` | HOLDS |
-| 4 | `src/pds.rs` & `src/car.rs` | Light PDS reads (`PdsClient`, `url_encode`) and CAR v1 reading (`CarArchive`) | All documented symbols exist in `src/pds.rs` and `src/car.rs` | HOLDS |
-| 5 | `src/cbor.rs`, `src/cid.rs`, `src/mst.rs` | DAG-CBOR (`Value`), CIDv1 (`DAG_CBOR_CODEC`, `RAW_CODEC`, `SHA2_256_CODE`, `Cid`), and MST structural verification (`key_depth`, `collect_records`, `lookup`) | All documented symbols exist in `src/cbor.rs`, `src/cid.rs`, and `src/mst.rs` | HOLDS |
-| 6 | `src/repo.rs` & `src/manifest.rs` | Verifiable repo ingest (`Commit`, `VerifiedRepo`, `ingest_car`) and provenance manifests (`ProvenanceRecord`, `ProvenanceManifest`) | All documented symbols exist in `src/repo.rs` and `src/manifest.rs` | HOLDS |
-| 7 | `src/apply.rs`, `src/blobs.rs`, `src/store_file.rs` | Store application (`RecordStore`, `ApplyReport`, `apply_ingest`), blob fetching (`BlobStore`, `fetch_missing_blobs`), and file-backed store (`FileRecordStore`) | All documented symbols exist in `src/apply.rs`, `src/blobs.rs`, and `src/store_file.rs` | HOLDS |
-| 8 | `src/live.rs` & `src/live_verify.rs` | Live follow Slice 5 (`LiveOpAction`, `LiveEvent`, `parse_jetstream_event`, `parse_firehose_frame`, `VerifiedCommit`, `verify_firehose_commit`) | All documented symbols exist in `src/live.rs` and `src/live_verify.rs` | HOLDS |
+| #   | Source doc                                          | Claimed behavior / surface                                                                                                                                                                      | Code / artifact evidence at base SHA                                                                               | Verdict |
+| --- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------- |
+| 1   | `Cargo.toml`                                        | Leaf crate depending on no other `id-*` workspace crate, with CLI binary `id-import-atproto` at `src/main.rs`                                                                                   | Verified in `pkgs/id/crates/id-import-atproto/Cargo.toml`: zero `id-*` dependencies and `[[bin]]` at `src/main.rs` | HOLDS   |
+| 2   | `src/lib.rs`                                        | Exports 16 public modules covering Slices 1-5 (`apply`, `blobs`, `car`, `cbor`, `cid`, `did`, `error`, `live`, `live_verify`, `manifest`, `mst`, `pds`, `plc`, `repo`, `resolve`, `store_file`) | Exact match: all 16 `pub mod` declarations and corresponding `src/*.rs` files exist                                | HOLDS   |
+| 3   | `src/resolve.rs` & `src/plc.rs`                     | Identity resolution (`Fetcher`, `DnsTxt`, `PLC_DIRECTORY`, `ResolvedIdentity`, `resolve_did`) and `did:plc` audit-log verification (`PlcOperation`, `VerifiedPlcLog`, `verify_log`)             | All documented symbols exist in `src/resolve.rs` and `src/plc.rs`                                                  | HOLDS   |
+| 4   | `src/pds.rs` & `src/car.rs`                         | Light PDS reads (`PdsClient`, `url_encode`) and CAR v1 reading (`CarArchive`)                                                                                                                   | All documented symbols exist in `src/pds.rs` and `src/car.rs`                                                      | HOLDS   |
+| 5   | `src/cbor.rs`, `src/cid.rs`, `src/mst.rs`           | DAG-CBOR (`Value`), CIDv1 (`DAG_CBOR_CODEC`, `RAW_CODEC`, `SHA2_256_CODE`, `Cid`), and MST structural verification (`key_depth`, `collect_records`, `lookup`)                                   | All documented symbols exist in `src/cbor.rs`, `src/cid.rs`, and `src/mst.rs`                                      | HOLDS   |
+| 6   | `src/repo.rs` & `src/manifest.rs`                   | Verifiable repo ingest (`Commit`, `VerifiedRepo`, `ingest_car`) and provenance manifests (`ProvenanceRecord`, `ProvenanceManifest`)                                                             | All documented symbols exist in `src/repo.rs` and `src/manifest.rs`                                                | HOLDS   |
+| 7   | `src/apply.rs`, `src/blobs.rs`, `src/store_file.rs` | Store application (`RecordStore`, `ApplyReport`, `apply_ingest`), blob fetching (`BlobStore`, `fetch_missing_blobs`), and file-backed store (`FileRecordStore`)                                 | All documented symbols exist in `src/apply.rs`, `src/blobs.rs`, and `src/store_file.rs`                            | HOLDS   |
+| 8   | `src/live.rs` & `src/live_verify.rs`                | Live follow Slice 5 (`LiveOpAction`, `LiveEvent`, `parse_jetstream_event`, `parse_firehose_frame`, `VerifiedCommit`, `verify_firehose_commit`)                                                  | All documented symbols exist in `src/live.rs` and `src/live_verify.rs`                                             | HOLDS   |
 
 ## Drifts to Follow Up
 
-None. All 8 checked claims in `id-import-atproto` hold against `HEAD` at `41e314654146ddb834029316caa54f0bf3dd3119`.
+None. All 8 checked claims in `id-import-atproto` hold against `HEAD` at `e8c9fe53beb97732ff30a169357490b91c633703`.
+
+## Related Living Specifications
+
+- [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
+- [`roc-world/ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md)
+- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 GitHub Actions schedules re-verified at `999ebc683301`: `98/98` scheduled workflows registered across `193` workflows with `0` unregistered; `.github/workflows/pm-scheduled.yml` is a `workflow_call`-only reusable runner, and [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) is now registered)
+- Scheduled drift/docs verification workflows: [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC) and [`.github/workflows/code-book-docs.yml`](../../../.github/workflows/code-book-docs.yml) (`17 7 * * *` UTC)

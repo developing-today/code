@@ -46,8 +46,8 @@ Fixed := { raw : I32 }.{
         whole = to_int(value)
         fraction = wide(value) - whole * scale
         magnitude = if fraction < 0 { 0 - fraction } else { fraction }
-        half = scale / 2
-        if magnitude < half or (magnitude == half and whole % 2 == 0) {
+        half_scale = scale / 2
+        if magnitude < half_scale or (magnitude == half_scale and whole % 2 == 0) {
             whole
         } else if fraction < 0 {
             whole - 1

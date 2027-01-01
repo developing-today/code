@@ -32,7 +32,7 @@ Declared in `app.toml` (`id = "river-crossing"`, `name = "River Crossing"`, `ver
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/river-crossing-web.wasm`), `roc-stdio` (`stdio/main.roc`)
 - **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`
-- **Capabilities & checks:** `game/Game.roc:382` `wants` delegates to `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 500)` (`time.tick:500` while a crossing is active, `{"v":1,"subscribe":[],"requests":[]}` otherwise) and defines 63 `expect` checks
+- **Capabilities & checks:** `game/Game.roc:382` `wants` delegates to `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 500)` (`time.tick:500` while a crossing is active, `{"v":1,"subscribe":[],"requests":[]}` otherwise) and defines 64 `expect` checks
 
 ## Build and test
 
@@ -52,4 +52,24 @@ Follows the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) and [`WANTS_
 - **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = Game.program` (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`; `game/Game.roc:42`).
 - **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = Game.program`; built by `web/build.sh` to `web/river-crossing-web.wasm`, matching `app.toml` `wasm_bundle`.
 - **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` and `../../../packages/id-midway-kit/package.roc` with `program = Inspect.stdio(Game.program)`.
-- **ABI Callbacks & Capabilities:** `wants` (`game/Game.roc:382`) calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 500)` (`time.tick:500` while a crossing is active), matching `app.toml` `purity = "impure"` and `permissions = ["time.tick"]`; `layout` (`game/Game.roc:440`) delegates to `view(m)`; `records` (`game/Game.roc:443`), `snapshot` (`game/Game.roc:466`), and `restore` (`game/Game.roc:488`) implement the completion record and `RC1` tape hooks.
+- **ABI Callbacks & Capabilities:** `wants` (`game/Game.roc:382`) calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 500)` (`time.tick:500` while a crossing is active), matching `app.toml` `purity = "impure"` and `permissions = ["time.tick"]`; `layout` (`game/Game.roc:440`) delegates to `view(m)`; `records` (`game/Game.roc:443`), `snapshot` (`game/Game.roc:470`), and `restore` (`game/Game.roc:492`) implement the completion record and `RC1` tape hooks.
+
+## Manifest Drift & Census Verification
+
+- **Manifest & source alignment:** Audited line-by-line against [`app.toml`](app.toml) (`id = "river-crossing"`, `name = "River Crossing"`, `version = "0.1.0"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/river-crossing-web.wasm"`, `purity = "impure"`, `permissions = ["time.tick"]`), `game/Game.roc` (`program` at `L32-42`, `wants` at `L381-382` subscribing to `time.tick:500` via `RocCap.beat_subscription`, `layout` at `L439-440`, `records` at `L442-443`, `snapshot` at `L469-470`, `restore` at `L491-492`, and 64 inline `expect` checks), and `program/` / `web/` / `stdio/` build scripts.
+- **Census & scheduled CI:** Verify with `python3 pkgs/id/scripts/roc_app_census.py` (see [`roc_app_census.py`](../../scripts/roc_app_census.py)) inside `nix develop ./pkgs/id`; scheduled CI coverage runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (see [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)).
+
+## Manifest (`app.toml`) Audit
+
+Line-by-line parity check of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (662 lines, 64 inline `expect` checks at `L515-651`), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and build wrappers on `2027-01-01T12:14:23Z` (`origin/main` `f88a814b31ea`, producer `Gemini`):
+
+| Manifest Key                                | Declared Value (`app.toml`)                          | Verified Source / Contract                                                                                   | Status |
+| ------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ------ |
+| `[app].id` / `name` / `version`             | `"river-crossing"` / `"River Crossing"` / `"0.1.0"`  | `app.toml:2-4`, `README.md` title                                                                            | Match  |
+| `[app].primary_genre` / `genres`            | `"puzzle"` / `["puzzle", "logic"]`                   | `app.toml:6-7`                                                                                               | Match  |
+| `[program].kind` / `source`                 | `"roc-world"` / `"program/"`                         | `app.toml:10-11`, `program/main.roc:10` binds `Game.program` (`game/Game.roc:42`), `program/build.sh:9`      | Match  |
+| `[interfaces.web].mode` / `route`           | `"adapter"` / `"/river-crossing"`                    | `app.toml:14-15`, `web/main.roc:10` (`Game.program`)                                                         | Match  |
+| `[platforms].supported`                     | 3 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`) | `app.toml:18`, `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` (`Inspect.stdio(Game.program)`) | Match  |
+| `[platforms].default_surface` / `line_mode` | `"text"` / `true`                                    | `app.toml:19-20`, `stdio/build.sh:9`                                                                         | Match  |
+| `[platforms].wasm_bundle`                   | `"web/river-crossing-web.wasm"`                      | `app.toml:21`, `web/build.sh:9` (`pkgs/id/scripts/build-midway.sh`)                                          | Match  |
+| `[platforms].purity` / `permissions`        | `"impure"` / `["time.tick"]`                         | `app.toml:22-23`, `RocCap.beat_subscription` (`game/Game.roc:381-382`)                                       | Match  |

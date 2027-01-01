@@ -10,6 +10,8 @@
   --accent: #6dffad;
   --accent-strong: #179c63;
   --warn: #ffca55;
+  --contested: #f97316;
+  --contested-border: #9a3412;
   --radius: 8px;
 }
 
@@ -129,6 +131,18 @@ body {
 
 .stat-label {
   color: var(--muted);
+}
+
+.stat-pill-contested {
+  border-color: var(--contested-border);
+}
+
+#stat-contested {
+  color: var(--contested);
+}
+
+.layer-contested-label {
+  color: #fdba74;
 }
 
 .sim-layout {
@@ -255,6 +269,31 @@ button.primary {
 button.accent {
   background: #23493a;
   border-color: var(--accent);
+  color: var(--accent);
+}
+
+.preset-group {
+  padding: 2px 8px;
+  border-radius: var(--radius);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
+.preset-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+button.preset-active {
+  background: var(--accent-strong);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.preset-status {
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   color: var(--accent);
 }
 

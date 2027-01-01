@@ -65,9 +65,12 @@ import { completeBrowserLogin, safeReturnPath, startBrowserLogin, type BrowserOA
 import { authenticateBrowserSession, logoutBrowserSession, type AuthenticateResult } from "./session.ts";
 import { createSurfaceCHandler, type SurfaceCDeps } from "./surface-c-api.ts";
 import { createAgentCredentialsUiHandler } from "./agent-credentials-ui.ts";
+import { D1AgentCredentialStore } from "./agent-credential-d1.ts";
+import type { BrowserOAuthD1Database } from "./browser-oauth-storage.ts";
 import type { AgentCredentialStore } from "./agent-credential-store.ts";
 import type { AgentFrontDoorDeps } from "./agent-front-door.ts";
 import type { AccessTokenClaims, AgentCredentialDeps } from "./agent-credentials.ts";
+import { authorizePmRoute } from "./authz-gate.ts";
 import type { ResolvedPrincipal } from "./front-door.ts";
 import {
   createBrowserOAuthComposition,
@@ -83,6 +86,7 @@ import {
 } from "./collector/events-source.ts";
 
 import { handleMcpxClientAdmin, isMcpxClientAdminPath } from "./mcpx-client-admin.ts";
+import { handleMcpxOidcAdmin, MCPX_OIDC_GRANTS_PATH } from "./mcpx-oidc-admin.ts";
 import { handleMcpxBootstrapMint, MCPX_BOOTSTRAP_MINT_PATH, type McpxBootstrapBinding } from "./mcpx-bootstrap-mint.ts";
 import {
   configuredMcpxRegistryForPrincipal,
@@ -91,6 +95,25 @@ import {
 } from "./mcpx-client-configuration.ts";
 import { MCPX_CLIENT_PAGE, renderMcpxClientPage } from "./mcpx-client-ui.ts";
 import { authenticateCloudflareAccess, type CloudflareAccessEnvironment } from "./cloudflare-access.ts";
+import {
+  EnrollLinksStore,
+  handleEnrollLinksAdmin,
+  isEnrollLinksAdminPath,
+  matchPublicEnrollLinkPath,
+  renderMultiArchInstallerScript,
+} from "./enroll-links.ts";
+import {
+  ENROLL_DEVICE_API_PATH,
+  handleEnrollDeviceAdmin,
+  handleHostsPoolsAdmin,
+  isHostsOrPoolsAdminPath,
+  type McpxDeviceRpcBinding,
+} from "./hosts-admin.ts";
+import { HOSTS_PAGE, renderHostsPage } from "./hosts-ui.ts";
+import { POOLS_PAGE, renderPoolsPage } from "./pools-ui.ts";
+import { ENROLL_PAGE, renderEnrollPage } from "./enroll-ui.ts";
+import { cspHeaders, generatePageNonce, renderSimpleQrMatrixSvg } from "./qr-svg.ts";
+import { handleMcpCommandsRead, MCP_COMMANDS_PATH } from "./mcp-command-log.ts";
 
 export { BoardDO };
 
@@ -108,6 +131,8 @@ export interface SurfaceCComposition {
   frontDoor: Omit<AgentFrontDoorDeps, "loadCredential">;
   mintAccessToken: (claims: AccessTokenClaims) => Promise<string>;
   auditLifecycle: AgentCredentialDeps["auditLifecycle"];
+  operatorManagement?: SurfaceCDeps["operatorManagement"];
+  listAudit?: SurfaceCDeps["listAudit"];
   now?: SurfaceCDeps["now"];
   generateJti?: SurfaceCDeps["generateJti"];
   generateSecret?: SurfaceCDeps["generateSecret"];
@@ -219,7 +244,17 @@ export async function handlePmServiceFetch(
     });
   }
   if (isSurfaceCPath(path)) {
-    if (!env.SURFACE_C) return json({ error: "surface C is not configured" }, 503);
+    // Operator-console management (list / mint / revoke / audit
+    // across tenants, Drew 2026-12-31) needs no token signer: when
+    // no full surface C composition is supplied but MCPX
+    // management is enabled and the central tenancy DB is bound,
+    // compose management over that DB and leave the exchange
+    // honestly unavailable until a signer exists.
+    const managementStore =
+      !env.SURFACE_C && env.TENANCY_DB && env.PM_MCPX_MANAGEMENT === "enabled"
+        ? new D1AgentCredentialStore(env.TENANCY_DB as unknown as BrowserOAuthD1Database)
+        : null;
+    if (!env.SURFACE_C && !managementStore) return json({ error: "surface C is not configured" }, 503);
     if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
     const composition = env.SURFACE_C;
     let ownerSessionSetCookie: string | null = null;
@@ -248,14 +283,29 @@ export async function handlePmServiceFetch(
       }
     };
     const response = await createSurfaceCHandler({
-      store: composition.store,
+      store: composition?.store ?? (managementStore as D1AgentCredentialStore),
       resolveOwnerSession,
-      frontDoor: composition.frontDoor,
-      mintAccessToken: composition.mintAccessToken,
-      auditLifecycle: composition.auditLifecycle,
-      now: composition.now,
-      generateJti: composition.generateJti,
-      generateSecret: composition.generateSecret,
+      frontDoor: composition?.frontDoor ?? {
+        issuer: "",
+        audience: "",
+        jwks: { keys: [] },
+        resolveAccountId: async () => null,
+        loadRoles: async () => [],
+        audit: async () => {},
+      },
+      mintAccessToken:
+        composition?.mintAccessToken ??
+        (async () => {
+          throw new Error("agent sign-in exchange is not configured yet");
+        }),
+      auditLifecycle:
+        composition?.auditLifecycle ?? ((event) => (managementStore as D1AgentCredentialStore).auditLifecycle(event)),
+      operatorManagement: composition?.operatorManagement ?? managementStore?.operatorManagement(),
+      listAudit: composition?.listAudit ?? (managementStore ? () => managementStore.listAudit() : undefined),
+      exchangeConfigured: composition !== undefined,
+      now: composition?.now,
+      generateJti: composition?.generateJti,
+      generateSecret: composition?.generateSecret,
     })(req);
     if (ownerSessionSetCookie === null || response.status === 101 || Object.hasOwn(response, "webSocket")) {
       return response;
@@ -283,9 +333,10 @@ export async function handlePmServiceFetch(
   }
   let principal: ResolvedPrincipal;
   if (auth.ok) {
-    // Fail closed on the resolved principal (#12832): a session that
-    // resolves to no binding, or to no live roles, reaches no PM handler.
-    if (auth.principal.bindingId === "" || auth.principal.roles.length === 0) {
+    // Fail closed on the resolved principal (#12832 / P2-3): a session that
+    // resolves to no binding, no live roles, or fails canonical `evaluateAuthz`
+    // for `pm:read` + `tenant:<bindingId>` reaches no PM handler.
+    if (!authorizePmRoute(auth.principal, "pm:read", auth.principal.bindingId).allowed) {
       return json({ error: "forbidden" }, 403);
     }
     principal = auth.principal;
@@ -309,7 +360,7 @@ export async function handlePmServiceFetch(
       }
       return json({ error: "unauthenticated" }, 401);
     }
-    if (accessPrincipal.bindingId === "" || accessPrincipal.roles.length === 0) {
+    if (!authorizePmRoute(accessPrincipal, "pm:read", accessPrincipal.bindingId).allowed) {
       return json({ error: "forbidden" }, 403);
     }
     principal = accessPrincipal;
@@ -332,7 +383,23 @@ export async function handlePmServiceFetch(
       headers,
     });
   };
-  if (path === MCPX_CLIENT_PAGE || isMcpxClientAdminPath(path) || path === MCPX_BOOTSTRAP_MINT_PATH) {
+  // The console's Live view (#36123): commands that came into MCP,
+  // newest first. Same signed-in gate as every data route above.
+  if (path === MCP_COMMANDS_PATH) {
+    return withSessionCookie(await handleMcpCommandsRead(req, env.PM_AUTH_DB));
+  }
+  if (
+    path === MCPX_CLIENT_PAGE ||
+    path === HOSTS_PAGE ||
+    path === POOLS_PAGE ||
+    path === ENROLL_PAGE ||
+    isMcpxClientAdminPath(path) ||
+    isEnrollLinksAdminPath(path) ||
+    isHostsOrPoolsAdminPath(path) ||
+    path === ENROLL_DEVICE_API_PATH ||
+    path === MCPX_BOOTSTRAP_MINT_PATH ||
+    path === MCPX_OIDC_GRANTS_PATH
+  ) {
     const registry = configuredMcpxRegistryForPrincipal(env, principal);
     if (!registry) {
       return withSessionCookie(
@@ -345,13 +412,51 @@ export async function handlePmServiceFetch(
         }),
       );
     }
+    if (path === HOSTS_PAGE) {
+      return withSessionCookie(renderHostsPage(req, principal, registry, PM_MCPX_ORIGIN));
+    }
+    if (path === POOLS_PAGE) {
+      return withSessionCookie(renderPoolsPage(req, principal, registry, PM_MCPX_ORIGIN));
+    }
+    if (path === ENROLL_PAGE) {
+      return withSessionCookie(renderEnrollPage(req, principal, registry, PM_MCPX_ORIGIN));
+    }
+    if (isHostsOrPoolsAdminPath(path)) {
+      return withSessionCookie(await handleHostsPoolsAdmin(req, principal, registry, PM_MCPX_ORIGIN, env));
+    }
+    if (isEnrollLinksAdminPath(path)) {
+      if (!env.PM_AUTH_DB) return withSessionCookie(json({ error: "enroll_links_unavailable" }, 503));
+      return withSessionCookie(await handleEnrollLinksAdmin(req, principal, registry, env.PM_AUTH_DB, PM_MCPX_ORIGIN));
+    }
+    if (path === ENROLL_DEVICE_API_PATH) {
+      return withSessionCookie(
+        await handleEnrollDeviceAdmin(
+          req,
+          principal,
+          registry,
+          PM_MCPX_ORIGIN,
+          env.MCPX as McpxDeviceRpcBinding | undefined,
+        ),
+      );
+    }
     return withSessionCookie(
       path === MCPX_CLIENT_PAGE
         ? renderMcpxClientPage(req, principal, registry, PM_MCPX_ORIGIN)
         : path === MCPX_BOOTSTRAP_MINT_PATH
           ? await handleMcpxBootstrapMint(req, principal, registry, PM_MCPX_ORIGIN, env.MCPX)
-          : await handleMcpxClientAdmin(req, principal, registry, PM_MCPX_ORIGIN),
+          : path === MCPX_OIDC_GRANTS_PATH
+            ? await handleMcpxOidcAdmin(req, principal, registry, PM_MCPX_ORIGIN, env)
+            : await handleMcpxClientAdmin(req, principal, registry, PM_MCPX_ORIGIN),
     );
+  }
+  const publicEnrollMatch = matchPublicEnrollLinkPath(path);
+  if (publicEnrollMatch && env.PM_AUTH_DB) {
+    const store = new EnrollLinksStore(env.PM_AUTH_DB);
+    const link = await store.getBySlug(publicEnrollMatch.slug);
+    if (!link) return withSessionCookie(json({ error: "not_found" }, 404));
+    const nonce = generatePageNonce();
+    const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Enroll ${link.slug}</title><style nonce="${nonce}">body{font:1rem system-ui,sans-serif;max-width:42rem;margin:2rem auto;padding:0 1rem}pre{background:#8882;padding:.75rem;border-radius:.5rem;overflow:auto}</style><body><h1>Enroll: ${link.label.replace(/[<>&]/g, "")}</h1><p>Kind: <strong>${link.kind}</strong> · Slug: <code>${link.slug}</code></p><p>Run this command on your machine:</p><pre>${link.curlCommand}</pre>${renderSimpleQrMatrixSvg(link.browserUrl)}<p><a href="/settings/enroll">Manage enrollment links</a></p></body></html>`;
+    return withSessionCookie(new Response(html, { status: 200, headers: cspHeaders(nonce) }));
   }
   const uiPage = createAgentCredentialsUiHandler()(req);
   if (uiPage) return withSessionCookie(uiPage);

@@ -50,8 +50,11 @@ Six apps in `pkgs/id/apps/*/app.toml` currently carry an
 `apps/sundial-sprint`. The first carrier, `apps/chip8`, is audited
 by `gate.py` against the app's own sources: its keypad commands
 (`KeyDown`/`KeyUp`), its Fx0A blocking key wait (retry at `pc - 2`;
-no input expires), its monochrome framebuffer, and its stdio surface
-plus Screen JSON rendering (`apps/chip8/game/Game.roc` and
+no input expires), its 1-plane (`chip8`/`superchip`) and 2-plane
+(`xochip`) display profiles (note: `gate.py` currently still greps
+`Game.roc` for the legacy `"monochrome framebuffer"` comment string
+and fails until updated to match the multi-profile VM), and its stdio
+surface plus Screen JSON rendering (`apps/chip8/game/Game.roc` and
 `apps/chip8/stdio/main.roc`). A declaration that drifts from the
 app fails the gate.
 
@@ -59,6 +62,12 @@ app fails the gate.
 
 - **Arguments & exit codes**: `gate.py` accepts no CLI arguments (exiting `2` with `usage: gate.py  (takes no arguments)` on stderr if any argument is passed), exits `1` printing `FAIL ...` lines on any fixture or declaration failure, and exits `0` printing `GATE_OK <N> fixtures x 2 shells pass; chip8 accessibility declaration audited truthful` on success.
 - **Fixture corpus & shells**: `fixtures.json` defines 4 named fixtures (`focus-preserved-across-insert`, `stale-pointer-admits-zero`, `announce-once-per-accepted-operation`, `labelled-button-one-name-one-action`) executed against `SHELLS = {"native": NativeShell, "web": WebShell}`.
+
+## Host ABI & Capability Boundary
+
+- **Standalone conformance gate:** [`gate.py`](gate.py) and [`fixtures.json`](fixtures.json) run as a Python 3 standard-library release gate outside the Wasm and native stdio guest runtimes. They export no [Plaza ABI v1](../examples/roc-world/ABI.md) (`16` `plaza_*` exports + linear `memory`), [`roc-web-wasm` ABI v1](../examples/roc-web-wasm/ABI.md) (`14` `web_*` exports + linear `memory`), or native `x64musl` 3-callback [`roc-stdio`](../examples/roc-stdio/README.md) entry points.
+- **Separation from capability `wants`:** The `[accessibility]` table in `app.toml` declares participant requirements (`input_modalities`, `timing_pressure`, `colour_dependence`, `text_alternatives`) alongside—but independent of—host capability grants (`purity`, `permissions`, and guest `wants` governed by [`WANTS_PROTOCOL.md`](../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../examples/roc-world/ABI.md#capability-protocol)).
+- **ABI version & callback contract:** `roc-world` exports `plaza_abi_version() -> 1` plus paired profile getters (`plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`) verified across [`host.zig`](../examples/roc-world/host/src/host.zig) and [`sandbox.rs`](../crates/id-worlds/src/sandbox.rs), `roc-web-wasm` exports `web_abi_version() -> 1` verified in [`host.zig`](../examples/roc-web-wasm/host/src/host.zig), both expose 8 `roc_*` callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`), and native [`platform.roc`](../examples/roc-stdio/platform.roc) exposes 3 (`roc_init`, `roc_update`, `roc_view`).
 
 ## Scheduled verification & fleet registry
 

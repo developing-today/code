@@ -577,20 +577,30 @@ test("Tier 5 #12: debugger stepOnce checks breakpoints and non-forced refresh pr
   assert.equal(ctrl.state.lastHitBp, 0x0204);
 
   const sysSrc = readText(repoPath("pkgs/id-explorer/system/system.mjs"));
-  const stepIdx = sysSrc.indexOf("function stepOnce()");
-  const stepEnd = sysSrc.indexOf("function wireControls()", stepIdx);
-  const stepBody = sysSrc.slice(stepIdx, stepEnd);
+  const stepFrameIdx = sysSrc.indexOf("function stepFrameOnce()");
+  const stepInstrIdx = sysSrc.indexOf("function stepInstrOnce()", stepFrameIdx);
+  const pauseIdx = sysSrc.indexOf("function pauseExecution()", stepInstrIdx);
+  assert.ok(stepFrameIdx > 0 && stepInstrIdx > stepFrameIdx && pauseIdx > stepInstrIdx, "system.mjs must define stepFrameOnce() and stepInstrOnce()");
+  const stepFrameBody = sysSrc.slice(stepFrameIdx, stepInstrIdx);
+  const stepInstrBody = sysSrc.slice(stepInstrIdx, pauseIdx);
   assert.ok(
-    stepBody.includes("debuggerController.checkBreakpointHit(activeAdapter)"),
-    "stepOnce() must call debuggerController.checkBreakpointHit(activeAdapter)",
+    stepFrameBody.includes("debuggerController.checkBreakpointHit(activeAdapter)"),
+    "stepFrameOnce() must call debuggerController.checkBreakpointHit(activeAdapter)",
+  );
+  assert.ok(
+    stepInstrBody.includes("debuggerController.checkBreakpointHit(activeAdapter)"),
+    "stepInstrOnce() must call debuggerController.checkBreakpointHit(activeAdapter)",
   );
 
   const refreshIdx = sysSrc.indexOf("function refreshDebuggerPanel(force = false)");
-  const refreshEnd = sysSrc.indexOf("function renderCartridgeList(", refreshIdx);
+  const refreshEnd = sysSrc.indexOf("function resolveSystemLeaderboardScope()", refreshIdx);
+  assert.ok(refreshIdx > 0 && refreshEnd > refreshIdx, "system.mjs must define refreshDebuggerPanel(force = false)");
   const refreshBody = sysSrc.slice(refreshIdx, refreshEnd);
   assert.ok(
-    refreshBody.includes("!force") && refreshBody.includes("document.activeElement") && refreshBody.includes("mount.contains(activeEl)"),
-    "refreshDebuggerPanel(false) must preserve active input focus inside mount",
+    refreshBody.includes("createDebuggerPanelView(") &&
+      refreshBody.includes("debuggerPanelView.update(") &&
+      !refreshBody.includes("replaceChildren("),
+    "refreshDebuggerPanel must patch DOM in-place via createDebuggerPanelView.update() without mount.replaceChildren teardown",
   );
 });
 

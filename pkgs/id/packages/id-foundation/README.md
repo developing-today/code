@@ -112,3 +112,43 @@ bounds, offset lookup and completion.
 an hour use one or two minute digits and exactly two second digits, and
 otherwise use the usual `H:MM:SS` form. Minutes and seconds are 0–59.
 The existing `Duration.parse` still requires three fields.
+
+## Exported types, low-level helpers, and test suites
+
+[`package.roc`](package.roc) exports 28 modules. Beyond the primary functions summarized above, the modules expose these public types and low-level helpers/constants:
+
+- **Exported types**:
+  - `Ratio.Fraction := { numerator : U64, denominator : U64 }`
+  - `Duration.Parts := { hours : U64, minutes : U64, seconds : U64 }`
+  - `Tokens.Command := { name : Str, args : List(Str) }`
+  - `Summary.Stats := { count : U64, total : U64, low : U64, high : U64 }`
+  - `Clamp.Bounds : { low : U64, high : U64 }`
+  - `Quota.State : { used : U64, limit : U64, warn_bps : U64, crit_bps : U64 }`
+  - `RangeWindow.Span : { start : U64, end : U64 }`
+  - `WindowStep.Config : { origin : U64, width : U64, step : U64 }`
+  - `RingIndex.State : { capacity : U64, head : U64, len : U64 }`, `RingIndex.PushResult : { state : State, slot : U64, overwritten : Bool }`, `RingIndex.PopResult : { state : State, slot : U64 }`
+  - `HistogramBucket.Config : { base : U64, width : U64, bucket_count : U64 }`
+  - `Stride.Grid : { rows : U64, cols : U64 }`
+  - `AspectRatio.Size : { width : U64, height : U64 }`
+  - `GridCoord.Grid : { cols : U64, rows : U64 }`, `GridCoord.Cell : { col : U64, row : U64 }`
+  - `ByteRange.State : { start : U64, end : U64 }`
+  - `ChunkPlan.State : { total_bytes : U64, chunk_size : U64 }`, `ChunkPlan.ChunkBounds : { start : U64, end : U64, len : U64 }`
+  - `FixedPoint.Value : { scaled : U64, scale : U64 }`
+  - `SpanWindow.Span : { start : U64, end : U64 }`
+- **Low-level public constants and helpers**:
+  - `Clamp.u64_max : U64`, `ByteSize.u64_max : U64`, `Interval.u64_max : U64`, `Sat.u64_max : U64`
+  - `ByteSize.mul_unit : U64, U64 -> Try(U64, [Overflow])`
+  - `Ascii.is_whitespace : U8 -> Bool`, `Ascii.skip_whitespace : List(U8), U64, U64 -> U64`, `Ascii.trim_end_index : List(U8), U64 -> U64`
+  - `JsonString.hex_digit : U8 -> U8`
+  - `BitMask.pow2_acc : U64, U64 -> U64`, `BitMask.count_acc : U64, U64 -> U64`
+- **Consumer tests**: [`tests/package.roc`](tests/package.roc) mounts `foundation: "../package.roc"` and runs [`tests/Consumer.roc`](tests/Consumer.roc) (66 `expect`s) and [`tests/RangeChunk0400z.roc`](tests/RangeChunk0400z.roc) (4 `expect`s), complementing inline module `expect`s across all 28 modules.
+- **Static `expect` inventory (675 total)**: `605` inline `expect`s across the 28 exported modules plus `70` consumer `expect`s (`tests/Consumer.roc`: `66`, `tests/RangeChunk0400z.roc`: `4`).
+
+## Scheduled CI & Fleet Registry
+
+Automated checks and scheduled runs covering `pkgs/id` packages are tracked in
+the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).

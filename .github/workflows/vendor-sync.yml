@@ -37,7 +37,7 @@ permissions:
 jobs:
   vendor-sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
       VENDOR_MODE: ${{ github.event_name == 'schedule' && 'mirror-and-sync' || inputs.mode }}
@@ -148,17 +148,19 @@ jobs:
             echo "vendor_lock.json unchanged; no PR needed." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          python3 -I pkgs/id-explorer/catalog.py --write-vendored-cartridges
+          python3 -I pkgs/id-explorer/catalog.py --check
           branch="vendor-sync/lock-${GITHUB_RUN_ID}"
           git config user.name "developing-today-vendor-sync[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "${branch}"
-          git add pkgs/id/scripts/vendor_lock.json
-          git commit -m "chore(vendor): update vendor_lock.json from automated mirror sync"
+          git add pkgs/id/scripts/vendor_lock.json pkgs/id-explorer/src/vendored-cartridges.json
+          git commit -m "chore(vendor): update vendor_lock.json and vendored-cartridges.json from automated mirror sync"
           git push "https://x-access-token:${GH_TOKEN}@github.com/developing-today/code.git" "HEAD:refs/heads/${branch}"
           pr_url="$(gh pr create \
             --base main \
             --head "${branch}" \
-            --title "chore(vendor): update vendor_lock.json from automated mirror sync" \
+            --title "chore(vendor): update vendor_lock.json and vendored-cartridges.json from automated mirror sync" \
             --body "Automated update from \`vendor-sync.yml\` run \`${GITHUB_RUN_ID}\` (mode: \`${VENDOR_MODE}\`, source: \`${VENDOR_SOURCE:-all}\`).")"
           echo "Opened lockfile PR: ${pr_url}" >> "$GITHUB_STEP_SUMMARY"
           echo "Opened lockfile PR: ${pr_url}"

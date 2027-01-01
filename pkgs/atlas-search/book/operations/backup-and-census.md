@@ -8,10 +8,10 @@ Atlas tracks backup completion, corpus row counts and publication freshness sepa
 
 The wiring lives in **`nixos/home/laptop-backups.nix`**. The backup was originally a script vendored beside the module as `nixos/home/atlas-backup.sh` and packaged as `atlas-backup` (`pkgs.writeShellScriptBin`); since #14129 the unit runs the fleet binary's port of that shell original, `fleet search backup` (below), and the vendored shell package stays in the tree as the rollback path until one nightly cycle has run on the verb. It was migrated from a sandbox cron on 2026-10-30 under the laptop-only execution rule (#1515).
 
-| Unit                   | Shape                                                                                                                                                                                                                                                               |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `atlas-backup.service` | systemd **user** service, `Type = oneshot`, `ExecStart` = `fleet search backup` (the fleet binary's port of the shell original, #14129), `TimeoutStartSec = 90m`, description `Daily atlas.db backup - local + R2 + Drive (code#1515)`. Gated on `cfg.atlas.enable` |
-| `atlas-backup.timer`   | systemd **user** timer, `OnCalendar` from the option `services.laptop-backups.atlas.onCalendar`, **default `04:47`**, `Persistent = true`, `RandomizedDelaySec = 15m`, `WantedBy = [timers.target]`                                                                 |
+| Unit                   | Shape                                                                                                                                                                                                                                                                      |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `atlas-backup.service` | systemd **user** service, `Type = oneshot`, `ExecStart` = `fleet search backup` (the fleet binary's port of the shell original, #14129), `TimeoutStartSec = 90m`, description `Daily atlas backup - local + backup Drive + Drive (code#1515)`. Gated on `cfg.atlas.enable` |
+| `atlas-backup.timer`   | systemd **user** timer, `OnCalendar` from the option `services.laptop-backups.atlas.onCalendar`, **default `04:47`**, `Persistent = true`, `RandomizedDelaySec = 15m`, `WantedBy = [timers.target]`                                                                        |
 
 The fleet schedule registry corroborates the live shape: `atlas-backup.timer` at `OnCalendar=*-*-* 04:47:00` driving `atlas-backup.service` on the laptop (user systemd), dated 2026-11-04. Because the timer is persistent, a night the laptop is asleep is caught up on wake rather than skipped. Note what this timer is not: it is the **only** laptop schedule in the Atlas story — ingest has no timer; see the census section below.
 
@@ -21,11 +21,11 @@ The backup target is the canonical local store, **`~/atlas/turso-atlas/data/atla
 
 1. Snapshots `atlas.db` with `sqlite3 .backup` (a consistent copy of a live database, not a file copy).
 2. Gzips the snapshot deterministically.
-3. Files it to three places: the local backup directory on the laptop, R2 (bucket `supabase-backups`, prefix `atlas/&lt;date&gt;/`), and Google Drive (`Cloud/cold-store/db-backups/local-atlas/`).
+3. Files it to three places: the local backup directory on the laptop, the dedicated backup Drive (`backupdrive` rclone remote, `R2 Migration (2026-12-21)/supabase-backups/atlas/&lt;date&gt;/`, replacing the retired R2 leg in #30782), and Google Drive (`Cloud/cold-store/db-backups/local-atlas/`).
 4. Verifies **every copy by sha256**, and dedupes by content hash against the backup log — an unchanged database does not produce duplicate archives.
-5. Applies retention of **7 / 7 / 4** (laptop dates / R2 dates / Drive archives).
+5. Applies retention of **7 / 7 / 4** (laptop dates / backup Drive dates / Drive archives).
 
-Credentials are fetched from Bitwarden **by name at runtime**, never written into the Nix store — the module's shared pattern. The Python `atlas-backup.py` in the laptop script tree is the script-side ancestor of this unit, not the live shape; the Nix unit above is.
+Offsite legs use the configured `backupdrive` and `drive` rclone remotes; no R2 credentials or Bitwarden runtime lookups are required (#30782). The Python `atlas-backup.py` in the laptop script tree is the script-side ancestor of this unit, not the live shape; the Nix unit above is.
 
 Also covered, through the same store: the content-addressed extracts of the provenance programme (#3125). Phase 1 landed 2026-11-22 and phase 2 landed 2026-11-23, interning **12,092 content-addressed objects (about 2.6 GB, 0 dedupe collisions)** for the chatgpt-export and sandbox-agents sources, with the verification marker **`ATLAS-EXTRACTS VERIFY OK`** recorded — and the programme record states plainly that atlas-backup covers that store. Phases 3 (occurrence backfill) and 4 (catalog database and multi-shard resolution as MCP tools) remain open.
 
@@ -36,7 +36,7 @@ What the backup is **not**: it is not a backup of the Turso-hosted publish (Turs
 There is no restore verb. A restore is the backup read backwards, by hand, and its shape follows from what a backup is — a sha256-verified, gzipped `sqlite3 .backup` snapshot:
 
 1. Stop the reader: `systemctl --user stop atlas-search.service`, so nothing serves a half-replaced store.
-2. Pick the copy: the local backup directory first, then the R2 copy under `atlas/&lt;date&gt;/`, then the Drive archive under `Cloud/cold-store/db-backups/local-atlas/`.
+2. Pick the copy: the local backup directory first, then the dedicated backup Drive copy under `R2 Migration (2026-12-21)/supabase-backups/atlas/&lt;date&gt;/` (which replaced the retired R2 leg, #30782), then the Drive archive under `Cloud/cold-store/db-backups/local-atlas/`.
 3. Verify before trusting: check the copy's sha256 against the backup log. A copy that does not verify is not a restore source.
 4. Decompress and place the result at the canonical path, `~/atlas/turso-atlas/data/atlas.db`. Keep the file it replaces until the restored store has been checked — the replaced file is the only thing a failed restore can fall back to.
 5. Restart the service and check it: `GET /health` on port 18760 answers, and a known query returns sane results. The hosted publish, if it also needs rebuilding, is republished from this restored canonical store — never the other way round.

@@ -43,12 +43,18 @@ fn rust_files(path: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .find(|path| path.join(".github/test-suite-registry.json").is_file())
-        .expect("id-web test must run from a code repository")
-        .to_path_buf()
+// Nix stages the ID workspace without the enclosing repository. Anchor
+// the scan in the crate being tested, independent of the checkout name.
+fn workspace_root() -> &'static Path {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest
+        .parent()
+        .and_then(Path::parent)
+        .expect("expected crates/id-web in the ID workspace");
+    assert_eq!(root.join("crates/id-web"), manifest);
+    assert!(root.join("Cargo.toml").is_file());
+    assert!(root.join("crates/id-core/Cargo.toml").is_file());
+    root
 }
 
 fn legacy_allowlist() -> HashMap<(&'static str, &'static str), usize> {
@@ -149,14 +155,18 @@ fn legacy_allowlist() -> HashMap<(&'static str, &'static str), usize> {
 
 #[test]
 fn every_hkdf_derivation_site_has_a_review_record() {
-    let root = repo_root();
-    let id_root = root.join("pkgs/id");
+    let id_root = workspace_root();
     let mut files = Vec::new();
-    rust_files(&id_root, &mut files).expect("pkgs/id sources must be readable");
+    rust_files(id_root, &mut files).expect("pkgs/id sources must be readable");
 
     let mut missing = Vec::new();
     let mut legacy_sites = HashMap::new();
     for path in files {
+        // Keep the reviewed paths identical in a checkout and a staged tree.
+        let relative = Path::new("pkgs/id").join(
+            path.strip_prefix(id_root)
+                .expect("source escaped the ID workspace"),
+        );
         let source = fs::read_to_string(&path).expect("Rust source must be UTF-8");
         let lines: Vec<_> = source.lines().collect();
         for (index, line) in lines.iter().enumerate() {
@@ -174,15 +184,10 @@ fn every_hkdf_derivation_site_has_a_review_record() {
                         || record.starts_with("// hkdf-audit: legacy=")
                 })
             {
-                let relative = path.strip_prefix(&root).unwrap_or(&path);
                 missing.push(format!("{}:{}: {line}", relative.display(), index + 1));
             } else if let Some(record) = preceding.map(|record| record.trim()) {
                 if record.starts_with("// hkdf-audit: legacy=") {
-                    let relative = path
-                        .strip_prefix(&root)
-                        .unwrap_or(&path)
-                        .to_string_lossy()
-                        .into_owned();
+                    let relative = relative.to_string_lossy().into_owned();
                     *legacy_sites
                         .entry((relative, record.to_owned()))
                         .or_insert(0usize) += 1;

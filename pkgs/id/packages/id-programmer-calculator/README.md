@@ -69,7 +69,23 @@ Bounded single-operation calculator expression evaluator (max 256 UTF-8 bytes, A
 
 ## Verification
 
-Consumer tests live under `tests/` (`Consumer.roc`, `RadixConsumer.roc`, `WordExprConsumer.roc`, `package.roc`).
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
+
+```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-programmer-calculator/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-programmer-calculator/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-programmer-calculator/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-programmer-calculator/tests/package.roc
+```
+
+- [package.roc](package.roc) exports `[Word32, Radix, WordExpr]` with `118` inline `expect` assertions (`43` in [Radix.roc](Radix.roc), `39` in [Word32.roc](Word32.roc), and `36` in [WordExpr.roc](WordExpr.roc)).
+- [tests/package.roc](tests/package.roc) imports this package via the `bits` alias and runs [tests/Consumer.roc](tests/Consumer.roc) (`13` `expect`s), [tests/RadixConsumer.roc](tests/RadixConsumer.roc) (`1` `expect`), and [tests/WordExprConsumer.roc](tests/WordExprConsumer.roc) (`18` `expect`s) — `32` consumer `expect` assertions (`150` total across package and consumer tests).
+
+## Host ABI & Platform Contract
+
+- **Pure Roc library package:** [`package.roc`](./package.roc) declares `package [Word32, Radix, WordExpr] {}` with zero package dependencies, no `app.toml` manifest, and no direct host effects.
+- **Host ABI boundary:** Runtime host entrypoints and memory/ABI contracts are owned by embedding apps and platforms documented in [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Capability & wants protocol:** Any runtime capability requests (`wants`) are negotiated by host applications under [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), never directly by this pure package.
 
 ## Scheduled CI & Fleet Registry
 
@@ -77,3 +93,4 @@ Automated schedules covering `pkgs/id` packages are tracked in the canonical [fl
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`180` min).
 - [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`60` min).
+- [Patch-Series Exchange Protocol](../../../../doc/living/patch-series-exchange.md) — governs producer/consumer patch bundles for `pkgs/id/` changes.

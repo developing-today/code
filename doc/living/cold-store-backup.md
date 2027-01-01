@@ -43,7 +43,7 @@ shared development checkout happens to sit on (#6581).
    Drive `db-backups/d1/`.
 2. `pkgs/cold-store-reaper/scripts/export-d1-gateway.sh` — exports the active
    `fleet-platform` D1 Gateway snapshot (a paginated `cf d1 query` dump via
-   `scripts/d1-cf-dump.py`; cf has no `d1 export` — #35124 cluster G),
+   `pkgs/cold-store-reaper/scripts/d1-cf-dump.py`; cf has no `d1 export` — #35124 cluster G),
    rebuilds and verifies it with `sqlite3` (`PRAGMA integrity_check = ok`,
    at least one user table), compresses with deterministic `gzip -6 -n`, and
    files it via `cold-store put-backup d1`.
@@ -119,3 +119,10 @@ checks the SQLite snapshot before filing it under `db-backups/d1/`.
 - Nightly orchestration & export scripts: `pkgs/cold-store-reaper/scripts/nightly-backup.sh`, `nightly-from-main.sh`, `export-d1-gateway.sh`, `d1-cf-dump.py`, `export-turso.sh`, `repair_dump.py`, `dedupe_dump.py`, `vector_index_dump.py`, `paged_dump.py`
 - Fix PRs: developing-today/code#1373, #1383
 - Upstream-quirk filing: developing-today/code#8811
+
+## Schedule-registry cross-reference
+
+Recurring laptop timers and CI verification for the cold-store backup system are tracked in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):
+
+- **Surface 2b (laptop systemd timers):** `cold-store-nightly.timer` (`OnCalendar=*-*-* 03:12:00`, `Persistent=true`, `RandomizedDelaySec=15m`, `TimeoutStartSec=360m`) and `cold-store-drill.timer` (`OnCalendar=*-*-01 05:12:00`, `Persistent=true`, `RandomizedDelaySec=15m`, `TimeoutStartSec=15m`, self-gates quarterly).
+- **Surface 4 (GitHub Actions schedules):** [`.github/workflows/cold-store-reaper.yml`](../../.github/workflows/cold-store-reaper.yml) (`17 7 * * *` daily UTC + `workflow_dispatch`, 10–20 min per-job timeout).

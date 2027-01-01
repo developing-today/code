@@ -4,6 +4,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- The home-screen widget reads its summary itself, without the browser. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Camera access for in-app QR scanning on /settings/enroll. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!-- So the phone's speech recogniser can be found for dictation. -->
     <queries>

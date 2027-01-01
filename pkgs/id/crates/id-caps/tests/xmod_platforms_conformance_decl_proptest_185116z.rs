@@ -1,3 +1,7 @@
+//! ABI.md drift-audit note (2027-01-01): pure Rust host-side property test.
+//! Verifies `id_caps::{conformance_kit, platform_declaration, session_synth::platforms}`
+//! seam only; defines no `wasm32` `web_*` exports, `plaza_*` guest ABI v1 symbols,
+//! or `roc_init`/`roc_update`/`roc_view` native stdio callbacks.
 //! Cross-module property-based tests for the `session_synth/platforms` x `conformance_kit` x `platform_declaration` seam.
 //!
 //! Run telemetry:

@@ -57,6 +57,7 @@ mod actions;
 mod commander;
 #[cfg(feature = "deploy")]
 mod deploy_cmd;
+mod enroll;
 #[cfg(any(
     feature = "commander",
     feature = "http",
@@ -80,6 +81,7 @@ mod gh_metadata;
 mod gh_sync;
 #[cfg(feature = "host")]
 mod host;
+mod host_telemetry;
 #[cfg(feature = "http")]
 mod http;
 #[cfg(feature = "id")]
@@ -99,6 +101,7 @@ mod kv;
 mod laptop;
 #[cfg(feature = "mcp-serve")]
 mod mcp;
+mod qr;
 #[cfg(feature = "release")]
 mod release_cli;
 #[cfg(feature = "remote")]
@@ -1170,6 +1173,12 @@ fn run_domain_with_initializer(
             // selection over the #13717 forms, through fleet-pool.
             #[cfg(feature = "host")]
             if d.name == "host" {
+                if args.first().map(|s| s.as_str()) == Some("telemetry") {
+                    let host_id = args.get(1).cloned().unwrap_or_else(|| "amd-6".to_string());
+                    let snap = host_telemetry::collect_snapshot(&host_id, &host_id);
+                    println!("{snap}");
+                    return 0;
+                }
                 return host::run(args);
             }
             // #13774: the actions domain runs for real — live exec
@@ -1967,8 +1976,12 @@ fn main() {
     let code = match fleet_config::Config::load() {
         Ok(config) => {
             if invoked_as == "fleet" {
-                let surface = Surface::new(None, config);
-                run_root(&surface, &args, &invoked_as)
+                if args.first().map(|s| s.as_str()) == Some("enroll") {
+                    enroll::run(&args[1..])
+                } else {
+                    let surface = Surface::new(None, config);
+                    run_root(&surface, &args, &invoked_as)
+                }
             } else if let Some(variant) = Variant::from_invocation_name(&invoked_as) {
                 // Refinement A: the hyphenated name narrows (never widens).
                 let surface = Surface::new(Some(variant), config);

@@ -16,7 +16,7 @@ Your first move starts the race. The pilots keep moving and your craft cruises s
 
 ## Replay overlay and ID-graph export
 
-`app.toml` declares `["time.tick", "graph", "graph.read"]`.
+[`app.toml`](app.toml) (`app.toml:22-23`) declares `purity = "impure"` and `permissions = ["time.tick", "graph", "graph.read"]`.
 
 | Command | Action                                                                                                 |
 | ------- | ------------------------------------------------------------------------------------------------------ |
@@ -32,23 +32,24 @@ Your first move starts the race. The pilots keep moving and your craft cruises s
 
 ## Host ABI & Platform Contracts
 
-`app.toml` declares the runtime contract for `comet-rally` (`id = "comet-rally"`, `name = "Comet Rally"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/comet-rally"`):
+[`app.toml`](app.toml) declares the runtime contract for `comet-rally` (`id = "comet-rally"`, `name = "Comet Rally"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/comet-rally"`):
 
 - **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
 - **WebAssembly bundle:** `web/comet-rally-web.wasm`
-- **Source & WANTS contract:** `purity = "impure"`, `permissions = ["time.tick", "graph", "graph.read"]`; `game/Game.roc` (50 inline `expect` checks) defines `wants` at `game/Game.roc:41` via `RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress" and !m.paused, ms)` with `ms = 720` on Easy (`difficulty == 1`), `540` on Normal (`difficulty == 2`), and `420` on Hard (`difficulty == 3`), conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Source & WANTS contract:** `purity = "impure"`, `permissions = ["time.tick", "graph", "graph.read"]` ([`app.toml`](app.toml), `app.toml:22-23`); [`game/Game.roc`](game/Game.roc) (51 inline `expect` checks) defines `wants` at `game/Game.roc:40-44` via `RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress" and !m.paused, ms)` with `ms = 720` on Easy (`difficulty == 1`), `540` on Normal (`difficulty == 2`), and `420` on Hard (`difficulty == 3`), subscribing only to `time.tick` (the declared `"graph"` and `"graph.read"` permissions are not currently requested via `wants`; graph operations are emitted in `records` via `Graph.plan`), conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md#capability-protocol) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Host adapters:**
-  - `program/main.roc` (`roc-world`): binds `Game.program`
-  - `web/main.roc` (`roc-web-wasm`, bundle `web/comet-rally-web.wasm`): binds `Game.program`
-  - `stdio/main.roc` (`roc-stdio`): binds `Inspect.stdio(Game.program)` via `id-midway-kit`
+  - `program/main.roc` (`roc-world`): binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`Game.program` at `game/Game.roc:24-34`, 16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1` in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md))
+  - `web/main.roc` (`roc-web-wasm`, bundle `web/comet-rally-web.wasm`): binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`Game.program`, 14 `web_*` exports + `memory`, `web_abi_version() -> 1` in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md))
+  - `stdio/main.roc` (`roc-stdio`): binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`Inspect.stdio(Game.program)` via [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc), 3-callback `roc_init`/`roc_update`/`roc_view` driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig), see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md))
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; `game/Game.roc` contains 50 inline `expect` tests):
+From the repository root (remote CI is the supported verification path; `game/Game.roc` contains 51 inline `expect` tests):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/comet-rally/game/main.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app comet-rally
 nix develop ./pkgs/id --command bash pkgs/id/apps/comet-rally/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/comet-rally/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/comet-rally/stdio/build.sh
@@ -78,3 +79,4 @@ Automated schedules covering `pkgs/id` apps are tracked in the canonical [fleet 
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`180` min).
 - [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `10`–`360` min).
+- [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

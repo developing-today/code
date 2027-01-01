@@ -74,6 +74,11 @@ wire value does not enable or negotiate ABI v2.
   `memory`; the runner provides no WASI, filesystem, network, clock, or random
   imports. Each world has a persistent instance and its model pointer remains
   in that instance's linear memory.
+- The default Roc Wasm32 linker may additionally expose three stack globals
+  together. `__stack_pointer` is a mutable `i32`. Both `__stack_low` and
+  `__stack_high` are immutable `i32` values. The host validates their types
+  and ignores their values. A partial set or a function under one of these
+  names is invalid. Older guests may omit all three.
 - Wasm `i32` values carry pointers, byte lengths, and participant IDs; Wasm
   `i64` values carry seeds and dimensions. In the Roc/Zig source these are
   represented as `usize` or `u64`. Pointers are byte offsets into this
@@ -214,7 +219,7 @@ and `Line` names are the nine platform modules exposed to Roc source by
 sibling [`platform-pure.roc`](platform-pure.roc) exposes the eight non-capability
 modules and exports 15 `plaza_*` symbols, omitting `RocCap`, `wants`, `roc_wants`,
 and the optional `plaza_wants` export). The full `id-caps` production
-catalog (`PRODUCTION_CATALOG_ENTRIES`, 90 entries) registers 77 runtime
+catalog (`PRODUCTION_CATALOG_ENTRIES`, 97 entries) registers 84 runtime
 providers and 13 `PlatformModule`s (also including `AudioOut`, `LayoutPure`,
 `Qr`, and `Pdf`), plus 2 client-side entries in `CLIENT_CATALOG_ENTRIES`
 (`client.file.read` and `client.notify`). The
@@ -249,9 +254,9 @@ Plaza ABI v1 governs **ID/Roc app execution platforms** running ordinary
 compiled Roc/Rust/Zig catalog guests (`init`/`update`/`view`, `records`,
 `wants`, `snapshot`/`restore`). Fixed-capability **cartridge machine
 adapters** under `pkgs/id-explorer/platforms/` (Contract #3, documented in
-`pkgs/id-explorer/platforms/vm-abi-v1.md`) and their declarations under
-`pkgs/id/platforms/fantasy-console/` (`kind = "cartridge-machine"`,
+[`pkgs/id-explorer/platforms/vm-abi-v1.md`](../../../id-explorer/platforms/vm-abi-v1.md)) and their declarations under
+[`pkgs/id/platforms/fantasy-console/`](../../platforms/fantasy-console/README.md) (`kind = "cartridge-machine"`,
 `roc_app_platform = false`) sit beside Plaza ABI v1 to execute
 machine-specific cartridges, stories, and ROMs; they are not ID/Roc app
 platforms unless separately promoted through `#21467`
-(`id-platform-conformance`).
+([`id-platform-conformance`](../../crates/id-caps/src/conformance_kit.rs)).

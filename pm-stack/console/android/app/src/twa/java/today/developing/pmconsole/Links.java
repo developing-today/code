@@ -69,4 +69,18 @@ final class Links {
         }
         return open(context, "more/agents/enroll=" + Uri.encode(text));
     }
+
+    /** Open a same-origin settings page directly in the PM TWA. */
+    static Intent openSettingsPath(Context context, String path) {
+        Intent intent = new Intent(context, PmLauncherActivity.class);
+        intent.setAction(Intent.ACTION_VIEW);
+        Uri base = Uri.parse(context.getString(R.string.console_url));
+        intent.setData(base.buildUpon().encodedPath(path).clearQuery().fragment(null).build());
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return intent;
+    }
+
+    static Intent hosts(Context context) { return openSettingsPath(context, "/settings/hosts"); }
+    static Intent pools(Context context) { return openSettingsPath(context, "/settings/pools"); }
+    static Intent enroll(Context context) { return openSettingsPath(context, "/settings/enroll"); }
 }

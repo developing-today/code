@@ -2,8 +2,10 @@ import lib.RocNum
 import lib.Line
 import lib.RocJson
 import rng.Rng
+import cards.Cards
 import lib.RocList
 import hash.Sha256
+import hidden.HiddenView
 
 ## Codenames: a deterministic hidden-information word game for two teams.
 ## Spymasters see the answer key; operatives see only revealed cards.
@@ -714,14 +716,23 @@ short_line : Str, U64 -> Str
 short_line = |s, n| bytes_str(List.take_first(Str.to_utf8(s), n))
 
 projection : Model -> List(Str)
-projection = |m| List.map(RocList.indices(25), |i| {
-    word = List.get(m.words, i) ?? "WORD"
-    role = List.get(m.key, i) ?? 2
-    shown = contains_u64(m.opened, i)
+projection = |m| {
+    indices = RocList.indices(25)
     show_key = is_spymaster_viewer(m.viewer) or m.revealed
-    label = if show_key { role_name(role) } else if shown { role_name(role) } else { "hidden" }
-    "${U64.to_str(i + 1)} ${word} ${label}"
-})
+    mask = List.map(indices, |i| show_key or contains_u64(m.opened, i))
+    # Public words are independent of secret roles. Only the shared typed
+    # slots may supply role labels to the renderer. A malformed key length
+    # fails closed through the mask's shape check.
+    roles = List.get(HiddenView.by_card_visibility(0, [mask], [m.key]), 0) ?? []
+    List.map(indices, |i| {
+        word = List.get(m.words, i) ?? "WORD"
+        label = match (List.get(roles, i) ?? FaceDown) {
+            FaceUp(role) => role_name(role)
+            FaceDown => "hidden"
+        }
+        "${U64.to_str(i + 1)} ${word} ${label}"
+    })
+}
 
 stdio_view : Model -> Str
 stdio_view = |m| Line.format_lines(List.concat(
@@ -751,23 +762,49 @@ layout_action = |m| if m.phase == "over" {
 }
 
 records : Model -> Str
-records = |m| json(RocJson.Object([
-    { key: "app_id", value: RocJson.String("codenames") },
-    { key: "phase", value: RocJson.String(m.phase) },
-    { key: "team", value: RocJson.String(m.team) },
-    { key: "commitment", value: RocJson.String(m.commitment) },
-    { key: "opened", value: RocJson.Array(List.map(m.opened, |i| RocJson.Number(U64.to_str(i + 1)))) },
-    { key: "journal", value: RocJson.from_strings(m.journal) },
-    { key: "winner", value: RocJson.String(m.winner) },
-    { key: "steps", value: RocJson.Number(U64.to_str(m.steps)) },
-    { key: "mode", value: RocJson.String(m.mode) },
-    { key: "round", value: RocJson.Number(U64.to_str(m.round)) },
-    { key: "score_red", value: RocJson.Number(U64.to_str(m.score_red)) },
-    { key: "score_blue", value: RocJson.Number(U64.to_str(m.score_blue)) },
-    { key: "streak", value: RocJson.Number(U64.to_str(m.streak)) },
-    { key: "best_streak", value: RocJson.Number(U64.to_str(m.best_streak)) },
-    { key: "turns_left", value: RocJson.Number(U64.to_str(m.turns_left)) },
-]))
+records = |m| {
+    ar_outcome = if m.phase == "over" {
+        if m.winner == "red" { "red_wins" } else if m.winner == "blue" { "blue_wins" } else { "completed" }
+    } else {
+        "in_progress"
+    }
+    ar_score = if m.mode == "solo" { m.score_red } else if m.score_red >= m.score_blue { m.score_red } else { m.score_blue }
+    ar_summary = "Codenames round ${U64.to_str(m.round)} red ${U64.to_str(m.score_red)} - blue ${U64.to_str(m.score_blue)} (${m.phase})"
+    json(RocJson.Object([
+        { key: "app_id", value: RocJson.String("codenames") },
+        { key: "phase", value: RocJson.String(m.phase) },
+        { key: "team", value: RocJson.String(m.team) },
+        { key: "commitment", value: RocJson.String(m.commitment) },
+        { key: "opened", value: RocJson.Array(List.map(m.opened, |i| RocJson.Number(U64.to_str(i + 1)))) },
+        { key: "journal", value: RocJson.from_strings(m.journal) },
+        { key: "winner", value: RocJson.String(m.winner) },
+        { key: "steps", value: RocJson.Number(U64.to_str(m.steps)) },
+        { key: "mode", value: RocJson.String(m.mode) },
+        { key: "round", value: RocJson.Number(U64.to_str(m.round)) },
+        { key: "score_red", value: RocJson.Number(U64.to_str(m.score_red)) },
+        { key: "score_blue", value: RocJson.Number(U64.to_str(m.score_blue)) },
+        { key: "streak", value: RocJson.Number(U64.to_str(m.streak)) },
+        { key: "best_streak", value: RocJson.Number(U64.to_str(m.best_streak)) },
+        { key: "turns_left", value: RocJson.Number(U64.to_str(m.turns_left)) },
+        {
+            key: "app_result",
+            value: RocJson.Object([
+                { key: "app_id", value: RocJson.String("codenames") },
+                { key: "result_kind", value: RocJson.String("match") },
+                { key: "players", value: RocJson.Array([RocJson.String("red"), RocJson.String("blue")]) },
+                { key: "score", value: RocJson.Number(U64.to_str(ar_score)) },
+                { key: "outcome", value: RocJson.String(ar_outcome) },
+                { key: "leaderboard_eligible", value: RocJson.Bool(Bool.True) },
+                { key: "round", value: RocJson.Number(U64.to_str(m.round)) },
+                { key: "moves", value: RocJson.Number(U64.to_str(m.steps)) },
+                { key: "score_red", value: RocJson.Number(U64.to_str(m.score_red)) },
+                { key: "score_blue", value: RocJson.Number(U64.to_str(m.score_blue)) },
+                { key: "best_streak", value: RocJson.Number(U64.to_str(m.best_streak)) },
+                { key: "summary", value: RocJson.String(ar_summary) },
+            ]),
+        },
+    ]))
+}
 
 snapshot : Model -> Str
 snapshot = |m| json(RocJson.Object([
@@ -786,7 +823,7 @@ restore = |raw| match RocJson.decode(raw) {
             base = if version == "CODENAMES1" {
                 { ..fresh, words: board_words(fresh.seed, 1), board_version: 1, origin_version: 1 }
             } else { fresh }
-            List.fold(json_array(obj, "history"), base, |m, item| update(m, 1, json_string(item)))
+            List.fold(RocJson.get_array_or(obj, "history", []), base, |m, item| update(m, 1, json_string(item)))
         }
     }
 }
@@ -845,15 +882,7 @@ repeat_role : U64, U64 -> List(U64)
 repeat_role = |role, count| List.map(RocList.indices(count), |_i| role)
 
 shuffle : List(U64), U64 -> List(U64)
-shuffle = |input, seed| {
-    List.fold(RocList.indices(List.len(input)), { left: input, out: [], rng: seed }, |s, _i| {
-        r = Rng.step(s.rng)
-        n = List.len(s.left)
-        pick = (r / 1024) % n
-        item = List.get(s.left, pick) ?? 2
-        { left: List.concat(List.take_first(s.left, pick), List.drop_first(s.left, pick + 1)), out: List.append(s.out, item), rng: r }
-    }).out
-}
+shuffle = |input, seed| Cards.draw_order(input, seed).deck
 
 contains_u64 : List(U64), U64 -> Bool
 contains_u64 = |xs, x| List.any(xs, |y| y == x)
@@ -940,8 +969,6 @@ json_string = |v| match RocJson.as_string(v) { Ok(s) => s Err(_) => "" }
 json_num : RocJson, Str -> U64
 json_num = |obj, key| match RocJson.get(obj, key) { Ok(v) => match RocJson.as_number(v) { Ok(s) => parse_num(s) Err(_) => 1 } Err(_) => 1 }
 
-json_array : RocJson, Str -> List(RocJson)
-json_array = |obj, key| match RocJson.get(obj, key) { Ok(v) => match RocJson.as_array(v) { Ok(xs) => xs Err(_) => [] } Err(_) => [] }
 
 # Oracle: the Codenames setup rules require 25 unique positions split 9/8/7/1.
 # Sweep seeds to exercise the deterministic shuffle invariant over many boards.
@@ -976,6 +1003,25 @@ expect List.all(RocList.indices(64), |seed| {
     and List.all(projection(spectator), |line| Str.contains(line, " hidden"))
     and List.count_if(projection(spymaster), |line| !Str.contains(line, " hidden")) == 25
 })
+# Two hidden roles may exchange positions without changing any operative
+# or spectator projection. Public words and the already opened role stay
+# identical; either spymaster or a revealed board distinguishes the keys.
+expect {
+    a = { ..init(12), viewer: "red-agent", opened: [0] }
+    first = List.get(a.key, 1) ?? 0
+    other_idx = List.find_first(RocList.indices(25), |i| i > 1 and (List.get(a.key, i) ?? first) != first) ?? 1
+    second = List.get(a.key, other_idx) ?? first
+    exchanged = List.set(List.set(a.key, 1, second) ?? a.key, other_idx, first) ?? a.key
+    b = { ..a, key: exchanged }
+    first != second
+    and projection(a) == projection(b)
+    and !Str.contains(List.first(projection(a)) ?? "", " hidden")
+    and projection({ ..a, viewer: "spectator" }) == projection({ ..b, viewer: "spectator" })
+    and projection({ ..a, viewer: "red-spymaster" }) != projection({ ..b, viewer: "red-spymaster" })
+    and projection({ ..a, revealed: Bool.True }) != projection({ ..b, revealed: Bool.True })
+    and List.all(projection({ ..a, key: List.drop_last(a.key, 1), viewer: "blue-spymaster" }), |line| Str.contains(line, " hidden"))
+}
+
 expect {
     m = init(12)
     agent = { ..m, viewer: "red-agent" }
@@ -1197,3 +1243,17 @@ expect {
 expect parse_num("18446744073709551615") == 18446744073709551615
 expect parse_num("18446744073709551616") == 0
 expect parse_num("99999999999999999999") == 0
+
+expect {
+    ar_init_rec = records(init(12))
+    ar_done_rec = records({ ..init(12), phase: "over", winner: "red", score_red: 450 })
+    Str.contains(ar_init_rec, "\"app_result\"")
+    and Str.contains(ar_init_rec, "\"app_id\":\"codenames\"")
+    and Str.contains(ar_init_rec, "\"result_kind\":\"match\"")
+    and Str.contains(ar_init_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_done_rec, "\"outcome\":\"red_wins\"")
+    and Str.contains(ar_done_rec, "\"score\":450")
+}
+
+expect shuffle([0, 0, 1, 1, 2, 2, 3], 0) == [0, 1, 2, 2, 0, 3, 1]
+expect shuffle([0, 0, 1, 1, 2, 2, 3], 42) == [0, 0, 3, 1, 2, 1, 2]

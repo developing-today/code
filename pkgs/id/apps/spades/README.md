@@ -92,3 +92,9 @@ win, easing on a loss) and `reset` replays the same setup. The declared
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Target bindings:** `program/main.roc` (`App.program` on `roc-world`), `web/main.roc` (`App.program` on `roc-web-wasm`), and `stdio/main.roc` (`App.stdio_program` on `roc-stdio`)
 - **Purity & host wants:** `purity = "pure"`, `permissions = []`; `core/App.roc:176-177` declares `wants = |_model| "{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and the [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol) (no host capability requests or runtime ABI drift)
+
+## Manifest Drift Audit
+
+- **Audited at:** `c93c01a5aef881bd9474e5d4afe0749a95900b07` (`2027-01-01T14:21:44Z` / `2027-01-01T08:21:44-06:00`, model `Gemini`)
+- **Manifest check:** `app.toml` matches `core/App.roc` (`wants = |_model| "{}"` at lines 176–177, `purity = "pure"`, `permissions = []`), `program/main.roc`, `web/main.roc`, and `stdio/main.roc`.
+- **Tests verified statically:** 29 inline `expect` checks in `core/App.roc` (0 code/manifest drift).

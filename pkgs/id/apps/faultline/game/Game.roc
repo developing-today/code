@@ -368,7 +368,7 @@ neighbors = |p| {
 # Shockwaves follow the quake vector and branch across adjacent fracture veins.
 # Any placed brace (B) absorbs the wave and stops downstream propagation cold.
 resolve_quake : StageSpec, List(Bool), Quake -> { collapsed : List(U64), blocked : List(U64) }
-resolve_quake = |spec, braced, q| {
+resolve_quake = |spec, brace_flags, q| {
     start : CascadeState
     start = {
         queue: [{ p: q.epicenter, rem: q.mag }],
@@ -386,7 +386,7 @@ resolve_quake = |spec, braced, q| {
                     { ..st, queue: rest }
                 } else {
                     visited = List.append(st.visited, p)
-                    if get_flag(braced, p) {
+                    if get_flag(brace_flags, p) {
                         { ..st, queue: rest, visited, blocked: List.append(st.blocked, p) }
                     } else {
                         collapsed = List.append(st.collapsed, p)

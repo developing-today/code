@@ -57,6 +57,12 @@ zig build-exe "${CORE_SRC}" \
   --export=nes_get_is_nes2 \
   --export=nes_get_scanline \
   --export=nes_eject \
+  --export=nes_get_wram_ptr \
+  --export=nes_get_wram_len \
+  --export=nes_read_byte \
+  --export=nes_get_audio_ptr \
+  --export=nes_get_audio_len \
+  --export=nes_get_audio_sample_rate \
   -femit-bin="${CORE_OUT}"
 
 node "${HERE}/build_fixtures.mjs"

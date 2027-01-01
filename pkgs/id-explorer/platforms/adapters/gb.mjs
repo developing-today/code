@@ -99,8 +99,10 @@ const B64_DECODE_LUT = (() => {
 
 const SHARED_LICENSE = Object.freeze({
   spdx: "MIT",
-  upstreamUrl: "https://github.com/LIJI32/SameBoy",
+  upstreamUrl: "https://github.com/LIJI32/SameBoy/tree/ea667ad79aa28409f034b1fd6da7304e1844750d",
   revision: "ea667ad79aa28409f034b1fd6da7304e1844750d",
+  vendorUrl: "https://github.com/developing-today-vendored/SameBoy/tree/ea667ad79aa28409f034b1fd6da7304e1844750d",
+  licenseUrl: "https://github.com/LIJI32/SameBoy/blob/ea667ad79aa28409f034b1fd6da7304e1844750d/LICENSE",
   noticesPath: "pkgs/id-explorer/platforms/notices/gb.json",
 });
 
@@ -127,7 +129,7 @@ const SHARED_CAPABILITIES = Object.freeze({
   displayFormat: "rgba8888",
   input: Object.freeze(["gamepad-8"]),
   stepMode: "instruction",
-  audio: "none",
+  audio: "pcm",
   save: true,
   resetSameRom: true,
 });
@@ -144,7 +146,7 @@ export const GB_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Game Boy DMG homebrew ROM (.gb)",
     scope:
-      "Clean-room Zig WASM Sharp SM83 firmware-free DMG homebrew subset (160x144, mappers ROM-only/MBC1/MBC3/MBC5, rejects CGB-only ROMs, no Nintendo boot ROM, audio omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM Sharp SM83 firmware-free DMG homebrew subset (160x144, mappers ROM-only/MBC1/MBC3/MBC5, rejects CGB-only ROMs, no Nintendo boot ROM, 4-channel stereo APU 44.1 kHz PCM). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/gb.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/gb.mjs",
@@ -168,7 +170,7 @@ export const GBC_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Game Boy Color / DMG-compat homebrew ROM (.gbc, .gb)",
     scope:
-      "Clean-room Zig WASM Sharp SM83 firmware-free CGB homebrew subset (160x144 RGB555, mappers ROM-only/MBC1/MBC3/MBC5, accepts DMG-compat ROMs, no Nintendo boot ROM, audio omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM Sharp SM83 firmware-free CGB homebrew subset (160x144 RGB555, mappers ROM-only/MBC1/MBC3/MBC5, accepts DMG-compat ROMs, no Nintendo boot ROM, 4-channel stereo APU 44.1 kHz PCM). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/gbc.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/gb.mjs",
@@ -994,11 +996,15 @@ function nowMs() {
 }
 
 function compileCoreModule(coreWasmBytes, maxMemoryBytes) {
-  const precheck = validateGbCoreWasm(coreWasmBytes, { maxMemoryBytes });
-  if (!precheck.ok) return precheck;
+  const isPrecomp = coreWasmBytes instanceof WebAssembly.Module;
+  let precheck = null;
+  if (!isPrecomp) {
+    precheck = validateGbCoreWasm(coreWasmBytes, { maxMemoryBytes });
+    if (!precheck.ok) return precheck;
+  }
   let mod;
   try {
-    mod = new WebAssembly.Module(coreWasmBytes);
+    mod = isPrecomp ? coreWasmBytes : new WebAssembly.Module(coreWasmBytes);
   } catch (err) {
     return { ok: false, code: "wasm_compile_error", reason: safeErrorMessage(err) };
   }
@@ -1047,10 +1053,17 @@ function callCoreU32(fn, ...args) {
 
 function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
   const options = rawOptions && typeof rawOptions === "object" ? rawOptions : null;
-  const pinnedCoreWasmOpt = options ? options.coreWasm : undefined; // single read
+  const pinnedCoreWasmOpt = options
+    ? options.coreWasmModule !== undefined
+      ? options.coreWasmModule
+      : options.coreWasmBytes !== undefined
+        ? options.coreWasmBytes
+        : options.coreWasm
+    : undefined;
   const hasPinnedCore = pinnedCoreWasmOpt !== undefined && pinnedCoreWasmOpt !== null;
   const pinnedCoreWasm = (() => {
     if (!hasPinnedCore) return null;
+    if (pinnedCoreWasmOpt instanceof WebAssembly.Module) return pinnedCoreWasmOpt;
     const b = toBytes(pinnedCoreWasmOpt);
     if (!b) return null;
     try {
@@ -1088,18 +1101,22 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
     const hasOverride = overrideBytes !== undefined && overrideBytes !== null;
     let src;
     if (hasOverride) {
-      const raw = toBytes(overrideBytes);
-      if (!raw) {
-        return { ok: false, code: "invalid_input", reason: "coreWasm must be Uint8Array or ArrayBuffer" };
-      }
-      try {
-        src = UINT8_SLICE.call(raw);
-      } catch {
-        return { ok: false, code: "invalid_input", reason: "coreWasm bytes could not be copied" };
+      if (overrideBytes instanceof WebAssembly.Module) {
+        src = overrideBytes;
+      } else {
+        const raw = toBytes(overrideBytes);
+        if (!raw) {
+          return { ok: false, code: "invalid_input", reason: "coreWasm must be Uint8Array, ArrayBuffer, or WebAssembly.Module" };
+        }
+        try {
+          src = UINT8_SLICE.call(raw);
+        } catch {
+          return { ok: false, code: "invalid_input", reason: "coreWasm bytes could not be copied" };
+        }
       }
     } else if (hasPinnedCore) {
       if (!pinnedCoreWasm) {
-        return { ok: false, code: "invalid_input", reason: "coreWasm must be Uint8Array or ArrayBuffer" };
+        return { ok: false, code: "invalid_input", reason: "coreWasm must be Uint8Array, ArrayBuffer, or WebAssembly.Module" };
       }
       src = pinnedCoreWasm;
     } else {
@@ -1165,7 +1182,13 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
       let rawCartId;
       try {
         const opts = rawOpts && typeof rawOpts === "object" ? rawOpts : null;
-        rawCoreWasm = opts ? opts.coreWasm : undefined; // single read
+        rawCoreWasm = opts
+          ? opts.coreWasmModule !== undefined
+            ? opts.coreWasmModule
+            : opts.coreWasmBytes !== undefined
+              ? opts.coreWasmBytes
+              : opts.coreWasm
+          : undefined;
         rawCartId = opts ? opts.cartId : undefined; // single read
       } catch (err) {
         lastErrorCode = "invalid_options";
@@ -1335,6 +1358,53 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
       return {
         ok: true,
         completed: true,
+        frameCount,
+        fuelUsed,
+        cycles: fuelUsed,
+        frameDirty,
+        halted: (exports.gb_get_halted() >>> 0) !== 0,
+      };
+    },
+
+    stepFrame() {
+      if (!loaded || !exports) {
+        lastErrorCode = "not_loaded";
+        return { ok: false, code: "not_loaded", frameCount, frameDirty: false, cycles: 0 };
+      }
+      const stepBudget = Math.max(descriptor.limits.maxFuelPerFrame, GBC_MAX_FUEL_PER_FRAME);
+      const t0 = nowMs();
+      const completed = exports.gb_run_frame(stepBudget) >>> 0;
+      const t1 = nowMs();
+
+      guestMs = Math.max(0, t1 - t0);
+      frameMs = guestMs;
+      abiMs = 0;
+      renderMs = 0;
+      fuelUsed = exports.gb_get_fuel_used() >>> 0;
+      frameCount = exports.gb_get_frame_count() >>> 0;
+      frameDirty = (exports.gb_get_frame_dirty() >>> 0) !== 0;
+
+      if (completed === 0) {
+        const errCode = exports.gb_get_last_error() >>> 0;
+        lastErrorCode = ERROR_CODE_NAMES[errCode] || "fuel_exhausted";
+        return {
+          ok: true,
+          completed: false,
+          paused,
+          error: lastErrorCode,
+          frameCount,
+          fuelUsed,
+          cycles: fuelUsed,
+          frameDirty,
+          halted: (exports.gb_get_halted() >>> 0) !== 0,
+        };
+      }
+
+      lastErrorCode = null;
+      return {
+        ok: true,
+        completed: true,
+        paused,
         frameCount,
         fuelUsed,
         cycles: fuelUsed,
@@ -1537,7 +1607,18 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
 
       let check;
       try {
-        const sanitized = sanitizeUntrustedEnvelope(envelope);
+        const rawEnvelope =
+          envelope !== null &&
+          typeof envelope === "object" &&
+          !Array.isArray(envelope) &&
+          envelope.ok === true &&
+          envelope.envelope !== null &&
+          typeof envelope.envelope === "object" &&
+          !Object.prototype.hasOwnProperty.call(envelope, "schema") &&
+          Object.keys(envelope).length === 2
+            ? envelope.envelope
+            : envelope;
+        const sanitized = sanitizeUntrustedEnvelope(rawEnvelope);
         if (!sanitized.ok) {
           lastErrorCode = sanitized.code;
           return sanitized;
@@ -1859,6 +1940,84 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
       }
     },
 
+    writeMemory(offset, byte) {
+      if (
+        !loaded ||
+        !exports ||
+        !exports.memory ||
+        !exports.memory.buffer ||
+        exports.memory.buffer.detached
+      ) {
+        return false;
+      }
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset < 0 || offset >= 0x10000) return false;
+      if (
+        typeof exports.gb_save_state !== "function" ||
+        typeof exports.gb_load_state !== "function" ||
+        typeof exports.gb_get_state_ptr !== "function"
+      ) {
+        return false;
+      }
+      try {
+        const stateLen = exports.gb_save_state() >>> 0;
+        const crcOff = stateLen - 4;
+        if (stateLen !== 174707 || crcOff <= 0) return false;
+        const statePtr = exports.gb_get_state_ptr() >>> 0;
+        if (!checkMemBounds(exports.memory, statePtr, stateLen)) return false;
+        const buf = new Uint8Array(exports.memory.buffer, statePtr, stateLen);
+        const expectedMode = buf[5];
+        const cgbActive = buf[6] !== 0;
+        const sramLen =
+          (buf[12] | (buf[13] << 8) | (buf[14] << 16) | (buf[15] << 24)) >>> 0;
+        const vramBank = buf[16 + 20] & 1;
+        const wramBank = buf[16 + 21];
+
+        let stateOff = -1;
+        if (offset >= 0x8000 && offset <= 0x9fff) {
+          stateOff = 80 + (cgbActive ? vramBank * 0x2000 : 0) + (offset - 0x8000);
+        } else if (offset >= 0xa000 && offset <= 0xbfff) {
+          const ramEnabled = (buf[16 + 12] & 32) !== 0;
+          const rel = offset - 0xa000;
+          if (!ramEnabled || rel >= sramLen) return false;
+          stateOff = 49232 + rel;
+        } else if (offset >= 0xc000 && offset <= 0xcfff) {
+          stateOff = 16464 + (offset - 0xc000);
+        } else if (offset >= 0xd000 && offset <= 0xdfff) {
+          const bank = cgbActive ? wramBank : 1;
+          stateOff = 16464 + bank * 0x1000 + (offset - 0xd000);
+        } else if (offset >= 0xe000 && offset <= 0xefff) {
+          stateOff = 16464 + (offset - 0xe000);
+        } else if (offset >= 0xf000 && offset <= 0xfdff) {
+          const bank = cgbActive ? wramBank : 1;
+          stateOff = 16464 + bank * 0x1000 + (offset - 0xf000);
+        } else if (offset >= 0xfe00 && offset <= 0xfe9f) {
+          stateOff = 82000 + (offset - 0xfe00);
+        } else if (offset >= 0xff80 && offset <= 0xfffe) {
+          stateOff = 82288 + (offset - 0xff80);
+        } else if (offset === 0xffff) {
+          stateOff = 16 + 13;
+        } else {
+          return false;
+        }
+
+        if (stateOff < 0 || stateOff >= crcOff) return false;
+        buf[stateOff] = byte & 0xff;
+        let h = 2166136261 >>> 0;
+        for (let i = 0; i < crcOff; i++) {
+          h = Math.imul((h ^ buf[i]) >>> 0, 16777619) >>> 0;
+        }
+        buf[crcOff] = h & 0xff;
+        buf[crcOff + 1] = (h >>> 8) & 0xff;
+        buf[crcOff + 2] = (h >>> 16) & 0xff;
+        buf[crcOff + 3] = (h >>> 24) & 0xff;
+        const rc = exports.gb_load_state(stateLen, expectedMode) >>> 0;
+        return rc === 0;
+      } catch {
+        return false;
+      }
+    },
+
     getVramSnapshot() {
       if (!loaded || !exports || !exports.memory || !exports.memory.buffer || exports.memory.buffer.detached) {
         return { width: GB_WIDTH, height: GB_HEIGHT, pixels: new Uint8Array(0) };
@@ -1877,6 +2036,31 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
       } catch {
         return { width: GB_WIDTH, height: GB_HEIGHT, pixels: new Uint8Array(0) };
       }
+    },
+
+    getAudioPcm() {
+      if (!loaded || !exports || !exports.memory || !exports.memory.buffer || exports.memory.buffer.detached) {
+        return null;
+      }
+      if (
+        typeof exports.gb_get_audio_len !== "function" ||
+        typeof exports.gb_get_audio_ptr !== "function" ||
+        typeof exports.gb_get_audio_sample_rate !== "function"
+      ) {
+        return null;
+      }
+      const len = exports.gb_get_audio_len() >>> 0;
+      if (len === 0) return null;
+      const ptr = exports.gb_get_audio_ptr() >>> 0;
+      const sampleRate = exports.gb_get_audio_sample_rate() >>> 0;
+      const byteLen = len * 4;
+      const memBuf = exports.memory.buffer;
+      if (!checkMemBounds(exports.memory, ptr, byteLen) || (ptr & 1) !== 0) return null;
+      return {
+        sampleRate,
+        channels: 2,
+        samples: new Int16Array(memBuf, ptr, len * 2).slice(),
+      };
     },
   });
 }
@@ -1900,6 +2084,8 @@ export function createAdapter(rawOptions) {
     !("descriptor" in rawOptions) &&
     !("systemDescriptor" in rawOptions) &&
     !("coreWasm" in rawOptions) &&
+    !("coreWasmBytes" in rawOptions) &&
+    !("coreWasmModule" in rawOptions) &&
     ("limits" in rawOptions ||
       "capabilities" in rawOptions ||
       "license" in rawOptions ||

@@ -108,42 +108,60 @@ Additional protocol constants in `id_caps::world_caps`:
 - `CLIENT_PROVIDER_NAMESPACE = "client."`: reserved prefix for
   `ProviderSide::Client` providers.
 
-### 2.2 Provider-Specific Limits (`id_caps::world_caps` and `world_caps::client`)
+### 2.2 Provider-Specific Limits (`id_caps::world_caps`, `world_caps::client`, `http_request`, and `ws_connect`)
 
-| Provider family    | Constant                           |        Value | Meaning                                                                                   |
-| ------------------ | ---------------------------------- | -----------: | ----------------------------------------------------------------------------------------- |
-| `chat.history`     | `MAX_CHAT_HISTORY_LINES`           |         `64` | Maximum chat lines returned by one `chat.history` request                                 |
-| `schedule.*`       | `MAX_PENDING_SCHEDULES`            |         `64` | Maximum pending schedules per world                                                       |
-| `schedule.*`       | `MAX_SCHEDULE_ID_BYTES`            |         `64` | Maximum schedule id length (printable ASCII `0x20..=0x7e`)                                |
-| `schedule.*`       | `MAX_SCHEDULE_HORIZON_DAYS`        |         `30` | Maximum schedule horizon past host clock (days)                                           |
-| `schedule.*`       | `MAX_SCHEDULE_HORIZON_MS`          | `2592000000` | Maximum schedule horizon / recurrence interval (`30 * 86_400_000` ms)                     |
-| `schedule.*`       | `MAX_SCHEDULE_FIRES_PER_WAKEUP`    |         `64` | Maximum due schedules delivered per actor wakeup                                          |
-| `schedule.*`       | `MAX_SCHEDULE_RECURRENCES`         |       `1024` | Maximum finite fire count for a recurring `schedule.at` (`2..=1024`)                      |
-| `kv.*`             | `MAX_KV_KEY_BYTES`                 |        `256` | Maximum `kv` key length (printable ASCII `0x20..=0x7e`)                                   |
-| `kv.*`             | `MAX_KV_VALUE_BYTES`               |       `8192` | Maximum serialized `kv` value size (8 KiB)                                                |
-| `kv.*`             | `MAX_KV_ENTRIES`                   |       `1024` | Maximum `kv` entries per world                                                            |
-| `kv.*`             | `MAX_KV_TOTAL_BYTES`               |      `65536` | Maximum total `kv` bytes (keys + serialized values) per world (64 KiB)                    |
-| `blob.*`           | `MAX_BLOB_ID_BYTES`                |         `64` | Canonical lowercase-hex blob hash length (32-byte BLAKE3 / `iroh-blobs` hash)             |
-| `blob.*`           | `MAX_BLOB_BYTES`                   |       `4096` | Maximum decoded `blob.put` content size (4 KiB)                                           |
-| `blob.*`           | `MAX_BLOB_ENCODED_BYTES`           |       `5464` | Maximum base64-encoded `blob.get` payload size (`4 * ((4096 + 2) / 3)`)                   |
-| `blob.*`           | `MAX_BLOBS`                        |        `256` | Maximum stored blobs per world                                                            |
-| `blob.*`           | `MAX_BLOB_TOTAL_BYTES`             |     `262144` | Maximum total decoded blob bytes per world (256 KiB)                                      |
-| `http.fetch`       | `MAX_HTTP_FETCH_URL_BYTES`         |       `2048` | Maximum `http.fetch` URL length (bytes)                                                   |
-| `http.fetch`       | `MAX_HTTP_FETCH_RESPONSE_BYTES`    |      `32768` | Maximum `http.fetch` response body size (32 KiB)                                          |
-| `http.fetch`       | `MAX_HTTP_FETCH_REDIRECTS`         |          `3` | Maximum redirect hops followed per `http.fetch`                                           |
-| `http.fetch`       | `MAX_HTTP_FETCH_TIMEOUT_MS`        |      `10000` | Total time budget across all hops for one `http.fetch` (ms)                               |
-| `http.fetch`       | `MAX_HTTP_FETCH_BURST`             |         `10` | Maximum `http.fetch` attempts per world per rate window                                   |
-| `http.fetch`       | `HTTP_FETCH_RATE_WINDOW_MS`        |      `60000` | `http.fetch` rate-limit window duration (ms)                                              |
-| `notify`           | `MAX_NOTIFY_BURST`                 |          `5` | Maximum `notify` attempts per world per rate window                                       |
-| `notify`           | `NOTIFY_RATE_WINDOW_MS`            |      `60000` | `notify` rate-limit window duration (ms)                                                  |
-| `records.read`     | `RESULT_EVENT_ENVELOPE_BYTES`      |       `1024` | Envelope bytes reserved from `MAX_EVENT_BYTES` for `records.read` results                 |
-| `records.read`     | `MAX_RECORDS_RESULT_PAGE_BYTES`    |      `64512` | Maximum `records.read` result page size (`MAX_EVENT_BYTES - RESULT_EVENT_ENVELOPE_BYTES`) |
-| Session records    | `MAX_RECORDS_PAGE_BYTES`           |     `786432` | Maximum session-protocol / host view records page size (768 KiB; not via `result_event`)  |
-| Session records    | `MAX_SELECTED_RECORDS`             |         `64` | Maximum record IDs named in one `selected_records` request                                |
-| Session records    | `MAX_SELECTED_RECORD_ID_BYTES`     |        `256` | Maximum UTF-8 record ID length in `selected_records` (bytes)                              |
-| `device.info`      | `DEVICE_MANIFEST_VERSION`          |          `1` | Supported `device.info` manifest version (`manifest.v`)                                   |
-| `client.file.read` | `MAX_CLIENT_FILE_READ_BYTES`       |      `32768` | Maximum single `client.file.read` response size (32 KiB)                                  |
-| `client.notify`    | `MAX_CLIENT_NOTIFY_RESPONSE_BYTES` |       `1024` | Maximum `client.notify` acknowledgment response size (1 KiB)                              |
+| Provider family      | Constant                               |        Value | Meaning                                                                                                                                                                                                                                                           |
+| -------------------- | -------------------------------------- | -----------: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `chat.history`       | `MAX_CHAT_HISTORY_LINES`               |         `64` | Maximum chat lines returned by one `chat.history` request                                                                                                                                                                                                         |
+| `schedule.*`         | `MAX_PENDING_SCHEDULES`                |         `64` | Maximum pending schedules per world                                                                                                                                                                                                                               |
+| `schedule.*`         | `MAX_SCHEDULE_ID_BYTES`                |         `64` | Maximum schedule id length (printable ASCII `0x20..=0x7e`)                                                                                                                                                                                                        |
+| `schedule.*`         | `MAX_SCHEDULE_HORIZON_DAYS`            |         `30` | Maximum schedule horizon past host clock (days)                                                                                                                                                                                                                   |
+| `schedule.*`         | `MAX_SCHEDULE_HORIZON_MS`              | `2592000000` | Maximum schedule horizon / recurrence interval (`30 * 86_400_000` ms)                                                                                                                                                                                             |
+| `schedule.*`         | `MAX_SCHEDULE_FIRES_PER_WAKEUP`        |         `64` | Maximum due schedules delivered per actor wakeup                                                                                                                                                                                                                  |
+| `schedule.*`         | `MAX_SCHEDULE_RECURRENCES`             |       `1024` | Maximum finite fire count for a recurring `schedule.at` (`2..=1024`)                                                                                                                                                                                              |
+| `kv.*`               | `MAX_KV_KEY_BYTES`                     |        `256` | Maximum `kv` key length (printable ASCII `0x20..=0x7e`)                                                                                                                                                                                                           |
+| `kv.*`               | `MAX_KV_VALUE_BYTES`                   |       `8192` | Maximum serialized `kv` value size (8 KiB)                                                                                                                                                                                                                        |
+| `kv.*`               | `MAX_KV_ENTRIES`                       |       `1024` | Maximum `kv` entries per world                                                                                                                                                                                                                                    |
+| `kv.*`               | `MAX_KV_TOTAL_BYTES`                   |      `65536` | Maximum total `kv` bytes (keys + serialized values) per world (64 KiB)                                                                                                                                                                                            |
+| `blob.*`             | `MAX_BLOB_ID_BYTES`                    |         `64` | Canonical lowercase-hex blob hash length (32-byte BLAKE3 / `iroh-blobs` hash)                                                                                                                                                                                     |
+| `blob.*`             | `MAX_BLOB_BYTES`                       |       `4096` | Maximum decoded `blob.put` content size (4 KiB)                                                                                                                                                                                                                   |
+| `blob.*`             | `MAX_BLOB_ENCODED_BYTES`               |       `5464` | Maximum base64-encoded `blob.get` payload size (`4 * ((4096 + 2) / 3)`)                                                                                                                                                                                           |
+| `blob.*`             | `MAX_BLOBS`                            |        `256` | Maximum stored blobs per world                                                                                                                                                                                                                                    |
+| `blob.*`             | `MAX_BLOB_TOTAL_BYTES`                 |     `262144` | Maximum total decoded blob bytes per world (256 KiB)                                                                                                                                                                                                              |
+| `http.fetch`         | `MAX_HTTP_FETCH_URL_BYTES`             |       `2048` | Maximum `http.fetch` URL length (bytes)                                                                                                                                                                                                                           |
+| `http.fetch`         | `MAX_HTTP_FETCH_RESPONSE_BYTES`        |      `32768` | Maximum `http.fetch` response body size (32 KiB)                                                                                                                                                                                                                  |
+| `http.fetch`         | `MAX_HTTP_FETCH_REDIRECTS`             |          `3` | Maximum redirect hops followed per `http.fetch`                                                                                                                                                                                                                   |
+| `http.fetch`         | `MAX_HTTP_FETCH_TIMEOUT_MS`            |      `10000` | Total time budget across all hops for one `http.fetch` (ms)                                                                                                                                                                                                       |
+| `http.fetch`         | `MAX_HTTP_FETCH_BURST`                 |         `10` | Maximum `http.fetch` attempts per world per rate window                                                                                                                                                                                                           |
+| `http.fetch`         | `HTTP_FETCH_RATE_WINDOW_MS`            |      `60000` | `http.fetch` rate-limit window duration (ms)                                                                                                                                                                                                                      |
+| `http.fetch`         | `MAX_HTTP_FETCH_SOURCES`               |         `64` | Maximum app-declared `http.fetch` sources (`http_fetch_url.rs`, `HttpFetchSource` with optional `capture_lifetime_ms`; expired captures return `http_fetch_capture_expired`)                                                                                      |
+| `purity.fetch_allow` | `fetch_policy::MAX_REDIRECT_HOPS`      |          `5` | Maximum redirect hops for Level 5 declarative `[[purity.fetch_allow]]` rules (`fetch_policy.rs`; note divergence from `MAX_HTTP_FETCH_REDIRECTS = 3`, strips `CREDENTIAL_HEADERS`: `authorization`, `cookie`, `proxy-authorization`, `x-api-key`, `x-auth-token`) |
+| `notify`             | `MAX_NOTIFY_BURST`                     |          `5` | Maximum `notify` attempts per world per rate window                                                                                                                                                                                                               |
+| `notify`             | `NOTIFY_RATE_WINDOW_MS`                |      `60000` | `notify` rate-limit window duration (ms)                                                                                                                                                                                                                          |
+| `records.read`       | `RESULT_EVENT_ENVELOPE_BYTES`          |       `1024` | Envelope bytes reserved from `MAX_EVENT_BYTES` for `records.read` results                                                                                                                                                                                         |
+| `records.read`       | `MAX_RECORDS_RESULT_PAGE_BYTES`        |      `64512` | Maximum `records.read` result page size (`MAX_EVENT_BYTES - RESULT_EVENT_ENVELOPE_BYTES`)                                                                                                                                                                         |
+| Session records      | `MAX_RECORDS_PAGE_BYTES`               |     `786432` | Maximum session-protocol / host view records page size (768 KiB; not via `result_event`)                                                                                                                                                                          |
+| Session records      | `MAX_SELECTED_RECORDS`                 |         `64` | Maximum record IDs named in one `selected_records` request                                                                                                                                                                                                        |
+| Session records      | `MAX_SELECTED_RECORD_ID_BYTES`         |        `256` | Maximum UTF-8 record ID length in `selected_records` (bytes)                                                                                                                                                                                                      |
+| `device.info`        | `DEVICE_MANIFEST_VERSION`              |          `1` | Supported `device.info` manifest version (`manifest.v`)                                                                                                                                                                                                           |
+| `client.file.read`   | `MAX_CLIENT_FILE_READ_BYTES`           |      `32768` | Maximum single `client.file.read` response size (32 KiB)                                                                                                                                                                                                          |
+| `client.notify`      | `MAX_CLIENT_NOTIFY_RESPONSE_BYTES`     |       `1024` | Maximum `client.notify` acknowledgment response size (1 KiB)                                                                                                                                                                                                      |
+| `http.request`       | `MAX_HTTP_REQUEST_HEADERS`             |         `16` | Maximum request headers set by a program on one `http.request` (`http_request.rs`)                                                                                                                                                                                |
+| `http.request`       | `MAX_HTTP_REQUEST_HEADER_VALUE_BYTES`  |       `1024` | Maximum single `http.request` header value length (bytes)                                                                                                                                                                                                         |
+| `http.request`       | `MAX_HTTP_REQUEST_BODY_BYTES`          |       `4096` | Maximum `http.request` body length (`MAX_ARGS_BYTES / 2`, 4 KiB)                                                                                                                                                                                                  |
+| `http.request`       | `MAX_HTTP_REQUEST_RESPONSE_BYTES`      |      `32768` | Maximum `http.request` response body size (`MAX_HTTP_FETCH_RESPONSE_BYTES`, 32 KiB)                                                                                                                                                                               |
+| `http.request`       | `MAX_HTTP_RESPONSE_HEADERS`            |         `32` | Maximum allowlisted response headers returned to a program                                                                                                                                                                                                        |
+| `http.request`       | `MAX_HTTP_RESPONSE_HEADER_VALUE_BYTES` |       `2048` | Maximum single returned `http.request` response header value (bytes)                                                                                                                                                                                              |
+| `http.request`       | `MAX_HOST_HEADER_BINDINGS`             |         `64` | Maximum operator-bound host credential header entries (`HostHeaderBinding`)                                                                                                                                                                                       |
+| `http.request`       | `MAX_SECRET_NAME_BYTES`                |         `64` | Maximum secret name length on a `HostHeaderBinding` (bytes)                                                                                                                                                                                                       |
+| `ws.connect`         | `MAX_WS_CONNECT_PROTOCOLS`             |          `8` | Maximum WebSocket subprotocol entries per `ws.connect` (`ws_connect.rs`)                                                                                                                                                                                          |
+| `ws.connect`         | `MAX_WS_PROTOCOL_BYTES`                |         `64` | Maximum single WebSocket subprotocol token length (bytes)                                                                                                                                                                                                         |
+| `ws.connect`         | `MAX_WS_CLIENT_MESSAGE_BYTES`          |    `1048576` | Maximum configurable WebSocket message size ceiling (1 MiB; default `65536`)                                                                                                                                                                                      |
+| `ws.connect`         | `MIN_WS_IDLE_TIMEOUT_MS`               |       `1000` | Minimum configurable WebSocket idle timeout (ms)                                                                                                                                                                                                                  |
+| `ws.connect`         | `MAX_WS_IDLE_TIMEOUT_MS`               |     `300000` | Maximum configurable WebSocket idle timeout (ms; default `DEFAULT_WS_IDLE_TIMEOUT_MS` `60000`)                                                                                                                                                                    |
+| `ws.*` / `net.*`     | `MAX_OUTBOUND_SOCKETS_PER_WORLD`       |          `8` | Maximum concurrent outbound WebSocket / raw network sockets per world                                                                                                                                                                                             |
+| `net.send`           | `MAX_NET_SEND_BYTES`                   |      `65536` | Maximum single `net.send` payload size (64 KiB)                                                                                                                                                                                                                   |
+| `net.*`              | `MAX_NET_READ_CHUNK_BYTES`             |      `16384` | Maximum chunk size read from a raw socket per delivery event (16 KiB)                                                                                                                                                                                             |
 
 Note: the world actor (`id-worlds`) also bounds its in-memory
 `handled_requests` deduplication set at `4096` entries; when exceeded, ids not
@@ -198,6 +216,11 @@ plus runtime dispatch (`id-worlds` stale pre-restart refusal):
 | `CapError::no_fix()`                                          | `failed`          | `no_fix`                       |
 | Stale pre-restart request (`id-worlds` `stale_wants_at_open`) | `actor_denied`    | `restarted`                    |
 
+Provider-specific advisory `"reason"` values emitted via `CapError::bad_args_with` / `CapError::failed_with`:
+
+- `id_caps::http_request` (`http.request`, #21545): `bad_args` reasons `method_not_allowed`, `malformed_args`, `malformed_url`, `body_not_allowed`, `body_too_large`, `too_many_headers`, `header_not_allowed`, `header_value_invalid`, `duplicate_header`; `failed` reason `response_too_large`.
+- `id_caps::ws_connect` (`ws.connect`, `ws.send`, `net.connect`, `net.send`, #21547): `bad_args` reasons `malformed_args`, `malformed_url`, `too_many_protocols`, `protocol_invalid`, `duplicate_protocol`, `message_cap_out_of_range`, `idle_timeout_out_of_range`, `port_invalid`, `protocol_not_allowed`, `host_invalid`, `message_too_large`, `one_of_text_or_data`; `failed` reason `protocol_not_offered`.
+
 Additional host-to-guest subscription events (`id_caps::world_caps`):
 
 - `time.tick` delivery: `{"cap":"time.tick","interval":<ms>,"now":<ms>}`
@@ -228,15 +251,15 @@ outside `is_known`, including `"*"`):
    `granted`).
 7. Otherwise → `Deny(CapError::denied())`.
 
-## 4. Production Catalog (`PRODUCTION_CATALOG_ENTRIES`: 90 entries)
+## 4. Production Catalog (`PRODUCTION_CATALOG_ENTRIES`: 97 entries)
 
-Total: **77 runtime providers** (requests, subscriptions, events) +
+Total: **84 runtime providers** (requests, subscriptions, events) +
 **13 `PlatformModule`s**. Note: the tables below group entries by
 `ProviderKind` for readability; in `PRODUCTION_CATALOG_ENTRIES`
 (`world_caps/catalog.rs`), the 13 `PlatformModule` entries appear at slice
 indices `28..=40` between `speech.synthesize` and `layout.self`.
 
-### 4.1 Runtime providers (77)
+### 4.1 Runtime providers (84)
 
 | Capability                  | Kind         | Default ceiling   |
 | --------------------------- | ------------ | ----------------- |
@@ -317,6 +340,13 @@ indices `28..=40` between `speech.synthesize` and `layout.self`.
 | `storage.memory-card`       | Request      | Excluded          |
 | `storage.snapshot`          | Request      | Excluded          |
 | `storage.sram`              | Request      | Excluded          |
+| `audio.pcm`                 | Request      | Excluded          |
+| `program.com`               | Request      | Excluded          |
+| `program.mz-exe`            | Request      | Excluded          |
+| `program.snes`              | Request      | Excluded          |
+| `program.genesis`           | Request      | Excluded          |
+| `program.psx`               | Request      | Excluded          |
+| `program.z64`               | Request      | Excluded          |
 
 ### 4.2 Platform modules (13)
 
@@ -399,6 +429,8 @@ serialized expression shape, not a second input format for `parse_lock_doc`.
 | `MAX_INDIRECT_HOPS` (per reference path)          |       4 |
 | `MAX_NAME_BYTES` (role, tag, or domain name)      |      64 |
 | `MAX_LOCK_DOC_BYTES` (TOML input, before parsing) |   16384 |
+
+Note: boolean capability expressions (`cap_expr.rs`, `CAP_EXPR_SCHEMA_VERSION = 1`) use separate structural bounds from `lock_expr`: `MAX_EXPR_DEPTH = 16`, `MAX_EXPR_NODES = 256`, and `MAX_OPTIONAL_CLAUSES = 64`.
 
 New names cannot be empty, have surrounding whitespace, or contain control
 characters. Previously persisted names still use length-only validation so

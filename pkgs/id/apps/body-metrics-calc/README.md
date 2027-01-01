@@ -48,6 +48,10 @@ Run these commands from the repository root (or omit the prefix when already ins
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/body-metrics-calc/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/body-metrics-calc/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/body-metrics-calc/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/body-metrics-calc/stdio/main.roc
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app body-metrics-calc
 nix develop ./pkgs/id --command bash pkgs/id/apps/body-metrics-calc/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/body-metrics-calc/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/body-metrics-calc/stdio/build.sh
@@ -63,7 +67,7 @@ and `stdio/body-metrics-calc-stdio` (`--target=x64musl`).
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program` via `Panel.keep_status` at `core/App.roc:18`) targeting the
+  (`App.program` via `Panel.keep_status` at `core/App.roc:8-18`) targeting the
   Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
   [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
@@ -73,12 +77,20 @@ and `stdio/body-metrics-calc-stdio` (`--target=x64musl`).
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program` at `core/App.roc:25`) targeting the native `x64musl`
+  (`App.stdio_program` at `core/App.roc:20-29`) targeting the native `x64musl`
   3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities (`wants`)**: `core/App.roc:33` returns `"{}"` (no live
+- **Capabilities (`wants`)**: `core/App.roc:32-33` returns `"{}"` (no live
   subscriptions or capability requests), matching `purity = "pure"` and
-  `permissions = []` in `app.toml` under
+  `permissions = []` in [`app.toml`](app.toml) (`app.toml:22-23`) under
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)
   (73 inline `expect` checks in `core/App.roc`).
+
+## Manifest Drift Audit
+
+- **Audit Anchor:** `767c6aae9474` (`origin/main`)
+- **Manifest (`app.toml`):** `id = "body-metrics-calc"`, `name = "Body Metrics Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres` = [`calculator`, `everyday-tool`], `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/body-metrics-calc"`), `[platforms]` (all 8 standard targets, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/body-metrics-calc-web.wasm"`, `purity = "pure"`, `permissions = []`).
+- **Source Verification:** `core/App.roc` (1153 lines) exports `program` (`Panel.keep_status` at `L18`) and `stdio_program` (`L25`), declares `wants = |_model| "{}"` (`L32-33`), and defines 73 inline `expect` assertions (`L1057-1153`). Entrypoints `program/main.roc:L10` (`App.program`), `web/main.roc:L10` (`App.program`), and `stdio/main.roc:L10` (`App.stdio_program`) match the manifest.
+- **Drift Status:** No code-level manifest drift detected (static producer audit; `compiled_by_producer: false`).

@@ -192,3 +192,13 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/checkers/stdio/build.sh
 # Or stage just checkers (or omit args to build all packaged web apps):
 bash pkgs/id/examples/roc-web-wasm/build-apps.sh checkers
 ```
+
+## Manifest Drift Audit
+
+- **Audit timestamp:** `2027-01-01T15:17:43Z` (`2027-01-01T09:17:43-06:00`)
+- **Base commit:** `52da781aba13df523821cee80aabba60da4c92a2`
+- **Executor model:** `Gemini` (runtime exposes only the generic model name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-01T15:17:43Z|2027-01-01T09:17:43-06:00`
+- **Manifest status:** 0 code/manifest drift across `app.toml`, `game/Game.roc`, and this `README.md`.
+- **Verified manifest fields:** `id = "checkers"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/checkers"`), `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "screen"`, `line_mode = true`, `wasm_bundle = "web/checkers-web.wasm"`, `purity = "impure"`, `permissions = ["players"]`.
+- **Static source verification:** 113 inline `expect` declarations in `game/Game.roc`; `wants` at lines `1663-1664` matches `wants = |model|` returning `{"v":1,"subscribe":["players"],"requests":[]}` (or empty for local replay seed `18446744073709551615`). Not compiled by producer (`compiled_by_producer: false`).

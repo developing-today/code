@@ -576,11 +576,13 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-13
     const out = superCatalog(inputs);
     const byId = new Map(out.map((item) => [item.id, item]));
 
-    assert.equal(byId.get("machine-singular")?.primaryGenre, "programming");
-    assert.equal(byId.get("machine-singular")?.primaryGenre, resolvePrimaryGenre(inputs[0]));
-    assert.equal(byId.get("fixture-singular")?.primaryGenre, "simulation");
-    assert.equal(byId.get("fixture-singular")?.primaryGenre, resolvePrimaryGenre(inputs[1]));
-    assert.equal(byId.get("kind-only-machine")?.primaryGenre, "programming");
+    // Round 6 intentionally filters non-game kinds (cartridge-machine, fixture-subset) from Super Warehouse cabinets,
+    // while super/cabinet.mjs resolvePrimaryGenre still maps them deterministically.
+    assert.equal(byId.get("machine-singular"), undefined);
+    assert.equal(resolvePrimaryGenre(inputs[0]), "programming");
+    assert.equal(byId.get("fixture-singular"), undefined);
+    assert.equal(resolvePrimaryGenre(inputs[1]), "simulation");
+    assert.equal(byId.get("kind-only-machine"), undefined);
     assert.equal(byId.get("empty-pg")?.primaryGenre, "puzzle");
     assert.equal(byId.get("ws-pg")?.primaryGenre, "calculator");
     assert.equal(byId.get("null-pg")?.primaryGenre, "strategy");

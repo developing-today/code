@@ -18,37 +18,45 @@ but credential values are resolved by name and never written there.
 
 All credentials resolve through `fleet-secrets`
 (`crates/fleet-secrets/src/lib.rs:1-46`), in this order, per secret
-name (`crates/fleet/src/gh.rs:497-502`):
+name (`crates/fleet/src/gh.rs:971-982`):
 
 1. **Secrets-broker protocol** — a framed request through the
    session broker to port 4800, `GET /secret/<name>`. Fleet never
    opens the token file itself.
-2. **`bws` CLI fallback** — `bws secret list` + `get`, the same
+2. **Embedded Bitwarden SDK source** — when explicitly enabled in
+   config, local access-token auth and decryption before the `bws`
+   CLI fallback.
+3. **`bws` CLI fallback** — `bws secret list` + `get`, the same
    shape the secrets broker uses to fill its own cache. It carries
    its own credential: `BWS_ACCESS_TOKEN` when non-empty, else the
    on-disk machine-account token file.
+4. **1Password Connect REST source** — when explicitly enabled in
+   config, read-only lookup against a named vault and Connect URL,
+   falling through on any unavailable response.
+5. **`op` CLI** — when `FLEET_OP_VAULT` is set or single-vault
+   discovery resolves one vault (`#17140`), `op read op://<vault>/<name>/<field>`.
 
 Nothing persists a value (no cache, no file, no log line), an empty
 string counts as resolution failure, and errors name the secret and
-the source — never a value (`lib.rs:15-28`).
+the source — never a value (`lib.rs:33-46`).
 
-### Exact secret names per leg (`gh.rs:101-110`)
+### Exact secret names per leg (`gh.rs:229-239`)
 
-| Leg                      | Secret name                                                        | Notes                                                                                                                                                                        |
-| ------------------------ | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Personal                 | `github-cli.hosts-yml`                                             | The whole `gh` hosts file, stored by name; `fleet gh` parses the `oauth_token:` line out of it (`gh.rs:628-642`). The value never leaves the resolver except into the child. |
-| Fleet App key            | `github-app.developing-today-fleet.private-key`                    | PEM private key of the "developing.today fleet" App.                                                                                                                         |
-| Fleet App ID             | _(compiled-in constant `5612056`; `FLEET_GH_APP_ID` overrides it)_ | The only ID not carried in the broker (`gh.rs:483-487`).                                                                                                                     |
-| developing.today App ID  | `kaneo.github-app-id`                                              |                                                                                                                                                                              |
-| developing.today App key | `kaneo.github-app-private-key`                                     |                                                                                                                                                                              |
-| Backup App ID            | `github-app.backup-app-id`                                         |                                                                                                                                                                              |
-| Backup App key           | `github-app.backup-private-key`                                    |                                                                                                                                                                              |
+| Leg                      | Secret name                                                        | Notes                                                                                                                                                                          |
+| ------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Personal                 | `github-cli.hosts-yml`                                             | The whole `gh` hosts file, stored by name; `fleet gh` parses the `oauth_token:` line out of it (`gh.rs:1406-1420`). The value never leaves the resolver except into the child. |
+| Fleet App key            | `github-app.developing-today-fleet.private-key`                    | PEM private key of the "developing.today fleet" App.                                                                                                                           |
+| Fleet App ID             | _(compiled-in constant `5612056`; `FLEET_GH_APP_ID` overrides it)_ | The only ID not carried in the broker (`gh.rs:1004-1008`).                                                                                                                     |
+| developing.today App ID  | `kaneo.github-app-id`                                              |                                                                                                                                                                                |
+| developing.today App key | `kaneo.github-app-private-key`                                     |                                                                                                                                                                                |
+| Backup App ID            | `github-app.backup-app-id`                                         |                                                                                                                                                                                |
+| Backup App key           | `github-app.backup-private-key`                                    |                                                                                                                                                                                |
 
 ## Step 2 — in-process minting (App legs only)
 
 The personal leg uses its token directly. Each App leg mints an
 installation token **inside the `fleet gh` process**
-(`gh.rs:505-609`):
+(`gh.rs:1031-1104`):
 
 1. **RS256 JWT** — header `{"alg":"RS256","typ":"JWT"}`, claims
    `iat = now − 60s`, `exp = now + 540s` (a ~10-minute window), `iss`
@@ -56,23 +64,22 @@ installation token **inside the `fleet gh` process**
    binary (`openssl dgst -sha256 -sign`); the private key travels on
    an inherited file descriptor (`/dev/fd/N`) — never written to a
    file, never placed in argv or the environment
-   (`gh.rs:680-736`).
+   (`gh.rs:1580-1635`).
 2. **Installation lookup** — live `GET /app/installations`
    (`per_page=100`, paginated; the first-page-only read once lost the
    fleet in #7930), matched on `account.login` against the leg's
-   owner (`gh.rs:559-588`).
+   owner (`gh.rs:1070-1077`, `gh.rs:1440`).
 3. **Token exchange** — `POST /app/installations/{id}/access_tokens`,
    success is HTTP 201; the `token` field is the leg's credential
-   (`gh.rs:592-608`).
+   (`gh.rs:1083-1104`).
 
 The App leg's own HTTPS validates against the **platform root
 store** (ureq `PlatformVerifier`), not webpki-roots alone: behind a
 TLS-intercepting egress proxy the proxy CA lives only in the
-platform store (`gh.rs:36-40`, `gh.rs:544-553`).
+platform store (`gh.rs:953-963`).
 
 Within one process, each App's JWT is built once and each
-owner-installation token is minted once (the `app_jwts` / `minted`
-caches on the per-process provider, `gh.rs:459-464`) — so repeated
+owner-installation token is minted once (the in-process `gh_cache` / `RawMinter` backend, `gh.rs:971-1104`) — so repeated
 failovers to the same leg do not re-mint. The process exiting drops
 all of it.
 
@@ -80,10 +87,10 @@ all of it.
 
 `fleet gh` runs the real `gh` binary once per attempt with
 `GH_TOKEN` set **on the child process environment only**
-(`gh.rs:775-786`); the parent's environment is untouched. Attempts
+(`gh.rs:1821-1870`); the parent's environment is untouched. Attempts
 are captured (piped), not streamed, because the failure text is what
 classifies a failover — the final attempt's stdout, stderr and exit
-code are then replayed byte-exact (`gh.rs:64-72`, `gh.rs:867-876`).
+code are then replayed byte-exact (`gh.rs:1893-1974`).
 Stdin is inherited so prompts still behave.
 
 ## Rotation order and overrides
@@ -95,7 +102,7 @@ that App's owners in list order, then the **personal leg last**
 fallback, not the first identity tried. Total: 3 + 2 + 1 + 1 =
 **7 sources** when no additional Apps are configured.
 
-Compiled-in owner lists (`gh.rs:104-110`):
+Compiled-in owner lists (`gh.rs:232-238`):
 
 - Fleet App: `developing-today`, `developing-today-forks`, `dezren39`
 - developing.today App: `developing-today`, `dezren39`
@@ -182,7 +189,7 @@ The environment variables `FLEET_GH_APP_OWNERS`,
 the matching built-in App owner list. Configured Apps use their
 `owners` arrays in `[[gh.apps]]`.
 
-| Variable                   | Effect (`gh.rs:74-86`, `gh.rs:352-378`)                                                                                                                                                                                                                                                   |
+| Variable                   | Effect (`gh.rs:133-155`, `gh.rs:736-760`)                                                                                                                                                                                                                                                 |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `FLEET_GH_ORDER`           | Comma list fixing the whole rotation exactly: entries `personal`, `app:<owner>` (fleet App), `devtoday:<owner>`, `backup:<owner>`, or a configured `<slug>:<owner>`. **Gotcha:** an entry matching no known `slug:` prefix silently becomes an extra `personal` leg — typos do not error. |
 | `FLEET_GH_APP_OWNERS`      | Comma list replacing the fleet App's owners.                                                                                                                                                                                                                                              |
@@ -208,7 +215,7 @@ fallback.
 
 A failed attempt fails over only when the failure proves GitHub
 refused the request **before processing it**
-(`gh.rs:55-62`, `gh.rs:436-444`):
+(`gh.rs:81-95`, `gh.rs:467-496`, `gh.rs:899-908`):
 
 - **Rate limit** (rate-limit strings, `429`, `too many requests`)
   and **permission/scope refusals** (`INSUFFICIENT_SCOPES`,
@@ -218,7 +225,7 @@ refused the request **before processing it**
   A write whose failure is unclassifiable is returned as-is; it may
   have landed and repeating it could double-post.
 
-Read-only is a whitelist (`gh.rs:248-296`): `api` with GET/HEAD and
+Read-only is a whitelist (`crates/fleet/src/gh/read_classify.rs`, re-exported at `gh.rs:616-625`): `api` with GET/HEAD and
 no field flags; `list`/`view`/`status`/`search`/`diff`/`checks`
 verbs; `issue`/`pr`/`repo`/… subcommands only in their
 `list|view|status|field-list|item-list|diff|checks` shapes.
@@ -226,7 +233,7 @@ verbs; `issue`/`pr`/`repo`/… subcommands only in their
 
 Attempts are silent by default; `FLEET_GH_TRACE=1` names each
 attempt's token _source_ (label only, never a value) on stderr
-(`gh.rs:813-815`, `gh.rs:833-846`).
+(`gh.rs:1939-1960`).
 
 ## Unknown-org behavior
 
@@ -273,7 +280,7 @@ full resolution cost.
 - **Exit 3 is ours only**: "no token source could be resolved at
   all" — every provider error printed (source + stage, never
   values), then `fleet gh: no token source could be resolved`
-  (`gh.rs:96-99`, `gh.rs:859-864`). The same 3 is returned when the
+  (`gh.rs:212-217`, `gh.rs:1970-1974`). The same 3 is returned when the
   `gh` binary cannot be spawned at all, and by `fleet gh tiers`
   when any source is down (see below). Usage errors exit 2; every
   other exit code is the final attempt's own, propagated unchanged.
@@ -281,14 +288,14 @@ full resolution cost.
   probes every configured rotation source with `gh api
 rate_limit`, prints `<label>\tcore <rem>/<lim>\tgraphql
 <rem>/<lim>`, exits 3 when any source is DOWN
-  (`gh.rs:878-927`).
+  (`gh.rs:2014-2064`).
 - **`FLEET_GH_BIN`** — the `gh` binary to run (default `gh`).
   With `gh` absent from PATH the call fails cleanly on stderr with
-  exit 3 (`gh.rs:816-821`).
+  exit 3 (`gh.rs:1673-1676`).
 - **`FLEET_GH_RAW=1` / leading `--raw`** — first-class bypass: the
   real `gh` execs directly with the caller's ambient credentials
   and environment; **no token is resolved, injected, rotated, or
-  failed over** (`gh.rs:929-964`). Only a _leading_ `--raw` is
+  failed over** (`crates/fleet/src/gh/raw.rs`, wired at `gh.rs:2141-2142`, `gh.rs:2164-2175`). Only a _leading_ `--raw` is
   fleet's; `--raw` anywhere else belongs to `gh` (its
   `--raw-field` family lives further along the command line).
 

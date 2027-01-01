@@ -8,6 +8,7 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
+import { decodeTelemetryKind, decodeTelemetryValue64 } from "../vm-telemetry.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
@@ -25,7 +26,10 @@ export const UXN_FB_BYTES = UXN_WIDTH * UXN_HEIGHT * 4; // 163,840
 export const UXN_DEFAULT_FUEL_PER_FRAME = 200_000;
 export const UXN_CORE_MAX_MEMORY_BYTES = 4 * 1024 * 1024; // 4 MiB (64 WASM pages)
 export const UXN_MAX_CORE_WASM_BYTES = 4 * 1024 * 1024;
-export const UXN_CORE_WASM_URL = new URL("../fixtures/uxn/core/uxn_core.wasm", import.meta.url);
+export const UXN_CORE_WASM_URL =
+  typeof import.meta.url === "string"
+    ? new URL("../fixtures/uxn/core/uxn_core.wasm", import.meta.url)
+    : null;
 
 const WASM_PAGE_BYTES = 65536;
 const BUDGET_MS = 1000 / 60;
@@ -55,7 +59,7 @@ export const UXN_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "Uxn bytecode ROM (.rom)",
     scope:
-      "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) compiled to import-free wasm32-freestanding with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, muted Audio0..3 metadata; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform.",
+      "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) compiled to import-free wasm32-freestanding with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, event-driven WebAudio Audio0..3 tone synthesis; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/uxn.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/uxn.mjs",
@@ -80,8 +84,10 @@ export const UXN_SYSTEM_DESCRIPTOR = deepFreeze({
   },
   license: {
     spdx: "MIT",
-    upstreamUrl: "https://wiki.xxiivv.com/site/uxn.html",
-    revision: "clean-room-spec-v1",
+    upstreamUrl: "https://github.com/asiekierka/uxnds/tree/1f543bca0e6f9884b51556d3bbff57a33405cd63",
+    revision: "1f543bca0e6f9884b51556d3bbff57a33405cd63",
+    vendorUrl: "https://github.com/developing-today-vendored/uxnds/tree/1f543bca0e6f9884b51556d3bbff57a33405cd63",
+    licenseUrl: "https://github.com/asiekierka/uxnds/blob/1f543bca0e6f9884b51556d3bbff57a33405cd63/LICENSE",
     noticesPath: "pkgs/id-explorer/platforms/notices/uxn.json",
   },
   cabinetRoute: "/try/system/uxn/",
@@ -459,13 +465,18 @@ function sliceWasmBytes(core, ptr, len) {
   return new NativeUint8Array(buf, ptr, len);
 }
 
-function instantiateUxnCore(coreBytes, maxMemoryBytes) {
-  const check = validateUxnCoreWasm(coreBytes, { maxMemoryBytes });
-  if (!check.ok) return check;
+function instantiateUxnCore(coreSource, maxMemoryBytes) {
+  const isPrecomp = coreSource instanceof WebAssembly.Module;
+  let coreDigest = null;
+  if (!isPrecomp) {
+    const check = validateUxnCoreWasm(coreSource, { maxMemoryBytes });
+    if (!check.ok) return check;
+    coreDigest = check.digest;
+  }
 
   let mod;
   try {
-    mod = new WebAssembly.Module(coreBytes);
+    mod = isPrecomp ? coreSource : new WebAssembly.Module(coreSource);
   } catch (err) {
     return {
       ok: false,
@@ -618,15 +629,15 @@ function instantiateUxnCore(coreBytes, maxMemoryBytes) {
     return { ok: false, code: "abi_bounds_error", reason: `invalid state buffer bounds (${statePtr}+${stateLen})` };
   }
 
-  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest: check.digest };
+  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest };
 }
 
-const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes"]);
+const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes", "coreWasmModule"]);
 
 export function createUxnAdapter(arg = UXN_SYSTEM_DESCRIPTOR) {
   if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
     throw new Error(
-      "Invalid createUxnAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes }"
+      "Invalid createUxnAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes, coreWasmModule }"
     );
   }
   let rawDescriptor = UXN_SYSTEM_DESCRIPTOR;
@@ -642,9 +653,10 @@ export function createUxnAdapter(arg = UXN_SYSTEM_DESCRIPTOR) {
       }
     }
     if (arg.systemDescriptor !== undefined) rawDescriptor = arg.systemDescriptor;
-    if (arg.coreWasmBytes !== undefined) {
+    const rawCore = arg.coreWasmModule !== undefined ? arg.coreWasmModule : arg.coreWasmBytes;
+    if (rawCore !== undefined) {
       hasProvidedCoreBytes = true;
-      defaultCoreWasmBytes = arg.coreWasmBytes;
+      defaultCoreWasmBytes = rawCore;
     }
   }
 
@@ -657,6 +669,7 @@ export function createUxnAdapter(arg = UXN_SYSTEM_DESCRIPTOR) {
   let pinnedRomBytes = null;
   let loadedSha256 = null;
   let loadedCartId = null;
+  let telemetryOptIn = false;
   let loaded = false;
   let paused = false;
   let loadMs = 0;
@@ -666,11 +679,19 @@ export function createUxnAdapter(arg = UXN_SYSTEM_DESCRIPTOR) {
   let lastErrorCode = null;
 
   if (hasProvidedCoreBytes && defaultCoreWasmBytes !== null) {
-    const b = toBytes(defaultCoreWasmBytes);
-    if (!b) throw new Error("coreWasmBytes must be a Uint8Array or ArrayBuffer");
-    const check = validateUxnCoreWasm(b, { maxMemoryBytes: UXN_CORE_MAX_MEMORY_BYTES });
-    if (!check.ok) throw new Error(`Invalid Uxn coreWasmBytes: ${check.reason}`);
-    pinnedCoreBytes = new NativeUint8Array(b);
+    if (defaultCoreWasmBytes instanceof WebAssembly.Module) {
+      const imps = WebAssembly.Module.imports(defaultCoreWasmBytes);
+      if (imps.length !== 0) {
+        throw new Error(`Invalid Uxn coreWasmModule: rejected ${imps.length} WASM import(s)`);
+      }
+      pinnedCoreBytes = defaultCoreWasmBytes;
+    } else {
+      const b = toBytes(defaultCoreWasmBytes);
+      if (!b) throw new Error("coreWasmBytes must be a Uint8Array, ArrayBuffer, or WebAssembly.Module");
+      const check = validateUxnCoreWasm(b, { maxMemoryBytes: UXN_CORE_MAX_MEMORY_BYTES });
+      if (!check.ok) throw new Error(`Invalid Uxn coreWasmBytes: ${check.reason}`);
+      pinnedCoreBytes = new NativeUint8Array(b);
+    }
   }
 
   function syncFramebufferFromCore() {
@@ -681,7 +702,7 @@ export function createUxnAdapter(arg = UXN_SYSTEM_DESCRIPTOR) {
     if (view) rgbaOut.set(view);
   }
 
-  function initFromRom(bytes, coreWasmOverride) {
+  function initFromRom(bytes, coreWasmOverride, enableTelemetry = telemetryOptIn) {
     const startMs = typeof performance !== "undefined" ? performance.now() : 0;
     const validation = validateUxnRom(bytes, {
       maxRomBytes: descriptor.limits.maxRomBytes,
@@ -698,15 +719,20 @@ export function createUxnAdapter(arg = UXN_SYSTEM_DESCRIPTOR) {
       return {
         ok: false,
         code: "missing_core_wasm",
-        reason: "Uxn WASM core bytes (coreWasmBytes) must be supplied to createUxnAdapter or load()",
+        reason: "Uxn WASM core bytes (coreWasmBytes or coreWasmModule) must be supplied to createUxnAdapter or load()",
       };
     }
-    const coreBytes = toBytes(coreSource);
-    if (!coreBytes) {
+    const isPrecomp = coreSource instanceof WebAssembly.Module;
+    const coreInput = isPrecomp ? coreSource : toBytes(coreSource);
+    if (!coreInput) {
       lastErrorCode = "invalid_input";
-      return { ok: false, code: "invalid_input", reason: "coreWasmBytes must be Uint8Array or ArrayBuffer" };
+      return {
+        ok: false,
+        code: "invalid_input",
+        reason: "coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module",
+      };
     }
-    const nextCore = instantiateUxnCore(coreBytes, UXN_CORE_MAX_MEMORY_BYTES);
+    const nextCore = instantiateUxnCore(coreInput, UXN_CORE_MAX_MEMORY_BYTES);
     if (!nextCore.ok) {
       lastErrorCode = nextCore.code;
       return nextCore;
@@ -720,6 +746,15 @@ export function createUxnAdapter(arg = UXN_SYSTEM_DESCRIPTOR) {
       return { ok: false, code: "abi_bounds_error", reason: "ROM copy out of WASM memory bounds" };
     }
     romView.set(clonedRom);
+
+    const optIn = Boolean(enableTelemetry);
+    if (typeof nextCore.exports.uxn_set_telemetry_enabled === "function") {
+      try {
+        nextCore.exports.uxn_set_telemetry_enabled(optIn ? 1 : 0);
+      } catch {
+        // optional telemetry toggle failed; remain fail-closed
+      }
+    }
 
     let rc;
     try {
@@ -735,8 +770,9 @@ export function createUxnAdapter(arg = UXN_SYSTEM_DESCRIPTOR) {
     }
 
     core = nextCore;
-    pinnedCoreBytes = new NativeUint8Array(coreBytes);
+    pinnedCoreBytes = isPrecomp ? coreInput : new NativeUint8Array(coreInput);
     pinnedRomBytes = clonedRom;
+    telemetryOptIn = optIn;
     loadedSha256 = validation.digest;
     loaded = true;
     paused = false;
@@ -764,7 +800,13 @@ export function createUxnAdapter(arg = UXN_SYSTEM_DESCRIPTOR) {
       }),
     load(bytes, rawMeta) {
       const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
-      const res = initFromRom(bytes, meta.coreWasmBytes);
+      const coreOverride =
+        meta.coreWasmModule !== undefined ? meta.coreWasmModule : meta.coreWasmBytes;
+      const optIn = Boolean(
+        meta.enableTelemetry === true ||
+          (meta.quirks && typeof meta.quirks === "object" && meta.quirks.idTelemetryV1 === true),
+      );
+      const res = initFromRom(bytes, coreOverride, optIn);
       if (res.ok) {
         loadedCartId =
           typeof meta.cartId === "string" && meta.cartId.trim()
@@ -979,6 +1021,7 @@ export function createUxnAdapter(arg = UXN_SYSTEM_DESCRIPTOR) {
       pinnedRomBytes = null;
       loadedSha256 = null;
       loadedCartId = null;
+      telemetryOptIn = false;
       rgbaOut.fill(0);
       loaded = false;
       paused = false;
@@ -1267,6 +1310,20 @@ export function createUxnAdapter(arg = UXN_SYSTEM_DESCRIPTOR) {
       const view = sliceWasmBytes(core, ramPtr + start, end - start);
       return view ? new NativeUint8Array(view) : new NativeUint8Array(0);
     },
+    writeMemory(offset, byte) {
+      if (!loaded || !core) return false;
+      if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset < 0 || offset >= UXN_RAM_BYTES) return false;
+      try {
+        const ramPtr = core.exports.uxn_get_ram_ptr() >>> 0;
+        const view = sliceWasmBytes(core, ramPtr + offset, 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      } catch {
+        return false;
+      }
+    },
     getVramSnapshot() {
       if (!loaded || !core) {
         return { width: UXN_WIDTH, height: UXN_HEIGHT, pixels: new NativeUint8Array(0), palette: [] };
@@ -1287,6 +1344,44 @@ export function createUxnAdapter(arg = UXN_SYSTEM_DESCRIPTOR) {
         palette,
       };
     },
+    getTelemetryEvents() {
+      if (
+        !loaded ||
+        !core ||
+        !telemetryOptIn ||
+        typeof core.exports.uxn_get_telemetry_count !== "function" ||
+        typeof core.exports.uxn_get_telemetry_ptr !== "function"
+      ) {
+        return Object.freeze([]);
+      }
+      try {
+        const count = Math.min(64, core.exports.uxn_get_telemetry_count() >>> 0);
+        if (count === 0) return Object.freeze([]);
+        const ptr = core.exports.uxn_get_telemetry_ptr() >>> 0;
+        const buf = core.memory.buffer;
+        if (ptr + count * 24 > buf.byteLength) return Object.freeze([]);
+        const dv = new DataView(buf, ptr, count * 24);
+        const out = [];
+        for (let i = 0; i < count; i++) {
+          const base = i * 24;
+          const frame = dv.getUint32(base, true);
+          const kind = decodeTelemetryKind(dv.getUint8(base + 4));
+          const flags = dv.getUint8(base + 5);
+          const boardId = dv.getUint16(base + 6, true);
+          const valueLo = dv.getUint32(base + 8, true);
+          const valueHi = dv.getInt32(base + 12, true);
+          const aux1 = dv.getInt32(base + 16, true);
+          const aux2 = dv.getInt32(base + 20, true);
+          const value = decodeTelemetryValue64(valueLo, valueHi);
+          if (kind !== null && value !== null) {
+            out.push(Object.freeze({ frame, kind, boardId, value, aux1, aux2, flags }));
+          }
+        }
+        return Object.freeze(out);
+      } catch {
+        return Object.freeze([]);
+      }
+    },
   });
 }
 
@@ -1297,12 +1392,21 @@ export function createAdapter(options, extraOpts) {
     "Uxn",
     UXN_SYSTEM_DESCRIPTOR
   );
+  const coreWasmModule =
+    extraOpts && typeof extraOpts === "object" && extraOpts.coreWasmModule !== undefined
+      ? extraOpts.coreWasmModule
+      : options && typeof options === "object" && options.coreWasmModule !== undefined
+        ? options.coreWasmModule
+        : undefined;
   const coreWasmBytes =
     extraOpts && typeof extraOpts === "object" && extraOpts.coreWasmBytes !== undefined
       ? extraOpts.coreWasmBytes
       : options && typeof options === "object" && options.coreWasmBytes !== undefined
         ? options.coreWasmBytes
         : undefined;
+  if (coreWasmModule !== undefined) {
+    return createUxnAdapter({ systemDescriptor: descriptor, coreWasmModule });
+  }
   if (coreWasmBytes !== undefined) {
     return createUxnAdapter({ systemDescriptor: descriptor, coreWasmBytes });
   }

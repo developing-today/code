@@ -57,7 +57,7 @@ try{
     const box=await deck.locator(".deck-grid").boundingBox();
     const {width,height}=page.viewportSize();
     assert.ok(box.width>=240 && box.x>=-1 && box.x+box.width<=width+1 && box.y>=-1 && box.y+box.height<=height+1,JSON.stringify(box));
-    const tools=await deck.locator(".deck-tools").boundingBox();
+    const tools=await deck.locator(".deck-tools, .puzzle-deck-tools").boundingBox();
     assert.ok(tools.x>=box.x+box.width-1 || tools.y>=box.y+box.height-1,JSON.stringify({box,tools}));
     assert.ok(await deck.evaluate(d=>d.scrollWidth<=d.clientWidth+2),"deck must not overflow");
   }
@@ -130,6 +130,8 @@ try{
             assert.ok((await deck.innerText()).includes(opening.stage_name));
             layouts.add(opening.cells.map(t=>t>=5?"S":t>=3?"M":t).join(""));
             const path=laserPlan(opening.cells);
+            assert.equal(await deck.getByRole("img",{name:/^Source at row .*pointing right/}).count(),1);
+            assert.equal(await deck.getByRole("img",{name:/^Crystal at row .* (un)?lit$/}).count(),opening.cells.filter(t=>t===2).length);
             assert.ok(path?.length>0,"Unsolvable stage "+opening.stage);
             lengths.push(path.length);
             if(stage===0){
@@ -142,9 +144,19 @@ try{
               else await button("Hint").click();
               assert.equal(await deck.locator(".table-hint").count(),1);
               assert.equal(await deck.locator(".table-hint").getAttribute("data-cell"),String(index));
+              const coords="row "+(Math.floor(index/5)+1)+", column "+(index%5+1);
+              assert.ok((await cell(index).getAttribute("aria-label")).includes(coords+", hinted turn"));
+              assert.ok((await deck.getByRole("status").innerText()).includes(coords));
+              assert.ok(await deck.locator(".puzzle-deck-tools").evaluate(el=>el.scrollHeight<=el.clientHeight+1));
               assert.equal((await record()).tick,turn);
               if(stage<6)await cell(index).tap();
-              else if(turn%2===0){await cell(index).focus();await page.keyboard.press("Enter")}
+              else if(turn%2===0){
+                await cell(index).focus();
+                await page.keyboard.press("Tab");
+                await page.keyboard.press("Shift+Tab");
+                assert.ok(await cell(index).evaluate(el=>el===document.activeElement&&el.matches(":focus-visible")));
+                await page.keyboard.press("Enter");
+              }
               else await cell(index).click();
               const next=await record();
               assert.equal(next.tick,turn+1);

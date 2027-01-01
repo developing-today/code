@@ -1,5 +1,4 @@
-// Tier 1 — Area 6: Retro Hardware Homebrew Profiles (NES, GB/GBC, GBA — Happy Path).
-// Covers Feature Inventory #24, #25, #26 (#31719, #31717, #31718).
+// Tier 1 — Area 6: Retro hardware homebrew lifecycle and notices (#31813).
 
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, statSync } from "node:fs";
@@ -12,7 +11,7 @@ import {
   loadSystemAdapter,
   loadSystemFixtures,
   resolveFirstRepoFile,
-  RETRO_3_FAMILIES,
+  RETRO_SYSTEMS,
   SYSTEM_SPECS,
 } from "../helpers/systems.mjs";
 
@@ -30,7 +29,21 @@ const FORBIDDEN_BIOS_FILENAME_RE =
   /\b(?:gba_bios|dmg_boot|dmg_rom|cgb_bios|cgb_boot|sgb_bios)\.bin\b/i;
 
 const NON_NEGATED_PROPRIETARY_BIOS_RE =
-  /(?<!\b(?:zero|no|without)\s+)\b(?:nintendo\s+bios|proprietary\s+bios)\b/i;
+  /(?<!\b(?:zero|no|without)\s+(?:proprietary\s+)?)\b(?:nintendo|sega|sony|proprietary)\s+bios\b/i;
+
+test(
+  oracleName("ORA-LIC-POLICY", "negation only applies to the adjacent BIOS claim"),
+  () => {
+    for (const vendor of ["Nintendo", "Sega", "Sony"]) {
+      const claim = vendor + " BIOS";
+      assert.equal(NON_NEGATED_PROPRIETARY_BIOS_RE.test("zero proprietary " + claim), false);
+      assert.equal(NON_NEGATED_PROPRIETARY_BIOS_RE.test("without " + claim), false);
+      assert.equal(NON_NEGATED_PROPRIETARY_BIOS_RE.test("includes proprietary " + claim), true);
+      assert.equal(NON_NEGATED_PROPRIETARY_BIOS_RE.test("no ROMs, includes " + claim), true);
+      assert.equal(NON_NEGATED_PROPRIETARY_BIOS_RE.test("zero " + claim + ", includes proprietary BIOS"), true);
+    }
+  },
+);
 
 function walkFiles(dir) {
   const out = [];
@@ -47,7 +60,7 @@ function walkFiles(dir) {
   return out;
 }
 
-for (const systemId of RETRO_3_FAMILIES) {
+for (const systemId of RETRO_SYSTEMS) {
   const spec = SYSTEM_SPECS[systemId];
   test(
     oracleName(
@@ -108,6 +121,7 @@ for (const systemId of RETRO_3_FAMILIES) {
       });
       assert.equal(loadRes.ok, true, `${systemId}: load() failed: ${loadRes?.code} ${loadRes?.reason}`);
 
+      const before = adapter.getDiagnostics().frameCount;
       const run1 = adapter.runFrame();
       assert.equal(run1.ok, true, `${systemId}: runFrame() failed`);
       if (descriptor.capabilities.stepMode === "instruction") {
@@ -123,6 +137,7 @@ for (const systemId of RETRO_3_FAMILIES) {
       assert.equal(run2.ok, true, `${systemId}: runFrame() with controller input failed`);
       adapter.keyUp(spec.sampleKey);
 
+      assert.ok(adapter.getDiagnostics().frameCount > before, systemId + ": frames did not advance");
       assertCompactTypedFrame(adapter.getFrame(), descriptor, `${systemId}/${primary.file}`);
 
       // 4. Snapshot/restore, resetSameRom, diagnostics, eject.
@@ -154,13 +169,15 @@ for (const systemId of RETRO_3_FAMILIES) {
 test(
   oracleName(
     "ORA-RETRO-HOMEBREW",
-    "all 3 retro hardware families export Contract #3 createAdapter and satisfy firmware-free & compact framebuffer rules",
+    "every retro system exports Contract #3 createAdapter and uses a framebuffer",
   ),
   async () => {
     const root = getRepoRoot();
     const errors = [];
+    const declared = Object.keys(SYSTEM_SPECS).filter((id) => SYSTEM_SPECS[id].category === "retro");
+    assert.deepEqual([...RETRO_SYSTEMS].sort(), declared.sort());
 
-    for (const systemId of RETRO_3_FAMILIES) {
+    for (const systemId of RETRO_SYSTEMS) {
       try {
         const loaded = await loadSystemAdapter(root, systemId);
         if (!loaded.hasStandardCreateAdapter) {
@@ -187,7 +204,7 @@ test(
   ),
   () => {
     const root = getRepoRoot();
-    for (const systemId of RETRO_3_FAMILIES) {
+    for (const systemId of RETRO_SYSTEMS) {
       const spec = SYSTEM_SPECS[systemId];
       const { notice, rel } = loadAndCheckSystemNotice(root, systemId);
       assert.equal(notice.commercialUse, true, `${rel}: commercialUse must be true`);

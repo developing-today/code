@@ -180,3 +180,11 @@ epic #1086.
 - Design record: issue #1812 and its triage (task 7746, 2026-11-03), which
   verified the mechanism and the disk-matching rules against the TALM and
   Talos documentation above.
+
+## Automation & Schedule Registry
+
+Recurring repository CI and fleet delivery schedules covering infrastructure
+definitions—including `.github/workflows/nix-ci.yml` (`17 8 * * *`, daily
+08:17 UTC) and `.github/workflows/fleet-delivery.yml` (`7,37 * * * *`, every
+30 min UTC)—are tracked in the central
+[Fleet Schedule Registry](../../doc/fleet-schedule-registry.md).
