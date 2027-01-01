@@ -6,6 +6,8 @@
 //!
 //! Refs #4406
 
+#![allow(clippy::expect_used)]
+
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use ed25519_dalek::SigningKey;
