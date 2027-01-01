@@ -679,3 +679,13 @@ test("TIC-80 CODE_ZIP retains original identity and runs equivalent Lua through 
   assert.equal(b.validate(makeTic([[16, deflateSync("-- script: js\nfunction TIC() {}")]])).code,
     "unsupported_script_language");
 });
+
+test("TIC-80 validator reports core startup failures on plain and compressed inputs", () => {
+  const code = "while true do end\nfunction TIC() cls(6) end\n";
+  for (const bytes of [makeTic([[5, code]]), makeTic([[16, deflateSync(code)]])]) {
+    const adapter = createTic80Adapter();
+    const result = adapter.load(bytes);
+    assert.equal(result.ok, false);
+    assert.equal(adapter.validate(bytes).code, result.code);
+  }
+});

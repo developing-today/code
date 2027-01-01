@@ -1311,9 +1311,10 @@ export function createTic80Adapter(arg1, arg2) {
       new Uint8Array(instRes.memory.buffer).set(copy, ex.tic80_get_rom_ptr());
       const rngSeed = (0x12345678 ^ parseInt(parsed.digest.slice(0, 8), 16)) >>> 0;
       const rc = ex.tic80_load_rom(copy.length, rngSeed, 0);
-      if (rc !== 0 && rc !== 5) {
-        const code = CORE_ERROR_CODES[rc] || "syntax_error";
-        if (code === "syntax_error") return { ok: false, code, reason: "TIC-80 Lua syntax error" };
+      if (rc !== 0) {
+        const code = CORE_ERROR_CODES[rc] || "runtime_error";
+        return { ok: false, code, reason: `TIC-80 core rejected cartridge (${code})` };
+      };
       }
     }
     return {
