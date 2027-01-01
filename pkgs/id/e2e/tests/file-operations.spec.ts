@@ -149,7 +149,15 @@ test.describe("File Rename", () => {
   test("can rename a file via dialog", async ({ page }) => {
     const fileName = `rename-src-${Date.now()}.txt`;
     const newName = `rename-dst-${Date.now()}.txt`;
+    const content = `rename-content-${Date.now()}`;
     await createFile(page, fileName);
+
+    await page.locator(".ProseMirror").click();
+    await page.keyboard.type(content);
+    const saveButton = page.locator("#save-btn");
+    await expect(saveButton).toHaveText("save •", { timeout: 2_000 });
+    await saveButton.click();
+    await expect(saveButton).toHaveText("saved ✓", { timeout: 10_000 });
 
     // Set up dialog handlers for prompt (new name) and confirm (archive)
     page.on("dialog", async (dialog) => {
@@ -161,15 +169,49 @@ test.describe("File Rename", () => {
       }
     });
 
+    // Observe the server operation separately from the SPA navigation. A
+    // stuck rename handler must tell us whether it is waiting before the
+    // request, on the response, or after the receipt.
+    const renameRequest = page.waitForRequest(
+      (request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/rename",
+      { timeout: 10_000 },
+    );
+    const renameResponse = page.waitForResponse(
+      (response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/rename",
+      { timeout: 10_000 },
+    );
+
     // Click rename button
     await page.click("#rename-btn");
 
+    const request = await renameRequest;
+    expect(request.postDataJSON()).toMatchObject({ name: fileName, new_name: newName, archive: true });
+    const response = await renameResponse;
+    expect(response.ok()).toBeTruthy();
+    const receipt = (await response.json()) as {
+      name: string;
+      archived_original: string | null;
+      archived_replaced: string | null;
+    };
+    expect(receipt).toMatchObject({
+      name: newName,
+      archived_original: expect.any(String),
+      archived_replaced: null,
+    });
+
     // Should navigate to the new file URL
-    await page.waitForURL(new RegExp(`/edit/${newName}`), { timeout: 10_000 });
+    await page.waitForURL(new RegExp(`/edit/${newName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`), {
+      timeout: 10_000,
+    });
 
     // Verify the editor still works with the new name
     await expect(page.locator("#editor-container")).toBeVisible();
     await expect(page.locator("#editor-container")).toHaveAttribute("data-filename", newName);
+    await expect(page.locator(".ProseMirror")).toContainText(content, { timeout: 10_000 });
+    expect(receipt.archived_original).toContain(fileName);
+
+    await page.goto("/files");
+    await expect(page.getByRole("link", { name: newName, exact: true })).toBeVisible({ timeout: 5_000 });
   });
 
   test("renamed file appears in file list with new name", async ({ page }) => {
