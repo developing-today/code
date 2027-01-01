@@ -31,10 +31,11 @@ pub fn write_tier(db: &Path, dir: &Path, tier: Tier, ids: &[i64]) {
              SELECT * FROM fixture.session_labels WHERE session_id IN (SELECT id FROM sessions);",
     )
     .expect("populate content fixture");
-    let count: usize = con
+    let count: i64 = con
         .query_row("SELECT count(*) FROM chunks", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(count, ids.len(), "fixture missing a planted chunk");
+    let expected = i64::try_from(ids.len()).expect("bounded test fixture");
+    assert_eq!(count, expected, "fixture missing a planted chunk");
     drop(con);
 
     std::fs::copy(content, &keyword).expect("seed keyword fixture");
