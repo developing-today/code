@@ -18,6 +18,13 @@ const reviewed = new Set([
   "berzerk-rooms", "lemming-rescue", "cave-copter", "bomber-arena", "particle-playground",
   "domino-topple", "fish-tank-sim", "marble-roll", "maze-race", "tower-defense-grid",
   "orbit-arcade", "night-ferryman", "dockyard-dash", "drift-salvage", "bellhop-peak",
+  "orbit-sweep", "epidemic-grid", "wildfire-spread", "elevator-dispatch", "minesweeper",
+  "reef-rush", "ice-crown", "domino-docks", "quarry-four", "citadel-race",
+  "morris-mill", "pebble-sow", "lantern-boxes", "twelve-bridges", "crown-crossing",
+  "tempest-tunnel", "lunar-lander", "snake-arena", "artillery-wind", "loomdeep", "cart-runner",
+  "defender-scroll", "rain-diver", "crank-castle", "glimmer-otter", "glass-orchard", "cistern-keep",
+  "switchback", "faultline", "slipstream-sleds", "lantern-karts", "emberhold", "prism-quay",
+  "rogue-fov-dungeon", "sonar-hunt", "honey-run",
 ]);
 const hex = /^[a-f0-9]{64}$/;
 

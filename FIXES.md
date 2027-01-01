@@ -1,3 +1,48 @@
+## Drive fix-forward child fix lane — set fix12b43-id-sync-2 (PR #36793)
+
+Verify-1 run 53207606728: both stems `TEST_RC=101` (compile errors, tests never
+ran); `CLIPPY_RC_id-sync=101` on the id-grants baseline (#35382, 6 errors in
+`crates/id-grants/src/{lib,persist}.rs`) — clippy died there and never reached
+either own test file, so own-path clippy cleanliness is by audit against the
+crate lint set (pedantic/nursery warn, `-D warnings`), not a green clippy run.
+Test-side fixes only; no production code, no API change, no assertion weakened.
+
+- **exchange_net** (`audit_20270101_2034_exchange_net_proptest.rs`): 2x E0308
+  at the `WireOutcome::Conflict(id)` / `Resolved(id)` constructions — the test
+  generated `id: u64`, but production declares `Conflict(ReportId)` /
+  `Resolved(ReportId)` (`pkgs/id/crates/id-sync/src/federation/exchange_net.rs:152-160`)
+  and `ReportId = [u8; 32]`
+  (`pkgs/id/crates/id-sync/src/federation/slices/b07_conflict_report.rs:82`).
+  Fix: generate `id in any::<[u8; 32]>()`. Oracles re-checked against
+  production and unchanged: `EXCHANGE_ALPN = b"/id-fed-exchange/1"`
+  (exchange_net.rs:64); `WireEnvelope` is `deny_unknown_fields` with the eight
+  fields the strategy/filter enumerate (exchange_net.rs:70-90); `signature:
+  Option<[u8; 64]>` crosses as a byte list and `de_signature` rejects any
+  length but 64 (exchange_net.rs:78-79,105-118), matching the bad-length
+  rejection property. Clippy hardening: added the sibling audit-proptest
+  crate-level `#![allow(clippy::unwrap_used, clippy::expect_used,
+  clippy::panic)]`, replaced the `(0..bad_len).map(..).collect()` repeat with
+  `vec![Value::from(1_u64); bad_len]`, and wrapped >100-col lines.
+- **b02_key_revocation** (`audit_213108_b02_key_revocation_proptest.rs`): 3x
+  "invalid format string: expected `}`, found `.`" — `prop_assert!` stringifies
+  its condition into a format string, so the struct-pattern braces in
+  `prop_assert!(matches!(rec.status, RecordStatus::Quarantined { .. }))` (and
+  the `Flagged` / negated `Revalidated` twins) do not compile. Fix: bind each
+  `matches!` to a named bool first, then `prop_assert!(bool)` — same exact
+  variant assertions. Oracles re-checked against
+  `pkgs/id/crates/id-sync/src/federation/slices/b02_key_revocation.rs` and
+  unchanged: half-open coverage and interval validity (`covers` :107-116,
+  `interval_valid` :120-125); key-over-peer decision precedence with relay
+  delegating to admission (:406-442); inverted-interval and duplicate-id
+  rejection before any mutation (:494-507); sweep leaves records admitted at
+  or after the exclusive bounded `until` alone, escalates `Flagged` records
+  admitted at or after `from`, and quarantines/flags by `admitted_at >= from`
+  (:518-542) — the second-sweep oracle is exact for the generated ranges
+  (`rev2_from < 150 <= rev1_from`, so no already-quarantined record can fall
+  below `rev2_from`); status releasability/historical validity (:207-223);
+  revalidation unknown-record, eligibility, and `through < admitted_at`
+  witness boundary (:556-584, status set :600-607); summary partition
+  (:610-652). Also wrapped >100-col lines; no other changes.
 ## Drive fix-forward child fix lane — set fix12b43-id-sync-3 (PR #36794)
 
 Verify-1 run 53207655461: all three stems `TEST_RC=101`;
@@ -3823,3 +3868,48 @@ lane (no local cargo, no verify dispatch per lane rules); the oracle
 was re-derived by reading production as cited above. Compile/runtime/
 clippy proof is the parent's verify dispatch, and clippy will remain
 red until the id-grants baseline is fixed in its own lane.
+
+## Round 43 fix-forward child fix lane — set fix12b43-id-worlds-1 (PR #36795)
+
+Verify-1 run 53207702948: stem `world_spill_gate_invariants_proptest`
+`TEST_RC=101` (compile, no test ran); `CLIPPY_RC_id-worlds=101` on the
+id-grants baseline (#35382, ignored per lane scope) before clippy reached
+this test target, so there are no own-path clippy diagnostics in the log.
+Test-side fix only; no production change, no API widening, no assertion
+weakened, no local cargo run (CI-first).
+
+Root cause: single E0382 borrow-of-moved-value at test :60 —
+`prop_assert_eq!(received, payload)` (test :49) moved the `Vec<u8>`
+payload, which the deny-path `dispatch_spill(..., &payload, ...)` then
+borrowed. Fixed by comparing slices, no clone and no allocation:
+`prop_assert_eq!(received.as_slice(), payload.as_slice())` — the same
+exact oracle (bytes received on Allow are exactly the payload), and
+`payload` stays alive for the deny dispatch.
+
+Oracle alignment (production citations,
+`pkgs/id/crates/id-worlds/src/world/spill_gate.rs`):
+
+- `dispatch_spill` (:243-255) takes `journal_copy: &[u8]`; on `Allow` it
+  calls `send(journal_copy)` exactly once and returns `Ok(())`, on
+  `Deny(reasons)` it never calls `send` and returns `Err(reasons.clone())`
+  — exactly the allow-once / deny-never / reasons-preserved assertions.
+- `SpillDeny::replay_lag` (:100-109) is
+  `Some(required_position.saturating_sub(replayed_position))` for
+  `ReplayPending` and `None` for `Residency`/`Lease`; the variant
+  predicates are plain `matches!` (:82-95), so an empty
+  `Residency(Vec::new())` is still residency.
+- `SpillDecision::denial_reasons` (:126-131) is `&[]` on `Allow` and the
+  reasons slice on `Deny`; `has_*_denial`/`has_replay_pending`
+  (:134-152) are `any(...)` over that slice, matching the flag
+  assertions in all three tests.
+
+Clippy hand audit of the whole file (clippy never reached the target):
+no other moved-then-borrowed values (`deny_reasons.clone()` feeds the
+later exact `Err(deny_reasons)` assertion), no casts, no unwrap/expect/
+panic, no constant assertions, no struct-pattern `prop_assert!` format
+hazard; the slice comparison adds no clone for clippy to flag.
+
+Residual risk: the suite has never executed (compile blocked verify-1)
+and own-path clippy remains unobserved until a verify run gets past the
+id-grants baseline; compile/runtime proof is the parent's verify
+dispatch.

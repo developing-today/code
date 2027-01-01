@@ -99,33 +99,51 @@ machines:
       # validator requires the earned checks record below).
       source: watchdog
       last_seen: '2027-01-01T22:24:02Z'
-      status: healthy
+      status: unknown
       checks:
-        reported_at: '2027-01-01T22:24:02Z'
+        reported_at: '2027-01-01T22:54:12Z'
         reachable:
-          state: ok
-          ssh: true
-          opencode_server_http: 200
+          state: unknown
+          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
+      
+      
+            Usage: fleet <domain> [args...]
+      
+      
+            For the full domain registry, run: fleet --help'
         load_headroom:
-          state: ok
-          load15: 1.73
-          cpu_cores: 16
-          load15_per_core: 0.108
+          state: unknown
+          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
+      
+      
+            Usage: fleet <domain> [args...]
+      
+      
+            For the full domain registry, run: fleet --help'
         disk_headroom:
-          state: ok
-          volume: worktree (home)
-          total_gb: 3371
-          free_gb: 517
-          free_pct: 15.3
+          state: unknown
+          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
+      
+      
+            Usage: fleet <domain> [args...]
+      
+      
+            For the full domain registry, run: fleet --help'
         sessions:
-          state: ok
-          listed: 50
-          active_within_cadence: 1
-          max_sessions: 12
-          source: openchamber attach api
+          state: unknown
+          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
+      
+      
+            Usage: fleet <domain> [args...]
+      
+      
+            For the full domain registry, run: fleet --help'
         last_queue_job:
-          state: ok
-          task_id: '29718'
-          queue: repo-health-nix-pilot
-          worker: agent-next-25-local
-          completed_at: '2027-01-01T22:21:54Z'
+          state: unknown
+          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
+      
+      
+            Usage: fleet <domain> [args...]
+      
+      
+            For the full domain registry, run: fleet --help'
