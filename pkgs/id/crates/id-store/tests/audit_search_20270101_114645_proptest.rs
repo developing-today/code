@@ -17,7 +17,9 @@ use id_core::waiting::AuthorKey;
 use id_store::chain::Event;
 use id_store::event_types::{BlockKind, Chain, Ingest, StoreError};
 use id_store::range::{Id as RangeId, Key as RangeKey};
-use id_store::search::{Hit, Term, ValueMatch, search, search_store, search_store_terms, search_terms};
+use id_store::search::{
+    Hit, Term, ValueMatch, search, search_store, search_store_terms, search_terms,
+};
 use id_store::store_traits::EventStoreBackend;
 use id_store::tag_claims::{Claim, TagScope};
 use p2panda_core::{Hash, SeqNum};
@@ -56,7 +58,11 @@ impl EventStoreBackend for SearchMockBackend {
         Err(StoreError::InUse)
     }
 
-    fn ingest_batch(&mut self, _batch: &[Vec<u8>], _now_ms: u64) -> Result<Vec<Ingest>, StoreError> {
+    fn ingest_batch(
+        &mut self,
+        _batch: &[Vec<u8>],
+        _now_ms: u64,
+    ) -> Result<Vec<Ingest>, StoreError> {
         Err(StoreError::InUse)
     }
 

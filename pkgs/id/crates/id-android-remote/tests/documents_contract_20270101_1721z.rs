@@ -43,7 +43,11 @@ fn documents_and_document_frame_validation() {
 
 #[test]
 fn documents_page_hides_unsendable_names_and_caps_page_size() {
-    let mut names = vec!["good.md".to_owned(), "  ".to_owned(), "bad\nname.md".to_owned()];
+    let mut names = vec![
+        "good.md".to_owned(),
+        "  ".to_owned(),
+        "bad\nname.md".to_owned(),
+    ];
     for i in 0..MAX_DOCUMENT_NAMES {
         names.push(format!("doc-{i:03}.md"));
     }
