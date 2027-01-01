@@ -1,3 +1,6 @@
+import cal.Recurrence
+import cal.Monthly
+import cal.DateSet
 import lib.RocNum
 import lib.Ui
 import lib.Line
@@ -1843,6 +1846,47 @@ expect {
     and fb.last_msg == "FREEBUSY viewer=bob intervals=2"
     and Str.contains(freebusy_ics(fb, "bob"), "FREEBUSY:20261201T090000Z/20261201T110000Z\r\nFREEBUSY:20261203T140000Z/20261203T143000Z\r\nEND:VFREEBUSY")
     and Str.contains(freebusy_ics(fb, "eve"), "DTEND:20261208T000000Z\r\nEND:VFREEBUSY")
+}
+
+# #22898: shared calendar consumes materialized civil recurrence dates.
+# The shared runtime itself uses UTC events rather than parsing RRULE/ICS.
+# The independent golden is Jan 31, Feb 1 (RDATE), Mar 29; the generated
+# leap-day Feb 29 and its explicit duplicate are both removed by EXDATE.
+recurrence_projection_dates : List(Recurrence.Date)
+recurrence_projection_dates = {
+    workdays = [Recurrence.Weekday.Monday, Recurrence.Weekday.Tuesday, Recurrence.Weekday.Wednesday, Recurrence.Weekday.Thursday, Recurrence.Weekday.Friday]
+    generated = List.fold([1.U64, 2, 3], [], |dates, month|
+        List.concat(dates, Monthly.weekday_positions(2024, month, workdays, [-1]) ?? []))
+    leap : Recurrence.Date
+    leap = { year: 2024, month: 2, day: 29 }
+    added : Recurrence.Date
+    added = { year: 2024, month: 2, day: 1 }
+    DateSet.compose(generated, [added, leap, added], [leap]) ?? []
+}
+
+expect {
+    dates = recurrence_projection_dates
+    List.map(dates, |d| d.year * 10000 + d.month * 100 + d.day) == [20240131, 20240201, 20240329]
+}
+
+expect {
+    commands = List.map_with_index(recurrence_projection_dates, |date, index|
+        "add recurring-${U64.to_str(index)} ${pad4(date.year)}-${pad2(date.month)}-${pad2(date.day)} 09:00 30 Private appointment")
+    seeded = run(init(0), commands)
+    projected = run(seeded, ["grant bob freebusy", "grant carol details", "as bob", "sync alice bob", "as alice", "syncall", "range 2024-01-31 62", "freebusy bob"])
+    busy = freebusy_ics(projected, "bob")
+    detailed = List.map(window_view(projected, "carol"), seen_line)
+    expected = "FREEBUSY:20240131T090000Z/20240131T093000Z\r\nFREEBUSY:20240201T090000Z/20240201T093000Z\r\nFREEBUSY:20240329T090000Z/20240329T093000Z\r\nEND:VFREEBUSY"
+    projected.last_msg == "FREEBUSY viewer=bob intervals=3"
+    and Str.contains(busy, expected)
+    and !Str.contains(busy, "20240229T")
+    and !Str.contains(busy, "Private appointment")
+    and !Str.contains(busy, "recurring-")
+    and List.len(detailed) == 3
+    and List.all(detailed, |line| Str.contains(line, "Private appointment"))
+    and List.is_empty(window_view(projected, "eve"))
+    and replica_digest(projected, "alice") == replica_digest(projected, "bob")
+    and freebusy_ics(restore(snapshot(projected)), "bob") == busy
 }
 
 # Two owners on one shared log: each viewer sees what each owner granted.
