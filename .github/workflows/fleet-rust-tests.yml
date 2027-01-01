@@ -24,7 +24,9 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
+  issues: read
 
 concurrency:
   # This workflow has no push trigger (nightly schedule +
