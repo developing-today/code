@@ -1751,7 +1751,20 @@ class ColdStore:
             or a[1] != b[1]
         ):
             raise ColdStoreError(f"{what}: not a live same-source physical backup")
-        return _drive_size(target.get("size"), what)
+        size = _drive_size(target.get("size"), what)
+        props = alias.get("appProperties")
+        if not isinstance(props, dict) or props.get("cold_store_ref_v") != "1":
+            raise ColdStoreError(f"{what}: missing pinned content identity")
+        md5 = _drive_required_string(props, "target_md5", what)
+        sha256 = _drive_required_string(props, "target_sha256", what)
+        if (
+            not re.fullmatch(r"[0-9a-f]{32}", md5)
+            or not re.fullmatch(r"[0-9a-f]{64}", sha256)
+            or _drive_size(props.get("target_size"), what) != size
+            or target.get("md5Checksum") != md5
+        ):
+            raise ColdStoreError(f"{what}: pinned content metadata mismatch")
+        return size
 
     def list_backups(self, db_name: str | None = None) -> list[dict]:
         if db_name is not None and db_name not in READ_BACKUP_DBS:
@@ -1785,7 +1798,7 @@ class ColdStore:
                     )
                 params = {
                     "q": q,
-                    "fields": "nextPageToken,files(id,name,size,createdTime,mimeType,parents,trashed,shortcutDetails)",
+                    "fields": "nextPageToken,files(id,name,size,createdTime,mimeType,parents,trashed,shortcutDetails,appProperties,md5Checksum)",
                     "orderBy": "createdTime desc",
                     "pageSize": 1000,
                 }
@@ -2039,7 +2052,7 @@ class ColdStore:
             + urllib.parse.urlencode(
                 {
                     "q": q,
-                    "fields": "files(id,name,size,mimeType,parents,shortcutDetails)",
+                    "fields": "files(id,name,size,mimeType,parents,shortcutDetails,appProperties)",
                 }
             )
         )
@@ -2056,6 +2069,7 @@ class ColdStore:
         file_id = entry["id"]
         target_id = self._backup_shortcut_id(entry, what)
         expected_md5 = None
+        expected_sha256 = None
         if target_id is not None:
             status, _h, detail = http_request(
                 "GET",
@@ -2079,6 +2093,7 @@ class ColdStore:
             )
             if not re.fullmatch(r"[0-9a-f]{32}", expected_md5):
                 raise ColdStoreError("backup shortcut target invalid md5Checksum")
+            expected_sha256 = entry["appProperties"]["target_sha256"]
             file_id = target_id
         else:
             _drive_size(entry.get("size"), what)
@@ -2090,7 +2105,9 @@ class ColdStore:
         if status != 200:
             raise ColdStoreError(f"backup download failed (HTTP {status})")
         if expected_md5 is not None and (
-            len(resp) != expected_size or hashlib.md5(resp).hexdigest() != expected_md5
+            len(resp) != expected_size
+            or hashlib.md5(resp).hexdigest() != expected_md5
+            or hashlib.sha256(resp).hexdigest() != expected_sha256
         ):
             raise ColdStoreError(
                 "backup shortcut target download verification mismatch"

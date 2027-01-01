@@ -154,8 +154,12 @@ def make_handler(fake: FakeDrive):
                         }
                         if entry["mimeType"] == cold_store.DRIVE_SHORTCUT_MIME:
                             entry["shortcutDetails"] = meta.get("shortcutDetails")
+                            entry["appProperties"] = meta.get("appProperties")
                         else:
                             entry["size"] = str(len(fake.files[fid]))
+                            entry["md5Checksum"] = hashlib.md5(
+                                fake.files[fid]
+                            ).hexdigest()
                         out.append(entry)
                 response = {"files": out}
                 if parent_m and "pageSize" in qs:
@@ -2184,6 +2188,12 @@ class TestBackupShortcutReferences(ColdStoreTestBase):
             {
                 "mimeType": cold_store.DRIVE_SHORTCUT_MIME,
                 "shortcutDetails": {"targetId": self.target},
+                "appProperties": {
+                    "cold_store_ref_v": "1",
+                    "target_md5": hashlib.md5(self.payload).hexdigest(),
+                    "target_sha256": hashlib.sha256(self.payload).hexdigest(),
+                    "target_size": str(len(self.payload)),
+                },
             }
         )
 
@@ -2239,6 +2249,23 @@ class TestBackupShortcutReferences(ColdStoreTestBase):
         self.assertIn("referenced", retained["reasons"])
         self.assertNotIn(self.target, {row["id"] for row in plan["prune"]})
         self.assertFalse(self.fake.file_meta[self.target].get("trashed", False))
+
+    def test_changed_target_or_missing_pinned_identity_is_refused(self):
+        self.fake.files[self.target] = b"another payload"
+        with self.assertRaisesRegex(
+            cold_store.ColdStoreError, "pinned content metadata mismatch"
+        ):
+            self.store.list_backups("turso")
+        with self.assertRaises(cold_store.ColdStoreError):
+            self.store.get_backup(
+                "turso", self.alias_name, str(Path(self.tmp.name) / "x")
+            )
+        self.fake.files[self.target] = self.payload
+        del self.fake.file_meta[self.alias]["appProperties"]
+        with self.assertRaisesRegex(
+            cold_store.ColdStoreError, "missing pinned content identity"
+        ):
+            self.store.list_backups("turso")
 
     def test_bad_target_checksum_does_not_replace_existing_output(self):
         out = Path(self.tmp.name) / "existing.db.gz"
