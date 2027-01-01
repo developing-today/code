@@ -427,6 +427,7 @@ mod tests {
 
     const FIXTURE: &str = include_str!("../tests/fixtures/ci-status.json");
 
+    // Oracle: ci-watch-reconcile's active-workflow resolver and the run-history verdict table.
     #[test]
     fn fixture_folds_latest_runs_joins_trackers_and_quarantines_unverified_names() {
         let inputs: Value = serde_json::from_str(FIXTURE).expect("fixture JSON parses");
@@ -458,6 +459,7 @@ mod tests {
         assert!(render_text(&status).starts_with("FAIL       Broken"));
     }
 
+    // Oracle: operator-script argument contract #3352; parse the whole argv before reads.
     #[test]
     fn command_line_is_declared_and_rejects_unaccounted_arguments() {
         assert!(

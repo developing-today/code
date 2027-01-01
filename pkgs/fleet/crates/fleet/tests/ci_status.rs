@@ -13,6 +13,7 @@ fn fixture() -> String {
 }
 
 #[test]
+// Oracle: actual CLI exit status and JSON must match the checked-in GitHub fixture.
 fn fixture_cli_reports_failures_first_and_allow_fail_only_changes_exit_status() {
     let output = fleet()
         .args(["ci", "status", "--fixture", &fixture(), "--json"])
@@ -44,6 +45,7 @@ fn fixture_cli_reports_failures_first_and_allow_fail_only_changes_exit_status() 
 }
 
 #[test]
+// Oracle: #3352 requires malformed arguments to fail before fixture file access.
 fn strict_arguments_are_rejected_before_fixture_access() {
     let output = fleet()
         .args([

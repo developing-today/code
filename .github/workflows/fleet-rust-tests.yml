@@ -66,6 +66,7 @@ jobs:
 
       - name: Live smoke — fleet ci status
         env:
+          FLEET_GH_RAW: "1"
           GH_TOKEN: ${{ github.token }}
         run: |
           cargo +1.99.1 run --manifest-path pkgs/fleet/Cargo.toml -p fleet -- ci status --repo developing-today/code --json --allow-fail > /tmp/fleet-ci-status.json

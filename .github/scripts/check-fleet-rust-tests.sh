@@ -121,6 +121,9 @@ fi
 if ! grep -qF '"gh", "run", "view"' "$WF" || ! grep -qF 'assert live["databaseId"] == run["id"] and live["conclusion"] == run["conclusion"]' "$WF"; then
   err "workflow live fleet ci status smoke does not compare its newest run with gh run view"
 fi
+if ! grep -qF 'FLEET_GH_RAW: "1"' "$WF" || ! grep -qF 'GH_TOKEN: ${{ github.token }}' "$WF"; then
+  err "workflow live fleet ci status smoke lacks its read-only GitHub token route"
+fi
 
 # 5. The root-toolchain provenance contract is part of the installed Rust
 # workflow, after rustup installs the pinned toolchain and in the same CI
