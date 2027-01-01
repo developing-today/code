@@ -1687,6 +1687,7 @@
           # warmed once before id-check.yml fans out its parallel check matrix.
           check-cargo-artifacts = checkCargoArtifacts;
           check-cargo-vendor-dir = checkCargoVendorDir;
+          id-web-bun-deps = bunDeps;
           id-web-dist = webDist;
           id-roc-world-host-wasm = rocWasmHost;
 
