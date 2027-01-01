@@ -483,20 +483,56 @@ and d["run_e2e"] is True
 and "unreadable" in d["reason"]
 '
 
-# 26. Source contracts import the sibling machine registry, catalog and
-#     notices. They do not need the shared Cargo warmup on their own.
-for path in pkgs/id-explorer/platforms/adapters/chip8.mjs \
-  pkgs/id-explorer/platforms/notices/THIRD_PARTY_NOTICES.md \
-  pkgs/id-explorer/src/packaged.json pkgs/id-explorer/system/system.mjs; do
+# 26. Catalog metadata alone is a source contract. Both shell checks also
+#     consume the packaged cartridge closure, including the Genesis .md ROM.
+for path in pkgs/id-explorer/src/packaged.json pkgs/id-explorer/platforms/test/system-registry.test.mjs; do
   out="$(printf '%s\n' "$path" | run_json --files-stdin)"
-  assert_py "sibling-source-contracts-$path" "$out" '
+  assert_py "sibling-source-only-$path" "$out" '
 d["run_source_contracts"] is True
 and d["run_lint_and_static"] is True
 and d["run_warmup"] is False
 '
+done
+for path in pkgs/id-explorer/platforms/adapters/chip8.mjs \
+  pkgs/id-explorer/platforms/notices/THIRD_PARTY_NOTICES.md \
+  pkgs/id-explorer/platforms/fixtures/genesis/homebrew.md \
+  pkgs/id-explorer/src/board-specs.mjs pkgs/id-explorer/store/icon.svg \
+  pkgs/id-explorer/system/system.mjs; do
+  out="$(printf '%s\n' "$path" | run_json --files-stdin)"
+  assert_py "sibling-source-contracts-$path" "$out" '
+d["run_source_contracts"] is True
+and d["run_lint_and_static"] is True
+and d["run_warmup"] is True
+and set(d["matrix_checks"]) == {"test-native-shell", "test-tui-shell"}
+'
   out="$(printf '%s\n' "$path" | python3 "$classifier" --mode id-e2e-nightly --json --files-stdin)"
   assert_py "sibling-nightly-$path" "$out" 'd["run_e2e"] is True'
 done
+
+# Oracle: each path in the packaged runtime file list independently selects
+# both presenter suites. This activates when the shell packaging is present.
+python3 -I -B - "$classifier" <<'PY'
+import runpy
+import sys
+from pathlib import Path
+
+script = Path(sys.argv[1])
+api = runpy.run_path(str(script))
+inventory = script.parents[2] / "pkgs/id/cartridges/assets.txt"
+if inventory.exists():
+    checks = api["compute_canonical_matrix"](api["load_all_checks"](api["default_all_checks_path"]()))
+    entries = inventory.read_text(encoding="utf-8").splitlines()
+    if not entries:
+        raise SystemExit("empty shell asset inventory")
+    for entry in entries:
+        paths = ["pkgs/id-explorer/" + entry]
+        plan = api["classify_id_check"](paths, checks)
+        if not {"test-native-shell", "test-tui-shell"}.issubset(plan["matrix_checks"]):
+            raise SystemExit(f"shell checks missing for {entry}")
+        if not api["classify_id_e2e_nightly"](paths)["run_e2e"]:
+            raise SystemExit(f"nightly checks missing for {entry}")
+    print(f"verified both shell checks and nightly for {len(entries)} assets")
+PY
 
 # 27. Missing rename sources and unknown change kinds must not hide
 #     a deleted ID input behind an unrelated destination.
