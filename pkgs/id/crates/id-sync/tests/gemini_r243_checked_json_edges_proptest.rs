@@ -6,7 +6,7 @@
 //! deeply nested valid-vs-duplicate object validation via
 //! `id_core::json_unique`.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::json_unique::{from_slice_without_duplicate_keys, parse_json_without_duplicate_keys};
 use proptest::prelude::*;
@@ -21,9 +21,9 @@ struct ScalarRecord {
 
 #[test]
 fn non_adjacent_duplicate_key_is_rejected() {
-    let raw = br#"{"a":1,"b":2,"c":3,"a":4}"#;
-    let err = parse_json_without_duplicate_keys(raw)
-        .expect_err("non-adjacent duplicate key must fail");
+    let raw = r#"{"a":1,"b":2,"c":3,"a":4}"#;
+    let err =
+        parse_json_without_duplicate_keys(raw).expect_err("non-adjacent duplicate key must fail");
     assert!(err.to_string().contains('a'));
 }
 
@@ -56,10 +56,10 @@ proptest! {
         inner_b in any::<i64>(),
     ) {
         let valid = format!(r#"{{"v":{outer},"child":{{"v":{inner_a}}}}}"#);
-        prop_assert!(parse_json_without_duplicate_keys(valid.as_bytes()).is_ok());
+        prop_assert!(parse_json_without_duplicate_keys(&valid).is_ok());
 
         let invalid = format!(r#"{{"v":{outer},"child":{{"v":{inner_a},"v":{inner_b}}}}}"#);
-        let err = parse_json_without_duplicate_keys(invalid.as_bytes())
+        let err = parse_json_without_duplicate_keys(&invalid)
             .expect_err("inner duplicate key must fail");
         prop_assert!(err.to_string().contains('v'));
     }

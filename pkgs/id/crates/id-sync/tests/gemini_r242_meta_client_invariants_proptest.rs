@@ -5,7 +5,7 @@
 //! `SetTag`, and `MigrateTags` responses, exact postcard wire round-trips,
 //! and strict empty-buffer rejection via `decode_meta_exact`.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_sync::meta_client::{
     MAX_RESPONSE_BYTES, META_RESPONSE_TIMEOUT, capped_response_error, expect_ok,
@@ -17,7 +17,7 @@ use proptest::prelude::*;
 
 #[test]
 fn empty_wire_buffer_rejected_and_cap_is_sixty_four_mib() {
-    assert!(decode_meta_exact(&[]).is_err());
+    assert!(decode_meta_exact::<MetaResponse>(&[]).is_err());
     assert_eq!(MAX_RESPONSE_BYTES, 64 * 1024 * 1024);
     assert!(META_RESPONSE_TIMEOUT.as_secs() >= 45);
     let err = capped_response_error(ReadToEndError::TooLong);
@@ -32,8 +32,9 @@ proptest! {
         let hash = hash_bytes.map(Hash::from_bytes);
         let passed = expect_ok(MetaResponse::Get { hash }).unwrap();
         let encoded = postcard::to_allocvec(&passed).unwrap();
-        let decoded = decode_meta_exact(&encoded).unwrap();
-        prop_assert!(matches!(decoded, MetaResponse::Get { hash: out } if out == hash));
+        let decoded: MetaResponse = decode_meta_exact(&encoded).unwrap();
+        let matched = matches!(decoded, MetaResponse::Get { hash: out } if out == hash);
+        prop_assert!(matched);
     }
 
     /// `Rename`, `Copy`, and `SetTag` boolean outcomes pass through `expect_ok`
@@ -51,7 +52,7 @@ proptest! {
         for resp in variants {
             let passed = expect_ok(resp).unwrap();
             let mut encoded = postcard::to_allocvec(&passed).unwrap();
-            let decoded = decode_meta_exact(&encoded).unwrap();
+            let decoded: MetaResponse = decode_meta_exact(&encoded).unwrap();
             let matched = match decoded {
                 MetaResponse::Rename { success: s }
                 | MetaResponse::Copy { success: s }
@@ -60,7 +61,7 @@ proptest! {
             };
             prop_assert!(matched);
             encoded.push(extra);
-            prop_assert!(decode_meta_exact(&encoded).is_err());
+            prop_assert!(decode_meta_exact::<MetaResponse>(&encoded).is_err());
         }
     }
 
@@ -72,7 +73,8 @@ proptest! {
     ) {
         let passed = expect_ok(MetaResponse::MigrateTags { migrated }).unwrap();
         let encoded = postcard::to_allocvec(&passed).unwrap();
-        let decoded = decode_meta_exact(&encoded).unwrap();
-        prop_assert!(matches!(decoded, MetaResponse::MigrateTags { migrated: m } if m == migrated));
+        let decoded: MetaResponse = decode_meta_exact(&encoded).unwrap();
+        let matched = matches!(decoded, MetaResponse::MigrateTags { migrated: m } if m == migrated);
+        prop_assert!(matched);
     }
 }

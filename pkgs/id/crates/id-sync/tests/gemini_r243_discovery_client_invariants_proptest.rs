@@ -1,12 +1,13 @@
 //! Complementary invariant property-based tests for `id_sync::discovery_client`
 //! (Run 243, `2027-01-01T20:39:57Z`; Refs #10709).
 //!
-//! Focuses on multi-key insertion order independence (`PartialEq` on configs
-//! populated in reversed order), `hosted_with_curated` equivalence to
-//! `fresh_self_host` + `subscribe`, and constant-function truth tables for
+//! Focuses on multi-key insertion order independence of the subscribed
+//! set (the registry list itself keeps insertion order),
+//! `hosted_with_curated` equivalence to `fresh_self_host` + `subscribe`,
+//! and constant-function truth tables for
 //! `Visibility` and relay flags.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_sync::announcement::Visibility;
 use id_sync::discovery_client::{
@@ -36,10 +37,12 @@ proptest! {
         prop_assert_eq!(hosted, manual);
     }
 
-    /// Subscribing to a set of keys in forward vs. reverse order yields equal
-    /// `ClientDiscoveryConfig` values and identical counts/memberships.
+    /// Subscribing to a set of keys in forward vs. reverse order yields the
+    /// same subscribed set and identical counts/memberships. The configs
+    /// themselves need not be `PartialEq`: `subscribed_registries` is an
+    /// insertion-ordered `Vec`, so reversed insertion reverses the list.
     #[test]
-    fn subscription_insertion_order_independent(
+    fn subscription_membership_order_independent(
         keys in prop::collection::vec(any::<[u8; 32]>(), 0..32),
     ) {
         let mut fwd = ClientDiscoveryConfig::fresh_self_host();
@@ -52,7 +55,13 @@ proptest! {
             rev.subscribe(k);
         }
 
-        prop_assert_eq!(&fwd, &rev);
+        let mut fwd_keys = fwd.subscribed_registries.clone();
+        fwd_keys.sort_unstable();
+        let mut rev_keys = rev.subscribed_registries.clone();
+        rev_keys.sort_unstable();
+        prop_assert_eq!(fwd_keys, rev_keys);
+        prop_assert_eq!(fwd.relay_required, rev.relay_required);
+        prop_assert_eq!(fwd.facts_required, rev.facts_required);
         prop_assert_eq!(fwd.subscription_count(), rev.subscription_count());
         prop_assert_eq!(fwd.is_invite_only(), rev.is_invite_only());
         for &k in &keys {
