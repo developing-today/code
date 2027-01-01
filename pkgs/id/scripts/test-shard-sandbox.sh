@@ -6,7 +6,8 @@
 # root and member target names are partitioned together. Shared names
 # run once across all selected packages.
 # Assign heavier targets first, charging for both source size and the
-# fixed cost of linking each executable. All workers compute the same plan
+# fixed cost of linking each executable, plus measured serial work.
+# All workers compute the same plan
 # from the checked-out tree. Bins and docs run once each on separate shards
 # where possible. Lib unit tests stay in test-unit (#869).
 set -euo pipefail
@@ -111,16 +112,11 @@ for ((i = 1; i < ${#targets[@]}; i++)); do
   fi
 done
 
-# Keep one link unit free on each auxiliary shard. When COUNT exceeds
-# the target set, keep the auxiliary work on the first nonempty shard.
-docs_shard=0
-if ((count <= ${#targets[@]})); then docs_shard=$((count - 1)); fi
-
 # Use the source as a stable estimate, not a claim about elapsed seconds.
 # We log timings below for comparing future runs. Bound the heap by actual
 # target count even when COUNT is the largest supported signed integer.
 assigned="$(
-  python3 -I - "$shard" "$count" "$docs_shard" "${targets[@]}" <<'PY'
+  python3 -I - "$shard" "$count" "${targets[@]}" <<'PY'
 import heapq
 import json
 import re
@@ -129,8 +125,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-shard, count, docs = map(int, sys.argv[1:4])
-names = sys.argv[4:]
+shard, count = map(int, sys.argv[1:3])
+names = sys.argv[3:]
 unit = 16 * 1024
 
 
@@ -215,17 +211,51 @@ if Path("Cargo.toml").is_file():
     for crate in sorted(packages):
         print(f"package:{crate}")
 
+# Select docs from the complete inventory. When COUNT exceeds even
+# the member-inclusive total, keep both auxiliary steps on lane zero.
+docs = count - 1 if count <= len(weights) else 0
+print(f"docs:{docs}")
 lanes = min(count, len(weights))
-load = [0] * lanes
-if len(weights) >= count + 2:
-    load[0] += unit
-    load[docs] += unit
-queue = [(cost, n) for n, cost in enumerate(load)]
+# Expanded run 53114180740: a typical 16-target batch took 15-18 s.
+# First balance fixed work in units of one linked selector per second.
+# Assign one slot per lane before accounting for the remaining links.
+fixed = [0] * lanes
+if len(weights) >= 2 * count:
+    # Runs 53090070858 and 53114180740: bins 7 s, docs 34-35 s.
+    spare = len(weights) // count - 1
+    fixed[0] += min(7, spare)
+    fixed[docs] += min(35, spare)
+serial = "loadgen_websocket"
+if serial in names:
+    # Fleet 53118706711 measured 259.59 s in just the nine slowest cases.
+    # This nextest group is intentionally single-threaded.
+    serial_lane = min(range(lanes), key=fixed.__getitem__)
+    fixed[serial_lane] += 260
+remaining = [1] * lanes
+queue = [(cost + 1, n) for n, cost in enumerate(fixed)]
 heapq.heapify(queue)
+for _ in range(len(weights) - lanes):
+    used, owner = heapq.heappop(queue)
+    remaining[owner] += 1
+    heapq.heappush(queue, (used + 1, owner))
+
+# Source size breaks ties within these quotas. Charging serial seconds
+# as source bytes alone lets the busy lane catch up on tiny inputs.
 selected = []
+typical = sum(weights.values()) // len(weights)
+load = [cost * typical for cost in fixed]
+if serial in names:
+    remaining[serial_lane] -= 1
+    load[serial_lane] += weights.pop(serial)
+    if shard == serial_lane:
+        selected.append(serial)
+queue = [(cost, n) for n, cost in enumerate(load) if remaining[n]]
+heapq.heapify(queue)
 for cost, name in sorted((-w, name) for name, w in weights.items()):
     used, owner = heapq.heappop(queue)
-    heapq.heappush(queue, (used - cost, owner))
+    remaining[owner] -= 1
+    if remaining[owner]:
+        heapq.heappush(queue, (used - cost, owner))
     if owner == shard:
         selected.append(name)
 for name in sorted(selected):
@@ -238,6 +268,8 @@ while IFS= read -r target; do
   # --test=<name> preserves dash-prefixed targets as names.
   if [[ $target == package:* ]]; then
     packages+=("--package=${target#package:}")
+  elif [[ $target == docs:* ]]; then
+    docs_shard="${target#docs:}"
   elif [[ -n $target ]]; then
     args+=("--test=$target")
   fi

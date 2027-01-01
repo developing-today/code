@@ -89,6 +89,45 @@ diff -u "$tmp/targets" "$tmp/picked" || fail 'weighted partition dropped or repe
 : >tests/a.rs
 : >tests/e.rs
 
+# A reservation on a tiny plan must not leave the last lane empty
+# when it loses equal-cost ties to earlier lanes.
+: >"$CARGO_LOG"
+for shard in {0..6}; do
+  bash ./test-shard-sandbox.sh "$shard" 7 >"$tmp/out" ||
+    fail "small plan lost shard $shard"
+done
+grep -oE -- '--test=[a-z]+' "$CARGO_LOG" | cut -d= -f2 | sort >"$tmp/picked"
+diff -u "$tmp/targets" "$tmp/picked" || fail 'small partition dropped or repeated a target'
+
+# Measured work is in average selector units. With 300 unequal
+# binaries and 302 units of extra work, each lane should cost 301.
+# The bins lane takes the serial group first (7 + 260 + 34), while
+# the docs lane takes the remaining links (35 + 266).
+(
+  # This recorder only checks assignment. The separate batch fixture
+  # below provides the JUnit reports expected in a Nix build.
+  unset NIX_BUILD_TOP
+  mkdir -p "$tmp/timed/tests"
+  cd "$tmp/timed"
+  touch tests/loadgen_websocket.rs tests/case_{001..299}.rs
+  # Uneven sizes must not let the serial lane absorb extra tiny links.
+  for file in tests/case_{001..030}.rs; do
+    head -c 65536 /dev/zero >"$file"
+  done
+  : >"$CARGO_LOG"
+  for shard in 0 1; do
+    bash "$script" "$shard" 2 >"$tmp/out"
+    grep -oE -- '--test=[a-z_0-9]+' "$CARGO_LOG" | cut -d= -f2 >"$tmp/lane-$shard"
+    : >"$CARGO_LOG"
+  done
+  grep -Fxq loadgen_websocket "$tmp/lane-0" || fail 'serial group assigned with docs'
+  [[ $(wc -l <"$tmp/lane-0") == 34 && $(wc -l <"$tmp/lane-1") == 266 ]] ||
+    fail 'serial group, bins or docs missing from cost model'
+  printf '%s\n' case_{001..299} loadgen_websocket >"$tmp/timed-targets"
+  sort "$tmp/lane-0" "$tmp/lane-1" >"$tmp/timed-picked"
+  diff -u "$tmp/timed-targets" "$tmp/timed-picked" || fail 'timed partition lost or repeated a target'
+)
+
 # Decimal arguments with leading zeroes remain decimal, not Bash octal.
 : >"${CARGO_LOG}"
 bash ./test-shard-sandbox.sh 00 04 >"${tmp}/out" 2>"${tmp}/err" || {
@@ -359,7 +398,11 @@ EOF
   : >"$CARGO_LOG"
   for shard in 0 1; do
     bash "$script" "$shard" 2 >"$tmp/out"
+    if [[ $shard == 0 ]] && grep -q -- '--doc' "$CARGO_LOG"; then
+      fail 'member tests omitted when choosing the docs lane'
+    fi
   done
+  [[ $(grep -c -- '--doc' "$CARGO_LOG") == 1 ]] || fail 'member plan lost docs'
   grep -oE -- '--test=[a-z_]+' "$CARGO_LOG" | sort >"$tmp/member-plan"
   printf '%s\n' --test=member_only --test=shared >"$tmp/member-expected"
   diff -u "$tmp/member-expected" "$tmp/member-plan" || fail 'workspace test target lost or repeated'
