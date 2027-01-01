@@ -104,9 +104,11 @@ proptest! {
             prop_assert_eq!(verdict, Decision::Deny(DenyReason::NotGrantedByClass));
             return Ok(());
         }
-        // 4. QueryRelay depends strictly on explicit relay_granted.
+        // 4. A relay grant applies only to an outbound-capable class.
         if op == Operation::QueryRelay {
-            let expected = if relay_granted {
+            let expected = if class == PeerClass::AcceptSignedFrom {
+                Decision::Deny(DenyReason::ClassForbids)
+            } else if relay_granted {
                 Decision::Allow
             } else {
                 Decision::Deny(DenyReason::NotGrantedByClass)

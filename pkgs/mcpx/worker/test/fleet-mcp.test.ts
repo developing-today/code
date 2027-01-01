@@ -399,7 +399,9 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
         env,
       );
       expect(init.status).toBe(200);
-      expect(await init.json()).toMatchObject({ result: { serverInfo: { name: "developing-today-mcp", title: "Developing MCP" } } });
+      expect(await init.json()).toMatchObject({
+        result: { serverInfo: { name: "developing-today-mcp", title: "Developing MCP" } },
+      });
       const notification = await worker.fetch(
         mcpPost({ jsonrpc: "2.0", method: "notifications/initialized" }, token),
         env,

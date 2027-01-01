@@ -350,7 +350,7 @@ export const VM_CORE_SHA256_MAP = Object.freeze({
   gba: "008e1651cbe76ad4bb2fbd98fe4970187bbbeae331e0f7f557ddd8b827603485",
   genesis: "5c0660131caa7e3aef0cd5764cbe4809e1a3e46ad7cd4595cea617de4022219c",
   glulx: "ae4490e08ec0bbc8a6421c90e89c4e7920b17632f3ef051053e69e98e34c7db4",
-  liko12: "f8bf4850ffd93a6e781401384160b602d82d821e28ba30c2d738862826f34fad",
+  liko12: "7722326dd2473635564d1a61653c2fcc17d24ad53e71aa04928131df3e837ee6",
   "lowres-nx": "98879ecef3f3f8d8c319058ad7bd6cda8beb939d5c92c28605e56c60af4c7096",
   "makecode-arcade": "f80582e91e210a4e3ead5b49a1e9ac0bb57be90f2aa2487e01037c798c9c2330",
   n64: "305e513092c09cc847fc9656987644cecb66435d45f099f694fdd15181b0384a",
@@ -363,7 +363,7 @@ export const VM_CORE_SHA256_MAP = Object.freeze({
   uxn: "252aacf7ce3af8b91f59b6c4c532dc7fdf0921c80c6e08c5d4ac780429a3b775",
   vircon32: "83bfad1a82434f80c76d2948b8bba19e827bd6b0e1b4aa37033371f6c834179e",
   zmachine: "0cea482563a268267b3ab7299050a657421fbb1ccc771eaf22dc18d3551d5fd2",
-  zzt: "5452a1a55271eaf77f33011dd1f78d984d73c15fb59a5a240aaa9e3c88f7120b",
+  zzt: "25a8cc576099d7a717b492ecb40c682bac5e25de8b401e9461d9b77c7ea67133",
 });
 
 const ALLOWED_VM_VERIFICATION_TIERS = new Set(["verified_replay", "verified_ram_watch", "verified_host_abi"]);
@@ -594,7 +594,11 @@ function canCompileDynamicWasm() {
   }
 }
 
-export async function resolveVmCoreModule(systemId, { vmCoreModules = null, env = null } = {}) {
+// This exact module was deployed before incremental rendering. Never
+// substitute the new binary for a recording that pinned the old one.
+const PREVIOUS_ZZT_SHA256 = "5452a1a55271eaf77f33011dd1f78d984d73c15fb59a5a240aaa9e3c88f7120b";
+
+export async function resolveVmCoreModule(systemId, { vmCoreModules = null, env = null, corePin = null } = {}) {
   if (
     typeof systemId !== "string" ||
     !Object.hasOwn(VM_CORE_SYSTEM_MAP, systemId) ||
@@ -602,16 +606,18 @@ export async function resolveVmCoreModule(systemId, { vmCoreModules = null, env 
   ) {
     return { ok: false, status: "unsupported_system", reason: `No Zig core registered for system '${String(systemId)}'` };
   }
-  const relPath = VM_CORE_SYSTEM_MAP[systemId];
-  const pinnedSha256 = VM_CORE_SHA256_MAP[systemId];
+  const previousZzt = systemId === "zzt" && corePin === PREVIOUS_ZZT_SHA256;
+  const relPath = previousZzt ? "./historical/zzt-5452a1a5.wasm" : VM_CORE_SYSTEM_MAP[systemId];
+  const pinnedSha256 = previousZzt ? PREVIOUS_ZZT_SHA256 : VM_CORE_SHA256_MAP[systemId];
+  const key = previousZzt ? "zzt-5452a1a5" : systemId;
 
   const injectedFromOpt =
-    vmCoreModules && typeof vmCoreModules === "object" && Object.hasOwn(vmCoreModules, systemId)
-      ? vmCoreModules[systemId]
+    vmCoreModules && typeof vmCoreModules === "object" && Object.hasOwn(vmCoreModules, key)
+      ? vmCoreModules[key]
       : null;
   const injectedFromEnv =
-    env?.VM_CORE_MODULES && typeof env.VM_CORE_MODULES === "object" && Object.hasOwn(env.VM_CORE_MODULES, systemId)
-      ? env.VM_CORE_MODULES[systemId]
+    env?.VM_CORE_MODULES && typeof env.VM_CORE_MODULES === "object" && Object.hasOwn(env.VM_CORE_MODULES, key)
+      ? env.VM_CORE_MODULES[key]
       : null;
   let mod = injectedFromOpt ?? injectedFromEnv ?? null;
   let coreSha256 = pinnedSha256;
@@ -1737,7 +1743,9 @@ async function verifyVmRunInner(rawArgs = {}) {
       }
     }
   } else {
-    const coreRes = await resolveVmCoreModule(systemId, { vmCoreModules, env });
+    const coreRes = await resolveVmCoreModule(systemId, {
+      vmCoreModules, env, corePin: rec.coreWasmSha256 ?? effectiveHeader?.buildSha256,
+    });
     if (!coreRes.ok) {
       return failResult(coreRes.status, coreRes.reason);
     }

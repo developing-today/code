@@ -80,10 +80,12 @@ exports `program_pure`.
 
 A browser that needs a dedicated view may forward `App.web_program` or
 `Game.web_program`. Define it in the package as
-`web_program = { ..program, view: web_view }`. Bridge uses this form
-to list the legal actions for the current seat. Its world host still
-uses `App.program`. The guard in `scripts/roc_app_host_shape.py` checks
-the forwarding declaration and the view override during `roc-test.sh`.
+`web_program = { ..program, view: web_view }`. The guard in
+`scripts/roc_app_host_shape.py` checks the forwarding declaration and the
+view override during `roc-test.sh`. Apps with both Wasm targets must also
+pass `web-world-parity.mjs`, which compares the view and both layouts.
+Bridge forwards `App.program` on both targets, so each presents the legal
+actions for the current seat. It retains a text layout and stdio view.
 
 The stdio host is where apps differ. Pick the first row that fits:
 

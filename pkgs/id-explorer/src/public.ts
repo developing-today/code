@@ -72,6 +72,7 @@ import { sweepPackages } from "./r2.mjs";
 
 import { superRequest } from "../super/world.mjs";
 import { consumeQueueBatch, createDefaultQueueHandlers } from "./queues.mjs";
+import { PROBE, isProbe, recordProbe } from "./queue-probe.mjs";
 import { ensureRunsPublicD1, verifyServerRun } from "./runs.mjs";
 import {
   findWatchDescriptor,
@@ -758,9 +759,7 @@ function buildDeployProvenancePackFromJson(body: any): { packBytes: Uint8Array; 
           ? body.dtRepo.url.trim()
           : undefined;
   const deployedAt =
-    typeof body.deployedAt === "string" && body.deployedAt.trim()
-      ? body.deployedAt.trim()
-      : new Date().toISOString();
+    typeof body.deployedAt === "string" && body.deployedAt.trim() ? body.deployedAt.trim() : new Date().toISOString();
   const spdxExpression =
     typeof body.spdxExpression === "string" && body.spdxExpression.trim()
       ? body.spdxExpression.trim()
@@ -793,7 +792,8 @@ function buildDeployProvenancePackFromJson(body: any): { packBytes: Uint8Array; 
     if (Array.isArray(body.licenseFiles)) {
       for (const lf of body.licenseFiles) {
         if (!lf || typeof lf !== "object") throw new TypeError("Invalid licenseFiles entry");
-        const filename = typeof lf.filename === "string" ? lf.filename.trim() : typeof lf.path === "string" ? lf.path.trim() : "";
+        const filename =
+          typeof lf.filename === "string" ? lf.filename.trim() : typeof lf.path === "string" ? lf.path.trim() : "";
         let bytes: Uint8Array;
         if (typeof lf.base64 === "string") {
           bytes = decodeBase64(lf.base64, "licenseFiles[].base64");
@@ -908,7 +908,13 @@ async function queryDeployProvenanceFromD1(db: D1Database, commitSha: string): P
          LIMIT 1`,
       )
       .bind(oid)
-      .first()) as { id: string; body: string; hash: string | null; blob_size: number | null; blob_data: unknown } | null;
+      .first()) as {
+      id: string;
+      body: string;
+      hash: string | null;
+      blob_size: number | null;
+      blob_data: unknown;
+    } | null;
   };
 
   const deployRow = await loadObjectRow(deployId);
@@ -1291,7 +1297,11 @@ async function handleDeployProvenance(request: Request, env: Env, url: URL): Pro
     } catch (err: any) {
       const status = typeof err?.status === "number" ? err.status : 400;
       return Response.json(
-        { ok: false, error: err?.code || "invalid_request", message: err?.message || "Invalid deploy provenance request." },
+        {
+          ok: false,
+          error: err?.code || "invalid_request",
+          message: err?.message || "Invalid deploy provenance request.",
+        },
         { status, headers: privateHeaders },
       );
     }
@@ -1886,7 +1896,12 @@ export default {
       return new Response(null, { status: 404 });
     let catalogMs: number | undefined;
     const finish = (response: Response, edgeCacheStatus?: "HIT" | "MISS" | "BYPASS") =>
-      applyResponseHeaders(response, { computeMs: performance.now() - reqStart, catalogMs, edgeCacheStatus, release: env.VERSION });
+      applyResponseHeaders(response, {
+        computeMs: performance.now() - reqStart,
+        catalogMs,
+        edgeCacheStatus,
+        release: env.VERSION,
+      });
 
     if (url.pathname.startsWith(weightsPath)) {
       const error = checkWeightRequest(request);
@@ -1926,6 +1941,7 @@ export default {
             { version: env.VERSION || "local" },
             {
               headers: {
+                ...(env.SUPER_JOBS && env.SUPER_JOBS_DLQ ? { "x-id-queue-probe": PROBE } : {}),
                 "cache-control": "public, max-age=30, stale-while-revalidate=60",
                 "x-content-type-options": "nosniff",
               },
@@ -2831,6 +2847,7 @@ export default {
   // Likewise gc target "all" reports saves/runs/packages as skipped without DO state.
   async queue(
     batch: {
+      queue?: string;
       messages: Array<{ body: unknown; attempts?: number; ack(): void; retry(opts?: { delaySeconds?: number }): void }>;
     },
     env: Env,
@@ -2846,9 +2863,18 @@ export default {
     const started = performance.now();
     // Broker timestamps, never message bodies or sender-provided clocks.
     // Queue residence is asynchronous and must not be added to HTTP latency.
-    const wait = observedQueueAge(batch.messages, Date.now());
+    const now = Date.now();
+    const wait = observedQueueAge(batch.messages, now);
     try {
-      await consumeQueueBatch(batch, env, handlers);
+      const jobs = [];
+      for (const message of batch.messages) {
+        if (batch.queue === "id-super-jobs" && isProbe(message.body)) {
+          await recordProbe(message, env, observedQueueAge([message], now).queueMeanMs);
+        } else {
+          jobs.push(message);
+        }
+      }
+      if (jobs.length) await consumeQueueBatch({ messages: jobs }, env, handlers);
     } finally {
       console.info("id.queue.timing/v1", {
         release: /^[a-f0-9]{40}$/i.test(env.VERSION ?? "") ? env.VERSION : null,

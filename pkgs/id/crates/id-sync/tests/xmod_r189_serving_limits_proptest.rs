@@ -18,16 +18,22 @@ fn arb_share_limits() -> impl Strategy<Value = ShareServingLimits> {
 }
 
 fn arb_owner_limits() -> impl Strategy<Value = OwnerAggregateLimits> {
-    (1u64..=1_000_000, 1u64..=1_000_000_000, 1u64..=600_000, 1u32..=512).prop_map(
-        |(max_objects_per_window, max_bytes_per_window, window_ms, max_concurrent_fetches)| {
-            OwnerAggregateLimits {
-                max_objects_per_window,
-                max_bytes_per_window,
-                window_ms,
-                max_concurrent_fetches,
-            }
-        },
+    (
+        1u64..=1_000_000,
+        1u64..=1_000_000_000,
+        1u64..=600_000,
+        1u32..=512,
     )
+        .prop_map(
+            |(max_objects_per_window, max_bytes_per_window, window_ms, max_concurrent_fetches)| {
+                OwnerAggregateLimits {
+                    max_objects_per_window,
+                    max_bytes_per_window,
+                    window_ms,
+                    max_concurrent_fetches,
+                }
+            },
+        )
 }
 
 proptest! {

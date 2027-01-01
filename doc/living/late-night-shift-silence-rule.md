@@ -66,3 +66,4 @@ Living document · Status: shipped (2026-10-25) · Register entry X13 · Trackin
 - Also recorded in: `~/memory/topics/memory-full-text-2026-10-29.md`
 - Tracking epic: developing-today/code#8805.
 - Tracking in the register: NEVER-ISSUED (no GitHub issue).
+- Patch-series exchange contract: [doc/living/patch-series-exchange.md](./patch-series-exchange.md).

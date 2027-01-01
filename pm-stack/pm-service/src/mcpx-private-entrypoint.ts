@@ -53,7 +53,8 @@ export class McpxPrivateAuthority extends WorkerEntrypoint<McpxPmConfiguration &
     const store = new EnrollLinksStore(this.env.PM_AUTH_DB);
     const link = await store.getBySlug(slug.trim().toLowerCase());
     if (!link) return { ok: false, status: 404, error: "not_found" };
-    const safeOrigin = typeof origin === "string" && origin.startsWith("https://") ? origin : "https://mcpx.security.cab";
+    const safeOrigin =
+      typeof origin === "string" && origin.startsWith("https://") ? origin : "https://mcpx.security.cab";
     if (format === "sh") {
       return {
         ok: true,
@@ -128,8 +129,7 @@ export class McpxPrivateAuthority extends WorkerEntrypoint<McpxPmConfiguration &
     if (typeof tool !== "string" || !tool.trim()) {
       return { ok: false as const, status: 400, error: "invalid_args", message: "tool must be a non-empty string" };
     }
-    const cleanArgs =
-      args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
+    const cleanArgs = args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
     const tenant = typeof tenantBindingId === "string" && tenantBindingId.trim() ? tenantBindingId.trim() : undefined;
     return executePmReadApiRpc(this.env, { tool: tool.trim(), args: cleanArgs, tenantBindingId: tenant });
   }

@@ -1,4 +1,3 @@
-
 ## Round 31 fix round 2 — set fix12b31-id-sync-2 (PR #35968)
 
 Verify-2 run 53003995728: b19 green; b21 `result_set_deduplicates_merges_provenance_and_rejects_body_conflicts` red at line 44, left `New` right `Merged` (minimal r1 all-zero prefix).
@@ -22,6 +21,7 @@ Fix is test-side only: bind each `matches!` result to a named bool first, then
 `prop_assert!(bool)`. Assertions unchanged in strength.
 
 Oracle alignment (production citations):
+
 - Short willow value → `Corrupt { table: "willow_3d", .. }`:
   `pkgs/id/crates/id-store/src/graph_index/codec.rs:320-324` (`decode_willow_3d`
   rejects non-72-byte values via `corrupt("willow_3d", ...)`); variant shape at
@@ -41,15 +41,17 @@ added the sibling audit-proptest crate-level
 (cf. `tests/audit_004808_chain_proptest.rs:5`) and made `id_from` a `const fn`
 (pedantic `missing_const_for_fn`). No production changes, no API widening.
 No local cargo run per lane rules; re-verify via dispatch.
+
 ## Round 33 fix-forward lane B — set fix12b33-id-sync-3 (PR #35994)
 
 Verify-1 run 53022750522: all three applied suites red (`TEST_RC=101` each), `CLIPPY_RC_id-sync=101` on the id-grants baseline (#35382, 6 errors) before clippy reached id-sync test targets. Test-side fixes only; no production code, no public API change, no local cargo (rustfmt `--check` on the three files: clean).
 
-- **b19** (`gemini_r216_b19_signed_receipt_proptest.rs`): the test ran and failed at line 152, `ledger.record(ret_verified).is_err()`. Oracle error, not a production bug: `ReceiptLedger::record` in `pkgs/id/crates/id-sync/src/federation/slices/b19_signed_receipt.rs:618-624` documents and implements identical re-record as an idempotent no-op (`Some(held) if held.receipt == receipt.receipt => Ok(())`, :623); only a *different* receipt under a held id is `Err(DuplicateId(id))` (:624). Aligned and strengthened: identical re-record asserts `Ok(())` with len still 1; a conflicting receipt (flipped payload digest, different scope, same `receipt_id_1`, properly signed and verified) asserts exact `Err(ReceiptError::DuplicateId(receipt_id_1))` with len still 1; a distinct `receipt_id_2` receipt then records alongside (len/count 2), exercising the previously only-assumed-distinct second id. Extracted a `verified_retained` helper for the three issue+verify sites. Also dropped `ctx1.clone()` ×2 (`ReceiptContext` is `Copy`, b19_signed_receipt.rs:377 — clippy `clone_on_copy`).
+- **b19** (`gemini_r216_b19_signed_receipt_proptest.rs`): the test ran and failed at line 152, `ledger.record(ret_verified).is_err()`. Oracle error, not a production bug: `ReceiptLedger::record` in `pkgs/id/crates/id-sync/src/federation/slices/b19_signed_receipt.rs:618-624` documents and implements identical re-record as an idempotent no-op (`Some(held) if held.receipt == receipt.receipt => Ok(())`, :623); only a _different_ receipt under a held id is `Err(DuplicateId(id))` (:624). Aligned and strengthened: identical re-record asserts `Ok(())` with len still 1; a conflicting receipt (flipped payload digest, different scope, same `receipt_id_1`, properly signed and verified) asserts exact `Err(ReceiptError::DuplicateId(receipt_id_1))` with len still 1; a distinct `receipt_id_2` receipt then records alongside (len/count 2), exercising the previously only-assumed-distinct second id. Extracted a `verified_retained` helper for the three issue+verify sites. Also dropped `ctx1.clone()` ×2 (`ReceiptContext` is `Copy`, b19_signed_receipt.rs:377 — clippy `clone_on_copy`).
 - **b21** (`gemini_r216_b21_result_dedup_proptest.rs`): 3× E0382 borrow-of-moved (`first`, `dup`, `after_evict`) — `prop_assert_eq!` moved each `ShortCircuit` before the predicate assertions. Reordered predicate assertions before the equality assertion in all three cases; no clones added, no assertion weakened. Clippy own-path audit: capacity loop `i as u8` (cast-truncation) replaced with `(0u8..).take(cap)`; two previously unasserted `ResultSet::register` verdicts now assert `Registration::New`; one >100-col line rewrapped.
 - **xmod** (`xmod_171726_discovery_client_proptest.rs`): 1× E0382 borrow-of-moved `cfg` — `prop_assert_eq!(cfg.clone(), cfg)` moved `cfg` before the `Debug` format. Now binds `cloned = cfg.clone()` and asserts `&cloned == &cfg`, leaving `cfg` live for the Debug assertions. One >100-col line rewrapped.
 
 Residual risk: clippy could not reach these files in verify-1 (id-grants baseline #35382 blocks the `id-sync --tests` clippy build), so own-path clippy cleanliness is by audit against the crate lint set (pedantic/nursery warn, `-D warnings`), not by a green clippy run; verify-2 test runs are the compile/pass evidence for the three suites.
+
 ## Round 33 fix — set fix12b33-id-sync-2 (PR #35995)
 
 Verify-1 run 53022750669: both suites `TEST_RC=101` (compile), `CLIPPY_RC_id-sync=101` on baseline id-grants errors (#35382, untouched; clippy never reached the two new test files). Four E0382 borrow-of-moved-value errors, all test-side: b04 `err_wrong_key` (test :265), `err_len` (:290), `err_no_sig` (:312); b05 `err_sig` (:200).
@@ -57,6 +59,7 @@ Verify-1 run 53022750669: both suites `TEST_RC=101` (compile), `CLIPPY_RC_id-syn
 Root cause: `prop_assert_eq!(err, …)` moves the error, and the following `label()` / `is_policy_rejection()` / `is_identity_failure()` assertions then borrowed it. Neither error type is `Copy`: `SuiteError` derives only `Debug, Clone, PartialEq, Eq` (`pkgs/id/crates/id-sync/src/federation/slices/b04_signature_suites.rs:239-240`), likewise `BindingError` (`pkgs/id/crates/id-sync/src/federation/slices/b05_signer_binding.rs:88-89`). The borrowing accessors are `SuiteError::label` (b04:266) / `is_policy_rejection` (b04:283-288 — only Unknown/Disallowed/Unimplemented are policy, so InvalidSignature and BadSignatureLength correctly assert `!is_policy_rejection()`), and `BindingError::label` (b05:116) / `is_identity_failure` (b05:127-129 — BadSignature is the sole non-identity failure).
 
 Fix (test files only, no production/API change, no assertion weakened or dropped): reorder each affected assertion group so the borrowing checks run first and the moving `prop_assert_eq!` runs last — the same order the suites already use for the unknown/disallowed-suite (b04 test :218-221, :232-237) and unbound/mismatch (b05 test :143-151, :157-166) groups. This also fixes the latent third borrow in each of the `err_wrong_key` / `err_len` / `err_sig` groups (`label()` after the move), which rustc did not reach. Files: `pkgs/id/crates/id-sync/tests/audit_20261231_1713_b04_signature_suites_proptest.rs`, `pkgs/id/crates/id-sync/tests/audit_20261231_1713_b05_signer_binding_proptest.rs`. No local cargo run (remote verification only, per lane rules); clippy own-paths for these files were not reached in verify-1, so any own-path lint would surface in the parent's re-verification.
+
 ## Round 33 fix lane B — set fix12b33-id-worlds-1 (PR #35993)
 
 Verify-1 run 53022750505: all three applied test targets failed to compile (`TEST_RC=101` each); clippy stopped in the id-grants baseline (#35382, untouched) before reaching these files, so own-paths clippy was audited by hand. `world-net-records-budget` was not in the set (git-am merge-up failed) and is untouched. Test-side fixes only; no production or API change, no assertion weakened.
@@ -78,6 +81,7 @@ Verify-1 run 53022750505: all three applied test targets failed to compile (`TES
 ### Risks
 
 - No local cargo run (per lane rules); compile/runtime/clippy proof is the parent's verify dispatch. Residual risk is a masked secondary error the first compile pass did not surface, or a pedantic/nursery clippy warning in these files that the id-grants baseline failure hid; the hand audit covered the known patterns (clones, constant assertions, format strings, wildcard prelude import as in sibling landed tests).
+
 ## Round 33 fix lane B — set fix12b33-id-worlds-2 (PR #35991)
 
 Verify-1 org-run 53022613192: `TEST_RC_id-worlds_world_profile_audit_105238_proptest=101`,
@@ -149,6 +153,7 @@ No production changes, no assertion weakened. No local cargo run per lane
 rules (CI-first); re-verify via dispatch. Residual risk: runtime oracles
 were never exercised (compile failed first) and own-path clippy was not
 reached in verify-1, so both are proven only by the next verify run.
+
 ## Round 34 fix-forward lane B — set fix12b34-id-sync-2 (PR #36010)
 
 Verify-1 run 53031098316: both stems `TEST_RC=101` (compile errors, tests never
@@ -180,7 +185,7 @@ local cargo run (CI-first).
   — so the moving `prop_assert_eq!(err, …)` invalidated the following
   `as_str()` (:202-210) / `is_capacity_or_clock_fault()` (:217) borrows.
   Fixed by comparing references (`prop_assert_eq!(&err_null,
-  &ReplayError::MalformedEnvelope { … })`, etc., the sibling
+&ReplayError::MalformedEnvelope { … })`, etc., the sibling
   `audit_034740_b03_replay_guard_proptest.rs` form). Also fixed the latent
   seventh instance, `err_sat`, whose E0382 was masked because the format-string
   error was in the same test function. The format error itself:
@@ -193,6 +198,7 @@ Residual risk: neither suite has executed yet (compile blocked verify-1), and
 own-path clippy remains unobserved until a verify run gets past the id-grants
 baseline; oracles were left exactly as authored apart from the reference
 compares above.
+
 ## Round 34 fix-forward lane B — set fix12b34-id-worlds-1 (PR #36012)
 
 Verify-1 run 53031212361: both stems `TEST_RC=101` (compile failures, no test
@@ -219,7 +225,7 @@ API change, no assertion weakened, no local cargo run.
   `assert_eq!("valid OptOutList", "failed")`-style constant assertions in the
   boundary tests replaced with `unreachable!(...)` (same fail-the-test
   semantics; cf. landed `creator_index_audit_115123_proptest.rs:423`), and one
-  >100-col line rewrapped.
+  > 100-col line rewrapped.
 
 ### world_blob_authorization_edge_proptest.rs (6 errors + 1 warning)
 
@@ -308,6 +314,7 @@ Residual risk: no test in this suite has executed yet (compile blocked
 verify-1) and own-path clippy remains unobserved until a verify run gets
 past the id-grants baseline; runtime oracles were re-checked by reading
 production as cited above. Compile/runtime proof is the parent's verify
+
 ## Round 35 fix-forward lane B — set fix12b35-id-store-1 (PR #36034)
 
 Verify-1 run 53040259009: both stems `TEST_RC=101` (compile, no test ran) —
@@ -327,6 +334,7 @@ small_limit`), and `..` field patterns are unchanged. No production change,
 no API widening, no local cargo run.
 
 Oracle alignment (production citations):
+
 - Ceiling below `archive_bytes` → `ArchiveTooLarge { actual, limit }` with the
   target untouched: variant at
   `pkgs/id/crates/id-store/src/node_backup/archive.rs:58-63`;
@@ -354,6 +362,7 @@ Residual risk: neither suite has executed yet (compile blocked verify-1),
 and own-path clippy remains unobserved until a verify run gets past the
 id-grants baseline; compile/runtime/clippy proof is the parent's verify
 dispatch.
+
 ## Round 35 fix-forward lane B — set fix12b35-id-sync-2 (PR #36033)
 
 Verify-1 run 53040203220:
@@ -393,6 +402,7 @@ lines in the retention test to rustfmt shape.
 Residual risk: the suite has never executed (compile blocked verify-1) and
 own-path clippy remains unobserved until a verify run gets past the id-grants
 baseline; compile/runtime proof is the parent's verify dispatch.
+
 ## Round 36 fix-forward lane B — set fix12b36-id-store-2 (PR #36060)
 
 Verify-1 run 53052364682: both stems `TEST_RC=101` (compile, no test ran) —
@@ -405,6 +415,7 @@ audited by hand. Test-side fixes only; no production change, no API
 widening, no assertion weakened, no local cargo run.
 
 Root causes and fixes:
+
 - `prop_assert!` with no message stringifies its condition into the failure
   format string, so the struct-variant pattern braces in
   `LocationIndexError::Field { field: .. }` /
@@ -420,6 +431,7 @@ Root causes and fixes:
   no clone, and `parsed` stays alive for the canonical re-format assertion.
 
 Oracle alignment (production citations):
+
 - Scope labels: `LocationIndex::new` checks `"namespace"` then
   `"tenant_scope"` (`pkgs/id/crates/id-store/src/location_index.rs:716-724`);
   `check_label` returns `Field { field, .. }` for empty and for
@@ -469,7 +481,6 @@ and own-path clippy remains unobserved until a verify run gets past the
 id-grants baseline; runtime oracles were re-checked by reading production
 as cited above. Compile/runtime/clippy proof is the parent's verify
 dispatch.
-
 
 ## Round 36 fix-forward lane B — set fix12b36-id-store-1 (PR #36059)
 
@@ -526,6 +537,7 @@ rewrapped the one >100-column comment line in the atomic-keep test.
 Residual risk: the suite has never executed (compile blocked verify-1) and
 own-path clippy remains unobserved until a verify run gets past the
 id-grants baseline; compile/runtime proof is the parent's verify dispatch.
+
 ## Round 36 fix-forward lane B — set fix12b36-id-sync-3 (PR #36056)
 
 Verify-1 run 53052365246: all three stems `TEST_RC=101` (compile only, no
@@ -550,13 +562,13 @@ cargo run.
   wording, `pkgs/id/crates/id-sync/src/protocol.rs:519-527`).
 - **admission** (`xmod_220256_admission_proptest.rs`): 13 errors.
   - 6× invalid format string: struct-pattern braces (`EnvelopeError::Field
-    { field: …, .. }`, `AdmissionRejection::Policy { .. }`) inside
+{ field: …, .. }`, `AdmissionRejection::Policy { .. }`) inside
     `prop_assert!(matches!(…))`. The two `SyncAdmission` sites now bind the
     `matches!` to a named bool first (domain check
     `pkgs/id/crates/id-sync/src/admission.rs:388-396`, payload check
     admission.rs:397-405); the four Bridge sites are replaced below.
   - 3× E0308: `apply_revocation` returns `Result<Vec<String>,
-    RevocationError>` (affected record ids,
+RevocationError>` (affected record ids,
     `pkgs/id/crates/id-sync/src/federation/slices/b02_key_revocation.rs:490-493`),
     not `Result<()>`. Bound as `affected_*` and asserted empty (no accepted
     records exist to sweep), strengthening the original oracle. Revocation
@@ -591,6 +603,7 @@ verify-1) and own-path clippy remains unobserved until a verify run gets
 past the id-grants baseline; the scripted-session frame sequence was
 derived by reading `BridgeDialer::run_session` (bridge.rs:667-830), not
 executed locally per lane rules.
+
 ## Round 36 fix-forward lane B — set fix12b36-id-sync-2 (PR #36055)
 
 Verify-1 run 53052364611: all four stems `TEST_RC=101` (compile, no test
@@ -605,6 +618,7 @@ by hand. Test-side fixes only; no production code, no public API change, no
 assertion weakened, no local cargo run (CI-first).
 
 Root causes and fixes:
+
 - `prop_assert!` with no message stringifies its condition into the failure
   format string, so the closure braces in b08 :232 broke it, and the captured
   `format!("{receipt:?}")` inside `prop_assert!` in transfer :81 could not
@@ -626,6 +640,7 @@ Root causes and fixes:
   the clone-equality, which is the last use of `receipt`.
 
 Oracle alignment (production citations):
+
 - b08: a remote tombstone retires local content only when the local record
   is inside the link's bounds; otherwise divergence is
   `excluded.divergence_kind()` (`b08_sync_scope.rs:697-707`), i.e.
@@ -765,6 +780,7 @@ mutation commits `Some(watermark)` and advances head
 build/test per lane rules; rustfmt was not available in this seat, so the
 added lines follow the file's existing formatting by hand. Compile/runtime
 proof is the parent's verify dispatch.
+
 ## Round 37 fix-forward lane B — set fix12b37-id-store-2 (PR #36082)
 
 Verify-1 run 53065121073: stem
@@ -819,6 +835,7 @@ re-checked against current production and already matches:
 Residual risk: the suite has not executed yet (compile blocked
 verify-1) and own-path clippy was not reached past the baseline;
 compile/runtime/clippy proof is the parent's verify dispatch.
+
 ## Round 37 fix-forward lane B — set fix12b37-id-sync-3 (PR #36080)
 
 Verify-1 run 53065023107: both stems `TEST_RC=101` (compile),
@@ -874,6 +891,7 @@ Residual risk: neither suite has executed yet (compile blocked verify-1)
 and own-path clippy remains unobserved until a verify run gets past the
 id-grants baseline; oracles were aligned by reading production, not by
 local execution.
+
 ## Round 37 fix-forward lane B — set fix12b37-id-sync-2 (PR #36079)
 
 Verify-1 run 53064973777: all four stems `TEST_RC=101` (compile, no test
@@ -906,6 +924,7 @@ std `assert_eq!` borrows, so the discovery constructor test's reuse of
 
 Oracle alignment (production citations; paths under
 `pkgs/id/crates/id-sync/src/`):
+
 - b27: kind tags are 1/2, so tags ≥3 decode as `UnknownKind`
   (`federation/slices/b27_claim_log.rs:60-61,186-192`) and trailing bytes as
   `Malformed` (b27_claim_log.rs:227-237). `append` rejects empty
@@ -964,6 +983,7 @@ Residual risk: none of the four suites has executed yet (compile blocked
 verify-1) and own-path clippy remains unobserved until a verify run gets
 past the id-grants baseline; compile/runtime/clippy proof is the parent's
 verify dispatch.
+
 ## Round 37 fix-forward lane B — set fix12b37-id-worlds-1 (PR #36083)
 
 Verify-1 run 53065168678: `TEST_RC_id-worlds_world_replication_edge_proptest=101`
@@ -1072,6 +1092,7 @@ files now carry the sibling audit-proptest crate-level
 admission suites have never executed (compile-blocked in verify-1) and
 own-path clippy remains unobserved until a verify run gets past the
 id-grants baseline; proof is the parent's verify dispatch.
+
 ## Round 38 fix-forward lane B — set fix12b38-id-store-1 (PR #36128)
 
 Verify-1 run 53076363535: all three stems `TEST_RC=101`,
@@ -1094,18 +1115,18 @@ local cargo (rustfmt on the three edited files: clean).
   (`default_home_store.rs:563-570`).
 - **login_wire** (`audit_005026_login_wire_pass5_proptest.rs`):
   2× E0599 invented `ChallengePurpose::UpdateBinding`/`RebindAccount`
-  + E0369 `LoginRequest: PartialEq` missing. The real variants are
-  `LoginAcceptance`, `DeviceEnrolment { device_key, scope }`,
-  `PasswordReplacement`
-  (`pkgs/id/crates/id-core/src/login_binding.rs:807-821`); the strategy
-  now generates all three, with a valid Ed25519 device key and
-  non-empty scope so `DeviceEnrolment` survives `from_wire`'s
-  `check()` (`login_binding.rs:839-862,1082-1128`). `LoginRequest`
-  derives only `Debug, Clone`
-  (`pkgs/id/crates/id-store/src/login_authorizer.rs:183-184`), so the
-  round-trip oracle is re-encode equality — canonical bytes equal
-  means requests equal — exactly production's own oracle at
-  `pkgs/id/crates/id-store/src/login_wire.rs:700-702`.
+  - E0369 `LoginRequest: PartialEq` missing. The real variants are
+    `LoginAcceptance`, `DeviceEnrolment { device_key, scope }`,
+    `PasswordReplacement`
+    (`pkgs/id/crates/id-core/src/login_binding.rs:807-821`); the strategy
+    now generates all three, with a valid Ed25519 device key and
+    non-empty scope so `DeviceEnrolment` survives `from_wire`'s
+    `check()` (`login_binding.rs:839-862,1082-1128`). `LoginRequest`
+    derives only `Debug, Clone`
+    (`pkgs/id/crates/id-store/src/login_authorizer.rs:183-184`), so the
+    round-trip oracle is re-encode equality — canonical bytes equal
+    means requests equal — exactly production's own oracle at
+    `pkgs/id/crates/id-store/src/login_wire.rs:700-702`.
 - **tag_index** (`audit_005026_tag_index_pass5_proptest.rs`):
   1× E0507 move of `bare_res[0].value` (`Option<String>`,
   `pkgs/id/crates/id-store/src/tag_index.rs:28-41`) out of an indexed
@@ -1120,6 +1141,7 @@ audit-proptest crate-level
 (cf. `tests/audit_004808_chain_proptest.rs:5`) to all three files.
 Residual risk: suites have never executed (compile blocked verify-1);
 compile/runtime/clippy proof is the parent's verify dispatch.
+
 ## Round 38 fix-forward lane B — set fix12b38-id-sync-3 (PR #36127)
 
 Verify-1 run 53076364083: all three stems `TEST_RC=101` (compile, no test
@@ -1137,7 +1159,7 @@ public API change, no assertion weakened or dropped, no local cargo run.
   (`gemini_r222_b04_signature_suites_proptest.rs`): 4× E0382 use of moved
   value (`retired` :160, `wrong_key` :167, `res_unknown` :196,
   `res_bad_len` :217). `SuiteError` derives only `Debug, Clone, PartialEq,
-  Eq` — not `Copy`
+Eq` — not `Copy`
   (`pkgs/id/crates/id-sync/src/federation/slices/b04_signature_suites.rs:239-240`)
   — so the moving `prop_assert_eq!(res, Err(...))` invalidated the following
   `if let Err(err) = res` label/policy assertions (`label(&self)` :266,
@@ -1194,6 +1216,7 @@ past the id-grants baseline; the hand audit covered the known patterns
 clones feed later assertions — constant assertions, line length; no
 `unwrap`/`expect`/`panic`). Compile/runtime/clippy proof is the parent's
 verify dispatch.
+
 ## Round 38 fix-forward lane B — set fix12b38-id-worlds-1 (PR #36129)
 
 Verify-1 run 53076363316: both applied stems `TEST_RC=101` (compile errors,
@@ -1210,6 +1233,7 @@ no local cargo run. The third candidate
 git-am during build and is not on the branch; not added.
 
 ### instance_pool_edge_proptest
+
 (`pkgs/id/crates/id-worlds/tests/instance_pool_edge_proptest.rs`)
 
 Error class: 3 compile errors. (1) `unknown character escape: '.'` at
@@ -1253,6 +1277,7 @@ at-threshold / before-threshold / clock-skew oracles for the generated
 ranges (no overflow: activity < 10^6, idle window < 10^5).
 
 ### creator_announcements_audit_193025_proptest
+
 (`pkgs/id/crates/id-worlds/tests/creator_announcements_audit_193025_proptest.rs`)
 
 Error class: 3 compile errors. (1) `invalid format string: expected '}',
@@ -1402,3 +1427,71 @@ Residual risk: none of the three suites has executed yet (compile blocked
 verify-1) and own-path clippy remains unobserved until a verify run gets
 past the id-grants baseline (#35382, untouched per lane scope);
 compile/runtime/clippy proof is the parent's verify dispatch.
+## Round 39 fix-forward lane B — set fix12b39-id-sync-2 (PR #36437)
+
+Verify-1 run 53114712181: all four stems `TEST_RC=101`;
+`CLIPPY_RC_id-sync=101` on the id-grants baseline (#35382, 6 errors)
+before clippy reached any id-sync test target — own-path clippy was
+not observed in the log, so the three compile-failing suites plus
+snapshot were hardened test-side (sibling
+`#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]`
+on all four; namespace_front had no allow line at all; pedantic
+`as`-casts replaced with `try_from` in relay_gate/snapshot_serving).
+No production code touched, no assertions weakened. No local cargo
+per lane rules (rustfmt not on PATH either); proof is the parent's
+verify dispatch.
+
+- **thin_codec** (`audit_20270101_0224_thin_codec_proptest.rs`):
+  compile error E0382 at :172 — `prop_assert_eq!(decoded, msg)` moved
+  the non-`Copy` `ThinMessage` later borrowed for re-encoding.
+  Production: `decode_thin_frame` returns the owned message
+  (`pkgs/id/crates/id-sync/src/thin_codec.rs:90-92`) and
+  `encode_thin_frame` takes `&ThinMessage` (:62-70), so the canonical
+  re-encode oracle needs the value alive. Fix: compare
+  `decoded.clone()`; also dropped the unused `msg_seed` strategy.
+- **relay_gate** (`audit_20270101_0517_relay_gate_proptest.rs`):
+  5 compile errors. (1) Invalid format string at :151 —
+  `prop_assert!(matches!(unauth, GateDecision::Refuse(GateRefusal::NotAuthorized { .. })))`
+  stringifies the struct-pattern braces; bound the `matches!` to a
+  named bool first (variant shape `src/relay_gate.rs:153-158`).
+  (2) E0382 partial moves at :128/:134 — `out.envelope` /
+  `inbound.envelope` moved out of `RelayedMessage`
+  (`src/chained_message.rs:385-391`) before `message_id()`/replay;
+  compare by reference. (3) E0716 at :130 — `gate.relay_id()` returns
+  an owned `String` (`src/relay_gate.rs:302-304`); bound it to a
+  `let` before borrowing `as_str()`. (4) E0507 at :131 — cannot move
+  `Option<String>` `previous_hop` (`src/chained_message.rs:270-276`)
+  out of `Vec<HopRecord>` index; compare `&out.hops[0].previous_hop`
+  against `&None`. Oracles re-checked against production: `forwarded()`
+  is the retained dedupe length (`src/relay_gate.rs:306-310`), dedupe
+  runs last so refusals never consume it (:388-401), and at-cap chains
+  pass `check_hop_chain` (`src/chained_message.rs:517-519`, `>` only)
+  then refuse `CapReached` via `relay_refusal` (:489-497,
+  AlreadyInChain first).
+- **snapshot_serving** (`audit_20270101_0517_snapshot_serving_proptest.rs`):
+  ran, 4 passed / 1 failed — `effective_limits_clamps_owner_tuning_to_platform_ceilings`
+  at :48, minimal `p_rpm=61, o_rpm=1`, left rpm 60 vs right 61.
+  Oracle error, not production: untuned (`None`) limits do not equal
+  the ceilings; `ShareServingLimits::effective`
+  (`pkgs/id/crates/id-sync/src/serving_limits.rs:118-131`) falls back
+  to `v1_defaults()` (:103-110; rpm default 60 at :78) and clamps
+  field-by-field to the ceilings, reached via
+  `SnapshotServing::effective_limits` (`src/snapshot_serving.rs:234-235`).
+  Fix: assert the exact `min(defaults, ceilings)` struct for the
+  untuned context; tuned-context `min(tuned, ceilings)` assertions
+  unchanged.
+- **namespace_front** (`audit_20270101_0623_namespace_front_proptest.rs`):
+  5× E0382 — `prop_assert_eq!(done.answer, ...)` moved the non-`Copy`
+  `Answer` before `is_current(&done.answer)`. Production:
+  `complete` returns `Completion { answer, waiters }`
+  (`pkgs/id/crates/id-sync/src/namespace_front.rs:183-202`) and
+  `is_current` borrows `&Answer` (:232-238: Found/NotFound current,
+  Offline current iff WithinLease, Unknown not). Fix: compare
+  `&done.answer`/`&unknown.answer`/`&missed.answer` (and `found.answer`
+  for consistency) against referenced expected answers; added the
+  missing crate-level allow line.
+
+Residual risk: thin_codec/relay_gate/namespace_front have not executed
+yet (compile blocked verify-1) and own-path clippy remains unobserved
+until a verify run gets past the id-grants baseline; compile/runtime/
+clippy proof is the parent's verify dispatch.

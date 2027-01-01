@@ -33,6 +33,10 @@ proptest! {
     ) {
         for &cap in &caps {
             let parsed = CapName::parse(cap);
+            if cap == "RegistryProbe" {
+                prop_assert_eq!(parsed, Err(CapProfileError::TestOnlyCapability));
+                continue;
+            }
             prop_assert!(parsed.is_ok());
             if let Ok(cn) = parsed {
                 prop_assert_eq!(cn.as_str(), cap);
@@ -49,6 +53,10 @@ proptest! {
             items.join(", ")
         );
         let profile_res = TypedCapProfile::parse_toml(&toml_text);
+        if caps.contains("RegistryProbe") {
+            prop_assert_eq!(profile_res, Err(CapProfileError::TestOnlyCapability));
+            return Ok(());
+        }
         prop_assert!(profile_res.is_ok());
         if let Ok(profile) = profile_res {
             prop_assert_eq!(profile.required_names().len(), caps.len());

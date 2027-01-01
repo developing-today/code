@@ -32,15 +32,15 @@ RedStuff adapts the **Twin-Code** framework to the asynchronous Byzantine fault-
 ### RedStuff Concrete Source Symbol Parameters
 
 | $N$ Shards | Max Byzantine $f$ | Primary Source Symbols ($N - 2f$) | Secondary Source Symbols ($N - f$) |
-| :--- | :--- | :--- | :--- |
-| 7 | 2 | 3 | 5 |
-| 10 | 3 | 4 | 7 |
-| 31 | 10 | 11 | 21 |
-| 100 | 33 | 34 | 67 |
-| 300 | 99 | 102 | 201 |
-| 1,000 | 333 | 334 | 667 |
+| :--------- | :---------------- | :-------------------------------- | :--------------------------------- |
+| 7          | 2                 | 3                                 | 5                                  |
+| 10         | 3                 | 4                                 | 7                                  |
+| 31         | 10                | 11                                | 21                                 |
+| 100        | 33                | 34                                | 67                                 |
+| 300        | 99                | 102                               | 201                                |
+| 1,000      | 333               | 334                               | 667                                |
 
-*Source: [Walrus Docs — RedStuff Properties and Parameters](https://docs.wal.app/docs/system-overview/red-stuff-parameters).*
+_Source: [Walrus Docs — RedStuff Properties and Parameters](https://docs.wal.app/docs/system-overview/red-stuff-parameters)._
 
 ### Metadata & Small-Blob Overhead Trade-Off
 
@@ -73,15 +73,15 @@ Unlike crash-fault Twin-Code systems that assume a trusted writer, Walrus defend
 
 ## 5. Comparison: Walrus vs. `iroh-blobs`, Nostr Blossom & Cloudflare R2
 
-| Dimension | Mysten Walrus (RedStuff) | `iroh-blobs` + `bao-tree` | Nostr Blossom (BUD-01–13) | Cloudflare R2 (+ STAR/CAR) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Core Mechanism** | 2D RS erasure coding (ACDS) across dPoS shards | Content-addressed P2P QUIC + BLAKE3 Merkle streaming | Simple HTTP `PUT`/`GET` by SHA-256 + Nostr kind 24242 auth | Centralized S3-compatible object store, zero egress |
-| **Replication / Storage Overhead** | ~4.5x slivers + per-shard Merkle metadata | 1x per pinning peer (manual or fleet replication) | 1x per chosen mirror server (user-managed redundancy) | Managed internally by Cloudflare (1x billed) |
-| **Control Plane / Dependencies** | Sui blockchain + WAL token + 2-week storage epochs | Zero blockchain; `iroh` NodeId + optional relays | Zero blockchain; secp256k1 Nostr keys + HTTP servers | Cloudflare account + S3/Workers API |
-| **Verification & Streaming** | Full-blob RedStuff decode + primary sliver re-hash | Verified streaming at 16 KiB `bao-tree` chunk granularity | Whole-file SHA-256 check on download | TLS + ETag / client-side BLAKE3 or STAR verification |
-| **Small-Blob Efficiency** | Poor (62.5 KiB metadata/node at $N=1{,}000$) | High (compact BLAKE3 hashes, inline small blobs) | High (standard HTTP objects) | Medium (pack small objects into STAR/CAR bundles) |
-| **Self-Healing / Churn Resilience** | Automatic $O(|\text{blob}|/N)$ sliver repair across epochs | Application-managed peer re-pinning | Client-side mirror syncing (`BUD-04`) | Provider-managed internal durability |
-| **Privacy Model** | Public by default; **Seal** for Move-gated encryption | Peer-to-peer / capability-scoped (`iroh` tickets) | Public or auth-gated HTTP; client-side encryption | Private buckets / Workers AuthZ / client-side E2EE |
+| Dimension                           | Mysten Walrus (RedStuff)                              | `iroh-blobs` + `bao-tree`                                 | Nostr Blossom (BUD-01–13)                                  | Cloudflare R2 (+ STAR/CAR)                           |
+| :---------------------------------- | :---------------------------------------------------- | :-------------------------------------------------------- | :--------------------------------------------------------- | :--------------------------------------------------- |
+| **Core Mechanism**                  | 2D RS erasure coding (ACDS) across dPoS shards        | Content-addressed P2P QUIC + BLAKE3 Merkle streaming      | Simple HTTP `PUT`/`GET` by SHA-256 + Nostr kind 24242 auth | Centralized S3-compatible object store, zero egress  |
+| **Replication / Storage Overhead**  | ~4.5x slivers + per-shard Merkle metadata             | 1x per pinning peer (manual or fleet replication)         | 1x per chosen mirror server (user-managed redundancy)      | Managed internally by Cloudflare (1x billed)         |
+| **Control Plane / Dependencies**    | Sui blockchain + WAL token + 2-week storage epochs    | Zero blockchain; `iroh` NodeId + optional relays          | Zero blockchain; secp256k1 Nostr keys + HTTP servers       | Cloudflare account + S3/Workers API                  |
+| **Verification & Streaming**        | Full-blob RedStuff decode + primary sliver re-hash    | Verified streaming at 16 KiB `bao-tree` chunk granularity | Whole-file SHA-256 check on download                       | TLS + ETag / client-side BLAKE3 or STAR verification |
+| **Small-Blob Efficiency**           | Poor (62.5 KiB metadata/node at $N=1{,}000$)          | High (compact BLAKE3 hashes, inline small blobs)          | High (standard HTTP objects)                               | Medium (pack small objects into STAR/CAR bundles)    |
+| **Self-Healing / Churn Resilience** | Automatic $O(                                         | \text{blob}                                               | /N)$ sliver repair across epochs                           | Application-managed peer re-pinning                  | Client-side mirror syncing (`BUD-04`) | Provider-managed internal durability |
+| **Privacy Model**                   | Public by default; **Seal** for Move-gated encryption | Peer-to-peer / capability-scoped (`iroh` tickets)         | Public or auth-gated HTTP; client-side encryption          | Private buckets / Workers AuthZ / client-side E2EE   |
 
 ## 6. Architectural Implications for `developing-today/code` (`id`, `fleet`, `launchpad`)
 
