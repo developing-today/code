@@ -157,7 +157,7 @@ export const ORACLE_REGISTRY = Object.freeze({
   "ORA-CHIP8-31013":
     "CHIP-8 debugger UX (#31013): 4x4 COSMAC hex keypad, toolbar, validateChip8RomHex, formatChip8StateSummary",
   "ORA-CHIP8-31678":
-    "CHIP-8 archive curation (#31678): 104-entry inventory (40/17/19/12/0/16), 40 CC0 ROMs, import_chip8_archive.py --verify",
+    "CHIP-8 archive curation (#31678): 104-entry inventory (40/17/19/12/0/16), 76 CC0 ROMs, import_chip8_archive.py --verify",
   "ORA-CHIP8-31684":
     "CHIP-8 cartridge console (#31684): catalog browse/search/deep-link, profile selection, save isolation",
   "ORA-CHIP8-31680":
