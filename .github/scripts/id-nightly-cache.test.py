@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import textwrap
 import unittest
 
@@ -96,6 +97,41 @@ class NightlyCacheTest(unittest.TestCase):
                     self.assertNotIn("#checks.", proc.stdout)
                 else:
                     self.assertNotIn("build", proc.stdout)
+
+    def test_watchdog_reports_both_build_and_log_failures(self):
+        step = MATRIX.split("- name: Run heavy check ", 1)[1]
+        script = textwrap.dedent(step.split("run: |\n", 1)[1].split("\n      - ", 1)[0])
+        self.assertIn("steps.heavy.outcome != 'skipped'", step)
+        self.assertIn("if-no-files-found: error", step)
+        for build, log, expected in ((0, 0, 0), (20, 0, 20), (0, 21, 21)):
+            with (
+                self.subTest(build=build, log=log),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                summary = Path(tmp) / "summary"
+                proc = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        'nix() { sleep 0.1; echo evidence; return "$BUILD"; }\n'
+                        'tee() { cat; return "$LOG"; }\n' + script,
+                    ],
+                    env={
+                        "PATH": os.environ["PATH"],
+                        "BUILD": str(build),
+                        "LOG": str(log),
+                        "CHECK_NAME": "fixture",
+                        "RUNNER_TEMP": tmp,
+                        "GITHUB_STEP_SUMMARY": str(summary),
+                    },
+                    cwd=tmp,
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                self.assertEqual(proc.returncode, expected, proc.stderr + proc.stdout)
+                self.assertIn("evidence", proc.stdout)
+                self.assertIn("Check fixture elapsed seconds:", summary.read_text())
 
     def test_publication_receipt(self):
         # Execute the actual workflow check against a local stand-in for gh.
