@@ -58,6 +58,23 @@ fn qos_for_profile_strategy(profile: WireProfile) -> impl Strategy<Value = QosTi
     }
 }
 
+#[test]
+fn profile_wire_tags_preserve_the_zero_based_contract() {
+    let expected = [
+        WireProfile::Thin,
+        WireProfile::Standard,
+        WireProfile::Rich,
+        WireProfile::Server,
+    ];
+    for byte in 0..=u8::MAX {
+        let profile = expected.get(usize::from(byte)).copied();
+        assert_eq!(WireProfile::from_wire(byte), profile);
+        if let Some(profile) = profile {
+            assert_eq!(profile.wire(), byte);
+        }
+    }
+}
+
 proptest! {
     /// Wire-code round-trips for `WireProfile`, `QosTier`, and `SyncState` are
     /// bijective on defined tags and reject unknown bytes cleanly.
@@ -72,7 +89,7 @@ proptest! {
         prop_assert_eq!(QosTier::from_wire(qos.wire()), Some(qos));
         prop_assert_eq!(SyncState::from_wire(ss.wire()), Some(ss));
 
-        if raw_byte == 0 || raw_byte > 4 {
+        if raw_byte > 3 {
             prop_assert_eq!(WireProfile::from_wire(raw_byte), None);
         }
         if raw_byte > 3 {
