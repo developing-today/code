@@ -1756,7 +1756,8 @@
         "pkgs/id/crates/id-hw-shell/tests/thin_profile_0440z.rs",
         "pkgs/id/crates/id-hw-shell/tests/thin_profile_1622z.rs",
         "pkgs/id/crates/id-hw-shell/tests/thin_profile_20261231_1623z.rs",
-        "pkgs/id/crates/id-hw-shell/tests/thin_profile_parity_1835z.rs"
+        "pkgs/id/crates/id-hw-shell/tests/thin_profile_parity_1835z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/thin_profile_parity_20270101_0308z.rs"
       ],
       "invocation": "nix build ./pkgs/id#checks.x86_64-linux.test-hw-shell --no-link -L",
       "venue": {
@@ -1951,6 +1952,20 @@
       "status": "uncovered-in-fact",
       "phase3_issue": 6187,
       "reason": "The mcpx workflow's non-gating flake-detection venue is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main run concluded failure (2026-11-30T13:57:41Z), so no green run evidences this suite (#1973). The earlier disabled claim was stale (#17898)."
+    },
+    {
+      "id": "mcpx.scripts.ci-operator-args",
+      "paths": ["pkgs/mcpx/scripts/test_ci_operator_args.py"],
+      "invocation": "cd pkgs/mcpx && python3 scripts/test_ci_operator_args.py",
+      "venue": {
+        "workflow": ".github/workflows/mcpx.yml",
+        "job_step": "test / Unit and end-to-end tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [36101],
+      "notes": "The unit matrix leg runs this script before the Go package tests and propagates its exit status."
     },
     {
       "id": "mcpx.scripts.gotest-report",
@@ -4919,7 +4934,9 @@
         "pkgs/mcpx/worker/test/authz-adapter.test.ts",
         "pkgs/mcpx/worker/test/bootstrap-rpc.test.ts",
         "pkgs/mcpx/worker/test/cf-mcp.test.ts",
+        "pkgs/mcpx/worker/test/chatgpt-consent.test.ts",
         "pkgs/mcpx/worker/test/command-log.test.ts",
+        "pkgs/mcpx/worker/test/consent.test.ts",
         "pkgs/mcpx/worker/test/device-auth.test.ts",
         "pkgs/mcpx/worker/test/filter.test.ts",
         "pkgs/mcpx/worker/test/fleet-mcp.test.ts",
