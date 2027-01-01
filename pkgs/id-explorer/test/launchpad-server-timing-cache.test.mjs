@@ -165,6 +165,33 @@ test("oracle: repeated unpersonalized GET on /version, favicons, and /try/r2/man
   });
 });
 
+test("oracle: public cabinet code and shared registries revalidate together on GET and HEAD", async () => {
+  const { default: worker } = await loadPublicWorker();
+  const env = makeFakeEnv({
+    STARTER: {
+      async fetch(request) {
+        const path = new URL(request.url).pathname;
+        const type = path.endsWith(".json") ? "application/json" : "text/javascript";
+        return new Response(request.method === "HEAD" ? null : path, { headers: { "content-type": type } });
+      },
+    },
+  });
+  for (const method of ["GET", "HEAD"]) {
+    for (const [path, policy] of [
+      ["/try/system/system.mjs", "no-cache"],
+      ["/try/platforms/system-registry.mjs", "no-cache"],
+      ["/try/src/board-specs.mjs", "no-cache"],
+      ["/try/src/vendored-cartridges.json", "no-cache"],
+      ["/try/src/other.json", "public, max-age=300, stale-while-revalidate=86400"],
+    ]) {
+      const response = await worker.fetch(new Request("https://launchpad.test" + path, { method }), env);
+      assert.equal(response.status, 200, path);
+      assert.equal(response.headers.get("cache-control"), policy, method + " " + path);
+      assert.equal(await response.text(), method === "HEAD" ? "" : path);
+    }
+  }
+});
+
 test("oracle: /version cache key is version-scoped so a new deploy never serves stale version", async () => {
   const mod = await loadPublicWorker();
   const worker = mod.default;
