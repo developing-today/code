@@ -93,3 +93,5 @@ currently executing pinned IANA rule subset (`pinned-current-rule-subset`).
 This does not certify complete historical IANA data or identify the rule
 version used to create a previously saved event. Save/ICS/op-log formats are
 unchanged.
+
+Detached `RECURRENCE-ID` import supports a bounded initial profile: minute-exact UTC timed recurring masters and their single-instance moves/cancellations in the same import. Exceptions are exported separately and stored via CAL4; older CAL1/2/3 imports remain accepted. Duplicate, orphan, named/all-day, RANGE and alarm-bearing detached instances are refused. Rule, skip, zone and alarm edits on a master with exceptions are refused until those edits can preserve exception semantics; remove or replace a complete series explicitly.

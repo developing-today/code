@@ -1,3 +1,103 @@
+## Drive fix-forward child fix lane — set fix12b43-id-sync-2 (PR #36793)
+
+Verify-1 run 53207606728: both stems `TEST_RC=101` (compile errors, tests never
+ran); `CLIPPY_RC_id-sync=101` on the id-grants baseline (#35382, 6 errors in
+`crates/id-grants/src/{lib,persist}.rs`) — clippy died there and never reached
+either own test file, so own-path clippy cleanliness is by audit against the
+crate lint set (pedantic/nursery warn, `-D warnings`), not a green clippy run.
+Test-side fixes only; no production code, no API change, no assertion weakened.
+
+- **exchange_net** (`audit_20270101_2034_exchange_net_proptest.rs`): 2x E0308
+  at the `WireOutcome::Conflict(id)` / `Resolved(id)` constructions — the test
+  generated `id: u64`, but production declares `Conflict(ReportId)` /
+  `Resolved(ReportId)` (`pkgs/id/crates/id-sync/src/federation/exchange_net.rs:152-160`)
+  and `ReportId = [u8; 32]`
+  (`pkgs/id/crates/id-sync/src/federation/slices/b07_conflict_report.rs:82`).
+  Fix: generate `id in any::<[u8; 32]>()`. Oracles re-checked against
+  production and unchanged: `EXCHANGE_ALPN = b"/id-fed-exchange/1"`
+  (exchange_net.rs:64); `WireEnvelope` is `deny_unknown_fields` with the eight
+  fields the strategy/filter enumerate (exchange_net.rs:70-90); `signature:
+  Option<[u8; 64]>` crosses as a byte list and `de_signature` rejects any
+  length but 64 (exchange_net.rs:78-79,105-118), matching the bad-length
+  rejection property. Clippy hardening: added the sibling audit-proptest
+  crate-level `#![allow(clippy::unwrap_used, clippy::expect_used,
+  clippy::panic)]`, replaced the `(0..bad_len).map(..).collect()` repeat with
+  `vec![Value::from(1_u64); bad_len]`, and wrapped >100-col lines.
+- **b02_key_revocation** (`audit_213108_b02_key_revocation_proptest.rs`): 3x
+  "invalid format string: expected `}`, found `.`" — `prop_assert!` stringifies
+  its condition into a format string, so the struct-pattern braces in
+  `prop_assert!(matches!(rec.status, RecordStatus::Quarantined { .. }))` (and
+  the `Flagged` / negated `Revalidated` twins) do not compile. Fix: bind each
+  `matches!` to a named bool first, then `prop_assert!(bool)` — same exact
+  variant assertions. Oracles re-checked against
+  `pkgs/id/crates/id-sync/src/federation/slices/b02_key_revocation.rs` and
+  unchanged: half-open coverage and interval validity (`covers` :107-116,
+  `interval_valid` :120-125); key-over-peer decision precedence with relay
+  delegating to admission (:406-442); inverted-interval and duplicate-id
+  rejection before any mutation (:494-507); sweep leaves records admitted at
+  or after the exclusive bounded `until` alone, escalates `Flagged` records
+  admitted at or after `from`, and quarantines/flags by `admitted_at >= from`
+  (:518-542) — the second-sweep oracle is exact for the generated ranges
+  (`rev2_from < 150 <= rev1_from`, so no already-quarantined record can fall
+  below `rev2_from`); status releasability/historical validity (:207-223);
+  revalidation unknown-record, eligibility, and `through < admitted_at`
+  witness boundary (:556-584, status set :600-607); summary partition
+  (:610-652). Also wrapped >100-col lines; no other changes.
+## Drive fix-forward child fix lane — set fix12b43-id-sync-3 (PR #36794)
+
+Verify-1 run 53207655461: all three stems `TEST_RC=101`;
+`CLIPPY_RC_id-sync=101` stopped in the id-grants baseline (#35382, 6 errors,
+ignored per lane brief) before clippy reached the id-sync test targets, so
+own-path clippy cleanliness is by audit plus the sibling-suite
+`missing_docs` allow added to each file. Test-side fixes only; no production
+code, no API change, no assertion weakened. No local cargo run (CI-first);
+rustfmt `--check` (edition 2024) on the three files: clean.
+
+- **gemini_r242_meta_client_invariants_proptest** (4 compile errors):
+  `prop_assert!` stringifies its condition into a format string, so the
+  struct-pattern braces in `matches!(decoded, MetaResponse::Get { hash: out }
+  ..)` (:36) and the `MigrateTags { migrated: m }` twin (:76) fail with
+  "invalid format string"; bound each `matches!` to a named `matched` bool
+  first, then `prop_assert!(matched)` — same exact variant/value assertions.
+  `decode_meta_exact(&[])` (:20) and the trailing-byte
+  `decode_meta_exact(&encoded)` (:63) left the generic `T` uninferred
+  (E0283); spelled `decode_meta_exact::<MetaResponse>(..)` and annotated the
+  three successful decodes `let decoded: MetaResponse`. Production citations:
+  `decode_meta_exact<T: DeserializeOwned>` at
+  `pkgs/id/crates/id-sync/src/protocol.rs:519-527` (postcard
+  `take_from_bytes` + trailing-bytes refusal, so empty and padded buffers are
+  `Err`); variant shapes `MetaResponse::Get { hash: Option<Hash> }` at
+  `protocol.rs:1138-1141` and `MigrateTags { migrated: usize }` at
+  `protocol.rs:1190-1193`; `expect_ok` passes non-`Error` responses through
+  at `pkgs/id/crates/id-sync/src/meta_client.rs:46-51`, cap/timeout constants
+  at `meta_client.rs:31` / `:34`, capped-error limit naming at
+  `meta_client.rs:58-65`.
+- **gemini_r243_checked_json_edges_proptest** (3 compile errors, E0308):
+  the test passed byte strings/`as_bytes()` to
+  `parse_json_without_duplicate_keys`, whose production signature takes
+  `text: &str` (`pkgs/id/crates/id-core/src/json_unique.rs:62-64`). Changed
+  the raw literal `br#".."#` to `r#".."#` and the two `valid`/`invalid`
+  calls to pass `&valid` / `&invalid`; the byte-slice entry point
+  `from_slice_without_duplicate_keys` (`json_unique.rs:197-205`, which
+  UTF-8-decodes then delegates to the `&str` parser) keeps its byte
+  arguments unchanged. Duplicate-key errors name the repeated key
+  (`json_unique.rs:163-166`, `duplicate JSON object key {key:?}`), matching
+  the `contains('a')` / `contains('v')` oracles.
+- **gemini_r243_discovery_client_invariants_proptest** (1 runtime failure,
+  `subscription_insertion_order_independent`, minimal keys `[0;32]` /
+  `[0..0,1]`): oracle error, not production. `ClientDiscoveryConfig` derives
+  `PartialEq` (`pkgs/id/crates/id-sync/src/discovery_client.rs:36`) over
+  `subscribed_registries: Vec<[u8; 32]>`, documented as "in the order the
+  operator added them" (`discovery_client.rs:38-40`), and `subscribe` pushes
+  unseen keys (`discovery_client.rs:70-74`) — so reversed insertion yields a
+  reversed list and the configs are correctly unequal. Renamed the test to
+  `subscription_membership_order_independent` and now compares the sorted
+  subscribed-key lists for exact set equality, plus `relay_required` /
+  `facts_required` equality, retaining the count
+  (`discovery_client.rs:97-99`), invite-only (`:91-93`), and per-key
+  membership (`:83-87`) assertions. The other three tests in the stem passed
+  in verify-1 and are unchanged.
+
 ## Round 31 fix round 2 — set fix12b31-id-sync-2 (PR #35968)
 
 Verify-2 run 53003995728: b19 green; b21 `result_set_deduplicates_merges_provenance_and_rejects_body_conflicts` red at line 44, left `New` right `Merged` (minimal r1 all-zero prefix).
@@ -3486,6 +3586,56 @@ oracles were re-checked by reading production as cited above but not
 executed locally per lane rules. Compile/runtime/clippy proof is the
 parent's verify dispatch.
 
+## Round 42 fix-forward — set fix12b42-id-worlds-1 (PR #36747)
+
+Verify-1: `TEST_RC_id-worlds_world_memo_shared_invariants_proptest=101`
+(3 compile errors, tests never ran), `CLIPPY_RC_id-worlds=101` on
+dependency baselines (`id-grants` 6 errors, `id-core` 42 errors; clippy
+never reached the id-worlds test target, so no own-path clippy
+diagnostics). Test-side fixes only; no production code, no public API
+change, no assertion weakened or dropped, no local cargo run (CI-first).
+
+Root cause, all in
+`pkgs/id/crates/id-worlds/tests/world_memo_shared_invariants_proptest.rs`:
+
+- 2× E0599 `VerificationPosture::default()` (test :89, :112): the enum
+  has no `Default` impl — its variants are `AlwaysReconstruct`,
+  `TrustedBuilder { .. }`, and `Quorum { .. }`
+  (`pkgs/id/crates/id-core/src/memo_trust.rs:155-175`). Replaced with
+  `VerificationPosture::AlwaysReconstruct` (trust no receipt,
+  memo_trust.rs:156-157; `validate()` returns `Ok` for it,
+  memo_trust.rs:187). Semantics preserved: both call sites assert
+  refusal precedence that runs before posture is consulted —
+  `admit_offer` returns `Refuse(Ineligible)` first and
+  `Refuse(BadKey)` on an unparseable key second, only then calling
+  `decide(posture, ..)`
+  (`pkgs/id/crates/id-worlds/src/world_memo_shared.rs:135-147`).
+- 1× invalid format argument (test :51): `prop_assert!` stringifies its
+  condition into the failure format string, so the captured
+  `format!("{valid}0")` inside the condition could not capture `valid`.
+  Bound `let too_long = format!("{valid}0");` first, then asserted on
+  `&too_long`; same 65-char-key rejection oracle (`parse_key` requires
+  exactly 64 lowercase hex chars, world_memo_shared.rs:68-82).
+
+Clippy hardening (own path unobserved, see above): replaced the four
+`.expect(..)` extractions with the sibling-suite
+`let Some(..) = .. else { return Err(TestCaseError::fail(..)) }`
+pattern (cf. `world_memo_shared_key_bounds_proptest.rs`), since the
+crate denies `expect_used`
+(`pkgs/id/crates/id-worlds/Cargo.toml:184`, `[lints.clippy]`) and
+verify clippy runs `-D warnings`. Oracle alignment re-checked:
+`value_result` hashes output/next_snapshot with BLAKE3 and parses the
+key via `parse_key` (world_memo_shared.rs:97-103); `shared_key`
+partitions via `partition_key` and hex-encodes 32 bytes to 64
+lowercase chars (world_memo_shared.rs:108-114); `sign_value` signs
+`value_result` (world_memo_shared.rs:118-120); `audit_offer` returns
+`None` only on a bad key (world_memo_shared.rs:162-169) — all as
+asserted, unchanged.
+
+Residual risk: the suite has not executed yet (compile-blocked in
+verify-1) and own-path clippy remains unobserved until a verify run
+gets past the `id-grants`/`id-core` baselines (untouched per lane
+scope). Compile/runtime/clippy proof is the parent's verify dispatch.
 ## Round 42 fix-forward lane — set fix12b42-id-sync-1 (PR #36744)
 
 Verify-1: both stems `TEST_RC=101` (compile errors, tests never ran),
@@ -3718,3 +3868,48 @@ lane (no local cargo, no verify dispatch per lane rules); the oracle
 was re-derived by reading production as cited above. Compile/runtime/
 clippy proof is the parent's verify dispatch, and clippy will remain
 red until the id-grants baseline is fixed in its own lane.
+
+## Round 43 fix-forward child fix lane — set fix12b43-id-worlds-1 (PR #36795)
+
+Verify-1 run 53207702948: stem `world_spill_gate_invariants_proptest`
+`TEST_RC=101` (compile, no test ran); `CLIPPY_RC_id-worlds=101` on the
+id-grants baseline (#35382, ignored per lane scope) before clippy reached
+this test target, so there are no own-path clippy diagnostics in the log.
+Test-side fix only; no production change, no API widening, no assertion
+weakened, no local cargo run (CI-first).
+
+Root cause: single E0382 borrow-of-moved-value at test :60 —
+`prop_assert_eq!(received, payload)` (test :49) moved the `Vec<u8>`
+payload, which the deny-path `dispatch_spill(..., &payload, ...)` then
+borrowed. Fixed by comparing slices, no clone and no allocation:
+`prop_assert_eq!(received.as_slice(), payload.as_slice())` — the same
+exact oracle (bytes received on Allow are exactly the payload), and
+`payload` stays alive for the deny dispatch.
+
+Oracle alignment (production citations,
+`pkgs/id/crates/id-worlds/src/world/spill_gate.rs`):
+
+- `dispatch_spill` (:243-255) takes `journal_copy: &[u8]`; on `Allow` it
+  calls `send(journal_copy)` exactly once and returns `Ok(())`, on
+  `Deny(reasons)` it never calls `send` and returns `Err(reasons.clone())`
+  — exactly the allow-once / deny-never / reasons-preserved assertions.
+- `SpillDeny::replay_lag` (:100-109) is
+  `Some(required_position.saturating_sub(replayed_position))` for
+  `ReplayPending` and `None` for `Residency`/`Lease`; the variant
+  predicates are plain `matches!` (:82-95), so an empty
+  `Residency(Vec::new())` is still residency.
+- `SpillDecision::denial_reasons` (:126-131) is `&[]` on `Allow` and the
+  reasons slice on `Deny`; `has_*_denial`/`has_replay_pending`
+  (:134-152) are `any(...)` over that slice, matching the flag
+  assertions in all three tests.
+
+Clippy hand audit of the whole file (clippy never reached the target):
+no other moved-then-borrowed values (`deny_reasons.clone()` feeds the
+later exact `Err(deny_reasons)` assertion), no casts, no unwrap/expect/
+panic, no constant assertions, no struct-pattern `prop_assert!` format
+hazard; the slice comparison adds no clone for clippy to flag.
+
+Residual risk: the suite has never executed (compile blocked verify-1)
+and own-path clippy remains unobserved until a verify run gets past the
+id-grants baseline; compile/runtime proof is the parent's verify
+dispatch.

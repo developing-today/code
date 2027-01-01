@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { routes } from "../../id/examples/roc-web-wasm/test/playthroughs.mjs";
 import { parseWitnessArgs, runWitness, advanceGuest } from "./public-guest-witness.mjs";
 
 const sha = "a".repeat(40);
@@ -44,7 +45,8 @@ test("explicit player ticks do not invent a host clock", () => {
 
 test("all-reviewed is explicit and cannot mix with selected IDs", () => {
   const all = parseWitnessArgs(["--all-reviewed", "--expected-sha", sha]);
-  assert.equal(all.apps.length, 14);
+  assert.equal(all.apps.length, 95);
+  assert.deepEqual([...all.apps].sort(), routes.map(route => route[0]).sort(), "reviewed coverage matches the existing static route table");
   assert.equal(new Set(all.apps).size, all.apps.length);
   for (const args of [
     ["--expected-sha", sha, "--all-reviewed", "--all-reviewed"],

@@ -43,6 +43,8 @@ import cal.PinnedZone
 ## does not expand is skipped on import and counted with its reason, never
 ## guessed. A file's own `VTIMEZONE` is not read: the pinned rules win.
 
+CalendarException : { original : U64, start : U64, duration : U64, summary : Str, cancelled : Bool }
+
 Event : {
     uid : Str,
     summary : Str,
@@ -57,6 +59,7 @@ Event : {
     bysetpos : List(I64),
     exdates : List(U64),
     rdates : List(U64),
+    exceptions : List(CalendarException),
     has_alarm : Bool,
     lead : U64,
     tzid : Str,
@@ -67,6 +70,7 @@ Event : {
 Alarm : { sid : Str, req : Str, uid : Str, at : U64, start : U64 }
 
 Occurrence : {
+    original : U64,
     start : U64,
     duration : U64,
     all_day : Bool,
@@ -117,6 +121,11 @@ Draft : {
     end_zone : Str,
     ex_raw : List({ minute : U64, zone : Str }),
     r_raw : List(Stamp),
+    has_recurrence_id : Bool,
+    recurrence_id : U64,
+    cancelled : Bool,
+    exact_utc_start : Bool,
+    exact_utc_end : Bool,
 }
 
 Rule : {
@@ -846,6 +855,7 @@ add_event_zoned = |model, start, duration, all_day, title, zone| {
         bysetpos: [],
         exdates: [],
         rdates: [],
+        exceptions: [],
         has_alarm: Bool.False,
         lead: 0,
         tzid: zone,
@@ -864,6 +874,8 @@ handle_repeat = |model, args| {
     freq = upper_str(arg(args, 1))
     if !has_event(model, uid) {
         { ..model, last_msg: "ERROR: unknown_event ${uid}" }
+    } else if List.any(model.events, |e| e.uid == uid and !List.is_empty(e.exceptions)) {
+        { ..model, last_msg: "ERROR: recurrence_exceptions_edit_unsupported" }
     } else if freq != "DAILY" and freq != "WEEKLY" and freq != "MONTHLY" and freq != "YEARLY" {
         { ..model, last_msg: "ERROR: invalid_frequency" }
     } else {
@@ -919,6 +931,8 @@ handle_skip = |model, args| {
     date = parse_dash_date(arg(args, 1))
     if !has_event(model, uid) {
         { ..model, last_msg: "ERROR: unknown_event ${uid}" }
+    } else if List.any(model.events, |e| e.uid == uid and !List.is_empty(e.exceptions)) {
+        { ..model, last_msg: "ERROR: recurrence_exceptions_edit_unsupported" }
     } else if !date.ok {
         { ..model, last_msg: "ERROR: invalid_date" }
     } else {
@@ -1014,6 +1028,8 @@ handle_alarm = |model, args| {
     lead = RocText.digits_u64_or(value, 12, max_lead + 1)
     if !has_event(model, uid) {
         { ..model, last_msg: "ERROR: unknown_event ${uid}" }
+    } else if List.any(model.events, |e| e.uid == uid and !List.is_empty(e.exceptions)) {
+        { ..model, last_msg: "ERROR: recurrence_exceptions_edit_unsupported" }
     } else if lower_str(value) == "off" {
         events = List.map(model.events, |e| if e.uid == uid { { ..e, has_alarm: Bool.False, lead: 0 } } else { e })
         { ..model, events: events, last_msg: "ALARM_OFF ${uid}" }
@@ -1163,7 +1179,9 @@ handle_zone = |model, args| {
     match List.find_first(model.events, |e| e.uid == uid) {
         Err(_) => { ..model, last_msg: "ERROR: unknown_event ${uid}" }
         Ok(e) =>
-            if e.all_day {
+            if !List.is_empty(e.exceptions) {
+                { ..model, last_msg: "ERROR: recurrence_exceptions_edit_unsupported" }
+            } else if e.all_day {
                 { ..model, last_msg: "ERROR: all_day_has_no_zone" }
             } else if zone == "" and !utc_zone(name) {
                 { ..model, last_msg: "ERROR: unknown_zone ${Line.format_line(name)}" }
@@ -1328,7 +1346,14 @@ import_ics : Model, List(U8) -> Model
 import_ics = |model, bytes| {
     lines = unfold(split_lines(bytes, 0, List.len(bytes), [], []), [])
     drafts = collect_drafts(lines, 0, Bool.False, 0, empty_draft, [])
-    tally = List.fold(drafts, { model: model, added: 0, replaced: 0, skipped: 0, reasons: [] }, admit_draft)
+    masters = List.keep_if(drafts, |d| !d.has_recurrence_id)
+    detached = List.keep_if(drafts, |d| d.has_recurrence_id)
+    admitted = List.fold(masters, { tally: { model: model, added: 0, replaced: 0, skipped: 0, reasons: [] }, accepted: [] }, |acc, d| {
+        next = admit_draft(acc.tally, d)
+        accepted = if next.added + next.replaced > acc.tally.added + acc.tally.replaced and d.uid != "" { List.append(acc.accepted, d.uid) } else { acc.accepted }
+        { tally: next, accepted: accepted }
+    })
+    tally = List.fold(detached, admitted.tally, |acc, d| admit_exception(acc, d, masters, detached, admitted.accepted))
     reasons = if List.is_empty(tally.reasons) { "" } else { " reasons=${Str.join_with(tally.reasons, ",")}" }
     {
         ..tally.model,
@@ -1357,6 +1382,11 @@ empty_draft = {
     end_zone: "",
     ex_raw: [],
     r_raw: [],
+    has_recurrence_id: Bool.False,
+    recurrence_id: 0,
+    cancelled: Bool.False,
+    exact_utc_start: Bool.False,
+    exact_utc_end: Bool.False,
 }
 
 ## Split on LF and drop a trailing CR from each physical line.
@@ -1496,7 +1526,7 @@ apply_property = |draft, prop| {
         "DTSTART" => {
             stamp = parse_stamp(prop)
             if stamp.ok {
-                { ..draft, has_start: Bool.True, all_day: stamp.all_day, start: stamp.minute, start_zone: stamp.zone }
+                { ..draft, has_start: Bool.True, all_day: stamp.all_day, start: stamp.minute, start_zone: stamp.zone, exact_utc_start: exact_utc_stamp(prop.value) and !List.any(prop.params, |p| p.key == "TZID") }
             } else {
                 note_problem(draft, stamp.problem)
             }
@@ -1504,7 +1534,7 @@ apply_property = |draft, prop| {
         "DTEND" => {
             stamp = parse_stamp(prop)
             if stamp.ok {
-                { ..draft, has_end: Bool.True, end: stamp.minute, end_zone: stamp.zone }
+                { ..draft, has_end: Bool.True, end: stamp.minute, end_zone: stamp.zone, exact_utc_end: exact_utc_stamp(prop.value) and !List.any(prop.params, |p| p.key == "TZID") }
             } else {
                 note_problem(draft, stamp.problem)
             }
@@ -1537,9 +1567,16 @@ apply_property = |draft, prop| {
                 })
             }
         }
-        # An override instance shares its master's UID, so admitting it
-        # would replace the whole series. It is skipped and counted instead.
-        "RECURRENCE-ID" => note_problem(draft, "recurrence_id")
+        "RECURRENCE-ID" => {
+            marked = { ..draft, has_recurrence_id: Bool.True }
+            stamp = parse_stamp(prop)
+            if draft.has_recurrence_id or List.any(prop.params, |p| p.key == "RANGE" or p.key == "TZID") or !stamp.ok or stamp.all_day or stamp.zone != "" or !exact_utc_stamp(prop.value) {
+                note_problem(marked, "recurrence_id")
+            } else {
+                { ..marked, recurrence_id: stamp.minute }
+            }
+        }
+        "STATUS" => { ..draft, cancelled: upper_str(prop.value) == "CANCELLED" }
         "EXDATE" => {
             values = split_bytes(Str.to_utf8(prop.value), 44)
             List.fold(values, draft, |d, value| {
@@ -1754,6 +1791,7 @@ admit_draft = |tally, draft| {
                 insert_sorted_unique(acc, if x.zone == zone { x.minute } else { to_local(zone, to_utc(x.zone, x.minute)) })
             }),
             rdates: List.fold(draft.r_raw, [], |acc, x| insert_sorted_unique(acc, x.minute)),
+            exceptions: [],
             has_alarm: draft.has_alarm,
             lead: draft.lead,
             tzid: zone,
@@ -1764,6 +1802,53 @@ admit_draft = |tally, draft| {
             { ..tally, model: { ..model, events: events, next_id: next_id }, replaced: tally.replaced + 1 }
         } else {
             { ..tally, model: { ..model, events: List.append(model.events, event), next_id: next_id }, added: tally.added + 1 }
+        }
+    }
+}
+
+# The initial detached-instance profile is minute-exact UTC timed series.
+# Other profiles (named/all-day, ranges, alarms) are refused explicitly.
+exact_utc_stamp : Str -> Bool
+exact_utc_stamp = |value| {
+    bytes = Str.to_utf8(value)
+    List.len(bytes) == 16 and RocText.byte_at(bytes, 13) == 48 and RocText.byte_at(bytes, 14) == 48 and Str.ends_with(value, "Z")
+}
+
+skip_exception : Tally -> Tally
+skip_exception = |tally| {
+    ..tally,
+    skipped: tally.skipped + 1,
+    reasons: if List.any(tally.reasons, |r| r == "recurrence_id") { tally.reasons } else { List.append(tally.reasons, "recurrence_id") },
+}
+
+admit_exception : Tally, Draft, List(Draft), List(Draft), List(Str) -> Tally
+admit_exception = |tally, d, masters, detached, accepted| {
+    duplicate = List.len(List.keep_if(detached, |other| other.uid == d.uid and other.recurrence_id == d.recurrence_id)) != 1
+    same_masters = List.keep_if(masters, |m| m.uid == d.uid)
+    master_count = List.len(same_masters)
+    utc_master = List.all(same_masters, |m| m.exact_utc_start and (!m.has_end or m.exact_utc_end))
+    group_count = List.len(List.keep_if(detached, |other| other.uid == d.uid))
+    if d.uid == "" or d.problem != "" or duplicate or master_count != 1 or !utc_master or group_count > 366 or !List.any(accepted, |uid| uid == d.uid) or d.rrule != "" or !List.is_empty(d.ex_raw) or !List.is_empty(d.r_raw) or d.has_alarm {
+        skip_exception(tally)
+    } else {
+        match List.find_first(tally.model.events, |e| e.uid == d.uid) {
+            Err(_) => skip_exception(tally)
+            Ok(master) => {
+                original = d.recurrence_id
+                allowed = master.tzid == "" and !master.all_day and !master.has_alarm and (master.freq != "" or !List.is_empty(master.rdates)) and List.len(master.exceptions) < 366 and List.any(wall_occurrences(master, original, original + 1), |m| m == original)
+                duration = if d.has_duration { d.duration } else if d.has_end and d.end > d.start { d.end - d.start } else { master.duration }
+                valid_move = d.has_start and d.exact_utc_start and !d.all_day and d.start_zone == "" and (!d.has_end or (d.exact_utc_end and d.end_zone == "" and d.end > d.start)) and !(d.has_end and d.has_duration) and duration > 0 and duration <= 18446744073709551615 - d.start
+                if !allowed or (!d.cancelled and !valid_move) {
+                    skip_exception(tally)
+                } else {
+                    exception : CalendarException
+                    exception = if d.cancelled { { original: original, start: original, duration: master.duration, summary: master.summary, cancelled: Bool.True } } else { { original: original, start: d.start, duration: duration, summary: if d.summary == "" { master.summary } else { d.summary }, cancelled: Bool.False } }
+                    exceptions = List.sort_with(List.append(master.exceptions, exception), |a, b| if a.original < b.original { Before } else if a.original > b.original { After } else { Same })
+                    model = tally.model
+                    events = List.map(model.events, |e| if e.uid == master.uid { { ..e, exceptions: exceptions } } else { e })
+                    { ..tally, model: { ..model, events: events }, added: tally.added + 1 }
+                }
+            }
         }
     }
 }
@@ -1897,7 +1982,7 @@ export_ics = |events| {
     header = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//developing-today//id cal-personal//EN", "CALSCALE:GREGORIAN"]
     used_zones = List.fold(events, [], |acc, e| if e.tzid == "" or List.any(acc, |z| z == e.tzid) { acc } else { List.append(acc, e.tzid) })
     timezones = List.fold(used_zones, [], |acc, z| List.concat(acc, vtimezone_lines(z)))
-    body = List.fold(events, [], |acc, e| List.concat(acc, event_lines(e)))
+    body = List.fold(events, [], |acc, e| List.concat(List.concat(acc, event_lines(e)), List.fold(e.exceptions, [], |lines, x| List.concat(lines, exception_lines(e.uid, x)))))
     lines = List.concat(List.concat(List.concat(header, timezones), body), ["END:VCALENDAR"])
     Str.join_with(List.map(lines, fold_line), "")
 }
@@ -1942,6 +2027,13 @@ event_lines = |e| {
         ),
         List.concat(["SUMMARY:${escape_text(e.summary)}"], List.append(alarm_lines(e), "END:VEVENT")),
     )
+}
+
+exception_lines : Str, CalendarException -> List(Str)
+exception_lines = |uid, x| {
+    base = ["BEGIN:VEVENT", "UID:${escape_text(uid)}", "DTSTAMP:${fmt_ics_stamp(x.original)}", "RECURRENCE-ID:${fmt_ics_stamp(x.original)}"]
+    body = if x.cancelled { ["STATUS:CANCELLED"] } else { ["DTSTART:${fmt_ics_stamp(x.start)}", "DURATION:PT${U64.to_str(x.duration)}M", "SUMMARY:${escape_text(x.summary)}"] }
+    List.concat(List.concat(base, body), ["END:VEVENT"])
 }
 
 ## A `DISPLAY` alarm with its lead as a relative `TRIGGER`.
@@ -1995,6 +2087,7 @@ rule_text = |rule| rrule_value({
     bysetpos: rule.bysetpos,
     exdates: [],
     rdates: [],
+    exceptions: [],
     has_alarm: Bool.False,
     lead: 0,
     tzid: "",
@@ -2199,15 +2292,18 @@ period_candidates = |e, k| {
 window_occurrences : List(Event), U64, U64 -> List(Occurrence)
 window_occurrences = |events, from, to| {
     List.fold(events, [], |acc, e| {
-        List.fold(occurrences(e, from, to), acc, |inner, start| {
-            insert_occurrence(inner, { start: start, duration: e.duration, all_day: e.all_day, uid: e.uid, summary: e.summary })
+        retained = List.fold(occurrences(e, from, to), acc, |inner, start| {
+            if List.any(e.exceptions, |x| x.original == start) { inner } else { insert_occurrence(inner, { original: start, start: start, duration: e.duration, all_day: e.all_day, uid: e.uid, summary: e.summary }) }
+        })
+        List.fold(e.exceptions, retained, |inner, x| {
+            if !x.cancelled and x.start >= from and x.start < to { insert_occurrence(inner, { original: x.original, start: x.start, duration: x.duration, all_day: e.all_day, uid: e.uid, summary: x.summary }) } else { inner }
         })
     })
 }
 
 insert_occurrence : List(Occurrence), Occurrence -> List(Occurrence)
 insert_occurrence = |list, item| {
-    before = List.keep_if(list, |o| o.start < item.start or (o.start == item.start and !(str_lt(item.uid, o.uid))))
+    before = List.keep_if(list, |o| o.start < item.start or (o.start == item.start and (str_lt(o.uid, item.uid) or (o.uid == item.uid and o.original <= item.original))))
     after = List.drop_first(list, List.len(before))
     List.concat(List.append(before, item), after)
 }
@@ -2403,7 +2499,8 @@ agenda_line = |o| {
         end = o.start + o.duration
         "${fmt_hhmm(o.start % minutes_per_day)}-${fmt_hhmm(end % minutes_per_day)}"
     }
-    "${fmt_date(day)} ${name} ${when} ${o.summary} [${o.uid}]"
+    moved = if o.original == o.start { "" } else { " (moved from ${fmt_date(o.original / minutes_per_day)} ${fmt_hhmm(o.original % minutes_per_day)})" }
+    "${fmt_date(day)} ${name} ${when} ${o.summary} [${o.uid}]${moved}"
 }
 
 describe_start : Event -> Str
@@ -2473,7 +2570,7 @@ records = |model| {
 ## The events travel as their own `.ics` export, so a restore is an import.
 snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(RocJson.Object(List.concat([
-    { key: "v", value: RocJson.String(if List.any(model.events, |e| !List.is_empty(e.bysetpos)) { "CAL3" } else if List.any(model.events, |e| !List.is_empty(e.rdates)) { "CAL2" } else { "CAL1" }) },
+    { key: "v", value: RocJson.String(if List.any(model.events, |e| !List.is_empty(e.exceptions)) { "CAL4" } else if List.any(model.events, |e| !List.is_empty(e.bysetpos)) { "CAL3" } else if List.any(model.events, |e| !List.is_empty(e.rdates)) { "CAL2" } else { "CAL1" }) },
     { key: "ics", value: RocJson.String(export_ics(model.events)) },
     { key: "next_id", value: RocJson.Number(U64.to_str(model.next_id)) },
     { key: "month", value: RocJson.Number(U64.to_str(model.month)) },
@@ -2529,11 +2626,12 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if RocJson.get_string_or(obj, "v", "") != "CAL1" and RocJson.get_string_or(obj, "v", "") != "CAL2" and RocJson.get_string_or(obj, "v", "") != "CAL3" {
+        if RocJson.get_string_or(obj, "v", "") != "CAL1" and RocJson.get_string_or(obj, "v", "") != "CAL2" and RocJson.get_string_or(obj, "v", "") != "CAL3" and RocJson.get_string_or(obj, "v", "") != "CAL4" {
             init(0)
         } else {
             base = init(0)
-            imported = import_ics(base, Str.to_utf8(RocJson.get_string_or(obj, "ics", "")))
+            stored_ics = RocJson.get_string_or(obj, "ics", "")
+            imported = import_ics(base, Str.to_utf8(stored_ics))
             pending = match RocJson.get(obj, "pending") {
                 Ok(v) => match RocJson.as_array(v) {
                     Ok(items) => List.map(items, |item| match RocJson.as_string(item) {
@@ -2562,7 +2660,13 @@ restore = |raw| match RocJson.decode(raw) {
             }
             game_text = ch_sanitized(RocJson.get_string_or(obj, "game", ""))
             stored_seed = RocJson.get_digits_u64_or(obj, "seed", 18, 0) % 100000
-            {
+            # CAL4 is a canonical saved document, not a permissive import.
+            # A missing or unrepresentable detached event must not restore
+            # as an apparently successful master-only calendar.
+            if RocJson.get_string_or(obj, "v", "") == "CAL4" and (export_ics(imported.events) != stored_ics or !List.any(imported.events, |e| !List.is_empty(e.exceptions))) {
+                base
+            } else {
+                {
                 events: imported.events,
                 next_id: RocNum.max_u64(RocJson.get_digits_u64_or(obj, "next_id", 18, 1), imported.next_id),
                 month: if month < 12 { default_month } else { month },
@@ -2591,6 +2695,7 @@ restore = |raw| match RocJson.decode(raw) {
                     stored_runs = RocJson.get_digits_u64_or(obj, "quest_runs", 18, 0)
                     if stored_runs > 100000 { 100000 } else { stored_runs }
                 },
+                }
             }
         }
 }
@@ -3379,6 +3484,7 @@ init_event = {
     bysetpos: [],
     exdates: [],
     rdates: [],
+    exceptions: [],
     has_alarm: Bool.False,
     lead: 0,
     tzid: "",
@@ -3781,4 +3887,61 @@ expect {
     Str.contains(r, "\"tzdb_version\":\"2025b\"")
     and Str.contains(r, "\"tzdb_profile\":\"pinned-current-rule-subset\"")
     and records(restore(snapshot(m))) == r
+}
+
+# A detached UTC instance can move across the queried month; cancellation
+# and an overlapping replacement preserve independent series identities.
+expect {
+    lines = ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:series", "RECURRENCE-ID:20261201T090000Z", "DTSTART:20270101T100000Z", "DURATION:PT45M", "SUMMARY:Moved", "END:VEVENT", "BEGIN:VEVENT", "UID:series", "DTSTART:20261201T090000Z", "DURATION:PT30M", "RRULE:FREQ=DAILY;COUNT=3", "SUMMARY:Master", "END:VEVENT", "BEGIN:VEVENT", "UID:series", "RECURRENCE-ID:20261202T090000Z", "STATUS:CANCELLED", "END:VEVENT", "END:VCALENDAR"]
+    m = import_ics(init(0), Str.to_utf8(Str.join_with(lines, "\r\n")))
+    dec = window_occurrences(m.events, local_at(2026, 12, 1, 0, 0), local_at(2027, 1, 1, 0, 0))
+    jan = window_occurrences(m.events, local_at(2027, 1, 1, 0, 0), local_at(2027, 1, 2, 0, 0))
+    restored = restore(snapshot(m))
+    List.len(m.events) == 1 and m.last_msg == "IMPORTED added=3 replaced=0 skipped=0"
+    and List.map(dec, |o| o.start) == [local_at(2026, 12, 3, 9, 0)]
+    and List.map(jan, |o| { start: o.start, duration: o.duration, summary: o.summary }) == [{ start: local_at(2027, 1, 1, 10, 0), duration: 45, summary: "Moved" }]
+    and Str.contains(snapshot(m), "\"v\":\"CAL4\"")
+    and restored.events == m.events and snapshot(restored) == snapshot(m)
+    and Str.contains(export_ics(m.events), "RECURRENCE-ID:20261202T090000Z\r\nSTATUS:CANCELLED")
+    and update(m, 1, "alarm series 10").last_msg == "ERROR: recurrence_exceptions_edit_unsupported"
+}
+
+# Two different identities may occupy the same minute. An out-of-series
+# and a duplicate exception must not replace the master or each other.
+expect {
+    lines = ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:series", "DTSTART:20261201T090000Z", "DURATION:PT30M", "RRULE:FREQ=DAILY;COUNT=3", "SUMMARY:Master", "END:VEVENT", "BEGIN:VEVENT", "UID:series", "RECURRENCE-ID:20261201T090000Z", "DTSTART:20261202T090000Z", "SUMMARY:Moved", "END:VEVENT", "BEGIN:VEVENT", "UID:series", "RECURRENCE-ID:20261203T090000Z", "STATUS:CANCELLED", "END:VEVENT", "BEGIN:VEVENT", "UID:series", "RECURRENCE-ID:20261203T090000Z", "DTSTART:20261204T090000Z", "END:VEVENT", "BEGIN:VEVENT", "UID:series", "RECURRENCE-ID:20261230T090000Z", "STATUS:CANCELLED", "END:VEVENT", "END:VCALENDAR"]
+    m = import_ics(init(0), Str.to_utf8(Str.join_with(lines, "\r\n")))
+    got = window_occurrences(m.events, local_at(2026, 12, 1, 0, 0), local_at(2026, 12, 4, 0, 0))
+    m.last_msg == "IMPORTED added=2 replaced=0 skipped=3 reasons=recurrence_id"
+    and List.map(got, |o| o.original) == [local_at(2026, 12, 1, 9, 0), local_at(2026, 12, 2, 9, 0), local_at(2026, 12, 3, 9, 0)]
+    and List.map(got, |o| o.start) == [local_at(2026, 12, 2, 9, 0), local_at(2026, 12, 2, 9, 0), local_at(2026, 12, 3, 9, 0)]
+    and List.map(got, |o| o.summary) == ["Moved", "Master", "Master"]
+    and Str.contains(agenda_line(List.first(got) ?? { original: 0, start: 0, duration: 0, all_day: Bool.False, uid: "", summary: "" }), "moved from 2026-12-01 09:00")
+    and restore(snapshot(m)).events == m.events
+}
+
+# Invalid/unsupported detached inputs cannot replace or mutate the series.
+expect {
+    master = ["BEGIN:VEVENT", "UID:x", "DTSTART:20261201T090000Z", "DURATION:PT30M", "RRULE:FREQ=DAILY;COUNT=2", "END:VEVENT"]
+    variants = [
+        ["RECURRENCE-ID;RANGE=THISANDFUTURE:20261201T090000Z", "STATUS:CANCELLED"],
+        ["RECURRENCE-ID;RANGE=:20261201T090000Z", "STATUS:CANCELLED"],
+        ["RECURRENCE-ID;VALUE=DATE:20261201", "STATUS:CANCELLED"],
+        ["RECURRENCE-ID;TZID=America/New_York:20261201T040000", "STATUS:CANCELLED"],
+        ["RECURRENCE-ID:20261201T090000Z", "DTSTART:20261201T100000", "DURATION:PT30M"],
+        ["RECURRENCE-ID:20261201T090000Z", "DTSTART:20261201T100000Z", "DTEND:20261201T110000Z", "DURATION:PT30M"],
+        ["RECURRENCE-ID:20261201T090000Z", "DTSTART:20261201T100000Z", "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:PT0M", "END:VALARM"],
+    ]
+    List.all(variants, |props| {
+        lines = List.concat(List.concat(List.concat(["BEGIN:VCALENDAR"], master), List.concat(["BEGIN:VEVENT", "UID:x"], props)), ["END:VEVENT", "END:VCALENDAR"])
+        m = import_ics(init(0), Str.to_utf8(Str.join_with(lines, "\r\n")))
+        List.len(m.events) == 1 and List.all(m.events, |e| List.is_empty(e.exceptions)) and m.last_msg == "IMPORTED added=1 replaced=0 skipped=1 reasons=recurrence_id"
+    })
+}
+
+# A CAL4 wrapper that lost all exception lines is not a valid exception save.
+expect {
+    m = update(update(init(0), 1, "add 2026-12-01 09:00 30 Master"), 1, "repeat ev1 daily count 2")
+    raw = RocJson.encode_or(RocJson.Object([{ key: "v", value: RocJson.String("CAL4") }, { key: "ics", value: RocJson.String(export_ics(m.events)) }]), "{}")
+    snapshot(restore(raw)) == snapshot(init(0))
 }
