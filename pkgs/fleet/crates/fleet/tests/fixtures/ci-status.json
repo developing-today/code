@@ -1,0 +1,77 @@
+{
+  "workflows": [
+    { "id": 10, "name": "Build", "path": ".github/workflows/build.yml", "state": "active" },
+    { "id": 11, "name": "Build", "path": ".github/workflows/build-old.yml", "state": "disabled_manually" },
+    { "id": 20, "name": "Broken", "path": ".github/workflows/broken.yml", "state": "active" },
+    { "id": 30, "name": "Retired", "path": ".github/workflows/retired.yml", "state": "disabled_manually" },
+    { "id": 40, "name": "Twin", "path": ".github/workflows/twin-a.yml", "state": "active" },
+    { "id": 41, "name": "Twin", "path": ".github/workflows/twin-b.yml", "state": "active" },
+    { "id": 50, "name": "NoRuns", "path": ".github/workflows/no-runs.yml", "state": "active" }
+  ],
+  "runs": [
+    {
+      "databaseId": 21,
+      "workflowName": "Build",
+      "conclusion": "success",
+      "status": "completed",
+      "headBranch": "main",
+      "createdAt": "2027-01-01T10:00:00Z",
+      "url": "https://example.test/runs/21"
+    },
+    {
+      "databaseId": 20,
+      "workflowName": "Build",
+      "conclusion": "failure",
+      "status": "completed",
+      "headBranch": "main",
+      "createdAt": "2027-01-01T09:00:00Z",
+      "url": "https://example.test/runs/20"
+    },
+    {
+      "databaseId": 19,
+      "workflowName": "Build",
+      "conclusion": "failure",
+      "status": "completed",
+      "headBranch": "feature",
+      "createdAt": "2027-01-01T11:00:00Z",
+      "url": "https://example.test/runs/19"
+    },
+    {
+      "databaseId": 51,
+      "workflowName": "Broken",
+      "conclusion": "failure",
+      "status": "completed",
+      "headBranch": "main",
+      "createdAt": "2027-01-01T12:00:00Z",
+      "url": "https://example.test/runs/51"
+    },
+    {
+      "databaseId": 50,
+      "workflowName": "Broken",
+      "conclusion": "success",
+      "status": "completed",
+      "headBranch": "main",
+      "createdAt": "2027-01-01T11:00:00Z",
+      "url": "https://example.test/runs/50"
+    },
+    {
+      "databaseId": 60,
+      "workflowName": "Retired",
+      "conclusion": "success",
+      "status": "completed",
+      "headBranch": "main",
+      "createdAt": "2027-01-01T13:00:00Z",
+      "url": "https://example.test/runs/60"
+    }
+  ],
+  "issues": [
+    { "number": 301, "title": "main CI failure: Build (run 20)", "url": "https://example.test/issues/301" },
+    { "number": 302, "title": "main CI failure: Broken (run 51)", "url": "https://example.test/issues/302" },
+    { "number": 303, "title": "main CI failure: Retired (run 60)", "url": "https://example.test/issues/303" },
+    {
+      "number": 304,
+      "title": "main CI failure: Dependabot Updates - Update #1840522455",
+      "url": "https://example.test/issues/304"
+    }
+  ]
+}

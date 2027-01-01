@@ -447,6 +447,14 @@ pub const DOMAINS: &[Domain] = &[
         ],
     },
     Domain {
+        name: "ci",
+        summary: "Read-only CI health for a repository's default branch: latest workflow verdicts and open failure trackers.",
+        capabilities: &[Capability::Gh],
+        primary: Capability::Gh,
+        aliases: &[],
+        subcommands: &["status"],
+    },
+    Domain {
         name: "bridge",
         summary: "Fleet messaging through the message bridge: central sends messages or commands to an agent, a group or all; agents read their mailbox, answer and ack.",
         capabilities: &[Capability::Bridge],
