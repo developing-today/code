@@ -65,8 +65,7 @@ fn sanitize_session_id(raw: &str) -> Option<String> {
 fn select_reply_answer(messages: &[Value], id: u64) -> Result<Option<Value>, String> {
     let mut answer: Option<Value> = None;
     for message in messages {
-        if message.get("id").and_then(Value::as_u64) == Some(id)
-            && message.get("method").is_none()
+        if message.get("id").and_then(Value::as_u64) == Some(id) && message.get("method").is_none()
         {
             if answer.is_some() {
                 return Err(format!("duplicate JSON-RPC response for request {id}"));
@@ -1236,7 +1235,10 @@ mod tests {
 
     #[test]
     fn sanitize_session_id_rejects_blank_control_chars_and_oversized_values() {
-        assert_eq!(sanitize_session_id("  sess-abc_123  "), Some("sess-abc_123".to_string()));
+        assert_eq!(
+            sanitize_session_id("  sess-abc_123  "),
+            Some("sess-abc_123".to_string())
+        );
         assert_eq!(sanitize_session_id(""), None);
         assert_eq!(sanitize_session_id("   "), None);
         assert_eq!(sanitize_session_id("sess\r\nX-Injected: 1"), None);

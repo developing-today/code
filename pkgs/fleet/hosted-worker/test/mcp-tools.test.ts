@@ -1937,8 +1937,7 @@ test("git-push MCP oracle: commit.create (base64 + create_branch_from), commits.
       "gp-bundle-main",
     );
     assert.equal(bMainRes.status, 400);
-  }),
-);
+  }));
 
 test("git-http route oracle: /v1/git/* enforces auth, scope, capability, and refuses protected refs", () =>
   withDb(async (d1) => {
@@ -1996,8 +1995,7 @@ test("git-http route oracle: /v1/git/* enforces auth, scope, capability, and ref
       deps,
     );
     assert.equal(featPush.status, 200);
-  }),
-);
+  }));
 
 test(
   "oracle: gha-oidc call to repo-less fleet.* tool does not spuriously inject repo or fail isRepoAllowed, while requiresRepo tool defaults repo",
@@ -2069,5 +2067,47 @@ test(
       deps,
     );
     assert.equal(branchesDenied.status, 403);
+  }),
+);
+
+test(
+  "oracle: #36394 mcpx-broker ceiling unions host/pool/agent scopes so consent-granted host.exec is listed",
+  withDb(async (d1) => {
+    const policyJson = JSON.stringify({
+      "mcpx-broker": {
+        scopes: ["fleet:read", "fleet:queue"],
+        repos: [ALLOWED_REPO],
+        capabilities: ["fleet.queue.enqueue"],
+      },
+    });
+    const { deps } = await makeMcpEnv(d1, { policyJson, allowedRepos: ALLOWED_REPO });
+    const res = await dispatch(
+      bearerReq(
+        "/v1/mcp/tools?scopes=hosts%3Aexec&capabilities=host.exec&repos=developing-today%2Fcode",
+        MCP_SERVICE_TOKEN,
+      ),
+      deps,
+    );
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      caller: { scopes: string[]; capabilities: string[] };
+      tools: Array<{ name: string }>;
+    };
+    assert.deepEqual(body.caller.scopes, ["hosts:exec"]);
+    assert.deepEqual(body.caller.capabilities, ["host.exec"]);
+    assert.equal(
+      body.tools.some((t) => t.name === "host.exec"),
+      true,
+    );
+    // fleet.* ceiling unchanged: fleet:pr:merge still intersected away
+    const widened = await dispatch(
+      bearerReq(
+        "/v1/mcp/tools?scopes=fleet%3Apr%3Amerge&capabilities=fleet.pr.merge&repos=developing-today%2Fcode",
+        MCP_SERVICE_TOKEN,
+      ),
+      deps,
+    );
+    const widenedBody = (await widened.json()) as { caller: { scopes: string[] } };
+    assert.deepEqual(widenedBody.caller.scopes, []);
   }),
 );

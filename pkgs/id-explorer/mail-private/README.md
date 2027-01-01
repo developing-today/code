@@ -5,10 +5,10 @@ by domain. A second MX priority cannot select a local part. The only
 address-level changes are a copy of each of the following two envelope
 recipients, enabled separately after verifying the local mailbox.
 
-| Public mailbox (keep original) | Additional MXroute destination | Cloudflare Worker |
-| --- | --- | --- |
-| `dmca@developing.today` | `dmca-today@agents.security.cab` | `id-mail-intake` |
-| `dmca@developing-today.com` | `dmca-com@agents.security.cab` | `id-mail-intake` |
+| Public mailbox (keep original) | Additional MXroute destination   | Cloudflare Worker |
+| ------------------------------ | -------------------------------- | ----------------- |
+| `dmca@developing.today`        | `dmca-today@agents.security.cab` | `id-mail-intake`  |
+| `dmca@developing-today.com`    | `dmca-com@agents.security.cab`   | `id-mail-intake`  |
 
 Every other recipient keeps its existing delivery or rejection. Leave
 both MXroute MX pairs, SPF, forwarding for other recipients, catch-alls,
@@ -187,6 +187,7 @@ dashboard edits, direct DNS writes or broad forwarding.
    run **plan** and review the inventory before continuing with the scoped
    **bootstrap** operation. The repository credential cannot be selected
    for activation, forwarding, upgrades or access changes.
+
 4. Deploy the two reviewed readers through the existing ID Explorer and
    PM edge GitHub Actions releases. Verify the serving versions. Configure
    the five private Worker secrets above and the two reader secrets below

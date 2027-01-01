@@ -384,6 +384,15 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     names: [BWS_ACCESS_TOKEN_NAME, FLEET_HOSTED_SECRETS_TOKEN_NAME],
   },
   {
+    // #36411: the recurring Bitwarden <-> 1Password reconcile,
+    // hosted so no seat or laptop leg is load-bearing. Reads the
+    // BWS machine token and the 1Password service-account token
+    // over OIDC; the pass itself is op_bws_reconcile.py --apply.
+    workflow: "op-bws-reconcile.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: [BWS_ACCESS_TOKEN_NAME, OP_ACCESS_TOKEN_NAME],
+  },
+  {
     workflow: "fleet-delivery.yml",
     events: ["push", "workflow_dispatch", "schedule"],
     names: [BWS_ACCESS_TOKEN_NAME, OP_ACCESS_TOKEN_NAME],
@@ -541,9 +550,7 @@ export function parseDynamicOidcGrant(raw: unknown): DynamicOidcGrant {
   }
   const names = [...new Set(rawNames.map((n) => checkedSecretName(typeof n === "string" ? n : null)))];
   const description =
-    typeof obj.description === "string" && obj.description.trim()
-      ? obj.description.trim().slice(0, 240)
-      : undefined;
+    typeof obj.description === "string" && obj.description.trim() ? obj.description.trim().slice(0, 240) : undefined;
   return {
     id,
     repo,
@@ -836,11 +843,7 @@ export async function handleSecretsSync(req: Request, _ctx: CallerContext, deps:
  * and records the new manifest. Circuit-breakers refuse a tiny
  * set or a mass delete whole, before anything is written. The
  * answer is names/counts only. */
-export async function handleSecretsSyncManaged(
-  req: Request,
-  _ctx: CallerContext,
-  deps: AuthDeps,
-): Promise<Response> {
+export async function handleSecretsSyncManaged(req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
   const store = requireStore(deps);
   const request = parseSyncRequest(await readJsonBody(req));
   if (request.deletes.length > 0) {
@@ -1040,10 +1043,7 @@ function matchesGrantIdentity(grant: DynamicOidcGrant, claims: Record<string, un
  * Any grant with explicit `tools` or `scopes` (regardless of `mode`) can authorize
  * matching MCP/Git operations.
  */
-export function matchesDynamicOidcGrantForMcp(
-  grant: DynamicOidcGrant,
-  claims: Record<string, unknown>,
-): boolean {
+export function matchesDynamicOidcGrantForMcp(grant: DynamicOidcGrant, claims: Record<string, unknown>): boolean {
   const hasTools = Boolean(grant.tools && grant.tools.length > 0);
   const hasScopes = Boolean(grant.scopes && grant.scopes.length > 0);
   if (!hasTools && !hasScopes) return false;
@@ -1071,11 +1071,7 @@ function capabilityMatchesPattern(pattern: string, target: string): boolean {
  * GitHub Actions OIDC JWT and resolve the exact granted MCP scopes/tools/repo.
  * Accepts audience `https://mcpx.security.cab` (preferred) or `fleet-secrets-turso-admin`.
  */
-export async function handleOidcVerifyForMcp(
-  req: Request,
-  _caller: CallerContext,
-  deps: AuthDeps,
-): Promise<Response> {
+export async function handleOidcVerifyForMcp(req: Request, _caller: CallerContext, deps: AuthDeps): Promise<Response> {
   const parsed = await readJsonBody(req);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new FailClosed(400, "invalid_body", "request body must be a JSON object");
@@ -1122,7 +1118,11 @@ export async function handleOidcVerifyForMcp(
   const dynamicGrants = deps.secretsStore ? await loadDynamicOidcGrants(deps.secretsStore) : [];
   const matching = dynamicGrants.filter((g) => matchesDynamicOidcGrantForMcp(g, p));
   if (matching.length === 0) {
-    throw new FailClosed(403, "oidc_grant_not_found", "no dynamic OIDC grant authorizes MCP/Git access for this workflow");
+    throw new FailClosed(
+      403,
+      "oidc_grant_not_found",
+      "no dynamic OIDC grant authorizes MCP/Git access for this workflow",
+    );
   }
 
   const grantedTools = new Set<string>();
@@ -1139,14 +1139,18 @@ export async function handleOidcVerifyForMcp(
   let effectiveTools = [...grantedTools];
 
   if (Array.isArray(body.requested_scopes) && body.requested_scopes.length > 0) {
-    const reqScopes = body.requested_scopes.filter((s): s is string => typeof s === "string" && s.trim().length > 0).map((s) => s.trim());
+    const reqScopes = body.requested_scopes
+      .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+      .map((s) => s.trim());
     effectiveScopes = reqScopes.filter((s) => grantedScopes.has(s) || grantedScopes.has("*"));
     if (effectiveScopes.length === 0) {
       throw new FailClosed(403, "oidc_scope_denied", "none of the requested scopes are granted to this workflow");
     }
   }
   if (Array.isArray(body.requested_tools) && body.requested_tools.length > 0) {
-    const reqTools = body.requested_tools.filter((t): t is string => typeof t === "string" && t.trim().length > 0).map((t) => t.trim());
+    const reqTools = body.requested_tools
+      .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+      .map((t) => t.trim());
     effectiveTools = reqTools.filter((t) => [...grantedTools].some((pat) => capabilityMatchesPattern(pat, t)));
     if (effectiveTools.length === 0) {
       throw new FailClosed(403, "oidc_tool_denied", "none of the requested tools are granted to this workflow");
@@ -1178,4 +1182,3 @@ export async function handleOidcVerifyForMcp(
     },
   );
 }
-

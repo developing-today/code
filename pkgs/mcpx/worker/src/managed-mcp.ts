@@ -21,12 +21,7 @@ import {
   type IdAdapterEnv,
   type IdNavEnv,
 } from "./id-mcp";
-import {
-  PM_TOOL_DEFINITIONS,
-  PM_TOOL_REQUIRED_SCOPES,
-  handlePmToolCall,
-  type PmAdapterEnv,
-} from "./pm-mcp";
+import { PM_TOOL_DEFINITIONS, PM_TOOL_REQUIRED_SCOPES, handlePmToolCall, type PmAdapterEnv } from "./pm-mcp";
 import {
   FLEET_TOOL_REQUIRED_SCOPES,
   MCP_SERVER_INSTRUCTIONS,
@@ -41,24 +36,9 @@ import {
   handleGitReplicaToolCall,
   type GitReplicaEnv,
 } from "./git-replica-mcp";
-import {
-  ATLAS_TOOL_DEFINITIONS,
-  ATLAS_TOOL_REQUIRED_SCOPES,
-  handleAtlasToolCall,
-  type AtlasEnv,
-} from "./atlas-mcp";
-import {
-  CF_TOOL_DEFINITIONS,
-  CF_TOOL_REQUIRED_SCOPES,
-  handleCfToolCall,
-  type CfEnv,
-} from "./cf-mcp";
-import {
-  TURSO_TOOL_DEFINITIONS,
-  TURSO_TOOL_REQUIRED_SCOPES,
-  handleTursoToolCall,
-  type TursoEnv,
-} from "./turso-mcp";
+import { ATLAS_TOOL_DEFINITIONS, ATLAS_TOOL_REQUIRED_SCOPES, handleAtlasToolCall, type AtlasEnv } from "./atlas-mcp";
+import { CF_TOOL_DEFINITIONS, CF_TOOL_REQUIRED_SCOPES, handleCfToolCall, type CfEnv } from "./cf-mcp";
+import { TURSO_TOOL_DEFINITIONS, TURSO_TOOL_REQUIRED_SCOPES, handleTursoToolCall, type TursoEnv } from "./turso-mcp";
 import {
   ALL_CANONICAL_SCOPE_SET,
   scrubSecrets,
@@ -74,6 +54,7 @@ import {
   type AuthPrincipal,
 } from "./authz-adapter";
 import { capabilityCovers } from "./filter";
+import { issuerForHost } from "./hosts";
 import type { TokenRecord } from "./oauth";
 
 export const MANAGED_RESOURCE = "https://mcpx.security.cab/mcp";
@@ -185,9 +166,9 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
       ...headers,
     },
   });
-const authHeader = {
-  "www-authenticate": 'Bearer resource_metadata="https://mcpx.security.cab/.well-known/oauth-protected-resource"',
-};
+const authHeaderFor = (hostname?: string) => ({
+  "www-authenticate": `Bearer resource_metadata="${issuerForHost(hostname)}/.well-known/oauth-protected-resource"`,
+});
 const oauthFailure = (error: string, status = 400) =>
   json({ error }, status, status === 401 ? { "www-authenticate": 'Basic realm="mcpx"' } : {});
 const record = (body: unknown): body is Record<string, unknown> =>
@@ -322,15 +303,15 @@ export function managedBearer(request: Request): string | undefined {
 }
 
 const rpc = (id: unknown, result: unknown) => json({ jsonrpc: "2.0", id, result });
-const rpcError = (id: unknown, code: number, message: string, error: string, status: number) =>
+const rpcError = (id: unknown, code: number, message: string, error: string, status: number, hostname?: string) =>
   json(
     { jsonrpc: "2.0", id, error: { code, message, data: { error, status } } },
     status,
-    status === 401 ? authHeader : {},
+    status === 401 ? authHeaderFor(hostname) : {},
   );
 
-function authorityFailure(id: unknown, reason: string): Response {
-  if (reason === "invalid_token") return rpcError(id, -32001, "Invalid managed token.", "invalid_token", 401);
+function authorityFailure(id: unknown, reason: string, hostname?: string): Response {
+  if (reason === "invalid_token") return rpcError(id, -32001, "Invalid managed token.", "invalid_token", 401, hostname);
   if (reason === "unavailable") return rpcError(id, -32003, "Managed authorization unavailable.", "unavailable", 503);
   if (reason === "invalid_arguments")
     return rpcError(id, -32602, "Arguments not allowed by this client policy.", "invalid_arguments", 400);
@@ -383,7 +364,11 @@ function buildAdapterToolSchema(
   };
 }
 
-function buildManagedToolSchema(entry: { alias: string; tool: string; params: string[] }): Record<string, unknown> | null {
+function buildManagedToolSchema(entry: {
+  alias: string;
+  tool: string;
+  params: string[];
+}): Record<string, unknown> | null {
   if (!ALIAS.test(entry.alias) || !Array.isArray(entry.params)) return null;
   if (entry.tool === LAUNCHPAD_CATALOG_TOOL) {
     const schema = LAUNCHPAD_CATALOG_SCHEMA;
@@ -492,7 +477,8 @@ export async function handleManagedMcp(
   const idCall: AdapterCallFn = resolvedDeps.idCall ?? handleIdToolCall;
   const pmCall: AdapterCallFn = resolvedDeps.pmCall ?? handlePmToolCall;
 
-  if (!authority || !ACCESS.test(bearer)) return rpcError(null, -32001, "Invalid managed token.", "invalid_token", 401);
+  if (!authority || !ACCESS.test(bearer))
+    return rpcError(null, -32001, "Invalid managed token.", "invalid_token", 401, new URL(request.url).hostname);
   if (new URL(request.url).search)
     return rpcError(null, -32602, "Managed requests cannot select another upstream.", "invalid_params", 400);
   if (request.method !== "POST")
@@ -541,9 +527,10 @@ export async function handleManagedMcp(
             }
           }
         }
-        return authorityFailure(id, grant.reason);
+        return authorityFailure(id, grant.reason, new URL(request.url).hostname);
       }
-      if (grant.alias !== params.name || !record(grant.args)) return authorityFailure(id, "not_allowed");
+      if (grant.alias !== params.name || !record(grant.args))
+        return authorityFailure(id, "not_allowed", new URL(request.url).hostname);
       const trimmedClientId = typeof grant.clientId === "string" ? grant.clientId.trim() : "";
       const explicitClientId =
         trimmedClientId && trimmedClientId.toLowerCase() !== "pm-managed" ? trimmedClientId : null;
@@ -568,7 +555,7 @@ export async function handleManagedMcp(
           capability: LAUNCHPAD_CATALOG_TOOL,
           tenant: requestedTenant,
         });
-        if (!decision.allowed) return authorityFailure(id, "not_allowed");
+        if (!decision.allowed) return authorityFailure(id, "not_allowed", new URL(request.url).hostname);
         // Independent canonical Launchpad schema validation and fixed endpoint.
         const result = await search(
           {
@@ -601,7 +588,7 @@ export async function handleManagedMcp(
           tenant: requestedTenant,
         });
         if (!decision.allowed || !principal.capabilities.includes(ID_NAV_TOOL)) {
-          return authorityFailure(id, "not_allowed");
+          return authorityFailure(id, "not_allowed", new URL(request.url).hostname);
         }
         const result = await idNav(
           {
@@ -613,8 +600,7 @@ export async function handleManagedMcp(
           env,
         );
         if (!result.ok) {
-          const status =
-            result.error === "forbidden_capability" ? 403 : result.error === "invalid_args" ? 400 : 503;
+          const status = result.error === "forbidden_capability" ? 403 : result.error === "invalid_args" ? 400 : 503;
           const code = status === 403 ? -32004 : status === 400 ? -32602 : -32000;
           return rpcError(id, code, result.error, result.error, status);
         }
@@ -673,7 +659,7 @@ export async function handleManagedMcp(
             capability: grant.tool,
             tenant: requestedTenant,
           });
-          if (!decision.allowed) return authorityFailure(id, "not_allowed");
+          if (!decision.allowed) return authorityFailure(id, "not_allowed", new URL(request.url).hostname);
           const extraScopes = Object.hasOwn(ID_TOOL_EXTRA_REQUIRED_SCOPES, grant.tool)
             ? ID_TOOL_EXTRA_REQUIRED_SCOPES[grant.tool]
             : undefined;
@@ -684,7 +670,7 @@ export async function handleManagedMcp(
                 capability: grant.tool,
                 tenant: requestedTenant,
               });
-              if (!extraDecision.allowed) return authorityFailure(id, "not_allowed");
+              if (!extraDecision.allowed) return authorityFailure(id, "not_allowed", new URL(request.url).hostname);
             }
           }
           const sanitized = sanitizeAndInjectOidcClaims(grant.args, principal.verifiedClaims);
@@ -741,7 +727,7 @@ export async function handleManagedMcp(
           capability: grant.tool,
           tenant: requestedTenant,
         });
-        if (!decision.allowed) return authorityFailure(id, "not_allowed");
+        if (!decision.allowed) return authorityFailure(id, "not_allowed", new URL(request.url).hostname);
         const fleetToken = buildFleetTokenFromPrincipal(principal);
         const outcome = await fleetCall(
           { jsonrpc: "2.0", id, method: "tools/call", params: { name: grant.tool, arguments: grant.args } },
@@ -752,10 +738,10 @@ export async function handleManagedMcp(
         );
         return json(outcome.message ?? { jsonrpc: "2.0", id, result: {} }, outcome.status, outcome.extraHeaders);
       }
-      return authorityFailure(id, "not_allowed");
+      return authorityFailure(id, "not_allowed", new URL(request.url).hostname);
     }
     const grant = await authority.discover(bearer, MANAGED_RESOURCE);
-    if (!grant.ok) return authorityFailure(id, grant.reason);
+    if (!grant.ok) return authorityFailure(id, grant.reason, new URL(request.url).hostname);
     if (method === "notifications/initialized" && id === null)
       return new Response(null, { status: 202, headers: { "cache-control": "no-store" } });
     if (id === null) return rpcError(null, -32600, "A request ID is required.", "invalid_request", 400);
@@ -770,7 +756,7 @@ export async function handleManagedMcp(
     if (method === "ping") return rpc(id, {});
     if (method === "tools/list") {
       if (!Array.isArray(grant.tools) || grant.tools.length > MAX_MANAGED_TOOLS)
-        return authorityFailure(id, "unavailable");
+        return authorityFailure(id, "unavailable", new URL(request.url).hostname);
       const tools = expandWildcardManagedTools(grant.tools);
       const bridgeEntry = grant.tools.find((entry) => entry.tool === MCPX_BRIDGE_TOOL);
       if (bridgeEntry && resolvedDeps.listBridgeTools) {
@@ -794,6 +780,6 @@ export async function handleManagedMcp(
     }
     return rpcError(id, -32601, "Method not available for managed clients.", "method_not_found", 404);
   } catch {
-    return authorityFailure(id, "unavailable");
+    return authorityFailure(id, "unavailable", new URL(request.url).hostname);
   }
 }

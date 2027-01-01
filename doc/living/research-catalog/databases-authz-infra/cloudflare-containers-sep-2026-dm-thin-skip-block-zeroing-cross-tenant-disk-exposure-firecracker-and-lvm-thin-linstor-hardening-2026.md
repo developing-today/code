@@ -22,6 +22,7 @@ On **September 4, 2026**, security researcher **Oren Yomtov** (Accomplish) respo
 The root cause was a single host storage-pool flag: **`skip_block_zeroing`** enabled on shared multi-tenant Linux device-mapper thin-provisioning (`dm-thin`) pools configured with a **64 KiB** thin-block size. Because `dm-thin` allocates physical storage in 64 KiB chunks on first write, writing a single **4 KiB** block into an unmapped 64 KiB region of `/dev/vdc` forced allocation of a recycled 64 KiB physical block from a previously deleted container without zeroing it, leaving up to **60 KiB per 64 KiB chunk** readable via raw `/dev/vdc` reads.
 
 Beyond Cloudflare's fleet remediation (completed across live pools by Sep 7 and cached OCI `dm-thin` snapshots by Sep 19, 2026), this incident exposes a **general multi-tenant block-storage hazard** directly relevant to `developing-today/code`:
+
 1. **Launchpad & Fleet on Cloudflare Containers / Sandbox SDK**: Hypervisor boundaries (Firecracker microVMs) do not compensate for unzeroed shared block pools or root-accessible raw block devices (`/dev/vdc`); secrets must never land on ephemeral container disks when Outbound Workers or short-lived scoped tokens can mediate egress.
 2. **Self-Hosted Multi-Tenant LVM-Thin / LINSTOR / Firecracker / Cozystack (Homelab & Fleet)**: Turning off `allocation/thin_pool_zero` (`lvchange -Z n` / `skip_block_zeroing`) to chase write IOPS reproduces the exact same `(chunksize - 4 KiB)` cross-tenant data leak, and flipping `-Z n` back to `-Z y` **does not** sanitize already-provisioned blocks or cached snapshot layers (`lvmthin(7)`).
 
@@ -39,6 +40,7 @@ Verified from [Cloudflare's technical post-mortem](https://blog.cloudflare.com/c
 ### 2.2 Why Unmapped Reads Looked Safe — and How Partial Writes Leaked 60 KiB
 
 A subtle property of `dm-thin` masked the bug from naive checks:
+
 - **Unmapped reads return zeroes**: Reading an unmapped region of a fresh thin volume does **not** allocate a physical block; `dm-thin` synthesizes zeroes directly.
 - **Sub-chunk writes trigger unzeroed allocation**: When a guest writes a **4 KiB** block into a 64 KiB-aligned unmapped region (e.g., free space inside the guest's `ext4` filesystem), `dm-thin` allocates a 64 KiB physical block from the shared pool. Only the 4 KiB write is overwritten; with `skip_block_zeroing` active, the remaining **60 KiB** of that 64 KiB physical block retain whatever bytes the previous tenant wrote before deletion.
 - **Raw device readback**: Reading `/dev/vdc` directly after the 4 KiB probe returns the unmodified 60 KiB remainder from the prior tenant's deleted container.
@@ -53,6 +55,7 @@ Verified from [Cloudflare's post-mortem](https://blog.cloudflare.com/containers-
 4. Re-read those 64 KiB regions from `/dev/vdc` and inspect only the 60 KiB portions not overwritten by the probe.
 
 To prove foreign-tenant origin without exfiltrating customer secrets, Accomplish used **`ext4` directory block checksums (`metadata_csum`)**, which incorporate filesystem UUID and inode metadata:
+
 - **Control check**: 162 of 162 blocks deliberately created and deleted in the researchers' own test filesystem were correctly attributed to that filesystem.
 - **Production validation (6 placements)**: Across **5,614 testable directory blocks**, **0** belonged to the researchers' test filesystem, identifying **2,700 distinct foreign directory inodes**.
 - **Fleet prevalence**: Residual foreign material appeared on **18 of 24 placements** and **20 of 22 underlying nodes across 4 continents**, including directory structures, database pages, and structurally complete SQLite databases (and, per Accomplish's summary, Chromium profiles, `.env`, and credential files).
@@ -62,25 +65,27 @@ To prove foreign-tenant origin without exfiltrating customer secrets, Accomplish
 
 Cloudflare's incident timeline ([Cloudflare Blog](https://blog.cloudflare.com/containers-cross-tenant-vulnerability/)) highlights a two-phase fix that every `dm-thin` / LVM-thin operator must understand:
 
-| Timestamp (UTC, Sep 2026) | Milestone |
-|---|---|
-| `2026-09-04 15:26` | Oren Yomtov (Accomplish) reports the issue via HackerOne |
-| `2026-09-04 18:45` | Cloudflare opens security incident and confirms production pool config |
-| `2026-09-04 21:27` | Runtime fix and block-reuse regression test merged |
-| `2026-09-04 22:03` | Pool configuration changes merged for new and live pools |
-| `2026-09-04 23:15` | Fleet rollout starts |
-| `2026-09-07 06:13` | Pool config rollout completes; clearing old pool data begins |
-| `2026-09-14 10:50` | Accomplish confirms PoC no longer reproduces |
-| `2026-09-14 12:52` | Bug bounty awarded |
-| `2026-09-19 15:03` | Cleanup of all pre-mitigation cached OCI `dm-thin` snapshots completes fleet-wide |
-| `2026-09-24` | Joint public disclosure published |
+| Timestamp (UTC, Sep 2026) | Milestone                                                                         |
+| ------------------------- | --------------------------------------------------------------------------------- |
+| `2026-09-04 15:26`        | Oren Yomtov (Accomplish) reports the issue via HackerOne                          |
+| `2026-09-04 18:45`        | Cloudflare opens security incident and confirms production pool config            |
+| `2026-09-04 21:27`        | Runtime fix and block-reuse regression test merged                                |
+| `2026-09-04 22:03`        | Pool configuration changes merged for new and live pools                          |
+| `2026-09-04 23:15`        | Fleet rollout starts                                                              |
+| `2026-09-07 06:13`        | Pool config rollout completes; clearing old pool data begins                      |
+| `2026-09-14 10:50`        | Accomplish confirms PoC no longer reproduces                                      |
+| `2026-09-14 12:52`        | Bug bounty awarded                                                                |
+| `2026-09-19 15:03`        | Cleanup of all pre-mitigation cached OCI `dm-thin` snapshots completes fleet-wide |
+| `2026-09-24`              | Joint public disclosure published                                                 |
 
 ### 3.1 Why Disabling `skip_block_zeroing` Alone Was Insufficient
 
 As explicitly documented in [`lvmthin(7)`](https://man7.org/linux/man-pages/man7/lvmthin.7.html):
+
 > If zeroing mode is changed from `n` to `y`, previously provisioned blocks are not zeroed.
 
-In a container platform that maintains a per-host cache of prepared **`dm-thin` snapshots for OCI image layers**, removing `skip_block_zeroing` only sanitizes *newly* allocated blocks. Any new container cloned from a pre-mitigation cached layer snapshot inherits **already-mapped** thin blocks — including unzeroed residual bytes lurking inside `ext4` free space of that cached snapshot. Cloudflare therefore had to:
+In a container platform that maintains a per-host cache of prepared **`dm-thin` snapshots for OCI image layers**, removing `skip_block_zeroing` only sanitizes _newly_ allocated blocks. Any new container cloned from a pre-mitigation cached layer snapshot inherits **already-mapped** thin blocks — including unzeroed residual bytes lurking inside `ext4` free space of that cached snapshot. Cloudflare therefore had to:
+
 1. Drain hosts during off-peak hours,
 2. Retire and restart all running container VMs, and
 3. Purge every host's cached OCI image `dm-thin` snapshots so layers were rebuilt exclusively from zeroed allocations.
@@ -89,13 +94,13 @@ In a container platform that maintains a per-host cache of prepared **`dm-thin` 
 
 Verified against [Linux Kernel `dm-thin` docs](https://docs.kernel.org/admin-guide/device-mapper/thin-provisioning.html) and [`lvmthin(7)` (LVM2 2.03.45, Dec 2026)](https://man7.org/linux/man-pages/man7/lvmthin.7.html):
 
-| Mechanism / Option | Default | Security / Isolation Behavior | Performance & Operational Trade-Off |
-|---|---|---|---|
-| `dm-thin` zeroing (`allocation/thin_pool_zero`, `-Z y`) | Enabled (`z` in col 8 of `lv_attr`) | Kernel zeroes every newly provisioned thin chunk before exposing it to the thin LV | Write amplification on first allocation of each chunk; larger chunks (`>= 512 KiB`) amplify first-write latency |
-| `skip_block_zeroing` (`-Z n` / `thin_pool_zero = 0`) | Disabled | **Unsafe for multi-tenant pools**: sub-chunk writes expose `(chunksize - write_size)` bytes of prior deleted volumes | Eliminates allocation-time zeroing I/O; kernel docs suggest larger chunks (`128 MiB`) only when zeroing is off and single-tenant trust holds |
-| `--discards passdown` / `nopassdown` / `ignore` | `passdown` | `fstrim` only unmaps *entire* unused chunks; partial-chunk free space and blocks pinned by snapshots remain mapped | Discards cannot substitute for `thin_pool_zero = 1` as a tenant-isolation boundary |
-| Per-volume ephemeral `dm-crypt` / LUKS | Opt-in (not default in `dm-thin`) | Cryptographic erasure on key destruction: even unzeroed physical blocks yield ciphertext indistinguishable from noise | Adds CPU/AES-NI overhead and key lifecycle plumbing, but provides defense-in-depth independent of pool zeroing |
-| ZFS `zvol` (`volblocksize`) | Copy-on-write per `volblocksize` | ZFS never returns unallocated physical blocks from freed space on partial writes; reads of unallocated blocks return zeroes and CoW writes allocate fresh sectors with zero-fill | Higher RAM/ARC footprint and write amplification vs. LVM-thin (see [OpenZFS vs. LVM-Thin on Talos](./openzfs-23-to-245-2025-2026-raidz-expansion-special-vdev-zvol-allocation-throttling-and-linstor-drbd-zfs-vs-lvm-thin-qcow2-on-talos-2026.md)) |
+| Mechanism / Option                                      | Default                             | Security / Isolation Behavior                                                                                                                                                    | Performance & Operational Trade-Off                                                                                                                                                                                                                |
+| ------------------------------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dm-thin` zeroing (`allocation/thin_pool_zero`, `-Z y`) | Enabled (`z` in col 8 of `lv_attr`) | Kernel zeroes every newly provisioned thin chunk before exposing it to the thin LV                                                                                               | Write amplification on first allocation of each chunk; larger chunks (`>= 512 KiB`) amplify first-write latency                                                                                                                                    |
+| `skip_block_zeroing` (`-Z n` / `thin_pool_zero = 0`)    | Disabled                            | **Unsafe for multi-tenant pools**: sub-chunk writes expose `(chunksize - write_size)` bytes of prior deleted volumes                                                             | Eliminates allocation-time zeroing I/O; kernel docs suggest larger chunks (`128 MiB`) only when zeroing is off and single-tenant trust holds                                                                                                       |
+| `--discards passdown` / `nopassdown` / `ignore`         | `passdown`                          | `fstrim` only unmaps _entire_ unused chunks; partial-chunk free space and blocks pinned by snapshots remain mapped                                                               | Discards cannot substitute for `thin_pool_zero = 1` as a tenant-isolation boundary                                                                                                                                                                 |
+| Per-volume ephemeral `dm-crypt` / LUKS                  | Opt-in (not default in `dm-thin`)   | Cryptographic erasure on key destruction: even unzeroed physical blocks yield ciphertext indistinguishable from noise                                                            | Adds CPU/AES-NI overhead and key lifecycle plumbing, but provides defense-in-depth independent of pool zeroing                                                                                                                                     |
+| ZFS `zvol` (`volblocksize`)                             | Copy-on-write per `volblocksize`    | ZFS never returns unallocated physical blocks from freed space on partial writes; reads of unallocated blocks return zeroes and CoW writes allocate fresh sectors with zero-fill | Higher RAM/ARC footprint and write amplification vs. LVM-thin (see [OpenZFS vs. LVM-Thin on Talos](./openzfs-23-to-245-2025-2026-raidz-expansion-special-vdev-zvol-allocation-throttling-and-linstor-drbd-zfs-vs-lvm-thin-qcow2-on-talos-2026.md)) |
 
 ### 4.1 Fact vs. Vendor Claim vs. Open Gaps
 
@@ -118,6 +123,7 @@ Verified against [Linux Kernel `dm-thin` docs](https://docs.kernel.org/admin-gui
 ### 6.2 Homelab, Fleet & Cozystack (`LINSTOR` + `LVM_THIN` / `DRBD` / `Firecracker`)
 
 If any Talos, Cozystack, XCP-ng XOSTOR, or bare-metal Firecracker host uses `LVM_THIN` / `dm-thin` pools for multi-tenant workloads or agent sandboxes:
+
 1. **Enforce `thin_pool_zero = 1` (`-Z y`) Across Every Shared Pool**:
    ```bash
    lvs -o vg_name,lv_name,lv_attr,zero,discards,chunksize --select 'lv_layout=thin,pool'

@@ -37,3 +37,7 @@
   1. Wire `id-core::jini_lease` `LeaseMap` background batch renewal loops into `id serve`, `WorldHub`, agent delegation, and grant-hold runtimes.
   2. Enforce `id-caps::lease_policy::LeasePolicyTable` admission checks while preserving non-expiring local owner and petname invariants by default.
   3. Integrate `id-caps::quota_cap::DrfScheduler` with async `QuotaCapToken` propagation and end-to-end fairness/expiry integration tests.
+
+## 3. Fleet Schedule Registry Cross-Reference
+
+Recurring drift and CI schedule metadata for `developing-today/code` live in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (per-schedule schema in `## Fields`, L54–L65; GitHub Actions schedules in Surface 4). At snapshot `b3de690f3d896ca035870ac89f0bf37370a66e40` (`2027-01-01T14:07:21Z`), Surface 4 matched `98/98` scheduled workflows across `193` workflow files in `.github/workflows/` with zero missing entries. No lease, DRF scheduler, or CI workflow files were modified by this doc-only cross-reference.

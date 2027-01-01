@@ -19,13 +19,7 @@
       "licenseFile": "LICENSE-MIT",
       "author": "Developing Today",
       "description": "Pilot a nimble starship through falling asteroid columns with an activatable shield pulse.",
-      "tags": [
-        "arcade",
-        "dodge",
-        "space",
-        "starter",
-        "microw8"
-      ]
+      "tags": ["arcade", "dodge", "space", "starter", "microw8"]
     },
     {
       "systemId": "microw8",
@@ -41,13 +35,7 @@
       "licenseFile": "LICENSE-MIT",
       "author": "Developing Today",
       "description": "Perspective neon highway racer with steerable lane control, curves, and turbo boost.",
-      "tags": [
-        "racing",
-        "tunnel",
-        "arcade",
-        "starter",
-        "microw8"
-      ]
+      "tags": ["racing", "tunnel", "arcade", "starter", "microw8"]
     },
     {
       "systemId": "microw8",
@@ -63,13 +51,7 @@
       "licenseFile": "LICENSE-MIT",
       "author": "Developing Today",
       "description": "Classic paddle-and-ball brick breaker with five palette-coded brick rows and speed boost.",
-      "tags": [
-        "arcade",
-        "breakout",
-        "paddle",
-        "starter",
-        "microw8"
-      ]
+      "tags": ["arcade", "breakout", "paddle", "starter", "microw8"]
     },
     {
       "systemId": "microw8",
@@ -85,13 +67,7 @@
       "licenseFile": "LICENSE-MIT",
       "author": "Developing Today",
       "description": "Horizontal scrolling starfield space shooter with plasma bolts and patrolling drones.",
-      "tags": [
-        "shooter",
-        "shmup",
-        "space",
-        "starter",
-        "microw8"
-      ]
+      "tags": ["shooter", "shmup", "space", "starter", "microw8"]
     },
     {
       "systemId": "microw8",
@@ -107,13 +83,7 @@
       "licenseFile": "LICENSE-MIT",
       "author": "Developing Today",
       "description": "Head-to-head court rally against an AI paddle with angled returns and scoreboard pips.",
-      "tags": [
-        "sports",
-        "pong",
-        "arcade",
-        "starter",
-        "microw8"
-      ]
+      "tags": ["sports", "pong", "arcade", "starter", "microw8"]
     },
     {
       "systemId": "microw8",
@@ -129,13 +99,7 @@
       "licenseFile": "LICENSE-MIT",
       "author": "Developing Today",
       "description": "Grid labyrinth explorer with wall collision, collectible golden orbs, and pulsing exit portal.",
-      "tags": [
-        "maze",
-        "puzzle",
-        "exploration",
-        "starter",
-        "microw8"
-      ]
+      "tags": ["maze", "puzzle", "exploration", "starter", "microw8"]
     },
     {
       "systemId": "microw8",
@@ -151,13 +115,7 @@
       "licenseFile": "LICENSE-MIT",
       "author": "Developing Today",
       "description": "Four-lane falling beat highway synchronized to TIME_MS with hit-zone rings and combo meter.",
-      "tags": [
-        "rhythm",
-        "music",
-        "arcade",
-        "starter",
-        "microw8"
-      ]
+      "tags": ["rhythm", "music", "arcade", "starter", "microw8"]
     },
     {
       "systemId": "microw8",
@@ -173,13 +131,7 @@
       "licenseFile": "LICENSE-MIT",
       "author": "Developing Today",
       "description": "Side-scrolling platform jumper with gravity physics and moving emerald ledges.",
-      "tags": [
-        "platformer",
-        "arcade",
-        "jump",
-        "starter",
-        "microw8"
-      ]
+      "tags": ["platformer", "arcade", "jump", "starter", "microw8"]
     },
     {
       "systemId": "zzt",
@@ -194,13 +146,7 @@
       "licenseFile": "LICENSE-MIT",
       "author": "Developing Today",
       "description": "Two-board subterranean gem shaft and Prism Vault with cyan keys, boulders, and @Miner OOP guide.",
-      "tags": [
-        "adventure",
-        "puzzle",
-        "dungeon",
-        "starter",
-        "zzt"
-      ]
+      "tags": ["adventure", "puzzle", "dungeon", "starter", "zzt"]
     },
     {
       "systemId": "zzt",
@@ -215,13 +161,7 @@
       "licenseFile": "LICENSE-MIT",
       "author": "Developing Today",
       "description": "Brass slider puzzle halls leading to the Pendulum Core with @Clocksmith OOP instructions.",
-      "tags": [
-        "puzzle",
-        "steampunk",
-        "adventure",
-        "starter",
-        "zzt"
-      ]
+      "tags": ["puzzle", "steampunk", "adventure", "starter", "zzt"]
     },
     {
       "systemId": "zzt",
@@ -236,13 +176,7 @@
       "licenseFile": "LICENSE-MIT",
       "author": "Developing Today",
       "description": "Sci-fi airlock bay and sensor deck featuring patrolling drones, ammo pickups, and @Commander OOP briefing.",
-      "tags": [
-        "action",
-        "scifi",
-        "adventure",
-        "starter",
-        "zzt"
-      ]
+      "tags": ["action", "scifi", "adventure", "starter", "zzt"]
     },
     {
       "systemId": "zzt",
@@ -257,13 +191,7 @@
       "licenseFile": "LICENSE-MIT",
       "author": "Developing Today",
       "description": "Carve paths through amber forest hedges and breakable walls to reach the Sun Courtyard.",
-      "tags": [
-        "maze",
-        "exploration",
-        "adventure",
-        "starter",
-        "zzt"
-      ]
+      "tags": ["maze", "exploration", "adventure", "starter", "zzt"]
     },
     {
       "systemId": "zzt",
@@ -278,13 +206,7 @@
       "licenseFile": "LICENSE-MIT",
       "author": "Developing Today",
       "description": "Navigate water moats and narrow bridges to retrieve the red forge key and unlock the Forge Room.",
-      "tags": [
-        "adventure",
-        "puzzle",
-        "dungeon",
-        "starter",
-        "zzt"
-      ]
+      "tags": ["adventure", "puzzle", "dungeon", "starter", "zzt"]
     },
     {
       "systemId": "zzt",
@@ -299,13 +221,7 @@
       "licenseFile": "LICENSE-MIT",
       "author": "Developing Today",
       "description": "Botanical arbor with hidden fake-hedge shortcuts, riddles on scrolls, and an energizer greenhouse.",
-      "tags": [
-        "exploration",
-        "puzzle",
-        "adventure",
-        "starter",
-        "zzt"
-      ]
+      "tags": ["exploration", "puzzle", "adventure", "starter", "zzt"]
     },
     {
       "systemId": "zzt",
@@ -320,13 +236,7 @@
       "licenseFile": "LICENSE-MIT",
       "author": "Developing Today",
       "description": "Multi-object ZZT-OOP puzzle linking @RelaySwitch and @Beacon via #send and flags to power the Dish Platform.",
-      "tags": [
-        "puzzle",
-        "oop",
-        "scifi",
-        "starter",
-        "zzt"
-      ]
+      "tags": ["puzzle", "oop", "scifi", "starter", "zzt"]
     },
     {
       "systemId": "zzt",
@@ -341,13 +251,7 @@
       "licenseFile": "LICENSE-MIT",
       "author": "Developing Today",
       "description": "Action-adventure keep ramparts guarded by bears and ruffians protecting the green Throne Chamber gate.",
-      "tags": [
-        "action",
-        "dungeon",
-        "adventure",
-        "starter",
-        "zzt"
-      ]
+      "tags": ["action", "dungeon", "adventure", "starter", "zzt"]
     },
     {
       "systemId": "zzt",
@@ -362,13 +266,7 @@
       "licenseFile": "LICENSE-MIT",
       "author": "Developing Today",
       "description": "Push cargo crates along timber docks over harbor waters to ascend to the Lighthouse Top.",
-      "tags": [
-        "puzzle",
-        "nautical",
-        "adventure",
-        "starter",
-        "zzt"
-      ]
+      "tags": ["puzzle", "nautical", "adventure", "starter", "zzt"]
     },
     {
       "systemId": "zzt",
@@ -383,13 +281,7 @@
       "licenseFile": "LICENSE-MIT",
       "author": "Developing Today",
       "description": "Align telescope mirrors with @Astronomer OOP guidance and ascend to the emerald Star Dome.",
-      "tags": [
-        "adventure",
-        "puzzle",
-        "astronomy",
-        "starter",
-        "zzt"
-      ]
+      "tags": ["adventure", "puzzle", "astronomy", "starter", "zzt"]
     }
   ]
 }

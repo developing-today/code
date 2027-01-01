@@ -23,11 +23,7 @@ export type HostPurpose = (typeof HOST_PURPOSES)[number];
 
 export type HostStatus = "online" | "offline" | "degraded" | "draining";
 
-export type HostTransportKind =
-  | "cloudflare_tunnel"
-  | "tailscale_relay"
-  | "ssh_relay"
-  | "desktop_commander";
+export type HostTransportKind = "cloudflare_tunnel" | "tailscale_relay" | "ssh_relay" | "desktop_commander";
 
 export interface HostTransport {
   id: string;
@@ -255,7 +251,7 @@ export function buildDefaultAmdHost(nowIso = new Date().toISOString()): HostReco
         port: 4799,
         access_client_id_secret: "cloudflare.access.sandbox-link-client-id",
         access_client_secret_secret: "cloudflare.access.sandbox-link-client-secret",
-        bearer_secret: "laptop-agent-token",
+        bearer_secret: "fleet.laptop-agent-token",
       },
       {
         id: "tailscale-amd-6",
@@ -264,7 +260,7 @@ export function buildDefaultAmdHost(nowIso = new Date().toISOString()): HostReco
         priority: 30,
         target_address: "100.99.113.103",
         port: 4799,
-        auth_secret: "laptop-agent-token",
+        auth_secret: "fleet.laptop-agent-token",
       },
       {
         id: "ssh-amd-6",
@@ -430,9 +426,7 @@ export async function registerOrCheckinHost(
     hostId = sanitizeSlug(explicitHostId, cleanHostname);
     existing = existingHosts.find((h) => h.host_id === hostId);
   } else if (instanceId) {
-    existing = existingHosts.find(
-      (h) => h.instance_id === instanceId && (!clientId || h.client_id === clientId),
-    );
+    existing = existingHosts.find((h) => h.instance_id === instanceId && (!clientId || h.client_id === clientId));
     if (existing) {
       hostId = existing.host_id;
     } else {
@@ -555,9 +549,7 @@ export async function registerOrCheckinHost(
     }
   }
 
-  const purposes: Record<HostPurpose, boolean> = existing
-    ? { ...existing.purposes }
-    : defaultPurposes(true);
+  const purposes: Record<HostPurpose, boolean> = existing ? { ...existing.purposes } : defaultPurposes(true);
   if (input.purposes && typeof input.purposes === "object" && !Array.isArray(input.purposes)) {
     for (const [k, v] of Object.entries(input.purposes)) {
       if ((HOST_PURPOSES as readonly string[]).includes(k) && typeof v === "boolean") {
@@ -577,7 +569,8 @@ export async function registerOrCheckinHost(
   const host: HostRecord = {
     host_id: hostId,
     hostname: rawHostname.trim() || hostId,
-    display_name: (typeof input.display_name === "string" ? input.display_name.trim() : "") || existing?.display_name || hostId,
+    display_name:
+      (typeof input.display_name === "string" ? input.display_name.trim() : "") || existing?.display_name || hostId,
     client_id: clientId ?? existing?.client_id ?? null,
     instance_id: instanceId ?? existing?.instance_id ?? null,
     status: validStatus,
@@ -646,10 +639,7 @@ export function hostHasCapability(host: HostRecord, capability: string): boolean
   return !!cap && cap.enabled && cap.present;
 }
 
-export function hostSatisfiesPool(
-  host: HostRecord,
-  pool: HostPool,
-): { ok: true } | { ok: false; reason: string } {
+export function hostSatisfiesPool(host: HostRecord, pool: HostPool): { ok: true } | { ok: false; reason: string } {
   for (const req of pool.required_capabilities) {
     if (!hostHasCapability(host, req)) {
       return { ok: false, reason: `missing_required_capability:${req}` };
@@ -823,29 +813,36 @@ export async function selectHostFromPool(
   const onlineOnly = eligible.filter((e) => e.host.status === "online");
   const poolToScore = onlineOnly.length > 0 ? onlineOnly : eligible;
 
-  const telemetryMap = await telemetryStore.latestAll(poolToScore.map((e) => e.host.host_id));
+  // Telemetry is a scoring input, never a gate: a telemetry backend
+  // outage must not make pools uncallable (live 2027-01-01: Turso
+  // telemetry reads 502'd and pool select/exec failed with them).
+  // Score without snapshots instead.
+  let telemetryMap: Awaited<ReturnType<HostTelemetryStore["latestAll"]>>;
+  try {
+    telemetryMap = await telemetryStore.latestAll(poolToScore.map((e) => e.host.host_id));
+  } catch {
+    telemetryMap = new Map();
+  }
   const sessionCounts = await store.countActiveSessionsByHost();
 
-  const scored: Array<{ host: HostRecord; candidate: PoolSelectionCandidate }> = poolToScore.map(
-    ({ host, member }) => {
-      const snap = telemetryMap.get(host.host_id) ?? null;
-      const activeSessions = sessionCounts.get(host.host_id) ?? 0;
-      const { score, wantedMatched } = computeHostLoadScore(host, pool, snap, activeSessions, member.weight);
-      return {
-        host,
-        candidate: {
-          host_id: host.host_id,
-          status: host.status,
-          score,
-          cpu_util_pct: snap?.cpu?.total_util_pct ?? null,
-          ram_used_pct: snap?.ram?.used_pct ?? null,
-          active_sessions: activeSessions,
-          wanted_matched: wantedMatched,
-          weight: member.weight,
-        },
-      };
-    },
-  );
+  const scored: Array<{ host: HostRecord; candidate: PoolSelectionCandidate }> = poolToScore.map(({ host, member }) => {
+    const snap = telemetryMap.get(host.host_id) ?? null;
+    const activeSessions = sessionCounts.get(host.host_id) ?? 0;
+    const { score, wantedMatched } = computeHostLoadScore(host, pool, snap, activeSessions, member.weight);
+    return {
+      host,
+      candidate: {
+        host_id: host.host_id,
+        status: host.status,
+        score,
+        cpu_util_pct: snap?.cpu?.total_util_pct ?? null,
+        ram_used_pct: snap?.ram?.used_pct ?? null,
+        active_sessions: activeSessions,
+        wanted_matched: wantedMatched,
+        weight: member.weight,
+      },
+    };
+  });
 
   // Sort ascending by score, then shuffle each equal-score tie group using
   // unbiased Fisher-Yates backed by crypto.getRandomValues (eliminating alphabetical bias).

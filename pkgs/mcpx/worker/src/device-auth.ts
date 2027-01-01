@@ -16,7 +16,6 @@
 import {
   ACCESS_TOKEN_TTL_S,
   CONSENT_SECURITY_HEADERS,
-  ISSUER,
   MAX_ACCESS_TOKEN_TTL_S,
   MIN_ACCESS_TOKEN_TTL_S,
   REVOCATION_TTL_S,
@@ -50,6 +49,7 @@ import {
   type HostEnrollmentMetadata,
   type OAuthEnv,
 } from "./oauth";
+import { issuerForHost } from "./hosts";
 
 export const DEVICE_CODE_TTL_S = 600;
 export const DEVICE_PICKUP_TTL_S = 300;
@@ -225,7 +225,7 @@ export async function deviceAuthorizationEndpoint(request: Request, env: OAuthEn
   // mcpx URI as primary for legacy RFC 8628 clients.
   const pmVerificationUri = "https://pm.security.cab/settings/enroll";
   const pmVerificationUriComplete = `${pmVerificationUri}?user_code=${encodeURIComponent(userCode)}`;
-  const mcpxVerificationUri = `${ISSUER}/authorize/device`;
+  const mcpxVerificationUri = `${issuerForHost(new URL(request.url).hostname)}/authorize/device`;
   const mcpxVerificationUriComplete = `${mcpxVerificationUri}?user_code=${encodeURIComponent(userCode)}`;
   const usePmPrimary = hostMeta.enrollment_kind === "host" || body.prefer_pm_uri === true;
   return json(
@@ -777,7 +777,9 @@ export interface ApproveDeviceCodeInput {
 export async function approveDeviceCodeRecord(
   input: ApproveDeviceCodeInput,
   env: OAuthEnv,
-): Promise<{ ok: true; user_code: string; agent_id: string; status: "approved" } | { ok: false; status: number; error: string }> {
+): Promise<
+  { ok: true; user_code: string; agent_id: string; status: "approved" } | { ok: false; status: number; error: string }
+> {
   const normalized = normalizeUserCode(input.user_code);
   if (!normalized) return { ok: false, status: 400, error: "invalid_user_code" };
   const deviceHash = await env.OAUTH_KV.get(`dev_user:${normalized}`);

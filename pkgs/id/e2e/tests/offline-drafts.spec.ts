@@ -40,8 +40,8 @@ import { test, expect, type Page } from "@playwright/test";
  *
  * Prerequisites:
  * - Web variant must be built first (`just build`)
- * - The spec starts its own server from the local build, so it skips
- *   where no local binary exists (the NixOS VM mode).
+ * - VM clients receive the packaged web binary and a private port range.
+ *   Only standalone remote runs can omit a local binary.
  */
 
 const DRAFT_DB = "id-web";
@@ -52,7 +52,8 @@ const DRAFT_NAMESPACE = "drafts";
 const ID_BIN = resolve(process.env.ID_E2E_BIN ?? "../target/debug/id");
 const OWN_PORT = (Number(process.env.TEST_PORT) || 4173) + 11;
 const OWN_ORIGIN = `http://localhost:${OWN_PORT}`;
-const SANDBOX_FLAGS = process.env.NIX_BUILD_TOP ? ["--no-mdns", "--no-relay", "--no-gossip"] : [];
+const VM = !!process.env.PLAYWRIGHT_VM_TEST;
+const SANDBOX_FLAGS = process.env.NIX_BUILD_TOP || VM ? ["--no-mdns", "--no-relay", "--no-gossip"] : [];
 
 /**
  * A disposable `id serve --web` on a private data dir, started once
@@ -189,7 +190,11 @@ async function readDraft(page: Page, name: string): Promise<string | null> {
 test.describe("Offline drafts", () => {
   test("a draft written while the server is down syncs on reopen", async ({ page, browser }) => {
     test.setTimeout(180_000);
-    test.skip(!existsSync(ID_BIN), `no local id binary at ${ID_BIN} (remote-server mode)`);
+    if (VM) {
+      expect(existsSync(ID_BIN), "VM draft coverage requires the packaged ID binary").toBe(true);
+    } else {
+      test.skip(!existsSync(ID_BIN), `no local id binary at ${ID_BIN} (remote-server mode)`);
+    }
     const server = new OwnServer();
     const filename = `offline-draft-${Date.now()}.txt`;
     const marker = `offline-edit-${Date.now()}`;

@@ -290,6 +290,11 @@ comptime {
 // Static linear memory buffers (zero allocator).
 var rom_buf: [MAX_ROM_BYTES]u8 = [_]u8{0} ** MAX_ROM_BYTES;
 var fb_rgba: [FB_LEN]u8 = [_]u8{0} ** FB_LEN;
+// Derived presentation state only, never part of the serialized guest.
+// zzt_build_screen may rewrite the text buffers between render calls, so
+// compare against the last cells actually painted into this instance's FB.
+var painted_cells: [SCREEN_CELLS]u16 = undefined;
+var painted_valid: bool = false;
 var screen_chars: [SCREEN_CELLS]u8 = [_]u8{0} ** SCREEN_CELLS;
 var screen_colors: [SCREEN_CELLS]u8 = [_]u8{0} ** SCREEN_CELLS;
 var board_elems: [MAX_BOARDS][TILES_PER_BOARD]u8 = undefined;
@@ -1416,6 +1421,7 @@ fn buildScreenCells() void {
 fn renderRgbaInternal() void {
     buildScreenCells();
     if (!loaded) {
+        painted_valid = false;
         @memset(&fb_rgba, 0);
         return;
     }
@@ -1432,6 +1438,12 @@ fn renderRgbaInternal() void {
             const ci = row * SCREEN_COLS + col;
             const ch = screen_chars[ci];
             const attr = screen_colors[ci];
+            // The glyph, fixed CGA palette and fg/bg colors depend only
+            // on this character and attribute. Unchanged cells retain all
+            // 128 of their RGBA pixels in the private WASM framebuffer.
+            const cell = @as(u16, ch) | (@as(u16, attr) << 8);
+            if (painted_valid and painted_cells[ci] == cell) continue;
+            painted_cells[ci] = cell;
             const fg_px = pal_u32[attr & 0x0f];
             const bg_px = pal_u32[(attr >> 4) & 0x07];
             const glyph = if (ch < 128) &FONT_5X7[ch] else &FONT_5X7[0x20];
@@ -1451,6 +1463,7 @@ fn renderRgbaInternal() void {
             }
         }
     }
+    painted_valid = true;
 }
 
 // ---------------- Exported Plaza ABI v1 ----------------
@@ -1485,6 +1498,7 @@ export fn zzt_reset() void {
     frame_dirty = true;
     pending_dir = 0;
     loaded = false;
+    painted_valid = false;
     @memset(&fb_rgba, 0);
     @memset(&screen_chars, ' ');
     @memset(&screen_colors, 0x1f);

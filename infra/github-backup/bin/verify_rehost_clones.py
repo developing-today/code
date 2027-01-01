@@ -56,6 +56,7 @@ from ghb_common import mirror_path, valid_mirror
 from plain_mirror import FLEET_REPOS
 
 BASE_URL = "https://git.security.cab"
+VERIFIER_USER_AGENT = "fleet-verify-rehost-clones/1.0"
 CLONE_TIMEOUT_SECONDS = 3600
 API_TIMEOUT_SECONDS = 30
 UPLOAD_PACK_PROBE_TIMEOUT_SECONDS = 30
@@ -191,7 +192,9 @@ def _load_preserved_sync_map(root):
 
 
 def _fetch_json_api(url, label):
-    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    req = urllib.request.Request(
+        url, headers={"Accept": "application/json", "User-Agent": VERIFIER_USER_AGENT}
+    )
     try:
         with urllib.request.urlopen(req, timeout=API_TIMEOUT_SECONDS) as resp:
             status_code = resp.getcode()
@@ -294,7 +297,10 @@ def _public_pr_body_numbers(pulls_metadata, *, repo, allowed_fork_owners):
             or entry.get("is_private_fork") is True
         ):
             continue
-        if isinstance(entry.get("body"), str) and entry.get("body_available") is not False:
+        if (
+            isinstance(entry.get("body"), str)
+            and entry.get("body_available") is not False
+        ):
             expected[num] = entry["body"]
     return expected
 
@@ -313,10 +319,9 @@ def verify_api_pulls(
     if doc.get("ok") is not True:
         raise RuntimeError(f"pulls API ok != true for {repo}: {doc!r}")
 
-    summary_matches = (
-        isinstance(publish_summary, dict)
-        and publish_summary.get("repo") in (None, repo)
-    )
+    summary_matches = isinstance(publish_summary, dict) and publish_summary.get(
+        "repo"
+    ) in (None, repo)
     purged = bool(
         summary_matches
         and (
@@ -337,9 +342,7 @@ def verify_api_pulls(
             f"expected 'pulls_manifest', got {doc.get('source')!r}"
         )
     if doc.get("stale") is not False:
-        raise RuntimeError(
-            f"pulls API stale != false for {repo}: {doc.get('stale')!r}"
-        )
+        raise RuntimeError(f"pulls API stale != false for {repo}: {doc.get('stale')!r}")
     gen_at = doc.get("generated_at")
     if not isinstance(gen_at, str) or not gen_at.strip():
         raise RuntimeError(f"pulls API missing fresh generated_at for {repo}")
@@ -411,10 +414,9 @@ def verify_api_pulls_meta(
     publish_summary=None,
 ):
     """Verify /pulls/<N>/{comments,reviews,checks} for up to 3 exported PR manifests."""
-    summary_matches = (
-        isinstance(publish_summary, dict)
-        and publish_summary.get("repo") in (None, repo)
-    )
+    summary_matches = isinstance(publish_summary, dict) and publish_summary.get(
+        "repo"
+    ) in (None, repo)
     if summary_matches and (
         publish_summary.get("purge_all_pulls_meta") is True
         or publish_summary.get("pulls_json_purged") is True
@@ -589,9 +591,7 @@ def probe_upload_pack_header(base_url, repo, want_oid):
     if not isinstance(want_oid, str) or not OID_RE.fullmatch(want_oid):
         raise ValueError(f"invalid want OID for upload-pack probe: {want_oid!r}")
     url = f"{base_url.rstrip('/')}/{repo}/git-upload-pack"
-    req_body = (
-        _pkt_line(f"want {want_oid} ofs-delta\n") + b"0000" + _pkt_line("done\n")
-    )
+    req_body = _pkt_line(f"want {want_oid} ofs-delta\n") + b"0000" + _pkt_line("done\n")
     req = urllib.request.Request(
         url,
         data=req_body,
@@ -599,7 +599,7 @@ def probe_upload_pack_header(base_url, repo, want_oid):
         headers={
             "Content-Type": "application/x-git-upload-pack-request",
             "Accept": "application/x-git-upload-pack-result",
-            "User-Agent": "fleet-verify-rehost-clones/1.0",
+            "User-Agent": VERIFIER_USER_AGENT,
         },
     )
     try:
@@ -633,7 +633,9 @@ def probe_upload_pack_header(base_url, repo, want_oid):
     raw = bytes(buf)
     if len(raw) >= 8 and raw[4:8] == b"ERR ":
         err_text = raw[4:].decode("utf-8", errors="replace").strip()
-        raise RuntimeError(f"upload-pack probe received in-band error for {repo}: {err_text}")
+        raise RuntimeError(
+            f"upload-pack probe received in-band error for {repo}: {err_text}"
+        )
     if len(raw) < 20:
         raise RuntimeError(
             f"upload-pack probe truncated response for {repo}: got {len(raw)} bytes"
@@ -966,7 +968,9 @@ def verify_repo(
                 report["pulls_meta_api_checked_numbers"] = sampled
 
     verified_head = live_head if preserved_entry is not None else expected[1]
-    verified_refs_count = len(live_refs) if preserved_entry is not None else len(expected[2])
+    verified_refs_count = (
+        len(live_refs) if preserved_entry is not None else len(expected[2])
+    )
     return verified_head, verified_refs_count
 
 

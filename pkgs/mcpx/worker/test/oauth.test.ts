@@ -207,17 +207,44 @@ describe("OAuth discovery", () => {
       expect(res.status).toBe(200);
       const body = (await res.json()) as Record<string, unknown>;
       expect(body.resource).toBe(`https://${host}/mcp`);
-      // Issuer stays canonical on every host.
-      expect(body.authorization_servers).toEqual(["https://mcpx.security.cab"]);
+      // Issuer is host-relative: the CIMD/DCR flow stays on the
+      // entered host, never bouncing through another domain.
+      expect(body.authorization_servers).toEqual([`https://${host}`]);
     }
     // Unknown hosts never mint a new audience.
-    const stray = await worker.fetch(new Request("https://mcpx.example.workers.dev/.well-known/oauth-protected-resource"), env);
-    expect(((await stray.json()) as Record<string, unknown>).resource).toBe("https://mcpx.security.cab/mcp");
+    const stray = await worker.fetch(
+      new Request("https://mcpx.example.workers.dev/.well-known/oauth-protected-resource"),
+      env,
+    );
+    const strayBody = (await stray.json()) as Record<string, unknown>;
+    expect(strayBody.resource).toBe("https://mcpx.security.cab/mcp");
+    expect(strayBody.authorization_servers).toEqual(["https://mcpx.security.cab"]);
+  });
+
+  it("serves host-relative authorization-server metadata with no foreign host (oracle: entered host owns the whole flow)", async () => {
+    stubFetch();
+    for (const host of ["mcp.developing.today", "mcp.developing-today.com", "mcp.security.cab"]) {
+      const res = await worker.fetch(new Request(`https://${host}/.well-known/oauth-authorization-server`), env);
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      const body = JSON.parse(text) as Record<string, unknown>;
+      expect(body.issuer).toBe(`https://${host}`);
+      expect(body.authorization_endpoint).toBe(`https://${host}/authorize`);
+      expect(body.token_endpoint).toBe(`https://${host}/token`);
+      expect(body.registration_endpoint).toBe(`https://${host}/register`);
+      expect(body.revocation_endpoint).toBe(`https://${host}/revoke`);
+      expect(body.device_authorization_endpoint).toBe(`https://${host}/oauth/device_authorization`);
+      expect(body.resource).toBe(`https://${host}/mcp`);
+      if (host !== "mcp.security.cab") expect(text).not.toContain("security.cab");
+    }
   });
 
   it("points WWW-Authenticate at the entered host's PRM document (oracle: RFC 9728 §5.1)", async () => {
     stubFetch();
-    const res = await worker.fetch(new Request("https://mcp.developing.today/mcp", { method: "POST", body: "{}" }), env);
+    const res = await worker.fetch(
+      new Request("https://mcp.developing.today/mcp", { method: "POST", body: "{}" }),
+      env,
+    );
     expect(res.status).toBe(401);
     expect(res.headers.get("www-authenticate")).toContain(
       'resource_metadata="https://mcp.developing.today/.well-known/oauth-protected-resource"',

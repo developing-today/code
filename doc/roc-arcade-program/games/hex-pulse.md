@@ -6,17 +6,17 @@
 
 ## Metadata
 
-| Field                  | Value                                                                                                  |
-| ---------------------- | ------------------------------------------------------------------------------------------------------ |
-| **Slug**               | `hex-pulse`                                                                                            |
-| **Title**              | Hex Pulse                                                                                              |
-| **Status**             | `implemented-on-main`                                                                                  |
-| **Type**               | `game`                                                                                                 |
+| Field                  | Value                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------------------------- |
+| **Slug**               | `hex-pulse`                                                                                             |
+| **Title**              | Hex Pulse                                                                                               |
+| **Status**             | `implemented-on-main`                                                                                   |
+| **Type**               | `game`                                                                                                  |
 | **Genre / Tags / Era** | Arcade rhythm-dodge survival; `arcade`, `rhythm`, `action`, `survival`, `replay-overlay`; modern-arcade |
-| **Catalog Issue(s)**   | `#28437`, `#28450` (Set 5), `#28438` / `#28444`                                                        |
-| **Program Issue(s)**   | `#28315`                                                                                               |
-| **Code Location**      | `pkgs/id/apps/hex-pulse/`                                                                              |
-| **Last Verified**      | `2026-12-31` (`roc test` + `roc_app_census.py --check --app hex-pulse`)                                |
+| **Catalog Issue(s)**   | `#28437`, `#28450` (Set 5), `#28438` / `#28444`                                                         |
+| **Program Issue(s)**   | `#28315`                                                                                                |
+| **Code Location**      | `pkgs/id/apps/hex-pulse/`                                                                               |
+| **Last Verified**      | `2026-12-31` (`roc test` + `roc_app_census.py --check --app hex-pulse`)                                 |
 
 ## Core Concept
 
@@ -60,13 +60,13 @@ Hex Pulse is a pure-Roc, deterministic 6-lane radial rhythm-dodge survival game 
 
 ## Numeric Values & Tuning Targets
 
-| Parameter               | Value / Range         | Notes                                                  |
-| ----------------------- | --------------------- | ------------------------------------------------------ |
-| Lanes / Rings           | `6` lanes, `10` rings | Wrap-around `0..5`, collision at ring `1`              |
-| Max ticks / tape cap    | `512` ticks / `4096`  | `HP1` tape cap prevents unbounded snapshot growth      |
-| Pulse cost / energy cap | `50` / `100`          | Starts at `50`; `+5`/tick, `+15` graze, `+25` beat     |
-| Shield & Focus duration | `3` ticks             | Absorbs 1 fatal crash (`+20` pts); slows `speed 2 -> 1`|
-| Tier thresholds         | `0/10/20/32/46/60`    | Point, Line, Triangle, Square, Pentagon, Hexagon       |
+| Parameter               | Value / Range         | Notes                                                   |
+| ----------------------- | --------------------- | ------------------------------------------------------- |
+| Lanes / Rings           | `6` lanes, `10` rings | Wrap-around `0..5`, collision at ring `1`               |
+| Max ticks / tape cap    | `512` ticks / `4096`  | `HP1` tape cap prevents unbounded snapshot growth       |
+| Pulse cost / energy cap | `50` / `100`          | Starts at `50`; `+5`/tick, `+15` graze, `+25` beat      |
+| Shield & Focus duration | `3` ticks             | Absorbs 1 fatal crash (`+20` pts); slows `speed 2 -> 1` |
+| Tier thresholds         | `0/10/20/32/46/60`    | Point, Line, Triangle, Square, Pentagon, Hexagon        |
 
 ## UX & Accessibility Rules
 
