@@ -530,9 +530,6 @@ pub fn Engine(comptime cfg: Config) type {
         func_count: u32 = 0,
         root_node: u32 = 0,
         parse_depth: u16 = 0,
-        // During LIKO-12 parsing, a name maps to its latest top-level
-        // declaration's node-list offset plus one. Zero means unbound.
-        chunk_slots: [if (cfg.dialect == .liko12) cfg.max_strings else 0]u32 = undefined,
 
         // String pool (perm + dynamic)
         str_meta: [cfg.max_strings]StrMeta = undefined,
@@ -1833,7 +1830,11 @@ pub fn Engine(comptime cfg: Config) type {
             self.node_list_count = 0;
             self.func_count = 0;
             self.parse_depth = 0;
-            if (cfg.dialect == .liko12) @memset(&self.chunk_slots, 0);
+            // Parsing and state validation are disjoint phases. During parsing,
+            // reuse the validation scratch space to map each LIKO-12 name
+            // to its latest chunk declaration offset plus one. The validator
+            // clears these buckets before each string deduplication pass.
+            if (cfg.dialect == .liko12) @memset(self.val_str_buckets[0..cfg.max_strings], 0);
             self.root_node = try self.parseBlock(&[_]TokKind{.eof});
             if (self.peek().kind != .eof) return error.SyntaxError;
             self.freezePermStrings();
@@ -1926,7 +1927,7 @@ pub fn Engine(comptime cfg: Config) type {
         // the global table reuses heap accounting, GC and the save graph.
         fn chunkKey(self: *Self, name: u32) ExecError!u32 {
             if (cfg.dialect != .liko12) return 0;
-            const slot = self.chunk_slots[name];
+            const slot = self.val_str_buckets[name];
             if (slot == 0) return 0;
             const key = &self.node_lists[slot - 1];
             if (key.* == 0) {
@@ -1947,7 +1948,7 @@ pub fn Engine(comptime cfg: Config) type {
                 const name_str = try self.internStr(self.tokText(name_tok), true);
                 if (cfg.check_forbidden_globals and isForbiddenGlobal(self.tokText(name_tok))) return error.ForbiddenApi;
                 // Recursive local functions see their own binding.
-                if (chunk) self.chunk_slots[name_str] = 1 + try self.appendList(&[_]u32{0});
+                if (chunk) self.val_str_buckets[name_str] = 1 + try self.appendList(&[_]u32{0});
                 const target = if (chunk) try self.chunkKey(name_str) else name_str;
                 const fn_id = try self.parseFuncBody(false);
                 return self.allocNode(.{ .kind = .s_local_func, .a = target, .b = fn_id, .aux = @intFromBool(chunk) });
@@ -1980,7 +1981,7 @@ pub fn Engine(comptime cfg: Config) type {
             // distinct slots only after parsing the whole initializer list.
             if (chunk) {
                 for (self.node_lists[names_start..][0..names_len], names_start..) |*name, index| {
-                    self.chunk_slots[name.*] = @intCast(index + 1);
+                    self.val_str_buckets[name.*] = @intCast(index + 1);
                     name.* = 0; // Materialized by chunkKey only when referenced.
                 }
             }
@@ -3434,15 +3435,18 @@ pub fn Engine(comptime cfg: Config) type {
                 },
                 .e_method_call => {
                     const obj = try self.evalExpr(nd.a, env);
-                    // Lua strings dispatch only through the read-only
-                    // string library already installed for this guest.
-                    const methods = if (obj.tag == .table)
-                        obj.asU32()
-                    else if (cfg.dialect == .liko12 and obj.tag == .string)
-                        self.string_table
-                    else
-                        return error.RuntimeError;
-                    const method = self.tableGet(methods, Value.fromStr(nd.b));
+                    const method = if (cfg.dialect == .liko12) blk: {
+                        const table = if (obj.tag == .table)
+                            obj.asU32()
+                        else if (obj.tag == .string)
+                            self.string_table
+                        else
+                            return error.RuntimeError;
+                        break :blk self.tableGet(table, Value.fromStr(nd.b));
+                    } else blk: {
+                        if (obj.tag != .table) return error.RuntimeError;
+                        break :blk self.tableGet(obj.asU32(), Value.fromStr(nd.b));
+                    };
                     const sp = self.val_sp;
                     if (sp + 32 > self.val_stack.len) return if (cfg.dialect == .liko12) error.StackOverflow else error.CallDepthExceeded;
                     self.val_sp = sp + 32;
