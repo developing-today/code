@@ -291,7 +291,7 @@ else
       echo "$worker: version upload failed; the serving deployment is unchanged" >&2
       # Name the cause without echoing the whole report (it can carry
       # binding values): error lines only, long tokens redacted.
-      printf '%s\n' "$upload_output" | grep -iE 'error|failed|invalid|denied|forbidden' | tail -n 10 |
+      printf '%s\n' "$upload_output" | tail -n 30 |
         sed -E 's/[A-Za-z0-9_+/=-]{32,}/[redacted]/g' >&2 || true
       exit 1
     }
@@ -304,7 +304,7 @@ else
     # worker (releases for one worker are serialized by the caller).
     upload_output="$("$cli_bin" "${upload_args[@]}" 2>&1)" || {
       echo "$worker: version upload failed; the serving deployment is unchanged" >&2
-      printf '%s\n' "$upload_output" | grep -iE 'error|failed|invalid|denied|forbidden' | tail -n 10 |
+      printf '%s\n' "$upload_output" | tail -n 30 |
         sed -E 's/[A-Za-z0-9_+/=-]{32,}/[redacted]/g' >&2 || true
       exit 1
     }
