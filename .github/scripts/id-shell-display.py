@@ -170,7 +170,7 @@ def xdotool(*args):
 
 
 def native(binary, system, out):
-    from PIL import ImageGrab
+    from PIL import Image, ImageChops, ImageGrab
 
     proc = subprocess.Popen([binary, "--cartridge", system])
     try:
@@ -192,9 +192,6 @@ def native(binary, system, out):
                 )
                 title = image.crop((0, 0, w, h // 9))
                 footer = image.crop((0, h - h // 9, w, h))
-                # The fixture fills the middle 74% of the window's height.
-                # Exclude top/bottom text, including from the frame digest.
-                frame = image.crop((w // 4, h // 6, 3 * w // 4, h * 5 // 6))
                 if (
                     min(
                         len(set(part.convert("L").getdata()))
@@ -205,21 +202,29 @@ def native(binary, system, out):
                     continue
                 if previous is not None and footer.tobytes() == previous:
                     continue
+                # Some fixtures draw only at the edges. Find the whole
+                # texture between the captions, excluding window padding.
+                band = image.crop((0, h // 9, w, h - h // 9)).convert("RGB")
+                clear = Image.new("RGB", band.size, band.getpixel((0, 0)))
+                box = ImageChops.difference(band, clear).getbbox()
+                if not box or box[3] - box[1] < h * 0.65:
+                    continue
+                frame = band.crop(box)
+                if not any(lo != hi for lo, hi in frame.getextrema()):
+                    continue  # e.g. the NES fixture's first three frames
                 return image, title, footer.tobytes(), frame
             raise RuntimeError(f"{system}: no rendered heading or responsive caption")
 
         _, _, playing, _ = capture()
         xdotool("key", "F2")
+        capture(playing)
+        # Let the render pipeline drain after the first paused caption.
         _, _, paused, frozen = capture(playing)
         xdotool("key", "F5")
         image, title, saved, frame = capture(paused)
+        image.save(out / f"{system}.png")
         require(playing != saved, f"{system}: save returned to playing")
         require(frozen.tobytes() == frame.tobytes(), f"{system}: paused pixels changed")
-        require(
-            any(lo != hi for lo, hi in frame.getextrema()),
-            f"{system}: uniform framebuffer",
-        )
-        image.save(out / f"{system}.png")
         xdotool("key", "Escape")
         require(proc.wait(timeout=10) == 0, f"{system}: native exit failed")
         return {
