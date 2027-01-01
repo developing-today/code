@@ -1,4 +1,4 @@
-# Build via .github/workflows/id-ci-image.yml from the ID flake's locked
+# Build via .github/workflows/container-images.yml from the ID flake's locked
 # inputs. No project source, credentials or developer caches enter the image.
 { inputs }:
 let
