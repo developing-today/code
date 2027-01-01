@@ -1,4 +1,5 @@
 import cal.Recurrence
+import cal.PinnedZone
 import cal.Monthly
 import cal.DateSet
 import lib.RocNum
@@ -263,10 +264,10 @@ dispatch = |model, raw_ev| {
 }
 
 help_text : Str
-help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | add-ixdtf <uid> <UTC timestamp> <minutes> <title> | move-ixdtf <uid> <UTC timestamp> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | quit"
+help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | add-ixdtf <uid> <annotated timestamp> <minutes> <title> | move-ixdtf <uid> <annotated timestamp> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | quit"
 
 challenge_help_text : Str
-challenge_help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | add-ixdtf <uid> <UTC timestamp> <minutes> <title> | move-ixdtf <uid> <UTC timestamp> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | play/challenge/restart (level 1) | answer <n> or bare 1-4 | hint | undo (never refunds hints/tries/lives/points) | next (after a win: level up; after a loss: retry level) | score | quit (exits challenge)"
+challenge_help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | add-ixdtf <uid> <annotated timestamp> <minutes> <title> | move-ixdtf <uid> <annotated timestamp> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | play/challenge/restart (level 1) | answer <n> or bare 1-4 | hint | undo (never refunds hints/tries/lives/points) | next (after a win: level up; after a loss: retry level) | score | quit (exits challenge)"
 
 handle_as : Model, List(Str) -> Model
 handle_as = |model, args| {
@@ -340,30 +341,14 @@ handle_move = |model, args| {
     }
 }
 
-## RFC 9557 sections 2 and 3.4: shared calendar keeps UTC minute
-## instants. This explicit profile supports UTC/Etc/UTC annotations only;
-## Z and -00:00 identify a UTC instant and +00:00 agrees with the zone.
-## Refuse other offsets/annotations rather than silently drop a zone.
-## https://www.rfc-editor.org/rfc/rfc9557.html
-parse_utc_ixdtf : Str -> Try({ date : Str, time : Str }, [Invalid])
-parse_utc_ixdtf = |text| {
-    bytes = Str.to_utf8(text)
-    date = RocText.text_of(List.take_first(bytes, 10))
-    time = RocText.text_of(List.sublist(bytes, { start: 11, len: 5 }))
-    suffix = RocText.text_of(List.drop_first(bytes, 16))
-    tails = [":00Z[UTC]", ":00+00:00[UTC]", ":00-00:00[UTC]", ":00Z[!UTC]", ":00+00:00[!UTC]", ":00-00:00[!UTC]", ":00Z[Etc/UTC]", ":00+00:00[Etc/UTC]", ":00-00:00[Etc/UTC]", ":00Z[!Etc/UTC]", ":00+00:00[!Etc/UTC]", ":00-00:00[!Etc/UTC]"]
-    if RocText.byte_at(bytes, 10) == 84 and parse_dash_date(date).ok and parse_hhmm(time).ok and List.any(tails, |tail| tail == suffix) {
-        Ok({ date, time })
-    } else {
-        Err(Invalid)
-    }
-}
-
+## Shared stores UTC instants, so either occurrence of a repeated local
+## minute can be represented exactly. Only the pinned current-rule subset
+## is supported; the named annotation is not persisted in the UTC log.
 handle_ixdtf : Model, List(Str), Bool -> Model
-handle_ixdtf = |model, args, moving| match parse_utc_ixdtf(arg(args, 1)) {
-    Err(_) => { ..model, last_msg: "ERROR: invalid_ixdtf (UTC minute profile; use YYYY-MM-DDTHH:MM:00Z[UTC])" }
+handle_ixdtf = |model, args, moving| match PinnedZone.parse_ixdtf_instant(arg(args, 1)) {
+    Err(_) => { ..model, last_msg: "ERROR: invalid_ixdtf (use a supported pinned zone and exact minute)" }
     Ok(stamp) => {
-        ordinary = List.concat([arg(args, 0), stamp.date, stamp.time], List.drop_first(args, 2))
+        ordinary = List.concat([arg(args, 0), fmt_date(stamp.utc / minutes_per_day), fmt_hhmm(stamp.utc % minutes_per_day)], List.drop_first(args, 2))
         if moving { handle_move(model, ordinary) } else { handle_add(model, ordinary) }
     }
 }
@@ -1969,7 +1954,7 @@ expect {
 }
 
 expect {
-    bad = ["2023-02-29T09:00:00Z[UTC]", "0000-01-01T09:00:00Z[UTC]", "2024-02-29T24:00:00Z[UTC]", "2024-02-29T09:00:01Z[UTC]", "2024-02-29T09:00:00+01:00[UTC]", "2024-02-29T09:00:00Z[!America/New_York]", "2024-02-29T09:00:00Z[UTC][!x=y]", "2024-02-29T09:00:00Z"]
+    bad = ["2023-02-29T09:00:00Z[UTC]", "0000-01-01T09:00:00Z[UTC]", "2024-02-29T24:00:00Z[UTC]", "2024-02-29T09:00:01Z[UTC]", "2024-02-29T09:00:00+01:00[UTC]", "1900-02-28T09:00:00Z[!America/New_York]", "2026-03-08T02:30:00-05:00[America/New_York]", "2024-02-29T09:00:00Z[!Unknown/Zone]", "2024-02-29T09:00:00Z[UTC][!x=y]", "2024-02-29T09:00:00Z"]
     original = init(0)
     List.all(bad, |stamp| {
         refused = run(original, ["add-ixdtf nope ${stamp} 30 Bad"])
@@ -2268,3 +2253,11 @@ expect {
 
 # The browser supplies epoch milliseconds, beyond the twelve-digit reader.
 expect restore(snapshot(init(1766560007919))).seed == 1766560007919
+
+## Named zones are converted to the same UTC operation log, including
+## both repeated-hour instants, while preserving edit authorization.
+expect {
+    a = run(init(0), ["add-ixdtf first 2026-11-01T01:30:00-04:00[America/New_York] 30 First", "add-ixdtf second 2026-11-01T01:30:00-05:00[America/New_York] 30 Second", "grant bob edit", "as bob", "sync alice bob", "move-ixdtf second 2026-11-02T09:15:00+05:45[Asia/Kathmandu] 45", "syncall"])
+    b = run(init(0), ["add first 2026-11-01 05:30 30 First", "add second 2026-11-01 06:30 30 Second", "grant bob edit", "as bob", "sync alice bob", "move second 2026-11-02 03:30 45", "syncall"])
+    snapshot(a) == snapshot(b) and snapshot(restore(snapshot(a))) == snapshot(a)
+}

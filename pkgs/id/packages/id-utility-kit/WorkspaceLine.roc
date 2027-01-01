@@ -60,7 +60,11 @@ WorkspaceLine := {}.{
         }
     }
 
-    undo = |model, words, replay| {
+    undo = |model, words, replay| undo_with_label(model, words, replay, |_restored, active| active)
+
+    ## Replay through the same workspace transition, but let an app display
+    ## its decoded domain text instead of the storage command envelope.
+    undo_with_label = |model, words, replay, label| {
         if List.len(words) != 1 {
             { ..model, ok: Bool.False, message: "Use undo with no arguments." }
         } else {
@@ -68,7 +72,7 @@ WorkspaceLine := {}.{
                 Err(NothingToUndo) => { ..model, ok: Bool.False, message: "Nothing to undo." }
                 Ok(next_ws) => match replay({ ..model, workspace: next_ws }, next_ws.active.input) {
                     Ok(restored) => {
-                        msg = if next_ws.active.input == "" { "Undone to initial state." } else { "Undone to ${next_ws.active.input}." }
+                        msg = if next_ws.active.input == "" { "Undone to initial state." } else { "Undone to ${label(restored, next_ws.active.input)}." }
                         { ..restored, workspace: next_ws, ok: Bool.True, message: msg }
                     }
                     Err(BadState) => { ..model, ok: Bool.False, message: "Could not restore previous state." }
@@ -77,7 +81,11 @@ WorkspaceLine := {}.{
         }
     }
 
-    redo = |model, words, replay| {
+    redo = |model, words, replay| redo_with_label(model, words, replay, |_restored, active| active)
+
+    ## Replay through the same workspace transition, but let an app display
+    ## its decoded domain text instead of the storage command envelope.
+    redo_with_label = |model, words, replay, label| {
         if List.len(words) != 1 {
             { ..model, ok: Bool.False, message: "Use redo with no arguments." }
         } else {
@@ -85,7 +93,7 @@ WorkspaceLine := {}.{
                 Err(NothingToRedo) => { ..model, ok: Bool.False, message: "Nothing to redo." }
                 Ok(next_ws) => match replay({ ..model, workspace: next_ws }, next_ws.active.input) {
                     Ok(restored) => {
-                        msg = if next_ws.active.input == "" { "Redone to initial state." } else { "Redone to ${next_ws.active.input}." }
+                        msg = if next_ws.active.input == "" { "Redone to initial state." } else { "Redone to ${label(restored, next_ws.active.input)}." }
                         { ..restored, workspace: next_ws, ok: Bool.True, message: msg }
                     }
                     Err(BadState) => { ..model, ok: Bool.False, message: "Could not restore next state." }
