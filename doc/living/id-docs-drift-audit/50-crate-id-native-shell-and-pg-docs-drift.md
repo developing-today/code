@@ -1,21 +1,21 @@
 # ID Docs-vs-Code Drift Audit: Slice 50 (`id-native-shell` and `id-pg` crate module docs)
 
 - **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
-- **Batch:** `20792-b16` (Series 2; re-audited in `b235`)
-- **Base SHA:** `19fb77cc32ffff53e292d35e0d2389910a15a9d8` (initial snapshot `41e314654146ddb834029316caa54f0bf3dd3119`)
-- **Re-audited (UTC):** `2026-12-31T18:38:00Z` (`compiled_by_producer: false`, statically audited only)
+- **Batch:** `20792-b16` (Series 2; re-audited in `b235`, `b246`)
+- **Base SHA:** `5b1e8ec163742a73e6cd9b713afb689988c2b0cb` (initial snapshot `41e314654146ddb834029316caa54f0bf3dd3119`)
+- **Re-audited (UTC):** `2027-01-01T05:32:00Z` (`compiled_by_producer: false`, statically audited only)
 - **Audited crates:**
   - [`pkgs/id/crates/id-native-shell/Cargo.toml`](../../../pkgs/id/crates/id-native-shell/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-native-shell/src/lib.rs), [`src/main.rs`](../../../pkgs/id/crates/id-native-shell/src/main.rs) (`src/*.rs`)
   - [`pkgs/id/crates/id-pg/Cargo.toml`](../../../pkgs/id/crates/id-pg/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-pg/src/lib.rs) (`src/*.rs`)
 - **Summary:** 9 claims checked -- 9 holds, 0 drifted, 0 unverifiable.
 
-> **Status update (`19fb77cc32`, 2026-12-31 UTC):** Re-audited statically against `19fb77cc32ffff53e292d35e0d2389910a15a9d8` (`compiled_by_producer: false`). All 9 claims continue to **hold** verbatim (`id-native-shell` depends only on `id-core` at runtime, exports all 11 `pub mod` modules plus `src/main.rs`; `id-pg` depends only on `serde` at runtime and exposes all 10 internal modules and documented symbols).
+> **Status update (`5b1e8ec163`, 2027-01-01 UTC):** Re-audited statically against `5b1e8ec163742a73e6cd9b713afb689988c2b0cb` (`compiled_by_producer: false`). Reconciled Claim #1: `id-native-shell/Cargo.toml` `[dependencies]` now includes both `id` (`default-features = false, features = ["world"]`, line 41) and `id-core` (line 44), while `id-worlds` remains dev-only (lines 68-70). Claims #2-#9 continue to **hold** verbatim (`id-native-shell` exports all 11 `pub mod` modules, internal `session`, and `src/main.rs`; `id-pg` depends only on `serde` at runtime and exposes all 10 internal modules and documented symbols).
 
 ## Claim Table
 
 | #   | Source doc                                                           | Claimed behavior / surface                                                                                                                                                                                          | Code / artifact evidence at base SHA                                                           | Verdict |
 | --- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------- |
-| 1   | `id-native-shell/Cargo.toml`                                         | Client-only Bevy reference shell for F13.1 (`pkgs/id/contract/shell-contract.v1.json`) depending only on `id-core` among workspace runtime crates                                                                   | Verified: only `id-core` appears in `id-native-shell` `[dependencies]`                         | HOLDS   |
+| 1   | `id-native-shell/Cargo.toml`                                         | Client-only Bevy reference shell for F13.1 (`pkgs/id/contract/shell-contract.v1.json`) depending on `id` (`features = ["world"]`) and `id-core` among workspace runtime crates (with `id-worlds` dev-only)             | Verified at `Cargo.toml:41,44,68-70` (reconciled from stale "only `id-core`" wording)          | HOLDS   |
 | 2   | `id-native-shell/src/lib.rs`                                         | Exports 11 public modules (`audio`, `commands`, `directory`, `events`, `form`, `offline_working_set`, `providers`, `render`, `scene`, `tag_suggestions`, `widget`) plus internal `session` and binary `src/main.rs` | Exact match in `pkgs/id/crates/id-native-shell/src/lib.rs`                                     | HOLDS   |
 | 3   | `id-native-shell/src/render.rs`, `scene.rs`, `audio.rs`, `widget.rs` | Bevy surface renderers (`ScreenGrid`, `SceneRenderPlugin`, `AudioCueModel`, `WidgetControlModel`)                                                                                                                   | All documented types exist in their respective source files                                    | HOLDS   |
 | 4   | `id-native-shell/src/form.rs`, `providers.rs`, `directory.rs`        | Trusted form widgets (`native_form_input_manifest`, `MAX_FORM_RESULT_BYTES`), client provider refusal codes (`REFUSAL_*`), and world directory (`WorldDirectory`, `MAX_RECENT_WORLDS`)                              | All documented symbols exist in `src/form.rs`, `src/providers.rs`, and `src/directory.rs`      | HOLDS   |
@@ -27,7 +27,7 @@
 
 ## Drifts to Follow Up
 
-None. All 9 checked claims across `id-native-shell` and `id-pg` hold against `HEAD` at `19fb77cc32ffff53e292d35e0d2389910a15a9d8`.
+None. Claim #1 was reconciled to reflect `id` (`features = ["world"]`) alongside `id-core` in `id-native-shell/Cargo.toml:41,44`; all 9 checked claims across `id-native-shell` and `id-pg` hold against `HEAD` at `5b1e8ec163742a73e6cd9b713afb689988c2b0cb`.
 
 ## Related Living Specifications
 
