@@ -145,31 +145,31 @@ web build against an independent fixed-point model, renderer and bot.
 
 Verified against `records : Model -> Str` (`game/Game.roc:824-857`), `snapshot : Model -> Str` (`game/Game.roc:922-923`), and `restore : Str -> Model` (`game/Game.roc:925-926`) in [`game/Game.roc`](game/Game.roc):
 
-| JSON path | Type | Description / Source |
-| --- | --- | --- |
-| `app_id` | `string` | Constant `"pinball-table"` (`game/Game.roc:827`). |
-| `seed` | `number` | Active table seed (`m.seed`). |
-| `tick` | `number` | Elapsed physics ticks (`m.tick`). |
-| `phase` | `string` | Current phase (`"serve"`, `"play"`, `"won"`, or `"over"`). |
-| `score` | `number` | Current table score (`m.score`). |
-| `table` | `number` | Escalation table number (`1+`, `m.table`). |
-| `target` | `number` | Target score to win this table (`m.target`). |
-| `notice` | `string` | Active status/rejection notice (`m.notice`). |
-| `balls_left` | `number` | Remaining balls (`m.balls_left`). |
-| `mult` | `number` | Active score multiplier (`1..5`, `m.mult`). |
-| `locks` | `number` | Balls locked for multiball (`m.locks`). |
-| `nudges` | `number` | Nudges used on the current ball (`m.nudges`). |
-| `grade` | `string` | Current grade (`S`–`F`, `grade_of(m)`). |
-| `flippers` | `number[2]` | `[m.left, m.right]` flipper positions (`0` rest to `4` raised). |
-| `lanes` | `boolean[]` | Rollover lane lit states (`m.lanes`). |
-| `balls` | `number[][5]` | Active balls as `[id, x, y, vx, vy]` in sixteenths (`m.balls`). |
-| `rows` | `string[]` | Rendered ASCII table rows (`table_rows(m)`). |
-| `app_result.app_id` | `string` | Constant `"pinball-table"` (`game/Game.roc:847`). |
-| `app_result.result_kind` | `string` | Constant `"score"` (`game/Game.roc:848`). |
-| `app_result.players` | `string[]` | Constant `["player"]` (`game/Game.roc:849`). |
-| `app_result.score` | `number` | Mirrors `m.score`. |
-| `app_result.outcome` | `string` | Match outcome (`outcome(m)`). |
-| `app_result.grade` | `string` | Mirrors `grade_of(m)`. |
-| `app_result.summary` | `string` | `"score <score>/<target> on table <table>, <balls_left> balls left, grade <grade> (<phase>)"`. |
+| JSON path                | Type          | Description / Source                                                                           |
+| ------------------------ | ------------- | ---------------------------------------------------------------------------------------------- |
+| `app_id`                 | `string`      | Constant `"pinball-table"` (`game/Game.roc:827`).                                              |
+| `seed`                   | `number`      | Active table seed (`m.seed`).                                                                  |
+| `tick`                   | `number`      | Elapsed physics ticks (`m.tick`).                                                              |
+| `phase`                  | `string`      | Current phase (`"serve"`, `"play"`, `"won"`, or `"over"`).                                     |
+| `score`                  | `number`      | Current table score (`m.score`).                                                               |
+| `table`                  | `number`      | Escalation table number (`1+`, `m.table`).                                                     |
+| `target`                 | `number`      | Target score to win this table (`m.target`).                                                   |
+| `notice`                 | `string`      | Active status/rejection notice (`m.notice`).                                                   |
+| `balls_left`             | `number`      | Remaining balls (`m.balls_left`).                                                              |
+| `mult`                   | `number`      | Active score multiplier (`1..5`, `m.mult`).                                                    |
+| `locks`                  | `number`      | Balls locked for multiball (`m.locks`).                                                        |
+| `nudges`                 | `number`      | Nudges used on the current ball (`m.nudges`).                                                  |
+| `grade`                  | `string`      | Current grade (`S`–`F`, `grade_of(m)`).                                                        |
+| `flippers`               | `number[2]`   | `[m.left, m.right]` flipper positions (`0` rest to `4` raised).                                |
+| `lanes`                  | `boolean[]`   | Rollover lane lit states (`m.lanes`).                                                          |
+| `balls`                  | `number[][5]` | Active balls as `[id, x, y, vx, vy]` in sixteenths (`m.balls`).                                |
+| `rows`                   | `string[]`    | Rendered ASCII table rows (`table_rows(m)`).                                                   |
+| `app_result.app_id`      | `string`      | Constant `"pinball-table"` (`game/Game.roc:847`).                                              |
+| `app_result.result_kind` | `string`      | Constant `"score"` (`game/Game.roc:848`).                                                      |
+| `app_result.players`     | `string[]`    | Constant `["player"]` (`game/Game.roc:849`).                                                   |
+| `app_result.score`       | `number`      | Mirrors `m.score`.                                                                             |
+| `app_result.outcome`     | `string`      | Match outcome (`outcome(m)`).                                                                  |
+| `app_result.grade`       | `string`      | Mirrors `grade_of(m)`.                                                                         |
+| `app_result.summary`     | `string`      | `"score <score>/<target> on table <table>, <balls_left> balls left, grade <grade> (<phase>)"`. |
 
 - **Checkpoints (`HistorySave` JSON)**: `snapshot` (`game/Game.roc:922-923`) wraps `snapshot_body(model)` with `HistorySave.with_note(..., "notice", model.notice)`; `restore` (`game/Game.roc:925-926`) delegates to `HistorySave.keep_note(...)` and replays actions via `replay_table` (`L934+`).
