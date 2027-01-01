@@ -3868,3 +3868,48 @@ lane (no local cargo, no verify dispatch per lane rules); the oracle
 was re-derived by reading production as cited above. Compile/runtime/
 clippy proof is the parent's verify dispatch, and clippy will remain
 red until the id-grants baseline is fixed in its own lane.
+
+## Round 43 fix-forward child fix lane — set fix12b43-id-worlds-1 (PR #36795)
+
+Verify-1 run 53207702948: stem `world_spill_gate_invariants_proptest`
+`TEST_RC=101` (compile, no test ran); `CLIPPY_RC_id-worlds=101` on the
+id-grants baseline (#35382, ignored per lane scope) before clippy reached
+this test target, so there are no own-path clippy diagnostics in the log.
+Test-side fix only; no production change, no API widening, no assertion
+weakened, no local cargo run (CI-first).
+
+Root cause: single E0382 borrow-of-moved-value at test :60 —
+`prop_assert_eq!(received, payload)` (test :49) moved the `Vec<u8>`
+payload, which the deny-path `dispatch_spill(..., &payload, ...)` then
+borrowed. Fixed by comparing slices, no clone and no allocation:
+`prop_assert_eq!(received.as_slice(), payload.as_slice())` — the same
+exact oracle (bytes received on Allow are exactly the payload), and
+`payload` stays alive for the deny dispatch.
+
+Oracle alignment (production citations,
+`pkgs/id/crates/id-worlds/src/world/spill_gate.rs`):
+
+- `dispatch_spill` (:243-255) takes `journal_copy: &[u8]`; on `Allow` it
+  calls `send(journal_copy)` exactly once and returns `Ok(())`, on
+  `Deny(reasons)` it never calls `send` and returns `Err(reasons.clone())`
+  — exactly the allow-once / deny-never / reasons-preserved assertions.
+- `SpillDeny::replay_lag` (:100-109) is
+  `Some(required_position.saturating_sub(replayed_position))` for
+  `ReplayPending` and `None` for `Residency`/`Lease`; the variant
+  predicates are plain `matches!` (:82-95), so an empty
+  `Residency(Vec::new())` is still residency.
+- `SpillDecision::denial_reasons` (:126-131) is `&[]` on `Allow` and the
+  reasons slice on `Deny`; `has_*_denial`/`has_replay_pending`
+  (:134-152) are `any(...)` over that slice, matching the flag
+  assertions in all three tests.
+
+Clippy hand audit of the whole file (clippy never reached the target):
+no other moved-then-borrowed values (`deny_reasons.clone()` feeds the
+later exact `Err(deny_reasons)` assertion), no casts, no unwrap/expect/
+panic, no constant assertions, no struct-pattern `prop_assert!` format
+hazard; the slice comparison adds no clone for clippy to flag.
+
+Residual risk: the suite has never executed (compile blocked verify-1)
+and own-path clippy remains unobserved until a verify run gets past the
+id-grants baseline; compile/runtime proof is the parent's verify
+dispatch.
