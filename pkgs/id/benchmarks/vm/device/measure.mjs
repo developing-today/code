@@ -84,6 +84,21 @@ function distribution(values) {
   return { p50: percentile(sorted, 50), p95: percentile(sorted, 95), p99: percentile(sorted, 99),
     max: sorted.at(-1), over16_7ms: sorted.filter(n => n > 16.7).length };
 }
+function checkedSample(s) {
+  const sample = {};
+  for (const k of ["elapsedMs", "hostCpuMs", "hostPssKiB", "thermalStatus",
+    "batteryCurrentMicroA", "batteryEnergyNWh"]) {
+    if (s[k] === null && !k.startsWith("host") && k !== "elapsedMs") {
+      sample[k] = null;
+      continue;
+    }
+    assert(Number.isSafeInteger(s[k]));
+    if (k !== "batteryCurrentMicroA") assert(s[k] >= 0);
+    if (k === "thermalStatus") assert(s[k] <= 6);
+    sample[k] = s[k];
+  }
+  return sample;
+}
 function convert(raw) {
   assert(!raw.error, raw.error);
   assert.equal(raw.host, android ? "android-webview" : "browser-wasm");
@@ -94,15 +109,8 @@ function convert(raw) {
   for (const k of ["model", "build", "os", "runtime"]) {
     assert(typeof raw[k] === "string" && raw[k].trim() && raw[k].length <= 256 && !/[\r\n]/.test(raw[k]));
   }
-  const samples = raw.samples.map(s => {
-    const sample = {};
-    for (const k of ["elapsedMs", "hostCpuMs", "hostPssKiB", "thermalStatus",
-      "batteryCurrentMicroA", "batteryEnergyNWh"]) {
-      assert(Number.isFinite(s[k]) || s[k] === null && !k.startsWith("host") && k !== "elapsedMs");
-      sample[k] = s[k];
-    }
-    return sample;
-  });
+  for (const n of [raw.cpuCount, raw.memoryBytes]) assert(Number.isSafeInteger(n) && n > 0);
+  const samples = raw.samples.map(checkedSample);
   if (android) {
     assert(samples.length >= 2);
     for (let i = 1; i < samples.length; i++) {
@@ -148,7 +156,7 @@ function convert(raw) {
       networkMs: null, wallEqualsCpuClaimed: false },
     privacy: { sanitized: true, strippedFieldCount: 0 }, status: budget.passed ? "ok" : "budget-exceeded" };
   return { result, detail: { schema: "id.device-trends/v1", target: mode, revision, samples,
-    submitToNextAnimationFrameMs: distribution(latency),
+    inputToNextAnimationFrameMs: distribution(latency),
     firstPlayableMs: it.map(r => r.firstPlayableMs), guestHash, inputHash: raw.inputHash, expected } };
 }
 
@@ -164,6 +172,16 @@ if (mode === "prepare") {
       assert.throws(() => convert(changed));
     };
     reject(r => r.host = "android-webview");
+    reject(r => r.cpuCount = 0);
+    reject(r => r.memoryBytes = -1);
+    // Sensor format fixtures only. No sample enters an evidence record.
+    const fixture = { elapsedMs: 42, hostCpuMs: 2, hostPssKiB: 1000, thermalStatus: null,
+      batteryCurrentMicroA: -5, batteryEnergyNWh: null };
+    assert.deepEqual(checkedSample(fixture), fixture);
+    for (const k of ["elapsedMs", "hostCpuMs", "hostPssKiB", "thermalStatus", "batteryEnergyNWh"]) {
+      assert.throws(() => checkedSample({ ...fixture, [k]: -1 }));
+    }
+    assert.throws(() => checkedSample({ ...fixture, thermalStatus: 7 }));
     reject(r => r.runs[2].frames.pop());
     reject(r => r.runs[1].finalDigest = "");
     reject(r => r.revision = "");
@@ -174,5 +192,5 @@ if (mode === "prepare") {
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, mode + ".json"), JSON.stringify(result, null, 2) + "\n");
   writeFileSync(join(directory, mode + "-trends.json"), JSON.stringify(detail, null, 2) + "\n");
-  console.log(mode, result.workload, result.timings, detail.submitToNextAnimationFrameMs);
+  console.log(mode, result.workload, result.timings, detail.inputToNextAnimationFrameMs);
 }
