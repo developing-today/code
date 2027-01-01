@@ -14,7 +14,7 @@ use id_worlds::safety_report::{
 use id_worlds::safety_review_queue::{
     ClosureDecision, ClosureLog, Moderators, QueueError, QueuePolicy, ReviewQueue, SignedClosure,
 };
-use id_worlds::world_records::Records;
+use id_worlds::world::Records;
 use proptest::prelude::*;
 
 fn arb_reason() -> impl Strategy<Value = ReportReason> {
@@ -182,10 +182,11 @@ proptest! {
             &reporter,
         )
         .map_err(|err| TestCaseError::fail(format!("future sign failed: {err}")))?;
-        prop_assert!(matches!(
+        let future_refused = matches!(
             reports.file(future_report, &scope, now_ms, None),
             Err(ReportError::FromTheFuture { .. })
-        ));
+        );
+        prop_assert!(future_refused);
 
         // Valid in-scope report files cleanly and enters open queue.
         let valid_report = SignedReport::sign(

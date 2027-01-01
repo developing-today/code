@@ -208,9 +208,9 @@ proptest! {
         }
 
         // Exact name (newest first), then category match, then description-only match.
-        prop_assert_eq!(summary[0], (term.clone(), v_high));
-        prop_assert_eq!(summary[1], (term, v_low));
-        prop_assert_eq!(summary[2].0, cat_prog);
-        prop_assert_eq!(summary[3].0, desc_prog);
+        prop_assert_eq!(summary[0].clone(), (term.clone(), v_high));
+        prop_assert_eq!(summary[1].clone(), (term, v_low));
+        prop_assert_eq!(summary[2].0.clone(), cat_prog);
+        prop_assert_eq!(summary[3].0.clone(), desc_prog);
     }
 }

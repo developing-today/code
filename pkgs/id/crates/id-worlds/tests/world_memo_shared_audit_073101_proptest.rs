@@ -106,8 +106,8 @@ proptest! {
         let outcome = audit_offer(&mut ledger, &key_hex, &honest, &offer)
             .ok_or_else(|| TestCaseError::fail("audit_offer returned None on valid key"))?;
         prop_assert_eq!(outcome.quarantined.len(), 1);
-        prop_assert!(outcome.quarantined.contains(&key_b.verifying_key().to_bytes()));
-        prop_assert!(!outcome.quarantined.contains(&key_a.verifying_key().to_bytes()));
+        prop_assert!(outcome.quarantined.iter().any(|proof| proof.receipt.builder == key_b.verifying_key().to_bytes()));
+        prop_assert!(!outcome.quarantined.iter().any(|proof| proof.receipt.builder == key_a.verifying_key().to_bytes()));
     }
 
     /// `spot_check_per_mille` boundaries: 0 always serves an honest trusted
@@ -233,7 +233,8 @@ proptest! {
             &key_hex,
             &offer_ab,
         );
-        prop_assert!(matches!(res_ab, SharedAdmission::Serve { ref vouched_by } if vouched_by.len() == 2));
+        let serve_two = matches!(res_ab, SharedAdmission::Serve { ref vouched_by } if vouched_by.len() == 2);
+        prop_assert!(serve_two);
     }
 
     /// Mutating `next_snapshot` while leaving `output` untouched invalidates

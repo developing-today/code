@@ -162,13 +162,13 @@ proptest! {
             state_keys: keys,
         };
         prop_assert_eq!(tw.clone(), tw);
-        prop_assert!(!format!("{tw:?}").is_empty());
+        prop_assert!(!format!("{:?}", tw).is_empty());
 
         let tr = TemplateResume {
             installed: hashes,
             gaps: Vec::new(),
         };
         prop_assert_eq!(tr.clone(), tr);
-        prop_assert!(!format!("{tr:?}").is_empty());
+        prop_assert!(!format!("{:?}", tr).is_empty());
     }
 }

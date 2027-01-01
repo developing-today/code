@@ -54,7 +54,13 @@ proptest! {
             let (mut journal, initial) =
                 FileJournal::open_with_ack_mode(&path, &world_id, ack_mode).unwrap();
             prop_assert_eq!(journal.ack_mode(), ack_mode);
-            prop_assert_eq!(journal.unsynced_appends(), 0);
+            // The header append itself is unsynced in the relaxed modes
+            // (journal_io.rs append_write counts it; Sync syncs it).
+            let header_pending = match ack_mode {
+                JournalAckMode::Sync => 0,
+                JournalAckMode::Batched | JournalAckMode::Async => 1,
+            };
+            prop_assert_eq!(journal.unsynced_appends(), header_pending);
             prop_assert_eq!(initial.len(), 1);
 
             for (idx, entry) in entries.iter().enumerate() {
@@ -63,9 +69,9 @@ proptest! {
                 match ack_mode {
                     JournalAckMode::Sync => prop_assert_eq!(journal.unsynced_appends(), 0),
                     JournalAckMode::Batched => {
-                        prop_assert_eq!(journal.unsynced_appends(), written % JOURNAL_ACK_BATCH_SIZE);
+                        prop_assert_eq!(journal.unsynced_appends(), (header_pending + written) % JOURNAL_ACK_BATCH_SIZE);
                     }
-                    JournalAckMode::Async => prop_assert_eq!(journal.unsynced_appends(), written),
+                    JournalAckMode::Async => prop_assert_eq!(journal.unsynced_appends(), header_pending + written),
                 }
             }
 

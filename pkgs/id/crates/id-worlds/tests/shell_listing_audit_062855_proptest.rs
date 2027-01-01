@@ -259,8 +259,8 @@ proptest! {
         };
         let out = inspect(&signed, &ctx);
         prop_assert_eq!(out.standing, PublisherStanding::Trusted);
-        prop_assert_eq!(out.compatibility, Compatibility::Matches);
-        prop_assert_eq!(out.evidence, EvidenceStanding::Passed(EvidenceBasis::SelfReported));
+        prop_assert_eq!(&out.compatibility, &Compatibility::Matches);
+        prop_assert_eq!(&out.evidence, &EvidenceStanding::Passed(EvidenceBasis::SelfReported));
 
         if unobserved {
             prop_assert_eq!(out.freshness, Freshness::Unobserved);
