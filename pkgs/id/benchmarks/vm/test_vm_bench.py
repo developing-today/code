@@ -201,35 +201,37 @@ class CheckRegressionTests(unittest.TestCase):
         self.assertEqual(len(profiles), 25)
 
     def test_hosted_arm64_d84_references(self) -> None:
-        """Oracle: six suites on 0xd84 match once each, never against a 0xd49 reference."""
+        """Oracle: first 0xd84 reference and independent repeat both match exactly once, never against 0xd49."""
         baseline = load_baselines()
-        archive = HERE / "evidence" / "36101" / "53121235322" / "arm64"
-        files = sorted(archive.rglob("*.json"))
-        self.assertEqual(len(files), 6)
-        profiles, checked = set(), 0
-        for path in files:
-            doc = json.loads(path.read_text(encoding="utf-8"))
-            rows, _ = check_regression.unpack_document(doc, "archived")
-            self.assertTrue(rows)
-            for row in rows:
-                self.assertEqual(baseline["results"].count(row), 1)
-                self.assertEqual(row["environment"]["gitRevision"], "f62cae21")
-                self.assertEqual(row["environment"]["hardwareModel"], "arm64 0x41/0xd84")
-                self.assertEqual(row["environment"]["runnerVersion"], "node v22.24.0")
-                self.assertEqual(row["target"]["isolation"], "isolated")
-                self.assertEqual(row["workload"]["ticksExecuted"], 120)
-                self.assertEqual(row["workload"]["ticksSkipped"], 0)
-                other = copy.deepcopy(row)
-                other["environment"]["hardwareModel"] = "arm64 0x41/0xd49"
-                reasons = check_regression.check_comparability(row, other)
-                self.assertTrue(any(reason.startswith("hardwareModel ") for reason in reasons))
-                if row["workload"]["id"].startswith("adapter-"):
-                    profiles.add(row["workload"]["systemId"])
-            failures, notes = check_regression.evaluate_suite(doc, baseline, load_thresholds(), strict_budgets=True)
-            self.assertEqual(failures, [])
-            self.assertEqual(sum(n.startswith("OK:") for n in notes), len(rows), notes)
-            checked += len(rows)
-        self.assertEqual((checked, len(profiles)), (33, 25))
+        for run_id, revision in (("53115515737", "0c436d11"), ("53121235322", "f62cae21")):
+            with self.subTest(run_id=run_id):
+                archive = HERE / "evidence" / "36101" / run_id / "arm64"
+                files = sorted(archive.rglob("*.json"))
+                self.assertEqual(len(files), 6)
+                profiles, checked = set(), 0
+                for path in files:
+                    doc = json.loads(path.read_text(encoding="utf-8"))
+                    rows, _ = check_regression.unpack_document(doc, "archived")
+                    self.assertTrue(rows)
+                    for row in rows:
+                        self.assertEqual(baseline["results"].count(row), int(run_id == "53115515737"))
+                        self.assertEqual(row["environment"]["gitRevision"], revision)
+                        self.assertEqual(row["environment"]["hardwareModel"], "arm64 0x41/0xd84")
+                        self.assertEqual(row["environment"]["runnerVersion"], "node v22.24.0")
+                        self.assertEqual(row["target"]["isolation"], "isolated")
+                        self.assertEqual(row["workload"]["ticksExecuted"], 120)
+                        self.assertEqual(row["workload"]["ticksSkipped"], 0)
+                        other = copy.deepcopy(row)
+                        other["environment"]["hardwareModel"] = "arm64 0x41/0xd49"
+                        reasons = check_regression.check_comparability(row, other)
+                        self.assertTrue(any(reason.startswith("hardwareModel ") for reason in reasons))
+                        if row["workload"]["id"].startswith("adapter-"):
+                            profiles.add(row["workload"]["systemId"])
+                    failures, notes = check_regression.evaluate_suite(doc, baseline, load_thresholds(), strict_budgets=True)
+                    self.assertEqual(failures, [])
+                    self.assertEqual(sum(n.startswith("OK:") for n in notes), len(rows), notes)
+                    checked += len(rows)
+                self.assertEqual((checked, len(profiles)), (33, 25))
 
     def test_hosted_x86_adapter_and_native_references(self) -> None:
         """Oracle: 25 adapter and 3 native rows from the original x86 runner ZIP."""
