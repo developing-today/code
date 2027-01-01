@@ -14,7 +14,7 @@ use id_sync::federation::slices::b23_routing_state::{
     RoutingState, changes,
 };
 use id_sync::federation::slices::b32_ingest_gate::{
-    FreshnessWindow, IngressPath, IngestGate, RejectReason, SignerAuthorization, sign_envelope,
+    FreshnessWindow, IngestGate, IngressPath, RejectReason, SignerAuthorization, sign_envelope,
 };
 use proptest::prelude::*;
 

@@ -43,14 +43,14 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/orbit-arcade/stdio/build.sh
 
 Line-by-line parity check against `pkgs/id/apps/orbit-arcade/app.toml`, `game/Game.roc` (761 lines, 37 inline `expect` checks at `L522-761`), and platform build scripts (`base_sha` `64b3b218a72b36d1a400b927aca289359f1d7169`, 0 code-level drift):
 
-| Manifest field (`app.toml`) | Declared value | Verified source / artifact |
-| --- | --- | --- |
-| `[app] id` | `"orbit-arcade"` | `game/Game.roc:441` (`app_id: "orbit-arcade"` in `records`) |
-| `[app] name` / `version` | `"Gravity Gunner"` / `"0.1.0"` | `game/Game.roc:441` (`title: "Gravity Gunner"`) & manifest metadata |
-| `[app] primary_genre` / `genres` | `"arcade"` / `["arcade", "shooter"]` | Beat-driven orbital arcade shooter |
-| `[program] kind` / `source` | `"roc-world"` / `"program/"` | `program/main.roc:10` (`Game.program`, `game/Game.roc:45`) & `program/build.sh` (`scripts/build-midway.sh`) |
-| `[interfaces.web] mode` / `route` | `"adapter"` / `"/orbit-arcade"` | `web/main.roc:10` (`Game.program`) & `web/build.sh` |
-| `[platforms] supported` | `roc-world`, `roc-web-wasm`, `roc-stdio` | `program/main.roc`, `web/main.roc`, `stdio/main.roc:12` (`Inspect.stdio(Game.program)`) |
-| `[platforms] default_surface` / `line_mode` | `"text"` / `true` | `game/Game.roc:436-437` (`layout`) & `stdio/build.sh` |
-| `[platforms] wasm_bundle` | `"web/orbit-arcade-web.wasm"` | `web/build.sh` (`scripts/build-midway.sh`) |
-| `[platforms] purity` / `permissions` | `"impure"` / `["time.tick"]` | `game/Game.roc:396-397` (`RocCap.beat_subscription(..., 500)` -> `time.tick:500`) |
+| Manifest field (`app.toml`)                 | Declared value                           | Verified source / artifact                                                                                  |
+| ------------------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `[app] id`                                  | `"orbit-arcade"`                         | `game/Game.roc:441` (`app_id: "orbit-arcade"` in `records`)                                                 |
+| `[app] name` / `version`                    | `"Gravity Gunner"` / `"0.1.0"`           | `game/Game.roc:441` (`title: "Gravity Gunner"`) & manifest metadata                                         |
+| `[app] primary_genre` / `genres`            | `"arcade"` / `["arcade", "shooter"]`     | Beat-driven orbital arcade shooter                                                                          |
+| `[program] kind` / `source`                 | `"roc-world"` / `"program/"`             | `program/main.roc:10` (`Game.program`, `game/Game.roc:45`) & `program/build.sh` (`scripts/build-midway.sh`) |
+| `[interfaces.web] mode` / `route`           | `"adapter"` / `"/orbit-arcade"`          | `web/main.roc:10` (`Game.program`) & `web/build.sh`                                                         |
+| `[platforms] supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio` | `program/main.roc`, `web/main.roc`, `stdio/main.roc:12` (`Inspect.stdio(Game.program)`)                     |
+| `[platforms] default_surface` / `line_mode` | `"text"` / `true`                        | `game/Game.roc:436-437` (`layout`) & `stdio/build.sh`                                                       |
+| `[platforms] wasm_bundle`                   | `"web/orbit-arcade-web.wasm"`            | `web/build.sh` (`scripts/build-midway.sh`)                                                                  |
+| `[platforms] purity` / `permissions`        | `"impure"` / `["time.tick"]`             | `game/Game.roc:396-397` (`RocCap.beat_subscription(..., 500)` -> `time.tick:500`)                           |

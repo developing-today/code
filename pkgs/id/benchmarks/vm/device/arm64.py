@@ -1,8 +1,12 @@
-"""Pair a physical ARM64 Chromium capture with the same native workload (#32784)."""
+"""Pair a physical ARM64 Chromium capture with the same native workload (#32784).
+
+Usage: arm64.py OUTPUT --physical or arm64.py --help (-h).
+--physical asserts a physical ARM64 desktop outside a VM, container or CI.
+#3352: parse the entire invocation before any measurement, subprocess or write.
+"""
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 from pathlib import Path
@@ -110,18 +114,21 @@ def measure(cmd: list[str], path: Path) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", type=Path)
-    parser.add_argument("--physical", required=True, action="store_true",
-                        help="I am on a physical ARM64 desktop, outside a VM, container or CI")
-    args = parser.parse_args()
+    args = sys.argv[1:]
+    if args in (["--help"], ["-h"]):
+        print(__doc__)
+        return 0
+    if len(args) != 2 or not args[0] or args[0].startswith("-") or args[1] != "--physical":
+        print(f"Unexpected arguments {args!r}\n{__doc__}", file=sys.stderr)
+        return 2
+    directory = Path(args[0]).resolve()
     require(not os.getenv("CI") and platform.machine() in {"arm64", "aarch64"}, "requires physical ARM64")
     require(output("node", "-p", "process.arch") == "arm64", "requires native Node")
     require(output("git", "status", "--porcelain") == "", "clean checkout required")
     revision = output("git", "rev-parse", "HEAD")
-    binary = args.output.resolve() / "native/release/vm-native-compare"
+    binary = directory / "native/release/vm-native-compare"
     require(binary.is_file(), "build the native runner first")
-    out = args.output.resolve() / "capture"
+    out = directory / "capture"
     out.mkdir()
     checks = {
         "desktop-arm64": ["node", str(VM / "device/measure.mjs"), "desktop-arm64", str(out), "--physical"],
