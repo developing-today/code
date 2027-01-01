@@ -823,7 +823,16 @@ export async function selectHostFromPool(
   const onlineOnly = eligible.filter((e) => e.host.status === "online");
   const poolToScore = onlineOnly.length > 0 ? onlineOnly : eligible;
 
-  const telemetryMap = await telemetryStore.latestAll(poolToScore.map((e) => e.host.host_id));
+  // Telemetry is a scoring input, never a gate: a telemetry backend
+  // outage must not make pools uncallable (live 2027-01-01: Turso
+  // telemetry reads 502'd and pool select/exec failed with them).
+  // Score without snapshots instead.
+  let telemetryMap: Awaited<ReturnType<HostTelemetryStore["latestAll"]>>;
+  try {
+    telemetryMap = await telemetryStore.latestAll(poolToScore.map((e) => e.host.host_id));
+  } catch {
+    telemetryMap = new Map();
+  }
   const sessionCounts = await store.countActiveSessionsByHost();
 
   const scored: Array<{ host: HostRecord; candidate: PoolSelectionCandidate }> = poolToScore.map(
