@@ -551,6 +551,94 @@ class PlainMirrorTests(unittest.TestCase):
         expected_landed = set(expected.keys()) - {"refs/heads/b-06"}
         self.assertEqual(landed, expected_landed)
 
+    def test_partitioned_salvage_resumes_without_forcing_or_extra_refs(self):
+        # Oracle: a real Git mirror interrupted after one partition group
+        # stays red, then converges exactly without a staging branch.
+        with tempfile.TemporaryDirectory() as root:
+            work = os.path.join(root, "work")
+            source = os.path.join(root, "source.git")
+            remote = os.path.join(root, "remote.git")
+            archive = "salvage/archive/test/oversized"
+            ref = "refs/heads/" + archive
+            git("init", "-b", "main", work)
+            git("-C", work, "config", "user.name", "Test")
+            git("-C", work, "config", "user.email", "test@example.invalid")
+            git("-C", work, "commit", "--allow-empty", "-m", "main")
+            git("clone", "--bare", work, remote)
+            git("-C", work, "switch", "-c", archive)
+            partitions = []
+            for i in range(1, 6):
+                # Two complete consecutive archives, like #35496's 101 + 1.
+                if i < 5:
+                    subject = f"salvage partition {i}/4 of " + "a" * 40
+                else:
+                    subject = "salvage partition 1/1 of " + "b" * 40
+                git("-C", work, "commit", "--allow-empty", "-m", subject)
+                partitions.append(git("-C", work, "rev-parse", "HEAD"))
+            git("-C", work, "switch", "main")
+            git("clone", "--mirror", work, source)
+            real_push = plain_mirror._push_once
+            sent = []
+
+            def bounded_push(src, dst, specs, *, prune=False):
+                # Simulate both the bulk and the isolated push exceeding
+                # an HTTP transfer limit. Only unforced chunks can pass.
+                if any(item.startswith("+") for item in specs):
+                    raise RuntimeError("RPC failed; HTTP 500")
+                self.assertFalse(prune)
+                self.assertEqual(len(specs), 1)
+                oid, target = specs[0].split(":")
+                self.assertEqual(target, ref)
+                sent.append(oid)
+                if len(sent) == 2:
+                    raise RuntimeError("interrupted")
+                real_push(src, dst, specs)
+
+            with (
+                mock.patch.object(plain_mirror, "_push_once", side_effect=bounded_push),
+                mock.patch.object(plain_mirror, "SALVAGE_BATCH_SIZE", 2),
+                mock.patch.object(plain_mirror.time, "sleep"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "failed for 1 ref"):
+                    plain_mirror.sync_mirror(source, remote)
+                self.assertEqual(git("--git-dir", remote, "rev-parse", ref), partitions[1])
+                result = plain_mirror.sync_mirror(source, remote)
+            self.assertEqual(result["status"], "verified")
+            self.assertEqual(sent, [partitions[i] for i in (1, 3, 3, 4)])
+            self.assertEqual(
+                git("ls-remote", "--refs", remote), git("ls-remote", "--refs", source)
+            )
+
+    def test_archive_recovery_rejects_unrelated_or_non_linear_history(self):
+        main = "refs/heads/main"
+        ref = "refs/heads/salvage/archive/recovery"
+        first, tip, base, other = (char * 40 for char in "abcd")
+        expected = {main: base, ref: tip}
+        left = f"{first} {base} salvage partition 1/2 of {other}"
+        right = f"{tip} {first} salvage partition 2/2 of {other}"
+        for current, log in (
+            (other, [left, right]),
+            (None, [left, right.replace(first, first + " " + other)]),
+            (None, [left, right.replace("salvage partition", "ordinary commit")]),
+            (None, [left, right.replace(first, other)]),
+            (None, [left, right.replace("2/2", "1/2")]),
+            (None, [left, right.replace("2/2", "3/2")]),
+            (None, [left, right.replace("2/2", "2/3")]),
+            (None, [left.replace("1/2", "1/3"), right.replace("2/2", "2/3")]),
+            (None, [left, right.replace(other, base)]),
+            (None, [left.replace("1/2", "1/1"), right.replace("2/2", "1/1")]),
+            (None, [left.replace("1/2", "0/2"), right]),
+        ):
+            with (
+                self.subTest(current=current, log=log),
+                mock.patch.object(plain_mirror, "_refs", return_value={ref: current}),
+                mock.patch.object(plain_mirror, "_git", return_value="\n".join(log)),
+                mock.patch.object(plain_mirror, "_push_once") as push,
+            ):
+                self.assertFalse(plain_mirror._resume_salvage("/none", "dst", expected, ref))
+                self.assertFalse(plain_mirror._resume_salvage("/none", "dst", expected, main))
+                push.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
