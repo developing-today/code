@@ -787,7 +787,14 @@ function lowerSubprograms(lines) {
     for (const local of def.locals) {
       const arg = item.args[p++], string = local.endsWith("$");
       if (arg && arg.string !== string) fail(item.line, "wrong argument type");
-      if (arg?.ref) { bindings.set(local, arg.ref); continue; }
+      if (arg?.ref) {
+        // The array's actual dimension can be a runtime expression. Resolve
+        // the element before entering the body even when never read there.
+        // A self-assignment checks both access paths without a scratch slot.
+        if (arg.ref.includes("(")) emit(arg.ref + "=" + arg.ref);
+        bindings.set(local, arg.ref);
+        continue;
+      }
       let slot;
       do { slot = "NXLOCAL" + next++ + (string ? "$" : ""); } while (occupied.has(slot));
       bindings.set(local, slot);

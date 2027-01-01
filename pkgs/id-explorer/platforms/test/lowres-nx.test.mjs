@@ -907,3 +907,19 @@ test("LowRes NX SUB: enforce bounds even when the definition is never called", (
   assert.equal(parse("CALL F(ABS(1))\nSUB F(V)\nV=3\nEND SUB").ok, false);
   assert.equal(parse("DIM A(3,3)\nCALL F(A(1))\nSUB F(V)\nV=3\nEND SUB").ok, false);
 });
+
+test("LowRes NX SUB: resolve all array arguments before entering the body", () => {
+  const a = makeAdapter();
+  const source = n => new TextEncoder().encode([
+    "SIZE=2", "DIM A(SIZE)", "A(1)=9", "X=0", "CALL F(X,A(" + n + "))", "WAIT VBL",
+    "SUB F(OUT,IGNORED)", "OUT=1", "END SUB",
+  ].join("\n"));
+  assert.equal(a.load(source(1)).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  const state = a.snapshot().envelope.payload.vmState;
+  assert.equal(new Map(state.arrays).get("A").data[1], 9);
+  assert.equal(new Map(state.vars).get("X"), 1);
+  assert.equal(a.load(source(9)).ok, true);
+  assert.equal(a.runFrame().code, "index_error");
+  assert.equal(new Map(a.snapshot().envelope.payload.vmState.vars).get("X"), 0);
+});
