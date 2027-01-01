@@ -4,6 +4,8 @@
 //! malformed wire byte refusal, authorization/zero-page refusal, `LiveFeedError` class
 //! stability, and `IndexMaskedMatrix` freshness tracking across policy generations.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::collections::BTreeSet;
 
 use id_core::graph::accelerator::VisibilityScope;
@@ -98,15 +100,18 @@ fn valid_query_ir() -> Result<Vec<u8>, TestCaseError> {
     let o = Variable::new("o")
         .map_err(|err| TestCaseError::fail(format!("Variable o failed: {err}")))?;
     let pred = Term::typed(1, b"rel".to_vec());
-    let query = Query::select(
-        vec![s.clone(), o.clone()],
-        vec![TriplePattern {
-            subject: TermPattern::Var(s),
-            predicate: TermPattern::Const(pred),
-            object: TermPattern::Var(o),
+    let query = Query {
+        patterns: vec![TriplePattern {
+            graph: None,
+            subject: Some(TermPattern::Var(s.clone())),
+            predicate: Some(TermPattern::Exact(pred)),
+            object: Some(TermPattern::Var(o.clone())),
         }],
-    );
-    let spec = SubQuerySpec::new(query, None);
+        projection: vec![s, o],
+        limit: None,
+        cursor: None,
+    };
+    let spec = SubQuerySpec::new(query);
     spec.encode()
         .map_err(|err| TestCaseError::fail(format!("SubQuerySpec::encode failed: {err}")))
 }
@@ -137,7 +142,7 @@ proptest! {
         };
 
         let mut handles = Vec::with_capacity(open_count);
-        for expected in 1_u64..=(open_count as u64) {
+        for expected in 1_u64..=u64::try_from(open_count).unwrap() {
             let sid = adapter.open_session();
             prop_assert_eq!(sid, expected);
             handles.push(sid);
@@ -301,7 +306,7 @@ proptest! {
             readable: readable.clone(),
             authority_epoch: epoch_a,
         };
-        let scope = VisibilityScope::from_graphs([LogicalGraphId::new(graph_id)]);
+        let scope = VisibilityScope::new([LogicalGraphId::new(graph_id)]);
 
         let masked = IndexMaskedMatrix::build(&index, &policy_a, &scope)
             .map_err(|err| TestCaseError::fail(format!("IndexMaskedMatrix::build failed: {err}")))?;

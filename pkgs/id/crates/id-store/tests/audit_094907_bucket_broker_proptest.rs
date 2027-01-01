@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 //! Property-based tests for `id_store::bucket_broker` (run 094907).
 //!
@@ -188,10 +188,10 @@ proptest! {
         prop_assert_eq!(broker.list(&req2).unwrap(), Vec::<ObjectKey>::new());
 
         broker.put(&req2, key, p2.clone()).unwrap();
-        prop_assert_eq!(broker.get(&req1, &key).unwrap(), p1);
-        prop_assert_eq!(broker.head(&req1, &key).unwrap(), p1.len() as u64);
-        prop_assert_eq!(broker.get(&req2, &key).unwrap(), p2);
-        prop_assert_eq!(broker.head(&req2, &key).unwrap(), p2.len() as u64);
+        prop_assert_eq!(broker.get(&req1, &key).unwrap(), p1.clone());
+        prop_assert_eq!(broker.head(&req1, &key).unwrap(), u64::try_from(p1.len()).unwrap());
+        prop_assert_eq!(broker.get(&req2, &key).unwrap(), p2.clone());
+        prop_assert_eq!(broker.head(&req2, &key).unwrap(), u64::try_from(p2.len()).unwrap());
         prop_assert_eq!(broker.list(&req1).unwrap(), vec![key]);
         prop_assert_eq!(broker.list(&req2).unwrap(), vec![key]);
         prop_assert_eq!(broker.storage().len(), 2);

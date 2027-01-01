@@ -142,6 +142,7 @@ proptest! {
             &key(),
         )
         .unwrap();
-        prop_assert!(matches!(pass3.audit, AuditOutcome::Divergence { .. }));
+        let matched = matches!(pass3.audit, AuditOutcome::Divergence { .. });
+        prop_assert!(matched);
     }
 }

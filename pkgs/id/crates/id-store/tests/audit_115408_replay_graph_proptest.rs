@@ -19,7 +19,7 @@
 //! 4. `predecessor()` returns `Ok(Some(edge))` for pinned envelopes with a
 //!    valid `previous` hash and refuses untrusted envelopes.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signer as _, SigningKey};
@@ -196,7 +196,7 @@ proptest! {
 
         // Unknown field must fail serde(deny_unknown_fields).
         let with_extra = format!(
-            r#"{"schema":"id.replay.public/v1","namespace":"public/replays","kind":"run","previous":null,"issuer":null,"payload":"{}","signature":null,"extra":1}"#,
+            r#"{{"schema":"id.replay.public/v1","namespace":"public/replays","kind":"run","previous":null,"issuer":null,"payload":"{}","signature":null,"extra":1}}"#,
             STANDARD.encode(&payload)
         );
         prop_assert!(graph.put(with_extra.as_bytes(), None).is_err());

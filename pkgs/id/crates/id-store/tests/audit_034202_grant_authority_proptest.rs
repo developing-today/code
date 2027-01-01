@@ -6,7 +6,7 @@
 //! owner-rooted grant admission, expiry/revocation boundaries, and unknown-note
 //! fail-closed denial.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use std::collections::BTreeSet;
 
@@ -43,7 +43,8 @@ proptest! {
         let key = identity_key(author);
         prop_assert_eq!(key.len(), 64);
         prop_assert!(key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
-        prop_assert_eq!(hex::decode(&key).unwrap().as_slice(), author.as_slice());
+        let decoded = hex::decode(&key).unwrap();
+        prop_assert_eq!(decoded.as_slice(), author.as_slice());
     }
 
     #[test]

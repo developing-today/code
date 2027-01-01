@@ -39,7 +39,10 @@ proptest! {
             }
             Err(err) => {
                 prop_assert!(!int_allowed);
-                prop_assert_eq!(err, NumericRegistryError::KindNotAllowed { kind: KIND_INTEGER });
+                prop_assert_eq!(
+                    err.clone(),
+                    NumericRegistryError::KindNotAllowed { kind: KIND_INTEGER }
+                );
                 prop_assert_eq!(err.code(), "kind_not_allowed");
                 prop_assert!(!err.to_string().is_empty());
             }
@@ -54,7 +57,10 @@ proptest! {
             }
             Err(err) => {
                 prop_assert!(!dec_allowed);
-                prop_assert_eq!(err, NumericRegistryError::KindNotAllowed { kind: KIND_DECIMAL });
+                prop_assert_eq!(
+                    err.clone(),
+                    NumericRegistryError::KindNotAllowed { kind: KIND_DECIMAL }
+                );
                 prop_assert_eq!(err.code(), "kind_not_allowed");
             }
         }
@@ -113,9 +119,11 @@ proptest! {
         let registry = NumericRegistry::new(policy);
 
         let iv = NumericValue::integer(BigInt::from_i64(n));
-        prop_assert_eq!(registry.admit(iv.clone()).unwrap().value(), &iv);
+        let admitted_iv = registry.admit(iv.clone()).unwrap();
+        prop_assert_eq!(admitted_iv.value(), &iv);
 
         let dv = NumericValue::decimal(&BigInt::from_i64(n), &BigInt::from_i64(exp));
-        prop_assert_eq!(registry.admit(dv.clone()).unwrap().value(), &dv);
+        let admitted_dv = registry.admit(dv.clone()).unwrap();
+        prop_assert_eq!(admitted_dv.value(), &dv);
     }
 }

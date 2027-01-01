@@ -95,7 +95,7 @@ proptest! {
         let mut val = serde_json::to_value(&rec).unwrap();
         let decoded: RemovalVisibility = serde_json::from_value(val.clone()).unwrap();
         prop_assert_eq!(decoded.visibility(), rec.visibility());
-        prop_assert_eq!(decoded, rec);
+        prop_assert_eq!(decoded, rec.clone());
 
         // Unknown field on RemovalVisibility is rejected by #[serde(deny_unknown_fields)].
         val.as_object_mut()

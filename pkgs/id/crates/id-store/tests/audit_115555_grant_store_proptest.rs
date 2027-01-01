@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 //! Property-based tests for `id_store::grant_store` (run 115555).
 //!
@@ -73,7 +73,8 @@ proptest! {
         let mut foreign = GrantSet::new();
         foreign.insert_root(make_root_grant("foreign-root", other, reader)).unwrap();
         let err = store.save(owner, &foreign).unwrap_err();
-        prop_assert!(matches!(err, GrantStoreError::ForeignRoot { .. }));
+        let matched = matches!(err, GrantStoreError::ForeignRoot { .. });
+        prop_assert!(matched);
 
         // Existing stored row must remain untouched.
         prop_assert_eq!(store.load(owner).unwrap(), valid);

@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 //! Property-based audit suite for `id_store::session_replay`
 //! (run `063437`, Refs #4405, #20785).
 //!
@@ -143,7 +143,9 @@ proptest! {
 
         let err = replay_session(chain).unwrap_err();
         let expected_seq = u64::try_from(fork_idx).unwrap();
-        prop_assert!(matches!(err, ReplayError::Fork { segment_seq, .. } if segment_seq == expected_seq));
+        let matched =
+            matches!(err, ReplayError::Fork { segment_seq, .. } if segment_seq == expected_seq);
+        prop_assert!(matched);
     }
 
     #[test]

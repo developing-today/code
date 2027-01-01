@@ -145,8 +145,7 @@ proptest! {
         prop_assert!(p_other_author.check_supersedes(&p1).is_err());
 
         // Replying to the same post it supersedes is rejected at sign time.
-        prop_assert!(
-            TalkPost::sign(
+        let matched = TalkPost::sign(
                 PostDraft {
                     object_id,
                     parent_post_id: Some(p1_id),
@@ -156,8 +155,8 @@ proptest! {
                 },
                 &key_a,
             )
-            .is_err()
-        );
+            .is_err();
+        prop_assert!(matched);
     }
 
     #[test]
@@ -210,7 +209,8 @@ proptest! {
         );
         // Wrong retained head triggers HeadMismatch.
         let mismatch = verify_chain_to_head(&object_id, None, &chain, Some(cp0)).unwrap_err();
-        prop_assert!(matches!(mismatch, ChainError::HeadMismatch { .. }));
+        let matched = matches!(mismatch, ChainError::HeadMismatch { .. });
+        prop_assert!(matched);
 
         // Stored canonical bytes verify cleanly, while corrupt bytes report Decode at index 1.
         let stored = vec![
@@ -223,7 +223,8 @@ proptest! {
         );
         let bad_stored = vec![stored[0].clone(), vec![0xFF, 0x00, 0xAA]];
         let decode_err = verify_chain_bytes(&object_id, None, &bad_stored).unwrap_err();
-        prop_assert!(matches!(decode_err, ChainError::Decode { index: 1, .. }));
+        let matched = matches!(decode_err, ChainError::Decode { index: 1, .. });
+        prop_assert!(matched);
 
         // render_summary returns Tombstone with the matching reason.
         match render_summary(&e0_redacted, &chain).unwrap() {

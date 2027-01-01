@@ -1,3 +1,107 @@
+## Drive fix-forward child fix lane — set fix12b44-id-store-1 (PR #36829)
+
+Verify-1 run 53216075663: all 42 stems `TEST_RC=101` (40 compile-fail,
+identity + vfs_turso runtime-fail); `CLIPPY_RC_id-store=101` stopped in the
+id-grants baseline (#35382) before clippy reached any own test file, so
+own-path clippy cleanliness is by audit (sibling
+`#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic,
+missing_docs)]` normalized on all 42 files; `as` casts replaced with
+`try_from`/`cast_unsigned`). Test-side fixes only; no production code, no
+API change, no assertion weakened.
+
+- **prop_assert! format-string braces (48 sites, 19 files):** `prop_assert!`
+  stringifies its condition into a format string, so struct-pattern /
+  struct-literal braces, `\u{0301}` escapes, and nested `format!("{x}")`
+  captures fail to compile. Fix everywhere: bind the exact condition to
+  `let matched = …;` then `prop_assert!(matched)` — identical assertions.
+  Files: location_policy, app_graph_sync_pass4, namespace_snapshot,
+  port_adapter, setup_custody (`format!("holds {len} bytes")`),
+  session_replay, sidecar_migration, tag_claims, documents, vfs_manifest
+  (incl. `format!("/{epoch_text}/…")`), note_checkpoints, talk_page
+  (incl. `PostDraft { … }` literal), vfs_reconciler, grant_store,
+  vector_job, issuer_rotation, media, stream_subscribe_pass5,
+  related_links (the `InvalidPathRef { .. }` patterns below).
+- **Moved-value / temporary borrows (clone or bind first, assertions
+  unchanged):** numeric_registry (`err.clone()` before `err.code()`;
+  bind `admit(..).unwrap()` before `.value()`), namespace_snapshot (bind
+  `snapshot_digest(..)`), collab_graph (`&snap2.parents`), grant_authority
+  (bind `hex::decode(..)`), dedup_scope x2 (error `.clone()` before
+  `.class()`), name_candidates (`parts.clone()`), documents (bind
+  `blob_hash()`), bucket_broker (`p1/p2.clone()` before `.len()`),
+  removal_visibility (`rec.clone()` before `rec.hide`), oidc_http
+  (`&provider.endpoints().issuer`), recommendation_object
+  (`snap_a.spec.clone()`, `page.content.clone()`), thread_resolution
+  (`&r1.base` / `&r1_stale.base` — `review()` returns references).
+- **location_policy:** `TypedLocator::parse("file://…")` does not exist;
+  production is `parse_tagged` over `r2/…` / `laptop/<host>/<abs path>` /
+  `drive/…` (`pkgs/id/crates/id-core/src/location_ref.rs:355-362,423-468`).
+  Sample/absent locators now `parse_tagged("laptop/host/tmp/….bin")`.
+- **sidecar_migration:** field is `parent_snapshot_id`, not
+  `previous_snapshot_id` (`sidecar_snapshot.rs:433-434`).
+- **note_navigation_pass5:** `Step { edge, node }` has no `created_at`
+  (`pkgs/id/crates/id-core/src/graph/navigation.rs:838-843`); the deduped
+  backlink receipt time is the edge's (`Edge::created_at`,
+  navigation.rs:258-266), now asserted via `items[0].edge.created_at`.
+- **vector_envelope:** `IndexOutcome::Indexed(VectorRecord)` is a tuple
+  variant (`vector_job.rs:173-179`); assert `matches!(outcome,
+  IndexOutcome::Indexed(_))` via a bound bool.
+- **tiered_blobs_pass6:** `TieredBlobs { local, remote, … }` fields are
+  private (`tiered_blobs.rs:73-82`, constructor :90). Test doubles now
+  share state through `Arc` (`MemLocal`/`MemRemote: Clone`) and the test
+  keeps clones outside `TieredBlobs` to seed/inspect tiers — same oracles.
+- **replay_graph:** the hand-written JSON in `format!(r#"{"schema":…}"#)`
+  needed its literal braces escaped (`{{`/`}}`), keeping the single `{}`
+  payload placeholder.
+- **recommendation_turso_store:** `pages_prefix` is `pub(crate)`
+  (`recommendation_store.rs:631-633`, over `tenant_space` :623-625 and
+  `SNAPSHOT_SPACE = "rec/v1/"` :93); the test now carries a local replica
+  of that exact key format instead of importing it.
+- **event_rows_pass5:** `with_write_transaction` requires
+  `&mut Tx: RowWrite` and returns `Result<(T, bool), StoreError>`
+  (`event_rows.rs:56-76,93-99`). `StubTx` now implements `RowWrite`
+  (kv put/remove; multimap no-ops, unused by this dispatch test) and the
+  result assertions check the exact `(payload, changed)` pair.
+- **notes_pass5:** `mint_policy_event_id(note: Hash, author: AuthorKey, …)`
+  takes both by value (`notes.rs:170-175`); dropped the borrows.
+- **vfs_rebuild_pass5:** `BucketObjects::get` vs `BTreeMap::get`
+  disambiguated (`vfs_rebuild.rs:54-60`); `Rebuilt` has no `PartialEq`
+  (:77-83) so `NoManifest` is asserted via `unwrap_err()` equality against
+  `RebuildError` (PartialEq, :105-106); the manifest-error match now
+  borrows `&res` instead of partially moving it.
+- **identity (runtime):** non-identity filler events used kind
+  `chat.message.v1` with `chat: None`, which `sign` rejects
+  (`chain.rs:501-517`); filler kind is now `"message"`, as in production's
+  own identity tests (`identity.rs:198-212`). Order-invariance oracle
+  unchanged.
+- **graph_live_feed 213056:** `GraphIndex::open(path)` takes no durability
+  argument (`graph_index/mod.rs:476`); `HostConfig` has no `Default` —
+  fields are `store_epoch/retention/ring_cap`
+  (`pkgs/id/crates/id-core/src/graph/live_sub.rs:290-297`), constructed
+  explicitly (1/16/8, the production test values); `SubRegister::
+  initial_credits` is `u64` (`live_sub_wire.rs:60`), widened with
+  `u64::from`.
+- **graph_live_feed_pass5 204344:** `Query` is a struct literal
+  `{ patterns, projection, limit, cursor }`, `TriplePattern` positions are
+  `Option<TermPattern>` plus `graph`, and the exact-term variant is
+  `TermPattern::Exact` (`pkgs/id/crates/id-core/src/graph/query.rs:
+  168-199`); `SubQuerySpec::new(query)` takes one argument
+  (`live_query.rs:250`); `VisibilityScope::new(graphs)`
+  (`accelerator.rs:48-55`).
+- **related_links:** `HashProfile::RawBlake3_256`, not `Blake3V1`
+  (`pkgs/id/crates/id-core/src/id_shape.rs:169-172`); `SnapshotId` is an
+  `EnvelopeId` alias built via `EnvelopeId::from_content_id(ContentId)`
+  (`signed_envelope.rs:113-120`, `sidecar_snapshot.rs:65-66`);
+  `PathRef::new(&str)` (`related_links.rs:337`); `LinkError::
+  InvalidPathRef { problem }` / `ResourceLimit { limit, actual }` are
+  struct variants (:112-123); `canonical_links` / `set_view_links` /
+  `LinkTarget::canonical_bytes` return `Result` (:480-482,601,641-645)
+  and are now unwrapped in the oracles.
+- **vfs_turso_store (runtime):** `arb_cursor` generated
+  `last_tombstone_basis` / `last_tombstone_sequence` independently, but
+  production requires the sequence present exactly when a basis is
+  (`location_index.rs:1205-1213`); the strategy now derives the sequence's
+  presence from the basis, keeping both values arbitrary.
+
 ## Drive fix-forward child fix lane — set fix12b43-id-sync-2 (PR #36793)
 
 Verify-1 run 53207606728: both stems `TEST_RC=101` (compile errors, tests never

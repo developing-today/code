@@ -6,7 +6,7 @@
 //! conflict handling, scope-mismatch rejection, multi-scope isolation,
 //! reopen round-trip fidelity, and transport fault rollback.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -193,7 +193,7 @@ fn scope_ident() -> impl Strategy<Value = String> {
 }
 
 fn non_saturating_opt_u64() -> impl Strategy<Value = Option<u64>> {
-    prop::option::of(0u64..=i64::MAX as u64)
+    prop::option::of(0u64..=i64::MAX.cast_unsigned())
 }
 
 fn arb_cursor() -> impl Strategy<Value = ScopeCursor> {
@@ -202,11 +202,13 @@ fn arb_cursor() -> impl Strategy<Value = ScopeCursor> {
         non_saturating_opt_u64(),
         non_saturating_opt_u64(),
     )
-        .prop_map(|(head_generation, last_tombstone_basis, last_tombstone_sequence)| ScopeCursor {
+        .prop_map(|(head_generation, last_tombstone_basis, sequence)| ScopeCursor {
             head_generation,
             head_snapshot_id: None,
             last_tombstone_basis,
-            last_tombstone_sequence,
+            // Production invariant: sequence is present exactly when a
+            // tombstone basis is (location_index.rs cursor validation).
+            last_tombstone_sequence: last_tombstone_basis.map(|_| sequence.unwrap_or(0)),
         })
 }
 
@@ -275,7 +277,10 @@ proptest! {
         c2 in arb_cursor(),
     ) {
         if stale == c1 {
-            stale.head_generation = Some(c1.head_generation.map_or(1, |v| v.saturating_add(1).min(i64::MAX as u64)));
+            stale.head_generation = Some(
+                c1.head_generation
+                    .map_or(1, |v| v.saturating_add(1).min(i64::MAX.cast_unsigned())),
+            );
             if stale == c1 {
                 stale.head_generation = Some(0);
             }

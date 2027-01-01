@@ -14,6 +14,8 @@
 //!   same endpoints collapse to the earliest first-receipt timestamp regardless
 //!   of input order, while pinned links target `version:{pin_hex}`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use id_core::graph::navigation::{
     Bounds, NodeId, NodeKind, Request, backlinks, history_for_object, threads_for_object,
 };
@@ -331,7 +333,7 @@ proptest! {
 
         prop_assert_eq!(bl_fwd.items.len(), 1);
         prop_assert_eq!(bl_rev.items.len(), 1);
-        prop_assert_eq!(bl_fwd.items[0].created_at, t1.min(t2));
-        prop_assert_eq!(bl_rev.items[0].created_at, t1.min(t2));
+        prop_assert_eq!(bl_fwd.items[0].edge.created_at, t1.min(t2));
+        prop_assert_eq!(bl_rev.items[0].edge.created_at, t1.min(t2));
     }
 }

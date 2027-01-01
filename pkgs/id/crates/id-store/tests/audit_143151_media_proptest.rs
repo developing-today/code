@@ -99,11 +99,12 @@ proptest! {
         // Appending a byte must fail size check before hashing.
         let mut longer = bytes.clone();
         longer.push(0x42);
-        prop_assert!(matches!(
+        let matched = matches!(
             media.verify_content(&longer),
             Err(MediaError::Size { named, actual })
                 if named == media.size && actual == media.size + 1
-        ));
+        );
+        prop_assert!(matched);
 
         // JSON round-trip and deny_unknown_fields enforcement.
         let json = serde_json::to_string(&media).unwrap();
@@ -232,7 +233,8 @@ proptest! {
                 } else {
                     other_ref.clone()
                 },
-                removal: is_removed.then(|| Hash::digest(&[author_byte, idx as u8])),
+                removal: is_removed
+                    .then(|| Hash::digest(&[author_byte, u8::try_from(idx).unwrap()])),
             })
             .collect();
 

@@ -11,6 +11,8 @@
 //!   bytes at a valid `Layout::manifest_key(epoch)`, plus non-empty `Display`
 //!   formatting across `RebuildError` variants.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::collections::BTreeMap;
 
 use id_core::hash_profile::ProfileDispatch;
@@ -43,7 +45,10 @@ proptest! {
         let listed = bucket.list("scope-a/");
         prop_assert_eq!(&listed, &expected_keys);
         for key in &listed {
-            prop_assert_eq!(bucket.get(key), bucket.get(key.as_str()).cloned());
+            prop_assert_eq!(
+                BucketObjects::get(&bucket, key),
+                bucket.get(key.as_str()).cloned()
+            );
         }
         prop_assert!(bucket.get("scope-a/__missing__").is_none());
         prop_assert!(bucket.list("scope-c/").is_empty());
@@ -61,10 +66,10 @@ proptest! {
         let dispatch = ProfileDispatch::default();
 
         let unpinned = rebuild(&empty, &ns, &tenant, None, &dispatch);
-        prop_assert_eq!(unpinned, Err(RebuildError::NoManifest));
+        prop_assert_eq!(unpinned.unwrap_err(), RebuildError::NoManifest);
 
         let pinned = rebuild(&empty, &ns, &tenant, Some(EpochKey::snapshot(epoch_num)), &dispatch);
-        prop_assert_eq!(pinned, Err(RebuildError::NoManifest));
+        prop_assert_eq!(pinned.unwrap_err(), RebuildError::NoManifest);
     }
 
     /// Corrupted manifest bytes stored under a valid `Layout::manifest_key`
@@ -86,8 +91,8 @@ proptest! {
 
         let dispatch = ProfileDispatch::default();
         let res = rebuild(&bucket, &ns, &tenant, Some(epoch), &dispatch);
-        match res {
-            Err(err @ RebuildError::Manifest { key: ref err_key, .. }) => {
+        match &res {
+            Err(err @ RebuildError::Manifest { key: err_key, .. }) => {
                 prop_assert_eq!(err_key, &key);
                 prop_assert!(!err.to_string().is_empty());
             }

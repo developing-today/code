@@ -9,6 +9,8 @@
 //! - `fold_notes` linear revision-chain folding and `mint_policy_event_id`
 //!   invariance to parent ordering and duplicates.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::collections::BTreeMap;
 
 use id_store::documents::DocumentRef;
@@ -177,9 +179,9 @@ proptest! {
         let mut duplicated = parents.clone();
         duplicated.extend(parents.iter().copied());
 
-        let id_orig = mint_policy_event_id(&root_id, &author, &parents, &access);
-        let id_rev = mint_policy_event_id(&root_id, &author, &reversed, &access);
-        let id_dup = mint_policy_event_id(&root_id, &author, &duplicated, &access);
+        let id_orig = mint_policy_event_id(root_id, author, &parents, &access);
+        let id_rev = mint_policy_event_id(root_id, author, &reversed, &access);
+        let id_dup = mint_policy_event_id(root_id, author, &duplicated, &access);
         prop_assert_eq!(id_orig, id_rev);
         prop_assert_eq!(id_orig, id_dup);
     }

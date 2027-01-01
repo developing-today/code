@@ -7,14 +7,14 @@
 //! refusal (`Refusal::Unavailable`), `page_rows == 0` refusal, and
 //! `LiveFeedError::class` stability.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use proptest::prelude::*;
 
 use id_core::graph::live_query::SubQuerySpec;
 use id_core::graph::live_sub::HostConfig;
 use id_core::graph::live_sub_wire::{ClientFrame, HostFrame, Refusal, SubRegister};
-use id_store::graph_index::{GraphIndex, IndexDurability};
+use id_store::graph_index::GraphIndex;
 use id_store::graph_live_feed::{
     AuthorizedSubscription, GraphIndexLiveAdapter, LiveFeedError, LiveSubAuthorizer,
 };
@@ -28,13 +28,17 @@ impl LiveSubAuthorizer for DenyAllAuthorizer {
 }
 
 fn open_temp_index(dir: &tempfile::TempDir) -> GraphIndex {
-    GraphIndex::open(dir.path().join("graph.redb"), IndexDurability::Full).unwrap()
+    GraphIndex::open(dir.path().join("graph.redb")).unwrap()
 }
 
 proptest! {
     #[test]
     fn open_sessions_are_strictly_monotonic_and_close_is_idempotent(count in 1usize..=24) {
-        let mut adapter = GraphIndexLiveAdapter::new(HostConfig::default());
+        let mut adapter = GraphIndexLiveAdapter::new(HostConfig {
+            store_epoch: 1,
+            retention: 16,
+            ring_cap: 8,
+        });
         let mut handles = Vec::with_capacity(count);
         for _ in 0..count {
             let h = adapter.open_session();
@@ -57,7 +61,11 @@ proptest! {
     ) {
         let dir = tempfile::tempdir().unwrap();
         let index = open_temp_index(&dir);
-        let mut adapter = GraphIndexLiveAdapter::new(HostConfig::default());
+        let mut adapter = GraphIndexLiveAdapter::new(HostConfig {
+            store_epoch: 1,
+            retention: 16,
+            ring_cap: 8,
+        });
 
         let err = adapter
             .handle_client_bytes(bad_session, &index, &DenyAllAuthorizer, &payload)
@@ -76,13 +84,17 @@ proptest! {
         prop_assume!(SubQuerySpec::decode(&garbage_ir).is_err());
         let dir = tempfile::tempdir().unwrap();
         let index = open_temp_index(&dir);
-        let mut adapter = GraphIndexLiveAdapter::new(HostConfig::default());
+        let mut adapter = GraphIndexLiveAdapter::new(HostConfig {
+            store_epoch: 1,
+            retention: 16,
+            ring_cap: 8,
+        });
         let sid = adapter.open_session();
 
         let frame = ClientFrame::Register(SubRegister {
             query_ir: garbage_ir,
             cap_proof: Vec::new(),
-            initial_credits,
+            initial_credits: u64::from(initial_credits),
             resume: None,
             page_rows,
         });

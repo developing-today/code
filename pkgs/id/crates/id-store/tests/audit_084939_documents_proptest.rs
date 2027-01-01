@@ -26,7 +26,8 @@ proptest! {
         prop_assert_eq!(doc.size, u64::try_from(bytes.len()).unwrap());
         prop_assert!(doc.check().is_ok());
         prop_assert!(doc.verify_content(&bytes).is_ok());
-        prop_assert_eq!(doc.blob_hash().as_bytes(), doc.content.as_bytes());
+        let blob_hash = doc.blob_hash();
+        prop_assert_eq!(blob_hash.as_bytes(), doc.content.as_bytes());
 
         // Appending a byte must trigger DocumentError::Size.
         let mut extended = bytes.clone();
@@ -71,10 +72,11 @@ proptest! {
         ));
 
         // Non-NFC (NFD e + combining acute) rejected.
-        prop_assert!(matches!(
+        let matched = matches!(
             DocumentRef::for_bytes("text/e\u{0301}", &bytes),
             Err(DocumentError::MediaType(_))
-        ));
+        );
+        prop_assert!(matched);
     }
 
     #[test]

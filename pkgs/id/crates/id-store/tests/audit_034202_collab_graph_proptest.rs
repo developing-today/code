@@ -6,7 +6,7 @@
 //! coordinate bounds, and `DocumentLog` create/checkpoint/snapshot/latest
 //! persistence and classification-ceiling enforcement.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_store::collab_graph::{Descriptor, DocumentLog, snapshot_bytes, snapshot_id};
 use proptest::prelude::*;
@@ -134,7 +134,7 @@ proptest! {
             .checkpoint(&doc_id, &next_head, &[origin.clone()], None, &pm2)
             .unwrap();
         prop_assert_eq!(snap2.head.as_str(), next_head.as_str());
-        prop_assert_eq!(snap2.parents, vec![origin.clone()]);
+        prop_assert_eq!(&snap2.parents, &vec![origin.clone()]);
 
         let (latest_snap, latest_bytes) = log.latest(&doc_id, "private").unwrap();
         prop_assert_eq!(latest_snap, snap2);

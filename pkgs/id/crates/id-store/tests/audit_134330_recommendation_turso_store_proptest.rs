@@ -20,17 +20,23 @@
 //! 4. `retention_window(prefix, after)` rejects cursors outside `prefix` with
 //!    `StoreError::Corrupt` and pages monotonically in key order.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use id_core::id_shape::DIGEST_BYTES;
-use id_store::recommendation_store::{MemoryBackend, RecordBackend, StoreError, pages_prefix};
+use id_store::recommendation_store::{MemoryBackend, RecordBackend, StoreError};
 use id_store::recommendation_turso_store::TursoRecordBackend;
 use id_store::turso::{PipelineTransport, TursoError};
 use proptest::prelude::*;
 use serde_json::{Value as Json, json};
+
+/// Test-side replica of the crate-private `pages_prefix`
+/// (`recommendation_store.rs:623-633`): `rec/v1/{hex(tenant)}/p/{hex(digest)}/`.
+fn pages_prefix(tenant: &str, digest: &[u8; DIGEST_BYTES]) -> String {
+    format!("rec/v1/{}/p/{}/", hex::encode(tenant), hex::encode(digest))
+}
 
 #[derive(Clone, Debug)]
 struct InMemorySqliteTransport {
@@ -289,8 +295,10 @@ proptest! {
         let pref_b = pages_prefix("tenant1", &d_b);
 
         for i in 0..page_count {
-            turso.put(&format!("{pref_a}{i:04}"), None, vec![i as u8]).unwrap();
-            turso.put(&format!("{pref_b}{i:04}"), None, vec![(i + 10) as u8]).unwrap();
+            turso.put(&format!("{pref_a}{i:04}"), None, vec![u8::try_from(i).unwrap()]).unwrap();
+            turso
+                .put(&format!("{pref_b}{i:04}"), None, vec![u8::try_from(i + 10).unwrap()])
+                .unwrap();
         }
 
         // retention_window rejects cursor outside prefix.

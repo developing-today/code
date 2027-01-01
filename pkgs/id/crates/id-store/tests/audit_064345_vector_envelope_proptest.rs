@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 //! Property-based tests for `id_store::vector_envelope` (run 064345).
 //!
 //! Covers:
@@ -49,7 +49,7 @@ fn signed_envelope_and_artifact(
         key: key.verifying_key().to_bytes(),
         suite: SUITE_ED25519.to_owned(),
         payload_id: PayloadId::of(HashProfile::RawBlake3_256, payload).unwrap(),
-        payload_length: payload.len() as u64,
+        payload_length: u64::try_from(payload.len()).unwrap(),
     };
     let envelope = Envelope::sign(body, payload.to_vec(), &key).unwrap();
     let artifact =
@@ -133,10 +133,9 @@ proptest! {
         consumer.queue_mut().claim(&job_key).unwrap();
         prop_assert!(consumer.register_envelope(envelope));
         prop_assert_eq!(consumer.registered_envelope_count(), 1);
-        prop_assert_eq!(
-            consumer.complete(&job_key, &artifact).unwrap(),
-            IndexOutcome::Indexed
-        );
+        let outcome = consumer.complete(&job_key, &artifact).unwrap();
+        let matched = matches!(outcome, IndexOutcome::Indexed(_));
+        prop_assert!(matched);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 //! Property-based tests for `id_store::setup_custody` (run 053119).
 //!
 //! Covers:
@@ -65,7 +65,8 @@ mod unix_proptests {
 
             let custody = FileKeyCustody::new(&path);
             let err = custody.load().unwrap_err();
-            prop_assert!(err.0.contains(&format!("holds {len} bytes")));
+            let matched = err.0.contains(&format!("holds {len} bytes"));
+            prop_assert!(matched);
         }
 
         #[test]

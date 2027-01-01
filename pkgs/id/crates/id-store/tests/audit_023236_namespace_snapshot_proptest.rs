@@ -5,7 +5,7 @@
 //! byte determinism, duplicate-key / after-head / INT64-overflow rejection, and
 //! single-byte tamper & rebuild-mismatch detection.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use std::collections::BTreeMap;
 
@@ -14,7 +14,7 @@ use id_store::namespace_snapshot::{
 };
 use proptest::prelude::*;
 
-const MAX_I64_AS_U64: u64 = i64::MAX as u64;
+const MAX_I64_AS_U64: u64 = i64::MAX.cast_unsigned();
 
 fn arb_ns() -> impl Strategy<Value = String> {
     "[a-z][a-z0-9._-]{0,23}"
@@ -61,7 +61,8 @@ proptest! {
         prop_assert_eq!(snap.rows, records.len());
         prop_assert!(snap.digest.starts_with("blake3:"));
         prop_assert_eq!(snap.digest.len(), 7 + 64);
-        prop_assert_eq!(snap.digest.as_str(), snapshot_digest(&snap.bytes).as_str());
+        let recomputed = snapshot_digest(&snap.bytes);
+        prop_assert_eq!(snap.digest.as_str(), recomputed.as_str());
 
         let contents = read(&snap.bytes).unwrap().expect("non-empty snapshot");
         prop_assert_eq!(contents.namespace.as_str(), ns.as_str());
@@ -116,11 +117,12 @@ proptest! {
         let late_seq = head + delta;
         let late = SnapshotRecord::of(key.clone(), &v1, late_seq);
         let after_err = export(&ns, head, &[late]);
-        prop_assert!(matches!(
+        let matched = matches!(
             after_err,
             Err(NamespaceSnapshotError::AfterHead { last_seq, journal_head, .. })
                 if last_seq == late_seq && journal_head == head
-        ));
+        );
+        prop_assert!(matched);
 
         // TooLarge (> i64::MAX)
         let too_big_head = MAX_I64_AS_U64 + 1;
@@ -150,22 +152,25 @@ proptest! {
         let mut tampered = snap.bytes.clone();
         let idx = flip_idx % tampered.len();
         tampered[idx] ^= 0x01;
-        prop_assert!(matches!(
+        let matched = matches!(
             verify_rebuild(&tampered, &snap.digest, &ns, head, &records),
             Err(NamespaceSnapshotError::DigestMismatch { .. })
-        ));
+        );
+        prop_assert!(matched);
 
         // Wrong namespace triggers RebuildMismatch
         let other_ns = format!("{ns}-other");
-        prop_assert!(matches!(
+        let matched = matches!(
             verify_rebuild(&snap.bytes, &snap.digest, &other_ns, head, &records),
             Err(NamespaceSnapshotError::RebuildMismatch { journal_head }) if journal_head == head
-        ));
+        );
+        prop_assert!(matched);
 
         // Empty rebuilt slice for non-empty snapshot triggers RebuildMismatch
-        prop_assert!(matches!(
+        let matched = matches!(
             verify_rebuild(&snap.bytes, &snap.digest, &ns, head, &[]),
             Err(NamespaceSnapshotError::RebuildMismatch { journal_head }) if journal_head == head
-        ));
+        );
+        prop_assert!(matched);
     }
 }

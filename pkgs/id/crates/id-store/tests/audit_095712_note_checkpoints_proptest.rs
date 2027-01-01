@@ -137,7 +137,8 @@ proptest! {
         let reader_merge = log
             .merge_checked(note_id, hash(note_seed.wrapping_add(140)), group_reader, doc_ref(b"no"), &groups)
             .unwrap_err();
-        prop_assert!(matches!(reader_merge, CheckpointError::NotAuthorized { .. }));
+        let matched = matches!(reader_merge, CheckpointError::NotAuthorized { .. });
+        prop_assert!(matched);
 
         let merge_id = hash(note_seed.wrapping_add(160));
         let merged = log

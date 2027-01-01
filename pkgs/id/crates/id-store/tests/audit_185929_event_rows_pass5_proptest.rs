@@ -9,6 +9,8 @@
 //! - `with_write_transaction` dispatch: `changed == true` commits,
 //!   `changed == false` aborts, and `Err` invokes neither (drop rollback).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
@@ -86,6 +88,36 @@ impl RowRead for StubTx {
             .take(limit)
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect())
+    }
+}
+
+impl RowWrite for StubTx {
+    fn put(&mut self, _table: &'static str, key: &[u8], value: &[u8]) -> Result<(), StoreError> {
+        self.kv.insert(key.to_vec(), value.to_vec());
+        Ok(())
+    }
+
+    fn multi_put(
+        &mut self,
+        _table: &'static str,
+        _key: &[u8],
+        _value: &[u8],
+    ) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    fn remove(&mut self, _table: &'static str, key: &[u8]) -> Result<(), StoreError> {
+        self.kv.remove(key);
+        Ok(())
+    }
+
+    fn multi_remove(
+        &mut self,
+        _table: &'static str,
+        _key: &[u8],
+        _value: &[u8],
+    ) -> Result<(), StoreError> {
+        Ok(())
     }
 }
 
@@ -200,7 +232,7 @@ proptest! {
         let counts = Rc::new(RefCell::new(TxCounts::default()));
         let tx = StubTx::new(Rc::clone(&counts));
 
-        let res: Result<u32, StoreError> = with_write_transaction(tx, |_t| match mode {
+        let res: Result<(u32, bool), StoreError> = with_write_transaction(tx, |_t| match mode {
             0 => Ok((payload, true)),
             1 => Ok((payload, false)),
             _ => Err(corrupt("injected-failure")),
@@ -209,13 +241,13 @@ proptest! {
         let c = counts.borrow();
         match mode {
             0 => {
-                prop_assert_eq!(res.ok(), Some(payload));
+                prop_assert_eq!(res.ok(), Some((payload, true)));
                 prop_assert_eq!(c.commits, 1);
                 prop_assert_eq!(c.aborts, 0);
                 prop_assert_eq!(c.unterminated_drops, 0);
             }
             1 => {
-                prop_assert_eq!(res.ok(), Some(payload));
+                prop_assert_eq!(res.ok(), Some((payload, false)));
                 prop_assert_eq!(c.commits, 0);
                 prop_assert_eq!(c.aborts, 1);
                 prop_assert_eq!(c.unterminated_drops, 0);

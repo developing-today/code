@@ -16,7 +16,7 @@ use proptest::prelude::*;
 fn sample_entry(access_class: Option<AccessClass>, state: LocationState) -> LocationEntry {
     LocationEntry {
         content_id: ContentId::new(HashProfile::RawBlake3_256, [0x42; 32]),
-        locator: TypedLocator::parse("file:///tmp/sample.bin").expect("valid locator"),
+        locator: TypedLocator::parse_tagged("laptop/host/tmp/sample.bin").expect("valid locator"),
         state,
         occurrence_ref: None,
         source_version_ref: None,
@@ -73,10 +73,11 @@ proptest! {
         } else {
             let err = res.unwrap_err();
             let expected_field = if !valid_ns { "namespace" } else { "tenant_scope" };
-            prop_assert!(matches!(
+            let matched = matches!(
                 err,
                 LocationIndexError::Field { field, .. } if field == expected_field
-            ));
+            );
+            prop_assert!(matched);
         }
     }
 
@@ -145,7 +146,7 @@ proptest! {
             .with_unverified_visible(unverified_grant);
         let view = auth.view(&index);
         let cid = ContentId::new(HashProfile::RawBlake3_256, [digest_byte; 32]);
-        let loc = TypedLocator::parse("file:///tmp/absent.bin").expect("valid locator");
+        let loc = TypedLocator::parse_tagged("laptop/host/tmp/absent.bin").expect("valid locator");
 
         prop_assert!(view.is_visibly_empty());
         prop_assert_eq!(view.visible_len(), 0);

@@ -275,7 +275,7 @@ proptest! {
         .unwrap();
 
         prop_assert_eq!(config.policy.issuer, issuer.clone());
-        prop_assert_eq!(provider.endpoints().issuer, issuer);
+        prop_assert_eq!(&provider.endpoints().issuer, &issuer);
 
         // Debug representation must never leak client_secret.
         let debug_text = format!("{provider:?}");

@@ -6,7 +6,7 @@
 //! (`Accepted > Rejected > Withdrawn > Superseded > Proposed`), staleness review
 //! (`BaseStanding`), and `visible_to` edge-leakage filtering.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::waiting::AuthorKey;
 use id_store::chat::{ChatLink, ChatLinkKind};
@@ -214,12 +214,15 @@ proptest! {
         let review_current = fwd.review(&target_obj, &[base_hash]);
         let r1 = review_current.iter().find(|r| r.record.id == h(1)).expect("review p1");
         if expected_state == ProposalState::Proposed {
-            prop_assert_eq!(r1.base, BaseStanding::Current);
+            prop_assert_eq!(&r1.base, &BaseStanding::Current);
             let review_stale = fwd.review(&target_obj, &[h(99)]);
             let r1_stale = review_stale.iter().find(|r| r.record.id == h(1)).expect("stale p1");
-            prop_assert_eq!(r1_stale.base, BaseStanding::Stale { heads: vec![h(99)] });
+            prop_assert_eq!(
+                &r1_stale.base,
+                &BaseStanding::Stale { heads: vec![h(99)] }
+            );
         } else {
-            prop_assert_eq!(r1.base, BaseStanding::Closed);
+            prop_assert_eq!(&r1.base, &BaseStanding::Closed);
         }
     }
 

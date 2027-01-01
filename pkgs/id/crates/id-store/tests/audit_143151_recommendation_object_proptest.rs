@@ -150,7 +150,7 @@ proptest! {
         let verified_parent =
             RecommendationSnapshot::verify(snap_a.envelope.clone(), &dispatch).unwrap();
         prop_assert_eq!(verified_parent.id, snap_a.id);
-        prop_assert_eq!(verified_parent.spec, snap_a.spec);
+        prop_assert_eq!(verified_parent.spec, snap_a.spec.clone());
 
         // Signing a page with another parent's cursor is refused.
         prop_assert_eq!(
@@ -168,7 +168,7 @@ proptest! {
 
             let verified_page = snap_a.verify_page(page.envelope.clone(), &dispatch).unwrap();
             prop_assert_eq!(verified_page.envelope_id, page.envelope_id);
-            prop_assert_eq!(verified_page.content, page.content);
+            prop_assert_eq!(verified_page.content, page.content.clone());
 
             // Domain separation: page envelope rejected as parent, parent rejected as page.
             prop_assert_eq!(

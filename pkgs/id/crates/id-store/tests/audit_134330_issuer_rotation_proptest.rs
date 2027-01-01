@@ -22,7 +22,7 @@
 //! 4. `sign_rotation` rejects routine self-rotation at sign time and produces
 //!    an event whose `author_id` equals `issuer_id(&key)` for valid rotations.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_store::issuer_rotation::{
     ChainStatus, ISSUER_ROTATION_KIND, IssuerRotation, RotationError, RotationMode, SignError,
@@ -287,10 +287,11 @@ proptest! {
         );
         prop_assert_eq!(&conflict_a, &conflict_b);
         prop_assert_eq!(conflict_a.active_generation(), 0);
-        prop_assert!(matches!(
+        let matched = matches!(
             conflict_a.status,
             ChainStatus::Conflicted { generation: 1, ref candidates } if candidates.len() == 2
-        ));
+        );
+        prop_assert!(matched);
 
         // Adding a single committed recovery resolves the fork and voids rivals.
         let resolved_a = fold_rotation_chain(

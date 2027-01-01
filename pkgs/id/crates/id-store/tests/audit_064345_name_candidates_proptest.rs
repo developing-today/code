@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 //! Property-based tests for `id_store::name_candidates` (run 064345).
 //!
 //! Covers:
@@ -30,7 +30,7 @@ proptest! {
         let exact = NamePath::new(parts.clone(), ComparisonProfile::Exact).unwrap();
         prop_assert_eq!(exact.components(), parts.as_slice());
         prop_assert_eq!(exact.profile(), ComparisonProfile::Exact);
-        prop_assert_eq!(exact.comparison_key(), parts);
+        prop_assert_eq!(exact.comparison_key(), parts.clone());
 
         let upper: Vec<String> = parts.iter().map(|s| s.to_uppercase()).collect();
         let lower: Vec<String> = parts.iter().map(|s| s.to_lowercase()).collect();
@@ -123,7 +123,15 @@ proptest! {
             let spelling = if idx % 2 == 0 { "Straße" } else { "STRASSE" };
             let path = NamePath::new(vec![spelling], ComparisonProfile::NfkcCaseFold).unwrap();
             let signer = if idx % 2 == 0 { &key_a } else { &key_b };
-            let cand = NameCandidate::sign(path, target.clone(), "src", "ns", idx as u64, signer).unwrap();
+            let cand = NameCandidate::sign(
+                path,
+                target.clone(),
+                "src",
+                "ns",
+                u64::try_from(idx).unwrap(),
+                signer,
+            )
+            .unwrap();
             store.insert(cand).unwrap();
         }
 

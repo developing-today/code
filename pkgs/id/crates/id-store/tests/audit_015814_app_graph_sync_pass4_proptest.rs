@@ -96,29 +96,34 @@ proptest! {
             FlagshipApp::Bookmarks => FlagshipApp::Checklist,
         };
         let wrong_raw = format!("{}{item_id}\t{pred}\t{val}", other_app.prefix());
-        prop_assert!(matches!(
+        let matched = matches!(
             parse_app_graph_records(app, &wrong_raw),
             Err(AppGraphSyncError::NamespaceMismatch { .. })
-        ));
+        );
+        prop_assert!(matched);
 
         // Bad field count, control char, invalid JSON, and oversize line fail closed.
-        prop_assert!(matches!(
+        let matched = matches!(
             parse_app_graph_records(app, &format!("{subj}\t{pred}")),
             Err(AppGraphSyncError::BadFieldCount { line: 1 })
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(matched);
+        let matched = matches!(
             parse_app_graph_records(app, &format!("{subj}\x07\t{pred}\t{val}")),
             Err(AppGraphSyncError::ControlChar { line: 1 })
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(matched);
+        let matched = matches!(
             parse_app_graph_records(app, &format!("{subj}\t{pred}\t{{not-json")),
             Err(AppGraphSyncError::InvalidJson { line: 1, .. })
-        ));
+        );
+        prop_assert!(matched);
         let oversize = format!("{subj}\t{pred}\t\"{}\"", "a".repeat(MAX_LINE_BYTES));
-        prop_assert!(matches!(
+        let matched = matches!(
             parse_app_graph_records(app, &oversize),
             Err(AppGraphSyncError::LineTooLong { line: 1 })
-        ));
+        );
+        prop_assert!(matched);
     }
 
     #[test]

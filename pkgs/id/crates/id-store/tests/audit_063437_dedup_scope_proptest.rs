@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 //! Property-based audit suite for `id_store::dedup_scope`
 //! (run `063437`, Refs #4405, #20785).
 //!
@@ -68,12 +68,12 @@ proptest! {
 
         // Empty jurisdiction fails closed.
         let empty_err = dedup_key(&scope_tenant('a', ""), &content, &secrets).unwrap_err();
-        prop_assert_eq!(empty_err, DedupError::EmptyJurisdiction);
+        prop_assert_eq!(empty_err.clone(), DedupError::EmptyJurisdiction);
         prop_assert_eq!(empty_err.class(), "empty_jurisdiction");
 
         // Missing secret fails closed (never downgraded).
         let missing_err = dedup_key(&scope_tenant('c', "eu"), &content, &secrets).unwrap_err();
-        prop_assert_eq!(missing_err, DedupError::MissingScopeSecret);
+        prop_assert_eq!(missing_err.clone(), DedupError::MissingScopeSecret);
         prop_assert_eq!(missing_err.class(), "missing_scope_secret");
     }
 

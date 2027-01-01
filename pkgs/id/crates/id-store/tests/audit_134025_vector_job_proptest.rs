@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 //! Property-based tests for `id_store::vector_job` (audit batch 2026-12-26T13:40:25Z).
 //!
 //! Covers:
@@ -76,13 +76,14 @@ proptest! {
         }
 
         prop_assert_eq!(queue.dead_lettered(), vec![&key]);
-        prop_assert!(matches!(
+        let matched = matches!(
             queue.claim(&key),
             Err(VectorJobError::WrongPhase {
                 phase: JobPhase::DeadLettered,
                 ..
             })
-        ));
+        );
+        prop_assert!(matched);
     }
 
     #[test]
@@ -149,10 +150,11 @@ proptest! {
                 signature: sig_bytes,
             }),
         };
-        prop_assert!(matches!(
+        let matched = matches!(
             queue.complete(&key, &bad_lineage, &accept),
             Err(VectorJobError::LineageMismatch { .. })
-        ));
+        );
+        prop_assert!(matched);
         prop_assert_eq!(queue.phase(&key), Some(JobPhase::Claimed));
         prop_assert_eq!(queue.vector_count(), 0);
 

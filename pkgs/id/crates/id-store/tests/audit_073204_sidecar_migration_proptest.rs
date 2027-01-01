@@ -78,14 +78,16 @@ proptest! {
         tampered[idx] ^= 0x01;
         let err_reads = LegacySourceView::from_double_read(&bytes, &tampered).unwrap_err();
         prop_assert_eq!(err_reads.class(), "inconsistent_source");
-        prop_assert!(matches!(err_reads, MigrationError::InconsistentReads { .. }));
+        let matched = matches!(err_reads, MigrationError::InconsistentReads { .. });
+        prop_assert!(matched);
 
         // Single-bit difference in expected digest must fail with DigestMismatch.
         let mut bad_digest = digest;
         bad_digest[digest_byte_idx] ^= 0x80;
         let err_digest = LegacySourceView::attested(&bytes, &bad_digest).unwrap_err();
         prop_assert_eq!(err_digest.class(), "digest_mismatch");
-        prop_assert!(matches!(err_digest, MigrationError::DigestMismatch { .. }));
+        let matched = matches!(err_digest, MigrationError::DigestMismatch { .. });
+        prop_assert!(matched);
     }
 
     #[test]
@@ -167,7 +169,8 @@ proptest! {
 
         let absent = view_a.subject_view("never-present.md").unwrap_err();
         prop_assert_eq!(absent.class(), "subject_absent");
-        prop_assert!(matches!(absent, MigrationError::SubjectAbsent { .. }));
+        let matched = matches!(absent, MigrationError::SubjectAbsent { .. });
+        prop_assert!(matched);
     }
 
     #[test]
@@ -254,7 +257,7 @@ proptest! {
                 source_digest,
             } => {
                 prop_assert_eq!(head.generation, 1);
-                prop_assert_eq!(snapshot.body.previous_snapshot_id, Some(head0.snapshot_id));
+                prop_assert_eq!(snapshot.body.parent_snapshot_id, Some(head0.snapshot_id));
                 prop_assert_eq!(source_digest, src_v2.source_digest());
             }
             other => prop_assert!(false, "expected Advanced at gen 1, got {other:?}"),

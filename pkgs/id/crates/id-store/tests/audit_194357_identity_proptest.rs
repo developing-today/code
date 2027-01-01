@@ -5,7 +5,7 @@
 //! invariance across distinct sequence numbers, `pseudonym` determinism and
 //! formatting, `display_identity` fallback, and `age_lower_bound_ms` arithmetic.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::waiting::AuthorKey;
 use id_store::chain::{ChainExt, Event, sign};
@@ -98,7 +98,7 @@ proptest! {
             let kind = if has_identity && i == id_idx {
                 IDENTITY_KIND
             } else {
-                "chat.message.v1"
+                "message"
             };
             let ev = make_event(&key_a, u32::try_from(i).expect("u32"), prev_a, kind);
             if i == 0 {

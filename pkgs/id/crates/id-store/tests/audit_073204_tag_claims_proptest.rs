@@ -105,44 +105,51 @@ proptest! {
         ));
 
         // Non-NFC (NFD e + combining acute) rejected.
-        prop_assert!(matches!(
+        let matched = matches!(
             check_text("name", "e\u{0301}", 1, MAX_NAME_BYTES),
             Err(TagError::Field(_))
-        ));
+        );
+        prop_assert!(matched);
 
         // Clear validation: unique 1..=MAX_CLEAR_CLAIMS succeeds; empty, duplicate, or >MAX fails.
         let claims: Vec<Hash> = (0..clear_count)
             .map(|i| hash_from_u16(u16::try_from(i).unwrap_or(0)))
             .collect();
-        prop_assert!(check_op(CLEAR_KIND, &TagOp::Clear { claims: claims.clone() }).is_ok());
-        prop_assert!(matches!(
+        let matched = check_op(CLEAR_KIND, &TagOp::Clear { claims: claims.clone() }).is_ok();
+        prop_assert!(matched);
+        let matched = matches!(
             check_op(CLEAR_KIND, &TagOp::Clear { claims: Vec::new() }),
             Err(TagError::Field(_))
-        ));
+        );
+        prop_assert!(matched);
         let mut dup = claims;
         dup.push(hash_from_u16(0));
-        prop_assert!(matches!(
+        let matched = matches!(
             check_op(CLEAR_KIND, &TagOp::Clear { claims: dup }),
             Err(TagError::Field(_))
-        ));
+        );
+        prop_assert!(matched);
         let over_max: Vec<Hash> = (0..=MAX_CLEAR_CLAIMS)
             .map(|i| hash_from_u16(u16::try_from(i).unwrap_or(0)))
             .collect();
-        prop_assert!(matches!(
+        let matched = matches!(
             check_op(CLEAR_KIND, &TagOp::Clear { claims: over_max }),
             Err(TagError::Field(_))
-        ));
+        );
+        prop_assert!(matched);
 
         // Kind mismatches.
-        prop_assert!(matches!(
+        let matched = matches!(
             check_op(CLEAR_KIND, &set_op),
             Err(TagError::KindMismatch { .. })
-        ));
+        );
+        prop_assert!(matched);
         if !is_tag_kind(&bad_kind) {
-            prop_assert!(matches!(
+            let matched = matches!(
                 check_op(&bad_kind, &set_op),
                 Err(TagError::KindMismatch { .. })
-            ));
+            );
+            prop_assert!(matched);
         }
     }
 

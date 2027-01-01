@@ -6,7 +6,7 @@
 //! write-policy enforcement deduplication, and `resolve_outcome` readback
 //! semantics.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::port::{Port as _, PortError};
 use id_store::port_adapter::{
@@ -76,10 +76,11 @@ proptest! {
         prop_assert_eq!(declared, checked.is_ok());
 
         if scope == AtomicScope::WholeDatabase && !condition_met {
-            prop_assert!(matches!(
+            let matched = matches!(
                 checked,
                 Err(PortError::Conditional { capability, .. }) if capability == TXN_WHOLE_DATABASE
-            ));
+            );
+            prop_assert!(matched);
         }
     }
 
@@ -107,11 +108,12 @@ proptest! {
         if is_declared {
             prop_assert!(redb.check_write_policy(&query).is_ok());
         } else {
-            prop_assert!(matches!(
+            let matched = matches!(
                 redb.check_write_policy(&query),
                 Err(PortError::UnenforceableWritePolicy { policy, port })
                     if policy == query && port == redb.descriptor().kind
-            ));
+            );
+            prop_assert!(matched);
         }
         prop_assert!(turso.check_write_policy(&query).is_ok());
     }

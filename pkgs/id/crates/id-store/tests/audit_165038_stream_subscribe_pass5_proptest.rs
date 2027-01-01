@@ -14,6 +14,8 @@
 //!   diverging-branch continuity rejection (`ChainMismatch`) leaving prior
 //!   subscription state untouched.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use ed25519_dalek::SigningKey;
 use id_store::canonical_cbor::{Value, encode_canonical};
 use id_store::id_shape::{ContentId, HashProfile};
@@ -228,10 +230,11 @@ proptest! {
         let forged_cursor = StreamCursor::new(1, Some(forged_id))
             .map_err(|err| TestCaseError::fail(format!("forged cursor failed: {err}")))?;
         let mismatch = StreamSubscription::resume(&lifecycle, &records, 0, ctx, true, forged_cursor);
-        prop_assert!(matches!(
+        let matched = matches!(
             mismatch,
             Err(SubscribeError::CursorMismatch { sequence: 1 })
-        ));
+        );
+        prop_assert!(matched);
     }
 
     /// Terminal completion/abort/expiry deliver remaining chunks before the
@@ -259,7 +262,8 @@ proptest! {
         let diverging_records =
             append_signed_chunks(&mut diverging, creator_seed, scope, 2, 99)?;
         let diverge_err = sub.refresh(&diverging, &diverging_records, 0);
-        prop_assert!(matches!(diverge_err, Err(SubscribeError::ChainMismatch { .. })));
+        let matched = matches!(diverge_err, Err(SubscribeError::ChainMismatch { .. }));
+        prop_assert!(matched);
         prop_assert!(!sub.is_expired());
 
         // Transition to terminal state.
@@ -319,7 +323,8 @@ proptest! {
         if terminal_mode == 0 {
             prop_assert_eq!(resolved, ResolutionView::Completed { final_id: final_cid });
         } else {
-            prop_assert!(matches!(resolved, ResolutionView::Live { .. }));
+            let matched = matches!(resolved, ResolutionView::Live { .. });
+            prop_assert!(matched);
         }
 
         // Poll delivers both chunks followed by the terminal outcome.
@@ -349,14 +354,16 @@ proptest! {
             StreamSubscription::subscribe(&live, &live_records, 0, live_ctx, true)
                 .map_err(|err| TestCaseError::fail(format!("live subscribe failed: {err}")))?;
         let exp_res = expiring_sub.refresh(&live, &live_records[1..], 1);
-        prop_assert!(matches!(
+        let matched = matches!(
             exp_res,
             Err(SubscribeError::CursorExpired { retained_from: 1 })
-        ));
+        );
+        prop_assert!(matched);
         prop_assert!(expiring_sub.is_expired());
-        prop_assert!(matches!(
+        let matched = matches!(
             expiring_sub.poll(1, true),
             Err(SubscribeError::CursorExpired { retained_from: 1 })
-        ));
+        );
+        prop_assert!(matched);
     }
 }

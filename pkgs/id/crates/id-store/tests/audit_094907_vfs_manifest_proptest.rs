@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 //! Property-based tests for `id_store::vfs_manifest` (run 094907).
 //!
@@ -43,17 +43,19 @@ proptest! {
     ) {
         let bad_snap = format!("{generation:020}.0.{nonzero_seq:020}");
         let snap_err = EpochKey::parse(&bad_snap);
-        prop_assert!(matches!(
+        let matched = matches!(
             snap_err,
             Err(ManifestError::Field { field: "epoch", .. })
-        ));
+        );
+        prop_assert!(matched);
 
         let bad_rank_text = format!("{generation:020}.{bad_rank}.{nonzero_seq:020}");
         let rank_err = EpochKey::parse(&bad_rank_text);
-        prop_assert!(matches!(
+        let matched = matches!(
             rank_err,
             Err(ManifestError::Field { field: "epoch", .. })
-        ));
+        );
+        prop_assert!(matched);
     }
 
     #[test]
@@ -108,12 +110,14 @@ proptest! {
 
         prop_assert_eq!(&manifests_prefix, &format!("{SNAPSHOTS_DIR}/{expected_scope}/"));
         prop_assert!(manifest_key.starts_with(&manifests_prefix));
-        prop_assert!(manifest_key.ends_with(&format!("/{epoch_text}/manifest.json")));
+        let matched = manifest_key.ends_with(&format!("/{epoch_text}/manifest.json"));
+        prop_assert!(matched);
 
         prop_assert!(snapshot_obj_key.starts_with(&manifests_prefix));
-        prop_assert!(snapshot_obj_key.ends_with(&format!(
+        let matched = snapshot_obj_key.ends_with(&format!(
             "/{epoch_text}/vfs_locations-{epoch_text}.parquet"
-        )));
+        ));
+        prop_assert!(matched);
 
         prop_assert_eq!(
             layout.snapshots_prefix(),

@@ -81,7 +81,7 @@ proptest! {
             &secrets,
         )
         .unwrap_err();
-        prop_assert_eq!(err_empty, DedupError::EmptyJurisdiction);
+        prop_assert_eq!(err_empty.clone(), DedupError::EmptyJurisdiction);
         prop_assert_eq!(err_empty.class(), "empty_jurisdiction");
 
         if jur_b != jur_a {
@@ -94,7 +94,7 @@ proptest! {
                 &secrets,
             )
             .unwrap_err();
-            prop_assert_eq!(err_missing, DedupError::MissingScopeSecret);
+            prop_assert_eq!(err_missing.clone(), DedupError::MissingScopeSecret);
             prop_assert_eq!(err_missing.class(), "missing_scope_secret");
         }
     }
@@ -109,7 +109,7 @@ proptest! {
         prop_assert!(index.is_empty());
 
         let admit_err = index.admit(&DedupScope::Local, &content, &secrets).unwrap_err();
-        prop_assert_eq!(admit_err, DedupError::LocalScopeInSharedBucket);
+        prop_assert_eq!(admit_err.clone(), DedupError::LocalScopeInSharedBucket);
         prop_assert_eq!(admit_err.class(), "local_scope_in_shared_bucket");
 
         let rel_err = index.release(&DedupScope::Local, &content, &secrets).unwrap_err();
@@ -161,7 +161,7 @@ proptest! {
         // Releasing from another tenant or Public scope cannot touch tenant A's refs.
         for other in [&scope_b, &DedupScope::Public] {
             let err = index.release(other, &content, &secrets).unwrap_err();
-            prop_assert_eq!(err, DedupError::UnknownObject);
+            prop_assert_eq!(err.clone(), DedupError::UnknownObject);
             prop_assert_eq!(err.class(), "unknown_object");
         }
         prop_assert_eq!(index.references(&key_a), u64::try_from(admit_count).unwrap());

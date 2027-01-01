@@ -4,10 +4,10 @@
 //! verification and promotion into tier 1, corrupt-object refusal, and retry
 //! of failed uploads via `flush`.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use id_store::content_store::BlobBackend;
@@ -16,8 +16,8 @@ use id_store::tiered_blobs::{ObjectTier, TieredBlobs, WritePolicy};
 use iroh_blobs::Hash;
 use proptest::prelude::*;
 
-#[derive(Debug, Default)]
-struct MemLocal(Mutex<BTreeMap<[u8; 32], Vec<u8>>>);
+#[derive(Clone, Debug, Default)]
+struct MemLocal(Arc<Mutex<BTreeMap<[u8; 32], Vec<u8>>>>);
 
 impl BlobBackend for MemLocal {
     async fn has(&self, hash: Hash) -> Result<bool, anyhow::Error> {
@@ -35,10 +35,10 @@ impl BlobBackend for MemLocal {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct MemRemote {
-    objects: Mutex<BTreeMap<String, Vec<u8>>>,
-    down: AtomicBool,
+    objects: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    down: Arc<AtomicBool>,
 }
 
 impl MemRemote {
@@ -98,7 +98,7 @@ proptest! {
 
             if write_through {
                 prop_assert!(tiers.pending().is_empty());
-                prop_assert_eq!(tiers.stats().uploaded, expected.len() as u64);
+                prop_assert_eq!(tiers.stats().uploaded, u64::try_from(expected.len()).unwrap());
             } else {
                 prop_assert_eq!(tiers.pending().len(), expected.len());
                 prop_assert_eq!(tiers.stats().uploaded, 0);
@@ -112,7 +112,7 @@ proptest! {
                 prop_assert!(tiers.has(hash).await.unwrap());
                 prop_assert_eq!(tiers.read(hash).await.unwrap(), Some(body.clone()));
             }
-            prop_assert_eq!(tiers.stats().local_hits, expected.len() as u64);
+            prop_assert_eq!(tiers.stats().local_hits, u64::try_from(expected.len()).unwrap());
             Ok(())
         })?;
     }
@@ -124,13 +124,10 @@ proptest! {
     ) {
         block_on(async move {
             let real_hash = Hash::new(&real);
-            let tiers = TieredBlobs::new(
-                MemLocal::default(),
-                MemRemote::default(),
-                WritePolicy::WriteBack,
-            );
-            tiers
-                .remote
+            let remote = MemRemote::default();
+            let tiers =
+                TieredBlobs::new(MemLocal::default(), remote.clone(), WritePolicy::WriteBack);
+            remote
                 .objects
                 .lock()
                 .unwrap()
@@ -148,20 +145,18 @@ proptest! {
             bad_bytes.extend_from_slice(&corrupt_tail);
             let target = Hash::new(b"expected-distinct-content");
             if Hash::new(&bad_bytes) != target {
-                let bad_tiers = TieredBlobs::new(
-                    MemLocal::default(),
-                    MemRemote::default(),
-                    WritePolicy::WriteBack,
-                );
-                bad_tiers
-                    .remote
+                let bad_local = MemLocal::default();
+                let bad_remote = MemRemote::default();
+                let bad_tiers =
+                    TieredBlobs::new(bad_local.clone(), bad_remote.clone(), WritePolicy::WriteBack);
+                bad_remote
                     .objects
                     .lock()
                     .unwrap()
                     .insert(tier2_key(target.as_bytes()), bad_bytes);
                 prop_assert!(bad_tiers.read(target).await.is_err());
                 prop_assert_eq!(bad_tiers.stats().refused_corrupt, 1);
-                prop_assert!(!bad_tiers.local.has(target).await.unwrap());
+                prop_assert!(!bad_local.has(target).await.unwrap());
             }
             Ok(())
         })?;
@@ -172,29 +167,26 @@ proptest! {
         payload in prop::collection::vec(any::<u8>(), 1..128),
     ) {
         block_on(async move {
-            let tiers = TieredBlobs::new(
-                MemLocal::default(),
-                MemRemote::default(),
-                WritePolicy::WriteThrough,
-            );
-            tiers.remote.down.store(true, Ordering::SeqCst);
+            let local = MemLocal::default();
+            let remote = MemRemote::default();
+            let tiers =
+                TieredBlobs::new(local.clone(), remote.clone(), WritePolicy::WriteThrough);
+            remote.down.store(true, Ordering::SeqCst);
             let expected_hash = Hash::new(&payload);
             prop_assert!(tiers.commit(payload.clone()).await.is_err());
             prop_assert_eq!(tiers.pending(), vec![expected_hash]);
-            prop_assert!(tiers.local.has(expected_hash).await.unwrap());
+            prop_assert!(local.has(expected_hash).await.unwrap());
             prop_assert_eq!(tiers.flush().await.unwrap(), 0);
             prop_assert_eq!(tiers.pending(), vec![expected_hash]);
 
-            tiers.remote.down.store(false, Ordering::SeqCst);
+            remote.down.store(false, Ordering::SeqCst);
             prop_assert_eq!(tiers.flush().await.unwrap(), 1);
             prop_assert!(tiers.pending().is_empty());
-            prop_assert!(
-                tiers
-                    .remote
-                    .exists(&tier2_key(expected_hash.as_bytes()))
-                    .await
-                    .unwrap()
-            );
+            let matched = remote
+                .exists(&tier2_key(expected_hash.as_bytes()))
+                .await
+                .unwrap();
+            prop_assert!(matched);
             Ok(())
         })?;
     }
