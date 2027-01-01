@@ -207,6 +207,47 @@ test("ZZT beacon_hall.zzt runs OOP @Guide, dual renders 640x400 RGBA + 80x25 tex
   assert.equal(adapter.getWorldState().flags.length, 0);
 });
 
+test("ZZT frame and VRAM snapshots preserve exact core pixels across movement, restore and eject", () => {
+  // Oracle: drive a separate instance of the same import-free core directly.
+  const raw = new WebAssembly.Instance(new WebAssembly.Module(coreWasmBytes), {}).exports;
+  new Uint8Array(raw.memory.buffer, raw.zzt_get_rom_ptr(), beaconHall.length).set(beaconHall);
+  assert.equal(raw.zzt_load_rom(beaconHall.length), 0);
+  const adapter = makeAdapter();
+  assert.equal(adapter.load(beaconHall).ok, true);
+  const saved = adapter.snapshot();
+  assert.equal(saved.ok, true);
+  const initial = adapter.getFrame().rgba;
+  const original = initial.slice();
+  let changed = false;
+  for (const [dir, code] of [["right", 4], ["right", 4], ["up", 1], ["left", 3], ["down", 2]]) {
+    raw.zzt_set_input(code);
+    assert.equal(raw.zzt_run_frame(ZZT_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame), 0);
+    raw.zzt_render_fb();
+    const expected = new Uint8Array(raw.memory.buffer, raw.zzt_get_fb_ptr(), ZZT_WIDTH * ZZT_HEIGHT * 4);
+    adapter.setInput({ dir });
+    assert.equal(adapter.runFrame().ok, true);
+    const { rgba } = adapter.getFrame();
+    const { pixels } = adapter.getVramSnapshot();
+    assert.equal(rgba.buffer.byteLength, expected.length);
+    assert.equal(pixels.buffer.byteLength, expected.length);
+    assert.notEqual(rgba.buffer, pixels.buffer);
+    assert.deepEqual(rgba, expected);
+    assert.deepEqual(pixels, expected);
+    changed ||= expected.some((v, i) => v !== original[i]);
+    rgba.fill(0);
+    assert.deepEqual(pixels, expected);
+    pixels.fill(255);
+    assert.deepEqual(adapter.getFrame().rgba, expected);
+  }
+  assert.ok(changed);
+  assert.equal(adapter.restore(saved.envelope).ok, true);
+  assert.deepEqual(adapter.getVramSnapshot().pixels, original);
+  adapter.eject();
+  assert.equal(adapter.getVramSnapshot().pixels.length, 0);
+  assert.deepEqual(adapter.getFrame().rgba, new Uint8Array(ZZT_WIDTH * ZZT_HEIGHT * 4));
+  assert.deepEqual(initial, original);
+});
+
 test("ZZT halts cleanly on infinite #send OOP loop (oracle: oop_loop_limit guard)", () => {
   const adapter = makeAdapter();
   assert.equal(adapter.load(oopLoop, { cartId: "zzt/oop-loop" }).ok, true);
