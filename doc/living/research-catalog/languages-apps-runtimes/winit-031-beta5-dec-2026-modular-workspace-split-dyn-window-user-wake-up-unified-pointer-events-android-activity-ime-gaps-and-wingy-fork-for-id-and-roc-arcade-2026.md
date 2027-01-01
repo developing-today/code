@@ -35,12 +35,14 @@ For **`id`** (Android + desktop + Wasm) and **ROC Arcade**, `winit 0.31` is a ma
 ### 2.1 Modular Workspace & Dependency Topology
 
 `winit 0.31.0-beta.5` replaces the single monolithic crate with exact-pinned workspace members (`=0.31.0-beta.5`):
+
 - **Core & Shared**: `winit-core` (public traits, event enums, `raw-window-handle ^0.6`, `dpi`, `cursor-icon`, `smol_str 0.3`), `winit-common` (shared Unix/XKB helpers over `rustix 1.0`).
 - **Platform Backends**: `winit-wayland` (optional, switches from `ahash` to `foldhash`), `winit-x11` (optional), `winit-win32`, `winit-appkit` (macOS), `winit-uikit` (iOS/tvOS/visionOS), `winit-web` (Wasm), `winit-android` (`android-activity = "0.6.1"`, `ndk = "0.9"`), and `winit-orbital` (Redox OS, nightly-only) ([crates.io](https://crates.io/crates/winit/0.31.0-beta.2/dependencies), [`winit/Cargo.toml`](https://github.com/rust-windowing/winit/blob/master/Cargo.toml)).
 
 ### 2.2 Trait-Object Handles & Non-Generic Wake-Up Loop
 
 As tracked in Linebender's Xilem migration ([`linebender/xilem#1874`](https://github.com/linebender/xilem/issues/1874)):
+
 - **`dyn Window` & `dyn ActiveEventLoop`**: Middleware crates (such as `accesskit_winit`, `egui-winit`, and `Masonry`) can now target `winit-core` traits without monomorphizing across every platform backend.
 - **No Generic User Events**: `ApplicationHandler` drops its generic `<T>` parameter; background threads wake the UI loop via `EventLoopProxy::wake_up()`, triggering `ApplicationHandler::user_wake_up()`, while the application drains its own MPSC/ring-buffer channel. This eliminates the long-standing friction where `AccessKit` and app frameworks fought over who owned `EventLoop<UserEvent>`.
 - **Explicit Platform Run Traits**: `EventLoopExtRegister::register_app` makes Web/Wasm non-blocking event-loop registration explicit, and `EventLoopExtNeverReturn::run_app_never_return` models iOS UIKit's non-returning `UIApplicationMain` cleanly ([`winit` releases](https://github.com/rust-windowing/winit/releases)).
@@ -54,15 +56,15 @@ As tracked in Linebender's Xilem migration ([`linebender/xilem#1874`](https://gi
 
 ## 3. Android Reality Check & the `wingy` Fork
 
-| Concern | `winit-android` (`0.31.0-beta.5`) | `wingy-android` (`0.31.2`, Nov 2026 fork) | Native AndroidX / Compose / Kotlin Shell |
-| :--- | :--- | :--- | :--- |
-| **Android Binding Layer** | `android-activity 0.6.1` (`game-activity` or `native-activity`) + `ndk 0.9` | Same `winit 0.31.0-beta.4` baseline + maintained Android patches | First-class `ComponentActivity` / Jetpack Compose |
-| **Activity Recreation** | Open bug (`#3325` `RecreationAttempt` on Activity reopen) | Explicitly patched for Activity recreation | Native `SavedStateHandle` / lifecycle |
-| **IME & Soft Keyboard** | Partial (`Ime::DeleteSurrounding` added; ongoing Android IME gaps) | Maintained Android/UIKit IME patches | Full `InputConnection`, autofill, Gboard rich input |
-| **Back Button & Safe Area** | Open milestone issues (`#2304` Back key, `#3910` safe area parity) | Tracked downstream | Predictive Back Gesture + `WindowInsets` |
-| **MSRV Policy** | `1.88` (`min(sid, stable - 3)`), but **Android explicitly exempted** (uncaptured in Cargo metadata) | Rust 2024 | N/A (UniFFI/JNI Rust core) |
+| Concern                     | `winit-android` (`0.31.0-beta.5`)                                                                   | `wingy-android` (`0.31.2`, Nov 2026 fork)                        | Native AndroidX / Compose / Kotlin Shell            |
+| :-------------------------- | :-------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------- | :-------------------------------------------------- |
+| **Android Binding Layer**   | `android-activity 0.6.1` (`game-activity` or `native-activity`) + `ndk 0.9`                         | Same `winit 0.31.0-beta.4` baseline + maintained Android patches | First-class `ComponentActivity` / Jetpack Compose   |
+| **Activity Recreation**     | Open bug (`#3325` `RecreationAttempt` on Activity reopen)                                           | Explicitly patched for Activity recreation                       | Native `SavedStateHandle` / lifecycle               |
+| **IME & Soft Keyboard**     | Partial (`Ime::DeleteSurrounding` added; ongoing Android IME gaps)                                  | Maintained Android/UIKit IME patches                             | Full `InputConnection`, autofill, Gboard rich input |
+| **Back Button & Safe Area** | Open milestone issues (`#2304` Back key, `#3910` safe area parity)                                  | Tracked downstream                                               | Predictive Back Gesture + `WindowInsets`            |
+| **MSRV Policy**             | `1.88` (`min(sid, stable - 3)`), but **Android explicitly exempted** (uncaptured in Cargo metadata) | Rust 2024                                                        | N/A (UniFFI/JNI Rust core)                          |
 
-*Sources*: [`winit/Cargo.toml`](https://github.com/rust-windowing/winit/blob/master/Cargo.toml), [`winit` milestone 18](https://github.com/rust-windowing/winit/milestone/18), [Lib.rs `winit`](https://lib.rs/crates/winit), [Lib.rs `wingy-android`](https://lib.rs/crates/wingy-android).
+_Sources_: [`winit/Cargo.toml`](https://github.com/rust-windowing/winit/blob/master/Cargo.toml), [`winit` milestone 18](https://github.com/rust-windowing/winit/milestone/18), [Lib.rs `winit`](https://lib.rs/crates/winit), [Lib.rs `wingy-android`](https://lib.rs/crates/wingy-android).
 
 ---
 

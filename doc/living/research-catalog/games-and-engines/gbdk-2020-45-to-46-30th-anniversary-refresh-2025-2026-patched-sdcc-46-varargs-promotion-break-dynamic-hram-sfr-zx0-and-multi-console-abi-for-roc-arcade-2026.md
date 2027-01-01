@@ -24,14 +24,14 @@ The two releases crystallize four engineering themes directly relevant to the **
 
 GBDK-2020 pairs its `lcc` compiler driver with a patched SDCC toolchain, `bankpack` auto-banking (`-autobank`, bank `255`, XL3/XL4), `png2asset`, `romusage`, `ihxcheck`, and `makebin` ([GBDK-2020 API Docs](https://gbdk.org/docs/api/), [Toolchain Guide](http://gbdk.org/docs/api/docs_toolchain.html), [Supported Consoles](http://gbdk.org/docs/api/docs_supported_consoles.html)).
 
-| Target Port Flag | CPU Backend | Consoles / Systems | Notable 4.5.0–4.6.0 Highlights |
-| :--- | :--- | :--- | :--- |
-| `-msm83:gb` | Sharp SM83 | Game Boy, Game Boy Color | Dynamic `_HRAM` `SFR` (`ldh`), `zx0_decompress()`, faster `get_bkg_xy_addr()` / `get_win_xy_addr()` & banked calls, MBC3 RTC & MBC7 accelerometer examples, `EMU_printf()` 16-bit varargs shift |
-| `-msm83:ap` | Sharp SM83 | Analogue Pocket | Shares SM83 HRAM `SFR`, `zx0_decompress()`, banked-call speedups, and `4.6.0` varargs/calling-convention changes |
-| `-msm83:duck` | Sharp SM83 | Mega Duck / Cougar Boy | Shares SM83 runtime improvements + new MegaDuck Laptop examples (keyboard, RTC, speech) |
-| `-mz80:sms` / `-mz80:gg` | Zilog Z80 | Sega Master System, Game Gear | `dataseg` pragma, `zx0_decompress()`, fixed `set_tile_submap()` / `set_tile_submap_compat()` parameter order, `4.6.0` varargs integer-promotion shift |
-| `-mz80:msxdos` | Zilog Z80 | MSX-DOS (partial support) | Shares Z80 patched SDCC backend & `dataseg` pragma |
-| `-mmos6502:nes` | MOS 6502 | Nintendo Entertainment System | Fixed `fill_bkg_rect()` screen-edge wrap, `romusage -p:NES1` support, patched SDCC banking alignment |
+| Target Port Flag         | CPU Backend | Consoles / Systems            | Notable 4.5.0–4.6.0 Highlights                                                                                                                                                                  |
+| :----------------------- | :---------- | :---------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-msm83:gb`              | Sharp SM83  | Game Boy, Game Boy Color      | Dynamic `_HRAM` `SFR` (`ldh`), `zx0_decompress()`, faster `get_bkg_xy_addr()` / `get_win_xy_addr()` & banked calls, MBC3 RTC & MBC7 accelerometer examples, `EMU_printf()` 16-bit varargs shift |
+| `-msm83:ap`              | Sharp SM83  | Analogue Pocket               | Shares SM83 HRAM `SFR`, `zx0_decompress()`, banked-call speedups, and `4.6.0` varargs/calling-convention changes                                                                                |
+| `-msm83:duck`            | Sharp SM83  | Mega Duck / Cougar Boy        | Shares SM83 runtime improvements + new MegaDuck Laptop examples (keyboard, RTC, speech)                                                                                                         |
+| `-mz80:sms` / `-mz80:gg` | Zilog Z80   | Sega Master System, Game Gear | `dataseg` pragma, `zx0_decompress()`, fixed `set_tile_submap()` / `set_tile_submap_compat()` parameter order, `4.6.0` varargs integer-promotion shift                                           |
+| `-mz80:msxdos`           | Zilog Z80   | MSX-DOS (partial support)     | Shares Z80 patched SDCC backend & `dataseg` pragma                                                                                                                                              |
+| `-mmos6502:nes`          | MOS 6502    | Nintendo Entertainment System | Fixed `fill_bkg_rect()` screen-edge wrap, `romusage -p:NES1` support, patched SDCC banking alignment                                                                                            |
 
 ---
 
@@ -40,17 +40,20 @@ GBDK-2020 pairs its `lcc` compiler driver with a patched SDCC toolchain, `bankpa
 Anchored on patched SDCC ~`4.5.0` r15267 (`sdcc-patched-gbdk-4.5.0`, Dec 21, 2025; [SDCC Releases](https://github.com/gbdk-2020/gbdk-2020-sdcc/releases), [GBDK Releases](https://gbdk.org/docs/api/docs_releases.html), [Migrating Versions](https://gbdk.org/docs/api/docs_migrating_versions.html)):
 
 ### 3.1 Dynamic HRAM Allocation via `SFR` and `ldh`
+
 - Upstream added a `dataseg` pragma for `z80`/`sm83` and switched `sm83` `sfr` export into `_HRAM` (instead of `RSEG`).
 - Declaring `SFR my_hram_variable;` now dynamically allocates volatile 8-bit state in High RAM (`$FF80–$FFFE`), letting SDCC emit shorter, faster `ldh` instructions without manually hardcoding fixed HRAM addresses that collide with library or OAM DMA routines.
 - **Architectural takeaway**: Exposing zero-page / high-RAM placement as a linker-managed segment (`_HRAM`) rather than hardcoded absolute addresses eliminates fragile memory-map collisions across reusable libraries.
 
 ### 3.2 Built-In `zx0_decompress()` & Runtime Cleanup
+
 - Added `zx0_decompress()` for `sm83` and `z80` targets, giving C and assembly games a standard, small-footprint LZ77-family asset decompressor for tilemaps and compressed banks without hand-wiring external decoders.
 - Improved `get_bkg_xy_addr()`, `get_win_xy_addr()`, and banked-call performance on GB, Analogue Pocket, and Mega Duck.
 - Aligned `NULL` in `types.h` with `stddef.h`, fixed `%` escaping in `printf()`/`sprintf()`, and removed the broken `FAST_DIV8` macro and legacy `___sdcc_bcall` trampoline.
 - Cross-console correctness fixes: repaired `set_tile_submap()` / `set_tile_submap_compat()` parameter ordering on SMS/Game Gear and fixed `fill_bkg_rect()` screen-edge wraparound on NES.
 
 ### 3.3 `png2asset`, `romusage`, & Hardware Examples
+
 - **`png2asset`**: Added `-use_metafile` (reads per-asset `<inputfile>.meta` conversion flags), binary palette export when using `-bin`, and privacy-stripped conversion-argument logging in generated `.c`/`.h` headers (stripping local filesystem paths so committed source files do not leak developer usernames).
 - **`romusage`**: Added `-p:NES1` (NES bank/ROM layout inspection), `-b:HEXVAL`, and `-nMEM:RAM` reporting options.
 - **Hardware examples**: Added reference examples for **MBC3 RTC**, **MBC7 accelerometer**, and **MegaDuck Laptop** peripherals (keyboard, RTC, and speech hardware).
@@ -62,14 +65,17 @@ Anchored on patched SDCC ~`4.5.0` r15267 (`sdcc-patched-gbdk-4.5.0`, Dec 21, 202
 Released in November 2026 to mark GBDK's 30th anniversary (patched SDCC `sdcc-patched-gbdk-4.6.0` r16705 tagged Nov 11, 2026; manual built Nov 22, 2026; [SDCC Releases](https://github.com/gbdk-2020/gbdk-2020-sdcc/releases), [Migrating Versions](https://gbdk.org/docs/api/docs_migrating_versions.html), [GBDK Releases](https://gbdk.org/docs/api/docs_releases.html)):
 
 ### 4.1 Patched SDCC 4.6.0 (r16705 + Commit `16777`) & Signed Toolchains
+
 - Upgrades the bundled compiler to patched SDCC ~`4.6.0` r16705 and backports SDCC commit `16777` (fixing signed `bool` indexing miscompilation).
 - Ships GPG-signed prebuilt compiler tarballs for **Linux x64/arm64**, **macOS x64/arm64**, and **Win32/Win64**—critical for reproducible CI and Nix derivations.
 
 ### 4.2 Breaking Varargs Integer Promotion on `sm83` & `z80`
+
 - SDCC `4.6.0` no longer permits explicit casts to suppress standard C default argument promotions in variadic (`va_args`) calls on `sm83` and `z80` (GB, AP, Duck, SMS, GG).
 - While GBDK's own `printf()` was updated to match standard 16-bit promotion rules, **`EMU_printf()` communicates with a fixed emulator debug ABI** that expects unpromoted 8-bit values on the stack/interface. Consequently, **8-bit format types are no longer supported in `EMU_printf()`**—existing projects must migrate `EMU_printf()` calls to 16-bit format specifiers (`%d`/`%u`/`%x` with 16-bit values rather than 8-bit `%hd`/`%hhu` assumptions).
 
 ### 4.3 `__sdcccall(1)` Migration & Legacy Symbol Removals
+
 - Migrated console text functions `gotoxy()`, `posx()`, `posy()`, `setchar()`, and `putchar()` from legacy `__sdcccall(0)` to register-based `__sdcccall(1)`. Hand-written assembly wrappers calling these symbols directly must update their register/stack marshaling.
 - Renamed hardware sprite flip flags `HARDWARE_SPRITE_CAN_FLIP_X` / `HARDWARE_SPRITE_CAN_FLIP_Y` → `OAMF_XFLIP` / `OAMF_YFLIP`.
 - Removed `.memset_simple` and `.memcpy_simple` from `crt0` and removed obsolete `EMU_profiler_message()`.
@@ -79,6 +85,7 @@ Released in November 2026 to mark GBDK's 30th anniversary (patched SDCC `sdcc-pa
 ## 5. Distro Packaging & Reproducibility Friction
 
 Downstream packaging reports (for example, Arch AUR [`gbdk-2020`](https://aur.archlinux.org/packages/gbdk-2020) comments from Jan 2026) highlight a recurring hazard when builders swap the bundled `gbdk-2020-sdcc` compiler for a system-installed mainline `sdcc`:
+
 - `lcc -debug` fails on unpatched mainline SDCC because the missing `crt0.lst` diagnostic is not patched out.
 - NES and SMS banking behavior diverges unless compiled with the exact `gbdk-2020-sdcc` patchset (`sdcc-patched-gbdk-4.5.0` or `sdcc-patched-gbdk-4.6.0`).
 

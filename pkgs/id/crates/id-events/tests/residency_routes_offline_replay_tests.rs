@@ -10,7 +10,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use id_core::residency::{Evidence, EvidenceVerifier, Jurisdiction, Plane, Policy, ResourceId, Scope};
+use id_core::residency::{
+    Evidence, EvidenceVerifier, Jurisdiction, Plane, Policy, ResourceId, Scope,
+};
 use id_events::residency_routes::{
     CrossBoundaryConsent, FederationGate, MetadataGate, MetadataKind, RelayGate, RouteDecision,
     RouteDeny, TransportRequirement,
@@ -104,7 +106,10 @@ fn federation_replay_is_deterministic_and_denies_empty_projection_under_scope() 
         verifier: ok_verifier(),
     };
     let empty_decision = scoped.admit_replication(&BTreeSet::new(), NOW);
-    assert_eq!(empty_decision, RouteDecision::Deny(RouteDeny::EmptyProjection));
+    assert_eq!(
+        empty_decision,
+        RouteDecision::Deny(RouteDeny::EmptyProjection)
+    );
     assert!(empty_decision.is_deny());
     assert_eq!(
         empty_decision.deny_reason().map(RouteDeny::class),
@@ -254,7 +259,10 @@ fn relay_selection_skips_unapproved_expired_revoked_and_preserves_preference_ord
         requirement: TransportRequirement::RelayOrDirect,
         verifier: ok_verifier(),
     };
-    assert_eq!(empty_gate.select_relay(NOW), Err(RouteDeny::NoRelayAvailable));
+    assert_eq!(
+        empty_gate.select_relay(NOW),
+        Err(RouteDeny::NoRelayAvailable)
+    );
 
     let unscoped = RelayGate {
         scope: Scope::Unscoped,
@@ -386,7 +394,11 @@ fn metadata_gate_blocks_undeclared_destinations_across_all_kinds() {
         )],
         verifier: ok_verifier(),
     };
-    for kind in [MetadataKind::Discovery, MetadataKind::Telemetry, MetadataKind::Logs] {
+    for kind in [
+        MetadataKind::Discovery,
+        MetadataKind::Telemetry,
+        MetadataKind::Logs,
+    ] {
         assert_eq!(
             undeclared.admit_egress(kind, NOW),
             RouteDecision::Deny(RouteDeny::MetadataDestinationNotDeclared)
@@ -405,7 +417,11 @@ fn metadata_gate_blocks_undeclared_destinations_across_all_kinds() {
         )],
         verifier: ok_verifier(),
     };
-    for kind in [MetadataKind::Discovery, MetadataKind::Telemetry, MetadataKind::Logs] {
+    for kind in [
+        MetadataKind::Discovery,
+        MetadataKind::Telemetry,
+        MetadataKind::Logs,
+    ] {
         assert_eq!(declared.admit_egress(kind, NOW), RouteDecision::Allow);
     }
 }
