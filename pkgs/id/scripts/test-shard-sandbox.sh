@@ -2,6 +2,9 @@
 # Run one COUNT-th slice of the integration tests (sandbox-safe: excludes
 # serve_tests requiring network). Usage: test-shard-sandbox.sh SHARD COUNT
 #
+# Use Cargo metadata for eligible default-member integration tests. The
+# root and member target names are partitioned together. Shared names
+# run once across all selected packages.
 # Assign heavier targets first, charging for both source size and the
 # fixed cost of linking each executable. All workers compute the same plan
 # from the checked-out tree. Bins and docs run once each on separate shards
@@ -119,30 +122,89 @@ if ((count <= ${#targets[@]})); then docs_shard=$((count - 1)); fi
 assigned="$(
   python3 -I - "$shard" "$count" "$docs_shard" "${targets[@]}" <<'PY'
 import heapq
+import json
+import re
+import subprocess
 import sys
 from pathlib import Path
 
 shard, count, docs = map(int, sys.argv[1:4])
 names = sys.argv[4:]
-lanes = min(count, len(names))
 unit = 16 * 1024
-load = [0] * lanes
-if len(names) >= count + 2:
-    load[0] += unit
-    load[docs] += unit
-queue = [(cost, n) for n, cost in enumerate(load)]
-heapq.heapify(queue)
 
 
-def weight(name):
+def root_weight(name):
     path = Path("tests") / (name + ".rs")
     if not path.is_file():
         path = Path("tests") / name / "main.rs"
     return unit + path.stat().st_size
 
 
+weights = {name: root_weight(name) for name in names}
+if Path("Cargo.toml").is_file():
+    # --test=name selects all matching targets in the chosen packages.
+    # Keep shared names together and charge the linker cost for every owner.
+    data = json.loads(subprocess.check_output([
+        "cargo", "metadata", "--no-deps", "--locked", "--offline", "--format-version=1",
+    ]))
+    default = set(data["workspace_default_members"])
+    packages = []
+    root_seen = set()
+    root = Path.cwd().resolve()
+    dedicated = {
+        ("id-caps", "roc_import_policy"), ("id-cli", "aliases"),
+        ("id-core", "probe_petname_load"), ("id-store", "store_traits"),
+        ("id-web", "web_router_security"),
+    }
+    assigned_elsewhere = set()
+    member_targets = 0
+    for pkg in data["packages"]:
+        if pkg["id"] not in default:
+            continue
+        default.remove(pkg["id"])
+        crate = pkg["name"]
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", crate):
+            raise ValueError(f"invalid package name: {crate!r}")
+        # Dedicated --tests runs in postgrest-contract and native-formats.
+        if crate in ("id-pg", "id-import-local"):
+            continue
+        packages.append(crate)
+        directory = Path(pkg["manifest_path"]).resolve().parent
+        for target in pkg["targets"]:
+            if target["kind"] != ["test"] or not target["test"]:
+                continue
+            name = target["name"]
+            if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
+                raise ValueError(f"invalid member target: {name!r}")
+            if directory == root:
+                root_seen.add(name)
+                continue
+            if (crate, name) in dedicated:
+                assigned_elsewhere.add(name)
+                continue
+            path = Path(target["src_path"])
+            if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(directory):
+                raise ValueError(f"invalid member test path: {path}")
+            weights[name] = weights.get(name, 0) + unit + path.stat().st_size
+            member_targets += 1
+    if default or root_seen != set(names) or not member_targets:
+        raise ValueError(f"incomplete test inventory: {default}, {root_seen ^ set(names)}")
+    if assigned_elsewhere.intersection(weights):
+        raise ValueError("dedicated crate integration target overlaps a shard")
+    print(f"Workspace plan: {len(names)} root + {member_targets} member targets "
+          f"across {len(weights)} names", file=sys.stderr)
+    for crate in sorted(packages):
+        print(f"package:{crate}")
+
+lanes = min(count, len(weights))
+load = [0] * lanes
+if len(weights) >= count + 2:
+    load[0] += unit
+    load[docs] += unit
+queue = [(cost, n) for n, cost in enumerate(load)]
+heapq.heapify(queue)
 selected = []
-for cost, name in sorted((-weight(name), name) for name in names):
+for cost, name in sorted((-w, name) for name, w in weights.items()):
     used, owner = heapq.heappop(queue)
     heapq.heappush(queue, (used - cost, owner))
     if owner == shard:
@@ -152,9 +214,14 @@ for name in sorted(selected):
 PY
 )"
 args=()
+packages=()
 while IFS= read -r target; do
   # --test=<name> preserves dash-prefixed targets as names.
-  if [[ -n $target ]]; then args+=("--test=$target"); fi
+  if [[ $target == package:* ]]; then
+    packages+=("--package=${target#package:}")
+  elif [[ -n $target ]]; then
+    args+=("--test=$target")
+  fi
 done <<<"$assigned"
 
 if ((${#args[@]} == 0)); then
@@ -184,7 +251,7 @@ if [[ -n ${NIX_BUILD_TOP:-} ]] && ((${#args[@]} > batch_size)); then
     echo "Running shard $shard/$count batch $((start / batch_size + 1)): ${batch[*]}"
     # Keep nextest's fail-fast=false contract across batch boundaries.
     # Preserve the first error even when all later targets pass.
-    cargo nextest run --all-features "${batch[@]}" -E 'not test(serve_tests)' || {
+    cargo nextest run --all-features "${packages[@]}" "${batch[@]}" -E 'not test(serve_tests)' || {
       rc=$?
       if ((shard_status == 0)); then shard_status=$rc; fi
       echo "Shard $shard/$count failed ($rc): ${batch[*]}" >&2
@@ -203,7 +270,7 @@ if [[ -n ${NIX_BUILD_TOP:-} ]] && ((${#args[@]} > batch_size)); then
     echo "Shard $shard/$count retired $retired test executables for ${#batch[@]} targets in $((SECONDS - batch_start))s"
   done
 else
-  cargo nextest run --all-features "${args[@]}" -E 'not test(serve_tests)'
+  cargo nextest run --all-features "${packages[@]}" "${args[@]}" -E 'not test(serve_tests)'
 fi
 
 if [ "$shard" -eq 0 ]; then
