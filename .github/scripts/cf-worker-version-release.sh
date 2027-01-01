@@ -6,11 +6,16 @@
 #   cf-worker-version-release.sh --worker NAME --commit SHA --health-url URL \
 #     --wrangler-bin PATH --curl-bin PATH --github-output PATH \
 #     [--secrets-file PATH] [--version-checker PATH] [--version-id UUID]
-#     [--attempts N] [--delay-seconds N]
+#     [--attempts N] [--delay-seconds N] [--allow-api-edited]
 #   cf-worker-version-release.sh --worker NAME --commit SHA --health-url URL \
 #     --cf-bin PATH --curl-bin PATH --github-output PATH \
 #     [--secrets-file PATH] [--version-checker PATH] [--version-id UUID]
-#     [--attempts N] [--delay-seconds N]
+#     [--attempts N] [--delay-seconds N] [--allow-api-edited]
+#
+# --allow-api-edited passes --no-strict to the upload: needed once
+# after a Worker's settings were edited through the script API,
+# which otherwise makes strict uploads abort (#36286). Remove the
+# flag from the caller once a normal upload has landed.
 #
 # Exactly one of --wrangler-bin / --cf-bin selects the Cloudflare CLI
 # driver; the release contract is identical either way. With --cf-bin
@@ -37,7 +42,7 @@ usage() {
 usage: cf-worker-version-release.sh --worker NAME --commit SHA --health-url URL \
   --wrangler-bin PATH | --cf-bin PATH --curl-bin PATH --github-output PATH \
   [--secrets-file PATH] [--version-checker PATH] [--version-id UUID] \
-  [--attempts N] [--delay-seconds N]
+  [--attempts N] [--delay-seconds N] [--allow-api-edited]
 EOF
 }
 
@@ -71,6 +76,7 @@ seen_version_checker=false
 seen_version_id=false
 seen_attempts=false
 seen_delay=false
+allow_api_edited=false
 
 while (($#)); do
   option="$1"
@@ -146,6 +152,11 @@ while (($#)); do
       ;;
     esac
     shift 2
+    ;;
+  --allow-api-edited)
+    [[ $allow_api_edited == false ]] || usage_error "duplicate --allow-api-edited"
+    allow_api_edited=true
+    shift
     ;;
   *)
     usage_error "unexpected argument: $option"
@@ -285,6 +296,9 @@ else
   fi
   if [[ $seen_secrets_file == true ]]; then
     upload_args+=(--secrets-file "$secrets_file")
+  fi
+  if [[ $allow_api_edited == true ]]; then
+    upload_args+=(--no-strict)
   fi
   if [[ $cli_kind == wrangler ]]; then
     upload_output="$("$cli_bin" "${upload_args[@]}" 2>&1)" || {
