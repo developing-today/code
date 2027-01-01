@@ -492,6 +492,13 @@ def check_comparability(current: dict[str, Any], baseline: dict[str, Any]) -> li
     for field in ("runtimeVersion", "guestHash", "supportedMode"):
         if current["target"][field] != baseline["target"][field]:
             mismatches.append(f"{field} mismatch")
+    # The fixed WASM-4 control executes update instructions in every frame.
+    # Both historical native and metered interpreters advertised "adapter-v1".
+    # The native implementation reported zero fuel. Never compare that path
+    # with an instruction-metered reference, even for identical guest bytes.
+    if current["workload"]["id"] == baseline["workload"]["id"] == "adapter-wasm4":
+        if (current["timings"]["fuelUsed"] > 0) != (baseline["timings"]["fuelUsed"] > 0):
+            mismatches.append("WASM-4 metering mode mismatch")
     if current["environment"]["runnerVersion"] != baseline["environment"]["runnerVersion"]:
         mismatches.append("runnerVersion mismatch")
     # JVM/WebView devices must match the recorded OS build. For isolated

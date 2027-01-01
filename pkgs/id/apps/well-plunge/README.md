@@ -41,20 +41,20 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 
 Every view ends with a state-aware `Buttons:` row matching verbatim parser commands:
 
-| Command | Effect |
-| --- | --- |
-| `left` / `a` / `h` | Move left 1 column and descend 1 row (or land on ledge) |
-| `right` / `d` / `l` | Move right 1 column and descend 1 row (or land on ledge) |
-| `fall` / `down` / `s` / `j` | Plunge straight down 1 row (stomps `B`/`J` directly below) |
-| `jump` / `up` / `w` / `k` | Hop up 1 row from ground, or fire gunboots if airborne |
-| `shoot` / `fire` / `f` / `space` | Fire gunboots downward and hover in midair |
-| `shop` / `enter` | Enter Side Shop Cavern at depth `20m`, `40m`, `60m`, or `80m` |
-| `buy <item>` | Buy `hp`, `ammo`, `shotgun`, `laser`, or `magnet` inside shop |
-| `leave` / `back` / `exit` | Exit shop cavern or close inspector |
-| `reset` / `retry` / `r` | Archive run and retry same seed (keeps bests & history) |
-| `next` / `again` / `n` | Archive run and plunge a fresh seed |
-| `seed <n>` | Start deterministic run on seed `n mod 1_000_000` |
-| `help` / `legend` / `trace` / `records` | Toggle reference, legend, replay trace, or raw JSON |
+| Command                                 | Effect                                                        |
+| --------------------------------------- | ------------------------------------------------------------- |
+| `left` / `a` / `h`                      | Move left 1 column and descend 1 row (or land on ledge)       |
+| `right` / `d` / `l`                     | Move right 1 column and descend 1 row (or land on ledge)      |
+| `fall` / `down` / `s` / `j`             | Plunge straight down 1 row (stomps `B`/`J` directly below)    |
+| `jump` / `up` / `w` / `k`               | Hop up 1 row from ground, or fire gunboots if airborne        |
+| `shoot` / `fire` / `f` / `space`        | Fire gunboots downward and hover in midair                    |
+| `shop` / `enter`                        | Enter Side Shop Cavern at depth `20m`, `40m`, `60m`, or `80m` |
+| `buy <item>`                            | Buy `hp`, `ammo`, `shotgun`, `laser`, or `magnet` inside shop |
+| `leave` / `back` / `exit`               | Exit shop cavern or close inspector                           |
+| `reset` / `retry` / `r`                 | Archive run and retry same seed (keeps bests & history)       |
+| `next` / `again` / `n`                  | Archive run and plunge a fresh seed                           |
+| `seed <n>`                              | Start deterministic run on seed `n mod 1_000_000`             |
+| `help` / `legend` / `trace` / `records` | Toggle reference, legend, replay trace, or raw JSON           |
 
 ## Export & Save Schemas
 
@@ -65,17 +65,17 @@ Every view ends with a state-aware `Buttons:` row matching verbatim parser comma
 
 Verified line-by-line against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh), and [`stdio/main.roc`](stdio/main.roc) (27 inline `expect` checks in `game/Game.roc`):
 
-| Field | Declared Value | Verified Against Source |
-| --- | --- | --- |
-| `[app].id` | `"well-plunge"` | Matches `app_id` in `records` and `app_result` (`game/Game.roc:1588`, `1596`) |
-| `[app].name` / `version` | `"Well Plunge"` / `"0.1.0"` | Matches README title and initial release |
-| `[app].primary_genre` / `genres` | `"roguelike"` / `["roguelike", "action", "arcade", "replay-overlay"]` | Matches vertical shaft descent roguelike wrapping `id-replay-overlay` |
-| `[program]` | `kind = "roc-world"`, `source = "program/"` | [`program/main.roc`](program/main.roc) binds `Game.program` (`game/Game.roc:99-109`) |
-| `[interfaces.web]` | `mode = "adapter"`, `route = "/well-plunge"` | [`web/main.roc`](web/main.roc) binds `Game.program` |
-| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | 8 line-mode hosts; [`stdio/main.roc`](stdio/main.roc) binds `Game.stdio_program` (`game/Game.roc:111-116`) |
-| `[platforms].default_surface` / `line_mode` | `"text"` / `true` | Escape-free line-mode text views |
-| `[platforms].wasm_bundle` | `"web/well-plunge-web.wasm"` | Built via [`web/build.sh`](web/build.sh) -> [`build-midway.sh`](../../scripts/build-midway.sh) |
-| `[platforms].purity` / `permissions` | `"pure"` / `[]` | `wants = |_m| "{}"` (`game/Game.roc:1355-1356`, verified by `expect` at `game/Game.roc:2036-2037`); conforms to [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world` capability protocol](../../examples/roc-world/ABI.md#capability-protocol) |
+| Field                                       | Declared Value                                                                                            | Verified Against Source                                                                                    |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `[app].id`                                  | `"well-plunge"`                                                                                           | Matches `app_id` in `records` and `app_result` (`game/Game.roc:1588`, `1596`)                              |
+| `[app].name` / `version`                    | `"Well Plunge"` / `"0.1.0"`                                                                               | Matches README title and initial release                                                                   |
+| `[app].primary_genre` / `genres`            | `"roguelike"` / `["roguelike", "action", "arcade", "replay-overlay"]`                                     | Matches vertical shaft descent roguelike wrapping `id-replay-overlay`                                      |
+| `[program]`                                 | `kind = "roc-world"`, `source = "program/"`                                                               | [`program/main.roc`](program/main.roc) binds `Game.program` (`game/Game.roc:99-109`)                       |
+| `[interfaces.web]`                          | `mode = "adapter"`, `route = "/well-plunge"`                                                              | [`web/main.roc`](web/main.roc) binds `Game.program`                                                        |
+| `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | 8 line-mode hosts; [`stdio/main.roc`](stdio/main.roc) binds `Game.stdio_program` (`game/Game.roc:111-116`) |
+| `[platforms].default_surface` / `line_mode` | `"text"` / `true`                                                                                         | Escape-free line-mode text views                                                                           |
+| `[platforms].wasm_bundle`                   | `"web/well-plunge-web.wasm"`                                                                              | Built via [`web/build.sh`](web/build.sh) -> [`build-midway.sh`](../../scripts/build-midway.sh)             |
+| `[platforms].purity` / `permissions`        | `"pure"` / `[]`                                                                                           | `wants =                                                                                                   | _m  | "{}"` (`game/Game.roc:1355-1356`, verified by `expect`at`game/Game.roc:2036-2037`); conforms to [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world` capability protocol](../../examples/roc-world/ABI.md#capability-protocol) |
 
 ## Verification
 

@@ -1,0 +1,44 @@
+name: Verify three native VM execution tiers
+description: Check Cranelift AOT, Pulley and Wasmi against the identical V8 digest and fuel budget
+inputs:
+  arch:
+    description: Expected native runner architecture
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Select native Rust and the fast host linker
+      shell: bash
+      env:
+        ARCH: ${{ inputs.arch }}
+      run: |
+        set -euo pipefail
+        case "$ARCH:$(uname -m)" in
+          arm64:aarch64|x86_64:x86_64) ;;
+          *) echo "::error::unexpected runner architecture"; exit 1 ;;
+        esac
+        rustup run stable rustc --version
+        RUSTUP_TOOLCHAIN=stable bash .github/scripts/id-native-linker.sh
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      with:
+        workspaces: pkgs/id/benchmarks/vm/native-compare -> target
+        key: vm-native-${{ inputs.arch }}-pulley-v1
+    - name: Build and check all native implementations
+      shell: bash
+      env:
+        ARCH: ${{ inputs.arch }}
+        RUSTUP_TOOLCHAIN: stable
+      run: |
+        set -euo pipefail
+        vm=pkgs/id/benchmarks/vm
+        base="$vm/native-compare"
+        cargo build --release --locked --manifest-path "$base/Cargo.toml" --target-dir "$base/target"
+        out="/tmp/vm-bench-$ARCH-native.json"
+        node "$base/run_native_compare.mjs" --bin "$base/target/release/vm-native-compare" \
+          --workdir "/tmp/vm-native-$ARCH" --out "$out" --comparison-out "/tmp/vm-bench-$ARCH-summary.json" \
+          --frames 120 --reps 5
+        jq -e '([.results[].target.tier] | sort) == ["wasmi","wasmtime-aot","wasmtime-interp"] and
+          ([.results[].workload.actualFinalDigest] | unique | length == 1) and
+          (all(.results[]; .workload.ticksExecuted == 120 and .workload.ticksSkipped == 0 and .repetitions == 5))' "$out"
+        python3 "$vm/check_regression.py" --results "$out" --baseline "$vm/baselines.json" \
+          --thresholds "$vm/alerting-thresholds.json" --strict-budgets
