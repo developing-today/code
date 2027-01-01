@@ -515,7 +515,10 @@ test("WASM-4 start and update both honor the caller's smaller fuel budget and pr
   assert.equal(first.ok, true);
   assert.ok(first.fuelUsed > 0 && first.fuelUsed < 8);
   assert.equal(adapter.getDiagnostics().fuelUsed, first.fuelUsed);
-  assert.equal(adapter.load(cart("start", 32)).code, "fuel_exhausted");
+  const stopped = adapter.load(cart("start", 32));
+  assert.equal(stopped.code, "fuel_exhausted");
+  assert.equal(stopped.fuelUsed, 8);
+  assert.equal(adapter.getDiagnostics().fuelUsed, first.fuelUsed);
   assert.equal(adapter.getDiagnostics().guestHash, sha256Hex(good));
   assert.equal(adapter.runFrame().frameCount, 2);
   assert.equal(adapter.load(cart("update", 32)).ok, true);

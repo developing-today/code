@@ -1032,7 +1032,12 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0], runtim
       }
     } catch (err) {
       lastErrorCode = err?.code === "fuel_exhausted" ? "fuel_exhausted" : "wasm_trap";
-      return { ok: false, code: lastErrorCode, reason: "guest start() stopped: " + lastErrorCode };
+      return {
+        ok: false, code: lastErrorCode, reason: "guest start() stopped: " + lastErrorCode,
+        // A failed start must report the staged guest's actual charge,
+        // never the previous cartridge's last successful frame.
+        fuelUsed: nextState.getFuelUsed?.() ?? null,
+      };
     }
 
     const nextDirty = nextEnv.checkAndSnapshotDirty();
@@ -1049,7 +1054,7 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0], runtim
     paused = false;
     lastErrorCode = null;
     loadMs = performance.now() - startMs;
-    return { ok: true, digest: loadedSha256, sizeBytes: validation.sizeBytes };
+    return { ok: true, digest: loadedSha256, sizeBytes: validation.sizeBytes, fuelUsed: nextState.fuelUsed };
   }
 
   function executeOneFrame() {
