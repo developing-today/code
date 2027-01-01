@@ -376,18 +376,31 @@ async function inspectVersion(baseUrl, timeoutMs, expectedSha) {
 // Keep requestfailed/HTTP/page/console monitoring strict.
 export async function openRuntimePreview(page, url, baseUrl, timeoutMs, expectedSha) {
   const versionUrl = baseUrl + "/version";
-  const [versionResponse, navigation] = await Promise.all([
-    page.waitForResponse(
-      response => response.url() === versionUrl && response.request().method() === "GET",
-      { timeout: timeoutMs },
-    ),
-    page.goto(url, { waitUntil: "networkidle", timeout: timeoutMs }),
-  ]);
-  assertCondition(versionResponse.status() === 200,
-    "Preview GET /version returned HTTP " + versionResponse.status());
-  const { version } = await versionResponse.json();
-  verifyVersion(version, expectedSha);
-  return navigation;
+  const revision = page.waitForRequest(
+    request => request.url() === versionUrl && request.method() === "GET",
+    { timeout: timeoutMs },
+  ).then(async request => {
+    const response = await request.response();
+    assertCondition(response, `${url}: GET /version failed: ${request.failure()?.errorText || "no response"}`);
+    assertCondition(response.status() === 200,
+      "Preview GET /version returned HTTP " + response.status());
+    const { version } = await response.json();
+    verifyVersion(version, expectedSha);
+  });
+  // Request.response() and body reads have no timeout of their own.
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${url}: GET /version timed out`)), timeoutMs);
+  });
+  try {
+    const [, navigation] = await Promise.all([
+      Promise.race([revision, deadline]),
+      page.goto(url, { waitUntil: "networkidle", timeout: timeoutMs }),
+    ]);
+    return navigation;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // A genuine, uncached public request. Do not retain any catalog, personal
