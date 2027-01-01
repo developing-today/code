@@ -81,6 +81,7 @@ rejected even with a recomputed checksum. Legacy snapshots without game
 fields restore exactly as before with game defaults, pre-debt snapshots
 still verify (debt joins the checksum only when nonzero), and pre-twist
 lap suites restore and upgrade on resume.
+
 ## Manifest Drift Audit
 
 Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (2,518 lines), platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`), build scripts (`program/build.sh`, `web/build.sh`, `stdio/build.sh`), and [`test-web.mjs`](test-web.mjs) at base commit `1642f2d48bf5` confirms **zero manifest/source drift**:

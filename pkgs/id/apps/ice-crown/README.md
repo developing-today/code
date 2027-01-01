@@ -52,17 +52,17 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/ice-crown/stdio/build.sh
 
 Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc), platform entrypoints, and [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh):
 
-| Field | Declared value | Verified source |
-| --- | --- | --- |
-| `[app].id` / `name` / `version` | `ice-crown` / `Ice Crown` / `0.1.0` | `app.toml:2-4`, [`game/Game.roc`](game/Game.roc) |
-| `[app].description` | Slide across the ice in one of eight directions. The tile you leave falls away. Trap your rivals to be the last skater moving. | `app.toml:5` |
-| `[app].primary_genre` / `genres` | `board` / `["board", "strategy"]` | `app.toml:6-7` |
-| `[program].kind` / `source` | `roc-world` / `program/` | `app.toml:10-11`, [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) -> `build-midway.sh` (`ice-crown.wasm`) |
-| `[interfaces.web].mode` / `route` | `adapter` / `/ice-crown` | `app.toml:14-15`, [`web/main.roc`](web/main.roc) |
-| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `app.toml:18` (8 platforms) |
-| `[platforms].default_surface` / `line_mode` | `text` / `true` | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`Inspect.stdio(Game.program)`), [`stdio/build.sh`](stdio/build.sh) -> `build-midway.sh` (`ice-crown-stdio`) |
-| `[platforms].wasm_bundle` | `web/ice-crown-web.wasm` | `app.toml:21`, [`web/build.sh`](web/build.sh) -> `build-midway.sh` (`ice-crown-web.wasm`) |
-| `[platforms].purity` / `permissions` | `pure` / `[]` | `app.toml:22-23`, `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` at `game/Game.roc:564-565` (empty v1 envelope; `14` inline `expect` checks) |
+| Field                                       | Declared value                                                                                                                 | Verified source                                                                                                                                                   |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app].id` / `name` / `version`             | `ice-crown` / `Ice Crown` / `0.1.0`                                                                                            | `app.toml:2-4`, [`game/Game.roc`](game/Game.roc)                                                                                                                  |
+| `[app].description`                         | Slide across the ice in one of eight directions. The tile you leave falls away. Trap your rivals to be the last skater moving. | `app.toml:5`                                                                                                                                                      |
+| `[app].primary_genre` / `genres`            | `board` / `["board", "strategy"]`                                                                                              | `app.toml:6-7`                                                                                                                                                    |
+| `[program].kind` / `source`                 | `roc-world` / `program/`                                                                                                       | `app.toml:10-11`, [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) -> `build-midway.sh` (`ice-crown.wasm`)                          |
+| `[interfaces.web].mode` / `route`           | `adapter` / `/ice-crown`                                                                                                       | `app.toml:14-15`, [`web/main.roc`](web/main.roc)                                                                                                                  |
+| `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`                      | `app.toml:18` (8 platforms)                                                                                                                                       |
+| `[platforms].default_surface` / `line_mode` | `text` / `true`                                                                                                                | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`Inspect.stdio(Game.program)`), [`stdio/build.sh`](stdio/build.sh) -> `build-midway.sh` (`ice-crown-stdio`) |
+| `[platforms].wasm_bundle`                   | `web/ice-crown-web.wasm`                                                                                                       | `app.toml:21`, [`web/build.sh`](web/build.sh) -> `build-midway.sh` (`ice-crown-web.wasm`)                                                                         |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                                  | `app.toml:22-23`, `wants =                                                                                                                                        | _m  | "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`at`game/Game.roc:564-565`(empty v1 envelope;`14`inline`expect` checks) |
 
 ## Host ABI & Platform Contracts
 

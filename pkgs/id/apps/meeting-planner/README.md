@@ -117,6 +117,7 @@ Scheduled CI exercises [`planner.py`](planner.py) and the browser suite in
   [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (Plaza ABI v1)
   and [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)
   (Web Wasm ABI v1).
+
 ## Manifest Drift Audit
 
 Line-by-line audit of [`app.toml`](app.toml) against [`planner.py`](planner.py) (853 lines), [`meeting.py`](meeting.py), and [`selection.py`](selection.py) at base commit `f7eee7505c93` confirms **zero manifest/source drift**:
