@@ -985,6 +985,13 @@ function unwrapSnapshotResult(snap, systemId, phase) {
   return snap;
 }
 
+export function isFixtureFile(systemId, name) {
+  // .md also denotes a Mega Drive binary. Permit only the reviewed filename,
+  // and still require the manifest digest below for the actual bytes.
+  if (/\.md$/i.test(name)) return systemId === "genesis" && name === "homebrew.md";
+  return !/\.(?:mjs|json)$/i.test(name);
+}
+
 function resolveRepoFixtureAndCore(absAdapterPath, systemId) {
   const adapterDir = path.dirname(absAdapterPath);
   if (path.basename(adapterDir) !== "adapters") {
@@ -1024,17 +1031,7 @@ function resolveRepoFixtureAndCore(absAdapterPath, systemId) {
 
   const fileHashMap = new Map();
   for (const dirent of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (!dirent.isFile()) continue;
-    if (
-      dirent.name === "manifest.json" ||
-      dirent.name.endsWith(".mjs") ||
-      // Genesis uses .md for Mega Drive ROMs. The manifest SHA-256
-      // below still selects the exact positive fixture, never README.md.
-      (dirent.name.endsWith(".md") && !(systemId === "genesis" && dirent.name === "homebrew.md")) ||
-      dirent.name.endsWith(".json")
-    ) {
-      continue;
-    }
+    if (!dirent.isFile() || !isFixtureFile(systemId, dirent.name)) continue;
     const fullPath = path.join(dir, dirent.name);
     const bytes = new Uint8Array(fs.readFileSync(fullPath));
     const digest = crypto.createHash("sha256").update(bytes).digest("hex");
@@ -1055,6 +1052,18 @@ function resolveRepoFixtureAndCore(absAdapterPath, systemId) {
   }
   if (!matchedBytes || !matchedEntry) {
     return null;
+  }
+
+  if (systemId === "superchip") {
+    // The cabinet's positive smoke image deliberately executes 00FD EXIT.
+    // Use the original looping high-resolution fixture pinned in the native
+    // bridge evidence for a full 120-frame run. Keep the exit smoke intact.
+    const loop = new Uint8Array(fs.readFileSync(path.join(dir, "schip_hires_bench.ch8")));
+    if (sha256Hex(loop) !== "sha256:236e2e031ed020703f256e0a67f82488acab7815477857ab90e232928d0a52c4") {
+      throw new Error("Super-CHIP benchmark fixture digest mismatch");
+    }
+    matchedBytes = loop;
+    matchedEntry = { cartridgeId: "superchip/schip-hires-bench" };
   }
 
   let coreFactoryOptions = null;
