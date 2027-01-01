@@ -347,7 +347,9 @@ class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
 class GitHubRestClient:
     """Bounded GitHub REST JSON client with Link pagination and rate-limit tracking."""
 
-    def __init__(self, *, api_base: str, token: str = "", timeout: int = HTTP_TIMEOUT_SECONDS):
+    def __init__(
+        self, *, api_base: str, token: str = "", timeout: int = HTTP_TIMEOUT_SECONDS
+    ):
         self.api_base = api_base.rstrip("/")
         self.timeout = timeout
         self.rate_limit_remaining: int | None = None
@@ -364,7 +366,9 @@ class GitHubRestClient:
             _SameOriginRedirectHandler(parsed_base.scheme, parsed_base.netloc)
         )
 
-    def _update_rate_limit(self, headers: Any, *, unauth_fallback: bool = False) -> None:
+    def _update_rate_limit(
+        self, headers: Any, *, unauth_fallback: bool = False
+    ) -> None:
         if headers is None:
             return
         raw = headers.get("X-RateLimit-Remaining")
@@ -459,7 +463,13 @@ class GitHubRestClient:
                 break
             try:
                 payload, link = self.get_json(url)
-            except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, ValueError):
+            except (
+                urllib.error.HTTPError,
+                urllib.error.URLError,
+                TimeoutError,
+                OSError,
+                ValueError,
+            ):
                 had_error = True
                 break
 
@@ -671,8 +681,14 @@ def fetch_and_export_pr_metadata(
         raise RuntimeError(f"unexpected repo metadata payload for {repo}")
 
     raw_vis = repo_info.get("visibility")
-    repo_vis = str(raw_vis).strip().lower() if isinstance(raw_vis, str) and raw_vis.strip() else None
-    is_repo_private = repo_info.get("private") is True or repo_info.get("private") is not False
+    repo_vis = (
+        str(raw_vis).strip().lower()
+        if isinstance(raw_vis, str) and raw_vis.strip()
+        else None
+    )
+    is_repo_private = (
+        repo_info.get("private") is True or repo_info.get("private") is not False
+    )
     if is_repo_private or repo_vis != "public":
         all_nums = sorted(
             {
@@ -811,7 +827,9 @@ def fetch_and_export_pr_metadata(
             failed_pr_numbers.append(number)
             continue
 
-        completeness = "complete" if (not truncated_any and not error_any) else "partial"
+        completeness = (
+            "complete" if (not truncated_any and not error_any) else "partial"
+        )
         if completeness == "complete":
             complete_numbers.append(number)
         else:
@@ -927,7 +945,14 @@ def main(argv: list[str] | None = None) -> int:
             stale_after_seconds=opts["stale_after_seconds"],
             dry_run=opts["dry_run"],
         )
-    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, RuntimeError, ValueError) as exc:
+    except (
+        urllib.error.HTTPError,
+        urllib.error.URLError,
+        TimeoutError,
+        OSError,
+        RuntimeError,
+        ValueError,
+    ) as exc:
         print(f"fetch_pr_metadata.py: {opts['repo']}: {exc}", file=sys.stderr)
         return 1
 

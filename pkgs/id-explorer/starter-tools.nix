@@ -23,4 +23,8 @@ pkgs.mkShell {
   ++ pkgs.lib.optional browser pkgs.chromium;
   ID_BROWSER_FONTS =
     if browser then pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; } else "";
+  # Direct Chromium and Playwright launchers use Fontconfig before any page loads.
+  shellHook = pkgs.lib.optionalString browser ''
+    export FONTCONFIG_FILE="$ID_BROWSER_FONTS"
+  '';
 }

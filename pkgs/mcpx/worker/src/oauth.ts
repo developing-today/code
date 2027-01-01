@@ -1088,6 +1088,23 @@ export const CONSENT_SECURITY_HEADERS: Record<string, string> = {
   "cache-control": "no-store",
 };
 
+// The consent form POSTs to /authorize, which answers 302 to the
+// client's redirect_uri. Browsers enforce form-action against that
+// redirect chain, so 'self' alone silently blocks the return to
+// external clients (ChatGPT: approve minted a code, the browser
+// never navigated, the code sat unredeemed). Allow exactly the
+// registered redirect origin for this request.
+export function consentHeadersFor(redirectUri: string): Record<string, string> {
+  // Only registered HTTPS and loopback HTTP destinations can extend
+  // form-action. Keep the self-only policy for every other URI.
+  if (!isRegistrableRedirectUri(redirectUri)) return CONSENT_SECURITY_HEADERS;
+  const origin = new URL(redirectUri).origin;
+  return {
+    ...CONSENT_SECURITY_HEADERS,
+    "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${origin}`,
+  };
+}
+
 export function authorizeErrorPage(status: number, message: string): Response {
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Developing MCP — authorization</title></head>
@@ -1162,7 +1179,6 @@ export function formatTtl(seconds: number): string {
 // ---------------------------------------------------------------------------
 // Authorization endpoint (approval page + decision).
 
-
 function renderConsentPage(
   pending: PendingRecord,
   nonce: string,
@@ -1174,7 +1190,9 @@ function renderConsentPage(
   const reposDisplay = pending.repos.length > 0 ? pending.repos.join(", ") : "none";
   const installationsDisplay = pending.installations.length > 0 ? pending.installations.join(", ") : "none";
   const capabilitiesDisplay =
-    pending.capabilities.length > 0 ? pending.capabilities.join(", ") : "none sent (standard client — choose tools below)";
+    pending.capabilities.length > 0
+      ? pending.capabilities.join(", ")
+      : "none sent (standard client — choose tools below)";
   const hasWildcardWarning = pending.capabilities.includes("mcpx:bridge:*") || pending.capabilities.includes("fleet.*");
   const warningHtml = hasWildcardWarning
     ? `<p style="color: #9a3412; font-weight: 600;">Warning: this grant includes wildcard capabilities.</p>`
@@ -1209,7 +1227,7 @@ ${consentHtml}
 <button type="submit" name="decision" value="deny" style="padding: 0.5rem 1.25rem;">Deny</button>
 </form>
 </body></html>`;
-  return new Response(html, { status: 200, headers: CONSENT_SECURITY_HEADERS });
+  return new Response(html, { status: 200, headers: consentHeadersFor(pending.redirect_uri) });
 }
 
 export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Response> {
@@ -1322,23 +1340,34 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
   const pending = await env.OAUTH_KV.get<PendingRecord>(`pending:${nonce}`, "json");
   // The pending request is single-use regardless of the outcome.
   await env.OAUTH_KV.delete(`pending:${nonce}`);
-  if (!pending) return authorizeErrorPage(400, "This authorization request has expired or was already used.");
+  if (!pending) {
+    // Re-approve after a lost redirect (browser blocked the return,
+    // double tap, back button): the first approve already recorded
+    // the grant. Mint a fresh code and redirect again instead of
+    // stranding the owner on an "expired" page.
+    const approved = await env.OAUTH_KV.get<ApprovedRecord>(`approved:${nonce}`, "json");
+    if (approved && decision === "approve") {
+      return mintCodeAndRedirect(request, env, approved.pending, approved.agent_id, approved.family_id);
+    }
+    return authorizeErrorPage(
+      400,
+      "This authorization request has expired or was already used. " +
+        "Go back to the app you were connecting and start the connection again.",
+    );
+  }
 
   // Apply-level is a re-render, not a decision: re-issue the pending
   // request under a fresh nonce with the chosen level pre-ticked.
   // No inline script on the consent page (CSP stays default-src none).
   if (decision === "apply_level") {
     const levelRaw = form.get("consent_level");
-    const level: ConsentLevel =
-      levelRaw === "readonly" || levelRaw === "full" ? levelRaw : "standard";
+    const level: ConsentLevel = levelRaw === "readonly" || levelRaw === "full" ? levelRaw : "standard";
     const freshNonce = randomToken(24);
     await env.OAUTH_KV.put(`pending:${freshNonce}`, JSON.stringify(pending), {
       expirationTtl: PENDING_TTL_S,
     });
     const client = await getClient(env, pending.client_id);
-    const clientLabel = client?.client_name
-      ? `${client.client_name} (${pending.client_id})`
-      : pending.client_id;
+    const clientLabel = client?.client_name ? `${client.client_name} (${pending.client_id})` : pending.client_id;
     return renderConsentPage(pending, freshNonce, clientLabel, level);
   }
 
@@ -1346,7 +1375,11 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
   // RFC 9207: every authorization response redirect carries `iss` so
   // clients sharing a redirect URI across servers can tell who sent it.
   if (decision !== "approve") {
-    return redirectWithParams(pending.redirect_uri, { error: "access_denied", iss: issuerForHost(hostnameOf(request.url)), ...stateParam });
+    return redirectWithParams(pending.redirect_uri, {
+      error: "access_denied",
+      iss: issuerForHost(hostnameOf(request.url)),
+      ...stateParam,
+    });
   }
 
   // Consent v2 (#36387): the ticked tools are exactly the grant.
@@ -1378,26 +1411,26 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
     pending.scope = grant.scope;
     pending.capabilities = grant.capabilities;
   } else {
-  // Legacy posts (no consent fields): apply the owner's exact-pair
-  // choices — ticked completes the pair, unticked strips both halves
-  // so no owner grant is minted.
-  let finalGrant = { scope: pending.scope, capabilities: pending.capabilities };
-  for (const pair of EXACT_GRANT_PAIRS) {
-    if (!exactPairRequested(finalGrant.scope, finalGrant.capabilities, pair)) continue;
-    const choices = form.getAll(pair.field);
-    const pairComplete =
-      finalGrant.scope.split(/\s+/).includes(pair.scope) && finalGrant.capabilities.includes(pair.tool);
-    // Browser posts carry hidden "no" + optional checkbox "yes". A post
-    // with no choice field at all (legacy client) keeps an already
-    // complete pair — approval itself is the explicit act — and strips
-    // a partial pair, failing closed.
-    const include = choices.includes("yes") || (choices.length === 0 && pairComplete);
-    finalGrant = include
-      ? completeExactGrantPairs(finalGrant.scope, finalGrant.capabilities)
-      : stripExactGrantPair(finalGrant.scope, finalGrant.capabilities, pair);
-  }
-  pending.scope = finalGrant.scope;
-  pending.capabilities = finalGrant.capabilities;
+    // Legacy posts (no consent fields): apply the owner's exact-pair
+    // choices — ticked completes the pair, unticked strips both halves
+    // so no owner grant is minted.
+    let finalGrant = { scope: pending.scope, capabilities: pending.capabilities };
+    for (const pair of EXACT_GRANT_PAIRS) {
+      if (!exactPairRequested(finalGrant.scope, finalGrant.capabilities, pair)) continue;
+      const choices = form.getAll(pair.field);
+      const pairComplete =
+        finalGrant.scope.split(/\s+/).includes(pair.scope) && finalGrant.capabilities.includes(pair.tool);
+      // Browser posts carry hidden "no" + optional checkbox "yes". A post
+      // with no choice field at all (legacy client) keeps an already
+      // complete pair — approval itself is the explicit act — and strips
+      // a partial pair, failing closed.
+      const include = choices.includes("yes") || (choices.length === 0 && pairComplete);
+      finalGrant = include
+        ? completeExactGrantPairs(finalGrant.scope, finalGrant.capabilities)
+        : stripExactGrantPair(finalGrant.scope, finalGrant.capabilities, pair);
+    }
+    pending.scope = finalGrant.scope;
+    pending.capabilities = finalGrant.capabilities;
   }
 
   const now = Math.floor(Date.now() / 1000);
@@ -1421,6 +1454,28 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
   };
   await env.OAUTH_KV.put(`agent:${agentId}`, JSON.stringify(agentRecord));
 
+  // Remember the approved grant briefly so a re-approve (lost
+  // redirect, double tap) can re-issue instead of erroring.
+  const approved: ApprovedRecord = { pending, agent_id: agentId, family_id: familyId };
+  await env.OAUTH_KV.put(`approved:${nonce}`, JSON.stringify(approved), { expirationTtl: CODE_TTL_S });
+  return mintCodeAndRedirect(request, env, pending, agentId, familyId);
+}
+
+interface ApprovedRecord {
+  pending: PendingRecord;
+  agent_id: string;
+  family_id: string;
+}
+
+async function mintCodeAndRedirect(
+  request: Request,
+  env: OAuthEnv,
+  pending: PendingRecord,
+  agentId: string,
+  familyId: string,
+): Promise<Response> {
+  const now = Math.floor(Date.now() / 1000);
+  const hostMeta = pickHostEnrollmentMetadata(pending);
   const code = randomToken(32);
   const record: CodeRecord = {
     ...(hasLaunchpadGrantPair(pending.scope, pending.capabilities) ? { launchpad_owner_grant: true as const } : {}),
@@ -1441,7 +1496,12 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
     ...hostMeta,
   };
   await env.OAUTH_KV.put(`code:${await sha256Hex(code)}`, JSON.stringify(record), { expirationTtl: CODE_TTL_S });
-  return redirectWithParams(pending.redirect_uri, { code, iss: issuerForHost(hostnameOf(request.url)), ...stateParam });
+  const stateParam: Record<string, string> = pending.state ? { state: pending.state } : {};
+  return redirectWithParams(pending.redirect_uri, {
+    code,
+    iss: issuerForHost(hostnameOf(request.url)),
+    ...stateParam,
+  });
 }
 
 // ---------------------------------------------------------------------------

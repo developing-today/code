@@ -530,6 +530,9 @@ pub fn Engine(comptime cfg: Config) type {
         func_count: u32 = 0,
         root_node: u32 = 0,
         parse_depth: u16 = 0,
+        // During LIKO-12 parsing, a name maps to its latest top-level
+        // declaration's node-list offset plus one. Zero means unbound.
+        chunk_slots: [if (cfg.dialect == .liko12) cfg.max_strings else 0]u32 = undefined,
 
         // String pool (perm + dynamic)
         str_meta: [cfg.max_strings]StrMeta = undefined,
@@ -1200,7 +1203,9 @@ pub fn Engine(comptime cfg: Config) type {
             env.var_count += 1;
         }
 
-        pub fn envGet(self: *Self, env_id: u32, name_str: u32) ExecError!Value {
+        // Locals and parameters take precedence over the chunk binding
+        // recorded on the identifier. Fall back to the public name last.
+        fn envGet(self: *Self, env_id: u32, name_str: u32, chunk_key: u32) ExecError!Value {
             if (cfg.dialect == .liko12) {
                 const s = self.getStr(name_str);
                 if (s.len > 32) try self.chargeFuel(@intCast((s.len + 63) / 64));
@@ -1217,10 +1222,11 @@ pub fn Engine(comptime cfg: Config) type {
                 }
                 cur_env = env.parent;
             }
-            return self.tableGet(self.globals_table, Value.fromStr(name_str));
+            const key = if (cfg.dialect == .liko12 and chunk_key != 0) chunk_key else name_str;
+            return self.tableGet(self.globals_table, Value.fromStr(key));
         }
 
-        pub fn envSet(self: *Self, env_id: u32, name_str: u32, val: Value) ExecError!void {
+        fn envSet(self: *Self, env_id: u32, name_str: u32, chunk_key: u32, val: Value) ExecError!void {
             if (cfg.dialect == .liko12) {
                 const s = self.getStr(name_str);
                 if (s.len > 32) try self.chargeFuel(@intCast((s.len + 63) / 64));
@@ -1240,7 +1246,8 @@ pub fn Engine(comptime cfg: Config) type {
                 }
                 cur_env = env.parent;
             }
-            try self.tableSet(self.globals_table, Value.fromStr(name_str), val);
+            const key = if (cfg.dialect == .liko12 and chunk_key != 0) chunk_key else name_str;
+            try self.tableSet(self.globals_table, Value.fromStr(key), val);
         }
 
         pub fn allocClosure(self: *Self, func_id: u32, env_id: u32) ExecError!u32 {
@@ -1826,6 +1833,7 @@ pub fn Engine(comptime cfg: Config) type {
             self.node_list_count = 0;
             self.func_count = 0;
             self.parse_depth = 0;
+            if (cfg.dialect == .liko12) @memset(&self.chunk_slots, 0);
             self.root_node = try self.parseBlock(&[_]TokKind{.eof});
             if (self.peek().kind != .eof) return error.SyntaxError;
             self.freezePermStrings();
@@ -1912,15 +1920,37 @@ pub fn Engine(comptime cfg: Config) type {
             };
         }
 
+        // LIKO-12 functions retain static AST IDs. Capture chunk locals
+        // by declaration, without allocating a closure per evaluation.
+        // A private key cannot be a Lua identifier. Keeping its value in
+        // the global table reuses heap accounting, GC and the save graph.
+        fn chunkKey(self: *Self, name: u32) ExecError!u32 {
+            if (cfg.dialect != .liko12) return 0;
+            const slot = self.chunk_slots[name];
+            if (slot == 0) return 0;
+            const key = &self.node_lists[slot - 1];
+            if (key.* == 0) {
+                var buf: [24]u8 = undefined;
+                const label = std.fmt.bufPrint(&buf, "@local:{d}", .{slot}) catch return error.MemoryLimit;
+                key.* = try self.internStr(label, true);
+            }
+            return key.*;
+        }
+
         fn parseLocal(self: *Self) ExecError!u32 {
+            // The outer block and its direct statement each enter once.
+            const chunk = cfg.dialect == .liko12 and self.parse_depth == 2;
             _ = self.advance(); // local
             if (self.peek().kind == .kw_function) {
                 _ = self.advance();
                 const name_tok = try self.expect(.ident);
                 const name_str = try self.internStr(self.tokText(name_tok), true);
                 if (cfg.check_forbidden_globals and isForbiddenGlobal(self.tokText(name_tok))) return error.ForbiddenApi;
+                // Recursive local functions see their own binding.
+                if (chunk) self.chunk_slots[name_str] = 1 + try self.appendList(&[_]u32{0});
+                const target = if (chunk) try self.chunkKey(name_str) else name_str;
                 const fn_id = try self.parseFuncBody(false);
-                return self.allocNode(.{ .kind = .s_local_func, .a = name_str, .b = fn_id });
+                return self.allocNode(.{ .kind = .s_local_func, .a = target, .b = fn_id, .aux = @intFromBool(chunk) });
             }
             // Local variable list (can be up to 5000 names in liko12 test 31!)
             // Write directly into node_lists!
@@ -1946,8 +1976,17 @@ pub fn Engine(comptime cfg: Config) type {
                 exprs_start = res.start;
                 exprs_len = res.len;
             }
+            // Initializers must still see the preceding binding. Assign
+            // distinct slots only after parsing the whole initializer list.
+            if (chunk) {
+                for (self.node_lists[names_start..][0..names_len], names_start..) |*name, index| {
+                    self.chunk_slots[name.*] = @intCast(index + 1);
+                    name.* = 0; // Materialized by chunkKey only when referenced.
+                }
+            }
             return self.allocNode(.{
                 .kind = .s_local,
+                .aux = @intFromBool(chunk),
                 .a = names_start,
                 .b = names_len,
                 .c = exprs_start,
@@ -1962,7 +2001,7 @@ pub fn Engine(comptime cfg: Config) type {
             if (cfg.check_forbidden_globals and isForbiddenGlobal(first_txt)) return error.ForbiddenApi;
             const first_sid = try self.internStr(first_txt, true);
 
-            var target = try self.allocNode(.{ .kind = .e_ident, .a = first_sid });
+            var target = try self.allocNode(.{ .kind = .e_ident, .a = first_sid, .b = try self.chunkKey(first_sid) });
             var is_method = false;
             while (self.peek().kind == .dot) {
                 _ = self.advance();
@@ -2578,13 +2617,15 @@ pub fn Engine(comptime cfg: Config) type {
                     const txt = self.tokText(t);
                     if (cfg.check_forbidden_globals and isForbiddenGlobal(txt)) return error.ForbiddenApi;
                     const sid = try self.internStr(txt, true);
-                    return self.allocNode(.{ .kind = .e_ident, .a = sid });
+                    return self.allocNode(.{ .kind = .e_ident, .a = sid, .b = try self.chunkKey(sid) });
                 },
                 .lparen => {
                     _ = self.advance();
                     const inner = try self.parseExpr(1);
                     _ = try self.expect(.rparen);
-                    if (cfg.dialect != .liko12) {
+                    // Parentheses force a single value even at the end of
+                    // a result list, e.g. local w, h = (screenSize()).
+                    if (cfg.dialect != .liko12 or cfg.multi_return) {
                         return self.allocNode(.{ .kind = .e_paren, .a = inner });
                     }
                     return inner;
@@ -2943,10 +2984,18 @@ pub fn Engine(comptime cfg: Config) type {
                     while (i < nd.b) : (i += 1) {
                         const nsid = self.node_lists[nd.a + i];
                         const v = if (i < vcount) vals[i] else Value.nil;
-                        try self.envDefine(env, nsid, v);
+                        if (cfg.dialect == .liko12 and nd.aux != 0) {
+                            if (nsid != 0) try self.tableSet(self.globals_table, Value.fromStr(nsid), v);
+                        } else {
+                            try self.envDefine(env, nsid, v);
+                        }
                     }
                 },
                 .s_local_func => {
+                    if (cfg.dialect == .liko12 and nd.aux != 0) {
+                        try self.tableSet(self.globals_table, Value.fromStr(nd.a), Value.fromFunc(nd.b));
+                        return;
+                    }
                     try self.envDefine(env, nd.a, Value.nil);
                     const cid = try self.allocClosure(nd.b, env);
                     try self.envDefine(env, nd.a, Value.fromFunc(cid));
@@ -2987,7 +3036,7 @@ pub fn Engine(comptime cfg: Config) type {
                             const tn = self.nodes[self.node_lists[nd.a + i]];
                             const v = if (i < rcount) rhs_vals[i] else Value.nil;
                             if (tn.kind == .e_ident) {
-                                try self.envSet(env, tn.a, v);
+                                try self.envSet(env, tn.a, tn.b, v);
                             } else {
                                 if (objs[i].tag != .table) return if (cfg.dialect == .liko12) error.TypeError else error.RuntimeError;
                                 try self.tableSet(objs[i].asU32(), keys[i], v);
@@ -3006,9 +3055,9 @@ pub fn Engine(comptime cfg: Config) type {
                     const rhs = try self.evalExpr(nd.b, env);
                     const op: BinOp = @enumFromInt(nd.op);
                     if (tn.kind == .e_ident) {
-                        const cur = try self.envGet(env, tn.a);
+                        const cur = try self.envGet(env, tn.a, tn.b);
                         const next_v = try self.evalBinOp(op, cur, rhs);
-                        try self.envSet(env, tn.a, next_v);
+                        try self.envSet(env, tn.a, tn.b, next_v);
                     } else if (tn.kind == .e_field) {
                         const obj = try self.evalExpr(tn.a, env);
                         if (obj.tag != .table) return error.RuntimeError;
@@ -3219,7 +3268,7 @@ pub fn Engine(comptime cfg: Config) type {
         fn assignTarget(self: *Self, target_node: u32, val: Value, env: u32) ExecError!void {
             const tn = self.nodes[target_node];
             switch (tn.kind) {
-                .e_ident => try self.envSet(env, tn.a, val),
+                .e_ident => try self.envSet(env, tn.a, tn.b, val),
                 .e_field => {
                     const obj = try self.evalExpr(tn.a, env);
                     if (obj.tag != .table) return if (cfg.dialect == .liko12) error.TypeError else error.RuntimeError;
@@ -3258,7 +3307,7 @@ pub fn Engine(comptime cfg: Config) type {
                 .e_bool => return MultiVal.one(Value.fromBool(nd.a != 0)),
                 .e_num => return MultiVal.one(Value.fromNum(nd.num)),
                 .e_str => return MultiVal.one(Value.fromStr(nd.a)),
-                .e_ident => return MultiVal.one(try self.envGet(env, nd.a)),
+                .e_ident => return MultiVal.one(try self.envGet(env, nd.a, nd.b)),
                 .e_paren => return MultiVal.one(try self.evalExpr(nd.a, env)),
                 .e_vararg => {
                     var mv = MultiVal.empty();
@@ -3385,8 +3434,15 @@ pub fn Engine(comptime cfg: Config) type {
                 },
                 .e_method_call => {
                     const obj = try self.evalExpr(nd.a, env);
-                    if (obj.tag != .table) return error.RuntimeError;
-                    const method = self.tableGet(obj.asU32(), Value.fromStr(nd.b));
+                    // Lua strings dispatch only through the read-only
+                    // string library already installed for this guest.
+                    const methods = if (obj.tag == .table)
+                        obj.asU32()
+                    else if (cfg.dialect == .liko12 and obj.tag == .string)
+                        self.string_table
+                    else
+                        return error.RuntimeError;
+                    const method = self.tableGet(methods, Value.fromStr(nd.b));
                     const sp = self.val_sp;
                     if (sp + 32 > self.val_stack.len) return if (cfg.dialect == .liko12) error.StackOverflow else error.CallDepthExceeded;
                     self.val_sp = sp + 32;
@@ -4995,6 +5051,24 @@ pub fn Engine(comptime cfg: Config) type {
             return true;
         }
 
+        // Saving a captured local can preserve an alias such as
+        // "local paint = point". Accept only guest-visible native IDs.
+        fn registeredBuiltin(self: *const Self, id: u32) bool {
+            for (self.initial_global_vals[0..self.initial_global_count]) |value| {
+                if (value.tag == .native and value.asU32() == id) return true;
+            }
+            for ([_]u32{ self.math_table, self.string_table, self.table_table }) |tid| {
+                if (tid == 0 or tid > self.table_count or !self.tables[tid - 1].readonly) continue;
+                var cur = self.tables[tid - 1].head_order;
+                while (cur != 0) {
+                    const e = self.entries[cur - 1];
+                    if (e.val.tag == .native and e.val.asU32() == id) return true;
+                    cur = e.order_next;
+                }
+            }
+            return false;
+        }
+
         fn valReadVal(
             self: *Self,
             data: []const u8,
@@ -5041,7 +5115,10 @@ pub fn Engine(comptime cfg: Config) type {
                     }
                     return idx < cls_n;
                 },
-                7 => return getU32(data, pos) != null,
+                7 => {
+                    const id = getU32(data, pos) orelse return false;
+                    return cfg.dialect != .liko12 or self.registeredBuiltin(id);
+                },
                 else => return false,
             }
         }

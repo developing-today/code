@@ -526,7 +526,9 @@ def normalize_pulls_for_publish(
         else:
             body_value = None
             body_available = False
-        sanitized_title = export_pr_metadata.sanitize_text(str(entry.get("title") or ""))
+        sanitized_title = export_pr_metadata.sanitize_text(
+            str(entry.get("title") or "")
+        )
         out.append(
             {
                 "number": entry["number"],

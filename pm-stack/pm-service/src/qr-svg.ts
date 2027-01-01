@@ -6,7 +6,10 @@
 
 export function generatePageNonce(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(18));
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 }
 
 export function cspHeaders(nonce: string): Record<string, string> {
@@ -394,8 +397,7 @@ export function encodeQrMatrix(payload: string): QrMatrix {
       for (let dx = -1; dx <= 7; dx++) {
         const inBox = dx >= 0 && dx <= 6 && dy >= 0 && dy <= 6;
         const dark =
-          inBox &&
-          (dx === 0 || dx === 6 || dy === 0 || dy === 6 || (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4));
+          inBox && (dx === 0 || dx === 6 || dy === 0 || dy === 6 || (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4));
         setFunc(topRow + dy, leftCol + dx, dark);
       }
     }
@@ -408,8 +410,7 @@ export function encodeQrMatrix(payload: string): QrMatrix {
   const centers = ALIGNMENT_CENTERS[version]!;
   for (const cy of centers) {
     for (const cx of centers) {
-      const overlapsFinder =
-        (cx <= 8 && cy <= 8) || (cx >= size - 9 && cy <= 8) || (cx <= 8 && cy >= size - 9);
+      const overlapsFinder = (cx <= 8 && cy <= 8) || (cx >= size - 9 && cy <= 8) || (cx <= 8 && cy >= size - 9);
       if (overlapsFinder) continue;
       for (let dy = -2; dy <= 2; dy++) {
         for (let dx = -2; dx <= 2; dx++) {

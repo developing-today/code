@@ -23,24 +23,25 @@ Low-level Open Container Initiative (OCI) runtimes sit directly on the Linux ker
 
 All three runtimes implement the OCI Runtime Specification (`create`, `start`, `state`, `kill`, `delete`, `exec`, `update`, `checkpoint`/`restore`), invoked by high-level CRI daemons (`containerd` via `containerd-shim-runc-v2`, `CRI-O`, or `Podman`/`conmon`).
 
-| Dimension | `runc` (`v1.6.1` / `v1.5.4`) | `crun` (`1.32`) | `youki` (`v0.8.0`) |
-| :--- | :--- | :--- | :--- |
-| **Language / Governance** | Go (+ optional Rust `libpathrs 0.2.7`), OCI | C (`libcrun`), Containers org (Red Hat-led) | Rust (`libcontainer` / `libcgroups`), CNCF Sandbox |
-| **License** | Apache-2.0 | GPL-2.0-or-later (`libcrun`: LGPL-2.1-or-later) | Apache-2.0 |
-| **Latest 2026 Release** | `v1.6.1` (Dec 17, 2026) | `1.32` (Dec 17, 2026) | `v0.8.0` (Nov 23, 2026) |
-| **Default In** | Docker Engine, `containerd`, Talos Linux | Podman, CRI-O (since 1.31) | Opt-in (`containerd` / Docker / `talos-extensions`) |
-| **Binary Footprint (`amd64`)** | ~8.02 MB static (`runc.amd64`) | Sub-MB dynamic / static `-disable-systemd` | ~3.16–3.29 MB (`gnu`/`musl`) |
-| **Memory-Safety Posture** | GC-managed Go + C `nsexec` bootstrap + optional Rust `libpathrs` | Manual C (added `--enable-sanitizers` / `--enable-werror` in `1.32`) | Memory-safe Rust (unsafe FFI only at Linux syscall boundaries) |
-| **Non-`systemd` (`cgroupfs`)** | First-class (`runc` default on Talos) | First-class (`-disable-systemd` release builds) | Caveat: upstream docs state `youki` expects `systemd` init |
-| **MicroVM / Wasm Extensions** | None (separate `runsc` / `kata` shims) | Built-in `krun` (`libkrun` microVM + `passt` / TAP) & Wasm handlers | Built-in `wasmer` / `wasmtime` crate integrations |
+| Dimension                      | `runc` (`v1.6.1` / `v1.5.4`)                                     | `crun` (`1.32`)                                                      | `youki` (`v0.8.0`)                                             |
+| :----------------------------- | :--------------------------------------------------------------- | :------------------------------------------------------------------- | :------------------------------------------------------------- |
+| **Language / Governance**      | Go (+ optional Rust `libpathrs 0.2.7`), OCI                      | C (`libcrun`), Containers org (Red Hat-led)                          | Rust (`libcontainer` / `libcgroups`), CNCF Sandbox             |
+| **License**                    | Apache-2.0                                                       | GPL-2.0-or-later (`libcrun`: LGPL-2.1-or-later)                      | Apache-2.0                                                     |
+| **Latest 2026 Release**        | `v1.6.1` (Dec 17, 2026)                                          | `1.32` (Dec 17, 2026)                                                | `v0.8.0` (Nov 23, 2026)                                        |
+| **Default In**                 | Docker Engine, `containerd`, Talos Linux                         | Podman, CRI-O (since 1.31)                                           | Opt-in (`containerd` / Docker / `talos-extensions`)            |
+| **Binary Footprint (`amd64`)** | ~8.02 MB static (`runc.amd64`)                                   | Sub-MB dynamic / static `-disable-systemd`                           | ~3.16–3.29 MB (`gnu`/`musl`)                                   |
+| **Memory-Safety Posture**      | GC-managed Go + C `nsexec` bootstrap + optional Rust `libpathrs` | Manual C (added `--enable-sanitizers` / `--enable-werror` in `1.32`) | Memory-safe Rust (unsafe FFI only at Linux syscall boundaries) |
+| **Non-`systemd` (`cgroupfs`)** | First-class (`runc` default on Talos)                            | First-class (`-disable-systemd` release builds)                      | Caveat: upstream docs state `youki` expects `systemd` init     |
+| **MicroVM / Wasm Extensions**  | None (separate `runsc` / `kata` shims)                           | Built-in `krun` (`libkrun` microVM + `passt` / TAP) & Wasm handlers  | Built-in `wasmer` / `wasmtime` crate integrations              |
 
-*Sources: [opencontainers/runc releases](https://github.com/opencontainers/runc/releases), [containers/crun releases](https://github.com/containers/crun/releases), [youki-dev/youki releases](https://github.com/containers/youki/releases), [Kiri OCI runtime comparison (Dec 2026)](https://runkiri.com/blog/posts/crun-vs-runc-vs-youki/), [Youki Basic Setup Docs](https://youki-dev.github.io/youki/user/basic_setup.html).*
+_Sources: [opencontainers/runc releases](https://github.com/opencontainers/runc/releases), [containers/crun releases](https://github.com/containers/crun/releases), [youki-dev/youki releases](https://github.com/containers/youki/releases), [Kiri OCI runtime comparison (Dec 2026)](https://runkiri.com/blog/posts/crun-vs-runc-vs-youki/), [Youki Basic Setup Docs](https://youki-dev.github.io/youki/user/basic_setup.html)._
 
 ---
 
 ## 3. Deep Dive: `runc` `v1.6.0`–`v1.6.1` & `libpathrs`
 
 ### 3.1 Key `v1.6.0` (Nov 27, 2026) & `v1.6.1` (Dec 17, 2026) Changes
+
 - **`CVE-2026-151720` (`GHSA-xvf6-j2xc-68w3`)** in `v1.6.1`, `v1.5.4`, and `v1.4.5`: Fixed symlink-following during `tmpcopyup` mountpoint copy-up (affecting Podman and CRI-O deployments where a container shares a writable volume with the container being started). Static release binaries also bumped `libseccomp` to **`2.6.2`** (`#5655`, `#5656`) and bundled **`libpathrs-0.2.7`** ([opencontainers/runc releases](https://github.com/opencontainers/runc/releases)).
 - **`CVE-2026-135844`** in `v1.6.0` & `v1.5.4` (`moby/sys/user v0.5.1`, `#5631`): Fixed unbounded reads when parsing `/etc/passwd` and `/etc/group` inside `runc init` (a malicious image with a giant `/etc/passwd` could trigger excessive CPU/memory consumption when `HOME` was unset) ([runc CHANGELOG.md](https://github.com/opencontainers/runc/blob/main/CHANGELOG.md)).
 - **`CVE-2026-119101`** in `v1.5.3` & `v1.6.0-rc.2` (Nov 12, 2026): Prevented crafted rootfs symlinks from confusing CRIU external-mount naming during checkpoint/restore to bind-mount arbitrary host directories read-write; `runc restore` also stopped making read-only bind mounts temporarily writable during mount preparation.
@@ -51,6 +52,7 @@ All three runtimes implement the OCI Runtime Specification (`create`, `start`, `
   - Added `THREAT_MODEL.md` (`#5361`, `#5566`) clarifying what `runc` treats as a vulnerability vs. out-of-scope host misconfiguration.
 
 ### 3.2 `libpathrs 0.2.7`: Rust Path-Safety Inside Go `runc`
+
 A defining architectural shift in `runc` `1.4`–`1.6` is optional linkage against **`libpathrs`** (bundled as `libpathrs-0.2.7.tar.xz` in `v1.6.1` release assets)—a Rust library implementing safe `openat2(RESOLVE_IN_ROOT | RESOLVE_BENEATH)` path resolution with kernel-fallback emulation on older kernels. Because Go's runtime creates multiple OS threads before `nsexec` enters container namespaces and historically struggled with TOCTOU symlink races across `procfs` and container rootfs mounts, delegating path resolution to `libpathrs` systematically eliminates an entire class of symlink-traversal escapes without rewriting `runc` from scratch.
 
 ---
@@ -58,12 +60,15 @@ A defining architectural shift in `runc` `1.4`–`1.6` is optional linkage again
 ## 4. Deep Dive: `crun` `1.30`–`1.32` & `krun`
 
 ### 4.1 2026 Security Floor & Regressions
+
 `crun` remains the fastest and leanest OCI runtime (written in C, default in Podman and CRI-O), but 2026 highlighted the audit burden of manual C mount/namespace handling:
+
 - **`1.30` / `1.30.1`**: Fixed **`CVE-2026-88264`** (`/dev/console` symlink caused `crun` to create a root-owned file on the host before `pivot_root`), **`CVE-2026-88265`** (CVSS 3.1 `5.6` — `/dev/null` symlink hijacked stdio descriptors and `chown`ed a host bind-mounted file to the container user; now strictly validates char device `1:3`, [NVD CVE-2026-88265](https://nvd.nist.gov/vuln/detail/CVE-2026-88265)), and **`CVE-2026-84042`** (rootful `krun` with `passt` confinement bypass).
 - **`1.31` (Nov 12, 2026)**: Fixed **`CVE-2026-115520`** (CRIU checkpoint/restore arbitrary host bind-mount escape, [CIRCL CVE-2026-115520](https://cve.circl.lu/cve/CVE-2026-115520)) and **`CVE-2026-115521`** (`GHSA-jj7h-4c3m-j6wf` — fallback remount symlink redirect leaving a read-only rootfs writable, [CVE-2026-115521](https://www.cve.org/CVERecord?id=CVE-2026-115521)).
 - **`1.32` (Dec 17, 2026, commit `c5854df`)**: Fixed **`CVE-2026-133553`** (`GHSA-pr58-cg48-f76c`, CVSS `7.8` — `tmpcopyup` mount-destination lookup symlink race), repaired a `1.29` regression where `mount_setattr()` dropped `MS_REC` on `rslave` mounts (allowing a container bind-mounting `/dev` to clobber host `devpts`), added `--enable-werror` and `--enable-sanitizers` build flags, published `crun.keyring`, and added TAP-backed networking + render server support for `krun` ([containers/crun releases](https://github.com/containers/crun/releases)).
 
 ### 4.2 Licensing & `krun` MicroVM Bridge
+
 Unlike `runc` and `youki` (both Apache-2.0), `crun` is **GPL-2.0-or-later** (`libcrun` is LGPL-2.1-or-later). Invoking `crun` as an external OCI binary via `containerd` or `Podman` has no copyleft contagion for container workloads, whereas static embedding of `libcrun` into proprietary or Apache/MIT Rust binaries requires LGPL/GPL compliance review. `crun`'s `krun` handler provides a compelling middle ground for KVM-capable Linux hosts (using `libkrun` microVMs with `passt` or TAP networking), though on Talos Linux, `gVisor` (`runsc`) and `Firecracker`/`Cloud Hypervisor` (via Kata or Talos Hypervisor) remain better integrated.
 
 ---
@@ -71,6 +76,7 @@ Unlike `runc` and `youki` (both Apache-2.0), `crun` is **GPL-2.0-or-later** (`li
 ## 5. Deep Dive: `youki` `v0.8.0` (Rust OCI Runtime)
 
 `youki` `v0.8.0` (Nov 23, 2026) demonstrates steady OCI conformance progress ([youki-dev/youki releases](https://github.com/containers/youki/releases)):
+
 - **New features & parity**: Added `tmpcopyup` mount option (`#3769`), PTY-to-host stdio bridging (`#3639`), `DeviceAllow`/`DevicePolicy` systemd cgroup controller (`#3721`), CRIU `page-server` (`#3777`), `youki update --blkio-weight` (`#3698`), `SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV` (`#3404`), and `runc`-compatible `youki spec` / `youki list` outputs (`#3834`, `#3864`).
 - **Hardening**: Scoped `pivot_root` `rslave` propagation to the old root only (`#3621`), hardened cgroup path handling (`#3807`), rejected duplicate namespace types (`#3782`), and set `SOCK_CLOEXEC` on D-Bus sockets (`#3744`).
 - **Embeddable Rust crates**: `libcontainer`, `libcgroups`, and `liboci-cli` are Apache-2.0 crates that can be embedded directly in Rust sandboxing or developer tools (e.g., future `launchpad` local sandbox runners) without shelling out to `runc`.
@@ -83,6 +89,7 @@ Unlike `runc` and `youki` (both Apache-2.0), `crun` is **GPL-2.0-or-later** (`li
 ## 6. Performance & Startup Benchmarks
 
 Published upstream microbenchmarks illustrate the language-runtime trade-off (note: these are single-host vendor/upstream measurements on older minor releases and must be re-benchmarked on target Threadripper / ARM64 hardware before making latency-driven switches):
+
 - **`youki` README `hyperfine` benchmark** (create + start + delete of 1 container, ≥100 runs after 10 warm-ups, caches dropped, Ubuntu 22.04.4 / Linux 6.5 / 16 cores / 64 GB): **`crun 1.15` = `47.3 ms`**, **`youki 0.3.3` = `111.5 ms`**, **`runc 1.1.7` = `224.6 ms`** ([Kiri OCI runtime comparison](https://runkiri.com/blog/posts/crun-vs-runc-vs-youki/)).
 - **`crun` README sequential benchmark** (100 sequential `/bin/true` containers): **`crun` = `1.69 s`** vs. **`runc` = `3.34 s`**.
 - **Practical Kubernetes / Talos takeaway**: In Kubernetes pods managed by `containerd`, image pull, overlayfs mount, CNI (Cilium) network setup, and kubelet reconciliation dominate cold-start time; saving ~100–170 ms on `runc` spawn rarely justifies leaving Talos's default, first-class-tested `runc 1.6.1` runtime unless running high-churn serverless/FaaS burst pods (where `crun` via a dedicated `RuntimeClass` or Cloudflare Containers / Firecracker microVMs is the right lever).

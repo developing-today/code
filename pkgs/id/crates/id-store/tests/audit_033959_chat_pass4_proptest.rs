@@ -37,6 +37,29 @@ fn chat_kind_and_constants_hold() {
     assert_eq!(MAX_HINT_BYTES, 128);
 }
 
+#[test]
+fn whitespace_only_text_is_refused_even_with_a_valid_link() {
+    let link = ChatLink {
+        kind: ChatLinkKind::Blob,
+        hash: Hash::digest(b"fixture"),
+        author: [7; 32],
+        hint: None,
+    };
+    assert!(link.check().is_ok());
+    for text in [" ", "    ", "\t\n"] {
+        assert!(matches!(
+            ChatMessage::new(text, vec![link.clone()]),
+            Err(ChatError::Text(_))
+        ));
+    }
+    let valid = ChatMessage::new("  fixture  ", vec![link.clone()]).unwrap();
+    assert_eq!(valid.text, "fixture");
+    assert!(matches!(
+        ChatMessage::new("fixture", vec![link.clone(), link]),
+        Err(ChatError::Links(_))
+    ));
+}
+
 proptest! {
     #[test]
     fn chat_message_round_trip_and_link_validation(
@@ -66,16 +89,26 @@ proptest! {
             prop_assert_eq!(link.verify_blob(&payload), Err(ChatError::NotBlob));
         }
 
-        let msg = ChatMessage::new(&text, vec![link.clone()]).unwrap();
-        prop_assert!(msg.check().is_ok());
+        // This ASCII strategy includes space-only input. The production
+        // sanitizer trims it to empty, so it must be refused even with a
+        // valid link. Exercise the rejected branch rather than filtering it.
+        if text.trim().is_empty() {
+            prop_assert!(matches!(
+                ChatMessage::new(&text, vec![link.clone()]),
+                Err(ChatError::Text(_))
+            ));
+        } else {
+            let msg = ChatMessage::new(&text, vec![link.clone()]).unwrap();
+            prop_assert!(msg.check().is_ok());
 
-        let encoded = serde_json::to_string(&msg).unwrap();
-        let decoded: ChatMessage = serde_json::from_str(&encoded).unwrap();
-        prop_assert_eq!(decoded, msg);
+            let encoded = serde_json::to_string(&msg).unwrap();
+            let decoded: ChatMessage = serde_json::from_str(&encoded).unwrap();
+            prop_assert_eq!(decoded, msg);
 
-        // Duplicate identical link is rejected.
-        let dup = ChatMessage::new(&text, vec![link.clone(), link]);
-        prop_assert!(matches!(dup, Err(ChatError::Links(_))));
+            // Duplicate identical link is rejected.
+            let dup = ChatMessage::new(&text, vec![link.clone(), link]);
+            prop_assert!(matches!(dup, Err(ChatError::Links(_))));
+        }
 
         // Oversize hint is rejected.
         let big_hint = ChatLink {

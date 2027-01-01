@@ -1,7 +1,7 @@
 # ID Docs Drift Audit -- Slice 37: Crate `id-firmware` Docs and Book Contract
 
-- **Snapshot commit**: `b27a9e01dd04896a1e166e7d379d2a287be75789`
-- **Generated (UTC)**: `2026-12-29T03:26:00Z`
+- **Snapshot commit**: `807478559228b215d13b8d08cc1a787bb371557a` (initial snapshot `b27a9e01dd04896a1e166e7d379d2a287be75789`)
+- **Generated (UTC)**: `2027-01-01T09:42:00Z` (originally `2026-12-29T03:26:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
@@ -37,7 +37,7 @@
 
 ## Fleet Schedule Registry & CI Cross-Reference
 
-Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (verified at `941588e86369`: `Verification` L66–L297 5/5 cited in-repo paths present and `Surface 4` GitHub Actions schedules 95/96 matched across 190 workflows; `.github/workflows/id-mark-assets.yml` pending registry addition).
+Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (re-verified at `eccb7daa80dc`, 2027-01-01 UTC: `Surface 4` GitHub Actions schedules `97/98` matched across `193` workflows; [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) `17 7 * * *` remains pending registry addition while the registry is locked).
 
 Relevant scheduled workflows:
 
@@ -48,7 +48,7 @@ Relevant scheduled workflows:
 
 ## Current-main verification and living-spec pointers
 
-Verified at `33a95f7dc30371d71a659de4bad2ec2ff844f551` (2026-12-31 UTC, `compiled_by_producer: false` / `statically_audited_only`):
+Verified at `807478559228b215d13b8d08cc1a787bb371557a` (2027-01-01T09:42:00Z, `compiled_by_producer: false` / `statically_audited_only`):
 
 - **Holding `id-firmware` contract (`8` holds | `0` drifted | `0` unverifiable)**: [`pkgs/id/firmware/src/lib.rs`](../../../pkgs/id/firmware/src/lib.rs) (`38` lines, `3` `pub mod` declarations: `device` `302` lines, `target` `30` lines, `thin_profile` `854` lines), [`pkgs/id/firmware/src/main.rs`](../../../pkgs/id/firmware/src/main.rs) (`17` lines), [`pkgs/id/firmware/tests/conformance.rs`](../../../pkgs/id/firmware/tests/conformance.rs) (`278` lines), [`pkgs/id/firmware/Cargo.toml`](../../../pkgs/id/firmware/Cargo.toml) (`host-test = []` at `:23`, `id-caps`/`id-wire` at `:28-29`, `correctness = { level = "deny", priority = -1 }` at `:38`), and [`pkgs/id/Cargo.toml`](../../../pkgs/id/Cargo.toml) (`"firmware"` at `:51`, outside `default-members`) all hold verbatim.
 - **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).

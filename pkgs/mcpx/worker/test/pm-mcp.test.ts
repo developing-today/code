@@ -138,11 +138,16 @@ describe("mcpx/worker pm.* adapter (pm-mcp.ts)", () => {
   });
 
   it("oracle: returns 503 when PM_MANAGED_AUTHORITY.readPmApi is missing", async () => {
-    const res = await handlePmToolCall("pm.projects.list", {}, {}, {
-      clientId: "c1",
-      ownerVerified: false,
-      grantedScopes: new Set(["pm:read"]),
-    });
+    const res = await handlePmToolCall(
+      "pm.projects.list",
+      {},
+      {},
+      {
+        clientId: "c1",
+        ownerVerified: false,
+        grantedScopes: new Set(["pm:read"]),
+      },
+    );
     expect(res.ok).toBe(false);
     if (!res.ok) {
       expect(res.status).toBe(503);
@@ -167,7 +172,12 @@ describe("mcpx/worker pm.* adapter (pm-mcp.ts)", () => {
     const callReq = new Request("https://mcpx.security.cab/mcp", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "pm_projects", arguments: { tenant: "alpha" } } }),
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "pm_projects", arguments: { tenant: "alpha" } },
+      }),
     });
     const callResp = await handleManagedMcp(callReq, token, binding, {});
     expect(callResp.status).toBe(200);

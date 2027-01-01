@@ -247,8 +247,7 @@ systemd timers and runbook in
 
 - `scripts/turso-mesh-class-a.py` — deterministic weekly stagger planner
   and export-manifest builder (per-table row counts and content hashes)
-  for the class-A platform databases (`fleet-queue`, `fleet-platform`,
-  canonical `atlas`).
+  for `CLASS_A_DATABASES` (`atlas`, `fleet-platform`, and preserved historical `fleet-queue` snapshots; the former live Turso `fleet-queue` database was deleted on `2026-12-24` after cutover to D1 `#22556`, and its Monday timer is retired).
 - `scripts/turso-mesh-cohorts.py` — deterministic 14-day cohort planner
   for general class-B Turso databases (excludes class-A databases and
   reports exclusions explicitly).
@@ -267,11 +266,11 @@ systemd timers and runbook in
   latest run record for the backup watchdog.
 - `scripts/turso-mesh-class-b-freshness.py` — tracks per-database
   class-B snapshot success timestamps across cohorts (`update
-  --run-record FILE --inventory FILE|- --state FILE`), preserving prior
+--run-record FILE --inventory FILE|- --state FILE`), preserving prior
   timestamps on failed cohorts.
 - `scripts/turso-mesh-restore-verify.py` — restores class-A Restic
   snapshots (`run --store {r2,laptop,drive} --repo URL --record-dir
-  PATH`) into a temporary scratch directory, verifies all three database
+PATH`) into a temporary scratch directory, verifies all three database
   manifests, and writes watchdog evidence receipts.
 
 ## R2: the eviction trial
@@ -398,6 +397,14 @@ and truncate-always download modes) run in threads:
 ```sh
 python3 -m unittest discover -s pkgs/cold-store-reaper/tests -v
 ```
+
+## Schedule & CI registry alignment
+
+Recurring CI, host timers, and agent schedules for `cold-store-reaper` are tracked in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surfaces 1, 2b, 4, and 7; `#17379`, `#5767`, `#1427`):
+
+- **Nightly CI (`.github/workflows/cold-store-reaper.yml`):** runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` with two jobs: `python-tests` (`python3 -m unittest discover -s pkgs/cold-store-reaper/tests -v`, `20`-minute timeout) and `worker-proof` (`worker/test/run-local-proof.mjs`, `10`-minute timeout).
+- **Host & agent schedules:** `cold-store-nightly.timer` (`OnCalendar=*-*-* 03:12:00`), `cold-store-drill.timer` (`OnCalendar=*-*-01 05:12:00`), and `cold-store-eviction-scan` (`weekly@Mon-06:12:00`).
+- **Companion Worker:** `worker/` (`cold-store-rehydrator`) declares no Cloudflare `[triggers]` cron and is polled every 5 minutes (`*/5 * * * *`) by `pm-console-edge`; see [`worker/README.md`](worker/README.md).
 
 Requirements: Python 3.12, the `zstd` CLI, `curl` (runtime only, for the
 S3 download fallback), and the `sqlite3` CLI (used by `scripts/export-turso.sh`

@@ -27,9 +27,8 @@ import { BLOBS_CACHE_NAME, pagesCacheName, shellCacheName } from "../../web/src/
  * the worker in every browser.
  *
  * The worker registers only in a secure context (https or localhost), and
- * the spec starts its server from the local build, so it skips where
- * neither holds (the NixOS VM mode, which serves plain http from remote
- * hosts and has no local binary).
+ * the spec starts its own copy of the ID binary. VM clients must have
+ * both the packaged binary and a loopback proxy to the remote lobby.
  *
  * Prerequisites:
  * - Web variant must be built first (`just build`)
@@ -51,7 +50,7 @@ const STALE_PAGES = `${PAGES_PREFIX}v1-zzzzzzzz-00000000`;
 const ID_BIN = resolve(process.env.ID_E2E_BIN ?? "../target/debug/id");
 const OWN_PORT = (Number(process.env.TEST_PORT) || 4173) + 7;
 const OWN_ORIGIN = `http://localhost:${OWN_PORT}`;
-const LOOPBACK_WORKER_WITNESS = process.env.ID_E2E_LOOPBACK_WORKER === "1";
+const LOOPBACK_WORKER_WITNESS = process.env.ID_E2E_LOOPBACK_WORKER === "1" || !!process.env.PLAYWRIGHT_VM_TEST;
 const SANDBOX_FLAGS =
   process.env.NIX_BUILD_TOP || LOOPBACK_WORKER_WITNESS ? ["--no-mdns", "--no-relay", "--no-gossip"] : [];
 
@@ -148,7 +147,7 @@ test.describe("Offline service worker", () => {
       const unvisited = `${OWN_ORIGIN}${UNVISITED}`;
       const controlled = await openControlled(page, visited);
       if (LOOPBACK_WORKER_WITNESS) {
-        expect(controlled, "WebKit must load the worker on the local secure context").toBe(true);
+        expect(controlled, "the worker must control the local secure context").toBe(true);
       } else {
         test.skip(!controlled, "service workers need a secure context");
       }
@@ -186,7 +185,12 @@ test.describe("Offline service worker", () => {
     page,
     baseURL,
   }) => {
-    test.skip(!(await openControlled(page, VISITED)), "service workers need a secure context");
+    const controlled = await openControlled(page, VISITED);
+    if (LOOPBACK_WORKER_WITNESS) {
+      expect(controlled, "the lobby must expose a secure worker context").toBe(true);
+    } else {
+      test.skip(!controlled, "service workers need a secure context");
+    }
     await page.goto(VISITED);
     const visited = new URL(VISITED, baseURL).toString();
     await expect.poll(() => pageIsCached(page, visited), { timeout: 10_000 }).toBe(true);
