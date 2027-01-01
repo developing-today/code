@@ -19,6 +19,7 @@ import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
 } from "../system-registry.mjs";
 
@@ -76,12 +77,7 @@ export const N64_SYSTEM_DESCRIPTOR = deepFreeze({
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/ares-emulator/ares",
-    revision: "620acad1fa87ad7e04abc1994621e21932693064",
-    noticesPath: "pkgs/id-explorer/platforms/notices/n64.json",
-  },
+  license: defaultRegistry.get("n64").license,
   cabinetRoute: "/try/system/n64/",
 });
 
