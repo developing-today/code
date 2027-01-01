@@ -6,7 +6,8 @@
 # root and member target names are partitioned together. Shared names
 # run once across all selected packages.
 # Assign heavier targets first, charging for both source size and the
-# fixed cost of linking each executable. All workers compute the same plan
+# fixed cost of linking each executable, plus measured serial work.
+# All workers compute the same plan
 # from the checked-out tree. Bins and docs run once each on separate shards
 # where possible. Lib unit tests stay in test-unit (#869).
 set -euo pipefail
@@ -111,8 +112,8 @@ for ((i = 1; i < ${#targets[@]}; i++)); do
   fi
 done
 
-# Keep one link unit free on each auxiliary shard. When COUNT exceeds
-# the target set, keep the auxiliary work on the first nonempty shard.
+# When COUNT exceeds the target set, keep both auxiliary steps on
+# the first nonempty shard.
 docs_shard=0
 if ((count <= ${#targets[@]})); then docs_shard=$((count - 1)); fi
 
@@ -217,9 +218,20 @@ if Path("Cargo.toml").is_file():
 
 lanes = min(count, len(weights))
 load = [0] * lanes
+# Expanded run 53114180740: a typical 16-target batch took 15-18 s.
+# Use one average selector per second for additional serial work.
+# Fleet 53118706711 measured 259.59 s in just the nine slowest cases
+# of loadgen_websocket. Its nextest group is intentionally single-threaded.
+typical = sum(weights.values()) // len(weights)
+if "loadgen_websocket" in names:
+    weights["loadgen_websocket"] += 260 * typical
 if len(weights) >= count + 2:
-    load[0] += unit
-    load[docs] += unit
+    # Runs 53090070858 and 53114180740: bins 7 s, docs 34-35 s.
+    # Bound reservations by spare minimum-cost links so small inventories
+    # still give each lane a test before the queue can run out.
+    spare = max(1, len(weights) // count - 1) * unit
+    load[0] += min(7 * typical, spare)
+    load[docs] += min(35 * typical, spare)
 queue = [(cost, n) for n, cost in enumerate(load)]
 heapq.heapify(queue)
 selected = []

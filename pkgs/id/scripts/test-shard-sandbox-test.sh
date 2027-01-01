@@ -89,6 +89,28 @@ diff -u "$tmp/targets" "$tmp/picked" || fail 'weighted partition dropped or repe
 : >tests/a.rs
 : >tests/e.rs
 
+# Measured work is in average selector units. With 300 equal-weight
+# binaries and 302 units of extra work, each lane should cost 301.
+# The bins lane takes the serial group first (7 + 260 + 34), while
+# the docs lane takes the remaining links (35 + 266).
+(
+  mkdir -p "$tmp/timed/tests"
+  cd "$tmp/timed"
+  touch tests/loadgen_websocket.rs tests/case_{001..299}.rs
+  : >"$CARGO_LOG"
+  for shard in 0 1; do
+    bash "$script" "$shard" 2 >"$tmp/out"
+    grep -oE -- '--test=[a-z_0-9]+' "$CARGO_LOG" | cut -d= -f2 >"$tmp/lane-$shard"
+    : >"$CARGO_LOG"
+  done
+  grep -Fxq loadgen_websocket "$tmp/lane-0" || fail 'serial group assigned with docs'
+  [[ $(wc -l <"$tmp/lane-0") == 34 && $(wc -l <"$tmp/lane-1") == 266 ]] ||
+    fail 'serial group, bins or docs missing from cost model'
+  printf '%s\n' case_{001..299} loadgen_websocket >"$tmp/timed-targets"
+  sort "$tmp/lane-0" "$tmp/lane-1" >"$tmp/timed-picked"
+  diff -u "$tmp/timed-targets" "$tmp/timed-picked" || fail 'timed partition lost or repeated a target'
+)
+
 # Decimal arguments with leading zeroes remain decimal, not Bash octal.
 : >"${CARGO_LOG}"
 bash ./test-shard-sandbox.sh 00 04 >"${tmp}/out" 2>"${tmp}/err" || {
