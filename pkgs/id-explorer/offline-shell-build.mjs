@@ -70,7 +70,8 @@ export async function buildOfflineShell({ adapter,decoder,decoderPin,privateHost
   const roots = privateHost ? publicOfflineRoots(privateHost) : null;
   if (roots) adapter = resolve(directory,"player/isolation/offline-private.mjs");
   const application = await withCartridges(
-    `startOfflineHome(options=>unlock({ ...options,roots:${JSON.stringify(roots)} }),${JSON.stringify(decoderPin)});`);
+    `startOfflineHome(options=>unlock({ ...options,roots:${JSON.stringify(roots)} }),${JSON.stringify(decoderPin)});`,
+    { privateShell: true });
   const home = await bundle(`import { startOfflineHome } from "./player/isolation/offline-home.mjs";
     import { unlock } from ${JSON.stringify(resolve(adapter))};
     ${application}`,roots ? ["/try/*"]:[]);
