@@ -53,14 +53,17 @@ test("oracle: the staged browser gate fails on absent assets, skipped cases or r
   write("bin/node", `#!/usr/bin/env bash
 set -eu
 [[ -s "$LIVE_WASM" && -s "$ID_OWNED_PLAYER/catalog.json" && -s "$ID_BROTLI_WASM" ]]
+printf '%s\\n' "$@" > executed.list
+echo "# tests $TESTS"
 echo "# skipped $SKIPS"
 echo "# todo 0"
 exit "$STATUS"
 `);
+  let total = 1;
   const attempt = (skips, status = 0, ...args) => spawnSync("bash", ["test/staged-release.sh", ...args], {
     cwd: dir,
     env: { ...process.env, PATH: dir + "/bin:" + process.env.PATH, CHROME_BIN: dir + "/bin/node",
-      SKIPS: String(skips), STATUS: String(status) },
+      TESTS: String(total), SKIPS: String(skips), STATUS: String(status) },
   });
   const run = (...args) => attempt(...args).status;
   for (const invalid of ["--unknown", "stray", "--flag=value"]) {
@@ -75,9 +78,22 @@ exit "$STATUS"
   for (const id of ["checklist", "connect-four", "launchpad"]) write("built/try/player/apps/" + id + "-web.wasm");
   assert.equal(run(0), 1);
   write("built/try/player/apps/reversi-web.wasm");
+  assert.equal(run(0), 1, "CHIP-8 must use the staged Roc build");
+  write("built/try/player/apps/chip8-web.wasm");
+  total = 0;
+  assert.equal(run(0), 1, "an empty suite cannot pass");
+  total = "1 incomplete";
+  assert.equal(run(0), 1, "reject a malformed count even with zero skips");
+  total = 1;
   assert.equal(run(1), 1);
   assert.equal(run(0, 7), 7);
   assert.equal(run(0), 0);
+  const files = readFileSync(dir + "/executed.list", "utf8").trim().split("\n");
+  for (const file of [
+    "platforms/test/system-console.test.mjs", "platforms/test/vm-replay.test.mjs",
+    "platforms/test/issue-32083-browser.test.mjs", "platforms/e2e/tier4/01-browser-chip8-player.test.mjs",
+    "test/mail-panel-browser.mjs",
+  ]) assert.equal(files.filter(name => name === file).length, 1, file);
 });
 
 test("oracle: only pending push builds coalesce, active builds and explicit releases are independent", () => {
