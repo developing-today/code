@@ -14,7 +14,7 @@ import {
   oracleName,
   startStaticExplorerServer,
 } from "../helpers/env.mjs";
-import { ALL_20_SYSTEMS } from "../helpers/systems.mjs";
+import { ALL_SYSTEM_IDS } from "../helpers/systems.mjs";
 
 function mulberry32(a) {
   return () => {
@@ -39,7 +39,7 @@ test(
     };
     const hexOf = (n) => Array.from({ length: n }, () => "0123456789abcdef"[Math.floor(rnd() * 16)]).join("");
     for (let i = 0; i < 500; i++) {
-      const sys = i < ALL_20_SYSTEMS.length ? ALL_20_SYSTEMS[i] : slugOf();
+      const sys = i < ALL_SYSTEM_IDS.length ? ALL_SYSTEM_IDS[i] : slugOf();
       const slug = slugOf();
       const sha = rnd() < 0.5 ? null : hexOf(8 + Math.floor(rnd() * 57));
       const sr = buildSystemRoute(sys);
@@ -161,7 +161,7 @@ test(
           const mode = await page.$eval("#console-status", (e) => e.getAttribute("data-mode"));
           assert.equal(mode, "degraded", `${p} must surface a degraded console status, got '${mode}'`);
           const sub = await page.$eval("#system-subtitle", (e) => e.textContent).catch(() => "");
-          for (const id of ALL_20_SYSTEMS) {
+          for (const id of ALL_SYSTEM_IDS) {
             // Only a path that literally names the registered system may activate it.
             if (p.startsWith(`/try/system/${id}/`)) continue;
             assert.ok(!sub.startsWith(`${id} \u00b7`), `${p} silently activated system '${id}' (subtitle: ${sub})`);

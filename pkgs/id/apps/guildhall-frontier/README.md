@@ -87,15 +87,16 @@ Line-by-line parity check against `pkgs/id/apps/guildhall-frontier/app.toml`, `g
 | `[platforms].permissions`     | `["players", "graph", "graph.read", "chat.say"]`     | `wants` (`game/Game.roc:2573`) subscribes to `"chat"` (not in `permissions`, parsed as unknown token) and never requests `"graph"`, `"graph.read"`, or `"chat.say"` (`graph` is emitted passively in `records` at `L2594-2595`) | Discrepancy (see note) |
 
 **Discrepancy note**: `game/Game.roc:2568-2574` subscribes to `["players", "chat"]` with empty `requests`, whereas `app.toml` declares `permissions = ["players", "graph", "graph.read", "chat.say"]`. `"chat"` is not a recognized subscription token in `WANTS_PROTOCOL.md`, and `"graph"`, `"graph.read"`, and `"chat.say"` are never requested at runtime. Tracked for maintainer reconciliation.
+
 ### Records JSON Schema & Persistence Anchors (`game/Game.roc:2576-2596`, `L2623`, `L2633`)
 
 `records` (`game/Game.roc:2576-2596`) emits 16 top-level keys (`snapshot` at `L2623`, `restore` at `L2633`):
 
-| Field | Type | Source (`game/Game.roc`) |
-| --- | --- | --- |
-| `app_id`, `seed`, `tick` | string / number | `"guildhall-frontier"`, world seed, and simulation tick (`L2595`) |
-| `active_players` | object[] | Per-player `{ handle, class, zone, gold, xp, wins, boss_damage, trades, profile }` (`L2579-2582`) |
-| `market_summary` | object | `{ active_listings, settled_sales, fee_pool_gold, trades_executed, currency_conserved }` (`L2592`) |
-| `boss_hp`, `boss_max_hp`, `boss_phase`, `boss_status`, `boss_defeats`, `boss_tier` | number / string | Ashen Colossus health, phase, status label, defeat count, and current tier (`boss_defeats + 1`, `L2595`) |
-| `grade`, `groups`, `chat_count`, `graph` | string / array / number / object | Run grade, encoded guild/party list, chat log length, and `build_graph_json` nodes/edges (`L2593-2595`, `L2598-2610`) |
-| `app_result` | object | `{ app_id: "guildhall-frontier", result_kind: "match", players, score, outcome: "in_progress" | "victory" | "defeat", summary }` (`L2589-2591`) |
+| Field                                                                              | Type                             | Source (`game/Game.roc`)                                                                                              |
+| ---------------------------------------------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `app_id`, `seed`, `tick`                                                           | string / number                  | `"guildhall-frontier"`, world seed, and simulation tick (`L2595`)                                                     |
+| `active_players`                                                                   | object[]                         | Per-player `{ handle, class, zone, gold, xp, wins, boss_damage, trades, profile }` (`L2579-2582`)                     |
+| `market_summary`                                                                   | object                           | `{ active_listings, settled_sales, fee_pool_gold, trades_executed, currency_conserved }` (`L2592`)                    |
+| `boss_hp`, `boss_max_hp`, `boss_phase`, `boss_status`, `boss_defeats`, `boss_tier` | number / string                  | Ashen Colossus health, phase, status label, defeat count, and current tier (`boss_defeats + 1`, `L2595`)              |
+| `grade`, `groups`, `chat_count`, `graph`                                           | string / array / number / object | Run grade, encoded guild/party list, chat log length, and `build_graph_json` nodes/edges (`L2593-2595`, `L2598-2610`) |
+| `app_result`                                                                       | object                           | `{ app_id: "guildhall-frontier", result_kind: "match", players, score, outcome: "in_progress"                         | "victory" | "defeat", summary }` (`L2589-2591`) |

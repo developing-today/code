@@ -58,17 +58,17 @@ DoltLite exposes its entire decentralized VCS through SQL scalar functions and v
 
 In DoltLite's paired CI benchmark suite (`speedtest1`, 64 MiB caches on both engines, alternating execution order to control runner jitter) ([`performance-report.md`](https://github.com/dolthub/doltlite/blob/master/performance-report.md)):
 
-| Workload | Stock SQLite (Median) | DoltLite (Median) | Ratio (DoltLite / SQLite) | Paired-Ratio Noise |
-| --- | --- | --- | --- | --- |
-| **File-backed Reads** | `9.92s` | `11.24s` | **`1.1x`** | `1.4%` |
-| **File-backed Batched Writes** | `3.70s` | `4.07s` | **`1.1x`** | `1.9%` |
-| **File-backed Autocommit Writes** | `901.36ms` | `2.56s` | **`2.8x`** | `6.5%` |
-| **In-memory Reads** | `9.09s` | `10.98s` | **`1.2x`** | `1.3%` |
-| **In-memory Writes** | `1.85s` | `3.02s` | **`1.6x`** | `1.4%` |
+| Workload                          | Stock SQLite (Median) | DoltLite (Median) | Ratio (DoltLite / SQLite) | Paired-Ratio Noise |
+| --------------------------------- | --------------------- | ----------------- | ------------------------- | ------------------ |
+| **File-backed Reads**             | `9.92s`               | `11.24s`          | **`1.1x`**                | `1.4%`             |
+| **File-backed Batched Writes**    | `3.70s`               | `4.07s`           | **`1.1x`**                | `1.9%`             |
+| **File-backed Autocommit Writes** | `901.36ms`            | `2.56s`           | **`2.8x`**                | `6.5%`             |
+| **In-memory Reads**               | `9.09s`               | `10.98s`          | **`1.2x`**                | `1.3%`             |
+| **In-memory Writes**              | `1.85s`               | `3.02s`           | **`1.6x`**                | `1.4%`             |
 
 Additionally, the Nov 19, 2026 release optimized catalog serialization and branch/reset operations—cutting `dolt_reset('--hard')` on a 2,000-table database from **`19.19s` to `0.06s`**—and enforced a **`< 4 MB` CLI binary size ceiling** in PR CI ([Releases](https://github.com/dolthub/doltlite/releases)).
 
-*Analytical note*: The `2.8x` single-row autocommit penalty is **structural**, not merely unoptimized code: every commit re-hashes modified Prolly-tree path nodes (BLAKE3) and seals an immutable chunk batch, whereas stock SQLite overwrites or WAL-appends fixed pages. Batching writes inside explicit transactions collapses that overhead to `~1.1x`.
+_Analytical note_: The `2.8x` single-row autocommit penalty is **structural**, not merely unoptimized code: every commit re-hashes modified Prolly-tree path nodes (BLAKE3) and seals an immutable chunk batch, whereas stock SQLite overwrites or WAL-appends fixed pages. Batching writes inside explicit transactions collapses that overhead to `~1.1x`.
 
 ### 3.2 Concurrency Contract & Failure Modes
 
@@ -92,16 +92,17 @@ DoltLite inherits SQLite's multi-process file-lock model with explicit branch se
 
 ## 5. Comparative Matrix: DoltLite Beta vs. Adjacent Local-First & Versioned Databases
 
-| Dimension | **DoltLite Beta (Format v12)** | **Dolt 2.0 / Doltgres 1.0** | **Turso DB (`v0.8`) + Sync** | **Fly Corrosion (`v1.0` / `cr-sqlite`)** | **Evolu / PowerSync / Zero** | **Cloudflare D1** |
-| --- | --- | --- | --- | --- | --- | --- |
-| **Core Model** | Embedded SQLite + Prolly-tree chunk store (Git VCS) | Server MySQL / Postgres + Noms Prolly-tree (Git VCS) | Rust SQLite rewrite (MVCC + `BEGIN CONCURRENT`) + logical CDC | Gossip SQLite (`cr-sqlite` CRDTs + SWIM/QUIC) | Local-first SQLite/IDB + E2EE or server-auth sync | Managed edge SQLite (Durable Object backed) |
-| **Conflict Model** | Explicit 3-way merge, JSONB key merge, `dolt_conflicts_*` | Explicit 3-way merge + server PRs | Last-push-wins (Turso Sync) | Automatic CRDT convergence (HLC LWW) | CRDT (Evolu) or server-authoritative mutators (Zero/PowerSync) | Single primary writer + read replicas |
-| **Content Hash / Format** | BLAKE3-160, uncompressed single file (Format v12) | SHA-512-160, Snappy/zstd directory store | SQLite page format + MVStore | SQLite pages + `__crsql_clock` tables | SQLite / OPFS | Proprietary DO SQLite storage |
-| **Write Concurrency** | Single writer (`SQLITE_BUSY`); branch per conn | Multi-connection server | Concurrent writers (`BEGIN CONCURRENT`) | Local writes on every node, async gossip | Local single-tab/device + async sync | Serialized per-DB primary |
-| **WASM / Android** | `@dolthub/doltlite-wasm` (OPFS) + C NDK | Server only (no WASM/mobile embed) | `@tursodatabase/database-wasm` + Rust/mobile | Rust daemon (cluster/edge nodes) | First-class browser + mobile SDKs | Remote HTTP/Worker binding only |
-| **License & Maturity** | Apache 2.0 + Public Domain; **Beta** | Apache 2.0; **GA** | MIT engine (closed cloud; Supabase acq. Oct 2026) | Apache 2.0; **v1.0 GA** | MIT / FSL / Apache 2.0 | Proprietary SaaS |
+| Dimension                 | **DoltLite Beta (Format v12)**                            | **Dolt 2.0 / Doltgres 1.0**                          | **Turso DB (`v0.8`) + Sync**                                  | **Fly Corrosion (`v1.0` / `cr-sqlite`)**      | **Evolu / PowerSync / Zero**                                   | **Cloudflare D1**                           |
+| ------------------------- | --------------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------- |
+| **Core Model**            | Embedded SQLite + Prolly-tree chunk store (Git VCS)       | Server MySQL / Postgres + Noms Prolly-tree (Git VCS) | Rust SQLite rewrite (MVCC + `BEGIN CONCURRENT`) + logical CDC | Gossip SQLite (`cr-sqlite` CRDTs + SWIM/QUIC) | Local-first SQLite/IDB + E2EE or server-auth sync              | Managed edge SQLite (Durable Object backed) |
+| **Conflict Model**        | Explicit 3-way merge, JSONB key merge, `dolt_conflicts_*` | Explicit 3-way merge + server PRs                    | Last-push-wins (Turso Sync)                                   | Automatic CRDT convergence (HLC LWW)          | CRDT (Evolu) or server-authoritative mutators (Zero/PowerSync) | Single primary writer + read replicas       |
+| **Content Hash / Format** | BLAKE3-160, uncompressed single file (Format v12)         | SHA-512-160, Snappy/zstd directory store             | SQLite page format + MVStore                                  | SQLite pages + `__crsql_clock` tables         | SQLite / OPFS                                                  | Proprietary DO SQLite storage               |
+| **Write Concurrency**     | Single writer (`SQLITE_BUSY`); branch per conn            | Multi-connection server                              | Concurrent writers (`BEGIN CONCURRENT`)                       | Local writes on every node, async gossip      | Local single-tab/device + async sync                           | Serialized per-DB primary                   |
+| **WASM / Android**        | `@dolthub/doltlite-wasm` (OPFS) + C NDK                   | Server only (no WASM/mobile embed)                   | `@tursodatabase/database-wasm` + Rust/mobile                  | Rust daemon (cluster/edge nodes)              | First-class browser + mobile SDKs                              | Remote HTTP/Worker binding only             |
+| **License & Maturity**    | Apache 2.0 + Public Domain; **Beta**                      | Apache 2.0; **GA**                                   | MIT engine (closed cloud; Supabase acq. Oct 2026)             | Apache 2.0; **v1.0 GA**                       | MIT / FSL / Apache 2.0                                         | Proprietary SaaS                            |
 
 See sibling catalog articles for deep dives on each counterpart:
+
 - [Dolt 2.0 & Doltgres 1.0 GA](./dolt-20-and-doltgres-10-ga-prolly-tree-versioned-sql-archive-gc-and-decentralized-branch-merge-2026.md)
 - [Turso Database `v0.8` (Rust SQLite, MVCC, DBSP & Encryption)](./turso-database-v08-rust-sqlite-postgres-mvcc-group-commit-dbsp-and-encryption-2026.md)
 - [Turso Sync 2026 vs. PowerSync, Zero & Evolu](./turso-sync-2026-logical-cdc-push-pull-partial-sync-last-push-wins-cve-2026-85698-and-vs-embedded-replicas-powersync-zero-and-evolu-for-id-launchpad-and-fleet-2026.md)
@@ -115,7 +116,7 @@ See sibling catalog articles for deep dives on each counterpart:
 
 ## 6. Concrete Relevance & Recommendations for `developing-today/code`
 
-1. **Use DoltLite where *explicit disagreement and rollback* beat silent CRDT convergence (`atlas` & agent sandboxes)**:
+1. **Use DoltLite where _explicit disagreement and rollback_ beat silent CRDT convergence (`atlas` & agent sandboxes)**:
    - For `atlas` knowledge catalogs, configuration registries, or coding-agent scratch databases (where an agent proposes schema/data edits on a branch, runs `dolt_test_run()`, and a human reviews `dolt_diff_*` before merging to `main`), DoltLite provides native Git-for-SQLite semantics in a single `< 4 MB` embeddable C engine with zero server daemon overhead.
 2. **Do NOT replace `id`'s Iroh/CRDT real-time sync or `fleet`'s multi-writer OLTP with DoltLite**:
    - Real-time collaborative editing in `id` requires frictionless, conflict-free convergence (CRDTs/Automerge/Iroh/Willow), whereas DoltLite's single-writer `SQLITE_BUSY` lock and explicit merge transactions fit coarse-grained branch/PR workflows rather than sub-second multi-user co-editing.
@@ -133,6 +134,7 @@ See sibling catalog articles for deep dives on each counterpart:
 - [ ] **Verify self-hosted HTTP remote protocol** (`dolt_push` / `dolt_pull` / `dolt_clone`) against a minimal homelab/R2-backed server and confirm behavior when origin runs `dolt_gc()` during a lazy clone.
 
 ### Proposed GitHub Issue Spec (Ready to File)
+
 - **Title**: `research(atlas/launchpad): evaluate DoltLite Beta (Format v12) for agent-branched local SQLite catalogs & WASM OPFS`
 - **Labels**: `research-catalog`, `databases`, `enhancement`
 - **Body Summary**: Prototype embedding `dolthub/doltlite` (Beta, Format v12) in a small Rust FFI + `@dolthub/doltlite-wasm` spike to benchmark batched writes (`~1.1x` target), JSONB 3-way merge, `dolt_test_run()` assertions, `dolt_gc()` disk overhead, and self-hosted `http://` remote push/pull for `atlas` and `launchpad` agent workflows (`Refs #20785`).

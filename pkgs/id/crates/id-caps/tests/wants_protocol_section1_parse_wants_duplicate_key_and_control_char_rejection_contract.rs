@@ -52,7 +52,8 @@ fn parse_wants_enforces_control_char_asymmetry_between_id_vs_cap_and_subscribe()
     }
 
     // Unlike request.id, cap and subscribe enforce byte length only at parse time.
-    let cap_and_sub_ctrl = r#"{"subscribe":["sub\u0007x"],"requests":[{"id":"r0","cap":"cap\u0007y"}]}"#;
+    let cap_and_sub_ctrl =
+        r#"{"subscribe":["sub\u0007x"],"requests":[{"id":"r0","cap":"cap\u0007y"}]}"#;
     let parsed = parse_wants(cap_and_sub_ctrl)
         .map_err(|err| format!("expected control char in cap/subscribe to parse: {err}"))?;
     assert!(
@@ -72,8 +73,8 @@ fn parse_wants_enforces_version_discipline_and_ignores_unknown_keys() -> Result<
         r#"{"v":1,"extra_top":{"ignored":true},"requests":[{"id":"r0","cap":"chat.say","extra_req":42}]}"#,
     ];
     for raw in valid_cases {
-        let parsed = parse_wants(raw)
-            .map_err(|err| format!("expected valid wants doc to parse: {err}"))?;
+        let parsed =
+            parse_wants(raw).map_err(|err| format!("expected valid wants doc to parse: {err}"))?;
         if raw.contains("r0") {
             assert_eq!(parsed.requests.len(), 1);
             assert_eq!(parsed.requests[0].args, Value::Null);

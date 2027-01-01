@@ -556,6 +556,13 @@ mod tests {
             ("storage.memory-card", CLASS_WORLD_STORAGE),
             ("storage.snapshot", CLASS_WORLD_STORAGE),
             ("storage.sram", CLASS_WORLD_STORAGE),
+            ("audio.pcm", CLASS_DEVICE_SPEAKER),
+            ("program.com", CLASS_NONE),
+            ("program.mz-exe", CLASS_NONE),
+            ("program.snes", CLASS_NONE),
+            ("program.genesis", CLASS_NONE),
+            ("program.psx", CLASS_NONE),
+            ("program.z64", CLASS_NONE),
         ];
         for (name, class) in expected {
             let manifest = PROVIDER_REGISTRY.get(name).expect(name);

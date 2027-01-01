@@ -21,22 +21,23 @@ Building a cross-platform P2P mesh VPN or Layer-3/Layer-2 overlay tunnel in Rust
 
 ## 2. Platform Matrix & Architecture
 
-| Platform | TUN (Layer 3) Backend | TAP (Layer 2) Backend | Privileges / Setup | Key `tun-rs` Optimizations |
-| :--- | :--- | :--- | :--- | :--- |
-| **Linux** | `/dev/net/tun` (`modprobe tun`) | `/dev/net/tun` (`IFF_TAP`) | `root` or `CAP_NET_ADMIN` | `offload(true)` (TSO/GSO + GRO), `multi_queue(true)` (`try_clone()`), `backpressure(true)` (Linux `7.3+`), `recv_multiple`/`send_multiple` |
-| **macOS** | Native `utunN` (strips 4-byte PI header) | Native `feth` pair + BPF (no kext) | `root` / Network Extension | Auto-route creation (`route -n add`), `.persist(true)` optional for `feth` pair |
-| **Windows** | `Wintun` (`wintun-embed` or `wintun_file`) | `tap-windows` | Administrator | `wintun-embed` (`x86`/`x86_64`/`aarch64` MSVC), `set_dns_servers` / `clear_dns_servers` |
-| **BSD / illumos** | Native `tunN` | Platform-specific | `root` | Auto-routing; FreeBSD ≤12.0 rename fallback |
-| **Android** | `VpnService` external FD | N/A | User VPN consent (no root) | `SyncDevice::from_fd(detachFd())` or `BorrowedSyncDevice::borrow_raw(fd)` |
-| **iOS / tvOS** | `PacketTunnelProvider` FD | N/A | NetworkExtension entitlement | `utun_fd` feature (`apple::utun_fd()` bounded discovery, non-owning) |
+| Platform          | TUN (Layer 3) Backend                      | TAP (Layer 2) Backend              | Privileges / Setup           | Key `tun-rs` Optimizations                                                                                                                 |
+| :---------------- | :----------------------------------------- | :--------------------------------- | :--------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------- |
+| **Linux**         | `/dev/net/tun` (`modprobe tun`)            | `/dev/net/tun` (`IFF_TAP`)         | `root` or `CAP_NET_ADMIN`    | `offload(true)` (TSO/GSO + GRO), `multi_queue(true)` (`try_clone()`), `backpressure(true)` (Linux `7.3+`), `recv_multiple`/`send_multiple` |
+| **macOS**         | Native `utunN` (strips 4-byte PI header)   | Native `feth` pair + BPF (no kext) | `root` / Network Extension   | Auto-route creation (`route -n add`), `.persist(true)` optional for `feth` pair                                                            |
+| **Windows**       | `Wintun` (`wintun-embed` or `wintun_file`) | `tap-windows`                      | Administrator                | `wintun-embed` (`x86`/`x86_64`/`aarch64` MSVC), `set_dns_servers` / `clear_dns_servers`                                                    |
+| **BSD / illumos** | Native `tunN`                              | Platform-specific                  | `root`                       | Auto-routing; FreeBSD ≤12.0 rename fallback                                                                                                |
+| **Android**       | `VpnService` external FD                   | N/A                                | User VPN consent (no root)   | `SyncDevice::from_fd(detachFd())` or `BorrowedSyncDevice::borrow_raw(fd)`                                                                  |
+| **iOS / tvOS**    | `PacketTunnelProvider` FD                  | N/A                                | NetworkExtension entitlement | `utun_fd` feature (`apple::utun_fd()` bounded discovery, non-owning)                                                                       |
 
-*Sources: [docs.rs/tun-rs](https://docs.rs/tun-rs), [tun-rs/tun-rs README](https://github.com/tun-rs/tun-rs), [crates.io/crates/tun-rs/2.7.3](https://crates.io/crates/tun-rs/2.7.3).*
+_Sources: [docs.rs/tun-rs](https://docs.rs/tun-rs), [tun-rs/tun-rs README](https://github.com/tun-rs/tun-rs), [crates.io/crates/tun-rs/2.7.3](https://crates.io/crates/tun-rs/2.7.3)._
 
 ---
 
 ## 3. Linux Offload Mechanics (`IFF_VNET_HDR`, TSO/GSO & GRO)
 
 Standard TUN interfaces process one MTU-sized (~1,400–1,500 byte) packet per `read()`/`write()` syscall, saturating CPU with syscall overhead well below 10 Gbps. `tun-rs` enables Linux `IFF_VNET_HDR` virtio-net software offload:
+
 - **Receive path (`recv_multiple`)**: Allocates a `VIRTIO_NET_HDR_LEN + 65535` scratch buffer plus a batch of `IDEAL_BATCH_SIZE` output slices. A single kernel read delivers a coalesced GSO super-packet (up to 64 KB), which `tun-rs` segments into MTU-sized packets in userspace before handing them to QUIC/WireGuard/Iroh encryption.
 - **Transmit path (`send_multiple` + `GROTable`)**: Requires a reusable `GROTable` and at least `VIRTIO_NET_HDR_LEN` bytes of headroom in each packet buffer so inbound overlay packets can be coalesced via software GRO before a single write into the kernel TCP/IP stack.
 - **UDP GSO probe**: `dev.udp_gso()` reports runtime kernel support for UDP GSO.
@@ -50,16 +51,16 @@ Standard TUN interfaces process one MTU-sized (~1,400–1,500 byte) packet per `
 
 Upstream benchmark measurements comparing `tun-rs` modes against a Go TUN + offload baseline ([tun-rs/tun-rs](https://github.com/tun-rs/tun-rs)):
 
-| Configuration | Throughput | CPU Usage | Memory (RSS) | Retransmissions |
-| :--- | :--- | :--- | :--- | :--- |
-| **`tun-rs` Sync + Offload + Concurrent** | **`70.6 Gbps`** | `124%` | — | Non-zero (burst) |
-| **`tun-rs` Async (no channel) + Offload** | **`35.7 Gbps`** | `64.9%` | **`7.4 MB`** | `0` |
-| **`tun-rs` Async + Offload + `BytesPool`** | **`31.4 Gbps`** | `93.0%` | `16.0 MB` | `0` |
-| **Go + Offload + `BytesPool`** | `30.1 Gbps` | `101.6%` | `39.5 MB` | `0` |
-| **`tun-rs` Sync + Offload + Channel** | `29.5 Gbps` | `90.4%` | `14.9 MB` | `0` |
-| **`tun-rs` Async (no offload)** | `8.84 Gbps` | `87.6%` | `3.7 MB` | `0` |
+| Configuration                              | Throughput      | CPU Usage | Memory (RSS) | Retransmissions  |
+| :----------------------------------------- | :-------------- | :-------- | :----------- | :--------------- |
+| **`tun-rs` Sync + Offload + Concurrent**   | **`70.6 Gbps`** | `124%`    | —            | Non-zero (burst) |
+| **`tun-rs` Async (no channel) + Offload**  | **`35.7 Gbps`** | `64.9%`   | **`7.4 MB`** | `0`              |
+| **`tun-rs` Async + Offload + `BytesPool`** | **`31.4 Gbps`** | `93.0%`   | `16.0 MB`    | `0`              |
+| **Go + Offload + `BytesPool`**             | `30.1 Gbps`     | `101.6%`  | `39.5 MB`    | `0`              |
+| **`tun-rs` Sync + Offload + Channel**      | `29.5 Gbps`     | `90.4%`   | `14.9 MB`    | `0`              |
+| **`tun-rs` Async (no offload)**            | `8.84 Gbps`     | `87.6%`   | `3.7 MB`     | `0`              |
 
-*Note: These are single-host synthetic loopback benchmarks; real-world Iroh/QUIC VPN throughput will be bounded by AEAD cipher throughput (`ChaCha20-Poly1305` / `AES-GCM`), QUIC datagram MTU (RFC 9221), and WAN path loss. Still, keeping TUN overhead at `7.4 MB` RSS and `64.9%` CPU at `35.7 Gbps` ensures the virtual NIC is never the bottleneck.*
+_Note: These are single-host synthetic loopback benchmarks; real-world Iroh/QUIC VPN throughput will be bounded by AEAD cipher throughput (`ChaCha20-Poly1305` / `AES-GCM`), QUIC datagram MTU (RFC 9221), and WAN path loss. Still, keeping TUN overhead at `7.4 MB` RSS and `64.9%` CPU at `35.7 Gbps` ensures the virtual NIC is never the bottleneck._
 
 ---
 

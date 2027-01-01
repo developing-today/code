@@ -1,7 +1,7 @@
 //! Contract tests for `WANTS_PROTOCOL.md` §4 (`Production Catalog` — `PRODUCTION_CATALOG_ENTRIES`
 //! count, uniqueness, name-length hygiene, `is_known` parity, and `default_ceiling_names`
 //! subset invariant):
-//! - `PRODUCTION_CATALOG_ENTRIES.len() == 90` and `CATALOG.len() == 90`
+//! - `PRODUCTION_CATALOG_ENTRIES.len() == 97` and `CATALOG.len() == 97`
 //! - Every entry name is unique, non-empty, and `<= MAX_NAME_BYTES`
 //! - `is_known(name)` is true for every `CATALOG` entry and false for `UNKNOWN_CAP_USAGE_KEY`
 //! - `default_ceiling_names()` is a strict subset of `catalog_names()` and contains only
@@ -18,8 +18,8 @@ use id_caps::world_caps::{
 
 #[test]
 fn production_catalog_count_uniqueness_and_is_known_invariants() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 90);
-    assert_eq!(CATALOG.len(), 90);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
+    assert_eq!(CATALOG.len(), 97);
 
     let mut seen = BTreeSet::new();
     for (entry, &name) in PRODUCTION_CATALOG_ENTRIES.iter().zip(CATALOG.iter()) {

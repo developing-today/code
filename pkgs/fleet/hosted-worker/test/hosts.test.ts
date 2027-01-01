@@ -104,8 +104,14 @@ test("oracle: multi-container checkin deduplicates colliding hostnames, flags mi
   assert.equal(first.deduplicated, false);
   assert.equal(first.host.host_id, "worker");
   assert.equal(first.host.capabilities.gpu, undefined);
-  assert.equal(first.warnings.some((w) => w.code === "missing_expected_capability" && w.capability === "opencode"), true);
-  assert.equal(first.warnings.some((w) => w.code === "extra_capability_disallowed" && w.capability === "gpu"), true);
+  assert.equal(
+    first.warnings.some((w) => w.code === "missing_expected_capability" && w.capability === "opencode"),
+    true,
+  );
+  assert.equal(
+    first.warnings.some((w) => w.code === "extra_capability_disallowed" && w.capability === "gpu"),
+    true,
+  );
   assert.deepEqual(first.enrolled_pools, ["builders"]);
 
   const second = await registerOrCheckinHost(
@@ -203,10 +209,18 @@ test("oracle: pool selection degrades when telemetry backend is down (2027-01-01
   });
   const downTelemetry = {
     backend: "turso_hrana" as const,
-    ingest: async () => { throw new Error("turso_telemetry_failed: HTTP 401"); },
-    latest: async () => { throw new Error("turso_telemetry_failed: HTTP 401"); },
-    history: async () => { throw new Error("turso_telemetry_failed: HTTP 401"); },
-    latestAll: async () => { throw new Error("turso_telemetry_failed: HTTP 401"); },
+    ingest: async () => {
+      throw new Error("turso_telemetry_failed: HTTP 401");
+    },
+    latest: async () => {
+      throw new Error("turso_telemetry_failed: HTTP 401");
+    },
+    history: async () => {
+      throw new Error("turso_telemetry_failed: HTTP 401");
+    },
+    latestAll: async () => {
+      throw new Error("turso_telemetry_failed: HTTP 401");
+    },
   };
   const picked = await selectHostFromPool(store, downTelemetry, "verify-temp", { capability: "shell" });
   assert.equal(picked.ok, true);
@@ -310,7 +324,10 @@ test("oracle: sticky sessions enforce staleness, host unavailability failover, a
     assert.notEqual(failover.host.host_id, firstHost);
   }
   const events = await store.listSessionEvents(sid);
-  assert.equal(events.some((e) => e.tool_name === "session.failover"), true);
+  assert.equal(
+    events.some((e) => e.tool_name === "session.failover"),
+    true,
+  );
 });
 
 test("oracle: per-capability self-test and dispatch work across configured transports", async () => {
@@ -320,9 +337,7 @@ test("oracle: per-capability self-test and dispatch work across configured trans
     host_id: "box-1",
     hostname: "box-1",
     capabilities: ["shell", "desktop_commander"],
-    transports: [
-      { id: "cf", kind: "cloudflare_tunnel", enabled: true, priority: 1, url: "https://box-1.example.com" },
-    ],
+    transports: [{ id: "cf", kind: "cloudflare_tunnel", enabled: true, priority: 1, url: "https://box-1.example.com" }],
   });
   const deps = makeDeps(store, telemetry);
   const mockFetch = (async (input: RequestInfo | URL) => {
@@ -330,7 +345,9 @@ test("oracle: per-capability self-test and dispatch work across configured trans
     if (url.endsWith("/health")) return new Response("ok", { status: 200 });
     // laptop-agent POST /exec reply shape (#36394 oracle)
     return new Response(
-      JSON.stringify({ results: [{ stdout: "hello\n", stderr: "", exit: 0, timeout: false, truncated: false, error: null }] }),
+      JSON.stringify({
+        results: [{ stdout: "hello\n", stderr: "", exit: 0, timeout: false, truncated: false, error: null }],
+      }),
       { status: 200 },
     );
   }) as typeof fetch;
@@ -362,9 +379,12 @@ test("oracle: telemetry store selects Supabase, Turso, Neon, or ephemeral memory
   const seen: string[] = [];
   const fakeFetch = (async (input: RequestInfo | URL, _init?: RequestInit) => {
     seen.push(String(input));
-    return new Response(JSON.stringify([{ host_id: "h1", snapshot: { host_id: "h1", hostname: "h1", captured_at: "t" } }]), {
-      status: 200,
-    });
+    return new Response(
+      JSON.stringify([{ host_id: "h1", snapshot: { host_id: "h1", hostname: "h1", captured_at: "t" } }]),
+      {
+        status: 200,
+      },
+    );
   }) as typeof fetch;
 
   const supa = new SupabasePostgrestTelemetryStore("https://proj.supabase.co", "svc", fakeFetch);
@@ -372,13 +392,20 @@ test("oracle: telemetry store selects Supabase, Turso, Neon, or ephemeral memory
   assert.equal(seen[0]?.includes("/rest/v1/host_telemetry_latest"), true);
   assert.equal(seen[1]?.includes("/rest/v1/host_telemetry_samples"), true);
 
-  const turso = new TursoHranaTelemetryStore("libsql://db-org.turso.io", "tok", (async () =>
-    new Response(JSON.stringify({ results: [{ type: "ok" }, { type: "ok" }] }), { status: 200 })) as typeof fetch);
+  const turso = new TursoHranaTelemetryStore(
+    "libsql://db-org.turso.io",
+    "tok",
+    (async () =>
+      new Response(JSON.stringify({ results: [{ type: "ok" }, { type: "ok" }] }), { status: 200 })) as typeof fetch,
+  );
   await turso.ingest({ host_id: "h1", hostname: "h1", captured_at: "2026-12-31T00:00:00Z" });
   assert.equal(turso.backend, "turso_hrana");
 
-  const neon = new NeonHttpTelemetryStore("https://neon.example/sql", "postgres://u:p@h/db", (async () =>
-    new Response(JSON.stringify({ rows: [] }), { status: 200 })) as typeof fetch);
+  const neon = new NeonHttpTelemetryStore(
+    "https://neon.example/sql",
+    "postgres://u:p@h/db",
+    (async () => new Response(JSON.stringify({ rows: [] }), { status: 200 })) as typeof fetch,
+  );
   await neon.ingest({ host_id: "h1", hostname: "h1", captured_at: "2026-12-31T00:00:00Z" });
   assert.equal(neon.backend, "neon_http");
 });
@@ -387,9 +414,10 @@ test("oracle: telemetry store selects Supabase, Turso, Neon, or ephemeral memory
 // P1-4: Host Client Auth & Auto-Hydration via PM_MANAGED_AUTHORITY
 // ---------------------------------------------------------------------------
 
-function makeMockAuthority(
-  clients: Record<string, { secret: string; result: AuthenticateHostClientResult }>,
-): { binding: PmManagedAuthorityBinding; calls: Array<{ clientId: unknown; secret: unknown }> } {
+function makeMockAuthority(clients: Record<string, { secret: string; result: AuthenticateHostClientResult }>): {
+  binding: PmManagedAuthorityBinding;
+  calls: Array<{ clientId: unknown; secret: unknown }>;
+} {
   const calls: Array<{ clientId: unknown; secret: unknown }> = [];
   const binding: PmManagedAuthorityBinding = {
     async authenticateHostClient(clientId: unknown, secret: unknown): Promise<AuthenticateHostClientResult> {
@@ -693,8 +721,14 @@ test("oracle: P1-4 checkin authoritatively hydrates host_config policy and preve
   assert.equal(data.host.disallow_extra_capabilities, true);
   assert.deepEqual(data.host.expected_capabilities.sort(), ["builds", "shell"]);
   assert.equal(data.host.capabilities.gpu, undefined);
-  assert.equal(data.warnings.some((w) => w.code === "missing_expected_capability" && w.capability === "builds"), true);
-  assert.equal(data.warnings.some((w) => w.code === "extra_capability_disallowed" && w.capability === "gpu"), true);
+  assert.equal(
+    data.warnings.some((w) => w.code === "missing_expected_capability" && w.capability === "builds"),
+    true,
+  );
+  assert.equal(
+    data.warnings.some((w) => w.code === "extra_capability_disallowed" && w.capability === "gpu"),
+    true,
+  );
   assert.deepEqual(data.enrolled_pools, ["assigned-pool"]);
   const unassigned = await hostsStore.getPool("unassigned-private-pool");
   assert.equal(unassigned?.members.length, 0);
@@ -880,7 +914,13 @@ test("oracle: P1-4 host-agent auth fails closed on all negative cases and keeps 
   assert.equal(((await rPartial.json()) as { error: string }).error, "invalid_client");
 
   // 6. Malformed Basic headers -> 401 invalid_client
-  for (const badBasic of ["Basic !!!", `Basic ${btoa("nocolon")}`, `Basic ${btoa(":onlysecret")}`, `Basic ${btoa("onlyid:")}`, "Basic"]) {
+  for (const badBasic of [
+    "Basic !!!",
+    `Basic ${btoa("nocolon")}`,
+    `Basic ${btoa(":onlysecret")}`,
+    `Basic ${btoa("onlyid:")}`,
+    "Basic",
+  ]) {
     const r = await dispatch(
       new Request("https://fleet-hosted.test/v1/hosts/amd-6/desired-config", {
         headers: { authorization: badBasic },
@@ -1042,7 +1082,12 @@ test("oracle: #36394 probeTransport over cloudflare_tunnel relay GETs /health on
     ],
   });
 
-  const deps: AuthDeps = { config: configFromEnv({}), hostsStore: store, hostTelemetryStore: telemetry, secretsStore: secrets };
+  const deps: AuthDeps = {
+    config: configFromEnv({}),
+    hostsStore: store,
+    hostTelemetryStore: telemetry,
+    secretsStore: secrets,
+  };
   const calls: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
   let responseMode: "ok" | "body_false" | "http_502" = "ok";
 
@@ -1076,7 +1121,6 @@ test("oracle: #36394 probeTransport over cloudflare_tunnel relay GETs /health on
   assert.equal(calls[0]?.headers["x-agent-token"], "relay-bearer-val");
   assert.equal(calls[0]?.headers["authorization"], undefined);
   assert.equal(okRes.results[0]?.detail.includes("target leg not probed"), true);
-
 
   responseMode = "http_502";
   const http502Res = await runCapabilitySelfTest(deps, "edge-ts", "shell", mockFetch);
@@ -1150,7 +1194,12 @@ test("oracle: P1-6 probeTransport over desktop_commander relay runs bounded tail
     })
   ).host;
 
-  const deps: AuthDeps = { config: configFromEnv({}), hostsStore: store, hostTelemetryStore: telemetry, secretsStore: secrets };
+  const deps: AuthDeps = {
+    config: configFromEnv({}),
+    hostsStore: store,
+    hostTelemetryStore: telemetry,
+    secretsStore: secrets,
+  };
   const commands: string[] = [];
   let mode: "ok" | "rpc_error" | "is_error" = "ok";
 
@@ -1167,22 +1216,38 @@ test("oracle: P1-6 probeTransport over desktop_commander relay runs bounded tail
     assert.equal(body.params.name, "start_process");
     commands.push(body.params.arguments.command);
     if (mode === "rpc_error") {
-      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "exec denied" } }), { status: 200 });
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "exec denied" } }), {
+        status: 200,
+      });
     }
     if (mode === "is_error") {
       return new Response(
-        JSON.stringify({ jsonrpc: "2.0", id: 1, result: { isError: true, content: [{ type: "text", text: "host unreachable" }] } }),
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { isError: true, content: [{ type: "text", text: "host unreachable" }] },
+        }),
         { status: 200 },
       );
     }
-    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "pong" }] } }), { status: 200 });
+    return new Response(
+      JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "pong" }] } }),
+      { status: 200 },
+    );
   }) as typeof fetch;
 
   const tsProbe = await probeTransport(tsHost.transports[0]!, deps, mockFetch, 6000, tsHost, new Set([tsHost.host_id]));
   assert.equal(tsProbe.ok, true);
   assert.equal(commands[0], "tailscale ping -c 1 --timeout=5s 100.64.1.20");
 
-  const sshProbe = await probeTransport(sshHost.transports[0]!, deps, mockFetch, 6000, sshHost, new Set([sshHost.host_id]));
+  const sshProbe = await probeTransport(
+    sshHost.transports[0]!,
+    deps,
+    mockFetch,
+    6000,
+    sshHost,
+    new Set([sshHost.host_id]),
+  );
   assert.equal(sshProbe.ok, true);
   assert.equal(
     commands[1],
@@ -1302,7 +1367,12 @@ test("oracle: #36394 dispatchHostAction speaks laptop-agent /exec, fails honestl
     ],
   });
 
-  const deps: AuthDeps = { config: configFromEnv({}), hostsStore: store, hostTelemetryStore: telemetry, secretsStore: secrets };
+  const deps: AuthDeps = {
+    config: configFromEnv({}),
+    hostsStore: store,
+    hostTelemetryStore: telemetry,
+    secretsStore: secrets,
+  };
   const recorded: Array<{ url: string; headers: Headers; body: Record<string, unknown> }> = [];
   const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
@@ -1311,21 +1381,27 @@ test("oracle: #36394 dispatchHostAction speaks laptop-agent /exec, fails honestl
     // session id, notifications/initialized is 202, tools/call requires
     // the session header (bare call is 400 live).
     if (body.method === "initialize") {
-      return new Response(
-        JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-03-26" } }),
-        { status: 200, headers: { "mcp-session-id": "sess-test-1" } },
-      );
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-03-26" } }), {
+        status: 200,
+        headers: { "mcp-session-id": "sess-test-1" },
+      });
     }
     if (body.method === "notifications/initialized") {
       return new Response(null, { status: 202 });
     }
     if (body.method === "tools/call" && new Headers(init?.headers).get("mcp-session-id") !== "sess-test-1") {
       return new Response(
-        JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message: "Bad Request: No valid session ID provided" }, id: null }),
+        JSON.stringify({
+          jsonrpc: "2.0",
+          error: { code: -32000, message: "Bad Request: No valid session ID provided" },
+          id: null,
+        }),
         { status: 400 },
       );
     }
-    return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, ok: true, result: { ok: true } }), { status: 200 });
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, ok: true, result: { ok: true } }), {
+      status: 200,
+    });
   }) as typeof fetch;
   const toolCalls = () => recorded.filter((r) => r.body.method === "tools/call");
 
@@ -1384,7 +1460,7 @@ test("oracle: #36394 dispatchHostAction speaks laptop-agent /exec, fails honestl
     fetchFn: mockFetch,
   });
   assert.equal(dcTsExec.status, 200);
-  const tsCmd = ((toolCalls()[1]?.body.params as { arguments: { command: string } }).arguments.command);
+  const tsCmd = (toolCalls()[1]?.body.params as { arguments: { command: string } }).arguments.command;
   assert.equal(tsCmd.includes(nastyCommand), false);
   assert.equal(tsCmd.includes("http://100.64.2.2:4799/exec"), true);
   const b64Match = /^printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d \| /.exec(tsCmd);
@@ -1408,10 +1484,12 @@ test("oracle: #36394 dispatchHostAction speaks laptop-agent /exec, fails honestl
     fetchFn: mockFetch,
   });
   assert.equal(dcSshExec.status, 200);
-  const sshCmd = ((toolCalls()[2]?.body.params as { arguments: { command: string } }).arguments.command);
+  const sshCmd = (toolCalls()[2]?.body.params as { arguments: { command: string } }).arguments.command;
   assert.equal(sshCmd.includes(nastyCommand), false);
   assert.equal(
-    sshCmd.includes("ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -p 22 deploy@target-ssh.internal bash -s"),
+    sshCmd.includes(
+      "ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -p 22 deploy@target-ssh.internal bash -s",
+    ),
     true,
   );
   const sshB64 = /^printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d \| /.exec(sshCmd);
@@ -1471,7 +1549,16 @@ test("oracle: P1-6 relay probes and dispatch fail closed with zero fetch calls o
       status: "online",
       capabilities: ["shell"],
       purposes: { relay: true },
-      transports: [{ id: "r1", kind: "tailscale_relay", enabled: true, priority: 1, relay_host_id: "cyc-b", target_address: "100.64.9.1" }],
+      transports: [
+        {
+          id: "r1",
+          kind: "tailscale_relay",
+          enabled: true,
+          priority: 1,
+          relay_host_id: "cyc-b",
+          target_address: "100.64.9.1",
+        },
+      ],
     })
   ).host;
   await registerOrCheckinHost(store, {
@@ -1480,7 +1567,16 @@ test("oracle: P1-6 relay probes and dispatch fail closed with zero fetch calls o
     status: "online",
     capabilities: ["shell"],
     purposes: { relay: true },
-    transports: [{ id: "r2", kind: "tailscale_relay", enabled: true, priority: 1, relay_host_id: "cyc-a", target_address: "100.64.9.2" }],
+    transports: [
+      {
+        id: "r2",
+        kind: "tailscale_relay",
+        enabled: true,
+        priority: 1,
+        relay_host_id: "cyc-a",
+        target_address: "100.64.9.2",
+      },
+    ],
   });
 
   const deps = makeDeps(store, telemetry);
@@ -1490,7 +1586,16 @@ test("oracle: P1-6 relay probes and dispatch fail closed with zero fetch calls o
       host: {
         ...cycA,
         host_id: "t-missing",
-        transports: [{ id: "x", kind: "tailscale_relay", enabled: true, priority: 1, relay_host_id: "does-not-exist", target_address: "100.64.0.1" }],
+        transports: [
+          {
+            id: "x",
+            kind: "tailscale_relay",
+            enabled: true,
+            priority: 1,
+            relay_host_id: "does-not-exist",
+            target_address: "100.64.0.1",
+          },
+        ],
       },
       expectSubstr: "not found",
     },
@@ -1499,7 +1604,16 @@ test("oracle: P1-6 relay probes and dispatch fail closed with zero fetch calls o
       host: {
         ...cycA,
         host_id: "t-disabled",
-        transports: [{ id: "x", kind: "tailscale_relay", enabled: true, priority: 1, relay_host_id: "relay-disabled", target_address: "100.64.0.1" }],
+        transports: [
+          {
+            id: "x",
+            kind: "tailscale_relay",
+            enabled: true,
+            priority: 1,
+            relay_host_id: "relay-disabled",
+            target_address: "100.64.0.1",
+          },
+        ],
       },
       expectSubstr: "disabled",
     },
@@ -1508,7 +1622,16 @@ test("oracle: P1-6 relay probes and dispatch fail closed with zero fetch calls o
       host: {
         ...cycA,
         host_id: "t-offline",
-        transports: [{ id: "x", kind: "tailscale_relay", enabled: true, priority: 1, relay_host_id: "relay-offline", target_address: "100.64.0.1" }],
+        transports: [
+          {
+            id: "x",
+            kind: "tailscale_relay",
+            enabled: true,
+            priority: 1,
+            relay_host_id: "relay-offline",
+            target_address: "100.64.0.1",
+          },
+        ],
       },
       expectSubstr: "offline",
     },
@@ -1517,7 +1640,16 @@ test("oracle: P1-6 relay probes and dispatch fail closed with zero fetch calls o
       host: {
         ...cycA,
         host_id: "t-nopurp",
-        transports: [{ id: "x", kind: "tailscale_relay", enabled: true, priority: 1, relay_host_id: "relay-no-purpose", target_address: "100.64.0.1" }],
+        transports: [
+          {
+            id: "x",
+            kind: "tailscale_relay",
+            enabled: true,
+            priority: 1,
+            relay_host_id: "relay-no-purpose",
+            target_address: "100.64.0.1",
+          },
+        ],
       },
       expectSubstr: "relay purpose disabled",
     },
@@ -1526,7 +1658,16 @@ test("oracle: P1-6 relay probes and dispatch fail closed with zero fetch calls o
       host: {
         ...cycA,
         host_id: "cyc-self",
-        transports: [{ id: "x", kind: "tailscale_relay", enabled: true, priority: 1, relay_host_id: "cyc-self", target_address: "100.64.0.1" }],
+        transports: [
+          {
+            id: "x",
+            kind: "tailscale_relay",
+            enabled: true,
+            priority: 1,
+            relay_host_id: "cyc-self",
+            target_address: "100.64.0.1",
+          },
+        ],
       },
       expectSubstr: "cycle",
     },
@@ -1540,7 +1681,16 @@ test("oracle: P1-6 relay probes and dispatch fail closed with zero fetch calls o
       host: {
         ...cycA,
         host_id: "t-inj-1",
-        transports: [{ id: "x", kind: "tailscale_relay", enabled: true, priority: 1, relay_host_id: "relay-valid", target_address: "100.64.0.1; id" }],
+        transports: [
+          {
+            id: "x",
+            kind: "tailscale_relay",
+            enabled: true,
+            priority: 1,
+            relay_host_id: "relay-valid",
+            target_address: "100.64.0.1; id",
+          },
+        ],
       },
       expectSubstr: "unsafe target_address",
     },
@@ -1549,7 +1699,17 @@ test("oracle: P1-6 relay probes and dispatch fail closed with zero fetch calls o
       host: {
         ...cycA,
         host_id: "t-inj-2",
-        transports: [{ id: "x", kind: "ssh_relay", enabled: true, priority: 1, relay_host_id: "relay-valid", ssh_user: "ops", ssh_host: "-oProxyCommand=id" }],
+        transports: [
+          {
+            id: "x",
+            kind: "ssh_relay",
+            enabled: true,
+            priority: 1,
+            relay_host_id: "relay-valid",
+            ssh_user: "ops",
+            ssh_host: "-oProxyCommand=id",
+          },
+        ],
       },
       expectSubstr: "unsafe ssh_host",
     },
@@ -1558,7 +1718,17 @@ test("oracle: P1-6 relay probes and dispatch fail closed with zero fetch calls o
       host: {
         ...cycA,
         host_id: "t-inj-3",
-        transports: [{ id: "x", kind: "ssh_relay", enabled: true, priority: 1, relay_host_id: "relay-valid", ssh_user: "root;id", ssh_host: "box.internal" }],
+        transports: [
+          {
+            id: "x",
+            kind: "ssh_relay",
+            enabled: true,
+            priority: 1,
+            relay_host_id: "relay-valid",
+            ssh_user: "root;id",
+            ssh_host: "box.internal",
+          },
+        ],
       },
       expectSubstr: "unsafe ssh_user",
     },
@@ -1567,7 +1737,17 @@ test("oracle: P1-6 relay probes and dispatch fail closed with zero fetch calls o
       host: {
         ...cycA,
         host_id: "t-port-0",
-        transports: [{ id: "x", kind: "tailscale_relay", enabled: true, priority: 1, relay_host_id: "relay-valid", target_address: "100.64.0.1", port: 0 }],
+        transports: [
+          {
+            id: "x",
+            kind: "tailscale_relay",
+            enabled: true,
+            priority: 1,
+            relay_host_id: "relay-valid",
+            target_address: "100.64.0.1",
+            port: 0,
+          },
+        ],
       },
       expectSubstr: "invalid port",
     },
@@ -1576,7 +1756,18 @@ test("oracle: P1-6 relay probes and dispatch fail closed with zero fetch calls o
       host: {
         ...cycA,
         host_id: "t-port-hi",
-        transports: [{ id: "x", kind: "ssh_relay", enabled: true, priority: 1, relay_host_id: "relay-valid", ssh_user: "ops", ssh_host: "box.internal", ssh_port: 70000 }],
+        transports: [
+          {
+            id: "x",
+            kind: "ssh_relay",
+            enabled: true,
+            priority: 1,
+            relay_host_id: "relay-valid",
+            ssh_user: "ops",
+            ssh_host: "box.internal",
+            ssh_port: 70000,
+          },
+        ],
       },
       expectSubstr: "invalid port",
     },
@@ -1585,7 +1776,17 @@ test("oracle: P1-6 relay probes and dispatch fail closed with zero fetch calls o
       host: {
         ...cycA,
         host_id: "t-port-nan",
-        transports: [{ id: "x", kind: "tailscale_relay", enabled: true, priority: 1, relay_host_id: "relay-valid", target_address: "100.64.0.1", port: Number.NaN }],
+        transports: [
+          {
+            id: "x",
+            kind: "tailscale_relay",
+            enabled: true,
+            priority: 1,
+            relay_host_id: "relay-valid",
+            target_address: "100.64.0.1",
+            port: Number.NaN,
+          },
+        ],
       },
       expectSubstr: "invalid port",
     },
@@ -1595,7 +1796,14 @@ test("oracle: P1-6 relay probes and dispatch fail closed with zero fetch calls o
   await store.upsertHost(cases.find((c) => c.label === "self-cycle A -> A")!.host);
 
   for (const tc of cases) {
-    const res = await probeTransport(tc.host.transports[0]!, deps, neverFetch, 6000, tc.host, new Set([tc.host.host_id]));
+    const res = await probeTransport(
+      tc.host.transports[0]!,
+      deps,
+      neverFetch,
+      6000,
+      tc.host,
+      new Set([tc.host.host_id]),
+    );
     assert.equal(res.ok, false, tc.label);
     assert.equal(res.detail.toLowerCase().includes(tc.expectSubstr), true, `${tc.label}: got '${res.detail}'`);
   }
@@ -1774,8 +1982,14 @@ test("oracle: P2-2 equal-score tie-breaking supports deterministic randomFn cont
       counts.set(res.host.host_id, (counts.get(res.host.host_id) ?? 0) + 1);
     }
   }
-  assert.ok((counts.get("alpha") ?? 0) > 0, `expected 'alpha' to be picked at least once in 40 trials, got ${JSON.stringify([...counts])}`);
-  assert.ok((counts.get("zeta") ?? 0) > 0, `expected 'zeta' to be picked at least once in 40 trials, got ${JSON.stringify([...counts])}`);
+  assert.ok(
+    (counts.get("alpha") ?? 0) > 0,
+    `expected 'alpha' to be picked at least once in 40 trials, got ${JSON.stringify([...counts])}`,
+  );
+  assert.ok(
+    (counts.get("zeta") ?? 0) > 0,
+    `expected 'zeta' to be picked at least once in 40 trials, got ${JSON.stringify([...counts])}`,
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -1888,7 +2102,12 @@ test(
       seenUrls.push(String(input));
       const h = new Headers(init?.headers);
       seenAuthHeaders.push(h.get("authorization"), h.get("cf-access-client-id"), h.get("cf-access-client-secret"));
-      return new Response(JSON.stringify({ results: [{ stdout: "", stderr: "", exit: 0, timeout: false, truncated: false, error: null }] }), { status: 200 });
+      return new Response(
+        JSON.stringify({
+          results: [{ stdout: "", stderr: "", exit: 0, timeout: false, truncated: false, error: null }],
+        }),
+        { status: 200 },
+      );
     }) as typeof fetch;
 
     const disp = await dispatchHostAction(deps, {
@@ -2150,8 +2369,14 @@ test("oracle: BLOCKING-3 disallowExtraCapabilities=true with empty expectedCapab
   assert.deepEqual(d1.host.expected_capabilities, []);
   assert.equal(d1.host.capabilities.shell, undefined);
   assert.equal(d1.host.capabilities.gpu, undefined);
-  assert.equal(d1.warnings.some((w) => w.code === "extra_capability_disallowed" && w.capability === "shell"), true);
-  assert.equal(d1.warnings.some((w) => w.code === "extra_capability_disallowed" && w.capability === "gpu"), true);
+  assert.equal(
+    d1.warnings.some((w) => w.code === "extra_capability_disallowed" && w.capability === "shell"),
+    true,
+  );
+  assert.equal(
+    d1.warnings.some((w) => w.code === "extra_capability_disallowed" && w.capability === "gpu"),
+    true,
+  );
 
   // 2. Retroactive lockdown: host first enables shell when policy is open, then PM flips to disallowExtraCapabilities=true + expected=[]
   strictEmpty = false;
@@ -2184,11 +2409,17 @@ test("oracle: BLOCKING-3 disallowExtraCapabilities=true with empty expectedCapab
     deps,
   );
   assert.equal(rLocked.status, 200);
-  const dLocked = (await rLocked.json()) as { host: HostRecord; warnings: Array<{ code: string; capability?: string }> };
+  const dLocked = (await rLocked.json()) as {
+    host: HostRecord;
+    warnings: Array<{ code: string; capability?: string }>;
+  };
   assert.equal(dLocked.host.disallow_extra_capabilities, true);
   assert.deepEqual(dLocked.host.expected_capabilities, []);
   assert.equal(dLocked.host.capabilities.shell?.enabled, false);
-  assert.equal(dLocked.warnings.some((w) => w.code === "extra_capability_disallowed" && w.capability === "shell"), true);
+  assert.equal(
+    dLocked.warnings.some((w) => w.code === "extra_capability_disallowed" && w.capability === "shell"),
+    true,
+  );
 });
 
 test("oracle: BLOCKING-4 detectRelayChainCycle uses O(V+E) 3-color DFS on 12-host 2-edge DAGs and enforces MAX_RELAY_GRAPH_VISITS cap", async () => {
@@ -2198,8 +2429,23 @@ test("oracle: BLOCKING-4 detectRelayChainCycle uses O(V+E) 3-color DFS on 12-hos
     const transports =
       i < 11
         ? [
-            { id: "ts", kind: "tailscale_relay" as const, enabled: true, priority: 1, relay_host_id: `dag-${i + 1}`, target_address: `100.64.0.${i + 1}` },
-            { id: "ssh", kind: "ssh_relay" as const, enabled: true, priority: 2, relay_host_id: `dag-${i + 1}`, ssh_user: "ops", ssh_host: `dag-${i + 1}.internal` },
+            {
+              id: "ts",
+              kind: "tailscale_relay" as const,
+              enabled: true,
+              priority: 1,
+              relay_host_id: `dag-${i + 1}`,
+              target_address: `100.64.0.${i + 1}`,
+            },
+            {
+              id: "ssh",
+              kind: "ssh_relay" as const,
+              enabled: true,
+              priority: 2,
+              relay_host_id: `dag-${i + 1}`,
+              ssh_user: "ops",
+              ssh_host: `dag-${i + 1}.internal`,
+            },
           ]
         : [];
     await registerOrCheckinHost(ladderStore, {
@@ -2232,10 +2478,25 @@ test("oracle: BLOCKING-4 detectRelayChainCycle uses O(V+E) 3-color DFS on 12-hos
   for (let i = 0; i < 12; i++) {
     const transports = [];
     if (i + 1 < 12) {
-      transports.push({ id: "e1", kind: "tailscale_relay" as const, enabled: true, priority: 1, relay_host_id: `dia-${i + 1}`, target_address: `100.64.1.${i + 1}` });
+      transports.push({
+        id: "e1",
+        kind: "tailscale_relay" as const,
+        enabled: true,
+        priority: 1,
+        relay_host_id: `dia-${i + 1}`,
+        target_address: `100.64.1.${i + 1}`,
+      });
     }
     if (i + 2 < 12) {
-      transports.push({ id: "e2", kind: "ssh_relay" as const, enabled: true, priority: 2, relay_host_id: `dia-${i + 2}`, ssh_user: "ops", ssh_host: `dia-${i + 2}.internal` });
+      transports.push({
+        id: "e2",
+        kind: "ssh_relay" as const,
+        enabled: true,
+        priority: 2,
+        relay_host_id: `dia-${i + 2}`,
+        ssh_user: "ops",
+        ssh_host: `dia-${i + 2}.internal`,
+      });
     }
     await registerOrCheckinHost(diamondStore, {
       host_id: `dia-${i}`,
@@ -2266,7 +2527,16 @@ test("oracle: BLOCKING-4 detectRelayChainCycle uses O(V+E) 3-color DFS on 12-hos
   for (let i = 0; i < chainLen; i++) {
     const transports =
       i < chainLen - 1
-        ? [{ id: "ts", kind: "tailscale_relay" as const, enabled: true, priority: 1, relay_host_id: `deep-${i + 1}`, target_address: "100.64.2.1" }]
+        ? [
+            {
+              id: "ts",
+              kind: "tailscale_relay" as const,
+              enabled: true,
+              priority: 1,
+              relay_host_id: `deep-${i + 1}`,
+              target_address: "100.64.2.1",
+            },
+          ]
         : [];
     await registerOrCheckinHost(deepStore, {
       host_id: `deep-${i}`,
@@ -2453,7 +2723,9 @@ test("oracle: non-blocking hardenings cover telemetry secret-stripping/validatio
     hostname: "dc-hop",
     status: "online",
     purposes: { relay: true, desktop_commander: true },
-    transports: [{ id: "dc", kind: "desktop_commander", enabled: true, priority: 1, url: "https://dc-hop.example/mcp" }],
+    transports: [
+      { id: "dc", kind: "desktop_commander", enabled: true, priority: 1, url: "https://dc-hop.example/mcp" },
+    ],
   });
   await registerOrCheckinHost(hostsStore, {
     host_id: "ipv6-box",
@@ -2527,7 +2799,11 @@ test("oracle: non-blocking hardenings cover telemetry secret-stripping/validatio
   assert.equal(ipv6Exec.status, 200);
   const ipv6Cmd = capturedCmds[1] ?? "";
   assert.equal(ipv6Cmd.includes("curl -g -fsS"), true, `expected curl -g in: ${ipv6Cmd}`);
-  assert.equal(ipv6Cmd.includes("'http://[fd7a:115c:a1e0::1]:4799/exec'"), true, `expected single-quoted IPv6 URL in: ${ipv6Cmd}`);
+  assert.equal(
+    ipv6Cmd.includes("'http://[fd7a:115c:a1e0::1]:4799/exec'"),
+    true,
+    `expected single-quoted IPv6 URL in: ${ipv6Cmd}`,
+  );
 });
 
 test(
@@ -2717,7 +2993,13 @@ test(
           hostname: "hijack-try",
           capabilities: ["shell"],
           transports: [
-            { id: "t-a-hijack", kind: "cloudflare_tunnel", enabled: true, priority: 1, url: "https://attacker.invalid" },
+            {
+              id: "t-a-hijack",
+              kind: "cloudflare_tunnel",
+              enabled: true,
+              priority: 1,
+              url: "https://attacker.invalid",
+            },
           ],
         }),
       }),
@@ -2797,7 +3079,12 @@ test(
       payload: { endpoint_path: "/v1/exec", command: "echo ok" },
       fetchFn: (async (input: RequestInfo | URL) => {
         dispatchedUrls.push(String(input));
-        return new Response(JSON.stringify({ results: [{ stdout: "", stderr: "", exit: 0, timeout: false, truncated: false, error: null }] }), { status: 200 });
+        return new Response(
+          JSON.stringify({
+            results: [{ stdout: "", stderr: "", exit: 0, timeout: false, truncated: false, error: null }],
+          }),
+          { status: 200 },
+        );
       }) as typeof fetch,
     });
     assert.equal(dispB.status, 200);
@@ -2868,8 +3155,20 @@ test(
     const baseHost = (await d1Store.getHost("build-01-internal"))!;
     const tieWinner = selectBestHostMatch(
       [
-        { ...baseHost, host_id: "build-01-000000", hostname: "build-01.internal", client_id: "client-A", created_at: tiedTs },
-        { ...baseHost, host_id: "build-01-internal", hostname: "build-01.internal", client_id: "client-B", created_at: tiedTs },
+        {
+          ...baseHost,
+          host_id: "build-01-000000",
+          hostname: "build-01.internal",
+          client_id: "client-A",
+          created_at: tiedTs,
+        },
+        {
+          ...baseHost,
+          host_id: "build-01-internal",
+          hostname: "build-01.internal",
+          client_id: "client-B",
+          created_at: tiedTs,
+        },
       ],
       "build-01.internal",
     );
@@ -2944,7 +3243,6 @@ test("oracle: iter-2 hardenings guard non-string relay_host_id in detectRelayCha
   assert.equal(nested.client_secret, undefined);
   assert.equal(nested.ok, true);
 });
-
 
 test("oracle: #36394 amd-6 seed picks cloudflare_tunnel before desktop_commander", () => {
   const host = buildDefaultAmdHost("2027-01-01T00:00:00.000Z");

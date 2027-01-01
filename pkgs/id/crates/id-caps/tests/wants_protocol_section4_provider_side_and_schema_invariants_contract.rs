@@ -1,5 +1,5 @@
 //! Contract tests for `WANTS_PROTOCOL.md` §4 (`Production Catalog` — `ProviderSide` namespace /
-//! default-ceiling contract and `ProviderKind` vs `ArgumentSchema` alignment across all 90
+//! default-ceiling contract and `ProviderKind` vs `ArgumentSchema` alignment across all 97
 //! `PRODUCTION_CATALOG_ENTRIES`):
 //! - Every `ProviderSide::Client` entry starts with `CLIENT_PROVIDER_NAMESPACE` (`"client."`) and
 //!   sets `DefaultCeiling::Excluded`

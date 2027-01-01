@@ -759,9 +759,7 @@ function buildDeployProvenancePackFromJson(body: any): { packBytes: Uint8Array; 
           ? body.dtRepo.url.trim()
           : undefined;
   const deployedAt =
-    typeof body.deployedAt === "string" && body.deployedAt.trim()
-      ? body.deployedAt.trim()
-      : new Date().toISOString();
+    typeof body.deployedAt === "string" && body.deployedAt.trim() ? body.deployedAt.trim() : new Date().toISOString();
   const spdxExpression =
     typeof body.spdxExpression === "string" && body.spdxExpression.trim()
       ? body.spdxExpression.trim()
@@ -794,7 +792,8 @@ function buildDeployProvenancePackFromJson(body: any): { packBytes: Uint8Array; 
     if (Array.isArray(body.licenseFiles)) {
       for (const lf of body.licenseFiles) {
         if (!lf || typeof lf !== "object") throw new TypeError("Invalid licenseFiles entry");
-        const filename = typeof lf.filename === "string" ? lf.filename.trim() : typeof lf.path === "string" ? lf.path.trim() : "";
+        const filename =
+          typeof lf.filename === "string" ? lf.filename.trim() : typeof lf.path === "string" ? lf.path.trim() : "";
         let bytes: Uint8Array;
         if (typeof lf.base64 === "string") {
           bytes = decodeBase64(lf.base64, "licenseFiles[].base64");
@@ -909,7 +908,13 @@ async function queryDeployProvenanceFromD1(db: D1Database, commitSha: string): P
          LIMIT 1`,
       )
       .bind(oid)
-      .first()) as { id: string; body: string; hash: string | null; blob_size: number | null; blob_data: unknown } | null;
+      .first()) as {
+      id: string;
+      body: string;
+      hash: string | null;
+      blob_size: number | null;
+      blob_data: unknown;
+    } | null;
   };
 
   const deployRow = await loadObjectRow(deployId);
@@ -1292,7 +1297,11 @@ async function handleDeployProvenance(request: Request, env: Env, url: URL): Pro
     } catch (err: any) {
       const status = typeof err?.status === "number" ? err.status : 400;
       return Response.json(
-        { ok: false, error: err?.code || "invalid_request", message: err?.message || "Invalid deploy provenance request." },
+        {
+          ok: false,
+          error: err?.code || "invalid_request",
+          message: err?.message || "Invalid deploy provenance request.",
+        },
         { status, headers: privateHeaders },
       );
     }
@@ -1887,7 +1896,12 @@ export default {
       return new Response(null, { status: 404 });
     let catalogMs: number | undefined;
     const finish = (response: Response, edgeCacheStatus?: "HIT" | "MISS" | "BYPASS") =>
-      applyResponseHeaders(response, { computeMs: performance.now() - reqStart, catalogMs, edgeCacheStatus, release: env.VERSION });
+      applyResponseHeaders(response, {
+        computeMs: performance.now() - reqStart,
+        catalogMs,
+        edgeCacheStatus,
+        release: env.VERSION,
+      });
 
     if (url.pathname.startsWith(weightsPath)) {
       const error = checkWeightRequest(request);
@@ -2433,6 +2447,8 @@ export default {
               // Revalidate before use instead of serving stale UI across a release.
               headers.set("Cache-Control", "no-cache");
             } else if (
+              url.pathname === "/try/src/board-specs.mjs" ||
+              url.pathname === "/try/src/vendored-cartridges.json" ||
               url.pathname === "/try/player/catalog.json" ||
               /^\/try\/player\/apps\/[a-z0-9_-]+-web\.wasm$/.test(url.pathname)
             ) {

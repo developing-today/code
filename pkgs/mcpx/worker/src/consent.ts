@@ -296,9 +296,7 @@ export function renderConsentHtml(offer: ConsentOffer, defaultLevel: ConsentLeve
       const rows = tools
         .map((tool) => {
           const label = tool.plainLabel ? `<strong>${escapeHtml(tool.plainLabel)}</strong> ` : "";
-          const desc = tool.description
-            ? ` <span style="color: #475569;">${escapeHtml(tool.description)}</span>`
-            : "";
+          const desc = tool.description ? ` <span style="color: #475569;">${escapeHtml(tool.description)}</span>` : "";
           return (
             `<p style="margin: 0.25rem 0 0.25rem 1.5rem;"><label>` +
             `<input type="checkbox" name="consent_tool" value="${escapeHtml(tool.name)}" data-level="${tool.level}"${preselected.has(tool.name) ? " checked" : ""}> ` +
@@ -369,8 +367,7 @@ export function renderConsentHtml(offer: ConsentOffer, defaultLevel: ConsentLeve
           .join("")
       : "";
 
-  const applyButton =
-    `<p><button type="submit" name="decision" value="apply_level" style="padding: 0.5rem 1.25rem;">Apply level (re-ticks the tools below)</button></p>`;
+  const applyButton = `<p><button type="submit" name="decision" value="apply_level" style="padding: 0.5rem 1.25rem;">Apply level (re-ticks the tools below)</button></p>`;
 
   return (
     `<input type="hidden" name="consent_v" value="2">` +

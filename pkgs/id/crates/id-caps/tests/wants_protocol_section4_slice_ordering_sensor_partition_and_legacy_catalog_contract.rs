@@ -10,7 +10,7 @@ use id_caps::world_caps::{
 
 #[test]
 fn section4_production_catalog_exact_counts_and_platform_module_slice_indices() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 90);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
 
     let mut requests = 0usize;
     let mut subscriptions = 0usize;
@@ -36,11 +36,11 @@ fn section4_production_catalog_exact_counts_and_platform_module_slice_indices() 
         }
     }
 
-    assert_eq!(requests, 71);
+    assert_eq!(requests, 78);
     assert_eq!(subscriptions, 5);
     assert_eq!(events, 1);
     assert_eq!(platform_modules, 13);
-    assert_eq!(requests + subscriptions + events, 77);
+    assert_eq!(requests + subscriptions + events, 84);
     assert_eq!(
         sub_names,
         vec![
@@ -125,7 +125,7 @@ fn section4_sensor_capability_partition_is_exact_and_excluded_by_default() {
 
 #[test]
 fn section4_3_legacy_host_catalog_and_client_segment_assembly_contract() {
-    // Legacy host CATALOG preserves the 90 production host entries in exact order
+    // Legacy host CATALOG preserves the 97 production host entries in exact order
     // without including CLIENT_CATALOG_ENTRIES.
     assert_eq!(CATALOG.len(), PRODUCTION_CATALOG_ENTRIES.len());
     for (name, entry) in CATALOG.iter().zip(PRODUCTION_CATALOG_ENTRIES.iter()) {
@@ -146,7 +146,7 @@ fn section4_3_legacy_host_catalog_and_client_segment_assembly_contract() {
         assert_eq!(entry.side_contract_violation(), None);
     }
 
-    // CATALOG_ENTRIES starts with all 90 production entries followed immediately by
+    // CATALOG_ENTRIES starts with all 97 production entries followed immediately by
     // the 2 client entries (with any test-provider entry appended strictly after).
     assert!(
         CATALOG_ENTRIES.len() >= PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len()

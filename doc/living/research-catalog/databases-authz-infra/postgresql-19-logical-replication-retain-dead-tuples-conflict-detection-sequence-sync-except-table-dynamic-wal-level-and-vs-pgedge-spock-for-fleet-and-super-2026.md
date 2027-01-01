@@ -27,7 +27,7 @@ Released on **November 19, 2026**, **PostgreSQL 19.0** delivers the largest nati
 4. **Publication Exclusions (`FOR ALL TABLES EXCEPT TABLE`)**: Eliminates brittle explicit table allowlists when skipping staging, scratch, or audit tables ([`release/19.0/`](https://www.postgresql.org/docs/release/19.0/)).
 5. **Credential Hygiene & Parallel SQL-Level Replication**: `CREATE SUBSCRIPTION ... SERVER` consumes `postgres_fdw` foreign servers instead of plaintext `subconninfo`, `wal_receiver_timeout` becomes per-subscription/user, and `pg_replication_origin_session_setup()` adds an optional `pid` parameter (`commit 5b148706`) for parallel replication workers ([`release-19.html`](https://www.postgresql.org/docs/current/release-19.html), [pgPedia PG19](https://pgpedia.info/postgresql-versions/postgresql-19.html)).
 
-Critically, however, **native PostgreSQL 19 stops at conflict *detection* and logging**—it still lacks configurable conflict *resolution* policies (such as LWW or delta-apply), leaving full active-active multi-master workloads to PostgreSQL-licensed extensions like **`pgEdge / Spock 5–6`** or consensus-backed distributed SQL (**CockroachDB**, **Google Cloud Spanner**).
+Critically, however, **native PostgreSQL 19 stops at conflict _detection_ and logging**—it still lacks configurable conflict _resolution_ policies (such as LWW or delta-apply), leaving full active-active multi-master workloads to PostgreSQL-licensed extensions like **`pgEdge / Spock 5–6`** or consensus-backed distributed SQL (**CockroachDB**, **Google Cloud Spanner**).
 
 ---
 
@@ -38,23 +38,24 @@ Critically, however, **native PostgreSQL 19 stops at conflict *detection* and lo
 In PostgreSQL 18 and earlier, if a row was concurrently deleted on a subscriber and then vacuumed away before an upstream `UPDATE` arrived, the apply worker could only report `update_missing`—making it impossible to tell whether the row never existed, was truncated, or lost a concurrent delete race.
 
 PostgreSQL 19 solves this via subscription-level tuple retention (authored by Zhijie Hou):
+
 - Enabling `retain_dead_tuples = true` (paired with `track_commit_timestamp = on`) maintains an internal **`pg_conflict_detection`** slot that holds back the subscriber's dead-tuple horizon so recently deleted tuples, their commit timestamps, and their replication origins remain inspectable ([`ALTER SUBSCRIPTION`](https://www.postgresql.org/docs/current/sql-altersubscription.html), [`29.8. Conflicts`](https://www.postgresql.org/docs/current/logical-replication-conflicts.html)).
-- When an upstream `UPDATE` targets a tuple concurrently deleted by a **different** origin, PostgreSQL logs `conflict=update_deleted`, increments `pg_stat_subscription_stats.update_deleted`, and skips the update. (If deleted by the *same* origin or cleared via `TRUNCATE`, it remains `update_missing`.)
+- When an upstream `UPDATE` targets a tuple concurrently deleted by a **different** origin, PostgreSQL logs `conflict=update_deleted`, increments `pg_stat_subscription_stats.update_deleted`, and skips the update. (If deleted by the _same_ origin or cleared via `TRUNCATE`, it remains `update_missing`.)
 - **Bloat Circuit Breaker (`max_retention_duration`)**: Because holding back dead tuples on an idle or lagging subscription can cause severe table bloat, PostgreSQL 19 adds `max_retention_duration`. The shared catalog `pg_subscription` exposes both `subretaindeadtuples` (configured intent) and `subretentionactive` (live status — automatically flips `false` once retention exceeds `max_retention_duration`, releasing dead tuples for `VACUUM` while trading away `update_deleted` detection during the outage) ([`52.54. pg_subscription`](https://www.postgresql.org/docs/current/catalog-pg-subscription.html), [`CREATE SUBSCRIPTION`](https://www.postgresql.org/docs/current/sql-createsubscription.html)).
 
 ### 2.2 Complete PG19 Native Conflict Matrix
 
-| Conflict Type | Trigger Condition | Requires `track_commit_timestamp`? | Requires `retain_dead_tuples`? | PG19 Default Behavior |
-| :--- | :--- | :--- | :--- | :--- |
-| `insert_exists` | Incoming `INSERT` violates `NOT DEFERRABLE` unique constraint | Optional (for origin/TS logging) | No | **Raises error; halts apply worker** |
-| `update_exists` | Incoming `UPDATE` violates `NOT DEFERRABLE` unique constraint | Optional (for origin/TS logging) | No | **Raises error; halts apply worker** |
-| `update_origin_differs` | Local row modified by another origin | Yes | No | **Applies incoming update unconditionally** |
-| `update_deleted` | Target row concurrently deleted by another origin | Yes | **Yes** | **Skips incoming update** (logged & counted) |
-| `update_missing` | Target row absent (same-origin delete, truncate, or never existed) | No | No | Skips incoming update |
-| `delete_origin_differs` | Local row modified by another origin | Yes | No | **Applies incoming delete unconditionally** |
-| `delete_missing` | Target row absent | No | No | Skips incoming delete |
+| Conflict Type           | Trigger Condition                                                  | Requires `track_commit_timestamp`? | Requires `retain_dead_tuples`? | PG19 Default Behavior                        |
+| :---------------------- | :----------------------------------------------------------------- | :--------------------------------- | :----------------------------- | :------------------------------------------- |
+| `insert_exists`         | Incoming `INSERT` violates `NOT DEFERRABLE` unique constraint      | Optional (for origin/TS logging)   | No                             | **Raises error; halts apply worker**         |
+| `update_exists`         | Incoming `UPDATE` violates `NOT DEFERRABLE` unique constraint      | Optional (for origin/TS logging)   | No                             | **Raises error; halts apply worker**         |
+| `update_origin_differs` | Local row modified by another origin                               | Yes                                | No                             | **Applies incoming update unconditionally**  |
+| `update_deleted`        | Target row concurrently deleted by another origin                  | Yes                                | **Yes**                        | **Skips incoming update** (logged & counted) |
+| `update_missing`        | Target row absent (same-origin delete, truncate, or never existed) | No                                 | No                             | Skips incoming update                        |
+| `delete_origin_differs` | Local row modified by another origin                               | Yes                                | No                             | **Applies incoming delete unconditionally**  |
+| `delete_missing`        | Target row absent                                                  | No                                 | No                             | Skips incoming delete                        |
 
-*Source*: [PostgreSQL 19 Documentation §29.8 Conflicts](https://www.postgresql.org/docs/current/logical-replication-conflicts.html).
+_Source_: [PostgreSQL 19 Documentation §29.8 Conflicts](https://www.postgresql.org/docs/current/logical-replication-conflicts.html).
 
 ### 2.3 Sequence Sync, `EXCEPT TABLE`, Dynamic WAL Level & FDW Auth
 
@@ -69,16 +70,16 @@ PostgreSQL 19 solves this via subscription-level tuple retention (authored by Zh
 
 In September 2025, pgEdge re-licensed its core extensions—**Spock**, **Snowflake**, and **lolor**—from proprietary terms to the **PostgreSQL License** ([github.com/pgedge](https://github.com/pgedge)). Comparing native PG19 against Spock and consensus-backed distributed SQL clarifies where each architecture belongs:
 
-| Capability | Native PostgreSQL 19.0 | `pgEdge / Spock 5–6` (PostgreSQL License) | CockroachDB / Google Spanner |
-| :--- | :--- | :--- | :--- |
-| **Conflict Detection** | Native (`retain_dead_tuples` + `update_deleted` + origin/TS logging) | Native + Spock conflict log & ACE Merkle-tree diff/repair | N/A (linearizable Raft/Paxos prevents divergence) |
-| **Conflict Resolution** | **None configurable** (`insert_exists`/`update_exists` halt; origin-differs blindly overwrites) | Configurable LWW, delta-apply counters, custom hooks | Serializable transactions (no post-hoc merge) |
-| **DDL Replication** | Manual / freeze DDL during cutover | AutoDDL + concurrent index helpers (`app-concurrent-index`) | Native transactional online DDL |
-| **Sequence / ID Safety** | `ALL SEQUENCES` / `REFRESH SEQUENCES` (primary → standby cutover) | `Snowflake` distributed IDs + Spock sequences | `UUIDv7` / Spanner bit-reversed sequences |
-| **Zero-Restart Enable** | Yes (`wal_level = replica` → dynamic `effective_wal_level`) | Requires Spock extension preload (`shared_preload_libraries`) | Built-in cluster replication |
-| **Major Upgrade Trap** | Logical upgrade carries sequences; watch `sync_table_error_count` rename | `pg_upgrade --link` **drops Spock replication origins** (must recreate) | Rolling node upgrades |
+| Capability               | Native PostgreSQL 19.0                                                                          | `pgEdge / Spock 5–6` (PostgreSQL License)                               | CockroachDB / Google Spanner                      |
+| :----------------------- | :---------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------- | :------------------------------------------------ |
+| **Conflict Detection**   | Native (`retain_dead_tuples` + `update_deleted` + origin/TS logging)                            | Native + Spock conflict log & ACE Merkle-tree diff/repair               | N/A (linearizable Raft/Paxos prevents divergence) |
+| **Conflict Resolution**  | **None configurable** (`insert_exists`/`update_exists` halt; origin-differs blindly overwrites) | Configurable LWW, delta-apply counters, custom hooks                    | Serializable transactions (no post-hoc merge)     |
+| **DDL Replication**      | Manual / freeze DDL during cutover                                                              | AutoDDL + concurrent index helpers (`app-concurrent-index`)             | Native transactional online DDL                   |
+| **Sequence / ID Safety** | `ALL SEQUENCES` / `REFRESH SEQUENCES` (primary → standby cutover)                               | `Snowflake` distributed IDs + Spock sequences                           | `UUIDv7` / Spanner bit-reversed sequences         |
+| **Zero-Restart Enable**  | Yes (`wal_level = replica` → dynamic `effective_wal_level`)                                     | Requires Spock extension preload (`shared_preload_libraries`)           | Built-in cluster replication                      |
+| **Major Upgrade Trap**   | Logical upgrade carries sequences; watch `sync_table_error_count` rename                        | `pg_upgrade --link` **drops Spock replication origins** (must recreate) | Rolling node upgrades                             |
 
-*Sources*: [`release-19.html`](https://www.postgresql.org/docs/current/release-19.html), [pgEdge PG19 Blog](https://www.pgedge.com/blog/postgresql-19-is-here-worth-the-wait), [pgEdge Release Notes](https://docs.pgedge.com/platform/pgedge_rel_notes/), [Aiven PG19 Migration Guide](https://aiven.io/blog/move-the-elephant-keep-the-lights-on).
+_Sources_: [`release-19.html`](https://www.postgresql.org/docs/current/release-19.html), [pgEdge PG19 Blog](https://www.pgedge.com/blog/postgresql-19-is-here-worth-the-wait), [pgEdge Release Notes](https://docs.pgedge.com/platform/pgedge_rel_notes/), [Aiven PG19 Migration Guide](https://aiven.io/blog/move-the-elephant-keep-the-lights-on).
 
 ---
 
