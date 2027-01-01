@@ -160,7 +160,7 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |14.1|Shared Crane artifacts|in progress|—|#35296|
 |15.1|Remaining main lints|in progress|#36118–#36121|#35296|
 |16.1|Artifact-backed file cache|in progress|—|#35781|
-|17.1|M1 code and Roc fixes|in progress|#36014|Recheck after nightly upgrade|
+|17.1|M1 code and Roc fixes|in progress|#36014, #36103|Roc compiler and sandbox metadata change are on main. Byte parity for all Nix hosts remains X.111.|
 |17.2|Crane vendor directory|in progress|—|M2|
 |17.3|Trim artifacts, MNC, matrix fanout|in progress|#36114, #36156, #36189, #36192|Check all residual consumers|
 |17.4|Fast linker in raw Cargo jobs|in progress|#36114|All five plus Nix|
@@ -187,7 +187,7 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |X.12|research-workflow.yml|in progress|#36110|2026-12-31 · [run 52989377360](https://github.com/developing-today/code/actions/runs/52989377360) over budget. #36110 restored 7,999 bytes. [run 53075781449](https://github.com/developing-today/code/actions/runs/53075781449) both Python versions green with a Prettier skip.|
 |X.13|atlas-search-pr.yml|audited|#36165|[run 53082434203](https://github.com/developing-today/code/actions/runs/53082434203) job 164375123205 green. One ignored model test disclosed separately.|
 |X.14|daily-codebase-ideation.yml|in progress|—|2026-12-31 · [run 52977668642](https://github.com/developing-today/code/actions/runs/52977668642) failed at Run Codebase Innovation & Review Agent via pm-dispatch|
-|X.15|fleet-static-release.yml|proof ready|#36175|[run 53084607528](https://github.com/developing-today/code/actions/runs/53084607528) job 164381973697 published [fleet-static-386e80e](https://github.com/developing-today/code/releases/tag/fleet-static-386e80e), SBOM and two attestations.|
+|X.15|fleet-static-release.yml|audited|#36175|[run 53084607528](https://github.com/developing-today/code/actions/runs/53084607528) job 164381973697 published [fleet-static-386e80e](https://github.com/developing-today/code/releases/tag/fleet-static-386e80e). Independent verification of SBOM, download and attestations 89664402 and 89664418.|
 |X.16|github-backup-hosted-freshness.yml|in progress|—|2026-12-31 · [run 52970510459](https://github.com/developing-today/code/actions/runs/52970510459) failed at Verdict gate|
 |X.17|daily-flake-sync.yml|in progress|—|2026-12-31 · [run 52968387665](https://github.com/developing-today/code/actions/runs/52968387665) failed at Run Flake Sync & Config Agent via pm-dispatch|
 |X.18|Epic native sub-issues|in progress|#36241|Checked all 21 existing parents and hold labels. 12 of 21 now attached and verified on #31813. Roadmap staged.|
@@ -284,12 +284,13 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |X.109|MCPX sampling coverage|in progress|#36271|2026-12-31 · [run 53079099068](https://github.com/developing-today/code/actions/runs/53079099068) skipped sampling shape #1836. Focused wire check [run 53088548896](https://github.com/developing-today/code/actions/runs/53088548896).|
 |X.110|Budget documentation and plugin arguments|in progress|#36273|2026-12-31 · The comment about measured legs conflicts with the code. Plugin suite parser permits abbreviations.|
 |X.111|Roc example builds replace staged WASM|in progress|#36269|2026-12-31 · Job 164388248302 on [run 53081439483](https://github.com/developing-today/code/actions/runs/53081439483) found a staged host mismatch at byte 571908 after 13 builds. Require all six byte comparisons and the negative test.|
-|X.112|Super launch fidelity in public E2E|in progress|#36221, #36270|[run 53087961255](https://github.com/developing-today/code/actions/runs/53087961255) passed 31/32. Missing Super socket requires the real Worker and 30 modules. Verify duplicate import detection.|
+|X.112|Super launch fidelity in public E2E|in progress|#36221, #36270|[run 53087961255](https://github.com/developing-today/code/actions/runs/53087961255) passed 31/32. [run 53089154641](https://github.com/developing-today/code/actions/runs/53089154641) rehearses #36270 Super WebSocket and separate Realms integration using all 30 imports.|
 |X.113|PSX provenance test drift|in progress|#36259, #36274|2026-12-31 · [run 53087717727](https://github.com/developing-today/code/actions/runs/53087717727) expected unpinned PSX metadata. New [run 53088560192](https://github.com/developing-today/code/actions/runs/53088560192) exercises corrected pin with both architectures.|
 |X.114|Godot sketch compiler pin drift|in progress|—|2026-12-31 · Godot reads the new nightly tag but compares a previous archive digest.|
 |X.115|Devbox compiler integrity check|in progress|—|2026-12-31 · devbox-env-setup.sh stops reading the hash at an interpolation in roc.nix. Verify failed pin cannot pass.|
 |X.116|Godot artifact mode test drift|in progress|—|2026-12-31 · A shell formatting change broke an assertion before artifact coverage.|
 |X.117|Release module declaration uniqueness|in progress|#36270|2026-12-31 · Runtime collected unique imports before comparing for duplicates. Require a source-level check.|
+|X.118|Deprecated attestation step|in progress|—|2026-12-31 · [run 53084607528](https://github.com/developing-today/code/actions/runs/53084607528) emitted an attest-sbom deprecation notice. Check shared action before updating.|
 
 ### Merge and review log
 
@@ -305,3 +306,4 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 - 2026-12-31 · Merged [#36120](https://github.com/developing-today/code/pull/36120) at [83b48f14](https://github.com/developing-today/code/commit/83b48f1449c5df25767a446fe61c94aea701f83e) after [run 53075499487](https://github.com/developing-today/code/actions/runs/53075499487) job 164352970480 produced pinned formatting for 1 files. Checked patch and blob evidence. Full lint still pending.
 - 2026-12-31 · Merged [#36136](https://github.com/developing-today/code/pull/36136) at [1e904bce](https://github.com/developing-today/code/commit/1e904bce107f116fc564e0de18c55b1ca8762e72) after [run 53087963149](https://github.com/developing-today/code/actions/runs/53087963149) verified manual candidate guards and skipped the image publisher. [run 53087961255](https://github.com/developing-today/code/actions/runs/53087961255) ran the locked browser with all 40 staged checks passing. Full deployment still open.
 - 2026-12-31 · Merged [#36260](https://github.com/developing-today/code/pull/36260) at [7724aa59](https://github.com/developing-today/code/commit/7724aa595036ae5c0043c9e709758ef8e39d044b) after [run 53087961255](https://github.com/developing-today/code/actions/runs/53087961255) executed all 40 staged tests. Store and four withdrawal cases ran against the new exact registry fixture with the rest of src kept private.
+- 2026-12-31 · Merged [#36103](https://github.com/developing-today/code/pull/36103) at [4ab0ae31](https://github.com/developing-today/code/commit/4ab0ae31f74ab768e18d9cd57a6480ab083465a7) after test-unit on [run 53075900857](https://github.com/developing-today/code/actions/runs/53075900857) and rustfmt job 164367384272 [run 53079132727](https://github.com/developing-today/code/actions/runs/53079132727). Verified only one test assert was wrapped after that build.
