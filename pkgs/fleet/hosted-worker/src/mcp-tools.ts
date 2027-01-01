@@ -2365,6 +2365,32 @@ export function resolveEffectiveCaller(
     const policy = ctx.serviceLabel ? (config.mcpServicePolicies.get(ctx.serviceLabel) ?? null) : null;
     if (policy) {
       base = policy;
+      if (ctx.serviceLabel === "mcpx-broker") {
+        // #36394: the deployed policy ceiling predates the host/pool/agent
+        // tool surface, so consent-granted host.exec (hosts:exec scope +
+        // host.exec capability, checked by mcpx before this call) was
+        // intersected away here and tools/list came back empty. Union the
+        // host/pool/agent scopes and capability prefixes into the ceiling;
+        // mcpx's per-token scope+capability gate remains the grant check,
+        // and the fleet.* ceiling from the policy secret is unchanged.
+        base = {
+          scopes: [
+            ...new Set([
+              ...policy.scopes,
+              "hosts:read",
+              "hosts:write",
+              "hosts:exec",
+              "hosts:admin",
+              "pools:read",
+              "pools:write",
+              "agents:read",
+              "agents:run",
+            ]),
+          ],
+          repos: policy.repos,
+          capabilities: [...new Set([...policy.capabilities, "host.*", "pool.*", "agent.*"])],
+        };
+      }
     } else if (bodyCaller !== undefined) {
       // Production deployments should configure MCP_SERVICE_POLICIES_JSON with an
       // explicit ceiling per serviceLabel. When omitted, callers must supply
@@ -2427,7 +2453,22 @@ export function resolveEffectiveCaller(
     repos = repos.filter((r) => r !== "*");
   }
 
-  scopes = scopes.filter((s) => (FLEET_SCOPES as readonly string[]).includes(s));
+  // Extended host/pool/agent scopes are canonical mcpx scopes but not in
+  // FLEET_CANONICAL_SCOPES; filtering them out here made consent-granted
+  // host.exec unreachable (#36394).
+  const EXTENDED_SCOPES = [
+    "hosts:read",
+    "hosts:write",
+    "hosts:exec",
+    "hosts:admin",
+    "pools:read",
+    "pools:write",
+    "agents:read",
+    "agents:run",
+  ];
+  scopes = scopes.filter(
+    (s) => (FLEET_SCOPES as readonly string[]).includes(s) || EXTENDED_SCOPES.includes(s),
+  );
 
   return {
     agentId: requested.agentId || defaultAgentId,
