@@ -80,8 +80,7 @@ declares `primary_genre = "calculator"`,
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path;
-`core/App.roc` contains 91 `expect` checks):
+From the repository root (remote CI is the supported verification path; `core/App.roc` has 1,188 lines and 91 col-0 `expect` checks at `L853–1188`, re-audited line-by-line against `app.toml` on `2027-01-01T16:59:08Z` / `2027-01-01T10:59:08-06:00` at `0aadb155cef3` by `Gemini` — 0 manifest/source drift):
 
 ```sh
 nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/core/App.roc

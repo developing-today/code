@@ -45,3 +45,13 @@ This app targets the canonical Roc host ABI and capability contracts documented 
 - **Web WASM adapter (`web/main.roc`):** binds `Game.program` (`game/Game.roc:40-50`) against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`route = "/domino-topple"`, `mode = "adapter"`); `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to produce `web/domino-topple-web.wasm`.
 - **Stdio host (`stdio/main.roc`):** binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) wrapping `Game.program` with `Inspect.stdio(Game.program)` via [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig); `stdio/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to produce `stdio/domino-topple-stdio`.
 - **Wants & capability parity:** `app.toml:22-23` declares `purity = "impure"` and `permissions = ["time.tick"]`, matching `game/Game.roc:414-415` (`wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 200)`, wired into `Game.program` at `game/Game.roc:40-50`) per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol) (71 inline `expect` tests in `game/Game.roc`).
+
+## Manifest Drift Audit
+
+- **Audit timestamp:** `2027-01-01T16:54:45Z` (`2027-01-01T10:54:45-06:00`)
+- **Base commit:** `0926a7254c4cee3b539667636d8691be7a474d4f`
+- **Executor model:** `Gemini` (runtime exposes only the generic model name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-01T16:54:45Z|2027-01-01T10:54:45-06:00`
+- **Manifest status:** 0 code/manifest drift across `app.toml`, `game/Game.roc`, and this `README.md`.
+- **Verified manifest fields:** `id = "domino-topple"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/domino-topple"`), `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/domino-topple-web.wasm"`, `purity = "impure"`, `permissions = ["time.tick"]`.
+- **Static source verification:** 71 inline `expect` declarations in `game/Game.roc`; `wants` at lines `415` matches `wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 200)`. Not compiled by producer (`compiled_by_producer: false`).
