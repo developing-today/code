@@ -98,17 +98,18 @@ node pkgs/id/apps/semver-range/test-web.mjs
 - **Capability protocol (`core/App.roc:887-888`)**: returns `wants = |_model| "{}"`
   per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching
   [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`).
+
 ### Manifest (`app.toml`) Audit
 
 Line-by-line verification of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), platform entrypoints, and build scripts (audited `2026-12-31T23:02:25Z`; zero drift):
 
-| `app.toml` key | Declared value | Verified source / script evidence | Status |
-| --- | --- | --- | --- |
-| `[app].id` | `"semver-range"` | `app_id = "semver-range"` in [`core/App.roc`](core/App.roc) (`L59`) | Match |
-| `[app].name`, `version` | `"SemVer Range Calculator"`, `"0.1.0"` | Title and manifest metadata match [`app.toml`](app.toml) | Match |
-| `[app].primary_genre`, `genres` | `"calculator"`, `["calculator", "everyday-tool"]` | SemVer range calculator + challenge in [`core/App.roc`](core/App.roc) (`30` inline `expect` checks) | Match |
-| `[program]` | `kind = "roc-world"`, `source = "program/"` | [`program/main.roc`](program/main.roc) (`L10`) binds `App.program` (`core/App.roc:23`) | Match |
-| `[interfaces.web]` | `mode = "adapter"`, `route = "/semver-range"` | [`web/main.roc`](web/main.roc) (`L10`) binds `App.program` | Match |
-| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), and [`stdio/main.roc`](stdio/main.roc) (`L10`, `App.stdio_program` at `core/App.roc:26`) | Match |
-| `[platforms]` surface & bundle | `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/semver-range-web.wasm"` | [`web/build.sh`](web/build.sh) (`L16`, `--output=semver-range-web.wasm`) | Match |
-| `[platforms]` purity & permissions | `purity = "pure"`, `permissions = []` | `wants` returns `"{}"` at [`core/App.roc`](core/App.roc) (`L887-888`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) | Match |
+| `app.toml` key                     | Declared value                                                                                            | Verified source / script evidence                                                                                                                                | Status |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| `[app].id`                         | `"semver-range"`                                                                                          | `app_id = "semver-range"` in [`core/App.roc`](core/App.roc) (`L59`)                                                                                              | Match  |
+| `[app].name`, `version`            | `"SemVer Range Calculator"`, `"0.1.0"`                                                                    | Title and manifest metadata match [`app.toml`](app.toml)                                                                                                         | Match  |
+| `[app].primary_genre`, `genres`    | `"calculator"`, `["calculator", "everyday-tool"]`                                                         | SemVer range calculator + challenge in [`core/App.roc`](core/App.roc) (`30` inline `expect` checks)                                                              | Match  |
+| `[program]`                        | `kind = "roc-world"`, `source = "program/"`                                                               | [`program/main.roc`](program/main.roc) (`L10`) binds `App.program` (`core/App.roc:23`)                                                                           | Match  |
+| `[interfaces.web]`                 | `mode = "adapter"`, `route = "/semver-range"`                                                             | [`web/main.roc`](web/main.roc) (`L10`) binds `App.program`                                                                                                       | Match  |
+| `[platforms].supported`            | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), and [`stdio/main.roc`](stdio/main.roc) (`L10`, `App.stdio_program` at `core/App.roc:26`) | Match  |
+| `[platforms]` surface & bundle     | `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/semver-range-web.wasm"`           | [`web/build.sh`](web/build.sh) (`L16`, `--output=semver-range-web.wasm`)                                                                                         | Match  |
+| `[platforms]` purity & permissions | `purity = "pure"`, `permissions = []`                                                                     | `wants` returns `"{}"` at [`core/App.roc`](core/App.roc) (`L887-888`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))                         | Match  |

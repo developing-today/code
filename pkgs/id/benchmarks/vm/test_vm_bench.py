@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -41,6 +43,36 @@ def make_single_result() -> dict:
 
 
 class CheckRegressionTests(unittest.TestCase):
+    def test_device_cli_rejects_before_git_or_probe(self) -> None:
+        """Oracle: help and usage errors require no git executable or hardware."""
+        node = shutil.which("node")
+        self.assertIsNotNone(node)
+        device = HERE / "device"
+        commands = [
+            ([sys.executable, "-I", str(device / "arm64.py")], [
+                ["out", "--phys"], ["out", "--physical", "--physical"], ["out", "--physical=true"],
+                ["--typo", "--physical"], ["", "--physical"], ["out"],
+            ]),
+            ([node, str(device / "measure.mjs")], [
+                ["prepare", "extra"], ["ci", "--typo"], ["desktop-arm64", "out", "--phys"],
+                ["android-webview-lowend", "out", "--physical", "--typo"],
+            ]),
+        ]
+        for command, cases in commands:
+            with tempfile.TemporaryDirectory() as temp:
+                def invoke(args):
+                    return subprocess.run(
+                        [*command, *args], cwd=temp, capture_output=True, text=True,
+                        env={**os.environ, "PATH": ""}, timeout=15, check=False,
+                    )
+
+                self.assertEqual(invoke(["--help"]).returncode, 0)
+                for args in cases:
+                    result = invoke(args)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(args[-1], result.stderr)
+                self.assertEqual(list(Path(temp).iterdir()), [])
+
     def test_paired_desktop_capture(self) -> None:
         """Oracle: #32784 rejects mixed hosts, stale snapshots and absent input hashes."""
         revision = "c" * 40

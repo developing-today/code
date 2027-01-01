@@ -159,9 +159,7 @@ fn transfer_outcome_labels_are_distinct_non_empty_snake_case() {
         let label = outcome.as_str();
         assert!(!label.is_empty());
         assert!(
-            label
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b == b'_'),
+            label.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
             "expected lowercase snake_case label, got {label:?}"
         );
         assert!(labels.insert(label), "duplicate label {label:?}");
