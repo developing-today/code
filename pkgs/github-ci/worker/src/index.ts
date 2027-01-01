@@ -594,6 +594,7 @@ export default {
                 repo: repoName,
                 headSha,
                 headBranch: headRef,
+                headRepo: (head.repo as { full_name?: string } | undefined)?.full_name,
                 prNumber: Number(obj.number ?? 0) || null,
                 profile: "auto",
                 triggerSource: `webhook:pull_request:${action}`,

@@ -1333,3 +1333,72 @@ Residual risk: neither suite has executed yet (compile blocked verify-1)
 and own-path clippy remains unobserved until a verify run gets past the
 id-grants baseline; compile/runtime/clippy proof is the parent's verify
 dispatch.
+
+## Round 39 fix-forward lane B — set fix12b39-id-sync-2 (PR #36437)
+
+Verify-1 run 53114712181: all four stems `TEST_RC=101`;
+`CLIPPY_RC_id-sync=101` on the id-grants baseline (#35382, 6 errors)
+before clippy reached any id-sync test target — own-path clippy was
+not observed in the log, so the three compile-failing suites plus
+snapshot were hardened test-side (sibling
+`#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]`
+on all four; namespace_front had no allow line at all; pedantic
+`as`-casts replaced with `try_from` in relay_gate/snapshot_serving).
+No production code touched, no assertions weakened. No local cargo
+per lane rules (rustfmt not on PATH either); proof is the parent's
+verify dispatch.
+
+- **thin_codec** (`audit_20270101_0224_thin_codec_proptest.rs`):
+  compile error E0382 at :172 — `prop_assert_eq!(decoded, msg)` moved
+  the non-`Copy` `ThinMessage` later borrowed for re-encoding.
+  Production: `decode_thin_frame` returns the owned message
+  (`pkgs/id/crates/id-sync/src/thin_codec.rs:90-92`) and
+  `encode_thin_frame` takes `&ThinMessage` (:62-70), so the canonical
+  re-encode oracle needs the value alive. Fix: compare
+  `decoded.clone()`; also dropped the unused `msg_seed` strategy.
+- **relay_gate** (`audit_20270101_0517_relay_gate_proptest.rs`):
+  5 compile errors. (1) Invalid format string at :151 —
+  `prop_assert!(matches!(unauth, GateDecision::Refuse(GateRefusal::NotAuthorized { .. })))`
+  stringifies the struct-pattern braces; bound the `matches!` to a
+  named bool first (variant shape `src/relay_gate.rs:153-158`).
+  (2) E0382 partial moves at :128/:134 — `out.envelope` /
+  `inbound.envelope` moved out of `RelayedMessage`
+  (`src/chained_message.rs:385-391`) before `message_id()`/replay;
+  compare by reference. (3) E0716 at :130 — `gate.relay_id()` returns
+  an owned `String` (`src/relay_gate.rs:302-304`); bound it to a
+  `let` before borrowing `as_str()`. (4) E0507 at :131 — cannot move
+  `Option<String>` `previous_hop` (`src/chained_message.rs:270-276`)
+  out of `Vec<HopRecord>` index; compare `&out.hops[0].previous_hop`
+  against `&None`. Oracles re-checked against production: `forwarded()`
+  is the retained dedupe length (`src/relay_gate.rs:306-310`), dedupe
+  runs last so refusals never consume it (:388-401), and at-cap chains
+  pass `check_hop_chain` (`src/chained_message.rs:517-519`, `>` only)
+  then refuse `CapReached` via `relay_refusal` (:489-497,
+  AlreadyInChain first).
+- **snapshot_serving** (`audit_20270101_0517_snapshot_serving_proptest.rs`):
+  ran, 4 passed / 1 failed — `effective_limits_clamps_owner_tuning_to_platform_ceilings`
+  at :48, minimal `p_rpm=61, o_rpm=1`, left rpm 60 vs right 61.
+  Oracle error, not production: untuned (`None`) limits do not equal
+  the ceilings; `ShareServingLimits::effective`
+  (`pkgs/id/crates/id-sync/src/serving_limits.rs:118-131`) falls back
+  to `v1_defaults()` (:103-110; rpm default 60 at :78) and clamps
+  field-by-field to the ceilings, reached via
+  `SnapshotServing::effective_limits` (`src/snapshot_serving.rs:234-235`).
+  Fix: assert the exact `min(defaults, ceilings)` struct for the
+  untuned context; tuned-context `min(tuned, ceilings)` assertions
+  unchanged.
+- **namespace_front** (`audit_20270101_0623_namespace_front_proptest.rs`):
+  5× E0382 — `prop_assert_eq!(done.answer, ...)` moved the non-`Copy`
+  `Answer` before `is_current(&done.answer)`. Production:
+  `complete` returns `Completion { answer, waiters }`
+  (`pkgs/id/crates/id-sync/src/namespace_front.rs:183-202`) and
+  `is_current` borrows `&Answer` (:232-238: Found/NotFound current,
+  Offline current iff WithinLease, Unknown not). Fix: compare
+  `&done.answer`/`&unknown.answer`/`&missed.answer` (and `found.answer`
+  for consistency) against referenced expected answers; added the
+  missing crate-level allow line.
+
+Residual risk: thin_codec/relay_gate/namespace_front have not executed
+yet (compile blocked verify-1) and own-path clippy remains unobserved
+until a verify run gets past the id-grants baseline; compile/runtime/
+clippy proof is the parent's verify dispatch.

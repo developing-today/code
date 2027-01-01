@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_core::oidc_login::IdTokenPolicy;
+use id_core::oidc_login::{IdTokenPolicy, MAX_LEEWAY_SECS};
 use id_store::oidc_relying_party::{MAX_TOKEN_RESPONSE_BYTES, OidcConfig};
 use proptest::prelude::*;
 
@@ -29,7 +29,7 @@ proptest! {
         client_id in client_id_strategy(),
         leeway_secs in 0u64..=3600u64,
     ) {
-        let cfg = OidcConfig {
+        let mut cfg = OidcConfig {
             authorization_endpoint: format!("https://{host}{auth_path}"),
             redirect_uri: format!("https://{host}{cb_path}"),
             policy: IdTokenPolicy {
@@ -38,7 +38,12 @@ proptest! {
                 leeway_secs,
             },
         };
+        prop_assert_eq!(cfg.validate().is_ok(), leeway_secs <= MAX_LEEWAY_SECS);
+        cfg.policy.leeway_secs = MAX_LEEWAY_SECS;
         prop_assert!(cfg.validate().is_ok());
+        cfg.policy.leeway_secs += 1;
+        let error = cfg.validate().expect_err("above maximum clock leeway");
+        prop_assert!(error.to_string().contains("OIDC clock leeway"));
     }
 
     #[test]

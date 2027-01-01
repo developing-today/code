@@ -270,6 +270,7 @@ class AutoFormatWorkflowTest(unittest.TestCase):
             last_success_sha="base",
             formatter_script=(
                 'if [ "$1" = shell ]; then\n'
+                '  [ "$7" = --config ] && [ "$(cat "$8")" = "{}" ] || exit 1\n'
                 '  for path in "$@"; do\n'
                 '    case "$path" in */README.md) sed -i "s/[[:blank:]]*$//" "$path";; esac\n'
                 "  done\n"
@@ -277,6 +278,10 @@ class AutoFormatWorkflowTest(unittest.TestCase):
             ),
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+        config = args[args.index("--config") + 1]
+        self.assertTrue(Path(config).is_absolute())
+        self.assertTrue(config.endswith(".json"))
+        self.assertFalse(Path(config).exists())
         self.assertEqual(
             args[args.index("shell") :],
             [
@@ -286,7 +291,8 @@ class AutoFormatWorkflowTest(unittest.TestCase):
                 "nixpkgs#prettier",
                 "--command",
                 "prettier",
-                "--no-config",
+                "--config",
+                config,
                 "--ignore-path",
                 "pkgs/id/.prettierignore",
                 "--write",

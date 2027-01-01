@@ -166,6 +166,49 @@ test("DiskOS V2/V3/V4 keep the original digest and render an embedded GPUIMG in 
   }
 });
 
+test("DiskOS screenSize and fontSize expose only VM dimensions and preserve Lua multiple results", () => {
+  const bytes = diskGame(gameHeaders[2], null, [
+    "function dimensions() return screenSize() end",
+    "w,h = dimensions()",
+    "function _draw()",
+    "  local fw,fh = fontSize()",
+    "  local first,second = (screenSize())",
+    "  clear(2)",
+    "  if second == nil and first == w then point(w-1,h-1,15) end",
+    "  point(fw,fh,9)",
+    "  save_data(0,w)",
+    "  save_data(1,h)",
+    "  save_data(2,fw)",
+    "  save_data(3,fh)",
+    "end",
+  ].join("\n"));
+  const adapter = createLiko12Adapter();
+  assert.equal(adapter.validate(bytes).ok, true);
+  assert.equal(adapter.load(bytes).ok, true);
+  assert.equal(adapter.runFrame().frameCount, 1);
+  assert.deepEqual([...adapter.getStorage().slice(0, 4)], [192, 128, 4, 6]);
+  assert.deepEqual(pixelRgba(adapter.getFrame(), 191, 127), [0xde, 0xee, 0xd6, 255]);
+  assert.deepEqual(pixelRgba(adapter.getFrame(), 4, 6), [0xd2, 0x7d, 0x2c, 255]);
+  const saved = adapter.snapshot();
+  assert.equal(saved.ok, true);
+  assert.equal(adapter.resetSameRom().ok, true);
+  assert.equal(adapter.restore(saved.envelope).ok, true);
+  assert.equal(adapter.runFrame().frameCount, 2);
+  assert.deepEqual([...adapter.getStorage().slice(0, 4)], [192, 128, 4, 6]);
+});
+
+test("DiskOS size queries consume bounded fuel and do not enable arbitrary host lookups", () => {
+  const adapter = createLiko12Adapter({ maxFuelPerFrame: 500 });
+  for (const name of ["screenSize", "fontSize"]) {
+    const loop = "function _draw() while true do local x,y = " + name + "() end end";
+    assert.equal(adapter.load(diskGame(gameHeaders[1], null, loop)).ok, true);
+    assert.equal(adapter.runFrame().code, "fuel_exhausted");
+    assert.ok(adapter.getDiagnostics().fuelUsed <= 500);
+  }
+  assert.equal(adapter.load(diskGame(gameHeaders[2], null, "deviceSize()")).code, "type_error");
+  assert.equal(adapter.load(diskGame(gameHeaders[2], null, 'require("os")')).code, "forbidden_api");
+});
+
 test("DiskGame syntax is narrowly recognized by the compiler, adapter and raw WASM core", () => {
   const adapter = createLiko12Adapter();
   const ex = new WebAssembly.Instance(new WebAssembly.Module(coreWasmBytes), {}).exports;
