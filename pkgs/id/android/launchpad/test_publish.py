@@ -326,6 +326,9 @@ class OfflineBundleTests(unittest.TestCase):
     def stage(self, entries, *, apk_catalog=None, apk_module=None):
         (self.player / "catalog.json").write_text(json.dumps(entries))
         with zipfile.ZipFile(self.apk, "w") as apk:
+            apk.write(verify_offline.MACHINE_INDEX, "assets/cartridge-assets.txt")
+            for path in verify_offline.machine_assets():
+                apk.write(verify_offline.EXPLORER / path, "assets/try/" + path)
             apk.writestr("assets/packaged.json", json.dumps(self.roster))
             catalog = entries if apk_catalog is None else apk_catalog
             apk.writestr("assets/try/player/catalog.json", json.dumps(catalog))

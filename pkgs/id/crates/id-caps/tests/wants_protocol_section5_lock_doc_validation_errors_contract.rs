@@ -13,7 +13,10 @@ use id_caps::admission_lock::{LockError, parse_lock_doc};
 #[test]
 fn parse_lock_doc_rejects_unknown_top_level_table_and_unknown_verb() {
     let unknown_top = "[lock.enter]\nrole = \"member\"\n\n[extra]\nfoo = 1\n";
-    assert!(matches!(parse_lock_doc(unknown_top), Err(LockError::Parse(_))));
+    assert!(matches!(
+        parse_lock_doc(unknown_top),
+        Err(LockError::Parse(_))
+    ));
 
     let unknown_verb = "[lock.fly]\nrole = \"member\"\n";
     assert!(matches!(
@@ -37,7 +40,10 @@ fn parse_lock_doc_enforces_64_hex_key_and_member_and_name_hygiene() {
         "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
     ] {
         let bad_key = format!("[lock.enter]\nkey = \"{bad_hex}\"\n");
-        assert!(matches!(parse_lock_doc(&bad_key), Err(LockError::BadKey(_))));
+        assert!(matches!(
+            parse_lock_doc(&bad_key),
+            Err(LockError::BadKey(_))
+        ));
 
         let bad_member = format!("[lock.enter]\nmember = \"{bad_hex}\"\n");
         assert!(matches!(
