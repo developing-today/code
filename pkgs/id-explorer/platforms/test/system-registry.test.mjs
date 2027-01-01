@@ -28,7 +28,8 @@ function checkDeclaredLimits(system, decl) {
   }
   if (display.kind !== "text-stream") match("targetHz", display.frame_rate_hz);
   if (decl.performance.class === "ecs-frame-locked") match("targetHz", decl.performance.frame_rate_hz);
-  if (display.format) assert.equal(capabilities.displayFormat, display.format, systemId);
+  if (systemId === "nes") assert.equal(display.format, "rgba8888");
+  if (display.format !== undefined) assert.equal(capabilities.displayFormat, display.format, systemId);
   if (program?.kind === "bytecode-rom") {
     assert.equal(program.load_address, memory.rom_base, systemId);
     match("targetHz", timers.rate_hz);
@@ -53,9 +54,20 @@ function checkDeclaredLimits(system, decl) {
     }
   }
   const extensions = (cartridge ?? program).extensions;
-  if (extensions && !extended) {
+  if (["chip8", "nes", "snes", "zmachine", "glulx"].includes(systemId)) {
+    assert.ok(Array.isArray(extensions), systemId + " must declare extensions");
+  }
+  if (extensions !== undefined && !extended) {
     assert.deepEqual(system.extensions, extensions.map(ext => ext.startsWith(".") ? ext : "." + ext), systemId);
   }
+  if (["uxn", "vircon32", "gba", "dos", "snes", "genesis", "psx", "n64"].includes(systemId)) {
+    assert.equal(cpu.instruction_step, true, systemId);
+  }
+  if (["zzt", "makecode-arcade"].includes(systemId)) assert.equal(vm.instruction_step, false, systemId);
+  if (["gb", "gbc", "vircon32"].includes(systemId)) match("maxFuelPerFrame", cpu.max_fuel_per_frame);
+  if (systemId === "nes") match("maxFuelPerFrame", decl.performance.max_fuel_per_frame);
+  if (systemId === "zzt") match("maxFuelPerFrame", vm.max_fuel_per_turn);
+  if (systemId === "makecode-arcade") match("maxFuelPerFrame", vm.max_fuel_per_frame);
   for (const section of [decl.performance, cpu, vm]) {
     if (!section) continue;
     if ("instruction_step" in section) {
@@ -73,6 +85,7 @@ test("CHIP-8 accepts .c8 without changing .ch8 defaults or the other profiles", 
   for (const id of ["chip8", "superchip", "xochip"]) {
     const registered = defaultRegistry.get(id);
     const adapter = buildChip8Descriptor(id);
+    assert.deepEqual(registered.extensions, id === "chip8" ? [".ch8", ".c8"] : [".ch8"]);
     assert.deepEqual(adapter.extensions, registered.extensions);
     assert.deepEqual(adapter.compatibility, registered.compatibility);
     assert.deepEqual(adapter.limits, registered.limits);
