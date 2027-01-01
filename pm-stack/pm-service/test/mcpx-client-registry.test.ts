@@ -303,3 +303,20 @@ test("oracle: direct normalizeHostConfig and McpxClientRegistry create/replacePo
     autoPools: ["builders"],
   });
 });
+
+test("migrations 0002/0003 are idempotent so deploy can apply them every time (#36257)", async () => {
+  const tokens = await Bun.file(new URL("../migrations/0003_mcpx_access_tokens.sql", import.meta.url)).text();
+  const db = new Database(":memory:");
+  db.exec(migration);
+  db.exec(tokens);
+  // Second application (every deploy) must not throw.
+  db.exec(migration);
+  db.exec(tokens);
+  const names = db
+    .query("SELECT name FROM sqlite_master WHERE name LIKE 'pm_mcpx%' ORDER BY name")
+    .all()
+    .map((r) => (r as { name: string }).name);
+  expect(names).toContain("pm_mcpx_client");
+  expect(names).toContain("pm_mcpx_client_audit");
+  expect(names).toContain("pm_mcpx_access_token");
+});

@@ -189,5 +189,9 @@ describe("agent credentials issuance UI (#18169, H4 slice of #14262)", () => {
     expect(js).toContain('window.addEventListener("pagehide", hideSecrets)');
     expect(js).toContain("mint-result");
     expect(js).toContain("revoke-result");
+    // Failures are loud: pending state + network-error handling (#36257).
+    expect(js).toContain("withPending");
+    expect(js).toContain("network error");
+    expect(js).toContain("Creating the login");
   });
 });
