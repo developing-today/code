@@ -1,7 +1,7 @@
 {
   "schema": "id.vm-bench-suite/v1",
   "schemaVersion": 1,
-  "generatedAtUtc": "2027-01-01T10:53:58.074Z",
+  "generatedAtUtc": "2027-01-01T11:27:57.343Z",
   "results": [
     {
       "schema": "id.vm-bench-result/v1",
@@ -19605,6 +19605,178 @@
       },
       "repetitions": 5,
       "p95SamplesMs": [0.003205, 0.003025, 0.003234, 0.003215, 0.003265],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-liko12",
+        "systemId": "liko12",
+        "profileId": "liko12-diskos-v1",
+        "fixtureDigest": "sha256:97af0c7dc390e0899dc3bc44a636c3ddeda62f6dc5ffd644f543b2f5f63f16d3",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:d639f2952ecf9ff83b9b6578c70a232315c10c6d8d13c28aa9da83f983e30f75",
+        "actualFinalDigest": "sha256:d639f2952ecf9ff83b9b6578c70a232315c10c6d8d13c28aa9da83f983e30f75",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "liko12-lua-subset",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:97af0c7dc390e0899dc3bc44a636c3ddeda62f6dc5ffd644f543b2f5f63f16d3",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "arm64 0x41/0xd49",
+        "cpuCount": 4,
+        "memoryBytes": 16715808768,
+        "osKernel": "Linux 7.0.0-1020-azure arm64",
+        "runnerVersion": "node v22.24.0",
+        "gitRevision": "980e722f",
+        "startTimeUtc": "2027-01-01T11:27:58Z"
+      },
+      "timings": {
+        "coldLaunchMs": 7.066364,
+        "validateMs": 4.417077,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.077851,
+        "warmFrameP95Ms": 0.137559,
+        "warmFrameP99Ms": 1.233737,
+        "warmFrameMaxMs": 3.254678,
+        "guestMs": 0.01682,
+        "guestP95Ms": 0.033926,
+        "abiMs": 0.012233,
+        "renderMs": 0.075446,
+        "snapshotMs": 1.43892,
+        "restoreMs": 2.375859,
+        "inputToVisibleMs": 0.10504,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 28672,
+        "fuelUsed": 503,
+        "fuelLimit": 250000,
+        "artifactBytes": 742,
+        "firstPlayableMs": 8.000296,
+        "cpuWallRatio": 2.1686053343544462
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [0.159678, 0.102665, 0.126832],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-liko12",
+        "systemId": "liko12",
+        "profileId": "liko12-diskos-v1",
+        "fixtureDigest": "sha256:97af0c7dc390e0899dc3bc44a636c3ddeda62f6dc5ffd644f543b2f5f63f16d3",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:d639f2952ecf9ff83b9b6578c70a232315c10c6d8d13c28aa9da83f983e30f75",
+        "actualFinalDigest": "sha256:d639f2952ecf9ff83b9b6578c70a232315c10c6d8d13c28aa9da83f983e30f75",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "liko12-lua-subset",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:97af0c7dc390e0899dc3bc44a636c3ddeda62f6dc5ffd644f543b2f5f63f16d3",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "980e722f",
+        "startTimeUtc": "2027-01-01T11:27:38Z"
+      },
+      "timings": {
+        "coldLaunchMs": 12.245177,
+        "validateMs": 5.843508,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.086191,
+        "warmFrameP95Ms": 0.149139,
+        "warmFrameP99Ms": 0.174206,
+        "warmFrameMaxMs": 1.244718,
+        "guestMs": 0.023251,
+        "guestP95Ms": 0.039063,
+        "abiMs": 0.009948,
+        "renderMs": 0.066012,
+        "snapshotMs": 1.54282,
+        "restoreMs": 1.990805,
+        "inputToVisibleMs": 0.099863,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 28672,
+        "fuelUsed": 503,
+        "fuelLimit": 250000,
+        "artifactBytes": 742,
+        "firstPlayableMs": 13.139811,
+        "cpuWallRatio": 2.1590017422799446
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [0.1549, 0.105397, 0.151624],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0
