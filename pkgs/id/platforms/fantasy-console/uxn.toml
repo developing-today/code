@@ -4,7 +4,7 @@
 # Written in the provider declaration format family (format_version = 1).
 # Clean-room runtime implementing the public Uxn CPU (32 opcodes with
 # short/return/keep modes) and a bounded, default-deny subset of Varvara
-# devices: System (no expansion port), Screen, muted Audio0..3 metadata,
+# devices: System (no expansion port), Screen, Audio0..3 tone events,
 # Controller, and Mouse. Console, File0/1, Datetime, and reserved device
 # pages (including networking) are default-denied. Not an ID/Roc app
 # execution platform (roc_app_platform = false).
@@ -13,7 +13,7 @@ format_version = 1
 kind = "cartridge-machine"
 roc_app_platform = false
 name = "uxn"
-display_name = "Uxn / Varvara virtual computer"
+display_name = "Uxn / Varvara"
 version = 1
 epoch = 1
 provenance = "host-attested-catalogue"
@@ -24,7 +24,7 @@ companions = []
 upstream_name = "Uxn / Varvara"
 tier = "clean-room-subset"
 guest_format = "Uxn bytecode ROM (.rom)"
-scope = "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, muted Audio0..3 metadata; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform."
+scope = "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) compiled to import-free wasm32-freestanding with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, event-driven WebAudio Audio0..3 tone synthesis; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform."
 
 [components.cpu]
 kind = "stack-vm"
@@ -59,7 +59,7 @@ has_key_byte = true
 [components.audio]
 kind = "tone"
 channels = 4
-mode = "muted-metadata-ring"
+mode = "event-driven"
 
 [capabilities]
 required = [

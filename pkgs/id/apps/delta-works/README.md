@@ -71,17 +71,18 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/delta-works/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/delta-works/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app delta-works
 ```
+
 ### Manifest (`app.toml`) Audit
 
 Line-by-line verification of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc), platform entrypoints, and build scripts (audited `2027-01-01T00:09:27Z`; zero manifest drift, stale README expect count corrected `35 -> 37`):
 
-| `app.toml` key | Declared value | Verified source / script evidence | Status |
-| --- | --- | --- | --- |
-| `[app].id` | `"delta-works"` | `app_id = "delta-works"` in [`game/Game.roc`](game/Game.roc) (`L440`) | Match |
-| `[app].name`, `version` | `"Delta Works"`, `"0.1.0"` | Title and manifest metadata match [`app.toml`](app.toml) | Match |
-| `[app].primary_genre`, `genres` | `"puzzle"`, `["puzzle", "strategy"]` | Turn-based irrigation puzzle in [`game/Game.roc`](game/Game.roc) (`37` inline `expect` checks) | Match |
-| `[program]` | `kind = "roc-world"`, `source = "program/"` | [`program/main.roc`](program/main.roc) (`L10`) binds `Game.program` (`game/Game.roc:27,37`) | Match |
-| `[interfaces.web]` | `mode = "adapter"`, `route = "/delta-works"` | [`web/main.roc`](web/main.roc) (`L10`) binds `Game.program` | Match |
-| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc) (`L12`, `Inspect.stdio(Game.program)`) | Match |
-| `[platforms]` surface & bundle | `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/delta-works-web.wasm"` | [`web/build.sh`](web/build.sh) (`L9`, delegates to `build-midway.sh`) | Match |
-| `[platforms]` purity & permissions | `purity = "pure"`, `permissions = []` | `wants` returns `"{}"` at [`game/Game.roc`](game/Game.roc) (`L421-422`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) | Match |
+| `app.toml` key                     | Declared value                                                                                            | Verified source / script evidence                                                                                                                 | Status |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| `[app].id`                         | `"delta-works"`                                                                                           | `app_id = "delta-works"` in [`game/Game.roc`](game/Game.roc) (`L440`)                                                                             | Match  |
+| `[app].name`, `version`            | `"Delta Works"`, `"0.1.0"`                                                                                | Title and manifest metadata match [`app.toml`](app.toml)                                                                                          | Match  |
+| `[app].primary_genre`, `genres`    | `"puzzle"`, `["puzzle", "strategy"]`                                                                      | Turn-based irrigation puzzle in [`game/Game.roc`](game/Game.roc) (`37` inline `expect` checks)                                                    | Match  |
+| `[program]`                        | `kind = "roc-world"`, `source = "program/"`                                                               | [`program/main.roc`](program/main.roc) (`L10`) binds `Game.program` (`game/Game.roc:27,37`)                                                       | Match  |
+| `[interfaces.web]`                 | `mode = "adapter"`, `route = "/delta-works"`                                                              | [`web/main.roc`](web/main.roc) (`L10`) binds `Game.program`                                                                                       | Match  |
+| `[platforms].supported`            | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc) (`L12`, `Inspect.stdio(Game.program)`) | Match  |
+| `[platforms]` surface & bundle     | `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/delta-works-web.wasm"`                | [`web/build.sh`](web/build.sh) (`L9`, delegates to `build-midway.sh`)                                                                             | Match  |
+| `[platforms]` purity & permissions | `purity = "pure"`, `permissions = []`                                                                     | `wants` returns `"{}"` at [`game/Game.roc`](game/Game.roc) (`L421-422`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))        | Match  |

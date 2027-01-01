@@ -14,8 +14,8 @@ use std::sync::{
 
 use ed25519_dalek::SigningKey;
 use id_cli::protocol::{
-    MAX_META_STREAMS_PER_CONNECTION, MAX_REQUEST_BYTES, META_ALPN, META_PROTOCOL_DOMAIN,
-    MatchKind, MetaProtocolAdmission, MetaProtocolAdmissionOutcome, MetaRequest, WirePlacement,
+    MAX_META_STREAMS_PER_CONNECTION, MAX_REQUEST_BYTES, META_ALPN, META_PROTOCOL_DOMAIN, MatchKind,
+    MetaProtocolAdmission, MetaProtocolAdmissionOutcome, MetaRequest, WirePlacement,
     WirePublication, decode_meta_exact, match_kind,
 };
 use id_core::{
@@ -150,7 +150,9 @@ fn decode_meta_exact_rejects_trailing_bytes_and_truncated_frames() -> TestResult
     let mut concatenated = postcard::to_allocvec(&MetaRequest::Whoami)?;
     concatenated.extend_from_slice(&postcard::to_allocvec(&MetaRequest::List)?);
     let concat_err = match decode_meta_exact::<MetaRequest>(&concatenated) {
-        Ok(val) => return Err(format!("expected concatenated-frame rejection, got {val:?}").into()),
+        Ok(val) => {
+            return Err(format!("expected concatenated-frame rejection, got {val:?}").into());
+        }
         Err(err) => err,
     };
     assert!(
@@ -319,7 +321,10 @@ fn meta_protocol_admission_rejects_wrong_domain_and_corrupt_postcard_before_comm
         matches!(
             domain_res,
             Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
-                EnvelopeError::Field { field: "domain", .. }
+                EnvelopeError::Field {
+                    field: "domain",
+                    ..
+                }
             )))
         ),
         "expected domain rejection, got {domain_res:?}"
@@ -345,7 +350,10 @@ fn meta_protocol_admission_rejects_wrong_domain_and_corrupt_postcard_before_comm
         matches!(
             payload_res,
             Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
-                EnvelopeError::Field { field: "payload", .. }
+                EnvelopeError::Field {
+                    field: "payload",
+                    ..
+                }
             )))
         ),
         "expected payload decode rejection, got {payload_res:?}"
@@ -479,15 +487,11 @@ fn meta_protocol_admission_rejects_tampered_payload_and_forged_signature() -> Te
         postcard::to_allocvec(&req)?,
     )?;
     bad_sig.signature[0] ^= 0x01;
-    let sig_res = admission.admit_request(
-        OperationId::new("meta-op-bad-sig")?,
-        &bad_sig,
-        &ctx,
-        |_| {
+    let sig_res =
+        admission.admit_request(OperationId::new("meta-op-bad-sig")?, &bad_sig, &ctx, |_| {
             commits.fetch_add(1, Ordering::SeqCst);
             Ok(())
-        },
-    );
+        });
     assert!(
         matches!(
             sig_res,
@@ -533,7 +537,11 @@ fn meta_protocol_admission_rejects_tampered_payload_and_forged_signature() -> Te
 fn meta_protocol_admission_enforces_commit_time_reauthorization_on_revoked_signer() -> TestResult {
     let key = SigningKey::from_bytes(&[0x66; 32]);
     let reauth = Arc::new(ToggleReauthorizer::allowing(10));
-    let admission = build_memory_admission("peer-zeta", &key, Arc::clone(&reauth) as Arc<dyn Reauthorizer>);
+    let admission = build_memory_admission(
+        "peer-zeta",
+        &key,
+        Arc::clone(&reauth) as Arc<dyn Reauthorizer>,
+    );
     let ctx = AdmissionContext::new("peer-zeta", "tenant-z", "tenant-z")?;
     let commits = AtomicUsize::new(0);
 
@@ -546,15 +554,10 @@ fn meta_protocol_admission_enforces_commit_time_reauthorization_on_revoked_signe
         &key,
         postcard::to_allocvec(&MetaRequest::MigrateTags)?,
     )?;
-    let res = admission.admit_request(
-        OperationId::new("meta-op-revoked")?,
-        &carrier,
-        &ctx,
-        |_| {
-            commits.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        },
-    );
+    let res = admission.admit_request(OperationId::new("meta-op-revoked")?, &carrier, &ctx, |_| {
+        commits.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    });
     assert!(
         matches!(
             res,
@@ -738,6 +741,9 @@ fn meta_request_is_write_classifies_all_variants_and_wire_constants_pinned() {
     assert!(MatchKind::Prefix < MatchKind::Contains);
     assert_eq!(match_kind("alpha.txt", "alpha.txt"), Some(MatchKind::Exact));
     assert_eq!(match_kind("alpha.txt", "alpha"), Some(MatchKind::Prefix));
-    assert_eq!(match_kind("my-alpha.txt", "alpha"), Some(MatchKind::Contains));
+    assert_eq!(
+        match_kind("my-alpha.txt", "alpha"),
+        Some(MatchKind::Contains)
+    );
     assert_eq!(match_kind("beta.txt", "alpha"), None);
 }

@@ -14,7 +14,11 @@ use proptest::prelude::*;
 #[derive(Clone, Debug)]
 enum BuildOp {
     Grant(u8),
-    Derive { parent_pick: usize, boundary: Boundary, cap_idx: u8 },
+    Derive {
+        parent_pick: usize,
+        boundary: Boundary,
+        cap_idx: u8,
+    },
 }
 
 const CAP_POOL: [&str; 6] = [

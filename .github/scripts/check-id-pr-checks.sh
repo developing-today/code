@@ -19,15 +19,12 @@
 #
 # The exclusion list below is the ONLY place it lives: the `default`
 # aggregate (it re-runs the listed set in one derivation), the heavy
-# checks that run nightly in id-e2e-nightly.yml (which also runs the
-# full `nix flake check` as a safety net), and the aggregate test
-# recipes `test`, `test-web` and `test-int` — on PRs their content is
-# covered by composition instead: test-unit + test-shard-0/1/2/3 +
-# test-web-unit + test-web-typecheck run every test they run (#869).
-# The aggregate `crash-gate` is likewise covered by composition on
-# PRs: crash-gate-sampled/-sweep/-control/-ingest partition its tests
-# by name filter (#551). They still run in the nightly full flake check.
-# That partition is a checked invariant, not just prose:
+# checks in id-e2e-nightly.yml, and the aggregate test recipes. The
+# nightly matrix runs Chromium and Firefox separately. The basic checks
+# cover test, test-web and test-int through test-unit, test-shard-0/1/2/3,
+# test-web-unit and test-web-typecheck (#869). All crash-gate names
+# resolve to a shared suite running the aggregate plus all four filtered
+# recipes (#29822). The split filters still have a coverage guard.
 # check-crash-gate-coverage.sh runs in the same guard job and fails,
 # naming the test, when an #[ignore]d crash test matches none of the
 # split filters (#1635).
@@ -136,6 +133,40 @@ if [[ -n $stale ]]; then
 fi
 if [[ $failed -ne 0 ]]; then
   exit 1
+fi
+
+# Validate the default matrix assignment, since a mention in a comment
+# or conditional cannot schedule a missing heavy check. Fixture-only
+# invocations deliberately supply a synthetic flake with no nightly.
+if [[ -z ${ID_FLAKE_CHECKS_FILE+set} ]]; then
+  python3 - "$repo_root/.github/workflows/id-e2e-nightly.yml" "$flake_checks" "${excluded[@]}" <<'PY'
+import json
+import re
+import sys
+from pathlib import Path
+
+nightly, flake, *excluded = sys.argv[1:]
+aggregates = {"default", "test", "test-web", "test-int", "crash-gate", "nixos-playwright-e2e"}
+heavy = set(excluded) - aggregates
+source = Path(nightly).read_text(encoding="utf-8")
+defaults = re.findall(r"(?m)^[ \t]*checks='(\[.*\])'[ \t]*$", source)
+if len(defaults) != 1:
+    raise SystemExit("expected exactly one default nightly checks assignment")
+checks = json.loads(defaults[0])
+if not isinstance(checks, list) or not all(isinstance(c, str) for c in checks):
+    raise SystemExit("invalid default nightly check list")
+if len(checks) != len(set(checks)):
+    raise SystemExit("duplicate default nightly checks")
+if not heavy or set(checks) != heavy:
+    raise SystemExit(
+        f"nightly matrix drift: missing={sorted(heavy - set(checks))!r}, "
+        f"unexpected={sorted(set(checks) - heavy)!r}"
+    )
+stale = heavy - set(flake.splitlines())
+if stale:
+    raise SystemExit(f"nightly checks missing from the flake: {sorted(stale)!r}")
+print(f"Heavy check coverage OK ({len(heavy)} checks): {', '.join(sorted(heavy))}")
+PY
 fi
 
 count="$(printf '%s' "$listed" | grep -c '' || true)"

@@ -67,7 +67,11 @@ fn make_profile(pure: &[&str], impure: &[&str]) -> CapabilityProfile {
     }
 }
 
-fn make_platform(platform_name: &str, components: &[&str], offered: &[&str]) -> PlatformDeclaration {
+fn make_platform(
+    platform_name: &str,
+    components: &[&str],
+    offered: &[&str],
+) -> PlatformDeclaration {
     PlatformDeclaration {
         format_version: PLATFORM_FORMAT_VERSION,
         platform: platform_name.to_owned(),

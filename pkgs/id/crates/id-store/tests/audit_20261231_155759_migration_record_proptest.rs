@@ -55,12 +55,14 @@ fn arb_source_ref() -> impl Strategy<Value = SourceReference> {
         prop::option::of(arb_nonempty_token()),
         prop::collection::btree_map(arb_nonempty_token(), arb_nonempty_token(), 0..4),
     )
-        .prop_map(|(source_id, authorized, title, private_fields)| SourceReference {
-            source_id,
-            authorized,
-            title,
-            private_fields,
-        })
+        .prop_map(
+            |(source_id, authorized, title, private_fields)| SourceReference {
+                source_id,
+                authorized,
+                title,
+                private_fields,
+            },
+        )
 }
 
 proptest! {

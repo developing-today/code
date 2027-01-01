@@ -10,9 +10,7 @@ use std::collections::BTreeSet;
 use anyhow::Result;
 use ed25519_dalek::SigningKey;
 use id_sync::bridge::BridgeLimits;
-use id_sync::bridge_export::{
-    ExportObjectWire, MAX_EXPORT_PAGE, export_page_limit, export_paged,
-};
+use id_sync::bridge_export::{ExportObjectWire, MAX_EXPORT_PAGE, export_page_limit, export_paged};
 use id_sync::bridge_http::{BridgeHttp, BridgeHttpClient, HttpRequest, HttpResponse};
 use proptest::prelude::*;
 use sha2::{Digest as _, Sha256};
@@ -119,8 +117,7 @@ impl BridgeHttp for MockExportServer {
         }
         if self.grow_after_pages == Some(self.pages_served) {
             self.objects.push(make_object(0xee, 99, None));
-            self.objects
-                .sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+            self.objects.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
             self.grow_after_pages = None;
         }
         self.pages_served += 1;
@@ -136,9 +133,7 @@ impl BridgeHttp for MockExportServer {
         let slice_end = remaining.len().min(limit);
         let page_items = &remaining[..slice_end];
         let next = if remaining.len() > limit {
-            page_items
-                .last()
-                .map(|(a, s, _)| format!("{a}:{s}"))
+            page_items.last().map(|(a, s, _)| format!("{a}:{s}"))
         } else {
             None
         };

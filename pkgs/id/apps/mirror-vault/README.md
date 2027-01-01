@@ -34,19 +34,19 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 Buttons: [up] [down] [left] [right] [/] [\] [rot] [take] [fire] [reset] [help]
 ```
 
-| Command | Effect |
-| --- | --- |
-| `up` / `down` / `left` / `right` (`w`/`s`/`a`/`d`, `k`/`j`/`h`/`l`) | Move cursor by 1 cell (1 step) |
-| `slash` / `/` / `place /` | Place `/` mirror at cursor (1 step) |
-| `backslash` / `\` / `place \` | Place `\` mirror at cursor (1 step) |
-| `rotate` / `rot` / `flip` | Flip placed mirror at cursor between `/` and `\` (1 step) |
-| `pickup` / `take` / `clear` / `rm` | Reclaim placed mirror back to inventory (1 step) |
-| `fire` / `shoot` / `test` / `space` / `enter` | Fire emitters, trace beams, evaluate mines & receptors (1 step) |
-| `next` / `n` | Advance to next chamber after unlocking current chamber |
-| `chamber <1-8>` | Jump directly to chamber 1–8 |
-| `reset` / `retry` / `restart` / `r` | Archive current attempt to replay overlay and retry chamber |
-| `seed <n>` | Load normalized seed `n mod 1_000_000` |
-| `legend` / `trace` / `records` / `help` / `back` | Inspect glyph legend, replay overlay trace, JSON records, or help |
+| Command                                                             | Effect                                                            |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `up` / `down` / `left` / `right` (`w`/`s`/`a`/`d`, `k`/`j`/`h`/`l`) | Move cursor by 1 cell (1 step)                                    |
+| `slash` / `/` / `place /`                                           | Place `/` mirror at cursor (1 step)                               |
+| `backslash` / `\` / `place \`                                       | Place `\` mirror at cursor (1 step)                               |
+| `rotate` / `rot` / `flip`                                           | Flip placed mirror at cursor between `/` and `\` (1 step)         |
+| `pickup` / `take` / `clear` / `rm`                                  | Reclaim placed mirror back to inventory (1 step)                  |
+| `fire` / `shoot` / `test` / `space` / `enter`                       | Fire emitters, trace beams, evaluate mines & receptors (1 step)   |
+| `next` / `n`                                                        | Advance to next chamber after unlocking current chamber           |
+| `chamber <1-8>`                                                     | Jump directly to chamber 1–8                                      |
+| `reset` / `retry` / `restart` / `r`                                 | Archive current attempt to replay overlay and retry chamber       |
+| `seed <n>`                                                          | Load normalized seed `n mod 1_000_000`                            |
+| `legend` / `trace` / `records` / `help` / `back`                    | Inspect glyph legend, replay overlay trace, JSON records, or help |
 
 ## Export & Save Schemas
 

@@ -5,11 +5,10 @@
 
 use id_wire::{
     THIN_MAX_DISPLAY_STRIP_BYTES, THIN_MAX_FRAME_BYTES, THIN_MAX_LABEL_BYTES,
-    THIN_MAX_PRESENCE_ITEMS, THIN_MAX_RESUME_TOKEN_BYTES, THIN_MAX_ROOM_ID_BYTES,
-    THIN_VEC_CONFIRM, THIN_VEC_HEAD, THIN_VEC_STRIP, THIN_VEC_SUBSCRIBE, ThinFrame, ThinMessage,
-    ThinQos, ThinSyncState, ThinWireError, decode_thin_frame, encode_thin_frame,
-    encode_thin_frame_ref, is_forbidden_id_char, validate_label, validate_message,
-    validate_room_id,
+    THIN_MAX_PRESENCE_ITEMS, THIN_MAX_RESUME_TOKEN_BYTES, THIN_MAX_ROOM_ID_BYTES, THIN_VEC_CONFIRM,
+    THIN_VEC_HEAD, THIN_VEC_STRIP, THIN_VEC_SUBSCRIBE, ThinFrame, ThinMessage, ThinQos,
+    ThinSyncState, ThinWireError, decode_thin_frame, encode_thin_frame, encode_thin_frame_ref,
+    is_forbidden_id_char, validate_label, validate_message, validate_room_id,
 };
 
 fn decode_hex(hex: &str) -> Result<Vec<u8>, String> {
@@ -61,7 +60,9 @@ fn wire_enums_enforce_closed_discriminant_sets() {
 
 #[test]
 fn identifier_and_label_hygiene_rejects_control_bidi_and_oversize() {
-    for ch in ['\0', '\n', '\u{00ad}', '\u{200b}', '\u{202e}', '\u{2066}', '\u{feff}'] {
+    for ch in [
+        '\0', '\n', '\u{00ad}', '\u{200b}', '\u{202e}', '\u{2066}', '\u{feff}',
+    ] {
         assert!(is_forbidden_id_char(ch), "expected forbidden char {ch:?}");
     }
     assert!(!is_forbidden_id_char('a'));
@@ -169,7 +170,9 @@ fn all_seven_thin_message_variants_roundtrip_through_frame_codec() -> Result<(),
                 y_offset: 8,
                 width: 4,
                 height: 2,
-                rgb565_bytes: vec![0xF8, 0x00, 0x07, 0xE0, 0x00, 0x1F, 0xFF, 0xFF, 0, 0, 1, 2, 3, 4, 5, 6],
+                rgb565_bytes: vec![
+                    0xF8, 0x00, 0x07, 0xE0, 0x00, 0x1F, 0xFF, 0xFF, 0, 0, 1, 2, 3, 4, 5, 6,
+                ],
             },
         ),
     ];
@@ -235,7 +238,10 @@ fn decoder_rejects_oversized_truncated_and_trailing_frames() -> Result<(), Strin
 
     let mut trailing = golden;
     trailing.push(0x00);
-    assert_eq!(decode_thin_frame(&trailing), Err(ThinWireError::Trailing(1)));
+    assert_eq!(
+        decode_thin_frame(&trailing),
+        Err(ThinWireError::Trailing(1))
+    );
     Ok(())
 }
 

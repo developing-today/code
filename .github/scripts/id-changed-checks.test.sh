@@ -221,6 +221,7 @@ out="$(printf 'pkgs/id/examples/flock-rapier/src/main.rs\n' | run_json --files-s
 assert_py "leaf-flock-example" "$out" '
 d["mode"] == "filtered"
 and d["matrix_checks"] == ["test-rust-examples"]
+and d["run_warmup"] is False
 and d["run_no_world"] is False
 '
 
@@ -280,6 +281,13 @@ out="$(printf 'pkgs/id/some-new-dir/foo.txt\n' | run_json --files-stdin)"
 assert_py "unknown-pkgs-id-path" "$out" 'd["mode"] == "full" and len(d["matrix_checks"]) == 23 and "unrecognized" in d["reason"]'
 
 # 15. --only-checks handles canonical, aliases, and lint checks
+out="$(run_json --only-checks "roc-test,test-rust-examples")"
+assert_py "no-shared-cargo-consumer" "$out" '
+d["run_matrix"] is True
+and set(d["matrix_checks"]) == {"roc-test", "test-rust-examples"}
+and d["run_warmup"] is False
+'
+
 out="$(run_json --only-checks "roc-test")"
 assert_py "only-checks-roc-test" "$out" '
 d["mode"] == "only-checks"

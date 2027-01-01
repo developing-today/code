@@ -45,7 +45,9 @@ fn arb_removal_visibility() -> impl Strategy<Value = RemovalVisibility> {
 fn content_kind_ordering_and_snake_case_serde() {
     assert!(ContentKind::Document < ContentKind::Tag);
     assert_eq!(
-        serde_json::to_string(&ContentKind::Document).ok().as_deref(),
+        serde_json::to_string(&ContentKind::Document)
+            .ok()
+            .as_deref(),
         Some("\"document\"")
     );
     assert_eq!(
@@ -53,11 +55,15 @@ fn content_kind_ordering_and_snake_case_serde() {
         Some("\"tag\"")
     );
     assert_eq!(
-        serde_json::to_string(&MembershipState::Active).ok().as_deref(),
+        serde_json::to_string(&MembershipState::Active)
+            .ok()
+            .as_deref(),
         Some("\"active\"")
     );
     assert_eq!(
-        serde_json::to_string(&MembershipState::Voided).ok().as_deref(),
+        serde_json::to_string(&MembershipState::Voided)
+            .ok()
+            .as_deref(),
         Some("\"voided\"")
     );
 }

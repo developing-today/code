@@ -64,17 +64,17 @@ Value parsing is performed for `Cache-Control` (directive breakdown), `Retry-Aft
 
 Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), platform entrypoints, and standalone build scripts:
 
-| Field | Declared value | Verified source |
-| --- | --- | --- |
-| `[app].id` / `name` / `version` | `http-status-ref` / `HTTP Status & Header Reference` / `0.1.0` | `app.toml:2-4`, `core/App.roc:176-177` (`title`, `app_id`) |
-| `[app].description` | Look up HTTP status codes and common headers offline, with retry and caching advice. | `app.toml:5` |
-| `[app].primary_genre` / `genres` | `productivity` / `["productivity", "dev-tool"]` | `app.toml:6-7` |
-| `[program].kind` / `source` | `roc-world` / `program/` | `app.toml:10-11`, [`program/main.roc`](program/main.roc) (`App.program`, `core/App.roc:7-17`), [`program/build.sh`](program/build.sh) (`http-status-ref.wasm`) |
-| `[interfaces.web].mode` / `route` | `adapter` / `/http-status-ref` | `app.toml:14-15`, [`web/main.roc`](web/main.roc) (`App.program`) |
-| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `app.toml:18` (8 platforms) |
-| `[platforms].default_surface` / `line_mode` | `semantic` / `true` | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`App.stdio_program`, `core/App.roc:19-28`), [`stdio/build.sh`](stdio/build.sh) (`http-status-ref-stdio`) |
-| `[platforms].wasm_bundle` | `web/http-status-ref-web.wasm` | `app.toml:21`, [`web/build.sh`](web/build.sh) (`--output=http-status-ref-web.wasm`) |
-| `[platforms].purity` / `permissions` | `pure` / `[]` | `app.toml:22-23`, `wants = \|_model\| "{}"` at `core/App.roc:31-32` (`99` inline `expect` checks) |
+| Field                                       | Declared value                                                                                            | Verified source                                                                                                                                                |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app].id` / `name` / `version`             | `http-status-ref` / `HTTP Status & Header Reference` / `0.1.0`                                            | `app.toml:2-4`, `core/App.roc:176-177` (`title`, `app_id`)                                                                                                     |
+| `[app].description`                         | Look up HTTP status codes and common headers offline, with retry and caching advice.                      | `app.toml:5`                                                                                                                                                   |
+| `[app].primary_genre` / `genres`            | `productivity` / `["productivity", "dev-tool"]`                                                           | `app.toml:6-7`                                                                                                                                                 |
+| `[program].kind` / `source`                 | `roc-world` / `program/`                                                                                  | `app.toml:10-11`, [`program/main.roc`](program/main.roc) (`App.program`, `core/App.roc:7-17`), [`program/build.sh`](program/build.sh) (`http-status-ref.wasm`) |
+| `[interfaces.web].mode` / `route`           | `adapter` / `/http-status-ref`                                                                            | `app.toml:14-15`, [`web/main.roc`](web/main.roc) (`App.program`)                                                                                               |
+| `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `app.toml:18` (8 platforms)                                                                                                                                    |
+| `[platforms].default_surface` / `line_mode` | `semantic` / `true`                                                                                       | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`App.stdio_program`, `core/App.roc:19-28`), [`stdio/build.sh`](stdio/build.sh) (`http-status-ref-stdio`) |
+| `[platforms].wasm_bundle`                   | `web/http-status-ref-web.wasm`                                                                            | `app.toml:21`, [`web/build.sh`](web/build.sh) (`--output=http-status-ref-web.wasm`)                                                                            |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                             | `app.toml:22-23`, `wants = \|_model\| "{}"` at `core/App.roc:31-32` (`99` inline `expect` checks)                                                              |
 
 ## Host ABI & Platform Contracts
 

@@ -421,6 +421,11 @@ def check_profile(profile):
         is_int(profile.get("version")) and profile["version"] >= 1,
         "profile: version must be a positive integer (forward-only)",
     )
+    check(
+        profile.get("name") == "cartridge-machine-minimal"
+        and profile.get("aliases") == ["fantasy-console-minimal"],
+        "profile: canonical cartridge-machine-minimal name and legacy alias required",
+    )
     caps = profile.get("capabilities")
     if not isinstance(caps, dict):
         check(False, "profile: [capabilities] table is required")
@@ -836,12 +841,12 @@ def run_checks(declarations_dir=HERE, id_root=ID_ROOT):
             wasm4_gaps = profile_gaps(profile, wasm4)
             check(
                 not wasm4_gaps,
-                f"profile: wasm4 must satisfy fantasy-console-minimal ({wasm4_gaps})",
+                f"profile: wasm4 must satisfy cartridge-machine-minimal ({wasm4_gaps})",
             )
         if chip8 is not None:
             check(
                 bool(profile_gaps(profile, chip8)),
-                "profile: chip8 must not satisfy fantasy-console-minimal (keypad and beeper only)",
+                "profile: chip8 must not satisfy cartridge-machine-minimal (keypad and beeper only)",
             )
 
     return sorted(decls.keys()), list(failures)
@@ -859,7 +864,7 @@ def main(argv):
         return 1
     print(
         f"CHECK_OK {', '.join(decl_names)} declarations valid ({len(decl_names)} cartridge machine declarations); "
-        "chip8 footprint == declared set; wasm4 satisfies fantasy-console-minimal, chip8 does not"
+        "chip8 footprint == declared set; wasm4 satisfies cartridge-machine-minimal, chip8 does not"
     )
     return 0
 

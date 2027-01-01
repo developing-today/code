@@ -261,19 +261,31 @@ fn offline_replay_refusal_preserves_branch_order_and_specializations() {
 
     let mut refusal = empty_refusal(Some(tree));
     refusal.scanned_uncertified = true;
-    refusal.scanned_exceeds_declared.insert("extra.cap".to_owned());
-    refusal.scanned_not_granted.insert("ungranted.cap".to_owned());
-    refusal.unsupported_specializations.push(UnsupportedSpecializationRefusal {
-        id: "spec.vr".to_owned(),
-        divergence: DivergenceSeverity::RulesDivergent,
-        reason: "rules differ on this shell".to_owned(),
-        missing_capabilities: ["xr.tracking".to_owned()].into(),
-    });
+    refusal
+        .scanned_exceeds_declared
+        .insert("extra.cap".to_owned());
+    refusal
+        .scanned_not_granted
+        .insert("ungranted.cap".to_owned());
+    refusal
+        .unsupported_specializations
+        .push(UnsupportedSpecializationRefusal {
+            id: "spec.vr".to_owned(),
+            divergence: DivergenceSeverity::RulesDivergent,
+            reason: "rules differ on this shell".to_owned(),
+            missing_capabilities: ["xr.tracking".to_owned()].into(),
+        });
 
     let rendered = render_refusal(&refusal);
     assert!(rendered.contains("Scan could not certify the app manifest."));
-    assert!(rendered.contains("Capability \"extra.cap\": reached by the scan, absent from the app manifest."));
-    assert!(rendered.contains("Capability \"ungranted.cap\": reached by the scan, absent from the effective grant."));
+    assert!(
+        rendered.contains(
+            "Capability \"extra.cap\": reached by the scan, absent from the app manifest."
+        )
+    );
+    assert!(rendered.contains(
+        "Capability \"ungranted.cap\": reached by the scan, absent from the effective grant."
+    ));
     assert!(rendered.contains("- Specialization \"spec.vr\": \"rules differ on this shell\"\n"));
     assert!(rendered.contains("  - Capability \"xr.tracking\" is not offered by this platform. Choose a compatible platform.\n"));
 
@@ -319,12 +331,14 @@ fn offline_replay_refusal_line_budget_caps_oversized_shortfall_and_specializatio
         attempted: vec![atom("flood.cap", None, ShortfallReason::DeniedByUser); MAX_LINES + 25],
     };
     let mut refusal = empty_refusal(Some(tree));
-    refusal.unsupported_specializations.push(UnsupportedSpecializationRefusal {
-        id: "trailing.spec".to_owned(),
-        divergence: DivergenceSeverity::FeatureExtended,
-        reason: "omitted by budget".to_owned(),
-        missing_capabilities: ["trailing.cap".to_owned()].into(),
-    });
+    refusal
+        .unsupported_specializations
+        .push(UnsupportedSpecializationRefusal {
+            id: "trailing.spec".to_owned(),
+            divergence: DivergenceSeverity::FeatureExtended,
+            reason: "omitted by budget".to_owned(),
+            missing_capabilities: ["trailing.cap".to_owned()].into(),
+        });
 
     let first = render_refusal(&refusal);
     let second = render_refusal(&refusal);

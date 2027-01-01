@@ -177,14 +177,14 @@ Automated checks and scheduled runs covering `pkgs/id` apps are tracked in the r
 
 Line-by-line parity check against `pkgs/id/apps/echo-spire/app.toml`, `game/Game.roc` (2,379 lines, 35 inline `expect` checks at `L1928-2370`), and platform build scripts (`base_sha` `38c583add2be8e7aa3b288a56cf6fa34f157e4fe`, 0 code-level drift):
 
-| Manifest field (`app.toml`) | Declared value | Verified source / artifact |
-| --- | --- | --- |
-| `[app] id` | `"echo-spire"` | `game/Game.roc:1778,1786` (`"app_id":"echo-spire"` in `records`) |
-| `[app] name` / `version` | `"Echo Spire"` / `"0.1.0"` | `README.md` title & manifest metadata |
-| `[app] primary_genre` / `genres` | `"precision-platformer"` / `["precision-platformer", "arcade", "replay-overlay"]` | `topics = ["arcade"]`, `tags = ["speedrun", "ghost-race", "precision"]` |
-| `[program] kind` / `source` | `"roc-world"` / `"program/"` | `program/main.roc:10` (`Game.program`, `game/Game.roc:80`) & `program/build.sh` (`scripts/build-midway.sh`) |
-| `[interfaces.web] mode` / `route` | `"adapter"` / `"/echo-spire"` | `web/main.roc:10` (`Game.program`) & `web/build.sh` |
-| `[platforms] supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `program/main.roc`, `web/main.roc`, `stdio/main.roc:10-29` (`Game.stdio_program` + `records`) |
-| `[platforms] default_surface` / `line_mode` | `"text"` / `true` | `game/Game.roc:1721-1722` (`layout`) & `stdio/build.sh` |
-| `[platforms] wasm_bundle` | `"web/echo-spire-web.wasm"` | `web/build.sh` (`scripts/build-midway.sh`) |
-| `[platforms] purity` / `permissions` | `"pure"` / `["graph", "graph.read"]` | `game/Game.roc:1724-1725` (`wants = \|_m\| "{}"`; pure `id.replay-overlay/v1` graph projection in `records`) |
+| Manifest field (`app.toml`)                 | Declared value                                                                                            | Verified source / artifact                                                                                   |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `[app] id`                                  | `"echo-spire"`                                                                                            | `game/Game.roc:1778,1786` (`"app_id":"echo-spire"` in `records`)                                             |
+| `[app] name` / `version`                    | `"Echo Spire"` / `"0.1.0"`                                                                                | `README.md` title & manifest metadata                                                                        |
+| `[app] primary_genre` / `genres`            | `"precision-platformer"` / `["precision-platformer", "arcade", "replay-overlay"]`                         | `topics = ["arcade"]`, `tags = ["speedrun", "ghost-race", "precision"]`                                      |
+| `[program] kind` / `source`                 | `"roc-world"` / `"program/"`                                                                              | `program/main.roc:10` (`Game.program`, `game/Game.roc:80`) & `program/build.sh` (`scripts/build-midway.sh`)  |
+| `[interfaces.web] mode` / `route`           | `"adapter"` / `"/echo-spire"`                                                                             | `web/main.roc:10` (`Game.program`) & `web/build.sh`                                                          |
+| `[platforms] supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `program/main.roc`, `web/main.roc`, `stdio/main.roc:10-29` (`Game.stdio_program` + `records`)                |
+| `[platforms] default_surface` / `line_mode` | `"text"` / `true`                                                                                         | `game/Game.roc:1721-1722` (`layout`) & `stdio/build.sh`                                                      |
+| `[platforms] wasm_bundle`                   | `"web/echo-spire-web.wasm"`                                                                               | `web/build.sh` (`scripts/build-midway.sh`)                                                                   |
+| `[platforms] purity` / `permissions`        | `"pure"` / `["graph", "graph.read"]`                                                                      | `game/Game.roc:1724-1725` (`wants = \|_m\| "{}"`; pure `id.replay-overlay/v1` graph projection in `records`) |

@@ -62,16 +62,32 @@ check_shard() {
     fail "shard ${shard}/4 made an unexpected number of cargo calls (log: $(cat "${CARGO_LOG}"))"
 }
 
-# Sorted targets are a,b,c,d,e,f,g,h,nested; the reference partition is
-# index modulo four. Shard zero also retains the existing bins/doc calls.
-check_shard 0 'cargo nextest run --all-features --test=a --test=e --test=nested -E not test(serve_tests)' 3
+# Equal-size targets break ties by name and shard index. Shards 0 and
+# 3 already carry one link unit each, for bins and docs respectively.
+check_shard 0 'cargo nextest run --all-features --test=c --test=g -E not test(serve_tests)' 2
 grep -Fqx 'cargo nextest run --all-features --bins -E not test(serve_tests)' "${CARGO_LOG}" ||
   fail 'shard 0 lost its --bins invocation'
+check_shard 1 'cargo nextest run --all-features --test=a --test=d --test=h -E not test(serve_tests)' 1
+check_shard 2 'cargo nextest run --all-features --test=b --test=e --test=nested -E not test(serve_tests)' 1
+check_shard 3 'cargo nextest run --all-features --test=f -E not test(serve_tests)' 2
 grep -Fqx 'cargo test --all-features --doc' "${CARGO_LOG}" ||
-  fail 'shard 0 lost its --doc invocation'
-check_shard 1 'cargo nextest run --all-features --test=b --test=f -E not test(serve_tests)' 1
-check_shard 2 'cargo nextest run --all-features --test=c --test=g -E not test(serve_tests)' 1
-check_shard 3 'cargo nextest run --all-features --test=d --test=h -E not test(serve_tests)' 1
+  fail 'last shard lost its --doc invocation'
+
+# The former modulo assignment put both large targets on the same
+# worker. The new plan must isolate them and preserve the whole set.
+for name in a e; do
+  head -c 262144 /dev/zero >"tests/$name.rs"
+done
+: >"$CARGO_LOG"
+for shard in 0 1 2 3; do
+  bash ./test-shard-sandbox.sh "$shard" 4 >"$tmp/out"
+done
+if grep -q -- '--test=a .*--test=e ' "$CARGO_LOG"; then fail 'heavy inputs co-located'; fi
+printf '%s\n' a b c d e f g h nested >"$tmp/targets"
+grep -oE -- '--test=[a-z]+' "$CARGO_LOG" | cut -d= -f2 | sort >"$tmp/picked"
+diff -u "$tmp/targets" "$tmp/picked" || fail 'weighted partition dropped or repeated a target'
+: >tests/a.rs
+: >tests/e.rs
 
 # Decimal arguments with leading zeroes remain decimal, not Bash octal.
 : >"${CARGO_LOG}"
@@ -79,10 +95,10 @@ bash ./test-shard-sandbox.sh 00 04 >"${tmp}/out" 2>"${tmp}/err" || {
   cat "${tmp}/err" >&2
   fail 'leading-zero decimal invocation failed'
 }
-grep -Fqx 'cargo nextest run --all-features --test=a --test=e --test=nested -E not test(serve_tests)' "${CARGO_LOG}" ||
+grep -Fqx 'cargo nextest run --all-features --test=c --test=g -E not test(serve_tests)' "${CARGO_LOG}" ||
   fail 'leading-zero decimal invocation selected the wrong targets'
 cargo_calls="$(wc -l <"${CARGO_LOG}")"
-[[ ${cargo_calls} -eq 3 ]] ||
+[[ ${cargo_calls} -eq 2 ]] ||
   fail 'leading-zero decimal invocation made an unexpected number of cargo calls'
 
 # The largest signed Bash integer is valid as COUNT, including with leading
