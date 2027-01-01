@@ -15,23 +15,27 @@ This entry refreshes our performance-engineering track past [Tracy `0.13.1`](./t
 All release details below are verified directly from [`wolfpld/tracy/NEWS`](https://github.com/wolfpld/tracy/blob/master/NEWS) (BSD-3-Clause, [Context7 metadata](https://context7.com/wolfpld/tracy)).
 
 ### `v0.15.1` (Dec 18, 2026)
+
 - **ARM64 Windows:** Added ARM64 Windows CI builds including official release binaries.
 - **GPU Zone Comparison:** The trace-compare window can now display and compare **GPU zones** side by side.
 - **Tracy Assist Simplification:** Requires only a single chat model; the separate embeddings model and `"learn manual"` step for semantic manual search were removed.
 - **Fixes & Hardening:** Fixed zero key-repeat-rate handling on Wayland, fixed `vkResetQueryPool` discovery on **Vulkan 1.0 and 1.1**, improved function-name shortening edge cases, and landed hardening fixes.
 
 ### `v0.15.0` (Nov 5, 2026)
+
 - **API Break:** Lock-related `AfterUnlock` instrumentation methods were renamed to `BeforeUnlock`.
 - **New `monitor` Utility (Linux):** Launches or attaches to an **uninstrumented** Linux process and performs sampling call-stack profiling — narrowing the overlap with [samply](./samply-and-bytehound-rust-cpu-memory-profiling-vs-perf-2026.md) and [simpleperf](./android-simpleperf-profcollectd-and-coresight-etm-autofdo-2025-2026-trbe-branch-list-bolt-rustc-1100-profile-sample-use-and-samply-workflows-for-id-android-2026.md).
 - **Android Exit-Crash Fix:** Fixed a **use-after-free crash** during program exit when the profiler resolved symbols after static objects had already been destroyed on Android.
 - **Web & Automation:** Added web-hosted trace loading in the web demo, a C API for sections, frame/per-section exports in `cvsexport` (`-F` / `-S`), CJK typography rendering, plot filtering + optional tree hierarchy, and improved Apple system info reporting.
 
 ### `v0.14.0` (Aug 9, 2026) & `v0.14.1` (Aug 22, 2026)
+
 - **API Break (`v0.14.0`):** Removed `Secure` variants of memory alloc/free macros because the secure code path is now **always enabled** (`TracySecureAlloc(...)` -> `TracyAlloc(...)`).
 - **WebGPU & Utilities:** Added **WebGPU** profiling support, the **`tracy-merge`** utility for combining trace files, Windows on ARM64 with MSVC, official macOS (manual quarantine handling) and Linux AppImage (Ubuntu 24.04 base, Wayland-required) binaries, extended CUDA memory tracking, and `TracyLogString` source/severity metadata.
 - **`v0.14.1`:** Dropped loading support for pre-`0.11` traces and hardened string-length encoding in the wire protocol.
 
 ### Failure Modes & Operational Notes
+
 - **No cross-version wire guarantee:** Tracy explicitly warns that mismatched client/server versions are not guaranteed to interoperate and network-protocol breakages are not enumerated in release notes. Pin client and GUI versions together in Nix/CI.
 - **Macro Migration:** Codebases upgrading from `0.13.x` must replace `TracySecureAlloc` / `TracySecureFree` macros and rename `AfterUnlock` hooks to `BeforeUnlock`.
 
