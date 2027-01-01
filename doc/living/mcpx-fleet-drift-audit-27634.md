@@ -83,3 +83,8 @@ Re-run read-only checks from repo root:
 ## Change log
 
 - r1 (2026-12-19): Initial bounded 4-item drift audit for #27634 (`5f5ee18475`).
+
+## Related
+
+- Canonical schedule inventory: [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md).
+- Patch-series exchange contract: [doc/living/patch-series-exchange.md](./patch-series-exchange.md).

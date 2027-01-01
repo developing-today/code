@@ -1018,6 +1018,60 @@ and own-path clippy remains unobserved until a verify run gets past the
 id-grants baseline; compile/runtime/clippy proof is the parent's verify
 dispatch.
 
+## Round 38 fix-forward lane B — set fix12b38-id-sync-2 (PR #36124)
+
+Verify-1 run 53076363837: all three stems `TEST_RC=101`,
+`CLIPPY_RC_id-sync=101`. Clippy stopped on the id-grants baseline (#35382,
+6 errors) before reaching id-sync test targets, so own-path clippy was
+unobserved; the hardening below is static. Test-side fixes only; no
+production code, no public API change, no local cargo.
+
+- **b32 ingest gate** (`audit_20270101_0034_b32_ingest_gate_proptest.rs`):
+  compile error E0382 ×3 (lines 107/189/194) — borrow of moved `err` /
+  `future_err` / `stale_err`. `RejectReason` derives `Clone`, not `Copy`
+  (`pkgs/id/crates/id-sync/src/federation/slices/b32_ingest_gate.rs:173`),
+  so `prop_assert_eq!(err, ...)` moves it before the predicate checks
+  (`is_replay` :207, `is_freshness_error` :213). Fix: predicate asserts
+  first, equality assert last, at all three sites; no assertion dropped
+  or weakened, no clone added. Remaining oracles re-checked statically
+  against `admit` stage order (signature presence → signer binding →
+  signature → semantic digest → authorization → freshness → replay) in
+  the same file; tampered-payload `SemanticInvalid` holds because the
+  preimage binds `payload_digest`, not the payload bytes (:122-132).
+- **negative cache** (`audit_20270101_0126_negative_cache_proptest.rs`):
+  runtime oracle failure in `budget_accounting_and_model_equivalence`,
+  left `1` right `0` at line 135; minimal input insert k0 ttl=1 at
+  t=100, then insert k1 ttl=0 at t=101. Test model error, not production:
+  expiry is lazy — `insert` removes/replaces only the same key
+  (`pkgs/id/crates/id-sync/src/negative_cache.rs:58-77`), expired entries
+  for other keys stay retained and counted by `entry_count` (:109-113)
+  until `contains` on that key removes it (:84-86) or `prune_expired`
+  sweeps (:134-143). The model swept expired entries on every insert
+  (`model.retain(...)`); removed that sweep with an explanatory comment.
+  Model `contains`/`prune`/`clear`/zero-TTL arms already matched
+  production. Also made `key_for` a `const fn` (pedantic
+  `missing_const_for_fn`, unobserved by clippy).
+- **admission** (`audit_234450_admission_proptest.rs`): compile error ×2
+  (lines 165/176) — invalid format string. `prop_assert!` stringifies its
+  condition into a format string, so the struct-pattern braces in
+  `EnvelopeError::Field { field: "domain", .. }` / `{ field: "payload", .. }`
+  do not parse. Fix: bind each `matches!` to a named bool, then
+  `prop_assert!(bool)`; assertions unchanged in strength. Oracle
+  alignment: `decode_carrier` returns exactly those `Field` errors for
+  wrong domain / undecodable payload before revocation checks
+  (`pkgs/id/crates/id-sync/src/admission.rs:388-404`; `admit` calls it at
+  :276 before `check_carrier_revocations` at :282); revocation policy strings
+  ("envelope key" / "presenting peer" / "event author") at :420/:425/:432;
+  topic allowlist `["ws", "http/pull", "http/log"]` at :546-549;
+  `SYNC_DOMAIN`/`BRIDGE_ADMISSION_DOMAIN` at :122/:440.
+
+Clippy hardening (own paths, since clippy never reached them): all three
+files now carry the sibling audit-proptest crate-level
+`#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]`
+(admission previously had no allow line at all). Residual risk: b32 and
+admission suites have never executed (compile-blocked in verify-1) and
+own-path clippy remains unobserved until a verify run gets past the
+id-grants baseline; proof is the parent's verify dispatch.
 ## Round 38 fix-forward lane B — set fix12b38-id-store-1 (PR #36128)
 
 Verify-1 run 53076363535: all three stems `TEST_RC=101`,
