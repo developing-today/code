@@ -344,3 +344,44 @@ test("profile follows the active guest across a switch and eject", async () => {
   assert.equal(playerProfile("chip8", {}), "chip8");
   assert.equal(playerProfile("chess", { cart_profile: "xochip" }), "default");
 });
+
+test("hosted metrics isolate a single observed request and disclose only timing and build", async () => {
+  const { observeHostedTiming, readHostedTiming } = await import("./diagnostics-panel.mjs");
+  const origin = "https://id.test";
+  const entry = {
+    name: origin + "/try/runs?actor=private", requestStart: 12, responseStart: 48, transferSize: 700,
+    serverTiming: [
+      { name: "compute", duration: 29 }, { name: "catalog", duration: 25 },
+      { name: "id-do", duration: 15 }, { name: "id-d1", duration: 10 },
+      { name: "id-release", description: "a".repeat(40) },
+    ],
+  };
+  const sample = readHostedTiming(entry, origin);
+  assert.deepEqual(sample, {
+    state: "measured", workerMs: 29, doMs: 15, d1Ms: 10,
+    queueMs: null, networkMs: 7, release: "a".repeat(40),
+  });
+  const snap = buildDiagnosticSnapshot({ remotePhases: sample });
+  assert.equal(snap.remotePhases.wallEqualsCpuClaimed, false);
+  assert.doesNotMatch(JSON.stringify(snap), /private|actor|https:/);
+  for (const patch of [
+    { name: "https://foreign.invalid/try/runs" }, { transferSize: 0 }, { workerStart: 1 },
+    { responseStatus: 304 }, { serverTiming: [...entry.serverTiming, entry.serverTiming[0]] },
+  ]) assert.equal(readHostedTiming({ ...entry, ...patch }, origin), null);
+  let callback;
+  const read = observeHostedTiming({
+    location: {origin},
+    PerformanceObserver: class {
+      constructor(fn) { callback = fn; }
+      observe(opts) { assert.deepEqual(opts, {type: "resource", buffered: true}); }
+    },
+  });
+  assert.equal(read(), null);
+  callback({ getEntries: () => [entry] });
+  assert.deepEqual(read(), sample);
+  callback({ getEntries: () => [{...entry, responseStart: 13, serverTiming: [entry.serverTiming[0]]}] });
+  assert.equal(read().networkMs, null);
+  assert.equal(read().doMs, null);
+  assert.equal(read().d1Ms, null);
+  assert.equal(observeHostedTiming({})(), null);
+});

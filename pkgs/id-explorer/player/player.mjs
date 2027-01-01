@@ -49,7 +49,7 @@ import {
   readRunConsent,
 } from "./replay-viewer.mjs";
 import { renderSurface } from "./renderer.mjs";
-import { buildDiagnosticSnapshot, createPlayerMeasurements, playerProfile, renderDiagnosticsDom } from "../platforms/diagnostics-panel.mjs";
+import { buildDiagnosticSnapshot, createPlayerMeasurements, observeHostedTiming, playerProfile, renderDiagnosticsDom } from "../platforms/diagnostics-panel.mjs";
 import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
 import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
@@ -1096,6 +1096,7 @@ async function finishAndArchiveRun(reason = "finished", { keepalive = false } = 
 }
 
 const playerMeter = createPlayerMeasurements();
+const latestPlayerTiming = observeHostedTiming();
 
 function instrumentApp(rawApp) {
   if (!rawApp || rawApp.__idRunInstrumented) return rawApp;
@@ -2625,6 +2626,7 @@ function recordPlayerFrame() {
     runtimeVersion: String(meta?.version || "v1"),
     systemId: id,
     profileId: playerProfile(id, state),
+    remotePhases: latestPlayerTiming(),
     guestHash: currentBuildSha256 === "unpinned" ? null : currentBuildSha256,
     supportMode: "supported",
   });

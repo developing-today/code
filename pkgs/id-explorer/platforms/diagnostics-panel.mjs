@@ -160,6 +160,8 @@ export function buildDiagnosticSnapshot(input) {
   const remoteState = rawRemote.state === "measured" ? "measured" : "unknown";
   const remotePhases = Object.freeze({
     state: remoteState,
+    release: remoteState === "measured" && typeof rawRemote.release === "string" &&
+      /^[a-f0-9]{40}$/i.test(rawRemote.release) ? rawRemote.release : null,
     workerMs: remoteState === "measured" ? finiteOrNull(rawRemote.workerMs) : null,
     doMs: remoteState === "measured" ? finiteOrNull(rawRemote.doMs) : null,
     d1Ms: remoteState === "measured" ? finiteOrNull(rawRemote.d1Ms) : null,
@@ -236,12 +238,13 @@ function diagnosticRows(snapshot) {
     ["Cold Launch", formatMetric(s.coldLaunchMs, "ms")],
     ["Save Time", formatMetric(s.saveMs, "ms")],
     ["Sync Time", formatMetric(s.syncMs, "ms")],
+    ["Remote Release", formatMetric(s.remotePhases.release)],
     ["Remote State", formatMetric(s.remotePhases.state)],
     ["Remote Worker", formatMetric(s.remotePhases.workerMs, "ms")],
     ["Remote DO", formatMetric(s.remotePhases.doMs, "ms")],
     ["Remote D1", formatMetric(s.remotePhases.d1Ms, "ms")],
     ["Remote Queue", formatMetric(s.remotePhases.queueMs, "ms")],
-    ["Remote Network", formatMetric(s.remotePhases.networkMs, "ms")],
+    ["Remote Network (estimated)", formatMetric(s.remotePhases.networkMs, "ms")],
     ["Privacy Sanitized", s.privacy.sanitized ? `yes (stripped ${s.privacy.strippedCount})` : "no"],
   ];
 }
@@ -414,4 +417,56 @@ export function createPlayerMeasurements(now = () => performance.now()) {
 export function playerProfile(id, state) {
   if (id !== "chip8") return "default";
   return ["superchip", "xochip"].includes(state?.cart_profile) ? state.cart_profile : "chip8";
+}
+
+// Read one same-origin Resource Timing entry at a time. Never combine spans
+// from different requests, retain URLs or report client timings to a server.
+export function readHostedTiming(entry, origin) {
+  if (!origin || origin === "null" || !Array.isArray(entry?.serverTiming)) return null;
+  let url;
+  try { url = new URL(entry.name); } catch { return null; }
+  if (url.origin !== origin || !url.pathname.startsWith("/try/")) return null;
+  // A cached response or service worker can replay old Server-Timing fields.
+  if (!(entry.transferSize > 0) || entry.workerStart > 0 || entry.responseStatus === 304) return null;
+  const get = (name) => {
+    const fields = entry.serverTiming.filter(item => item.name === name);
+    return fields.length === 1 ? fields[0] : null;
+  };
+  const workerMs = finiteOrNull(get("compute")?.duration);
+  if (workerMs === null) return null;
+  const start = finiteOrNull(entry.requestStart);
+  const firstByte = finiteOrNull(entry.responseStart);
+  // This residual includes proxy/transport overhead, never a CPU sample.
+  const networkMs = start !== null && firstByte !== null && start > 0
+    ? finiteOrNull(firstByte - start - workerMs) : null;
+  const release = get("id-release")?.description;
+  return Object.freeze({
+    state: "measured", workerMs,
+    doMs: finiteOrNull(get("id-do")?.duration),
+    d1Ms: finiteOrNull(get("id-d1")?.duration),
+    queueMs: finiteOrNull(get("id-queue")?.duration),
+    networkMs,
+    release: typeof release === "string" && /^[a-f0-9]{40}$/i.test(release) ? release : null,
+  });
+}
+
+export function observeHostedTiming(root = globalThis) {
+  let sample = null;
+  const accept = (entry) => {
+    const next = readHostedTiming(entry, root.location?.origin);
+    if (next) sample = next;
+  };
+  try {
+    const observer = new root.PerformanceObserver(list => {
+      for (const entry of list.getEntries()) accept(entry);
+    });
+    observer.observe({ type: "resource", buffered: true });
+    root.addEventListener?.("pagehide", event => {
+      if (!event.persisted) observer.disconnect();
+    });
+  } catch {
+    // File editions, webviews without Resource Timing and test hosts may
+    // lack an observer. They still have all local player measurements.
+  }
+  return () => sample;
 }
