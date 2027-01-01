@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 //! Property-based tests for [`id_sync::thin_codec`].
 
@@ -128,9 +128,7 @@ proptest! {
         qos in arb_thin_qos(),
         sync_state in arb_sync_state(),
         room_id in arb_label(),
-        msg_seed in any::<u8>(),
     ) {
-        let _ = msg_seed;
         // Use a nested strategy via prop_flat_map-free deterministic selection for speed,
         // or test SubscribeRoom/JournalHead/ConfirmAct directly; full variant coverage below.
         let msg = ThinMessage::JournalHead {
@@ -160,7 +158,7 @@ proptest! {
         prop_assert_eq!(meta.qos, qos);
         prop_assert_eq!(meta.sync_state, sync_state);
         prop_assert_eq!(meta.interest, Some(InterestScope::SingleRoom(room_id)));
-        prop_assert_eq!(decoded, msg);
+        prop_assert_eq!(decoded.clone(), msg);
 
         let re_encoded = encode_thin_frame(
             frame.sender,

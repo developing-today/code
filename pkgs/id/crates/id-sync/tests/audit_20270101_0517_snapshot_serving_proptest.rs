@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 //! Property-based tests for [`id_sync::snapshot_serving`].
 
@@ -45,7 +45,24 @@ proptest! {
             owner_tuned_limits: None,
             now_ms: 0,
         };
-        prop_assert_eq!(serving.effective_limits(&ctx_none), ceilings);
+        // Untuned shares fall back to the v1 defaults, still clamped
+        // field-by-field to the platform ceilings (serving_limits.rs
+        // `ShareServingLimits::effective`), not to the ceilings alone.
+        let defaults = ShareServingLimits::v1_defaults();
+        prop_assert_eq!(
+            serving.effective_limits(&ctx_none),
+            ShareServingLimits {
+                max_objects_per_fetch: defaults
+                    .max_objects_per_fetch
+                    .min(ceilings.max_objects_per_fetch),
+                max_bytes_per_fetch: defaults
+                    .max_bytes_per_fetch
+                    .min(ceilings.max_bytes_per_fetch),
+                max_requests_per_minute: defaults
+                    .max_requests_per_minute
+                    .min(ceilings.max_requests_per_minute),
+            }
+        );
 
         let ctx_some = SnapshotReadContext {
             owner: "o",
@@ -82,7 +99,7 @@ proptest! {
         let snap: Vec<Vec<u8>> = sizes
             .iter()
             .enumerate()
-            .map(|(i, &len)| vec![(i % 251) as u8; len])
+            .map(|(i, &len)| vec![u8::try_from(i % 251).expect("byte pattern fits u8"); len])
             .collect();
         let ctx = SnapshotReadContext {
             owner: "owner",
@@ -98,11 +115,17 @@ proptest! {
         loop {
             let page = serving.serve_page(&ctx, &snap, from).expect("page serves");
             prop_assert_eq!(page.fetch.start, from);
-            prop_assert_eq!(page.len() as u64, page.fetch.objects);
+            prop_assert_eq!(
+                u64::try_from(page.len()).expect("page len fits u64"),
+                page.fetch.objects
+            );
             prop_assert_eq!(page.is_empty(), page.len() == 0);
             prop_assert_eq!(page.is_complete(), !page.is_capped());
             prop_assert_eq!(page.is_capped(), page.resume_from().is_some());
-            prop_assert!((page.len() as u64) <= eff.max_objects_per_fetch.max(1));
+            prop_assert!(
+                u64::try_from(page.len()).expect("page len fits u64")
+                    <= eff.max_objects_per_fetch.max(1)
+            );
 
             collected.extend(page.objects.iter().cloned());
             match page.resume_from() {
@@ -124,7 +147,9 @@ proptest! {
     ) {
         let mut serving = SnapshotServing::new(generous_owner(), ShareServingLimits::v1_defaults());
         let snap: Vec<Vec<u8>> = sizes.iter().map(|&n| vec![0x42; n]).collect();
-        let from = (snap.len() as u64).saturating_add(extra);
+        let from = u64::try_from(snap.len())
+            .expect("snapshot len fits u64")
+            .saturating_add(extra);
         let ctx = SnapshotReadContext {
             owner: "owner",
             share: "share",

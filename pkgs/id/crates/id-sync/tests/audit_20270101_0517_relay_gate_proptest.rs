@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 //! Property-based tests for [`id_sync::relay_gate`].
 
@@ -124,11 +124,12 @@ proptest! {
         let GateDecision::Forward(out) = decision else {
             return Err(TestCaseError::fail("expected Forward"));
         };
-        prop_assert_eq!(out.envelope, inbound.envelope);
+        prop_assert_eq!(&out.envelope, &inbound.envelope);
         prop_assert_eq!(out.message_id().expect("out id"), expected_id);
         prop_assert_eq!(out.hops.len(), 1);
-        prop_assert_eq!(out.hops[0].relay.as_str(), gate.relay_id().as_str());
-        prop_assert_eq!(out.hops[0].previous_hop, None);
+        let relay_id = gate.relay_id();
+        prop_assert_eq!(out.hops[0].relay.as_str(), relay_id.as_str());
+        prop_assert_eq!(&out.hops[0].previous_hop, &None);
         prop_assert_eq!(gate.forwarded(), 1);
 
         let replay = gate.decide(&inbound, received_at.saturating_add(1));
@@ -148,10 +149,11 @@ proptest! {
         let mut empty_gate = RelayGate::new(&key(relay_seed), AllowlistFrontier::new());
         let valid_msg = RelayedMessage::new(signed_envelope(origin_seed, sequence, payload.clone()));
         let unauth = empty_gate.decide(&valid_msg, 2_000);
-        prop_assert!(matches!(
+        let is_not_authorized = matches!(
             unauth,
             GateDecision::Refuse(GateRefusal::NotAuthorized { .. })
-        ));
+        );
+        prop_assert!(is_not_authorized);
         prop_assert_eq!(empty_gate.dedupe_len(), 0);
 
         // Authorized origin but tampered payload.
@@ -180,12 +182,18 @@ proptest! {
         let mut gate = RelayGate::with_dedupe_capacity(&key(7), frontier, capacity);
 
         for seq in 0..count {
-            let msg = RelayedMessage::new(signed_envelope(1, seq as u64, vec![seq as u8]));
-            prop_assert!(gate.decide(&msg, 2_000 + seq as u64).is_forward());
+            let seq_u64 = u64::try_from(seq).expect("seq fits u64");
+            let msg = RelayedMessage::new(signed_envelope(
+                1,
+                seq_u64,
+                vec![u8::try_from(seq).expect("seq fits u8")],
+            ));
+            prop_assert!(gate.decide(&msg, 2_000 + seq_u64).is_forward());
         }
 
         let expected_len = count.min(capacity);
-        let expected_evicted = count.saturating_sub(capacity) as u64;
+        let expected_evicted =
+            u64::try_from(count.saturating_sub(capacity)).expect("count fits u64");
         prop_assert_eq!(gate.dedupe_capacity(), capacity);
         prop_assert_eq!(gate.dedupe_len(), expected_len);
         prop_assert_eq!(gate.forwarded(), expected_len);
@@ -212,9 +220,14 @@ proptest! {
         let mut hops = Vec::with_capacity(max_hops);
         let mut prev: Option<String> = None;
         for i in 0..max_hops {
-            let hop_seed = 10u8 + i as u8;
-            let rec = HopRecord::signed(&key(hop_seed), &cap_id, prev.as_deref(), 2_000 + i as u64)
-                .expect("sign hop");
+            let hop_seed = 10u8 + u8::try_from(i).expect("hop index fits u8");
+            let rec = HopRecord::signed(
+                &key(hop_seed),
+                &cap_id,
+                prev.as_deref(),
+                2_000 + u64::try_from(i).expect("hop index fits u64"),
+            )
+            .expect("sign hop");
             prev = Some(key_id(hop_seed));
             hops.push(rec);
         }

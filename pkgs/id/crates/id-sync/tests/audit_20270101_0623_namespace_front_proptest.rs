@@ -8,6 +8,8 @@
 //! - Negative-cache `Absent` windows, binding override, and miss replacement
 //! - Bounded binding capacity (`max_bindings` clamped to >= 1) with oldest-first eviction
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use id_sync::namespace_front::{
     Answer, Fetched, Lookup, ResolverFront, is_current, name_key,
 };
@@ -62,7 +64,7 @@ proptest! {
         prop_assert_eq!(front.in_flight(), 1);
 
         let done = front.complete(&key, Fetched::Found { value, ttl_ms }, t0);
-        prop_assert_eq!(done.answer, Answer::Found(value));
+        prop_assert_eq!(&done.answer, &Answer::Found(value));
         prop_assert!(is_current(&done.answer));
         prop_assert_eq!(done.waiters, waiters);
         prop_assert_eq!(front.in_flight(), 0);
@@ -111,8 +113,8 @@ proptest! {
         let done = front.complete(&key, Fetched::Unavailable, expected_due);
         prop_assert_eq!(done.waiters, vec![waiter_id]);
         prop_assert_eq!(
-            done.answer,
-            Answer::Offline(OfflineAnswer {
+            &done.answer,
+            &Answer::Offline(OfflineAnswer {
                 value,
                 staleness: Staleness::WithinLease {
                     age_ms: expected_due.saturating_sub(t0),
@@ -141,8 +143,8 @@ proptest! {
         prop_assert_eq!(front.lookup(&key, expired_now), Lookup::Fetch { serve: None });
         let done = front.complete(&key, Fetched::Unavailable, expired_now);
         prop_assert_eq!(
-            done.answer,
-            Answer::Offline(OfflineAnswer {
+            &done.answer,
+            &Answer::Offline(OfflineAnswer {
                 value,
                 staleness: Staleness::Stale {
                     age_ms: ttl_ms.saturating_add(extra_ms),
@@ -155,7 +157,7 @@ proptest! {
         if uncached != key {
             prop_assert_eq!(front.lookup(&uncached, expired_now), Lookup::Fetch { serve: None });
             let unknown = front.complete(&uncached, Fetched::Unavailable, expired_now);
-            prop_assert_eq!(unknown.answer, Answer::Unknown);
+            prop_assert_eq!(&unknown.answer, &Answer::Unknown);
             prop_assert!(!is_current(&unknown.answer));
         }
     }
@@ -176,7 +178,7 @@ proptest! {
 
         let _ = front.lookup(&key, t0);
         let missed = front.complete(&key, Fetched::NotFound { ttl_ms }, t0);
-        prop_assert_eq!(missed.answer, Answer::NotFound);
+        prop_assert_eq!(&missed.answer, &Answer::NotFound);
         prop_assert!(is_current(&missed.answer));
 
         let offset = (ttl_ms.saturating_sub(1)).min(probe_fraction.saturating_mul(ttl_secs));
@@ -196,7 +198,7 @@ proptest! {
             },
             found_at,
         );
-        prop_assert_eq!(found.answer, Answer::Found(value));
+        prop_assert_eq!(&found.answer, &Answer::Found(value));
         prop_assert_eq!(front.lookup(&key, found_at), Lookup::Fresh(value));
 
         // A subsequent NotFound removes the verified binding and returns Absent.
