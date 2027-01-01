@@ -1,4 +1,14 @@
 //! OutboxHook priority ordering oracle for `WorldJournalAdmission` (P-WR-03, issue #10192).
+//!
+//! ABI.md drift audit (Run 20270101-101352, base 7955e3f3a606):
+//! Pure Rust `id-worlds` integration test for `WorldJournalAdmission`
+//! outbox priority ordering; no `extern "C"`, `#[no_mangle]`, or Roc
+//! host/WASM linear-memory FFI surface is exercised or exposed here.
+//! Verified against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` (0 ABI drift; Refs #20792, #20785).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
