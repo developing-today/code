@@ -137,7 +137,8 @@ proptest! {
         let mut cleared = hosted.clone();
         cleared.unsubscribe(&curated);
         prop_assert_eq!(cleared, ClientDiscoveryConfig::default());
-        prop_assert!(format!("{hosted:?}").contains("ClientDiscoveryConfig"));
+        let hosted_debug = format!("{hosted:?}");
+        prop_assert!(hosted_debug.contains("ClientDiscoveryConfig"));
     }
 
     #[test]

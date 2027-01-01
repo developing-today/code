@@ -51,7 +51,7 @@ proptest! {
         facts_required in any::<bool>(),
     ) {
         let fresh = ClientDiscoveryConfig::fresh_self_host();
-        prop_assert_eq!(fresh, ClientDiscoveryConfig::default());
+        prop_assert_eq!(fresh.clone(), ClientDiscoveryConfig::default());
         prop_assert!(fresh.is_invite_only());
         prop_assert_eq!(fresh.subscription_count(), 0);
         prop_assert!(fresh.allows_direct_connections());

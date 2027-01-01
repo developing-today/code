@@ -68,11 +68,11 @@ proptest! {
         ];
 
         for variant in variants {
-            let expected = variant.clone();
+            let expected = format!("{variant:?}");
             let result = expect_ok(variant);
             prop_assert!(result.is_ok());
             if let Ok(actual) = result {
-                prop_assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+                prop_assert_eq!(format!("{actual:?}"), expected);
             }
         }
     }

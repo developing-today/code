@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use ed25519_dalek::{SigningKey, VerifyingKey};
+use ed25519_dalek::SigningKey;
 use id_sync::federation::slices::b23_routing_state::LinkStatus;
 use id_sync::federation::slices::b24_topology_probe::{
     ConfigError, Evidence, Nonce, ProbeConfig, ProbeError, Prober, REQUEST_DOMAIN,
@@ -59,8 +59,9 @@ fn domain_prefixes_and_config_rejections() {
             cfg,
             self_peers,
             0
-        ),
-        Err(ConfigError::SelfProbe)
+        )
+        .err(),
+        Some(ConfigError::SelfProbe)
     );
 
     let zero_timeout = ProbeConfig {
@@ -75,8 +76,9 @@ fn domain_prefixes_and_config_rejections() {
             zero_timeout,
             BTreeMap::new(),
             0
-        ),
-        Err(ConfigError::ZeroDuration)
+        )
+        .err(),
+        Some(ConfigError::ZeroDuration)
     );
 
     let zero_ttl = ProbeConfig { ttl: 0, ..cfg };
@@ -88,8 +90,9 @@ fn domain_prefixes_and_config_rejections() {
             zero_ttl,
             BTreeMap::new(),
             0
-        ),
-        Err(ConfigError::ZeroDuration)
+        )
+        .err(),
+        Some(ConfigError::ZeroDuration)
     );
 }
 
@@ -285,6 +288,5 @@ proptest! {
             prober.due(start_at + timeout + 1),
             vec![String::from("peer-b")]
         );
-        let _: VerifyingKey = make_key(peer_seed).verifying_key();
     }
 }
