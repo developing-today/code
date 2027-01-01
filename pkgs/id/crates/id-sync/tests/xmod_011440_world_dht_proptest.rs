@@ -109,11 +109,13 @@ proptest! {
 
         if let Ok(net) = result {
             let cloned = net.clone();
-            prop_assert!(!format!("{cloned:?}").is_empty());
+            let cloned_debug = format!("{cloned:?}");
+            prop_assert!(!cloned_debug.is_empty());
         }
 
         let default_net = Network::default();
-        prop_assert!(!format!("{default_net:?}").is_empty());
+        let default_debug = format!("{default_net:?}");
+        prop_assert!(!default_debug.is_empty());
     }
 
     #[test]
@@ -222,8 +224,9 @@ proptest! {
         prop_assert!(empty.added.is_empty());
         prop_assert!(empty.removed.is_empty());
         prop_assert!(empty.refused.is_empty());
+        let report_debug = format!("{empty:?}");
+        prop_assert!(!report_debug.is_empty());
         prop_assert_eq!(empty.clone(), empty);
-        prop_assert!(!format!("{empty:?}").is_empty());
 
         let mut announcer = WorldAnnouncer::with_sink(TestSink::default());
         for (world, should_add) in ops {
