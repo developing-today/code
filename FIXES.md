@@ -394,6 +394,61 @@ Residual risk: the suite has never executed (compile blocked verify-1) and
 own-path clippy remains unobserved until a verify run gets past the id-grants
 baseline; compile/runtime proof is the parent's verify dispatch.
 
+## Round 36 fix-forward lane B — set fix12b36-id-store-1 (PR #36059)
+
+Verify-1 run 53052364883:
+`TEST_RC_id-store_audit_215947_ordered_cache_pass5_proptest=101`, single
+compile error at test :25 — "there is no argument named `cache`", with
+rustc's note that `format_args!` cannot capture variables when the format
+string is expanded from a macro (the error originates in `prop_assert`'s
+expansion). Clippy stopped on the id-grants baseline (#35382) before
+reaching this file, so own-path clippy was audited by hand. Test-side fix
+only; no production code, no public API change, no assertion weakened, no
+local cargo run (CI-first).
+
+Root cause: `prop_assert!(format!("{cache:?}").contains("OrderedCache"))`
+nests a captured-identifier format string inside `prop_assert!`, which
+re-expands its argument through `concat!`/`format_args!`; macro-expanded
+format strings cannot capture surrounding variables, so `{cache:?}` has no
+argument to bind. Fixed by hoisting the formatting out of the macro —
+`let debug = format!("{cache:?}"); prop_assert!(debug.contains("OrderedCache"));`
+— same exact oracle. The `Debug` impl being asserted is
+`pkgs/id/crates/id-store/src/ordered_cache.rs:27-33`
+(`debug_struct("OrderedCache")` with the `budget` field, non-exhaustive),
+so the rendered string contains `OrderedCache` as asserted.
+
+Oracle alignment re-checked against production for the whole suite:
+`open` creates both tables and never evicts on a smaller budget
+(`ordered_cache.rs:44-52`); `get` returns `None` for absent rows (:55-61);
+`put` counts logical key+value bytes, evicts unkept FIFO candidates only
+when over budget/row cap, and returns the evicted count (:85-145), so the
+within-budget roundtrip evicts 0 and the kept-rows scenario (budget =
+kept + one unkept row, equal-sized old/new rows) evicts exactly the old
+row; kept rows accept an identical-bytes overwrite with `Ok(0)` and reject
+different bytes (:96-101); `get_binary` strips the `0` tag, rejects other
+tags and any length other than the exact expected payload (:71-80);
+`keep` rejects an empty selection and rolls back atomically when a later
+key is missing because the write transaction is dropped uncommitted
+(:149-166); `remove` refuses a kept row without `explicit` and releases it
+with `explicit=true` (:169-182); keys must be non-empty and ≤4096 bytes
+(`checked`, :36-39), so `""` and the 4097-byte key are rejected by
+`get`/`put`/`remove` alike. Budget arithmetic in the binary test cannot
+evict (worst case ≈313 of 4096 bytes), so no assertion depends on eviction
+there.
+
+Latent-error / clippy hand audit of the whole file (rustc reported only the
+one error, but clippy never reached the target): the other two captured
+format strings (`"{key}-json"`, `"{present_key}-missing"`) sit in plain
+code, not inside a macro, so capture is legal there; no other
+`prop_assert!` argument contains a format string or braces; every
+`prop_assert_eq!` side is owned or `Copy`; both `.clone()`s (`value`,
+`payload`) feed later assertions; no `unwrap`/`expect`/`panic`, no casts
+(`u64::try_from(...).unwrap_or(u64::MAX)` only). Hardening while here:
+rewrapped the one >100-column comment line in the atomic-keep test.
+
+Residual risk: the suite has never executed (compile blocked verify-1) and
+own-path clippy remains unobserved until a verify run gets past the
+id-grants baseline; compile/runtime proof is the parent's verify dispatch.
 ## Round 36 fix-forward lane B — set fix12b36-id-sync-3 (PR #36056)
 
 Verify-1 run 53052365246: all three stems `TEST_RC=101` (compile only, no
