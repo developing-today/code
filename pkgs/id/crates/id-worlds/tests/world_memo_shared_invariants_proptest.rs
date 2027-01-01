@@ -37,7 +37,9 @@ proptest! {
         value in memo_value_strat(),
     ) {
         let valid = hex64_from_bytes(&key_bytes);
-        let res = value_result(&valid, &value).expect("valid 64-char lowercase hex");
+        let Some(res) = value_result(&valid, &value) else {
+            return Err(TestCaseError::fail("value_result returned None for valid key"));
+        };
         prop_assert_eq!(res.memo_key, key_bytes);
         prop_assert_eq!(res.output_hash, *blake3::hash(&value.output).as_bytes());
         prop_assert_eq!(res.next_snapshot_hash, *blake3::hash(&value.next_snapshot).as_bytes());
@@ -48,7 +50,8 @@ proptest! {
             prop_assert!(value_result(&upper, &value).is_none());
         }
         prop_assert!(value_result(&valid[..63], &value).is_none());
-        prop_assert!(value_result(&format!("{valid}0"), &value).is_none());
+        let too_long = format!("{valid}0");
+        prop_assert!(value_result(&too_long, &value).is_none());
     }
 
     #[test]
@@ -58,8 +61,12 @@ proptest! {
         key_bytes in any::<[u8; 32]>(),
     ) {
         let valid = hex64_from_bytes(&key_bytes);
-        let first = shared_key(&secret, &scope, &valid).expect("valid key");
-        let second = shared_key(&secret, &scope, &valid).expect("valid key");
+        let Some(first) = shared_key(&secret, &scope, &valid) else {
+            return Err(TestCaseError::fail("shared_key returned None for valid key"));
+        };
+        let Some(second) = shared_key(&secret, &scope, &valid) else {
+            return Err(TestCaseError::fail("shared_key returned None for valid key"));
+        };
         prop_assert_eq!(&first, &second);
         prop_assert_eq!(first.len(), 64);
         prop_assert!(first.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
@@ -86,7 +93,7 @@ proptest! {
         };
         let admission = admit_offer(
             &eligibility,
-            &VerificationPosture::default(),
+            &VerificationPosture::AlwaysReconstruct,
             &TrustLedger::default(),
             &audit_seed,
             &bad_key,
@@ -109,7 +116,7 @@ proptest! {
         };
         let bad = admit_offer(
             &eligibility,
-            &VerificationPosture::default(),
+            &VerificationPosture::AlwaysReconstruct,
             &TrustLedger::default(),
             &audit_seed,
             "zzzz",
@@ -119,7 +126,9 @@ proptest! {
 
         let valid = hex64_from_bytes(&key_bytes);
         let signing_key = SigningKey::from_bytes(&builder_seed);
-        let receipt = sign_value(&signing_key, &valid, &value).expect("valid signature");
+        let Some(receipt) = sign_value(&signing_key, &valid, &value) else {
+            return Err(TestCaseError::fail("sign_value returned None for valid key"));
+        };
         let offer = SharedMemoOffer {
             value: value.clone(),
             receipts: vec![receipt],
