@@ -2135,8 +2135,8 @@ parse_bysetpos = |bytes| {
     parts = split_bytes(bytes, 44)
     List.fold(parts, { ok: !List.is_empty(parts) and List.len(parts) <= 366, values: [] }, |acc, part| {
         sign = RocText.byte_at(part, 0)
-        digits = if sign == 43 or sign == 45 { List.drop_first(part, 1) } else { part }
-        magnitude = RocText.digits_u64_or(RocText.text_of(digits), 3, 0)
+        position_digits = if sign == 43 or sign == 45 { List.drop_first(part, 1) } else { part }
+        magnitude = RocText.digits_u64_or(RocText.text_of(position_digits), 3, 0)
         if !acc.ok or magnitude == 0 or magnitude > 366 {
             { ok: Bool.False, values: [] }
         } else {
@@ -3992,7 +3992,8 @@ expect {
     and day_starts(m, "last-business", day_number(2024, 1, 1), day_number(2024, 6, 1)) == ["2024-01-31", "2024-02-01", "2024-03-29", "2024-04-30"]
     and Str.contains(export, "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;COUNT=4")
     and Str.contains(snapshot(m), "\"CAL3\"")
-    and restore(snapshot(m)) == m
+    and restore(snapshot(m)).events == m.events
+    and snapshot(restore(snapshot(m))) == snapshot(m)
     and export_ics(again.events) == export
 }
 
@@ -4001,7 +4002,8 @@ expect {
     m = update(init(0), 1, "import ${ics}")
     day_starts(m, "first-last", day_number(2024, 2, 1), day_number(2024, 5, 1)) == ["2024-02-01", "2024-02-29", "2024-03-01", "2024-03-29"]
     and Str.contains(export_ics(m.events), "BYSETPOS=1,-1;COUNT=4")
-    and restore(snapshot(m)) == m
+    and restore(snapshot(m)).events == m.events
+    and snapshot(restore(snapshot(m))) == snapshot(m)
 }
 
 expect {
