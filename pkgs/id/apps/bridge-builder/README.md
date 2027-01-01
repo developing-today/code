@@ -38,3 +38,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/bridge-builder/stdio/build.sh
 ```
 
 Buttons/words (`[send]`, `[Hint]`, `[Next]`, `[Reset]`, `[Undo]`, `[Level]`, `[member-up]`, arrows) canonicalise to the same actions as the keys, for the button deck, the text box and the terminal alike. The snapshot format (`BB1` seed/level/tape) is unchanged, so legacy saves restore as before.
+
+## Manifest Drift Audit
+
+- **Audited at:** `c93c01a5aef881bd9474e5d4afe0749a95900b07` (`2027-01-01T14:21:44Z` / `2027-01-01T08:21:44-06:00`, model `Gemini`)
+- **Manifest check:** `app.toml` matches `game/Game.roc` (`wants` at lines 459–460 calling `RocCap.beat_subscription(m.running and m.phase == "in_progress", 250)`, `purity = "impure"`, `permissions = ["time.tick"]`), `program/main.roc`, `web/main.roc`, and `stdio/main.roc`.
+- **Tests verified statically:** 44 inline `expect` checks in `game/Game.roc` (0 code/manifest drift).
