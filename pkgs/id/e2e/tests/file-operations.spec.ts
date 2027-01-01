@@ -161,15 +161,48 @@ test.describe("File Rename", () => {
       }
     });
 
+    // Observe the server operation separately from the SPA navigation. A
+    // stuck rename handler must tell us whether it is waiting before the
+    // request, on the response, or after the receipt.
+    const renameRequest = page.waitForRequest(
+      (request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/rename",
+      { timeout: 10_000 },
+    );
+    const renameResponse = page.waitForResponse(
+      (response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/rename",
+      { timeout: 10_000 },
+    );
+
     // Click rename button
     await page.click("#rename-btn");
 
+    const request = await renameRequest;
+    expect(request.postDataJSON()).toMatchObject({ name: fileName, new_name: newName, archive: true });
+    const response = await renameResponse;
+    expect(response.ok()).toBeTruthy();
+    const receipt = (await response.json()) as {
+      name: string;
+      archived_original: string | null;
+      archived_replaced: string | null;
+    };
+    expect(receipt).toMatchObject({
+      name: newName,
+      archived_original: expect.any(String),
+      archived_replaced: null,
+    });
+
     // Should navigate to the new file URL
-    await page.waitForURL(new RegExp(`/edit/${newName}`), { timeout: 10_000 });
+    await page.waitForURL(new RegExp(`/edit/${newName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`), {
+      timeout: 10_000,
+    });
 
     // Verify the editor still works with the new name
     await expect(page.locator("#editor-container")).toBeVisible();
     await expect(page.locator("#editor-container")).toHaveAttribute("data-filename", newName);
+    expect(receipt.archived_original).toContain(fileName);
+
+    await page.goto("/files");
+    await expect(page.getByRole("link", { name: newName, exact: true })).toBeVisible({ timeout: 5_000 });
   });
 
   test("renamed file appears in file list with new name", async ({ page }) => {
