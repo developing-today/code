@@ -157,7 +157,7 @@
       "workflow": "desktop-commander-auto-release.yml",
       "address": "https://commander.security.cab",
       "next": "Main pushes under pkgs/desktop-commander/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback uses desktop-commander-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "7f73d757ceb67cdc12558613600f4d424eebe9d6"
+      "lastDeployedCommit": "dcc9fa030bf2973fc3d63563ab091ecc72466bb3"
     },
     {
       "name": "fleet-hosted",
