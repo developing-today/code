@@ -142,14 +142,21 @@ def make_handler(fake: FakeDrive):
                             continue
                         if name_m and meta["name"] != name_m.group(1):
                             continue
-                        out.append(
-                            {
-                                "id": fid,
-                                "name": meta["name"],
-                                "size": str(len(fake.files[fid])),
-                                "createdTime": meta.get("createdTime", ""),
-                            }
-                        )
+                        entry = {
+                            "id": fid,
+                            "name": meta["name"],
+                            "createdTime": meta.get("createdTime", ""),
+                            "parents": meta.get("parents", []),
+                            "trashed": bool(meta.get("trashed")),
+                            "mimeType": meta.get(
+                                "mimeType", "application/octet-stream"
+                            ),
+                        }
+                        if entry["mimeType"] == cold_store.DRIVE_SHORTCUT_MIME:
+                            entry["shortcutDetails"] = meta.get("shortcutDetails")
+                        else:
+                            entry["size"] = str(len(fake.files[fid]))
+                        out.append(entry)
                 response = {"files": out}
                 if parent_m and "pageSize" in qs:
                     page_size = int(qs["pageSize"][0])
@@ -185,11 +192,19 @@ def make_handler(fake: FakeDrive):
                         headers={"Content-Range": f"bytes {start}-{end}/{len(data)}"},
                     )
                     return
+                if fid not in fake.files:
+                    self._send(404, {"error": "not found"})
+                    return
                 data = fake.files[fid]
+                meta = fake.file_meta.get(fid, {})
                 self._send(
                     200,
                     {
                         "id": fid,
+                        "name": meta.get("name", ""),
+                        "parents": meta.get("parents", []),
+                        "trashed": bool(meta.get("trashed")),
+                        "mimeType": meta.get("mimeType", "application/octet-stream"),
                         "md5Checksum": hashlib.md5(data).hexdigest(),
                         "size": str(len(data)),
                     },
@@ -2154,6 +2169,94 @@ class TestGetBackup(ColdStoreTestBase):
             )
         with self.assertRaises(cold_store.ColdStoreError):
             self.store.get_backup("oracle", "x", str(Path(self.tmp.name) / "x"))
+
+
+class TestBackupShortcutReferences(ColdStoreTestBase):
+    def setUp(self):
+        super().setUp()
+        self.folder = self.store.ensure_folders()["db-backups/turso"]
+        self.name = "turso-20260101T020000Z-source.db.gz"
+        self.payload = b"fixture backup bytes"
+        self.target = self.seed_drive_file(self.name, self.folder, data=self.payload)
+        self.alias_name = "turso-20260102T020000Z-source.db.gz"
+        self.alias = self.seed_drive_file(self.alias_name, self.folder, data=b"")
+        self.fake.file_meta[self.alias].update(
+            {
+                "mimeType": cold_store.DRIVE_SHORTCUT_MIME,
+                "shortcutDetails": {"targetId": self.target},
+            }
+        )
+
+    def test_reference_listing_and_exact_restore(self):
+        rows = self.store.list_backups("turso")
+        got = next(row for row in rows if row["id"] == self.alias)
+        self.assertEqual(got["name"], self.alias_name)
+        self.assertEqual(got["target_id"], self.target)
+        self.assertEqual(got["size"], len(self.payload))
+        out = Path(self.tmp.name) / "alias.db.gz"
+        result = self.store.get_backup("turso", self.alias_name, str(out))
+        self.assertEqual(out.read_bytes(), self.payload)
+        self.assertEqual(result["name"], self.alias_name)
+        self.assertEqual(result["drive_file_id"], self.target)
+
+    def test_points_to_different_source_or_folder_fails_closed(self):
+        original = dict(self.fake.file_meta[self.target])
+        for changed in (
+            {"name": "turso-20260101T020000Z-other.db.gz"},
+            {"parents": ["different-folder"]},
+            {"trashed": True},
+        ):
+            self.fake.file_meta[self.target].update(changed)
+            with self.assertRaises(cold_store.ColdStoreError):
+                self.store.list_backups("turso")
+            with self.assertRaises(cold_store.ColdStoreError):
+                self.store.get_backup(
+                    "turso", self.alias_name, str(Path(self.tmp.name) / "x")
+                )
+            self.fake.file_meta[self.target] = dict(original)
+
+    def test_self_link_and_shortcut_chain_fail_closed(self):
+        self.fake.file_meta[self.alias]["shortcutDetails"]["targetId"] = self.alias
+        with self.assertRaisesRegex(cold_store.ColdStoreError, "self-referencing"):
+            self.store.list_backups("turso")
+        self.fake.file_meta[self.alias]["shortcutDetails"]["targetId"] = self.target
+        self.fake.file_meta[self.target]["mimeType"] = cold_store.DRIVE_SHORTCUT_MIME
+        self.fake.file_meta[self.target]["shortcutDetails"] = {"targetId": self.alias}
+        with self.assertRaises(cold_store.ColdStoreError):
+            self.store.get_backup(
+                "turso", self.alias_name, str(Path(self.tmp.name) / "x")
+            )
+
+    def test_retention_protects_referenced_physical_target(self):
+        # A late logical date points to an old physical file that the ordinary
+        # daily retention plan would not retain.
+        self.fake.file_meta[self.target]["name"] = "turso-20260101T010000Z-source.db.gz"
+        self.seed_drive_file(
+            "turso-20260101T030000Z-source.db.gz", self.folder, data=b"new"
+        )
+        plan = self.store.prune_backups("turso")[0]
+        retained = next(row for row in plan["keep"] if row["id"] == self.target)
+        self.assertIn("referenced", retained["reasons"])
+        self.assertNotIn(self.target, {row["id"] for row in plan["prune"]})
+        self.assertFalse(self.fake.file_meta[self.target].get("trashed", False))
+
+    def test_bad_target_checksum_does_not_replace_existing_output(self):
+        out = Path(self.tmp.name) / "existing.db.gz"
+        out.write_bytes(b"existing")
+        real_http = cold_store.http_request
+
+        def tamper(method, url, **kwargs):
+            status, headers, body = real_http(method, url, **kwargs)
+            if method == "GET" and url.endswith(f"/files/{self.target}?alt=media"):
+                body = b"wrong bytes!"
+            return status, headers, body
+
+        with mock.patch.object(cold_store, "http_request", side_effect=tamper):
+            with self.assertRaisesRegex(
+                cold_store.ColdStoreError, "verification mismatch"
+            ):
+                self.store.get_backup("turso", self.alias_name, str(out))
+        self.assertEqual(out.read_bytes(), b"existing")
 
 
 class TestBackupD1(ColdStoreTestBase):

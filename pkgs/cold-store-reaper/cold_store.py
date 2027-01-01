@@ -80,6 +80,7 @@ READ_BACKUP_DBS = BACKUP_DBS + LEGACY_BACKUP_DBS
 PER_SOURCE_RETENTION_DBS = frozenset({"turso"})
 
 BACKUP_FRESHNESS_META_PREFIX = "backup_freshness:"
+DRIVE_SHORTCUT_MIME = "application/vnd.google-apps.shortcut"
 _BACKUP_PREFIX_RE = re.compile(r"^([a-z0-9-]+)-(\d{8}T\d{6}Z)-(.+)$")
 _BACKUP_SUFFIX_RE = re.compile(r"\.(?:db\.gz|sql\.gz|gz|db|sql)$", re.IGNORECASE)
 _FRESHNESS_CHUNK_BYTES = 64 * 1024
@@ -1706,6 +1707,52 @@ class ColdStore:
             "unchanged_streak": freshness["unchanged_streak"],
         }
 
+    @staticmethod
+    def _backup_shortcut_id(entry: dict, what: str) -> str | None:
+        if entry.get("mimeType") != DRIVE_SHORTCUT_MIME:
+            return None
+        details = entry.get("shortcutDetails")
+        if not isinstance(details, dict):
+            raise ColdStoreError(f"{what}: invalid shortcut details")
+        target = _drive_required_string(details, "targetId", what)
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", target):
+            raise ColdStoreError(f"{what}: invalid shortcut target id")
+        if target == entry["id"]:
+            raise ColdStoreError(f"{what}: self-referencing shortcut")
+        return target
+
+    @classmethod
+    def _validate_backup_target(
+        cls, db: str, folder_id: str, alias: dict, target: dict
+    ) -> int:
+        # Only same-source, same-folder, physical dated Turso backups are
+        # supported. Never follow a shortcut chain or a foreign Drive folder.
+        what = "backup shortcut target"
+        name = _drive_required_string(target, "name", what)
+        logical = _drive_required_string(alias, "name", what)
+        prefix = re.escape(db) + r"-\d{8}T\d{6}Z-(.+)"
+        a = re.fullmatch(prefix, logical)
+        b = re.fullmatch(prefix, name)
+        logical_stamp = cls._parse_backup_stamp(db, logical)
+        target_stamp = cls._parse_backup_stamp(db, name)
+        target_mime = _drive_required_string(target, "mimeType", what)
+        if (
+            db != "turso"
+            or target.get("id") != cls._backup_shortcut_id(alias, what)
+            or alias.get("parents") != [folder_id]
+            or target.get("parents") != [folder_id]
+            or target.get("trashed") is not False
+            or target_mime.startswith("application/vnd.google-apps.")
+            or logical_stamp is None
+            or target_stamp is None
+            or target_stamp > logical_stamp
+            or not a
+            or not b
+            or a[1] != b[1]
+        ):
+            raise ColdStoreError(f"{what}: not a live same-source physical backup")
+        return _drive_size(target.get("size"), what)
+
     def list_backups(self, db_name: str | None = None) -> list[dict]:
         if db_name is not None and db_name not in READ_BACKUP_DBS:
             raise ColdStoreError(
@@ -1724,9 +1771,13 @@ class ColdStore:
             page_token = None
             seen_tokens = set()
             pages = 0
+            db_files = []
             while True:
                 pages += 1
-                if pages > LIST_MAX_PAGES or len(out) > LIST_MAX_RESULTS:
+                if (
+                    pages > LIST_MAX_PAGES
+                    or len(out) + len(db_files) > LIST_MAX_RESULTS
+                ):
                     raise ColdStoreError(
                         f"files.list for backups of db {db} exceeded the listing "
                         f"bound ({LIST_MAX_PAGES} pages / {LIST_MAX_RESULTS} results) "
@@ -1734,7 +1785,7 @@ class ColdStore:
                     )
                 params = {
                     "q": q,
-                    "fields": "nextPageToken,files(id,name,size,createdTime)",
+                    "fields": "nextPageToken,files(id,name,size,createdTime,mimeType,parents,trashed,shortcutDetails)",
                     "orderBy": "createdTime desc",
                     "pageSize": 1000,
                 }
@@ -1750,20 +1801,10 @@ class ColdStore:
                     )
                 what = f"files.list for backups of db {db}"
                 page = _drive_parse_object(resp, what)
-                files = _drive_files(page, what, require_size=True)
-                for i, f in enumerate(files):
-                    entry_what = f"{what}: files[{i}]"
-                    created_time = _drive_optional_string(
-                        f, "createdTime", entry_what, ""
-                    )
-                    out.append(
-                        {
-                            "db": db,
-                            "id": f["id"],
-                            "name": f["name"],
-                            "size": _drive_size(f["size"], f"{entry_what}.size"),
-                            "created_time": created_time,
-                        }
+                db_files.extend(_drive_files(page, what))
+                if len(out) + len(db_files) > LIST_MAX_RESULTS:
+                    raise ColdStoreError(
+                        f"files.list for backups of db {db} exceeded the listing bound"
                     )
                 next_page_token = _drive_optional_string(
                     page, "nextPageToken", what, None
@@ -1776,6 +1817,31 @@ class ColdStore:
                     )
                 seen_tokens.add(next_page_token)
                 page_token = next_page_token
+            by_id = {f["id"]: f for f in db_files}
+            if len(by_id) != len(db_files):
+                raise ColdStoreError("files.list for backups repeated a file id")
+            for i, f in enumerate(db_files):
+                what = f"files.list for backups of db {db}: files[{i}]"
+                target_id = self._backup_shortcut_id(f, what)
+                if target_id is not None:
+                    target = by_id.get(target_id)
+                    if target is None:
+                        raise ColdStoreError(
+                            "backup shortcut target missing from its folder"
+                        )
+                    size = self._validate_backup_target(db, folder_id, f, target)
+                else:
+                    size = _drive_size(f.get("size"), f"{what}.size")
+                row = {
+                    "db": db,
+                    "id": f["id"],
+                    "name": f["name"],
+                    "size": size,
+                    "created_time": _drive_optional_string(f, "createdTime", what, ""),
+                }
+                if target_id is not None:
+                    row["target_id"] = target_id
+                out.append(row)
         # Drive was asked for createdTime desc; sort again so the merged
         # multi-db listing is deterministic even if a backend ignores it.
         out.sort(key=lambda r: r["created_time"], reverse=True)
@@ -1897,6 +1963,13 @@ class ColdStore:
                 keep, prune, unparseable = self._per_source_retention_plan(db, rows)
             else:
                 keep, prune, unparseable = self._retention_plan(rows)
+            # Conservative protection: even a shortcut slated for trash
+            # may still exist if an apply step fails. Keep all its targets
+            # this run; a later clean listing can reconsider unreferenced files.
+            referenced = {r["target_id"] for r in rows if "target_id" in r}
+            protected = [r for r in prune if r["id"] in referenced]
+            prune = [r for r in prune if r["id"] not in referenced]
+            keep.extend({**r, "reasons": ["referenced"]} for r in protected)
             plans.append(
                 {
                     "db": db,
@@ -1963,16 +2036,52 @@ class ColdStore:
         url = (
             self.drive_base
             + "/files?"
-            + urllib.parse.urlencode({"q": q, "fields": "files(id,name,size)"})
+            + urllib.parse.urlencode(
+                {
+                    "q": q,
+                    "fields": "files(id,name,size,mimeType,parents,shortcutDetails)",
+                }
+            )
         )
         status, _h, resp = http_request("GET", url, headers=self._auth_headers())
         if status != 200:
             raise ColdStoreError(f"files.list for get-backup failed (HTTP {status})")
         what = "files.list for get-backup"
-        files = _drive_files(_drive_parse_object(resp, what), what, require_size=True)
+        files = _drive_files(_drive_parse_object(resp, what), what)
         if not files:
             raise ColdStoreError(f"backup not found: {db_name}/{name}")
-        file_id = files[0]["id"]
+        if len(files) != 1:
+            raise ColdStoreError("backup name is ambiguous")
+        entry = files[0]
+        file_id = entry["id"]
+        target_id = self._backup_shortcut_id(entry, what)
+        expected_md5 = None
+        if target_id is not None:
+            status, _h, detail = http_request(
+                "GET",
+                self.drive_base
+                + f"/files/{target_id}?"
+                + urllib.parse.urlencode(
+                    {"fields": "id,name,size,parents,trashed,mimeType,md5Checksum"}
+                ),
+                headers=self._auth_headers(),
+            )
+            if status != 200:
+                raise ColdStoreError(
+                    f"backup shortcut target metadata failed (HTTP {status})"
+                )
+            target = _drive_parse_object(detail, "backup shortcut target")
+            expected_size = self._validate_backup_target(
+                db_name, folder_id, entry, target
+            )
+            expected_md5 = _drive_required_string(
+                target, "md5Checksum", "backup shortcut target"
+            )
+            if not re.fullmatch(r"[0-9a-f]{32}", expected_md5):
+                raise ColdStoreError("backup shortcut target invalid md5Checksum")
+            file_id = target_id
+        else:
+            _drive_size(entry.get("size"), what)
         status, _h, resp = http_request(
             "GET",
             self.drive_base + f"/files/{file_id}?alt=media",
@@ -1980,6 +2089,12 @@ class ColdStore:
         )
         if status != 200:
             raise ColdStoreError(f"backup download failed (HTTP {status})")
+        if expected_md5 is not None and (
+            len(resp) != expected_size or hashlib.md5(resp).hexdigest() != expected_md5
+        ):
+            raise ColdStoreError(
+                "backup shortcut target download verification mismatch"
+            )
         Path(out_path).write_bytes(resp)
         digest = hashlib.sha256(resp).hexdigest()
         return {
