@@ -1,6 +1,8 @@
 //! Cross-module property-based tests for `cap_baseline`, `cap_agreement`,
 //! and `world_manifest` (`Refs #20785`, `Refs #4403`).
 
+#![allow(clippy::expect_used)]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use id_caps::cap_agreement::{
