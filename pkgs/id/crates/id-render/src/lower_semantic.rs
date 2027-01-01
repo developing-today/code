@@ -1077,46 +1077,6 @@ fn lower_html_node(node: &SemanticDocNode, opts: &mut HtmlLowerContext<'_>, out:
                 }
                 out.push_str("</nav>");
             }
-            "strong" => {
-                out.push_str("<strong>");
-                if let Some(t) = text {
-                    out.push_str(&escape_html(t));
-                }
-                for child in children {
-                    lower_html_node(child, opts, out);
-                }
-                out.push_str("</strong>");
-            }
-            "emphasis" => {
-                out.push_str("<em>");
-                if let Some(t) = text {
-                    out.push_str(&escape_html(t));
-                }
-                for child in children {
-                    lower_html_node(child, opts, out);
-                }
-                out.push_str("</em>");
-            }
-            "code" | "pre" => {
-                let _ = write!(out, "<{kind}>");
-                if let Some(t) = text {
-                    out.push_str(&escape_html(t));
-                }
-                for child in children {
-                    lower_html_node(child, opts, out);
-                }
-                let _ = write!(out, "</{kind}>");
-            }
-            "alert" => {
-                out.push_str("<div role=\"alert\" class=\"id-alert\">");
-                if let Some(t) = text {
-                    out.push_str(&escape_html(t));
-                }
-                for child in children {
-                    lower_html_node(child, opts, out);
-                }
-                out.push_str("</div>");
-            }
             "strong" => write_html_wrapped("strong", "", text.as_deref(), children, opts, out),
             "emphasis" => write_html_wrapped("em", "", text.as_deref(), children, opts, out),
             "code" | "pre" => write_html_wrapped(kind, "", text.as_deref(), children, opts, out),
@@ -1772,6 +1732,24 @@ fn lower_term_node(
                 for raw_line in raw.lines() {
                     out_lines.push(format!("{pad}  {}", strip_ansi_and_ctrl_line(raw_line)));
                 }
+            }
+            "settings" => {
+                let title =
+                    strip_ansi_and_ctrl(attr_non_empty(attrs, "title").unwrap_or("Settings"));
+                out_lines.push(if opts.ansi {
+                    format!("{pad}┌─ \x1b[1mSettings: {title}\x1b[0m ─┐")
+                } else {
+                    format!("{pad}+- Settings: {title} -+")
+                });
+                lower_term_children(
+                    text.as_deref(),
+                    children,
+                    &pad,
+                    depth,
+                    opts,
+                    links,
+                    out_lines,
+                );
             }
             "panel" | "card" => {
                 let title = strip_ansi_and_ctrl(attr_or(attrs, "title", kind));

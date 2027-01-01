@@ -51,8 +51,12 @@ pub(super) fn dialog_hidden(attrs: &BTreeMap<String, String>) -> bool {
     slot_is_false(attrs.get("show")) || slot_is_false(attrs.get("open"))
 }
 
-pub(super) fn disabled(attrs: &BTreeMap<String, String>) -> bool {
+pub(super) fn is_disabled(attrs: &BTreeMap<String, String>) -> bool {
     slot_is_true(attrs.get("disabled-when")) || slot_is_true(attrs.get("disabled"))
+}
+
+pub(super) fn active_tab(attrs: &BTreeMap<String, String>) -> bool {
+    slot_is_true(attrs.get("active").or_else(|| attrs.get("selected")))
 }
 
 /// An HTML id fragment from free text: ASCII letters, digits, `-` and
@@ -228,7 +232,7 @@ fn lower_menu_item(attrs: &BTreeMap<String, String>, text: Option<&str>, out: &m
         .or_else(|| attrs.get("label").map(String::as_str))
         .filter(|l| !l.is_empty())
         .unwrap_or(action);
-    let disabled = if disabled(attrs) {
+    let disabled = if is_disabled(attrs) {
         " disabled"
     } else {
         ""
@@ -276,9 +280,10 @@ fn lower_tabs(
         for (index, tab) in &tabs {
             if let SemanticDocNode::Element { attrs, .. } = tab {
                 let tab_title = title_or(attrs, "Tab");
+                let current = if active_tab(attrs) { r#" aria-current="page""# } else { "" };
                 let _ = write!(
                     out,
-                    "<li><a href=\"#{base}-{index}\">{}</a></li>",
+                    "<li><a href=\"#{base}-{index}\"{current}>{}</a></li>",
                     escape_html(tab_title)
                 );
             }
@@ -382,7 +387,7 @@ fn lower_preference(
     let label = attrs.get("label").map_or(bind, String::as_str);
     let value = attrs.get("value").map_or("", String::as_str);
     let id = format!("id-pref-{}", slug(bind));
-    let disabled = if disabled(attrs) {
+    let disabled = if is_disabled(attrs) {
         " disabled"
     } else {
         ""
@@ -524,7 +529,7 @@ pub(super) fn lower_term_composite(
                 .or_else(|| attrs.get("label").map(String::as_str))
                 .filter(|l| !l.is_empty())
                 .unwrap_or(action);
-            let disabled = if disabled(attrs) {
+            let disabled = if is_disabled(attrs) {
                 " (disabled)"
             } else {
                 ""
@@ -546,7 +551,8 @@ pub(super) fn lower_term_composite(
                 .iter()
                 .filter_map(|child| match child {
                     SemanticDocNode::Element { kind, attrs, .. } if kind == "tab" => {
-                        Some(strip_ansi_and_ctrl(title_or(attrs, "Tab")))
+                        let title = strip_ansi_and_ctrl(title_or(attrs, "Tab"));
+                        Some(if active_tab(attrs) { format!("* {title}") } else { title })
                     }
                     _ => None,
                 })
@@ -621,7 +627,7 @@ pub(super) fn term_preference(
     let bind = attrs.get("bind").map_or("preference", String::as_str);
     let label = strip_ansi_and_ctrl(attrs.get("label").map_or(bind, String::as_str));
     let value = strip_ansi_and_ctrl(attrs.get("value").map_or("", String::as_str));
-    let disabled = if disabled(attrs) {
+    let disabled = if is_disabled(attrs) {
         " (disabled)"
     } else {
         ""

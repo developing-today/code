@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::protocols::{lower_gemini_node, lower_gopher_node};
-use super::composite::{dialog_hidden, disabled, term_preference, title_or};
+use super::composite::{active_tab, dialog_hidden, is_disabled, term_preference, title_or};
 use super::{
     SemanticDocNode, sanitize_gemtext_plain_line, sanitize_gopher_field, sanitize_route_segment,
     strip_ansi_and_ctrl,
@@ -53,6 +53,17 @@ fn numbered_tabs(children: &[SemanticDocNode]) -> Vec<String> {
 /// A route under `base` for one action or input name.
 fn route(base: &str, segment: &str, name: &str) -> String {
     format!("{}/{segment}/{}", base.trim_end_matches('/'), sanitize_route_segment(name))
+}
+
+/// Keep explicit tab actions alongside the numbered, readable panels.
+fn tab_action(attrs: &BTreeMap<String, String>, base: &str) -> Option<(String, String)> {
+    if is_disabled(attrs) {
+        return None;
+    }
+    let action = attrs.get("action").filter(|value| !value.trim().is_empty())?;
+    let marker = if active_tab(attrs) { " *" } else { "" };
+    let label = format!("[Tab{marker}] {}", title_or(attrs, "Tab"));
+    Some((route(base, "action", action), label))
 }
 
 /// One Gopher informational line (type `i`).
@@ -100,7 +111,7 @@ pub(super) fn lower_gopher_composite(
         "menu-item" => {
             let action = attrs.get("action").map_or("", String::as_str);
             let label = item_label(attrs, text);
-            let disabled = disabled(attrs);
+            let disabled = is_disabled(attrs);
             if disabled || action.trim().is_empty() {
                 let suffix = if disabled { " (disabled)" } else { "" };
                 info(out, &format!("< {label} >{suffix}"));
@@ -145,6 +156,10 @@ pub(super) fn lower_gopher_composite(
                         text: tab_text,
                         children: tab_children,
                     } if kind == "tab" => {
+                        if let Some((target, label)) = tab_action(tab_attrs, base_selector) {
+                            let label = sanitize_gopher_field(&label);
+                            let _ = write!(out, "1{label}\t{target}\t{host}\t{port}\r\n");
+                        }
                         index += 1;
                         info(
                             out,
@@ -177,7 +192,7 @@ pub(super) fn lower_gopher_composite(
         }
         "preference" => {
             info(out, &term_preference(attrs, children));
-            if !disabled(attrs) {
+            if !is_disabled(attrs) {
                 let bind = attrs.get("bind").map_or("preference", String::as_str);
                 let label = attrs.get("label").map_or(bind, String::as_str);
                 let selector = route(base_selector, "input", &sanitize_gopher_field(bind));
@@ -232,7 +247,7 @@ pub(super) fn lower_gemini_composite(
         "menu-item" => {
             let action = attrs.get("action").map_or("", String::as_str);
             let label = strip_ansi_and_ctrl(item_label(attrs, text));
-            let disabled = disabled(attrs);
+            let disabled = is_disabled(attrs);
             if disabled || action.trim().is_empty() {
                 let suffix = if disabled { " (disabled)" } else { "" };
                 let _ = writeln!(body, "* {label}{suffix}");
@@ -268,6 +283,9 @@ pub(super) fn lower_gemini_composite(
                         text: tab_text,
                         children: tab_children,
                     } if kind == "tab" => {
+                        if let Some((target, label)) = tab_action(tab_attrs, base_route) {
+                            let _ = writeln!(body, "=> {target} {}", strip_ansi_and_ctrl(&label));
+                        }
                         index += 1;
                         let _ = writeln!(
                             body,
@@ -301,7 +319,7 @@ pub(super) fn lower_gemini_composite(
         }
         "preference" => {
             let line = term_preference(attrs, children);
-            if disabled(attrs) {
+            if is_disabled(attrs) {
                 let _ = writeln!(body, "* {line}");
             } else {
                 let bind = attrs.get("bind").map_or("preference", String::as_str);
