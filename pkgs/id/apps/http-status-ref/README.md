@@ -64,7 +64,7 @@ Value parsing is performed for `Cache-Control` (directive breakdown), `Retry-Aft
 
 ## Manifest (`app.toml`)
 
-Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), platform entrypoints, and standalone build scripts:
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (1,137 lines, 99 col-0 `expect` checks at `L1021–1137`, `program` at `L17`, `stdio_program` at `L24`, `wants = |_model| "{}"` at `L32`, `records` at `L56`, `app_id` at `L177`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10`), and standalone build scripts (re-audited `2027-01-01T21:04:57Z` / `2027-01-01T15:04:57-06:00` at `3b914445f6` by `Gemini`, seed `Gemini|2027-01-01T21:04:57Z`; 0 manifest/source drift):
 
 | Field                                       | Declared value                                                                                            | Verified source                                                                                                                                                |
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -90,7 +90,7 @@ Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.r
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`, `core/App.roc:19-28`) targeting the native `x64musl` 3-callback stdio platform
+  (`App.stdio_program`, `core/App.roc:19-28`) targeting the native `x64musl` and `arm64musl` 3-callback stdio platform (built as `x64musl` by `stdio/build.sh`)
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

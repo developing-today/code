@@ -7,8 +7,7 @@
 //! Refs #31813
 
 use id_caps::world_caps::{
-    CapError, CapLedger, Decision, UNKNOWN_CAP_USAGE_KEY, result_event,
-    subscription_refused_event,
+    CapError, CapLedger, Decision, UNKNOWN_CAP_USAGE_KEY, result_event, subscription_refused_event,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -185,8 +184,14 @@ fn decide_delegates_to_decide_for_and_aggregates_unknown_usage_bucket() {
     assert_eq!(UNKNOWN_CAP_USAGE_KEY, "<unknown>");
 
     let mut ledger = CapLedger::new(BTreeSet::new(), false);
-    assert_eq!(ledger.decide("unknown.one"), Decision::Deny(CapError::unknown()));
-    assert_eq!(ledger.decide("unknown.two"), Decision::Deny(CapError::unknown()));
+    assert_eq!(
+        ledger.decide("unknown.one"),
+        Decision::Deny(CapError::unknown())
+    );
+    assert_eq!(
+        ledger.decide("unknown.two"),
+        Decision::Deny(CapError::unknown())
+    );
     assert_eq!(
         ledger.decide_for("unknown.three", false),
         Decision::Deny(CapError::unknown())

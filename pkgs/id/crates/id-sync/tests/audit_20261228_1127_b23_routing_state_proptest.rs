@@ -71,6 +71,11 @@ proptest! {
         links in prop::collection::btree_map(arb_peer(), arb_status(), 0..8),
     ) {
         let expires_at = observed_at.saturating_add(ttl);
+        // The codec deliberately rejects an observer reporting itself.
+        // Check a canonical valid map and an explicit invalid variant for
+        // every generated observation, even when the generator collides.
+        let mut links = links;
+        links.remove(&observer);
         let obs = RouteObservation {
             observer,
             scope,
@@ -88,6 +93,12 @@ proptest! {
         let encoded = obs.encode();
         prop_assert!(encoded.starts_with(OBSERVATION_DOMAIN));
         prop_assert_eq!(RouteObservation::decode(&encoded), Some(obs.clone()));
+
+        let mut self_link = obs.clone();
+        self_link
+            .links
+            .insert(obs.observer.clone(), LinkStatus::Reachable);
+        prop_assert_eq!(RouteObservation::decode(&self_link.encode()), None);
 
         // Truncation fails closed.
         prop_assert_eq!(RouteObservation::decode(&encoded[..encoded.len() - 1]), None);

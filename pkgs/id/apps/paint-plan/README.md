@@ -60,3 +60,18 @@ nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/paint-plan && bash prog
 nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/paint-plan && bash web/build.sh'
 nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/paint-plan && bash stdio/build.sh'
 ```
+
+## Manifest Drift Audit
+
+Audited at base `bbea001f59a626d1c80e8aeb1e63fdb17d5720d5` (run `20270101-185857z`, model `Gemini`, `2027-01-01T18:58:57Z` / `2027-01-01T12:58:57-06:00`, seed `Gemini|2027-01-01T18:58:57Z|2027-01-01T12:58:57-06:00`):
+
+- **Manifest:** `app.toml` parses cleanly (`tomllib`).
+- **Identity:** `id = "paint-plan"`, `name = "Paint Plan"`, `version = "0.1.0"`.
+- **Classification:** `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`.
+- **Topics:** `home-diy`
+- **Tags:** `painting, renovation, coverage`
+- **Program & Interface:** `program.kind = "roc-world"`, `program.source = "program/"`, `interfaces.web.mode = "adapter"`, `interfaces.web.route = "/paint-plan"`.
+- **Platforms:** 8 declared (`roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/paint-plan-web.wasm"`.
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`.
+- **Source Verification (`core/App.roc`):** `wants = |_model| "{}"` (lines 37-37); **37** inline `expect` blocks.
+- **Drift Result:** **0 code/manifest drift** detected between `app.toml` and `core/App.roc`.

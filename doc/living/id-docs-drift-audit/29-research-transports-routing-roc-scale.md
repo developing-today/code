@@ -1,11 +1,11 @@
 # ID Docs Drift Audit — Slice 29: Research Part 9 (Transports, Routing, Roc, Scale)
 
-- **Snapshot commit**: `a50b4008451fe3a546f9d844d3752f12407415e4` (prior snapshot `7df6d8ab`)
-- **Generated (UTC)**: `2027-01-01T02:36:00Z` (prior `2026-12-28T00:00:00Z`)
+- **Snapshot commit**: `b3de690f3d896ca035870ac89f0bf37370a66e40` (prior snapshot `a50b4008451fe3a546f9d844d3752f12407415e4`)
+- **Generated (UTC)**: `2027-01-01T14:06:00Z` (prior `2027-01-01T02:36:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`a50b400845`, 2027-01-01 UTC):** Re-audited statically against `a50b4008451fe3a546f9d844d3752f12407415e4` (`compiled_by_producer: false`). `id-transport-nats`, `world_session/mod.rs` (`RS9-01`), `examples/roc-world/platform.roc` (`RS9-03`), and `participants: 256` in `WorldLimits::default` (`RS9-04`, `pkgs/id/crates/id-worlds/src/world/mod.rs:258,261`) continue to **hold**. Reconciled shifted doc line anchors (`research-transports.md:13,31` and `scale.md:5,31`).
+> **Status update (`b3de690f3d`, 2027-01-01 UTC):** Re-audited statically against `b3de690f3d896ca035870ac89f0bf37370a66e40` (`compiled_by_producer: false`). `id-transport-nats`, `world_session/mod.rs` (`RS9-01`), `examples/roc-world/platform.roc` (`RS9-03`), and `participants: 256` in `WorldLimits::default` (`RS9-04`, `pkgs/id/crates/id-worlds/src/world/mod.rs:258,261`) continue to **hold**. Updated Surface 4 schedule-registry cross-reference to reflect `98/98` scheduled workflows registered across `193` `.github/workflows/` files (including `.github/workflows/id-mark-assets.yml` at `doc/fleet-schedule-registry.md:843`).
 
 ## Coverage Statement
 
@@ -34,5 +34,5 @@ test -f pkgs/id/crates/id-transport-nats/Cargo.toml && test -f pkgs/id/crates/id
 
 ## Fleet Schedule Governance Cross-Reference
 
-- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 8 Codex desktop scheduled tasks L967–L981 audited at `68629b9228fe`: 4 app-local automations `codex-fleet-lane-a`..`d`, 0 repository-checked-in schedule files, 0 broken path pointers; companion Surface 4 GitHub Actions schedules L732–L841 verified 95/96 matched with 0 cron mismatches, with [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) `17 7 * * *` unregistered while the registry is locked).
+- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 8 Codex desktop scheduled tasks L970+ audited: 4 app-local automations `codex-fleet-lane-a`..`d`, 0 repository-checked-in schedule files, 0 broken path pointers; companion Surface 4 GitHub Actions schedules L732+ verified **98/98** registered across `193` `.github/workflows/` files at `b3de690f3d89`, including [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) `17 7 * * *` at L843; `.github/workflows/pm-scheduled.yml` is reusable `workflow_call`-only).
 - **Scheduled drift and docs verification workflows:** [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC) and [`.github/workflows/code-book-docs.yml`](../../../.github/workflows/code-book-docs.yml) (`17 7 * * *` UTC).

@@ -7,12 +7,8 @@
 //!
 //! Refs #2341, #31813.
 
-use id_caps::cap_class::{
-    CLASS_UNKNOWN, cap_class, is_known_cap_class, resolve_cap_class,
-};
-use id_caps::world_caps::{
-    PRODUCTION_CATALOG_ENTRIES, PROVIDER_REGISTRY, UNKNOWN_CAP_USAGE_KEY,
-};
+use id_caps::cap_class::{CLASS_UNKNOWN, cap_class, is_known_cap_class, resolve_cap_class};
+use id_caps::world_caps::{PRODUCTION_CATALOG_ENTRIES, PROVIDER_REGISTRY, UNKNOWN_CAP_USAGE_KEY};
 
 #[test]
 fn production_catalog_entries_resolve_to_known_cap_classes() {
