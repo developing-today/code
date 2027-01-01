@@ -163,14 +163,30 @@ fn encode_thin_frame_ref_matches_owned_and_pinned_golden_vectors() -> TestResult
 #[test]
 fn cursor_varint_and_length_prefixed_helpers_respect_exact_bounds() -> TestResult {
     let mut buf = Vec::new();
-    for val in [0_u64, 1, 127, 128, u64::from(u16::MAX), u64::from(u32::MAX), u64::MAX] {
+    for val in [
+        0_u64,
+        1,
+        127,
+        128,
+        u64::from(u16::MAX),
+        u64::from(u32::MAX),
+        u64::MAX,
+    ] {
         push_varint(val, &mut buf);
     }
     push_str("alpha", &mut buf);
     push_str_vec(&["one".to_owned(), "two".to_owned()], &mut buf);
 
     let mut cur = Cursor::new(&buf);
-    for expected in [0_u64, 1, 127, 128, u64::from(u16::MAX), u64::from(u32::MAX), u64::MAX] {
+    for expected in [
+        0_u64,
+        1,
+        127,
+        128,
+        u64::from(u16::MAX),
+        u64::from(u32::MAX),
+        u64::MAX,
+    ] {
         assert_eq!(cur.take_varint(64)?, expected);
     }
     assert_eq!(cur.take_string(16)?, "alpha");
@@ -189,7 +205,10 @@ fn cursor_varint_and_length_prefixed_helpers_respect_exact_bounds() -> TestResul
     );
 
     let mut too_many = Vec::new();
-    push_str_vec(&["a".to_owned(), "b".to_owned(), "c".to_owned()], &mut too_many);
+    push_str_vec(
+        &["a".to_owned(), "b".to_owned(), "c".to_owned()],
+        &mut too_many,
+    );
     assert_eq!(
         Cursor::new(&too_many).take_string_vec(2, 8),
         Err(ThinWireError::PresenceFull)
@@ -347,7 +366,15 @@ fn decode_thin_frame_rejects_header_tlv_and_message_violations() -> TestResult {
     ];
 
     // Wrong schema major
-    let bad_major = build_raw_frame(2, 0, u64::from(FRAME_KIND_DIRECT), 0, 0, &valid_exts, &payload);
+    let bad_major = build_raw_frame(
+        2,
+        0,
+        u64::from(FRAME_KIND_DIRECT),
+        0,
+        0,
+        &valid_exts,
+        &payload,
+    );
     assert_eq!(
         decode_thin_frame(&bad_major),
         Err(ThinWireError::Invalid("unsupported schema major"))
@@ -390,7 +417,9 @@ fn decode_thin_frame_rejects_header_tlv_and_message_violations() -> TestResult {
     );
     assert_eq!(
         decode_thin_frame(&too_many),
-        Err(ThinWireError::Invalid("too many extensions for Thin profile"))
+        Err(ThinWireError::Invalid(
+            "too many extensions for Thin profile"
+        ))
     );
 
     // Reserved extension 0x0000
@@ -423,7 +452,9 @@ fn decode_thin_frame_rejects_header_tlv_and_message_violations() -> TestResult {
     );
     assert_eq!(
         decode_thin_frame(&unsorted),
-        Err(ThinWireError::Invalid("extensions must be sorted and unique"))
+        Err(ThinWireError::Invalid(
+            "extensions must be sorted and unique"
+        ))
     );
 
     // BulkBackfill QoS (3) forbidden on Thin
@@ -464,7 +495,9 @@ fn decode_thin_frame_rejects_header_tlv_and_message_violations() -> TestResult {
     );
     assert_eq!(
         decode_thin_frame(&unknown_ext),
-        Err(ThinWireError::Invalid("unexpected extension TLV on Thin frame"))
+        Err(ThinWireError::Invalid(
+            "unexpected extension TLV on Thin frame"
+        ))
     );
 
     // Missing InterestScope TLV
@@ -484,8 +517,15 @@ fn decode_thin_frame_rejects_header_tlv_and_message_violations() -> TestResult {
 
     // Verify Display messages on error variants
     assert!(ThinWireError::Oversized(1025).to_string().contains("1025"));
-    assert_eq!(ThinWireError::Truncated.to_string(), "thin frame is truncated");
-    assert!(ThinWireError::Trailing(2).to_string().contains("2 trailing"));
+    assert_eq!(
+        ThinWireError::Truncated.to_string(),
+        "thin frame is truncated"
+    );
+    assert!(
+        ThinWireError::Trailing(2)
+            .to_string()
+            .contains("2 trailing")
+    );
     assert_eq!(
         ThinWireError::NonCanonical.to_string(),
         "thin frame is not canonically encoded"

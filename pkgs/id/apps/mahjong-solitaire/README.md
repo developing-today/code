@@ -127,14 +127,14 @@ game rules live in `game/Game.roc`; the three entrypoints only expose it.
 
 Line-by-line parity check against `pkgs/id/apps/mahjong-solitaire/app.toml`, `game/Game.roc` (1,225 lines, 22 inline `expect` checks at `L1011-1221`), and platform build scripts (`base_sha` `64b3b218a72b36d1a400b927aca289359f1d7169`, 0 code-level drift):
 
-| Manifest field (`app.toml`) | Declared value | Verified source / artifact |
-| --- | --- | --- |
-| `[app] id` | `"mahjong-solitaire"` | `game/Game.roc:874,899` (`app_id = "mahjong-solitaire"` in `records`) |
-| `[app] name` / `version` | `"Mahjong Solitaire"` / `"0.1.0"` | `README.md` title & manifest metadata |
-| `[app] primary_genre` / `genres` | `"card"` / `["card", "tabletop"]` | 144-tile Turtle Mahjong Solitaire |
-| `[program] kind` / `source` | `"roc-world"` / `"program/"` | `program/main.roc:8` (`Game.program`, `game/Game.roc:70`) & `program/build.sh` (`mahjong-solitaire.wasm`) |
-| `[interfaces.web] mode` / `route` | `"adapter"` / `"/mahjong-solitaire"` | `web/main.roc:8` (`Game.program`), `web/build.sh`, & `test-web.mjs` |
-| `[platforms] supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `program/main.roc`, `web/main.roc`, `stdio/main.roc:8` (`Game.stdio_program`, `game/Game.roc:76`) |
-| `[platforms] default_surface` / `line_mode` | `"text"` / `true` | `game/Game.roc:852-853` (`layout`) & `stdio/build.sh` (`mahjong-solitaire-stdio`) |
-| `[platforms] wasm_bundle` | `"web/mahjong-solitaire-web.wasm"` | `web/build.sh` emits `mahjong-solitaire-web.wasm` |
-| `[platforms] purity` / `permissions` | `"pure"` / `[]` | `game/Game.roc:855-856` (`wants = \|_model\| "{}"`) |
+| Manifest field (`app.toml`)                 | Declared value                                                                                            | Verified source / artifact                                                                                |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `[app] id`                                  | `"mahjong-solitaire"`                                                                                     | `game/Game.roc:874,899` (`app_id = "mahjong-solitaire"` in `records`)                                     |
+| `[app] name` / `version`                    | `"Mahjong Solitaire"` / `"0.1.0"`                                                                         | `README.md` title & manifest metadata                                                                     |
+| `[app] primary_genre` / `genres`            | `"card"` / `["card", "tabletop"]`                                                                         | 144-tile Turtle Mahjong Solitaire                                                                         |
+| `[program] kind` / `source`                 | `"roc-world"` / `"program/"`                                                                              | `program/main.roc:8` (`Game.program`, `game/Game.roc:70`) & `program/build.sh` (`mahjong-solitaire.wasm`) |
+| `[interfaces.web] mode` / `route`           | `"adapter"` / `"/mahjong-solitaire"`                                                                      | `web/main.roc:8` (`Game.program`), `web/build.sh`, & `test-web.mjs`                                       |
+| `[platforms] supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | `program/main.roc`, `web/main.roc`, `stdio/main.roc:8` (`Game.stdio_program`, `game/Game.roc:76`)         |
+| `[platforms] default_surface` / `line_mode` | `"text"` / `true`                                                                                         | `game/Game.roc:852-853` (`layout`) & `stdio/build.sh` (`mahjong-solitaire-stdio`)                         |
+| `[platforms] wasm_bundle`                   | `"web/mahjong-solitaire-web.wasm"`                                                                        | `web/build.sh` emits `mahjong-solitaire-web.wasm`                                                         |
+| `[platforms] purity` / `permissions`        | `"pure"` / `[]`                                                                                           | `game/Game.roc:855-856` (`wants = \|_model\| "{}"`)                                                       |

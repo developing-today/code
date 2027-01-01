@@ -6,9 +6,9 @@
 
 use id_sync::profile_negotiation::{
     CAP_FULL_REPLICA, CAP_KNOWN_MASK, CAP_QOS_METADATA, CAP_SYNC_STATE, EXT_CHUNK_META,
-    EXT_QOS_TIER, EXT_SYNC_STATE, EXT_WIRE_PROFILE, FrameMetadata, InterestScope, MAX_ROOM_ID_LEN, NegotiationConfig,
-    NegotiationError, ProfileSession, QosTier, ReceivedFrame, SessionRole, SessionState, SyncState,
-    WireProfile, validate_room_id,
+    EXT_QOS_TIER, EXT_SYNC_STATE, EXT_WIRE_PROFILE, FrameMetadata, InterestScope, MAX_ROOM_ID_LEN,
+    NegotiationConfig, NegotiationError, ProfileSession, QosTier, ReceivedFrame, SessionRole,
+    SessionState, SyncState, WireProfile, validate_room_id,
 };
 use id_sync::wire_frame::{ErrorCode, FLAG_FRAGMENTED, FrameKind, FrameV1, SCHEMA_MAJOR};
 
@@ -305,13 +305,8 @@ fn downgrade_refusal_transitions_session_to_rejected_and_builds_reject_frame() -
     assert!(matches!(responder.state(), SessionState::Rejected(_)));
     assert!(responder.active().is_none());
 
-    let reject_frame = ProfileSession::build_reject_frame(
-        &err,
-        nonce,
-        sender_b(),
-        Some(sender_a()),
-        502,
-    )?;
+    let reject_frame =
+        ProfileSession::build_reject_frame(&err, nonce, sender_b(), Some(sender_a()), 502)?;
     let init_err = initiator.handle_response_frame(&reject_frame);
     assert!(matches!(
         init_err,

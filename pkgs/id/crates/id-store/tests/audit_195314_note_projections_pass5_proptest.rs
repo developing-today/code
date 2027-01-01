@@ -67,7 +67,11 @@ fn build_sample_tree(root_count: usize, children_per_root: usize) -> BlockTree {
                 vec![grandchild],
             ));
         }
-        blocks.push(make_block(&format!("b-{r}"), &format!("root {r}"), children));
+        blocks.push(make_block(
+            &format!("b-{r}"),
+            &format!("root {r}"),
+            children,
+        ));
     }
     BlockTree { blocks }
 }

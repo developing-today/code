@@ -181,7 +181,14 @@ fn group_status_snapshot_and_warning_metadata_parity() {
     let now = 5 * CHURN_WINDOW_SECS;
     let at_edge_expired = now - CHURN_WINDOW_SECS;
     let future_ts = now + 10;
-    let readds = [at_edge_expired, now - 100, now - 50, now - 10, now, future_ts];
+    let readds = [
+        at_edge_expired,
+        now - 100,
+        now - 50,
+        now - 10,
+        now,
+        future_ts,
+    ];
 
     let status = GroupStatus::at(1_024, &readds, now);
     assert_eq!(status.members, 1_024);

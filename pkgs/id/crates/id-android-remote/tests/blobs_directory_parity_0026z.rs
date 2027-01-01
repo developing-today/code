@@ -16,9 +16,11 @@ fn blob_hash_and_blob_put_frame_enforce_exact_size_boundaries() -> TestResult {
     let hash_b = blob_hash(sample);
     assert_eq!(hash_a, hash_b);
     assert_eq!(hash_a.len(), 64);
-    assert!(hash_a
-        .bytes()
-        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+    assert!(
+        hash_a
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    );
 
     // 1-byte and exact MAX_BLOB_BYTES (4096) payloads succeed.
     let one = blob_put_frame(b"x")?;

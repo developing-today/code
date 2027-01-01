@@ -5,9 +5,7 @@
 
 use std::sync::Arc;
 
-use id_platform_gemini::{
-    GeminiAppDriver, GeminiRegistry, GeminiResponse, render_view_as_gemtext,
-};
+use id_platform_gemini::{GeminiAppDriver, GeminiRegistry, GeminiResponse, render_view_as_gemtext};
 
 struct EchoDriver;
 
@@ -55,7 +53,10 @@ fn wire_bytes_includes_body_only_for_2x_statuses() {
             meta: "meta".to_owned(),
             body: "should-not-appear".to_owned(),
         };
-        assert_eq!(resp.to_wire_bytes(), format!("{status} meta\r\n").into_bytes());
+        assert_eq!(
+            resp.to_wire_bytes(),
+            format!("{status} meta\r\n").into_bytes()
+        );
     }
 
     for status in [20u16, 29] {
@@ -142,11 +143,15 @@ fn dispatch_builtin_status_routes_cover_1x_through_6x() {
     assert_eq!(loop_resp.meta, "gemini://example.test/loop");
 
     assert_eq!(
-        registry.dispatch_request("gemini://localhost/temp-fail").status,
+        registry
+            .dispatch_request("gemini://localhost/temp-fail")
+            .status,
         40
     );
     assert_eq!(
-        registry.dispatch_request("gemini://localhost/missing").status,
+        registry
+            .dispatch_request("gemini://localhost/missing")
+            .status,
         51
     );
     assert_eq!(

@@ -7,7 +7,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use ed25519_dalek::SigningKey;
-use id_sync::federation::slices::b17_query_grants::{ChainError, OriginQuery, QueryError, RelayGrant};
+use id_sync::federation::slices::b17_query_grants::{
+    ChainError, OriginQuery, QueryError, RelayGrant,
+};
 use id_sync::federation::slices::b20_request_identity::QueryBinding;
 use id_sync::federation::slices::b22_loop_inform::{
     Arrival, LoopInformer, NoticeError, NoticeKind, Refusal, verify_notice,

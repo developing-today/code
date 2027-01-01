@@ -20,8 +20,10 @@ const WIRE_NAMES: [(&str, GovernanceScopes); 9] = [
 ];
 
 fn valid_scope() -> impl Strategy<Value = GovernanceScopes> {
-    (0u16..=GovernanceScopes::all_recognized().bits())
-        .prop_filter_map("valid recognized governance bits", GovernanceScopes::from_bits)
+    (0u16..=GovernanceScopes::all_recognized().bits()).prop_filter_map(
+        "valid recognized governance bits",
+        GovernanceScopes::from_bits,
+    )
 }
 
 proptest! {

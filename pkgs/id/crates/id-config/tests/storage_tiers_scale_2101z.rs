@@ -40,10 +40,16 @@ fn advertised_adapters_and_default_storage_plane_match_build_contract() {
     assert!(!defaults.has_object_store());
     assert_eq!(defaults.local_store.adapter, "redb");
     assert_eq!(defaults.local_store.durability, "fsync");
-    assert_eq!(defaults.local_store.sync_participation, SyncParticipation::Full);
+    assert_eq!(
+        defaults.local_store.sync_participation,
+        SyncParticipation::Full
+    );
     assert_eq!(defaults.event_log.adapter, "redb");
     assert_eq!(defaults.event_log.durability, "fsync");
-    assert_eq!(defaults.event_log.sync_participation, SyncParticipation::None);
+    assert_eq!(
+        defaults.event_log.sync_participation,
+        SyncParticipation::None
+    );
 }
 
 #[test]
@@ -188,9 +194,15 @@ fn custom_tiers_parse_day_retentions_and_reject_invalid_retention_or_id() {
         }
     };
     assert!(!resolved.tiers.is_default());
-    assert_eq!(resolved.tiers.lookup("hot_1d").policy().retention_days(), Some(1));
+    assert_eq!(
+        resolved.tiers.lookup("hot_1d").policy().retention_days(),
+        Some(1)
+    );
     assert!(!resolved.tiers.lookup("hot_1d").policy().is_indefinite());
-    assert_eq!(resolved.tiers.lookup("warm_90d").policy().retention_days(), Some(90));
+    assert_eq!(
+        resolved.tiers.lookup("warm_90d").policy().retention_days(),
+        Some(90)
+    );
 
     // Zero-day retention and oversized tier IDs must fail closed.
     for bad_retention in ["0d", "-5d", "30h", "forever", ""] {
@@ -208,7 +220,10 @@ fn custom_tiers_parse_day_retentions_and_reject_invalid_retention_or_id() {
                 retention: Some(bad_retention.to_owned()),
             },
         );
-        assert!(bad_doc.resolve().is_err(), "expected rejection for retention {bad_retention:?}");
+        assert!(
+            bad_doc.resolve().is_err(),
+            "expected rejection for retention {bad_retention:?}"
+        );
     }
 
     let mut long_id_doc = match ConfigDocument::parse(BASE_DOC) {

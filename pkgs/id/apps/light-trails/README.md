@@ -85,17 +85,18 @@ nix develop ./pkgs/id --command bash -c '
   roc check pkgs/id/apps/light-trails/stdio/main.roc
 '
 ```
+
 ### Manifest (`app.toml`) Audit
 
 Line-by-line verification of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc), platform entrypoints, and build scripts (audited `2026-12-31T23:02:25Z`; zero drift):
 
-| `app.toml` key | Declared value | Verified source / script evidence | Status |
-| --- | --- | --- | --- |
-| `[app].id` | `"light-trails"` | `"light-trails"` `app_id` in [`game/Game.roc`](game/Game.roc) (`L762`) | Match |
-| `[app].name`, `version` | `"Light Trails"`, `"0.1.0"` | Title and manifest metadata match [`app.toml`](app.toml) | Match |
-| `[app].primary_genre`, `genres` | `"arcade"`, `["arcade", "action"]` | Real-time lockstep arcade game in [`game/Game.roc`](game/Game.roc) (`75` inline `expect` checks) | Match |
-| `[program]` | `kind = "roc-world"`, `source = "program/"` | [`program/main.roc`](program/main.roc) (`L16`) binds `Game.program` (`game/Game.roc:57`) | Match |
-| `[interfaces.web]` | `mode = "adapter"`, `route = "/light-trails"` | [`web/main.roc`](web/main.roc) (`L13`) binds `Game.program` | Match |
-| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio` | [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc) (`L12`, `Inspect.stdio_resettable(Game.program)`), [`stdio/build.sh`](stdio/build.sh) (`L9`, `build-midway.sh`) | Match |
-| `[platforms]` surface & bundle | `default_surface = "text"`, `line_mode = false`, `wasm_bundle = "web/light-trails-web.wasm"` | [`web/build.sh`](web/build.sh) (`L16`, `--output=light-trails-web.wasm`) | Match |
-| `[platforms]` purity & permissions | `purity = "impure"`, `permissions = ["time.tick"]` | `wants` at [`game/Game.roc`](game/Game.roc) (`L730-732`) subscribes to `time.tick:<interval>` when active (per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) | Match |
+| `app.toml` key                     | Declared value                                                                               | Verified source / script evidence                                                                                                                                                                                          | Status |
+| ---------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| `[app].id`                         | `"light-trails"`                                                                             | `"light-trails"` `app_id` in [`game/Game.roc`](game/Game.roc) (`L762`)                                                                                                                                                     | Match  |
+| `[app].name`, `version`            | `"Light Trails"`, `"0.1.0"`                                                                  | Title and manifest metadata match [`app.toml`](app.toml)                                                                                                                                                                   | Match  |
+| `[app].primary_genre`, `genres`    | `"arcade"`, `["arcade", "action"]`                                                           | Real-time lockstep arcade game in [`game/Game.roc`](game/Game.roc) (`75` inline `expect` checks)                                                                                                                           | Match  |
+| `[program]`                        | `kind = "roc-world"`, `source = "program/"`                                                  | [`program/main.roc`](program/main.roc) (`L16`) binds `Game.program` (`game/Game.roc:57`)                                                                                                                                   | Match  |
+| `[interfaces.web]`                 | `mode = "adapter"`, `route = "/light-trails"`                                                | [`web/main.roc`](web/main.roc) (`L13`) binds `Game.program`                                                                                                                                                                | Match  |
+| `[platforms].supported`            | `roc-world`, `roc-web-wasm`, `roc-stdio`                                                     | [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc) (`L12`, `Inspect.stdio_resettable(Game.program)`), [`stdio/build.sh`](stdio/build.sh) (`L9`, `build-midway.sh`) | Match  |
+| `[platforms]` surface & bundle     | `default_surface = "text"`, `line_mode = false`, `wasm_bundle = "web/light-trails-web.wasm"` | [`web/build.sh`](web/build.sh) (`L16`, `--output=light-trails-web.wasm`)                                                                                                                                                   | Match  |
+| `[platforms]` purity & permissions | `purity = "impure"`, `permissions = ["time.tick"]`                                           | `wants` at [`game/Game.roc`](game/Game.roc) (`L730-732`) subscribes to `time.tick:<interval>` when active (per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))                                              | Match  |

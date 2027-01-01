@@ -14,9 +14,8 @@ use id_store::graph_gc::{
     BlobGcBarrierError, BlobGcDeletionOutcome, BlobGcError, BlobGcInventoryEntry, BlobGcPin,
     BlobGcStorage, BlobObjectId, GcError, KeepReason, MAX_GC_LABEL_BYTES,
     MAX_PEER_REPLICA_ID_BYTES, PHYSICAL_DELETION_ENABLED, PartitionGcBarrier, PeerReplicaId,
-    PinHoldReason, PlanAction,
-    ReferenceIndex, RetentionPolicy, execute_blob_gc_sweep, execute_planned_blob_gc_sweep,
-    plan_blob_gc_sweep,
+    PinHoldReason, PlanAction, ReferenceIndex, RetentionPolicy, execute_blob_gc_sweep,
+    execute_planned_blob_gc_sweep, plan_blob_gc_sweep,
 };
 use proptest::prelude::*;
 
@@ -32,7 +31,10 @@ impl MemBlobStore {
     fn put(&self, blob_id: BlobObjectId, content_id: [u8; 32], payload: Option<Vec<u8>>) {
         self.objects.borrow_mut().insert(blob_id, content_id);
         if let Some(bytes) = payload {
-            self.payloads.borrow_mut().entry(content_id).or_insert(bytes);
+            self.payloads
+                .borrow_mut()
+                .entry(content_id)
+                .or_insert(bytes);
         }
     }
 
@@ -56,9 +58,8 @@ impl BlobGcStorage for MemBlobStore {
             .iter()
             .map(|(blob_id, content_id)| {
                 let payload = payloads.get(content_id);
-                let payload_bytes = payload.map_or(0, |bytes| {
-                    u64::try_from(bytes.len()).unwrap_or(u64::MAX)
-                });
+                let payload_bytes =
+                    payload.map_or(0, |bytes| u64::try_from(bytes.len()).unwrap_or(u64::MAX));
                 BlobGcInventoryEntry {
                     blob_id: *blob_id,
                     content_id: *content_id,
@@ -104,7 +105,8 @@ impl BlobGcStorage for MemBlobStore {
         let mut payloads_deleted = 0usize;
         let mut bytes_collected = 0u64;
         for content_id in candidate_contents {
-            if surviving_contents.contains(&content_id) || protected_contents.contains(&content_id) {
+            if surviving_contents.contains(&content_id) || protected_contents.contains(&content_id)
+            {
                 continue;
             }
             if let Some(removed) = payloads.remove(&content_id) {
