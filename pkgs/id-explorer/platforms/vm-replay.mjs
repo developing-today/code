@@ -1150,6 +1150,7 @@ export function createRecordedAdapter(
   let startedPaused = false;
   let replayPausedState = false;
   let chip8Tickrate;
+  let activeProfileId = baseProfileId;
   const isOneShotInput = baseSystemId === "zzt";
   const isEdgeTriggeredKeyDown = baseSystemId === "uxn";
   const isChip8Family =
@@ -1203,7 +1204,7 @@ export function createRecordedAdapter(
     try {
       resolvedWatch = resolveAutoWatchDescriptor({
         systemId: baseSystemId,
-        profileId: baseProfileId,
+        profileId: activeProfileId,
         cartridgeSha256: activeCartridgeSha256,
         cartridgeId: activeCartridgeId,
         watchDescriptor,
@@ -1604,7 +1605,7 @@ export function createRecordedAdapter(
     const core = {
       schema: VM_REPLAY_SCHEMA,
       systemId: baseSystemId,
-      profileId: baseProfileId,
+      profileId: activeProfileId,
       ...(chip8Tickrate !== undefined ? { chip8Tickrate } : {}),
       cartridgeId: activeCartridgeId || `${baseSystemId}/custom`,
       cartridgeSha256: activeCartridgeSha256 || "0".repeat(64),
@@ -1972,6 +1973,9 @@ export function createRecordedAdapter(
             ? Boolean(mergedMeta.enableTelemetry)
             : Boolean(enableTelemetry || metaQuirkTel);
       telemetryExplicitlyDisabled = explicitDisable;
+      // A shared CHIP-8 adapter can change profile on each accepted load.
+      // A rejected load must leave the previous recording untouched.
+      activeProfileId = isChip8Family && isChip8System(res.profileId) ? res.profileId : baseProfileId;
       // Existing v1 recordings without an explicit cartridge rate keep their original hash.
       chip8Tickrate = isChip8Family && mergedMeta?.tickrate !== undefined &&
         Number.isInteger(res.tickrate) ? res.tickrate : undefined;
@@ -2737,7 +2741,8 @@ export function replayVmRecording({
   const meta = {
     ...(loadMeta && typeof loadMeta === "object" ? loadMeta : {}),
     cartId: rec.cartridgeId,
-    ...(rec.chip8Tickrate !== undefined ? { tickrate: rec.chip8Tickrate, profileId: rec.profileId } : {}),
+    ...(isChip8System(rec.systemId) && isChip8System(rec.profileId) ? { profileId: rec.profileId } : {}),
+    ...(rec.chip8Tickrate !== undefined ? { tickrate: rec.chip8Tickrate } : {}),
     ...(coreWasmBytes ? { coreWasmBytes } : {}),
     ...(coreWasmModule ? { coreWasmModule } : {}),
     enableTelemetry: effectiveTelemetry,
