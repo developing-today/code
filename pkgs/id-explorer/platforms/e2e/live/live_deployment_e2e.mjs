@@ -11,7 +11,7 @@
  *   network request, browser launch, or filesystem write.
  *
  * Usage:
- *   node pkgs/id-explorer/platforms/e2e/live/live_deployment_e2e.mjs [--base-url <url>] [--timeout-ms <ms>] [--json <path>]
+ *   node pkgs/id-explorer/platforms/e2e/live/live_deployment_e2e.mjs [--base-url <url>] [--expected-sha <sha>] [--timeout-ms <ms>] [--json <path>]
  *   node pkgs/id-explorer/platforms/e2e/live/live_deployment_e2e.mjs --help
  *
  * Environment:
@@ -22,6 +22,7 @@
  *
  * Options:
  *   --base-url <url>    Optional. Target http(s) origin (overrides LIVE_BASE_URL).
+ *   --expected-sha <sha>  Optional. Require the full 40-character deployment commit SHA.
  *   --timeout-ms <ms>   Optional. Per-navigation/wait timeout in ms (integer >= 1000, default 20000).
  *   --json <path>       Optional. Writes structured id.vm-live-e2e-report/v1 JSON summary.
  *   --help              Standalone boolean flag. Prints usage to stdout and exits 0.
@@ -52,7 +53,7 @@ const SELF_PATH = fileURLToPath(import.meta.url);
 export const DEFAULT_LIVE_BASE_URL = "https://id-launchpad.developing-today.workers.dev";
 export const STALE_VERSION_PREFIX = "7d4ac7130";
 const DEFAULT_TIMEOUT_MS = 20000;
-const VALUE_OPTIONS = new Set(["--base-url", "--timeout-ms", "--json"]);
+const VALUE_OPTIONS = new Set(["--base-url", "--expected-sha", "--timeout-ms", "--json"]);
 
 const FORBIDDEN_GENERIC_BADGE_RE = /\b(?:browser platform|platform previews?)\b/i;
 
@@ -69,36 +70,35 @@ const FORBIDDEN_PRIVACY_MARKERS = Object.freeze([
   "authHeader",
 ]);
 
-const GOLDEN_SYSTEM_IDS = Object.freeze([
-  "wasm4",
-  "chip8",
-  "superchip",
-  "xochip",
-  "tic80",
-  "uxn",
-  "zmachine",
-  "glulx",
-  "pico8",
-  "microw8",
-  "pyxel",
-  "vircon32",
-  "liko12",
-  "zzt",
-  "makecode-arcade",
-  "lowres-nx",
-  "nes",
-  "gb",
-  "gbc",
-  "gba",
+// Reviewed reference inventory, independent of the Worker and staged registry.
+export const LIVE_CABINET_TARGETS = Object.freeze([
+  { systemId: "wasm4", profileId: "wasm4-v1", heading: "WASM-4" },
+  { systemId: "chip8", profileId: "chip8", heading: "CHIP-8" },
+  { systemId: "superchip", profileId: "superchip", heading: "Super-CHIP" },
+  { systemId: "xochip", profileId: "xochip", heading: "XO-CHIP" },
+  { systemId: "tic80", profileId: "tic80-v1", heading: "TIC-80" },
+  { systemId: "uxn", profileId: "uxn-varvara-v1", heading: "Uxn / Varvara" },
+  { systemId: "zmachine", profileId: "zmachine-v3-v5-v8", heading: "Z-machine (v3/v5/v8)" },
+  { systemId: "glulx", profileId: "glulx-v3", heading: "Glulx 32-bit VM" },
+  { systemId: "pico8", profileId: "pico8-v1", heading: "PICO-8-compatible" },
+  { systemId: "microw8", profileId: "microw8-v1", heading: "MicroW8" },
+  { systemId: "pyxel", profileId: "pyxel-subset-v1", heading: "Pyxel (Subset)" },
+  { systemId: "vircon32", profileId: "vircon32-v1", heading: "Vircon32 virtual console (clean-room subset)" },
+  { systemId: "liko12", profileId: "liko12-diskos-v1", heading: "LIKO-12 (DiskOS Subset)" },
+  { systemId: "zzt", profileId: "zzt-classic-v1", heading: "ZZT-OOP world engine (clean-room classic)" },
+  { systemId: "makecode-arcade", profileId: "pxt-arcade-subset-v1", heading: "Arcade Block Simulator (compatible subset)" },
+  { systemId: "lowres-nx", profileId: "lowres-nx-basic-v1", heading: "LowRes NX (BASIC Subset)" },
+  { systemId: "nes", profileId: "ntsc-nrom-homebrew", heading: "NES (Homebrew)" },
+  { systemId: "gb", profileId: "dmg-homebrew", heading: "Game Boy (DMG) Homebrew" },
+  { systemId: "gbc", profileId: "cgb-homebrew", heading: "Game Boy Color (CGB) Homebrew" },
+  { systemId: "gba", profileId: "gba-hle-homebrew", heading: "Game Boy Advance (Homebrew)" },
+  { systemId: "dos", profileId: "dos-homebrew", heading: "DOS 8086 (Homebrew .COM/.EXE)" },
+  { systemId: "snes", profileId: "snes-homebrew", heading: "Super Nintendo / SNES (Homebrew)" },
+  { systemId: "genesis", profileId: "genesis-homebrew", heading: "Sega Genesis / Mega Drive (Homebrew)" },
+  { systemId: "psx", profileId: "psx-homebrew", heading: "PlayStation (PS-X EXE Homebrew)" },
+  { systemId: "n64", profileId: "n64-homebrew", heading: "Nintendo 64 (Homebrew)" },
 ]);
-
-const LIVE_CABINET_TARGETS = Object.freeze([
-  { systemId: "chip8", headingRe: /CHIP-8/i },
-  { systemId: "wasm4", headingRe: /WASM-4/i },
-  { systemId: "nes", headingRe: /NES/i },
-  { systemId: "gba", headingRe: /GBA|Game Boy Advance/i },
-  { systemId: "pico8", headingRe: /PICO-8/i },
-]);
+const GOLDEN_SYSTEM_IDS = LIVE_CABINET_TARGETS.map(target => target.systemId);
 
 export class UsageError extends Error {
   constructor(message) {
@@ -110,12 +110,13 @@ export class UsageError extends Error {
 export function formatUsage() {
   return [
     "Usage:",
-    "  node pkgs/id-explorer/platforms/e2e/live/live_deployment_e2e.mjs [--base-url <url>] [--timeout-ms <ms>] [--json <path>]",
+    "  node pkgs/id-explorer/platforms/e2e/live/live_deployment_e2e.mjs [--base-url <url>] [--expected-sha <sha>] [--timeout-ms <ms>] [--json <path>]",
     "  node pkgs/id-explorer/platforms/e2e/live/live_deployment_e2e.mjs --help",
     "",
     "Options:",
     `  --base-url <url>    Target http(s) origin (default: LIVE_BASE_URL or ${DEFAULT_LIVE_BASE_URL}).`,
     `  --timeout-ms <ms>   Per-navigation/wait timeout in ms (integer >= 1000, default: ${DEFAULT_TIMEOUT_MS}).`,
+    "  --expected-sha <sha> Require this exact deployed 40-hex commit before and after the checks.",
     "  --json <path>       Write structured id.vm-live-e2e-report/v1 JSON report.",
     "  --help              Show this usage message and exit 0.",
     "",
@@ -180,6 +181,7 @@ export function parseCliArgs(argv, env = process.env) {
     baseUrl: null,
     timeoutMs: DEFAULT_TIMEOUT_MS,
     jsonPath: null,
+    expectedSha: null,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -222,6 +224,11 @@ export function parseCliArgs(argv, env = process.env) {
 
     if (token === "--base-url") {
       opts.baseUrl = normalizeBaseUrl(val.trim(), "--base-url");
+    } else if (token === "--expected-sha") {
+      if (!/^[a-f0-9]{40}$/.test(val)) {
+        throw new UsageError("invalid --expected-sha: expected a full lowercase 40-hex commit SHA");
+      }
+      opts.expectedSha = val;
     } else if (token === "--timeout-ms") {
       if (!/^\d+$/.test(val.trim())) {
         throw new UsageError(`invalid --timeout-ms value '${val}': must be a positive integer`);
@@ -342,43 +349,105 @@ async function runCheck(results, oracle, name, fn) {
   }
 }
 
-export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+export function verifyVersion(sha, expectedSha) {
+  assertCondition(typeof sha === "string" && /^[a-f0-9]{40}$/.test(sha),
+    "GET /version must return the complete lowercase commit SHA");
+  assertCondition(!sha.startsWith(STALE_VERSION_PREFIX), "stale pre-deploy revision " + sha);
+  assertCondition(expectedSha == null || sha === expectedSha,
+    "deployment mismatch: expected " + expectedSha + ", got " + sha);
+  return sha;
+}
+
+async function inspectVersion(baseUrl, timeoutMs, expectedSha) {
+  const url = baseUrl + "/version";
+  const resp = await fetch(url, {
+    headers: { accept: "application/json" }, redirect: "error", cache: "no-store",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  assertCondition(resp.status === 200, "GET /version returned HTTP " + resp.status);
+  const { version } = await resp.json();
+  return { url, status: resp.status, version: verifyVersion(version, expectedSha) };
+}
+
+// A genuine, uncached public request. Do not retain any catalog, personal
+// records, response bodies, cookies or opaque infrastructure timing fields.
+export function checkPhaseProbe({ phase, status, header, transferSize, workerStart, toFirstByteMs }, sha) {
+  assertCondition(["catalog", "runs"].includes(phase), "unknown probe");
+  assertCondition(status === 200 && transferSize > 0 && workerStart === 0,
+    phase + ": expected fresh 200 response outside service-worker cache");
+  const fields = (header || "").split(",").map(x => x.trim());
+  const unique = name => {
+    const found = fields.filter(item => item.split(";")[0].trim() === name);
+    assertCondition(found.length === 1, phase + ": expected one " + name);
+    return found[0];
+  };
+  assertCondition(unique("id-release") === 'id-release;desc="' + sha + '"', phase + ": wrong release");
+  const duration = name => {
+    const value = unique(name).split(";dur=");
+    assertCondition(value.length === 2 && /^\d+(?:\.\d+)?$/.test(value[1]) &&
+      Number.isFinite(Number(value[1])), phase + ": invalid duration for " + name);
+    return Number(value[1]);
+  };
+  const workerMs = duration("compute");
+  assertCondition(Number.isFinite(toFirstByteMs) && toFirstByteMs >= 0, phase + ": missing resource timing");
+  return {
+    phase, workerMs,
+    catalogRoundTripMs: phase === "catalog" ? duration("catalog") : null,
+    doMs: phase === "catalog" ? duration("id-do") : null,
+    d1Ms: phase === "runs" ? duration("id-d1") : null,
+    // This residual includes transport and intermediary overhead. Phase
+    // durations overlap. They cannot be summed or interpreted as CPU time.
+    networkEstimateMs: toFirstByteMs >= workerMs ? toFirstByteMs - workerMs : null,
+  };
+}
+
+async function inspectPhases(browser, baseUrl, timeoutMs, sha) {
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  try {
+    const page = await context.newPage();
+    await page.goto(baseUrl + "/version", { waitUntil: "load", timeout: timeoutMs });
+    const probes = [];
+    for (const [phase, path] of [["catalog", "/try/store/api"], ["runs", "/try/runs?limit=1"]]) {
+      const sample = await page.evaluate(async ({ url, timeoutMs }) => {
+        performance.clearResourceTimings();
+        const response = await fetch(url, {
+          method: "GET", cache: "no-store", credentials: "omit", redirect: "error",
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        await response.arrayBuffer();
+        const entry = performance.getEntriesByName(url, "resource").at(-1);
+        if (!entry || !entry.requestStart || entry.responseStart < entry.requestStart) {
+          throw new Error("browser did not expose the resource timing");
+        }
+        return {
+          header: response.headers.get("server-timing"), status: response.status,
+          transferSize: entry.transferSize, workerStart: entry.workerStart,
+          toFirstByteMs: entry.responseStart - entry.requestStart,
+        };
+      }, { url: baseUrl + path, timeoutMs });
+      probes.push(checkPhaseProbe({ ...sample, phase }, sha));
+    }
+    assertCondition(probes.some(p => p.networkEstimateMs !== null), "no observable network residual");
+    return probes;
+  } finally {
+    await context.close();
+  }
+}
+
+export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expectedSha = null }) {
   const startedAt = new Date().toISOString();
   const results = [];
   let liveVersion = null;
-
-  await runCheck(
-    results,
-    "ORA-LIVE-VERSION",
-    "GET /version returns HTTP 200 JSON with fresh deployed version SHA (not stale 7d4ac7130)",
-    async () => {
-      const url = `${baseUrl}/version`;
-      const resp = await fetch(url, {
-        headers: { accept: "application/json" },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      assertCondition(resp.status === 200, `GET ${url} returned HTTP ${resp.status} (expected 200)`);
-      const body = await resp.json();
-      assertCondition(
-        body && typeof body === "object" && typeof body.version === "string",
-        `GET ${url} JSON missing string 'version' field: ${JSON.stringify(body)}`,
-      );
-      const sha = body.version.trim();
-      assertCondition(
-        /^[0-9a-f]{7,40}$/i.test(sha),
-        `GET ${url} version '${sha}' is not a valid git commit SHA`,
-      );
-      assertCondition(
-        !sha.toLowerCase().startsWith(STALE_VERSION_PREFIX),
-        `GET ${url} returned stale pre-deploy version '${sha}' (starts with ${STALE_VERSION_PREFIX})`,
-      );
-      liveVersion = sha;
-      return { url, status: resp.status, version: sha };
-    },
-  );
+  await runCheck(results, "ORA-LIVE-VERSION", "GET /version before browser checks", async () => {
+    const receipt = await inspectVersion(baseUrl, timeoutMs, expectedSha);
+    liveVersion = receipt.version;
+    return receipt;
+  });
 
   const { browser } = await launchHeadlessChrome();
   try {
+    await runCheck(results, "ORA-LIVE-TIMING", "GET public actor and run-list timings", () =>
+      inspectPhases(browser, baseUrl, timeoutMs, expectedSha || liveVersion));
     // 1. /try/store/
     await runCheck(
       results,
@@ -548,7 +617,7 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
       },
     );
 
-    // 4. System cabinets: chip8, wasm4, nes, gba, pico8
+    // 4. Each cabinet starts in a new browser context.
     for (const target of LIVE_CABINET_TARGETS) {
       await runCheck(
         results,
@@ -565,9 +634,10 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
             await page.waitForSelector('body[data-state="ready"]', { timeout: timeoutMs });
 
             // Exercise the Step control to confirm real runtime interaction without JS/WASM/CSP errors.
-            await page.waitForSelector("#btn-step", { timeout: timeoutMs });
-            await page.click("#btn-step");
-            await page.waitForTimeout(150);
+            await page.waitForSelector("[data-first-load-notice]", { state: "attached", timeout: timeoutMs });
+            await page.waitForSelector("#notices-mount .notice-license-text", { state: "attached", timeout: timeoutMs });
+            await page.click("#btn-pause", { timeout: timeoutMs });
+            await page.click("#btn-step", { timeout: timeoutMs });
 
             const dom = await page.evaluate(() => {
               const cls = document.querySelector("#runtime-classification");
@@ -584,6 +654,10 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
                 "#btn-eject",
               ];
               return {
+                selectedId: document.querySelector("#system-select")?.value,
+                currentId: document.querySelector("[data-system-switcher] [aria-current=page]")?.dataset.systemId,
+                subtitle: document.querySelector("#system-subtitle")?.textContent || "",
+                supported: document.querySelector("#console-status")?.dataset.mode === "supported",
                 heading: document.querySelector("#system-heading")?.textContent?.trim() || "",
                 statusText: document.querySelector("#console-status")?.textContent?.trim() || "",
                 runtimeKind: cls?.dataset.runtimeKind ?? null,
@@ -596,7 +670,7 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
                   ...document.querySelectorAll("nav[data-system-switcher] a[data-system-id]"),
                 ].map((a) => a.dataset.systemId),
                 hasCanvas: Boolean(document.querySelector("#vm-screen")),
-                cartridgeCount: document.querySelectorAll("#cartridge-list li").length,
+                cartridgeCount: document.querySelectorAll("#cartridge-list li .cart-badge[data-kind]").length,
                 missingControls: controlIds.filter((sel) => !document.querySelector(sel)),
                 diagPresent: Boolean(diag),
                 diagText: diag?.textContent || "",
@@ -609,8 +683,9 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
             });
 
             assertCondition(
-              target.headingRe.test(dom.heading),
-              `${url}: heading '${dom.heading}' did not match ${target.headingRe}`,
+              dom.heading === target.heading && dom.selectedId === target.systemId &&
+                dom.currentId === target.systemId && dom.subtitle.includes("profile " + target.profileId + " ·"),
+              url + ": heading, selector or profile mismatch (" + dom.heading + ", " + dom.subtitle + ")",
             );
             assertCondition(
               dom.runtimeKind === "cartridge-machine",
@@ -631,7 +706,7 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
             );
             const missingSystems = GOLDEN_SYSTEM_IDS.filter((id) => !dom.switcherIds.includes(id));
             assertCondition(
-              missingSystems.length === 0,
+              missingSystems.length === 0 && dom.switcherIds.length === GOLDEN_SYSTEM_IDS.length,
               `${url}: system switcher missing IDs: ${missingSystems.join(", ")}`,
             );
             assertCondition(dom.hasCanvas, `${url}: missing #vm-screen canvas`);
@@ -644,7 +719,7 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
               `${url}: expected >= 1 verified cartridge in #cartridge-list, got ${dom.cartridgeCount}`,
             );
             assertCondition(
-              dom.statusText.length > 0 && !/invalid console route|failed to load/i.test(dom.statusText),
+              dom.supported && dom.statusText.length > 0 && !/invalid console route|failed to load/i.test(dom.statusText),
               `${url}: unexpected console status '${dom.statusText}'`,
             );
             assertCondition(
@@ -659,7 +734,7 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
             const measured = dom.phases["Remote State"] === "measured";
             const release = dom.phases["Remote Release"];
             assertCondition(
-              release === "unknown" || (measured && /^[a-f0-9]{40}$/i.test(release)),
+              release === "unknown" || (measured && release === (expectedSha || liveVersion)),
               `${url}: missing or inconsistent remote release`,
             );
             for (const label of ["Remote Worker", "Remote DO", "Remote D1", "Remote Queue", "Remote Network (estimated)"]) {
@@ -695,6 +770,8 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
     await browser.close();
   }
 
+  await runCheck(results, "ORA-LIVE-VERSION", "GET /version after the last cabinet", () =>
+    inspectVersion(baseUrl, timeoutMs, expectedSha || liveVersion));
   const passed = results.filter((r) => r.status === "pass").length;
   const failed = results.filter((r) => r.status === "fail").length;
   const skipped = 0;
@@ -706,12 +783,13 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
     completedAt: new Date().toISOString(),
     baseUrl,
     liveVersion,
+    expectedSha,
     summary: {
       total,
       passed,
       failed,
       skipped,
-      ok: total > 0 && failed === 0 && skipped === 0,
+      ok: total === 31 && passed === total && failed === 0 && skipped === 0,
     },
     checks: results,
   };
@@ -739,6 +817,7 @@ async function main() {
   const report = await runLiveE2E({
     baseUrl: opts.baseUrl,
     timeoutMs: opts.timeoutMs,
+    expectedSha: opts.expectedSha,
   });
 
   if (opts.jsonPath) {

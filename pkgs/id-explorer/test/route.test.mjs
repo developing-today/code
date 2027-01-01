@@ -168,3 +168,20 @@ test("a hosted root with a peer target has no automatic public activity shortcut
     assert.match(html,/peer=alice&amp;offline=/);
   }
 });
+
+test("oracle: cartridge HTML and recovery archive download without executing or being rewritten", async () => {
+  for (const [path, name, type] of [
+    ["cartridges.download", "ID-Cartridges.html", "application/octet-stream"],
+    ["offline-recovery-v1.zip", "ID-offline-recovery-v1.zip", "application/zip"],
+  ]) {
+    const request = new Request("https://example.org/try/" + path);
+    const res = await starterResponse(request, {
+      fetch: () => new Response("same bytes", { headers: { "content-type": "text/html" } }),
+    });
+    assert.equal(res.headers.get("content-disposition"), 'attachment; filename="' + name + '"');
+    assert.equal(res.headers.get("content-type"), type);
+    assert.equal(await res.text(), "same bytes");
+    const missing = await starterResponse(request, { fetch: () => new Response(null, { status: 404 }) });
+    assert.equal(missing.headers.has("content-disposition"), false);
+  }
+});
