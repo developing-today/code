@@ -66,6 +66,13 @@ Type `play` (or `challenge`) to start six deterministic rounds. Each round asks 
 - Junk input (unknown command, wrong arity, out-of-range answer, dead hint/undo/score) is a loud `ERROR:` that changes nothing but `last_msg` — not `steps`, not the free/busy flag, not the campaign, not the log.
 - The semantic view and stdio output always end with a state-aware `Buttons:` row whose labels are exactly the typed commands (e.g. `Buttons: 1 | 2 | 3 | 4 | hint | score | quit | help` mid-round, `Buttons: next | restart | score | quit | help` after a win/loss, `Buttons: play | syncall | freebusy | conflicts | help | quit` while inactive; dead buttons are omitted), mirrored as view actions for default controls / text box / terminal. During/after a campaign they also show the HUD (goal/level/score/round/lives/tries/streak) and the question and options or win/lose banner; `records` gains a `challenge` object (plus an always-present `buttons` field) and snapshots gain a `challenge` key that round-trips the full campaign including undo state and level, validated against the reachable envelope on restore.
 
+### Records Schema (`core/App.roc:1292-1314`)
+
+`records : Model -> Str` emits a JSON object (with `"{}"` fallback via `RocJson.encode_or`) containing 11 always-present fields plus an optional `challenge` object when `model.challenge.phase != 0`:
+
+- **Base fields:** `app_id` (`"cal-shared"`), `replica` (`Str`), `viewer` (`Str`), `replicas` (`U64`), `ops` (`U64`), `visible` (`U64`), `conflicts` (`Str`), `steps` (`U64`), `last_msg` (`Str`), `freebusy` (`Str`), `buttons` (`Str`).
+- **Conditional field:** `challenge` (JSON object from `encode_challenge_json(model)`), emitted only while a campaign is active or finished (`model.challenge.phase != 0`).
+
 ## Manifest (`app.toml`)
 
 Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), platform entrypoints, and build scripts:
