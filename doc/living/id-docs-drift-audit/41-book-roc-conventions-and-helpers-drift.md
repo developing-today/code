@@ -35,3 +35,4 @@
 - [`roc-world/ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md)
 - [`roc-web-wasm/ABI.md`](../../../pkgs/id/examples/roc-web-wasm/ABI.md)
 - [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
+- [`patch-series-exchange.md`](../patch-series-exchange.md)

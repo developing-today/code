@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use id_grants::{
     AccessRequest, ClassLevel, Decision, Delegation, DiscoveryMode, Duration, Grant, GrantError,
-    GrantId, GrantSet, GrantSetSnapshot, LoadError, MAX_DELEGATION_DEPTH, Operation, PublishError,
-    PublishRequest, Publications, Requester, SNAPSHOT_FORMAT, Scope, ShareId, Subject,
+    GrantId, GrantSet, GrantSetSnapshot, LoadError, MAX_DELEGATION_DEPTH, Operation, Publications,
+    PublishError, PublishRequest, Requester, SNAPSHOT_FORMAT, Scope, ShareId, Subject,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -371,7 +371,8 @@ fn delegation_depth_limit_and_cascading_revocation_at_scale() -> TestResult {
 }
 
 #[test]
-fn publication_lifecycle_publish_resolve_listing_unpublish_purge_and_id_never_reused() -> TestResult {
+fn publication_lifecycle_publish_resolve_listing_unpublish_purge_and_id_never_reused() -> TestResult
+{
     let mut grants = GrantSet::new();
     let mut book = Publications::new("owner-pub");
 

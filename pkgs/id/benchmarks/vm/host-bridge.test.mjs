@@ -136,6 +136,7 @@ test(
         assert.equal(rec.workload.id, workloadId);
         assert.equal(rec.status, "ok", `${workloadId} failed budget: ${JSON.stringify(rec.budget.reasons)}`);
         assert.equal(rec.workload.frameCount, frames);
+        assert.equal(rec.timings.cpuWallRatio, null, "Node CPU cannot stand in for the native process");
         assert.equal(rec.workload.ticksExecuted, frames);
         assert.equal(rec.workload.ticksSkipped, 0);
         assert.match(rec.workload.actualFinalDigest, /^sha256:[0-9a-f]{64}$/);

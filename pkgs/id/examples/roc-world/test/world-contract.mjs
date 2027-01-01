@@ -151,6 +151,7 @@ const whole = [];
 for (const appId of apps) {
   const result = await check(appId);
   tally[result.status]++;
+  if (result.status === "missing") console.log(`MISSING ${appId}`);
   if (result.status === "fail") {
     console.log(`FAIL ${appId}: ${result.problems.join("; ")}`);
   }
@@ -161,5 +162,4 @@ if (whole.length)
 console.log(
   `world contract: ${tally.pass} passed, ${tally.fail} failed, ${tally.missing} without a built program`,
 );
-if (named.length > 0 && tally.missing > 0) process.exitCode = 1;
-if (tally.fail > 0 && !report) process.exitCode = 1;
+if (!report && (tally.fail > 0 || tally.missing > 0)) process.exitCode = 1;
