@@ -312,6 +312,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/tables",
       "/try/realms",
       "/try/platforms",
+      "/try/runtimes/v1",
       "/try/system",
       "/try/warehouse-sim",
     ].includes(url.pathname) ||
@@ -321,7 +322,9 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     return Response.redirect(url, 308);
   }
   const app = appPath(url);
-  const recordable = app && (!/^\/try\/(player|services|platforms)\//.test(app) || launches.has(app));
+  const catalogPath = app?.replace(/^\/try\/platforms\/\?id=/, "/try/runtimes/v1/?id=");
+  const recordable = catalogPath &&
+    (!/^\/try\/(player|services|platforms|runtimes)\//.test(catalogPath) || launches.has(catalogPath));
   url.search = "";
   const store = url.pathname.startsWith("/try/store/");
   const superPage = url.pathname === "/try/super/" || url.pathname === "/try/super/index.html";
@@ -357,6 +360,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     ].includes(url.pathname) ||
     url.pathname.startsWith("/try/services/") ||
     url.pathname.startsWith("/try/platforms/") ||
+    url.pathname === "/try/runtimes/v1/" ||
     url.pathname.startsWith("/try/system/");
   const assetUrl = new URL(url);
   if (/^\/try\/system\/[a-z0-9-]+(?:\/cart\/[a-z0-9-]+)?\/$/.test(assetUrl.pathname)) {
