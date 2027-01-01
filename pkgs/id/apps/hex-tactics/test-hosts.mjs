@@ -81,10 +81,22 @@ for (const action of actions) {
   // Check every canonical checkpoint, not only the midway and final tapes.
   const restored = await open(bytes, "plaza", 99);
   restored.restore(state.snapshot);
-  assert.deepEqual(capture(restored), state);
+  if (action === actions[0]) {
+    // Invalid-input feedback is intentionally transient, not part of the
+    // canonical move tape. All game records except the audio cue stay equal.
+    assert.equal(state.snapshot, states[0].snapshot);
+    assert.match(state.view, /Illegal move for infantry/);
+    assert.deepEqual(state.records.audio_cues, ["invalid"]);
+    const { audio_cues: ignoredInvalidCue, ...rejectedRecords } = state.records;
+    const { audio_cues: ignoredInitialCue, ...initialRecords } = states[0].records;
+    assert.deepEqual(rejectedRecords, initialRecords);
+    assert.deepEqual(capture(restored), states[0]);
+  } else {
+    assert.deepEqual(capture(restored), state);
+  }
   states.push(state);
 }
-assert.deepEqual(states[1], states[0], "illegal action changes no state");
+assert.equal(states[1].snapshot, states[0].snapshot, "illegal action changes no canonical state");
 assert.equal(states.at(-1).records.app_result.outcome, "A");
 assert.equal(states.at(-1).records.shrine_hold, 3);
 
