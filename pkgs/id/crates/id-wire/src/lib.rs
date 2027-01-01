@@ -1118,7 +1118,7 @@ mod tests {
             let mut message_bytes = Vec::new();
             encode_thin_message(&message, &mut message_bytes);
             message_bytes.extend_from_slice(&suffix);
-            prop_assert!(decode_thin_message(&message_bytes).is_err(), "message trailing suffix was accepted: {suffix:?}");
+            prop_assert!(decode_thin_message(&message_bytes).is_err());
 
             let frame = ThinFrame {
                 sender: [0x31; 32], recipient: None, stream_id: 1, sequence: 1,
@@ -1128,7 +1128,7 @@ mod tests {
             let mut frame_bytes = encode_thin_frame(&frame)
                 .map_err(|err| TestCaseError::fail(format!("generated valid frame should encode: {err:?}")))?;
             frame_bytes.extend_from_slice(&suffix);
-            prop_assert!(decode_thin_frame(&frame_bytes).is_err(), "frame trailing suffix was accepted: {suffix:?}");
+            prop_assert!(decode_thin_frame(&frame_bytes).is_err());
         }
     }
 
@@ -1139,14 +1139,14 @@ mod tests {
             let mut canonical = Vec::new();
             push_varint(value, &mut canonical);
             let mut cursor = Cursor::new(&canonical);
-            prop_assert_eq!(cursor.take_varint(64), Ok(value), "canonical encoding failed: {canonical:?}");
-            prop_assert_eq!(cursor.remaining(), 0, "canonical encoding left bytes: {canonical:?}");
+            prop_assert_eq!(cursor.take_varint(64), Ok(value));
+            prop_assert_eq!(cursor.remaining(), 0);
 
             let mut overlong = canonical.clone();
             let final_index = overlong.len() - 1;
             overlong[final_index] |= 0x80;
             overlong.push(0);
-            prop_assert_eq!(Cursor::new(&overlong).take_varint(64), Err(ThinWireError::NonCanonical), "overlong encoding accepted: {overlong:?}");
+            prop_assert_eq!(Cursor::new(&overlong).take_varint(64), Err(ThinWireError::NonCanonical));
         }
     }
 
@@ -1161,9 +1161,9 @@ mod tests {
             bytes.extend_from_slice(actual);
             let decoded = decode_thin_message(&bytes);
             if declare_longer {
-                prop_assert_eq!(decoded, Err(ThinWireError::Truncated), "long length prefix accepted for body {actual:?}");
+                prop_assert_eq!(decoded, Err(ThinWireError::Truncated));
             } else {
-                prop_assert_eq!(decoded, Err(ThinWireError::Trailing(1)), "short length prefix did not reject remaining body byte: {actual:?}");
+                prop_assert_eq!(decoded, Err(ThinWireError::Trailing(1)));
             }
         }
     }
