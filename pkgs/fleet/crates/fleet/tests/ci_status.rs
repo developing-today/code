@@ -59,4 +59,17 @@ fn strict_arguments_are_rejected_before_fixture_access() {
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("unexpected argument '--stray'"));
     assert!(!error.contains("read fixture"));
+
+    let missing_fixture_value = fleet()
+        .args(["ci", "status", "--fixture", "--json"])
+        .output()
+        .expect("run fleet ci status with a valueless fixture argument");
+    assert_eq!(missing_fixture_value.status.code(), Some(2));
+
+    let help = fleet()
+        .args(["ci", "status", "--help"])
+        .output()
+        .expect("run fleet ci status help");
+    assert_eq!(help.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("Usage: fleet ci status"));
 }

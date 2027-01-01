@@ -21,7 +21,9 @@ struct Options {
 }
 
 fn parse_args(args: &[String]) -> Result<Option<Options>, String> {
-    if args.len() == 1 && matches!(args[0].as_str(), "--help" | "-h") {
+    if (args.len() == 1 && matches!(args[0].as_str(), "--help" | "-h"))
+        || (args.len() == 2 && args[0] == "status" && matches!(args[1].as_str(), "--help" | "-h"))
+    {
         return Ok(None);
     }
     if args.first().map(String::as_str) != Some("status") {
@@ -55,8 +57,10 @@ fn parse_args(args: &[String]) -> Result<Option<Options>, String> {
                 let value = args
                     .get(i + 1)
                     .ok_or_else(|| format!("--fixture needs PATH\n{USAGE}"))?;
-                if fixture_seen {
-                    return Err(format!("repeated --fixture\n{USAGE}"));
+                if fixture_seen || value.is_empty() || value.starts_with('-') {
+                    return Err(format!(
+                        "invalid or repeated --fixture value '{value}'\n{USAGE}"
+                    ));
                 }
                 options.fixture = Some(PathBuf::from(value));
                 fixture_seen = true;
@@ -395,6 +399,10 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     let status = status_from_inputs(&inputs);
+    if arr(&status, "workflows").is_empty() {
+        eprintln!("fleet ci: no workflows returned; status is unverified");
+        return EXIT_ERROR;
+    }
     if options.json {
         println!(
             "{}",
