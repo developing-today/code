@@ -179,7 +179,12 @@ function tokenizeLine(rawLine, lineNo) {
       let closed = false;
       while (i < n) {
         if (rawLine[i] === '"') {
-          if (rawLine[i + 1] === '"') { val += '"'; i += 2; continue; }
+          if (rawLine[i + 1] === '"') {
+            val += '"';
+            if (val.length > MAX_STRING_LEN) throw makeError("memory_limit", "escaped string literal too long");
+            i += 2;
+            continue;
+          }
           i++;
           closed = true;
           break;
@@ -257,6 +262,7 @@ function tokenizeLine(rawLine, lineNo) {
     }
     throw makeError("syntax_error", `unexpected character '${ch}' at line ${lineNo}`);
   }
+  if (tokens.length > MAX_TOKENS_PER_LINE) throw makeError("syntax_error", "too many tokens");
   return tokens;
 }
 
@@ -661,7 +667,7 @@ function parseSingleStmt(tokens, lineNo) {
 // A scalar lvalue aliases its caller. A literal gets a private writable slot.
 // The original cartridge, not this expansion, remains the replay identity.
 function lowerSubprograms(lines) {
-  const subs = new Map(), main = [], occupied = new Set();
+  const subs = new Map(), main = [], occupied = new Set(), arrays = new Set();
   const fail = (n, message) => { throw makeError("syntax_error", message + " at line " + n); };
   const scalar = t => t?.type === "ID" && !["CALL", "SUB", "END", "FOR", "TO", "STEP", "NEXT", "LET",
     "PRINT", "WAIT", "MOD", "AND", "OR", "NOT", "VBL"].includes(t.value);
@@ -683,6 +689,7 @@ function lowerSubprograms(lines) {
         if (scalar(t)) {
           let ref = t.value;
           if (!declaration && punct(tokens[i], "(")) {
+            if (!arrays.has(t.value)) fail(n, "expected a previously declared one-dimensional array");
             const index = tokens[i + 1];
             if (index?.type !== "NUM" || !punct(tokens[i + 2], ")") || i + 2 >= end) {
               fail(n, "expected a constant array subscript");
@@ -729,6 +736,7 @@ function lowerSubprograms(lines) {
       const stmt = parseSingleStmt(tokens, n);
       if (stmt.op === "FOR") {
         if (!scalar(tokens[1])) fail(n, "invalid loop variable");
+        if (loops.length >= MAX_LOOP_DEPTH) throw makeError("stack_overflow", "SUB loop depth exceeded");
         loops.push(stmt.varName);
       } else if (stmt.op === "NEXT") {
         if (!loops.length || (stmt.varName && stmt.varName !== loops.at(-1))) fail(n, "unmatched NEXT");
@@ -743,6 +751,7 @@ function lowerSubprograms(lines) {
         if (kw === "FOR" && ["TO", "STEP"].includes(t.value)) continue;
         if (!scalar(t) || punct(tokens[j + 1], "(")) fail(n, "expected local scalar");
         current.locals.add(t.value);
+        if (current.locals.size > MAX_VARS) throw makeError("memory_limit", "too many local variables");
       }
       current.body.push(tokens);
     } else if (kw === "CALL") {
@@ -750,6 +759,11 @@ function lowerSubprograms(lines) {
     } else {
       if (tokens.some(t => t.type === "ID" && ["CALL", "SUB", "GLOBAL"].includes(t.value))) {
         fail(n, "expected standalone CALL or SUB");
+      }
+      if (kw === "DIM") {
+        for (const item of parseSingleStmt(tokens, n).decls) {
+          if (item.dims.length === 1) arrays.add(item.name);
+        }
       }
       main.push(raw);
     }
@@ -939,6 +953,9 @@ export function parseLowresNx(inputBytes) {
       stmts[top.startIdx].endIdx = i;
       stmts[i].startIdx = top.startIdx;
     } else if (s.op === "FOR") {
+      if (blockStack.filter(block => block.kind === "FOR").length >= MAX_LOOP_DEPTH) {
+        return { ok: false, code: "stack_overflow", reason: "FOR loop depth exceeded" };
+      }
       blockStack.push({ kind: "FOR", startIdx: i });
     } else if (s.op === "NEXT") {
       const top = blockStack[blockStack.length - 1];

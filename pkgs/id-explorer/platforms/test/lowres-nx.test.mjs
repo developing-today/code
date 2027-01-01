@@ -892,3 +892,18 @@ test("LowRes NX SUB: reject unsupported calls, mismatched arguments, ambient com
   const huge = "CALL BIG\n".repeat(200) + 'SUB BIG\nPRINT "' + "x".repeat(3000) + '"\nEND SUB';
   assert.equal(a.load(encode(huge)).code, "oversized_cartridge");
 });
+
+test("LowRes NX SUB: enforce bounds even when the definition is never called", () => {
+  const parse = s => parseLowresNx(new TextEncoder().encode(s));
+  const quotes = n => 'END\nSUB UNUSED\nPRINT "' + '""'.repeat(n) + '"\nEND SUB';
+  assert.equal(parse(quotes(4096)).ok, true);
+  assert.equal(parse(quotes(4097)).code, "memory_limit");
+  const params = n => "END\nSUB UNUSED(" + Array.from({ length: n }, (_, i) => "V" + i).join(",") + ")\nEND SUB";
+  assert.equal(parse(params(254)).ok, true);
+  assert.equal(parse(params(255)).code, "syntax_error"); // exactly 513 tokens ending with ')'
+  const nested = n => "END\nSUB UNUSED\n" + "FOR I=1 TO 3\n".repeat(n) + "NEXT I\n".repeat(n) + "END SUB";
+  assert.equal(parse(nested(32)).ok, true);
+  assert.equal(parse(nested(33)).code, "stack_overflow");
+  assert.equal(parse("CALL F(ABS(1))\nSUB F(V)\nV=3\nEND SUB").ok, false);
+  assert.equal(parse("DIM A(3,3)\nCALL F(A(1))\nSUB F(V)\nV=3\nEND SUB").ok, false);
+});
