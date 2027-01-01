@@ -964,12 +964,13 @@ export function createSystemRegistry(descriptors = [], options = {}) {
   });
 }
 
+// All three profiles link to the CC0 cartridge archive, independent of the host license.
 const CHIP8_ARCHIVE_LICENSE = deepFreeze({
-  spdx: "MIT",
-  upstreamUrl: "https://github.com/JohnEarnest/Octo/tree/76f816c8e36891478e1caf5209d85a95d16a38dc",
-  revision: "76f816c8e36891478e1caf5209d85a95d16a38dc",
-  vendorUrl: "https://github.com/developing-today-vendored/xochip-octo-examples/tree/76f816c8e36891478e1caf5209d85a95d16a38dc",
-  licenseUrl: "https://github.com/JohnEarnest/Octo/blob/76f816c8e36891478e1caf5209d85a95d16a38dc/LICENSE.txt",
+  spdx: "CC0-1.0",
+  upstreamUrl: "https://github.com/JohnEarnest/chip8Archive/tree/761e3ffc63f43e6a849e80714122feff2afca208",
+  revision: "761e3ffc63f43e6a849e80714122feff2afca208",
+  vendorUrl: "https://github.com/developing-today-vendored/chip8Archive/tree/761e3ffc63f43e6a849e80714122feff2afca208",
+  licenseUrl: "https://github.com/JohnEarnest/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/Readme.md",
   noticesPath: "pkgs/id-explorer/platforms/notices/chip8-archive.json",
 });
 

@@ -308,3 +308,104 @@ export function renderDiagnosticsDom(snapshot, doc) {
   section.appendChild(list);
   return section;
 }
+
+// Local, bounded measurements for the real WebWasmApp. Keep a single
+// observation, never arguments, return values, model state or input text.
+// A frame ends at DOM commit. Browser composition and scanout are not timed.
+export function createPlayerMeasurements(now = () => performance.now()) {
+  const installed = new WeakSet();
+  const started = now();
+  let current = null;
+  let previousTick = null;
+  let firstPaint = null;
+  let saveMs = null;
+  let misses = 0;
+  let last = null;
+  let lastPublish = -Infinity;
+
+  function instrument(app) {
+    if (installed.has(app) || !app?.ex?.memory) return;
+    installed.add(app);
+    // WebAssembly exports are immutable. Use a private forwarding table
+    // only on this app. Do not change the module or its shared prototype.
+    const table = Object.create(null);
+    for (const [key, value] of Object.entries(app.ex)) {
+      table[key] = typeof value !== "function" ? value : function (...args) {
+        if (!current) return value(...args);
+        const frame = current;
+        const start = now();
+        try {
+          return value(...args);
+        } finally {
+          frame.guest += now() - start;
+        }
+      };
+    }
+    app.ex = table;
+    for (const key of ["update", "updateBytes", "sendHostEvent", "reset", "view", "layout",
+      "records", "recordsRaw", "wants", "wantsRaw", "restore", "snapshot"]) {
+      const method = app[key];
+      if (typeof method !== "function") continue;
+      app[key] = function (...args) {
+        const frame = current;
+        if ((!frame && key !== "snapshot") || frame?.inside) return method.apply(this, args);
+        if (frame) frame.inside = true;
+        const start = now();
+        try {
+          return method.apply(this, args);
+        } finally {
+          const elapsed = now() - start;
+          if (key === "snapshot") saveMs = elapsed;
+          if (frame) {
+            frame.wrapper += elapsed;
+            frame.inside = false;
+          }
+        }
+      };
+    }
+  }
+
+  function begin(kind) {
+    if (current) return false;
+    current = { kind, start: now(), guest: 0, wrapper: 0, inside: false };
+    return true;
+  }
+
+  function finish(memory, intervals = []) {
+    const end = now();
+    const frame = current;
+    current = null;
+    if (!frame) return null;
+    const step = Math.min(...intervals.filter((n) => Number.isFinite(n) && n > 0));
+    const budgetClass = step <= 20 ? "60hz" : step <= 40 ? "30hz" : "turn";
+    const targetFrameMs = budgetClass === "60hz" ? 16.7 : budgetClass === "30hz" ? 33.3 :
+      frame.kind === "tick" && Number.isFinite(step) ? step : 250;
+    firstPaint ??= end - started;
+    const frameMs = end - frame.start;
+    const timed = frame.kind === "tick";
+    if (frameMs > targetFrameMs) misses++;
+    const delta = timed && previousTick != null ? end - previousTick : null;
+    previousTick = timed ? end : null;
+    last = Object.freeze({
+      budgetClass, targetFrameMs, frameMs, frameBudgetMisses: misses,
+      coldLaunchMs: firstPaint, saveMs,
+      memBytes: finiteOrNull(memory?.buffer?.byteLength),
+      guestMs: frame.guest,
+      abiMs: Math.max(0, frame.wrapper - frame.guest),
+      renderMs: Math.max(0, frameMs - Math.max(frame.wrapper, frame.guest)),
+      fps: delta > 0 ? 1000 / delta : null,
+      inputLatencyMs: frame.kind === "input" ? frameMs : last?.inputLatencyMs ?? null,
+    });
+    // Never throttle simulation, only diagnostics DOM refreshes. Always
+    // publish a terminal turn, input or manual step, even after a tick.
+    if (timed && end - lastPublish < 250) return null;
+    lastPublish = end;
+    return last;
+  }
+
+  return Object.freeze({
+    instrument, begin, finish,
+    cancel() { current = null; },
+    latest() { return last; },
+  });
+}

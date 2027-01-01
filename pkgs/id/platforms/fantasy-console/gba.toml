@@ -22,7 +22,7 @@ companions = []
 upstream_name = "Game Boy Advance"
 tier = "homebrew-subset"
 guest_format = "Game Boy Advance homebrew ROM (.gba)"
-scope = "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE homebrew subset (240x160 BGR555, video modes 0/3/4, HLE boot/SWI with zero Nintendo BIOS bytes, audio omitted). Not an ID/Roc app platform."
+scope = "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE homebrew subset (240x160 BGR555, video modes 0/3/4, HLE boot/SWI with zero Nintendo BIOS bytes, 4-channel PSG + DirectSound A/B FIFO 44.1 kHz stereo PCM). Not an ID/Roc app platform."
 
 [components.cpu]
 kind = "arm7tdmi"
@@ -63,8 +63,7 @@ button_names = ["a", "b", "select", "start", "right", "left", "up", "down", "r",
 active_low = true
 
 [components.audio]
-kind = "none"
-mode = "none"
+kind = "pcm"
 
 [capabilities]
 required = [
