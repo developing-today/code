@@ -39,4 +39,5 @@ python3 scripts/docs-check/check_books.py --book id --strict-no-baseline
 
 - [`id-store/src/lib.rs`](../../../pkgs/id/crates/id-store/src/lib.rs) and [`id-store/Cargo.toml`](../../../pkgs/id/crates/id-store/Cargo.toml)
 - [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
-- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
+- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 3 retired Jules schedule L722–L731 verified at `01c84174f865`: 0 active/orphaned Jules schedule files; Surface 4 GitHub Actions schedules L732–L841 verified 95/96 matched with 0 cron mismatches, with [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) `17 7 * * *` unregistered while the registry is locked)
+- Scheduled drift/docs verification workflows: [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC) and [`.github/workflows/code-book-docs.yml`](../../../.github/workflows/code-book-docs.yml) (`17 7 * * *` UTC)
