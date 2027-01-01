@@ -71,8 +71,8 @@ fn multi_grant_set_snapshot_roundtrip_preserves_revocation_consumption_and_expir
         .map_err(|err| format!("snapshot serialization failed: {err}"))?;
     let decoded: GrantSetSnapshot = serde_json::from_str(&encoded)
         .map_err(|err| format!("snapshot deserialization failed: {err}"))?;
-    let restored = GrantSet::from_snapshot(decoded)
-        .map_err(|err| format!("from_snapshot failed: {err:?}"))?;
+    let restored =
+        GrantSet::from_snapshot(decoded).map_err(|err| format!("from_snapshot failed: {err:?}"))?;
     assert_eq!(restored, set);
     assert_eq!(restored.consumed_count(), expected_consumed);
 
