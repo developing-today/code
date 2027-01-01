@@ -272,6 +272,7 @@ test("oracle: all release downloads open the embedded console, credits and retur
         await page.waitForSelector('body[data-state="ready"]');
         assert.equal(await page.locator("#console-status").getAttribute("data-mode"), "supported");
         await page.locator("#offline-attribution").click();
+        await page.locator("#offline-notices[open]").waitFor({ state: "visible" });
         assert.equal(await page.locator("#offline-source").textContent(),
           await readFile(new URL("../platforms/notices/THIRD_PARTY_NOTICES.md", import.meta.url),"utf8"));
         await page.locator("#offline-close").click();
