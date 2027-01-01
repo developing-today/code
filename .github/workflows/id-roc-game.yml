@@ -699,6 +699,43 @@ jobs:
         # changes with it (#32261).
         run: nix develop ./pkgs/id --command bash pkgs/id/scripts/roc-web-tests.sh --no-build --shard ${{ matrix.shard }}/4
 
+      - name: Probe all machine validators with this shard's ordinary Roc modules
+        run: node pkgs/id-explorer/platforms/scripts/roc-catalog-preflight.mjs --shard ${{ matrix.shard }}/4 "$RUNNER_TEMP/matrix-${{ matrix.shard }}.json"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: roc-preflight-part-${{ matrix.shard }}
+          path: ${{ runner.temp }}/matrix-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 2
+          overwrite: true
+
+  machine-preflight:
+    name: "Roc catalog and cartridge machine compatibility (#21467)"
+    needs: web-catalog
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/matrix
+          pattern: roc-preflight-part-*
+          merge-multiple: true
+      - name: Check catalog probe argument handling
+        run: node --test pkgs/id-explorer/platforms/scripts/roc-catalog-preflight.test.mjs
+      - name: Require complete and disjoint coverage on this revision
+        run: node pkgs/id-explorer/platforms/scripts/roc-catalog-preflight.mjs --combine "$RUNNER_TEMP/matrix" "$RUNNER_TEMP/roc-machines.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: id-platform-conformance-21467
+          path: ${{ runner.temp }}/roc-machines.json
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
   web-wasm:
     name: "standalone roc-web-wasm build + smoke + artifact"
     needs: [artifact-source]
