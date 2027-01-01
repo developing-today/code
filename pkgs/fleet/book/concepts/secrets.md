@@ -183,13 +183,19 @@ The resolution chain (`Resolver::default_chain`):
    transits fleet's own memory on this leg. Exactly one broker leg owns the
    retry budget; when a direct leg exists, the session-broker leg behind it
    gets no retries.
-2. **Cloudflare door (when configured).** Between the local broker leg
-   and the laptop broker leg sits the secrets door of the fleet-hosted
-   Worker (#17180, wired in #17181): an HTTPS `GET
-/v1/secrets/lookup?name=<name>` answered from the door's
-   Cloudflare-side store, which the sync path keeps current from the
-   vaults. The leg joins the chain only when `[secrets]
-cloudflare_door_token_file` names a token file — the door has no
+2. **Cloudflare door — the primary broker (#36355).** Between the local
+   seat cache leg and the laptop broker leg (fallback-only) sits the
+   secrets door of the fleet-hosted Worker (#17180, wired in #17181):
+   an HTTPS `GET /v1/secrets/lookup?name=<name>` answered from the
+   door's Cloudflare-side store, which the hosted
+   `secrets-door-sync` workflow keeps current from Bitwarden every
+   15 minutes (`POST /v1/secrets/sync-managed`; manifest-scoped
+   deletes, hosted-native entries untouchable). The leg joins by
+   default when the standard provisioned token file
+   `~/.config/fleet/secrets-door-token` exists; `[secrets]
+cloudflare_door_token_file` overrides the path and
+   `cloudflare_door_enabled = false` is the explicit opt-out — the
+   door has no
    broker to read a file for it, so fleet-secrets reads that file
    itself and sends the door-scoped service token as a Bearer token,
    in memory only. The door's base URL is `[secrets]
@@ -198,7 +204,7 @@ cloudflare_door_url`, defaulting to the fleet-hosted Worker. The
    broker -> opt-in Bitwarden SDK -> `bws` -> `op`. A door answer of
    `found: false` is a fall-through, not a definitive absence — the
    Cloudflare store is a synced copy and the sync may lag — and a refused
-   or unreachable door fails the leg in seconds (a 10 s default
+   or unreachable door fails the leg in bounded time (a 30 s default
    per-attempt ceiling, configurable via `[secrets]
 cloudflare_door_timeout_secs` or `FLEET_SECRETS_DOOR_TIMEOUT_SECS`
    with `0` rejected at load, #19391; no retry budget) so the chain moves

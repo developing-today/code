@@ -40,6 +40,7 @@ import {
 } from "../platforms/chip8-console.mjs";
 import {
   buildDiagnosticSnapshot,
+  observeHostedTiming,
   renderDiagnosticsDom,
 } from "../platforms/diagnostics-panel.mjs";
 import {
@@ -2019,6 +2020,8 @@ function targetFrameMsForClass(budgetClass) {
   return 16.7;
 }
 
+const latestSystemTiming = observeHostedTiming();
+
 function renderDiagnostics() {
   renderChip8State();
   const mount = $("diagnostics-mount");
@@ -2055,7 +2058,7 @@ function renderDiagnostics() {
     saveMs: lastSaveMs,
     supportMode,
     degradedReason,
-    remotePhases: { state: "unknown" },
+    remotePhases: latestSystemTiming(),
   });
   mount.replaceChildren(renderDiagnosticsDom(snapshot, document));
 }

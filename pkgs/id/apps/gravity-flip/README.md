@@ -33,19 +33,19 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `left` / `a` / `h` `[1..20]` | Move left 1 tile (or `n` ticks) |
-| `right` / `d` `[1..20]` | Move right 1 tile (or `n` ticks) |
-| `flip` / `f` / `space` / `w` / `s` | Flip gravity polarity when grounded |
-| `wait` / `tick` / `step` / `.` `[1..20]` | Hold horizontal position and advance 1 (or `n`) physics ticks |
-| `rooms` / `map` | Toggle 8-room progress & trinket map |
-| `trace` / `replay` / `ghosts` | Toggle `id.replay-overlay/v1` death-ghost stack & markers |
-| `records` | Toggle raw JSON export (`records` with `app_result` and `replay_overlay`) |
-| `reset` / `retry` / `restart` | Archive current run and restart from Room 1 (same seed) |
-| `seed <n>` | Archive current run and switch to seed `n mod 1_000_000` |
-| `help` / `?` / `legend` | Toggle controls & tile legend |
-| `back` / `look` / `board` | Return to the active room view |
+| Command                                  | Effect                                                                    |
+| ---------------------------------------- | ------------------------------------------------------------------------- |
+| `left` / `a` / `h` `[1..20]`             | Move left 1 tile (or `n` ticks)                                           |
+| `right` / `d` `[1..20]`                  | Move right 1 tile (or `n` ticks)                                          |
+| `flip` / `f` / `space` / `w` / `s`       | Flip gravity polarity when grounded                                       |
+| `wait` / `tick` / `step` / `.` `[1..20]` | Hold horizontal position and advance 1 (or `n`) physics ticks             |
+| `rooms` / `map`                          | Toggle 8-room progress & trinket map                                      |
+| `trace` / `replay` / `ghosts`            | Toggle `id.replay-overlay/v1` death-ghost stack & markers                 |
+| `records`                                | Toggle raw JSON export (`records` with `app_result` and `replay_overlay`) |
+| `reset` / `retry` / `restart`            | Archive current run and restart from Room 1 (same seed)                   |
+| `seed <n>`                               | Archive current run and switch to seed `n mod 1_000_000`                  |
+| `help` / `?` / `legend`                  | Toggle controls & tile legend                                             |
+| `back` / `look` / `board`                | Return to the active room view                                            |
 
 ## Export & Save Schemas
 

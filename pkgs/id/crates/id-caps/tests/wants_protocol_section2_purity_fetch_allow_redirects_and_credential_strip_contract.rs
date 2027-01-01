@@ -122,9 +122,18 @@ fn http_fetch_sources_limit_and_source_admission_match_section2() {
         entry: String::from("data.example.com"),
         capture_lifetime_ms: Some(30_000),
     };
-    assert!(http_fetch_source_admits(&source, "https://data.example.com/v1/items"));
-    assert!(!http_fetch_source_admits(&source, "https://data.example.com:8443/v1/items"));
-    assert!(!http_fetch_source_admits(&source, "https://other.example.com/v1/items"));
+    assert!(http_fetch_source_admits(
+        &source,
+        "https://data.example.com/v1/items"
+    ));
+    assert!(!http_fetch_source_admits(
+        &source,
+        "https://data.example.com:8443/v1/items"
+    ));
+    assert!(!http_fetch_source_admits(
+        &source,
+        "https://other.example.com/v1/items"
+    ));
 
     let canon = validate_http_fetch_entry("DATA.Example.COM:8443");
     assert!(canon.is_ok());

@@ -110,7 +110,10 @@ fn loopback_addr(ep: &Endpoint) -> EndpointAddr {
     )
 }
 
-fn serve_single_response(server: Endpoint, payload: Vec<u8>) -> tokio::task::JoinHandle<Result<()>> {
+fn serve_single_response(
+    server: Endpoint,
+    payload: Vec<u8>,
+) -> tokio::task::JoinHandle<Result<()>> {
     tokio::spawn(async move {
         let Some(incoming) = server.accept().await else {
             bail!("server closed before accepting incoming connection");
@@ -279,7 +282,10 @@ async fn request_over_roundtrips_response_and_rejects_trailing_garbage() -> Resu
     let resp = request_over(&conn_ok, &MetaRequest::List).await?;
     conn_ok.close(0u32.into(), b"done");
     srv_ok.await??;
-    assert!(matches!(expect_ok(resp)?, MetaResponse::Put { success: true }));
+    assert!(matches!(
+        expect_ok(resp)?,
+        MetaResponse::Put { success: true }
+    ));
 
     // 2. Trailing garbage after a valid postcard payload must fail decoding in request_over.
     let mut bad_payload = postcard::to_allocvec(&MetaResponse::Put { success: true })?;
@@ -298,7 +304,8 @@ async fn request_over_roundtrips_response_and_rejects_trailing_garbage() -> Resu
     let srv_raw = serve_single_response(server.clone(), bad_payload.clone());
     let conn_raw = client.connect(loopback_addr(&server), TEST_ALPN).await?;
     let (mut send, mut recv) = conn_raw.open_bi().await?;
-    send.write_all(&postcard::to_allocvec(&MetaRequest::List)?).await?;
+    send.write_all(&postcard::to_allocvec(&MetaRequest::List)?)
+        .await?;
     send.finish()?;
     let raw_bytes = read_capped_response(&mut recv).await?;
     conn_raw.close(0u32.into(), b"done");

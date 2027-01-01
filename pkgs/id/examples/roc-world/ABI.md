@@ -74,6 +74,11 @@ wire value does not enable or negotiate ABI v2.
   `memory`; the runner provides no WASI, filesystem, network, clock, or random
   imports. Each world has a persistent instance and its model pointer remains
   in that instance's linear memory.
+- The default Roc Wasm32 linker may additionally expose three stack globals
+  together. `__stack_pointer` is a mutable `i32`. Both `__stack_low` and
+  `__stack_high` are immutable `i32` values. The host validates their types
+  and ignores their values. A partial set or a function under one of these
+  names is invalid. Older guests may omit all three.
 - Wasm `i32` values carry pointers, byte lengths, and participant IDs; Wasm
   `i64` values carry seeds and dimensions. In the Roc/Zig source these are
   represented as `usize` or `u64`. Pointers are byte offsets into this
