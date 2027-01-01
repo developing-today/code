@@ -659,6 +659,62 @@ Residual risk: none of the four suites has executed yet (compile blocked
 verify-1) and own-path clippy remains unobserved until a verify run gets
 past the id-grants baseline; compile/runtime/clippy proof is the parent's
 verify dispatch.
+
+## Round 37 fix-forward lane B — set fix12b37-id-sync-3 (PR #36080)
+
+Verify-1 run 53065023107: both stems `TEST_RC=101` (compile),
+`CLIPPY_RC_id-sync=101` on the id-grants baseline (#35382, 6 errors) before
+clippy reached the id-sync test targets. Test-side fixes only; no production
+code, no public API change, no local cargo/rustfmt on the seat (rustfmt not
+installed; one >100-col signature hand-wrapped).
+
+- **admission** (`gemini_r221_admission_proptest.rs`): 7 errors.
+  4× invalid format string + 1× no-argument-named `admission`:
+  `prop_assert!` stringifies its condition, so struct-pattern braces in
+  `matches!(res, Err(... Policy { .. }))` / `Field { field: "domain", .. }`
+  and the captured `{admission:?}` inside `format!` break its format string.
+  Bound each `matches!` to a named bool and hoisted the `format!` into a
+  `debug_repr` let (strengthened to assert it contains `SyncAdmission`,
+  the `Debug` impl at `pkgs/id/crates/id-sync/src/admission.rs:137-141`).
+  2× E0624: `VerifiedBridgeBatchReceipt::after_authenticated_transport` is
+  `pub(crate)` by design — "Unforgeable (outside this crate)"
+  (`pkgs/id/crates/id-sync/src/bridge.rs:265-277`) — so the direct
+  `BridgeBatchAdmission::admit` binding-mismatch/tampered-batch property is
+  not testable from an integration test; removed it with a header note,
+  following the landed precedent in `tests/admission_proptests.rs` and
+  `tests/gemini_r213_admission_proptest.rs`. The gate itself
+  (binding/topic/receipt check → `AdmissionRejection::Policy`,
+  `src/admission.rs:586-594`) is covered in-crate by
+  `bridge_pipeline_refuses_bytes_that_do_not_match_the_receipt`
+  (`src/admission.rs:1251-1276`). No production visibility widened.
+  Remaining oracles re-checked against production: domain constants
+  `SYNC_DOMAIN = "id/sync"` (`src/admission.rs:122`) and
+  `BRIDGE_ADMISSION_DOMAIN = "id/bridge-batch"` (`src/admission.rs:440`);
+  default topics exactly `ws` / `http/pull` / `http/log`
+  (`src/admission.rs:546-549`, `allows_topic` at :571-573); non-sync domain
+  → `Malformed(Field { field: "domain", .. })` and undecodable sync-domain
+  payload → `Malformed(Field { field: "payload", .. })`, both from
+  `decode_carrier` (`src/admission.rs:388-403`), which runs first in
+  `admit_with_commit` (`src/admission.rs:276`) before revocation/pipeline
+  checks; a <24-byte payload cannot decode as a signed chain event
+  (`pkgs/id/crates/id-store/src/chain.rs:625`).
+- **transfer** (`gemini_r221_transfer_proptest.rs`): 2× no-argument-named
+  (`outcome`, `receipt`) from `prop_assert!(!format!("{x:?}").is_empty())`;
+  hoisted both `format!`s into `debug_repr` lets (receipt one strengthened
+  to assert it contains `TransferReceipt`). Clippy hardening:
+  `outcome_from_index` → `const fn` (pedantic `missing_const_for_fn`).
+  Oracles re-checked: labels `copied` / `already_present` / `replaced`
+  (`pkgs/id/crates/id-sync/src/transfer.rs:62-68`), outcome precedence
+  already-present > replaced > copied (`src/transfer.rs:93-101`),
+  `pushed_bytes() == !already_present` (`src/transfer.rs:105-107`),
+  `is_renamed() == (source_name != dest_name)` (`src/transfer.rs:112-114`),
+  `TransferOutcome: Copy` (`src/transfer.rs:49`) and
+  `TransferReceipt: Clone` (`src/transfer.rs:72`).
+
+Residual risk: neither suite has executed yet (compile blocked verify-1)
+and own-path clippy remains unobserved until a verify run gets past the
+id-grants baseline; oracles were aligned by reading production, not by
+local execution.
 ## Round 37 fix-forward lane B — set fix12b37-id-sync-2 (PR #36079)
 
 Verify-1 run 53064973777: all four stems `TEST_RC=101` (compile, no test
