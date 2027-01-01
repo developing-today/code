@@ -1,5 +1,5 @@
 //! Contract tests for `WANTS_PROTOCOL.md` §4 (`## 4. Production Catalog`):
-//! exact `ArgumentSchema` partition across all 90 host + 2 client catalog
+//! exact `ArgumentSchema` partition across all 97 host + 2 client catalog
 //! entries, exact `ArgumentSchema::Subscription` syntax strings for all 5
 //! subscription providers, `ProviderArgument` naming/uniqueness invariants,
 //! and core protocol request argument schemas.

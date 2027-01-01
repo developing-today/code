@@ -13,7 +13,9 @@ use std::collections::BTreeMap;
 
 use id_core::waiting::AuthorKey;
 use id_store::documents::DocumentRef;
-use id_store::note_checkpoints::{GroupRoles, NoteAccess, NoteCheckpoints, NoteGrant, NotePrincipal, NoteRole};
+use id_store::note_checkpoints::{
+    GroupRoles, NoteAccess, NoteCheckpoints, NoteGrant, NotePrincipal, NoteRole,
+};
 use id_store::read_authority::{
     NoteReader, ReadDefaults, ReadLevel, ResolvedRead, may_read, resolve_for, resolve_read,
     role_for,

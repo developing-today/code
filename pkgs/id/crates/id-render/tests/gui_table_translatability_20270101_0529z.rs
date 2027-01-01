@@ -37,14 +37,20 @@ fn catalogue_validates_and_matches_39x7_dimensions() {
 fn gui_table_interactive_kinds_are_portable_and_present_in_catalogue() {
     let mut seen_kinds = BTreeSet::new();
     for (kind, states) in STATE_SETS {
-        assert!(seen_kinds.insert(*kind), "duplicate interactive kind {kind}");
+        assert!(
+            seen_kinds.insert(*kind),
+            "duplicate interactive kind {kind}"
+        );
         assert!(!NON_PORTABLE_KINDS.contains(kind));
         assert!(is_interactive_kind(kind));
         assert_eq!(state_set(kind), *states);
         assert!(states.contains(&"default"));
 
         let row = lookup(kind);
-        assert!(row.is_some(), "interactive kind {kind} missing from CATALOGUE");
+        assert!(
+            row.is_some(),
+            "interactive kind {kind} missing from CATALOGUE"
+        );
         assert!(cell(kind, PlatformFamily::NativeGui).is_some());
         assert!(grade(kind, PlatformFamily::NativeGui).is_some());
     }

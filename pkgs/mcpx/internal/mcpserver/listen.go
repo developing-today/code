@@ -373,7 +373,7 @@ func (c *Conn) announceEnd(l *listenStream) {
 			"resultType": "complete",
 			"_meta": map[string]any{
 				MetaSubscriptionID: l.id,
-				MetaServerInfo:     c.s.serverInfo(),
+				MetaServerInfo:     c.s.serverInfo(ModernLatest),
 			},
 		}})
 	}

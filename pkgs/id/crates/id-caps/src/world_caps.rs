@@ -2572,6 +2572,13 @@ mod tests {
             "storage.memory-card",
             "storage.snapshot",
             "storage.sram",
+            "audio.pcm",
+            "program.com",
+            "program.mz-exe",
+            "program.snes",
+            "program.genesis",
+            "program.psx",
+            "program.z64",
         ];
         let entry_names = PROVIDER_REGISTRY.ordered_names();
         // The registry assembles the production catalog plus any

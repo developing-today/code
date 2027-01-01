@@ -1,6 +1,6 @@
 //! Contract tests for `WANTS_PROTOCOL.md` §4 (Production Catalog — §4.1, §4.2 & §4.3):
 //! - Exact 36-entry `DefaultCeiling::Included` set (24 runtime providers + 12 `PlatformModule`s)
-//!   and 54 `DefaultCeiling::Excluded` entries across `PRODUCTION_CATALOG_ENTRIES`
+//!   and 61 `DefaultCeiling::Excluded` entries across `PRODUCTION_CATALOG_ENTRIES`
 //! - `CLIENT_FILE_READ_MANIFEST` and `CLIENT_NOTIFY_MANIFEST` exact `ProviderBound` response
 //!   limits (`32,768` and `1,024` bytes), `ArgsBytes(8,192)`, and `ArgumentSchema::JsonObject`
 //!
@@ -68,8 +68,8 @@ fn production_default_ceiling_exact_36_included_and_54_excluded_match_section4()
         .iter()
         .filter(|e| e.default_ceiling == DefaultCeiling::Excluded)
         .count();
-    assert_eq!(excluded_count, 54);
-    assert_eq!(actual_included.len() + excluded_count, 90);
+    assert_eq!(excluded_count, 61);
+    assert_eq!(actual_included.len() + excluded_count, 97);
 }
 
 #[test]

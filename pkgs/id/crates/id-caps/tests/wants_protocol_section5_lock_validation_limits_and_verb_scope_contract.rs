@@ -68,13 +68,22 @@ fn section5_limit_constants_and_all_eleven_lock_error_codes_match_spec() {
     let errors: [(LockError, &str); 11] = [
         (LockError::Parse(String::from("bad")), "lock.parse"),
         (LockError::TooLarge, "lock.too_large"),
-        (LockError::UnknownVerb(String::from("fly")), "lock.unknown_verb"),
+        (
+            LockError::UnknownVerb(String::from("fly")),
+            "lock.unknown_verb",
+        ),
         (LockError::TooDeep, "lock.too_deep"),
         (LockError::TooManyNodes, "lock.too_many_nodes"),
         (LockError::BadName, "lock.bad_name"),
         (LockError::BadKey(String::from("zz")), "lock.bad_key"),
-        (LockError::UnknownScope(String::from("x")), "lock.unknown_scope"),
-        (LockError::NegatedPresentedFact, "lock.negated_presented_fact"),
+        (
+            LockError::UnknownScope(String::from("x")),
+            "lock.unknown_scope",
+        ),
+        (
+            LockError::NegatedPresentedFact,
+            "lock.negated_presented_fact",
+        ),
         (
             LockError::Cycle(LockRef {
                 domain: String::from("world"),
@@ -99,8 +108,8 @@ fn parse_lock_doc_canonical_example_json_shape_and_refusals() -> Result<(), Stri
     let speak = parsed
         .get(&Verb::Speak)
         .ok_or_else(|| String::from("missing [lock.speak] entry"))?;
-    let serialized = serde_json::to_string(speak)
-        .map_err(|err| format!("JSON serialization failed: {err}"))?;
+    let serialized =
+        serde_json::to_string(speak).map_err(|err| format!("JSON serialization failed: {err}"))?;
     assert_eq!(
         serialized,
         r#"{"all-of":[{"role":"member"},{"not":{"tag":"muted"}}]}"#

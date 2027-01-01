@@ -138,6 +138,12 @@ pub const fn source_of(name: &str) -> CapSource {
         | b"program.cartridge"
         | b"program.bundle"
         | b"program.gba"
+        | b"program.com"
+        | b"program.mz-exe"
+        | b"program.snes"
+        | b"program.genesis"
+        | b"program.psx"
+        | b"program.z64"
         | b"program.rom"
         | b"program.story"
         | b"program.world"
@@ -190,7 +196,8 @@ pub const fn source_of(name: &str) -> CapSource {
         | b"display.text-stream"
         | b"display.tile-text"
         | b"audio.tone"
-        | b"audio.beep" => CapSource::Outward,
+        | b"audio.beep"
+        | b"audio.pcm" => CapSource::Outward,
 
         _ => CapSource::Unknown,
     }
