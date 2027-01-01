@@ -67,44 +67,35 @@ jobs:
           bash .github/scripts/check-fleet-lock.sh
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
-
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        continue-on-error: true
         with:
-          # FlakeHub Cache off (#2120): no id-token is granted and the
-          # developing-today org is not registered, so the action's
-          # opportunistic FlakeHub enable hard-failed jobs on an auth
-          # error. The GitHub Actions cache is the cache.
-          use-flakehub: false
-          use-gha-cache: true
+          # Set this on the installer. Hosted Nix ignores the untrusted
+          # flake setting, and the GitHub cache proxy hit HTTP 418 (#36101).
+          extra-conf: |
+            fallback = true
 
       - name: Build the four fleet variant outputs
         id: build
         run: |
-          # Bounded retry (#14859): a GitHub Actions cache rate limit
-          # disables the magic-nix-cache substituter mid-build, and
-          # that attempt falls back to source builds. A fresh attempt
-          # re-queries the substituter once the short rate-limit
-          # window passes and reuses whatever the failed attempt
-          # already fetched or built into the local store. Three
-          # attempts bound the cost of a genuinely broken build.
-          outs=()
+          # Keep the bounded retry (#14859) and reuse the local store.
+          # Process substitution hides a nonzero nix exit from mapfile.
           for attempt in 1 2 3; do
-            mapfile -t outs < <(nix build --no-link --print-out-paths \
+            if paths=$(nix build --no-link --print-out-paths \
               .#fleet .#fleet-serve .#fleet-connect .#fleet-connect-static)
-            if [ "${#outs[@]}" -eq 4 ]; then
-              break
+            then
+              mapfile -t outs <<< "$paths"
+              if [[ ${#outs[@]} -eq 4 && -n ${outs[0]} && -n ${outs[1]} && -n ${outs[2]} && -n ${outs[3]} ]]; then
+                break
+              fi
+              echo "::warning::build attempt ${attempt}: expected four nonempty paths, got ${#outs[@]} lines"
+            else
+              echo "::warning::build attempt ${attempt}: nix exited $?"
             fi
-            echo "::warning::build attempt ${attempt}: got ${#outs[@]} of 4 variant outputs"
-            outs=()
-            if [ "${attempt}" -lt 3 ]; then
-              sleep 60
+            if [ "${attempt}" -eq 3 ]; then
+              echo "::error::failed to build all four fleet variants"
+              exit 1
             fi
+            sleep 60
           done
-          if [ "${#outs[@]}" -ne 4 ]; then
-            echo "::error::expected 4 variant outputs, got ${#outs[@]}"
-            exit 1
-          fi
           {
             echo "fleet=${outs[0]}"
             echo "fleet_serve=${outs[1]}"
