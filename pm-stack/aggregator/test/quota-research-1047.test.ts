@@ -9,7 +9,7 @@ import { join } from "node:path";
 // never interpret source Markdown as HTML, accept a path, or mutate a record.
 const tmp = mkdtempSync(join(tmpdir(), "quota-research-1047-"));
 const records = {
-  baseline: { file: join(tmp, "baseline.md"), text: "# Synthetic baseline\n<script>not executable</script>\n" },
+  baseline: { file: join(tmp, "baseline.md"), text: `# Synthetic baseline ${process.pid}\n<script>not executable</script>\n` },
   tracker: { file: join(tmp, "tracker.md"), text: "# Synthetic master tracker\nTest plan only.\n" },
   "free-services": {
     file: join(tmp, "free-services.md"),
@@ -20,45 +20,75 @@ const sentinel = join(tmp, "unrelated.md");
 let proc: Subprocess | null = null;
 let port: number;
 
-function freePort(): number {
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
-  const port = server.port!;
-  server.stop(true);
-  return port;
+// Reserve both sockets together. Two sequential freePort() calls can get
+// the same kernel-assigned number, even with no other tests running.
+async function fixturePorts(): Promise<[number, number]> {
+  const reserve = () => Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const publicSocket = reserve();
+  try {
+    const freshnessSocket = reserve();
+    try {
+      return [publicSocket.port!, freshnessSocket.port!];
+    } finally {
+      await freshnessSocket.stop(true);
+    }
+  } finally {
+    await publicSocket.stop(true);
+  }
+}
+
+async function startFixture(): Promise<void> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const [httpPort, freshnessPort] = await fixturePorts();
+    expect(httpPort).not.toBe(freshnessPort);
+    port = httpPort;
+    const child = spawn({
+      cmd: ["bun", "run", "src/server.ts"],
+      cwd: join(import.meta.dir, ".."),
+      env: {
+        ...Bun.env,
+        PM_AGG_DEV: "1",
+        PM_AGG_SOURCE: "fixtures",
+        PM_AGG_STORE_BACKEND: "file",
+        PM_AGG_HOSTS: "127.0.0.1",
+        PM_AGG_PORT: String(port),
+        PM_AGG_FRESHNESS_PORT: String(freshnessPort),
+        PM_AGG_QUOTA_BASELINE: records.baseline.file,
+        PM_AGG_QUOTA_MASTER_TRACKER: records.tracker.file,
+        PM_AGG_FREE_SERVICES_TRACKER: records["free-services"].file,
+      },
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    proc = child;
+    // Drain stderr immediately, and retry only a real bind collision in
+    // the small window between releasing the sockets and starting Bun.
+    const stderr = new Response(child.stderr).text().catch(() => "stderr unavailable");
+    const deadline = Date.now() + 15_000;
+    while (child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
+      try {
+        const response = await fetch(url("baseline"), { signal: AbortSignal.timeout(1000) });
+        if (response.ok && (await response.text()) === records.baseline.text) return;
+      } catch {
+        /* child is starting */
+      }
+      await Bun.sleep(100);
+    }
+    if (child.exitCode === null && child.signalCode === null) {
+      throw new Error("fixture server did not become ready");
+    }
+    const message = await stderr;
+    if (child.signalCode !== null || !message.includes("EADDRINUSE") || attempt === 2) {
+      throw new Error(`fixture server exited with status ${child.exitCode ?? child.signalCode}: ${message}`);
+    }
+    proc = null;
+  }
 }
 
 beforeAll(async () => {
   for (const record of Object.values(records)) writeFileSync(record.file, record.text);
   writeFileSync(sentinel, "unrelated-file-sentinel");
-  port = freePort();
-  proc = spawn({
-    cmd: ["bun", "run", "src/server.ts"],
-    cwd: join(import.meta.dir, ".."),
-    env: {
-      ...Bun.env,
-      PM_AGG_DEV: "1",
-      PM_AGG_SOURCE: "fixtures",
-      PM_AGG_STORE_BACKEND: "file",
-      PM_AGG_HOSTS: "127.0.0.1",
-      PM_AGG_PORT: String(port),
-      PM_AGG_FRESHNESS_PORT: String(freePort()),
-      PM_AGG_QUOTA_BASELINE: records.baseline.file,
-      PM_AGG_QUOTA_MASTER_TRACKER: records.tracker.file,
-      PM_AGG_FREE_SERVICES_TRACKER: records["free-services"].file,
-    },
-    stdout: "ignore",
-    stderr: "inherit",
-  });
-  const deadline = Date.now() + 15_000;
-  while (Date.now() < deadline) {
-    try {
-      if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) return;
-    } catch {
-      /* child is starting */
-    }
-    await Bun.sleep(100);
-  }
-  throw new Error("fixture server did not become ready");
+  await startFixture();
 }, 30_000);
 
 afterAll(async () => {
