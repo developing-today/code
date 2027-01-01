@@ -62,6 +62,7 @@ jobs:
           set -euo pipefail
           python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py'
           python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_verify_offline.py'
+          node --test pkgs/id-explorer/platforms/test/{tic80-adapter,pico8-adapter,system-registry}.test.mjs
           bash pkgs/id/android/check-android-shell.sh
           node pkgs/id/benchmarks/vm/device/measure.mjs prepare
           stage="$(mktemp -d)"
