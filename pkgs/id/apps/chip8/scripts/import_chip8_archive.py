@@ -28,6 +28,7 @@ import urllib.request
 PINNED_REPO = "https://github.com/JohnEarnest/chip8Archive"
 PINNED_REVISION = "761e3ffc63f43e6a849e80714122feff2afca208"
 PINNED_TREE_URL = f"{PINNED_REPO}/tree/{PINNED_REVISION}"
+PINNED_LICENSE_URL = f"{PINNED_REPO}/blob/{PINNED_REVISION}/Readme.md"
 VENDOR_REPO = "https://github.com/developing-today-vendored/chip8Archive"
 VENDOR_REVISION = PINNED_REVISION
 VENDOR_TREE_URL = f"{VENDOR_REPO}/tree/{VENDOR_REVISION}"
@@ -986,6 +987,7 @@ def build_artifacts(inventory: dict, roms_dir: Path, cc0_text: str) -> tuple[dic
         "chip8DatabaseNote": CHIP8_DATABASE_NOTE,
         "totalCartridges": len(notice_items),
         "cartridges": notice_items,
+        "licenseUrl": PINNED_LICENSE_URL,
     }
     notices_md = render_notices_markdown(cartridges, cc0_text)
     return manifest, notice_json, notices_md, errors
@@ -1168,6 +1170,7 @@ def cmd_verify(
             "copyleftFamily": "none",
             "id": "chip8-archive",
             "archiveUrl": PINNED_REPO,
+            "licenseUrl": PINNED_LICENSE_URL,
             "upstreamRevision": PINNED_REVISION,
             "programsJsonBlobSha1": PROGRAMS_JSON_BLOB_SHA1,
             "archiveReadmeBlobSha1": ARCHIVE_README_BLOB_SHA1,
