@@ -640,7 +640,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       return protectedResourceMetadata(url);
     }
     if (path === "/.well-known/oauth-authorization-server" || path === "/.well-known/openid-configuration") {
-      return authorizationServerMetadata(env.PM_MANAGED_AUTHORITY !== undefined);
+      return authorizationServerMetadata(env.PM_MANAGED_AUTHORITY !== undefined, url);
     }
     if (path === "/register") {
       if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
