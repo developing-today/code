@@ -120,3 +120,5 @@ or `prune`, agent `name`, `top_p` or `options`, MCP entries without
   F3.2 (one shared OpenCode serve), F2 (mcpx platform program)
 - Tracking epic: developing-today/code#8805
 - Design artifact: none found; recon facts in the 2026-10-24 day-file
+- Canonical schedule inventory: [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md)
+- Patch-series exchange contract: [doc/living/patch-series-exchange.md](./patch-series-exchange.md)

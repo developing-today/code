@@ -304,11 +304,11 @@ test-unit:
     cargo nextest run --all-features --lib
 alias test-lib := test-unit
 
-# Run workspace-member integration targets not covered by --lib or the
-# root-package integration shards (#10329).
+# Run the dedicated workspace-member integration targets (#10329).
+# Keep the explicit selectors aligned with id.rust.crate-integration.
 [group('test')]
 test-crate-integration:
-    cargo nextest run --all-features -p id-caps -p id-cli -p id-core -p id-store -p id-web --test roc_import_policy --test aliases --test probe_petname_load --test store_traits --test web_router_security
+    cargo nextest run --all-features -p id-caps -p id-cli -p id-core -p id-store -p id-web --test mcp_bridge_surface --test roc_import_policy --test aliases --test probe_petname_load --test store_traits --test web_router_security
 
 # Run the id-native-shell unit + contract transcript tests (#5582): non-default workspace member, so the default-member test recipes never run it.
 [group('test')]
@@ -376,11 +376,10 @@ alias test-int := test-integration
 test-int-sandbox:
     cargo nextest run --all-features --test cli_integration -E 'not test(serve_tests)'
 
-# Run one COUNT-th slice of the integration tests (sandbox-safe:
-# excludes serve_tests requiring network) — see
-# scripts/test-shard-sandbox.sh for the sharding logic. The PR gate
-# runs 4 shards in parallel instead of the single serial test/test-web
-# pair (#869; 3 → 4 shards in #551 to rebalance the ~12.5 min shards).
+# Run one weighted partition of the sandbox integration tests.
+# The four CI jobs also run binary tests on shard 0 and doctests on
+# shard 3. test-unit runs library tests separately. The nightly
+# nixos-integration VM runs serve_tests, which require networking.
 [group('test')]
 test-shard-sandbox SHARD COUNT:
     bash scripts/test-shard-sandbox.sh {{ SHARD }} {{ COUNT }}

@@ -23,7 +23,8 @@ function runArtifactBlock(root, script, runtimeSourceSha) {
 
 function artifactScript() {
   const script = readFileSync(process.env.GODOT_HOST_ARTIFACT_SCRIPT ?? new URL("./godot-sketch-host-smoke.sh", import.meta.url), "utf8");
-  const start = script.indexOf('if [[ "${ID_GODOT_SAVE_RUNTIME:-0}" == 1 ]]; then');
+  // shfmt may omit quotes inside [[ ... ]]. Match either form of this guard.
+  const start = script.search(/^if \[\[ ("?)\$\{ID_GODOT_SAVE_RUNTIME:-0\}\1 == 1 \]\]; then$/m);
   const end = script.indexOf("\nhost_data=", start);
   assert.ok(start > 0 && end > start);
   return script.slice(start, end);

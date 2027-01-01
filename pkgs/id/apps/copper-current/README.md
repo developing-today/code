@@ -93,21 +93,21 @@ Declared in [`app.toml`](app.toml) (`id = "copper-current"`, `version = "0.1.0"`
 
 Line-by-line parity check against `pkgs/id/apps/copper-current/app.toml`, `game/Game.roc` (783 lines, 65 inline `expect` tests), `program/main.roc`, `web/main.roc`, `stdio/main.roc`, and `web/build.sh` (audited at `origin/main` `1ed74ef81f81`):
 
-| Manifest Key | Declared Value (`app.toml`) | Verified Source / Contract | Status |
-| --- | --- | --- | --- |
-| `[app].id` | `"copper-current"` | `game/Game.roc:616,634` (`app_id` `"copper-current"` in `records`) | Match |
-| `[app].name` | `"Copper Current"` | `README.md` title and `stdio/main.roc:14` banner | Match |
-| `[app].version` | `"0.1.0"` | Initial release manifest version | Match |
-| `[app].primary_genre` | `"puzzle"` | Deterministic polarity-switching magnetic-rail puzzle | Match |
-| `[app].genres` | `["puzzle", "logic"]` | Alternating-fork logic progression across 9 levels | Match |
-| `[program].kind` | `"roc-world"` | `program/main.roc:9` binds `Game.program` (`game/Game.roc:76-86`) | Match |
-| `[program].source` | `"program/"` | `program/main.roc` and `program/build.sh` present | Match |
-| `[interfaces.web].mode` | `"adapter"` | `web/main.roc:9` binds `Game.program` to `roc-web-wasm` | Match |
-| `[interfaces.web].route` | `"/copper-current"` | Canonical adapter route matching `app.id` | Match |
-| `[platforms].supported` | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:9`, `web/main.roc:9`, `stdio/main.roc:9` (local `init`/`update`/`view` adapter) | Match |
-| `[platforms].default_surface` | `"screen"` | Screen layout with state-aware `Buttons:` row | Match |
-| `[platforms].line_mode` | `true` | Manual line-command stepping (`switch`/`step`/`hint`/`undo`/`reset`/`next`) | Match |
-| `[platforms].wasm_bundle` | `"web/copper-current-web.wasm"` | `web/build.sh:40` outputs `--output=copper-current-web.wasm` | Match |
-| `[platforms].purity` | `"pure"` | `wants` returns `"{}"` unconditionally (`game/Game.roc:510-511`) | Match |
-| `[platforms].permissions` | `[]` | Zero runtime capabilities; `time.tick` is an explicit no-op (`game/Game.roc:205,672`) | Match |
-| `[accessibility]` | `input_modalities = ["keypad", "pointer"]`, `timing_pressure = "none"`, `colour_dependence = "none"`, `text_alternatives = "full"` | Manual step-only progression with full text polarity labels and button controls | Match |
+| Manifest Key                  | Declared Value (`app.toml`)                                                                                                        | Verified Source / Contract                                                                        | Status |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------ |
+| `[app].id`                    | `"copper-current"`                                                                                                                 | `game/Game.roc:616,634` (`app_id` `"copper-current"` in `records`)                                | Match  |
+| `[app].name`                  | `"Copper Current"`                                                                                                                 | `README.md` title and `stdio/main.roc:14` banner                                                  | Match  |
+| `[app].version`               | `"0.1.0"`                                                                                                                          | Initial release manifest version                                                                  | Match  |
+| `[app].primary_genre`         | `"puzzle"`                                                                                                                         | Deterministic polarity-switching magnetic-rail puzzle                                             | Match  |
+| `[app].genres`                | `["puzzle", "logic"]`                                                                                                              | Alternating-fork logic progression across 9 levels                                                | Match  |
+| `[program].kind`              | `"roc-world"`                                                                                                                      | `program/main.roc:9` binds `Game.program` (`game/Game.roc:76-86`)                                 | Match  |
+| `[program].source`            | `"program/"`                                                                                                                       | `program/main.roc` and `program/build.sh` present                                                 | Match  |
+| `[interfaces.web].mode`       | `"adapter"`                                                                                                                        | `web/main.roc:9` binds `Game.program` to `roc-web-wasm`                                           | Match  |
+| `[interfaces.web].route`      | `"/copper-current"`                                                                                                                | Canonical adapter route matching `app.id`                                                         | Match  |
+| `[platforms].supported`       | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`)              | `program/main.roc:9`, `web/main.roc:9`, `stdio/main.roc:9` (local `init`/`update`/`view` adapter) | Match  |
+| `[platforms].default_surface` | `"screen"`                                                                                                                         | Screen layout with state-aware `Buttons:` row                                                     | Match  |
+| `[platforms].line_mode`       | `true`                                                                                                                             | Manual line-command stepping (`switch`/`step`/`hint`/`undo`/`reset`/`next`)                       | Match  |
+| `[platforms].wasm_bundle`     | `"web/copper-current-web.wasm"`                                                                                                    | `web/build.sh:40` outputs `--output=copper-current-web.wasm`                                      | Match  |
+| `[platforms].purity`          | `"pure"`                                                                                                                           | `wants` returns `"{}"` unconditionally (`game/Game.roc:510-511`)                                  | Match  |
+| `[platforms].permissions`     | `[]`                                                                                                                               | Zero runtime capabilities; `time.tick` is an explicit no-op (`game/Game.roc:205,672`)             | Match  |
+| `[accessibility]`             | `input_modalities = ["keypad", "pointer"]`, `timing_pressure = "none"`, `colour_dependence = "none"`, `text_alternatives = "full"` | Manual step-only progression with full text polarity labels and button controls                   | Match  |

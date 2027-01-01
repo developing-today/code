@@ -50,6 +50,11 @@ seven-field snapshots without the arcade field still restore exactly as
 before, with arcade defaults (score 0, three lives, level 1, no hint used,
 seed 0) — including legacy challenge runs of up to nine taps.
 
+### Records & Status-Wrapped Snapshots
+
+- **Records (`core/App.roc:142-143`):** `records = |model| Panel.records(panel(model))` delegates to [`Panel.records`](../../packages/id-app-kit/Panel.roc) (`Panel.roc:189-190, 202-227`), emitting JSON with `app_id` (`"metronome-tap-tempo"`), `message` (`Str`), `ok` (`Bool`), and `lines` (`List(Str)`), with a `"{}"` fallback if JSON encoding fails.
+- **Status-wrapped snapshots (`core/App.roc:20`):** `program = Panel.keep_status(...)` (`Panel.roc:154-200`) appends `\n#status <1|0> <escaped_message>` to `program.snapshot` so `restore` preserves `message` and `ok` whenever the inner snapshot body round-trips cleanly, while remaining backward-compatible with legacy snapshots lacking `#status`.
+
 ## Manifest and capabilities
 
 In [`app.toml`](app.toml), `metronome-tap-tempo` (`name = "Metronome & Tap Tempo"`, `version = "0.1.0"`, `[program]` `kind = "roc-world"`, `source = "program/"`)
