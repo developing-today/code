@@ -196,6 +196,10 @@ The resolver uses the configured Fleet secrets broker and supported fallback sto
 
 Leading `--cache-addr ADDR` options and `--no-cache` control the token cache for a call. Normal `gh` flags and subcommands pass through unchanged.
 
+## `ci` — read-only default-branch health
+
+`fleet ci status [--repo OWNER/NAME] [--json] [--allow-fail] [--fixture PATH]` folds the newest completed run on that repository's default branch for each workflow from one 200-run window, joins open `source/ci-watch` issues, and resolves each workflow name against active GitHub workflow objects. Retired, missing, ambiguous, or runless workflows are marked `UNVERIFIED`; failures sort first. It exits 1 for failures or unverified workflows unless `--allow-fail` is passed, 2 for usage errors, and 3 when GitHub or fixture input cannot be read. `--fixture` reads a JSON object with `default_branch`, `workflows`, `runs`, and `issues` and performs no network calls.
+
 The `sync-*` verbs are the typed Queue/GitHub sync surface for scripted flows (#10973, step 2.2 of #9016): each declares its whole command line, validates it strictly, and rewrites to the canonical `gh` call before the close guard, closure and metadata layers run, inheriting the rotation and the retry-safety rule. All take `--repo OWNER/REPO`.
 
 | Verb                                                                                | Purpose                                                                                               |

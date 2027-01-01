@@ -49,6 +49,8 @@ use fleet_registry::{
 mod secrets;
 
 #[cfg(feature = "gh")]
+mod ci;
+#[cfg(feature = "gh")]
 mod gh;
 
 #[cfg(feature = "actions")]
@@ -1193,6 +1195,10 @@ fn run_domain_with_initializer(
             #[cfg(feature = "gh")]
             if d.name == "gh" {
                 return gh::run(&surface.config, args);
+            }
+            #[cfg(feature = "gh")]
+            if d.name == "ci" {
+                return ci::run(args);
             }
             #[cfg(feature = "orgs")]
             if d.name == "orgs" {

@@ -24,7 +24,9 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
+  issues: read
 
 concurrency:
   # This workflow has no push trigger (nightly schedule +
@@ -61,3 +63,28 @@ jobs:
 
       - name: Test the Fleet SSH CA crate (#21760)
         run: cargo +1.99.1 test --manifest-path pkgs/fleet/crates/fleet-ca-ssh/Cargo.toml --all-targets --locked
+
+      - name: Live smoke — fleet ci status
+        env:
+          FLEET_GH_RAW: "1"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cargo +1.99.1 run --manifest-path pkgs/fleet/Cargo.toml -p fleet -- ci status --repo developing-today/code --json --allow-fail > /tmp/fleet-ci-status.json
+          python3 - <<'PY'
+          import json
+          import subprocess
+          from pathlib import Path
+
+          value = json.loads(Path("/tmp/fleet-ci-status.json").read_text())
+          rows = value.get("workflows")
+          assert rows, "fleet ci status returned no workflows"
+          run = next((row["last_run"] for row in rows if row.get("last_run")), None)
+          assert run, "fleet ci status returned no completed run"
+          live = json.loads(subprocess.check_output([
+              "gh", "run", "view", str(run["id"]), "--repo", "developing-today/code",
+              "--json", "databaseId,conclusion",
+          ], text=True))
+          assert live["databaseId"] == run["id"] and live["conclusion"] == run["conclusion"], \
+              "fleet ci status disagrees with gh run view"
+          print(f"fleet ci status workflows={len(rows)} failures={len(value['failures'])}; run={run['id']} verified")
+          PY

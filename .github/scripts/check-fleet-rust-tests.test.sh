@@ -50,6 +50,21 @@ GOOD="$TMP/good"
 make_fixture "$GOOD"
 expect_pass "$GOOD" "unmutated fixture"
 
+MUT="$TMP/no-ci-live-smoke"
+make_fixture "$MUT"
+sed -i '/ci status --repo developing-today\/code --json --allow-fail/d' "$MUT/.github/workflows/fleet-rust-tests.yml"
+expect_fail "$MUT" "workflow without the live fleet ci status smoke"
+
+MUT="$TMP/ci-smoke-without-run-view-check"
+make_fixture "$MUT"
+sed -i '/"gh", "run", "view"/d' "$MUT/.github/workflows/fleet-rust-tests.yml"
+expect_fail "$MUT" "live fleet ci status smoke without gh run view comparison"
+
+MUT="$TMP/ci-smoke-without-read-token-route"
+make_fixture "$MUT"
+sed -i '/FLEET_GH_RAW:/d' "$MUT/.github/workflows/fleet-rust-tests.yml"
+expect_fail "$MUT" "live fleet ci status smoke without read-only GitHub token route"
+
 MUT="$TMP/no-locked"
 make_fixture "$MUT"
 sed -i 's/ --locked//' "$MUT/.github/workflows/fleet-rust-tests.yml"
