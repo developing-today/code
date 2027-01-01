@@ -1404,6 +1404,7 @@ Residual risk: the suite has not executed yet (compile blocked
 verify-1) and own-path clippy remains unobserved until a verify run
 gets past the id-grants baseline; compile/runtime/clippy proof is the
 parent's verify dispatch.
+
 ## Round 39 fix-forward lane B — set fix12b39-id-worlds-1 (PR #36441)
 
 Verify-1 run 53114914259: all 7 stems `TEST_RC=101` (5 compile errors, 2
@@ -1559,6 +1560,7 @@ id-grants baseline (#35382); compile/runtime/clippy proof is the
 parent's verify dispatch. The sandbox suite compiles empty under the
 verify command's default features (feature-gated, as with all sibling
 sandbox suites); its assertions run only under `sandbox-exec`.
+
 ## Round 39 fix-forward lane B — set fix12b39-id-store-1 (PR #36439)
 
 Verify-1 run 53114810487: all 6 stems `TEST_RC=101` (compile errors only;
@@ -1566,6 +1568,7 @@ no stem executed); clippy own-paths empty (only id-core/id-grants baseline
 #35382, untouched). All fixes test-side only; no assertion weakened.
 
 ### audit_014351_blob_object_store_pass5_proptest
+
 4 errors: `invalid format string` at :227 (`prop_assert!(matches!(...,
 Err(BlobPinned { .. })))` — struct-pattern braces read as format string) and
 `no argument named err` at :232/:243/:256 (`prop_assert!(expr.map_err(|err|
@@ -1579,6 +1582,7 @@ Fix: bind `delete_pinned` / `unpinned` / `payload_after_a` /
 shared-payload preservation + exact reclaimed bytes :734-812.
 
 ### audit_014351_fork_recovery_pass5_proptest
+
 1 error: E0382 borrow of partially moved `rec` at :119 —
 `prop_assert_eq!(rec.reenrolment, Some(...))` moved the `Option<Reenrolment>`
 field (not `Copy`), then `rec.chain_state()` borrowed `rec`. Fix: compare
@@ -1590,6 +1594,7 @@ AlreadyRecovered → NotRemoved → ForkedKey :210-228,
 `#[serde(deny_unknown_fields)]` on `ForkProof` :36 and `ForkRecovery` :155.
 
 ### audit_014351_sidecar_snapshot_pass5_proptest
+
 2 errors: `invalid format string: expected '}', found 'f'` at :258/:263 —
 same struct-pattern hazard (`SidecarError::Field { field: "...", .. }`
 inside `prop_assert!(matches!(...))`). Fix: bind `empty_ns_rejected` /
@@ -1603,6 +1608,7 @@ ScopeMismatch → GenerationMismatch → ParentMismatch :878-921;
 `verify` payload-digest then signature (`BadSignature`) :728-749.
 
 ### audit_025551_instance_persistence_pass5_proptest
+
 6 errors: E0061 `put_autosave` takes 8 args, 7 supplied (:56/:61/:64/:98),
 plus `invalid format string` at :157/:184 (struct patterns
 `PinnedPermanent { .. }` / `Ephemeral { .. }` inside `prop_assert!`).
@@ -1616,6 +1622,7 @@ stale-epoch fencing :558-565, `None` seq assignment :575-587,
 `export_snapshot`/`import_snapshot` :1023-1087.
 
 ### audit_025551_name_candidates_pass5_proptest
+
 1 error: E0382 borrow of moved `comps` at :54 —
 `prop_assert_eq!(exact.comparison_key(), comps)` moved `comps`, then
 `comps.iter()` built the upper-cased variant. Fix: compare against
@@ -1628,6 +1635,7 @@ validation + spelling preservation
 `query` authorized-signer filter + candidate-id ordering :275-300.
 
 ### audit_025551_numeric_registry_pass5_proptest
+
 2 errors: E0599 no `BigInt::from_u128` at :82/:83. Fix: build the authored
 `1..=u128::MAX` magnitude via
 `BigInt::from_be_magnitude(false, &nonzero_mag.to_be_bytes())` (leading
@@ -1676,11 +1684,12 @@ only the one error and type-checked the rest; remaining moves are last
 uses (`p2` into `Some(p2)`, `payload`, `snap`, `reason_pin`), `actor:
 [u8; 32]` is `Copy`, no struct-pattern `prop_assert!` format hazard
 remains (round-39 bool bindings), no `unwrap`/`expect`/`panic`, casts, or
->100-col lines. Hardening while here: `ephemeral_policy` and `permanent_policy` are now
-`const fn` (pure variant construction; nursery `missing_const_for_fn`,
-the lint firing in the id-grants baseline; const-fn moving a `String`
-has in-tree precedent, e.g. `pkgs/id/crates/id-store/src/tags.rs:76`
-`pub const fn from_string(s: String)`).
+
+> 100-col lines. Hardening while here: `ephemeral_policy` and `permanent_policy` are now
+> `const fn` (pure variant construction; nursery `missing_const_for_fn`,
+> the lint firing in the id-grants baseline; const-fn moving a `String`
+> has in-tree precedent, e.g. `pkgs/id/crates/id-store/src/tags.rs:76`
+> `pub const fn from_string(s: String)`).
 
 Residual risk: this stem has still never executed (compile-blocked at
 verify-1 and verify-2) and own-path clippy remains unobserved until a
@@ -1730,6 +1739,7 @@ Residual risk: own-path clippy remains as observed in verify-3
 verify dispatch. Remaining oracles (stale-epoch fencing, snapshot
 round-trip, demotion gating/history) were re-checked against
 production in round 39 / fix round 2 and are unchanged.
+
 ## Round 39 fix-forward lane B — set fix12b39-id-store-2 (PR #36440)
 
 Verify-1 run 53114859462: all 13 stems `TEST_RC=101` (12 compile-blocked,
@@ -1750,6 +1760,7 @@ unchanged in strength. Compile/runtime/clippy proof is the parent's
 verify dispatch.
 
 ### audit_034222_port_adapter_pass5_proptest
+
 (`pkgs/id/crates/id-store/tests/audit_034222_port_adapter_pass5_proptest.rs`)
 
 2 format-string errors (`PortError::Conditional { .. }`,
@@ -1769,6 +1780,7 @@ turso (`port_adapter.rs:264`); profile declarations at
 `port_adapter.rs:295` (redb) and `port_adapter.rs:329` (turso).
 
 ### audit_034222_session_replay_pass5_proptest
+
 (`pkgs/id/crates/id-store/tests/audit_034222_session_replay_pass5_proptest.rs`)
 
 1 format-string error (`ReplayError::Fork { segment_seq: 1, .. }`);
@@ -1783,6 +1795,7 @@ id, and never overlaps, so permutation+duplicate invariance and the
 Gap/BrokenLink/SignerChanged/OutOfOrder oracles hold as authored.
 
 ### audit_034222_vfs_manifest_pass5_proptest
+
 (`pkgs/id/crates/id-store/tests/audit_034222_vfs_manifest_pass5_proptest.rs`)
 
 5 errors: 2 format-string (`ManifestError::Field { field: "epoch", .. }`,
@@ -1805,6 +1818,7 @@ non-canonical (trailing-space) bytes before signature/order checks
 previous-linked pair (`vfs_manifest.rs:759`).
 
 ### audit_043602_lens_catalog_pass5_proptest
+
 (`pkgs/id/crates/id-store/tests/audit_043602_lens_catalog_pass5_proptest.rs`)
 
 3 errors + 1 warning: `RenameError`/`SchemaPlanError` have no `Display`
@@ -1827,6 +1841,7 @@ reports `Missing` for an absent blob and `BackendMismatch` when read
 bytes do not hash to the recorded blob (`lens_catalog.rs:257`).
 
 ### audit_043602_note_checkpoints_pass5_proptest
+
 (`pkgs/id/crates/id-store/tests/audit_043602_note_checkpoints_pass5_proptest.rs`)
 
 6 format-string errors (struct patterns `ExplicitMergeRequired`,
@@ -1850,6 +1865,7 @@ survives `from_events` rebuild (`note_checkpoints.rs:444`,
 roles resolve through `effective_role` (`note_checkpoints.rs:535`).
 
 ### audit_043602_tags_pass5_proptest
+
 (`pkgs/id/crates/id-store/tests/audit_043602_tags_pass5_proptest.rs`)
 
 6 errors: unknown escape `\-` in the text strategy (hyphen moved to the
@@ -1873,6 +1889,7 @@ subject in place (`tags.rs:1960`, `tags.rs:1972`, `tags.rs:1990`,
 `tags.rs:1981`).
 
 ### audit_054011_setup_journal_pass5_proptest
+
 (`pkgs/id/crates/id-store/tests/audit_054011_setup_journal_pass5_proptest.rs`)
 
 1 error: `GenesisArtefacts` is private to `setup_ceremony`'s imports —
@@ -1894,6 +1911,7 @@ unit-test construction (`GenesisArtefacts::sign`, CustodyVariant::B,
 day-granular `AdvisoryDay`, `setup_statement.rs:474`).
 
 ### audit_054011_turso_pass5_proptest
+
 (`pkgs/id/crates/id-store/tests/audit_054011_turso_pass5_proptest.rs`)
 
 4 format-string errors (`TursoError::WrongKind { .. }` ×4); bound to
@@ -1914,6 +1932,7 @@ refuse unknown tables and single/multi mismatches before any statement
 Single, `groups` Multi).
 
 ### audit_063348_media_pass5_proptest
+
 (`pkgs/id/crates/id-store/tests/audit_063348_media_pass5_proptest.rs`)
 
 2 format-string errors (`MediaError::Size { .. }`,
@@ -1935,6 +1954,7 @@ first, then sort-prefix/dimension/duration inconsistencies as
 `media.rs:160`).
 
 ### audit_063348_name_lens_pass5_proptest
+
 (`pkgs/id/crates/id-store/tests/audit_063348_name_lens_pass5_proptest.rs`)
 
 2 errors: `PresenceEvidence::StoredUnverified` was missing its
@@ -1955,6 +1975,7 @@ desc, signer asc, digest asc (`name_lens.rs:495`);
 `name_lens.rs:329`, `name_lens.rs:375`.
 
 ### audit_063348_shared_blob_reachability_pass5_proptest
+
 (`pkgs/id/crates/id-store/tests/audit_063348_shared_blob_reachability_pass5_proptest.rs`)
 
 3 format-string errors (`GraceTooShort { .. }`, `SweepPlan::Ready { .. }`,
@@ -1974,6 +1995,7 @@ resurrection, and collects only at `now - since >= grace`
 `shared_blob_reachability.rs:248`).
 
 ### audit_grant_store_20270101_023238_proptest
+
 (`pkgs/id/crates/id-store/tests/audit_grant_store_20270101_023238_proptest.rs`)
 
 1 compile error: `Decision::Allow` is a tuple variant carrying the
@@ -1998,6 +2020,7 @@ snapshot consumption, and `is_live` at `id-grants/src/lib.rs:344`,
 round-trip.
 
 ### audit_identity_20270101_015644_proptest
+
 (`pkgs/id/crates/id-store/tests/audit_identity_20270101_015644_proptest.rs`)
 
 Compiled; 2 runtime failures, both `chain::sign failed: sequence N
@@ -2038,6 +2061,7 @@ only; no production change, no assertion weakened, no local cargo run
 (CI-first).
 
 ### audit_054011_setup_journal_pass5_proptest
+
 (`pkgs/id/crates/id-store/tests/audit_054011_setup_journal_pass5_proptest.rs`)
 
 1 compile error E0716 at line 126: `.ok().flatten().as_ref()` borrowed
@@ -2056,6 +2080,7 @@ idempotent for the identical record and refuses a different genesis
 for the same identity without clobbering (`setup_journal.rs:159`).
 
 ### audit_054011_turso_pass5_proptest
+
 (`pkgs/id/crates/id-store/tests/audit_054011_turso_pass5_proptest.rs`)
 
 1 runtime failure (4 passed, 1 failed):
@@ -2092,6 +2117,7 @@ audit for the pedantic/nursery lints that would fire next. Test-side only;
 no production code, no weakened assertions.
 
 ### gemini_r227_admission_proptest
+
 Failure: E0599 `event.to_bytes()` at :195 — `id_store::chain::Event` has no
 such method. Root cause: the canonical encoded bytes are the public `bytes`
 field ("The encoded header, signature included. This is what is stored and
@@ -2112,6 +2138,7 @@ membership (:571-573), `binding_id()` echoes the constructor binding
 cases assert only `is_err()` (fail-closed), unchanged.
 
 ### gemini_r227_b16_fanout_budget_proptest
+
 Failure: E0382 partial move of `c1_grant` at :349 —
 `prop_assert_eq!(c1_grant.vector, ...)` moved the `BTreeMap` out before the
 idempotent-retry comparison `Ok(c1_grant)`. Change: compare by reference,
@@ -2137,6 +2164,7 @@ generated ranges (child slots capped at total-1, child/local work capped
 at remaining).
 
 ### gemini_r229_discovery_client_proptest
+
 Failure: E0382 partial moves of `hosted` (:46) and `configured` (:141) —
 `prop_assert_eq!(x.subscribed_registries, ...)` moved the `Vec` out before
 later `allows_direct_connections()` borrows. Change: compare references
@@ -2152,6 +2180,7 @@ retains non-matching in order (:77-79), builders set only their flag
 pkarr/registry visibility lattice (:138-155). All oracles match.
 
 ### xmod_022459_admission_proptest
+
 Failure: invalid format string at :307 —
 `prop_assert!(matches!(ingest, Ingest::Duplicate { .. }))`: proptest
 stringifies the condition into a format string, so struct-pattern braces
@@ -2170,6 +2199,7 @@ prints only `binding_id` + `allowed_topics` (:476-483), identical for both
 constructors (:489-535); topic allowlist exact (:546-573).
 
 ### xmod_030713_meta_client_proptest
+
 Failure: 12 format-string errors — 11 `prop_assert!(matches!(...,
 MetaResponse::Variant { ... } if ...))` struct patterns (:91-130, :268)
 plus `prop_assert!(format!("{err}").contains(...))` capture (:321), same
@@ -2188,6 +2218,7 @@ via `decode_meta_exact` with context `"decoding meta response"`
 (:75-95), exact-payload oracle holds for ≤2048 generated bytes.
 
 ### xmod_042620_discovery_client_proptest
+
 Failure: `there is no argument named hosted` at :210 —
 `prop_assert!(format!("{hosted:?}").contains(...))`, same capture hazard.
 Change: bind `hosted_debug` first, assert on it; same Debug-contains
@@ -2207,6 +2238,7 @@ past the id-grants baseline (#35382); compile/runtime/clippy proof is the
 parent's verify dispatch. Hand audit found no `unwrap`/`expect`/`panic`,
 no remaining `prop_assert!(matches!{...})`/`format!` captures, and no
 other partial-move `prop_assert_eq!` sites in the 6 files.
+
 ## Round 39 fix-forward lane B — set fix12b39-id-sync-1 (PR #36435)
 
 Verify-1 run 53114663596: all three stems `TEST_RC=101` (compile only, no
@@ -2224,16 +2256,16 @@ rustfmt binary unavailable in this seat, >100-col lines rewrapped by hand).
 
 - Failure: `Just(Reply::Applied)` / `Just(Reply::Duplicate)` (test :31-32)
   — `Reply: Clone` not satisfied; and `prop_assert_eq!(parsed[&outer_a]
-  [&inner_key], …)` (test :101-102) — cannot move out of index of
+[&inner_key], …)` (test :101-102) — cannot move out of index of
   `serde_json::Value`.
 - Root cause: production `Reply` derives only `Debug, Serialize,
-  Deserialize` (`pkgs/id/crates/id-sync/src/envelope_net.rs:40-42`, tagged
+Deserialize` (`pkgs/id/crates/id-sync/src/envelope_net.rs:40-42`, tagged
   `status` at :41) — deliberately not `Clone`, so proptest's
   `Just<T: Clone + Debug>` cannot hold it. Separately, `prop_assert_eq!`
   evaluates operands by value, unlike `assert_eq!`, so indexing into the
   parsed `Value` tried to move the nested value out.
 - Change: unit variants now generated as `Just(()).prop_map(|()|
-  Reply::Applied)` (likewise `Duplicate`), same distribution over the four
+Reply::Applied)` (likewise `Duplicate`), same distribution over the four
   variants; sibling-scope assertions compare references
   (`&parsed[&outer_a][&inner_key]` vs `&serde_json::json!(v1)`), same exact
   oracle. No production `Clone` derive added.
@@ -2275,7 +2307,7 @@ rustfmt binary unavailable in this seat, >100-col lines rewrapped by hand).
   `c1_vec` (test :283, moved at :280), partially moved `g1` (test :284).
 - Root cause: `prop_assert_eq!` moves its operands; `Vector` is
   `BTreeMap<Dimension, u64>` (`pkgs/id/crates/id-sync/src/federation/
-  slices/b16_fanout_budget.rs:67`), not `Copy`, and `Grant.vector` is that
+slices/b16_fanout_budget.rs:67`), not `Copy`, and `Grant.vector` is that
   map (b16_fanout_budget.rs:366-373, `Grant: PartialEq` at :365).
 - Change: the four affected comparisons now compare references
   (`&reserved`/`&retry` vs `&vec`, `&g1.vector` vs `&c1_vec`,
@@ -2300,6 +2332,7 @@ Residual risk: none of the three suites has executed yet (compile blocked
 verify-1) and own-path clippy remains unobserved until a verify run gets
 past the id-grants baseline (#35382, untouched per lane scope);
 compile/runtime/clippy proof is the parent's verify dispatch.
+
 ## Round 39 fix-forward lane B — set fix12b39-id-sync-2 (PR #36437)
 
 Verify-1 run 53114712181: all four stems `TEST_RC=101`;
@@ -2369,6 +2402,499 @@ yet (compile blocked verify-1) and own-path clippy remains unobserved
 until a verify run gets past the id-grants baseline; compile/runtime/
 clippy proof is the parent's verify dispatch.
 
+## fix12b40-id-worlds-2 (PR #36611) — verify-1 run 53154273887 fix-forward
+
+Both stems failed at compile (`TEST_RC=101`); clippy never reached the
+own test paths (stopped in the `id-grants` baseline, #35382). Test-side
+fixes only; no production change, no public API widening.
+
+- **multi_node_router_audit_025246_proptest**: 2× "invalid format
+  string: expected `}`, found `.`" at the `prop_assert!(matches!(...))`
+  sites — `prop_assert!` stringifies its expression into a format
+  string, so the `{ .. }` struct patterns for
+  `CrossHostTrustError::ReplayNonce`
+  (`pkgs/id/crates/id-worlds/src/multi_node_session/trust.rs:162`) and
+  `CrossHostTrustError::CrossWorldWriteForbidden`
+  (`pkgs/id/crates/id-worlds/src/multi_node_session/trust.rs:156`,
+  returned by the trust store at `trust.rs:582`) are invalid inside it.
+  Fix: bind each `matches!(&result, Err(MultiNodeSessionError::Trust(
+... { .. })))` to a bool first, then `prop_assert!` the bool with the
+  actual result in the message. Assertions unchanged. Also
+  `https_policy` is now `const fn` (plain enum-field construction,
+  `AsymmetricRoutePolicy` at
+  `pkgs/id/crates/id-worlds/src/multi_transport.rs:94-101`) so own-path
+  clippy (`missing_const_for_fn`) stays clean.
+- **node_control_audit_065407_proptest**: E0432 unresolved import
+  `id_worlds::host_opener::RootOpener` — production's `RootOpener` is
+  `#[cfg(test)] pub(crate)`
+  (`pkgs/id/crates/id-worlds/src/host_opener.rs:149-153`), crate-internal
+  test support, not importable from an integration test. Fix: define the
+  same plain data-root opener test-locally over the public
+  `WorldOpener` trait (`pkgs/id/crates/id-worlds/src/world_hub.rs:82`),
+  public `host::open_in_root`
+  (`pkgs/id/crates/id-worlds/src/host/live.rs:207`, re-exported
+  `pkgs/id/crates/id-worlds/src/host.rs:58-61`), and public
+  `JOURNAL_FILE` (`pkgs/id/crates/id-worlds/src/world_storage.rs:36`),
+  mirroring `tests/node_control_audit_103520_proptest.rs`; it is still
+  wrapped in the production `HostedOpener`
+  (`pkgs/id/crates/id-worlds/src/host_opener.rs:18`). Test intent and
+  assertions unchanged.
+
+Residual risk: neither stem has compiled or run yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run
+gets past the id-grants baseline (#35382); compile/runtime/clippy proof
+is the parent's verify dispatch.
+
+## fix12b40-id-worlds-2 (PR #36611) — verify-2 run 53158331619 fix round 2
+
+Verify-2: 1/2 stems green (`multi_node_router_audit_025246_proptest`
+`TEST_RC=0`); `node_control_audit_065407_proptest` `TEST_RC=101`
+(3 passed / 2 failed); clippy stopped in the `id-grants` baseline
+(#35382, 6 errors) before any own test path. Test-side fix only; no
+production change, no assertion weakened or dropped.
+
+- **Root cause (both failures, same setup-order oracle error):**
+  `prop_adopt_archive_restore_lifecycle_roundtrip` (minimal
+  `world = "a"`, `actor = "a"`) and
+  `boundary_export_not_live_and_stop_unstarted_fail_closed` both
+  failed at Adopt with `world "..." is already in the host file`.
+  The tests created the journal-bearing world directory in
+  `TempRoot::new` BEFORE `build_node` opened the lifecycle, but
+  `HostLifecycle::open` (`pkgs/id/crates/id-worlds/src/host.rs:1326`)
+  rebuilds an absent host file from every journal-bearing directory
+  already under the root (`HostFile::rebuild`, host.rs:735-741),
+  recording each as `Asleep`; `HostFile::adopt` then refuses a name
+  already recorded (host.rs:838-841, via `HostLifecycle::adopt`
+  host.rs:1386 and the `Adopt` arm at
+  `pkgs/id/crates/id-worlds/src/node_control.rs:122-125`). Adopt is
+  the copy-in step for a directory that arrives AFTER the host
+  opened the root — production's own test opens first, copies in
+  afterwards, and asserts the world is unrecorded until adopted
+  (host.rs:2847-2855); the sibling
+  `tests/node_control_proptest.rs` adopt roundtrip does the same.
+- **Change:** extracted `copy_in_world(root, name)` (the exact
+  `modules/` + empty `journal.jsonl` creation `TempRoot::new`
+  already did, now shared); both adopt tests now start from an
+  empty root, `build_node` first, then copy the world in, then
+  Adopt. The other three tests keep pre-created worlds (rebuild
+  recording them is what they rely on, and they passed verify-2).
+  Also guarded the one latent flake the roundtrip would hit next:
+  generated `actor = "idle"` is the host's automated-transition
+  actor (`IDLE_CLOSE`, host.rs:1163), and operator acts under it
+  are refused (`check_operator_actor`, host.rs:1224-1231, enforced
+  by `operator_transition` host.rs:1658-1665), so Archive/Restore
+  could never succeed for it — `prop_assume!(actor != "idle")`
+  (the other automated actors, `wake-on-connect`/`admin-create`,
+  contain hyphens the `[a-z]{1,12}` strategy cannot generate).
+- **Downstream oracles re-checked:** Adopt records `Asleep`
+  (host.rs:838-867 insert; `state_body(Asleep)` node_control.rs:124);
+  Archive is `operator_transition(Asleep -> Archived)`
+  (node_control.rs:104-111) and Restore `Archived -> Asleep`
+  (node_control.rs:113-120), both allowed transitions
+  (`check_transition`, host.rs:908-929); Export of a never-opened
+  world fails at `hub.open_service` with `is not live: start it
+before exporting` (node_control.rs:160-163), matching the
+  `not live` assertion; Stop is `operator_transition(Live ->
+Asleep)` (`stop`, node_control.rs:311-317), refused from
+  `Asleep` (`already asleep`, host.rs:909-911), leaving the record
+  `Asleep` as asserted. Generated world names
+  (`[a-z][a-z0-9-]{0,16}`) pass `validate_name` (host.rs:885-906;
+  reserved names are dotted/`host.json`, ungeneratable here).
+
+Residual risk: the two fixed tests have not yet executed past Adopt
+(verify-2 failed there) and own-path clippy remains unobserved until
+a verify run gets past the id-grants baseline (#35382); no local
+cargo per lane rules (CI-first) — compile/runtime/clippy proof is
+the parent's verify dispatch.
+
+## Round 40 fix-forward lane B — set fix12b40-id-worlds-1 (PR #36610)
+
+Verify-1 run 53154228390: all seven stems `TEST_RC=101` (six compile
+failures, one runtime failure); `CLIPPY_RC_id-worlds=101` on the id-grants
+baseline (#35382, 6 errors in `crates/id-grants/src/{lib,persist}.rs`)
+before clippy reached any id-worlds test target — own-path clippy was not
+observed in the log, so all seven files were hardened test-side (sibling
+`#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]`,
+which none of them had; redundant-clone / `map(...).unwrap_or_default()`
+cleanups below). No production code touched, no public API widened, no
+assertion weakened. Local check: `rustfmt --edition 2024 --check` on the
+seven files, clean; no local cargo build (heavy; CI verify is the parent
+lane).
+
+- **blob_gate** (`blob_gate_invariants_20270101_014911_proptest.rs`, 2
+  compile errors): `p2panda_core::Hash::new` does not exist — the
+  constructors are `Hash::digest` / `Hash::from_bytes` (compiler note,
+  p2panda-core `hash.rs:36,41`); `world_key` just renders the hash
+  (`pkgs/id/crates/id-worlds/src/blob_gate.rs:113-115`), so
+  `Hash::digest(&key_input)` is the production-shaped input. `Worlds`
+  has no `Default`; the empty fold is `Worlds::empty()`
+  (`src/groups/worlds.rs:85-92`, "the fold of nothing"), paired via
+  `FoldedWorlds::new` (`src/blob_gate.rs:49`). Oracles re-checked:
+  `hashseq_children` returns empty on empty/non-multiple-of-32 input
+  (`src/blob_gate.rs:168-176`); `build_reference_index` attributes
+  children to the referencing worlds transitively (`src/blob_gate.rs:196-204`
+  and the worklist below it), so the subset-closure and permutation
+  oracles match.
+- **host_drill_schedule**
+  (`host_drill_schedule_invariants_20270101_031439_proptest.rs`, 4 compile
+  errors): `DeletionTombstone` carries only `journal_head` /
+  `journal_digest` (`src/host_drill.rs:140-147`) — the world and time live
+  on the enclosing `DrillRecord` (`world`/`at_secs`, `src/host_drill.rs:204-207`;
+  cf. the production test helper at `src/host_drill_schedule.rs:263-272`) —
+  so the invented `world`/`at_secs` fields were dropped.
+  `DrillRecord` also requires `export_entries` and `error`
+  (`src/host_drill.rs:222-225`); both initializers now set them `None`.
+  Oracles re-checked against `plan_drills`
+  (`src/host_drill_schedule.rs:159-201`: dedup, deleted partition,
+  alarm/due/world due ordering, `max_per_run` split, upcoming ordering)
+  and `schedule_one` (`:203-234`: NeverDrilled due now, RetryAfterFailure
+  at `failed_at + retry_delay`, alarm = not fresh); permutation
+  invariance holds because `drill_freshness` reduces records by max
+  pass/attempt time (`src/host_drill.rs:448-468`) and a same-instant
+  pass/fail tie schedules as Cadence either way
+  (`src/host_drill_schedule.rs:208-223`).
+- **kitty_still** (`kitty_still_invariants_20270101_031439_proptest.rs`, 3
+  compile errors): `blake3::Hash` is not `Ord`, so it cannot key the
+  test's `BTreeMap`. The `StillSource` seam only needs lookup by content
+  (`src/kitty_still.rs:379-383`, consumed by `lookup_still` at
+  `:421-442`), so `MapStillSource` now keys a `HashMap` by the hash's raw
+  `[u8; 32]` bytes. Latent-flake fix while here: the "garbage" asset
+  strategy excluded `P6`/`BM`/PNG prefixes but not `P3`, which
+  `read_header` also accepts as PNM (`src/kitty_still.rs:282-286`) — a
+  `P3…` draw would have failed header decode instead of refusing
+  `NotPng`; `P3` (and, belt-and-braces, `GIF`/`RIFF`) are now excluded.
+  Oracles re-checked: `CellBudget::cell_size`/`pixel_box` fallback and
+  saturating sizing (`src/kitty_still.rs:110-136`), closed-gate
+  `Ok(None)` before budget/header checks, `EmptyBudget`, then
+  `EmptyAsset`/`NotPng` (`src/kitty_still.rs:222-237,272-286`), PPM fit
+  bounds and non-passthrough RGBA placement (`:237-268,329-332`).
+- **program_registry_pkarr**
+  (`program_registry_pkarr_invariants_20270101_041226_proptest.rs`, ran,
+  1 passed / 1 failed): minimal input `author =
+"11cda21a…"` refused with `Manifest("author is not a valid Ed25519
+public key")`. Oracle error, not production: `GalleryPkarrPointer::encode`
+  runs `check_identity` first (`src/program_registry_pkarr.rs:99-100`),
+  which parses `author` as an Ed25519 `VerifyingKey`, not arbitrary hex
+  (`src/program_bundle.rs:1176-1180`; field doc at
+  `src/program_registry_pkarr.rs:57`). The strategy now derives the
+  author from a generated `SigningKey` seed (as the passing
+  sign/resolve test already does); `content_hash` stays arbitrary hex64,
+  which is all `check_identity` requires of it
+  (`src/program_bundle.rs:1193-1195`). Separator/unknown-field/
+  duplicate-`v`/oversized refusals re-checked against
+  `encode`/`decode` (`src/program_registry_pkarr.rs:99-125,127-228`;
+  name bound `MAX_NAME_BYTES = 128`, `src/program_bundle.rs:74`, well
+  above the generated names).
+- **safety_review_queue**
+  (`safety_review_queue_invariants_20270101_041226_proptest.rs`, 1 compile
+  error): E0382 — `prop_assert_eq!(verified.report_id, report_id)` moved
+  the `String` `report_id` later borrowed by the refusal checks
+  (`Closure.report_id: String`, `src/safety_review_queue.rs:82-83`;
+  `SignedClosure::sign` borrows it, `:135-141`). Compare by reference
+  (`&verified.report_id` / `&verified.note`); same exact oracles, no
+  clones. Also dropped a redundant `unknown_id.clone()` and replaced
+  `verify().map(...).unwrap_or_default()` with an explicit
+  verify-then-check (strengthens: the non-moderator closure must verify
+  before its moderator is judged). Oracles re-checked: note bounds and
+  control-character rule (`check_closure`,
+  `src/safety_review_queue.rs:193-216`), tampered signature →
+  `QueueError::Signature` (`verify`, `:163-186`), and `ClosureLog::close`
+  refusal order NotModerator → UnknownReport → AlreadyClosed with
+  1-based monotonic sequences (`:374-408`).
+- **world_replication** (`world_replication_invariants_proptest.rs`, 7
+  compile errors) and **world_replication_receiver**
+  (`world_replication_receiver_invariants_proptest.rs`, 6 compile
+  errors): both imported from `id_worlds::world::replication{,_receiver}`,
+  but those modules are private (`src/world/mod.rs:52-53`). No API
+  widening: both now import the public re-exports at `id_worlds::world`
+  (`src/world/mod.rs:147-157`), the same surface the landed
+  `world_replication_receiver_edge_proptest.rs` uses. Everything the
+  replication test names is re-exported; the receiver test's
+  `REPLICA_DIRECTORY_FILE` is not (`src/world/mod.rs:154-157` vs its
+  definition at `src/world/replication_receiver.rs:87`), so that one
+  constant-nonempty assertion was replaced with `SESSION_NONCE_BYTES > 0`
+  (`src/world/replication.rs:123`) alongside the retained
+  `REPLICA_JOURNAL_FILE` (`src/world/replication_receiver.rs:81`) and
+  `MAX_STAGED_TRANSFER_BYTES` (`:115`) checks. Receiver temp dirs now use
+  a counter+pid `TempDirGuard` (sibling pattern) that clears stale dirs
+  before `open` and removes on drop, instead of a random-tag path removed
+  immediately after opening. Oracles re-checked: cursor base/ahead
+  (`src/world/replication.rs:129-151`), `chain_base_cursor` seeding
+  (`:159-174`), `advance_cursor` ordinal+digest (`:176-190`),
+  `frame_digest` (`:205-210`), `split_entry_payload` termination/chunk
+  bounds (`:225-253`, `MAX_REPLICATION_PAYLOAD_BYTES` at `:116`), kind
+  predicate partition (`:293-308`); receiver fresh-open state
+  (`src/world/replication_receiver.rs:249-290`), accessors
+  (`:292-328`), `begin_session`/`abort_session` toggling (`:337-413`),
+  `begin_incremental_session` → `NoCommittedBase` without a committed
+  cursor (`:365-373`), `accept_frame` → `NoSession` with no live session
+  (`:415-418`).
+
+Residual risk: six of the seven suites have not executed yet (compile
+blocked verify-1; only pkarr ran) and own-path clippy remains unobserved
+until a verify run gets past the id-grants baseline (#35382, untouched
+per lane scope); compile/runtime/clippy proof is the parent's verify
+dispatch.
+
+## Round 40 fix round 2 — set fix12b40-id-worlds-1 (PR #36610)
+
+Verify-2 run 53158260997: 5/7 green; `blob_gate_invariants_20270101_014911_proptest`
+and `host_drill_schedule_invariants_20270101_031439_proptest` red
+(`TEST_RC=101` each); `CLIPPY_RC_id-worlds=101` on the id-grants baseline
+(#35382, 6 errors) before clippy reached the id-worlds test targets.
+Test-side fixes only; no production code, no public API change, no
+assertion weakened, no local cargo run.
+
+- **blob_gate** (compile, E0716 at test :114): `prop_assert_eq!` borrows
+  both sides past the statement, so `group_hash.to_string().as_str()`
+  borrowed a temporary freed at statement end. Bound the expected key to
+  a named `let` first and compare `wk.as_str()` against it — same exact
+  oracle: `world_key` is exactly the group hash's hex rendering
+  (`pkgs/id/crates/id-worlds/src/blob_gate.rs:113-115`). This was also
+  the own-path compile blocker clippy would have hit had it got past
+  the id-grants baseline; own-path clippy remains unobserved until a
+  verify run does.
+- **host_drill_schedule** (ran, 1 passed / 1 failed at test :217, left
+  `0` right `21566`; minimal `failed_at_secs = 21565`, `retry_delay = 1`,
+  `now_secs = 0`): oracle error, not production. The test assumed any
+  single failed drill schedules `RetryAfterFailure` at
+  `failed_at + retry_delay`, but `drill_freshness` ignores attempts
+  after the plan clock — "Attempts after `now_secs` are ignored until
+  the report clock reaches them" (`pkgs/id/crates/id-worlds/src/host_drill.rs:435-437`),
+  implemented by the `record.at_secs <= now_secs` filter
+  (`host_drill.rs:448-450`), so a future failure cannot defer a
+  legitimate retry (`host_drill.rs:445-447`). With no counted attempt,
+  `schedule_one` takes the `(None, _)` arm: due at `now_secs` with
+  `DueReason::NeverDrilled` (`src/host_drill_schedule.rs:215`), alarm
+  set because there is no fresh pass (`src/host_drill_schedule.rs:230-235`;
+  `fresh` needs a counted pass, `host_drill.rs:457`). The test now
+  branches on the production rule: `failed_at_secs <= now_secs` keeps
+  the exact `RetryAfterFailure { failed_at_secs }` oracle at
+  `failed_at + retry_delay` (`src/host_drill_schedule.rs:216-219`),
+  strengthened with exact run_now/upcoming placement by due-vs-now and
+  empty deferred/deleted; `failed_at_secs > now_secs` asserts the exact
+  `NeverDrilled` due-now alarming schedule. The never-drilled half and
+  the partition/permutation suite are unchanged.
+
+Residual risk: blob_gate has still not executed (compile blocked
+verify-1 and verify-2), and own-path clippy for both files remains
+unobserved behind the id-grants baseline (#35382, untouched per lane
+scope); compile/runtime/clippy proof is the parent's verify dispatch.
+
+## Round 40 fix-forward lane B — set fix12b40-id-store-2 (PR #36609)
+
+Verify-1 run 53154183065: all 7 stems `TEST_RC=101` (compile only; no suite
+executed), `CLIPPY_RC_id-store=101` on the id-grants baseline (#35382, 6
+errors) before clippy reached id-store test targets. Test-side fixes only; no
+production changes, no public API widening, no assertion weakened.
+
+Dominant root cause (11 of 21 errors): `prop_assert!` stringifies its
+condition into a format string, so struct-pattern braces inside
+`prop_assert!(matches!(…, Err(Variant { .. })))` are an "invalid format
+string" compile error. Fix everywhere: bind the `matches!` to a named bool
+first, then `prop_assert!(bool)` — identical variant/field/guard assertions.
+A balanced-paren scan of all seven files confirms no remaining
+`prop_assert!(…{…)` instance.
+
+- **tag_claims** (`audit_084334_tag_claims_pass6_proptest.rs`): 1× format
+  string at the `KindMismatch` check. Oracle: `check_op`
+  (`pkgs/id/crates/id-store/src/tag_claims.rs:235`) returns
+  `TagError::KindMismatch { .. }` for a kind/op disagreement (:262).
+- **instance_persistence** (`audit_103602_instance_persistence_pass6_proptest.rs`):
+  3× format string + E0609 `latest.seq`. Oracles:
+  `GamePersistenceError::StaleWriteEpoch { presented, active }`
+  (`pkgs/id/crates/id-core/src/game_persistence.rs:57-62`), wrapped as
+  `GamePersistenceStoreError::Contract(..)`; `CorruptBlob { expected, actual }`
+  (`pkgs/id/crates/id-store/src/instance_persistence/store.rs:135-140`);
+  `latest_autosave` returns `Option<(AutoSaveCheckpoint, Vec<u8>)>`
+  (store.rs:652-657), so the seq is `latest.0.seq`
+  (`AutoSaveCheckpoint::seq`, game_persistence.rs:463-469).
+- **thread_resolution** (`audit_103602_thread_resolution_pass6_proptest.rs`):
+  1× format string. Oracle: `check_thread_event`
+  (`pkgs/id/crates/id-store/src/thread_resolution.rs:297`) returns
+  `ThreadEventError::KindMismatch { .. }` when kind != body kind (:298-299).
+- **array_query** (`audit_array_query_20270101_133557_proptest.rs`): E0716
+  temporary dropped — `snapshot.token()` returns `SnapshotToken` by value
+  (`pkgs/id/crates/id-store/src/array_query.rs:169-171`) and `as_bytes(&self)`
+  borrows it (:117-121), so the token is bound to a `let` before comparing
+  `&decoded` against `token.as_bytes()`.
+- **event_rows** (`audit_event_rows_20270101_104211_proptest.rs`): 3× "no
+  argument named `err`" (the `{err}` capture inside `format!` nested in
+  `prop_assert!` — same stringification trap; the three zero-limit
+  `scan_page` calls are hoisted to `let` bindings, preserving the
+  zero-limit-returns-empty-page oracle at
+  `pkgs/id/crates/id-store/src/event_rows.rs:25-33`) + 5× E0599 `begin_read`
+  (redb 5.0.1 puts it on the `ReadableDatabase` trait; added
+  `use redb::{Database, ReadableDatabase as _};`, the production form at
+  `pkgs/id/crates/id-store/src/collab_graph.rs:13`).
+- **search** (`audit_search_20270101_114645_proptest.rs`): E0599
+  `TagScope::Private` does not exist. Production `TagScope` has exactly two
+  variants, `Shared` (default) and `Local` ("stays on this node only: never
+  published, never replicated") at `tag_claims.rs:66-73`; the test's
+  non-shared arm maps to `TagScope::Local`, preserving the shared/local
+  split the generator intended. `search.rs` applies no scope filter, so no
+  oracle change follows.
+- **stream_subscribe** (`audit_stream_subscribe_20270101_092926_proptest.rs`):
+  5× format string at the `CursorAhead { head }` (stream_subscribe.rs:920-923),
+  `CursorExpired { retained_from }` (:914-917), and
+  `CursorMismatch { sequence }` (:907-910) checks, guards unchanged. Also
+  fixed the one own-path warning (`saw_terminal` initial `None` never read):
+  the poll loop now yields the terminal outcome via `break page.terminal()`,
+  same assertions after.
+
+Local checks: balanced-paren `prop_assert!` brace scan clean across all 7
+files; rustfmt (1.99.1, edition 2024) `--check` shows only 5 pre-existing
+diffs in untouched regions (event_rows:28, search:17/56, stream:37/55), none
+in the edited hunks — left as authored. No local cargo build (CI verify is
+the parent lane; pinned nightly lacks rustfmt locally).
+
+Residual risk: none of the seven suites has executed yet (compile blocked
+verify-1), and own-path clippy remains unobserved until a verify run gets
+past the id-grants baseline; oracles were left exactly as authored apart
+from the adaptations above.
+
+## Round 40 fix round 2 — set fix12b40-id-store-2 (PR #36609)
+
+Verify-2 run 53158215169: 4/7 green (tag_claims, instance_persistence,
+event_rows, search); red `audit_103602_thread_resolution_pass6_proptest`,
+`audit_array_query_20270101_133557_proptest`,
+`audit_stream_subscribe_20270101_092926_proptest` (`TEST_RC=101` each);
+`CLIPPY_RC_id-store=101` on the id-grants baseline (#35382, 6 errors)
+before clippy reached id-store test targets. Test-side fixes only; no
+production changes, no public API widening, no assertion weakened.
+
+- **thread_resolution**: `project_threads_is_order_independent_and_duplicate_idempotent`
+  failed, minimal `ids=[36,36], authors=[1,1]`. Root cause is the test
+  generator, not production: it built two _different_ events (a Proposal
+  at idx 0, a Resolution at idx 1) sharing one id, then asserted order
+  independence. Production `project_threads`
+  (`pkgs/id/crates/id-store/src/thread_resolution.rs:614-616`) promises
+  independence from order and _duplicate deliveries_ (identical records);
+  dedup is first-wins by id (`by_id.entry(...).or_insert(record)`,
+  :623-626), so a conflicting same-id pair legitimately resolves to
+  whichever arrived first — forward kept the proposal, reversed kept the
+  resolution. Fix: generate ids as `prop::collection::btree_set(1..=40,
+1..12)` (distinct event ids); duplicate-delivery idempotence is still
+  exercised by replaying the identical event/edit vecs, and all
+  forward/backward/duplicated equality and sortedness assertions stand.
+- **array_query**: `mac_authentication_precedes_context_and_snapshot_checks`
+  failed with "expected continuation cursor", minimal one unique row
+  (empty address/payload). Root cause: `unique_rows_strategy(2, 12)`
+  generated 2..=12 _pairs_ then deduplicated by address, so the unique
+  row count could shrink to 1; a 1-row first page at `max_items=1` is
+  complete, not truncated, and carries no cursor — production
+  `CursorPager::page` sets `truncated` only when a further matching row
+  exists (`pkgs/id/crates/id-store/src/array_query.rs:447-450`) and
+  issues `next_cursor` only for a non-terminal (truncated) page
+  (:466-480). Fix in the helper: after dedup, pad with synthetic unique
+  addresses (`ArrayAddress::new`, `pkgs/id/crates/id-core/src/array_address.rs:44-48`;
+  uniqueness keyed on `encode()`, :118) until `min_len` unique rows
+  exist, so `min_len` is a floor on unique rows for every caller. The
+  MAC-precedence, tamper, context, expiry, and malformed-cursor
+  assertions are unchanged.
+- **stream_subscribe**: compile error `expected ';', found
+'prop_assert_eq'` at :510 — the round-40 loop-yield rewrite
+  (`let saw_terminal = loop { ... break page.terminal(); }`) omitted the
+  terminating semicolon. Added it; assertions unchanged. Oracle:
+  `StreamSubscription::poll`
+  (`pkgs/id/crates/id-store/src/stream_subscribe.rs:593`) delivers chunks
+  then the terminal outcome on the non-truncated page (:644-661), which
+  is what the loop collects.
+
+Clippy hardening (own paths unreached behind the #35382 baseline): added
+the sibling audit-proptest crate-level
+`#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]`
+to the array_query and stream_subscribe files and `missing_docs` to
+thread_resolution's existing allow. No local cargo run per lane rules;
+compile/runtime/clippy proof is the parent's verify dispatch. Residual
+risk: stream_subscribe has still never executed (compile blocked both
+verifies), so a masked runtime oracle error there would surface next
+verify; its oracles were re-checked against `stream_subscribe.rs`
+(subscribe/resume :434-520, refresh :555-586, poll :593-677,
+resolve_target :693-708) and align as authored.
+
+## Round 40 fix-forward lane B — set fix12b40-id-store-1 (PR #36608)
+
+Verify-1 run 53154138383: all four stems `TEST_RC=101`;
+`CLIPPY_RC_id-store=101` on the id-grants baseline (#35382, 6 errors in
+`crates/id-grants/{src/lib.rs,src/persist.rs}` + feature-name lint) before
+clippy reached id-store test targets — no own-path clippy error observed.
+Test-side fixes only; no production changes, no public API widening.
+
+- **issuer_rotation pass5** (31 compile errors): the test imported
+  `ed25519_dalek::SigningKey`, but production takes
+  `p2panda_core::SigningKey` — `pkgs/id/crates/id-store/src/issuer_rotation.rs:62`
+  (`use p2panda_core::{Hash, SeqNum, SigningKey}`), `:78` `issuer_id(&SigningKey)`,
+  `:317` `IssuerRotation::prove_successor(&SigningKey)`. Switched the test import
+  to `p2panda_core::{Hash, SigningKey}` (same `SigningKey::from_bytes(&[seed; 32])`
+  constructor the identity pass6 test already compiles with).
+  `Hash::new` does not exist on `p2panda_core::Hash`; constructors are
+  `Hash::from_bytes([u8; 32])` and `Hash::digest(buf)` (compiler note:
+  p2panda-core `hash.rs:36,41`; in-repo use `issuer_rotation.rs:148`
+  `Hash::digest(recovery_key)`). 32-byte literals → `from_bytes`; the 3-byte
+  event-id tuple → `Hash::digest([...])`.
+  `prop_assert!(matches!(conflicted.status, ChainStatus::Conflicted { .. }))`
+  fails format-string parsing on the pattern braces; bound the `matches!`
+  (variant shape `issuer_rotation.rs:504-519`, `Conflicted { generation, candidates }`)
+  to `is_conflicted` first, assertion strength unchanged.
+- **search pass5** (4 compile errors): same `Hash::new` → `Hash::from_bytes`
+  for `Claim { id, subject }` (`pkgs/id/crates/id-store/src/tag_claims.rs:133-145`,
+  both fields `Hash`); oracle compared `got_ids` to `*exp_ids` (move out of
+  shared ref, E0507) → `prop_assert_eq!(&got_ids, exp_ids)`. Also
+  `s % 2 == 0` → `s.is_multiple_of(2)` (clippy pedantic hardening, own path
+  unobserved). Search entry points: `search.rs:80` `search`, `:93` `search_terms`.
+- **identity pass6** (1 runtime failure, `MissingBacklink(1)`, minimal
+  `seq = 1`): the test signed `seq in 0..16` with `backlink = None`, but
+  `chain::sign` rejects `seq > 0` without a backlink —
+  `pkgs/id/crates/id-store/src/chain.rs:586-598` (`(seq, false) if seq > 0 =>
+Err(ChainError::MissingBacklink(seq))`). Test now supplies a fixed backlink
+  when `seq > 0`, preserving seq coverage; `is_identity_kind`/`from_event`
+  oracle unchanged (`identity.rs:31` `IDENTITY_KIND`, `:35`, `:53`).
+- **notes pass6** (1 compile error): same `prop_assert!` brace parsing on
+  `Err(NoteError::KindMismatch { .. })`; bound to `is_kind_mismatch` first.
+  Production: `notes.rs:298` `check_note_op`, fallthrough `:352`
+  `Err(NoteError::KindMismatch { kind })`, variant `:274`.
+- **Clippy hardening (own paths, unobserved past baseline):** all four files
+  now carry the sibling audit-proptest allow line
+  `#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]`
+  (cf. `tests/audit_004808_chain_proptest.rs:5`; deny lints in
+  `crates/id-store/Cargo.toml:112-114`).
+
+No local cargo/rustfmt on this seat; compile/runtime/clippy proof is the
+parent lane's verify dispatch. Residual risk: issuer/search/notes stems have
+not executed yet (compile-blocked in verify-1), so a runtime oracle error
+behind the compile errors would surface only on re-verify.
+
+## Round 40 fix round 2 — set fix12b40-id-store-1 (PR #36608)
+
+Verify-2 run 53158164927: 3/4 stems green; `audit_075733_issuer_rotation_pass5_proptest`
+`TEST_RC=101` (compile, 2× E0382), `CLIPPY_RC_id-store=101` stopped in dependency
+`id-grants` on the pre-existing baseline (#35382: redundant `test-support` feature
+name, `missing_const_for_fn` persist.rs:57,63, `nonminimal_bool` lib.rs:540,623)
+before reaching the id-store test target — the only own-path diagnostic is the same
+E0382 pair from the test compile. Test-side fix only; no production change, no
+assertion weakened, no local cargo run.
+
+Root cause: `prop_assert_eq!(chain_fwd.status, ChainStatus::Settled)` (test :69)
+and `prop_assert_eq!(resolved.status, ChainStatus::Settled)` (test :151) moved
+`status` out of the chain, and the following `active_generation()` calls (:71, :152)
+then borrowed the partially moved value. `ChainStatus` derives only
+`Clone, Debug, PartialEq, Eq` — not `Copy`, since the `Conflicted` variant carries
+`Vec<Hash>` candidates (`pkgs/id/crates/id-store/src/issuer_rotation.rs:504-520`);
+`status` is a field of `GenerationChain` (`issuer_rotation.rs:545`) and
+`active_generation(&self)` borrows the whole chain (`issuer_rotation.rs:551-553`).
+Fixed by comparing references on both sides
+(`prop_assert_eq!(&chain_fwd.status, &ChainStatus::Settled)`, likewise `resolved`) —
+the same exact `Settled` oracle, no clone, and both chains stay live for the
+`active_generation` / `active_key` / `recoveries` / `voided_transitions` assertions
+that follow. The neighbouring `matches!(conflicted.status, ChainStatus::Conflicted
+{ generation: 1, ref candidates } …)` binds by reference and does not move, which is
+why rustc reported exactly these two errors and type-checked the rest of the file.
+
+Residual risk: this stem has still never executed (compile blocked verify-1 and
+verify-2), and own-path clippy remains unobserved until a verify run gets past the
+id-grants baseline; compile/runtime/clippy proof is the parent's verify dispatch.
+
 ## Round 40 fix-forward lane B — set fix12b40-id-sync-3 (PR #36607)
 
 Verify-1 run 53154092309: all four stems `TEST_RC=101` (compile, no test
@@ -2421,6 +2947,7 @@ verify-1) and own-path clippy remains unobserved until a verify run gets
 past the id-grants baseline; runtime oracles were re-checked by reading
 production as cited above. Compile/runtime/clippy proof is the parent's
 verify dispatch.
+
 ## Round 40 fix-forward lane B — set fix12b40-id-sync-2 (PR #36606)
 
 Verify-1 run 53154047300: all eight stems `TEST_RC=101`;
@@ -2464,7 +2991,7 @@ proof is the parent's verify dispatch.
   the empty-body refusal at packet construction explicitly.
 - **rich_profile** (`audit_20270101_0908_rich_profile_proptest.rs`):
   compile error at :500 — `prop_assert!(matches!(…, FeatureDisallowed
-  { .. }))` stringifies the struct-pattern braces. Bound the
+{ .. }))` stringifies the struct-pattern braces. Bound the
   `matches!` to a named bool first (variant shape
   `pkgs/id/crates/id-sync/src/profile_negotiation.rs:766-772`;
   raised by `encode_rich_frame` at
@@ -2532,6 +3059,7 @@ journal_gossip_exchange/profile_negotiation have not executed yet
 until a verify run gets past the id-grants baseline (#35382,
 untouched per lane scope); compile/runtime/clippy proof is the
 parent's verify dispatch.
+
 ## Round 40 fix-forward lane B — set fix12b40-id-sync-1 (PR #36605)
 
 Verify-1 run 53154001077: the single stem
@@ -2556,8 +3084,8 @@ verify dispatch.
   an explicit message, which suppresses the stringification
   (`pkgs/id/crates/id-sync/src/meta_client.rs:349-352`,
   `prop_assert!(matches!(expect_ok(MetaResponse::Put { success: flag }).unwrap(),
-  MetaResponse::Put { success } if success == flag), "expected the matching
-  MetaResponse variant")`).
+MetaResponse::Put { success } if success == flag), "expected the matching
+MetaResponse variant")`).
 - Change: replaced the `matches!` assertion with the `match` shape the
   neighbouring List/Find arms in the same file already use —
   `MetaResponse::Put { success } => prop_assert_eq!(success, put_ok)`,

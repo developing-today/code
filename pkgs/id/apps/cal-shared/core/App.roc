@@ -1,3 +1,6 @@
+import cal.Recurrence
+import cal.Monthly
+import cal.DateSet
 import lib.RocNum
 import lib.Ui
 import lib.Line
@@ -211,7 +214,9 @@ dispatch = |model, raw_ev| {
         "as" => handle_as(model, cmd.args)
         "viewer" => handle_viewer(model, cmd.args)
         "add" => handle_add(model, cmd.args)
+        "add-ixdtf" => handle_ixdtf(model, cmd.args, Bool.False)
         "move" => handle_move(model, cmd.args)
+        "move-ixdtf" => handle_ixdtf(model, cmd.args, Bool.True)
         "rename" => handle_rename(model, cmd.args)
         "delete" => handle_delete(model, cmd.args)
         "grant" => handle_grant(model, cmd.args)
@@ -258,10 +263,10 @@ dispatch = |model, raw_ev| {
 }
 
 help_text : Str
-help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | quit"
+help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | add-ixdtf <uid> <UTC timestamp> <minutes> <title> | move-ixdtf <uid> <UTC timestamp> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | quit"
 
 challenge_help_text : Str
-challenge_help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | play/challenge/restart (level 1) | answer <n> or bare 1-4 | hint | undo (never refunds hints/tries/lives/points) | next (after a win: level up; after a loss: retry level) | score | quit (exits challenge)"
+challenge_help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | add-ixdtf <uid> <UTC timestamp> <minutes> <title> | move-ixdtf <uid> <UTC timestamp> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | play/challenge/restart (level 1) | answer <n> or bare 1-4 | hint | undo (never refunds hints/tries/lives/points) | next (after a win: level up; after a loss: retry level) | score | quit (exits challenge)"
 
 handle_as : Model, List(Str) -> Model
 handle_as = |model, args| {
@@ -332,6 +337,34 @@ handle_move = |model, args| {
     } else {
         start = date.value * minutes_per_day + time.value
         edit_register(model, uid, "time", { ..blank_op, start: start, duration: minutes }, |heads| "MOVED ${uid} to ${fmt_minute(start)} for ${U64.to_str(minutes)}m superseded=${U64.to_str(heads)}")
+    }
+}
+
+## RFC 9557 sections 2 and 3.4: shared calendar keeps UTC minute
+## instants. This explicit profile supports UTC/Etc/UTC annotations only;
+## Z and -00:00 identify a UTC instant and +00:00 agrees with the zone.
+## Refuse other offsets/annotations rather than silently drop a zone.
+## https://www.rfc-editor.org/rfc/rfc9557.html
+parse_utc_ixdtf : Str -> Try({ date : Str, time : Str }, [Invalid])
+parse_utc_ixdtf = |text| {
+    bytes = Str.to_utf8(text)
+    date = RocText.text_of(List.take_first(bytes, 10))
+    time = RocText.text_of(List.sublist(bytes, { start: 11, len: 5 }))
+    suffix = RocText.text_of(List.drop_first(bytes, 16))
+    tails = [":00Z[UTC]", ":00+00:00[UTC]", ":00-00:00[UTC]", ":00Z[!UTC]", ":00+00:00[!UTC]", ":00-00:00[!UTC]", ":00Z[Etc/UTC]", ":00+00:00[Etc/UTC]", ":00-00:00[Etc/UTC]", ":00Z[!Etc/UTC]", ":00+00:00[!Etc/UTC]", ":00-00:00[!Etc/UTC]"]
+    if RocText.byte_at(bytes, 10) == 84 and parse_dash_date(date).ok and parse_hhmm(time).ok and List.any(tails, |tail| tail == suffix) {
+        Ok({ date, time })
+    } else {
+        Err(Invalid)
+    }
+}
+
+handle_ixdtf : Model, List(Str), Bool -> Model
+handle_ixdtf = |model, args, moving| match parse_utc_ixdtf(arg(args, 1)) {
+    Err(_) => { ..model, last_msg: "ERROR: invalid_ixdtf (UTC minute profile; use YYYY-MM-DDTHH:MM:00Z[UTC])" }
+    Ok(stamp) => {
+        ordinary = List.concat([arg(args, 0), stamp.date, stamp.time], List.drop_first(args, 2))
+        if moving { handle_move(model, ordinary) } else { handle_add(model, ordinary) }
     }
 }
 
@@ -1845,6 +1878,47 @@ expect {
     and Str.contains(freebusy_ics(fb, "eve"), "DTEND:20261208T000000Z\r\nEND:VFREEBUSY")
 }
 
+# #22898: shared calendar consumes materialized civil recurrence dates.
+# The shared runtime itself uses UTC events rather than parsing RRULE/ICS.
+# The independent golden is Jan 31, Feb 1 (RDATE), Mar 29; the generated
+# leap-day Feb 29 and its explicit duplicate are both removed by EXDATE.
+recurrence_projection_dates : List(Recurrence.Date)
+recurrence_projection_dates = {
+    workdays = [Recurrence.Weekday.Monday, Recurrence.Weekday.Tuesday, Recurrence.Weekday.Wednesday, Recurrence.Weekday.Thursday, Recurrence.Weekday.Friday]
+    generated = List.fold([1.U64, 2, 3], [], |dates, month|
+        List.concat(dates, Monthly.weekday_positions(2024, month, workdays, [-1]) ?? []))
+    leap : Recurrence.Date
+    leap = { year: 2024, month: 2, day: 29 }
+    added : Recurrence.Date
+    added = { year: 2024, month: 2, day: 1 }
+    DateSet.compose(generated, [added, leap, added], [leap]) ?? []
+}
+
+expect {
+    dates = recurrence_projection_dates
+    List.map(dates, |d| d.year * 10000 + d.month * 100 + d.day) == [20240131, 20240201, 20240329]
+}
+
+expect {
+    commands = List.map_with_index(recurrence_projection_dates, |date, index|
+        "add recurring-${U64.to_str(index)} ${pad4(date.year)}-${pad2(date.month)}-${pad2(date.day)} 09:00 30 Private appointment")
+    seeded = run(init(0), commands)
+    projected = run(seeded, ["grant bob freebusy", "grant carol details", "as bob", "sync alice bob", "as alice", "syncall", "range 2024-01-31 62", "freebusy bob"])
+    busy = freebusy_ics(projected, "bob")
+    detailed = List.map(window_view(projected, "carol"), seen_line)
+    expected = "FREEBUSY:20240131T090000Z/20240131T093000Z\r\nFREEBUSY:20240201T090000Z/20240201T093000Z\r\nFREEBUSY:20240329T090000Z/20240329T093000Z\r\nEND:VFREEBUSY"
+    projected.last_msg == "FREEBUSY viewer=bob intervals=3"
+    and Str.contains(busy, expected)
+    and !Str.contains(busy, "20240229T")
+    and !Str.contains(busy, "Private appointment")
+    and !Str.contains(busy, "recurring-")
+    and List.len(detailed) == 3
+    and List.all(detailed, |line| Str.contains(line, "Private appointment"))
+    and List.is_empty(window_view(projected, "eve"))
+    and replica_digest(projected, "alice") == replica_digest(projected, "bob")
+    and freebusy_ics(restore(snapshot(projected)), "bob") == busy
+}
+
 # Two owners on one shared log: each viewer sees what each owner granted.
 expect {
     m = run(granted, [
@@ -1873,6 +1947,42 @@ expect {
     and update(m, 1, "grant bob admin").last_msg == "ERROR: invalid_level"
     and update(m, 1, "as Bob").last_msg == "ERROR: invalid_name"
     and update(m, 1, "sync alice zed").last_msg == "ERROR: unknown_replica zed"
+}
+
+# #22988: an annotated UTC instant produces precisely the same operation
+# and snapshot as the legacy date/time command. No calendar zone is inferred.
+expect {
+    regular = run(init(0), ["add leap 2024-02-29 09:00 30 Leap day"])
+    List.all(["Z[UTC]", "+00:00[UTC]", "-00:00[!UTC]", "Z[Etc/UTC]", "+00:00[!Etc/UTC]"], |suffix| {
+        annotated = run(init(0), ["add-ixdtf leap 2024-02-29T09:00:00${suffix} 30 Leap day"])
+        snapshot(annotated) == snapshot(regular)
+    })
+}
+
+expect {
+    a = run(init(0), ["add-ixdtf leap 2024-02-29T09:00:00Z[UTC] 30 Leap day", "grant bob edit", "as bob", "sync alice bob", "move-ixdtf leap 2024-03-01T10:00:00+00:00[!UTC] 45", "syncall", "range 2024-02-29 2", "freebusy bob"])
+    b = run(init(0), ["add leap 2024-02-29 09:00 30 Leap day", "grant bob edit", "as bob", "sync alice bob", "move leap 2024-03-01 10:00 45", "syncall", "range 2024-02-29 2", "freebusy bob"])
+    snapshot(a) == snapshot(b)
+    and Str.contains(freebusy_ics(a, "bob"), "FREEBUSY:20240301T100000Z/20240301T104500Z")
+    and !Str.contains(freebusy_ics(a, "bob"), "FREEBUSY:20240229")
+    and snapshot(restore(snapshot(a))) == snapshot(a)
+}
+
+expect {
+    bad = ["2023-02-29T09:00:00Z[UTC]", "0000-01-01T09:00:00Z[UTC]", "2024-02-29T24:00:00Z[UTC]", "2024-02-29T09:00:01Z[UTC]", "2024-02-29T09:00:00+01:00[UTC]", "2024-02-29T09:00:00Z[!America/New_York]", "2024-02-29T09:00:00Z[UTC][!x=y]", "2024-02-29T09:00:00Z"]
+    original = init(0)
+    List.all(bad, |stamp| {
+        refused = run(original, ["add-ixdtf nope ${stamp} 30 Bad"])
+        Str.starts_with(refused.last_msg, "ERROR: invalid_ixdtf")
+        and snapshot({ ..refused, last_msg: original.last_msg }) == snapshot(original)
+    })
+}
+
+expect {
+    base = run(init(0), ["add leap 2024-02-29 09:00 30 Leap day", "grant bob freebusy", "as bob", "sync alice bob"])
+    refused = run(base, ["move-ixdtf leap 2024-03-01T10:00:00Z[UTC] 45"])
+    refused.last_msg == "ERROR: not_permitted leap"
+    and snapshot({ ..refused, last_msg: base.last_msg }) == snapshot(base)
 }
 
 # Range moves the window and the free/busy period with it.
