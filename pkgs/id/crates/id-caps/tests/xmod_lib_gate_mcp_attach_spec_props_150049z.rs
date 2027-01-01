@@ -1,6 +1,8 @@
 //! Cross-module property-based tests for `library_gate`, `mcp_attach`, and
 //! `specialization` invariants (`id-caps` audit 2026-12-24T15:00:49Z).
 
+#![allow(clippy::expect_used)]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use id_caps::library_gate::{
