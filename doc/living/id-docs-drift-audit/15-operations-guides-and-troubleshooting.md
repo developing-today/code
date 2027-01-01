@@ -1,11 +1,11 @@
 # ID Docs Drift Audit — Operations: Backup, Services, Glossary, FAQ & Troubleshooting (Slice 15)
 
-- **Snapshot commit**: `1b93b986bf18217d0c3c6d4c06e849bc0998e9ce` (prior snapshot `bab1fd6e3c477283bd908b459daf4fe1571d364b`)
-- **Generated (UTC)**: `2026-12-31T16:36:00Z` (prior `2026-12-28T17:13:40Z`)
+- **Snapshot commit**: `1b437278650f1b4f8e6ac1f97632cf1a93464399` (prior snapshot `bab1fd6e3c477283bd908b459daf4fe1571d364b`)
+- **Generated (UTC)**: `2027-01-01T14:17:00Z` (prior `2026-12-28T17:13:40Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`1b93b986bf`, 2026-12-31 UTC):** Re-audited statically against `1b93b986bf18217d0c3c6d4c06e849bc0998e9ce` (`compiled_by_producer: false`). All 5 claims (`OPS-01`–`OPS-05`) continue to **hold**. Live line offsets in `pkgs/id/crates/id-cli/src/cli/mod.rs` (**52** top-level `Command` variants, up from 51 at `bab1fd6e3c`) and `pkgs/id/book/operations/backup-and-restore.md` (`lines 3,57,73,134,144`) have been reconciled in the matrix below.
+> **Status update (`1b43727865`, 2027-01-01 UTC):** Re-audited statically against `1b437278650f1b4f8e6ac1f97632cf1a93464399` (`compiled_by_producer: false`). All 5 claims (`OPS-01`–`OPS-05`) continue to **hold**. Live line offsets in `pkgs/id/crates/id-cli/src/cli/mod.rs` (**52** top-level `Command` variants, up from 51 at `bab1fd6e3c`) and `pkgs/id/book/operations/backup-and-restore.md` (`lines 3,57,73,134,144`) have been reconciled in the matrix below.
 
 ## Coverage Statement
 
@@ -35,11 +35,11 @@ cat pkgs/id/crates/id-core/src/defaults.json
 ## Notes
 
 - Completes 100% of `pkgs/id/book/operations/` (6/6 chapters).
-- All 5 verified claims across the operations chapters hold verbatim at `1b93b986bf`, including `OPS-05` after whole-node `id backup` / `id restore` documentation landed in both `backup-and-restore.md` and `faq.md`.
+- All 5 verified claims across the operations chapters hold verbatim at `1b43727865`, including `OPS-05` after whole-node `id backup` / `id restore` documentation landed in both `backup-and-restore.md` and `faq.md`.
 
 ## Current-main verification and living-spec pointers
 
-Verified at `1b93b986bf18217d0c3c6d4c06e849bc0998e9ce` (2026-12-31 UTC):
+Verified at `1b437278650f1b4f8e6ac1f97632cf1a93464399` (2027-01-01 UTC):
 
 - **`cli/mod.rs` growth (`OPS-02`, `OPS-03`, `OPS-05` continue to hold)**: [`pkgs/id/crates/id-cli/src/cli/mod.rs`](../../../pkgs/id/crates/id-cli/src/cli/mod.rs) declares **52** top-level `Command` variants (up from 51 at `bab1fd6e3c`), placing `iroh_port` at line `521`, `world_checkpoint_every` at line `642`, and `Restore(RestoreArgs)` at line `1787`.
 - **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).
