@@ -6,9 +6,9 @@ name: id-explorer deploy
 # the `id` binary with the web UI, from pkgs/id) in Actions — per house
 # rule there are no sandbox/laptop builds — pushes it to the fleet
 # account's Cloudflare registry, and releases the id-explorer Worker
-# (pkgs/id-explorer/deploy.mjs). The image tag (v1) lives in two
-# places that must move together: IMAGE_TAG below and the `image` in
-# pkgs/id-explorer/wrangler.jsonc.
+# (pkgs/id-explorer/deploy.mjs). Pass the exact pushed digest from
+# the image job through to the Worker release. Never resolve a moving
+# registry alias after waiting on browser tests and the publisher lock.
 #
 # Changes outside the selected starter paths under pkgs/id do NOT rebuild the image by themselves: the
 # explorer ships the `id` binary as of the last run of this workflow.
@@ -186,6 +186,7 @@ jobs:
       id-token: write
     outputs:
       cloudflare-ready: ${{ steps.gate.outputs.ready }}
+      image-digest: ${{ steps.push.outputs.digest }}
     steps:
       - name: Gate on the Cloudflare repository secrets
         id: gate
@@ -241,8 +242,15 @@ jobs:
             --username "$CLOUDFLARE_ACCOUNT_ID" --password-stdin
           image="registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/id-explorer:$IMAGE_TAG"
           docker tag "id-explorer:$IMAGE_TAG" "$image"
-          docker push "$image"
-          digest="$(docker inspect --format='{{index .RepoDigests 0}}' "$image" | sed 's/.*@//')"
+          receipt="$RUNNER_TEMP/id-explorer-push.txt"
+          docker push "$image" | tee "$receipt"
+          # A local manifest may have several RepoDigests. Require exactly
+          # one digest for the pushed tag in this push's registry receipt.
+          digest="$(awk -v tag="$IMAGE_TAG:" '$1==tag && $2=="digest:" && $4=="size:" && NF==5 {print $3}' "$receipt")"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ || "$digest" =~ ^sha256:0+$ ]]; then
+            echo "::error::Missing or ambiguous digest for this Explorer image push"
+            exit 1
+          fi
           echo "name=registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/id-explorer" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
@@ -900,6 +908,7 @@ jobs:
         working-directory: pkgs/id-explorer
         env:
           DT_REPO_URL: https://git.security.cab/developing-today/code.git
+          EXPLORER_IMAGE_DIGEST: ${{ needs.image.outputs.image-digest }}
         run: node deploy.mjs --json
 
   android:
