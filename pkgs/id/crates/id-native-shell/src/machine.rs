@@ -101,7 +101,11 @@ fn play(
             KeyCode::Backspace => buttons.push("Backspace".into()),
             _ => {
                 if let Some(text) = &key.text {
-                    buttons.extend(text.chars().filter(|c| !c.is_control()).map(|c| c.to_string()));
+                    buttons.extend(
+                        text.chars()
+                            .filter(|c| !c.is_control())
+                            .map(|c| c.to_string()),
+                    );
                 }
             }
         }
@@ -111,7 +115,7 @@ fn play(
         exit.write(AppExit::Error(NonZeroU8::MIN));
         return;
     }
-    if let Some(image) = images.get_mut(&display.0) {
+    if let Some(mut image) = images.get_mut(&display.0) {
         *image = texture(&game.frame);
     }
     for mut text in &mut caption {
@@ -131,4 +135,35 @@ pub fn present(game: Session) -> Result<()> {
         bail!("native cartridge presenter failed");
     }
     Ok(())
+}
+
+#[test]
+fn all_cartridges_mount_the_live_texture_and_caption() -> Result<()> {
+    use anyhow::Context;
+
+    super::cartridges::exercise_all(|game| {
+        let title = game.title.clone();
+        let status = game.status();
+        let pixels = game.frame.pixels.clone();
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .insert_resource(Machine(Mutex::new(game)))
+            .add_systems(Startup, setup);
+        app.update();
+
+        let world = app.world_mut();
+        let mut images = world.query::<&ImageNode>();
+        let visible: Vec<_> = images.iter(world).collect();
+        assert_eq!(visible.len(), 1);
+        let handle = visible[0].image.clone();
+        let assets = world.resource::<Assets<Image>>();
+        let texture = assets
+            .get(&handle)
+            .context("missing presented cartridge image")?;
+        assert_eq!(texture.data.as_deref(), Some(pixels.as_slice()));
+        let mut texts = world.query::<&Text>();
+        assert!(texts.iter(world).any(|text| text.0 == title));
+        assert!(texts.iter(world).any(|text| text.0 == status));
+        Ok(())
+    })
 }

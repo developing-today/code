@@ -73,7 +73,8 @@ fn assets() -> Result<PathBuf> {
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../id-explorer"),
         PathBuf::from,
     );
-    root.canonicalize().context("locate packaged cartridge assets")
+    root.canonicalize()
+        .context("locate packaged cartridge assets")
 }
 
 fn read_cart(file: Option<&str>) -> Result<Vec<u8>> {
@@ -84,13 +85,19 @@ fn read_cart(file: Option<&str>) -> Result<Vec<u8>> {
     ensure!(input.metadata()?.is_file(), "expected a regular file");
     let mut bytes = Vec::new();
     input.take(MAX_FILE + 1).read_to_end(&mut bytes)?;
-    ensure!(!bytes.is_empty() && bytes.len() as u64 <= MAX_FILE, "bad cartridge size");
+    ensure!(
+        !bytes.is_empty() && bytes.len() as u64 <= MAX_FILE,
+        "bad cartridge size"
+    );
     Ok(bytes)
 }
 
 impl Session {
     fn start(id: &str, path: Option<&str>) -> Result<Self> {
-        ensure!(SYSTEMS.split_whitespace().any(|s| s == id), "unknown system");
+        ensure!(
+            SYSTEMS.split_whitespace().any(|s| s == id),
+            "unknown system"
+        );
         let bytes = read_cart(path)?;
         let filename = path
             .and_then(|name| Path::new(name).file_name())
@@ -142,7 +149,9 @@ impl Session {
         session.exchange(&load, &bytes)?;
         let meta = &session.frame.meta;
         ensure!(meta["systemId"] == id, "wrong cartridge host");
-        let credit = meta["credit"].as_str().context("missing cartridge credit")?;
+        let credit = meta["credit"]
+            .as_str()
+            .context("missing cartridge credit")?;
         let notice = meta["notice"].as_str().context("missing system notice")?;
         session.title = format!("{id} · {credit} · {notice} · --cartridge-notices");
         Ok(session)
@@ -154,7 +163,9 @@ impl Session {
         let mut message = u32::try_from(header.len())?.to_be_bytes().to_vec();
         message.extend(header);
         message.extend_from_slice(body);
-        self.requests.try_send(message).context("cartridge host unavailable")?;
+        self.requests
+            .try_send(message)
+            .context("cartridge host unavailable")?;
         // A stalled guest must not trap either presenter in a blocking read.
         self.frame = self
             .frames
@@ -194,7 +205,11 @@ impl Session {
         } else {
             "Playing"
         };
-        let save = if self.frame.meta["saved"] == true { " · Saved" } else { "" };
+        let save = if self.frame.meta["saved"] == true {
+            " · Saved"
+        } else {
+            ""
+        };
         format!("{state}{save} · {HELP}  {}", self.input)
     }
 }
@@ -226,14 +241,56 @@ pub fn dispatch(present: fn(Session) -> Result<()>) -> Result<bool> {
     Ok(true)
 }
 
+/// Drive the same restricted Node host and pipes as both interactive shells.
+#[cfg(test)]
+pub(super) fn exercise_all(present: fn(Session) -> Result<()>) -> Result<()> {
+    let mut profiles = std::collections::BTreeSet::new();
+    for id in SYSTEMS.split_whitespace() {
+        ensure!(profiles.insert(id), "duplicate cabinet {id}");
+        let mut game = Session::start(id, None).with_context(|| format!("boot {id}"))?;
+        let first = &game.frame.meta;
+        for field in ["profile", "credit", "notice"] {
+            let label = first[field].as_str().context("missing first-frame label")?;
+            ensure!(!label.trim().is_empty(), "empty {field} for {id}");
+            if field != "profile" {
+                ensure!(
+                    game.title.contains(label),
+                    "missing {field} in {id} heading"
+                );
+            }
+        }
+        let saved = game.frame.pixels.clone();
+        game.tick(&[], Some("pause"))?;
+        ensure!(game.frame.meta["paused"] == true, "pause failed for {id}");
+        game.tick(&[], Some("save"))?;
+        ensure!(game.frame.meta["saved"] == true, "save failed for {id}");
+        game.tick(&[], Some("step"))?;
+        game.tick(&[], Some("restore"))?;
+        ensure!(
+            game.frame.pixels == saved,
+            "different pixels on restore for {id}"
+        );
+        present(game).with_context(|| format!("present {id}"))?;
+    }
+    ensure!(profiles.len() == 25, "incomplete cabinet inventory");
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn oracle_rejects_truncated_or_unbounded_frame_dimensions() {
-        for raw in ["{}", r#"{"width":0,"height":1}"#, r#"{"width":2049,"height":4}"#] {
-            let mut payload = u32::try_from(raw.len()).unwrap_or_default().to_be_bytes().to_vec();
+        for raw in [
+            "{}",
+            r#"{"width":0,"height":1}"#,
+            r#"{"width":2049,"height":4}"#,
+        ] {
+            let mut payload = u32::try_from(raw.len())
+                .unwrap_or_default()
+                .to_be_bytes()
+                .to_vec();
             payload.extend_from_slice(raw.as_bytes());
             assert!(Frame::read(&mut payload.as_slice()).is_err());
         }
