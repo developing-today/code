@@ -30,7 +30,11 @@ fn signal_strategy() -> impl Strategy<Value = HotnessSignal> {
     ]
 }
 
-fn backlog_snapshot(queued_bytes: u64, queued_frames: u64, oldest_age_ms: u64) -> HostCapacitySnapshot {
+fn backlog_snapshot(
+    queued_bytes: u64,
+    queued_frames: u64,
+    oldest_age_ms: u64,
+) -> HostCapacitySnapshot {
     HostCapacitySnapshot {
         outbound: OutboundSnapshot {
             queued_bytes,

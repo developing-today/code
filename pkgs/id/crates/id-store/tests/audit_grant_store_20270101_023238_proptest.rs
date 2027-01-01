@@ -9,8 +9,8 @@ use std::collections::BTreeSet;
 
 use id_core::waiting::AuthorKey;
 use id_grants::{
-    AccessRequest, Decision, Delegation, Duration, Grant, GrantError, GrantId, GrantSet,
-    Operation, Requester, Scope, Subject,
+    AccessRequest, Decision, Delegation, Duration, Grant, GrantError, GrantId, GrantSet, Operation,
+    Requester, Scope, Subject,
 };
 use id_store::grant_authority::identity_key;
 use id_store::grant_store::{GRANT_STORE_FILE_NAME, GrantStore, GrantStoreError};

@@ -5,6 +5,7 @@ import rng.Rng
 import cards.Cards
 import lib.RocList
 import hash.Sha256
+import hidden.HiddenView
 
 ## Codenames: a deterministic hidden-information word game for two teams.
 ## Spymasters see the answer key; operatives see only revealed cards.
@@ -715,14 +716,23 @@ short_line : Str, U64 -> Str
 short_line = |s, n| bytes_str(List.take_first(Str.to_utf8(s), n))
 
 projection : Model -> List(Str)
-projection = |m| List.map(RocList.indices(25), |i| {
-    word = List.get(m.words, i) ?? "WORD"
-    role = List.get(m.key, i) ?? 2
-    shown = contains_u64(m.opened, i)
+projection = |m| {
+    indices = RocList.indices(25)
     show_key = is_spymaster_viewer(m.viewer) or m.revealed
-    label = if show_key { role_name(role) } else if shown { role_name(role) } else { "hidden" }
-    "${U64.to_str(i + 1)} ${word} ${label}"
-})
+    mask = List.map(indices, |i| show_key or contains_u64(m.opened, i))
+    # Public words are independent of secret roles. Only the shared typed
+    # slots may supply role labels to the renderer. A malformed key length
+    # fails closed through the mask's shape check.
+    roles = List.get(HiddenView.by_card_visibility(0, [mask], [m.key]), 0) ?? []
+    List.map(indices, |i| {
+        word = List.get(m.words, i) ?? "WORD"
+        label = match (List.get(roles, i) ?? FaceDown) {
+            FaceUp(role) => role_name(role)
+            FaceDown => "hidden"
+        }
+        "${U64.to_str(i + 1)} ${word} ${label}"
+    })
+}
 
 stdio_view : Model -> Str
 stdio_view = |m| Line.format_lines(List.concat(
@@ -993,6 +1003,25 @@ expect List.all(RocList.indices(64), |seed| {
     and List.all(projection(spectator), |line| Str.contains(line, " hidden"))
     and List.count_if(projection(spymaster), |line| !Str.contains(line, " hidden")) == 25
 })
+# Two hidden roles may exchange positions without changing any operative
+# or spectator projection. Public words and the already opened role stay
+# identical; either spymaster or a revealed board distinguishes the keys.
+expect {
+    a = { ..init(12), viewer: "red-agent", opened: [0] }
+    first = List.get(a.key, 1) ?? 0
+    other_idx = List.find_first(RocList.indices(25), |i| i > 1 and (List.get(a.key, i) ?? first) != first) ?? 1
+    second = List.get(a.key, other_idx) ?? first
+    exchanged = List.set(List.set(a.key, 1, second) ?? a.key, other_idx, first) ?? a.key
+    b = { ..a, key: exchanged }
+    first != second
+    and projection(a) == projection(b)
+    and !Str.contains(List.first(projection(a)) ?? "", " hidden")
+    and projection({ ..a, viewer: "spectator" }) == projection({ ..b, viewer: "spectator" })
+    and projection({ ..a, viewer: "red-spymaster" }) != projection({ ..b, viewer: "red-spymaster" })
+    and projection({ ..a, revealed: Bool.True }) != projection({ ..b, revealed: Bool.True })
+    and List.all(projection({ ..a, key: List.drop_last(a.key, 1), viewer: "blue-spymaster" }), |line| Str.contains(line, " hidden"))
+}
+
 expect {
     m = init(12)
     agent = { ..m, viewer: "red-agent" }

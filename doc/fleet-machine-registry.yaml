@@ -98,34 +98,52 @@ machines:
       # scripts/fleet-machine-watchdog.py; never hand-edited (the
       # validator requires the earned checks record below).
       source: watchdog
-      last_seen: '2027-01-01T17:54:13Z'
-      status: healthy
+      last_seen: '2027-01-01T18:24:11Z'
+      status: unknown
       checks:
-        reported_at: '2027-01-01T17:54:13Z'
+        reported_at: '2027-01-01T18:54:10Z'
         reachable:
-          state: ok
-          ssh: true
-          opencode_server_http: 200
+          state: unknown
+          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
+      
+      
+            Usage: fleet <domain> [args...]
+      
+      
+            For the full domain registry, run: fleet --help'
         load_headroom:
-          state: ok
-          load15: 2.31
-          cpu_cores: 16
-          load15_per_core: 0.144
+          state: unknown
+          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
+      
+      
+            Usage: fleet <domain> [args...]
+      
+      
+            For the full domain registry, run: fleet --help'
         disk_headroom:
-          state: ok
-          volume: worktree (home)
-          total_gb: 3371
-          free_gb: 548
-          free_pct: 16.3
+          state: unknown
+          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
+      
+      
+            Usage: fleet <domain> [args...]
+      
+      
+            For the full domain registry, run: fleet --help'
         sessions:
-          state: ok
-          listed: 50
-          active_within_cadence: 0
-          max_sessions: 12
-          source: openchamber attach api
+          state: unknown
+          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
+      
+      
+            Usage: fleet <domain> [args...]
+      
+      
+            For the full domain registry, run: fleet --help'
         last_queue_job:
-          state: ok
-          task_id: '29710'
-          queue: repo-health-code-pilot
-          worker: agent-next-20-local
-          completed_at: '2027-01-01T17:50:52Z'
+          state: unknown
+          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
+      
+      
+            Usage: fleet <domain> [args...]
+      
+      
+            For the full domain registry, run: fleet --help'

@@ -15,7 +15,7 @@ For **ROC Arcade (`#28437`)**, three practical realities govern `.vox` adoption:
 
 1. **Simple, Tiny Rust Parsing (`dot_vox 5.2.0`, MIT, Jan 2026)**: Only **1,391 SLoC (38.7 KiB)** on crates.io, bumped to **`nom 8` and Rust edition 2024**, with `MATL` and scene-graph (`nTRN`/`nGRP`/`nSHP`) support (legacy `MATT` dropped since `3.0.0`).
 2. **Hard Per-Object Limits**: Because each coordinate in an `XYZI` chunk is a single byte (`0–255`), a single model caps at **`256 × 256 × 256` voxels** and **255 usable palette colors** (slot `0` is empty space). Larger scenes rely on scene-graph instancing (`nTRN`/`nGRP`/`nSHP`).
-3. **Editor Redistribution vs. Format Freedom**: MagicaVoxel itself is **Win/Mac closed-source freeware** that explicitly *forbids redistributing or bundling the software* in other packages. Linux/CI/ROC Arcade workflows must treat `.vox` as an open interchange format—pairing **`dot_vox`** in Rust with open-source editors like **Goxel** (GPL-3.0, Linux/macOS/Windows/BSD/iOS/Android) or **Blender** (`MagicaVoxel VOX format` extension for 4.2+).
+3. **Editor Redistribution vs. Format Freedom**: MagicaVoxel itself is **Win/Mac closed-source freeware** that explicitly _forbids redistributing or bundling the software_ in other packages. Linux/CI/ROC Arcade workflows must treat `.vox` as an open interchange format—pairing **`dot_vox`** in Rust with open-source editors like **Goxel** (GPL-3.0, Linux/macOS/Windows/BSD/iOS/Android) or **Blender** (`MagicaVoxel VOX format` extension for 4.2+).
 
 ---
 
@@ -26,16 +26,16 @@ From [`MagicaVoxel-file-format-vox.txt`](https://github.com/ephtracy/voxel-model
 - **Header**: 4-byte ASCII magic `'VOX '` followed by 32-bit little-endian version `150` (`0x96`).
 - **Chunk Framing**: Every chunk begins with `id[4]` + `content_bytes (i32)` + `children_bytes (i32)`. Root chunk is `MAIN`.
 
-| Chunk ID | Role | Payload / Limit Notes |
-| :--- | :--- | :--- |
-| `MAIN` | Root container | Wraps all model, palette, scene-graph, and material chunks |
-| `PACK` | Optional model count | Legacy (`0.98.2` animation); `i32 numModels` |
-| `SIZE` | Model bounds | `i32 size_x, size_y, size_z` (**Z is gravity/up axis**) |
-| `XYZI` | Sparse voxel list | `i32 numVoxels` + `N × (u8 x, u8 y, u8 z, u8 colorIndex)` (4 bytes/voxel; caps object at `256³`) |
-| `RGBA` | Optional palette | `256 × (u8 R, u8 G, u8 B, u8 A)`; file entries `[0..254]` map to palette indices `[1..255]` (**255 usable colors**) |
-| `nTRN` / `nGRP` / `nSHP` | Scene graph (extension) | Transform, group, and shape nodes with `DICT` attributes (`_name`, `_hidden`) placing/referencing multiple `256³` models |
-| `MATL` | Material properties (extension) | Per-palette-color `diffuse`, `metal`, `glass`, `emissive`, roughness (replaces obsolete `MATT`) |
-| `META` | Undocumented (0.99.7.2) | Animation playback range per update log; absent from official `.txt` specs |
+| Chunk ID                 | Role                            | Payload / Limit Notes                                                                                                    |
+| :----------------------- | :------------------------------ | :----------------------------------------------------------------------------------------------------------------------- |
+| `MAIN`                   | Root container                  | Wraps all model, palette, scene-graph, and material chunks                                                               |
+| `PACK`                   | Optional model count            | Legacy (`0.98.2` animation); `i32 numModels`                                                                             |
+| `SIZE`                   | Model bounds                    | `i32 size_x, size_y, size_z` (**Z is gravity/up axis**)                                                                  |
+| `XYZI`                   | Sparse voxel list               | `i32 numVoxels` + `N × (u8 x, u8 y, u8 z, u8 colorIndex)` (4 bytes/voxel; caps object at `256³`)                         |
+| `RGBA`                   | Optional palette                | `256 × (u8 R, u8 G, u8 B, u8 A)`; file entries `[0..254]` map to palette indices `[1..255]` (**255 usable colors**)      |
+| `nTRN` / `nGRP` / `nSHP` | Scene graph (extension)         | Transform, group, and shape nodes with `DICT` attributes (`_name`, `_hidden`) placing/referencing multiple `256³` models |
+| `MATL`                   | Material properties (extension) | Per-palette-color `diffuse`, `metal`, `glass`, `emissive`, roughness (replaces obsolete `MATT`)                          |
+| `META`                   | Undocumented (0.99.7.2)         | Animation playback range per update log; absent from official `.txt` specs                                               |
 
 > **Real-World Byte Density** ([Mint Dec 7, 2026 measurement](https://mint.gg/guides/what-is-a-vox-file)): A `72 × 72 × 126` `.vox` file with `150,764` filled voxels occupied `632,495` bytes—`603,056` bytes (~95%) went straight to uncompressed 4-byte `XYZI` tuples. For shipping game assets or Wasm bundles, `.vox` is ideal as an **authoring format**, not a compressed runtime delivery format (compress with Zstd/ZX0 or convert to greedy-meshed `GLB`/brickmaps at build time).
 
@@ -43,14 +43,14 @@ From [`MagicaVoxel-file-format-vox.txt`](https://github.com/ephtracy/voxel-model
 
 ## 3. Format & Tooling Comparison: `.vox` vs. Voxlap `.kv6`/`.kvx`/`.vxl`
 
-| Dimension | MagicaVoxel `.vox` (`v150`) | Voxlap `.kv6` / Build `.kvx` | Voxlap `.vxl` |
-| :--- | :--- | :--- | :--- |
-| **Primary Role** | Modern sparse object & scene authoring | Retro voxel sprites (with pivot & face visibility) | Destructible volumetric terrain maps |
-| **Coordinate / Size Limit** | `256 × 256 × 256` per model; larger via `nTRN` scene graph | Sprite bounds; MIP-mapped at runtime (`kv6mip`) | Large continuous world columns (RLE spans) |
-| **Palette / Material** | 255 RGBA colors + optional `MATL` (metal/glass/emissive) | Palette-indexed RGB + baked face-normal/vis masks | Per-voxel RGB + lighting/surface encoding |
-| **Animation Support** | No native skeleton; multi-model/frame metadata undocumented (`META`) | Paired with `.kfa` limb/bone rigs | Static/editable world |
-| **Up Axis** | **Z-up** (requires axis swap when exporting to Y-up `glTF`/Three.js/`wgpu`) | Engine-specific | Z-down in original Voxlap |
-| **Rust Ecosystem** | [`dot_vox 5.2.0`](https://crates.io/crates/dot_vox) (MIT, `nom 8`, Rust 2024, 1,391 SLoC) | [`NCrashed/roxlap`](https://github.com/NCrashed/roxlap) (clean-room Rust) | `libvxl` (MIT, C) & `roxlap` |
+| Dimension                   | MagicaVoxel `.vox` (`v150`)                                                               | Voxlap `.kv6` / Build `.kvx`                                              | Voxlap `.vxl`                              |
+| :-------------------------- | :---------------------------------------------------------------------------------------- | :------------------------------------------------------------------------ | :----------------------------------------- |
+| **Primary Role**            | Modern sparse object & scene authoring                                                    | Retro voxel sprites (with pivot & face visibility)                        | Destructible volumetric terrain maps       |
+| **Coordinate / Size Limit** | `256 × 256 × 256` per model; larger via `nTRN` scene graph                                | Sprite bounds; MIP-mapped at runtime (`kv6mip`)                           | Large continuous world columns (RLE spans) |
+| **Palette / Material**      | 255 RGBA colors + optional `MATL` (metal/glass/emissive)                                  | Palette-indexed RGB + baked face-normal/vis masks                         | Per-voxel RGB + lighting/surface encoding  |
+| **Animation Support**       | No native skeleton; multi-model/frame metadata undocumented (`META`)                      | Paired with `.kfa` limb/bone rigs                                         | Static/editable world                      |
+| **Up Axis**                 | **Z-up** (requires axis swap when exporting to Y-up `glTF`/Three.js/`wgpu`)               | Engine-specific                                                           | Z-down in original Voxlap                  |
+| **Rust Ecosystem**          | [`dot_vox 5.2.0`](https://crates.io/crates/dot_vox) (MIT, `nom 8`, Rust 2024, 1,391 SLoC) | [`NCrashed/roxlap`](https://github.com/NCrashed/roxlap) (clean-room Rust) | `libvxl` (MIT, C) & `roxlap`               |
 
 ---
 

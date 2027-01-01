@@ -18,6 +18,7 @@ import {checkPair} from "./pair-browser.mjs";
 import {checkDockyard} from "./dockyard-browser.mjs";
 import {checkOrchard} from "./orchard-browser.mjs";
 import {checkCrestTricks} from "./crest-tricks-browser.mjs";
+import {checkIceCrown} from "./ice-crown-browser.mjs";
 import {midway} from "../../id/examples/roc-web-wasm/web/midway.mjs";
 
 // Optional --midway runs the same tests against the focused staging tree.
@@ -71,6 +72,7 @@ async function exercise() {
   await checkDockyard(page, base);
   await checkOrchard(page, base);
   await checkCrestTricks(page, base);
+  await checkIceCrown(page, base);
   await page.setViewportSize({width:360,height:820});
   // Each scenario below starts with a fresh position, retaining the
   // independent manual checkpoints. checkpoint-browser covers auto-resume.
@@ -320,7 +322,7 @@ async function exercise() {
     await page.waitForFunction(text=>document.querySelector("#surface").textContent !== text,before);
     assert.equal((await records()).app_result.app_id,id);
     assert.ok(await surface.evaluate(el=>el.scrollWidth <= el.clientWidth+1), id+" horizontal scrolling");
-    assert.ok(await page.locator(id==="dockyard-dash" ? "#keys button:visible" : "#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
+    assert.ok(await page.locator(["dockyard-dash","ice-crown","lantern-karts"].includes(id) ? "#keys button:visible" : "#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
     if (id==="window-tax") {
       const level=page.locator('#keys button[data-key="v"]');
       assert.equal(await level.count(),1);
