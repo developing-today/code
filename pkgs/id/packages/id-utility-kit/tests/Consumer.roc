@@ -760,3 +760,23 @@ expect {
         and plain.message == "Usage: preset save <name> | preset load <name> | preset del <name>"
         and !odd.ok
 }
+
+## Direct single-line helpers agree with the existing dispatcher, with
+## caller-defined history rows and unchanged failure/restore state.
+expect {
+    base = { workspace: Workspace.initial(Workspace.default_history_cap), ok: Bool.False, message: "", input: "" }
+    first = { ..base, workspace: Workspace.commit(base.workspace, { input: "a", summary: "first" }), input: "a" }
+    second = { ..first, workspace: Workspace.commit(first.workspace, { input: "b", summary: "second" }), input: "b" }
+    history = WorkspaceLine.history_with_row(second, ["history"], |e| e.summary)
+    cleared = WorkspaceLine.history_with_row(second, ["history", "clear"], |e| e.summary)
+    bad_history = WorkspaceLine.history_with_row(second, ["history", "bad"], |e| e.summary)
+    undone = WorkspaceLine.undo(second, ["undo"], line_replay)
+    redone = WorkspaceLine.redo(undone, ["redo"], line_replay)
+    history.message == "History (newest first): second; first"
+        and cleared.message == "History cleared." and List.is_empty(Workspace.recent_entries(cleared.workspace))
+        and !bad_history.ok and bad_history.workspace == second.workspace
+        and undone == line_run(second, ["undo"]) and undone.input == "a"
+        and redone == line_run(undone, ["redo"]) and redone.input == "b"
+        and WorkspaceLine.export(second, ["export", "json"], "demo") == line_run(second, ["export", "json"])
+        and WorkspaceLine.export(second, ["export", "pdf"], "demo") == line_run(second, ["export", "pdf"])
+}
