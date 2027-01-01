@@ -12,6 +12,7 @@ import {
   DEFAULT_LIVE_BASE_URL,
   LIVE_CABINET_TARGETS,
   checkPhaseProbe,
+  retryTimingCohort,
   checkCabinetEvidence,
   verifyVersion,
   UsageError,
@@ -153,4 +154,34 @@ test("ORA-LIVE-CABINET: empty notices, wrong attribution, stale frames and disco
     { stepDraws: 0 }, { stepDraws: 2 }, { restoreDraws: 0 },
     { saved: false }, { sameFrame: false }, { restored: false },
   ]) assert.throws(() => checkCabinetEvidence("gbc", { ...sample, ...swap }));
+});
+
+
+test("ORA-LIVE-TIMING: revision propagation retries a complete cohort and never skips a different release", async () => {
+  const sha = "a".repeat(40);
+  const sample = { phase: "runs", status: 200, transferSize: 42, workerStart: 0, toFirstByteMs: 5,
+    header: 'compute;dur=1, id-d1;dur=0, id-release;desc="' + sha + '"' };
+  const stale = { ...sample, header: sample.header.replace(sha, "b".repeat(40)) };
+  let calls = 0;
+  const waits = [];
+  const result = await retryTimingCohort(async () => {
+    calls++;
+    return [checkPhaseProbe(calls === 1 ? stale : sample, sha)];
+  }, async delay => waits.push(delay));
+  assert.equal(calls, 2);
+  assert.deepEqual(waits, [2000]);
+  assert.equal(result.probes.length, 1);
+  assert.equal(result.revisionRetries.length, 1);
+  calls = 0;
+  await assert.rejects(retryTimingCohort(async () => {
+    calls++;
+    return [checkPhaseProbe(stale, sha)];
+  }, async () => {}), /wrong release/);
+  assert.equal(calls, 4);
+  calls = 0;
+  await assert.rejects(retryTimingCohort(async () => {
+    calls++;
+    return [checkPhaseProbe({ ...stale, status: 500 }, sha)];
+  }, async () => {}), /fresh 200/);
+  assert.equal(calls, 1);
 });

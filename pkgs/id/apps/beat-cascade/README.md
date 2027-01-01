@@ -53,7 +53,7 @@ Beat Cascade targets the `roc-world`, `roc-web-wasm`, and `roc-stdio` host platf
 
 ## Manifest (`app.toml`) Audit
 
-Line-by-line parity check of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (661 lines, 5 inline `expect` checks at `L624-656`), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and build wrappers on `2027-01-01T12:14:23Z` (`origin/main` `f88a814b31ea`, producer `Gemini`):
+Line-by-line parity check of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (661 lines, 5 col-0 `expect` checks at `L624-656`, `program` `L34-44`, `stdio_program` `L46-51`, `wants` `L525-526`, `records` `L528-564`, `app_id` `L535,552`), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and build wrappers (`program/build.sh:10`, `web/build.sh:10`, `stdio/build.sh:10`) on `2027-01-01T20:02:41Z` (`2027-01-01T14:02:41-06:00`, `origin/main` `e5eca3d741`, producer `Gemini`, seed `Gemini|2027-01-01T20:02:41Z`; 0 code drift):
 
 | Manifest Key                                | Declared Value (`app.toml`)                     | Verified Source / Contract                                                                                          | Status |
 | ------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------ |

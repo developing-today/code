@@ -3130,3 +3130,358 @@ Residual risk: the suite has not executed yet (compile blocked
 verify-1) and own-path clippy remains unobserved until a verify run
 gets past the id-grants baseline (#35382, untouched per lane scope);
 compile/runtime/clippy proof is the parent's verify dispatch.
+
+## Round 41 fix-forward lane B — set fix12b41-id-worlds-1 (PR #36710)
+
+Verify-1 run 53183007741: all five stems `TEST_RC=101` (compile failures, no
+test ran); `CLIPPY_RC_id-worlds=101` stopped in dependency `id-grants` (lib)
+on the pre-existing baseline (#35382: `redundant_feature_names`,
+`missing_const_for_fn` persist.rs:57,63, `nonminimal_bool` lib.rs:540,623) —
+not fixed here per lane scope, and clippy never reached these test files, so
+own-path clippy was audited by hand against the crate lint set
+(pedantic/nursery warn, `-D warnings`, `crates/id-worlds/Cargo.toml:180-181`).
+Test-side fixes only; no production or API change, no assertion weakened
+(one strengthened, below), no local cargo run (rustfmt `--check` on the five
+files: clean).
+
+### creator_dashboard_invariants_proptest.rs (3 errors)
+
+- `garbage in "[^\{\[]{1,48}"`: `\{` / `\[` are not Rust string escapes
+  (unknown-character-escape ×2, plus the cascading E0277 `str` size error).
+  Made it a raw string, `r"[^\{\[]{1,48}"`, so the regex still excludes `{`
+  and `[`. Oracle unchanged and aligned: `AuthorDashboard::from_json`
+  (`crates/id-worlds/src/creator_dashboard.rs:479-485`) parses JSON and
+  requires a top-level `schema_version`, which no input without `{`/`[`
+  can supply, so `None` is the production truth. Author validation oracle
+  re-checked: `DashboardBuilder::new` (creator_dashboard.rs:235-242)
+  refuses anything `parse_hex::<32>` rejects (non-64-char, non-hex, or
+  uppercase), and `finish(None)` on an empty builder yields
+  `DASHBOARD_SCHEMA_VERSION` with zeroed totals (creator_dashboard.rs:289,
+  312-331), round-tripping through `to_json`/`from_json`
+  (creator_dashboard.rs:470-514).
+- Clippy hardening: `out.push_str(&format!("{byte:02x}"))` →
+  `write!(out, "{byte:02x}")` (`format_push_string` is warn at
+  Cargo.toml:198; same form as landed
+  `creator_dashboard_audit_233803_proptest.rs:18`), and the uppercase test
+  now binds `lower` once instead of recomputing `to_hex_lower(&bytes)`.
+
+### groups_worlds_invariants_proptest.rs (3 errors)
+
+- E0423 `Key(key_bytes)`: `Key` is a plain type alias,
+  `pub type Key = [u8; 32]` (`crates/id-events/src/groups/mod.rs:71`),
+  re-exported at `id_worlds::groups` (`crates/id-worlds/src/groups/mod.rs:16-19`)
+  — there is no tuple constructor. The actor is now `key_bytes` directly,
+  and the unused `Key` import is dropped.
+- E0599 `Role::Member` ×2: `Role` has no `Member` variant; the scopes are
+  `Pull < Read < Write < Manage < Admin`
+  (`crates/id-events/src/groups/mod.rs:76-87`). Strengthened rather than
+  renamed: the empty-worlds test now asserts `!may_act` and `!holds_here`
+  for **every** scope, which is the fail-closed contract of
+  `Worlds::empty` / `may_act` / `holds_here`
+  (`crates/id-worlds/src/groups/worlds.rs:85-92,117-140`); `projection`
+  is `None` (worlds.rs:110-112), `authority` empty (worlds.rs:169-184),
+  and `markers` the isolated/no-cross-write default
+  (worlds.rs:42-46,67-72,190-192) — all unchanged.
+
+### host_live_invariants_proptest.rs (3× E0603)
+
+- `id_worlds::host::live` is private (`mod live;`,
+  `crates/id-worlds/src/host.rs:55`); `HOST_KEY_NAME`, `HostCeilings`, and
+  `WorldRunLimits` are re-exported at `id_worlds::host`
+  (host.rs:58-61). Import and doc link now use the public path. Oracles
+  re-checked: `HOST_KEY_NAME = "host.key"`
+  (`crates/id-worlds/src/host/live.rs:516`), `HostCeilings::host()`
+  (live.rs:187-191) over `WorldLimits::default()`
+  (`crates/id-worlds/src/world/mod.rs:258-278`, all asserted fields > 0)
+  and `RuntimeLimits::default()` total memory
+  (`crates/id-caps/src/world_limits.rs:519-532`), and
+  `WorldRunLimits::resolve(None, hard)` (live.rs:126-147) carries the
+  hard native/total bounds through unchanged.
+
+### world_coordinator_invariants_proptest.rs (3× E0603 + 1 masked)
+
+- `id_worlds::world::coordinator` is private (`mod coordinator;`,
+  `crates/id-worlds/src/world/mod.rs:37`); `Coordinator`,
+  `CoordinatorError`, and `STUCK_THRESHOLD_MS` are re-exported at
+  `id_worlds::world` (world/mod.rs:85-89). Import and doc link now use
+  the public path.
+- Masked behind the import error: `coord.cancel(&handoff_id, reason)`
+  was missing the third argument. Production signature is
+  `cancel(&mut self, handoff_id, reason, source_export_exists: bool)`
+  (`crates/id-worlds/src/world/coordinator.rs:899-904`), and cancellation
+  is refused when `source_export_exists` is true (coordinator.rs:908-912);
+  the test's handoff was only started, never dispatched, so it now passes
+  `false` — the caller's proof that no export exists. Remaining oracles
+  re-checked: fresh `Coordinator::new` is empty with the given epoch
+  (coordinator.rs:390-405), `register_owner` records region/epoch and is
+  refused with `InvalidTransition` while a handoff is active
+  (coordinator.rs:601-622), `start_handoff` requires a known owner and a
+  different target region (coordinator.rs:665-695), a just-started
+  handoff `can_cancel()`s, has age 0 at `requested_at`, and is never
+  stuck before export (coordinator.rs:185-216), and
+  `STUCK_THRESHOLD_MS = 60_000` (coordinator.rs:30).
+
+### world_profile_invariants_proptest.rs (1× E0432 + 1 masked)
+
+- E0432 `id_worlds::world_rich` does not exist. Production itself imports
+  these types from id-sync (`crates/id-worlds/src/world_profile.rs:7-12`):
+  `SyncState` from `id_sync::profile_negotiation` (variant `Stale` at
+  `crates/id-sync/src/profile_negotiation.rs:236-243`) and
+  `InterpolationCadence` from `id_sync::rich_profile`
+  (`crates/id-sync/src/rich_profile.rs:77-87`). The test now imports from
+  the same paths production uses (id-sync is already a dev-dependency,
+  `crates/id-worlds/Cargo.toml:155`; cf. landed
+  `world_profile_audit_004653_proptest.rs:3-6`).
+- Masked behind the import error: `InterpolationCadence::default()` does
+  not exist — the struct derives no `Default` and has no manual impl
+  (rich_profile.rs:77-87). Added a `valid_cadence()` helper (60/60 Hz,
+  100 ms extrapolation, jitter 2) inside the validated ranges of
+  `InterpolationCadence::validate` (rich_profile.rs:91-117: target
+  30..=60, tick > 0, extrapolation ≤ 500, jitter 1..=16), the same form
+  as the landed audit suite. Oracles re-checked:
+  `RichReplicaTracker::new` starts stale/empty at epoch/seq 0 with a zero
+  digest (world_profile.rs:143-170), `remaining_asset_slots` starts at
+  `MAX_CACHED_ASSETS` (world_profile.rs:16,271-273), and
+  `should_interpolate_step` is `elapsed >= frame_interval_ms`
+  (world_profile.rs:451-453; interval at rich_profile.rs:120-122), so
+  `interval + extra` (extra ≥ 0) is always true and `0.0` always false.
+
+Residual risk: none of the five suites has executed yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run gets
+past the id-grants baseline (#35382, untouched per lane scope);
+compile/runtime/clippy proof is the parent's verify dispatch.
+## Round 41 fix-forward lane B — set fix12b41-id-store-2 (PR #36709)
+
+Verify-1 run 53182959832: both stems returned `TEST_RC=101` on compile
+errors — `audit_migration_record_20270101_164158_proptest` (4 errors)
+and `audit_related_links_20270101_143239_proptest` (2 errors) — and
+`CLIPPY_RC_id-store=101` on the id-core/id-grants baseline (#35382)
+before clippy reached any id-store test target, so own-path clippy was
+not observed. Test-side fix only; no production code touched, no
+public API widened, no assertion weakened. No local cargo run (CI-first;
+proof is the parent's verify dispatch).
+
+Root cause (5 of 6 errors): without an explicit message, `prop_assert!`
+stringifies its condition into the failure format string, so any brace
+inside the condition — a `match` block, a `format!(" {}", …)`
+placeholder, or a struct-variant pattern `{ .. }` — is parsed as a
+format placeholder (`invalid format string: expected '}', found …`).
+Fix shape in every case: bind the exact same boolean/string to a local
+first, then `prop_assert!` the brace-free local. Identical oracle.
+
+### audit_migration_record_20270101_164158_proptest.rs (4 compile errors)
+
+- Sorted-properties assertion (test :171): the `windows(2).all(|w|
+  match … { … })` condition is now bound to `properties_sorted` before
+  `prop_assert!(properties_sorted)`. Production oracle unchanged:
+  `MigrationRecord::new` sorts by name,
+  `properties.sort_by(|a, b| a.name.cmp(&b.name))`
+  (`pkgs/id/crates/id-store/src/migration_record.rs:223`), so adjacent
+  names are strictly ascending for the unique-name strategy.
+- Spaced-digest assertion (test :178): `format!(" {}", rec.result_digest)`
+  is now bound to `spaced_digest` first. Production oracle unchanged:
+  `traces_result` is exact string equality,
+  `self.result_digest == result_digest` (migration_record.rs:295-297),
+  so a leading-space digest never traces.
+- Sorted-differences assertion (test :397): same binding shape
+  (`differences_sorted`). Production oracle unchanged:
+  `compare_normalized` sorts with
+  `differences.sort_by(|a, b| a.property.cmp(&b.property))`
+  (migration_record.rs:337), and property names are unique per record,
+  so adjacent differences are strictly ascending.
+- Partial move (test :137, `E0382`): `prop_assert_eq!(denied_view.title,
+  None)` moved the `Option<String>` out of `denied_view`, which is
+  borrowed again for JSON serialisation at :140. Replaced with
+  `prop_assert!(denied_view.title.is_none())` — same exact oracle,
+  no move. Production: denied readers get `title: None`
+  (`SourceReference::reader_view`, migration_record.rs:100-115, denied
+  arm :108-112; `ReaderSourceView.title: Option<String>` at :89 with
+  `skip_serializing_if = "Option::is_none"` at :88, which is also what
+  the following JSON-redaction assertions check).
+
+### audit_related_links_20270101_143239_proptest.rs (2 compile errors)
+
+- Variant assertions (test :282, :285):
+  `prop_assert!(matches!(res, LinkResolution::Resolved { .. }))` and
+  the `Dangling` twin are now bound to `is_resolved` /
+  `is_dangling_variant` locals first. Production oracle unchanged:
+  `LinkResolution::Resolved { target }` / `Dangling { target }`
+  (`pkgs/id/crates/id-store/src/related_links.rs:669-684`);
+  `resolve_link` returns `Resolved` iff `exists(&link.target)`, else
+  `Dangling` (related_links.rs:709-720), and the test predicate is
+  `PathRef`-only, matching the branch split. The adjacent
+  `is_dangling()` assertions (production related_links.rs:696-698)
+  are untouched.
+
+### Clippy hardening (both files, own path unobserved)
+
+- Added `#![allow(clippy::unwrap_used, clippy::expect_used,
+  clippy::panic, missing_docs)]` to both suites, matching the hardened
+  sibling-suite allow line in this crate; `missing_docs = "warn"` is
+  set in `pkgs/id/crates/id-store/Cargo.toml:92` (`[lints.rust]`),
+  `unwrap_used`/`expect_used`/`panic` are denied at :113-115, and the
+  verify clippy run uses `-D warnings`.
+
+Residual risk: neither suite has executed yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run
+gets past the id-core/id-grants baseline (#35382, untouched per lane
+scope); compile/runtime/clippy proof is the parent's verify dispatch.
+## Round 41 fix-forward lane B — set fix12b41-id-sync-3 (PR #36708)
+
+Verify-1 run 53182909925: all three stems `TEST_RC=101` (compile errors;
+no suite executed), `CLIPPY_RC_id-sync=101` on the id-grants baseline
+(#35382, 6 errors: `redundant_feature_names`, `missing_const_for_fn`
+persist.rs:57,63, `nonminimal_bool` lib.rs:540,623) — clippy stopped in
+the dependency and never reached these test files, so there are no
+own-path clippy diagnostics in the log; own paths were audited by hand.
+Test-side fixes only; no production code, no public API change, no
+assertion weakened, no local cargo run (CI-first).
+
+- **checked_json** (`gemini_r238_checked_json_proptest.rs`): 3× E0308.
+  `parse_json_without_duplicate_keys` takes `text: &str`
+  (`pkgs/id/crates/id-core/src/json_unique.rs:62-64`), not bytes, so the
+  sibling/nested-array cases now pass `&valid` / `&invalid` instead of
+  `.as_bytes()`. The invalid-UTF-8 case cannot reach that `&str` API at
+  all; it now goes through the byte-oriented typed gate
+  `from_slice_without_duplicate_keys::<serde_json::Value>`
+  (json_unique.rs:197-205), which falls back to `serde_json::from_slice`
+  on non-UTF-8 input and must refuse it — same assertion, correct door.
+  Oracle alignment re-checked: duplicate keys are refused at every depth
+  with the repeated key named (`duplicate JSON object key {key:?}`,
+  json_unique.rs:163-167, per-object `seen` set at :160, so array
+  siblings may share keys while a nested repeat fails; the
+  unicode-escaped `"status"` collides after unescaping because keys are
+  compared as decoded `String`s, :162); trailing tokens fail via
+  `deserializer.end()?` (json_unique.rs:179-182); full-width
+  `u128`/`i128` survive because validation discards its `Value` and the
+  typed decode runs over the original text (json_unique.rs:197-205,
+  contract at :19-25); `Reply` is `#[serde(tag = "status",
+  rename_all = "snake_case")]` (`pkgs/id/crates/id-sync/src/envelope_net.rs:40-57`),
+  so the injected duplicate `"status"` key is exactly the tag key.
+  Two >100-col lines rewrapped.
+- **meta_client** (`gemini_r238_meta_client_edges_proptest.rs`): invalid
+  format string at the `Put` assertion (`prop_assert!` stringifies its
+  condition, so the struct-pattern braces break the format string) —
+  bound the `matches!` to `is_put` first, same exact variant/flag
+  assertion; `MetaResponse::Put { success }` shape at
+  `pkgs/id/crates/id-sync/src/protocol.rs:1132-1136`. E0283 at the
+  `DelTag` truncation check: `decode_meta_exact<T: DeserializeOwned>`
+  (protocol.rs:519) cannot infer `T` from `.is_err()`, so it now reads
+  `decode_meta_exact::<MetaResponse>(...)`; the same latent inference
+  failure on the trailing-bytes check (masked in verify-1) got the same
+  turbofish — trailing bytes are refused by the `rest.is_empty()`
+  ensure at protocol.rs:520-526. The test doc already claimed `Delete`
+  coverage the body never exercised; added the `Delete { success }`
+  expect_ok + postcard round-trip (variant at protocol.rs:1147-1151,
+  pass-through arm of `expect_ok` at
+  `pkgs/id/crates/id-sync/src/meta_client.rs:46-51`). Oracles re-checked:
+  `MAX_RESPONSE_BYTES = 64 * 1024 * 1024` (meta_client.rs:31),
+  `META_RESPONSE_TIMEOUT = Duration::from_secs(45)` (meta_client.rs:34),
+  `capped_response_error(TooLong)` renders `response too large: exceeds
+  the {MAX_RESPONSE_BYTES}-byte limit` (meta_client.rs:58-65), `Error`
+  message preserved verbatim via `bail!("{message}")`
+  (meta_client.rs:47-48), `List`/`Find`/`DelTag` shapes at
+  protocol.rs:1142-1146, :1162-1166, :1172-1178 with `ListEntry` /
+  `FindMatch` / `MatchKind` at protocol.rs:1117-1127, :642-656,
+  :563-577; any proper prefix of a `DelTag` frame is a truncated
+  postcard value and must error.
+- **transfer** (`gemini_r240_transfer_edges_proptest.rs`): 1× E0382 —
+  `prop_assert_eq!(fwd.clone(), fwd)` moved `fwd` before the `Debug`
+  format. `TransferReceipt` derives `Debug, Clone, PartialEq, Eq` but
+  not `Copy` (`pkgs/id/crates/id-sync/src/transfer.rs:71-88`); now
+  binds `cloned = fwd.clone()` and asserts `&cloned == &fwd`, leaving
+  `fwd` live. Oracles re-checked against transfer.rs:93-114:
+  `outcome()` gives `already_present` precedence over `replaced`
+  (:93-101, matching all four flag combinations as asserted),
+  `pushed_bytes()` is `!already_present` (:105-107), `is_renamed()` is
+  `source_name != dest_name` (:112-114, symmetric under swap).
+
+Clippy hardening (own paths, unobserved in verify-1): added
+`missing_docs` to each file's crate-level allow, matching sibling audit
+suites (`missing_docs = "warn"` at
+`pkgs/id/crates/id-sync/Cargo.toml:93`, verify clippy runs
+`-D warnings`). Residual risk: no suite has executed yet (compile
+blocked verify-1) and own-path clippy remains unobserved until a verify
+run gets past the id-grants baseline (#35382, untouched per lane scope);
+compile/runtime/clippy proof is the parent's verify dispatch.
+## Round 41 fix-forward lane B — set fix12b41-id-sync-2 (PR #36707)
+
+Verify-1 run 53182860971: all three stems `TEST_RC=101` (compile errors,
+tests never ran), `CLIPPY_RC_id-sync=101` on the id-grants baseline
+(#35382, 6 errors: `redundant_feature_names`, `missing_const_for_fn`
+persist.rs:57,63, `nonminimal_bool` lib.rs:540,623) — clippy stopped in
+the dependency and never reached the three id-sync test files, so there
+are no own-path clippy diagnostics in the job log; own-path clippy was
+audited by hand. Test-side fixes only; no production code, no public API
+change, no assertion weakened or dropped, no local cargo run (CI-first).
+
+- **fanout_answer** (`audit_20270101_1412_fanout_answer_proptest.rs`):
+  2× E0507 cannot-move-out-of-index (test :149-150).
+  `ProvenanceEntry::responder_signature` / `receipt_digest` are
+  `Option<String>` — not `Copy`
+  (`pkgs/id/crates/id-sync/src/fanout_answer.rs:112,115`) — so
+  `prop_assert_eq!(answer.provenance[1].responder_signature, None)` tried
+  to move out of the `Vec<ProvenanceEntry>` index. Fixed by comparing
+  references (`&answer.provenance[1].responder_signature` vs `&None`,
+  likewise `receipt_digest`), leaving `answer` live for the
+  `generated_at` check. Oracle alignment: `record_answer` at or after
+  the deadline records `HopStatus::Timeout` with empty results and both
+  signature fields `None` at the deadline
+  (fanout_answer.rs:304-311), exactly as asserted; classification,
+  local-only, duplicate/unknown-peer, `finish` / `finish_at_limit`
+  oracles re-checked against `is_answer` / `is_policy_exclusion` /
+  `leaves_partial` (fanout_answer.rs:66-82) and `build`
+  (fanout_answer.rs:371-448) — aligned, unchanged.
+- **envelope_net** (`audit_20270101_1730_envelope_net_proptest.rs`):
+  1× invalid format string (test :28). `prop_assert!` with no message
+  stringifies its condition into the failure format string, so the
+  braces of the `if is_applied { ... } else { ... }` condition broke it.
+  Bound the verdict to a named bool first —
+  `matches!((is_applied, &decoded), (true, Reply::Applied) | (false, Reply::Duplicate))`
+  — then `prop_assert!(decoded_is_expected)`; same exact variant oracle.
+  Production: `Reply` is internally tagged `status` with snake_case
+  variant names (`pkgs/id/crates/id-sync/src/envelope_net.rs:41-57`:
+  `Applied` :44, `Duplicate` :46, `Refused { message }` :48,
+  `Retry { message }` :53), and `ENVELOPE_ALPN = b"/id-envelope/1"`
+  (envelope_net.rs:35), matching the tag/round-trip/unknown-tag and
+  ALPN assertions, which are unchanged.
+- **meta_client** (`audit_20270101_1730_meta_client_proptest.rs`):
+  4× invalid format string (test :39,42,45,49), same `prop_assert!`
+  stringification artefact: the struct-pattern braces in
+  `matches!(put, Ok(MetaResponse::Put { success: s }) if s == success)`
+  (and the Delete/Rename/Get twins) were parsed as format placeholders.
+  Bound each `matches!` to a named bool (`put_ok` / `del_ok` / `ren_ok`
+  / `get_ok`) and asserted the bool; variant-plus-field oracles
+  identical. Production: `MetaResponse::Put { success: bool }`
+  (`pkgs/id/crates/id-sync/src/protocol.rs:1133-1136`),
+  `Get { hash: Option<Hash> }` (protocol.rs:1138-1141),
+  `Delete { success: bool }` (protocol.rs:1148-1151),
+  `Rename { success: bool }` (protocol.rs:1153-1156); `expect_ok`
+  passes every non-`Error` response through unchanged and turns only
+  `MetaResponse::Error { message }` into `bail!("{message}")`
+  (`pkgs/id/crates/id-sync/src/meta_client.rs:46-51`), matching both
+  proptests. Constants re-checked: `MAX_RESPONSE_BYTES = 64 * 1024 * 1024`
+  (meta_client.rs:31), `META_RESPONSE_TIMEOUT = Duration::from_secs(45)`
+  (meta_client.rs:34, so `as_secs() >= 1`), and
+  `capped_response_error(ReadToEndError::TooLong)` renders
+  `response too large: exceeds the {MAX_RESPONSE_BYTES}-byte limit`
+  (meta_client.rs:58-64) — all as asserted, unchanged.
+
+Clippy hardening (own paths unobserved, see above): added the
+sibling-suite crate-level
+`#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]`
+to all three files (the crate denies unwrap/expect/panic and warns
+`missing_docs` / pedantic / nursery, `pkgs/id/crates/id-sync/Cargo.toml`
+`[lints.clippy]` / `[lints.rust]`, and verify clippy uses
+`-D warnings`), and rewrapped the >100-column lines in the fanout and
+envelope suites. No other own-path lint pattern found by hand audit
+(constant assertions and `prop_assert!(false, ...)` match landed
+sibling suites, e.g. `audit_004813_envelope_net_proptest.rs:113`,
+`audit_013253_meta_client_proptest.rs:261-264`).
+
+Residual risk: none of the three suites has executed yet (compile
+blocked verify-1) and own-path clippy remains unobserved until a verify
+run gets past the id-grants baseline (#35382, untouched per lane scope);
+oracles were re-checked by reading production as cited above but not
+executed locally per lane rules. Compile/runtime/clippy proof is the
+parent's verify dispatch.
