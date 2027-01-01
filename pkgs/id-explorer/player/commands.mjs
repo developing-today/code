@@ -71,6 +71,11 @@ export function commandPad(id) {
         ["rot","Rotate"],["del","Delete"],["run","Run"]],
       hint:"Move with arrows or WASD. Place a wire or gate, then Run to check the truth table.",
     };
+    case "apex-chrono": return {
+      keys:[["gas","Gas"],["brake","Brake"],["left","Steer left"],["right","Steer right"],
+        ["drift","Drift"],["boost","Boost"],["wait","Wait"],["reset","Reset"],["help","Help"]],
+      hint:"Tap Gas or Brake to change speed, Left or Right to steer, Drift through corners, and Boost when charged. Keyboard: arrows or WASD steer and accelerate, Space boosts.",
+    };
     case "bubble-keep": return {
       // Explicit tokens for the guest's legend, never arbitrary painted text.
       keys:[["left","Left"],["right","Right"],["jump","Jump"],["bubble","Bubble"],
@@ -349,6 +354,17 @@ export function commands(id, token, records) {
     if (key === " " || key === "enter") return [pad.action];
     const index = directions.findIndex(([letter,arrow]) => key === letter || key === arrow);
     return [index < 0 ? token : pad.directions[index]];
+  }
+  if (id === "apex-chrono") {
+    const controls = new Map([
+      ["arrowup","gas"],["up","gas"],["w","gas"],["[a","gas"],
+      ["arrowdown","brake"],["down","brake"],["s","brake"],["[b","brake"],
+      ["arrowleft","left"],["left","left"],["a","left"],["[d","left"],
+      ["arrowright","right"],["right","right"],["d","right"],["[c","right"],
+      [" ","boost"],["enter","boost"],["space","boost"],
+      ["commands","help"],
+    ]);
+    return [controls.get(key) ?? token];
   }
   if (id === "signal-circuit") {
     const direction = directions.find(([letter, arrow]) => key === letter || key === arrow);
