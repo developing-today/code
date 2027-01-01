@@ -28,8 +28,10 @@ struct WideIntegers {
 
 fn reply_strategy() -> impl Strategy<Value = Reply> {
     prop_oneof![
-        Just(Reply::Applied),
-        Just(Reply::Duplicate),
+        // `Reply` is not `Clone` (envelope_net.rs:40), so `Just(Reply::…)`
+        // cannot satisfy proptest's `Just<T: Clone>` bound; map from `()`.
+        Just(()).prop_map(|()| Reply::Applied),
+        Just(()).prop_map(|()| Reply::Duplicate),
         ".{0,64}".prop_map(|message| Reply::Refused { message }),
         ".{0,64}".prop_map(|message| Reply::Retry { message }),
     ]
@@ -98,8 +100,8 @@ proptest! {
         let sibling_json =
             format!(r#"{{"{outer_a}":{{"{inner_key}":{v1}}},"{outer_b}":{{"{inner_key}":{v2}}}}}"#);
         let parsed = parse_json_without_duplicate_keys(&sibling_json).unwrap();
-        prop_assert_eq!(parsed[&outer_a][&inner_key], serde_json::json!(v1));
-        prop_assert_eq!(parsed[&outer_b][&inner_key], serde_json::json!(v2));
+        prop_assert_eq!(&parsed[&outer_a][&inner_key], &serde_json::json!(v1));
+        prop_assert_eq!(&parsed[&outer_b][&inner_key], &serde_json::json!(v2));
 
         let array_dup_json =
             format!(r#"{{"{outer_a}":[{{"{inner_key}":{v1},"{inner_key}":{v2}}}]}}"#);
@@ -139,7 +141,13 @@ proptest! {
     fn full_width_u128_i128_lossless_decode_and_duplicate_refusal(
         label in "[a-zA-Z0-9_-]{0,24}",
         wide_u in prop_oneof![Just(0_u128), Just(1_u128), Just(u128::MAX), any::<u128>()],
-        wide_i in prop_oneof![Just(i128::MIN), Just(-1_i128), Just(0_i128), Just(i128::MAX), any::<i128>()],
+        wide_i in prop_oneof![
+            Just(i128::MIN),
+            Just(-1_i128),
+            Just(0_i128),
+            Just(i128::MAX),
+            any::<i128>()
+        ],
     ) {
         let payload = WideIntegers {
             label,

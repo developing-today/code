@@ -73,7 +73,7 @@ proptest! {
             (Dimension::Bytes, want_bytes),
         ]);
         let reserved = ledger.reserve(res_id, vec.clone(), scopes.clone(), 100, 10).unwrap();
-        prop_assert_eq!(reserved, vec);
+        prop_assert_eq!(&reserved, &vec);
         prop_assert!(ledger.is_open(&res_id));
         prop_assert_eq!(ledger.open_reservation_count(), 1);
         prop_assert_eq!(ledger.tombstone_count(), 0);
@@ -81,12 +81,15 @@ proptest! {
 
         // Exact retry is idempotent and never double-charges held.
         let retry = ledger.reserve(res_id, vec.clone(), scopes.clone(), 100, 20).unwrap();
-        prop_assert_eq!(retry, vec);
+        prop_assert_eq!(&retry, &vec);
 
         for s in &scopes {
             prop_assert_eq!(ledger.held(s, Dimension::PeerSlots), want_slots);
             prop_assert_eq!(ledger.spent(s, Dimension::PeerSlots), 0);
-            prop_assert_eq!(ledger.available(s, Dimension::PeerSlots), Some(cap_slots - want_slots));
+            prop_assert_eq!(
+                ledger.available(s, Dimension::PeerSlots),
+                Some(cap_slots - want_slots)
+            );
             prop_assert_eq!(ledger.held(s, Dimension::Work), want_work);
             prop_assert_eq!(ledger.available(s, Dimension::Work), Some(cap_work - want_work));
             prop_assert_eq!(ledger.held(s, Dimension::Bytes), want_bytes);
@@ -205,7 +208,13 @@ proptest! {
         let full = make_vec(&[(Dimension::Work, cap)]);
         ledger.reserve(id1, full.clone(), vec![Scope::Node], 50, 10).unwrap();
         prop_assert_eq!(
-            ledger.reserve(id2, make_vec(&[(Dimension::Work, u64::MAX)]), vec![Scope::Node], 100, 20),
+            ledger.reserve(
+                id2,
+                make_vec(&[(Dimension::Work, u64::MAX)]),
+                vec![Scope::Node],
+                100,
+                20
+            ),
             Err(BudgetError::OverCap(Scope::Node, Dimension::Work))
         );
         prop_assert_eq!(ledger.held(&Scope::Node, Dimension::Work), cap);
@@ -261,7 +270,8 @@ proptest! {
         prop_assert_eq!(alloc.allocate("c_deep", too_deep, 10), Err(AllocError::TooDeep));
 
         // Overflow refusal when child asks for u64::MAX peer slots (checked_add(1)).
-        let overflow_slots = make_vec(&[(Dimension::Hops, parent_hops - 1), (Dimension::PeerSlots, u64::MAX)]);
+        let overflow_slots =
+            make_vec(&[(Dimension::Hops, parent_hops - 1), (Dimension::PeerSlots, u64::MAX)]);
         prop_assert_eq!(
             alloc.allocate("c_overflow", overflow_slots, 10),
             Err(AllocError::Exhausted(Dimension::PeerSlots))
@@ -277,15 +287,19 @@ proptest! {
         let g1 = alloc.allocate("child-1", c1_vec.clone(), 10).unwrap();
         prop_assert_eq!(g1.request_id, RequestId(req_id));
         prop_assert_eq!(g1.deadline, deadline);
-        prop_assert_eq!(g1.vector, c1_vec);
+        prop_assert_eq!(&g1.vector, &c1_vec);
 
         // Idempotent retry returns identical Grant without consuming extra slot.
         let g1_retry = alloc.allocate("child-1", c1_vec, 15).unwrap();
-        prop_assert_eq!(g1_retry, g1);
+        prop_assert_eq!(&g1_retry, &g1);
 
         // Different vector for same child is a ChildConflict.
-        let conflict_vec = make_vec(&[(Dimension::Hops, parent_hops - 1), (Dimension::Work, c1_work + 1)]);
-        prop_assert_eq!(alloc.allocate("child-1", conflict_vec, 15), Err(AllocError::ChildConflict));
+        let conflict_vec =
+            make_vec(&[(Dimension::Hops, parent_hops - 1), (Dimension::Work, c1_work + 1)]);
+        prop_assert_eq!(
+            alloc.allocate("child-1", conflict_vec, 15),
+            Err(AllocError::ChildConflict)
+        );
 
         // Local consume cannot name Dimension::Hops.
         prop_assert_eq!(
@@ -298,7 +312,10 @@ proptest! {
 
         let rem = alloc.remaining();
         prop_assert_eq!(rem.get(&Dimension::Hops), None);
-        prop_assert_eq!(rem.get(&Dimension::Work).copied(), Some(total_work - c1_work - local_work));
+        prop_assert_eq!(
+            rem.get(&Dimension::Work).copied(),
+            Some(total_work - c1_work - local_work)
+        );
         prop_assert_eq!(rem.get(&Dimension::PeerSlots).copied(), Some(total_slots - c1_slots - 1));
         prop_assert_eq!(alloc.children().len(), 1);
         prop_assert_eq!(

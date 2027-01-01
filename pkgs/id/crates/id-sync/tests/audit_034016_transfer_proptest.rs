@@ -135,7 +135,9 @@ proptest! {
             replaced,
         };
         prop_assert_eq!(&base, &base.clone());
-        prop_assert!(!format!("{base:?}").is_empty());
+        // Hoisted: captured format args cannot expand inside `prop_assert!`.
+        let base_debug = format!("{base:?}");
+        prop_assert!(!base_debug.is_empty());
 
         let mut flipped_hash = hash_bytes;
         flipped_hash[0] ^= 0x01;
