@@ -122,7 +122,7 @@ Status legend: **COMPLETE** | **PARTIAL** | **REGRESSED ON MAIN** | **BROKEN / M
 
 **Round 4 · 2027-01-01 UTC** began at [33d3f731](https://github.com/developing-today/code/commit/33d3f7310726a670e9e6d48ef95ca79717a34d14) with 47 numbered requirements and 182 added findings. All 17 requests remain in scope. The original 53 count is unresolved. A merged change still requires full CI, live proof where applicable and independent review. Final all-pass audits **0/2**.
 
-57 Round 4 PRs merged including five through parents. Main VM [run 53127277452] all green with 28 unmatched x86 samples (X.262). Last live 5fff6f40. Pending publish, Worker [run 53128148447], nightly [run 53124505795], full candidate [run 53126462043] and device evidence #32784.
+58 Round 4 PRs merged including five through parents. Main VM [run 53127277452] all green with 28 unmatched x86 samples (X.262). Last live 5fff6f40. Pending publish, Worker [run 53128148447], nightly [run 53124505795], full candidate [run 53126462043] and device evidence #32784.
 
 At 305 rows, 22 had unconfirmed merges, 15 lacked PRs and 41 lacked a direct run. No broken internal references. Of 180 referenced runs, 116 passed, 49 failed including controls, 7 were cancelled and 8 active. Subsequent changes below.
 
@@ -154,7 +154,7 @@ At 305 rows, 22 had unconfirmed merges, 15 lacked PRs and 41 lacked a direct run
 |11.2b|Roc test parallelism|in progress|#34371, #36332|[Fleet](https://github.com/dezren39/fleet/actions/runs/53095876249) passed host checks, Roc libraries and two examples. Recheck on full ID.|
 |11.2c|Shared web build|in progress|#35279|Main flake.nix uses idWebNoCheck at six sites. [run 53088240966] ran all eight heavy jobs. Firefox still red.|
 |11.2d|Rust shard balance|in progress|#36117, #36335, #36349|[run 53114180740] lanes 0/2/3 reported 2180/2181/2180 selectors and 2363/2393/2613 s with failures. X.217/218/221. Not green.|
-|11.2e|Integration runner reuse|in progress|#36125, #36338|[run 53088240966] VM script 33.88s, runner imported g87kb1kp/target.tar.zst. Check reuse by both consumers under #36338.|
+|11.2e|Integration runner reuse|in progress|#36125, #36338|[run 53124505795] producer 164511741122 published 1,191 verified paths, immutable artifact 18397542195, 1,394,003,974 B. Verify both consumers.|
 |11.2f|Playwright server parallelism|proof ready|#36107, #36319, #36321|[run 53096145095] all eight heavy checks, 26/26 child exits each for Chromium and Firefox including signed pairs. Verified code blobs and logs independently. Merged. Main [run 53114225916]. Offline gap X.186.|
 |11.3|Cache keys and remaining installs|in progress|#36104, #36114, #36136, #36144|Include web and Roc source inputs|
 |11.4|Both warmups|in progress|#36104, #36114|Main [run 53115241673] verified artifact 18391769817, 270515348 bytes. Jobs 164487853022/044/054 consumed it and passed. ID check pending.|
@@ -435,11 +435,11 @@ At 305 rows, 22 had unconfirmed merges, 15 lacked PRs and 41 lacked a direct run
 |X.257|Worker callback can beat the dispatch response|audited|#36517|#36517 181/181 and negative controls after review caught both early completion and lost response races. See merge log.|
 |X.258|Hosted Hollow favicon rejected|in progress|#36519|2027-01-01 · [run 53117744304] three image console warnings. Check hosted asset with browser, preserve offline and policy.|
 |X.259|PM tests depend on process environment|audited|#36520|#36520 [Fleet](https://github.com/developing-today-forks/fleet/actions/runs/53128569076) parent failures, two seed orders, full aggregate. See merge log.|
-|X.260|Missing scheduled actionlint and PyYAML bootstrap|in progress|#36523|2027-01-01 · Extracted from mixed #36028. Test actual tools, changed-only steps and registry.|
+|X.260|Missing scheduled actionlint and PyYAML bootstrap|audited|#36523|[Fleet][proof-55] verified changed-only install and validation on 193 workflows. See merge log. Scheduled PR creation remains unexercised.|
 |X.261|Restart probe used in-process parent|in progress|#36345|[Two real parents](https://github.com/developing-today-forks/fleet/actions/runs/53128243380) at 20164b1b. Relevant id-worlds source and toolchain match original 796f0091 exactly.|
 |X.262|AMD EPYC 9V45 missing 28 comparisons|in progress|#36525|2027-01-01 · [run 53127277452] 164515640383. Original archive checked, 200 prior rows unchanged. [Replay](https://github.com/developing-today-forks/fleet/actions/runs/53128998133).|
-|X.263|Browser absent from declaration probe|in progress|#36475|2027-01-01 · [146/148](https://github.com/developing-today-forks/fleet/actions/runs/53127692051) missing Playwright. [Retry](https://github.com/dezren39/fleet/actions/runs/53128606145).|
-|X.264|Android APK checks use desktop Chromium|in progress|#36526|2027-01-01 · [run 53120402285] verifies APK files. [run 53129072209] exercises the actual WebView on API 35 emulator. No physical measurements.|
+|X.263|Browser absent from declaration probe|audited|#36475|[Fleet](https://github.com/dezren39/fleet/actions/runs/53128606145) 164519799849 passed 148/148 with zero skipped and 21 declaration tests. [Broken environment](https://github.com/developing-today-forks/fleet/actions/runs/53127692051) 146/148.|
+|X.264|Android APK checks use desktop Chromium|in progress|#36526|[run 53120402285] verifies APK files. Review caught missing restore redraw and per-family checks. [run 53129824950] exercises all 22 credits on each of 25 API 35 WebViews. Not a device baseline.|
 |X.265|LowRes NX rejects all 32 programs|in progress|—|2027-01-01 · [Verified inventory](https://github.com/dezren39/fleet/actions/runs/53128745225) 30 syntax errors and two forbidden commands. Retain isolation.|
 |X.266|Historical Lua cores and save layout|in progress|#36509|2027-01-01 · Replay pins change with shared engine rebuild. Preserve previously served builds and reject unsafe old saves.|
 
@@ -479,10 +479,9 @@ At 305 rows, 22 had unconfirmed merges, 15 lacked PRs and 41 lacked a direct run
 
 ### Merge and review log
 
-[Through #36517](https://github.com/developing-today/code/blob/1c81a18ab0727cf5155546554ed7908b5ffc78b3/doc/2026-12-31_session-audit-census-and-unfinished-work.md#merge-and-review-log)
+[Through #36520](https://github.com/developing-today/code/blob/6d995d44a9f522eef8c4eda1270f7ee1c32de5d3/doc/2026-12-31_session-audit-census-and-unfinished-work.md#merge-and-review-log)
 
-- [#36505](https://github.com/developing-today/code/pull/36505) [2773b7ac](https://github.com/developing-today/code/commit/2773b7ac97e6f735b61042878fcc52813c297b08) · Main 2773b7ac. [Renderer](https://github.com/developing-today-forks/fleet/actions/runs/53126403108/job/164512918528) rustfmt, clippy with warnings, 647 tests no ignored or filtered. 353 renderer, 107 Gemini, 83 Gopher, 104 HTML. X.240.
-- [#36520](https://github.com/developing-today/code/pull/36520) [731af68e](https://github.com/developing-today/code/commit/731af68ea7d80d20c369ffd20cfec29e38bcf93e) · Main 731af68e. [PM](https://github.com/developing-today-forks/fleet/actions/runs/53128569076/job/164519683313) parent blobs reproduced both failures. Four isolated suites, inherited and empty environments, 48 cases at two seeds, full 4,860/416 files. Production source guard intact.
+- [#36523](https://github.com/developing-today/code/pull/36523) [d159c84b](https://github.com/developing-today/code/commit/d159c84bcec5da173da2124a4a1d898020d8c71c) · Main d159c84b. [Fleet][proof-55] 164520086374. Verified 13 tests, 205 files, 25 actions, 788 pins, 0 pending. actionlint 1.7.10, PyYAML, 193 workflows and four negative controls.
 
 [run 52968387665]: https://github.com/developing-today/code/actions/runs/52968387665
 [run 52977668642]: https://github.com/developing-today/code/actions/runs/52977668642
@@ -530,7 +529,7 @@ At 305 rows, 22 had unconfirmed merges, 15 lacked PRs and 41 lacked a direct run
 [run 53127277452]: https://github.com/developing-today/code/actions/runs/53127277452
 [run 53127946741]: https://github.com/developing-today/code/actions/runs/53127946741
 [run 53128148447]: https://github.com/developing-today/code/actions/runs/53128148447
-[run 53129072209]: https://github.com/developing-today/code/actions/runs/53129072209
+[run 53129824950]: https://github.com/developing-today/code/actions/runs/53129824950
 [proof-1]: https://github.com/dezren39/fleet/actions/runs/53096453606
 [proof-2]: https://github.com/developing-today-forks/fleet/actions/runs/53114911053/job/164476911052
 [run 53077854892]: https://github.com/developing-today/code/actions/runs/53077854892
@@ -583,3 +582,4 @@ At 305 rows, 22 had unconfirmed merges, 15 lacked PRs and 41 lacked a direct run
 [proof-51]: https://github.com/developing-today-forks/fleet/actions/runs/53098873209/job/164427074406
 [run 53094855794]: https://github.com/developing-today/code/actions/runs/53094855794
 [proof-53]: https://github.com/developing-today-forks/fleet/actions/runs/53121466546
+[proof-55]: https://github.com/dezren39/fleet/actions/runs/53128698058
