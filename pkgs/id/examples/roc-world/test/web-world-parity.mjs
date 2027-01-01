@@ -13,7 +13,7 @@
 // The shard is taken over apps with program/main.roc in C-locale order, the
 // same order world-contract.mjs and build-programs.sh use. --list prints the
 // shard's app ids, one a line, and exits. --report keeps exit 0 for a census.
-// Apps missing either module are counted and skipped.
+// Only paired web/world entry points participate. Both modules are required.
 
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
@@ -165,6 +165,9 @@ let apps = entries
   .map((e) => e.name)
   .sort();
 if (shard) apps = apps.filter((_, i) => i % shard.count === shard.index);
+// Filter after sharding so the selected world programs stay aligned with
+// build-programs.sh. A world-only app is outside the parity contract.
+apps = apps.filter((id) => existsSync(join(appsDir, id, "web", "main.roc")));
 if (named.length) {
   const unknown = named.filter((n) => !apps.includes(n));
   if (unknown.length)
@@ -180,9 +183,10 @@ const tally = { pass: 0, fail: 0, missing: 0 };
 for (const appId of apps) {
   const result = await check(appId);
   tally[result.status]++;
+  if (result.status === "missing") console.log(`MISSING ${appId}`);
   if (result.status === "fail") console.log(`FAIL ${appId}: ${result.problem}`);
 }
 console.log(
   `web/world parity: ${tally.pass} passed, ${tally.fail} failed, ${tally.missing} without both modules`,
 );
-if (tally.fail > 0 && !report) process.exitCode = 1;
+if (!report && (tally.fail > 0 || tally.missing > 0)) process.exitCode = 1;
