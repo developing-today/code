@@ -36,6 +36,7 @@ import {
   launchHeadlessChrome,
   oracleName,
   repoPath,
+  isPrivateExplorerSource,
 } from "../helpers/env.mjs";
 import { ALL_SYSTEM_IDS } from "../helpers/systems.mjs";
 
@@ -418,7 +419,7 @@ function isBlockedExplorerRelFile(relFile) {
     .replace(/^\/+/, "");
   const lower = normalized.toLowerCase();
   return (
-    lower.startsWith("src/") ||
+    isPrivateExplorerSource(normalized) ||
     lower.startsWith("test/") ||
     lower === ".git" ||
     lower.startsWith(".git/") ||
