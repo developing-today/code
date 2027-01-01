@@ -765,8 +765,8 @@ expect {
 ## caller-defined history rows and unchanged failure/restore state.
 expect {
     base = { workspace: Workspace.initial(Workspace.default_history_cap), ok: Bool.False, message: "", input: "" }
-    first = { ..base, workspace: Workspace.commit(base.workspace, { input: "a", summary: "first" }), input: "a" }
-    second = { ..first, workspace: Workspace.commit(first.workspace, { input: "b", summary: "second" }), input: "b" }
+    first = { ..base, workspace: Workspace.finish_calculation(base.workspace, "one", { input: "a", summary: "first" }), input: "a" }
+    second = { ..first, workspace: Workspace.finish_calculation(first.workspace, "two", { input: "b", summary: "second" }), input: "b" }
     history = WorkspaceLine.history_with_row(second, ["history"], |e| e.summary)
     cleared = WorkspaceLine.history_with_row(second, ["history", "clear"], |e| e.summary)
     bad_history = WorkspaceLine.history_with_row(second, ["history", "bad"], |e| e.summary)
