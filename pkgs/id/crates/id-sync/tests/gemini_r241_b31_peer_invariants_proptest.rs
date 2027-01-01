@@ -44,8 +44,11 @@ fn gate_evidence_all_pass_has_zero_failures() {
 }
 
 proptest! {
-    /// Absent peer policy is always default-denied with `UnknownPeer`,
-    /// regardless of operation, direction, or timestamp.
+    /// Absent peer policy is always default-denied, regardless of
+    /// operation, direction, or timestamp. Production checks direction
+    /// before policy absence, so a direction the operation does not
+    /// have denies as `WrongDirection`; in the operation's own
+    /// direction the absent policy denies as `UnknownPeer`.
     #[test]
     fn absent_policy_is_always_denied(
         op in arb_operation(),
@@ -54,9 +57,14 @@ proptest! {
     ) {
         let gate = GateEvidence::all_pass();
         let decision = decide(None, op, dir, &gate, now);
-        prop_assert_eq!(decision, Decision::Deny(DenyReason::UnknownPeer));
+        let expected_reason = if dir != op.direction() {
+            DenyReason::WrongDirection
+        } else {
+            DenyReason::UnknownPeer
+        };
+        prop_assert_eq!(decision, Decision::Deny(expected_reason));
         prop_assert!(!decision.is_allowed());
-        prop_assert_eq!(decision.deny_reason(), Some(DenyReason::UnknownPeer));
+        prop_assert_eq!(decision.deny_reason(), Some(expected_reason));
     }
 
     /// A policy with both `valid_from: None` and `expires_at: None` is in force
