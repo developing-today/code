@@ -3485,3 +3485,120 @@ run gets past the id-grants baseline (#35382, untouched per lane scope);
 oracles were re-checked by reading production as cited above but not
 executed locally per lane rules. Compile/runtime/clippy proof is the
 parent's verify dispatch.
+
+## Round 42 fix-forward lane — set fix12b42-id-worlds-2 (PR #36748)
+
+Verify-1: `TEST_RC_id-worlds_journal_io_audit_123035_proptest=101` (single
+compile error, no test ran), `CLIPPY_RC_id-worlds=101` stopped in
+dependencies — `id-grants` (lib) 6 errors, `id-core` (lib) 42 errors, no
+diagnostic on this set's test path — so own-path clippy was audited by
+hand. Test-side fix only; no production code, no public API change, no
+assertion weakened, no local cargo run.
+
+Root cause: `prop_assert!` with no message stringifies its condition
+into the failure format string, so the struct-pattern braces in
+`prop_assert!(matches!(entries.first(), Some(JournalEntry::Created {
+world_id: w, .. }) if w == &world_id))` (test :92) failed with "invalid
+format string: expected `}`, found `w`". Bound the `matches!` to a named
+bool (`created_for_world`) first, then asserted the bool — the sibling
+convention. The oracle is production truth: `Created { world_id, version
+}` is the first-entry variant (`pkgs/id/crates/id-worlds/src/world/journal.rs:216-222`)
+and a fresh journal gets exactly that header for the opened `world_id`
+pushed as its first entry (`pkgs/id/crates/id-worlds/src/world_store/journal_io.rs:493-499`).
+
+Oracle alignment re-checked for the whole suite (it has never executed):
+
+- Exact binding: `world_bound_to_partition` requires plain journal +
+  sidecar files and `version == 1 && world_id && jurisdiction` exact
+  equality (journal_io.rs:301-319), so a different world or jurisdiction
+  is unbound, as asserted.
+- Invalid labels: `open_in_partition` rejects empty / >63-byte /
+  non-`[a-z0-9-]` labels with "world partition unavailable" before
+  `open_impl` runs (journal_io.rs:392-405), so no `journal.jsonl` is
+  created — covering the empty, 64-72-byte, uppercase, underscore,
+  slash, whitespace, and dot generators.
+- Mismatched reopen: the stored sidecar must match version/world/
+  jurisdiction exactly (journal_io.rs:249-266); a legacy journal (no
+  sidecar, journal file present) is refused under a jurisdiction
+  (journal_io.rs:268-270) and reads as unbound (journal_io.rs:307-309).
+- Malformed sidecar: `JournalPartition` is `deny_unknown_fields`
+  (journal_io.rs:194-199) and parse failure / `version != 1` both yield
+  unbound (journal_io.rs:311-318), covering not-JSON, version 2,
+  unknown-field, and empty payloads.
+- Lock and cap: a second concurrent open fails the sibling-file
+  `try_lock` with "already open" (journal_io.rs:162-186);
+  `JOURNAL_ACK_BATCH_SIZE = 64` (journal_io.rs:28); a journal already
+  over the cap still opens with history readable
+  (journal_io.rs:341-346), so `open_with_max_bytes(.., 0)` returns the
+  single `Created` entry.
+
+Clippy hardening (own path unobserved, see above): added the
+sibling-suite crate-level
+`#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]`,
+derived `Debug` on `TempRoot` (`missing_debug_implementations`,
+crates/id-worlds/Cargo.toml `[lints.rust]`), dropped the two identity
+`.prop_map(|s| s)` closures in `invalid_label` (`redundant_closure`;
+`prop_oneof!` boxes mixed `Just`/regex branches, cf. landed
+`crates/id-caps/tests/xmod_cap_notice_props_145906z.rs`), and rewrapped
+the one remaining >100-column line. No other own-path lint pattern
+found by hand audit (no unwrap/expect/panic, casts, or constant
+assertions; remaining `prop_assert!` conditions contain no braces).
+
+Residual risk: the suite has never executed (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run
+gets past the id-grants/id-core baseline; compile/runtime/clippy proof
+is the parent's verify dispatch.
+## Round 42 fix-forward child fix lane — set fix12b42-id-sync-3 (PR #36746)
+
+Series: `id-sync-r241-b31-peer-invariants-proptest-v1`. Verify-1 markers:
+`TEST_RC_id-sync_gemini_r241_b31_peer_invariants_proptest=101` (3 passed,
+1 failed: `absent_policy_is_always_denied`, minimal failing input
+`op = CompletenessAuthority, dir = Outbound, now = 0`, left
+`Deny(WrongDirection)` vs right `Deny(UnknownPeer)` at test :57) and
+`CLIPPY_RC_id-sync=101`. Test-side fix only; no production code, no
+public API change, no assertion weakened or dropped, no local cargo
+run (CI-first).
+
+- **absent-policy oracle** (`gemini_r241_b31_peer_invariants_proptest.rs`):
+  the test asserted absent policy always denies as `UnknownPeer` for
+  every operation/direction pair, but production `decide` checks
+  direction before policy absence:
+  `if direction != operation.direction()` returns
+  `Decision::Deny(DenyReason::WrongDirection)`
+  (`pkgs/id/crates/id-sync/src/federation/slices/b31_peer_classes.rs:297-299`),
+  and only then does the absent/expired-policy branch return
+  `Decision::Deny(DenyReason::UnknownPeer)` (b31_peer_classes.rs:300-302).
+  Operation directions are fixed by `Operation::direction`
+  (b31_peer_classes.rs:115-122): `AcceptData`,
+  `CompletenessAuthority`, and `CrossTenantAccess` are `Inbound`
+  (:117, :119); `SendData` and `QueryRelay` are `Outbound` (:118) —
+  so e.g. `CompletenessAuthority`/`Outbound` is a wrong-direction
+  denial even with no policy. Adapted the oracle to the exact
+  production precedence: expected reason is `WrongDirection` when
+  `dir != op.direction()`, else `UnknownPeer`, and asserted that exact
+  reason via both the `Decision` equality and `deny_reason()` (plus
+  `!is_allowed()` unchanged). This keeps the default-deny invariant
+  for all pairs and pins the reason per pair rather than loosening to
+  "any deny". The other three tests passed verify-1 unchanged
+  (`gate_evidence_all_pass_has_zero_failures`,
+  `unbounded_policy_in_force_at_all_timestamps`,
+  `decision_helpers_are_mutually_exclusive`).
+
+Clippy: `CLIPPY_RC_id-sync=101` is the pre-existing `id-grants`
+dependency baseline, not this test file — clippy stopped compiling
+`id-grants` (lib) with 6 errors (`redundant_feature_names` for
+`test-support`; `missing_const_for_fn` at
+`crates/id-grants/src/persist.rs:57,63`; `nonminimal_bool` at
+`crates/id-grants/src/lib.rs:540,623`) and never reached the id-sync
+test target, so there are no own-path clippy diagnostics in the log.
+Per lane scope (test-side only, no production/API widening) the
+id-grants baseline is untouched; own-path clippy for the edited test
+was audited by hand (no new lint pattern: plain `if`/`else` reason
+selection, existing crate-level allow for unwrap/expect/panic at
+test :8 retained).
+
+Residual risk: the fixed proptest has not been re-executed in this
+lane (no local cargo, no verify dispatch per lane rules); the oracle
+was re-derived by reading production as cited above. Compile/runtime/
+clippy proof is the parent's verify dispatch, and clippy will remain
+red until the id-grants baseline is fixed in its own lane.

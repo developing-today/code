@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseWitnessArgs, runWitness } from "./public-guest-witness.mjs";
+import { parseWitnessArgs, runWitness, advanceGuest } from "./public-guest-witness.mjs";
 
 const sha = "a".repeat(40);
 test("exact release and reviewed unique game IDs required before IO", async () => {
   assert.deepEqual(parseWitnessArgs(["--expected-sha", sha, "--app", "pairs-parlor"]), { expectedSha: sha, apps: ["pairs-parlor"] });
   assert.deepEqual(parseWitnessArgs(["--expected-sha", sha, "--app", "orchard-eights", "--app", "crest-tricks", "--app", "shutter-nine"]).apps, ["orchard-eights", "crest-tricks", "shutter-nine"]);
+  const puzzles = ["binairo", "tents-and-trees", "shikaku", "mirror-market", "window-tax", "lantern-logic"];
+  assert.deepEqual(parseWitnessArgs(["--expected-sha", sha, ...puzzles.flatMap(id => ["--app", id])]).apps, puzzles);
   for (const args of [[], ["--expected-sha", "a"], ["--expected-sha", sha],
     ["--expected-sha", sha, "--app", "unknown"], ["--expected-sha", sha, "--app", "pairs-parlor", "--app", "pairs-parlor"],
     ["--expected-sha", sha, "--app=pairs-parlor"]]) assert.throws(() => parseWitnessArgs(args));
@@ -28,4 +30,14 @@ test("wrong revision or catalog/asset digest never proceeds to guest execution",
     : url.endsWith("catalog.json") ? Response.json([entry]) : new Response("wrong bytes")), /guest digest/);
   await assert.rejects(runWitness(opts, async url => url.endsWith("/version") ? Response.json({ version: sha })
     : Response.json([entry, entry])), /appear exactly once/);
+});
+
+// A fake guest records inputs only; actual clock games are checked on the
+// published module by the remote integration oracle.
+test("explicit player ticks do not invent a host clock", () => {
+  const calls = [];
+  const guest = { update: (...args) => calls.push(args), wants: () => ({}) };
+  assert.equal(advanceGuest(guest, "~", 0), 0);
+  assert.deepEqual(calls, [[1, "tick"]]);
+  assert.throws(() => advanceGuest(guest, ".", 0), /active clock/);
 });

@@ -108,3 +108,9 @@ Automated schedules covering `pkgs/id` apps are tracked in the canonical [fleet 
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`180` min).
 - [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`60` min).
+
+The runtime records expose `tzdb_version` and `tzdb_profile` to identify the
+currently executing pinned IANA rule subset (`pinned-current-rule-subset`).
+This does not certify complete historical IANA data or identify the rule
+version used to create a previously saved event. Save/ICS/op-log formats are
+unchanged.
