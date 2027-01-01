@@ -4,8 +4,7 @@
 use std::sync::Arc;
 
 use id_platform_gemini::{
-    GeminiAppDriver, GeminiRegistry, GeminiResponse, gemtext_to_compat_html,
-    render_view_as_gemtext,
+    GeminiAppDriver, GeminiRegistry, GeminiResponse, gemtext_to_compat_html, render_view_as_gemtext,
 };
 
 #[derive(Debug)]
@@ -38,7 +37,11 @@ fn wire_bytes_enforces_meta_ceiling_utf8_boundary_and_omits_non_2x_body() {
         assert!(!text.contains("should not appear"));
         let header = text.trim_end_matches("\r\n");
         let meta = header.strip_prefix("59 ").unwrap_or("");
-        assert!(meta.len() <= 1024, "meta exceeded 1024 bytes: {}", meta.len());
+        assert!(
+            meta.len() <= 1024,
+            "meta exceeded 1024 bytes: {}",
+            meta.len()
+        );
         assert!(!meta.chars().any(char::is_control));
     }
 
@@ -83,11 +86,21 @@ fn dispatch_request_rejects_malformed_urls_and_handles_builtin_status_classes() 
     assert!(!secret_redacted.body.contains("topsecret"));
     assert!(secret_redacted.body.contains("redacted"));
 
-    assert_eq!(reg.dispatch_request("gemini://localhost/redirect").status, 30);
-    assert_eq!(reg.dispatch_request("gemini://localhost/temp-fail").status, 40);
-    assert_eq!(reg.dispatch_request("gemini://localhost/missing").status, 51);
     assert_eq!(
-        reg.dispatch_request("gemini://localhost/cert-required").status,
+        reg.dispatch_request("gemini://localhost/redirect").status,
+        30
+    );
+    assert_eq!(
+        reg.dispatch_request("gemini://localhost/temp-fail").status,
+        40
+    );
+    assert_eq!(
+        reg.dispatch_request("gemini://localhost/missing").status,
+        51
+    );
+    assert_eq!(
+        reg.dispatch_request("gemini://localhost/cert-required")
+            .status,
         60
     );
 }
