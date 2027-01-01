@@ -4,10 +4,22 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { posix, relative, resolve, sep } from "node:path";
-import { build } from "esbuild";
+import { build, transform } from "esbuild";
 import { VM_CORE_SHA256_MAP, VM_CORE_SYSTEM_MAP } from "../src/vm-score-verifier.mjs";
 
+// onResolve can be cached by specifier. Check declarations before the bundle
+// combines duplicate imports, including aliases unused by the final code.
+export async function declaredReleaseInputs(source) {
+  const { code } = await transform(source, {
+    loader: "ts", format: "esm", treeShaking: false,
+    tsconfigRaw: { compilerOptions: { verbatimModuleSyntax: true } },
+  });
+  return [...code.matchAll(/^import (?:[^;\n]* from )?"([^"\n]+\.wasm)";$/gm)]
+    .map(match => posix.join("src", match[1]));
+}
+
 export function verifyReleaseInputs(paths, catalog) {
+  assert.ok(Array.isArray(catalog), "release catalog must be an array");
   const expected = new Map([
     ["built/try/live/driftline.wasm", null],
     ["built/try/garden/rules.wasm", null],
@@ -32,6 +44,7 @@ export function verifyReleaseInputs(paths, catalog) {
 }
 
 export async function releaseHost(version) {
+  const declarations = await declaredReleaseInputs(await readFile("src/realms-release.ts", "utf8"));
   const paths = new Set();
   const { outputFiles } = await build({
     entryPoints: ["src/realms-release.ts"], format: "esm", bundle: true,
@@ -48,7 +61,8 @@ export async function releaseHost(version) {
     }],
   });
   const catalog = JSON.parse(await readFile("built/try/player/catalog.json", "utf8"));
-  const entries = verifyReleaseInputs(paths, catalog);
+  const entries = verifyReleaseInputs(declarations, catalog);
+  assert.deepEqual([...paths].sort(), [...entries.keys()].sort(), "bundled Wasm inventory");
   const modules = [{ type: "ESModule", path: "release.mjs", contents: outputFiles[0].text }];
   for (const [path, pin] of entries) {
     const contents = await readFile(path);
