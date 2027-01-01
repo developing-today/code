@@ -98,17 +98,18 @@ The view and stdio surface declare that `Buttons:` row verbatim for the default-
 - [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`).
 - [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — nightly Roc app build and contract checks (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`).
 - [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
+
 ### Manifest (`app.toml`) Audit
 
 Line-by-line verification of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), platform entrypoints, and build scripts (audited `2027-01-01T00:09:27Z`; zero drift):
 
-| `app.toml` key | Declared value | Verified source / script evidence | Status |
-| --- | --- | --- | --- |
-| `[app].id` | `"calc-sci-rpn"` | `app_id = "calc-sci-rpn"` in [`core/App.roc`](core/App.roc) (`L1399`) | Match |
-| `[app].name`, `version` | `"Scientific RPN calculator"`, `"0.1.0"` | Title and manifest metadata match [`app.toml`](app.toml) | Match |
-| `[app].primary_genre`, `genres` | `"calculator"`, `["calculator", "everyday-tool"]` | Scientific RPN + algebraic calculator in [`core/App.roc`](core/App.roc) (`134` inline `expect` checks) | Match |
-| `[program]` | `kind = "roc-world"`, `source = "program/"` | [`program/main.roc`](program/main.roc) (`L10`) binds `App.program` (`core/App.roc:92,102`) | Match |
-| `[interfaces.web]` | `mode = "adapter"`, `route = "/calc-sci-rpn"` | [`web/main.roc`](web/main.roc) (`L10`) binds `App.program` | Match |
-| `[platforms].supported` | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), and [`stdio/main.roc`](stdio/main.roc) (`L10`, `App.stdio_program` at `core/App.roc:104,109`) | Match |
-| `[platforms]` surface & bundle | `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/calc-sci-rpn-web.wasm"` | [`web/build.sh`](web/build.sh) (`L15`, `--output=calc-sci-rpn-web.wasm`) | Match |
-| `[platforms]` purity & permissions | `purity = "pure"`, `permissions = []` | `wants` returns `"{}"` at [`core/App.roc`](core/App.roc) (`L1418-1419`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) | Match |
+| `app.toml` key                     | Declared value                                                                                            | Verified source / script evidence                                                                                                                                     | Status |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| `[app].id`                         | `"calc-sci-rpn"`                                                                                          | `app_id = "calc-sci-rpn"` in [`core/App.roc`](core/App.roc) (`L1399`)                                                                                                 | Match  |
+| `[app].name`, `version`            | `"Scientific RPN calculator"`, `"0.1.0"`                                                                  | Title and manifest metadata match [`app.toml`](app.toml)                                                                                                              | Match  |
+| `[app].primary_genre`, `genres`    | `"calculator"`, `["calculator", "everyday-tool"]`                                                         | Scientific RPN + algebraic calculator in [`core/App.roc`](core/App.roc) (`134` inline `expect` checks)                                                                | Match  |
+| `[program]`                        | `kind = "roc-world"`, `source = "program/"`                                                               | [`program/main.roc`](program/main.roc) (`L10`) binds `App.program` (`core/App.roc:92,102`)                                                                            | Match  |
+| `[interfaces.web]`                 | `mode = "adapter"`, `route = "/calc-sci-rpn"`                                                             | [`web/main.roc`](web/main.roc) (`L10`) binds `App.program`                                                                                                            | Match  |
+| `[platforms].supported`            | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), and [`stdio/main.roc`](stdio/main.roc) (`L10`, `App.stdio_program` at `core/App.roc:104,109`) | Match  |
+| `[platforms]` surface & bundle     | `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/calc-sci-rpn-web.wasm"`           | [`web/build.sh`](web/build.sh) (`L15`, `--output=calc-sci-rpn-web.wasm`)                                                                                              | Match  |
+| `[platforms]` purity & permissions | `purity = "pure"`, `permissions = []`                                                                     | `wants` returns `"{}"` at [`core/App.roc`](core/App.roc) (`L1418-1419`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))                            | Match  |

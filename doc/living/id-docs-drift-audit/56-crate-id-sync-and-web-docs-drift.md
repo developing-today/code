@@ -46,3 +46,4 @@ python3 scripts/docs-check/check_books.py --book id --strict-no-baseline
 - [`id-web/Cargo.toml`](../../../pkgs/id/crates/id-web/Cargo.toml)
 - [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
 - [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
+- [`patch-series-exchange.md`](../patch-series-exchange.md)
