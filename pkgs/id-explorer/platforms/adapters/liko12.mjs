@@ -415,6 +415,7 @@ function decodeLk12StateToJson(bytes) {
         return { t: "stdlib", name: STDLIB_ID_TO_NAME[sid] || "math" };
       }
       case 6: return { t: "fn", id: readU32() };
+      case 7: return { t: "builtin", id: readU32() };
       default: return { t: "nil" };
     }
   };
@@ -514,6 +515,7 @@ function extractLk12Variables(bytes) {
       case 4: return { t: "ref", id: readU32() };
       case 5: { pos += 1; return { t: "stdlib" }; }
       case 6: { readU32(); return { t: "fn" }; }
+      case 7: { readU32(); return { t: "builtin" }; }
       default: return { t: "nil" };
     }
   };
@@ -560,7 +562,7 @@ function extractLk12Variables(bytes) {
   const out = {};
   const seen = new Set();
   for (const [name, val] of userGlobals) {
-    if (typeof name !== "string" || FORBIDDEN_VAR_KEYS.has(name)) continue;
+    if (typeof name !== "string" || name.startsWith("@local:") || FORBIDDEN_VAR_KEYS.has(name)) continue;
     const rv = resolveVal(val, 0, seen);
     if (rv !== undefined) out[name] = rv;
   }
@@ -796,6 +798,13 @@ function validateAndEncodeJsonToLk12(s, funcCount) {
           return { ok: false, code: "invalid_payload", reason: `missing function id ${v.id}` };
         }
         pushU8(6); pushU32(v.id); return { ok: true };
+      case "builtin":
+        // The VM checks the ID against its installed globals and read-only
+        // libraries before it changes any state.
+        if (!Number.isInteger(v.id) || v.id < 1 || v.id > 255) {
+          return { ok: false, code: "invalid_payload", reason: "bad built-in function id" };
+        }
+        pushU8(7); pushU32(v.id); return { ok: true };
       default:
         return { ok: false, code: "invalid_payload", reason: `unknown tag '${v.t}'` };
     }

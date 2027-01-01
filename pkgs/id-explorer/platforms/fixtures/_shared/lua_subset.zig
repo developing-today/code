@@ -5051,6 +5051,24 @@ pub fn Engine(comptime cfg: Config) type {
             return true;
         }
 
+        // Saving a captured local can preserve an alias such as
+        // "local paint = point". Accept only guest-visible native IDs.
+        fn registeredBuiltin(self: *const Self, id: u32) bool {
+            for (self.initial_global_vals[0..self.initial_global_count]) |value| {
+                if (value.tag == .native and value.asU32() == id) return true;
+            }
+            for ([_]u32{ self.math_table, self.string_table, self.table_table }) |tid| {
+                if (tid == 0 or tid > self.table_count or !self.tables[tid - 1].readonly) continue;
+                var cur = self.tables[tid - 1].head_order;
+                while (cur != 0) {
+                    const e = self.entries[cur - 1];
+                    if (e.val.tag == .native and e.val.asU32() == id) return true;
+                    cur = e.order_next;
+                }
+            }
+            return false;
+        }
+
         fn valReadVal(
             self: *Self,
             data: []const u8,
@@ -5097,7 +5115,10 @@ pub fn Engine(comptime cfg: Config) type {
                     }
                     return idx < cls_n;
                 },
-                7 => return getU32(data, pos) != null,
+                7 => {
+                    const id = getU32(data, pos) orelse return false;
+                    return cfg.dialect != .liko12 or self.registeredBuiltin(id);
+                },
                 else => return false,
             }
         }

@@ -254,6 +254,30 @@ test("DiskOS callbacks retain chunk locals across frames, save and restore", () 
   assert.deepEqual(a.getFrame().rgba, second);
 });
 
+test("DiskOS saves retain captured library and drawing aliases with registered IDs only", () => {
+  const a = createLiko12Adapter();
+  const bytes = diskGame(gameHeaders[2], null, [
+    "local draw = point",
+    "local floor = math.floor",
+    "local step = 0",
+    "function _draw() step = step+1 draw(floor(step+1.5),5,9) end",
+  ].join("\n"));
+  assert.equal(a.load(bytes).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  const saved = a.snapshot();
+  assert.equal(saved.ok, true);
+  assert.equal(saved.envelope.payload.vmState.userGlobals.filter(([, value]) => value.t === "builtin").length, 2);
+  assert.equal(a.resetSameRom().ok, true);
+  assert.equal(a.restore(saved.envelope).ok, true);
+  for (const id of [0, 255, 256, -1, 1.5]) {
+    const invalid = structuredClone(saved.envelope);
+    invalid.payload.vmState.userGlobals.find(([, value]) => value.t === "builtin")[1].id = id;
+    assert.equal(a.restore(invalid).code, "invalid_payload");
+  }
+  assert.equal(a.runFrame().ok, true);
+  assert.deepEqual(pixelRgba(a.getFrame(), 3, 5), [210, 125, 44, 255]);
+});
+
 test("DiskOS top-level bindings follow declaration order and parameters shadow captured values", () => {
   const a = createLiko12Adapter();
   const code = [
