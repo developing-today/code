@@ -63,3 +63,15 @@ This app targets the `id` host ABI contracts and exposes three thin platform wra
   - `default_surface = "text"`, `line_mode = true`
   - `purity = "impure"`, `permissions = ["time.tick"]`
 - **Host Effect Subscriptions (`wants`)**: conforms to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `game/Game.roc:928-937` (checked by inline `expect`s at `game/Game.roc:966-970`) returns `{"v":1,"subscribe":["time.tick:<interval>"],"requests":[]}` with `<interval>` set to `400` ms (`round <= 1`), `360` ms (`round == 2`), `320` ms (`round == 3`), or `280` ms (`round >= 4`), matching `purity = "impure"` / `permissions = ["time.tick"]` with zero runtime ABI drift.
+
+## Manifest (`app.toml`) Audit
+
+Audited line-by-line on `2027-01-01T14:17:23Z` / `2027-01-01T08:17:23-06:00` (base `a094ea15eedd40f6669c9945cfba9c6856a0fde7`, model `Gemini` generic runtime name, seed `Gemini|2027-01-01T14:17:23Z`):
+
+| Manifest section | Declared value (`app.toml`) | Verified source alignment |
+| --- | --- | --- |
+| `[app]` | `id = "snake-arena"`, `name = "Snake Arena"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "strategy"]` | Matches `stdio/main.roc:12` (`Inspect.stdio_full(Game.program, "snake-arena")`), `records` (`game/Game.roc:881-882+`), and directory `pkgs/id/apps/snake-arena/`. |
+| `[program]` | `kind = "roc-world"`, `source = "program/"` | `program/main.roc:10` binds `Game.program` (`game/Game.roc:39-49`); `program/build.sh` delegates to `../../scripts/build-midway.sh`. |
+| `[interfaces.web]` | `mode = "adapter"`, `route = "/snake-arena"` | `web/main.roc:10` binds `Game.program` with `wasm_bundle = "web/snake-arena-web.wasm"`; `web/build.sh` delegates to `../../scripts/build-midway.sh`. |
+| `[platforms]` (targets) | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; `default_surface = "text"`; `line_mode = true` | `stdio/build.sh` delegates to `../../scripts/build-midway.sh`. `game/Game.roc` has 1,178 lines and 29 inline `expect` checks (`L946-1170`). |
+| `[platforms]` (capabilities) | `purity = "impure"`, `permissions = ["time.tick"]` | `wants` (`game/Game.roc:928-937`) subscribes to `time.tick:<interval>` (`400`/`360`/`320`/`280` ms by round) with zero drift. |
