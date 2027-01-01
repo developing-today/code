@@ -22,6 +22,10 @@
 //! resumes from its last applied sequence; a host refusal ends the
 //! session with the host's message.
 
+#[path = "../../../cartridges/session.rs"]
+mod cartridges;
+mod machine;
+
 use std::io::Read;
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -414,9 +418,12 @@ async fn run(
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    if cartridges::dispatch(machine::present)? {
+        return Ok(());
+    }
     let mut options = std::env::args().skip(1).peekable();
     if matches!(options.peek().map(String::as_str), Some("-h" | "--help")) {
-        println!("{USAGE}");
+        println!("{USAGE}\n       id-tui-shell --cartridges");
         return Ok(());
     }
     let args = match parse_args(options) {

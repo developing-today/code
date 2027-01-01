@@ -725,10 +725,22 @@
         # Linux first in the platform order, and add the Apple-Silicon Darwin
         # package as the next desktop leg. A separate output means the default
         # `id` packages never acquire Bevy; tests stay in test-native-shell.
+        cartridgeAssets = pkgs.lib.fileset.toSource {
+          root = ../id-explorer;
+          fileset = pkgs.lib.fileset.unions (
+            map (file: ../id-explorer + "/${file}") (
+              pkgs.lib.filter (file: file != "") (
+                pkgs.lib.splitString "\n" (builtins.readFile ./cartridges/assets.txt)
+              )
+            )
+          );
+        };
         nativeShellPackages =
           (pkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.isLinux || system == "aarch64-darwin") {
             id-native-shell = pkgs.rustPlatform.buildRustPackage {
               pname = "id-native-shell";
+              ID_CARTRIDGE_ROOT = cartridgeAssets;
+              ID_CARTRIDGE_NODE = "${pkgs.nodejs_24}/bin/node";
               version = "0.1.0";
               src = ./.;
 
@@ -792,6 +804,8 @@
             # like the native Bevy shell; its own gate runs test-tui-shell.
             id-tui-shell = pkgs.rustPlatform.buildRustPackage {
               pname = "id-tui-shell";
+              ID_CARTRIDGE_ROOT = cartridgeAssets;
+              ID_CARTRIDGE_NODE = "${pkgs.nodejs_24}/bin/node";
               version = "0.1.0";
               src = ./.;
 
