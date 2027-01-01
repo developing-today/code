@@ -2202,7 +2202,18 @@ class TestVerifiedReferenceWriter(ColdStoreTestBase):
         payload = b"SQLite format 3\x00" + b"backup content" * 100
         src = self.gzip_source(payload, 1)
         original = src.read_bytes()
-        physical = self.put_at(src, 1)
+        with mock.patch(
+            "cold_store.http_request", wraps=cold_store.http_request
+        ) as http:
+            physical = self.put_at(src, 1)
+        reads = [
+            urllib.parse.parse_qs(urllib.parse.urlparse(call.args[1]).query)
+            for call in http.call_args_list
+            if len(call.args) >= 2
+            and call.args[0] == "GET"
+            and f"/files/{physical['drive_file_id']}?" in call.args[1]
+        ]
+        self.assertTrue(any("appProperties" in q.get("fields", [""])[0] for q in reads))
         src = self.gzip_source(payload, 2)
         self.assertNotEqual(src.read_bytes(), original)
         reference = self.put_at(src, 2)

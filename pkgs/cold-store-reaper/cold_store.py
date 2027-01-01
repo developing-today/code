@@ -1588,13 +1588,7 @@ class ColdStore:
             "GET",
             self.drive_base
             + f"/files/{file_id}?"
-            + urllib.parse.urlencode(
-                {
-                    "fields": "id,md5Checksum,size,appProperties"
-                    if props is not None
-                    else "id,md5Checksum,size"
-                }
-            ),
+            + urllib.parse.urlencode({"fields": "id,md5Checksum,size"}),
             headers=self._auth_headers(),
         )
         if status != 200:
@@ -2026,7 +2020,13 @@ class ColdStore:
             "GET",
             self.drive_base
             + f"/files/{file_id}?"
-            + urllib.parse.urlencode({"fields": "id,md5Checksum,size"}),
+            + urllib.parse.urlencode(
+                {
+                    "fields": "id,md5Checksum,size,appProperties"
+                    if props is not None
+                    else "id,md5Checksum,size"
+                }
+            ),
             headers=self._auth_headers(),
         )
         if status != 200:
