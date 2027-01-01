@@ -109,7 +109,9 @@ for apps that answer in one `message` line rather than in `extra_lines`, with
 `replay` and `compare` functions; see the module header for what each
 returns. Apps with their own dispatcher may call the same single-line
 `history_with_row`, `undo`, `redo` and `export` helpers directly; history
-row presentation stays with the caller and undo/redo use its replay hook.
+row presentation stays with the caller and undo/redo use its replay hook. The
+`undo_with_label` and `redo_with_label` variants retain the same replay
+semantics but render decoded active values through the caller’s label hook.
 
 ## WorkspaceModes
 
