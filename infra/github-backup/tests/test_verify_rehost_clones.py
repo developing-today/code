@@ -303,6 +303,8 @@ class VerifyRehostClonesTests(unittest.TestCase):
             "meta_completeness": "complete",
             "meta_stale": False,
             "upload_pack_hits": 0,
+            "api_headers": [],
+            "deny_api": False,
         }
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -319,6 +321,14 @@ class VerifyRehostClonesTests(unittest.TestCase):
                     pass
 
             def do_GET(self):
+                state["api_headers"].append(
+                    (self.headers.get("User-Agent"), self.headers.get("Accept"))
+                )
+                if state["deny_api"]:
+                    self.send_response(403)
+                    self.end_headers()
+                    self.wfile.write(b"policy denied")
+                    return
                 if self.path == "/api/v1/developing-today/code/status":
                     payload = {
                         "ok": True,
@@ -468,6 +478,24 @@ class VerifyRehostClonesTests(unittest.TestCase):
                 "ls_remote_and_upload_pack_probe",
             )
             self.assertEqual(vs["results"][0]["pulls_meta_api_checked_numbers"], [42])
+
+            # Oracle: real requests identify the verifier across status, pulls
+            # and metadata. An explicit denial stays visible after one request.
+            self.assertGreaterEqual(len(state["api_headers"]), 5)
+            self.assertEqual(
+                set(state["api_headers"]),
+                {("fleet-verify-rehost-clones/1.0", "application/json")},
+            )
+            calls = len(state["api_headers"])
+            state["deny_api"] = True
+            try:
+                with self.assertRaisesRegex(RuntimeError, "HTTP 403: policy denied"):
+                    verify_rehost_clones.verify_api_status(
+                        base_url, "developing-today/code", exp[0], exp[1]
+                    )
+            finally:
+                state["deny_api"] = False
+            self.assertEqual(len(state["api_headers"]), calls + 1)
 
             # Negative tests on upload-pack probe (fail-closed)
             bad_cases = [

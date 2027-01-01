@@ -56,6 +56,7 @@ from ghb_common import mirror_path, valid_mirror
 from plain_mirror import FLEET_REPOS
 
 BASE_URL = "https://git.security.cab"
+VERIFIER_USER_AGENT = "fleet-verify-rehost-clones/1.0"
 CLONE_TIMEOUT_SECONDS = 3600
 API_TIMEOUT_SECONDS = 30
 UPLOAD_PACK_PROBE_TIMEOUT_SECONDS = 30
@@ -191,7 +192,9 @@ def _load_preserved_sync_map(root):
 
 
 def _fetch_json_api(url, label):
-    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    req = urllib.request.Request(
+        url, headers={"Accept": "application/json", "User-Agent": VERIFIER_USER_AGENT}
+    )
     try:
         with urllib.request.urlopen(req, timeout=API_TIMEOUT_SECONDS) as resp:
             status_code = resp.getcode()
@@ -596,7 +599,7 @@ def probe_upload_pack_header(base_url, repo, want_oid):
         headers={
             "Content-Type": "application/x-git-upload-pack-request",
             "Accept": "application/x-git-upload-pack-result",
-            "User-Agent": "fleet-verify-rehost-clones/1.0",
+            "User-Agent": VERIFIER_USER_AGENT,
         },
     )
     try:
