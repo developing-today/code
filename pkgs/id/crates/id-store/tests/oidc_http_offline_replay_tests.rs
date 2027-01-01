@@ -214,7 +214,14 @@ fn provider_endpoints_parse_rejects_issuer_confusion_and_malformed_documents() -
     ensure!(ProviderEndpoints::parse(&valid, "https://attacker.example.com").is_err());
 
     // Non-JSON and non-object JSON payloads must be rejected.
-    for raw in ["", "not-json", "[]", "null", "42", "\"https://idp.example.com\""] {
+    for raw in [
+        "",
+        "not-json",
+        "[]",
+        "null",
+        "42",
+        "\"https://idp.example.com\"",
+    ] {
         ensure!(ProviderEndpoints::parse(raw, issuer).is_err());
     }
 
@@ -434,9 +441,8 @@ fn discover_refuses_redirects_non_2xx_over_cap_and_non_utf8_documents() -> Resul
     );
 
     // Invalid UTF-8 bytes in discovery document must be refused.
-    let bad_utf8_server = LoopbackStub::start(|_path, _hit| {
-        StubResponse::raw(200, vec![0xFF, 0xFE, 0xFD, 0xFC])
-    })?;
+    let bad_utf8_server =
+        LoopbackStub::start(|_path, _hit| StubResponse::raw(200, vec![0xFF, 0xFE, 0xFD, 0xFC]))?;
     ensure!(
         HttpOidcProvider::discover(
             &bad_utf8_server.base,
@@ -490,7 +496,8 @@ fn exchange_code_redacts_secret_and_applies_rfc6749_basic_auth_encoding() -> Res
     ensure!(!debug_repr.contains("word"));
     ensure!(debug_repr.contains("client_secret"));
 
-    let response_body = provider_with_secret.exchange_code("grant_type=authorization_code&code=ok")?;
+    let response_body =
+        provider_with_secret.exchange_code("grant_type=authorization_code&code=ok")?;
     ensure!(response_body.contains("h.p.s"));
 
     // Verify RFC 6749 §2.3.1 client_secret_basic form-encoding before Base64.
@@ -514,7 +521,9 @@ fn exchange_code_redacts_secret_and_applies_rfc6749_basic_auth_encoding() -> Res
     ensure!(token_req.headers.iter().any(|header| {
         header.split_once(':').is_some_and(|(name, value)| {
             name.eq_ignore_ascii_case("content-type")
-                && value.trim().eq_ignore_ascii_case("application/x-www-form-urlencoded")
+                && value
+                    .trim()
+                    .eq_ignore_ascii_case("application/x-www-form-urlencoded")
         })
     }));
 
@@ -575,13 +584,8 @@ fn exchange_code_passes_oauth_400_401_and_refuses_redirects_5xx_over_cap_and_non
         *guard = server.base.clone();
     }
 
-    let (_config, provider) = HttpOidcProvider::discover(
-        &server.base,
-        "client-a",
-        None,
-        "http://127.0.0.1:9/cb",
-        60,
-    )?;
+    let (_config, provider) =
+        HttpOidcProvider::discover(&server.base, "client-a", None, "http://127.0.0.1:9/cb", 60)?;
 
     // 400 and 401 OAuth error bodies pass through for structured caller parsing.
     ensure!(provider.exchange_code("code=0")?.contains("invalid_grant"));
@@ -628,13 +632,8 @@ fn jwks_caches_on_success_and_does_not_cache_failures() -> Result<()> {
         *guard = server.base.clone();
     }
 
-    let (_config, provider) = HttpOidcProvider::discover(
-        &server.base,
-        "client-a",
-        None,
-        "http://127.0.0.1:9/cb",
-        60,
-    )?;
+    let (_config, provider) =
+        HttpOidcProvider::discover(&server.base, "client-a", None, "http://127.0.0.1:9/cb", 60)?;
 
     // Failed fetches (302, 500, over-cap, non-UTF-8) must fail and not populate cache.
     ensure!(provider.jwks().is_err());
@@ -676,13 +675,8 @@ fn independent_providers_are_isolated_across_endpoints_and_jwks_caches() -> Resu
         if let Ok(mut guard) = base_holder.lock() {
             *guard = server.base.clone();
         }
-        let (_cfg, provider) = HttpOidcProvider::discover(
-            &server.base,
-            kid,
-            None,
-            "http://127.0.0.1:9/cb",
-            60,
-        )?;
+        let (_cfg, provider) =
+            HttpOidcProvider::discover(&server.base, kid, None, "http://127.0.0.1:9/cb", 60)?;
         Ok((server, provider))
     };
 

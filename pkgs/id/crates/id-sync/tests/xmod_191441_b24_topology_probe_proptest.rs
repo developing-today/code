@@ -35,7 +35,9 @@ fn make_single_peer_prober(
         peers,
         now,
     )
-    .map_err(|err| TestCaseError::fail(format!("unexpected Prober::new error: {}", err.as_str())))?;
+    .map_err(|err| {
+        TestCaseError::fail(format!("unexpected Prober::new error: {}", err.as_str()))
+    })?;
     Ok((prober, prober_key, peer_key))
 }
 

@@ -37,13 +37,22 @@ struct CountingDelivery {
 }
 
 impl AnnouncementDelivery for CountingDelivery {
-    fn deliver(&mut self, _id: &str, _announcement: &Announcement) -> std::result::Result<(), String> {
+    fn deliver(
+        &mut self,
+        _id: &str,
+        _announcement: &Announcement,
+    ) -> std::result::Result<(), String> {
         self.delivered = self.delivered.saturating_add(1);
         Ok(())
     }
 }
 
-fn make_world(id: &str, last_activity_ms: Option<u64>, installs: u64, torn_tail: bool) -> WorldEntry {
+fn make_world(
+    id: &str,
+    last_activity_ms: Option<u64>,
+    installs: u64,
+    torn_tail: bool,
+) -> WorldEntry {
     WorldEntry {
         world_id: id.to_owned(),
         journal_bytes: 256,
@@ -182,7 +191,14 @@ fn clock_skew_and_offline_gap_boundary_between_upcoming_and_overdue() -> Result<
     let due_later = T0 + 20 * MINUTE;
 
     let _ = log
-        .schedule(subject_world("gallery"), "exact-boundary", due_exact, pub_check, T0, None)
+        .schedule(
+            subject_world("gallery"),
+            "exact-boundary",
+            due_exact,
+            pub_check,
+            T0,
+            None,
+        )
         .map_err(|err| anyhow!("schedule exact failed: {err:?}"))?;
     let _ = log
         .schedule(
@@ -302,12 +318,22 @@ fn offline_pause_late_firing_delivery_pending_and_recovery_replay() -> Result<()
     ensure!(pending_sched.upcoming.is_empty());
     ensure!(pending_sched.overdue.is_empty());
     ensure!(pending_sched.delivery_pending.len() == 2);
-    ensure!(pending_sched.delivery_pending.iter().all(|row| row.state == "fired"));
+    ensure!(
+        pending_sched
+            .delivery_pending
+            .iter()
+            .all(|row| row.state == "fired")
+    );
     ensure!(pending_sched.delivery_pending.iter().all(|row| row.late));
     ensure!(pending_sched.fired_late == 2);
 
     // Once fired (even before delivery), pending_announcements on worlds/programs drops to 0.
-    ensure!(pending_view.worlds.iter().all(|w| w.pending_announcements == 0));
+    ensure!(
+        pending_view
+            .worlds
+            .iter()
+            .all(|w| w.pending_announcements == 0)
+    );
 
     // Delivery channel comes back online and accepts both fired notices.
     let mut channel = CountingDelivery { delivered: 0 };
@@ -345,13 +371,34 @@ fn recent_finished_ordering_tiebreak_and_truncation_bounds() -> Result<()> {
     let pub_check = &AllPublished;
 
     let id_a = log
-        .schedule(subject_world("gallery"), "cancel-early", T0 + 10 * MINUTE, pub_check, T0, None)
+        .schedule(
+            subject_world("gallery"),
+            "cancel-early",
+            T0 + 10 * MINUTE,
+            pub_check,
+            T0,
+            None,
+        )
         .map_err(|err| anyhow!("schedule a failed: {err:?}"))?;
     let id_b = log
-        .schedule(subject_world("gallery"), "cancel-tie-1", T0 + 11 * MINUTE, pub_check, T0, None)
+        .schedule(
+            subject_world("gallery"),
+            "cancel-tie-1",
+            T0 + 11 * MINUTE,
+            pub_check,
+            T0,
+            None,
+        )
         .map_err(|err| anyhow!("schedule b failed: {err:?}"))?;
     let id_c = log
-        .schedule(subject_world("gallery"), "cancel-tie-2", T0 + 12 * MINUTE, pub_check, T0, None)
+        .schedule(
+            subject_world("gallery"),
+            "cancel-tie-2",
+            T0 + 12 * MINUTE,
+            pub_check,
+            T0,
+            None,
+        )
         .map_err(|err| anyhow!("schedule c failed: {err:?}"))?;
 
     log.cancel(&id_a, T0 + 100, None)
@@ -402,7 +449,8 @@ fn recent_finished_ordering_tiebreak_and_truncation_bounds() -> Result<()> {
 #[test]
 fn unavailable_schedule_vs_empty_schedule_json_and_text_distinction() -> Result<()> {
     let index = sample_index();
-    let unloaded = OrganizationView::build(&index, &IndexStatus::Fresh, None, &ViewRequest::new(T0));
+    let unloaded =
+        OrganizationView::build(&index, &IndexStatus::Fresh, None, &ViewRequest::new(T0));
     ensure!(unloaded.announcements == Section::Unavailable(ViewUnavailable::ScheduleNotLoaded));
     ensure!(unloaded.announcements.value().is_none());
 
@@ -443,8 +491,7 @@ fn index_source_provenance_and_torn_tail_visibility() -> Result<()> {
         added: Vec::new(),
         removed: vec!["retired-world".to_owned()],
     }));
-    let stale_view =
-        OrganizationView::build(&index, &stale_status, None, &ViewRequest::new(T0));
+    let stale_view = OrganizationView::build(&index, &stale_status, None, &ViewRequest::new(T0));
     let stale_json: serde_json::Value = serde_json::from_str(&stale_view.to_json()?)?;
     ensure!(stale_json["index"]["source"]["status"] == "rebuilt");
     ensure!(stale_json["index"]["source"]["reason"] == "stale");
@@ -453,7 +500,9 @@ fn index_source_provenance_and_torn_tail_visibility() -> Result<()> {
     ensure!(stale_json["index"]["source"]["removed"] == serde_json::json!(["retired-world"]));
 
     let stale_text = stale_view.to_text();
-    ensure!(stale_text.contains("rebuilt (the stored index was stale: 1 changed, 0 added, 1 removed)"));
+    ensure!(
+        stale_text.contains("rebuilt (the stored index was stale: 1 changed, 0 added, 1 removed)")
+    );
     ensure!(stale_text.contains("journal ends in a torn line"));
 
     for (reason, expected_reason) in [
@@ -467,10 +516,7 @@ fn index_source_provenance_and_torn_tail_visibility() -> Result<()> {
             None,
             &ViewRequest::new(T0),
         );
-        ensure!(matches!(
-            view.index.source,
-            IndexSource::Rebuilt { .. }
-        ));
+        ensure!(matches!(view.index.source, IndexSource::Rebuilt { .. }));
         let json: serde_json::Value = serde_json::from_str(&view.to_json()?)?;
         ensure!(
             json["index"]["source"]
@@ -486,7 +532,14 @@ fn world_filter_isolation_across_worlds_programs_and_schedule() -> Result<()> {
     let mut log = AnnouncementLog::new();
     let pub_check = &AllPublished;
     let _ = log
-        .schedule(subject_world("gallery"), "gallery-notice", T0 + MINUTE, pub_check, T0, None)
+        .schedule(
+            subject_world("gallery"),
+            "gallery-notice",
+            T0 + MINUTE,
+            pub_check,
+            T0,
+            None,
+        )
         .map_err(|err| anyhow!("schedule gallery failed: {err:?}"))?;
     let _ = log
         .schedule(
@@ -505,7 +558,8 @@ fn world_filter_isolation_across_worlds_programs_and_schedule() -> Result<()> {
         world_id: Some("gallery".to_owned()),
         ..IndexQuery::default()
     };
-    let gallery_view = OrganizationView::build(&index, &IndexStatus::Fresh, Some(&log), &gallery_req);
+    let gallery_view =
+        OrganizationView::build(&index, &IndexStatus::Fresh, Some(&log), &gallery_req);
     ensure!(gallery_view.totals.worlds == 1);
     ensure!(gallery_view.totals.programs == 1);
     ensure!(gallery_view.worlds.len() == 1 && gallery_view.worlds[0].world_id == "gallery");
@@ -522,7 +576,8 @@ fn world_filter_isolation_across_worlds_programs_and_schedule() -> Result<()> {
         world_id: Some("nonexistent-world".to_owned()),
         ..IndexQuery::default()
     };
-    let missing_view = OrganizationView::build(&index, &IndexStatus::Fresh, Some(&log), &missing_req);
+    let missing_view =
+        OrganizationView::build(&index, &IndexStatus::Fresh, Some(&log), &missing_req);
     ensure!(missing_view.totals == Totals::default());
     ensure!(missing_view.worlds.is_empty());
     ensure!(missing_view.groups.is_empty());
@@ -583,7 +638,12 @@ fn orphaned_world_announcement_and_short_author_edge_cases() -> Result<()> {
     let mut index = sample_index();
     index.author = "αβγ".to_owned();
 
-    let view = OrganizationView::build(&index, &IndexStatus::Fresh, Some(&log), &ViewRequest::new(T0));
+    let view = OrganizationView::build(
+        &index,
+        &IndexStatus::Fresh,
+        Some(&log),
+        &ViewRequest::new(T0),
+    );
     let sched = view
         .announcements
         .value()

@@ -170,25 +170,34 @@ proptest! {
 }
 
 #[test]
-fn current_manifest_and_window_match_world_journal_constants_and_boundaries() -> Result<(), String> {
+fn current_manifest_and_window_match_world_journal_constants_and_boundaries() -> Result<(), String>
+{
     let manifest = current_release_manifest();
     if manifest != ReleaseManifest::current() {
-        return Err(String::from("current_release_manifest() must equal ReleaseManifest::current()"));
+        return Err(String::from(
+            "current_release_manifest() must equal ReleaseManifest::current()",
+        ));
     }
 
     let window = manifest.journal_format;
     if window != JournalFormatWindow::current() {
-        return Err(String::from("manifest.journal_format must equal JournalFormatWindow::current()"));
+        return Err(String::from(
+            "manifest.journal_format must equal JournalFormatWindow::current()",
+        ));
     }
     if window.min_read != JOURNAL_VERSION
         || window.max_read != MAX_JOURNAL_VERSION
         || window.new_journal_version != JOURNAL_VERSION
         || window.max_write != MAX_JOURNAL_VERSION
     {
-        return Err(String::from("current JournalFormatWindow fields diverged from world constants"));
+        return Err(String::from(
+            "current JournalFormatWindow fields diverged from world constants",
+        ));
     }
     if JOURNAL_VERSION == 0 || JOURNAL_VERSION > MAX_JOURNAL_VERSION {
-        return Err(String::from("world journal constants violate 1 <= JOURNAL_VERSION <= MAX_JOURNAL_VERSION"));
+        return Err(String::from(
+            "world journal constants violate 1 <= JOURNAL_VERSION <= MAX_JOURNAL_VERSION",
+        ));
     }
 
     if check_journal_version(JOURNAL_VERSION).is_err() {
@@ -209,7 +218,9 @@ fn current_manifest_and_window_match_world_journal_constants_and_boundaries() ->
     let expected_range = format!("{JOURNAL_VERSION}..={MAX_JOURNAL_VERSION}");
     let zero_display = format!("{zero_err}");
     if !zero_display.contains(&expected_range) {
-        return Err(format!("Display output missing range {expected_range}: {zero_display}"));
+        return Err(format!(
+            "Display output missing range {expected_range}: {zero_display}"
+        ));
     }
 
     if let Some(above_max) = MAX_JOURNAL_VERSION.checked_add(1) {
@@ -224,7 +235,9 @@ fn current_manifest_and_window_match_world_journal_constants_and_boundaries() ->
     }
 
     if MAX_JOURNAL_VERSION < u32::MAX && check_journal_version(u32::MAX).is_ok() {
-        return Err(String::from("u32::MAX must be rejected when greater than MAX_JOURNAL_VERSION"));
+        return Err(String::from(
+            "u32::MAX must be rejected when greater than MAX_JOURNAL_VERSION",
+        ));
     }
 
     let json = manifest
@@ -240,8 +253,12 @@ fn current_manifest_and_window_match_world_journal_constants_and_boundaries() ->
         .get("journal_format")
         .and_then(|v| v.get("max_read"))
         .and_then(Value::as_u64);
-    if min_val != Some(u64::from(JOURNAL_VERSION)) || max_val != Some(u64::from(MAX_JOURNAL_VERSION)) {
-        return Err(String::from("current manifest JSON bounds do not match world constants"));
+    if min_val != Some(u64::from(JOURNAL_VERSION))
+        || max_val != Some(u64::from(MAX_JOURNAL_VERSION))
+    {
+        return Err(String::from(
+            "current manifest JSON bounds do not match world constants",
+        ));
     }
 
     Ok(())
@@ -269,10 +286,14 @@ fn inverted_singleton_and_full_windows_behave_at_u32_extremes() -> Result<(), St
         max_write: u32::MAX,
     };
     if !max_singleton.contains(u32::MAX) || max_singleton.check(u32::MAX).is_err() {
-        return Err(String::from("u32::MAX..=u32::MAX singleton window must accept u32::MAX"));
+        return Err(String::from(
+            "u32::MAX..=u32::MAX singleton window must accept u32::MAX",
+        ));
     }
     if max_singleton.contains(u32::MAX - 1) || max_singleton.check(u32::MAX - 1).is_ok() {
-        return Err(String::from("u32::MAX..=u32::MAX singleton window must reject u32::MAX - 1"));
+        return Err(String::from(
+            "u32::MAX..=u32::MAX singleton window must reject u32::MAX - 1",
+        ));
     }
 
     let inverted = JournalFormatWindow {

@@ -3,9 +3,7 @@
 //!
 //! Producer-complete and statically audited (`compiled_by_producer: false`).
 
-use id_store::use_count_bounds::{
-    CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision,
-};
+use id_store::use_count_bounds::{CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision};
 use proptest::prelude::*;
 
 fn proptest_cfg(default_cases: u32) -> ProptestConfig {
@@ -18,8 +16,9 @@ fn proptest_cfg(default_cases: u32) -> ProptestConfig {
 }
 
 fn arb_grant() -> impl Strategy<Value = CapabilityGrant> {
-    ("[a-z0-9_-]{1,24}", "[a-z0-9.:_-]{1,24}", "[a-z0-9_-]{1,24}")
-        .prop_map(|(grant_id, capability, holder)| CapabilityGrant::new(grant_id, capability, holder))
+    ("[a-z0-9_-]{1,24}", "[a-z0-9.:_-]{1,24}", "[a-z0-9_-]{1,24}").prop_map(
+        |(grant_id, capability, holder)| CapabilityGrant::new(grant_id, capability, holder),
+    )
 }
 
 fn arb_policy() -> impl Strategy<Value = LocalUsePolicy> {
