@@ -41,7 +41,8 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::routing::{
-    CoordinationReplica, DoubleClaim, ReconcileReport, ReplicaClaim, ReplicaError, ReplicaTask,
+    CoordinationReplica, DEFAULT_REPLICA_MAX_AGE_SECONDS, DoubleClaim, ReconcileReport,
+    ReplicaClaim, ReplicaError, ReplicaTask, snapshot_age,
 };
 
 const LOCAL_SCHEMA: &str = "
@@ -61,6 +62,10 @@ CREATE TABLE IF NOT EXISTS replica_tasks (
     priority INTEGER,
     created_unix INTEGER NOT NULL,
     not_before_unix INTEGER
+);
+CREATE TABLE IF NOT EXISTS replica_snapshot_meta (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    refreshed_unix INTEGER NOT NULL
 );
 ";
 
@@ -90,6 +95,7 @@ pub struct SqliteReplica {
     conn: Connection,
     cloud: Option<Connection>,
     now_unix: i64,
+    max_snapshot_age_seconds: u64,
 }
 
 impl SqliteReplica {
@@ -104,12 +110,48 @@ impl SqliteReplica {
             conn,
             cloud: None,
             now_unix,
+            max_snapshot_age_seconds: DEFAULT_REPLICA_MAX_AGE_SECONDS,
         })
     }
 
     /// Move the clock; leases expire against this time.
     pub fn set_now(&mut self, now_unix: i64) {
         self.now_unix = now_unix;
+    }
+
+    /// Configure how long a task snapshot may be used to propose claims.
+    pub fn set_max_snapshot_age_seconds(&mut self, max_age_seconds: u64) {
+        self.max_snapshot_age_seconds = max_age_seconds;
+    }
+
+    /// Fail closed when the last complete task snapshot is too old or its
+    /// timestamp cannot be trusted. Pre-freshness replica files with task rows
+    /// but no metadata are stale until refreshed from the authority.
+    fn ensure_snapshot_fresh(&self) -> Result<(), ReplicaError> {
+        let refreshed_unix: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT refreshed_unix FROM replica_snapshot_meta WHERE singleton = 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| unavailable("read snapshot freshness", e))?;
+        if refreshed_unix.is_none() {
+            let has_rows: bool = self
+                .conn
+                .query_row("SELECT EXISTS(SELECT 1 FROM replica_tasks)", [], |row| {
+                    row.get(0)
+                })
+                .map_err(|e| unavailable("check unversioned snapshot", e))?;
+            if has_rows {
+                return Err(ReplicaError::StaleSnapshot {
+                    age_seconds: None,
+                    max_age_seconds: self.max_snapshot_age_seconds,
+                });
+            }
+        }
+        snapshot_age(self.now_unix, refreshed_unix, self.max_snapshot_age_seconds).map(|_| ())
     }
 
     /// Attach the cloud store `sync_up` reconciles against (a file
@@ -263,6 +305,7 @@ impl CoordinationReplica for SqliteReplica {
                 claim.worker
             )));
         }
+        self.ensure_snapshot_fresh()?;
         self.conn
             .execute(
                 "INSERT INTO replica_claims (task_id, worker, lane, lease_seconds, expiry_unix)
@@ -344,6 +387,13 @@ impl CoordinationReplica for SqliteReplica {
             )
             .map_err(|e| unavailable("seed task snapshot", e))?;
         }
+        tx.execute(
+            "INSERT INTO replica_snapshot_meta (singleton, refreshed_unix)
+             VALUES (1, ?1)
+             ON CONFLICT(singleton) DO UPDATE SET refreshed_unix = excluded.refreshed_unix",
+            params![self.now_unix],
+        )
+        .map_err(|e| unavailable("record snapshot refresh time", e))?;
         tx.commit()
             .map_err(|e| unavailable("commit snapshot refresh", e))?;
         Ok(())
@@ -355,6 +405,7 @@ impl CoordinationReplica for SqliteReplica {
         lane: &str,
         lease_seconds: i64,
     ) -> Result<Option<ReplicaClaim>, ReplicaError> {
+        self.ensure_snapshot_fresh()?;
         // The production pick order, over the local snapshot: due
         // tasks only (no park timer, or the timer has passed), and
         // never a task already held under a live local lease.

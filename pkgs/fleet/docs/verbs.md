@@ -83,6 +83,12 @@ Client for the repo-queue broker. It supports direct broker transport and the co
 | `outbox`              | Inspect and drain the creation outbox.                                                                                                                                                                                                                                                  |
 | `stack`               | Record and operate on dependent pull-request stacks.                                                                                                                                                                                                                                    |
 
+When a store-down claim is served by the local coordination replica, the
+snapshot must be no older than six hours (the default). Override the bound
+with `FLEET_QUEUE_REPLICA_MAX_AGE_SECONDS`. A stale snapshot returns
+`status=stale` with its age and the configured maximum, and no local claim is
+recorded; a successful authority refresh makes the snapshot claimable again.
+
 ### `queue fallback`
 
 | Subcommand  | Purpose                                                                             |
