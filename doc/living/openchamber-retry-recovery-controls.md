@@ -57,6 +57,7 @@ living document (gap pass, 2026-11-11).
 - Build: developing-today-forks/openchamber PR #385
 - Review: developing-today-forks/openchamber#388 (closed)
 - Origin: OpenCode session opencode:ses_eabfb2c22ffem (2026-10-19)
+
 ## Schedule-registry cross-reference
 
 Recurring fleet delivery, dispatch health, stale-run sweeper, and OpenCode configuration guard jobs adjacent to OpenChamber session recovery are tracked in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):

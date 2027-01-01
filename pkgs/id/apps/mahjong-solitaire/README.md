@@ -85,11 +85,11 @@ restore as level 1 with nothing banked. `snapshot` (`game/Game.roc:973-974`) wra
 
 `records : Model -> Str` ([`game/Game.roc`](game/Game.roc) `L860-909`) emits 23 top-level JSON keys:
 
-| Group | Exact JSON Keys & Types (`game/Game.roc:860-909`) |
-| --- | --- |
-| Deal & layout state | `app_id` (`"mahjong-solitaire"`), `seed` (number), `tiles` (`{ id, x, y, z, face, free }[]`, with `face: "??"` while covered), `left` (number), `selected` (number, `0` when none), `has_pair` (boolean), `can_undo` (boolean) |
+| Group               | Exact JSON Keys & Types (`game/Game.roc:860-909`)                                                                                                                                                                                                                                                |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Deal & layout state | `app_id` (`"mahjong-solitaire"`), `seed` (number), `tiles` (`{ id, x, y, z, face, free }[]`, with `face: "??"` while covered), `left` (number), `selected` (number, `0` when none), `has_pair` (boolean), `can_undo` (boolean)                                                                   |
 | Campaign & counters | `shuffles` (number), `score` (number), `level` (number), `banked` (number), `grade` (string), `hints` (number), `hints_left` (number), `shuffles_left` (number), `undos` (number), `resets` (number), `reseeds` (number), `notice` (string), `moves` (number), `won` (boolean), `lost` (boolean) |
-| `app_result` object | `app_id` (`"mahjong-solitaire"`), `result_kind` (`"completion"`), `players` (`["player"]`), `outcome` (`"won" | "lost" | "in_progress"`), `summary` (`"<left> tiles left after <moves> moves, <shuffles> shuffles"`) |
+| `app_result` object | `app_id` (`"mahjong-solitaire"`), `result_kind` (`"completion"`), `players` (`["player"]`), `outcome` (`"won"                                                                                                                                                                                    | "lost" | "in_progress"`), `summary` (`"<left> tiles left after <moves> moves, <shuffles> shuffles"`) |
 
 ## Manifest and capabilities
 

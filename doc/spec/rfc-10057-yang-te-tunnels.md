@@ -17,10 +17,10 @@ RFC 10057 defines a protocol- and data-plane-independent YANG 1.1 data model for
 
 RFC 10057 defines two YANG 1.1 modules, both dated `2026-11-18`, building on `ietf-te-types` (RFC 10056):
 
-| Module | XML Namespace | Prefix | Deployment Target |
-| :--- | :--- | :--- | :--- |
-| `ietf-te` | `urn:ietf:params:xml:ns:yang:ietf-te` | `te` | Device-independent (routers and centralized TE controllers) |
-| `ietf-te-device` | `urn:ietf:params:xml:ns:yang:ietf-te-device` | `te-dev` (module) / `te-device` (IANA table) | Network device augmentations for interfaces and LSP timers |
+| Module           | XML Namespace                                | Prefix                                       | Deployment Target                                           |
+| :--------------- | :------------------------------------------- | :------------------------------------------- | :---------------------------------------------------------- |
+| `ietf-te`        | `urn:ietf:params:xml:ns:yang:ietf-te`        | `te`                                         | Device-independent (routers and centralized TE controllers) |
+| `ietf-te-device` | `urn:ietf:params:xml:ns:yang:ietf-te-device` | `te-dev` (module) / `te-device` (IANA table) | Network device augmentations for interfaces and LSP timers  |
 
 ## 3. Core Model (`ietf-te`)
 

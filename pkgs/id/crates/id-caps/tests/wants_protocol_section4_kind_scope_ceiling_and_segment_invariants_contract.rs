@@ -3,17 +3,17 @@
 //! Locks exact §4.1–§4.3 invariants across `PRODUCTION_CATALOG_ENTRIES`,
 //! `CLIENT_CATALOG_ENTRIES`, `CATALOG`, `CATALOG_ENTRIES`, and
 //! `PROVIDER_REGISTRY`:
-//! - Exact cardinality and kind partition of the 90 host production entries
-//!   (71 `Request`, 5 `Subscription`, 1 `Event`, 13 `PlatformModule`).
+//! - Exact cardinality and kind partition of the 97 host production entries
+//!   (78 `Request`, 5 `Subscription`, 1 `Event`, 13 `PlatformModule`).
 //! - Exact contiguous `PlatformModule` slice placement (`28..=40`, bracketed
 //!   by `speech.synthesize` at `27` and `layout.self` at `41`) and sole
 //!   excluded platform module (`AudioOut`).
-//! - Exact `DefaultCeiling` partition (36 `Included`, 54 `Excluded` across
+//! - Exact `DefaultCeiling` partition (36 `Included`, 61 `Excluded` across
 //!   host entries; all 5 sensor caps `Excluded`; all client entries `Excluded`).
 //! - Exact `RequiredScope` partition (`chat.say` → `Chat`, `chat.history` →
-//!   `ChatRead`, all other 88 host entries + 2 client entries → `Join`).
-//! - Segment assembly order (`CATALOG_ENTRIES[..90] == PRODUCTION_CATALOG_ENTRIES`,
-//!   `CATALOG_ENTRIES[90..92] == CLIENT_CATALOG_ENTRIES`), namespace isolation,
+//!   `ChatRead`, all other 95 host entries + 2 client entries → `Join`).
+//! - Segment assembly order (`CATALOG_ENTRIES[..97] == PRODUCTION_CATALOG_ENTRIES`,
+//!   `CATALOG_ENTRIES[97..99] == CLIENT_CATALOG_ENTRIES`), namespace isolation,
 //!   and zero `side_contract_violation` across the entire registry.
 
 use std::collections::BTreeSet;
@@ -26,8 +26,8 @@ use id_caps::world_caps::{
 
 #[test]
 fn section4_production_catalog_kind_and_platform_module_slice_invariants() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 90);
-    assert_eq!(CATALOG.len(), 90);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
+    assert_eq!(CATALOG.len(), 97);
 
     let mut requests = 0usize;
     let mut subscriptions = BTreeSet::new();
@@ -55,7 +55,7 @@ fn section4_production_catalog_kind_and_platform_module_slice_invariants() {
         }
     }
 
-    assert_eq!(requests, 71);
+    assert_eq!(requests, 78);
     assert_eq!(
         subscriptions,
         BTreeSet::from([
@@ -111,7 +111,7 @@ fn section4_default_ceiling_sensor_and_required_scope_partitions() {
     }
 
     assert_eq!(included.len(), 36);
-    assert_eq!(excluded_host, 54);
+    assert_eq!(excluded_host, 61);
     assert_eq!(default_ceiling_names(), included);
     assert_eq!(PROVIDER_REGISTRY.default_ceiling_names(), included);
     assert_eq!(

@@ -1,1 +1,18 @@
-{"v":"CHK1","current":"bob","list":"chores","show_done":false,"selected_uid":"","editing":false,"steps":5,"last_msg":"FILTER open","replicas":[{"name":"alice","seq":1,"ops":[]},{"name":"bob","seq":3,"ops":["bob\t1\t1\tm1\tcreate\tchores\t1099511627776\t0\t\tMilk","bob\t2\t2\tm1\tdone\t\t0\t1\tbob#1\t"]}]}
+{
+  "v": "CHK1",
+  "current": "bob",
+  "list": "chores",
+  "show_done": false,
+  "selected_uid": "",
+  "editing": false,
+  "steps": 5,
+  "last_msg": "FILTER open",
+  "replicas": [
+    { "name": "alice", "seq": 1, "ops": [] },
+    {
+      "name": "bob",
+      "seq": 3,
+      "ops": ["bob\t1\t1\tm1\tcreate\tchores\t1099511627776\t0\t\tMilk", "bob\t2\t2\tm1\tdone\t\t0\t1\tbob#1\t"]
+    }
+  ]
+}

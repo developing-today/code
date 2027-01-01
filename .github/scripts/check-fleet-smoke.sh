@@ -87,7 +87,7 @@ concurrency="$(wf_live | awk '
   /^[^[:space:]]/ { active = /^concurrency:$/ }
   active && NF { print }
 ')"
-if [[ "$concurrency" != 'concurrency:
+if [[ $concurrency != 'concurrency:
   group: fleet-smoke-${{ github.ref }}
   cancel-in-progress: false' ]]; then
   err "fleet-smoke must keep one active and one latest pending run per ref"

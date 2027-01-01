@@ -137,16 +137,46 @@ function makeMockGitHub(overrides: Partial<GitHubMcpSurface> = {}): GitHubMcpSur
     getWorkflowRun: async () => null,
     getWorkflowRunLogs: async () => null,
     getRepoMetadata: async (repo) => ({ data: { full_name: repo, default_branch: "main" }, meta: makeMeta() }),
-    listLabels: async () => ({ items: [{ name: "bug" }, { name: "held" }], page: 1, perPage: 50, hasNext: false, meta: makeMeta() }),
+    listLabels: async () => ({
+      items: [{ name: "bug" }, { name: "held" }],
+      page: 1,
+      perPage: 50,
+      hasNext: false,
+      meta: makeMeta(),
+    }),
     editIssueLabelsMcp: async (_repo, number, add, remove) => ({ number, add, remove, labels: add }),
-    listMilestones: async () => ({ items: [{ number: 1, title: "v1" }], page: 1, perPage: 30, hasNext: false, meta: makeMeta() }),
+    listMilestones: async () => ({
+      items: [{ number: 1, title: "v1" }],
+      page: 1,
+      perPage: 30,
+      hasNext: false,
+      meta: makeMeta(),
+    }),
     createMilestone: async (_repo, input) => ({ number: 2, title: input.title, state: input.state ?? "open" }),
-    listAssignees: async () => ({ items: [{ login: "octocat" }], page: 1, perPage: 30, hasNext: false, meta: makeMeta() }),
+    listAssignees: async () => ({
+      items: [{ login: "octocat" }],
+      page: 1,
+      perPage: 30,
+      hasNext: false,
+      meta: makeMeta(),
+    }),
     setIssueAssignees: async (_repo, number, assignees) => ({ number, assignees }),
-    listReleases: async () => ({ items: [{ tag_name: "v1.0.0" }], page: 1, perPage: 30, hasNext: false, meta: makeMeta() }),
+    listReleases: async () => ({
+      items: [{ tag_name: "v1.0.0" }],
+      page: 1,
+      perPage: 30,
+      hasNext: false,
+      meta: makeMeta(),
+    }),
     listTags: async () => ({ items: [{ name: "v1.0.0" }], page: 1, perPage: 30, hasNext: false, meta: makeMeta() }),
-    compareCommits: async (_repo, base, head) => ({ data: { status: "ahead", base, head, ahead_by: 2 }, meta: makeMeta() }),
-    getTree: async (_repo, ref) => ({ data: { sha: ref, tree: [{ path: "README.md", type: "blob" }] }, meta: makeMeta() }),
+    compareCommits: async (_repo, base, head) => ({
+      data: { status: "ahead", base, head, ahead_by: 2 },
+      meta: makeMeta(),
+    }),
+    getTree: async (_repo, ref) => ({
+      data: { sha: ref, tree: [{ path: "README.md", type: "blob" }] },
+      meta: makeMeta(),
+    }),
     searchGitHub: async (kind, query) => ({
       items: [{ kind, query, id: 1 }],
       page: 1,
@@ -154,8 +184,20 @@ function makeMockGitHub(overrides: Partial<GitHubMcpSurface> = {}): GitHubMcpSur
       hasNext: false,
       meta: makeMeta(),
     }),
-    listWorkflows: async () => ({ items: [{ id: 1, name: "CI" }], page: 1, perPage: 30, hasNext: false, meta: makeMeta() }),
-    listWorkflowRuns: async () => ({ items: [{ id: 55, status: "completed" }], page: 1, perPage: 30, hasNext: false, meta: makeMeta() }),
+    listWorkflows: async () => ({
+      items: [{ id: 1, name: "CI" }],
+      page: 1,
+      perPage: 30,
+      hasNext: false,
+      meta: makeMeta(),
+    }),
+    listWorkflowRuns: async () => ({
+      items: [{ id: 55, status: "completed" }],
+      page: 1,
+      perPage: 30,
+      hasNext: false,
+      meta: makeMeta(),
+    }),
     rerunWorkflowRun: async (_repo, runId) => ({ runId, rerunRequested: true }),
     cancelWorkflowRun: async (_repo, runId) => ({ runId, cancelRequested: true }),
     getRateLimitFull: async () => ({
@@ -199,7 +241,8 @@ test("M1 oracle: GET /v1/secrets/list returns sorted names and count only, never
   assert.equal(body.route, "cloudflare-secrets-door");
 
   await assert.rejects(
-    () => handleSecretsList(new Request("https://fleet.test/v1/secrets/list"), ctx, makeDeps({ secretsStore: undefined })),
+    () =>
+      handleSecretsList(new Request("https://fleet.test/v1/secrets/list"), ctx, makeDeps({ secretsStore: undefined })),
     (err: unknown) => err instanceof FailClosed && err.status === 503,
   );
 });

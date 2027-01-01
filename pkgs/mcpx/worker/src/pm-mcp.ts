@@ -54,7 +54,12 @@ export const PM_TOOL_DEFINITIONS: ReadonlyArray<AdapterToolDefinition> = [
   {
     name: "pm.item.get",
     description: "Fetch a single PM item with full genealogy (identical to GET /api/items/:ref.json).",
-    inputSchema: { type: "object", properties: { ref: REF_PROP, tenant: TENANT_PROP }, required: ["ref"], additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      properties: { ref: REF_PROP, tenant: TENANT_PROP },
+      required: ["ref"],
+      additionalProperties: false,
+    },
     readOnly: true,
   },
   {
@@ -199,10 +204,20 @@ export async function handlePmToolCall(
     return { ok: false, status: 404, error: "unknown_tool", message: `unknown PM tool: ${toolName}` };
   }
   if (!context.grantedScopes.has(requiredScope) && !context.grantedScopes.has("*")) {
-    return { ok: false, status: 403, error: "insufficient_scope", message: `tool ${toolName} requires ${requiredScope}` };
+    return {
+      ok: false,
+      status: 403,
+      error: "insufficient_scope",
+      message: `tool ${toolName} requires ${requiredScope}`,
+    };
   }
   if (!pmEnv.PM_MANAGED_AUTHORITY || typeof pmEnv.PM_MANAGED_AUTHORITY.readPmApi !== "function") {
-    return { ok: false, status: 503, error: "pm_unavailable", message: "PM_MANAGED_AUTHORITY.readPmApi binding is not configured" };
+    return {
+      ok: false,
+      status: 503,
+      error: "pm_unavailable",
+      message: "PM_MANAGED_AUTHORITY.readPmApi binding is not configured",
+    };
   }
 
   const { tenants, hasWildcardTenant } = extractTenants(context.grantedScopes);
@@ -214,7 +229,12 @@ export async function handlePmToolCall(
       return { ok: false, status: 400, error: "invalid_args", message: "args.tenant must be a valid tenant id" };
     }
     if (!hasWildcardTenant && tenants.length > 0 && !tenants.includes(trimmed)) {
-      return { ok: false, status: 403, error: "tenant_mismatch", message: "tenant is not authorized by granted scopes" };
+      return {
+        ok: false,
+        status: 403,
+        error: "tenant_mismatch",
+        message: "tenant is not authorized by granted scopes",
+      };
     }
     resolvedTenant = trimmed;
   } else if (!hasWildcardTenant && tenants.length === 1) {

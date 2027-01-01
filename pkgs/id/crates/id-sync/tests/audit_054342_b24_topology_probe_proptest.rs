@@ -81,11 +81,7 @@ fn error_as_str_labels_are_unique_non_empty_lowercase_ascii() {
         .chain(config_labels)
     {
         assert!(!label.is_empty());
-        assert!(
-            label
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b == b'_')
-        );
+        assert!(label.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'));
     }
 }
 

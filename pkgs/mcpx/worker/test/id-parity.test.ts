@@ -111,9 +111,7 @@ function makeFileDescriptor(label: string, text: string): { id: string; obj: Fil
  * Helper mock fetch that handles Launchpad `/try/store/auth` Ed25519 challenge-response
  * with real signature verification and delegates all other requests to `onRequest`.
  */
-function createLaunchpadAuthFetch(
-  onRequest: (url: string, init: RequestInit, headers: Headers) => Promise<Response>,
-) {
+function createLaunchpadAuthFetch(onRequest: (url: string, init: RequestInit, headers: Headers) => Promise<Response>) {
   let issuedChallenge = "";
   let issuedTicket = "";
   return vi.fn(async (url: string, init: RequestInit = {}) => {
@@ -123,10 +121,10 @@ function createLaunchpadAuthFetch(
       if (body["op"] === "key") {
         issuedTicket = "ticket-test-001";
         issuedChallenge = `ID Launchpad sign-in\n${LAUNCHPAD_ORIGIN}\nnonce-test-001`;
-        return new Response(
-          JSON.stringify({ ticket: issuedTicket, options: { challenge: issuedChallenge } }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
+        return new Response(JSON.stringify({ ticket: issuedTicket, options: { challenge: issuedChallenge } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
       }
       if (body["op"] === "finish") {
         const resp = body["response"] as { id: string; signature: string };
@@ -177,7 +175,20 @@ describe("H-1, H-2, H-3 hidden blockade fixes and key-vault sentinel rejection",
 
   it("H-2: fleetCapabilitiesFromToken preserves host.*/pool.*/agent.* and rejects bare prefixes/wildcards [oracle: fleet-mcp.ts]", () => {
     const token = makeToken({
-      capabilities: ["fleet.repo.pulls.list", "host.*", "host.exec", "pool.list", "agent.run", "*", "ns:*", "host.", "pool.", "agent.", "fleet.", "cf.zones.list"],
+      capabilities: [
+        "fleet.repo.pulls.list",
+        "host.*",
+        "host.exec",
+        "pool.list",
+        "agent.run",
+        "*",
+        "ns:*",
+        "host.",
+        "pool.",
+        "agent.",
+        "fleet.",
+        "cf.zones.list",
+      ],
     });
     expect(fleetCapabilitiesFromToken(token)).toEqual([
       "fleet.repo.pulls.list",
@@ -257,11 +268,10 @@ describe("H-1, H-2, H-3 hidden blockade fixes and key-vault sentinel rejection",
     );
     expect(okHostExec).toEqual({ ok: true, requiredScope: "hosts:exec", repo: undefined });
 
-    const noScope = authorizeFleetToolCall(
-      makeToken({ scope: "hosts:read", capabilities: ["host.*"] }),
-      "host.exec",
-      { host: "h1", command: "uname -a" },
-    );
+    const noScope = authorizeFleetToolCall(makeToken({ scope: "hosts:read", capabilities: ["host.*"] }), "host.exec", {
+      host: "h1",
+      command: "uname -a",
+    });
     expect(noScope.ok).toBe(false);
     if (!noScope.ok) {
       expect(noScope.status).toBe(403);
@@ -293,11 +303,12 @@ describe("P1-8: ID_NAV Service Binding preference and fallback", () => {
   const ownerGrant = { ownerVerified: true, scopes: [ID_NAV_SCOPE], capabilities: [ID_NAV_TOOL] };
 
   it("prefers env.ID_NAV Service Binding over ID_NAV_BASE and still sends Authorization: Bearer [oracle: pkgs/id/nav-worker/src/index.ts:68-85]", async () => {
-    const bindingFetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
-      new Response(JSON.stringify({ neighbors: ["obj-2"] }), {
-        status: 200,
-        headers: { "content-type": "application/json", "x-id-nav-snapshot": "2026-12-31T00:00:00Z" },
-      }),
+    const bindingFetch = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ neighbors: ["obj-2"] }), {
+          status: 200,
+          headers: { "content-type": "application/json", "x-id-nav-snapshot": "2026-12-31T00:00:00Z" },
+        }),
     );
     const httpFetch = vi.fn();
     const env = {
@@ -574,20 +585,36 @@ describe("P1-8: Full 23-tool hosted id.* read/write + id.host.exec parity", () =
       ).ok,
     ).toBe(true);
     expect((await handleIdToolCall("id.graph.get", { id: a.id, details: true }, env, ctx, fetchMock)).ok).toBe(true);
-    expect((await handleIdToolCall("id.graph.get", { hash: a.obj.hash, limit: 5, before: 99 }, env, ctx, fetchMock)).ok).toBe(true);
+    expect(
+      (await handleIdToolCall("id.graph.get", { hash: a.obj.hash, limit: 5, before: 99 }, env, ctx, fetchMock)).ok,
+    ).toBe(true);
     // Reject mutually exclusive id + hash
-    expect((await handleIdToolCall("id.graph.get", { id: a.id, hash: a.obj.hash }, env, ctx, fetchMock)).ok).toBe(false);
+    expect((await handleIdToolCall("id.graph.get", { id: a.id, hash: a.obj.hash }, env, ctx, fetchMock)).ok).toBe(
+      false,
+    );
 
     expect(
-      (await handleIdToolCall("id.graph.node", { id: a.id, direction: "out", hops: 2, cursor: "c1", activity: true }, env, ctx, fetchMock)).ok,
+      (
+        await handleIdToolCall(
+          "id.graph.node",
+          { id: a.id, direction: "out", hops: 2, cursor: "c1", activity: true },
+          env,
+          ctx,
+          fetchMock,
+        )
+      ).ok,
     ).toBe(true);
-    expect((await handleIdToolCall("id.graph.node", { id: a.id, hops: 1, cursor: "c1" }, env, ctx, fetchMock)).ok).toBe(false);
+    expect((await handleIdToolCall("id.graph.node", { id: a.id, hops: 1, cursor: "c1" }, env, ctx, fetchMock)).ok).toBe(
+      false,
+    );
 
     expect((await handleIdToolCall("id.graph.feed", { feed: "recent", limit: 5 }, env, ctx, fetchMock)).ok).toBe(true);
     expect((await handleIdToolCall("id.graph.feed", { feed: "mine", limit: 5 }, env, ctx, fetchMock)).ok).toBe(true);
     expect(seenAuthCookies.some((u) => u.includes("feed=mine"))).toBe(true);
 
-    expect((await handleIdToolCall("id.graph.actions", { id: a.id, verb: "post", limit: 5 }, env, ctx, fetchMock)).ok).toBe(true);
+    expect(
+      (await handleIdToolCall("id.graph.actions", { id: a.id, verb: "post", limit: 5 }, env, ctx, fetchMock)).ok,
+    ).toBe(true);
 
     // Launchpad BFS walk (auto falls back to launchpad without id:nav:read)
     const walkLp = await handleIdToolCall(
@@ -637,10 +664,10 @@ describe("P1-8: Full 23-tool hosted id.* read/write + id.host.exec parity", () =
     // id.graph.walk backend="nav" succeeds via ID_NAV binding when idNavAuthorized + id:nav:read are granted
     const navBindingFetch = vi.fn(async (_u: RequestInfo | URL, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as { op: string; id: string };
-      return new Response(
-        JSON.stringify({ neighbors: body.id === "obj-1" ? ["obj-2"] : [] }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
+      return new Response(JSON.stringify({ neighbors: body.id === "obj-1" ? ["obj-2"] : [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
     });
     const walkNavOk = await handleIdToolCall(
       "id.graph.walk",
@@ -672,11 +699,20 @@ describe("P1-8: Full 23-tool hosted id.* read/write + id.host.exec parity", () =
       expect((blobRange.data as { status: number; byte_length: number }).status).toBe(206);
       expect((blobRange.data as { byte_length: number }).byte_length).toBe(4);
     }
-    expect((await handleIdToolCall("id.blob.get", { id: a.id, range: "bytes=0-1", offset: 0 }, env, ctx, fetchMock)).ok).toBe(false);
+    expect(
+      (await handleIdToolCall("id.blob.get", { id: a.id, range: "bytes=0-1", offset: 0 }, env, ctx, fetchMock)).ok,
+    ).toBe(false);
 
-    expect((await handleIdToolCall("id.publications.list", { q: "maze", kind: "app" }, env, ctx, fetchMock)).ok).toBe(true);
-    expect((await handleIdToolCall("id.apps.catalog", { host: "launchpad", q: "maze" }, env, ctx, fetchMock)).ok).toBe(true);
-    expect((await handleIdToolCall("id.replays.inventory", { cursor: "cur1", includeUntrusted: true }, env, ctx, fetchMock)).ok).toBe(true);
+    expect((await handleIdToolCall("id.publications.list", { q: "maze", kind: "app" }, env, ctx, fetchMock)).ok).toBe(
+      true,
+    );
+    expect((await handleIdToolCall("id.apps.catalog", { host: "launchpad", q: "maze" }, env, ctx, fetchMock)).ok).toBe(
+      true,
+    );
+    expect(
+      (await handleIdToolCall("id.replays.inventory", { cursor: "cur1", includeUntrusted: true }, env, ctx, fetchMock))
+        .ok,
+    ).toBe(true);
     expect(seenUrls.some((u) => u.includes("/try/store/api?discovery=1"))).toBe(true);
     expect(seenUrls.some((u) => u.includes("/try/replay-objects/v1/?cursor=cur1&includeUntrusted=1"))).toBe(true);
   });
@@ -787,7 +823,8 @@ describe("P1-8: Full 23-tool hosted id.* read/write + id.host.exec parity", () =
         // Every Launchpad write MUST include Origin, Cookie, and exact Content-Length
         expect(headers.get("origin")).toBe(LAUNCHPAD_ORIGIN);
         expect(headers.get("cookie")).toContain("__Host-launchpad=");
-        const rawBytes = init.body instanceof Uint8Array ? init.body : new TextEncoder().encode(String(init.body ?? ""));
+        const rawBytes =
+          init.body instanceof Uint8Array ? init.body : new TextEncoder().encode(String(init.body ?? ""));
         expect(headers.get("content-length")).toBe(String(rawBytes.byteLength));
 
         if (u.pathname === "/try/graph/api") {
@@ -941,9 +978,19 @@ describe("P1-8: Full 23-tool hosted id.* read/write + id.host.exec parity", () =
     expect(storePubRes.ok).toBe(true);
 
     // id.circles.{create, post, membership}
-    expect((await handleIdToolCall("id.circles.create", { name: "Core Team" }, env, writeCtx, fetchMock)).ok).toBe(true);
+    expect((await handleIdToolCall("id.circles.create", { name: "Core Team" }, env, writeCtx, fetchMock)).ok).toBe(
+      true,
+    );
     expect(
-      (await handleIdToolCall("id.circles.post", { circle: circleId, text: "Private update" }, env, writeCtx, fetchMock)).ok,
+      (
+        await handleIdToolCall(
+          "id.circles.post",
+          { circle: circleId, text: "Private update" },
+          env,
+          writeCtx,
+          fetchMock,
+        )
+      ).ok,
     ).toBe(true);
     expect(
       (
@@ -1007,15 +1054,41 @@ describe("P1-8: Full 23-tool hosted id.* read/write + id.host.exec parity", () =
     };
 
     // Reject disallowed subcommand, raw command field, and control chars/NUL in args
-    expect((await handleIdToolCall(ID_HOST_EXEC_TOOL, { subcommand: "bash" }, env, dualCtx, fleetFetch)).ok).toBe(false);
+    expect((await handleIdToolCall(ID_HOST_EXEC_TOOL, { subcommand: "bash" }, env, dualCtx, fleetFetch)).ok).toBe(
+      false,
+    );
     expect(
-      (await handleIdToolCall(ID_HOST_EXEC_TOOL, { subcommand: "status", command: "id; rm -rf /" }, env, dualCtx, fleetFetch)).ok,
+      (
+        await handleIdToolCall(
+          ID_HOST_EXEC_TOOL,
+          { subcommand: "status", command: "id; rm -rf /" },
+          env,
+          dualCtx,
+          fleetFetch,
+        )
+      ).ok,
     ).toBe(false);
     expect(
-      (await handleIdToolCall(ID_HOST_EXEC_TOOL, { subcommand: "status", args: ["bad\x00arg"] }, env, dualCtx, fleetFetch)).ok,
+      (
+        await handleIdToolCall(
+          ID_HOST_EXEC_TOOL,
+          { subcommand: "status", args: ["bad\x00arg"] },
+          env,
+          dualCtx,
+          fleetFetch,
+        )
+      ).ok,
     ).toBe(false);
     expect(
-      (await handleIdToolCall(ID_HOST_EXEC_TOOL, { subcommand: "status", args: ["line1\nrm -rf /"] }, env, dualCtx, fleetFetch)).ok,
+      (
+        await handleIdToolCall(
+          ID_HOST_EXEC_TOOL,
+          { subcommand: "status", args: ["line1\nrm -rf /"] },
+          env,
+          dualCtx,
+          fleetFetch,
+        )
+      ).ok,
     ).toBe(false);
     expect(fleetFetch).not.toHaveBeenCalled();
 
@@ -1073,7 +1146,11 @@ describe("P1-8: Full 23-tool hosted id.* read/write + id.host.exec parity", () =
     // Managed-MCP also enforces dual scope for id.host.exec
     const authorityOnlyWrite: PmManagedAuthorityBinding = {
       exchange: async () => ({ ok: false, reason: "invalid_client" }),
-      discover: async () => ({ ok: true, aliases: ["id_exec"], tools: [{ alias: "id_exec", tool: ID_HOST_EXEC_TOOL, params: [] }] }),
+      discover: async () => ({
+        ok: true,
+        aliases: ["id_exec"],
+        tools: [{ alias: "id_exec", tool: ID_HOST_EXEC_TOOL, params: [] }],
+      }),
       authorize: async () => ({
         ok: true,
         clientId: CLIENT_ID,
@@ -1211,12 +1288,11 @@ describe("Wave 2 Rework Regression Suite (B-1..B-4, W-1, W-3, W-4, strict arg va
     expect(navCalls).toHaveLength(0);
 
     // 3. Direct handleIdToolCall("id.nav") without idNavAuthorized fails closed 403
-    const directNavDenied = await handleIdToolCall(
-      ID_NAV_TOOL,
-      { op: "neighbors", id: "node-a" },
-      env,
-      { clientId: CLIENT_ID, ownerVerified: true, grantedScopes: new Set([ID_NAV_SCOPE]) },
-    );
+    const directNavDenied = await handleIdToolCall(ID_NAV_TOOL, { op: "neighbors", id: "node-a" }, env, {
+      clientId: CLIENT_ID,
+      ownerVerified: true,
+      grantedScopes: new Set([ID_NAV_SCOPE]),
+    });
     expect(directNavDenied.ok).toBe(false);
     if (!directNavDenied.ok) expect(directNavDenied.status).toBe(403);
     expect(navCalls).toHaveLength(0);
@@ -1555,11 +1631,16 @@ describe("Wave 2 Rework Regression Suite (B-1..B-4, W-1, W-3, W-4, strict arg va
       const u = new URL(url);
       const uploadOp = u.searchParams.get("upload");
       if (uploadOp === "init") {
-        const rawBytes = init.body instanceof Uint8Array ? init.body : new TextEncoder().encode(String(init.body ?? ""));
+        const rawBytes =
+          init.body instanceof Uint8Array ? init.body : new TextEncoder().encode(String(init.body ?? ""));
         const parsed = JSON.parse(new TextDecoder().decode(rawBytes)) as Record<string, unknown>;
         initBodies.push(parsed);
         return new Response(
-          JSON.stringify({ uploadId: `upl-${initBodies.length}`, totalSize: parsed["totalSize"], chunkBytes: parsed["chunkBytes"] }),
+          JSON.stringify({
+            uploadId: `upl-${initBodies.length}`,
+            totalSize: parsed["totalSize"],
+            chunkBytes: parsed["chunkBytes"],
+          }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
       }

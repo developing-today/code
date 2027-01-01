@@ -23,6 +23,7 @@ Dynamic library loading (`dlopen` / `LoadLibraryExW` / `dyld`) sits at the riski
 4. **Rust `1.99.1`–`1.101` FFI/ABI Guardrails**: Fixed an `x86_64` `rustc` miscompilation of FFI `bool` return values (`1.99.1`, Oct 15, 2026), guaranteed mutual ABI compatibility between `extern "C"` and `extern "C-unwind"`, turned `no_mangle_generic_items` into a hard error, and added `invalid_runtime_symbol_definitions` (deny-by-default), `suspicious_runtime_symbol_definitions`, and `c_void_returns` lints.
 
 **Bottom-line architectural recommendation for `developing-today/code` (`id`, `fleet`, `roc`):**
+
 - **Use `libloading` `0.9.1` (pinned with explicit OS flags) for low-level host/plugin loaders** (such as Roc host/platform dynamic libraries, `stabby` plugins, or optional GPU/BLAS/NDI runtimes), enforcing **absolute paths + `RTLD_NOW | RTLD_LOCAL` on Unix** and **`LOAD_WITH_ALTERED_SEARCH_PATH` / `LOAD_LIBRARY_SEARCH_SYSTEM32` (never `flags = 0` on bare names) on Windows**.
 - **Use `dlopen2` `0.9.0` (`WrapperApi` / `Container`) when binding a fixed C struct of 10+ exported symbols** to eliminate repetitive `lib.get::<...>(b"...")` boilerplate and dangling-symbol risks.
 - **Treat `dlopen-rs` `0.9.0` as specialized/experimental (Linux ELF `no_std` / in-memory loading only)**: do not substitute its `cdylib` or standalone `rtld` for glibc `ld.so` in production `id`/`fleet` daemons (`dlinfo` is unimplemented and `dlerror` is a placeholder in `cdylib`).
@@ -31,16 +32,16 @@ Dynamic library loading (`dlopen` / `LoadLibraryExW` / `dyld`) sits at the riski
 
 ## 1. Crate-by-Crate Comparison (Late 2026)
 
-| Dimension | `libloading` `0.9.1` | `dlopen2` `0.9.0` | `dlopen-rs` `0.9.0` |
-| :--- | :--- | :--- | :--- |
-| **Release / Ecosystem** | `0.9.1` (Nov 2026; Fedora 46 `rust-libloading-0.9.1`); ~68.2M dl/mo | `0.9.0` (Jul/Oct 2026; Rust 2024); ~6.96M dl/mo | `0.9.0` (Nov 9, 2026; Rust `1.93+`, Rust 2024); niche/embedded |
-| **License / Size** | ISC (~1.5K SLoC) | MIT (~1K SLoC + `dlopen2_derive ^0.5`) | Apache-2.0 (~3.5K SLoC, built on `elf_loader`) |
-| **Implementation** | Thin wrapper over OS `dlopen` / `LoadLibraryExW` | Thin wrapper + derive-based `Container`/`WrapperApi` | Pure-Rust ELF dynamic linker (`std` or `no_std` + `use-syscall`) |
-| **Platforms** | Linux, macOS, Windows, BSDs, Android | Cross-platform Unix + Windows (`windows-sys ^0.61`, `libc ^0.2`) | Linux ELF only (`x86_64`, `AArch64`, `RISC-V 64`) |
-| **In-Memory Loading** | No (OS file path only) | No (OS file path only) | **Yes** (`dlopen_from_binary` from ELF bytes in RAM) |
-| **Symbol Versioning** | Via `os::unix` / `dlvsym` manual FFI | Not built-in | Optional `version` feature (`ElfLibrary::get_version`) |
-| **Dangling Symbol Safety** | Borrow-checked `Symbol<'lib, T>` lifetime | `Container<T>` / `WrapperApi` owns library + symbols together | Borrow-checked symbol handle tied to `ElfLibrary` |
-| **Known Caveats** | `0.9.0` broke older `rust-bindgen` codegen (`#3332`); `flags = 0` on Windows allows CWD hijack | `FreeBSD` `dlerror()` thread-safety caveat; no `SetErrorMode` wrapper on Windows | `cdylib` lacks `dlinfo` and uses placeholder `dlerror`; standalone `rtld` not yet glibc `ld.so`-compatible |
+| Dimension                  | `libloading` `0.9.1`                                                                           | `dlopen2` `0.9.0`                                                                | `dlopen-rs` `0.9.0`                                                                                        |
+| :------------------------- | :--------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------- |
+| **Release / Ecosystem**    | `0.9.1` (Nov 2026; Fedora 46 `rust-libloading-0.9.1`); ~68.2M dl/mo                            | `0.9.0` (Jul/Oct 2026; Rust 2024); ~6.96M dl/mo                                  | `0.9.0` (Nov 9, 2026; Rust `1.93+`, Rust 2024); niche/embedded                                             |
+| **License / Size**         | ISC (~1.5K SLoC)                                                                               | MIT (~1K SLoC + `dlopen2_derive ^0.5`)                                           | Apache-2.0 (~3.5K SLoC, built on `elf_loader`)                                                             |
+| **Implementation**         | Thin wrapper over OS `dlopen` / `LoadLibraryExW`                                               | Thin wrapper + derive-based `Container`/`WrapperApi`                             | Pure-Rust ELF dynamic linker (`std` or `no_std` + `use-syscall`)                                           |
+| **Platforms**              | Linux, macOS, Windows, BSDs, Android                                                           | Cross-platform Unix + Windows (`windows-sys ^0.61`, `libc ^0.2`)                 | Linux ELF only (`x86_64`, `AArch64`, `RISC-V 64`)                                                          |
+| **In-Memory Loading**      | No (OS file path only)                                                                         | No (OS file path only)                                                           | **Yes** (`dlopen_from_binary` from ELF bytes in RAM)                                                       |
+| **Symbol Versioning**      | Via `os::unix` / `dlvsym` manual FFI                                                           | Not built-in                                                                     | Optional `version` feature (`ElfLibrary::get_version`)                                                     |
+| **Dangling Symbol Safety** | Borrow-checked `Symbol<'lib, T>` lifetime                                                      | `Container<T>` / `WrapperApi` owns library + symbols together                    | Borrow-checked symbol handle tied to `ElfLibrary`                                                          |
+| **Known Caveats**          | `0.9.0` broke older `rust-bindgen` codegen (`#3332`); `flags = 0` on Windows allows CWD hijack | `FreeBSD` `dlerror()` thread-safety caveat; no `SetErrorMode` wrapper on Windows | `cdylib` lacks `dlinfo` and uses placeholder `dlerror`; standalone `rtld` not yet glibc `ld.so`-compatible |
 
 ---
 
@@ -64,6 +65,7 @@ A November 2026 security audit of real-world `libloading 0.9` loader code ([`Gra
 ## 3. Pure-Rust ELF Dynamic Linking (`dlopen-rs` `0.9.0`) & `no_std` Trade-Offs
 
 [`dlopen-rs` `0.9.0`](https://lib.rs/crates/dlopen-rs) (Nov 9, 2026) represents an important architectural milestone for Linux ELF targets:
+
 - **What it enables**:
   - Loading shared objects in **`no_std` + `alloc`** Linux environments via direct syscalls (`default-features = false, features = ["use-syscall"]`) — useful for static `musl` binaries (`crt-static`) where `musl`'s `dlopen` is a stub, or for minimal unikernel/sandboxed runtimes.
   - **`dlopen_from_binary`**: Mapping and relocating an ELF shared object directly from an in-memory byte slice without writing a temporary `.so` to disk (avoiding `memfd_create` + `/proc/self/fd/N` workarounds on restricted filesystems).

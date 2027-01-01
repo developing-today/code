@@ -4,6 +4,7 @@ Oracles: the cache verdict is independent of heavy test verdicts, and only
 a live, nonempty artifact from the requested run and attempt is admissible.
 """
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -50,12 +51,30 @@ class NightlyCacheTest(unittest.TestCase):
         self.assertNotIn("#checks.", CRANE)
         self.assertNotIn("continue-on-error:", CRANE)
         self.assertIn("nix store verify", CRANE)
-        self.assertIn("lookup-only: true", CRANE)
+        self.assertNotIn("lookup-only:", CRANE)
+        self.assertIn("actions/cache/restore@", CRANE)
+        self.assertIn("actions/cache/save@", CRANE)
+        self.assertIn("actions/upload-artifact@", CRANE)
+        self.assertIn("if-no-files-found: error", CRANE)
+        self.assertIn("name: id-nightly-crane-${{ github.run_attempt }}", CRANE)
+        self.assertIn("steps.crane_publish.outputs.artifact-id", CRANE)
+        transfer = CRANE.split("- name: Verify both Crane closures", 1)[1].split(
+            "- uses: actions/cache/save@", 1
+        )[0]
+        self.assertNotIn("if:", transfer)
+        self.assertLess(
+            transfer.index("nix store verify"),
+            transfer.index("actions/upload-artifact@"),
+        )
         self.assertIn("id-check-cargo-nix-cache-v4-", CRANE)
         self.assertIn("needs: [select-checks, warmup, crane-deps]", MATRIX)
         self.assertIn("needs.crane-deps.result == 'success'", MATRIX)
-        self.assertIn("key: ${{ needs.crane-deps.outputs.key }}", MATRIX)
-        self.assertIn("fail-on-cache-miss: true", MATRIX)
+        self.assertIn("CRANE_KEY: ${{ needs.crane-deps.outputs.key }}", MATRIX)
+        self.assertIn(
+            "artifact-ids: ${{ needs.crane-deps.outputs.artifact_id }}", MATRIX
+        )
+        self.assertIn("digest-mismatch: error", MATRIX.split("id: crane_restore", 1)[1])
+        self.assertNotIn("actions/cache/restore@", MATRIX)
         for name in ("planted-bug-check", "nixos-integration"):
             self.assertIn(
                 f"contains(needs.select-checks.outputs.checks, '{name}')", CRANE
@@ -67,30 +86,45 @@ class NightlyCacheTest(unittest.TestCase):
     def test_crane_import_rejects_misses_and_unusable_archives(self):
         step = MATRIX.split("- name: Verify shared Crane imports", 1)[1]
         script = textwrap.dedent(step.split("run: |\n", 1)[1].split("\n      # ", 1)[0])
-        for hit, status, result in (
-            ("true", 0, 0),
-            ("false", 0, 1),
-            ("", 0, 1),
-            ("true", 9, 9),
+        manifest = b"/nix/store/fixture-artifacts\n/nix/store/fixture-vendor\n"
+        key = "id-planted-deps-v1-" + hashlib.sha256(manifest).hexdigest()
+        for artifact, roots, info, status, result in (
+            ("42", manifest, True, 0, 0),
+            ("", manifest, True, 0, 1),
+            ("invalid", manifest, True, 0, 1),
+            ("42", manifest, False, 0, 1),
+            ("42", None, True, 0, 1),
+            ("42", b"stale", True, 0, 1),
+            ("42", manifest, True, 9, 9),
         ):
-            with self.subTest(hit=hit, status=status):
+            with (
+                self.subTest(artifact=artifact, roots=roots, info=info, status=status),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                cache = Path(tmp) / "cargo-nix-cache"
+                cache.mkdir()
+                if info:
+                    (cache / "nix-cache-info").write_text("StoreDir: /nix/store\n")
+                if roots:
+                    (cache / "crane-roots").write_bytes(roots)
                 proc = subprocess.run(
                     ["bash", "-c", 'nix() { echo "$*"; return "$STATUS"; }\n' + script],
                     env={
-                        "EXACT_HIT": hit,
+                        "PATH": os.environ["PATH"],
+                        "CRANE_ARTIFACT_ID": artifact,
+                        "CRANE_KEY": key,
                         "STATUS": str(status),
-                        "RUNNER_TEMP": "/fixture",
+                        "RUNNER_TEMP": tmp,
                     },
                     capture_output=True,
                     text=True,
                     timeout=5,
                 )
                 self.assertEqual(proc.returncode, result, proc.stderr + proc.stdout)
-                if hit == "true":
+                if result != 1:
                     self.assertIn("build --no-link --max-jobs 0", proc.stdout)
                     self.assertIn(
-                        "--substituters file:///fixture/cargo-nix-cache?trusted=1",
-                        proc.stdout,
+                        f"--substituters file://{cache}?trusted=1", proc.stdout
                     )
                     self.assertIn("check-cargo-artifacts", proc.stdout)
                     self.assertIn("check-cargo-vendor-dir", proc.stdout)

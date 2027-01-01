@@ -51,7 +51,15 @@ class ExportPrMetadataTests(unittest.TestCase):
                 ["--repo=", "--input-json", "x.json", "--dry-run"],
                 ["--repo", "", "--input-json", "x.json", "--dry-run"],
                 ["--repo", "o/r", "--input-json", "", "--dry-run"],
-                ["--repo", "o/r", "--input-json", "x.json", "--dry-run", "--source-provenance", ""],
+                [
+                    "--repo",
+                    "o/r",
+                    "--input-json",
+                    "x.json",
+                    "--dry-run",
+                    "--source-provenance",
+                    "",
+                ],
                 ["--dry-run=true", "--repo", "o/r", "--input-json", "x.json"],
                 ["--repo", "bad-repo", "--input-json", "x.json", "--dry-run"],
                 ["--repo", "../evil", "--input-json", "x.json", "--dry-run"],
@@ -425,7 +433,9 @@ class ExportPrMetadataTests(unittest.TestCase):
                     self.assertEqual(summary["skipped_non_public_numbers"], [1])
                     self.assertFalse((out_dir / "owner" / "secret").exists())
 
-    def test_direct_export_sanitizes_signed_urls_actions_hosts_backticks_and_emails(self):
+    def test_direct_export_sanitizes_signed_urls_actions_hosts_backticks_and_emails(
+        self,
+    ):
         # Oracle (#32402 / Reviewer B1 + Challenger BLOCKING-4): standalone
         # export_pr_metadata redacts signed URLs, *.actions.githubusercontent.com,
         # backtick/brace-wrapped forbidden hosts, mailto:, and raw emails while
@@ -497,7 +507,9 @@ class ExportPrMetadataTests(unittest.TestCase):
                 "/actions/runs/5/logs",
             ):
                 self.assertNotIn(forbidden, raw)
-            self.assertIn("https://github.com/owner/repo/pull/7", doc["comments"][0]["body"])
+            self.assertIn(
+                "https://github.com/owner/repo/pull/7", doc["comments"][0]["body"]
+            )
             self.assertIn("actions/checkout@v4.1.0", doc["comments"][0]["body"])
             self.assertIn("`[redacted-url]`", doc["comments"][0]["body"])
             self.assertIn("[redacted-email]", doc["comments"][0]["body"])
@@ -571,11 +583,17 @@ class ExportPrMetadataTests(unittest.TestCase):
             ("Contact alice@corp.internal", "Contact [redacted-email]"),
             ("Contact bob@private.org.", "Contact [redacted-email]."),
             ("Contact dev+tag@sub.example.co.uk!", "Contact [redacted-email]!"),
-            ("Contact alice@corp.com: please reply", "Contact [redacted-email]: please reply"),
+            (
+                "Contact alice@corp.com: please reply",
+                "Contact [redacted-email]: please reply",
+            ),
             ("Contact alice@corp.com:", "Contact [redacted-email]:"),
             ("Mail mailto:bob@private.org now", "Mail [redacted-email] now"),
             ("Mail MAILTO:BOB@PRIVATE.ORG.", "Mail [redacted-email]."),
-            ("Legacy user@163.com and ops@1password.com", "Legacy [redacted-email] and [redacted-email]"),
+            (
+                "Legacy user@163.com and ops@1password.com",
+                "Legacy [redacted-email] and [redacted-email]",
+            ),
         ]
         for raw, expected in redacted_cases:
             with self.subTest(raw=raw):
@@ -607,15 +625,29 @@ class ExportPrMetadataTests(unittest.TestCase):
                             "number": 50,
                             "visibility": "public",
                             "head_sha": SHA_A,
-                            "base": {"repo": {"full_name": "owner/repo", "private": True}},
-                            "head": {"repo": {"full_name": "owner/repo", "private": False}},
+                            "base": {
+                                "repo": {"full_name": "owner/repo", "private": True}
+                            },
+                            "head": {
+                                "repo": {"full_name": "owner/repo", "private": False}
+                            },
                         },
                         {
                             "number": 51,
                             "visibility": "public",
                             "head_sha": SHA_A,
-                            "base": {"repo": {"full_name": "owner/repo", "visibility": "internal"}},
-                            "head": {"repo": {"full_name": "owner/repo", "visibility": "public"}},
+                            "base": {
+                                "repo": {
+                                    "full_name": "owner/repo",
+                                    "visibility": "internal",
+                                }
+                            },
+                            "head": {
+                                "repo": {
+                                    "full_name": "owner/repo",
+                                    "visibility": "public",
+                                }
+                            },
                         },
                     ],
                 },

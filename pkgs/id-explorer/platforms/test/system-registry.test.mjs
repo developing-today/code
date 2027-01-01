@@ -1,6 +1,7 @@
 import test from "node:test";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { buildChip8Descriptor, CHIP8_SYSTEM_DESCRIPTOR } from "../adapters/chip8.mjs";
 
 import {
   ALLOWED_COMPATIBILITY_TIERS,
@@ -12,6 +13,85 @@ import {
   defaultRegistry,
   validateSystemDescriptor,
 } from "../system-registry.mjs";
+
+// Match shared fields only. Guest RAM banks and native pixel encodings
+// are distinct from the host memory ceiling and the presenter format.
+function checkDeclaredLimits(system, decl) {
+  const { systemId, limits, capabilities } = system;
+  const { display, cartridge, program, memory, input, vm, cpu, timers } = decl.components;
+  const match = (key, expected) => assert.equal(limits[key], expected, systemId + "." + key);
+  assert.equal(capabilities.display, display.kind, systemId);
+  const extended = systemId === "superchip" || systemId === "xochip";
+  if (!extended) {
+    match("width", display.width ?? display.preview_width);
+    match("height", display.height ?? display.preview_height);
+  }
+  if (display.kind !== "text-stream") match("targetHz", display.frame_rate_hz);
+  if (decl.performance.class === "ecs-frame-locked") match("targetHz", decl.performance.frame_rate_hz);
+  if (systemId === "nes") assert.equal(display.format, "rgba8888");
+  if (display.format !== undefined) assert.equal(capabilities.displayFormat, display.format, systemId);
+  if (program?.kind === "bytecode-rom") {
+    assert.equal(program.load_address, memory.rom_base, systemId);
+    match("targetHz", timers.rate_hz);
+    match("maxRomBytes", limits.maxMemoryBytes - program.load_address);
+    if (systemId !== "xochip") match("maxMemoryBytes", memory.bytes);
+    assert.equal(input.keys, 16);
+    assert.deepEqual(capabilities.input, ["hex-keypad"]);
+  } else {
+    match("maxRomBytes", cartridge.max_bytes);
+    if (memory) match("maxMemoryBytes", memory.bytes ?? memory.max_linear_memory_bytes);
+    if (systemId === "uxn") match("maxMemoryBytes", cpu.ram_bytes);
+    if (systemId === "glulx") match("maxMemoryBytes", cpu.max_memory_bytes);
+    if (input.kind.startsWith("gamepad")) {
+      // The older fantasy-console descriptors name pads by player count.
+      // The hardware adapters and MicroW8 name them by buttons per pad.
+      const byButtons = ["microw8", "nes", "gb", "gbc"].includes(systemId);
+      const size = input.buttons ?? (byButtons ? input.buttons_per_pad : input.players);
+      assert.ok(capabilities.input.includes("gamepad-" + size), systemId);
+      assert.equal(input.button_names.length, input.buttons ?? input.buttons_per_pad, systemId);
+    } else {
+      assert.ok(capabilities.input.includes(input.kind), systemId);
+    }
+  }
+  const extensions = (cartridge ?? program).extensions;
+  if (["chip8", "nes", "snes", "zmachine", "glulx"].includes(systemId)) {
+    assert.ok(Array.isArray(extensions), systemId + " must declare extensions");
+  }
+  if (extensions !== undefined && !extended) {
+    assert.deepEqual(system.extensions, extensions.map(ext => ext.startsWith(".") ? ext : "." + ext), systemId);
+  }
+  if (["uxn", "vircon32", "gba", "dos", "snes", "genesis", "psx", "n64"].includes(systemId)) {
+    assert.equal(cpu.instruction_step, true, systemId);
+  }
+  if (["zzt", "makecode-arcade"].includes(systemId)) assert.equal(vm.instruction_step, false, systemId);
+  if (["gb", "gbc", "vircon32"].includes(systemId)) match("maxFuelPerFrame", cpu.max_fuel_per_frame);
+  if (systemId === "nes") match("maxFuelPerFrame", decl.performance.max_fuel_per_frame);
+  if (systemId === "zzt") match("maxFuelPerFrame", vm.max_fuel_per_turn);
+  if (systemId === "makecode-arcade") match("maxFuelPerFrame", vm.max_fuel_per_frame);
+  for (const section of [decl.performance, cpu, vm]) {
+    if (!section) continue;
+    if ("instruction_step" in section) {
+      assert.equal(capabilities.stepMode === "instruction", section.instruction_step, systemId);
+    }
+    for (const key of ["max_fuel_per_frame", "max_fuel_per_turn"]) {
+      if (key in section) match("maxFuelPerFrame", section[key]);
+    }
+  }
+}
+
+test("CHIP-8 accepts .c8 without changing .ch8 defaults or the other profiles", () => {
+  assert.deepEqual(defaultRegistry.findByExtension(".C8").map(s => s.systemId), ["chip8"]);
+  assert.deepEqual(CHIP8_SYSTEM_DESCRIPTOR.extensions, [".ch8", ".c8"]);
+  for (const id of ["chip8", "superchip", "xochip"]) {
+    const registered = defaultRegistry.get(id);
+    const adapter = buildChip8Descriptor(id);
+    assert.deepEqual(registered.extensions, id === "chip8" ? [".ch8", ".c8"] : [".ch8"]);
+    assert.deepEqual(adapter.extensions, registered.extensions);
+    assert.deepEqual(adapter.compatibility, registered.compatibility);
+    assert.deepEqual(adapter.limits, registered.limits);
+    assert.deepEqual(adapter.capabilities, registered.capabilities);
+  }
+});
 
 test("registry matches every cartridge declaration and its audio capability (#32083)", () => {
   // Parse TOML with the same Python stdlib parser as check_declarations.py.
@@ -35,6 +115,7 @@ print(json.dumps({str(path): tomllib.loads(path.read_text(encoding="utf-8"))
     const { declarationPath, systemId } = system;
     const decl = declarations[declarationPath];
     assert.ok(decl, systemId);
+    checkDeclaredLimits(system, decl);
     assert.equal(decl.kind, system.runtimeKind, systemId);
     assert.equal(decl.roc_app_platform, system.rocAppPlatform, systemId);
     assert.equal(decl.compatibility.tier, system.compatibility.tier, systemId);
@@ -51,10 +132,10 @@ print(json.dumps({str(path): tomllib.loads(path.read_text(encoding="utf-8"))
     const audio = decl.components.audio?.kind ?? "none";
     assert.equal(audio === "beeper" ? "beep" : audio, system.capabilities.audio, systemId);
     if (audio === "pcm") assert.ok(decl.capabilities.optional.includes("audio.pcm"), systemId);
-    // CHIP-8 describes all three profiles and the additional .c8 extension.
+    assert.equal(decl.compatibility.guest_format, system.compatibility.guestFormat, systemId);
+    // The shared CHIP-8 scope additionally describes both extended profiles.
     if (systemId !== "chip8") {
       assert.equal(decl.compatibility.scope, system.compatibility.scope, systemId);
-      assert.equal(decl.compatibility.guest_format, system.compatibility.guestFormat, systemId);
     }
   }
   assert.deepEqual(represented, new Set(Object.keys(declarations)));

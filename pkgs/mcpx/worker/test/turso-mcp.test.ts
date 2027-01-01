@@ -105,8 +105,8 @@ describe("turso-mcp adapter", () => {
   });
 
   it("blocks mutating SQL on turso.sql.query and allows it on turso.sql.exec with turso:write", async () => {
-    const fetchFn = vi.fn(async () =>
-      new Response(JSON.stringify({ results: [] }), { headers: { "content-type": "application/json" } }),
+    const fetchFn = vi.fn(
+      async () => new Response(JSON.stringify({ results: [] }), { headers: { "content-type": "application/json" } }),
     );
     const denied = await handleTursoToolCall(
       "turso.sql.query",

@@ -10,8 +10,8 @@ use id_android_remote::chat::{ChatLine, ChatLog, MAX_CHAT_BYTES, MAX_CHAT_LINES,
 use serde_json::json;
 
 #[test]
-fn blobs_put_frame_and_receipt_enforce_size_hash_and_reply_contracts()
--> Result<(), Box<dyn Error>> {
+fn blobs_put_frame_and_receipt_enforce_size_hash_and_reply_contracts() -> Result<(), Box<dyn Error>>
+{
     let payload = b"roc-android-blob";
     let frame = blob_put_frame(payload)?;
     assert_eq!(frame["type"], "blob_put");
@@ -42,8 +42,7 @@ fn blobs_put_frame_and_receipt_enforce_size_hash_and_reply_contracts()
 }
 
 #[test]
-fn chat_frame_trims_and_rejects_empty_control_and_oversize_lines()
--> Result<(), Box<dyn Error>> {
+fn chat_frame_trims_and_rejects_empty_control_and_oversize_lines() -> Result<(), Box<dyn Error>> {
     let ok = chat_frame("  ready to play  ")?;
     assert_eq!(ok, json!({"type": "chat", "text": "ready to play"}));
 

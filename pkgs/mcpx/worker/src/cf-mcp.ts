@@ -310,7 +310,8 @@ function resolveCfConfig(env: unknown): { base: string; token: string; accountId
   const token = typeof env.CF_API_TOKEN === "string" ? env.CF_API_TOKEN.trim() : "";
   const accountId = typeof env.CF_ACCOUNT_ID === "string" ? env.CF_ACCOUNT_ID.trim() : "";
   if (!token || !accountId || !SAFE_ID_RE.test(accountId)) return null;
-  const rawBase = typeof env.CF_API_BASE === "string" && env.CF_API_BASE.trim() ? env.CF_API_BASE.trim() : DEFAULT_CF_API_BASE;
+  const rawBase =
+    typeof env.CF_API_BASE === "string" && env.CF_API_BASE.trim() ? env.CF_API_BASE.trim() : DEFAULT_CF_API_BASE;
   try {
     const parsed = new URL(rawBase);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
@@ -396,12 +397,7 @@ async function readBoundedResponse(response: Response): Promise<unknown> {
   }
 }
 
-async function cfRequest(
-  url: string,
-  init: RequestInit,
-  token: string,
-  fetchFn: FetchFn,
-): Promise<AdapterCallResult> {
+async function cfRequest(url: string, init: RequestInit, token: string, fetchFn: FetchFn): Promise<AdapterCallResult> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
@@ -586,7 +582,12 @@ export async function handleCfToolCall(
       if (typeof args.cursor === "string" && args.cursor) params.set("cursor", args.cursor);
       if (args.limit !== undefined) {
         if (typeof args.limit !== "number" || !Number.isInteger(args.limit) || args.limit < 1 || args.limit > 1000) {
-          return { ok: false, status: 400, error: "invalid_args", message: "limit must be an integer between 1 and 1000." };
+          return {
+            ok: false,
+            status: 400,
+            error: "invalid_args",
+            message: "limit must be an integer between 1 and 1000.",
+          };
         }
         params.set("limit", String(args.limit));
       }
@@ -647,12 +648,22 @@ export async function handleCfToolCall(
       const zoneId = safeId(args.zone_id);
       const recordId = args.record_id === undefined ? undefined : safeId(args.record_id);
       if (!zoneId || (args.record_id !== undefined && !recordId)) {
-        return { ok: false, status: 400, error: "invalid_args", message: "Valid zone_id (and optional record_id) required." };
+        return {
+          ok: false,
+          status: 400,
+          error: "invalid_args",
+          message: "Valid zone_id (and optional record_id) required.",
+        };
       }
       if (typeof args.type !== "string" || !SAFE_DNS_TYPE_RE.test(args.type)) {
         return { ok: false, status: 400, error: "invalid_args", message: "Invalid DNS record type." };
       }
-      if (typeof args.name !== "string" || !args.name.trim() || typeof args.content !== "string" || !args.content.trim()) {
+      if (
+        typeof args.name !== "string" ||
+        !args.name.trim() ||
+        typeof args.content !== "string" ||
+        !args.content.trim()
+      ) {
         return { ok: false, status: 400, error: "invalid_args", message: "name and content are required strings." };
       }
       const body: Record<string, unknown> = {
@@ -662,7 +673,12 @@ export async function handleCfToolCall(
       };
       if (args.ttl !== undefined) {
         if (typeof args.ttl !== "number" || !Number.isInteger(args.ttl) || args.ttl < 1 || args.ttl > 86400) {
-          return { ok: false, status: 400, error: "invalid_args", message: "ttl must be an integer between 1 and 86400." };
+          return {
+            ok: false,
+            status: 400,
+            error: "invalid_args",
+            message: "ttl must be an integer between 1 and 86400.",
+          };
         }
         body.ttl = args.ttl;
       }
@@ -673,7 +689,12 @@ export async function handleCfToolCall(
         body.proxied = args.proxied;
       }
       if (args.priority !== undefined) {
-        if (typeof args.priority !== "number" || !Number.isInteger(args.priority) || args.priority < 0 || args.priority > 65535) {
+        if (
+          typeof args.priority !== "number" ||
+          !Number.isInteger(args.priority) ||
+          args.priority < 0 ||
+          args.priority > 65535
+        ) {
           return { ok: false, status: 400, error: "invalid_args", message: "priority must be 0..65535." };
         }
         body.priority = args.priority;
@@ -695,12 +716,27 @@ export async function handleCfToolCall(
 
     case "cf.kv.put": {
       const nsId = safeId(args.namespace_id);
-      if (!nsId || typeof args.key !== "string" || !args.key || args.key.length > 512 || typeof args.value !== "string") {
-        return { ok: false, status: 400, error: "invalid_args", message: "Valid namespace_id, key, and string value required." };
+      if (
+        !nsId ||
+        typeof args.key !== "string" ||
+        !args.key ||
+        args.key.length > 512 ||
+        typeof args.value !== "string"
+      ) {
+        return {
+          ok: false,
+          status: 400,
+          error: "invalid_args",
+          message: "Valid namespace_id, key, and string value required.",
+        };
       }
       const params = new URLSearchParams();
       if (args.expiration_ttl !== undefined) {
-        if (typeof args.expiration_ttl !== "number" || !Number.isInteger(args.expiration_ttl) || args.expiration_ttl < 60) {
+        if (
+          typeof args.expiration_ttl !== "number" ||
+          !Number.isInteger(args.expiration_ttl) ||
+          args.expiration_ttl < 60
+        ) {
           return { ok: false, status: 400, error: "invalid_args", message: "expiration_ttl must be an integer >= 60." };
         }
         params.set("expiration_ttl", String(args.expiration_ttl));

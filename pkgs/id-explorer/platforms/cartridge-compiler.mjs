@@ -5,6 +5,7 @@
 // runs identically in Cloudflare Workers, browsers, and Node.js.
 
 import { checkSpdxPolicy, defaultRegistry } from "./system-registry.mjs";
+import { parseLk12Disk } from "./cart-liko12.mjs";
 import { parseP8Cartridge } from "./cart-pico8.mjs";
 import { parseTicCartridge } from "./cart-tic80.mjs";
 import { sha256Hex } from "./sha256.mjs";
@@ -6065,67 +6066,6 @@ function validateMicrow8Pure(bytes, maxMemoryBytes = 256 * 1024) {
   return { ok: true };
 }
 
-function validateLiko12Pure(bytes) {
-  for (let i = 0; i < bytes.length; i += 1) {
-    if (bytes[i] === 0x00) return { ok: false, code: "binary_or_null", reason: "LIKO-12 disk contains null byte" };
-    if (bytes[i] === 0x1b && i + 2 < bytes.length && (
-      (bytes[i + 1] === 0x4c && bytes[i + 2] === 0x4a) ||
-      (i + 3 < bytes.length && bytes[i + 1] === 0x4c && bytes[i + 2] === 0x75 && bytes[i + 3] === 0x61)
-    )) {
-      return { ok: false, code: "bytecode_forbidden", reason: "binary Lua/LuaJIT bytecode is forbidden" };
-    }
-  }
-  let text;
-  try {
-    text = utf8Decode.decode(bytes);
-  } catch {
-    return { ok: false, code: "invalid_utf8", reason: "LIKO-12 disk is not valid UTF-8" };
-  }
-  const lines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
-  const headerMatch = (lines[0] || "").match(/^LK12;(OSData|OSGame);(.*)$/);
-  if (!headerMatch) {
-    return { ok: false, code: "invalid_magic", reason: "missing LK12;OSData; or LK12;OSGame; header" };
-  }
-  const hasUnsafePath = (s) => s.includes("..") || s.includes("/") || s.includes("\\") || /[\x00-\x1f\x7f]/.test(s);
-  for (const part of headerMatch[2].split(";").filter(Boolean)) {
-    const eq = part.indexOf("=");
-    if (eq > 0) {
-      if (hasUnsafePath(part.slice(0, eq).trim()) || hasUnsafePath(part.slice(eq + 1).trim())) {
-        return { ok: false, code: "path_traversal", reason: `unsafe metadata '${part}' in LK12 header` };
-      }
-    } else if (hasUnsafePath(part)) {
-      return { ok: false, code: "path_traversal", reason: `unsafe header field '${part}'` };
-    }
-  }
-  const sections = new Map();
-  let curSection = null;
-  let curLines = [];
-  for (let i = 1; i < lines.length; i += 1) {
-    const secMatch = lines[i].match(/^___(.*)___([ \t]*)$/);
-    if (secMatch) {
-      const name = secMatch[1];
-      if (hasUnsafePath(name)) return { ok: false, code: "path_traversal", reason: `unsafe section name '${name}'` };
-      if (secMatch[2].length > 0 || name === "" || name === "." || !/^[a-zA-Z0-9_.-]+$/.test(name)) {
-        return { ok: false, code: "invalid_section", reason: `invalid section name '${name}'` };
-      }
-      if (curSection !== null) sections.set(curSection, curLines.join("\n"));
-      if (sections.has(name) || curSection === name) {
-        return { ok: false, code: "duplicate_section", reason: `duplicate section '${name}'` };
-      }
-      if (sections.size >= 32) return { ok: false, code: "too_many_sections", reason: "too many LIKO-12 sections" };
-      curSection = name;
-      curLines = [];
-      continue;
-    }
-    if (curSection !== null) curLines.push(lines[i]);
-  }
-  if (curSection !== null) sections.set(curSection, curLines.join("\n"));
-  if (!(sections.get("luacode") ?? "").trim()) {
-    return { ok: false, code: "missing_luacode", reason: "LIKO-12 disk missing ___luacode___ section" };
-  }
-  return { ok: true };
-}
-
 function validatePyxelPure(bytes) {
   if (bytes.length < 22) return { ok: false, code: "corrupt_zip", reason: "file too short to be a valid ZIP archive" };
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -6978,7 +6918,7 @@ export function validateCartridgeArtifact(systemId, bytes, opts = {}) {
       res = parseP8Cartridge(bytes, { maxRomBytes: info.maxRomBytes });
       break;
     case "liko12":
-      res = validateLiko12Pure(bytes);
+      res = parseLk12Disk(bytes);
       break;
     case "pyxel":
       res = validatePyxelPure(bytes);

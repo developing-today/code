@@ -91,3 +91,11 @@ Measured by the DuckLake team on an Apple M5 Pro (48 GB RAM, 8 threads, local Po
 - **Fleet**: Default to **DuckLake `1.1` (homelab PostgreSQL 17 catalog + Cloudflare R2 Parquet)** for CI build timings, Nix binary-cache hit logs, and benchmark telemetry—exploiting 10-row+ Data Inlining and zero catalog-op fees, with scheduled `ducklake_merge_adjacent_files` windowed compaction.
 - **Launchpad (Android) & `id`**: Route Launchpad/edge usage aggregates through hosted Cloudflare Workers into batched R2 Parquet; expose **R2 Data Catalog (Iceberg) + R2 SQL** only for public/multi-engine analytical datasets (e.g., anonymized ROC Arcade catalog telemetry or cross-account billing rollups) where external readers need Iceberg REST access without Postgres credentials.
 - **Super & Roc**: Use DuckLake `1.1`'s `epoch_day`/`epoch_month` partition transforms from day one so Parquet files written by Fleet's DuckLake pipelines remain partition-layout compatible if later registered into R2 Data Catalog Iceberg tables.
+
+## Living Roc Host ABI Cross-Reference
+
+Launchpad and `fleet` analytical telemetry workloads paired with `id` world services under `pkgs/id/` run over host platforms implementing the living Roc host ABI contracts audited at `d7d406f1c4ad`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../../../pkgs/id/examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view` on `x64musl` and `arm64musl`).

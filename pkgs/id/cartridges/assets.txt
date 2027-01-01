@@ -21,6 +21,7 @@ platforms/adapters/vircon32.mjs
 platforms/adapters/wasm4.mjs
 platforms/adapters/zmachine.mjs
 platforms/adapters/zzt.mjs
+platforms/cart-liko12.mjs
 platforms/cart-pico8.mjs
 platforms/cart-tic80.mjs
 platforms/cart-zlib.mjs

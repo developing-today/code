@@ -11,12 +11,7 @@ import {
   type AgentRecord,
   type TokenRecord,
 } from "../src/oauth";
-import {
-  DEVICE_GRANT_TYPE,
-  approveDeviceCodeRecord,
-  normalizeUserCode,
-  type DeviceRecord,
-} from "../src/device-auth";
+import { DEVICE_GRANT_TYPE, approveDeviceCodeRecord, normalizeUserCode, type DeviceRecord } from "../src/device-auth";
 import { LAUNCHPAD_CATALOG_SCOPE } from "../src/launchpad-mcp";
 import { MemoryKV } from "./memory-kv";
 
@@ -137,10 +132,7 @@ describe("P2-1: OAuth 2.1 host enrollment metadata propagation & consent screen 
     authUrl.searchParams.set("disallow_extra_capabilities", "true");
     authUrl.searchParams.set("auto_pools", "linux-gpu,ci-runners");
 
-    const getRes = await worker.fetch(
-      new Request(authUrl.href, { headers: { "Cf-Access-Jwt-Assertion": jwt } }),
-      env,
-    );
+    const getRes = await worker.fetch(new Request(authUrl.href, { headers: { "Cf-Access-Jwt-Assertion": jwt } }), env);
     expect(getRes.status).toBe(200);
     expect(getRes.headers.get("content-security-policy")).toBe(
       consentHeadersFor("http://127.0.0.1:43123/cb")["content-security-policy"],
