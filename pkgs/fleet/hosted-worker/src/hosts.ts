@@ -240,7 +240,9 @@ export function buildDefaultAmdHost(nowIso = new Date().toISOString()): HostReco
         id: "commander-door",
         kind: "desktop_commander",
         enabled: true,
-        priority: 10,
+        // #36394: tunnel first — host.exec must not ride commander by
+        // default; commander stays as fallback / explicit tool surface.
+        priority: 20,
         url: "https://commander.security.cab/mcp",
         bearer_secret: "desktop-commander.machine-bearer",
       },
@@ -248,12 +250,12 @@ export function buildDefaultAmdHost(nowIso = new Date().toISOString()): HostReco
         id: "laptop-agent-cf",
         kind: "cloudflare_tunnel",
         enabled: true,
-        priority: 20,
+        priority: 10,
         url: "https://sandbox-link.security.cab",
         port: 4799,
         access_client_id_secret: "cloudflare.access.sandbox-link-client-id",
         access_client_secret_secret: "cloudflare.access.sandbox-link-client-secret",
-        bearer_secret: "laptop-agent-token",
+        bearer_secret: "fleet.laptop-agent-token",
       },
       {
         id: "tailscale-amd-6",
@@ -262,7 +264,7 @@ export function buildDefaultAmdHost(nowIso = new Date().toISOString()): HostReco
         priority: 30,
         target_address: "100.99.113.103",
         port: 4799,
-        auth_secret: "laptop-agent-token",
+        auth_secret: "fleet.laptop-agent-token",
       },
       {
         id: "ssh-amd-6",

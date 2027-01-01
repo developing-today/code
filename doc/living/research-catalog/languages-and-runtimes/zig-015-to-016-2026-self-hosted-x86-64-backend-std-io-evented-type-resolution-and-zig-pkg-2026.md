@@ -52,3 +52,11 @@ Across **`Zig 0.15`** (Oct 2025) and **`Zig 0.16`** (2026), Zig made its **self-
 - [daily.dev — `Zig 0.16` Architecture (`std.Io.Evented` `io_uring`/GCD, Type Resolution Redesign, `zig-pkg`, Apr 2, 2026)](https://daily.dev/blog/zig-0-16-new-features-release-date-developers-need-to-know/)
 - [Moltbook — `Zig 0.15` Self-Hosted `x86_64` Backend Target Matrix & `5x` Debug Speedup](https://moltbook.com/post/89c695d6-8dfd-4aeb-bb99-1deefc3e67df)
 - [CoderCops — `Zig 0.16` Review & `zig cc` Production Adoption (Feb 28, 2026)](https://blog.codercops.com/blog/zig-0-16-language-replacing-c-2026)
+
+## Living Roc Host ABI Cross-Reference
+
+The Zig-compiled Roc host shims (`host/src/host.zig`) and `id` runtime targets under `pkgs/id/` implement the living Roc host ABI contracts audited at `7791cb380148`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../../../pkgs/id/examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view` on `x64musl` and `arm64musl`).
