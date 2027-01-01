@@ -87,6 +87,11 @@ dockerTools.buildLayeredImage {
       "OPENSSL_LIB_DIR=${pkgs.openssl.out}/lib"
       "OPENSSL_INCLUDE_DIR=${pkgs.openssl.dev}/include"
       "PKG_CONFIG_PATH=${pkgs.openssl.dev}/lib/pkgconfig"
+      # Match the ID dev shell so headless browsers lay out real text.
+      "FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}"
+      "FONTCONFIG_PATH=${pkgs.fontconfig}/etc/fonts"
+      "TZDIR=${pkgs.tzdata}/share/zoneinfo"
+      "PYTHONTZPATH=${pkgs.tzdata}/share/zoneinfo"
       "NODE_PATH=${pkgs.playwright-test}/lib/node_modules"
       "PLAYWRIGHT_BROWSERS_PATH=${pkgs.playwright-driver.browsers}"
       "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1"
