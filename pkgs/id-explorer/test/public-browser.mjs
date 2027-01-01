@@ -511,14 +511,17 @@ async function exercise(page, mf) {
     await field("name").fill(name);
     await field("description").fill("Round-trip a binary package");
     await field("version").fill("1.0");
+    await field("primaryGenre").selectOption("utility");
     await field("platforms").fill("Web");
     await field("release").setInputFiles({
       name: "large.bin", mimeType: "application/octet-stream", buffer: bytes,
     });
+    assert.deepEqual(await form.locator(":invalid").evaluateAll(fields=>fields.map(el=>el.name)),[]);
     await form.locator('button[type="submit"]').click();
     await page.locator("#title").filter({hasText: name}).waitFor();
     const item = (await catalog()).listings.find(x => x.name === name);
     assert.equal(item.namespace, actor.id);
+    assert.equal(item.primaryGenre,"utility");
     assert.equal(item.sha256, createHash("sha256").update(bytes).digest("hex"));
     const bucket = await mf.getR2Bucket("PACKAGES");
     const { objects } = await bucket.list();
