@@ -351,25 +351,13 @@ jobs:
         with:
           extra-conf: |
             accept-flake-config = true
-            # #774 recurrence (2026-11-12): when the Magic Nix Cache proxy
-            # throttles (HTTP 418), fall back to building from source
-            # instead of hard-failing the check on the narinfo fetch.
+            # Keep the public binary cache and allow source builds if it is unavailable.
             fallback = true
             # id-web-unchecked and signed-world-e2e-fixture are pre-warmed via
             # id-nightly-nix-cache; use all 4 vCPUs for fallback builds.
             max-jobs = 4
             cores = 4
 
-      # Best-effort acceleration of VM dependencies outside the shared outputs.
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        continue-on-error: true
-        with:
-          # FlakeHub Cache off (#2120): no id-token is granted and the
-          # developing-today org is not registered, so the action's
-          # opportunistic FlakeHub enable hard-failed jobs on an auth
-          # error. The GitHub Actions cache is the cache.
-          use-flakehub: false
-          use-gha-cache: true
       # #20442: extra swap so a memory peak during the NixOS VM checks slows
       # the build instead of taking the runner down. Disk is not the
       # limit here (85-108 GB free after the reclaim below in past runs).
@@ -426,6 +414,64 @@ jobs:
           nproc
           df -h / /nix/store
 
+      # This check runs its own source mutations. Import only the two
+      # Crane dependency roots, never an application or test result.
+      - name: Resolve planted check dependency paths
+        if: matrix.check == 'planted-bug-check'
+        id: planted_key
+        run: |
+          set -euo pipefail
+          for package in check-cargo-artifacts check-cargo-vendor-dir; do
+            nix eval --raw "./pkgs/id#packages.x86_64-linux.$package.outPath"
+            printf '\n'
+          done > "$RUNNER_TEMP/planted-roots"
+          echo "key=id-planted-deps-v1-$(sha256sum "$RUNNER_TEMP/planted-roots" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: planted_restore
+        if: matrix.check == 'planted-bug-check'
+        with:
+          path: ${{ runner.temp }}/cargo-nix-cache
+          key: ${{ steps.planted_key.outputs.key }}
+          restore-keys: |
+            id-check-cargo-nix-cache-v4-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/nix/**') }}-
+            id-check-cargo-nix-cache-v3-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/nix/**', 'pkgs/id/web/bun.lock') }}
+
+      - name: Verify planted check dependencies
+        if: matrix.check == 'planted-bug-check'
+        id: planted_deps
+        env:
+          EXACT_HIT: ${{ steps.planted_restore.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/cargo-nix-cache"
+          mapfile -t roots < "$RUNNER_TEMP/planted-roots"
+          targets=(./pkgs/id#packages.x86_64-linux.check-cargo-artifacts ./pkgs/id#packages.x86_64-linux.check-cargo-vendor-dir)
+          if [[ -f "$cache/nix-cache-info" ]] && nix path-info --store "file://$cache" --recursive "${roots[@]}" > /dev/null; then
+            nix build --no-link --max-jobs 0 --substituters "file://$cache?trusted=1" "${targets[@]}"
+            echo "Imported shared Cargo dependencies" >> "$GITHUB_STEP_SUMMARY"
+          else
+            [[ "$EXACT_HIT" != true ]] || { echo "::error::Invalid planted dependency archive"; exit 1; }
+            extra=()
+            if [[ -f "$cache/nix-cache-info" ]]; then
+              extra+=(--extra-substituters "file://$cache?trusted=1")
+            fi
+            nix build --no-link -L "${extra[@]}" "${targets[@]}"
+            nix copy --to "file://$cache.staging?compression=zstd" "${roots[@]}"
+            nix store verify --store "file://$cache.staging" --no-trust --recursive "${roots[@]}"
+            if [[ -d "$cache" ]]; then mv "$cache" "$cache.previous"; fi
+            mv "$cache.staging" "$cache"
+            echo "save=true" >> "$GITHUB_OUTPUT"
+          fi
+          nix path-info "${roots[@]}"
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: planted_save
+        if: steps.planted_deps.outputs.save == 'true'
+        with:
+          path: ${{ runner.temp }}/cargo-nix-cache
+          key: ${{ steps.planted_key.outputs.key }}
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         id: download
         if: needs.warmup.result == 'success' && (startsWith(matrix.check, 'nixos-') || matrix.check == 'test-e2e')
@@ -458,7 +504,7 @@ jobs:
       # Keep the check verdict visible independently of download/import
       # errors. Earlier setup failures and cancellations still stop this job.
       - name: Run heavy check ${{ matrix.check }} (watchdog, log capture)
-        if: "!cancelled() && (success() || steps.download.outcome == 'failure' || steps.prefill.outcome == 'failure')"
+        if: "!cancelled() && (success() || steps.download.outcome == 'failure' || steps.prefill.outcome == 'failure' || steps.planted_key.outcome == 'failure' || steps.planted_restore.outcome == 'failure' || steps.planted_deps.outcome == 'failure' || steps.planted_save.outcome == 'failure')"
         timeout-minutes: 135
         env:
           CHECK_NAME: ${{ matrix.check }}
