@@ -33,11 +33,24 @@ test("oracle: validation branches can build without publishing images or releasi
   assert.ok(!workflow.includes("npm install --no-save --no-audit --no-fund playwright-core@"));
 });
 
+test("oracle: public browser shards and asset assembly use the standard Nix cache", () => {
+  for (const name of ["browser-modules", "apps"]) {
+    const job = workflow.split("\n  " + name + ":\n")[1].split(/\n  [a-z-]+:\n/)[0];
+    const installers = job.split("\n      - ").filter(step => step.includes("DeterminateSystems/nix-installer-action@"));
+    assert.equal(installers.length, 1, name);
+    assert.match(installers[0], /^          determinate: false$/m, name);
+    assert.doesNotMatch(installers[0], /^ +flakehub: true/m, name);
+  }
+});
+
 test("oracle: the staged browser gate fails on absent assets, skipped cases or runner failure", t => {
   const apps = workflow.split("\n  apps:\n")[1].split("\n  publish:\n")[0];
   const stage = apps.indexOf("ID_BROWSER_SHARDS=1 bash build-starter.sh");
   const gate = apps.indexOf("bash test/staged-release.sh");
-  assert.ok(stage >= 0 && gate > stage && gate < apps.indexOf("name: id-browser-apps"));
+  const journeys = apps.indexOf("\n            node test/public-browser.mjs\n");
+  const realms = apps.indexOf("\n            node test/realms-browser.mjs\n");
+  assert.ok(stage >= 0 && gate > stage && journeys > gate && realms > journeys && realms < apps.indexOf("name: id-browser-apps"));
+  assert.equal(apps.match(/node test\/realms-browser\.mjs/g)?.length, 1, "one full Realms browser run per release");
 
   const dir = mkdtempSync(tmpdir() + "/release-gate-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -118,7 +131,8 @@ test("oracle: the release candidate measures payments alone and gates on every N
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const payment = "test/payment-fuzz.test.mjs";
   const others = ["test/alpha.test.mjs", "test/payment-fuzz-extra.test.mjs", "test/with spaces.test.mjs",
-    "super/payment-fuzz.test.mjs", "../id/peer-explorer/view.test.ts"];
+    "super/payment-fuzz.test.mjs", "../id/peer-explorer/view.test.ts",
+    "platforms/diagnostics-panel.test.mjs", "platforms/e2e/live/test_live_deployment_e2e_cli.test.mjs"];
   const cwd = dir + "/explorer";
   for (const file of [payment, ...others, "test/helper.mjs"]) {
     const path = cwd + "/" + file;
@@ -189,7 +203,9 @@ test("oracle: the publisher refuses any missing or empty game and peer asset", (
   }
 });
 
-test("oracle: in either completion order only descendants replace a live automatic release", () => {
+test("oracle: stale publication requires an explicit manual main rollback to a verified ancestor", () => {
+  assert.match(workflow, /allow_rollback:\n        description: [^\n]+\n        type: boolean\n        required: false\n        default: false/);
+  assert.ok(publisher.includes("ALLOW_ROLLBACK: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.allow_rollback }}"));
   const dir = mkdtempSync(tmpdir() + "/launchpad-order-");
   // Run the workflow's actual gate and version reader, with no network or credentials.
   const shell = [
@@ -205,7 +221,7 @@ test("oracle: in either completion order only descendants replace a live automat
     stepShell("Check release order inside the publisher lock"),
   ].join("\n");
   const output = dir + "/out";
-  function decide(live, candidate, relation, event = "push") {
+  function decide(live, candidate, relation, event = "push", rollback = "", ref = "refs/heads/main") {
     writeFileSync(output, "");
     const result = spawnSync("bash", ["-c", shell], {
       cwd: new URL("..", import.meta.url),
@@ -213,7 +229,7 @@ test("oracle: in either completion order only descendants replace a live automat
       env: {
         PATH: process.env.PATH, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: dir + "/summary",
         GITHUB_EVENT_NAME: event, GITHUB_REPOSITORY: "owner/repo", GITHUB_SHA: candidate,
-        LIVE: live, RELATION: relation,
+        LIVE: live, RELATION: relation, ALLOW_ROLLBACK: rollback, GITHUB_REF: ref,
         STUB_FETCH: 'globalThis.fetch = async url => { if (url !== "https://id-launchpad.developing-today.workers.dev/version" || process.env.LIVE === "offline") throw Error("unavailable"); return Response.json({version:process.env.LIVE}); };',
       },
     });
@@ -237,9 +253,54 @@ test("oracle: in either completion order only descendants replace a live automat
     for (const invalid of ["offline", "", "abc", a + "/bad"])
       assert.equal(decide(invalid, b, "ahead"), "blocked");
     assert.equal(decide(b, a, "ahead", "pull_request"), "blocked");
-    assert.equal(decide("offline", a, "unavailable", "workflow_dispatch"), "publish=true");
+    for (const event of ["push", "release", "workflow_dispatch"]) {
+      assert.equal(decide(a, b, "ahead", event), "publish=true");
+      assert.equal(decide(a, a, "unavailable", event), "publish=true");
+      for (const flag of ["", "false", "TRUE", "1"]) assert.equal(decide(b, a, "behind", event, flag), "publish=false");
+      assert.equal(decide(b, a, "behind", event, "true"), event === "workflow_dispatch" ? "publish=true" : "publish=false");
+    }
+    for (const flag of ["false", "true"]) {
+      assert.equal(decide(b, a, "behind", "workflow_dispatch", flag, "refs/heads/feature"), "blocked");
+      assert.equal(decide(b, "bad", "ahead", "workflow_dispatch", flag), "blocked");
+      for (const live of ["offline", "bad"]) assert.equal(decide(live, a, "behind", "workflow_dispatch", flag), "blocked");
+      for (const relation of ["unavailable", "diverged", "identical", ""])
+        assert.equal(decide(b, a, relation, "workflow_dispatch", flag), "blocked");
+    }
   } finally {
     rmSync(dir, {recursive:true, force:true});
+  }
+});
+
+test("oracle: a late Worker deploy waits on the same non-replacing queue and rechecks the live release", t => {
+  const deploy = workflow.split("\n  deploy:\n")[1].split("\n  android:\n")[0];
+  for (const job of [publisher, deploy]) {
+    assert.match(job, /concurrency:\n      group: id-launchpad-public-publisher\n      cancel-in-progress: false\n      queue: max/);
+  }
+  const marker = "      - name: Check the live Launchpad before releasing the Worker\n";
+  const step = deploy.split(marker)[1].split("\n      - name: ")[0];
+  assert.match(step, /id: current/);
+  assert.ok(deploy.indexOf(marker) < deploy.indexOf("      - name: Release the Worker"));
+  assert.match(deploy, /- name: Release the Worker\n        if: steps\.current\.outputs\.publish == 'true'/);
+  const shell = [
+    'node() { [[ "$1" == --input-type=module && "$2" == -e ]] || return 80; command node "$1" "$2" "$STUB_FETCH $3"; }',
+    step.split("\n        run: |\n")[1],
+  ].join("\n");
+  const dir = mkdtempSync(tmpdir() + "/launchpad-worker-order-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const sha = "a".repeat(40);
+  for (const [live, expected] of [[sha, "publish=true"], ["b".repeat(40), "publish=false"], ["offline", ""], ["bad", ""]]) {
+    const output = dir + "/out";
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["-c", shell], {
+      cwd: new URL("..", import.meta.url), encoding: "utf8",
+      env: {
+        PATH: process.env.PATH, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: dir + "/summary",
+        GITHUB_SHA: sha, LIVE: live, GITHUB_EVENT_NAME: "workflow_dispatch", ALLOW_ROLLBACK: "true",
+        STUB_FETCH: 'globalThis.fetch = async url => { if (url !== "https://id-launchpad.developing-today.workers.dev/version" || process.env.LIVE === "offline") throw Error("unavailable"); return Response.json({version:process.env.LIVE}); };',
+      },
+    });
+    assert.equal(result.status === 0, !!expected, result.stderr);
+    assert.equal(readFileSync(output, "utf8").trim(), expected);
   }
 });
 
@@ -713,3 +774,21 @@ test("oracle: post-deploy provenance step retries edge propagation, writes live 
   }
 });
 
+
+test("oracle: the same browser suite gates staged bytes then the exact deployed SHA inside the publisher lock", () => {
+  const apps = workflow.split("\n  apps:\n")[1].split("\n  publish:\n")[0];
+  const staged = apps.indexOf("\n            node test/live-launchpad-staged.mjs\n");
+  assert.ok(staged > apps.indexOf("bash test/staged-release.sh") && staged < apps.indexOf("name: id-browser-apps"));
+  const steps = publisher.split("\n      - name: ");
+  const live = steps.findIndex(s => s.includes("id: live\n"));
+  assert.ok(live > steps.findIndex(s => s.includes("node release-census.mjs")));
+  assert.match(steps[live], /^        if: steps\.launchpad\.outcome == 'success'$/m);
+  assert.match(steps[live], /env -i PATH=.*HOME=.*CHROME_BIN=/);
+  assert.match(steps[live], /node platforms\/e2e\/live\/live_deployment_e2e\.mjs/);
+  assert.ok(steps[live].includes('--expected-sha "$GITHUB_SHA" --json "$RUNNER_TEMP/launchpad-live.json"'));
+  assert.doesNotMatch(steps[live], /continue-on-error|\|\| true/);
+  assert.match(steps[live + 1], /!cancelled\(\).*steps\.launchpad\.outcome == 'success'/);
+  assert.match(steps[live + 1], /actions\/upload-artifact@[a-f0-9]{40}/);
+  assert.match(steps[live + 1], /if-no-files-found: error/);
+  assert.ok(publisher.includes("steps.launchpad.outcome == 'success' && steps.live.outcome == 'success'"));
+});

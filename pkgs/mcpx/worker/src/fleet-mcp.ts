@@ -79,10 +79,7 @@ const FLEET_SECRETS_ALLOWED_TOOLS = new Set<string>([
   "fleet.secrets.sync",
 ]);
 
-export const FLEET_EXEC_ALLOWED_TOOLS: ReadonlySet<string> = new Set<string>([
-  "host.exec",
-  "host.commander.exec",
-]);
+export const FLEET_EXEC_ALLOWED_TOOLS: ReadonlySet<string> = new Set<string>(["host.exec", "host.commander.exec"]);
 
 export const FLEET_ACTIONS_EXEC_ALLOWED_TOOLS: ReadonlySet<string> = new Set<string>([
   "fleet.actions.exec.open",
@@ -400,7 +397,6 @@ export const MCP_SERVER_INSTRUCTIONS = [
   "secrets need explicit owner intent in the conversation.",
 ].join(" ");
 
-
 export function negotiateProtocolVersion(params: unknown): McpProtocolVersion {
   if (!isRecord(params)) return DEFAULT_PROTOCOL_VERSION;
   const supplied = typeof params["protocolVersion"] === "string" ? params["protocolVersion"].trim() : "";
@@ -504,10 +500,7 @@ const HOST_POOL_AGENT_SCOPES = [
 
 export function hasAnyFleetScope(token: TokenRecord): boolean {
   const scopes = parseScopeSet(token.scope);
-  return (
-    FLEET_SCOPES.some((scope) => scopes.has(scope)) ||
-    HOST_POOL_AGENT_SCOPES.some((scope) => scopes.has(scope))
-  );
+  return FLEET_SCOPES.some((scope) => scopes.has(scope)) || HOST_POOL_AGENT_SCOPES.some((scope) => scopes.has(scope));
 }
 
 export function hasBridgeScope(token: TokenRecord): boolean {
@@ -557,9 +550,7 @@ export function fleetCapabilitiesFromToken(token: TokenRecord): string[] {
 }
 
 export function buildBoundFleetCaller(token: TokenRecord): BoundFleetCaller {
-  const oidcClaims = token.oidc_claims
-    ? freezeOidcClaims(token.oidc_claims as Record<string, unknown>)
-    : undefined;
+  const oidcClaims = token.oidc_claims ? freezeOidcClaims(token.oidc_claims as Record<string, unknown>) : undefined;
   return {
     agent_id: token.agent_id,
     seat: token.seat,

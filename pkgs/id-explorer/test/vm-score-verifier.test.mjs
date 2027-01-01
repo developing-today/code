@@ -31,6 +31,7 @@ import {
   GUEST_WASM_SYSTEMS,
   VM_CORE_SHA256_MAP,
   VM_CORE_SYSTEM_MAP,
+  VM_HISTORICAL_CORES,
   isVmRunHeader,
   resolveVmCoreModule,
   verifyVmRun,
@@ -379,11 +380,24 @@ test("1.1 — realms-release.ts statically imports all 20 zero-import Zig WASM c
     const mod = new WebAssembly.Module(bytes);
     assert.equal(WebAssembly.Module.imports(mod).length, 0, `${filename} must declare 0 WASM imports`);
   }
-  const previous = "historical/zzt-5452a1a5.wasm";
-  assert.ok(stripped.includes('import previousZztCore from "./' + previous + '";'));
-  assert.ok(stripped.includes('"zzt-5452a1a5": previousZztCore,'));
-  totalBytes += readFileSync(resolve(explorerRoot, "src", previous)).byteLength;
-  assert.ok(totalBytes <= 2 * 1024 * 1024, `20 current Zig cores and one historical module (${totalBytes} B) must be <= 2 MiB`);
+  const retained = [
+    ["zzt", "5452a1a55271eaf77f33011dd1f78d984d73c15fb59a5a240aaa9e3c88f7120b", "previousZztCore"],
+    ["liko12", "f8bf4850ffd93a6e781401384160b602d82d821e28ba30c2d738862826f34fad", "previousLiko12Core"],
+    ["liko12", "330df629513f32c2967258bae44bd922a701f11b8e9b4dd8f19bd3ec6a111296", "diskOsLiko12Core"],
+  ];
+  assert.deepEqual(VM_HISTORICAL_CORES.map(({ systemId, sha256 }) => [systemId, sha256]),
+    retained.map(([id, pin]) => [id, pin]));
+  for (const [id, pin, alias] of retained) {
+    const key = id + "-" + pin.slice(0, 8);
+    const previous = "historical/" + key + ".wasm";
+    assert.ok(stripped.includes('import ' + alias + ' from "./' + previous + '";'));
+    assert.ok(stripped.includes('"' + key + '": ' + alias + ','));
+    const bytes = readFileSync(resolve(explorerRoot, "src", previous));
+    assert.equal(sha256HexSync(bytes), pin);
+    assert.equal(WebAssembly.Module.imports(new WebAssembly.Module(bytes)).length, 0);
+    totalBytes += bytes.byteLength;
+  }
+  assert.ok(totalBytes <= 2 * 1024 * 1024, "Current and historical Zig modules exceed 2 MiB at " + totalBytes + " B");
 
   // Verify resolveVmCoreModule loads every single one of the 23 Zig-backed VMs with 0 imports.
   for (const sysId of systemIds) {
@@ -418,6 +432,84 @@ test("ZZT replays select the exact current or historical module in Node and host
   }
   const unsupported = await resolveVmCoreModule("zzt-5452a1a5", { env: { VM_CORE_MODULES } });
   assert.equal(unsupported.status, "unsupported_system");
+});
+
+test("Lua replay verification selects the exact deployed or current module and rejects near matches", async t => {
+  const h = await createTestHarness(t);
+  const fixtures = { liko12: "scout.lk12", pico8: "beacon.p8", tic80: "beacon.tic" };
+  for (const { systemId, sha256, path, key } of VM_HISTORICAL_CORES) {
+    if (systemId === "zzt") continue;
+    const { createAdapter } = await import("../platforms/adapters/" + systemId + ".mjs");
+    const rom = loadFixture(systemId + "/" + fixtures[systemId]);
+    const id = fixtures[systemId].split(".")[0];
+    const previous = new WebAssembly.Module(readFileSync(resolve(explorerRoot, "src", path)));
+    const current = loadCoreModule(systemId);
+    const VM_CORE_MODULES = { [systemId]: current, [key]: previous };
+    assert.notEqual(sha256, VM_CORE_SHA256_MAP[systemId]);
+    assert.equal((await resolveVmCoreModule(key, { vmCoreModules: VM_CORE_MODULES })).status, "unsupported_system");
+
+    function record(coreWasmModule, coreWasmSha256) {
+      const raw = createAdapter({ coreWasmModule });
+      const wrapped = createRecordedAdapter(raw, {
+        systemId, profileId: raw.describe().profileId,
+        cartridgeId: systemId + "/" + id, cartridgeSha256: sha256HexSync(rom), keyframeInterval: 1,
+        ...(coreWasmSha256 ? { coreWasmSha256 } : {}),
+      });
+      try {
+        assert.equal(wrapped.load(rom).ok, true);
+        for (let i = 0; i < 3; i++) assert.equal(wrapped.runFrame().ok, true);
+        return encodeVmReplayToRunFrames(wrapped.getReplayRecording(), { appId: systemId + "-" + id });
+      } finally {
+        wrapped.dispose?.();
+      }
+    }
+
+    const nearMatch = sha256.slice(0, -1) + (sha256.endsWith("0") ? "1" : "0");
+    const otherSystem = VM_HISTORICAL_CORES.find(entry => entry.systemId !== systemId).sha256;
+    const rejectedPins = [nearMatch, otherSystem, "0".repeat(64)].map(pin => record(previous, pin));
+    const actor = makeActor(31);
+    for (const [index, { header, frames }] of rejectedPins.entries()) {
+      const runId = "vm_archive_" + key + "_" + index;
+      await h.runsPost("start", {
+        header: { ...header, runId, participants: [actor.id], consent: { privateArchive: true, publicGraph: true } },
+      }, { viewer: actor });
+      await h.runsPost(runId + "/frames", { frames }, { viewer: actor });
+      const response = await h.runsPost(runId + "/verify",
+        { romBase64: Buffer.from(rom).toString("base64") }, { viewer: actor });
+      assert.equal(response.status, 422);
+      assert.equal(response.body.status, "core_mismatch");
+      assert.equal(response.body.receipt, null);
+    }
+    const headerOnly = record(previous);
+    for (const [pin, module] of [[sha256, previous], [VM_CORE_SHA256_MAP[systemId], current]]) {
+      const encoded = record(module, pin);
+      const resolved = await resolveVmCoreModule(systemId, { vmCoreModules: VM_CORE_MODULES, corePin: pin });
+      assert.equal(resolved.module, module);
+      assert.equal(resolved.coreSha256, pin);
+      for (const env of [h.env, { ...h.env, VM_CORE_MODULES }]) {
+        const verify = ({ header, frames }) => verifyVmRun({ env, header, frames, romBytes: rom });
+        const outcome = await verify(encoded);
+        assert.equal(outcome.ok, true, outcome.reason);
+        assert.equal(outcome.receipt.coreWasmSha256, pin);
+        if (pin !== sha256) continue;
+        const archived = await verify({
+          header: { ...headerOnly.header, buildSha256: pin }, frames: headerOnly.frames,
+        });
+        assert.equal(archived.ok, true, archived.reason);
+        assert.equal(archived.receipt.coreWasmSha256, pin);
+        for (const recording of rejectedPins) {
+          const rejected = await verify(recording);
+          assert.equal(rejected.status, "core_mismatch");
+          assert.equal(rejected.receipt, null);
+        }
+        const conflicted = await verify({
+          header: { ...encoded.header, buildSha256: VM_CORE_SHA256_MAP[systemId] }, frames: encoded.frames,
+        });
+        assert.equal(conflicted.status, "build_mismatch");
+        assert.equal(conflicted.receipt, null);
+      }
+    }
+  }
 });
 
 test("1.2 — resolveVmCoreModule fails closed on WASM module declaring imports", async () => {

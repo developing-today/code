@@ -144,9 +144,7 @@ export class SqlAgentCredentialStore implements AgentCredentialStore {
   }
 
   async list(): Promise<StoredAgentCredential[]> {
-    const rows = this.db.all<AgentCredentialRow>(
-      "SELECT * FROM agent_credential ORDER BY issued_at DESC, jti DESC",
-    );
+    const rows = this.db.all<AgentCredentialRow>("SELECT * FROM agent_credential ORDER BY issued_at DESC, jti DESC");
     return rows.map(rowToRecord);
   }
 

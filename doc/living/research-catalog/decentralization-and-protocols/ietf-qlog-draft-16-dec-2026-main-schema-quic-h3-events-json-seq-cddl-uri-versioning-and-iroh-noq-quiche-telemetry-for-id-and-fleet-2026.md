@@ -5,7 +5,7 @@
 - **Last verified**: 2026-12-30
 - **Primary standards & sources**:
   - [IETF Datatracker — `draft-ietf-quic-qlog-main-schema-16`: qlog: Structured Logging for Network Protocols](https://datatracker.ietf.org/doc/draft-ietf-quic-qlog-main-schema/) (published December 14, 2026; Standards Track / Proposed Standard; expires June 18, 2027; authors R. Marx, L. Niccolini, M. Seemann, L. Pardue; [HTML `draft-15` reference](https://datatracker.ietf.org/doc/html/draft-ietf-quic-qlog-main-schema))
-  - [IETF Datatracker — `draft-ietf-quic-qlog-quic-events-16`: QUIC Event Definitions for qlog](https://datatracker.ietf.org/doc/draft-ietf-quic-qlog-quic-events/) (published December 14–15, 2026; expires June 18, 2027; WG milestone: *Qlog documents to IESG*)
+  - [IETF Datatracker — `draft-ietf-quic-qlog-quic-events-16`: QUIC Event Definitions for qlog](https://datatracker.ietf.org/doc/draft-ietf-quic-qlog-quic-events/) (published December 14–15, 2026; expires June 18, 2027; WG milestone: _Qlog documents to IESG_)
   - [IETF Datatracker — `draft-ietf-quic-qlog-h3-events-16`: HTTP/3 qlog Event Definitions](https://datatracker.ietf.org/doc/html/draft-ietf-quic-qlog-h3-events-16) (published December 15, 2026; expires June 18, 2027; also defines the `http` Capsule Protocol namespace)
   - [`iroh-quinn` (`0.16.1`, Jan 2026) on Lib.rs](https://lib.rs/crates/iroh-quinn) & [`noq` / `iroh-quinn` Repository](https://github.com/zakura-core/iroh-quinn) (n0's `quinn` fork with expanded `qlog`, experimental Multipath `qlog`, `QAD`, and `QNT`)
 
@@ -15,7 +15,7 @@
 
 Because QUIC encrypts almost all transport metadata (packet numbers, ACKs, congestion windows, path migration, NAT traversal, and HTTP/3/QPACK frames), passive `pcap` captures cannot diagnose P2P hole-punching failures, multipath stalls, or HTTP/3 head-of-line issues without SSLKEYLOG decryption and brittle out-of-band reconstruction.
 
-On **December 14–15, 2026**, the IETF QUIC Working Group published the synchronized **`draft-16` triad** (`draft-ietf-quic-qlog-main-schema-16`, `draft-ietf-quic-qlog-quic-events-16`, and `draft-ietf-quic-qlog-h3-events-16`, targeting the *Qlog documents to IESG* Proposed Standard milestone):
+On **December 14–15, 2026**, the IETF QUIC Working Group published the synchronized **`draft-16` triad** (`draft-ietf-quic-qlog-main-schema-16`, `draft-ietf-quic-qlog-quic-events-16`, and `draft-ietf-quic-qlog-h3-events-16`, targeting the _Qlog documents to IESG_ Proposed Standard milestone):
 
 1. **CDDL-Defined, Serialization-Agnostic Core (`main-schema-16`)**: Schemas are authored in Concise Data Definition Language (CDDL) independently of wire encoding, with canonical mappings for JSON (`RFC 8259`), I-JSON (`RFC 7493`), and **streamable JSON Text Sequences (`JSON-SEQ`, `RFC 7464`)** via `QlogFileSeq` (`urn:ietf:params:qlog:file:sequential`) so production endpoints can append events incrementally without buffering an entire JSON array in memory.
 2. **Strict Draft-vs-RFC URI Versioning**: Final RFC event schemas use `urn:ietf:params:qlog:events:quic`, `urn:ietf:params:qlog:events:http3`, and `urn:ietf:params:qlog:events:http` (Capsule Protocol), whereas **all draft implementations MUST append `-<NN>`** (e.g., `urn:ietf:params:qlog:events:quic-16`, `urn:ietf:params:qlog:events:http3-16`) so visualization and CI replay tools never silently misparse pre-RFC traces.
@@ -26,11 +26,11 @@ On **December 14–15, 2026**, the IETF QUIC Working Group published the synchro
 
 ## 1. The December 2026 `draft-16` Triad Architecture
 
-| Document | Version & Date | Intended Status | Registered Namespace / Schema URI | Key Scope |
-| :--- | :--- | :--- | :--- | :--- |
-| **`draft-ietf-quic-qlog-main-schema`** | `-16` (Dec 14, 2026) | Proposed Standard | `urn:ietf:params:qlog:file:sequential` (`QlogFileSeq`) & `QlogFile` | CDDL framework, `VantagePoint`, `Trace`/`TraceSeq`, `common_fields`, `group_id`, `Core`/`Base`/`Extra` importance levels, generic loglevel/simulation events, JSON & JSON-SEQ (`RFC 7464`) mapping, `QLOGDIR` env destination |
-| **`draft-ietf-quic-qlog-quic-events`** | `-16` (Dec 14–15, 2026) | Proposed Standard | `urn:ietf:params:qlog:events:quic` (draft: `...-quic-16`) | Core QUIC (`RFC 9000`–`9002`) connectivity (`server_listening`), transport packets/frames, recovery/congestion, Stateless Reset (`raw.payload_length = raw.length - 16`), unknown-connection server events |
-| **`draft-ietf-quic-qlog-h3-events`** | `-16` (Dec 15, 2026) | Proposed Standard | `urn:ietf:params:qlog:events:http3` (draft: `...-http3-16`) & `urn:ietf:params:qlog:events:http` | HTTP/3 (`RFC 9114`), QPACK (`RFC 9204`), Extended CONNECT (`RFC 9220`), H3 Datagrams (`RFC 9297`), `parameters_set`/`parameters_restored` (0-RTT), `frame_created`/`frame_parsed`, `priority_updated`, and HTTP Capsule Protocol |
+| Document                               | Version & Date          | Intended Status   | Registered Namespace / Schema URI                                                                | Key Scope                                                                                                                                                                                                                        |
+| :------------------------------------- | :---------------------- | :---------------- | :----------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`draft-ietf-quic-qlog-main-schema`** | `-16` (Dec 14, 2026)    | Proposed Standard | `urn:ietf:params:qlog:file:sequential` (`QlogFileSeq`) & `QlogFile`                              | CDDL framework, `VantagePoint`, `Trace`/`TraceSeq`, `common_fields`, `group_id`, `Core`/`Base`/`Extra` importance levels, generic loglevel/simulation events, JSON & JSON-SEQ (`RFC 7464`) mapping, `QLOGDIR` env destination    |
+| **`draft-ietf-quic-qlog-quic-events`** | `-16` (Dec 14–15, 2026) | Proposed Standard | `urn:ietf:params:qlog:events:quic` (draft: `...-quic-16`)                                        | Core QUIC (`RFC 9000`–`9002`) connectivity (`server_listening`), transport packets/frames, recovery/congestion, Stateless Reset (`raw.payload_length = raw.length - 16`), unknown-connection server events                       |
+| **`draft-ietf-quic-qlog-h3-events`**   | `-16` (Dec 15, 2026)    | Proposed Standard | `urn:ietf:params:qlog:events:http3` (draft: `...-http3-16`) & `urn:ietf:params:qlog:events:http` | HTTP/3 (`RFC 9114`), QPACK (`RFC 9204`), Extended CONNECT (`RFC 9220`), H3 Datagrams (`RFC 9297`), `parameters_set`/`parameters_restored` (0-RTT), `frame_created`/`frame_parsed`, `priority_updated`, and HTTP Capsule Protocol |
 
 ### Key Structural Design Decisions
 

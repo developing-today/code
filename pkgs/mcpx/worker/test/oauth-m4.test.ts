@@ -909,13 +909,9 @@ describe("private Launchpad catalog enrollment and routing", () => {
     const strippedAuth = await authenticateAccessToken(mcpPost("/mcp", stripped.access_token), env);
     expect(strippedAuth.ok && strippedAuth.token.launchpad_owner_grant).toBeUndefined();
     // Ticking the choice completes the pair: owner grant minted.
-    const ticked = await authorizeAndExchange(
-      env,
-      { scope: "mcpx " + LAUNCHPAD_CATALOG_SCOPE },
-      {},
-      "M4 Test Client",
-      { include_launchpad_catalog: "yes" },
-    );
+    const ticked = await authorizeAndExchange(env, { scope: "mcpx " + LAUNCHPAD_CATALOG_SCOPE }, {}, "M4 Test Client", {
+      include_launchpad_catalog: "yes",
+    });
     expect(ticked.tokenRes.status).toBe(200);
     const tickedBody = (await ticked.tokenRes.json()) as { access_token: string; scope: string };
     expect(tickedBody.scope).toContain(LAUNCHPAD_CATALOG_SCOPE);

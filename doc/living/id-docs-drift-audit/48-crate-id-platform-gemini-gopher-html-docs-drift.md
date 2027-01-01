@@ -1,16 +1,16 @@
 # ID Docs-vs-Code Drift Audit: Slice 48 (`id-platform-gemini`, `id-platform-gopher`, and `id-platform-html` crate module docs)
 
 - **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
-- **Batch:** `20792-b15` (Series 3; re-audited in `b234`, `b246`)
-- **Base SHA:** `5b1e8ec163742a73e6cd9b713afb689988c2b0cb` (initial snapshot `965a0f38d27eecbb12f4b4dfb53c9037d9d936e4`)
-- **Re-audited (UTC):** `2027-01-01T05:32:00Z` (`compiled_by_producer: false`, statically audited only)
+- **Batch:** `20792-b15` (Series 3; re-audited in `b234`, `b246`, `b254`)
+- **Base SHA:** `e8c9fe53beb97732ff30a169357490b91c633703` (initial snapshot `965a0f38d27eecbb12f4b4dfb53c9037d9d936e4`)
+- **Re-audited (UTC):** `2027-01-01T13:31:00Z` (`compiled_by_producer: false`, statically audited only)
 - **Audited crates:**
   - [`pkgs/id/crates/id-platform-gemini/Cargo.toml`](../../../pkgs/id/crates/id-platform-gemini/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-platform-gemini/src/lib.rs), [`src/curator.rs`](../../../pkgs/id/crates/id-platform-gemini/src/curator.rs), [`src/preflight/mod.rs`](../../../pkgs/id/crates/id-platform-gemini/src/preflight/mod.rs)
   - [`pkgs/id/crates/id-platform-gopher/Cargo.toml`](../../../pkgs/id/crates/id-platform-gopher/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-platform-gopher/src/lib.rs)
   - [`pkgs/id/crates/id-platform-html/Cargo.toml`](../../../pkgs/id/crates/id-platform-html/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-platform-html/src/lib.rs), [`src/site_equivalents.rs`](../../../pkgs/id/crates/id-platform-html/src/site_equivalents.rs)
 - **Summary:** 8 claims checked -- 8 holds, 0 drifted, 0 unverifiable.
 
-> **Status update (`5b1e8ec163`, 2027-01-01 UTC):** Re-audited statically against `5b1e8ec163742a73e6cd9b713afb689988c2b0cb` (`compiled_by_producer: false`). All 8 claims continue to **hold** verbatim (`id-platform-gemini` exports `curator` and `preflight` with `rustls`/`tokio-rustls`/`rcgen`; `id-platform-gopher` remains a single-module RFC 1436 server; `id-platform-html` depends on `axum = "0.8"`, lowers `roc-wasm-app`/`noscript`, and exports `site_equivalents` with all 5 documented types).
+> **Status update (`e8c9fe53be`, 2027-01-01 UTC):** Re-audited statically against `e8c9fe53beb97732ff30a169357490b91c633703` (`compiled_by_producer: false`). All 8 claims continue to **hold** verbatim (`id-platform-gemini` exports `curator` and `preflight` with `rustls`/`tokio-rustls`/`rcgen`; `id-platform-gopher` remains a single-module RFC 1436 server; `id-platform-html` depends on `axum = "0.8"`, lowers `roc-wasm-app`/`noscript`, and exports `site_equivalents` with all 5 documented types).
 
 ## Claim Table
 
@@ -27,11 +27,11 @@
 
 ## Drifts to Follow Up
 
-None. All 8 checked claims across `id-platform-gemini`, `id-platform-gopher`, and `id-platform-html` hold against `HEAD` at `5b1e8ec163742a73e6cd9b713afb689988c2b0cb`.
+None. All 8 checked claims across `id-platform-gemini`, `id-platform-gopher`, and `id-platform-html` hold against `HEAD` at `e8c9fe53beb97732ff30a169357490b91c633703`.
 
 ## Related Living Specifications
 
 - [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
 - [`roc-world/ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md)
 - [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
-- [`patch-series-exchange.md`](../patch-series-exchange.md) — Producer batch `20261231-200202z` (`7ac01f6bd25a`) statically audited [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) Surface 3 (1 retired Jules schedule entry; 0 orphaned Jules scheduler files in repo) and companion Surface 4 (95/96 scheduled workflows matched; `.github/workflows/id-mark-assets.yml` missing; `compiled_by_producer: false`).
+- [`patch-series-exchange.md`](../patch-series-exchange.md) — Surface 4 GitHub Actions schedules re-verified at `999ebc683301`: `98/98` scheduled workflows registered across `193` workflows (`0` unregistered; `.github/workflows/pm-scheduled.yml` is a `workflow_call`-only reusable runner, and [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) is now registered; `compiled_by_producer: false`).

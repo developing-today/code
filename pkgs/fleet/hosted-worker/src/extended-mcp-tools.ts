@@ -5,12 +5,7 @@
 
 import type { AuthDeps } from "./auth.ts";
 import { FailClosed } from "./errors.ts";
-import {
-  dispatchHostAction,
-  hostsStoreFrom,
-  runCapabilitySelfTest,
-  telemetryStoreFrom,
-} from "./host-dispatch.ts";
+import { dispatchHostAction, hostsStoreFrom, runCapabilitySelfTest, telemetryStoreFrom } from "./host-dispatch.ts";
 import {
   DEFAULT_MAX_SESSION_AGE_SEC,
   HOST_PURPOSES,
@@ -86,7 +81,11 @@ export function localMcpSearchCommand(query: string): string {
 
 export function localMcpCallCommand(server: string, tool: string, args: unknown): string {
   if (!LOCAL_MCP_NAME_RE.test(server) || server.includes("..")) {
-    throw new FailClosed(400, "invalid_server", `server '${server.slice(0, 64)}' is not a valid local MCP server name.`);
+    throw new FailClosed(
+      400,
+      "invalid_server",
+      `server '${server.slice(0, 64)}' is not a valid local MCP server name.`,
+    );
   }
   if (!LOCAL_MCP_NAME_RE.test(tool) || tool.includes("..")) {
     throw new FailClosed(400, "invalid_tool", `tool '${tool.slice(0, 64)}' is not a valid local MCP tool name.`);
@@ -153,7 +152,12 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
     description: "Get one host record and its latest telemetry snapshot.",
     requiredScope: "hosts:read",
     mutating: false,
-    inputSchema: { type: "object", properties: { host: { type: "string" } }, required: ["host"], additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      properties: { host: { type: "string" } },
+      required: ["host"],
+      additionalProperties: false,
+    },
   },
   {
     name: "host.create",
@@ -264,7 +268,12 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
     description: "Remove a host from the registry and all pools.",
     requiredScope: "hosts:admin",
     mutating: true,
-    inputSchema: { type: "object", properties: { host: { type: "string" } }, required: ["host"], additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      properties: { host: { type: "string" } },
+      required: ["host"],
+      additionalProperties: false,
+    },
   },
   {
     name: "host.selftest",
@@ -280,14 +289,18 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
   },
   {
     name: "host.configure",
-    description: "Push remote configuration or repair command to a host via Cloudflare Tunnel, Tailscale relay, SSH relay, or Desktop Commander.",
+    description:
+      "Push remote configuration or repair command to a host via Cloudflare Tunnel, Tailscale relay, SSH relay, or Desktop Commander.",
     requiredScope: "hosts:admin",
     mutating: true,
     inputSchema: {
       type: "object",
       properties: {
         host: { type: "string" },
-        transport_kind: { type: "string", enum: ["cloudflare_tunnel", "tailscale_relay", "ssh_relay", "desktop_commander"] },
+        transport_kind: {
+          type: "string",
+          enum: ["cloudflare_tunnel", "tailscale_relay", "ssh_relay", "desktop_commander"],
+        },
         config_patch: { type: "object" },
         repair: { type: "boolean" },
       },
@@ -300,7 +313,12 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
     description: "Get the latest telemetry snapshot for a host (from external telemetry DB, never D1/R2).",
     requiredScope: "hosts:read",
     mutating: false,
-    inputSchema: { type: "object", properties: { host: { type: "string" } }, required: ["host"], additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      properties: { host: { type: "string" } },
+      required: ["host"],
+      additionalProperties: false,
+    },
   },
   {
     name: "host.telemetry.history",
@@ -373,8 +391,7 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
   },
   {
     name: "host.local_mcp.search",
-    description:
-      "Search the tools of a host's local MCP servers by name or description. Needs that host awake.",
+    description: "Search the tools of a host's local MCP servers by name or description. Needs that host awake.",
     requiredScope: "hosts:read",
     mutating: false,
     inputSchema: {
@@ -448,7 +465,12 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
     description: "Get one host pool by pool_id.",
     requiredScope: "pools:read",
     mutating: false,
-    inputSchema: { type: "object", properties: { pool_id: { type: "string" } }, required: ["pool_id"], additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      properties: { pool_id: { type: "string" } },
+      required: ["pool_id"],
+      additionalProperties: false,
+    },
   },
   {
     name: "pool.create",
@@ -476,7 +498,12 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
     description: "Delete a host pool by pool_id.",
     requiredScope: "pools:write",
     mutating: true,
-    inputSchema: { type: "object", properties: { pool_id: { type: "string" } }, required: ["pool_id"], additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      properties: { pool_id: { type: "string" } },
+      required: ["pool_id"],
+      additionalProperties: false,
+    },
   },
   {
     name: "pool.member.add",
@@ -624,7 +651,12 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
     description: "Show one fleet remote target by host ID or hostname.",
     requiredScope: "fleet:remote",
     mutating: false,
-    inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"], additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      properties: { name: { type: "string" } },
+      required: ["name"],
+      additionalProperties: false,
+    },
   },
   {
     name: "fleet.remote.stats",
@@ -714,12 +746,24 @@ export function getExtendedToolDef(name: string): ExtendedToolDef | undefined {
 }
 
 const DEPLOY_UNITS = [
-  { name: "fleet-hosted", paths: ["pkgs/fleet/hosted-worker/", "pkgs/hosted-primitives/"], workflow: "fleet-hosted-deploy.yml" },
+  {
+    name: "fleet-hosted",
+    paths: ["pkgs/fleet/hosted-worker/", "pkgs/hosted-primitives/"],
+    workflow: "fleet-hosted-deploy.yml",
+  },
   { name: "mcpx", paths: ["pkgs/mcpx/worker/", "pkgs/hosted-primitives/"], workflow: "mcpx-auto-release.yml" },
   { name: "pm-service", paths: ["pm-stack/pm-service/", "pkgs/hosted-primitives/"], workflow: "pm-service-deploy.yml" },
-  { name: "pm-console-edge", paths: ["pm-stack/console/edge/", "pm-stack/console/public/"], workflow: "pm-console-edge-deploy.yml" },
+  {
+    name: "pm-console-edge",
+    paths: ["pm-stack/console/edge/", "pm-stack/console/public/"],
+    workflow: "pm-console-edge-deploy.yml",
+  },
   { name: "pm-console-android", paths: ["pm-stack/console/android/"], workflow: "pm-console-android.yml" },
-  { name: "desktop-commander", paths: ["pkgs/desktop-commander/worker/"], workflow: "desktop-commander-auto-release.yml" },
+  {
+    name: "desktop-commander",
+    paths: ["pkgs/desktop-commander/worker/"],
+    workflow: "desktop-commander-auto-release.yml",
+  },
 ];
 
 export async function callExtendedHostPoolAgentTool(
@@ -769,7 +813,12 @@ export async function callExtendedHostPoolAgentTool(
       if (!host) throw new FailClosed(404, "host_not_found", `host '${String(args.host)}' not found`);
       if (typeof args.enabled === "boolean") host.enabled = args.enabled;
       if (typeof args.display_name === "string") host.display_name = args.display_name;
-      if (args.status === "online" || args.status === "offline" || args.status === "degraded" || args.status === "draining") {
+      if (
+        args.status === "online" ||
+        args.status === "offline" ||
+        args.status === "degraded" ||
+        args.status === "draining"
+      ) {
         host.status = args.status;
       }
       if (typeof args.disallow_extra_capabilities === "boolean") {
@@ -841,8 +890,13 @@ export async function callExtendedHostPoolAgentTool(
         host: String(args.host ?? ""),
         action: "configure",
         tool_name: "host.configure",
-        transport_kind: typeof args.transport_kind === "string" ? (args.transport_kind as HostTransportKind) : undefined,
-        payload: { endpoint_path: "/v1/configure", config_patch: args.config_patch ?? {}, repair: args.repair === true },
+        transport_kind:
+          typeof args.transport_kind === "string" ? (args.transport_kind as HostTransportKind) : undefined,
+        payload: {
+          endpoint_path: "/v1/configure",
+          config_patch: args.config_patch ?? {},
+          repair: args.repair === true,
+        },
       });
     }
     case "host.telemetry.get": {
@@ -911,7 +965,8 @@ export async function callExtendedHostPoolAgentTool(
         purpose: "shell",
         action: "exec",
         tool_name: "host.exec",
-        transport_kind: typeof args.transport_kind === "string" ? (args.transport_kind as HostTransportKind) : undefined,
+        transport_kind:
+          typeof args.transport_kind === "string" ? (args.transport_kind as HostTransportKind) : undefined,
         payload: { endpoint_path: "/v1/exec", command: args.command, cwd: args.cwd, timeout_sec: args.timeout_sec },
         watch:
           args.watched_pid !== undefined || args.watched_pname !== undefined
@@ -946,12 +1001,7 @@ export async function callExtendedHostPoolAgentTool(
     case "host.local_mcp.servers":
       return dispatchLocalMcp(deps, args, "host.local_mcp.servers", localMcpServersCommand());
     case "host.local_mcp.search":
-      return dispatchLocalMcp(
-        deps,
-        args,
-        "host.local_mcp.search",
-        localMcpSearchCommand(String(args.query ?? "")),
-      );
+      return dispatchLocalMcp(deps, args, "host.local_mcp.search", localMcpSearchCommand(String(args.query ?? "")));
     case "host.local_mcp.call":
       return dispatchLocalMcp(
         deps,
@@ -960,14 +1010,21 @@ export async function callExtendedHostPoolAgentTool(
         localMcpCallCommand(String(args.server ?? ""), String(args.tool ?? ""), args.arguments),
       );
     case "host.session.list":
-      return { status: 200, body: { ok: true, sessions: await store.listSessions(typeof args.limit === "number" ? args.limit : 50) } };
+      return {
+        status: 200,
+        body: { ok: true, sessions: await store.listSessions(typeof args.limit === "number" ? args.limit : 50) },
+      };
     case "host.session.history": {
       const sid = String(args.session_id ?? "");
       const session = await store.getSession(sid);
       if (!session) throw new FailClosed(404, "session_not_found", `session '${sid}' not found`);
       return {
         status: 200,
-        body: { ok: true, session, events: await store.listSessionEvents(sid, typeof args.limit === "number" ? args.limit : 100) },
+        body: {
+          ok: true,
+          session,
+          events: await store.listSessionEvents(sid, typeof args.limit === "number" ? args.limit : 100),
+        },
       };
     }
     case "host.session.close": {
@@ -997,12 +1054,17 @@ export async function callExtendedHostPoolAgentTool(
         name: rawName || poolId,
         description: typeof args.description === "string" ? args.description : "",
         enabled: true,
-        required_capabilities: Array.isArray(args.required_capabilities) ? (args.required_capabilities as string[]) : [],
+        required_capabilities: Array.isArray(args.required_capabilities)
+          ? (args.required_capabilities as string[])
+          : [],
         wanted_capabilities: Array.isArray(args.wanted_capabilities) ? (args.wanted_capabilities as string[]) : [],
-        excluded_capabilities: Array.isArray(args.excluded_capabilities) ? (args.excluded_capabilities as string[]) : [],
+        excluded_capabilities: Array.isArray(args.excluded_capabilities)
+          ? (args.excluded_capabilities as string[])
+          : [],
         selection_strategy: "least_busy_rr",
         auto_enroll: args.auto_enroll === true,
-        max_session_age_sec: typeof args.max_session_age_sec === "number" ? args.max_session_age_sec : DEFAULT_MAX_SESSION_AGE_SEC,
+        max_session_age_sec:
+          typeof args.max_session_age_sec === "number" ? args.max_session_age_sec : DEFAULT_MAX_SESSION_AGE_SEC,
         members: [],
         created_at: nowIso,
         updated_at: nowIso,
@@ -1082,7 +1144,13 @@ export async function callExtendedHostPoolAgentTool(
         capability: "opencode",
         purpose: "opencode",
         tool_name: "agent.run",
-        payload: { endpoint_path: "/v1/agent/run", prompt: args.prompt, model: args.model, directory: args.directory, title: args.title },
+        payload: {
+          endpoint_path: "/v1/agent/run",
+          prompt: args.prompt,
+          model: args.model,
+          directory: args.directory,
+          title: args.title,
+        },
         watch:
           args.watched_pid !== undefined || args.watched_pname !== undefined
             ? { pid: args.watched_pid as number | undefined, pname: args.watched_pname as string | undefined }
@@ -1120,7 +1188,9 @@ export async function callExtendedHostPoolAgentTool(
         capability: "opencode",
         purpose: "opencode",
         tool_name: "agent.session.messages",
-        payload: { endpoint_path: `/v1/agent/sessions/${encodeURIComponent(String(args.agent_session_id ?? ""))}/messages` },
+        payload: {
+          endpoint_path: `/v1/agent/sessions/${encodeURIComponent(String(args.agent_session_id ?? ""))}/messages`,
+        },
       });
     case "agent.session.prompt":
       return dispatchHostAction(deps, {

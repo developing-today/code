@@ -1,11 +1,11 @@
 # ID Docs Drift Audit -- Slice 57: Crate `id-worlds` Module Docs
 
-- **Snapshot commit**: `eccb7daa80dc68363de089403b03a0a21823868b` (initial snapshot `bcf01ef50f2a67ee254184ef9a7c91f345189057`)
-- **Generated (UTC)**: `2027-01-01T08:36:00Z` (originally `2026-12-29T07:19:00Z`)
+- **Snapshot commit**: `807478559228b215d13b8d08cc1a787bb371557a` (initial snapshot `bcf01ef50f2a67ee254184ef9a7c91f345189057`)
+- **Generated (UTC)**: `2027-01-01T09:42:00Z` (originally `2026-12-29T07:19:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`eccb7daa80dc`, 2027-01-01 UTC):** Re-audited statically against `eccb7daa80dc68363de089403b03a0a21823868b` (`compiled_by_producer: false`). All three drifts persist: `WD-01` (`pkgs/id/crates/id-worlds/Cargo.toml:10-11` opening comment still omits `id-directory`), `WD-02` (`pkgs/id/crates/id-worlds/src/lib.rs` `//!` docs still duplicate 5 module-group bullets, e.g. `host_snapshots` appears twice), and `WD-03` (`pkgs/id/crates/id-worlds/src/lib.rs` is `374` lines and exports `84` `pub mod` items while `compile_credits`, `vm_observability`, and `world_cache_pins` remain missing from `Contents:`). Live tallies remain **3 holds | 3 drifted | 0 unverifiable**.
+> **Status update (`8074785592`, 2027-01-01T09:42:00Z):** Re-audited statically against `807478559228b215d13b8d08cc1a787bb371557a` (`compiled_by_producer: false`). All three drifts persist: `WD-01` (`pkgs/id/crates/id-worlds/Cargo.toml:10-11` opening comment still omits `id-directory`, noted later at `:26`), `WD-02` (`pkgs/id/crates/id-worlds/src/lib.rs` `//!` docs still duplicate 5 module-group bullets across `:81-127`, e.g. `host_snapshots` appears twice), and `WD-03` (`pkgs/id/crates/id-worlds/src/lib.rs` is `374` lines and exports `84` `pub mod` items at `:139-230` plus private `mod session_host` at `:192`, while `compile_credits` `:145`, `vm_observability` `:195`, and `world_cache_pins` `:199` remain missing from `Contents:`). All 7 `#[cfg(...)] pub mod` gates (`WD-05`) and re-exports (`WD-06`) hold verbatim. Live tallies remain **3 holds | 3 drifted | 0 unverifiable**.
 
 ## Coverage Statement
 

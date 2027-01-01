@@ -91,11 +91,12 @@ describe("upstream-proxy", () => {
   });
 
   it("supports SSE Streamable-HTTP responses and refuses redirects", async () => {
-    const sseFetch = vi.fn(async () =>
-      new Response(
-        'event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"ping"}]}}\n\n',
-        { status: 200, headers: { "content-type": "text/event-stream" } },
-      ),
+    const sseFetch = vi.fn(
+      async () =>
+        new Response('event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"ping"}]}}\n\n', {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
     );
     const sseRes = await proxyToolsList({
       baseUrl: "https://upstream.example",

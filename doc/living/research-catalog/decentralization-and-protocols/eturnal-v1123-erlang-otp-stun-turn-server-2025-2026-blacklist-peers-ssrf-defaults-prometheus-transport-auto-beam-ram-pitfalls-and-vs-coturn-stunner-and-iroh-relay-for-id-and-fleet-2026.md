@@ -21,31 +21,35 @@ At the same time, `eturnal`'s 2025–2026 issue tracker reveals concrete operati
 ## 2. Architecture, Security Defaults & Telemetry
 
 ### 2.1 BEAM Concurrency & Supervision Model
+
 - **Memory-Safe Isolation**: Running on **Erlang/OTP** (BEAM VM), `eturnal` isolates client allocations and listeners inside supervised lightweight processes—automatically restarting failed listeners and gracefully absorbing malformed UDP packets without C buffer-overflow or use-after-free failure modes ([eturnal Changelog](https://eturnal.net/doc/changelog.html)).
 - **Transports & Multiplexing**: Supports **UDP**, **TCP**, and **TLS** over **IPv4 and IPv6** (`relay_ipv4_addr`, `relay_ipv6_addr`), plus `transport: auto` (detecting plaintext TCP vs. TLS on the same listener port, e.g., `443` for corporate firewall traversal).
 - **Authentication**: Implements the standard **TURN REST API** ephemeral credential mechanism (`secret` + HMAC-SHA1 time-limited tokens, with `eturnalctl credentials` / `eturnalctl password` helpers) as well as an optional static `credentials` map ([eturnal Documentation](https://eturnal.net/doc/)).
 
 ### 2.2 Secure-by-Default SSRF Hardening
+
 TURN servers are high-value **Server-Side Request Forgery (SSRF)** pivots if misconfigured to relay traffic to loopback, cloud metadata (`169.254.169.254`), or private RFC 1918 subnets ([Enable Security (Feb 2026)](https://www.enablesecurity.com/blog/turn-security-best-practices/)). `eturnal` hardens this by default:
+
 - `blacklist_peers` defaults to `recommended` (expanding to Enable Security's blocked-network list including loopback and private ranges).
 - `0.0.0.0/8`, `::/128`, `2001::/32` (Teredo), and `2002::/16` (6to4) are **unconditionally blocked** and cannot be overridden by `whitelist_peers` or `whitelist_clients` ([eturnal Documentation](https://eturnal.net/doc/)).
 - Dedicated network-segment / security-group isolation remains mandatory defense-in-depth so even a compromised TURN node cannot reach internal databases or control planes.
 
 ### 2.3 Built-In Observability (`mod_stats_prometheus`)
+
 Enabling `mod_stats_prometheus` (default `port: 8081`, optional TLS) exports BEAM VM metrics, TURN session byte/duration histograms (with 4 KiB minimum bucket to spot inactive sessions), and STUN/TURN protocol error counters bucketed by transport and error condition—eliminating third-party sidecar exporters ([eturnal Changelog](https://eturnal.net/doc/changelog.html)).
 
 ---
 
 ## 3. Comparison: `eturnal` vs. `coturn` vs. `STUNner` vs. Cloudflare TURN & `iroh-relay`
 
-| Dimension | `eturnal` (`v1.12.3`) | `coturn` (C) | `STUNner` (Go / K8s) | Cloudflare TURN / `iroh-relay` |
-|---|---|---|---|---|
-| **Language / Memory Safety** | **Erlang/OTP (BEAM)** (memory-safe) | C (manual memory; historical CVE surface) | Go (memory-safe) | Managed edge / Rust (`iroh-relay`) |
-| **License** | `Apache-2.0` | `BSD-3-Clause` | `Apache-2.0` | Managed service / `Apache-2.0 OR MIT` |
-| **Config & Ops** | Single YAML (`/etc/eturnal.yml`) + `eturnalctl` | Large flat `turnserver.conf` + optional SQL/Redis | Kubernetes Gateway API CRDs | Zero-ops edge (Cloudflare) / single Rust binary |
-| **SSRF Defaults** | **`blacklist_peers: recommended` ON by default** | Must explicitly configure `denied-peer-ip` | K8s network policy / Gateway routes | Edge-isolated / non-TURN relay |
-| **Transports** | UDP, TCP, TLS, `transport: auto` (**no DTLS yet**) | UDP, TCP, TLS, **DTLS** | UDP, TCP, TLS, DTLS | Anycast UDP/TCP/TLS (CF); HTTPS/WS (`iroh-relay`) |
-| **Telemetry** | Native `mod_stats_prometheus` | Built-in Prometheus (newer builds) | Native Prometheus + K8s | Cloudflare Analytics / Rust metrics |
+| Dimension                    | `eturnal` (`v1.12.3`)                              | `coturn` (C)                                      | `STUNner` (Go / K8s)                | Cloudflare TURN / `iroh-relay`                    |
+| ---------------------------- | -------------------------------------------------- | ------------------------------------------------- | ----------------------------------- | ------------------------------------------------- |
+| **Language / Memory Safety** | **Erlang/OTP (BEAM)** (memory-safe)                | C (manual memory; historical CVE surface)         | Go (memory-safe)                    | Managed edge / Rust (`iroh-relay`)                |
+| **License**                  | `Apache-2.0`                                       | `BSD-3-Clause`                                    | `Apache-2.0`                        | Managed service / `Apache-2.0 OR MIT`             |
+| **Config & Ops**             | Single YAML (`/etc/eturnal.yml`) + `eturnalctl`    | Large flat `turnserver.conf` + optional SQL/Redis | Kubernetes Gateway API CRDs         | Zero-ops edge (Cloudflare) / single Rust binary   |
+| **SSRF Defaults**            | **`blacklist_peers: recommended` ON by default**   | Must explicitly configure `denied-peer-ip`        | K8s network policy / Gateway routes | Edge-isolated / non-TURN relay                    |
+| **Transports**               | UDP, TCP, TLS, `transport: auto` (**no DTLS yet**) | UDP, TCP, TLS, **DTLS**                           | UDP, TCP, TLS, DTLS                 | Anycast UDP/TCP/TLS (CF); HTTPS/WS (`iroh-relay`) |
+| **Telemetry**                | Native `mod_stats_prometheus`                      | Built-in Prometheus (newer builds)                | Native Prometheus + K8s             | Cloudflare Analytics / Rust metrics               |
 
 ---
 

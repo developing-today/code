@@ -8,7 +8,7 @@ import { Database } from "bun:sqlite";
 import { decodeStoreRow, storeStatement } from "../src/turso-stores.ts";
 import { AlertsStore, classEnabled, validateNewSubscription, type NewSubscription } from "../src/alerts.ts";
 import { VAPID_PUBLIC_KEY } from "../src/push.ts";
-import { handleAlertIntakeRoutes } from "../src/server-alert-routes.ts";
+import { importWithFixtureSource } from "./import-with-fixture-source.ts";
 import {
   DEFAULT_DELIVERY,
   ensurePushRegistry,
@@ -21,6 +21,9 @@ import {
   type ItemStageRow,
 } from "../src/push-registry.ts";
 import { NOTIFICATION_CLASSES, NOTIFICATION_CLASS_DEFAULTS } from "../src/notifications.ts";
+
+// Loading the alert route evaluates server-wiring even in a single-file run.
+const { handleAlertIntakeRoutes } = await importWithFixtureSource(() => import("../src/server-alert-routes.ts"));
 
 function localClient(db: Database) {
   return {

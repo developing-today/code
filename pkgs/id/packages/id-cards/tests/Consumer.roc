@@ -133,3 +133,13 @@ expect Cards.sort_hand([51, 0, 13, 1, 26]) == [0, 1, 13, 26, 51]
 expect Cards.cards_of_suit([0, 13, 1, 26, 51], 0) == [0, 1]
     and Cards.cards_of_suit(Cards.fresh_deck, 3) == List.drop_first(Cards.fresh_deck, 39)
     and Cards.cards_of_suit([0, 1], 9) == []
+
+# Exact pre-extraction vectors from both Midway games, including fixed seed zero.
+expect Cards.midway_teaching_shuffle([], 7) == []
+expect Cards.midway_teaching_shuffle([42], 7) == [42]
+expect Cards.midway_teaching_shuffle([8, 13, 18, 23, 33, 9, 14, 19, 21, 35, 4, 5, 6, 7, 10, 11, 12, 15, 16, 17, 20, 22, 32, 34], 0) == [8, 13, 18, 23, 33, 9, 14, 19, 21, 35, 4, 5, 6, 7, 10, 11, 12, 15, 16, 17, 20, 22, 32, 34]
+expect Cards.midway_teaching_shuffle([8, 13, 18, 23, 33, 9, 14, 19, 21, 35, 4, 5, 6, 7, 10, 11, 12, 15, 16, 17, 20, 22, 32, 34], 1) == [12, 14, 4, 22, 35, 20, 32, 7, 16, 18, 23, 9, 21, 8, 6, 17, 11, 13, 33, 15, 5, 19, 34, 10]
+expect Cards.midway_teaching_shuffle([8, 13, 18, 23, 33, 9, 14, 19, 21, 35, 4, 5, 6, 7, 10, 11, 12, 15, 16, 17, 20, 22, 32, 34], 63) == [35, 22, 10, 23, 32, 16, 33, 9, 21, 14, 34, 15, 13, 19, 6, 5, 7, 20, 8, 17, 11, 4, 18, 12]
+expect Cards.midway_teaching_shuffle([56, 54, 51, 57, 48, 53, 59, 46, 52, 58, 47, 49, 44, 45, 55, 50], 0) == [56, 54, 51, 57, 48, 53, 59, 46, 52, 58, 47, 49, 44, 45, 55, 50]
+expect Cards.midway_teaching_shuffle([56, 54, 51, 57, 48, 53, 59, 46, 52, 58, 47, 49, 44, 45, 55, 50], 1) == [57, 48, 51, 44, 59, 56, 47, 54, 53, 50, 52, 45, 46, 58, 49, 55]
+expect Cards.midway_teaching_shuffle([56, 54, 51, 57, 48, 53, 59, 46, 52, 58, 47, 49, 44, 45, 55, 50], 63) == [54, 45, 50, 47, 59, 44, 48, 52, 57, 46, 53, 49, 55, 51, 58, 56]

@@ -2673,9 +2673,8 @@ mod tests {
             cfg.secrets_cloudflare_door_token_file_from(&home),
             Some(standard)
         );
-        let (_d, path) = write_temp(
-            "[secrets]\ncloudflare_door_token_file = \"elsewhere/token\"\n",
-        );
+        let (_d, path) =
+            write_temp("[secrets]\ncloudflare_door_token_file = \"elsewhere/token\"\n");
         let cfg = Config::load_from(&path).unwrap();
         assert_eq!(
             cfg.secrets_cloudflare_door_token_file_from(&home),

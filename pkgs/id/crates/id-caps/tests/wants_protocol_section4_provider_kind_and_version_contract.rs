@@ -1,6 +1,6 @@
 //! Contract tests for `WANTS_PROTOCOL.md` §4 (`Production Catalog` — `ProviderKind` partition
-//! and schema `version` invariant across all 90 `PRODUCTION_CATALOG_ENTRIES`):
-//! - `ProviderKind::Request`: `71` entries
+//! and schema `version` invariant across all 97 `PRODUCTION_CATALOG_ENTRIES`):
+//! - `ProviderKind::Request`: `78` entries
 //! - `ProviderKind::Subscription`: `5` entries (`time.tick`, `players`, `loc.watch`,
 //!   `speech.capture`, `ipc.subscribe`)
 //! - `ProviderKind::Event`: `1` entry (`form.result`)
@@ -28,7 +28,7 @@ fn production_catalog_provider_kind_partition_and_version_invariants() {
         }
     }
 
-    assert_eq!(requests, 71);
+    assert_eq!(requests, 78);
     assert_eq!(
         subscriptions,
         vec![
@@ -43,6 +43,6 @@ fn production_catalog_provider_kind_partition_and_version_invariants() {
     assert_eq!(platform_modules, 13);
     assert_eq!(
         requests + subscriptions.len() + events.len() + platform_modules,
-        90
+        97
     );
 }

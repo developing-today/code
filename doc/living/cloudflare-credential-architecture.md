@@ -98,6 +98,6 @@ First asked 2026-10-07:
 
 Recurring credential-freshness, secrets-reconciliation, and Cloudflare quota jobs that depend on these scoped tokens and Bitwarden Secrets Manager items are tracked in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):
 
-- **Surface 4 (GitHub Actions schedules):** `bws-freshness.yml` (`23 6 * * *` daily UTC + `workflow_dispatch`).
+- **Surface 4 (GitHub Actions schedules):** `bws-freshness.yml` (`23 6 * * *` daily UTC + `workflow_dispatch`; `live-check` gated on `vars.BWS_FRESHNESS_ENABLED == 'true'` and `[self-hosted, linux, bws-freshness]`).
 - **Surface 1 (Muse cron):** `op-bws-reconcile-seat-init` (secrets reconciliation second-source seat init + cadence, `#17142`).
-- **Surface 2 (laptop systemd timers):** `cloudflare-quota-export.timer`.
+- **Surface 2 (laptop systemd timers):** `cloudflare-quota-export.timer` (`OnCalendar=*:0/15`, `RandomizedDelaySec=20`, `Persistent=true`).

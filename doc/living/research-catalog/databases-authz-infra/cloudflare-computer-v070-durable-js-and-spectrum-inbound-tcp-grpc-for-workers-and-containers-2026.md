@@ -38,17 +38,17 @@ Rather than booting a full microVM container for every agent tool call, `@cloudf
 Introduced on October 26, 2026 ([Cloudflare Changelog](https://developers.cloudflare.com/changelog/post/2026-10-26-computer-durable-javascript/)), `WorkerJavaScriptBackend` supports durable execution semantics similar in spirit to Temporal, Restate, and Cloudflare Workflows, but scoped directly to dynamically loaded agent JavaScript:
 
 - **Replay on Crash/Deploy (`onInterrupt: "replay"`)**: When a Durable Object restarts due to a deploy or crash, recovery re-executes the script from the beginning, replaying recorded results for completed module calls without re-emitting previously recorded output. Recovery triggers on the next `workspace.runtime` call or proactively via `workspace.runtime.recover()` inside a Durable Object alarm.
-- **At-Least-Once Side-Effect Caveat**: If an interruption occurs *after* an external call executes but *before* its result is persisted to Durable Object SQLite, replay can repeat that call. Developers must pass `ctx.callId` as an idempotency key to downstream APIs or guard non-repeatable calls with `unsafeToRepeat()`.
+- **At-Least-Once Side-Effect Caveat**: If an interruption occurs _after_ an external call executes but _before_ its result is persisted to Durable Object SQLite, replay can repeat that call. Developers must pass `ctx.callId` as an idempotency key to downstream APIs or guard non-repeatable calls with `unsafeToRepeat()`.
 - **Custom Approval Modules (`ctx.interrupt()`)**: Host code exposes virtual modules (e.g., `"ws:github"` imported by agent code as `import { postComment } from "ws:github"`). Calling `await ctx.interrupt({ issue, body })` suspends execution durably across deploys without burning execution timeout budgets. An external UI or operator inspects `await workspace.runtime.pending()` and resolves via `await workspace.runtime.respond(call.id, call.callId, { approved: true })`.
 
 ### 1.3 Positioning vs. Sandbox SDK 1.0, Cloudflare Workflows & Restate
 
-| Primitive | Best Fit | Execution Model | Durability & Approval Model | Production Readiness (Dec 2026) |
-| :--- | :--- | :--- | :--- | :--- |
-| **`@cloudflare/computer`** | AI agents needing shell/FS + dynamic JS + approvals | Isolate (`just-bash`/Dynamic Workers) + FUSE Container | Replay log (`onInterrupt: "replay"`), `ctx.interrupt()` | **Early preview** (v0.7.0, experimentation/prototyping) |
-| **Cloudflare Sandbox SDK 1.0** | Direct microVM container control inside your own DO | `ctx.container` Firecracker microVM + snapshots | Manual DO storage + container snapshots (20 GB / 30 d) | Public beta (legacy `Container`/`Sandbox` sunset Dec 31, 2026) |
-| **Cloudflare Workflows** | Multi-step backend orchestration (`step.do` / `waitForEvent`) | Stateless Worker steps + durable event log | Step-level memoization + external event wakeups | GA |
-| **Restate / Temporal** | Polyglot durable actors & long-running workflows | External service / self-hosted on Talos/K8s | Deterministic journal replay (Restate SQLite / Temporal history) | GA (self-hostable, zero Cloudflare lock-in) |
+| Primitive                      | Best Fit                                                      | Execution Model                                        | Durability & Approval Model                                      | Production Readiness (Dec 2026)                                |
+| :----------------------------- | :------------------------------------------------------------ | :----------------------------------------------------- | :--------------------------------------------------------------- | :------------------------------------------------------------- |
+| **`@cloudflare/computer`**     | AI agents needing shell/FS + dynamic JS + approvals           | Isolate (`just-bash`/Dynamic Workers) + FUSE Container | Replay log (`onInterrupt: "replay"`), `ctx.interrupt()`          | **Early preview** (v0.7.0, experimentation/prototyping)        |
+| **Cloudflare Sandbox SDK 1.0** | Direct microVM container control inside your own DO           | `ctx.container` Firecracker microVM + snapshots        | Manual DO storage + container snapshots (20 GB / 30 d)           | Public beta (legacy `Container`/`Sandbox` sunset Dec 31, 2026) |
+| **Cloudflare Workflows**       | Multi-step backend orchestration (`step.do` / `waitForEvent`) | Stateless Worker steps + durable event log             | Step-level memoization + external event wakeups                  | GA                                                             |
+| **Restate / Temporal**         | Polyglot durable actors & long-running workflows              | External service / self-hosted on Talos/K8s            | Deterministic journal replay (Restate SQLite / Temporal history) | GA (self-hostable, zero Cloudflare lock-in)                    |
 
 ---
 

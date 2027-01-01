@@ -350,7 +350,7 @@ export const VM_CORE_SHA256_MAP = Object.freeze({
   gba: "008e1651cbe76ad4bb2fbd98fe4970187bbbeae331e0f7f557ddd8b827603485",
   genesis: "5c0660131caa7e3aef0cd5764cbe4809e1a3e46ad7cd4595cea617de4022219c",
   glulx: "ae4490e08ec0bbc8a6421c90e89c4e7920b17632f3ef051053e69e98e34c7db4",
-  liko12: "f8bf4850ffd93a6e781401384160b602d82d821e28ba30c2d738862826f34fad",
+  liko12: "49b50e6befc227262dc11a0c9eb5535efd795e8a28d8793337742a918fe9844b",
   "lowres-nx": "98879ecef3f3f8d8c319058ad7bd6cda8beb939d5c92c28605e56c60af4c7096",
   "makecode-arcade": "f80582e91e210a4e3ead5b49a1e9ac0bb57be90f2aa2487e01037c798c9c2330",
   n64: "305e513092c09cc847fc9656987644cecb66435d45f099f694fdd15181b0384a",
@@ -594,9 +594,17 @@ function canCompileDynamicWasm() {
   }
 }
 
-// This exact module was deployed before incremental rendering. Never
-// substitute the new binary for a recording that pinned the old one.
-const PREVIOUS_ZZT_SHA256 = "5452a1a55271eaf77f33011dd1f78d984d73c15fb59a5a240aaa9e3c88f7120b";
+// These deployed cores remain selectable only by a complete pin for the
+// same system. The short suffix names the static Worker import, never the
+// identity of a recording. Keep historical keys out of the public VM list.
+export const VM_HISTORICAL_CORES = Object.freeze([
+  ["zzt", "5452a1a55271eaf77f33011dd1f78d984d73c15fb59a5a240aaa9e3c88f7120b"],
+  ["liko12", "f8bf4850ffd93a6e781401384160b602d82d821e28ba30c2d738862826f34fad"],
+  ["liko12", "330df629513f32c2967258bae44bd922a701f11b8e9b4dd8f19bd3ec6a111296"],
+].map(([systemId, sha256]) => {
+  const key = systemId + "-" + sha256.slice(0, 8);
+  return Object.freeze({ systemId, sha256, key, path: "./historical/" + key + ".wasm" });
+}));
 
 export async function resolveVmCoreModule(systemId, { vmCoreModules = null, env = null, corePin = null } = {}) {
   if (
@@ -606,10 +614,14 @@ export async function resolveVmCoreModule(systemId, { vmCoreModules = null, env 
   ) {
     return { ok: false, status: "unsupported_system", reason: `No Zig core registered for system '${String(systemId)}'` };
   }
-  const previousZzt = systemId === "zzt" && corePin === PREVIOUS_ZZT_SHA256;
-  const relPath = previousZzt ? "./historical/zzt-5452a1a5.wasm" : VM_CORE_SYSTEM_MAP[systemId];
-  const pinnedSha256 = previousZzt ? PREVIOUS_ZZT_SHA256 : VM_CORE_SHA256_MAP[systemId];
-  const key = previousZzt ? "zzt-5452a1a5" : systemId;
+  // During a rollback the active import can itself serve a retained pin.
+  // The release inventory requires just that one import in that case.
+  const archive = corePin === VM_CORE_SHA256_MAP[systemId]
+    ? undefined
+    : VM_HISTORICAL_CORES.find(item => item.systemId === systemId && item.sha256 === corePin);
+  const relPath = archive?.path ?? VM_CORE_SYSTEM_MAP[systemId];
+  const pinnedSha256 = archive?.sha256 ?? VM_CORE_SHA256_MAP[systemId];
+  const key = archive?.key ?? systemId;
 
   const injectedFromOpt =
     vmCoreModules && typeof vmCoreModules === "object" && Object.hasOwn(vmCoreModules, key)

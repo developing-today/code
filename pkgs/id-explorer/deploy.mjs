@@ -8,11 +8,8 @@
 // 1.3.0's containers config: cf migrate refuses containers outright
 // ("Containers require manual review and were not migrated"), and a
 // hand-written top-level `containers` entry fails cf's build-output
-// validation — the container image must be digest-pinned
-// (registry.cloudflare.com/<account>/<repo>@sha256:<digest>) while
-// the fleet flow references the image by tag (:v1, pushed by the
-// workflow) and `cf containers images list` exposes no digests; the
-// container↔Durable-Object linkage shape is likewise unsettled.
+// validation. CI now supplies the pushed image digest directly,
+// but the container↔Durable-Object linkage shape remains unsettled.
 // Evidence and detail are recorded on #35124. The deploy verb stays
 // on wrangler until cf can express this Worker; do not half-convert
 // it — a deploy that drops the container binding breaks the Worker.
@@ -38,11 +35,32 @@
 // shipping a Worker that cannot verify Access identities (the
 // Worker itself also fails closed without it).
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
+
+// The checked-in JSONC uses full-line comments. Parse the remaining
+// JSON strictly and validate the entire target before binding a digest.
+export function pinExplorerImage(configSource, account, digest) {
+  if (typeof digest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(digest) || /^sha256:0+$/.test(digest)) {
+    throw new Error("Expected the SHA-256 image digest from this release");
+  }
+  if (typeof account !== "string" || !/^[0-9a-f]{32}$/.test(account)) {
+    throw new Error("Expected the Explorer registry account");
+  }
+  const config = JSON.parse(configSource.replace(/^[ \t]*\/\/.*$/gm, ""));
+  const repository = `registry.cloudflare.com/${account}/id-explorer`;
+  const [container] = config.containers ?? [];
+  if (config.name !== WORKER || config.containers?.length !== 1 ||
+      container?.class_name !== "IdExplorerContainer" || container.image !== `${repository}:v1`) {
+    throw new Error("Unexpected Explorer image target");
+  }
+  container.image = `${repository}@${digest}`;
+  return JSON.stringify(config);
+}
+
 // Prefer the package-local wrangler (devDependency, what CI installs);
 // fall back to a wrangler on PATH (the operator seat's ~/tools/bin).
 const localWrangler = join(here, "node_modules", ".bin", "wrangler");
@@ -303,6 +321,10 @@ async function runCli(rawArgs) {
       cwd: here,
       encoding: "utf8",
     }).trim();
+    const digest = process.env.EXPLORER_IMAGE_DIGEST;
+    const pinned = digest !== undefined || (!dryRun && process.env.GITHUB_ACTIONS === "true")
+      ? pinExplorerImage(readFileSync(join(here, "wrangler.jsonc"), "utf8"), process.env.CLOUDFLARE_ACCOUNT_ID, digest)
+      : null;
     const args = [
       "deploy",
       "--var",
@@ -352,7 +374,18 @@ async function runCli(rawArgs) {
     }
 
     if (dryRun) args.push("--dry-run");
-    wrangler(args);
+    if (pinned !== null) {
+      // Keep relative entrypoint and asset paths rooted beside wrangler.jsonc.
+      const configPath = join(here, `.wrangler-release-${process.pid}.json`);
+      writeFileSync(configPath, pinned, { flag: "wx", mode: 0o600 });
+      try {
+        wrangler([...args, "--config", configPath]);
+      } finally {
+        unlinkSync(configPath);
+      }
+    } else {
+      wrangler(args);
+    }
     const provenance = buildDeployProvenance({
       commit,
       worker: WORKER,
