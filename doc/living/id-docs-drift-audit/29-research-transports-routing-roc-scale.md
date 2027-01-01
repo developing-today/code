@@ -1,11 +1,11 @@
 # ID Docs Drift Audit — Slice 29: Research Part 9 (Transports, Routing, Roc, Scale)
 
-- **Snapshot commit**: `a3765c349b85d54fb153685b4c16ece12f02a649`
-- **Generated (UTC)**: `2026-12-10T05:20:18Z`
+- **Snapshot commit**: `a50b4008451fe3a546f9d844d3752f12407415e4` (prior snapshot `7df6d8ab`)
+- **Generated (UTC)**: `2027-01-01T02:36:00Z` (prior `2026-12-28T00:00:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`7df6d8ab`, 2026-12-28 UTC):** Re-verified against `origin/main` (`7df6d8ab`). `id-transport-nats`, `world_session/mod.rs` (`RS9-01`), `examples/roc-world/platform.roc` (`RS9-03`), and `participants: 256` (`RS9-04`, `pkgs/id/crates/id-worlds/src/world/mod.rs:261`) all still hold. Cleaned up nested-backtick code spans in the verification matrix.
+> **Status update (`a50b400845`, 2027-01-01 UTC):** Re-audited statically against `a50b4008451fe3a546f9d844d3752f12407415e4` (`compiled_by_producer: false`). `id-transport-nats`, `world_session/mod.rs` (`RS9-01`), `examples/roc-world/platform.roc` (`RS9-03`), and `participants: 256` in `WorldLimits::default` (`RS9-04`, `pkgs/id/crates/id-worlds/src/world/mod.rs:258,261`) continue to **hold**. Reconciled shifted doc line anchors (`research-transports.md:13,31` and `scale.md:5,31`).
 
 ## Coverage Statement
 
@@ -17,10 +17,10 @@
 
 | ID       | Doc `file:line`                                      | Claim summary                                                                                                                                 | Code `file:line` (symbol)                                                                              | Verdict          | Disposition / Notes                                                                                                                    |
 | -------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `RS9-01` | `pkgs/id/book/research/research-transports.md:13,29` | `crates/id-transport-nats` landed (#19457) and `crates/id-worlds/src/world_session/mod.rs` defines the transport-neutral world session driver | `pkgs/id/crates/id-transport-nats/Cargo.toml:1`, `pkgs/id/crates/id-worlds/src/world_session/mod.rs:1` | **holds**        | Exact match: both `id-transport-nats` and `world_session/mod.rs` exist in the workspace.                                               |
+| `RS9-01` | `pkgs/id/book/research/research-transports.md:13,31` | `crates/id-transport-nats` landed (#19457) and `crates/id-worlds/src/world_session/mod.rs` defines the transport-neutral world session driver | `pkgs/id/crates/id-transport-nats/Cargo.toml:1`, `pkgs/id/crates/id-worlds/src/world_session/mod.rs:1` | **holds**        | Exact match: both `id-transport-nats` and `world_session/mod.rs` exist in the workspace.                                               |
 | `RS9-02` | `pkgs/id/book/research/roadmap-routing.md:44`        | Records SHA-256 provenance of the historical issue-map JSON snapshot                                                                          | `N/A (historical routing note)`                                                                        | **unverifiable** | Point-in-time routing provenance note; no live code constant asserted.                                                                 |
 | `RS9-03` | `pkgs/id/book/research/roc.md:26`                    | Checked-in Roc platform exposes versioned `plaza_*` interface and `roc_*` internal host adapter symbols                                       | `pkgs/id/examples/roc-world/platform.roc:1`                                                            | **holds**        | Verified: `examples/roc-world/platform.roc` ships in tree; provider registry count at L36 is explicitly pinned to an earlier revision. |
-| `RS9-04` | `pkgs/id/book/research/scale.md:5,29`                | Historical November 23 benchmark tables (reconciled 2026-11-30) recording 256-member hot-world cap                                            | `pkgs/id/crates/id-worlds/src/world/mod.rs:261` (`participants: 256`)                                  | **holds**        | Benchmark tables are explicitly marked historical; the 256-participant cap matches `WorldLimits::default()`.                           |
+| `RS9-04` | `pkgs/id/book/research/scale.md:5,31`                | Historical November 23 benchmark tables (reconciled 2026-11-30) recording 256-member hot-world cap                                            | `pkgs/id/crates/id-worlds/src/world/mod.rs:258,261` (`participants: 256`)                              | **holds**        | Benchmark tables are explicitly marked historical; the 256-participant cap matches `WorldLimits::default()`.                           |
 
 ## Re-runnable Verification Method
 

@@ -16,12 +16,12 @@ Each tile is a fork channel: a `q` tile joins its `q` and `r` faces, an `r` tile
 
 ## Layout
 
-- `game/Game.roc` / `game/main.roc`: Pure connection-game model implementing `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, and `restore` (29 inline `expect` tests in `game/Game.roc`).
+- `game/Game.roc` / `game/main.roc`: Pure connection-game model implementing `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, and `restore` (30 inline `expect` tests in `game/Game.roc`).
 - `program/main.roc` (`program/build.sh`, delegating to `pkgs/id/scripts/build-midway.sh`): Thin `roc-world` wasm32 entry point exporting `Game.program` (`program/harbor-hex.wasm`).
 - `stdio/main.roc` (`stdio/build.sh`, delegating to `pkgs/id/scripts/build-midway.sh`): Thin `roc-stdio` native `x64musl` CLI entry point supporting `records` / `state` inspection and `reset` (`stdio/harbor-hex-stdio`).
 - `web/main.roc` (`web/build.sh`, delegating to `pkgs/id/scripts/build-midway.sh`): Thin `roc-web-wasm` entry point.
 
-From the repository root, run the inline `expect` suite (29 checks in `game/Game.roc`) and build each platform target via:
+From the repository root, run the inline `expect` suite (30 checks in `game/Game.roc`) and build each platform target via:
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/harbor-hex/game/main.roc
