@@ -31,6 +31,11 @@ class NightlyCacheTest(unittest.TestCase):
         for step in ("download", "prefill"):
             self.assertIn(f"steps.{step}.outcome == 'failure'", handoff)
 
+    def test_no_per_path_cache_clients(self):
+        self.assertNotIn("magic-nix-cache-action@", WORKFLOW)
+        self.assertIn("actions/cache/save@", WARMUP)
+        self.assertIn("fallback = true", MATRIX)
+
     def test_publication_receipt(self):
         # Execute the actual workflow check against a local stand-in for gh.
         verifier = WARMUP.split("- name: Verify the published artifact", 1)[1]

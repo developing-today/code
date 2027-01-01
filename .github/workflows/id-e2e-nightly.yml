@@ -351,25 +351,13 @@ jobs:
         with:
           extra-conf: |
             accept-flake-config = true
-            # #774 recurrence (2026-11-12): when the Magic Nix Cache proxy
-            # throttles (HTTP 418), fall back to building from source
-            # instead of hard-failing the check on the narinfo fetch.
+            # Keep the public binary cache and allow source builds if it is unavailable.
             fallback = true
             # id-web-unchecked and signed-world-e2e-fixture are pre-warmed via
             # id-nightly-nix-cache; use all 4 vCPUs for fallback builds.
             max-jobs = 4
             cores = 4
 
-      # Best-effort acceleration of VM dependencies outside the shared outputs.
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        continue-on-error: true
-        with:
-          # FlakeHub Cache off (#2120): no id-token is granted and the
-          # developing-today org is not registered, so the action's
-          # opportunistic FlakeHub enable hard-failed jobs on an auth
-          # error. The GitHub Actions cache is the cache.
-          use-flakehub: false
-          use-gha-cache: true
       # #20442: extra swap so a memory peak during the NixOS VM checks slows
       # the build instead of taking the runner down. Disk is not the
       # limit here (85-108 GB free after the reclaim below in past runs).
