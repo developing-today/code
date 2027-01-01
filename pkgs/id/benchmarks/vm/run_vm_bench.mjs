@@ -19,9 +19,9 @@
  *   --adapter <path>           External Contract #3 adapter module exporting createAdapter(options)
  *   --frames <int>             Warm frames per repetition (default: 120, integer >= 1)
  *   --reps <int>               Repetitions per workload (default: 3, integer >= 1)
- *   --tier <tier>              browser-wasm|wasmtime-aot|wasmtime-interp|wasmi|native|tui
+ *   --tier <tier>              browser-wasm for Node, native for stdio
  *   --isolation <mode>         isolated|emulated (physical requires a device presenter)
- *   --locality <mode>          local|remote-hosted|offline|native (default: local)
+ *   --locality <mode>          local|offline for Node, native for stdio (default: local)
  *   --out <path>               Write JSON suite report to PATH (default: stdout)
  *   --resources-out <path>     Write per-repetition Node CPU and available OS sensor readings
  *   --help                     Show this help message and exit 0
@@ -236,12 +236,11 @@ export function parseArgs(argv) {
 
   if (opts.help) return opts;
 
-  if (opts.tier === "android-webview") {
-    throw new UsageError("WebView measurements require a real WebView presenter, not the Node runner");
+  if (HOST_BRIDGE_WORKLOAD_IDS.includes(opts.workload)) {
+    if (!seen.has("--tier")) opts.tier = "native";
+    if (!seen.has("--locality")) opts.locality = "native";
   }
-  if (opts.isolation === "physical") {
-    throw new UsageError("physical measurements require a device presenter and hardware evidence");
-  }
+  verifyRunner(opts);
   if (opts.out && opts.resourcesOut && path.resolve(opts.out) === path.resolve(opts.resourcesOut)) {
     throw new UsageError("--out and --resources-out must name different files");
   }
@@ -252,6 +251,26 @@ export function parseArgs(argv) {
     opts.workload = "all";
   }
   return opts;
+}
+
+function verifyRunner(opts) {
+  if (opts.tier === "android-webview") {
+    throw new UsageError("WebView measurements require a real WebView presenter, not the Node runner");
+  }
+  if (opts.isolation === "physical") {
+    throw new UsageError("physical measurements require a device presenter and hardware evidence");
+  }
+  const bridge = !opts.adapter && HOST_BRIDGE_WORKLOAD_IDS.includes(opts.workload);
+  if (opts.isolation !== "isolated" && opts.isolation !== "emulated") {
+    throw new UsageError("invalid benchmark isolation");
+  }
+  if (bridge) {
+    if (opts.tier !== "native" || opts.locality !== "native") {
+      throw new UsageError("stdio requires --tier native and --locality native");
+    }
+  } else if (opts.tier !== "browser-wasm" || !["local", "offline"].includes(opts.locality)) {
+    throw new UsageError("Node workloads use --tier browser-wasm and --locality local or offline");
+  }
 }
 
 function normalizePrivacyKey(key) {
@@ -331,11 +350,12 @@ export function buildUsageText() {
   return [
     "usage: run_vm_bench.mjs [--workload <id|all> | --adapter <path>] [--frames <int>] [--reps <int>]",
     "                        [--tier <tier>] [--isolation <isolated|emulated>]",
-    "                        [--locality <local|remote-hosted|offline|native>] [--out <path>] [--resources-out <path>] [--help]",
+    "                        [--locality <local|offline|native>] [--out <path>] [--resources-out <path>] [--help]",
   ].join("\n");
 }
 
 export async function runBenchmarkSuite(opts, resources = []) {
+  verifyRunner(opts);
   let workloads = [];
   if (opts.adapter !== null) {
     workloads = [await loadAdapterWorkload(opts.adapter)];
@@ -488,7 +508,8 @@ async function main() {
       const report = {
         schema: "id.vm-node-resources/v1",
         generatedAtUtc: suite.generatedAtUtc,
-        scope: "node-process-only",
+        cpuScope: "node-process-only",
+        sensorScope: "whole-device",
         results: resources,
       };
       fs.mkdirSync(path.dirname(filename), { recursive: true });

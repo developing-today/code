@@ -35,7 +35,7 @@ export function sensors(root = "/sys/class") {
   let cpuTempC = null;
   for (const zone of entries(thermal, /^thermal_zone\d+$/)) {
     const dir = path.join(thermal, zone);
-    if (!/^(cpu|soc|x86_pkg_temp|package)/i.test(read(path.join(dir, "type")) ?? "")) continue;
+    if (!/^(?:cpu|soc|x86_pkg_temp|package)(?:$|[-_0-9])/i.test(read(path.join(dir, "type")) ?? "")) continue;
     const t = number(path.join(dir, "temp"));
     if (t === null || t < -40000 || t > 150000) continue;
     cpuTempC = Math.max(cpuTempC ?? -40, t / 1000);

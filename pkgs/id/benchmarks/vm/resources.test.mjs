@@ -1,5 +1,7 @@
 // Oracles: Linux sysfs units, missing-data semantics and elapsed-time weighting.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -47,5 +49,33 @@ test("real Node samples reconstruct the declared ratio for each workload", async
     assert.ok(samples.every((s) => s.elapsedUs > 0 && s.processCpuUs >= 0));
     assert.equal(suite.results[i].timings.cpuWallRatio, cpuWallRatio(samples));
     assert.deepEqual(Object.keys(rows[i]).sort(), ["index", "samples"]);
+  }
+});
+
+test("the exported API enforces the same presenter boundary as the CLI", async () => {
+  const options = parseArgs([]);
+  for (const mismatch of [
+    { tier: "android-webview" }, { isolation: "physical" }, { locality: "remote-hosted" },
+    { tier: "wasmtime-aot" }, { tier: "wasmi" }, { tier: "wasmtime-interp" }, { tier: "native" }, { tier: "tui" },
+  ]) {
+    await assert.rejects(() => runBenchmarkSuite({ ...options, ...mismatch }), /WebView|physical|Node workloads/);
+  }
+});
+
+test("the CLI writes separate time-correlated suite and resource files", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vm-resources-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const report = path.join(dir, "suite.json");
+  const sidecar = path.join(dir, "samples.json");
+  execFileSync(process.execPath, [fileURLToPath(new URL("./run_vm_bench.mjs", import.meta.url)),
+    "--frames", "8", "--reps", "2", "--out", report, "--resources-out", sidecar]);
+  const suite = JSON.parse(fs.readFileSync(report, "utf8"));
+  const resource = JSON.parse(fs.readFileSync(sidecar, "utf8"));
+  assert.equal(resource.generatedAtUtc, suite.generatedAtUtc);
+  assert.equal(resource.cpuScope, "node-process-only");
+  assert.equal(resource.sensorScope, "whole-device");
+  assert.equal(resource.results.length, suite.results.length);
+  for (const { index, samples } of resource.results) {
+    assert.equal(suite.results[index].timings.cpuWallRatio, cpuWallRatio(samples));
   }
 });
