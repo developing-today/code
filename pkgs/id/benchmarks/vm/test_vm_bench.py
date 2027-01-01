@@ -298,6 +298,40 @@ class CheckRegressionTests(unittest.TestCase):
                     checked += len(rows)
                 self.assertEqual((len(files), checked, len(profiles), len(engines)), expected)
 
+    def test_historical_x86_builtin_and_roc_hosts(self) -> None:
+        """Oracle: four five-workload runs, with only the second 9V74 run held out for replay."""
+        baseline = load_baselines()
+        expected = {"chip8-micro-js", "wasm4-micro-wasm", "chip8-roc-host", "superchip-roc-host", "xochip-roc-host"}
+        epyc = "AMD EPYC 9V74 80-Core Processor"
+        runs = [
+            ("53076352901", "a50b4008", epyc),
+            ("53078217067", "a72f4fce", "INTEL(R) XEON(R) PLATINUM 8573C"),
+            ("53079705925", "5ad383d0", epyc),
+            ("53083185148", "0be4e9ab", "AMD EPYC 9V45 96-Core Processor"),
+        ]
+        for run, revision, model in runs:
+            with self.subTest(run=run):
+                files = sorted((HERE / "evidence" / "36101" / run / "x86_64").rglob("*.json"))
+                self.assertEqual(len(files), 4)
+                checked = []
+                for path in files:
+                    doc = json.loads(path.read_text(encoding="utf-8"))
+                    rows, _ = check_regression.unpack_document(doc, "archived")
+                    self.assertTrue(rows)
+                    for row in rows:
+                        self.assertEqual(row["environment"]["hardwareModel"], model)
+                        self.assertEqual(row["environment"]["gitRevision"], revision)
+                        self.assertEqual(row["environment"]["runnerVersion"], "node v24.24.0")
+                        self.assertEqual(row["target"]["isolation"], "isolated")
+                        self.assertEqual(row["workload"]["ticksExecuted"], 120)
+                        self.assertEqual(row["workload"]["ticksSkipped"], 0)
+                        self.assertEqual(baseline["results"].count(row), int(run != "53079705925"))
+                        checked.append(row["workload"]["id"])
+                    failures, notes = check_regression.evaluate_suite(doc, baseline, load_thresholds(), strict_budgets=True)
+                    self.assertEqual(failures, [])
+                    self.assertEqual(sum(n.startswith("OK:") for n in notes), len(rows), notes)
+                self.assertCountEqual(checked, expected)
+
     def test_hosted_epyc_references(self) -> None:
         """Oracle: all 33 pre-optimization AMD rows match exactly one reference each."""
         baseline = load_baselines()
