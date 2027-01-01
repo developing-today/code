@@ -3486,6 +3486,56 @@ oracles were re-checked by reading production as cited above but not
 executed locally per lane rules. Compile/runtime/clippy proof is the
 parent's verify dispatch.
 
+## Round 42 fix-forward — set fix12b42-id-worlds-1 (PR #36747)
+
+Verify-1: `TEST_RC_id-worlds_world_memo_shared_invariants_proptest=101`
+(3 compile errors, tests never ran), `CLIPPY_RC_id-worlds=101` on
+dependency baselines (`id-grants` 6 errors, `id-core` 42 errors; clippy
+never reached the id-worlds test target, so no own-path clippy
+diagnostics). Test-side fixes only; no production code, no public API
+change, no assertion weakened or dropped, no local cargo run (CI-first).
+
+Root cause, all in
+`pkgs/id/crates/id-worlds/tests/world_memo_shared_invariants_proptest.rs`:
+
+- 2× E0599 `VerificationPosture::default()` (test :89, :112): the enum
+  has no `Default` impl — its variants are `AlwaysReconstruct`,
+  `TrustedBuilder { .. }`, and `Quorum { .. }`
+  (`pkgs/id/crates/id-core/src/memo_trust.rs:155-175`). Replaced with
+  `VerificationPosture::AlwaysReconstruct` (trust no receipt,
+  memo_trust.rs:156-157; `validate()` returns `Ok` for it,
+  memo_trust.rs:187). Semantics preserved: both call sites assert
+  refusal precedence that runs before posture is consulted —
+  `admit_offer` returns `Refuse(Ineligible)` first and
+  `Refuse(BadKey)` on an unparseable key second, only then calling
+  `decide(posture, ..)`
+  (`pkgs/id/crates/id-worlds/src/world_memo_shared.rs:135-147`).
+- 1× invalid format argument (test :51): `prop_assert!` stringifies its
+  condition into the failure format string, so the captured
+  `format!("{valid}0")` inside the condition could not capture `valid`.
+  Bound `let too_long = format!("{valid}0");` first, then asserted on
+  `&too_long`; same 65-char-key rejection oracle (`parse_key` requires
+  exactly 64 lowercase hex chars, world_memo_shared.rs:68-82).
+
+Clippy hardening (own path unobserved, see above): replaced the four
+`.expect(..)` extractions with the sibling-suite
+`let Some(..) = .. else { return Err(TestCaseError::fail(..)) }`
+pattern (cf. `world_memo_shared_key_bounds_proptest.rs`), since the
+crate denies `expect_used`
+(`pkgs/id/crates/id-worlds/Cargo.toml:184`, `[lints.clippy]`) and
+verify clippy runs `-D warnings`. Oracle alignment re-checked:
+`value_result` hashes output/next_snapshot with BLAKE3 and parses the
+key via `parse_key` (world_memo_shared.rs:97-103); `shared_key`
+partitions via `partition_key` and hex-encodes 32 bytes to 64
+lowercase chars (world_memo_shared.rs:108-114); `sign_value` signs
+`value_result` (world_memo_shared.rs:118-120); `audit_offer` returns
+`None` only on a bad key (world_memo_shared.rs:162-169) — all as
+asserted, unchanged.
+
+Residual risk: the suite has not executed yet (compile-blocked in
+verify-1) and own-path clippy remains unobserved until a verify run
+gets past the `id-grants`/`id-core` baselines (untouched per lane
+scope). Compile/runtime/clippy proof is the parent's verify dispatch.
 ## Round 42 fix-forward lane — set fix12b42-id-sync-1 (PR #36744)
 
 Verify-1: both stems `TEST_RC=101` (compile errors, tests never ran),
