@@ -10,6 +10,10 @@ try {
     const errors=[];
     page.on("pageerror",e=>errors.push(e.message));
     await page.route("**/*",route=>route.request().method()==="GET" ? route.continue() : route.abort());
+    // A newly added named export in the player can precede the public
+    // rollout. Keep the diagnostics module on the same revision.
+    await page.route(origin+"/try/platforms/diagnostics-panel.mjs",route=>route.fulfill({
+      path:"platforms/diagnostics-panel.mjs",contentType:"text/javascript"}));
     for(const path of ["player.mjs","player.css","progress.mjs","hold.mjs","default-controls.mjs","virtual-stick.mjs","boards.mjs","board-bot.mjs","club/board-engine.mjs","club/grid-canvas.mjs","club/cli-sprites.mjs","graph-sync.mjs","graph-read.mjs","club/flight.mjs","commands.mjs","replay-viewer.mjs"]){
       await page.route(origin+"/try/player/"+path,route=>route.fulfill({
         path:"player/"+path,contentType:path.endsWith(".css")?"text/css":"text/javascript"}));
