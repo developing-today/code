@@ -52,6 +52,9 @@ function allowedMethodsForPath(path: string): readonly string[] | null {
   if (path === "/api/agent-credentials" || path.startsWith("/api/agent-credentials/")) {
     return ["GET", "POST", "DELETE"];
   }
+  if (path === "/api/mcp/commands") {
+    return ["GET"];
+  }
   return null;
 }
 

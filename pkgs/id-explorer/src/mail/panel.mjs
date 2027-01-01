@@ -193,8 +193,8 @@ const script = String.raw`
 })();
 `;
 
-export function mailPanelScript() {
-  return new Response(script, { headers: {
+export function mailPanelScript(enabled = true) {
+  return new Response(enabled ? script : "void 0;", { headers: {
     "content-type": "text/javascript; charset=utf-8",
     "cache-control": "private, no-store",
     "x-content-type-options": "nosniff",

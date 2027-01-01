@@ -63,10 +63,18 @@ enum EventSpec {
 
 fn event_spec_strategy() -> impl Strategy<Value = EventSpec> {
     prop_oneof![
-        (any::<u64>(), ascii_text_strategy(24))
-            .prop_map(|(participant_id, text)| EventSpec::Chat { participant_id, text }),
-        (any::<u64>(), prop::collection::vec(any::<u8>(), 0..=24))
-            .prop_map(|(participant_id, bytes)| EventSpec::Input { participant_id, bytes }),
+        (any::<u64>(), ascii_text_strategy(24)).prop_map(|(participant_id, text)| {
+            EventSpec::Chat {
+                participant_id,
+                text,
+            }
+        }),
+        (any::<u64>(), prop::collection::vec(any::<u8>(), 0..=24)).prop_map(
+            |(participant_id, bytes)| EventSpec::Input {
+                participant_id,
+                bytes
+            }
+        ),
         prop_oneof![
             Just(String::from(INSTALL_NAME)),
             Just(String::from(NOTIFICATION_NAME)),
@@ -77,7 +85,10 @@ fn event_spec_strategy() -> impl Strategy<Value = EventSpec> {
     ]
 }
 
-fn build_events_and_last_seq(start_seq: u64, specs: Vec<EventSpec>) -> (Vec<FixtureEvent>, Option<u64>) {
+fn build_events_and_last_seq(
+    start_seq: u64,
+    specs: Vec<EventSpec>,
+) -> (Vec<FixtureEvent>, Option<u64>) {
     let mut next_seq = start_seq;
     let mut last_seq = None;
     let mut events = Vec::with_capacity(specs.len());
@@ -284,7 +295,9 @@ fn decode_rejects_empty_blank_lines_duplicate_keys_and_wrong_version() -> Result
         || INSTALL_NAME != "program_installed"
         || NOTIFICATION_NAME != "notification"
     {
-        return Err(String::from("world_fixture public constants diverged from contract"));
+        return Err(String::from(
+            "world_fixture public constants diverged from contract",
+        ));
     }
 
     if decode("").is_ok() {
@@ -306,7 +319,9 @@ fn decode_rejects_empty_blank_lines_duplicate_keys_and_wrong_version() -> Result
     let valid_text = encode(&valid_header, &[valid_event]);
     let with_blank = format!("{valid_text}\n");
     if decode(&with_blank).is_ok() {
-        return Err(String::from("fixture with trailing blank line must be rejected"));
+        return Err(String::from(
+            "fixture with trailing blank line must be rejected",
+        ));
     }
 
     let bad_version = format!(
@@ -366,14 +381,18 @@ fn missing_step_divergence_and_verification_is_deterministic_boundaries() -> Res
         records: non_empty_records,
     }];
     let Some(non_empty_div) = first_divergence(&[], &non_empty_extra) else {
-        return Err(String::from("extra non-empty snapshot must report divergence"));
+        return Err(String::from(
+            "extra non-empty snapshot must report divergence",
+        ));
     };
     if non_empty_div.sequence != 5
         || non_empty_div.key != "a_key"
         || non_empty_div.first.is_some()
         || non_empty_div.second != Some(Value::from(1))
     {
-        return Err(format!("unexpected non-empty-step divergence: {non_empty_div:?}"));
+        return Err(format!(
+            "unexpected non-empty-step divergence: {non_empty_div:?}"
+        ));
     }
 
     let replayed = Replayed {

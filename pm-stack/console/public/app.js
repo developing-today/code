@@ -1,6 +1,6 @@
-// The PM app: what is in progress, what is next, what needs you, and a
-// place to say what you want in your own words. Everything else is
-// under More.
+// The PM app: commands coming into MCP live (the default view), what
+// is in progress, what is next, what needs you, and a place to say
+// what you want in your own words. Everything else is under More.
 //
 // The page draws from three documents the server keeps ready (core,
 // questions, ops), so moving between sections never waits on a fetch.
@@ -710,6 +710,102 @@ export function whySaid(error, now = Date.now()) {
   return hourly
     ? `GitHub's allowance for the hour is used up on this account, which the agents share; ${when}`
     : `GitHub turned this account away for asking too often just now; ${when}`;
+}
+
+/** One command that came into MCP, in plain words: what was asked
+ * for. A tool call is named by its tool; the rest by what they do. */
+export function commandSaid(command) {
+  if (!command || typeof command !== "object") return "A command";
+  if (command.method === "tools/call") return command.tool || "A tool call";
+  if (command.method === "tools/list") return "Listed the tools";
+  if (command.method === "initialize") return "Connected";
+  if (command.method === "ping") return "Checked the connection";
+  if (typeof command.method === "string" && command.method.startsWith("notifications/")) return "Sent a note";
+  return command.method || "A command";
+}
+
+/** How a command came out, in plain words. */
+export function commandOutcomeSaid(command) {
+  if (command?.outcome === "refused") return "Refused";
+  if (command?.outcome === "failed") return "Failed";
+  return "Done";
+}
+
+let liveFeedTimer = null;
+
+/** The default view: every command coming into MCP, newest first,
+ * updating on its own every few seconds while it is on screen. */
+async function viewLive() {
+  const list = h("div", {});
+  const said = h("p", { class: "meta" }, "Loading…");
+  const drawCommands = (commands) => {
+    if (!commands.length) {
+      list.replaceChildren(
+        empty("No commands have come in yet. They will appear here as they arrive."),
+      );
+      return;
+    }
+    list.replaceChildren(
+      ...commands.map((command) =>
+        card(
+          h(
+            "div",
+            { class: "row" },
+            h("h3", {}, commandSaid(command)),
+            h("span", { class: "grow" }),
+            chip(
+              commandOutcomeSaid(command),
+              command.outcome === "done" ? "good" : "warn",
+            ),
+          ),
+          h(
+            "p",
+            { class: "meta" },
+            [
+              command.who || "Unknown",
+              command.at ? ago(new Date(command.at).toISOString()) : "",
+              command.method === "tools/call" ? "" : command.method,
+              Number.isFinite(command.latencyMs) ? `${command.latencyMs} ms` : "",
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          ),
+        ),
+      ),
+    );
+  };
+  const load = async () => {
+    try {
+      const res = await fetch("/api/mcp/commands?limit=100", {
+        headers: { accept: "application/json" },
+        cache: "no-store",
+      });
+      const type = res.headers.get("content-type") || "";
+      if (!res.ok || !type.includes("application/json")) {
+        throw new Error(
+          res.status === 401 || res.status === 403 || type.includes("text/html")
+            ? "Your sign-in has run out. Reload to sign in again."
+            : "The live list could not be read just now. It will try again.",
+        );
+      }
+      const data = await res.json();
+      drawCommands(Array.isArray(data.commands) ? data.commands : []);
+      said.textContent = "Every command that comes into MCP, newest first. This list updates on its own.";
+    } catch (error) {
+      said.textContent = error.message;
+    }
+  };
+  await load();
+  clearInterval(liveFeedTimer);
+  liveFeedTimer = setInterval(() => {
+    if (route !== "live") {
+      clearInterval(liveFeedTimer);
+      liveFeedTimer = null;
+      return;
+    }
+    if (document.visibilityState === "visible") load();
+  }, 3_000);
+  return [said, list];
 }
 
 function viewNow() {
@@ -5306,6 +5402,7 @@ function viewServices() {
 // ---- shell -------------------------------------------------------------
 
 const TABS = [
+  ["live", "Live", "M4 12h4l2-6 4 12 2-6h4"],
   ["now", "Now", "M3 12h4l3-8 4 16 3-8h4"],
   ["next", "Next", "M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"],
   ["needs", "Needs me", "M12 8v5M12 16.5h.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z"],
@@ -5313,6 +5410,7 @@ const TABS = [
   ["more", "More", "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"],
 ];
 const VIEWS = {
+  live: ["Live", viewLive],
   now: ["Now", viewNow, "done"],
   "now/done": ["Done", viewDone, "done"],
   next: ["Next", viewNext, "ops"],
@@ -5359,7 +5457,7 @@ const app = {
 for (const page of PAGES) VIEWS[page.route] = [page.title, (sub) => page.view(sub, app), page.doc];
 /** Every screen's address, for the tests. */
 export const routesKnown = () => Object.keys(VIEWS);
-let route = "now";
+let route = "live";
 let drawSeq = 0;
 /** The screen whose content the view holds, once it has been drawn. */
 let drawn = null;
@@ -5375,7 +5473,7 @@ function parse(hash) {
   // A screen under More with something chosen on it: more/roadmap/fleet.
   if (parts.length >= 3 && VIEWS[`${parts[0]}/${parts[1]}`]) return [`${parts[0]}/${parts[1]}`, parts.slice(2).join("/")];
   const [top, sub] = parts;
-  return VIEWS[top] ? [top, sub] : ["now", undefined];
+  return VIEWS[top] ? [top, sub] : ["live", undefined];
 }
 
 function go(to) {
@@ -5560,7 +5658,10 @@ async function draw() {
   drawTabs();
   drawFresh();
   // Nothing to draw from yet: say so, or say why there will not be.
-  if (!docs.core) return view.replaceChildren(loadError ? couldNotLoad(loadError) : empty("Loading…"));
+  // The Live view reads its own list and does not wait for the
+  // documents the other screens draw from.
+  if (!docs.core && name !== "live")
+    return view.replaceChildren(loadError ? couldNotLoad(loadError) : empty("Loading…"));
   if (extra && !docs[extra]) loadDoc(extra).then(() => seq === drawSeq && draw()).catch(() => {});
   // Moving to another screen: what the last one showed must not sit
   // under this one's name while this one is fetched. A screen that has

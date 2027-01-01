@@ -19,6 +19,7 @@ import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   formatSafeSystemIdLabel,
   validateSystemDescriptor,
 } from "../system-registry.mjs";
@@ -82,12 +83,7 @@ export const GBA_SYSTEM_DESCRIPTOR = deepFreeze({
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/mgba-emu/mgba",
-    revision: "85da8d5b88a2dbb3dc8b49f6c4011942e7d8427b",
-    noticesPath: "pkgs/id-explorer/platforms/notices/gba.json",
-  },
+  license: defaultRegistry.get("gba").license,
   cabinetRoute: "/try/system/gba/",
 });
 
