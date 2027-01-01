@@ -15,13 +15,17 @@ const ids = BUILTIN_SYSTEMS.map(s => s.systemId);
 // These two functions are serialized as reviewed inline code, with no eval
 // or script creation. Re-entering the file drops any previous tasks, timers,
 // unlocked library and active adapters before the new surface boots.
-function offerConsole() {
+function offerConsole(privateShell) {
   const button = document.createElement("button");
   button.type = "button";
   button.id = "offline-cartridges";
   button.textContent = "Cartridges and notices";
   button.addEventListener("click", () => {
-    location.hash = "cartridges";
+    // The private worker serves exactly the signed home URL. Keep the
+    // selector in this history entry so reload requests that same URL.
+    // A new document drops all unlocked state and any running guest.
+    if (privateShell) history.replaceState({ offlineConsole: true }, "");
+    else location.hash = "cartridges";
     location.reload();
   });
   document.body.append(button);
@@ -65,7 +69,8 @@ function openConsole(ids, files, markup, css, start, standalone) {
   const back = document.getElementById("offline-return");
   back.hidden = standalone;
   back.addEventListener("click", () => {
-    location.hash = "";
+    if (history.state?.offlineConsole === true) history.replaceState(null, "");
+    else location.hash = "";
     location.reload();
   });
   const notices = document.getElementById("offline-notices");
@@ -184,10 +189,12 @@ async function makePayload() {
 }
 
 let pending;
-export async function withCartridges(application) {
+export async function withCartridges(application, { privateShell = false } = {}) {
   pending ??= makePayload();
-  return 'if(/^#cartridges(?:\\/[a-z0-9-]+)?$/.test(location.hash)){' +
-    await pending + "false);}else{\n" + application + "\n;(" + offerConsole.toString() + ")();}\n";
+  const selector = privateShell ? "history.state?.offlineConsole === true" :
+    "/^#cartridges(?:\\/[a-z0-9-]+)?$/.test(location.hash)";
+  return "if(" + selector + "){" +
+    await pending + "false);}else{\n" + application + "\n;(" + offerConsole.toString() + ")(" + privateShell + ");}\n";
 }
 
 export async function cartridgeDocument() {
