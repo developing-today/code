@@ -218,6 +218,43 @@ elif sys.argv[1] == "build":
         self.assertFalse((self.root / "tests").exists())
         self.assertFalse((folder / "pad.html").exists())
 
+    def test_check_build_matches_local_source_artifact_and_compiler(self):
+        self.cli("new", "pad")
+        self.fake_toolchain()
+        self.build("--target", "program", status=0)
+        artifact = self.root / "pad/dist/pad.wasm"
+        receipt = artifact.with_name(artifact.name + ".provenance.json")
+        env = dict(os.environ, PATH=str(self.root), ROC="roc", ZIG="zig")
+        command = [sys.executable, str(TOOL), "check-build", "pad", str(artifact)]
+        def check(*flags, status=0):
+            proc = subprocess.run([*command, *flags], cwd=self.root, env=env, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, status, proc.stderr)
+            self.assertNotIn("Traceback", proc.stderr)
+            return proc.stdout if not status else proc.stderr
+
+        self.assertIn("Verified kit program provenance", check("--target", "program"))
+        self.assertIn("target mismatch", check("--target", "web", status=1))
+        original = artifact.read_bytes()
+        artifact.write_bytes(original + b"changed")
+        self.assertIn("artifact digest mismatch", check(status=1))
+        artifact.write_bytes(original)
+        source = self.root / "pad/program/main.roc"
+        original_source = source.read_bytes()
+        source.write_bytes(original_source + b"\n# edit")
+        self.assertIn("source entry digest mismatch", check(status=1))
+        source.write_bytes(original_source)
+        previous_receipt = receipt.read_text()
+        record = json.loads(previous_receipt)
+        record["compiler"]["entrypoint_sha256"] = "0" * 64
+        receipt.write_text(json.dumps(record))
+        self.assertIn("compiler entrypoint digest mismatch", check(status=1))
+        receipt.write_text('{"schema":1,"schema":1}')
+        self.assertIn("duplicate field", check(status=1))
+        receipt.write_text(previous_receipt)
+        self.assertIn("Verified kit program provenance", check())
+        receipt.unlink()
+        self.assertIn("regular file", check(status=1))
+
     def test_failed_rebuild_preserves_output(self):
         # Oracle: a partial compiler write never replaces an existing executable.
         self.cli("new", "pad", "--target", "stdio")

@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import tempfile
 
-from roc_wasm_provenance import compiler_identity, digest
+from roc_wasm_provenance import HEX256, compiler_identity, digest, unique_fields
 
 
 def data_module(content):
@@ -219,3 +219,56 @@ def build(root, args, hosts):
     for target, dest in outputs.items():
         print(f"Built {target} at {dest.absolute()}")
         print(f"Provenance: {receipts[target].absolute()}")
+
+
+def check_build(root, args):
+    """Validate a local kit receipt against selected bytes; do not run them."""
+    artifact = args.artifact
+    receipt = artifact.with_name(artifact.name + ".provenance.json")
+    if artifact.is_symlink() or not artifact.is_file():
+        raise ValueError("kit artifact must be a regular file")
+    if receipt.is_symlink() or not receipt.is_file() or receipt.stat().st_size > 8192:
+        raise ValueError("kit provenance receipt must be a small regular file")
+    record = json.loads(receipt.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+    if not isinstance(record, dict) or set(record) != {
+        "schema", "target", "compiler", "source", "guestSha256", "artifact"
+    } or record["schema"] != "id.roc.kit-build/v1":
+        raise ValueError("unsupported kit provenance receipt")
+    target = record["target"]
+    if target not in ("web", "stdio", "program", "room") or (args.target and args.target != target):
+        raise ValueError("kit provenance target mismatch")
+    adapter = "web" if target == "room" else target
+
+    def hash_value(value):
+        return isinstance(value, str) and HEX256.fullmatch(value) is not None
+
+    compiler = record["compiler"]
+    source = record["source"]
+    final = record["artifact"]
+    if (not isinstance(compiler, dict) or set(compiler) != {"version", "entrypoint_sha256"}
+            or not isinstance(compiler["version"], str)
+            or not hash_value(compiler["entrypoint_sha256"])
+            or not isinstance(source, dict) or set(source) != {"entry", "sha256", "coreSha256"}
+            or source["entry"] != f"{adapter}/main.roc"
+            or not hash_value(source["sha256"]) or not hash_value(source["coreSha256"])
+            or not isinstance(final, dict) or set(final) != {"name", "sha256"}
+            or final["name"] != artifact.name or not hash_value(final["sha256"])
+            or not hash_value(record["guestSha256"])):
+        raise ValueError("invalid kit provenance fields")
+    if digest(artifact) != final["sha256"]:
+        raise ValueError("kit artifact digest mismatch")
+    if target in ("stdio", "program") and record["guestSha256"] != final["sha256"]:
+        raise ValueError("kit guest digest mismatch")
+    app = args.project.resolve(strict=True)
+    if (digest(app / adapter / "main.roc") != source["sha256"]
+            or digest(app / "core/main.roc") != source["coreSha256"]):
+        raise ValueError("kit source entry digest mismatch")
+    pin = (root / "nix/roc-version").read_text().strip()
+    if compiler["version"] != pin:
+        raise ValueError("kit compiler version pin mismatch")
+    roc = shutil.which(os.environ.get("ROC", "roc"))
+    if not roc:
+        raise ValueError("pinned Roc compiler is missing")
+    if compiler_identity(Path(roc).absolute(), pin) != compiler:
+        raise ValueError("kit compiler entrypoint digest mismatch")
+    print(f"Verified kit {target} provenance: {artifact.absolute()}")
