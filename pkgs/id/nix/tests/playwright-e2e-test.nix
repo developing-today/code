@@ -464,13 +464,17 @@ in
                     f"PLAYWRIGHT_BROWSERS_PATH={BROWSERS} "
                     f"PLAYWRIGHT_VM_TEST=1 {env} "
                     f"node node_modules/@playwright/test/cli.js test "
-                    f"--project={project} {spec}"
+                    f"--fail-on-flaky-tests --project={project} {spec}"
                 )
             statuses = run_pair(client, commands)
             for label, status in zip(labels, statuses, strict=True):
                 run_id = f"{kind}-{project}-{label}"
                 print(f"[id-playwright-e2e] {run_id} {spec} exit {status}", flush=True)
                 if status == 0:
+                    # Record the actual count and wall time from each child.
+                    # A recovered retry is a failure, not a clean pass.
+                    summary = client.succeed(f"tail -n 2 /tmp/e2e-{label}.log")
+                    print(f"[id-playwright-e2e] {run_id} {summary.strip()}", flush=True)
                     continue
                 failures.append(f"{run_id} {spec} (exit {status})")
                 output = client.succeed(f"cat /tmp/e2e-{label}.log")
