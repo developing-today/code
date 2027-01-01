@@ -12,6 +12,7 @@ import {
   getRepoRoot,
   launchHeadlessChrome,
   oracleName,
+  repoPath,
   startStaticExplorerServer,
 } from "../helpers/env.mjs";
 
@@ -352,10 +353,10 @@ test(
         );
         // build-starter.sh ships exactly this public module under /try/src/.
         // Keep the shared static server's blanket denial of source files.
-        const boardSpecs = readFileSync(new URL("../../../src/board-specs.mjs", import.meta.url));
+        const boardSpecs = readFileSync(repoPath("pkgs/id-explorer/src/board-specs.mjs"));
         if (process.env.ID_OWNED_PLAYER) {
           assert.deepEqual(
-            readFileSync(new URL("../../../built/try/src/board-specs.mjs", import.meta.url)),
+            readFileSync(repoPath("pkgs/id-explorer/built/try/src/board-specs.mjs")),
             boardSpecs,
             "the staged cabinet must ship the same board definitions",
           );
