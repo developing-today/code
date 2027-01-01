@@ -12,6 +12,28 @@ final class CatalogRouting {
     private static final Pattern ID_PATTERN = Pattern.compile("[a-z0-9][a-z0-9_-]{0,255}");
     private static final Pattern ROOM_PATTERN = Pattern.compile("[a-z0-9][a-z0-9_-]{0,47}");
     private static final Pattern OFFLINE_ID_PATTERN = Pattern.compile("[a-z0-9-]+");
+    // Registry IDs, including the two additional CHIP-8 profiles and GB Color.
+    // The asset contract test checks each one against the bundled registry.
+    static final java.util.Set<String> MACHINES = java.util.Collections.unmodifiableSet(
+            new java.util.HashSet<>(java.util.Arrays.asList(
+                    "wasm4", "chip8", "superchip", "xochip", "tic80", "uxn", "zmachine", "glulx",
+                    "pico8", "microw8", "pyxel", "vircon32", "liko12", "zzt", "makecode-arcade",
+                    "lowres-nx", "nes", "gb", "gbc", "gba", "dos", "snes", "genesis", "psx", "n64")));
+    private static final Pattern MACHINE_PATH = Pattern.compile(
+            "/try/system/([a-z0-9-]{1,32})/(?:cart/[a-z0-9]++(?:-[a-z0-9]++)*+/)?");
+
+    static boolean machinePath(String path) {
+        if (path == null || path.length() > 320) return false;
+        if (path.equals("/try/system/")) return true;
+        java.util.regex.Matcher match = MACHINE_PATH.matcher(path);
+        return match.matches() && MACHINES.contains(match.group(1));
+    }
+
+    static boolean machineLaunch(String id, String launch) {
+        String machine = "chip-8".equals(id) ? "chip8" : "wasm-4".equals(id) ? "wasm4" : id;
+        return MACHINES.contains(machine) && ("/try/system/" + machine + "/").equals(launch);
+    }
+
     private CatalogRouting() {}
     static boolean validId(String id) {
         return id != null && ID_PATTERN.matcher(id).matches();
@@ -63,10 +85,11 @@ final class CatalogRouting {
             return SUPER_URL;
         }
         boolean flagship = isFlagshipLaunch(id, safeLaunch);
-        if (!(flagship || safeLaunch.equals("/try/") || safeLaunch.equals("/try/#" + id)
+        if (!(flagship || machineLaunch(id, safeLaunch) || safeLaunch.equals("/try/") || safeLaunch.equals("/try/#" + id)
                 || safeLaunch.equals("/try/player/?app=" + id)
                 || safeLaunch.equals("/try/services/" + id + "/")
                 || safeLaunch.equals("/try/platforms/?id=" + id)
+                || safeLaunch.equals("/try/runtimes/v1/?id=" + id)
                 || safeLaunch.equals("/try/flight/") || safeLaunch.equals("/try/peers/")
                 || safeLaunch.equals("/try/graph/")
                 || safeLaunch.equals("/try/platforms/flight/flock-view/live.html"))) {

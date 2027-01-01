@@ -45,6 +45,7 @@ test("pmServiceProxyRoute matches all allowed routes and methods", async () => {
     ["DELETE", "/api/enroll-links/my-host"],
     ["GET", "/api/mcpx/enroll/device"],
     ["POST", "/api/mcpx/enroll/device"],
+    ["GET", "/api/mcp/commands"],
   ];
 
   for (const [method, path] of allowedCases) {

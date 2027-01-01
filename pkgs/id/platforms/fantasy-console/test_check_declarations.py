@@ -67,6 +67,20 @@ class CheckDeclarationsTests(unittest.TestCase):
             self.assertIs(decl["roc_app_platform"], False, msg=path.name)
             self.assertNotIn("conformance", decl, msg=path.name)
 
+    def test_minimal_profile_preserves_legacy_identity(self):
+        profile = MOD.load("minimal-profile.toml")
+        self.assertEqual(profile["name"], "cartridge-machine-minimal")
+        self.assertEqual(profile["aliases"], ["fantasy-console-minimal"])
+        self.assertEqual(profile["version"], 2)
+        self.assertEqual(profile["epoch"], 1)
+        for field in ("name", "aliases"):
+            bad = copy.deepcopy(profile)
+            del bad[field]
+            MOD.failures.clear()
+            MOD.check_profile(bad)
+            self.assertTrue(any("legacy alias required" in e for e in MOD.failures))
+        MOD.failures.clear()
+
     def test_cli_rejects_stray_arguments_exit_2(self):
         # Oracle (#3352 strict CLI contract): any CLI argument exits 2 before
         # reading files and prints usage on stderr.

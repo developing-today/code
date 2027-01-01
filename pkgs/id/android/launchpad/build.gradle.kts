@@ -7,12 +7,22 @@ plugins {
     id("com.android.application")
 }
 
+val machineIndex = rootProject.file("launchpad/cartridge-assets.txt")
+val machineAssets = machineIndex.readLines()
+
 val builtPlayer = rootProject.file("../../id-explorer/built/try/player")
 
 // Keep an install-time inventory even before the first successful public refresh.
 // The web host and Android read the same generated catalog.
 val seedCatalog by tasks.registering(Sync::class) {
     from(rootProject.file("../../id-explorer/src/packaged.json"))
+    // Shared system console, reviewed fixtures, interpreter cores and notices.
+    // These are independent of the separately downloaded Roc app modules.
+    from(machineIndex)
+    from(rootProject.file("../../id-explorer")) {
+        include(machineAssets)
+        into("try")
+    }
     // Both the player and its gallery statically import this shared policy.
     // A Fleet handoff may contain only built/try/player, so take the exact
     // source file from this checkout, just as build-starter.sh does.
@@ -29,9 +39,7 @@ val seedCatalog by tasks.registering(Sync::class) {
         }
         // The web handoff contains only the player. Take its support modules from this checkout.
         from(rootProject.file("../../id-explorer")) {
-            include("community/presence.mjs", "store/icon.svg",
-                "platforms/diagnostics-panel.mjs", "platforms/notices-panel.mjs",
-                "platforms/first-load-notice.mjs", "platforms/system-registry.mjs",
+            include("community/presence.mjs",
                 "player/graph-stream.mjs", "graph/android-ordered.mjs", "graph/ordered-reads.mjs",
                 "graph/ordered-cache.mjs",
                 "graph/batch.mjs", "graph/bundle-manifest.mjs", "graph/cache-summary.mjs", "graph/chunks.mjs",
@@ -107,7 +115,7 @@ tasks.named("preBuild").configure { dependsOn(seedCatalog) }
 
 val verifyPrivateOfflineModules by tasks.registering {
     group = "verification"
-    description = "Builds debug and release APKs and verifies they contain no offline WASM module copies."
+    description = "Builds debug and release APKs and verifies they contain no private Roc app module copies."
     dependsOn("assembleDebug", "assembleRelease")
     doLast {
         val apks = listOf(
@@ -117,6 +125,10 @@ val verifyPrivateOfflineModules by tasks.registering {
         for (apk in apks) {
             check(apk.isFile) { "Missing unsigned Launchpad APK: ${apk.path}" }
             ZipFile(apk).use { zip ->
+                for (path in machineAssets) {
+                    val entry = zip.getEntry("assets/try/$path")
+                    check(entry != null && entry.size > 0) { "Missing cartridge asset in ${apk.name}: $path" }
+                }
                 val entries = zip.entries()
                 while (entries.hasMoreElements()) {
                     val name = entries.nextElement().name
@@ -126,7 +138,7 @@ val verifyPrivateOfflineModules by tasks.registering {
                 }
             }
         }
-        logger.lifecycle("Verified debug and release APKs contain no bundled offline WASM modules.")
+        logger.lifecycle("Verified debug and release APKs contain the machine assets and no private Roc app modules.")
     }
 }
 

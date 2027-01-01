@@ -964,12 +964,13 @@ export function createSystemRegistry(descriptors = [], options = {}) {
   });
 }
 
+// All three profiles link to the CC0 cartridge archive, independent of the host license.
 const CHIP8_ARCHIVE_LICENSE = deepFreeze({
-  spdx: "MIT",
-  upstreamUrl: "https://github.com/JohnEarnest/Octo/tree/76f816c8e36891478e1caf5209d85a95d16a38dc",
-  revision: "76f816c8e36891478e1caf5209d85a95d16a38dc",
-  vendorUrl: "https://github.com/developing-today-vendored/xochip-octo-examples/tree/76f816c8e36891478e1caf5209d85a95d16a38dc",
-  licenseUrl: "https://github.com/JohnEarnest/Octo/blob/76f816c8e36891478e1caf5209d85a95d16a38dc/LICENSE.txt",
+  spdx: "CC0-1.0",
+  upstreamUrl: "https://github.com/JohnEarnest/chip8Archive/tree/761e3ffc63f43e6a849e80714122feff2afca208",
+  revision: "761e3ffc63f43e6a849e80714122feff2afca208",
+  vendorUrl: "https://github.com/developing-today-vendored/chip8Archive/tree/761e3ffc63f43e6a849e80714122feff2afca208",
+  licenseUrl: "https://github.com/JohnEarnest/chip8Archive/blob/761e3ffc63f43e6a849e80714122feff2afca208/Readme.md",
   noticesPath: "pkgs/id-explorer/platforms/notices/chip8-archive.json",
 });
 
@@ -1702,7 +1703,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "iNES 1.0 / NES 2.0 homebrew ROM (.nes)",
       scope:
-        "Clean-room Zig WASM 2A03/2C02 homebrew subset (256x240 RGBA8888, mappers 0/2/3 only, no trainer, 2A03 5-channel APU 44.1 kHz stereo PCM). Runs supported NES homebrew ROMs only; not an ID/Roc app platform.",
+        "Clean-room Zig WASM 2A03/2C02 core (256x240 RGBA8888, mappers 0/1/2/3/4/7/11/66 incl. MMC1, MMC3 + scanline IRQ, AxROM, Color Dreams, GxROM; no trainer; 2A03 5-channel APU 44.1 kHz stereo PCM). Runs supported NES homebrew ROMs only; not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/nes.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/nes.mjs",
@@ -1837,7 +1838,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "homebrew-subset",
       guestFormat: "Game Boy Advance homebrew ROM (.gba)",
       scope:
-        "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE homebrew subset (240x160 BGR555, video modes 0/3/4, HLE boot/SWI with zero Nintendo BIOS bytes, 4-channel PSG + DirectSound A/B FIFO 44.1 kHz stereo PCM). Not an ID/Roc app platform.",
+        "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE core (240x160 BGR555, video modes 0/1/2/3/4/5, affine BG2/BG3 & affine/double-size OBJ, HLE boot/SWI with zero Nintendo BIOS bytes, 4-channel PSG + DirectSound A/B FIFO 44.1 kHz stereo PCM). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/gba.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/gba.mjs",
