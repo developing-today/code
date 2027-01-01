@@ -1314,7 +1314,6 @@ export function createTic80Adapter(arg1, arg2) {
       if (rc !== 0) {
         const code = CORE_ERROR_CODES[rc] || "runtime_error";
         return { ok: false, code, reason: `TIC-80 core rejected cartridge (${code})` };
-      };
       }
     }
     return {
