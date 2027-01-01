@@ -101,7 +101,11 @@ fn play(
             KeyCode::Backspace => buttons.push("Backspace".into()),
             _ => {
                 if let Some(text) = &key.text {
-                    buttons.extend(text.chars().filter(|c| !c.is_control()).map(|c| c.to_string()));
+                    buttons.extend(
+                        text.chars()
+                            .filter(|c| !c.is_control())
+                            .map(|c| c.to_string()),
+                    );
                 }
             }
         }
@@ -153,7 +157,9 @@ fn all_cartridges_mount_the_live_texture_and_caption() -> Result<()> {
         assert_eq!(visible.len(), 1);
         let handle = visible[0].image.clone();
         let assets = world.resource::<Assets<Image>>();
-        let texture = assets.get(&handle).context("missing presented cartridge image")?;
+        let texture = assets
+            .get(&handle)
+            .context("missing presented cartridge image")?;
         assert_eq!(texture.data.as_deref(), Some(pixels.as_slice()));
         let mut texts = world.query::<&Text>();
         assert!(texts.iter(world).any(|text| text.0 == title));
