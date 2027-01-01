@@ -4,6 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild";
 import { everyday } from "./src/everyday.mjs";
+import { cartridgeDocument, withCartridges } from "./offline-machines.mjs";
 import { writeMidway } from "./midway-release.mjs";
 
 if (process.argv.length !== 3 || !/^\.\/starter-stage\.[a-zA-Z0-9]+\/try$/.test(process.argv[2])) {
@@ -20,6 +21,7 @@ const bundle = await build({
   entryPoints: [join(dir, "app.mjs")], format: "iife", bundle: true, minify: true,
   write: false, define: { EMBEDDED_APPS: JSON.stringify(wasm) },
 });
+const everydayScript = await withCartridges(bundle.outputFiles[0].text);
 const css = await read("style.css", "utf8");
 // Both hosted templates include a multiline SVG favicon. Drop only that
 // embedded icon and keep rejecting unexpected links in the finished files.
@@ -35,7 +37,7 @@ const page = (await read("index.html", "utf8"))
   .replace(/<p id="inspect-csv">[\s\S]*?<\/p>/, "")
   .replace(/<noscript\s*>[\s\S]*?<\/noscript\s*>/, "<noscript>Enable JavaScript to use this file.</noscript>")
   .replace(/<section aria-labelledby="explore">[\s\S]*?<\/section>/, "")
-  .replace("</body>", () => "<script>" + bundle.outputFiles[0].text + "</script></body>");
+  .replace("</body>", () => "<script>" + everydayScript + "</script></body>");
 if (/\b(?:href|src)="(?!#|data:)/.test(page)) throw new Error("Unexpected external link in offline edition");
 await writeFile(join(dir, "everyday.download"), page);
 
@@ -44,16 +46,17 @@ await writeFile(join(dir, "everyday.download"), page);
 const tableBundle = await build({
   entryPoints: [join(dir, "tables/app.mjs")], format:"iife", bundle:true, minify:true, write:false,
 });
+const tablesScript = await withCartridges(tableBundle.outputFiles[0].text);
 const tableCss = await read("tables/workshop.css", "utf8");
 const workshop = (await read("tables/index.html", "utf8"))
   .replace(embeddedIcon, "")
   .replace(/<header>[\s\S]*?<\/header>/, "<header><strong>ID · Table Workshop</strong>Offline edition</header>")
   .replace(/<p id="get-offline">[\s\S]*?<\/p>/, "")
   .replace('<link rel="stylesheet" href="./workshop.css" />', () =>
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; form-action \'none\'; base-uri \'none\'">' +
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' \'wasm-unsafe-eval\'; style-src \'unsafe-inline\'; form-action \'none\'; base-uri \'none\'">' +
     "<style>" + tableCss + "</style>")
   .replace('<script type="module" src="./app.mjs"></script>', "")
-  .replace("</body>", () => "<script>" + tableBundle.outputFiles[0].text + "</script></body>");
+  .replace("</body>", () => "<script>" + tablesScript + "</script></body>");
 if (/\b(?:href|src)="(?!#|data:)/.test(workshop)) throw new Error("Unexpected external link in offline workshop");
 await writeFile(join(dir,"tables.download"),workshop);
 
@@ -104,3 +107,4 @@ for (const {id} of games) {
 await writeFile(join(dir,"player/club/openings.mjs"),"export const scenes="+JSON.stringify(scenes)+
   ";\nexport default Object.fromEntries(Object.entries(scenes).map(([k,v])=>[k,v[0]]));\n");
 await writeMidway(dir,games,modules);
+await writeFile(join(dir,"cartridges.download"), await cartridgeDocument());
