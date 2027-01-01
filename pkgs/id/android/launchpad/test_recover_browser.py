@@ -45,8 +45,10 @@ esac""")
             "candidate", "apps: build and check browser assets",
             "publish: release and verify the public Launchpad",
             "deploy: release the id-explorer Worker")]
-        self.jobs.append(dict(name="android: test and package the same offline apps for the Fleet signer",
+        self.jobs.append(dict(name="android: test and package the same offline apps as an unsigned signing input",
                               conclusion="failure"))
+        self.jobs.append(dict(name="android-publish: sign and release the Launchpad APK",
+                              conclusion="skipped"))
         self.asset = dict(name="id-browser-apps", id=7, expired=False,
                           workflow_run=dict(head_sha=self.sha, id=18, repository_id=42,
                                             head_repository_id=42))
@@ -93,8 +95,34 @@ esac""")
         self.order = "diverged"
         self.check()
 
-    def test_refuse_publish_failure(self):
-        self.jobs[2]["conclusion"] = "failure"
+    def test_job_names_match_deploy_workflow(self):
+        workflow = (self.script.parents[4] / ".github/workflows/id-explorer-deploy.yml").read_text()
+        for job in self.jobs[1:]:
+            self.assertIn(f'    name: "{job["name"]}"', workflow)
+
+    def test_refuse_other_results(self):
+        for job in self.jobs:
+            original = job["conclusion"]
+            for result in ("cancelled", "failure", "skipped", "success", None):
+                if result != original:
+                    with self.subTest(job=job["name"], result=result):
+                        job["conclusion"] = result
+                        self.check()
+            job["conclusion"] = original
+        self.jobs.append(dict(name="unrelated", conclusion="skipped"))
+        self.check()
+        self.jobs.pop()
+        self.jobs.pop()
+        self.check()
+
+    def test_refuse_relabelled_or_duplicate_jobs(self):
+        self.jobs[4]["name"] = "android: test and package the same offline apps for the Fleet signer"
+        self.check()
+        self.jobs[4]["name"] = "android: test and package the same offline apps as an unsigned signing input"
+        self.jobs[3]["name"] += " (unverified)"
+        self.check()
+        self.jobs[3]["name"] = "deploy: release the id-explorer Worker"
+        self.jobs.append(dict(self.jobs[3]))
         self.check()
 
     def test_refuse_bad_archive(self):

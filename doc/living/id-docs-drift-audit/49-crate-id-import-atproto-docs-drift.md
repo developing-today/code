@@ -2,12 +2,12 @@
 
 - **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
 - **Batch:** `20792-b16` (Series 1; re-audited in `b234`, `b246`)
-- **Base SHA:** `5b1e8ec163742a73e6cd9b713afb689988c2b0cb` (initial snapshot `41e314654146ddb834029316caa54f0bf3dd3119`)
-- **Re-audited (UTC):** `2027-01-01T05:32:00Z` (`compiled_by_producer: false`, statically audited only)
+- **Base SHA:** `999ebc68330133ca146e50a4df6c660a954f17f3` (initial snapshot `41e314654146ddb834029316caa54f0bf3dd3119`)
+- **Re-audited (UTC):** `2027-01-01T11:11:00Z` (`compiled_by_producer: false`, statically audited only)
 - **Audited crate:** [`pkgs/id/crates/id-import-atproto/Cargo.toml`](../../../pkgs/id/crates/id-import-atproto/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-import-atproto/src/lib.rs), [`src/main.rs`](../../../pkgs/id/crates/id-import-atproto/src/main.rs) (`src/*.rs`)
 - **Summary:** 8 claims checked -- 8 holds, 0 drifted, 0 unverifiable.
 
-> **Status update (`5b1e8ec163`, 2027-01-01 UTC):** Re-audited statically against `5b1e8ec163742a73e6cd9b713afb689988c2b0cb` (`compiled_by_producer: false`). All 8 claims continue to **hold** verbatim (`id-import-atproto` remains a leaf crate with zero `id-*` dependencies, CLI binary at `src/main.rs`, 16 `pub mod` exports, and all documented Slices 1-5 symbols present).
+> **Status update (`999ebc683301`, 2027-01-01 UTC):** Re-audited statically against `999ebc68330133ca146e50a4df6c660a954f17f3` (`compiled_by_producer: false`). All 8 claims continue to **hold** verbatim (`id-import-atproto` remains a leaf crate with zero `id-*` dependencies, CLI binary at `src/main.rs`, 16 `pub mod` exports, and all documented Slices 1-5 symbols present).
 
 ## Claim Table
 
@@ -24,11 +24,11 @@
 
 ## Drifts to Follow Up
 
-None. All 8 checked claims in `id-import-atproto` hold against `HEAD` at `5b1e8ec163742a73e6cd9b713afb689988c2b0cb`.
+None. All 8 checked claims in `id-import-atproto` hold against `HEAD` at `999ebc68330133ca146e50a4df6c660a954f17f3`.
 
 ## Related Living Specifications
 
 - [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
 - [`roc-world/ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md)
-- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 GitHub Actions schedules L732–L841 audited at `9844a8a7c7f3`: 95/96 scheduled workflows match with 0 cron mismatches; [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) with cron `17 7 * * *` remains unregistered while the registry is locked)
+- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 GitHub Actions schedules re-verified at `999ebc683301`: `98/98` scheduled workflows registered across `193` workflows with `0` unregistered; `.github/workflows/pm-scheduled.yml` is a `workflow_call`-only reusable runner, and [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) is now registered)
 - Scheduled drift/docs verification workflows: [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC) and [`.github/workflows/code-book-docs.yml`](../../../.github/workflows/code-book-docs.yml) (`17 7 * * *` UTC)
