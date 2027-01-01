@@ -105,8 +105,18 @@ fn factory_derivation_is_unambiguous_and_sets_fixed_kind_flags() {
         derive_account_id(CURRENCY_RANGE_START + 1, AccountKind::Holder, "alice", "")
     );
     assert_ne!(
-        derive_account_id(CURRENCY_RANGE_START, AccountKind::Fee, PLATFORM_OWNER_ID, ""),
-        derive_account_id(CURRENCY_RANGE_START, AccountKind::Burn, PLATFORM_OWNER_ID, "")
+        derive_account_id(
+            CURRENCY_RANGE_START,
+            AccountKind::Fee,
+            PLATFORM_OWNER_ID,
+            ""
+        ),
+        derive_account_id(
+            CURRENCY_RANGE_START,
+            AccountKind::Burn,
+            PLATFORM_OWNER_ID,
+            ""
+        )
     );
 
     // Creation-fixed flags policy per AccountKind.
