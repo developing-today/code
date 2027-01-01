@@ -44,6 +44,14 @@ jobs:
       - name: Run VM benchmark and diagnostics panel tests
         run: node --test pkgs/id/benchmarks/vm/resources.test.mjs pkgs/id/benchmarks/vm/run_vm_bench.test.mjs pkgs/id-explorer/platforms/diagnostics-panel.test.mjs
 
+      - name: Verify all archived VM benchmark inputs
+        run: |
+          set -euo pipefail
+          root=pkgs/id/benchmarks/vm/evidence/36101
+          for d in "$root" "$root"/{53088560192,53091288933,53094855794}; do
+            (cd "$d" && sha256sum -c SHA256SUMS)
+          done
+
       - name: Run regression checker unit tests
         run: python3 -m unittest pkgs/id/benchmarks/vm/test_vm_bench.py
 
@@ -121,6 +129,14 @@ jobs:
 
       - name: Run VM benchmark and native-compare unit tests (ARM64)
         run: node --test pkgs/id/benchmarks/vm/resources.test.mjs pkgs/id/benchmarks/vm/run_vm_bench.test.mjs pkgs/id/benchmarks/vm/native-compare/run_native_compare.test.mjs
+
+      - name: Verify all archived VM benchmark inputs
+        run: |
+          set -euo pipefail
+          root=pkgs/id/benchmarks/vm/evidence/36101
+          for d in "$root" "$root"/{53088560192,53091288933,53094855794}; do
+            (cd "$d" && sha256sum -c SHA256SUMS)
+          done
 
       - name: Run regression checker unit tests (ARM64)
         run: python3 -m unittest pkgs/id/benchmarks/vm/test_vm_bench.py
