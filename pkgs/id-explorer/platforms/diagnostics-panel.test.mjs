@@ -335,3 +335,12 @@ test("low-rate tick streams measure their cadence without throttling simulation"
   assert.equal(meter.latest().targetFrameMs, 50);
   assert.equal(meter.latest().frameBudgetMisses, 0);
 });
+
+test("profile follows the active guest across a switch and eject", async () => {
+  const { playerProfile } = await import("./diagnostics-panel.mjs");
+  for (const profile of ["chip8", "superchip", "xochip"]) {
+    assert.equal(playerProfile("chip8", { cart_profile: profile, profile: "stale" }), profile);
+  }
+  assert.equal(playerProfile("chip8", {}), "chip8");
+  assert.equal(playerProfile("chess", { cart_profile: "xochip" }), "default");
+});
