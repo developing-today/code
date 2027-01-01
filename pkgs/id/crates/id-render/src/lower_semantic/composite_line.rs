@@ -19,10 +19,11 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use super::composite::{slot_is_false, slot_is_true, term_preference, title_or};
+use super::protocols::{lower_gemini_node, lower_gopher_node};
+use super::composite::{dialog_hidden, disabled, term_preference, title_or};
 use super::{
-    GopherLowerOptions, SemanticDocNode, lower_gemini_node, lower_gopher_node,
-    sanitize_gopher_field, strip_ctrl,
+    SemanticDocNode, sanitize_gemtext_plain_line, sanitize_gopher_field, sanitize_route_segment,
+    strip_ansi_and_ctrl,
 };
 
 /// A `menu-item`'s label: its text, else its `label` attribute, else its
@@ -51,7 +52,7 @@ fn numbered_tabs(children: &[SemanticDocNode]) -> Vec<String> {
 
 /// A route under `base` for one action or input name.
 fn route(base: &str, segment: &str, name: &str) -> String {
-    format!("{}/{segment}/{name}", base.trim_end_matches('/'))
+    format!("{}/{segment}/{}", base.trim_end_matches('/'), sanitize_route_segment(name))
 }
 
 /// One Gopher informational line (type `i`).
@@ -68,7 +69,7 @@ pub(super) fn lower_gopher_composite(
     attrs: &BTreeMap<String, String>,
     text: Option<&str>,
     children: &[SemanticDocNode],
-    opts: &GopherLowerOptions,
+    base_selector: &str,
     host: &str,
     port: u16,
     out: &mut String,
@@ -80,12 +81,12 @@ pub(super) fn lower_gopher_composite(
             info(out, t);
         }
         for child in children {
-            lower_gopher_node(child, opts, host, port, out);
+            lower_gopher_node(child, base_selector, host, port, out);
         }
     };
     match kind {
         "dialog" => {
-            if slot_is_false(attrs.get("show")) {
+            if dialog_hidden(attrs) {
                 return;
             }
             info(out, &format!("+= {} =+", title_or(attrs, "Dialog")));
@@ -99,13 +100,13 @@ pub(super) fn lower_gopher_composite(
         "menu-item" => {
             let action = attrs.get("action").map_or("", String::as_str);
             let label = item_label(attrs, text);
-            let disabled = slot_is_true(attrs.get("disabled-when"));
+            let disabled = disabled(attrs);
             if disabled || action.trim().is_empty() {
                 let suffix = if disabled { " (disabled)" } else { "" };
                 info(out, &format!("< {label} >{suffix}"));
             } else {
                 let selector = route(
-                    &opts.base_selector,
+                    base_selector,
                     "action",
                     &sanitize_gopher_field(action),
                 );
@@ -155,10 +156,10 @@ pub(super) fn lower_gopher_composite(
                             info(out, t);
                         }
                         for grandchild in tab_children {
-                            lower_gopher_node(grandchild, opts, host, port, out);
+                            lower_gopher_node(grandchild, base_selector, host, port, out);
                         }
                     }
-                    other => lower_gopher_node(other, opts, host, port, out),
+                    other => lower_gopher_node(other, base_selector, host, port, out),
                 }
             }
         }
@@ -176,10 +177,10 @@ pub(super) fn lower_gopher_composite(
         }
         "preference" => {
             info(out, &term_preference(attrs, children));
-            if !slot_is_true(attrs.get("disabled-when")) {
+            if !disabled(attrs) {
                 let bind = attrs.get("bind").map_or("preference", String::as_str);
                 let label = attrs.get("label").map_or(bind, String::as_str);
-                let selector = route(&opts.base_selector, "input", &sanitize_gopher_field(bind));
+                let selector = route(base_selector, "input", &sanitize_gopher_field(bind));
                 let _ = write!(
                     out,
                     "7Set {}\t{selector}\t{host}\t{port}\r\n",
@@ -207,18 +208,18 @@ pub(super) fn lower_gemini_composite(
         if let Some(t) = text
             && !t.trim().is_empty()
         {
-            let _ = writeln!(body, "{}", strip_ctrl(t));
+            let _ = writeln!(body, "{}", sanitize_gemtext_plain_line(t));
         }
         for child in children {
             lower_gemini_node(child, base_route, body, prompts);
         }
     };
     let heading = |body: &mut String, level: &str, fallback: &str| {
-        let _ = writeln!(body, "{level} {}", strip_ctrl(title_or(attrs, fallback)));
+        let _ = writeln!(body, "{level} {}", strip_ansi_and_ctrl(title_or(attrs, fallback)));
     };
     match kind {
         "dialog" => {
-            if slot_is_false(attrs.get("show")) {
+            if dialog_hidden(attrs) {
                 return;
             }
             heading(body, "##", "Dialog");
@@ -230,13 +231,13 @@ pub(super) fn lower_gemini_composite(
         }
         "menu-item" => {
             let action = attrs.get("action").map_or("", String::as_str);
-            let label = strip_ctrl(item_label(attrs, text));
-            let disabled = slot_is_true(attrs.get("disabled-when"));
+            let label = strip_ansi_and_ctrl(item_label(attrs, text));
+            let disabled = disabled(attrs);
             if disabled || action.trim().is_empty() {
                 let suffix = if disabled { " (disabled)" } else { "" };
                 let _ = writeln!(body, "* {label}{suffix}");
             } else {
-                let target = route(base_route, "action", &strip_ctrl(action));
+                let target = route(base_route, "action", &strip_ansi_and_ctrl(action));
                 let _ = writeln!(body, "=> {target} {label}");
             }
         }
@@ -251,12 +252,12 @@ pub(super) fn lower_gemini_composite(
         "tabs" => {
             heading(body, "##", "Tabs");
             for name in numbered_tabs(children) {
-                let _ = writeln!(body, "* {}", strip_ctrl(&name));
+                let _ = writeln!(body, "* {}", strip_ansi_and_ctrl(&name));
             }
             if let Some(t) = text
                 && !t.trim().is_empty()
             {
-                let _ = writeln!(body, "{}", strip_ctrl(t));
+                let _ = writeln!(body, "{}", sanitize_gemtext_plain_line(t));
             }
             let mut index = 0_usize;
             for child in children {
@@ -271,12 +272,12 @@ pub(super) fn lower_gemini_composite(
                         let _ = writeln!(
                             body,
                             "### {index}) {}",
-                            strip_ctrl(title_or(tab_attrs, "Tab"))
+                            strip_ansi_and_ctrl(title_or(tab_attrs, "Tab"))
                         );
                         if let Some(t) = tab_text
                             && !t.trim().is_empty()
                         {
-                            let _ = writeln!(body, "{}", strip_ctrl(t));
+                            let _ = writeln!(body, "{}", sanitize_gemtext_plain_line(t));
                         }
                         for grandchild in tab_children {
                             lower_gemini_node(grandchild, base_route, body, prompts);
@@ -300,11 +301,11 @@ pub(super) fn lower_gemini_composite(
         }
         "preference" => {
             let line = term_preference(attrs, children);
-            if slot_is_true(attrs.get("disabled-when")) {
+            if disabled(attrs) {
                 let _ = writeln!(body, "* {line}");
             } else {
                 let bind = attrs.get("bind").map_or("preference", String::as_str);
-                let target = route(base_route, "input", &strip_ctrl(bind));
+                let target = route(base_route, "input", &strip_ansi_and_ctrl(bind));
                 prompts.push((target.clone(), line.clone(), false));
                 let _ = writeln!(body, "=> {target} Set: {line}");
             }
@@ -316,7 +317,7 @@ pub(super) fn lower_gemini_composite(
 #[cfg(test)]
 mod tests {
     use super::super::composite::COMPOSITE_KINDS;
-    use super::super::{SemanticDoc, lower_semantic_gemini, lower_semantic_gopher};
+    use super::super::{GopherLowerOptions, SemanticDoc, lower_semantic_gemini, lower_semantic_gopher};
     use super::*;
 
     fn el(

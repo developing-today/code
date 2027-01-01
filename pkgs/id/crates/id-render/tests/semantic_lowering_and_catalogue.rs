@@ -245,7 +245,7 @@ fn three_way_39_element_vocabulary_bijection_and_table_coverage() {
         <divider></divider>
         <panel title="Pane"><text>Hello</text></panel>
         <split dir="h"><panel title="A"></panel><panel title="B"></panel></split>
-        <split direction="vertical"><panel title="Top"></panel></split>
+        <split direction="v"><panel title="Top"></panel></split>
         <status-bar title="Mode">Ready</status-bar>
         <embed-slot kind="wasm" app="chess" slot="main" mode="embed" fallback="Chess"></embed-slot>
       </page>
@@ -399,7 +399,7 @@ fn eleven_target_elements_lower_cleanly_across_all_four_targets() {
                             ("label", "Density"),
                             ("bind", "ui.density"),
                             ("value", "compact"),
-                            ("options", r#"["comfortable","compact"]"#),
+                            ("options", "comfortable,compact"),
                         ],
                         None,
                         vec![],
