@@ -225,7 +225,7 @@
       "protected_environments": ["cold-store-rehydrator-production", "cold-store-rehydrator-staging"],
       "health_url": "https://cold-store-rehydrator.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "c4f8b234ace020e4e54aa9c9d152644980f4b4c2",
+      "last_deployed_commit": "64d1903e3dad52b6b76393cc029efbd004204432",
       "baseline_missing": false,
       "secrets_referenced": [
         "CLOUDFLARE_ACCOUNT_ID",
@@ -447,7 +447,7 @@
       "protected_environments": [],
       "health_url": "https://fleet-hosted.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "e4aa5cdbb444385be421fca5e79d90f27cfaebea",
+      "last_deployed_commit": "96fe8198ca335244d4778c38298966d5def98abb",
       "baseline_missing": false,
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
       "target_adapter": "fleet-deploy-cf-versions",

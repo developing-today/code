@@ -1307,8 +1307,27 @@ test("oracle: #36394 dispatchHostAction speaks laptop-agent /exec, fails honestl
   const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
     recorded.push({ url: String(input), headers: new Headers(init?.headers), body });
-    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, ok: true, result: { ok: true } }), { status: 200 });
+    // Emulate supergateway stateful streamable HTTP: initialize mints a
+    // session id, notifications/initialized is 202, tools/call requires
+    // the session header (bare call is 400 live).
+    if (body.method === "initialize") {
+      return new Response(
+        JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-03-26" } }),
+        { status: 200, headers: { "mcp-session-id": "sess-test-1" } },
+      );
+    }
+    if (body.method === "notifications/initialized") {
+      return new Response(null, { status: 202 });
+    }
+    if (body.method === "tools/call" && new Headers(init?.headers).get("mcp-session-id") !== "sess-test-1") {
+      return new Response(
+        JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message: "Bad Request: No valid session ID provided" }, id: null }),
+        { status: 400 },
+      );
+    }
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, ok: true, result: { ok: true } }), { status: 200 });
   }) as typeof fetch;
+  const toolCalls = () => recorded.filter((r) => r.body.method === "tools/call");
 
   // 1. Direct desktop_commander dispatch also attaches CF-Access headers (regression fix)
   const directDc = await dispatchHostAction(deps, {
@@ -1365,7 +1384,7 @@ test("oracle: #36394 dispatchHostAction speaks laptop-agent /exec, fails honestl
     fetchFn: mockFetch,
   });
   assert.equal(dcTsExec.status, 200);
-  const tsCmd = ((recorded[1]?.body.params as { arguments: { command: string } }).arguments.command);
+  const tsCmd = ((toolCalls()[1]?.body.params as { arguments: { command: string } }).arguments.command);
   assert.equal(tsCmd.includes(nastyCommand), false);
   assert.equal(tsCmd.includes("http://100.64.2.2:4799/exec"), true);
   const b64Match = /^printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d \| /.exec(tsCmd);
@@ -1389,7 +1408,7 @@ test("oracle: #36394 dispatchHostAction speaks laptop-agent /exec, fails honestl
     fetchFn: mockFetch,
   });
   assert.equal(dcSshExec.status, 200);
-  const sshCmd = ((recorded[2]?.body.params as { arguments: { command: string } }).arguments.command);
+  const sshCmd = ((toolCalls()[2]?.body.params as { arguments: { command: string } }).arguments.command);
   assert.equal(sshCmd.includes(nastyCommand), false);
   assert.equal(
     sshCmd.includes("ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -p 22 deploy@target-ssh.internal bash -s"),
@@ -1398,7 +1417,7 @@ test("oracle: #36394 dispatchHostAction speaks laptop-agent /exec, fails honestl
   const sshB64 = /^printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d \| /.exec(sshCmd);
   assert.ok(sshB64);
   assert.equal(Buffer.from(sshB64[1]!, "base64").toString("utf8"), nastyCommand);
-  assert.equal(recorded[2]?.headers.get("cf-access-client-id"), "dc-id-1");
+  assert.equal(toolCalls()[2]?.headers.get("cf-access-client-id"), "dc-id-1");
 });
 
 test("oracle: P1-6 relay probes and dispatch fail closed with zero fetch calls on offline/disabled/non-relay hop, cycles (A->A, A->B->A), and injection inputs", async () => {
