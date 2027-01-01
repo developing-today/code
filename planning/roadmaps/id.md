@@ -38,6 +38,16 @@ Phase 13 plan: [phase-13-client-shells.md](../../.opencode/plans/phase-13-client
 | Research fan-out: corpus, tracks, book, build-out | in-progress | Every idea in the corpus is written down once, researched where it matters, and filed as work.   | #18437, #20788                                 |
 | Spec-derived tests from the generation worker     | in-progress | Deterministic parts of `id` get test tables taken from their written contracts.                  | #20785, #20793, #27622                         |
 | Focus waves: Roc games, utilities and UX          | in-progress | More to open and play on the platform, and fewer rough edges in the web, Explorer and Launchpad. | #25987, #25988, #25989, #25990, #25991, #25992 |
+| Portable cartridge machines and performance       | in-progress | Verify 25 machine profiles across presenters and compare them with ordinary Roc workloads.       | #36101, #32784                                 |
+
+### Portable cartridge machines
+
+[The machine epic](https://github.com/developing-today/code/issues/31813) groups 21 implementation issues. [The verification tracker](https://github.com/developing-today/code/issues/36101) records current CI, licensing and live deployment evidence. The [physical measurements](https://github.com/developing-today/code/issues/32784) carried forward from #31893 require midrange and low-end Android devices and an ARM64 desktop.
+
+- Shared registry, platform qualification and benchmarks — #32083, #31691, #31724, #31893.
+- CHIP-8 profiles, controls and cartridge library — #31680, #31684, #31678.
+- Fantasy consoles, interpreters and game formats — #31695, #31696, #31697, #31698, #31699, #31700, #31703, #31705, #31706, #31707, #31708.
+- Game Boy and Game Boy Color, Game Boy Advance and NES homebrew — #31717, #31718, #31719.
 
 ## Later — Phase 14: hosted, federated, local-first (plan of record #6312)
 
