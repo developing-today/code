@@ -940,6 +940,23 @@ mod tests {
     }
 
     #[test]
+    fn sign_request_rejects_non_domain_nonce() {
+        let client = key(7);
+        let req = request(issue());
+        let overlong = "a".repeat(65);
+
+        for nonce in ["", overlong.as_str(), "bad nonce", "bad_nonce"] {
+            assert!(
+                matches!(
+                    sign_request(&client, &req, 10_000, nonce),
+                    Err(GatewayError::Envelope)
+                ),
+                "nonce {nonce:?} should be rejected as a non-domain envelope nonce"
+            );
+        }
+    }
+
+    #[test]
     fn request_body_is_canonical_domain_tagged_and_closed() {
         let req = request(issue());
         let body = req.body().unwrap();
