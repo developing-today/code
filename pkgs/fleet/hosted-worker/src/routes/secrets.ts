@@ -17,6 +17,7 @@ import {
   handleSecretsList,
   handleSecretsLookup,
   handleSecretsSync,
+  handleSecretsSyncManaged,
 } from "../secrets-door.ts";
 import type { RouteDef } from "../router.ts";
 
@@ -59,6 +60,13 @@ export const routes: RouteDef[] = [
     path: "/v1/secrets/sync",
     door: "secrets",
     handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) => handleSecretsSync(req, caller(ctx), deps),
+  },
+  {
+    method: "POST",
+    path: "/v1/secrets/sync-managed",
+    door: "secrets",
+    handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) =>
+      handleSecretsSyncManaged(req, caller(ctx), deps),
   },
   {
     method: "GET",

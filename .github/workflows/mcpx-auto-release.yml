@@ -111,15 +111,13 @@ jobs:
           python3 scripts/tests/test_cf_worker_version_release.py
           python3 scripts/tests/test_record_worker_deploy.py
       - name: Install the cf binary path
-        run: echo "CF_BIN=$PWD/node_modules/.bin/cf" >> "$GITHUB_ENV"
+        run: |
+          echo "CF_BIN=$PWD/node_modules/.bin/cf" >> "$GITHUB_ENV"
+          echo "WRANGLER_BIN=$PWD/node_modules/.bin/wrangler" >> "$GITHUB_ENV"
       - name: Upload secrets, verify candidate bindings, and promote exact SHA
         id: deploy
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
         env:
-          # cf adds wrangler --strict in CI, which aborts because
-          # mcpx settings were edited via the script API (#36286).
-          # CI=false for this step only until one upload lands.
-          CI: "false"
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.MCPX_WORKER_CF_TOKEN }}
           ACCESS_CLIENT_ID_VALUE: ${{ secrets.BRIDGE_ACCESS_CLIENT_ID }}
@@ -284,7 +282,8 @@ jobs:
             --worker mcpx \
             --commit "$GITHUB_SHA" \
             --health-url https://mcpx.security.cab/version \
-            --cf-bin "$CF_BIN" \
+            --wrangler-bin "$WRANGLER_BIN" \
+            --allow-api-edited \
             --curl-bin "$(command -v curl)" \
             --github-output "$GITHUB_OUTPUT" \
             --secrets-file "$secrets_file" \
