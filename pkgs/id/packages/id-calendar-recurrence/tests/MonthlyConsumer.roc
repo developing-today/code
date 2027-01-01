@@ -179,3 +179,32 @@ expect {
     }
     feb_clamped and skip_jumps_to_mar and past_end
 }
+
+# RFC 5545 monthly weekday set position, with independently known civil days.
+business_days = [Recurrence.Weekday.Monday, Recurrence.Weekday.Tuesday, Recurrence.Weekday.Wednesday, Recurrence.Weekday.Thursday, Recurrence.Weekday.Friday]
+position_days : U64, U64, List(Recurrence.Weekday), List(I64) -> List(U64)
+position_days = |year, month, weekdays, positions| match Monthly.weekday_positions(year, month, weekdays, positions) {
+    Ok(dates) => List.map(dates, k)
+    Err(_) => [0]
+}
+expect position_days(1997, 9, business_days, [-1]) == [19970930]
+expect position_days(1997, 10, business_days, [-1]) == [19971031]
+expect position_days(1997, 11, business_days, [-1]) == [19971128]
+expect position_days(2024, 2, business_days, [-1, 1, 21, 1, -21, 366, -366]) == [20240201, 20240229]
+expect position_days(2100, 2, business_days, [-1]) == [21000226]
+expect position_days(2024, 2, [Recurrence.Weekday.Monday, Recurrence.Weekday.Monday], [2, -1]) == [20240212, 20240226]
+expect position_days(2024, 2, [Recurrence.Weekday.Monday], [5, -5]) == []
+expect position_days(9999, 12, business_days, [-1]) == [99991231]
+expect match Monthly.weekday_positions(0, 1, business_days, [1]) {
+    Err(Monthly.PositionFailure.InvalidMonth) => Bool.True
+    _ => Bool.False
+}
+expect match Monthly.weekday_positions(2024, 2, [], [1]) {
+    Err(Monthly.PositionFailure.NoWeekdays) => Bool.True
+    _ => Bool.False
+}
+expect List.all([[], [0], [367], [-367], List.repeat(1.I64, 367)], |positions|
+    match Monthly.weekday_positions(2024, 2, business_days, positions) {
+        Err(Monthly.PositionFailure.InvalidPositions) => Bool.True
+        _ => Bool.False
+    })
