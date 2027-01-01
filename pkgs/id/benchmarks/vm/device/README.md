@@ -45,25 +45,23 @@ Capture CPU time and PSS for the Android host separately from the WebView render
 
 ## Physical ARM64 desktop
 
-Use native ARM64 Node, Rust stable, Cargo and a headed ARM64 Chromium or Chrome. Set `CHROME_BIN` to its executable. On Linux the command below finds Chrome. On macOS export its full application executable path first.
+Use the **Prepare** block above on one physical ARM64 Linux or Apple Silicon desktop. Use a checkout including #36184 with native Node 24, Python 3, Rust stable from rustup, and a headed ARM64 Chromium or Chrome. Choose the installed browser executable for your machine. For example, use `export CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"` on macOS or `export CHROME_BIN="$(command -v chromium)"` on Linux.
 
 ```bash
 test "$(node -p 'process.arch')" = arm64
-export CHROME_BIN="${CHROME_BIN:-$(command -v google-chrome)}"
+test -x "$CHROME_BIN"
+rustc +stable -vV | grep '^host: aarch64-'
 export PROBE_DEPS="$out/deps"
 version=$(node -p 'require("./pkgs/id-explorer/package.json").devDependencies["playwright-core"]')
 npm install --prefix "$PROBE_DEPS" --no-save --no-audit --no-fund "playwright-core@$version"
-node "$vm/device/measure.mjs" desktop-arm64 "$out" --physical
-validate_vm_result "$out/desktop-arm64.json"
-base="$vm/native-compare"
-cargo +stable build --release --locked --manifest-path "$base/Cargo.toml" --target-dir "$out/native"
-node "$base/run_native_compare.mjs" --bin "$out/native/release/vm-native-compare" \
-  --workdir "$out/work" --frames 120 --reps 5 --out "$out/native.json" \
-  --comparison-out "$out/native-summary.json"
-validate_vm_result "$out/native.json"
+cargo +stable build --release --locked --manifest-path "$vm/native-compare/Cargo.toml" --target-dir "$out/native"
+file "$out/native/release/vm-native-compare" | grep -Ei 'arm64|aarch64'
+python3 -I "$vm/device/arm64.py" "$out" --physical
 ```
 
-The native runner reports its own isolation scope. Retain that field. Pair with the physical browser report and the device record. Record platform CPU, energy and thermal counters before and after each run with the system profiler. Include measurement units and identify unsupported sensors.
+Keep the browser visible during capture. Require a successful exit and the final line beginning `Matched Chromium, Cranelift, Pulley and Wasmi`. Record the printed revision and input digest. Each engine must run the same pinned 120 inputs five times. The script checks hardware, build, digest, skipped ticks, summary samples and both strict checks. The Chromium report has physical isolation. Native reports retain the runner's isolated scope.
+
+Archive the JSON and strict logs from `$out/capture/` with your device notes. Keep `work/`, executable files and dependencies out of the evidence. The resource sidecars measure elapsed nanoseconds and child CPU seconds for each entire command including startup. Before and after samples include Linux CPU temperature (°C) and whole-device discharge (W) when available. Use the platform profiler for separate renderer CPU, energy and thermal evidence. Record units and unsupported sensors. A null sample remains unknown.
 
 ## Interpret and review
 
