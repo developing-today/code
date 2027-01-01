@@ -165,7 +165,7 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |17.7|M3 MCPX split|in progress|—|Shared 17.7–11 scope|
 |17.8|M3 container build batching and cache|in progress|—|Shared 17.7–11 scope|
 |17.9|M3 Nix idle gate|in progress|—|Shared 17.7–11 scope|
-|17.10|M3 deploy, Fleet and scripts|in progress|—|Deploy [run 53034634509](https://github.com/developing-today/code/actions/runs/53034634509), Fleet [run 53038680501](https://github.com/developing-today/code/actions/runs/53038680501), scripts [run 52988930229](https://github.com/developing-today/code/actions/runs/52988930229) failed.|
+|17.10|M3 deploy, Fleet and scripts|in progress|#36105 (npm)|Deploy [run 53034634509](https://github.com/developing-today/code/actions/runs/53034634509), Fleet [run 53038680501](https://github.com/developing-today/code/actions/runs/53038680501), scripts [run 52988930229](https://github.com/developing-today/code/actions/runs/52988930229) failed.|
 |17.11|M3 PM stack and Roc game|in progress|#36014 (Roc)|PM [run 53036629943](https://github.com/developing-today/code/actions/runs/53036629943) failed two suites. Roc main [run 52988977548](https://github.com/developing-today/code/actions/runs/52988977548) failed. PR [run 53041618658](https://github.com/developing-today/code/actions/runs/53041618658) passed 21 jobs.|
 |17.12|Path filter fallback and coverage|in progress|—|Both ID workflows|
 |17.13|Formatting, lints and full-suite green|in progress|#36103 (sandbox)|[run 53008268866](https://github.com/developing-today/code/actions/runs/53008268866) scoped only|
@@ -186,9 +186,15 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |X.15|fleet-static-release.yml|in progress|—|2026-12-31 · [run 52973250556](https://github.com/developing-today/code/actions/runs/52973250556) failed at Publish the fleet-static release|
 |X.16|github-backup-hosted-freshness.yml|in progress|—|2026-12-31 · [run 52970510459](https://github.com/developing-today/code/actions/runs/52970510459) failed at Verdict gate|
 |X.17|daily-flake-sync.yml|in progress|—|2026-12-31 · [run 52968387665](https://github.com/developing-today/code/actions/runs/52968387665) failed at Run Flake Sync & Config Agent via pm-dispatch|
-|X.18|Epic native sub-issues|not started|—|2026-12-31 · #31813 API reports 0 of 21 attached. Reconcile parent links and roadmap.|
-|X.19|Text presenter documentation|not started|—|2026-12-31 · #36014 moves staged outputs. Check html, gopher, gemini, telnet and ssh docs.|
-|X.20|Nightly cache throttling|not started|—|2026-12-31 · [run 52954747917](https://github.com/developing-today/code/actions/runs/52954747917) job 163953034286, inspect throttling and verify new transport.|
+|X.18|Epic native sub-issues|in progress|—|2026-12-31 · #31813 API reports 0 of 21 attached. Reconcile parent links and roadmap.|
+|X.19|Text presenter documentation|in progress|—|2026-12-31 · #36014 moves staged outputs. Check html, gopher, gemini, telnet and ssh docs.|
+|X.20|Nightly cache throttling|in progress|#36104|2026-12-31 · [run 52954747917](https://github.com/developing-today/code/actions/runs/52954747917) job 163953034286, inspect throttling and verify new transport.|
 |X.21|Roc game cache initialization|not started|—|2026-12-31 · [run 53041618658](https://github.com/developing-today/code/actions/runs/53041618658) job 164242275589 recorded FlakeHub cache initialization failure despite green tests.|
+|X.22|Guildhall Frontier omitted|in progress|—|2026-12-31 · [run 53041618658](https://github.com/developing-today/code/actions/runs/53041618658) job 164242275563 skipped program/build.sh. Verify all world programs and parity.|
+|X.23|Nix stages only roc-world|in progress|#36106|2026-12-31 · #36014 now uses local targets in five sibling text presenters. Test them under Nix.|
+|X.24|PR inventory header drift|in progress|—|2026-12-31 · id-pr-checks.txt cites seven heavy checks and outdated crash partitions.|
 
+### Merge and review log
 
+- 2026-12-31 · #36014 merged in [86e4be27](https://github.com/developing-today/code/commit/86e4be27a677205791ddd3d904d07df4423a767f) after review of static PIE, host layout and the [21-job Roc run](https://github.com/developing-today/code/actions/runs/53041618658) on c25b006b. One omitted Guildhall program is X.22. This is a compiler repair only. The full ID suite, main runs and live acceptance remain outstanding.
+- [VM branch run](https://github.com/developing-today/code/actions/runs/53075249469) for #36102 started. No gate credit for a skipped bridge test.
