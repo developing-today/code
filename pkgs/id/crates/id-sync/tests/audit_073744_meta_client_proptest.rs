@@ -12,7 +12,12 @@
 //! - `postcard` + `decode_meta_exact` lossless round-trip and trailing-byte rejection
 //!   for `MetaResponse::List` and `MetaResponse::Find` payloads (Refs #4406).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    missing_docs
+)]
 
 use std::future::Future;
 use std::time::Duration;
@@ -234,7 +239,10 @@ proptest! {
             prop_assert_eq!(err.to_string(), err_msg);
         } else {
             let ok = expect_ok(raw).expect("expect_ok must preserve non-error response");
-            prop_assert!(matches!(ok, MetaResponse::Put { success } if success == put_ok));
+            match ok {
+                MetaResponse::Put { success } => prop_assert_eq!(success, put_ok),
+                other => prop_assert!(false, "expected Put variant, got {other:?}"),
+            }
         }
     }
 
