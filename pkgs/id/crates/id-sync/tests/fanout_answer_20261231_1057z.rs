@@ -53,7 +53,10 @@ fn local_only_fanout_has_no_completeness_claim_or_remote_provenance() {
     assert!(!answer.is_complete());
     assert!(!answer.is_partial());
     assert_eq!(answer.unanswered_count(), 0);
-    assert_eq!(answer.results, vec!["local-1".to_owned(), "local-2".to_owned()]);
+    assert_eq!(
+        answer.results,
+        vec!["local-1".to_owned(), "local-2".to_owned()]
+    );
     assert!(answer.provenance.is_empty());
     assert!(answer.unanswered_peers.is_empty());
 }
@@ -66,10 +69,22 @@ fn answers_and_policy_exclusions_preserve_complete_claim() -> TestResult {
         100,
         500,
     );
-    collector.plan("peer-a", vec!["peer-origin".to_owned(), "peer-a".to_owned()])?;
-    collector.plan("peer-b", vec!["peer-origin".to_owned(), "peer-b".to_owned()])?;
-    collector.plan("peer-c", vec!["peer-origin".to_owned(), "peer-c".to_owned()])?;
-    collector.plan("peer-d", vec!["peer-origin".to_owned(), "peer-d".to_owned()])?;
+    collector.plan(
+        "peer-a",
+        vec!["peer-origin".to_owned(), "peer-a".to_owned()],
+    )?;
+    collector.plan(
+        "peer-b",
+        vec!["peer-origin".to_owned(), "peer-b".to_owned()],
+    )?;
+    collector.plan(
+        "peer-c",
+        vec!["peer-origin".to_owned(), "peer-c".to_owned()],
+    )?;
+    collector.plan(
+        "peer-d",
+        vec!["peer-origin".to_owned(), "peer-d".to_owned()],
+    )?;
     assert_eq!(collector.planned_count(), 4);
     assert_eq!(collector.pending_count(), 4);
 
@@ -118,9 +133,18 @@ fn answers_and_policy_exclusions_preserve_complete_claim() -> TestResult {
 #[test]
 fn late_answers_and_unrecorded_peers_mark_partial_with_timeout() -> TestResult {
     let mut collector = FanoutCollector::<String>::new("origin".to_owned(), Vec::new(), 10, 100);
-    collector.plan("peer-on-time", vec!["origin".to_owned(), "peer-on-time".to_owned()])?;
-    collector.plan("peer-at-deadline", vec!["origin".to_owned(), "peer-at-deadline".to_owned()])?;
-    collector.plan("peer-never-replied", vec!["origin".to_owned(), "peer-never-replied".to_owned()])?;
+    collector.plan(
+        "peer-on-time",
+        vec!["origin".to_owned(), "peer-on-time".to_owned()],
+    )?;
+    collector.plan(
+        "peer-at-deadline",
+        vec!["origin".to_owned(), "peer-at-deadline".to_owned()],
+    )?;
+    collector.plan(
+        "peer-never-replied",
+        vec!["origin".to_owned(), "peer-never-replied".to_owned()],
+    )?;
 
     collector.record_answer(
         "peer-on-time",
@@ -145,7 +169,10 @@ fn late_answers_and_unrecorded_peers_mark_partial_with_timeout() -> TestResult {
     assert_eq!(answer.unanswered_count(), 2);
     assert_eq!(
         answer.unanswered_peers,
-        vec!["peer-at-deadline".to_owned(), "peer-never-replied".to_owned()]
+        vec![
+            "peer-at-deadline".to_owned(),
+            "peer-never-replied".to_owned()
+        ]
     );
     assert_eq!(answer.provenance[2].status, HopStatus::Timeout);
     assert_eq!(answer.provenance[2].generated_at, 100);

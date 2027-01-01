@@ -236,8 +236,8 @@ fn build_state(
     let head_snap = envelope_id_from_byte(11);
     let tomb_id = envelope_id_from_byte(22);
     let asserted_cid = content_id_from_byte(33);
-    let asserted_loc = TypedLocator::parse_tagged("laptop/workstation/docs/report.md")
-        .map_err(err_case)?;
+    let asserted_loc =
+        TypedLocator::parse_tagged("laptop/workstation/docs/report.md").map_err(err_case)?;
 
     let cursor = ScopeCursor {
         head_generation: Some(head_generation),
@@ -266,8 +266,8 @@ fn build_state(
     }];
 
     if include_tombstone_only {
-        let tomb_loc = TypedLocator::parse_tagged("laptop/workstation/docs/retired.md")
-            .map_err(err_case)?;
+        let tomb_loc =
+            TypedLocator::parse_tagged("laptop/workstation/docs/retired.md").map_err(err_case)?;
         entries.push(LocationEntry {
             content_id: content_id_from_byte(44),
             locator: tomb_loc,

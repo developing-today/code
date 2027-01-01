@@ -31,11 +31,11 @@ From `wrangler.toml` (Worker name `id-nav`, entry `src/index.ts`,
 `compatibility_date = "2026-08-01"`, `workers_dev = true`) and
 `Env` in `src/index.ts`:
 
-| Binding / var          | Type               | Notes                                                                                  |
-| ---------------------- | ------------------ | -------------------------------------------------------------------------------------- |
-| `SNAPSHOTS`            | R2 bucket binding  | Binds `id-nav-snapshots`; reads `SNAPSHOT_KEY = "current.json"`.                       |
-| `VERSION`              | String var         | Set to `"0.1.0"` in `wrangler.toml` (falls back to `"dev"` in `src/index.ts` if unset). |
-| `ID_NAV_SERVICE_TOKEN` | Secret (optional)  | Bearer token for `POST /v1/nav`; unset or empty fails closed (`401`).                  |
+| Binding / var          | Type              | Notes                                                                                   |
+| ---------------------- | ----------------- | --------------------------------------------------------------------------------------- |
+| `SNAPSHOTS`            | R2 bucket binding | Binds `id-nav-snapshots`; reads `SNAPSHOT_KEY = "current.json"`.                        |
+| `VERSION`              | String var        | Set to `"0.1.0"` in `wrangler.toml` (falls back to `"dev"` in `src/index.ts` if unset). |
+| `ID_NAV_SERVICE_TOKEN` | Secret (optional) | Bearer token for `POST /v1/nav`; unset or empty fails closed (`401`).                   |
 
 ## The oracle
 

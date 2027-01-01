@@ -99,7 +99,10 @@ fn valid_submit_answer_builds_contract_valid_form_result_frame() -> Result<(), S
             {"id": "abort", "label": "Cancel", "kind": "cancel"}
         ]),
     )?;
-    let frame = answer(&form, r#"  {"action":"submit","values":{"nick":"alice"}}  "#)?;
+    let frame = answer(
+        &form,
+        r#"  {"action":"submit","values":{"nick":"alice"}}  "#,
+    )?;
     assert_eq!(frame["type"], json!("form_result"));
     assert_eq!(frame["form_id"], json!("confirm-join"));
     assert_eq!(frame["presentation_token"], json!(TOKEN));
@@ -134,10 +137,7 @@ fn cancel_command_builds_cancel_frame_and_rejects_when_undeclared() -> Result<()
 
 #[test]
 fn answer_rejects_malformed_json_and_wrong_top_level_shape_locally() -> Result<(), String> {
-    let form = build_form(
-        Some(TOKEN),
-        json!([{"id": "submit", "label": "Send"}]),
-    )?;
+    let form = build_form(Some(TOKEN), json!([{"id": "submit", "label": "Send"}]))?;
 
     assert_eq!(
         answer(&form, "not json"),
@@ -192,10 +192,7 @@ fn answer_rejects_missing_presentation_token_before_validation() -> Result<(), S
 
 #[test]
 fn answer_enforces_field_validation_required_unknown_and_max_length() -> Result<(), String> {
-    let form = build_form(
-        Some(TOKEN),
-        json!([{"id": "submit", "label": "Send"}]),
-    )?;
+    let form = build_form(Some(TOKEN), json!([{"id": "submit", "label": "Send"}]))?;
 
     assert!(answer(&form, r#"{"action":"submit","values":{}}"#).is_err());
     assert!(answer(&form, r#"{"action":"unknown","values":{"nick":"alice"}}"#).is_err());

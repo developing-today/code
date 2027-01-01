@@ -16,8 +16,8 @@
 use std::collections::BTreeMap;
 
 use id_caps::http_request::{
-    HttpMethod, MAX_HTTP_REQUEST_BODY_BYTES, MAX_HTTP_REQUEST_HEADERS,
-    MAX_HTTP_REQUEST_HEADER_VALUE_BYTES, http_request_result_value, validate_http_request,
+    HttpMethod, MAX_HTTP_REQUEST_BODY_BYTES, MAX_HTTP_REQUEST_HEADER_VALUE_BYTES,
+    MAX_HTTP_REQUEST_HEADERS, http_request_result_value, validate_http_request,
 };
 use id_caps::world_caps::{CapError, MAX_EVENT_BYTES, result_event};
 use id_caps::ws_connect::{
@@ -126,10 +126,7 @@ fn http_request_bad_args_advisory_reasons_match_section3() {
             "accept": "text/plain"
         }
     }));
-    assert_eq!(
-        dup_header,
-        Err(CapError::bad_args_with("duplicate_header"))
-    );
+    assert_eq!(dup_header, Err(CapError::bad_args_with("duplicate_header")));
 
     // 8. body_not_allowed (GET with non-empty body)
     let get_with_body = validate_http_request(&json!({
@@ -149,10 +146,7 @@ fn http_request_bad_args_advisory_reasons_match_section3() {
         "method": "POST",
         "body": big_body
     }));
-    assert_eq!(
-        too_big_body,
-        Err(CapError::bad_args_with("body_too_large"))
-    );
+    assert_eq!(too_big_body, Err(CapError::bad_args_with("body_too_large")));
 }
 
 #[test]
@@ -192,10 +186,7 @@ fn ws_connect_advisory_reasons_match_section3() {
         "url": "wss://example.com/ws",
         "protocols": protocols
     }));
-    assert_eq!(
-        too_many,
-        Err(CapError::bad_args_with("too_many_protocols"))
-    );
+    assert_eq!(too_many, Err(CapError::bad_args_with("too_many_protocols")));
 
     // 4. protocol_invalid
     let invalid_proto = validate_ws_connect(&json!({
@@ -256,7 +247,10 @@ fn ws_connect_advisory_reasons_match_section3() {
     // 8. protocol_not_offered (failed)
     let offered = vec![String::from("chat")];
     let unoffered = check_negotiated_protocol(&offered, Some("other"));
-    assert_eq!(unoffered, Err(CapError::failed_with("protocol_not_offered")));
+    assert_eq!(
+        unoffered,
+        Err(CapError::failed_with("protocol_not_offered"))
+    );
     if let Err(err) = unoffered {
         assert_wire_result_error(err, "failed", "protocol_not_offered");
     }

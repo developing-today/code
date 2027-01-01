@@ -74,13 +74,16 @@ enum SetOp {
 
 fn set_op_strategy() -> impl Strategy<Value = SetOp> {
     prop_oneof![
-        (0u8..6u8, 0u64..100u64, prop::collection::vec(any::<u8>(), 0..=24)).prop_map(
-            |(slot_id, fuel_spent, bytes)| SetOp::Store {
+        (
+            0u8..6u8,
+            0u64..100u64,
+            prop::collection::vec(any::<u8>(), 0..=24)
+        )
+            .prop_map(|(slot_id, fuel_spent, bytes)| SetOp::Store {
                 slot_id,
                 fuel_spent,
                 bytes,
-            }
-        ),
+            }),
         (0u8..6u8, 0u64..100u64).prop_map(|(slot_id, fuel_ceiling)| SetOp::Lookup {
             slot_id,
             fuel_ceiling,
@@ -331,41 +334,64 @@ fn memo_set_clamps_max_entries_and_handles_zero_caps_and_inplace_replacement() -
     let scope = [7u8; 32];
     let clamped = RuntimeMemoSet::new(scope, usize::MAX, 1024);
     if clamped.max_entries() != 4096 {
-        return Err(format!("expected max_entries clamped to 4096, got {}", clamped.max_entries()));
+        return Err(format!(
+            "expected max_entries clamped to 4096, got {}",
+            clamped.max_entries()
+        ));
     }
 
     let mut zero_cap = RuntimeMemoSet::new(scope, 0, 1024);
     if zero_cap.store_execution(make_scoped_input(scope, 1), "run", 1, b"x")
         != Err(RuntimeMemoSetError::EntryLimit)
     {
-        return Err(String::from("zero entry cap must reject insertions with EntryLimit"));
+        return Err(String::from(
+            "zero entry cap must reject insertions with EntryLimit",
+        ));
     }
 
     let mut tight = RuntimeMemoSet::new(scope, 1, 8);
     let call_a = make_scoped_input(scope, 1);
     let call_b = make_scoped_input(scope, 2);
 
-    if tight.store_execution(call_a, "run", 10, b"12345678").is_err() {
-        return Err(String::from("initial 8-byte store must fit in 1-entry 8-byte set"));
+    if tight
+        .store_execution(call_a, "run", 10, b"12345678")
+        .is_err()
+    {
+        return Err(String::from(
+            "initial 8-byte store must fit in 1-entry 8-byte set",
+        ));
     }
     if tight.store_execution(call_b, "run", 10, b"a") != Err(RuntimeMemoSetError::EntryLimit) {
-        return Err(String::from("second distinct call must hit EntryLimit without evicting"));
+        return Err(String::from(
+            "second distinct call must hit EntryLimit without evicting",
+        ));
     }
-    if tight.store_execution(call_a, "run", 12, b"abcdefgh").is_err() {
-        return Err(String::from("in-place 8-byte replacement must reuse old entry budget"));
+    if tight
+        .store_execution(call_a, "run", 12, b"abcdefgh")
+        .is_err()
+    {
+        return Err(String::from(
+            "in-place 8-byte replacement must reuse old entry budget",
+        ));
     }
     if tight.store_execution(call_a, "run", 12, b"123456789") != Err(RuntimeMemoSetError::ByteLimit)
     {
-        return Err(String::from("oversized in-place replacement must fail with ByteLimit"));
+        return Err(String::from(
+            "oversized in-place replacement must fail with ByteLimit",
+        ));
     }
     if tight.lookup(call_a, "run", 12) != Ok(Some(b"abcdefgh".as_slice())) {
-        return Err(String::from("failed replacement must not corrupt existing entry"));
+        return Err(String::from(
+            "failed replacement must not corrupt existing entry",
+        ));
     }
     if tight.remove(call_a, "run") != Ok(true) || tight.remove(call_a, "run") != Ok(false) {
         return Err(String::from("remove must report true once then false"));
     }
     if !tight.is_empty() || tight.retained_bytes() != 0 || tight.remaining_entries() != 1 {
-        return Err(String::from("set must be empty with full budget after remove"));
+        return Err(String::from(
+            "set must be empty with full budget after remove",
+        ));
     }
     Ok(())
 }
@@ -379,11 +405,15 @@ fn entrypoint_length_and_charset_boundaries_and_debug_formatting() -> Result<(),
         return Err(format!("test fixture length mismatch: {}", exact_64.len()));
     }
     if RuntimeMemoKey::derive(input, exact_64).is_err() {
-        return Err(String::from("64-byte ASCII entrypoint with all allowed chars must succeed"));
+        return Err(String::from(
+            "64-byte ASCII entrypoint with all allowed chars must succeed",
+        ));
     }
     let over_64 = format!("{exact_64}z");
     if RuntimeMemoKey::derive(input, &over_64) != Err(RuntimeMemoError::InvalidEntrypoint) {
-        return Err(String::from("65-byte entrypoint must fail with InvalidEntrypoint"));
+        return Err(String::from(
+            "65-byte entrypoint must fail with InvalidEntrypoint",
+        ));
     }
 
     let slot = RuntimeMemoSlot::new(scope, 16);

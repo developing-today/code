@@ -35,7 +35,10 @@ fn open_ended_example_audio_schedules_sequentially_and_loops_final_cue() {
 
     // t = 500 ms -> cue 0 sounding, cues 1 & 2 waiting.
     assert_eq!(model.audible_cue_index(500), Some(0));
-    assert_eq!(model.cue_phase(0, 500), CuePhase::Sounding { offset_ms: 500 });
+    assert_eq!(
+        model.cue_phase(0, 500),
+        CuePhase::Sounding { offset_ms: 500 }
+    );
     assert!(model.cue_phase(0, 500).is_audible());
     assert_eq!(model.cue_phase(1, 500), CuePhase::Waiting);
     assert!(!model.cue_phase(1, 500).is_audible());

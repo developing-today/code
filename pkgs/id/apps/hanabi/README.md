@@ -78,6 +78,7 @@ bash apps/hanabi/stdio/build.sh
 - **`roc-web-wasm` browser host ([`web/main.roc`](web/main.roc) -> `App.program`):** binds to [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) and exports the WASM32 linear-memory ABI specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **`roc-stdio` line host ([`stdio/main.roc`](stdio/main.roc) -> `App.stdio_program` at [`core/App.roc`](core/App.roc), lines 85–89):** binds to [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) and the newline-delimited stdin/stdout host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **`wants` capability contract ([`core/App.roc`](core/App.roc), line 186):** returns `"{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (no host subscriptions or capability requests), matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).
+
 ## Manifest Drift Audit
 
 Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (1,335 lines), platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`), and build scripts (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) at base commit `53be748209f8` confirms **zero manifest/source drift**:

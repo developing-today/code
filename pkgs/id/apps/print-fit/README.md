@@ -60,17 +60,18 @@ bash stdio/build.sh
 
 - **Manifest & source alignment:** Audited line-by-line against [`app.toml`](app.toml) (`id = "print-fit"`, `name = "Print Fit"`, `version = "0.1.0"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/print-fit-web.wasm"`, `purity = "pure"`, `permissions = []`), `core/App.roc` (`program` at `L10-20`, `stdio_program` at `L22-27`, `wants = |_model| "{}"` at `L34-35`, `layout` at `L59-60`, `records` at `L65-66`, `snapshot` at `L351-352`, `restore` at `L373-374`, and 32 inline `expect` checks), and `program/` / `web/` / `stdio/` build scripts.
 - **Census & scheduled CI:** Verify with `python3 pkgs/id/scripts/roc_app_census.py` (see [`roc_app_census.py`](../../scripts/roc_app_census.py)) inside `nix develop ./pkgs/id`; scheduled CI coverage runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (see [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)).
+
 ### Manifest (`app.toml`) Audit
 
 Line-by-line verification of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), platform entrypoints, and build scripts:
 
-| Manifest Field | Declared Value | Source / Build Verification | Status |
-| :--- | :--- | :--- | :--- |
-| `[app].id` / `name` / `version` | `"print-fit"` / `"Print Fit"` / `"0.1.0"` | Matches `app_id = "print-fit"` (`core/App.roc:157`) and README title | Aligned |
-| `[app].primary_genre` / `genres` | `"calculator"` / `["calculator", "everyday-tool"]` | Matches calculator/print-layout scope in `core/App.roc` | Aligned |
-| `[program].kind` / `source` | `"roc-world"` / `"program/"` | `program/main.roc:2,10` binds `roc-world` platform to `App.program` (`core/App.roc:20`) | Aligned |
-| `[interfaces.web]` | `mode = "adapter"`, `route = "/print-fit"` | Matches web adapter mount and `web/main.roc:2,10` (`App.program`) | Aligned |
-| `[platforms].supported` | 8 platforms (`roc-world` .. `roc-ssh`) | `program/`, `web/`, and `stdio/` (`stdio/main.roc:10` -> `App.stdio_program` at `core/App.roc:27`) all present | Aligned |
-| `[platforms].default_surface` / `line_mode` | `"semantic"` / `true` | `layout` (`core/App.roc:60`) renders semantic UI; line commands accepted across all hosts | Aligned |
-| `[platforms].wasm_bundle` | `"web/print-fit-web.wasm"` | Matches `--output=print-fit-web.wasm` in `web/build.sh:16` | Aligned |
-| `[platforms].purity` / `permissions` | `"pure"` / `[]` | Matches `wants = \|_model\| "{}"` (`core/App.roc:34-35`); 32 inline `expect` checks | Aligned |
+| Manifest Field                              | Declared Value                                     | Source / Build Verification                                                                                    | Status  |
+| :------------------------------------------ | :------------------------------------------------- | :------------------------------------------------------------------------------------------------------------- | :------ |
+| `[app].id` / `name` / `version`             | `"print-fit"` / `"Print Fit"` / `"0.1.0"`          | Matches `app_id = "print-fit"` (`core/App.roc:157`) and README title                                           | Aligned |
+| `[app].primary_genre` / `genres`            | `"calculator"` / `["calculator", "everyday-tool"]` | Matches calculator/print-layout scope in `core/App.roc`                                                        | Aligned |
+| `[program].kind` / `source`                 | `"roc-world"` / `"program/"`                       | `program/main.roc:2,10` binds `roc-world` platform to `App.program` (`core/App.roc:20`)                        | Aligned |
+| `[interfaces.web]`                          | `mode = "adapter"`, `route = "/print-fit"`         | Matches web adapter mount and `web/main.roc:2,10` (`App.program`)                                              | Aligned |
+| `[platforms].supported`                     | 8 platforms (`roc-world` .. `roc-ssh`)             | `program/`, `web/`, and `stdio/` (`stdio/main.roc:10` -> `App.stdio_program` at `core/App.roc:27`) all present | Aligned |
+| `[platforms].default_surface` / `line_mode` | `"semantic"` / `true`                              | `layout` (`core/App.roc:60`) renders semantic UI; line commands accepted across all hosts                      | Aligned |
+| `[platforms].wasm_bundle`                   | `"web/print-fit-web.wasm"`                         | Matches `--output=print-fit-web.wasm` in `web/build.sh:16`                                                     | Aligned |
+| `[platforms].purity` / `permissions`        | `"pure"` / `[]`                                    | Matches `wants = \|_model\| "{}"` (`core/App.roc:34-35`); 32 inline `expect` checks                            | Aligned |
