@@ -27,7 +27,7 @@ final class HostedLinks {
     private static final Pattern GRAPH_ID = Pattern.compile("content/raw-blake3-256\\.[0-9a-f]{64}");
     private static final Pattern DIR_ALIAS = Pattern.compile(
             "/try(?:/(?:live|live/races|super|sprites|reach|haven|crew|signal|flight|peers|store|pages|"
-            + "community|graph|player|tables|realms|platforms|system))?");
+            + "community|graph|player|tables|realms|platforms|runtimes/v1|system))?");
     private static final Pattern HEX_64 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern HEX_32 = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern USER_ID = Pattern.compile("u-[0-9a-f]{64}");
@@ -846,7 +846,8 @@ final class HostedLinks {
             } else if (path.equals("/try/graph/")) {
                 String pack = query.get("pack");
                 if (pack != null && GRAPH_ID.matcher(pack).matches()) out.append("?pack=").append(URLEncoder.encode(pack, "UTF-8"));
-            } else if (path.equals("/try/platforms/") && Catalog.validId(query.get("id"))) {
+            } else if ((path.equals("/try/platforms/") || path.equals("/try/runtimes/v1/"))
+                    && Catalog.validId(query.get("id"))) {
                 out.append("?id=").append(query.get("id"));
             }
             return out.toString();

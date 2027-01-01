@@ -89,6 +89,7 @@ final class CatalogRouting {
                 || safeLaunch.equals("/try/player/?app=" + id)
                 || safeLaunch.equals("/try/services/" + id + "/")
                 || safeLaunch.equals("/try/platforms/?id=" + id)
+                || safeLaunch.equals("/try/runtimes/v1/?id=" + id)
                 || safeLaunch.equals("/try/flight/") || safeLaunch.equals("/try/peers/")
                 || safeLaunch.equals("/try/graph/")
                 || safeLaunch.equals("/try/platforms/flight/flock-view/live.html"))) {
