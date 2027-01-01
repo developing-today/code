@@ -101,7 +101,7 @@ proptest! {
                 prop_assert!(chunk.len() <= MAX_REPLICATION_PAYLOAD_BYTES);
                 reassembled.extend_from_slice(chunk);
             }
-            prop_assert_eq!(reassembled, joined);
+            prop_assert_eq!(reassembled.as_slice(), joined.as_slice());
         }
 
         if let Some(without_newline) = joined.strip_suffix(b"\n") {
@@ -139,7 +139,7 @@ proptest! {
         prop_assert_eq!(fd1, fd2);
         prop_assert_eq!(pd1, pd2);
 
-        let mut flipped = raw.clone();
+        let mut flipped = raw;
         let idx = flip_idx % flipped.len();
         if let Some(slot) = flipped.get_mut(idx) {
             *slot ^= 0x80;
