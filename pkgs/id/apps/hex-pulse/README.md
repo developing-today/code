@@ -37,22 +37,22 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 
 Every view ends with a state-aware `Buttons:` row whose labels match the exact parser commands:
 
-| Command                                         | Effect                                                                 |
-| ----------------------------------------------- | ---------------------------------------------------------------------- |
-| `left` / `l` / `a` / `ccw`                      | Rotate counter-clockwise (`-1` lane, wraps `0 -> 5`) + advance 1 tick  |
-| `right` / `r` / `d` / `cw`                      | Rotate clockwise (`+1` lane, wraps `5 -> 0`) + advance 1 tick          |
-| `left2` / `l2` / `q`                            | Double-lane counter-clockwise rotate (`-2` lanes) + advance 1 tick     |
-| `right2` / `r2` / `e`                           | Double-lane clockwise rotate (`+2` lanes) + advance 1 tick             |
-| `flip` / `f` / `180`                            | Cross-core opposite lane jump (`+3` lanes) + advance 1 tick            |
-| `hold` / `h` / `s` / `wait` / `tick` / `.`      | Hold current lane + advance 1 tick                                     |
-| `pulse` / `p` / `shield` / `focus`              | Activate Shield/Focus Pulse (costs 50 energy, shatters `R<=2`, 3t buff)|
-| `ghost` / `trace` / `replay`                    | Toggle multi-attempt `id-replay-overlay` ghost trace & failure markers |
-| `history` / `runs`                              | Toggle completed run history                                           |
-| `reset` / `retry` / `restart`                   | Archive current run and retry same seed (preserves bests & timeline)   |
-| `seed <n>`                                      | Archive current run and switch to `n mod 1_000_000` (preserves bests)  |
-| `records`                                       | Toggle raw JSON export (`app_result` + `id.replay-overlay/v1`)         |
-| `help` / `?` / `menu`                           | Toggle controls reference                                              |
-| `back` / `board` / `close` / `look`             | Return to the radial arena                                             |
+| Command                                    | Effect                                                                  |
+| ------------------------------------------ | ----------------------------------------------------------------------- |
+| `left` / `l` / `a` / `ccw`                 | Rotate counter-clockwise (`-1` lane, wraps `0 -> 5`) + advance 1 tick   |
+| `right` / `r` / `d` / `cw`                 | Rotate clockwise (`+1` lane, wraps `5 -> 0`) + advance 1 tick           |
+| `left2` / `l2` / `q`                       | Double-lane counter-clockwise rotate (`-2` lanes) + advance 1 tick      |
+| `right2` / `r2` / `e`                      | Double-lane clockwise rotate (`+2` lanes) + advance 1 tick              |
+| `flip` / `f` / `180`                       | Cross-core opposite lane jump (`+3` lanes) + advance 1 tick             |
+| `hold` / `h` / `s` / `wait` / `tick` / `.` | Hold current lane + advance 1 tick                                      |
+| `pulse` / `p` / `shield` / `focus`         | Activate Shield/Focus Pulse (costs 50 energy, shatters `R<=2`, 3t buff) |
+| `ghost` / `trace` / `replay`               | Toggle multi-attempt `id-replay-overlay` ghost trace & failure markers  |
+| `history` / `runs`                         | Toggle completed run history                                            |
+| `reset` / `retry` / `restart`              | Archive current run and retry same seed (preserves bests & timeline)    |
+| `seed <n>`                                 | Archive current run and switch to `n mod 1_000_000` (preserves bests)   |
+| `records`                                  | Toggle raw JSON export (`app_result` + `id.replay-overlay/v1`)          |
+| `help` / `?` / `menu`                      | Toggle controls reference                                               |
+| `back` / `board` / `close` / `look`        | Return to the radial arena                                              |
 
 ## Export & Save Schemas
 

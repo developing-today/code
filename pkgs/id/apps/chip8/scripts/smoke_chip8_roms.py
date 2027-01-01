@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Per-ROM smoke runner for all 40 CC0-1.0 base CHIP-8 cartridges against the real Game.roc VM.
+"""Per-ROM smoke runner for all approved CHIP-8, Super-CHIP and XO-CHIP cartridges against the real Game.roc VM.
 
 Command-line contract (#3352): strict argparse (allow_abbrev=False) with no
 unknown flags or extra positionals; invalid usage, symlinks, missing paths, or
@@ -24,6 +24,10 @@ DEFAULT_BINARY = REPO_ROOT / "pkgs/id/apps/chip8/stdio/chip8-stdio"
 DEFAULT_MANIFEST = REPO_ROOT / "pkgs/id/apps/chip8/cartridges/manifest.json"
 DEFAULT_ROMS_DIR = REPO_ROOT / "pkgs/id/apps/chip8/cartridges/roms"
 DEFAULT_FIXTURES_DIR = REPO_ROOT / "pkgs/id/apps/chip8/fixtures"
+
+
+# Each manifest entry chooses its own bytecode dialect, ROM ceiling and save format.
+PROFILE_LIMITS = {"chip8": (3584, 2), "superchip": (3584, 3), "xochip": (65024, 3)}
 
 
 class StdioVm:
@@ -102,8 +106,10 @@ def smoke_one(vm: StdioVm, entry: dict, roms_dir: Path, steps: int) -> dict:
         return {"cartridgeId": entry["cartridgeId"], "ok": False, "reason": "sha256 mismatch"}
     if len(rom_bytes) != entry["sizeBytes"]:
         return {"cartridgeId": entry["cartridgeId"], "ok": False, "reason": "size mismatch"}
-    if len(rom_bytes) > 3584:
-        return {"cartridgeId": entry["cartridgeId"], "ok": False, "reason": "exceeds 3584 bytes"}
+    profile = entry["profileId"]
+    limit, version = PROFILE_LIMITS[profile]
+    if not 0 < len(rom_bytes) <= limit:
+        return {"cartridgeId": entry["cartridgeId"], "ok": False, "reason": f"expected 1..{limit} bytes"}
 
     # 1. Load with pinned metadata.
     load_cmd = json.dumps({
@@ -111,7 +117,7 @@ def smoke_one(vm: StdioVm, entry: dict, roms_dir: Path, steps: int) -> dict:
         "hex": rom_bytes.hex().upper(),
         "id": entry["cartridgeId"],
         "digest": entry["sha256"],
-        "profile": "chip8",
+        "profile": profile,
         "tickrate": 10,
     }, separators=(",", ":"))
     vm.send(load_cmd)
@@ -122,7 +128,7 @@ def smoke_one(vm: StdioVm, entry: dict, roms_dir: Path, steps: int) -> dict:
         or rec0.get("cycles") != 0
         or rec0.get("cart_id") != entry["cartridgeId"]
         or rec0.get("cart_digest") != entry["sha256"]
-        or rec0.get("cart_profile") != "chip8"
+        or rec0.get("cart_profile") != profile
         or rec0.get("running") is not False
         or rec0.get("has_cart") is not True
     ):
@@ -147,13 +153,20 @@ def smoke_one(vm: StdioVm, entry: dict, roms_dir: Path, steps: int) -> dict:
     rec1 = vm.records()
     if rec1["cycles"] != steps:
         return {"cartridgeId": entry["cartridgeId"], "ok": False, "reason": f"expected {steps} cycles, got {rec1['cycles']}"}
+    if rec1["halted"] or rec1["error"] is not None:
+        return {"cartridgeId": entry["cartridgeId"], "ok": False, "reason": f"halt or error: {rec1['error']}"}
     k1 = state_key(rec1)
 
     # 4. Snapshot before extra ops.
     snap = vm.snapshot()
     snap_doc = json.loads(snap)
-    if snap_doc.get("v_ver") != 2 or snap_doc.get("cart_id") != entry["cartridgeId"]:
-        return {"cartridgeId": entry["cartridgeId"], "ok": False, "reason": "bad v2 snapshot header"}
+    if (
+        snap_doc.get("v_ver") != version
+        or snap_doc.get("cart_id") != entry["cartridgeId"]
+        or snap_doc.get("cart_profile") != profile
+        or snap_doc.get("cart_digest") != actual_sha
+    ):
+        return {"cartridgeId": entry["cartridgeId"], "ok": False, "reason": f"bad {profile} v{version} snapshot header"}
 
     # 5. Independent Tick (must NOT alter pc or cycles).
     vm.send(json.dumps({"kind": "Tick", "count": 2}, separators=(",", ":")))
@@ -168,9 +181,9 @@ def smoke_one(vm: StdioVm, entry: dict, roms_dir: Path, steps: int) -> dict:
     rec_key = vm.records()
 
     # 7. Restore snapshot and confirm exact state equality with rec1.
-    vm.send("restore " + snap)
+    reply = vm.send("restore " + snap)
     rec_restored = vm.records()
-    if state_key(rec_restored) != k1:
+    if not reply.startswith("OK ") or state_key(rec_restored) != k1 or json.loads(vm.snapshot()) != snap_doc:
         return {"cartridgeId": entry["cartridgeId"], "ok": False, "reason": "snapshot restore mismatch"}
 
     # 8. Reset same ROM and replay exact steps to confirm determinism.
@@ -179,6 +192,7 @@ def smoke_one(vm: StdioVm, entry: dict, roms_dir: Path, steps: int) -> dict:
     if (
         rec_reset["pc"] != 512
         or rec_reset["cycles"] != 0
+        or rec_reset["cart_profile"] != profile
         or rec_reset["cart_id"] != entry["cartridgeId"]
         or rec_reset["cart_digest"] != entry["sha256"]
         or rec_reset["has_cart"] is not True
@@ -187,7 +201,7 @@ def smoke_one(vm: StdioVm, entry: dict, roms_dir: Path, steps: int) -> dict:
 
     vm.send(json.dumps({"kind": "Step", "count": steps}, separators=(",", ":")))
     rec2 = vm.records()
-    if state_key(rec2) != k1:
+    if state_key(rec2) != k1 or json.loads(vm.snapshot()) != snap_doc:
         return {"cartridgeId": entry["cartridgeId"], "ok": False, "reason": "non-deterministic replay after reset"}
 
     # 9. Separate Eject clears cart completely.
@@ -206,6 +220,8 @@ def smoke_one(vm: StdioVm, entry: dict, roms_dir: Path, steps: int) -> dict:
     return {
         "cartridgeId": entry["cartridgeId"],
         "file": slug_file,
+        "profileId": profile,
+        "snapshotVersion": version,
         "sizeBytes": len(rom_bytes),
         "sha256": actual_sha,
         "ok": True,
@@ -393,7 +409,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="smoke_chip8_roms.py",
         allow_abbrev=False,
-        description="Run all CC0-1.0 base CHIP-8 ROMs and profile fixtures through the real chip8-stdio Game.roc VM.",
+        description="Run all CC0-1.0 CHIP-8, Super-CHIP and XO-CHIP ROMs and profile fixtures through the real chip8-stdio Game.roc VM.",
     )
     parser.add_argument("--binary", type=Path, default=DEFAULT_BINARY)
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
@@ -455,9 +471,17 @@ def validate_inputs(args: argparse.Namespace) -> list[dict]:
         fail(f"manifest must contain a non-empty 'cartridges' array: {args.manifest}")
 
     entries = manifest["cartridges"]
+    seen = set()
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("upstreamUrl"), str):
             fail("manifest cartridge entry missing string 'upstreamUrl'")
+        profile = entry.get("profileId")
+        cart_id = entry.get("cartridgeId")
+        if not isinstance(profile, str) or profile not in PROFILE_LIMITS:
+            fail(f"unsupported cartridge profile: {profile!r}")
+        if not isinstance(cart_id, str) or not cart_id.startswith(profile + "/") or cart_id in seen:
+            fail(f"duplicate or mismatched cartridge ID: {cart_id!r}")
+        seen.add(cart_id)
         slug_file = entry["upstreamUrl"].rsplit("/", 1)[-1]
         if not slug_file or slug_file in (".", "..") or "/" in slug_file or "\\" in slug_file:
             fail(f"invalid ROM filename in manifest: {slug_file!r}")
@@ -475,8 +499,10 @@ def main(argv: list[str]) -> int:
     entries = validate_inputs(args)
     vm = StdioVm(args.binary)
     try:
-        check_pause_runframe(vm, entries[0], args.roms_dir)
-        check_restore_refusals(vm, entries[0], args.roms_dir)
+        base = next((entry for entry in entries if entry["profileId"] == "chip8"), None)
+        if base is not None:
+            check_pause_runframe(vm, base, args.roms_dir)
+            check_restore_refusals(vm, base, args.roms_dir)
         fixture_results = check_profile_fixtures(vm, args.fixtures_dir)
         results = [smoke_one(vm, entry, args.roms_dir, args.steps) for entry in entries]
     finally:
@@ -489,6 +515,7 @@ def main(argv: list[str]) -> int:
         if r["ok"] and r["halted"]
     ]
     report = {
+        "profiles": {p: sum(r.get("profileId") == p and r["ok"] for r in results) for p in PROFILE_LIMITS},
         "total": len(results),
         "passed": passed,
         "failed": len(results) - passed,
@@ -500,6 +527,7 @@ def main(argv: list[str]) -> int:
     if args.json_out is not None:
         args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
+    print(f"Passed by profile: {report['profiles']}")
     print(f"SMOKE {passed}/{len(results)} passed ({len(halted_list)} halted cleanly during {args.steps}-step window); fixtures {len(fixture_results)}/3 passed")
     for r in results:
         if not r["ok"]:

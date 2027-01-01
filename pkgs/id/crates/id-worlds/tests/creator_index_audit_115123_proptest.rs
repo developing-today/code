@@ -492,9 +492,33 @@ fn boundary_recent_activity_u64_max_and_none_ordering_and_fresh_or_rebuild_error
         },
     ];
     let programs = vec![
-        make_program(&author, "w-none", "p-none", 1, ProgramPublishState::Draft, None, Vec::new()),
-        make_program(&author, "w-zero", "p-zero", 1, ProgramPublishState::Draft, None, Vec::new()),
-        make_program(&author, "w-max", "p-max", 1, ProgramPublishState::Draft, None, Vec::new()),
+        make_program(
+            &author,
+            "w-none",
+            "p-none",
+            1,
+            ProgramPublishState::Draft,
+            None,
+            Vec::new(),
+        ),
+        make_program(
+            &author,
+            "w-zero",
+            "p-zero",
+            1,
+            ProgramPublishState::Draft,
+            None,
+            Vec::new(),
+        ),
+        make_program(
+            &author,
+            "w-max",
+            "p-max",
+            1,
+            ProgramPublishState::Draft,
+            None,
+            Vec::new(),
+        ),
     ];
     let index = AuthorIndex {
         schema_version: AUTHOR_INDEX_SCHEMA_VERSION,

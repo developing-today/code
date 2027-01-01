@@ -9,7 +9,33 @@ const directions = [
 const moves = verb => directions.map(([, ,dir,arrow]) => [verb.toLowerCase()+"-"+dir,verb+" "+arrow]);
 const reset = ["reset","Reset"];
 
+// Line-mode guests need command words instead of terminal escape sequences.
+// Direction order follows the shared WASD/arrow table above.
+const linePads = {
+  "gravity-flip": {
+    keys:["left","right","flip","wait"], directions:["flip","left","flip","right"],
+    action:"flip", hint:"Move left or right. Flip gravity when grounded or wait a tick. (Keyboard: arrows or WASD, Space flips, period waits.)",
+  },
+  "mirror-vault": {
+    keys:["up","left","down","right","slash","backslash","rotate","take","test"],
+    directions:["up","left","down","right"], action:"test",
+    hint:"Move the cursor, place a mirror and test the beam. (Keyboard: arrows or WASD, Space tests.)",
+  },
+  "hex-pulse": {
+    keys:["left","right","hold","flip","pulse"], directions:["flip","left","hold","right"],
+    action:"hold", hint:"Turn left or right, hold your lane, flip across the core or pulse the shield. (Keyboard: arrows or WASD, Space holds, P pulses.)",
+  },
+  "well-plunge": {
+    keys:["left","right","fall","jump","shoot"], directions:["jump","left","fall","right"],
+    action:"shoot", hint:"Move left or right, fall, jump or shoot downward. (Keyboard: arrows or WASD, Space shoots.)",
+  },
+};
+
 export function commandPad(id) {
+  if (Object.hasOwn(linePads,id)) {
+    const {keys,hint} = linePads[id];
+    return {keys:keys.map(key => [key,key[0].toUpperCase()+key.slice(1)]),hint};
+  }
   switch (id) {
     case "tunnel-digger": return {
       keys:[["w","↑"],["a","←"],["s","↓"],["d","→"],["pump","Pump"],["wait","Wait"],["restart","Restart"]],
@@ -181,6 +207,10 @@ const gamepadButtons = [
 // Keep the common standard-layout actions above as the default, then override
 // only the controls whose meaning differs for these command-pad games.
 const gamepadButtonOverrides = {
+  "gravity-flip": [[1,"wait"],[2,"wait"],[3,"flip"],[4,"left"],[5,"right"]],
+  "mirror-vault": [[1,"take"],[2,"slash"],[3,"backslash"],[4,"rotate"],[5,"test"]],
+  "hex-pulse": [[1,"flip"],[2,"pulse"],[3,"hold"],[4,"left2"],[5,"right2"]],
+  "well-plunge": [[1,"jump"],[2,"fall"],[3,"shoot"],[4,"left"],[5,"right"]],
   "basalt-borough": [[1,"light"],[3,"harvest"],[4,"stair-01"],[5,"stair-12"],[6,"descend"],[9,"retry"]],
   "cells": [[1,"c"]],
   "chip8": [
@@ -314,6 +344,12 @@ export function commands(id, token, records) {
     if (key === "reset" || key === "r") return ["reset"];
     return [];
   }
+  if (Object.hasOwn(linePads,id)) {
+    const pad = linePads[id];
+    if (key === " " || key === "enter") return [pad.action];
+    const index = directions.findIndex(([letter,arrow]) => key === letter || key === arrow);
+    return [index < 0 ? token : pad.directions[index]];
+  }
   if (id === "signal-circuit") {
     const direction = directions.find(([letter, arrow]) => key === letter || key === arrow);
     return [direction ? direction[1].slice("arrow".length) : token];
@@ -348,8 +384,11 @@ export function commands(id, token, records) {
 
 export const CHIP8_MAX_ROM_BYTES = 3584;
 
-/** Validate raw CHIP-8 ROM hex input before sending `load <hex>` to the VM. */
-export function validateChip8RomHex(raw) {
+/** Preserve the base debugger command. Extended ROMs must explicitly select their profile. */
+export function validateChip8RomHex(raw, profile = "chip8") {
+  if (!["chip8", "superchip", "xochip"].includes(profile)) {
+    return { ok: false, error: "Select a supported CHIP-8 profile." };
+  }
   if (typeof raw !== "string") {
     return { ok: false, error: "Enter ROM hex bytes before loading (for example: 00E06004610EA212D014)." };
   }
@@ -364,11 +403,14 @@ export function validateChip8RomHex(raw) {
     return { ok: false, error: "ROM hex must have an even number of digits (2 hex digits per byte)." };
   }
   const bytes = compact.length / 2;
-  if (bytes > CHIP8_MAX_ROM_BYTES) {
-    return { ok: false, error: `ROM is ${bytes} bytes; maximum base CHIP-8 ROM size is ${CHIP8_MAX_ROM_BYTES} bytes.` };
+  const limit = profile === "xochip" ? 65024 : CHIP8_MAX_ROM_BYTES;
+  if (bytes > limit) {
+    const name = profile === "chip8" ? "base CHIP-8" : profile;
+    return { ok: false, error: `ROM is ${bytes} bytes; maximum ${name} ROM size is ${limit} bytes.` };
   }
   const hex = compact.toUpperCase();
-  return { ok: true, hex, bytes, command: "load " + hex };
+  const command = profile === "chip8" ? "load " + hex : JSON.stringify({ kind: "LoadHex", profile, hex });
+  return { ok: true, hex, bytes, command };
 }
 
 /** Format an accessible CHIP-8 VM state summary from the guest's records(). */

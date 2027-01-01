@@ -45,3 +45,4 @@ test -f pkgs/id/crates/id-native-shell/src/scene.rs && echo OK
 - [`shell-contract.v1.json`](../../../pkgs/id/contract/shell-contract.v1.json)
 - [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
 - [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
+- [`patch-series-exchange.md`](../patch-series-exchange.md)
