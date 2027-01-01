@@ -1205,48 +1205,136 @@ fn immediate_enqueue_admission_serializes_same_key_and_keeps_historical_duplicat
 
 #[test]
 fn enqueue_dedupe_override_still_files_deliberate_parallel_work_35326() {
-    // Oracle: transaction serialization does not turn the historical
-    // deliberate-parallel escape hatch into a dedupe hit.
+    // Oracle: transaction serialization preserves both sides of #10627:
+    // a second live filing for the same issue work identity without
+    // `dedupe_override` is absorbed, while declaring `dedupe_override`
+    // with a distinct dispatch-suffixed key files deliberate parallel work.
     let d = start("enqueue-dedupe-override", Fault::None);
     schema(&d);
     let t = backend(&d);
-    let packet = |number| {
+    let base_key = "repo-health:v1:fix:developing-today/code:issue:35326";
+    let packet = |dedupe_key: &str, override_reason: Option<&str>| {
+        let mut payload = json!({
+            "schema": "repo-task/v1", "kind": "small_fix",
+            "repo": "developing-today/code", "problem": "p",
+            "priority_reason": "r", "evidence": ["e"],
+            "acceptance": ["a"], "tests": ["t"], "context_refs": [],
+            "scope": {"include": ["x"], "exclude": ["y"]},
+            "risk": {"level": "low", "flags": []},
+            "timebox_minutes": 45, "issue": {"number": 35326},
+            "dedupe": {"checked_at": "2026-11-14T00:00:00Z", "basis": "test"}
+        });
+        if let Some(reason) = override_reason {
+            payload["dedupe_override"] = json!(reason);
+        }
         json!({
-            "title": format!("parallel enqueue {number}"),
-            "dedupe_key": "repo-health:v1:fix:developing-today/code:issue:35326",
-            "payload": {
-                "schema": "repo-task/v1", "kind": "small_fix",
-                "repo": "developing-today/code", "problem": "p",
-                "priority_reason": "r", "evidence": ["e"],
-                "acceptance": ["a"], "tests": ["t"], "context_refs": [],
-                "scope": {"include": ["x"], "exclude": ["y"]},
-                "risk": {"level": "low", "flags": []},
-                "timebox_minutes": 45, "issue": {"number": number},
-                "dedupe": {"checked_at": "2026-11-14T00:00:00Z", "basis": "test"},
-                "dedupe_override": "parallel regression fixture"
-            }
+            "title": format!("parallel enqueue {dedupe_key}"),
+            "priority": 30,
+            "dedupe_key": dedupe_key,
+            "payload": payload,
         })
     };
     let first = verb_enqueue(
         &t,
-        &json!({"queue": "repo-health-code-pilot", "packet": packet(35326)}),
-    );
-    let second = verb_enqueue(
-        &t,
-        &json!({"queue": "repo-health-code-pilot", "packet": packet(35327)}),
+        &json!({"queue": "repo-health-code-pilot", "packet": packet(base_key, None)}),
     );
     assert_eq!(first["ok"], true, "{first}");
+
+    let parallel_key = format!("{base_key}:dispatch:0123abcd");
+    let absorbed = verb_enqueue(
+        &t,
+        &json!({"queue": "repo-health-code-pilot", "packet": packet(&parallel_key, None)}),
+    );
+    assert_eq!(absorbed["ok"], true, "{absorbed}");
+    assert_eq!(absorbed["row"]["id"], first["row"]["id"], "{absorbed}");
+    assert!(
+        absorbed["work_identity_collision"].is_object(),
+        "without override, same work identity must absorb: {absorbed}"
+    );
+
+    let second = verb_enqueue(
+        &t,
+        &json!({
+            "queue": "repo-health-code-pilot",
+            "packet": packet(&parallel_key, Some("parallel regression fixture"))
+        }),
+    );
     assert_eq!(second["ok"], true, "{second}");
-    assert_ne!(first["row"]["id"], second["row"]["id"]);
+    assert_ne!(first["row"]["id"], second["row"]["id"], "{second}");
     let count: i64 = direct(&d)
         .query_row(
             "SELECT COUNT(*) FROM tasks WHERE queue='repo-health-code-pilot' \
-             AND dedupe_key='repo-health:v1:fix:developing-today/code:issue:35326'",
+             AND dedupe_key LIKE 'repo-health:v1:fix:developing-today/code:issue:35326%'",
             [],
             |r| r.get(0),
         )
         .expect("count parallel tasks");
     assert_eq!(count, 2);
+}
+
+#[test]
+fn enqueue_atomically_rolls_back_task_when_event_write_fails_in_stream() {
+    // Oracle (reference SQLite transaction atomicity): because `event()`
+    // runs inside `verb_enqueue()`'s open `BEGIN IMMEDIATE` stream without
+    // nested BEGIN/COMMIT, an `events` insert failure aborts and rolls back
+    // the entire enqueue transaction (leaving zero tasks/events/history/links)
+    // and surfaces the trigger's exact error message.
+    let d = start("enqueue-event-rollback", Fault::None);
+    schema(&d);
+    direct(&d)
+        .execute_batch(
+            "CREATE TRIGGER reject_enqueued_event BEFORE INSERT ON events \
+             WHEN NEW.kind = 'enqueued' \
+             BEGIN SELECT RAISE(ABORT, 'injected enqueue event error'); END;",
+        )
+        .expect("install event rejection trigger");
+    let t = backend(&d);
+    let packet = json!({
+        "title": "rollback atomicity test",
+        "priority": 30,
+        "dedupe_key": "repo-health:v1:fix:developing-today/code:issue:35399",
+        "payload": {
+            "schema": "repo-task/v1", "kind": "small_fix",
+            "repo": "developing-today/code", "problem": "p",
+            "priority_reason": "r", "evidence": ["e"],
+            "acceptance": ["a"], "tests": ["t"], "context_refs": [],
+            "scope": {"include": ["x"], "exclude": ["y"]},
+            "risk": {"level": "low", "flags": []},
+            "timebox_minutes": 45, "issue": {"number": 35399},
+            "dedupe": {"checked_at": "2026-11-14T00:00:00Z", "basis": "test"}
+        }
+    });
+    let out = verb_enqueue(
+        &t,
+        &json!({"queue": "repo-health-code-pilot", "packet": packet}),
+    );
+    assert_eq!(out["ok"], false, "{out}");
+    assert_eq!(out["exit"], 4, "{out}");
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("injected enqueue event error"),
+        "expected trigger error without rollback masking: {out}"
+    );
+    let conn = direct(&d);
+    let tasks: i64 = conn
+        .query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))
+        .expect("count tasks");
+    let events: i64 = conn
+        .query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
+        .expect("count events");
+    let history: i64 = conn
+        .query_row("SELECT COUNT(*) FROM task_history", [], |r| r.get(0))
+        .expect("count task_history");
+    let links: i64 = conn
+        .query_row("SELECT COUNT(*) FROM queue_links", [], |r| r.get(0))
+        .expect("count queue_links");
+    assert_eq!(
+        (tasks, events, history, links),
+        (0, 0, 0, 0),
+        "failed enqueue stream must roll back every write atomically"
+    );
 }
 
 /// #26841: make the next `n` claim UPDATEs on `tasks` match no row,

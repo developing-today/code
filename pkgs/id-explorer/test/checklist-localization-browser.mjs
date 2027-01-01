@@ -1,6 +1,7 @@
 // Run after build-starter.sh in starter-tools.nix with browser=true.
 // This exercises the normal packaged player against its staged assets and real Checklist WASM.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { starterResponse } from "../src/starter.ts";
@@ -102,7 +103,11 @@ try {
 
   // Real CHK1 output from acf30897, before #21857. Commands were as bob,
   // list chores, add m1 Milk, check m1, filter open.
-  const legacy = await readFile(new URL("./checklist-before-locale.json",import.meta.url),"utf8");
+  // This is an exact guest serialization, not a format-friendly JSON file.
+  const legacy = await readFile(new URL("./checklist-before-locale.bytes",import.meta.url),"utf8");
+  assert.equal(createHash("sha256").update(legacy).digest("hex"),
+    "e9d5174143176d7d771a47c1c4c196701cccc34d089de2d7ac546f698268b08b",
+    "legacy save fixture must retain the original guest bytes");
   const key = "id-activity/v1/checklist";
   const seed = async state=>{
     const raw = await page.evaluate(({key,state})=>{

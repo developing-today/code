@@ -87,3 +87,4 @@ Drew's rulings in the redesign:
 - Canonical schedule inventory: [`../fleet-schedule-registry.md`](../fleet-schedule-registry.md)
   (Surface 1 Muse crons: `boot-init-todo-check` at `interval@30m` and
   `airthings-alerts` at `interval@12h`, both recorded as enabled)
+- Patch-series exchange contract: [`./patch-series-exchange.md`](./patch-series-exchange.md)

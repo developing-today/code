@@ -8,6 +8,7 @@ export default defineConfig({
     cloudflareTest({
       wrangler: { configPath: "./wrangler.toml" },
       miniflare: {
+        d1Databases: ["CHECK_TEST_DB"],
         bindings: {
           GITHUB_WEBHOOK_SECRET: "test-webhook-secret",
           TURSO_PLATFORM_TOKEN: "test-platform-token",

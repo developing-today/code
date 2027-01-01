@@ -71,7 +71,7 @@ Multicast routers maintain per-interface, per-multicast-address state in one of 
 
 ## Fleet Schedule Registry & CI Cross-Reference
 
-Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (verified at `f29848bfdd5e`: `Verification` L66–L297 5/5 cited in-repo paths present and `Surface 4` GitHub Actions schedules 95/95 exact match).
+Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (verified at `5a4e70340ce2`: `Verification` L66–L297 5/5 cited in-repo paths present and `Surface 4` GitHub Actions schedules `L732–L843` 98/98 active cron workflows matched across 193 `.github/workflows/*.yml` files; `.github/workflows/id-mark-assets.yml` registered at `L843`).
 
 Relevant scheduled workflows:
 

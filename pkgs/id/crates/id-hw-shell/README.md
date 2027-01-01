@@ -96,7 +96,14 @@ its own iroh (or paired-node) transport.
   snapshot/presence/journal-head state-machine folding;
 - `tests/thin_profile_1622z.rs` (`S3.16`, #27689): `ThinClient`
   single-room occupancy, clean unsubscribe, and canonical
-  postcard-v1 thin wire bounds.
+  postcard-v1 thin wire bounds;
+- `tests/thin_profile_20261231_1623z.rs` (#27689, #28004):
+  `WireProfile::Thin` single-room occupancy, monotonic epoch/
+  sequence enforcement, presence cap, and per-frame display-strip
+  RAM budget checks;
+- `tests/thin_profile_parity_1835z.rs` (#10929, #27689, #28004):
+  `WireProfile::Thin` codec bounds and `ThinClient` single-room
+  occupancy, unsubscribe reset, and monotonic epoch/head parity.
 
 Run from the repository root with the pinned `pkgs/id` dev shell:
 

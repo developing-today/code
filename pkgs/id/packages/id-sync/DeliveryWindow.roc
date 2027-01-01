@@ -11,13 +11,13 @@ DeliveryWindow := {}.{
 
     ## Initialize a delivery window starting at `start_seq` with positive `window_size`.
     init : U64, U64 -> Try(State, [InvalidWindowSize])
-    init = |start_seq, window_size| {
-        if window_size == 0 {
+    init = |start_seq, size| {
+        if size == 0 {
             Err(InvalidWindowSize)
         } else {
             Ok({
                 next_expected: start_seq,
-                window_size: window_size,
+                window_size: size,
                 delivered_count: 0,
             })
         }

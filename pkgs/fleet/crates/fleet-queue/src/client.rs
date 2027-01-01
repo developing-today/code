@@ -369,11 +369,12 @@ mod tests {
             created_at: "2026-11-12T00:00:00Z".to_string(),
             created_us: us,
         };
+        let base = 1_794_441_600_000_000; // 2026-11-12T00:00:00Z
         let out = collapse_timeline(vec![
-            ev(1, 0, "workhorse"),
-            ev(2, 30_000_000, "workhorse"),
-            ev(3, 60_000_000, "workhorse-x"),
-            ev(4, 300_000_000, "workhorse-x"),
+            ev(1, base, "workhorse"),
+            ev(2, base + 30_000_000, "workhorse"),
+            ev(3, base + 60_000_000, "workhorse-x"),
+            ev(4, base + 300_000_000, "workhorse-x"),
         ]);
         let ids: Vec<i64> = out.iter().map(|e| e.id).collect();
         assert_eq!(ids, vec![1, 3, 4]);

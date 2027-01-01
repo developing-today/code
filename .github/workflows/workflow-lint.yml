@@ -26,8 +26,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  ACTIONLINT_VERSION: "1.7.7"
-  ACTIONLINT_SHA256: "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757"
+  # First version accepting the artifact-metadata permission.
+  ACTIONLINT_VERSION: "1.7.10"
+  ACTIONLINT_SHA256: "f4c76b71db5755a713e6055cbb0857ed07e103e028bda117817660ebadb4386f"
 
 jobs:
   workflow-lint:
@@ -49,6 +50,37 @@ jobs:
           python3 -c 'import yaml' 2>/dev/null \
             || python3 -m pip install --break-system-packages --quiet 'pyyaml>=6,<7' \
             || python3 -m pip install --quiet 'pyyaml>=6,<7'
+      - name: Check container artifact metadata permission scope
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import yaml
+
+          workflow = yaml.safe_load(Path(".github/workflows/container-images.yml").read_text())
+          # Oracle: only the two GHCR publishers push attested subjects.
+          if workflow["permissions"] != {"contents": "read"}:
+              raise SystemExit("container builds must retain read-only defaults")
+          expected = {"publish-generic": 3, "publish-id-ci": 1}
+          publishers = {}
+          for name, job in workflow["jobs"].items():
+              pushes = sum(
+                  step.get("uses") == "./.github/actions/attest-and-sbom"
+                  and step.get("with", {}).get("push-to-registry") == "true"
+                  for step in job["steps"]
+              )
+              if pushes:
+                  publishers[name] = pushes
+              permissions = job.get("permissions", workflow["permissions"])
+              if name in expected:
+                  if permissions.get("artifact-metadata") != "write":
+                      raise SystemExit(f"{name} must record published artifacts")
+              elif permissions != workflow["permissions"]:
+                  raise SystemExit(f"{name} must remain read-only")
+          if publishers != expected:
+              raise SystemExit(f"unexpected registry publishing steps: {publishers}")
+          print("Verified registry metadata scope and read-only build jobs")
+          PY
+
       - name: Contract tests for NetworkPolicy DNS and default-deny invariants (#24038)
         run: |
           python3 -m unittest discover -s infra/basement-cluster/network-policy -p 'test_*.py' -v

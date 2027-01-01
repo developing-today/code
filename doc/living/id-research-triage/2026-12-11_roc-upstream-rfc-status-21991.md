@@ -29,3 +29,7 @@ The issue body names two proposals, but the source README's canonical acceptance
 ## Recommendation / next step
 
 Keep the three RFCs concise and separate, label B and C explicitly exploratory, and seek upstream feedback only after the drafts have been reviewed locally. First reconcile #21991's body with its source acceptance (add the array criterion or record an explicit scope change); do not drop the array RFC from this deliverable. Meanwhile, ID-side simulation, capability-union, and composer work can continue independently. No upstream engagement has occurred as part of this research.
+
+## Fleet schedule registry cross-reference
+
+Recurring upstream-RFC drift audits and CI scheduling for `developing-today/code` are catalogued in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (schema fields defined under `## Fields`, L54–L65; automated workflows under Surface 4). At snapshot `b3de690f3d896ca035870ac89f0bf37370a66e40` (`2027-01-01T14:07:21Z`), Surface 4 matched `98/98` scheduled workflows across `193` workflow files in `.github/workflows/` with zero missing entries. No upstream issue, PR, or schedule was modified by this cross-reference.

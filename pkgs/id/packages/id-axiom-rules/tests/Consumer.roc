@@ -7,24 +7,24 @@ Consumer := {}.{}
 
 matches : U64, U64, List(WordRules.Token), List((U64, Str, Str, Str)) -> Bool
 matches = |columns, rows, tiles, expected| match WordRules.scan({ columns, rows }, tiles) {
-    Ok(rules) => List.map(rules, |rule| {
-        axis = match rule.axis {
+    Ok(rules) => List.map(rules, |found| {
+        axis = match found.axis {
             WordRules.Axis.Across => "across"
             WordRules.Axis.Down => "down"
         }
-        noun = match rule.noun {
+        noun = match found.noun {
             WordRules.Noun.Avatar => "avatar"
             WordRules.Noun.Crate => "crate"
             WordRules.Noun.Gate => "gate"
             WordRules.Noun.Wall => "wall"
         }
-        property = match rule.property {
+        property = match found.property {
             WordRules.Property.Controlled => "controlled"
             WordRules.Property.Pushable => "pushable"
             WordRules.Property.Solid => "solid"
             WordRules.Property.Goal => "goal"
         }
-        (rule.origin, axis, noun, property)
+        (found.origin, axis, noun, property)
     }) == expected
     Err(_) => Bool.False
 }

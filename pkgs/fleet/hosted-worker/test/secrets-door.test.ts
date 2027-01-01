@@ -149,7 +149,7 @@ test("Actions grants: deploy workflows read their granted names, nothing else", 
   assert.equal(((await wrongEvent.json()) as { error: string }).error, "actions_identity_denied");
 
   // A granted workflow cannot read a name outside its grant.
-  const wrongName = await lookup(deploy, "name=turso.platform-api-token-muse-cli");
+  const wrongName = await lookup(deploy, "name=bitwarden-secrets-manager-access-token.bws");
   assert.equal(wrongName.status, 403);
   assert.equal(((await wrongName.json()) as { error: string }).error, "secret_name_denied");
 
@@ -271,10 +271,7 @@ test("Actions grants: deploy workflows read their granted names, nothing else", 
   // The pre-existing Cloudflare grant on the same workflow still reads.
   assert.equal((await lookup(explorerDeploy, "name=cloudflare.api-token-account-wide")).status, 200);
   for (const event of ["release", "schedule"]) {
-    const wrongEvent = await lookup(
-      await asWorkflow("id-explorer-deploy.yml", event),
-      signingQuery,
-    );
+    const wrongEvent = await lookup(await asWorkflow("id-explorer-deploy.yml", event), signingQuery);
     assert.equal(wrongEvent.status, 403);
   }
   const explorerWrongName = await lookup(explorerDeploy, "name=fleet.hosted-secrets-token");
@@ -652,9 +649,7 @@ test("OIDC MCP grant oracle: mode=mcp allows empty names with tools/scopes, deri
 });
 
 test("canonical authz parity oracle: FLEET_SCOPES matches FLEET_CANONICAL_SCOPES and deriveScopesFromTools covers all 29 MCPX scopes", async () => {
-  const { FLEET_CANONICAL_SCOPES, MCPX_CANONICAL_SCOPES } = await import(
-    "../../../hosted-primitives/src/authz.ts"
-  );
+  const { FLEET_CANONICAL_SCOPES, MCPX_CANONICAL_SCOPES } = await import("../../../hosted-primitives/src/authz.ts");
   const { FLEET_SCOPES } = await import("../src/mcp-tools.ts");
   const { deriveScopesFromTools } = await import("../src/secrets-door.ts");
 
@@ -685,8 +680,7 @@ test("canonical authz parity oracle: FLEET_SCOPES matches FLEET_CANONICAL_SCOPES
 });
 
 test("OIDC verify oracle: preserves all verified GitHub claims in oidc_claims and enforces strict grant intersection", async () => {
-  const { handleOidcVerifyForMcp, upsertDynamicOidcGrant, MCPX_OIDC_AUDIENCE } =
-    await import("../src/secrets-door.ts");
+  const { handleOidcVerifyForMcp, upsertDynamicOidcGrant, MCPX_OIDC_AUDIENCE } = await import("../src/secrets-door.ts");
   const ACTIONS_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
 
   const keyPair = await crypto.subtle.generateKey(
@@ -701,8 +695,7 @@ test("OIDC verify oracle: preserves all verified GitHub claims in oidc_claims an
     alg: "RS256",
     use: "sig",
   };
-  const b64u = (obj: unknown) =>
-    btoa(JSON.stringify(obj)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  const b64u = (obj: unknown) => btoa(JSON.stringify(obj)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
   const nowSec = Math.floor(Date.now() / 1000);
   const fullClaims = {
     iss: ACTIONS_OIDC_ISSUER,
@@ -798,8 +791,7 @@ test("OIDC verify oracle: preserves all verified GitHub claims in oidc_claims an
 });
 
 test("actions secrets lookup oracle: accepts both repeated name= and CSV names= and rejects unknown keys or disallowed names", async () => {
-  const { handleActionsSecretsLookup, upsertDynamicOidcGrant } =
-    await import("../src/secrets-door.ts");
+  const { handleActionsSecretsLookup, upsertDynamicOidcGrant } = await import("../src/secrets-door.ts");
   const ACTIONS_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
   const ACTIONS_OIDC_AUDIENCE = "fleet-secrets-turso-admin";
 
@@ -815,8 +807,7 @@ test("actions secrets lookup oracle: accepts both repeated name= and CSV names= 
     alg: "RS256",
     use: "sig",
   };
-  const b64u = (obj: unknown) =>
-    btoa(JSON.stringify(obj)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  const b64u = (obj: unknown) => btoa(JSON.stringify(obj)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
   const nowSec = Math.floor(Date.now() / 1000);
   const header = b64u({ alg: "RS256", kid: "lookup-kid", typ: "JWT" });
   const payload = b64u({
@@ -902,4 +893,258 @@ test("actions secrets lookup oracle: accepts both repeated name= and CSV names= 
       ),
     (err: any) => err?.status === 403 && err?.code === "secret_name_denied",
   );
+});
+
+test("Actions OIDC grants oracle (P0-1/P3-1/P3-5): read and write policies for fleet-hosted-deploy, cf-worker-versions-release, pm-service-deploy, and id-explorer-deploy", async () => {
+  // Oracle (P0-1 / P3-1 / P3-5): each workflow on refs/heads/main may read
+  // and write ONLY the exact secrets declared in ACTIONS_GRANTS and
+  // ACTIONS_WRITE_GRANTS under its allowed events; ungranted secrets,
+  // ungranted events, pull_request refs, and delete operations fail closed 403.
+  const {
+    FLEET_HOSTED_HOSTS_TOKEN_NAME,
+    ROC_PROVENANCE_SIGNING_NAMES,
+    TURSO_PLATFORM_MUSE_TOKEN_NAME,
+    TURSO_TELEMETRY_TOKEN_NAME,
+    TURSO_TELEMETRY_URL_NAME,
+  } = await import("../src/secrets-door.ts");
+
+  const harness = await makeHarness();
+  const store = new FixtureSecretsStore();
+  await store.put("cloudflare.api-token-account-wide", "cf-secret-val");
+  await store.put("bitwarden-secrets-manager-access-token.bws", "bws-secret-val");
+  await store.put("fleet.hosted-secrets-token", "secrets-door-val");
+  await store.put(FLEET_HOSTED_HOSTS_TOKEN_NAME, "hosts-token-initial");
+  await store.put(TURSO_PLATFORM_MUSE_TOKEN_NAME, "turso-platform-val");
+  await store.put(TURSO_TELEMETRY_URL_NAME, "https://fleet-host-telemetry-dezren39.turso.io");
+  await store.put(TURSO_TELEMETRY_TOKEN_NAME, "turso-telemetry-jwt-initial");
+  await store.put(ROC_PROVENANCE_SIGNING_NAMES[0], "PRIVATE-PEM-INITIAL");
+  await store.put(ROC_PROVENANCE_SIGNING_NAMES[1], "PUBLIC-PEM-INITIAL");
+
+  const deps: AuthDeps = { ...harness.deps, secretsStore: store };
+  const now = Math.floor(Date.now() / 1000);
+  const signFor = (workflow: string, event_name: string, ref = "refs/heads/main") =>
+    harness.sign({
+      iss: "https://token.actions.githubusercontent.com",
+      aud: "fleet-secrets-turso-admin",
+      sub: `repo:developing-today/code:${event_name}`,
+      iat: now,
+      exp: now + 300,
+      repository: "developing-today/code",
+      ref,
+      event_name,
+      workflow_ref: `developing-today/code/.github/workflows/${workflow}@${ref}`,
+    });
+
+  const lookup = (token: string, query: string) =>
+    dispatch(
+      new Request(`https://fleet-hosted.test/v1/secrets/actions/lookup?${query}`, {
+        headers: { authorization: `Bearer ${token}` },
+      }),
+      deps,
+    );
+
+  const sync = (token: string, body: unknown) =>
+    dispatch(
+      new Request("https://fleet-hosted.test/v1/secrets/actions/sync", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+      }),
+      deps,
+    );
+
+  const fleetReadQuery = [
+    "cloudflare.api-token-account-wide",
+    FLEET_HOSTED_HOSTS_TOKEN_NAME,
+    TURSO_PLATFORM_MUSE_TOKEN_NAME,
+    TURSO_TELEMETRY_URL_NAME,
+    TURSO_TELEMETRY_TOKEN_NAME,
+  ].join(",");
+
+  // 1. fleet-hosted-deploy.yml (push & workflow_dispatch): read 5, write 3.
+  for (const event of ["push", "workflow_dispatch"]) {
+    const tok = await signFor("fleet-hosted-deploy.yml", event);
+    const readRes = await lookup(tok, `names=${fleetReadQuery}`);
+    assert.equal(readRes.status, 200);
+    const readBody = (await readRes.json()) as { entries: { name: string; found: boolean; value?: string }[] };
+    assert.equal(readBody.entries.length, 5);
+    assert.ok(readBody.entries.every((e) => e.found && typeof e.value === "string"));
+
+    const writeRes = await sync(tok, {
+      entries: [
+        { name: FLEET_HOSTED_HOSTS_TOKEN_NAME, value: `hosts-token-${event}` },
+        { name: TURSO_TELEMETRY_URL_NAME, value: `https://telemetry-${event}.turso.io` },
+        { name: TURSO_TELEMETRY_TOKEN_NAME, value: `telemetry-jwt-${event}` },
+      ],
+    });
+    assert.equal(writeRes.status, 200);
+    const writeText = await writeRes.text();
+    assert.equal(writeText.includes(`hosts-token-${event}`), false);
+    assert.equal(writeText.includes(`telemetry-jwt-${event}`), false);
+    const writeBody = JSON.parse(writeText) as { written: string[]; deleted: string[] };
+    assert.deepEqual(writeBody.written, [
+      FLEET_HOSTED_HOSTS_TOKEN_NAME,
+      TURSO_TELEMETRY_URL_NAME,
+      TURSO_TELEMETRY_TOKEN_NAME,
+    ]);
+    assert.deepEqual(writeBody.deleted, []);
+    assert.equal(await store.get(FLEET_HOSTED_HOSTS_TOKEN_NAME), `hosts-token-${event}`);
+
+    // Cannot write read-only Turso platform token or CF deploy token.
+    const denyWritePlatform = await sync(tok, {
+      entries: [{ name: TURSO_PLATFORM_MUSE_TOKEN_NAME, value: "overwrite" }],
+    });
+    assert.equal(denyWritePlatform.status, 403);
+    assert.equal(((await denyWritePlatform.json()) as { error: string }).error, "secret_name_denied");
+
+    // Cannot delete even a write-granted secret.
+    const denyDel = await sync(tok, { delete: [FLEET_HOSTED_HOSTS_TOKEN_NAME] });
+    assert.equal(denyDel.status, 403);
+    assert.equal(((await denyDel.json()) as { error: string }).error, "secret_delete_denied");
+  }
+
+  // 2. cf-worker-versions-release.yml (workflow_dispatch only): read 5, write 3; push denied.
+  const releaseDispatch = await signFor("cf-worker-versions-release.yml", "workflow_dispatch");
+  const releaseRead = await lookup(releaseDispatch, `names=${fleetReadQuery}`);
+  assert.equal(releaseRead.status, 200);
+  assert.equal(((await releaseRead.json()) as { entries: unknown[] }).entries.length, 5);
+
+  const releaseWrite = await sync(releaseDispatch, {
+    entries: [
+      { name: FLEET_HOSTED_HOSTS_TOKEN_NAME, value: "hosts-token-release" },
+      { name: TURSO_TELEMETRY_URL_NAME, value: "https://telemetry-release.turso.io" },
+      { name: TURSO_TELEMETRY_TOKEN_NAME, value: "telemetry-jwt-release" },
+    ],
+  });
+  assert.equal(releaseWrite.status, 200);
+  assert.equal(await store.get(TURSO_TELEMETRY_TOKEN_NAME), "telemetry-jwt-release");
+
+  const releasePush = await signFor("cf-worker-versions-release.yml", "push");
+  assert.equal((await lookup(releasePush, `name=${FLEET_HOSTED_HOSTS_TOKEN_NAME}`)).status, 403);
+  assert.equal(
+    (await sync(releasePush, { entries: [{ name: FLEET_HOSTED_HOSTS_TOKEN_NAME, value: "nope" }] })).status,
+    403,
+  );
+
+  // 3. pm-service-deploy.yml (push & workflow_dispatch): read hosts token only, write denied.
+  for (const event of ["push", "workflow_dispatch"]) {
+    const pmTok = await signFor("pm-service-deploy.yml", event);
+    const pmRead = await lookup(
+      pmTok,
+      `names=cloudflare.api-token-account-wide,fleet.hosted-secrets-token,${FLEET_HOSTED_HOSTS_TOKEN_NAME}`,
+    );
+    assert.equal(pmRead.status, 200);
+    const pmBody = (await pmRead.json()) as { entries: { name: string; found: boolean }[] };
+    assert.equal(pmBody.entries.length, 3);
+    assert.ok(pmBody.entries.every((e) => e.found));
+
+    const pmWriteDenied = await sync(pmTok, {
+      entries: [{ name: FLEET_HOSTED_HOSTS_TOKEN_NAME, value: "unauthorized-write" }],
+    });
+    assert.equal(pmWriteDenied.status, 403);
+    assert.equal(((await pmWriteDenied.json()) as { error: string }).error, "secret_name_denied");
+  }
+
+  // 4. id-explorer-deploy.yml (push & workflow_dispatch): read+write roc.provenance-ed25519-{private,public}-pem; other writes denied.
+  for (const event of ["push", "workflow_dispatch"]) {
+    const expTok = await signFor("id-explorer-deploy.yml", event);
+    const rocRead = await lookup(expTok, `names=${ROC_PROVENANCE_SIGNING_NAMES.join(",")}`);
+    assert.equal(rocRead.status, 200);
+    const rocBody = (await rocRead.json()) as { entries: { name: string; found: boolean; value?: string }[] };
+    assert.equal(rocBody.entries.length, 2);
+    assert.ok(rocBody.entries.every((e) => e.found));
+
+    const rocWrite = await sync(expTok, {
+      entries: [
+        { name: ROC_PROVENANCE_SIGNING_NAMES[0], value: `PRIVATE-PEM-${event}` },
+        { name: ROC_PROVENANCE_SIGNING_NAMES[1], value: `PUBLIC-PEM-${event}` },
+      ],
+    });
+    assert.equal(rocWrite.status, 200);
+    assert.equal(await store.get(ROC_PROVENANCE_SIGNING_NAMES[0]), `PRIVATE-PEM-${event}`);
+    assert.equal(await store.get(ROC_PROVENANCE_SIGNING_NAMES[1]), `PUBLIC-PEM-${event}`);
+
+    // Other secrets (even read-granted ones like CF deploy token or android signing) cannot be written.
+    const expWriteOther = await sync(expTok, {
+      entries: [{ name: "cloudflare.api-token-account-wide", value: "evil" }],
+    });
+    assert.equal(expWriteOther.status, 403);
+    assert.equal(((await expWriteOther.json()) as { error: string }).error, "secret_name_denied");
+
+    const expReadOther = await lookup(expTok, `name=${FLEET_HOSTED_HOSTS_TOKEN_NAME}`);
+    assert.equal(expReadOther.status, 403);
+    assert.equal(((await expReadOther.json()) as { error: string }).error, "secret_name_denied");
+  }
+
+  // Wrong event on id-explorer-deploy.yml is denied for write too.
+  const expRelease = await signFor("id-explorer-deploy.yml", "release");
+  assert.equal(
+    (await sync(expRelease, { entries: [{ name: ROC_PROVENANCE_SIGNING_NAMES[0], value: "nope" }] })).status,
+    403,
+  );
+});
+
+// #36355 managed sync: the recurring Bitwarden -> door producer.
+function managedReq(body: unknown): Request {
+  return bearerReq("/v1/secrets/sync-managed", SECRETS_TOKEN, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+function managedEntries(count: number, value = "v1"): { name: string; value: string }[] {
+  return Array.from({ length: count }, (_, i) => ({
+    name: `managed-${String(i).padStart(3, "0")}`,
+    value,
+  }));
+}
+
+test("managed sync upserts changed only, deletes manifest-scoped, spares hosted-native", async () => {
+  const store = new FixtureSecretsStore();
+  await store.put("fleet.hosted-secrets-token", "hosted-native");
+  const deps = await makeDeps(store);
+  const first = await dispatch(managedReq({ entries: managedEntries(60) }), deps);
+  assert.equal(first.status, 200);
+  const firstBody = (await first.json()) as {
+    written: string[];
+    unchanged: number;
+    deleted: string[];
+    managed: number;
+  };
+  assert.equal(firstBody.written.length, 60);
+  assert.equal(firstBody.managed, 60);
+  assert.deepEqual(firstBody.deleted, []);
+
+  // Second pass: 59 same values, one dropped, one changed.
+  const second = managedEntries(59);
+  second[0] = { name: "managed-000", value: "v2" };
+  const res = await dispatch(managedReq({ entries: second }), deps);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { written: string[]; unchanged: number; deleted: string[] };
+  assert.deepEqual(body.written, ["managed-000"]);
+  assert.equal(body.unchanged, 58);
+  assert.deepEqual(body.deleted, ["managed-059"]);
+  assert.equal(await store.get("managed-059"), null);
+  assert.equal(await store.get("fleet.hosted-secrets-token"), "hosted-native");
+  const names = await store.listNames();
+  assert.ok(names.includes("fleet.hosted-secrets-token"));
+  assert.ok(!names.some((n) => n.startsWith("__fleet_")), "internal keys stay out of list");
+});
+
+test("managed sync refuses tiny sets, explicit deletes, and mass deletes whole", async () => {
+  const store = new FixtureSecretsStore();
+  const deps = await makeDeps(store);
+  const tiny = await dispatch(managedReq({ entries: managedEntries(3) }), deps);
+  assert.equal(tiny.status, 409);
+  const explicit = await dispatch(managedReq({ entries: managedEntries(60), delete: ["managed-000"] }), deps);
+  assert.equal(explicit.status, 400);
+  assert.equal((await dispatch(managedReq({ entries: managedEntries(100) }), deps)).status, 200);
+  // Dropping 40 of 100 managed names trips the delete cap; nothing moves.
+  const mass = await dispatch(managedReq({ entries: managedEntries(60) }), deps);
+  assert.equal(mass.status, 409);
+  assert.notEqual(await store.get("managed-099"), null);
 });

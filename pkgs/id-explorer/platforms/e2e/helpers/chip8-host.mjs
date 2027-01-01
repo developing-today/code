@@ -121,7 +121,9 @@ export function resolveOrBuildChip8WebWasm(repoRoot = getRepoRoot()) {
         "build",
         path.join(tmpBuildDir, "apps/chip8/web/main.roc"),
         "--target=wasm32",
+        // Match apps/chip8/web/build.sh. Reserve two of 129 pages for static data.
         "--wasm-memory=8454144",
+        "--wasm-stack-size=8323072",
         `--output=${outWasm}`,
       ],
       { cwd: tmpBuildDir, timeoutMs: 120000 },

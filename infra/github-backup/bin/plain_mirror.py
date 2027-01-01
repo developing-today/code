@@ -37,6 +37,9 @@ GIT_TIMEOUT_SECONDS = 1800
 # refs it rejects are named in the failure.
 PUSH_ATTEMPTS = 3
 PUSH_RETRY_DELAY_SECONDS = (5, 20)
+REF_PUSH_BATCH_SIZE = 50
+SALVAGE_BATCH_SIZE = 8
+MAX_SALVAGE_PARTITIONS = 256
 TRANSIENT_PUSH_MARKERS = (
     "Internal Server Error",
     "remote rejected",
@@ -44,6 +47,9 @@ TRANSIENT_PUSH_MARKERS = (
     "Connection timed out",
     "Operation timed out",
     "timed out",
+    "HTTP 500",
+    "error: 500",
+    "RPC failed",
     "502",
     "503",
 )
@@ -62,33 +68,170 @@ def _push_once(source, destination, refspecs, *, prune=False):
     _git(args)
 
 
-def _push_ref_by_ref(source, destination, expected, *, prune=False):
-    """Push every ref individually; return the refs that still fail.
+def _default_branch_ref(source, expected):
+    """Identify default branch ref to push first so shared history lands in one push."""
+    if os.path.isdir(source):
+        try:
+            sym = _git(["--git-dir", source, "symbolic-ref", "HEAD"])
+            if sym in expected:
+                return sym
+        except RuntimeError:
+            pass
+    for candidate in ("refs/heads/main", "refs/heads/master"):
+        if candidate in expected:
+            return candidate
+    return None
 
-    Refs the destination already holds at the expected oid are
-    skipped. With prune, destination-only refs are deleted one by
-    one. A ref that fails even alone is a genuinely rejected ref
-    (the #25769 poison-ref shape), not collateral of a bulk failure.
+
+def _push_batch_with_bisect(
+    source, destination, items, refspec_fn, failed, label_fn=None
+):
+    """Push a batch of refs, recursively bisecting down to single refs on error."""
+    if not items:
+        return
+    try:
+        _push_once(source, destination, [refspec_fn(item) for item in items])
+        return
+    except RuntimeError:
+        if len(items) == 1:
+            failed.append(label_fn(items[0]) if label_fn else items[0])
+            return
+    mid = len(items) // 2
+    _push_batch_with_bisect(
+        source, destination, items[:mid], refspec_fn, failed, label_fn=label_fn
+    )
+    _push_batch_with_bisect(
+        source, destination, items[mid:], refspec_fn, failed, label_fn=label_fn
+    )
+
+
+def _push_ref_by_ref(
+    source, destination, expected, *, prune=False, batch_size=REF_PUSH_BATCH_SIZE
+):
+    """Push default branch first, then remaining refs in bisected batches.
+
+    Refs the destination already holds at the expected oid are skipped.
+    Pushing the default branch first lands shared history in one <2 GB push,
+    after which remaining refs transfer incrementally in bounded batches
+    (bisecting down to 1 ref on any size or poison-ref rejection).
+    With prune, destination-only refs are deleted in bounded bisected batches.
     """
     try:
         current = _refs(destination, remote=True)
     except RuntimeError:
         current = {}
     failed = []
-    for ref in sorted(expected):
-        if current.get(ref) == expected[ref]:
-            continue
+    pending = [ref for ref in sorted(expected) if current.get(ref) != expected[ref]]
+    default_ref = _default_branch_ref(source, expected)
+    if default_ref and default_ref in pending:
+        pending.remove(default_ref)
         try:
-            _push_once(source, destination, [f"+{ref}:{ref}"])
+            _push_once(source, destination, [f"+{default_ref}:{default_ref}"])
         except RuntimeError:
-            failed.append(ref)
+            failed.append(default_ref)
+    step = max(1, int(batch_size))
+    for idx in range(0, len(pending), step):
+        batch = pending[idx : idx + step]
+        _push_batch_with_bisect(
+            source, destination, batch, lambda ref: f"+{ref}:{ref}", failed
+        )
     if prune:
-        for ref in sorted(set(current) - set(expected)):
-            try:
-                _push_once(source, destination, [f":{ref}"])
-            except RuntimeError:
-                failed.append(f"{ref} (delete)")
+        to_delete = sorted(set(current) - set(expected))
+        for idx in range(0, len(to_delete), step):
+            batch = to_delete[idx : idx + step]
+            _push_batch_with_bisect(
+                source,
+                destination,
+                batch,
+                lambda ref: f":{ref}",
+                failed,
+                label_fn=lambda ref: f"{ref} (delete)",
+            )
     return failed
+
+
+def _resume_salvage(source, destination, expected, ref):
+    """Transfer a partitioned archive in bounded, fast-forward-only steps.
+
+    A single ref can exceed the push limit even after ref bisection. The
+    archived build in #35496 has 102 commits and over 4 GB midway through
+    its history. Use only the original commits on the intended mirror ref.
+    A partial transfer stays red and can resume from its last accepted tip.
+    """
+    main = "refs/heads/main"
+    if (
+        not ref.startswith("refs/heads/salvage/archive/")
+        or ref not in expected
+        or main not in expected
+        or ref == _default_branch_ref(source, expected)
+    ):
+        return False
+    try:
+        current = _refs(destination, remote=True).get(ref)
+        if current == expected[ref]:
+            return True
+        history = _git(
+            [
+                "--git-dir",
+                source,
+                "log",
+                "--first-parent",
+                "--reverse",
+                f"--max-count={MAX_SALVAGE_PARTITIONS + 1}",
+                "--format=%H %P %s",
+                expected[ref],
+                "^" + expected[main],
+                "--",
+            ]
+        ).splitlines()
+        if not 2 <= len(history) <= MAX_SALVAGE_PARTITIONS:
+            return False
+        commits = []
+        groups = {}
+        previous_archive = None
+        for line in history:
+            # Match exactly one parent. A merge could introduce an entire
+            # unpartitioned side history in a single step.
+            match = re.fullmatch(
+                r"([0-9a-f]{40}) ([0-9a-f]{40}) salvage partition "
+                r"([1-9][0-9]{0,2})/([1-9][0-9]{0,2}) of ([0-9a-f]{40})",
+                line,
+            )
+            if not match or (commits and commits[-1] != match[2]):
+                return False
+            ordinal, total, archive = int(match[3]), int(match[4]), match[5]
+            if archive != previous_archive:
+                # A source archive must have exactly one contiguous group.
+                if archive in groups:
+                    return False
+                groups[archive] = []
+                previous_archive = archive
+            groups[archive].append((ordinal, total))
+            commits.append(match[1])
+        # The affected ref has 101 partitions of one source commit,
+        # followed by a single partition of the cleanup commit. Validate
+        # every complete group before publishing even the first chunk.
+        for group in groups.values():
+            for index, (ordinal, total) in enumerate(group, start=1):
+                if ordinal != index or total != len(group):
+                    return False
+        if commits[-1] != expected[ref] or (current and current not in commits):
+            return False
+        start = commits.index(current) + 1 if current else 0
+        for offset in range(start, len(commits), SALVAGE_BATCH_SIZE):
+            end = min(offset + SALVAGE_BATCH_SIZE, len(commits))
+            # Deliberately omit '+'. A concurrent unrelated ref update
+            # must fail instead of being replaced by an intermediate tip.
+            _push_once(source, destination, [f"{commits[end - 1]}:{ref}"])
+            print(
+                f"github-backup: {ref} transferred through partition {end}/{len(commits)}"
+            )
+        return _refs(destination, remote=True).get(ref) == expected[ref]
+    except RuntimeError as exc:
+        print(
+            f"github-backup: archive transfer failed for {ref}: {exc}", file=sys.stderr
+        )
+        return False
 
 
 def _push(source, destination, expected, *, prune=False):
@@ -115,6 +258,9 @@ def _push(source, destination, expected, *, prune=False):
                 )
                 time.sleep(delay)
     failed = _push_ref_by_ref(source, destination, expected, prune=prune)
+    failed = [
+        ref for ref in failed if not _resume_salvage(source, destination, expected, ref)
+    ]
     if failed:
         raise RuntimeError(
             f"push to {destination} failed for {len(failed)} ref(s) after "

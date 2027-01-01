@@ -1,0 +1,25 @@
+[app]
+id = "combo-forge"
+name = "Combo Forge"
+version = "0.1.0"
+description = "Best-of-3 2D footsies and frame-advantage fighting game with light/heavy normals, throw-beats-block mixups, counter-hit confirms, super meter specials, combo scaling, and match telemetry."
+primary_genre = "fighting"
+genres = ["fighting", "arcade", "action", "tactics"]
+topics = ["arcade", "strategy"]
+tags = ["fighting", "footsies", "frame-advantage", "combos", "meter", "duel", "deterministic"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/combo-forge"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/combo-forge-web.wasm"
+purity = "pure"
+permissions = []

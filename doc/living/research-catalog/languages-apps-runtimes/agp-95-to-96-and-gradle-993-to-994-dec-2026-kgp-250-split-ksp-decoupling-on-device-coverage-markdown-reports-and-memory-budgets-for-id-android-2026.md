@@ -25,36 +25,39 @@ Three shifts directly govern `id` Android (`API 37`, Rust/UniFFI + Kotlin/Compos
 
 ## Version & Compatibility Matrix (`AGP 9.4.1` -> `9.5.3` -> `9.6.0`)
 
-| Component | AGP `9.4.1` (Prior Baseline) | AGP `9.5.0`–`9.5.3` (Stable, Oct–Dec 2026) | AGP `9.6.0` (Preview/RC, Dec 2026) |
-| :--- | :--- | :--- | :--- |
-| **Max Android API Level** | API 37 | API 37 | API 37 |
-| **Gradle (Min / Default)** | `9.6.0` / `9.6.0` | `9.6.0` / `9.6.0` (pin **`9.9.4`** for CVEs) | **`9.9.3`** / `9.9.3` (pin **`9.9.4`** for CVEs) |
-| **SDK Build Tools (Min / Default)** | `36.0.0` / `36.0.0` | `36.0.0` / `36.0.0` | **`37.0.0`** / `37.0.0` |
-| **Default NDK** | `28.2.13676358` | `28.2.13676358` (overrideable to r29–r31) | `28.2.13676358` (overrideable to r29–r31) |
-| **JDK (Min / Default)** | `17` / `17` | `17` / `17` (JDK 25 `generateReleaseRFile` fix) | `17` / `17` |
-| **KGP (Min / Default)** | `2.2.10` (auto-upgraded `<2.2.10`) | `2.2.10` (auto-upgraded `<2.2.10`) | **`2.2.10` min / `2.5.0` default** (`reject("(,2.2.10)")`) |
-| **KSP Runtime Constraint** | Constrained to `2.2.10-2.0.2` | Constrained to `2.2.10-2.0.2` | **Removed** (use Kotlin-independent KSP `2.3.x`) |
+| Component                           | AGP `9.4.1` (Prior Baseline)       | AGP `9.5.0`–`9.5.3` (Stable, Oct–Dec 2026)      | AGP `9.6.0` (Preview/RC, Dec 2026)                         |
+| :---------------------------------- | :--------------------------------- | :---------------------------------------------- | :--------------------------------------------------------- |
+| **Max Android API Level**           | API 37                             | API 37                                          | API 37                                                     |
+| **Gradle (Min / Default)**          | `9.6.0` / `9.6.0`                  | `9.6.0` / `9.6.0` (pin **`9.9.4`** for CVEs)    | **`9.9.3`** / `9.9.3` (pin **`9.9.4`** for CVEs)           |
+| **SDK Build Tools (Min / Default)** | `36.0.0` / `36.0.0`                | `36.0.0` / `36.0.0`                             | **`37.0.0`** / `37.0.0`                                    |
+| **Default NDK**                     | `28.2.13676358`                    | `28.2.13676358` (overrideable to r29–r31)       | `28.2.13676358` (overrideable to r29–r31)                  |
+| **JDK (Min / Default)**             | `17` / `17`                        | `17` / `17` (JDK 25 `generateReleaseRFile` fix) | `17` / `17`                                                |
+| **KGP (Min / Default)**             | `2.2.10` (auto-upgraded `<2.2.10`) | `2.2.10` (auto-upgraded `<2.2.10`)              | **`2.2.10` min / `2.5.0` default** (`reject("(,2.2.10)")`) |
+| **KSP Runtime Constraint**          | Constrained to `2.2.10-2.0.2`      | Constrained to `2.2.10-2.0.2`                   | **Removed** (use Kotlin-independent KSP `2.3.x`)           |
 
 ## Gradle `9.9.3` & `9.9.4` Security & Stability Delta
 
 Extending the security table in [Gradle `9.0`–`9.9.2` & AGP `9.0`–`9.4.1`](./gradle-90-to-992-and-agp-90-to-941-configuration-cache-isolated-projects-kotlin-dsl-incremental-and-security-advisories-2026.md):
 
-| Release | Date | Security Advisories & Bug Fixes |
-| :--- | :--- | :--- |
+| Release     | Date         | Security Advisories & Bug Fixes                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| :---------- | :----------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **`9.9.3`** | Nov 27, 2026 | Fixes startup failure introduced in `9.9.2` when `GRADLE_USER_HOME` resides on an ImDisk RAM disk (relevant for ephemeral Windows CI runners). Retains all `9.9.1`/`9.9.2` security fixes (version catalog accessor code execution **9.3 Critical**, daemon registry trust **8.6 High**, port squatting **7.0 High**, SFTP host-key bypass **8.9 High**, transitive snapshot verification skip **8.8 High**, TestKit predictable temp dir **7.0 High**, daemon registry creation race **7.0 High**). |
-| **`9.9.4`** | Dec 10, 2026 | Patches **Code injection in Kotlin DSL plugin accessors (9.3 Critical)** and **Repository content filter `includeModule` regex matching (8.9 High)**. Upgrades vulnerable bundled dependencies: **Apache Commons Codec `1.23.0`** (`CVE-2026-119078`), **Apache MINA SSHD `2.20.1`** (`CVE-2026-94002`, `CVE-2026-94029`, `CVE-2026-77185`, `CVE-2026-93994`), and **`dd-plist 1.31`** (`GHSA-xjjv-qfjr-95c3`, `GHSA-mw7c-28pj-jpmr`, `GHSA-vqvm-6237-5phf`). |
+| **`9.9.4`** | Dec 10, 2026 | Patches **Code injection in Kotlin DSL plugin accessors (9.3 Critical)** and **Repository content filter `includeModule` regex matching (8.9 High)**. Upgrades vulnerable bundled dependencies: **Apache Commons Codec `1.23.0`** (`CVE-2026-119078`), **Apache MINA SSHD `2.20.1`** (`CVE-2026-94002`, `CVE-2026-94029`, `CVE-2026-77185`, `CVE-2026-93994`), and **`dd-plist 1.31`** (`GHSA-xjjv-qfjr-95c3`, `GHSA-mw7c-28pj-jpmr`, `GHSA-vqvm-6237-5phf`).                                        |
 
 Note on wrapper upgrades: starting in Gradle `9.9.0+`, `./gradlew :wrapper --gradle-version=9.9.4 && ./gradlew :wrapper` preserves customized `gradle-wrapper.properties` values (distribution type, network timeouts, retries, URL validation, paths) instead of resetting them to defaults, though `distributionUrl` is regenerated for the new version.
 
 ## AGP `9.5.0`–`9.5.3` Deep Dive (Current Stable Train)
 
 ### 1. Per-Process App Memory Budgets
+
 AGP `9.5.0` adds build-system support for declaring per-process `<memory-budget>` elements inside `<processes>` (aligning with Android 17's memory limiter / AnonSwap enforcement and Wear OS 7.1 watch-specific budgets). For `id` Android—which hosts a Rust native core via UniFFI/JNI alongside Compose UI—declaring explicit memory budgets lets CI and device telemetry catch native/ART heap regressions before Android 17's memory limiter terminates background or foreground processes. Pair this with the runtime analysis in [Android 17 ART Runtime Performance & Memory Limiter](./android-17-art-runtime-performance-2026-generational-cmc-time-based-gc-deliqueue-lock-free-messagequeue-and-memory-limiter-anonswap-for-id-2026.md).
 
 ### 2. Automated Backup and Restore Testing (`testOptions.backupTests`)
+
 Enabled via `android.experimental.testSuiteSupport=true` and `android.experimental.enableBackupTest=true` in `gradle.properties`, AGP `9.5.0-alpha09+` builds and executes JUnit 5 suites on connected devices that populate app state, trigger local/cloud/device-to-device backup and restore flows, and verify restored data integrity in an HTML report. For `id`'s local-first identity keys, encrypted stores, and SQLite/Iroh blobs, this provides a reproducible gate to confirm that sensitive key material is properly excluded from cloud backup while non-secret preferences and state restore cleanly.
 
 ### 3. Critical Production & CI Bug Fixes (`9.5.0`–`9.5.2`)
+
 Several fixes in `9.5.0`–`9.5.2` eliminate silent release-build and multi-module regressions present in `9.2`–`9.4.1`:
 
 - **L8 Desugaring `mapping.txt` Destruction (`Issue #532206373`, fixed in `9.5.0`)**: `l8DexDesugarLib` previously read a full (~366 MB) R8 obfuscation `mapping.txt` and overwrote it with a 25-byte `# L8 Desugaring Mapping` stub, breaking crash symbolication in production. Upgrading to `9.5.0+` is mandatory for any release build combining R8 full mode with core library desugaring.
@@ -68,6 +71,7 @@ Several fixes in `9.5.0`–`9.5.2` eliminate silent release-build and multi-modu
 ## AGP `9.6.0` Deep Dive (Upcoming Minor Release)
 
 ### 1. Separated Default (`2.5.0`) and Minimum (`2.2.10`) KGP Rich Constraints
+
 AGP `9.6.0` publishes Gradle module metadata declaring `prefer("2.5.0")` and `reject("(,2.2.10)")` for `org.jetbrains.kotlin:kotlin-gradle-plugin`:
 
 - **Implicit Built-In Kotlin Upgrade**: Projects relying on AGP's built-in Kotlin without an explicit KGP version automatically move from KGP `2.2.10` to **`2.5.0`** (bringing Stable Kotlin/Wasm, default-on unused return value checking in `check` mode, name-based destructuring in only-syntax mode, and Java 28 bytecode support).
@@ -78,15 +82,19 @@ AGP `9.6.0` publishes Gradle module metadata declaring `prefer("2.5.0")` and `re
   2. **`--warning-mode=fail` Breakage**: KGP `< 2.3.20` invokes Gradle APIs deprecated in `9.9.3+`, failing strict CI builds unless upgraded to `2.5.0` (or at least `2.3.20+`).
 
 ### 2. Removal of Runtime Version Constraint on KSP (`9.6.0-alpha04+`)
-AGP `9.0`–`9.5` enforced a runtime constraint pinning `com.google.devtools.ksp:symbol-processing-gradle-plugin` to `2.2.10-2.0.2`. AGP `9.6.0` removes this constraint completely, aligning with KSP `2.3.0+` decoupling KSP versions from Kotlin compiler versions. Projects still declaring Kotlin-prefixed KSP coordinates (e.g., `2.2.10-2.0.2`) will fail or mismatch once default KGP jumps to `2.5.0`; upgrade to **KSP `2.3.x`** (latest `2.3.16`, Dec 16, 2026) *before* adopting AGP `9.6.0`.
+
+AGP `9.0`–`9.5` enforced a runtime constraint pinning `com.google.devtools.ksp:symbol-processing-gradle-plugin` to `2.2.10-2.0.2`. AGP `9.6.0` removes this constraint completely, aligning with KSP `2.3.0+` decoupling KSP versions from Kotlin compiler versions. Projects still declaring Kotlin-prefixed KSP coordinates (e.g., `2.2.10-2.0.2`) will fail or mismatch once default KGP jumps to `2.5.0`; upgrade to **KSP `2.3.x`** (latest `2.3.16`, Dec 16, 2026) _before_ adopting AGP `9.6.0`.
 
 ### 3. On-Device Code Coverage Agent (`9.6.0-alpha01+`)
+
 Enabled via `android.experimental.androidTest.coverage.useOnDeviceAgent=true` and `android.experimental.reportAggregationSupport=true`:
+
 - Replaces build-time JaCoCo bytecode instrumentation with a runtime coverage agent (`com.android.tools.test:coverage-agent`, version-matched to AGP) bundled into the **test APK** rather than the app APK.
 - Eliminates JaCoCo transform overhead during debuggable instrumented builds and avoids mutating app DEX bytecode (keeping coverage runs closer to uninstrumented ART/R8 behavior).
 - Requirements: debuggable app variant and device running **Android 9 (API 28)+**. Generates standard HTML/XML reports via `create{Variant}AndroidTestCoverageReport`.
 
 ### 4. Unified Coverage Dashboards, `testOptions.customSuites`, & AI-Friendly Markdown Test Reports (`report.md`)
+
 - **Markdown Test Reports (`9.6.0-alpha04+`)**: Setting `android.experimental.testOptions.enableMarkdownReport=true` + `android.experimental.reportAggregationSupport=true` causes AGP to emit `report.md` alongside every HTML test report (listing pass/fail counts, failure stack traces, and Compose screenshot diff/missing-reference links), and `testAllSuites` consolidates all module suites into one report. This is explicitly designed for **AI coding agents and headless CI logs** without parsing JUnit XML or HTML.
 - **Unified HTML Dashboards (`9.6.0-alpha05+`)**: Consolidates unit, instrumented, and multi-variant coverage/test results across modules into a single dashboard.
 - **`testOptions.customSuites` Expansion**: Adds `hostJar.enableAndroidResources` for JVM Robolectric tests, `testApk` support in `com.android.library` modules, managed device groups (`targetDevices`), `--tests` filtering, `AgpTestSuiteTarget.configureTestTasks`, and Compose screenshot coverage.

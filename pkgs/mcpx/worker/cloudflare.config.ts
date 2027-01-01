@@ -14,6 +14,7 @@ export default defineConfig({
   worker: {
     name: "mcpx",
     compatibilityDate: "2025-09-15",
+    observability: { enabled: true },
     entrypoint,
     env: {
       BRIDGE_BASE: bindings.text("https://mcpx-link.security.cab"),
@@ -22,6 +23,7 @@ export default defineConfig({
       ACCESS_AUD: bindings.text("b34b9764fb317774bf5c0ff0ac9cbd8a2ab80ed346d06f08d74967011bac640e"),
       OAUTH_KV: bindings.kv({ id: "11eb93dc9fa24087ae57b12483dc6172" }),
       PM_MANAGED_AUTHORITY: bindings.worker({ worker: "pm-service", exportName: "McpxPrivateAuthority" }),
+      ID_NAV: bindings.worker({ worker: "id-nav" }),
       // The deployed commit the /version route names (#15793). This
       // config runs at build time in the automatic release workflow, whose
       // dry-run and upload steps both set GITHUB_SHA explicitly, so

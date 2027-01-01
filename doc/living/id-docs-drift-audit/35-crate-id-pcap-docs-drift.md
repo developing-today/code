@@ -1,7 +1,7 @@
 # ID Docs Drift Audit -- Slice 35: Crate `id-pcap` Docs and Book Contract
 
-- **Snapshot commit**: `4de1626b2c3146453f5c253e2395598c1c0978ec`
-- **Generated (UTC)**: `2026-12-29T02:54:00Z`
+- **Snapshot commit**: `a62bdcd93940d6fc47406903054b31ffcd9bdb23` (prior snapshot `463c13f4dd14cf1da0d3dfff808e99e3dbeb5a6e`)
+- **Generated (UTC)**: `2027-01-01T19:38:00Z` (prior `2027-01-01T08:41:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
@@ -42,8 +42,8 @@
 
 ## Current-main verification and living-spec pointers
 
-Verified at `4e4c476a1a544f309290b2c5a33a5512a172ba9f` (2026-12-31 UTC, `compiled_by_producer: false` / `statically_audited_only`):
+Verified at `a62bdcd93940d6fc47406903054b31ffcd9bdb23` (2027-01-01 UTC, `compiled_by_producer: false` / `statically_audited_only`; all `PC-01`–`PC-10` anchors confirmed unchanged):
 
 - **Holding `id-pcap` contract (`10` holds | `0` drifted | `0` unverifiable)**: [`pkgs/id/crates/id-pcap/src/lib.rs`](../../../pkgs/id/crates/id-pcap/src/lib.rs) holds at `1,436` lines (`pub mod receipts;` at `:50`, `PHASE_OBJECT_KIND = "id.pcap.phase.v1"` at `:62`, `MAX_PHASES_CEILING = 1024` at `:65`, `parse_json_without_duplicate_keys` at `:837`), [`pkgs/id/crates/id-pcap/src/receipts.rs`](../../../pkgs/id/crates/id-pcap/src/receipts.rs) holds at `1,217` lines (`COMPUTE_VERIFIER_PAYLOAD_TYPE` at `:78`, `DSSE_ENVELOPE_MAGIC` at `:85`, `check_phase_receipts` at `:704`, `check_archive_receipts` at `:751`), and [`pkgs/id/Cargo.toml`](../../../pkgs/id/Cargo.toml) keeps `"crates/id-pcap"` at `:26` outside `default-members`.
 - **Canonical living specifications & CI**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).
-- Scheduled `id` and drift verification workflows: [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, cron `17 7 * * *` UTC, `workflow_dispatch`), [`id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`, cron `41 8 * * *` UTC, `workflow_dispatch`), and [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *` UTC, `workflow_dispatch`).
+- Scheduled `id` and drift verification workflows: [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, `pull_request`, `push` to `main`, cron `17 7 * * *` UTC, `workflow_dispatch`), [`id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`, cron `41 8 * * *` UTC, `workflow_dispatch`), and [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *` UTC, `workflow_dispatch`).

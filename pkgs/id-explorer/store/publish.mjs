@@ -861,7 +861,7 @@ export function publishForm(container, data, submit, existing, apiCall) {
         const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
         const sha256 = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,"0")).join("");
         send.textContent = "Uploading package…";
-        await submit({ op: "prepare", listing, filename: file.name, size: file.size, sha256, file });
+        await submit({ op: "prepare", listing, filename: file.name, size: file.size, sha256, ...extraProvenance, file });
       } else if (file) {
         await submit({ op: "publish", listing, base64: await encode(file), filename: file.name, ...extraProvenance });
       } else {

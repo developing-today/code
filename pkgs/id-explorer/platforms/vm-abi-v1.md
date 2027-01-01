@@ -116,7 +116,7 @@ prefixed with `<sys>` (`nes`, `gb`, `gba`, `dos`, `snes`, `genesis`, `psx`,
 PCM-capable adapters expose an optional synchronous method:
 
 ```js
-adapter.getAudioPcm()
+adapter.getAudioPcm();
 // -> { sampleRate: 44100, channels: 2, samples: Int16Array } | null
 ```
 
@@ -131,19 +131,18 @@ adapter.getAudioPcm()
 
 #### PCM-Capable Systems & Hardware APU Architectures
 
-| System (`systemId`) | `capabilities.audio` | Core / Runtime | Hardware APU / Synthesis Architecture |
-|---|---|---|---|
-| `nes` | `"pcm"` | `nes_core.zig` (`nes_core.wasm`) | Ricoh 2A03 5-channel APU (`$4000–$4013`, `$4015`, `$4017`): Pulse 1/2 (duty/sweep/envelope/length), Triangle (32-step + linear counter), 15-bit LFSR Noise, DMC PRG reader; non-linear mixer + DC HPF. |
-| `gb`, `gbc` | `"pcm"` | `gb_core.zig` (`gb_core.wasm`) | Sharp SM83 4-channel stereo APU (`$FF10–$FF26` NR10–NR52, `$FF30–$FF3F` Wave RAM): CH1 Pulse+Sweep, CH2 Pulse, CH3 4-bit Wave, CH4 7/15-bit LFSR Noise; 512 Hz frame sequencer; stereo NR51 panning & NR50 master volume. |
-| `gba` | `"pcm"` | `gba_core.zig` (`gba_core.wasm`) | GBA Sound (`0x0400_0060–0x0400_00A7`): 4 GB-compatible PSG channels + 2 DirectSound 8-bit signed PCM FIFOs (`FIFO_A`/`FIFO_B`, 32-byte rings clocked by Timer 0/1 overflow + DMA1/2 sound refill). |
-| `dos` | `"pcm"` | `dos_core.zig` (`dos_core.wasm`) | PIT 8253/8254 Channel 2 (`0x42`/`0x43`) + PC Speaker gate (`0x61` bits 0–1 on write, preserving `input_mask` on read) + AdLib / OPL2 YM3812 (`0x388`/`0x389`, 9-channel 2-op FM, 4 waveforms, ADSR). |
-| `snes` | `"pcm"` | `snes_core.zig` (`snes_core.wasm`) | APUIO0–3 (`$2140–$2143`) IPL ARAM upload (`$AA/$BB` handshake, 64 KiB ARAM, clean-room SPC700 subset) + 8-voice S-DSP (4-bit BRR ADPCM, 14-bit pitch, ADSR/GAIN, L/R volume, noise), resampled 32 kHz → 44.1 kHz. |
-| `genesis` | `"pcm"` | `genesis_core.zig` (`genesis_core.wasm`) | SN76489 PSG (`$C00011`, 3 tone + 1 LFSR noise, 4-bit log attenuation) + YM2612 OPN2 FM (`$A04000–$A04003`, 6-channel 4-op FM, 8 algorithms, ADSR, L/R panning, CH6 8-bit DAC). |
-| `psx` | `"pcm"` | `psx_core.zig` (`psx_core.wasm`) | 24-voice PlayStation SPU (`0x1F801C00–0x1F801FFF`, 512 KiB SPU RAM via PIO `0x1F801DA6/DA8`): 4-bit SPU ADPCM (16-byte blocks → 28 samples), 16-bit pitch, ADSR, stereo L/R main & voice volume (native 44.1 kHz). |
-| `n64` | `"pcm"` | `n64_core.zig` (`n64_core.wasm`) | Audio Interface (AI) DMA (`0x0450_0000–0x0450_0017`: `AI_DRAM_ADDR`, `AI_LEN` 2-entry FIFO, `AI_CONTROL`, `AI_STATUS`, `AI_DACRATE`, `AI_BITRATE`): streams 16-bit big-endian stereo RDRAM PCM resampled to 44.1 kHz. |
-| `chip8`, `superchip`, `xochip` | `"beep"` / `"pattern"` | `chip8_core.zig` (`chip8_core.wasm`) | Phase-continuous 440 Hz square beep (`chip8`/`superchip`) and XO-CHIP 128-bit `audio_pattern[16]` bit-stream at `4000 * 2^((pitch - 64) / 48)` Hz whenever sound timer `st > 0`. |
-| `microw8` | `"pcm"` | Native guest-WASM (`adapters/microw8.mjs`) | Optional guest export `snd(sampleIndex: i32) -> f32` invoked 735 times per 60 Hz frame at 44,100 Hz, clamped `[-1, 1]` to stereo `i16` (`L === R`). |
-
+| System (`systemId`)            | `capabilities.audio`   | Core / Runtime                             | Hardware APU / Synthesis Architecture                                                                                                                                                                                     |
+| ------------------------------ | ---------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `nes`                          | `"pcm"`                | `nes_core.zig` (`nes_core.wasm`)           | Ricoh 2A03 5-channel APU (`$4000–$4013`, `$4015`, `$4017`): Pulse 1/2 (duty/sweep/envelope/length), Triangle (32-step + linear counter), 15-bit LFSR Noise, DMC PRG reader; non-linear mixer + DC HPF.                    |
+| `gb`, `gbc`                    | `"pcm"`                | `gb_core.zig` (`gb_core.wasm`)             | Sharp SM83 4-channel stereo APU (`$FF10–$FF26` NR10–NR52, `$FF30–$FF3F` Wave RAM): CH1 Pulse+Sweep, CH2 Pulse, CH3 4-bit Wave, CH4 7/15-bit LFSR Noise; 512 Hz frame sequencer; stereo NR51 panning & NR50 master volume. |
+| `gba`                          | `"pcm"`                | `gba_core.zig` (`gba_core.wasm`)           | GBA Sound (`0x0400_0060–0x0400_00A7`): 4 GB-compatible PSG channels + 2 DirectSound 8-bit signed PCM FIFOs (`FIFO_A`/`FIFO_B`, 32-byte rings clocked by Timer 0/1 overflow + DMA1/2 sound refill).                        |
+| `dos`                          | `"pcm"`                | `dos_core.zig` (`dos_core.wasm`)           | PIT 8253/8254 Channel 2 (`0x42`/`0x43`) + PC Speaker gate (`0x61` bits 0–1 on write, preserving `input_mask` on read) + AdLib / OPL2 YM3812 (`0x388`/`0x389`, 9-channel 2-op FM, 4 waveforms, ADSR).                      |
+| `snes`                         | `"pcm"`                | `snes_core.zig` (`snes_core.wasm`)         | APUIO0–3 (`$2140–$2143`) IPL ARAM upload (`$AA/$BB` handshake, 64 KiB ARAM, clean-room SPC700 subset) + 8-voice S-DSP (4-bit BRR ADPCM, 14-bit pitch, ADSR/GAIN, L/R volume, noise), resampled 32 kHz → 44.1 kHz.         |
+| `genesis`                      | `"pcm"`                | `genesis_core.zig` (`genesis_core.wasm`)   | SN76489 PSG (`$C00011`, 3 tone + 1 LFSR noise, 4-bit log attenuation) + YM2612 OPN2 FM (`$A04000–$A04003`, 6-channel 4-op FM, 8 algorithms, ADSR, L/R panning, CH6 8-bit DAC).                                            |
+| `psx`                          | `"pcm"`                | `psx_core.zig` (`psx_core.wasm`)           | 24-voice PlayStation SPU (`0x1F801C00–0x1F801FFF`, 512 KiB SPU RAM via PIO `0x1F801DA6/DA8`): 4-bit SPU ADPCM (16-byte blocks → 28 samples), 16-bit pitch, ADSR, stereo L/R main & voice volume (native 44.1 kHz).        |
+| `n64`                          | `"pcm"`                | `n64_core.zig` (`n64_core.wasm`)           | Audio Interface (AI) DMA (`0x0450_0000–0x0450_0017`: `AI_DRAM_ADDR`, `AI_LEN` 2-entry FIFO, `AI_CONTROL`, `AI_STATUS`, `AI_DACRATE`, `AI_BITRATE`): streams 16-bit big-endian stereo RDRAM PCM resampled to 44.1 kHz.     |
+| `chip8`, `superchip`, `xochip` | `"beep"` / `"pattern"` | `chip8_core.zig` (`chip8_core.wasm`)       | Phase-continuous 440 Hz square beep (`chip8`/`superchip`) and XO-CHIP 128-bit `audio_pattern[16]` bit-stream at `4000 * 2^((pitch - 64) / 48)` Hz whenever sound timer `st > 0`.                                          |
+| `microw8`                      | `"pcm"`                | Native guest-WASM (`adapters/microw8.mjs`) | Optional guest export `snd(sampleIndex: i32) -> f32` invoked 735 times per 60 Hz frame at 44,100 Hz, clamped `[-1, 1]` to stereo `i16` (`L === R`).                                                                       |
 
 ## 4. Resource Limits & Execution Tier Honesty
 

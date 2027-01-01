@@ -1818,14 +1818,14 @@ pub const DOOR_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Cloudflare door → laptop broker): in
 /// [`Resolver::default_chain`] the door sits after the local
 /// direct broker leg and before the session-broker (laptop) leg
-/// and the stores. A door `found:false` is a fall-through, not a
+/// and the stores (#36355: the door is the primary broker leg;
+/// the laptop behind it is fallback-only, and the door joins by
+/// default from the standard provisioned token file). A door
+/// `found:false` is a fall-through, not a
 /// definitive answer — the Cloudflare store is a synced copy and
 /// the sync may lag — so it surfaces as [`SecretError::NotFound`]
 /// and the chain moves on to the laptop leg, exactly as it does
-/// for a broker 404. The leg joins the chain only when its token
-/// file is configured ([`CloudflareDoorSource::from_config`]);
-/// an unconfigured seat's chain is byte-for-byte the historical
-/// one.
+/// for a broker 404.
 pub struct CloudflareDoorSource {
     /// The door's base URL (no trailing slash).
     pub base_url: String,
@@ -1873,11 +1873,62 @@ impl CloudflareDoorSource {
         }
     }
 
-    /// The door source for a resolved fleet config, when the
-    /// operator configured the door leg (`[secrets]
-    /// cloudflare_door_token_file`). The base URL is `[secrets]
-    /// cloudflare_door_url` or the compiled-in fleet-hosted
-    /// Worker URL.
+    /// The door's names listing (`GET /v1/secrets/list`, #36355):
+    /// every name the Cloudflare primary broker holds, names only.
+    /// This is what lets `fleet secrets list` answer with the
+    /// laptop asleep — the listing leg previously had no hosted
+    /// tier at all.
+    pub fn list_names(&self) -> Result<Vec<String>, SecretError> {
+        let unavailable = |detail: String| SecretError::Unavailable {
+            source: "cloudflare-secrets-door",
+            name: LIST_PSEUDO_NAME.to_string(),
+            detail,
+        };
+        let token = std::fs::read_to_string(&self.token_file)
+            .map_err(|e| unavailable(format!("door token file unreadable: {}", e.kind())))?;
+        let token = token.trim();
+        if token.is_empty() {
+            return Err(unavailable("door token file is empty".to_string()));
+        }
+        let url = format!("{}/v1/secrets/list", self.base_url);
+        let mut response = self
+            .agent
+            .get(&url)
+            .header("Authorization", &format!("Bearer {token}"))
+            .header("User-Agent", "fleet-secrets/1.0")
+            .call()
+            .map_err(|e| unavailable(format!("cloudflare door unreachable: {e}")))?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            return Err(unavailable(format!(
+                "cloudflare door list answered HTTP {status}"
+            )));
+        }
+        let body = response
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| unavailable(format!("cloudflare door list read failed: {e}")))?;
+        let parsed: serde_json::Value = serde_json::from_str(&body)
+            .map_err(|_| unavailable("cloudflare door list answered invalid JSON".to_string()))?;
+        let names = parsed
+            .get("names")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| unavailable("cloudflare door list carried no names".to_string()))?;
+        let mut out: Vec<String> = names
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        out.sort();
+        out.dedup();
+        Ok(out)
+    }
+
+    /// The door source for a resolved fleet config (#17181,
+    /// #36355): joined by default from the standard provisioned
+    /// token file; `None` only when no token file exists or the
+    /// seat opted out with `cloudflare_door_enabled = false`. The
+    /// base URL is `[secrets] cloudflare_door_url` or the
+    /// compiled-in fleet-hosted Worker URL.
     pub fn from_config(config: &fleet_config::Config) -> Option<CloudflareDoorSource> {
         let token_file = config.secrets_cloudflare_door_token_file()?;
         Some(CloudflareDoorSource::with_timeout(
@@ -3212,18 +3263,21 @@ mod tests {
 
     #[test]
     fn door_leg_sits_between_local_and_laptop_broker_legs() {
-        // Oracle (#17181 chain order, Drew 2026-11-30): local
-        // broker → Cloudflare door → laptop broker → stores. The
-        // door joins only when its token file is configured, and
-        // the cache bypass treats it as a broker leg (Upstream
-        // keeps it, NoCache drops it).
+        // Oracle (#17181 chain order, Drew 2026-11-30; #36355
+        // default-on): local cache → Cloudflare door (primary
+        // broker) → laptop broker (fallback-only) → stores. The
+        // door joins by default from the standard token file;
+        // only the explicit opt-out removes it, and the cache
+        // bypass treats it as a broker leg (Upstream keeps it,
+        // NoCache drops it).
         let mut config = fleet_config::Config::default();
-        // Unconfigured: the historical chain, no door.
+        config.secrets.cloudflare_door_enabled = Some(false);
         assert!(
             !Resolver::default_chain(&config)
                 .source_names()
                 .contains(&"cloudflare-secrets-door")
         );
+        config.secrets.cloudflare_door_enabled = None;
         config.secrets.cloudflare_door_token_file = Some("door/token".to_string());
         let names = Resolver::default_chain(&config).source_names();
         let door_at = names

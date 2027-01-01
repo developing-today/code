@@ -55,6 +55,9 @@ main = "src/index.ts"
 compatibility_date = "2025-09-15"
 workers_dev = false
 
+[observability]
+enabled = true
+
 [vars]
 BRIDGE_BASE = "https://mcpx-link.security.cab"
 ACCESS_TEAM_DOMAIN = "snowy-sun-58a9.cloudflareaccess.com"
@@ -74,3 +77,7 @@ id = "11eb93dc9fa24087ae57b12483dc6172"
 binding = "PM_MANAGED_AUTHORITY"
 service = "pm-service"
 entrypoint = "McpxPrivateAuthority"
+
+[[services]]
+binding = "ID_NAV"
+service = "id-nav"

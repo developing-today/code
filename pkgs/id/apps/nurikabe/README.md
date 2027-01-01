@@ -1,7 +1,8 @@
 # Nurikabe
 
-A deterministic 7 by 7 Nurikabe puzzle for Plaza on `roc-world`,
-`roc-web-wasm`, and line-oriented `roc-stdio`. Paint the sea so that every
+A deterministic 7 by 7 Nurikabe puzzle for Plaza across `roc-world`,
+`roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`,
+`roc-telnet`, and `roc-ssh`. Paint the sea so that every
 island holds exactly one number and that many cells, all the sea is one
 orthogonally connected piece, and no 2 by 2 block is all sea. After a solve,
 `next` banks the net score and raises the level up to 12. Wrong marks
@@ -75,26 +76,26 @@ layout, so any valid painting wins.
 
 ## State and records
 
-`records()` emits JSON containing `app_id` (`"nurikabe"`), `seed`, `puzzle`,
-`clues`, `cells` (each cell as a number, `#` for sea, `*` for an island mark,
-or `.` for unknown), `islands`, `sea`, `sea_parts`, `pools`, `moves`,
-`level`, `bank`, `hints`, `strikes`, `debt`, `attempt` (one-based), `losses`,
-`won`, `lost`, `grade`, `score`
-(this puzzle), `total_score` (bank plus this puzzle), `message`, `board`,
-`hash`, `history_length`, and `app_result` (`app_id`,
+`records()` ([`game/Game.roc`](game/Game.roc) `L874-914`) emits 27 top-level JSON keys: `app_id` (`"nurikabe"`), `seed` (number), `puzzle` (string),
+`clues` (string[]), `cells` (string; each cell as a number, `#` for sea, `*` for an island mark,
+or `.` for unknown), `islands` (string[]), `sea` (number), `sea_parts` (number), `pools` (number), `moves` (number),
+`level` (number), `bank` (number), `hints` (number), `strikes` (number), `debt` (number), `attempt` (one-based number), `losses` (number),
+`won` (boolean), `lost` (boolean), `grade` (string), `score` (number,
+this puzzle), `total_score` (number, bank plus this puzzle), `message` (string), `board` (string),
+`hash` (string), `history_length` (number), and `app_result` (`app_id: "nurikabe"`,
 `result_kind: "puzzle"`, `players: ["player"]`, `outcome: "won" | "lost" |
 "in_progress"`, `score` = bank plus this puzzle, `summary: "<sea> sea
 cells, <moves> moves, level <level>"`). The hidden layout never appears in
 the records or the view.
 
-`snapshot` encodes a JSON `version: 1` object with `version`, `seed`,
-`history` (every taped command, canonicalised), `hash` and `message`. The hash binds
-the puzzle, marks and won flag plus the campaign state (level, bank, hints
-used, lost, debt, zero-based attempt and losses). Replacing a hint with a
+`snapshot` (`game/Game.roc:942-943`) wraps `snapshot_body` (`L918-919`, `HistorySave.write` JSON `version: 1` with `version`, `seed`,
+`history` of canonicalised taped commands, and `hash`) with `HistorySave.with_note(..., "message", model.message)`. The hash binds
+the puzzle, marks, and won flag plus the campaign state (level, bank, hints
+used, lost, debt, zero-based attempt, and losses). Replacing a hint with a
 free sea mark or claiming a banked score invalidates the saved hash.
-`restore` validates the four required fields (`version == 1`, numeric `seed`, array `history`), replays `history`
+`restore` (`L945-953`) validates all four required body fields (`version == 1`, numeric `seed`, array `history`, and `hash`), replays `history`
 from `init(seed)` requiring every step to change state and `rebuilt.history ==
-history`, and verifies `hash`. Snapshots written before levels existed
+history`, verifies `hash`, and preserves `"message"` only when `Str.count_utf8_bytes(message) <= 240` and `snapshot(kept) == text`. Snapshots written before levels existed
 (hints taped as plain `sea <cell>`, reset untaped, old hash) still restore:
 if the current hash fails, `restore` retries against the legacy hash and
 takes the campaign state from replaying the tape. On any other failure it
@@ -102,12 +103,12 @@ falls back to `init(0)`.
 
 ## Manifest and capabilities
 
-In `app.toml`, `nurikabe` declares `version = "0.1.0"`, `primary_genre = "indie"`,
-`genres = ["indie", "strategy"]`, `[program]` (`kind = "roc-world"`, `source = "program/"`), `route = "/nurikabe"` (`mode = "adapter"`),
+In `app.toml`, `nurikabe` declares `version = "0.1.0"`, `primary_genre = "puzzle"`,
+`genres = ["puzzle", "logic"]`, `[program]` (`kind = "roc-world"`, `source = "program/"`), `route = "/nurikabe"` (`mode = "adapter"`),
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
 `default_surface = "text"`,
 `line_mode = true`, `wasm_bundle = "web/nurikabe-web.wasm"`, `purity = "pure"`,
-and `permissions = []`. `wants` returns
+and `permissions = []`. `wants` (`game/Game.roc:846-847`) returns
 `{"v":1,"subscribe":[],"requests":[]}`.
 
 ## Build and test

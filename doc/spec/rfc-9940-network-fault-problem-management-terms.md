@@ -24,27 +24,27 @@ RFC 9940 models operational visibility as a four-stage cascade:
 
 ## 3. Core Terms (Sections 3.2 - 3.3)
 
-| Term | Definition Summary |
-| --- | --- |
-| **Resource** | Recursive element of a network system (e.g., a node composed of interfaces). |
-| **Characteristic** | Observable or measurable aspect of a Resource (analogous to Metric in RFC 9417). |
-| **Value** | Measure of a Characteristic (categorical, integer count/gauge, or continuous analog). |
-| **Change** | Variation in a Characteristic's Value over time ("Value Change"); not all Changes have Relevance. |
-| **Event** | Variation in Value of a Characteristic at a distinct moment in time (negligible period). |
-| **Condition** | Interpretation of one or more Characteristic Values with respect to working order. |
-| **State** | Particular Condition a Resource holds at a specific time ("Resource State", distinct from NMDA operational state in RFC 8342). |
-| **Detect / Detection** | Noticing a State, Change, Event, or activity from an observer's perspective. |
-| **Relevance** | Policy- and intent-relative evaluation determining whether an Event, State, or Value is noteworthy. |
-| **Occurrence** | Recursive concept denoting a Relevant Event or Relevant Change (or aggregation thereof). |
-| **Fault** | Undesired Occurrence at a moment in time that may indicate a current or future undesired State; may link to a Cause (see RFC 8632). |
-| **Problem** | Undesired State that may require remedial action; carries a historic dimension (an unexplained recent Fault remains a Problem even after service recovers). |
-| **Cause** | Events (Detected or otherwise) that gave rise to a Fault or Problem. |
-| **Incident** | Undesired Occurrence such as service interruption, degradation, or below-target performance resulting from one or more Problems. |
-| **Symptom** | Observable Value, Change, State, Event, or Condition indicating a Problem or potential Problem. |
-| **Anomaly** | Unusual or unexpected Event or pattern in forwarding, control, or management plane data deviating from normal behavior. |
-| **Alert** | Indication of a Fault (or transition to an Alarm State). |
-| **Alarm** | Undesirable Resource State requiring corrective action (RFC 8632); transition to Alarm State may emit an Alert. |
-| **Intermittent / Transient / Recurrent** | Non-continuous State recurring in a timeframe (`Intermittent`), occurring once (`Transient`), or a resolved Problem that returns (`Recurrent`). |
+| Term                                     | Definition Summary                                                                                                                                          |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Resource**                             | Recursive element of a network system (e.g., a node composed of interfaces).                                                                                |
+| **Characteristic**                       | Observable or measurable aspect of a Resource (analogous to Metric in RFC 9417).                                                                            |
+| **Value**                                | Measure of a Characteristic (categorical, integer count/gauge, or continuous analog).                                                                       |
+| **Change**                               | Variation in a Characteristic's Value over time ("Value Change"); not all Changes have Relevance.                                                           |
+| **Event**                                | Variation in Value of a Characteristic at a distinct moment in time (negligible period).                                                                    |
+| **Condition**                            | Interpretation of one or more Characteristic Values with respect to working order.                                                                          |
+| **State**                                | Particular Condition a Resource holds at a specific time ("Resource State", distinct from NMDA operational state in RFC 8342).                              |
+| **Detect / Detection**                   | Noticing a State, Change, Event, or activity from an observer's perspective.                                                                                |
+| **Relevance**                            | Policy- and intent-relative evaluation determining whether an Event, State, or Value is noteworthy.                                                         |
+| **Occurrence**                           | Recursive concept denoting a Relevant Event or Relevant Change (or aggregation thereof).                                                                    |
+| **Fault**                                | Undesired Occurrence at a moment in time that may indicate a current or future undesired State; may link to a Cause (see RFC 8632).                         |
+| **Problem**                              | Undesired State that may require remedial action; carries a historic dimension (an unexplained recent Fault remains a Problem even after service recovers). |
+| **Cause**                                | Events (Detected or otherwise) that gave rise to a Fault or Problem.                                                                                        |
+| **Incident**                             | Undesired Occurrence such as service interruption, degradation, or below-target performance resulting from one or more Problems.                            |
+| **Symptom**                              | Observable Value, Change, State, Event, or Condition indicating a Problem or potential Problem.                                                             |
+| **Anomaly**                              | Unusual or unexpected Event or pattern in forwarding, control, or management plane data deviating from normal behavior.                                     |
+| **Alert**                                | Indication of a Fault (or transition to an Alarm State).                                                                                                    |
+| **Alarm**                                | Undesirable Resource State requiring corrective action (RFC 8632); transition to Alarm State may emit an Alert.                                             |
+| **Intermittent / Transient / Recurrent** | Non-continuous State recurring in a timeframe (`Intermittent`), occurring once (`Transient`), or a resolved Problem that returns (`Recurrent`).             |
 
 ## 4. Workflow Relationships and Thresholds (Section 4)
 

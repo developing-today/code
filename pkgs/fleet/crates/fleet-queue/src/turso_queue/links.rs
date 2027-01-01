@@ -393,7 +393,11 @@ pub(crate) fn seed_task_links(
     if links.is_empty() {
         return Ok(());
     }
-    let mut statements = vec![("BEGIN IMMEDIATE", Vec::new())];
+    let in_stream = t.in_stream();
+    let mut statements = Vec::with_capacity(links.len() + if in_stream { 0 } else { 2 });
+    if !in_stream {
+        statements.push(("BEGIN IMMEDIATE", Vec::new()));
+    }
     for link in &links {
         let mut args = link_insert_args(task_id, link, actor, created_at);
         args.extend([
@@ -409,7 +413,9 @@ pub(crate) fn seed_task_links(
             args,
         ));
     }
-    statements.push(("COMMIT", Vec::new()));
+    if !in_stream {
+        statements.push(("COMMIT", Vec::new()));
+    }
     t.exec_batch(&statements)?;
     Ok(())
 }
@@ -642,9 +648,15 @@ pub(crate) fn sync_task_deps(
 ) -> Result<Vec<Value>, TErr> {
     let (cache, writes) = prepare_task_deps(task_id, block_id, deps, fallback_created_at, source);
     if !writes.is_empty() {
-        let mut statements = vec![("BEGIN IMMEDIATE", Vec::new())];
+        let in_stream = t.in_stream();
+        let mut statements = Vec::with_capacity(writes.len() + if in_stream { 0 } else { 2 });
+        if !in_stream {
+            statements.push(("BEGIN IMMEDIATE", Vec::new()));
+        }
         statements.extend(writes);
-        statements.push(("COMMIT", Vec::new()));
+        if !in_stream {
+            statements.push(("COMMIT", Vec::new()));
+        }
         t.exec_batch(&statements)?;
     }
     Ok(cache)

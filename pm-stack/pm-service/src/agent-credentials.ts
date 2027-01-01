@@ -14,7 +14,8 @@
  *     tenant must be the session's own `binding_id` and is never
  *     `'*'` at issuance (cross-tenant agents hold one credential
  *     per tenant);
- *   - TTL is at most 30 days; rotation is by re-issuance;
+ *   - TTL is at most 365 days (>30 days carries a UI exposure
+ *     warning); rotation is by re-issuance;
  *   - the secret is generated here, shown exactly once in the
  *     issuance result, and never stored — only its SHA-256 digest
  *     reaches the metadata store (see
@@ -34,9 +35,11 @@
  */
 import type { AgentCredentialMetadata } from "./agent-front-door.ts";
 import type { AgentCredentialStore, StoredAgentCredential } from "./agent-credential-store.ts";
+import { authorizePmRoute } from "./authz-gate.ts";
 import type { ResolvedPrincipal, Role } from "./front-door.ts";
 
-export const AGENT_CREDENTIAL_MAX_TTL_SEC = 30 * 86400;
+export const AGENT_CREDENTIAL_WARN_TTL_SEC = 30 * 86400;
+export const AGENT_CREDENTIAL_MAX_TTL_SEC = 365 * 86400;
 export const AGENT_ACCESS_TOKEN_TTL_SEC = 15 * 60;
 const DEFAULT_TTL_SEC = 86400;
 
@@ -121,19 +124,26 @@ export async function issueAgentCredential(
 ): Promise<IssuedAgentCredential> {
   try {
     if (typeof deps.auditLifecycle !== "function") return { ok: false, reason: "issuance_failed" };
-    if (!session.roles.some((role) => MINTING_ROLES.has(role))) return { ok: false, reason: "not_minting_role" };
+    if (
+      !session.roles.some((role) => MINTING_ROLES.has(role)) ||
+      !authorizePmRoute(session, "pm:agent-credentials:admin", session.bindingId).allowed
+    ) {
+      return { ok: false, reason: "not_minting_role" };
+    }
     // Single tenant, never '*'. By default the tenant must be the
-    // session's own binding; operator management may mint for any
-    // active tenant, recorded under that tenant's owner.
+    // session's own binding (verified through evaluateAuthz); operator
+    // management may mint for any active tenant, recorded under that
+    // tenant's owner.
     if (typeof input.tenantId !== "string" || input.tenantId.length === 0 || input.tenantId === "*")
       return { ok: false, reason: "invalid_tenant" };
     let owner = { accountId: session.accountId, bindingId: session.bindingId };
     if (input.tenantId !== session.bindingId) {
       if (!deps.operatorManagement) return { ok: false, reason: "invalid_tenant" };
       const resolved = await deps.operatorManagement.resolveTenant(input.tenantId);
-      if (resolved === null || resolved.bindingId !== input.tenantId)
-        return { ok: false, reason: "invalid_tenant" };
+      if (resolved === null || resolved.bindingId !== input.tenantId) return { ok: false, reason: "invalid_tenant" };
       owner = resolved;
+    } else if (!authorizePmRoute(session, "pm:agent-credentials:admin", input.tenantId).allowed) {
+      return { ok: false, reason: "invalid_tenant" };
     }
     if (typeof input.audience !== "string" || input.audience.length === 0)
       return { ok: false, reason: "invalid_audience" };
@@ -184,13 +194,20 @@ export async function revokeAgentCredential(
   jti: string,
   deps: AgentCredentialDeps,
 ): Promise<{ ok: true } | { ok: false; reason: "not_minting_role" | "not_found" | "not_owner" | "audit_unavailable" }> {
-  if (!session.roles.some((role) => MINTING_ROLES.has(role))) return { ok: false, reason: "not_minting_role" };
+  if (
+    !session.roles.some((role) => MINTING_ROLES.has(role)) ||
+    !authorizePmRoute(session, "pm:agent-credentials:admin", session.bindingId).allowed
+  ) {
+    return { ok: false, reason: "not_minting_role" };
+  }
   if (typeof deps.auditLifecycle !== "function") return { ok: false, reason: "audit_unavailable" };
   const record = await deps.store.getByJti(jti);
   if (record === null) return { ok: false, reason: "not_found" };
   if (
     !deps.operatorManagement &&
-    (record.accountId !== session.accountId || record.bindingId !== session.bindingId)
+    (record.accountId !== session.accountId ||
+      record.bindingId !== session.bindingId ||
+      !authorizePmRoute(session, "pm:agent-credentials:admin", record.bindingId).allowed)
   )
     return { ok: false, reason: "not_owner" };
   const now = Math.floor((deps.now ?? (() => Date.now() / 1000))());
@@ -223,7 +240,12 @@ export async function listAgentCredentials(
   session: ResolvedPrincipal,
   deps: AgentCredentialDeps,
 ): Promise<{ ok: true; credentials: AgentCredentialView[] } | { ok: false; reason: "not_minting_role" }> {
-  if (!session.roles.some((role) => MINTING_ROLES.has(role))) return { ok: false, reason: "not_minting_role" };
+  if (
+    !session.roles.some((role) => MINTING_ROLES.has(role)) ||
+    !authorizePmRoute(session, "pm:agent-credentials:admin", session.bindingId).allowed
+  ) {
+    return { ok: false, reason: "not_minting_role" };
+  }
   const now = Math.floor((deps.now ?? (() => Date.now() / 1000))());
   const rows = await deps.store.list();
   const visible = deps.operatorManagement

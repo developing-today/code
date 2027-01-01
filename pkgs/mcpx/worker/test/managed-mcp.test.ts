@@ -79,10 +79,7 @@ describe("private PM-managed gateway (all admin-approved namespaces)", () => {
       expires_in: 250,
       scope: "fleet:read fleet:pr:write",
     });
-    expect(authority.exchange).toHaveBeenLastCalledWith(id, secret, MANAGED_RESOURCE, [
-      "fleet:read",
-      "fleet:pr:write",
-    ]);
+    expect(authority.exchange).toHaveBeenLastCalledWith(id, secret, MANAGED_RESOURCE, ["fleet:read", "fleet:pr:write"]);
     const badScopeForm = form();
     badScopeForm.set("scope", "admin:root");
     expect((await post(badScopeForm, "Basic " + btoa(id + ":" + secret))).status).toBe(400);
@@ -319,7 +316,12 @@ describe("private PM-managed gateway (all admin-approved namespaces)", () => {
     const allowRes = await call("pr_create", { repo: "developing-today/code", title: "t" });
     expect(allowRes.status).toBe(200);
     expect((await allowRes.json()) as { result: unknown }).toMatchObject({
-      result: { allowed: true, repo: "developing-today/code", repos: ["developing-today/code"], scope: "fleet:pr:write" },
+      result: {
+        allowed: true,
+        repo: "developing-today/code",
+        repos: ["developing-today/code"],
+        scope: "fleet:pr:write",
+      },
     });
 
     // Denied fail-closed when grant.repos is [].
@@ -352,12 +354,9 @@ describe("private PM-managed gateway (all admin-approved namespaces)", () => {
   });
 
   it("enforces lifted M2 caps, expands namespace wildcards, dispatches git.replica.*, and passes bridge args", async () => {
-    const {
-      MAX_MANAGED_SCOPES,
-      MAX_MANAGED_TOOLS,
-      MAX_TOOL_BODY,
-      handleManagedMcp,
-    } = await import("../src/managed-mcp");
+    const { MAX_MANAGED_SCOPES, MAX_MANAGED_TOOLS, MAX_TOOL_BODY, handleManagedMcp } = await import(
+      "../src/managed-mcp"
+    );
     const { resolveBridgeSelector } = await import("../src/index");
     const { isForbiddenFleetTool } = await import("../src/fleet-mcp");
     expect(MAX_TOOL_BODY).toBe(262144);

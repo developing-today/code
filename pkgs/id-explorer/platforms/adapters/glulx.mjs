@@ -70,8 +70,10 @@ export const GLULX_SYSTEM_DESCRIPTOR = deepFreeze({
   },
   license: {
     spdx: "MIT",
-    upstreamUrl: "https://www.eblong.com/zarf/glulx/Glulx-Spec.html",
-    revision: "clean-room-spec-v1",
+    upstreamUrl: "https://github.com/erkyrath/quixe/tree/d1710c27b0ac293d40bc67cb1b3de38c1ef7fa9f",
+    revision: "d1710c27b0ac293d40bc67cb1b3de38c1ef7fa9f",
+    vendorUrl: "https://github.com/developing-today-vendored/quixe/tree/d1710c27b0ac293d40bc67cb1b3de38c1ef7fa9f",
+    licenseUrl: "https://github.com/erkyrath/quixe/blob/d1710c27b0ac293d40bc67cb1b3de38c1ef7fa9f/LICENSE",
     noticesPath: "pkgs/id-explorer/platforms/notices/glulx.json",
   },
   cabinetRoute: "/try/system/glulx/",
