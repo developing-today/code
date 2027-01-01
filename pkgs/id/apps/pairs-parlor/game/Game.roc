@@ -11,6 +11,7 @@
 # turns/hints), a loss eases it. Snapshots stay legacy P2 while all
 # new fields are default, else P3 (see snapshot/restore below).
 import kit.Tape
+import cards.Cards
 
 Model : {
     seed : U64, pos : U64, choice : U64, journal : Str,
@@ -48,19 +49,9 @@ put = |cards, i, card| match List.set(cards, i, card) {
     Err(_) => cards
 }
 
-# In-place permutation by descending prefix. Deal zero is the fixed
-# teaching deal, while the other 63 seeds drive Fisher-Yates swaps.
+# Shared legacy teaching-deal permutation; keep the game's own encoding.
 shuffle : List(U64), U64 -> List(U64)
-shuffle = |cards, seed| {
-    order = List.map_with_index(cards, |_v, i| List.len(cards) - 1 - i)
-    dealt = List.fold(order, { pile: cards, rng: seed }, |prev, i| {
-        rng = (prev.rng * 48271 + 31) % 2147483647
-        j = rng % (i + 1)
-        swapped = put(put(prev.pile, i, at(prev.pile, j)), j, at(prev.pile, i))
-        { pile: swapped, rng: rng }
-    })
-    if seed == 0 { cards } else { dealt.pile }
-}
+shuffle = Cards.midway_teaching_shuffle
 
 char_at : List(U8), U64 -> Str
 char_at = |bytes, i| match List.get(bytes, i) {
@@ -727,3 +718,10 @@ expect {
 expect restore("P2AAM") == init(0) and restore("P2AAAxAM") == play(init(0), "x")
 expect restore("P3AAMBAAKAAAA") == init(0) and restore("P3AAMAAAAAAAA") == init(0)
     and restore("P3AAMBAAABAAA") == init(0)
+
+# Exact pre-extraction board orders, including repeated card values.
+expect init(0).cards == [5, 15, 34, 48, 15, 9, 48, 22, 22, 5, 34, 9]
+expect init(1).cards == [48, 15, 48, 22, 9, 5, 34, 22, 9, 15, 5, 34]
+expect init(17).cards == [34, 48, 34, 22, 5, 22, 5, 9, 15, 15, 9, 48]
+expect init(63).cards == [34, 15, 22, 9, 5, 48, 48, 34, 5, 9, 22, 15]
+expect deal_model(63, 4095, 1, 0).cards == [9, 34, 48, 5, 22, 15, 15, 22, 48, 34, 9, 5]
