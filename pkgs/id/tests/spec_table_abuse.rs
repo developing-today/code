@@ -4,6 +4,18 @@
 //! Covers `Refusal` retry clamping and permanent-block semantics, `AbusePolicy`
 //! defaults, `AbuseEvaluator` per-endpoint connection caps, token-bucket refill
 //! and oversize refusal rules, atomic frame+byte admission, and idle pruning.
+//!
+//! # ABI.md Drift Audit (`2027-01-01T06:21:12Z`)
+//!
+//! Audited against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` at base `8e0e8d1928f575c4fc1c6cf846b5eb3d935ca9da`.
+//!
+//! - **Surface**: Pure Rust `id` spec-table test suite for `id_core::abuse` (`Refusal`,
+//!   `AbusePolicy`, `AbuseEvaluator`); defines no `extern "C"`, `#[no_mangle]`, `roc_fx_*`, or
+//!   `roc_alloc` FFI symbols.
+//! - **Drift Status**: Zero ABI drift detected; no Roc host/guest calling-convention boundary is
+//!   crossed by this test module.
 
 use id_core::abuse::{
     ABUSE_COUNTER_RETENTION_MS, AbuseEvaluator, AbusePolicy, BucketLimits, RETRY_CAP_MS,
