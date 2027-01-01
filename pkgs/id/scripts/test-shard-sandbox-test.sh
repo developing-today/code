@@ -62,16 +62,32 @@ check_shard() {
     fail "shard ${shard}/4 made an unexpected number of cargo calls (log: $(cat "${CARGO_LOG}"))"
 }
 
-# Sorted targets are a,b,c,d,e,f,g,h,nested; the reference partition is
-# index modulo four. Shard zero also retains the existing bins/doc calls.
-check_shard 0 'cargo nextest run --all-features --test=a --test=e --test=nested -E not test(serve_tests)' 3
+# Equal-size targets break ties by name and shard index. Shards 0 and
+# 3 already carry one link unit each, for bins and docs respectively.
+check_shard 0 'cargo nextest run --all-features --test=c --test=g -E not test(serve_tests)' 2
 grep -Fqx 'cargo nextest run --all-features --bins -E not test(serve_tests)' "${CARGO_LOG}" ||
   fail 'shard 0 lost its --bins invocation'
+check_shard 1 'cargo nextest run --all-features --test=a --test=d --test=h -E not test(serve_tests)' 1
+check_shard 2 'cargo nextest run --all-features --test=b --test=e --test=nested -E not test(serve_tests)' 1
+check_shard 3 'cargo nextest run --all-features --test=f -E not test(serve_tests)' 2
 grep -Fqx 'cargo test --all-features --doc' "${CARGO_LOG}" ||
-  fail 'shard 0 lost its --doc invocation'
-check_shard 1 'cargo nextest run --all-features --test=b --test=f -E not test(serve_tests)' 1
-check_shard 2 'cargo nextest run --all-features --test=c --test=g -E not test(serve_tests)' 1
-check_shard 3 'cargo nextest run --all-features --test=d --test=h -E not test(serve_tests)' 1
+  fail 'last shard lost its --doc invocation'
+
+# The former modulo assignment put both large targets on the same
+# worker. The new plan must isolate them and preserve the whole set.
+for name in a e; do
+  head -c 262144 /dev/zero >"tests/$name.rs"
+done
+: >"$CARGO_LOG"
+for shard in 0 1 2 3; do
+  bash ./test-shard-sandbox.sh "$shard" 4 >"$tmp/out"
+done
+if grep -q -- '--test=a .*--test=e ' "$CARGO_LOG"; then fail 'heavy inputs co-located'; fi
+printf '%s\n' a b c d e f g h nested >"$tmp/targets"
+grep -oE -- '--test=[a-z]+' "$CARGO_LOG" | cut -d= -f2 | sort >"$tmp/picked"
+diff -u "$tmp/targets" "$tmp/picked" || fail 'weighted partition dropped or repeated a target'
+: >tests/a.rs
+: >tests/e.rs
 
 # Decimal arguments with leading zeroes remain decimal, not Bash octal.
 : >"${CARGO_LOG}"
@@ -79,10 +95,10 @@ bash ./test-shard-sandbox.sh 00 04 >"${tmp}/out" 2>"${tmp}/err" || {
   cat "${tmp}/err" >&2
   fail 'leading-zero decimal invocation failed'
 }
-grep -Fqx 'cargo nextest run --all-features --test=a --test=e --test=nested -E not test(serve_tests)' "${CARGO_LOG}" ||
+grep -Fqx 'cargo nextest run --all-features --test=c --test=g -E not test(serve_tests)' "${CARGO_LOG}" ||
   fail 'leading-zero decimal invocation selected the wrong targets'
 cargo_calls="$(wc -l <"${CARGO_LOG}")"
-[[ ${cargo_calls} -eq 3 ]] ||
+[[ ${cargo_calls} -eq 2 ]] ||
   fail 'leading-zero decimal invocation made an unexpected number of cargo calls'
 
 # The largest signed Bash integer is valid as COUNT, including with leading
@@ -277,6 +293,64 @@ EOF
   FAIL_SECOND=yes bash "$script" 0 1 >"$tmp/out" 2>"$tmp/err" || rc=$?
   [[ $rc -eq 82 ]] || fail 'failed batch status lost'
   diff -u "$tmp/expected" "$CARGO_LOG" || fail 'failed batch suppressed later tests'
+)
+
+# Oracle: each eligible Cargo integration name occurs once, including a
+# shared root/member name. Non-default and independently run targets stay out.
+(
+  mkdir -p "$tmp/members"/{tests,crates/id-core/tests}
+  cd "$tmp/members"
+  touch Cargo.toml tests/shared.rs crates/id-core/tests/{shared,member_only}.rs
+  cat >justfile <<'EOF'
+test-crate-integration:
+    cargo nextest run --all-features -p id-core --test probe_petname_load
+EOF
+  printf '#!%s\n' "$BASH" >"$tmp/bin/cargo"
+  cat >>"$tmp/bin/cargo" <<'EOF'
+if [[ $1 == metadata ]]; then
+  cat <<JSON
+{
+  "workspace_default_members":["root","core","pg","intake"],
+  "packages":[
+    {"id":"root","name":"id","manifest_path":"$PWD/Cargo.toml","targets":[
+      {"kind":["test"],"test":true,"name":"shared"}]},
+    {"id":"core","name":"id-core","manifest_path":"$PWD/crates/id-core/Cargo.toml","targets":[
+      {"kind":["test"],"test":true,"name":"shared","src_path":"$PWD/crates/id-core/tests/shared.rs"},
+      {"kind":["test"],"test":true,"name":"${MEMBER_NAME:-member_only}","src_path":"$PWD/crates/id-core/tests/member_only.rs"},
+      {"kind":["test"],"test":true,"name":"probe_petname_load"},
+      {"kind":["lib"],"test":true,"name":"id_core"}]},
+    {"id":"pg","name":"id-pg"},
+    {"id":"intake","name":"id-import-local"},
+    {"id":"other","name":"id-native-shell"}
+  ]
+}
+JSON
+  exit 0
+fi
+printf 'cargo %s\n' "$*" >>"$CARGO_LOG"
+EOF
+  : >"$CARGO_LOG"
+  for shard in 0 1; do
+    bash "$script" "$shard" 2 >"$tmp/out"
+  done
+  grep -oE -- '--test=[a-z_]+' "$CARGO_LOG" | sort >"$tmp/member-plan"
+  printf '%s\n' --test=member_only --test=shared >"$tmp/member-expected"
+  diff -u "$tmp/member-expected" "$tmp/member-plan" || fail 'workspace test target lost or repeated'
+  [[ $(grep -c -- '--package=id --package=id-core --test=' "$CARGO_LOG") == 2 ]] ||
+    fail 'wrong package set for member tests'
+  : >"$CARGO_LOG"
+  if MEMBER_NAME='bad:target' bash "$script" 0 1 >"$tmp/out" 2>"$tmp/err"; then
+    fail 'unsafe member name accepted'
+  fi
+  [[ ! -s $CARGO_LOG ]] || fail 'unsafe member metadata reached the test runner'
+  cat >justfile <<'EOF'
+test-crate-integration:
+    cargo nextest run --all-features -p id-core --test missing_alias
+EOF
+  if bash "$script" 0 1 >"$tmp/out" 2>"$tmp/err"; then
+    fail 'missing dedicated target accepted'
+  fi
+  [[ ! -s $CARGO_LOG ]] || fail 'unknown dedicated test reached the runner'
 )
 
 echo 'test-shard-sandbox tests passed'
