@@ -5311,3 +5311,56 @@ test("M6 Phase 1 Iter 7 security regressions: forged ZZT systemId/profileId cann
 
 
 
+
+test("CHIP-8 independent ticks and non-default pacing survive seeking and run-frame replay (#31684)", () => {
+  const coreWasmModule = loadMod("chip8/core/chip8_core.wasm");
+  // Set both timers to 9 and loop at 0x206.
+  const romBytes = Uint8Array.of(0x60, 9, 0xf0, 0x15, 0xf0, 0x18, 0x12, 6);
+  for (const profileId of ["chip8", "superchip", "xochip"]) {
+    const make = () => createChip8Adapter({
+      descriptor: defaultRegistry.get(profileId), profileId, coreWasmModule,
+    });
+    const live = createRecordedAdapter(make(), { systemId: profileId, profileId });
+    assert.equal(live.load(romBytes, { tickrate: 7, profileId }).ok, true);
+    live.step(3);
+    live.tickTimer();
+    live.tickTimer();
+    assert.equal(live.getRecords().dt, 7);
+    live.resume();
+    live.runFrame();
+    live.pause();
+    live.tickTimer(1);
+    assert.equal(live.getRecords().cycles, 10);
+    assert.equal(live.getRecords().dt, 5);
+    const recording = live.getReplayRecording();
+    assert.equal(recording.startPaused, true);
+    assert.equal(recording.chip8Tickrate, 7);
+    assert.deepEqual(recording.events, [
+      { frame: 0, kind: "step", count: 3 },
+      { frame: 0, kind: "tickTimer", count: 2 },
+      { frame: 0, kind: "resume" },
+      { frame: 1, kind: "pause" },
+      { frame: 1, kind: "tickTimer" },
+    ]);
+    const { header, frames } = encodeVmReplayToRunFrames(recording);
+    const decoded = decodeRunFramesToVmReplay(header, frames);
+    assert.equal(decoded.recordingSha256, recording.recordingSha256);
+    assert.deepEqual(decoded.events, recording.events);
+    const result = replayVmRecording({ adapter: make(), romBytes, recording: decoded, verifyCheckpoints: true });
+    assert.equal(result.ok, true, result.reason);
+    assert.equal(result.finalStateSha256, recording.finalStateSha256);
+    assert.equal(live.seekToFrame(0).ok, true);
+    assert.equal(live.seekToFrame(1).stateSha256, recording.finalStateSha256);
+
+    const validate = (fields) => validateVmReplayRecording({ ...recording, ...fields });
+    assert.equal(validate({ chip8Tickrate: 8 }).ok, false, "pacing changes the canonical hash");
+    assert.equal(validate({ chip8Tickrate: 1001 }).code, "invalid_tickrate");
+    assert.equal(validate({ events: [{ frame: 0, kind: "tickTimer", count: 601 }] }).code, "invalid_event_payload");
+    assert.equal(validateVmReplayRecording(recording, { maxSteps: 5 }).code, "step_budget_exceeded");
+    assert.equal(validate({ systemId: "wasm4", profileId: "default" }).code, "invalid_tickrate");
+    assert.equal(live.resetSameRom().ok, true);
+    assert.equal(live.getReplayRecording().chip8Tickrate, 7);
+    assert.equal(live.load(romBytes, { profileId }).ok, true);
+    assert.equal(live.getReplayRecording().chip8Tickrate, undefined);
+  }
+});

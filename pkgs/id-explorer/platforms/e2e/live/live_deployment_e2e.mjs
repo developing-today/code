@@ -39,12 +39,12 @@
  *   - --json pointing to an existing directory or through a non-directory parent path
  *
  * Exit Codes:
- *   0  100% pass: total > 0 && failed === 0 && skipped === 0
+ *   0  100% pass: total === 32 && failed === 0 && skipped === 0
  *   1  Any live E2E check failure or runtime error
  *   2  CLI usage error (#3352)
  */
 
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchHeadlessChrome } from "../helpers/env.mjs";
@@ -121,7 +121,7 @@ export function formatUsage() {
     "  --help              Show this usage message and exit 0.",
     "",
     "Exit codes:",
-    "  0  All live checks passed (total > 0, failed == 0, skipped == 0)",
+    "  0  All live checks passed (total === 32, failed == 0, skipped == 0)",
     "  1  Any live E2E check failure or runtime error",
     "  2  CLI usage error (#3352)",
     "",
@@ -434,6 +434,88 @@ async function inspectPhases(browser, baseUrl, timeoutMs, sha) {
   }
 }
 
+// The shared runtime notices cover 25 profiles with 22 independently
+// attributed families. Compare against checked-in source, not another
+// response from the same server or just the first (CHIP-8) license.
+export function checkCabinetEvidence(systemId, sample) {
+  assertCondition(GOLDEN_SYSTEM_IDS.includes(systemId), "unreviewed cabinet");
+  const family = ({ superchip: "chip8", xochip: "chip8", gbc: "gb" })[systemId] || systemId;
+  const file = family === "chip8" ? "chip8-archive" : family;
+  const expected = JSON.parse(readFileSync(new URL("../../notices/" + file + ".json", import.meta.url), "utf8"));
+  assertCondition(sample.firstTitle?.trim() && /License: \S.+ · Author: \S/.test(sample.firstMeta || ""),
+    systemId + ": empty first-use attribution");
+  const rows = sample.notices.filter(row => row.title === family + " — " + expected.component);
+  assertCondition(sample.notices.length === 22 && rows.length === 1, systemId + ": missing or duplicate runtime attribution");
+  const notice = rows[0];
+  assertCondition(notice.spdx === "(" + expected.spdx + ")" && expected.attribution?.trim() &&
+    notice.credit.startsWith(expected.attribution.trim()), systemId + ": runtime license or credit mismatch");
+  const cc0 = JSON.parse(readFileSync(new URL("../../notices/chip8-archive.json", import.meta.url), "utf8"));
+  assertCondition(cc0.licenseText?.trim() && sample.licenseText === cc0.licenseText.trim(),
+    systemId + ": incomplete license text");
+  assertCondition(sample.saved && sample.stepDraws === 1 && sample.restoreDraws === 1 &&
+    sample.sameFrame && sample.restored, systemId + ": save, step or frame restoration failed");
+  return { family, spdx: expected.spdx, stepDraws: sample.stepDraws, restored: sample.restored };
+}
+
+async function inspectNotices(baseUrl, timeoutMs) {
+  const url = baseUrl + "/try/platforms/notices/THIRD_PARTY_NOTICES.md";
+  const expected = readFileSync(new URL("../../notices/THIRD_PARTY_NOTICES.md", import.meta.url));
+  const response = await fetch(url, { redirect: "error", cache: "no-store", signal: AbortSignal.timeout(timeoutMs) });
+  assertCondition(response.status === 200 && expected.length > 0 && expected.equals(Buffer.from(await response.arrayBuffer())),
+    "missing or incomplete full third-party notices");
+  return { url, bytes: expected.length };
+}
+
+async function inspectControls(page, systemId, timeout) {
+  await page.waitForSelector("[data-first-load-notice]", { state: "visible", timeout });
+  const evidence = await page.evaluate(() => {
+    const read = (node, selector) => node.querySelector(selector)?.textContent?.trim() || "";
+    return {
+      firstTitle: read(document, "[data-first-load-notice] .id-first-load-title"),
+      firstMeta: read(document, "[data-first-load-notice] .id-first-load-meta"),
+      notices: [...document.querySelectorAll("#notices-mount .notice-item")].map(row => ({
+        title: read(row, ".notice-header strong"), spdx: read(row, ".notice-spdx"),
+        credit: read(row, ".notice-meta"),
+      })),
+      licenseText: read(document, "#notices-mount .notice-license-text"),
+    };
+  });
+  await page.waitForLoadState("networkidle", { timeout });
+  await page.click("#btn-pause", { timeout });
+  await page.click("#btn-save", { timeout });
+  // Keep the pixels, save key and guest data in the disposable browser.
+  // Count actual paint operations, including for guests waiting on input.
+  const probe = await page.evaluateHandle(() => {
+    const canvas = document.querySelector("#vm-screen");
+    const ctx = canvas.getContext("2d");
+    const paint = ctx.putImageData;
+    const status = () => document.querySelector("#console-status").textContent;
+    const saved = /^Saved state /.test(status());
+    const before = canvas.toDataURL();
+    let draws = 0;
+    ctx.putImageData = function (...args) {
+      draws++;
+      return paint.apply(this, args);
+    };
+    return {
+      count() { return draws; },
+      close() {
+        ctx.putImageData = paint;
+        return { saved, restored: status() === "Restored saved state.", sameFrame: before === canvas.toDataURL(), draws };
+      },
+    };
+  });
+  try {
+    await page.click("#btn-step", { timeout });
+    const stepDraws = await probe.evaluate(p => p.count());
+    await page.click("#btn-restore", { timeout });
+    const result = await probe.evaluate(p => p.close());
+    return checkCabinetEvidence(systemId, { ...evidence, ...result, stepDraws, restoreDraws: result.draws - stepDraws });
+  } finally {
+    await probe.dispose();
+  }
+}
+
 export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expectedSha = null }) {
   const startedAt = new Date().toISOString();
   const results = [];
@@ -444,6 +526,8 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expe
     return receipt;
   });
 
+  await runCheck(results, "ORA-LIVE-NOTICES", "GET complete licenses for every family", () =>
+    inspectNotices(baseUrl, timeoutMs));
   const { browser } = await launchHeadlessChrome();
   try {
     await runCheck(results, "ORA-LIVE-TIMING", "GET public actor and run-list timings", () =>
@@ -629,15 +713,11 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expe
           const mon = attachPageMonitors(page);
           try {
             const url = `${baseUrl}/try/system/${target.systemId}/`;
-            const resp = await page.goto(url, { waitUntil: "networkidle", timeout: timeoutMs });
+            const resp = await page.goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs });
             assertCondition(resp && resp.status() === 200, `${url}: HTTP ${resp?.status()}`);
             await page.waitForSelector('body[data-state="ready"]', { timeout: timeoutMs });
 
-            // Exercise the Step control to confirm real runtime interaction without JS/WASM/CSP errors.
-            await page.waitForSelector("[data-first-load-notice]", { state: "attached", timeout: timeoutMs });
-            await page.waitForSelector("#notices-mount .notice-license-text", { state: "attached", timeout: timeoutMs });
-            await page.click("#btn-pause", { timeout: timeoutMs });
-            await page.click("#btn-step", { timeout: timeoutMs });
+            const controls = await inspectControls(page, target.systemId, timeoutMs);
 
             const dom = await page.evaluate(() => {
               const cls = document.querySelector("#runtime-classification");
@@ -734,7 +814,7 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expe
             const measured = dom.phases["Remote State"] === "measured";
             const release = dom.phases["Remote Release"];
             assertCondition(
-              release === "unknown" || (measured && release === (expectedSha || liveVersion)),
+              measured && release === (expectedSha || liveVersion),
               `${url}: missing or inconsistent remote release`,
             );
             for (const label of ["Remote Worker", "Remote DO", "Remote D1", "Remote Queue", "Remote Network (estimated)"]) {
@@ -753,6 +833,7 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expe
             mon.assertClean(`/try/system/${target.systemId}/`);
             return {
               url,
+              controls,
               heading: dom.heading,
               badge: dom.badge,
               compatibilityTier: dom.compatibilityTier,
@@ -789,7 +870,7 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expe
       passed,
       failed,
       skipped,
-      ok: total === 31 && passed === total && failed === 0 && skipped === 0,
+      ok: total === 32 && passed === total && failed === 0 && skipped === 0,
     },
     checks: results,
   };

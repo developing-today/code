@@ -2,6 +2,7 @@
 // Verifies strict option parsing and exit code 2 before any network or browser side effects.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -11,6 +12,7 @@ import {
   DEFAULT_LIVE_BASE_URL,
   LIVE_CABINET_TARGETS,
   checkPhaseProbe,
+  checkCabinetEvidence,
   verifyVersion,
   UsageError,
   parseCliArgs,
@@ -131,4 +133,24 @@ test("ORA-LIVE-TIMING: only fresh, attributed, finite anonymous reads count", ()
     { header: fields + ", id-d1;dur=NaN" }, { header: sample.header + ", compute;dur=3" },
   ]) assert.throws(() => checkPhaseProbe({ ...sample, ...change }, sha));
   assert.throws(() => checkPhaseProbe(sample, "b".repeat(40)));
+});
+
+test("ORA-LIVE-CABINET: empty notices, wrong attribution, stale frames and disconnected controls fail", () => {
+  const expected = name => JSON.parse(readFileSync(new URL("../../notices/" + name + ".json", import.meta.url), "utf8"));
+  const gb = expected("gb");
+  const item = { title: "gb — " + gb.component, spdx: "(" + gb.spdx + ")", credit: gb.attribution };
+  const sample = {
+    firstTitle: "Demo", firstMeta: "License: MIT · Author: Example",
+    notices: [item, ...Array.from({ length: 21 }, () => ({ title: "other" }))],
+    licenseText: expected("chip8-archive").licenseText.trim(),
+    saved: true, stepDraws: 1, restoreDraws: 1, sameFrame: true, restored: true,
+  };
+  assert.equal(checkCabinetEvidence("gbc", sample).family, "gb");
+  assert.throws(() => checkCabinetEvidence("gba", sample));
+  for (const swap of [
+    { firstTitle: " " }, { firstMeta: "License: " }, { licenseText: "" }, { notices: [] },
+    { notices: [{ ...item, credit: "" }, ...sample.notices.slice(1)] },
+    { stepDraws: 0 }, { stepDraws: 2 }, { restoreDraws: 0 },
+    { saved: false }, { sameFrame: false }, { restored: false },
+  ]) assert.throws(() => checkCabinetEvidence("gbc", { ...sample, ...swap }));
 });
