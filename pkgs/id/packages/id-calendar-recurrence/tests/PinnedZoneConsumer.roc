@@ -1,4 +1,5 @@
 import cal.PinnedZone
+PinnedZoneConsumer := {}.{}
 
 # Verify the pure public helper independently of either calendar adapter.
 expect PinnedZone.tzdb_version == "2025b"
