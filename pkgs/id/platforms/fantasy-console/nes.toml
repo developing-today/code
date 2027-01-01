@@ -4,18 +4,15 @@
 # Written in the provider declaration format family (IDEA-0524):
 # clean-room MIT Zig 0.16.0 wasm32-freestanding core implementing the
 # Ricoh 2A03 (MOS 6502 without BCD), PPU (256x240 RGBA8888), standard
-# 8-button controller, and 8 KiB PRG battery SRAM for Mapper 0 (NROM),
-# Mapper 2 (UxROM), and Mapper 3 (CNROM) homebrew cartridges. Not an ID/Roc
+# 8-button controller, and 8 KiB PRG battery SRAM for homebrew ROMs
+# with mappers 0, 1, 2, 3, 4, 7, 11 and 66. Not an ID/Roc
 # app execution platform (roc_app_platform = false).
-#
-# Audio (APU) is explicitly omitted in v1 (capabilities/audio omitted from
-# required capabilities; JS adapter reports audio = "none").
 
 format_version = 1
 kind = "cartridge-machine"
 roc_app_platform = false
 name = "nes"
-display_name = "Nintendo Entertainment System (Homebrew)"
+display_name = "NES (Homebrew)"
 version = 1
 epoch = 1
 provenance = "host-attested-catalogue"
@@ -26,7 +23,7 @@ companions = []
 upstream_name = "Nintendo Entertainment System (NES)"
 tier = "homebrew-subset"
 guest_format = "iNES 1.0 / NES 2.0 homebrew ROM (.nes)"
-scope = "Clean-room Zig WASM 2A03/2C02 homebrew subset (256x240 RGBA8888, mappers 0/2/3 only, no trainer, APU audio omitted). Runs supported NES homebrew ROMs only; not an ID/Roc app platform."
+scope = "Clean-room Zig WASM 2A03/2C02 core (256x240 RGBA8888, mappers 0/1/2/3/4/7/11/66 incl. MMC1, MMC3 + scanline IRQ, AxROM, Color Dreams, GxROM; no trainer; 2A03 5-channel APU 44.1 kHz stereo PCM). Runs supported NES homebrew ROMs only; not an ID/Roc app platform."
 
 [components.display]
 kind = "framebuffer"
@@ -42,7 +39,7 @@ kind = "program"
 format = "ines"
 extensions = [".nes"]
 max_bytes = 1048576
-supported_mappers = [0, 2, 3]
+supported_mappers = [0, 1, 2, 3, 4, 7, 11, 66]
 nes2_supported = true
 trainer_supported = false
 
@@ -67,6 +64,9 @@ bytes = 8192
 address_range = "0x6000-0x7FFF"
 battery_backed = true
 
+[components.audio]
+kind = "pcm"
+
 [capabilities]
 required = [
   "display.framebuffer",
@@ -74,7 +74,7 @@ required = [
   "storage.sram",
   "program.cartridge",
 ]
-optional = []
+optional = ["audio.pcm"]
 
 [specializations]
 optional = []

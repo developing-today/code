@@ -16,7 +16,7 @@ format_version = 1
 kind = "cartridge-machine"
 roc_app_platform = false
 name = "lowres-nx"
-display_name = "LowRes NX fantasy console (structured BASIC subset)"
+display_name = "LowRes NX (BASIC Subset)"
 version = 1
 epoch = 1
 provenance = "host-attested-catalogue"
@@ -27,7 +27,7 @@ companions = []
 upstream_name = "LowRes NX"
 tier = "clean-room-subset"
 guest_format = "LowRes NX structured BASIC program (.nx)"
-scope = "Clean-room sandboxed structured-BASIC subset interpreter (160x128 16-color, fixed_bytecode_vm = false, frame-yielding WAIT VBL, muted-metadata audio, zero upstream C/ObjC code). Not an ID/Roc app platform."
+scope = "Clean-room sandboxed structured-BASIC subset interpreter (160x128 16-color, fixed_bytecode_vm = false, frame-yielding WAIT VBL, event-driven WebAudio tone synthesis, zero upstream C/ObjC code). Not an ID/Roc app platform."
 
 [components.display]
 kind = "framebuffer"

@@ -1,4 +1,4 @@
-# Minimal fixed-capability fantasy-console profile (IDEA-0453, issue #23024;
+# Minimal fixed-capability cartridge machine profile (IDEA-0453, issue #23024;
 # classified under #32083 as a cartridge-machine profile, not an ID/Roc app
 # execution platform).
 #
@@ -19,9 +19,10 @@
 
 format_version = 1
 kind = "profile"
-name = "fantasy-console-minimal"
-display_name = "Minimal fixed-capability fantasy console"
-version = 1
+name = "cartridge-machine-minimal"
+aliases = ["fantasy-console-minimal"]
+display_name = "Minimal fixed-capability cartridge machine"
+version = 2
 epoch = 1
 
 # The five capabilities, in the cartridge machine declarations' vocabulary.
