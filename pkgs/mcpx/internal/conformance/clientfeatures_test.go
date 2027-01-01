@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/developing-today/code/pkgs/mcpx/internal/elicit"
 	"github.com/developing-today/code/pkgs/mcpx/internal/mcpclient"
 	"github.com/developing-today/code/pkgs/mcpx/internal/mcpserver"
 )
@@ -544,15 +545,15 @@ func TestClientFeaturesClient(t *testing.T) {
 		}
 	})
 
-	// The -1 half of this requirement (Phase 1 of #1834, issue #1835): a
-	// sampling refusal reaches the upstream as code -1 naming the action,
-	// not flattened to -32603. The -32602 content half (tool result
-	// missing / mixed with other content) stays an open gap for Phase 2
-	// (#1836) -- see the reworded gap in coverage_clientfeatures.go.
+	// 2025-11-25 sampling error table: distinguish an actual refusal
+	// from malformed tool messages using the broker's validator (#1836).
 	cli("sampling-client-errors-user-rejected-and-tool-shape", func(t *testing.T, rev string) {
 		o := clientOpts()
-		o.OnServerRequest = func(context.Context, string, json.RawMessage) (any, error) {
-			return nil, mcpclient.UserRejectedError("the sampling request was decline")
+		o.OnServerRequest = func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+			if err := elicit.ValidateSampleRequest(params, rev >= "2025-11-25"); err != nil {
+				return nil, &elicit.SamplingInvalidParams{Err: err}
+			}
+			return nil, mcpclient.UserRejectedError("the sampling request was declined")
 		}
 		if isModern(rev) {
 			p := newPeer(t, rev)
@@ -579,6 +580,15 @@ func TestClientFeaturesClient(t *testing.T) {
 		e := asMap(r["error"])
 		if e == nil || e["code"] != float64(-1) {
 			t.Errorf("a sampling refusal was not relayed as -1: %v", r)
+		}
+		const use = `{"role":"assistant","content":{"type":"tool_use","id":"a","name":"x","input":{}}}`
+		const mixed = `{"role":"user","content":[{"type":"tool_result","toolUseId":"a"},{"type":"text","text":"extra"}]}`
+		for _, body := range []string{use, use + "," + mixed} {
+			params := json.RawMessage(`{"maxTokens":7,"messages":[` + body + `]}`)
+			reply := p.ask(t, "sampling/createMessage", params)
+			if asMap(reply["error"])["code"] != float64(-32602) {
+				t.Errorf("malformed tool exchange did not return -32602: %v", reply)
+			}
 		}
 	})
 

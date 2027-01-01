@@ -16,7 +16,10 @@ fn classify_response_treats_non_json_2xx_and_non_2xx_as_failures() {
     assert_eq!(classify_response(204, false), Err(Failure::NonJsonBody));
 
     for status in [100u16, 301, 307, 400, 401, 403, 404, 429, 500, 503] {
-        assert_eq!(classify_response(status, true), Err(Failure::Status(status)));
+        assert_eq!(
+            classify_response(status, true),
+            Err(Failure::Status(status))
+        );
         assert_eq!(
             classify_response(status, false),
             Err(Failure::Status(status))
@@ -159,7 +162,11 @@ fn value_predicates_distinguish_finite_scalars_null_and_lists() {
         assert!(!non_finite.is_finite_scalar());
     }
 
-    let list = Value::List(vec![Value::Int(1), Value::Bool(true), Value::Text("ok".to_owned())]);
+    let list = Value::List(vec![
+        Value::Int(1),
+        Value::Bool(true),
+        Value::Text("ok".to_owned()),
+    ]);
     assert!(list.is_list());
     assert!(!list.is_scalar());
     assert!(!list.is_finite_scalar());

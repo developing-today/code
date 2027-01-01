@@ -23,7 +23,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
   GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 
 repo_root="$(git rev-parse --show-toplevel)"
-for tool in nix bun python3 curl sha256sum base64 od tr cut sed tar find; do
+for tool in nix bun python3 curl tr sed; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "godot-sketch-host-smoke: required build tool is missing: $tool" >&2
     exit 1
@@ -64,29 +64,36 @@ if [[ ! $roc_tag =~ ^nightly-[A-Za-z0-9._-]+$ ]]; then
   echo "godot-sketch-host-smoke: malformed roc-version pin: '$roc_tag'" >&2
   exit 1
 fi
-roc_asset="roc_nightly-linux_x86_64-${roc_tag#nightly-}.tar.gz"
-roc_archive="$tmp/$roc_asset"
-roc_bin_dir="$tmp/roc"
-mkdir -p "$roc_bin_dir"
-curl --fail --silent --show-error --location \
-  "https://github.com/roc-lang/nightlies/releases/download/$roc_tag/$roc_asset" \
-  --output "$roc_archive"
-roc_expected="$(printf '%s' 'iTyG0toKTDkMvb1CWM5F1obl7BW0Lu64Ef0axEU3cU8=' | base64 -d | od -An -tx1 | tr -d ' \n')"
-roc_actual="$(sha256sum "$roc_archive" | cut -d ' ' -f1)"
-if [[ $roc_actual != "$roc_expected" ]]; then
-  echo "godot-sketch-host-smoke: pinned Roc archive checksum mismatch" >&2
+# Use the same fixed-output Roc archive (including its platform-specific
+# SHA-256) and locked Zig as the ID build. Nix rejects a bad archive before
+# installation. Verify the executable's own version before running a build.
+if ! toolchain="$(
+  cd "$repo_root" &&
+    nix build --no-link --print-out-paths --impure --expr '
+      let
+        id = builtins.getFlake (toString ./pkgs/id);
+        pkgs = import id.inputs.nixpkgs { system = "x86_64-linux"; };
+      in pkgs.buildEnv {
+        name = "godot-sketch-tools";
+        paths = [ (pkgs.callPackage ./pkgs/id/nix/roc.nix {}) pkgs.zig_0_16 ];
+        pathsToLink = [ "/bin" ];
+      }
+    '
+)"; then
+  echo "godot-sketch-host-smoke: pinned Roc and Zig toolchain build failed" >&2
   exit 1
 fi
-tar -xzf "$roc_archive" -C "$roc_bin_dir"
-roc_bin="$(find "$roc_bin_dir" -type f -name roc -perm -u+x -print -quit)"
-test -n "$roc_bin" || {
-  echo "godot-sketch-host-smoke: pinned Roc archive has no executable" >&2
+if [[ -z $toolchain || ! -x $toolchain/bin/roc || ! -x $toolchain/bin/zig ]]; then
+  echo "godot-sketch-host-smoke: pinned toolchain missing roc or zig" >&2
   exit 1
-}
+fi
+roc_bin="$toolchain/bin/roc"
 roc_version="$("$roc_bin" version)"
-nixpkgs_rev="6510408d147d8c5e6d76043e899e9251756f6a75"
-zig_package="$(nix build "github:NixOS/nixpkgs/$nixpkgs_rev#zig_0_16" --no-link --print-out-paths)"
-zig_bin="$zig_package/bin/zig"
+if [[ $roc_version != "Roc compiler version $roc_tag" ]]; then
+  echo "godot-sketch-host-smoke: expected pinned Roc $roc_tag, got $roc_version" >&2
+  exit 1
+fi
+zig_bin="$toolchain/bin/zig"
 zig_version="$("$zig_bin" version)"
 if [[ $zig_version != "0.16.0" ]]; then
   echo "godot-sketch-host-smoke: expected pinned Zig 0.16.0, got $zig_version" >&2

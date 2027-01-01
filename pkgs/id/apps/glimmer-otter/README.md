@@ -88,20 +88,20 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/glimmer-otter/stdio/build.sh
 
 Line-by-line parity check against `pkgs/id/apps/glimmer-otter/app.toml`, `game/Game.roc` (1728 lines, 115 inline `expect` tests), `program/main.roc`, `web/main.roc`, `stdio/main.roc`, and `web/build.sh` (audited at `origin/main` `1ed74ef81f81`):
 
-| Manifest Key | Declared Value (`app.toml`) | Verified Source / Contract | Status |
-| --- | --- | --- | --- |
-| `[app].id` | `"glimmer-otter"` | `game/Game.roc:1210` (`"app_id":"glimmer-otter"` in `records`, tested at `L1552`) | Match |
-| `[app].name` | `"Glimmer Otter"` | `README.md` title | Match |
-| `[app].version` | `"0.1.0"` | Initial release manifest version | Match |
-| `[app].primary_genre` | `"adventure"` | Three-stage river-foraging puzzle-action adventure | Match |
-| `[app].genres` | `["adventure", "puzzle"]` | Turn-based tactical foraging, diving, and patrol avoidance | Match |
-| `[program].kind` | `"roc-world"` | `program/main.roc:10` binds `Game.program` (`game/Game.roc:51-61`) | Match |
-| `[program].source` | `"program/"` | `program/main.roc` and `program/build.sh` present | Match |
-| `[interfaces.web].mode` | `"adapter"` | `web/main.roc:10` binds `Game.program` to `roc-web-wasm` | Match |
-| `[interfaces.web].route` | `"/glimmer-otter"` | Canonical adapter route matching `app.id` | Match |
-| `[platforms].supported` | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` (`Inspect.stdio(Game.program)`) | Match |
-| `[platforms].default_surface` | `"text"` | Text river grid, HUD, and state-aware `Buttons:` row | Match |
-| `[platforms].line_mode` | `true` | Line-command movement, brace, dive, hint, undo, and reset protocol | Match |
-| `[platforms].wasm_bundle` | `"web/glimmer-otter-web.wasm"` | `web/build.sh:9` invokes `pkgs/id/scripts/build-midway.sh` | Match |
-| `[platforms].purity` | `"pure"` | `wants` returns `"{}"` unconditionally (`game/Game.roc:1198-1199`) | Match |
-| `[platforms].permissions` | `[]` | Zero host capabilities or subscriptions requested in `wants` | Match |
+| Manifest Key                  | Declared Value (`app.toml`)                                                                                           | Verified Source / Contract                                                                    | Status |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------ |
+| `[app].id`                    | `"glimmer-otter"`                                                                                                     | `game/Game.roc:1210` (`"app_id":"glimmer-otter"` in `records`, tested at `L1552`)             | Match  |
+| `[app].name`                  | `"Glimmer Otter"`                                                                                                     | `README.md` title                                                                             | Match  |
+| `[app].version`               | `"0.1.0"`                                                                                                             | Initial release manifest version                                                              | Match  |
+| `[app].primary_genre`         | `"adventure"`                                                                                                         | Three-stage river-foraging puzzle-action adventure                                            | Match  |
+| `[app].genres`                | `["adventure", "puzzle"]`                                                                                             | Turn-based tactical foraging, diving, and patrol avoidance                                    | Match  |
+| `[program].kind`              | `"roc-world"`                                                                                                         | `program/main.roc:10` binds `Game.program` (`game/Game.roc:51-61`)                            | Match  |
+| `[program].source`            | `"program/"`                                                                                                          | `program/main.roc` and `program/build.sh` present                                             | Match  |
+| `[interfaces.web].mode`       | `"adapter"`                                                                                                           | `web/main.roc:10` binds `Game.program` to `roc-web-wasm`                                      | Match  |
+| `[interfaces.web].route`      | `"/glimmer-otter"`                                                                                                    | Canonical adapter route matching `app.id`                                                     | Match  |
+| `[platforms].supported`       | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` (`Inspect.stdio(Game.program)`) | Match  |
+| `[platforms].default_surface` | `"text"`                                                                                                              | Text river grid, HUD, and state-aware `Buttons:` row                                          | Match  |
+| `[platforms].line_mode`       | `true`                                                                                                                | Line-command movement, brace, dive, hint, undo, and reset protocol                            | Match  |
+| `[platforms].wasm_bundle`     | `"web/glimmer-otter-web.wasm"`                                                                                        | `web/build.sh:9` invokes `pkgs/id/scripts/build-midway.sh`                                    | Match  |
+| `[platforms].purity`          | `"pure"`                                                                                                              | `wants` returns `"{}"` unconditionally (`game/Game.roc:1198-1199`)                            | Match  |
+| `[platforms].permissions`     | `[]`                                                                                                                  | Zero host capabilities or subscriptions requested in `wants`                                  | Match  |

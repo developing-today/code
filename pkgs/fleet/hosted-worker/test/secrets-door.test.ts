@@ -1095,3 +1095,63 @@ test("Actions OIDC grants oracle (P0-1/P3-1/P3-5): read and write policies for f
     403,
   );
 });
+
+// #36355 managed sync: the recurring Bitwarden -> door producer.
+function managedReq(body: unknown): Request {
+  return bearerReq("/v1/secrets/sync-managed", SECRETS_TOKEN, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+function managedEntries(count: number, value = "v1"): { name: string; value: string }[] {
+  return Array.from({ length: count }, (_, i) => ({
+    name: `managed-${String(i).padStart(3, "0")}`,
+    value,
+  }));
+}
+
+test("managed sync upserts changed only, deletes manifest-scoped, spares hosted-native", async () => {
+  const store = new FixtureSecretsStore();
+  await store.put("fleet.hosted-secrets-token", "hosted-native");
+  const deps = await makeDeps(store);
+  const first = await dispatch(managedReq({ entries: managedEntries(60) }), deps);
+  assert.equal(first.status, 200);
+  const firstBody = (await first.json()) as { written: string[]; unchanged: number; deleted: string[]; managed: number };
+  assert.equal(firstBody.written.length, 60);
+  assert.equal(firstBody.managed, 60);
+  assert.deepEqual(firstBody.deleted, []);
+
+  // Second pass: 59 same values, one dropped, one changed.
+  const second = managedEntries(59);
+  second[0] = { name: "managed-000", value: "v2" };
+  const res = await dispatch(managedReq({ entries: second }), deps);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { written: string[]; unchanged: number; deleted: string[] };
+  assert.deepEqual(body.written, ["managed-000"]);
+  assert.equal(body.unchanged, 58);
+  assert.deepEqual(body.deleted, ["managed-059"]);
+  assert.equal(await store.get("managed-059"), null);
+  assert.equal(await store.get("fleet.hosted-secrets-token"), "hosted-native");
+  const names = await store.listNames();
+  assert.ok(names.includes("fleet.hosted-secrets-token"));
+  assert.ok(!names.some((n) => n.startsWith("__fleet_")), "internal keys stay out of list");
+});
+
+test("managed sync refuses tiny sets, explicit deletes, and mass deletes whole", async () => {
+  const store = new FixtureSecretsStore();
+  const deps = await makeDeps(store);
+  const tiny = await dispatch(managedReq({ entries: managedEntries(3) }), deps);
+  assert.equal(tiny.status, 409);
+  const explicit = await dispatch(
+    managedReq({ entries: managedEntries(60), delete: ["managed-000"] }),
+    deps,
+  );
+  assert.equal(explicit.status, 400);
+  assert.equal((await dispatch(managedReq({ entries: managedEntries(100) }), deps)).status, 200);
+  // Dropping 40 of 100 managed names trips the delete cap; nothing moves.
+  const mass = await dispatch(managedReq({ entries: managedEntries(60) }), deps);
+  assert.equal(mass.status, 409);
+  assert.notEqual(await store.get("managed-099"), null);
+});

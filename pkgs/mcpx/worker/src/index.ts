@@ -47,6 +47,7 @@ import {
   protectedResourceMetadata,
   registerClient,
   RESOURCE,
+  resourceForHost,
   revokeEndpoint,
   tokenEndpoint,
   validateScopes,
@@ -636,10 +637,10 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
 
     // OAuth authorization-server surface (src/oauth.ts).
     if (path === "/.well-known/oauth-protected-resource" || path === "/.well-known/oauth-protected-resource/mcp") {
-      return protectedResourceMetadata();
+      return protectedResourceMetadata(url);
     }
     if (path === "/.well-known/oauth-authorization-server" || path === "/.well-known/openid-configuration") {
-      return authorizationServerMetadata(env.PM_MANAGED_AUTHORITY !== undefined);
+      return authorizationServerMetadata(env.PM_MANAGED_AUTHORITY !== undefined, url);
     }
     if (path === "/register") {
       if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
@@ -726,8 +727,12 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     if (!auth.ok) {
       const headers: Record<string, string> = { "content-type": "application/json" };
       if (auth.status === 401) {
+        // Point at this host's PRM document (host-relative resource
+        // for known hosts, canonical otherwise) so clients that
+        // entered an alternate hostname validate against it.
+        const prmOrigin = new URL(resourceForHost(url.hostname)).origin;
         headers["WWW-Authenticate"] =
-          'Bearer resource_metadata="https://mcpx.security.cab/.well-known/oauth-protected-resource"';
+          `Bearer resource_metadata="${prmOrigin}/.well-known/oauth-protected-resource"`;
       }
       return new Response(
         JSON.stringify(
@@ -1462,13 +1467,15 @@ export default {
     const startedAt = Date.now();
     const path = new URL(request.url).pathname;
     // Note every command that comes into MCP (#36123) for the PM
-    // Console's Live view. Clones are read after the answer is on
-    // its way; the command itself is never delayed or gated by it.
+    // Console's Live view. The body is read from a clone before the
+    // answer is sent (the runtime refuses request-stream reads
+    // after that); recording itself runs in waitUntil and never
+    // gates the command.
     const isMcpDoor = request.method === "POST" && (path === "/mcp" || path === "/");
-    const requestClone = isMcpDoor ? request.clone() : null;
+    const rawBody = isMcpDoor ? await request.clone().text().catch(() => "") : null;
     const response = await handleFetch(request, env);
-    if (requestClone) {
-      const recording = recordCommands(requestClone, response.clone(), env, startedAt);
+    if (rawBody !== null) {
+      const recording = recordCommands(request, rawBody, response.clone(), env, startedAt);
       if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(recording);
       else void recording;
     }

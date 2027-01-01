@@ -20,15 +20,15 @@ Declared in `app.toml`:
 
 ### Manifest (`app.toml`) Audit
 
-| Field | Declared in `app.toml` | Source & Contract Verification |
-| --- | --- | --- |
-| `app.id` / `name` / `version` | `stunt-bike-trials` / `Stunt Bike Trials` / `0.1.0` | Matches `app_id` in `records()` ([`game/Game.roc`](game/Game.roc) `L927`, `L959`; `38` inline `expect` checks) |
-| `app.primary_genre` / `genres` | `arcade` / `["arcade", "simulation"]` | Matches arcade catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`) |
-| `program.kind` / `source` | `roc-world` / `program/` | [`program/main.roc`](program/main.roc) (`L8`) exposes `Game.program` (`game/Game.roc:58-68`) |
-| `interfaces.web` | `mode = "adapter"`, `route = "/stunt-bike-trials"` | [`web/main.roc`](web/main.roc) (`L15`) exposes `Game.program`; builds `web/stunt-bike-trials-web.wasm` |
-| `platforms.supported` | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L8`) exposes `Game.stdio_program` (`game/Game.roc:69-74`); standalone build scripts in `program/`, `web/`, `stdio/` |
-| `platforms.default_surface` / `line_mode` | `text` / `true` | Text-first line-oriented command interface in `game/Game.roc` |
-| `platforms.purity` / `permissions` | `impure` / `["time.tick"]` (`app.toml:22-23`) | Matches `wants` (`game/Game.roc:873-879`) subscribing to `time.tick:100` while `running` and `state == riding`, else `"{}"` |
+| Field                                     | Declared in `app.toml`                                                                                                | Source & Contract Verification                                                                                                                           |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.id` / `name` / `version`             | `stunt-bike-trials` / `Stunt Bike Trials` / `0.1.0`                                                                   | Matches `app_id` in `records()` ([`game/Game.roc`](game/Game.roc) `L927`, `L959`; `38` inline `expect` checks)                                           |
+| `app.primary_genre` / `genres`            | `arcade` / `["arcade", "simulation"]`                                                                                 | Matches arcade catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`)                                                                               |
+| `program.kind` / `source`                 | `roc-world` / `program/`                                                                                              | [`program/main.roc`](program/main.roc) (`L8`) exposes `Game.program` (`game/Game.roc:58-68`)                                                             |
+| `interfaces.web`                          | `mode = "adapter"`, `route = "/stunt-bike-trials"`                                                                    | [`web/main.roc`](web/main.roc) (`L15`) exposes `Game.program`; builds `web/stunt-bike-trials-web.wasm`                                                   |
+| `platforms.supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L8`) exposes `Game.stdio_program` (`game/Game.roc:69-74`); standalone build scripts in `program/`, `web/`, `stdio/` |
+| `platforms.default_surface` / `line_mode` | `text` / `true`                                                                                                       | Text-first line-oriented command interface in `game/Game.roc`                                                                                            |
+| `platforms.purity` / `permissions`        | `impure` / `["time.tick"]` (`app.toml:22-23`)                                                                         | Matches `wants` (`game/Game.roc:873-879`) subscribing to `time.tick:100` while `running` and `state == riding`, else `"{}"`                              |
 
 ## Controls
 
@@ -85,12 +85,12 @@ are floor square roots, so every host computes the same ride.
 
 ## State and records
 
-`records()` emits JSON with 32 top-level keys: `app_id`, `seed`, `course`,
-`state`, `time`, `running`, `throttle`, `lean`, `checkpoint`, `faults`,
-`progress`, `rear`, `front`, `head`, `best_time`, `best_faults`, `ghost`,
-`board` (48 by 14), `hash`, `score`, `lap`, `grade`, `time_left`,
-`distance_to_finish`, `ghost_delta`, `warning`, `buttons`, `next_course`,
-`notice`, `hints`, `moves`, and `app_result` (`app_id:
+`records()` (`game/Game.roc:919-966`) emits JSON with 32 top-level keys: `app_id` (`"stunt-bike-trials"`), `seed` (number), `course` (number),
+`state` (string), `time` (number), `running` (boolean), `throttle` (string), `lean` (string), `checkpoint` (number), `faults` (number),
+`progress` (number), `rear` (`"<x> <y> <vx> <vy>"`), `front` (`"<x> <y> <vx> <vy>"`), `head` (`"<x> <y>"`), `best_time` (number), `best_faults` (number), `ghost` (`"<x> <y>"` or `null`),
+`board` (48 by 14 string), `hash` (string), `score` (number), `lap` (number), `grade` (string), `time_left` (number),
+`distance_to_finish` (number), `ghost_delta` (number), `warning` (string), `buttons` (string), `next_course` (number),
+`notice` (string), `hints` (number), `moves` (number), and `app_result` (`app_id:
 "stunt-bike-trials"`, `result_kind: "time_trial"`, `players: ["player"]`,
 `outcome: "in_progress" | "finished" | "crashed" | "timeout"`, `summary`). A
 finished run that is faster than the best, or as fast with fewer faults,
@@ -103,8 +103,11 @@ versions 1-3 (older histories only use commands that still parse the same way),
 bounds the history (at most 20000 short entries) before replaying it from
 `init(seed)` — rebuilding the ghost and lap — and falls back to `init(0)` when
 any command does not apply or the replayed history, time, or hash disagrees.
-The transient `NOTICE:`/`HINT` line is not stored: a rejected command leaves
-the snapshot byte-identical.
+`snapshot()` (`game/Game.roc:1009-1010`) wraps `snapshot_body(model)` with
+`HistorySave.with_note(..., "notice", model.notice)` so the current notice line
+is persisted alongside the replay body, and `restore()` (`L1012-1013`) preserves
+it via `HistorySave.keep_note(...)`; a rejected command leaves `snapshot_body`
+(seed, history, time, and hash) unchanged while updating the persisted `"notice"`.
 
 ## Build and test
 

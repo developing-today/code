@@ -40,3 +40,8 @@ of correctable input feedback.
 `role="alert"`, move focus to it, and leave the form open so the user keeps
 their draft. Throw from validators instead of calling `alert`; do this in the
 dialog factory once rather than at each call site.
+
+## 2027-01-01 - Dialog-internal async statuses need their own live region
+
+**Learning:** This app has exactly one global live region, `#app` (`public/index.html:48`). Everything inside the shared editor modal (`#modal` / `#dialogform`) sits outside it, so status text an editor writes into a dialog (`evidence.js` picture-preview messages) reaches no screen reader — and because the handler rewrites the whole status container, it also destroys the static guidance that lived in it, so sighted users lose the format limits the moment they act.
+**Action:** For every dialog that reports async progress, add a dedicated empty `role="status" aria-live="polite" aria-atomic="true"` element and keep static helper text in a sibling row, so help is neither announced on open nor wiped on the first update.

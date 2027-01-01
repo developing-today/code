@@ -69,7 +69,7 @@ export const ATLAS_TOOL_DEFINITIONS: ReadonlyArray<AdapterToolDefinition> = [
   },
   {
     name: "atlas.cache.inspect",
-    description: "Inspect Atlas query cache Durable Object metadata for a query.",
+    description: "Inspect cached Atlas query metadata (age, size, hit state) for a query.",
     inputSchema: {
       type: "object",
       properties: {
@@ -136,7 +136,7 @@ export const ATLAS_TOOL_DEFINITIONS: ReadonlyArray<AdapterToolDefinition> = [
   },
   {
     name: "atlas.retained.promote",
-    description: "Promote a retained Atlas object class to live-cold storage.",
+    description: "Move a retained Atlas object class into live-cold storage, the tier for kept-but-rarely-read data.",
     inputSchema: {
       type: "object",
       properties: {
