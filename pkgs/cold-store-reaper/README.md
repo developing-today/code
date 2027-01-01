@@ -433,4 +433,9 @@ All writers and pruners for the folder must use the same local manifest
 directory: the local retention lock coordinates concurrent processes, not
 independent hosts. Do not run a legacy pruner or another host against the
 same folder. Failed or ambiguous reference verification stops without
-claiming freshness. This option does not change the scheduled publisher.
+claiming freshness. Scheduled exporters keep the existing physical-upload
+behavior unless explicitly configured with
+`TURSO_BACKUP_REUSE_UNCHANGED=1` in their environment. Mesh-only exports
+continue producing local validated artifacts without filing Drive references.
+Keep the setting off on any host that cannot guarantee the single-manifest
+and reader/pruner compatibility requirements above.
