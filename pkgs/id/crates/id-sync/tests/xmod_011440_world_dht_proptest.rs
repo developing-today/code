@@ -64,10 +64,6 @@ fn is_strictly_sorted(items: &[String]) -> bool {
     items.windows(2).all(|pair| pair[0] < pair[1])
 }
 
-fn has_debug_output(value: &impl std::fmt::Debug) -> bool {
-    !format!("{value:?}").is_empty()
-}
-
 proptest! {
     #[test]
     fn prop_world_infohash_domain_separation_and_determinism(
@@ -113,11 +109,13 @@ proptest! {
 
         if let Ok(net) = result {
             let cloned = net.clone();
-            prop_assert!(has_debug_output(&cloned));
+            let cloned_debug = format!("{cloned:?}");
+            prop_assert!(!cloned_debug.is_empty());
         }
 
         let default_net = Network::default();
-        prop_assert!(has_debug_output(&default_net));
+        let default_debug = format!("{default_net:?}");
+        prop_assert!(!default_debug.is_empty());
     }
 
     #[test]
@@ -226,9 +224,9 @@ proptest! {
         prop_assert!(empty.added.is_empty());
         prop_assert!(empty.removed.is_empty());
         prop_assert!(empty.refused.is_empty());
-        let cloned = empty.clone();
-        prop_assert_eq!(&cloned, &empty);
-        prop_assert!(has_debug_output(&empty));
+        let report_debug = format!("{empty:?}");
+        prop_assert!(!report_debug.is_empty());
+        prop_assert_eq!(empty.clone(), empty);
 
         let mut announcer = WorldAnnouncer::with_sink(TestSink::default());
         for (world, should_add) in ops {

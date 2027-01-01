@@ -258,9 +258,9 @@ export async function deviceAuthorizeGet(request: Request, env: OAuthEnv): Promi
 
   if (!normalized) {
     const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>mcpx — device approval</title></head>
+<html lang="en"><head><meta charset="utf-8"><title>Developing MCP — device approval</title></head>
 <body style="font-family: system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1rem;">
-<h1>mcpx — device approval</h1>
+<h1>Developing MCP — device approval</h1>
 <p>Enter the enrollment code displayed by the enrolling seat.</p>
 <form method="GET" action="/authorize/device">
 <label for="user_code"><strong>User code</strong></label><br>
@@ -305,9 +305,9 @@ export async function deviceAuthorizeGet(request: Request, env: OAuthEnv): Promi
   const disallowExtraSelFalse = record.disallow_extra_capabilities === false ? " selected" : "";
 
   const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>mcpx — approve device</title></head>
+<html lang="en"><head><meta charset="utf-8"><title>Developing MCP — approve device</title></head>
 <body style="font-family: system-ui, sans-serif; max-width: 38rem; margin: 3rem auto; padding: 0 1rem;">
-<h1>mcpx — hosted approval</h1>
+<h1>Developing MCP — hosted approval</h1>
 <p>Approve enrollment code <code>${escapeHtml(record.user_code)}</code> for seat
 <strong>${escapeHtml(record.seat)}</strong> (client <code>${escapeHtml(record.client_id)}</code>)?</p>
 <dl style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 1rem;">
@@ -674,9 +674,9 @@ export async function deviceAuthorizePost(request: Request, env: OAuthEnv): Prom
   await env.OAUTH_KV.put(deviceKey, JSON.stringify(record), { expirationTtl: REVOCATION_TTL_S });
 
   const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>mcpx — approved</title></head>
+<html lang="en"><head><meta charset="utf-8"><title>Developing MCP — approved</title></head>
 <body style="font-family: system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1rem;">
-<h1>mcpx</h1>
+<h1>Developing MCP</h1>
 <p>Approved enrollment <code>${escapeHtml(record.user_code)}</code> for seat
 <strong>${escapeHtml(record.seat)}</strong> (agent <code>${escapeHtml(minted.agent_id)}</code>).</p>
 <p>The enrolling seat can now pick up its credentials once within ${escapeHtml(formatTtl(DEVICE_PICKUP_TTL_S))}.</p>

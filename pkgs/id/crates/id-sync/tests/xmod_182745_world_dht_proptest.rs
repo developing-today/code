@@ -60,10 +60,6 @@ fn make_policy(kind: u8, endpoint_worlds: &BTreeSet<String>) -> DhtPolicy {
     }
 }
 
-fn debug_name_is_network(value: &Network) -> bool {
-    format!("{value:?}").contains("Network")
-}
-
 proptest! {
     #[test]
     fn world_infohash_is_deterministic_and_separates_distinct_worlds(
@@ -104,7 +100,8 @@ proptest! {
         prop_assert_eq!(res.is_ok(), valid_pair && valid_len && valid_addrs);
 
         let default_net = Network::default();
-        prop_assert!(debug_name_is_network(&default_net));
+        let default_debug = format!("{default_net:?}");
+        prop_assert!(default_debug.contains("Network"));
         prop_assert!(Network::new(Vec::new(), Vec::new()).is_ok());
     }
 

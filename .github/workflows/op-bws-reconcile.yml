@@ -1,0 +1,79 @@
+name: op bws reconcile
+
+# CI tier policy: see .github/ci-policy.md
+#
+# #36411: the recurring Bitwarden <-> 1Password reconcile, hosted.
+# The pass (#17142 / #13948) previously ran only from a Muse seat
+# boot hook and a laptop cron; with the laptop dark and seats not
+# reliably bootstrapped, the stores had no dependable reconcile.
+# Standing order: nothing relies on the laptop. This workflow runs
+# the same pass hosted every 6 hours; tokens are fetched per run
+# over Actions OIDC (grant in
+# pkgs/fleet/hosted-worker/src/secrets-door.ts), masked, and never
+# staged as GitHub secrets. Output is names and counts only; secret
+# values stay in-process in the reconcile script. The pass keeps
+# its existing semantics: #13948 coordination marker (concurrent
+# seat/laptop passes stand down), cap 90 writes, hold-on-conflict.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 */6 * * *"
+
+permissions:
+  contents: read
+  id-token: write
+  issues: write
+
+concurrency:
+  group: op-bws-reconcile
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    name: "full (main tier): bitwarden 1password reconcile"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the reconcile unit tests
+        run: python3 -m unittest discover -s scripts/fleet/op-bws-reconcile -p 'test_op_bws_reconcile.py' -v
+      - name: Install SHA-256 pinned bws and op
+        run: |
+          set -euo pipefail
+          for bin in bws op; do
+            row="$(awk -F'\t' -v b="$bin" '!/^#/ && $1 == b {print $0; exit}' scripts/muse/pinned-binaries.tsv)"
+            url="$(printf '%s\n' "$row" | awk -F'\t' '{print $3}')"
+            sha="$(printf '%s\n' "$row" | awk -F'\t' '{print $4}')"
+            tmp="$(mktemp)"
+            curl -fsSL --retry 4 --retry-delay 2 -o "$tmp" "$url"
+            printf '%s  %s\n' "$sha" "$tmp" | sha256sum -c --quiet -
+            mkdir -p "$RUNNER_TEMP/$bin-bin"
+            unzip -qo "$tmp" -d "$RUNNER_TEMP/$bin-bin"
+            chmod +x "$RUNNER_TEMP/$bin-bin/$bin"
+            echo "$RUNNER_TEMP/$bin-bin" >> "$GITHUB_PATH"
+            rm -f "$tmp"
+          done
+      - name: Fetch reconcile tokens through the secrets door OIDC grant
+        run: |
+          set -euo pipefail
+          oidc_response="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin")"
+          oidc_token="$(jq -er '.value | strings | select(length > 0)' <<< "$oidc_response")"
+          echo "::add-mask::$oidc_token"
+          lookup="$(curl -fsS -H "Authorization: Bearer $oidc_token" \
+            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=bitwarden-secrets-manager-access-token.bws,onepassword.service-account-token")"
+          bws_token="$(jq -er '.entries[] | select(.name == "bitwarden-secrets-manager-access-token.bws" and .found == true) | .value | strings | select(length > 0)' <<< "$lookup")"
+          op_token="$(jq -er '.entries[] | select(.name == "onepassword.service-account-token" and .found == true) | .value | strings | select(length > 0)' <<< "$lookup")"
+          echo "::add-mask::$bws_token"
+          echo "::add-mask::$op_token"
+          {
+            echo "BWS_ACCESS_TOKEN=$bws_token"
+            echo "OP_SERVICE_ACCOUNT_TOKEN=$op_token"
+          } >> "$GITHUB_ENV"
+          unset oidc_response oidc_token lookup bws_token op_token
+      - name: Run the reconcile pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/fleet/op-bws-reconcile/op_bws_reconcile.py --apply --seat actions
