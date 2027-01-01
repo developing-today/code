@@ -4,16 +4,15 @@
 // - Zero vendored third-party code or fonts
 // - Strict pre-compile W3C WASM binary validation (magic, version, LEB128 bounds,
 //   Import section allowlist, no guest-defined memory section, no start section)
-// - Defense-in-depth WebAssembly.Module.imports() check
+// - Defense-in-depth parser import check
 // - Fixed 64 KiB linear memory (1 WASM page), bounded 1 KiB save disk
 // - All standard drawing primitives + compact clean-room 8x8 ASCII bitmap font
 // - Bounded tone audio ring buffer and bounded trace ring buffer
 // - Strict id.vm-save/v1 snapshot/restore with identity isolation
 // - Low-cardinality privacy-safe diagnostics
 //
-// Execution tier note: JS WebAssembly.instantiate enforces memory and import
-// limits cleanly, but cannot preempt a tight loop on the same thread without a
-// dedicated Web Worker or compile-time fuel instrumentation.
+// Guest start and update share the bounded interpreter. A native validator
+// can check a module, but guest code must never execute without a fuel cap.
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
@@ -501,31 +500,18 @@ export function validateWasm4Binary(
   };
 }
 
-function isDynamicWasmDisallowedError(err) {
-  if (typeof WebAssembly === "undefined" || typeof WebAssembly.Module !== "function") {
-    return true;
-  }
-  const msg = String(err?.message || err || "");
-  return (
-    /wasm code generation disallowed/i.test(msg) ||
-    /dynamic wasm/i.test(msg) ||
-    /code generation from strings disallowed/i.test(msg) ||
-    /WebAssembly\.Module.*not allowed/i.test(msg)
-  );
-}
-
 /**
  * Create a clean-room WASM-4 runtime adapter conforming to Contract #3.
  */
 export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0], runtimeOptions = {}) {
   const descriptor = assertDescriptorForSystem(systemDescriptor, "wasm4", "WASM-4");
-  const forceInterpreter = Boolean(
-    runtimeOptions && typeof runtimeOptions === "object" && runtimeOptions.forceInterpreter === true,
-  );
-  const interpreterFuel =
-    runtimeOptions && typeof runtimeOptions === "object" && typeof runtimeOptions.fuel === "number"
-      ? runtimeOptions.fuel
-      : undefined;
+  const declared = descriptor.limits.maxFuelPerFrame;
+  const cap = Math.min(BUILTIN_SYSTEMS[0].limits.maxFuelPerFrame,
+    Number.isSafeInteger(declared) && declared > 0 ? declared : BUILTIN_SYSTEMS[0].limits.maxFuelPerFrame);
+  const requested = runtimeOptions?.fuel;
+  const interpreterFuel = Number.isSafeInteger(requested) && requested > 0
+    ? Math.min(requested, cap)
+    : cap;
 
   let activeState = null;
   let runtimeEnv = null;
@@ -926,42 +912,24 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0], runtim
       return validation;
     }
 
-    let useInterpreter =
-      forceInterpreter ||
-      typeof WebAssembly === "undefined" ||
-      typeof WebAssembly.Module !== "function";
-    let mod = null;
-    let parsedMod = null;
-
-    if (!useInterpreter) {
-      try {
-        mod = new WebAssembly.Module(bytes);
-      } catch (err) {
-        if (isDynamicWasmDisallowedError(err)) {
-          useInterpreter = true;
-        } else {
-          lastErrorCode = "wasm_compile_error";
-          return { ok: false, code: "wasm_compile_error", reason: "WebAssembly compilation failed" };
-        }
+    let parsedMod;
+    try {
+      if (typeof WebAssembly !== "undefined" && typeof WebAssembly.validate === "function" &&
+          !WebAssembly.validate(bytes)) {
+        throw new Error("Invalid module");
       }
+      parsedMod = parseWasmModule(bytes, {
+        maxMemoryPages: 1,
+        maxMemories: 1,
+        maxTables: DEFAULT_MAX_TABLES,
+        maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
+      });
+    } catch {
+      lastErrorCode = "wasm_compile_error";
+      return { ok: false, code: "wasm_compile_error", reason: "WebAssembly validation failed" };
     }
 
-    if (useInterpreter) {
-      try {
-        parsedMod = parseWasmModule(bytes, {
-          maxMemoryPages: 1,
-          maxMemories: 1,
-          maxTables: DEFAULT_MAX_TABLES,
-          maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
-        });
-      } catch {
-        lastErrorCode = "wasm_compile_error";
-        return { ok: false, code: "wasm_compile_error", reason: "WebAssembly compilation failed" };
-      }
-    }
-
-    // Defense-in-depth import allowlist check.
-    const runtimeImports = useInterpreter ? parsedMod.imports : WebAssembly.Module.imports(mod);
+    const runtimeImports = parsedMod.imports;
     let sawMemory = false;
     for (const imp of runtimeImports) {
       if (imp.module !== "env") {
@@ -1004,7 +972,7 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0], runtim
         imp.name === WASM4_OPTIONAL_TELEMETRY_IMPORT,
     );
 
-    const exports = useInterpreter ? parsedMod.exports : WebAssembly.Module.exports(mod);
+    const exports = parsedMod.exports;
     const hasStart = exports.some((e) => e.name === "start" && e.kind === "function");
     const hasUpdate = exports.some((e) => e.name === "update" && e.kind === "function");
     if (!hasStart && !hasUpdate) {
@@ -1018,25 +986,7 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0], runtim
 
     // Build all next runtime state in local staging so a trapping start()
     // or instantiation failure leaves any previously loaded cartridge intact.
-    let nextMemory;
-    if (useInterpreter) {
-      nextMemory = createInterpretedMemory(1, 1);
-    } else {
-      try {
-        nextMemory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
-      } catch {
-        useInterpreter = true;
-        parsedMod =
-          parsedMod ||
-          parseWasmModule(bytes, {
-            maxMemoryPages: 1,
-            maxMemories: 1,
-            maxTables: DEFAULT_MAX_TABLES,
-            maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
-          });
-        nextMemory = createInterpretedMemory(1, 1);
-      }
-    }
+    const nextMemory = createInterpretedMemory(1, 1);
     const telemetry = createTelemetryCollector();
     const nextState = {
       memory: nextMemory,
@@ -1050,7 +1000,7 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0], runtim
       traceEntries: [],
       telemetry,
       frameCount: 0,
-      interpreted: useInterpreter,
+      fuelUsed: 0,
     };
     const nextEnv = createRuntimeEnv(nextState);
     if (wantsTelemetry) {
@@ -1067,45 +1017,27 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0], runtim
     nextEnv.initDefaultRegisters();
 
     try {
-      if (useInterpreter) {
-        const res = instantiateWasmInterpreted(parsedMod, nextEnv.imports, {
-          maxMemoryPages: 1,
-          maxMemories: 1,
-          maxTables: DEFAULT_MAX_TABLES,
-          maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
-          ...(interpreterFuel !== undefined ? { fuel: interpreterFuel } : {}),
-        });
-        nextState.instance = res.instance;
-      } else {
-        try {
-          nextState.instance = new WebAssembly.Instance(mod, nextEnv.imports);
-        } catch (err) {
-          if (!isDynamicWasmDisallowedError(err)) throw err;
-          parsedMod =
-            parsedMod ||
-            parseWasmModule(bytes, {
-              maxMemoryPages: 1,
-              maxMemories: 1,
-              maxTables: DEFAULT_MAX_TABLES,
-              maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
-            });
-          const res = instantiateWasmInterpreted(parsedMod, nextEnv.imports, {
-            maxMemoryPages: 1,
-            maxMemories: 1,
-            maxTables: DEFAULT_MAX_TABLES,
-            maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
-            ...(interpreterFuel !== undefined ? { fuel: interpreterFuel } : {}),
-          });
-          nextState.instance = res.instance;
-          nextState.interpreted = true;
-        }
-      }
+      const runtime = instantiateWasmInterpreted(parsedMod, nextEnv.imports, {
+        maxMemoryPages: 1,
+        maxMemories: 1,
+        maxTables: DEFAULT_MAX_TABLES,
+        maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
+        fuel: interpreterFuel,
+      });
+      nextState.instance = runtime.instance;
+      nextState.getFuelUsed = runtime.getFuelUsed;
       if (typeof nextState.instance.exports.start === "function") {
         nextState.instance.exports.start();
+        nextState.fuelUsed = runtime.getFuelUsed();
       }
-    } catch {
-      lastErrorCode = "wasm_trap";
-      return { ok: false, code: "wasm_trap", reason: "guest trapped during start()" };
+    } catch (err) {
+      lastErrorCode = err?.code === "fuel_exhausted" ? "fuel_exhausted" : "wasm_trap";
+      return {
+        ok: false, code: lastErrorCode, reason: "guest start() stopped: " + lastErrorCode,
+        // A failed start must report the staged guest's actual charge,
+        // never the previous cartridge's last successful frame.
+        fuelUsed: nextState.getFuelUsed?.() ?? null,
+      };
     }
 
     const nextDirty = nextEnv.checkAndSnapshotDirty();
@@ -1122,7 +1054,7 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0], runtim
     paused = false;
     lastErrorCode = null;
     loadMs = performance.now() - startMs;
-    return { ok: true, digest: loadedSha256, sizeBytes: validation.sizeBytes };
+    return { ok: true, digest: loadedSha256, sizeBytes: validation.sizeBytes, fuelUsed: nextState.fuelUsed };
   }
 
   function executeOneFrame() {
@@ -1142,16 +1074,20 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0], runtim
     }
     const tGuest0 = performance.now();
     try {
+      activeState.fuelUsed = 0;
       if (typeof activeState.instance.exports.update === "function") {
         activeState.instance.exports.update();
+        activeState.fuelUsed = activeState.getFuelUsed();
       }
-    } catch {
+    } catch (err) {
       paused = true;
-      lastErrorCode = "wasm_trap";
+      activeState.fuelUsed = activeState.getFuelUsed();
+      lastErrorCode = err?.code === "fuel_exhausted" ? "fuel_exhausted" : "wasm_trap";
       return {
         ok: false,
         ran: false,
-        code: "wasm_trap",
+        code: lastErrorCode,
+        fuelUsed: activeState.fuelUsed,
         frameCount: activeState.frameCount,
         frameDirty: false,
       };
@@ -1170,6 +1106,7 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0], runtim
     return {
       ok: true,
       ran: true,
+      fuelUsed: activeState.fuelUsed,
       frameCount: activeState.frameCount,
       frameDirty,
       guestMs,
@@ -1403,7 +1340,7 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0], runtim
         renderMs: 0,
         budgetMs: BUDGET_MS,
         budgetMisses,
-        fuelUsed: 0,
+        fuelUsed: activeState?.fuelUsed ?? 0,
         memBytes: activeState ? activeState.memory.buffer.byteLength : 0,
         cycles: 0,
         timers: 0,
@@ -1541,7 +1478,6 @@ export function createAdapter(options) {
   const runtimeOptions =
     options && typeof options === "object" && !Array.isArray(options)
       ? {
-          forceInterpreter: options.forceInterpreter === true,
           ...(typeof options.fuel === "number" ? { fuel: options.fuel } : {}),
         }
       : {};

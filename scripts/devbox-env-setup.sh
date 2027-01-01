@@ -97,6 +97,10 @@ ensure_apt_pkg shellcheck shellcheck
 ROC_VERSION_FILE="${REPO_ROOT}/pkgs/id/nix/roc-version"
 ROC_NIX_FILE="${REPO_ROOT}/pkgs/id/nix/roc.nix"
 ROC_TAG="$(tr -d '[:space:]' <"$ROC_VERSION_FILE")"
+if [[ ! $ROC_TAG =~ ^nightly-[A-Za-z0-9._-]+$ ]]; then
+  echo "devbox-env-setup: malformed roc-version pin" >&2
+  exit 1
+fi
 ROC_SUFFIX="${ROC_TAG#nightly-}"
 ROC_DIR="${HOME}/.local/share/plaza-tools/roc/${ROC_TAG}/roc_nightly-linux_x86_64-${ROC_SUFFIX}"
 ROC_BIN="${ROC_DIR}/roc"
@@ -105,26 +109,31 @@ if [[ ! -x $ROC_BIN ]]; then
   ROC_ASSET="roc_nightly-linux_x86_64-${ROC_SUFFIX}.tar.gz"
   ROC_URL="https://github.com/roc-lang/nightlies/releases/download/${ROC_TAG}/${ROC_ASSET}"
   curl -fsSL "$ROC_URL" -o "${TMP_DIR}/${ROC_ASSET}"
-  if [[ -f $ROC_NIX_FILE ]]; then
-    EXPECTED_SRI="$(python3 -c '
-import re, sys
-txt = open(sys.argv[1]).read()
-m = re.search(r"x86_64-linux\s*=\s*\{[^}]*hash\s*=\s*\"(sha256-[^\"]+)\"", txt, re.S)
-if m:
-    print(m.group(1))
-' "$ROC_NIX_FILE")"
-    if [[ -n $EXPECTED_SRI ]]; then
-      ACTUAL_SRI="$(python3 -c '
-import base64, hashlib, sys
-h = hashlib.sha256(open(sys.argv[1], "rb").read()).digest()
-print("sha256-" + base64.b64encode(h).decode())
-' "${TMP_DIR}/${ROC_ASSET}")"
-      if [[ $ACTUAL_SRI != "$EXPECTED_SRI" ]]; then
-        echo "ERROR: Roc tarball SRI mismatch: expected ${EXPECTED_SRI}, got ${ACTUAL_SRI}" >&2
-        exit 1
-      fi
-    fi
-  fi
+  # Stop at the platform's closing line, not the brace in the asset's
+  # ${tagSuffix} interpolation. Require a single, matching SHA-256 pin.
+  python3 - "$ROC_NIX_FILE" "${TMP_DIR}/${ROC_ASSET}" <<'PY'
+import base64
+import hashlib
+import re
+import sys
+from pathlib import Path
+
+source = Path(sys.argv[1]).read_text()
+blocks = re.findall(r"^[ \t]*x86_64-linux\s*=\s*\{(.*?)^[ \t]*\};[ \t]*$", source, re.M | re.S)
+if len(blocks) != 1:
+    sys.exit("devbox-env-setup: missing or ambiguous x86_64-linux Roc source")
+pins = re.findall(r"^[ \t]*hash\s*=\s*([^;]+);", blocks[0], re.M)
+if len(pins) != 1 or not re.fullmatch(r'"sha256-[A-Za-z0-9+/]{43}="', pins[0].strip()):
+    sys.exit("devbox-env-setup: missing, malformed or ambiguous Roc SHA-256 pin")
+expected = pins[0].strip()[1:-1]
+with open(sys.argv[2], "rb") as archive:
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: archive.read(1024 * 1024), b""):
+        digest.update(chunk)
+actual = "sha256-" + base64.b64encode(digest.digest()).decode("ascii")
+if actual != expected:
+    sys.exit(f"devbox-env-setup: Roc tarball SRI mismatch: expected {expected}, got {actual}")
+PY
   mkdir -p "$(dirname "$ROC_DIR")"
   tar -xzf "${TMP_DIR}/${ROC_ASSET}" -C "$(dirname "$ROC_DIR")"
   if [[ ! -x $ROC_BIN ]]; then

@@ -19,16 +19,18 @@
  *   --adapter <path>           External Contract #3 adapter module exporting createAdapter(options)
  *   --frames <int>             Warm frames per repetition (default: 120, integer >= 1)
  *   --reps <int>               Repetitions per workload (default: 3, integer >= 1)
- *   --tier <tier>              browser-wasm|wasmtime-aot|wasmtime-interp|wasmi|native|tui|android-webview
- *   --isolation <mode>         isolated|emulated|physical (default: isolated)
- *   --locality <mode>          local|remote-hosted|offline|native (default: local)
+ *   --tier <tier>              browser-wasm for Node, native for stdio
+ *   --isolation <mode>         isolated|emulated (physical requires a device presenter)
+ *   --locality <mode>          local|offline for Node, native for stdio (default: local)
  *   --out <path>               Write JSON suite report to PATH (default: stdout)
+ *   --resources-out <path>     Write per-repetition Node CPU and available OS sensor readings
  *   --help                     Show this help message and exit 0
  */
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
+import { cpuWallRatio, observedIteration } from "./resources.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -125,6 +127,7 @@ const VALUE_OPTIONS = new Set([
   "--isolation",
   "--locality",
   "--out",
+  "--resources-out",
 ]);
 
 function parsePositiveInt(raw, flagName) {
@@ -150,6 +153,7 @@ export function parseArgs(argv) {
     isolation: "isolated",
     locality: "local",
     out: null,
+    resourcesOut: null,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -219,6 +223,9 @@ export function parseArgs(argv) {
         }
         opts.locality = val;
         break;
+      case "--resources-out":
+        opts.resourcesOut = val;
+        break;
       case "--out":
         opts.out = val;
         break;
@@ -229,6 +236,14 @@ export function parseArgs(argv) {
 
   if (opts.help) return opts;
 
+  if (HOST_BRIDGE_WORKLOAD_IDS.includes(opts.workload)) {
+    if (!seen.has("--tier")) opts.tier = "native";
+    if (!seen.has("--locality")) opts.locality = "native";
+  }
+  verifyRunner(opts);
+  if (opts.out && opts.resourcesOut && path.resolve(opts.out) === path.resolve(opts.resourcesOut)) {
+    throw new UsageError("--out and --resources-out must name different files");
+  }
   if (opts.workload !== null && opts.adapter !== null) {
     throw new UsageError("cannot combine --workload and --adapter");
   }
@@ -236,6 +251,26 @@ export function parseArgs(argv) {
     opts.workload = "all";
   }
   return opts;
+}
+
+function verifyRunner(opts) {
+  if (opts.tier === "android-webview") {
+    throw new UsageError("WebView measurements require a real WebView presenter, not the Node runner");
+  }
+  if (opts.isolation === "physical") {
+    throw new UsageError("physical measurements require a device presenter and hardware evidence");
+  }
+  const bridge = !opts.adapter && HOST_BRIDGE_WORKLOAD_IDS.includes(opts.workload);
+  if (opts.isolation !== "isolated" && opts.isolation !== "emulated") {
+    throw new UsageError("invalid benchmark isolation");
+  }
+  if (bridge) {
+    if (opts.tier !== "native" || opts.locality !== "native") {
+      throw new UsageError("stdio requires --tier native and --locality native");
+    }
+  } else if (opts.tier !== "browser-wasm" || !["local", "offline"].includes(opts.locality)) {
+    throw new UsageError("Node workloads use --tier browser-wasm and --locality local or offline");
+  }
 }
 
 function normalizePrivacyKey(key) {
@@ -294,9 +329,32 @@ function detectGitRevision() {
   }
 }
 
+// /proc/cpuinfo also contains identifiers. Only retain numeric ARM
+// implementer + part codes, never the raw text, node name or serial.
+export function cpuModel(model, arch, readInfo = () => fs.readFileSync("/proc/cpuinfo", "utf8")) {
+  const known = model?.trim();
+  if (known && !/unknown/i.test(known)) return known;
+  if (arch === "arm64") {
+    try {
+      const cores = readInfo().trim().split(/\r?\n\s*\r?\n/);
+      const codes = new Set();
+      for (const core of cores) {
+        const vendor = /^CPU implementer[ \t]*:[ \t]*(0x[0-9a-f]{1,2})[ \t]*$/im.exec(core)?.[1];
+        const part = /^CPU part[ \t]*:[ \t]*(0x[0-9a-f]{1,3})[ \t]*$/im.exec(core)?.[1];
+        if (!vendor || !part) return arch + " unknown";
+        codes.add(vendor.toLowerCase() + "/" + part.toLowerCase());
+      }
+      return "arm64 " + [...codes].sort().join(",");
+    } catch {
+      // Missing model is not evidence of an equal CPU on another host.
+    }
+  }
+  return arch + " unknown";
+}
+
 export function collectEnvironment() {
   const cpus = os.cpus();
-  const hardwareModel = cpus.length > 0 && cpus[0].model ? cpus[0].model.trim() : `${os.arch()} unknown`;
+  const hardwareModel = cpuModel(cpus[0]?.model, os.arch());
   const cpuCount = Math.max(1, cpus.length);
   const memoryBytes = Math.max(1, os.totalmem());
   const osKernel = `${os.type()} ${os.release()} ${os.arch()}`;
@@ -314,15 +372,16 @@ export function collectEnvironment() {
 export function buildUsageText() {
   return [
     "usage: run_vm_bench.mjs [--workload <id|all> | --adapter <path>] [--frames <int>] [--reps <int>]",
-    "                        [--tier <tier>] [--isolation <isolated|emulated|physical>]",
-    "                        [--locality <local|remote-hosted|offline|native>] [--out <path>] [--help]",
+    "                        [--tier <tier>] [--isolation <isolated|emulated>]",
+    "                        [--locality <local|offline|native>] [--out <path>] [--resources-out <path>] [--help]",
   ].join("\n");
 }
 
-export async function runBenchmarkSuite(opts) {
+export async function runBenchmarkSuite(opts, resources = []) {
+  verifyRunner(opts);
   let workloads = [];
   if (opts.adapter !== null) {
-    workloads = [await loadAdapterWorkload(opts.adapter)];
+    workloads = [await loadAdapterWorkload(opts.adapter, opts.adapterDescriptor)];
   } else {
     const builtins = getBuiltinWorkloads();
     if (opts.workload === "all") {
@@ -353,15 +412,27 @@ export async function runBenchmarkSuite(opts) {
     const inputs = generateInputStream(workload.seed, opts.frames);
     const inputStreamHash = sha256Hex(inputs);
     const iterations = [];
+    const samples = [];
 
     for (let r = 0; r < opts.reps; r += 1) {
-      iterations.push(await workload.runIteration(workload.seed, inputs));
+      iterations.push(await observedIteration(
+        () => workload.runIteration(workload.seed, inputs),
+        samples,
+        Boolean(opts.resourcesOut),
+      ));
     }
 
     const budgetProfile = BUDGET_PROFILES[workload.budgetClass] ?? BUDGET_PROFILES["60hz"];
     const summary = summarizeIterations(iterations, budgetProfile, workload.fuelLimit, {
       requiresTypedFramebuffer: Boolean(workload.requiresTypedFramebuffer),
     });
+
+    // process.cpuUsage excludes a native stdio child. Keep the child's
+    // ratio unknown and identify the sidecar explicitly as Node-only.
+    if (!HOST_BRIDGE_WORKLOAD_IDS.includes(workload.id)) {
+      summary.timings.cpuWallRatio = cpuWallRatio(samples);
+    }
+    if (opts.resourcesOut) resources.push({ index: results.length, samples });
 
     const pinnedDigest = workload.pinnedExpectedDigests?.[opts.frames] ?? null;
     const expectedFinalDigest = pinnedDigest ?? summary.expectedFinalDigest;
@@ -453,7 +524,20 @@ async function main() {
   }
 
   try {
-    const suite = await runBenchmarkSuite(opts);
+    const resources = [];
+    const suite = await runBenchmarkSuite(opts, resources);
+    if (opts.resourcesOut) {
+      const filename = path.resolve(opts.resourcesOut);
+      const report = {
+        schema: "id.vm-node-resources/v1",
+        generatedAtUtc: suite.generatedAtUtc,
+        cpuScope: "node-process-only",
+        sensorScope: "whole-device",
+        results: resources,
+      };
+      fs.mkdirSync(path.dirname(filename), { recursive: true });
+      fs.writeFileSync(filename, JSON.stringify(report, null, 2) + "\n", "utf8");
+    }
     const json = `${JSON.stringify(suite, null, 2)}\n`;
     if (opts.out !== null) {
       const target = path.resolve(opts.out);

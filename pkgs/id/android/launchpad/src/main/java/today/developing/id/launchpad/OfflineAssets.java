@@ -88,6 +88,11 @@ final class OfflineAssets {
     // The browser cannot select an arbitrary path or open a script as a page.
     static String resolve(String url, boolean page, Set<String> catalog) {
         if (url == null) return null;
+        if (url.equals(ORIGIN + MachineAssets.NOTICES)) return MachineAssets.NOTICES;
+        if (!page && url.startsWith(ORIGIN + "try/platforms/notices/")) {
+            String file = url.substring((ORIGIN + "try/platforms/notices/").length());
+            if (MachineAssets.noticeFile(file)) return "try/platforms/notices/" + file;
+        }
         if (!page) {
             String community = COMMUNITY.get(url);
             if (community != null) return community;
@@ -110,6 +115,7 @@ final class OfflineAssets {
 
     static String mime(String path) {
         if (path == null) return "application/octet-stream";
+        if (MachineAssets.NOTICES.equals(path)) return "text/plain";
         if ("try/store/icon.svg".equals(path)) return "image/svg+xml";
         String lower = path.toLowerCase(Locale.ROOT);
         if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";

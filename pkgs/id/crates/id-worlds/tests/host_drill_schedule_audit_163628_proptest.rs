@@ -115,7 +115,9 @@ fn check_reason_json(drill: &ScheduledDrill, item: &Value) -> Result<(), String>
                 return Err(format!("expected retry_after_failure tag, got {tag}"));
             }
             if reason_obj.get("failed_at_secs").and_then(Value::as_u64) != Some(failed_at_secs) {
-                return Err(String::from("failed_at_secs mismatch in serialized DueReason"));
+                return Err(String::from(
+                    "failed_at_secs mismatch in serialized DueReason",
+                ));
             }
         }
         DueReason::Cadence { last_pass_at_secs } => {
@@ -125,7 +127,9 @@ fn check_reason_json(drill: &ScheduledDrill, item: &Value) -> Result<(), String>
             if reason_obj.get("last_pass_at_secs").and_then(Value::as_u64)
                 != Some(last_pass_at_secs)
             {
-                return Err(String::from("last_pass_at_secs mismatch in serialized DueReason"));
+                return Err(String::from(
+                    "last_pass_at_secs mismatch in serialized DueReason",
+                ));
             }
         }
     }
@@ -311,16 +315,23 @@ fn zero_cap_defers_all_due_worlds_and_reports_immediate_next_run() -> Result<(),
         return Err(String::from("max_per_run=Some(0) must leave run_now empty"));
     }
     if plan.deferred.len() != 3 || plan.due_count() != 3 || plan.is_idle() {
-        return Err(String::from("expected 3 deferred due worlds and non-idle plan"));
+        return Err(String::from(
+            "expected 3 deferred due worlds and non-idle plan",
+        ));
     }
     if plan.next_run_at_secs() != Some(now) {
-        return Err(String::from("non-idle zero-cap plan must report next_run_at_secs() == Some(now)"));
+        return Err(String::from(
+            "non-idle zero-cap plan must report next_run_at_secs() == Some(now)",
+        ));
     }
     if plan.upcoming.len() != 1 || plan.deleted != vec![String::from("gone")] {
         return Err(String::from("unexpected upcoming or deleted partition"));
     }
     if plan.alarm_count() != 2 || !plan.has_alarms() {
-        return Err(format!("expected 2 alarms (never + stale), got {}", plan.alarm_count()));
+        return Err(format!(
+            "expected 2 alarms (never + stale), got {}",
+            plan.alarm_count()
+        ));
     }
     Ok(())
 }
@@ -334,7 +345,9 @@ fn same_second_pass_and_fail_tie_breaks_toward_cadence_and_tombstone_overrides_a
         || default_cadence.alarm_max_age_secs != DEFAULT_DRILL_MAX_AGE_SECS
         || default_cadence.max_per_run.is_some()
     {
-        return Err(String::from("DrillCadence::default() diverged from documented defaults"));
+        return Err(String::from(
+            "DrillCadence::default() diverged from documented defaults",
+        ));
     }
 
     let now: u64 = 1_800_000_000;
@@ -345,9 +358,15 @@ fn same_second_pass_and_fail_tie_breaks_toward_cadence_and_tombstone_overrides_a
     for ordered in [[pass_rec.clone(), fail_rec.clone()], [fail_rec, pass_rec]] {
         let plan = plan_drills(&ordered, &[String::from("tie")], now, &default_cadence);
         if !plan.run_now.is_empty() || plan.upcoming.len() != 1 {
-            return Err(String::from("same-second pass/fail should resolve to upcoming Cadence"));
+            return Err(String::from(
+                "same-second pass/fail should resolve to upcoming Cadence",
+            ));
         }
-        if plan.upcoming[0].reason != (DueReason::Cadence { last_pass_at_secs: at }) {
+        if plan.upcoming[0].reason
+            != (DueReason::Cadence {
+                last_pass_at_secs: at,
+            })
+        {
             return Err(String::from("same-second pass/fail did not favor Cadence"));
         }
     }
@@ -357,13 +376,19 @@ fn same_second_pass_and_fail_tie_breaks_toward_cadence_and_tombstone_overrides_a
         make_record(String::from("gone"), now - 5_000, 0),
         make_record(String::from("gone"), now - 1_000, 1),
     ];
-    let tombstoned_plan =
-        plan_drills(&tombstoned_records, &[String::from("gone")], now, &default_cadence);
+    let tombstoned_plan = plan_drills(
+        &tombstoned_records,
+        &[String::from("gone")],
+        now,
+        &default_cadence,
+    );
     if tombstoned_plan.deleted != vec![String::from("gone")]
         || tombstoned_plan.total_active_worlds() != 0
         || tombstoned_plan.next_run_at_secs().is_some()
     {
-        return Err(String::from("tombstone must suppress scheduling despite other records"));
+        return Err(String::from(
+            "tombstone must suppress scheduling despite other records",
+        ));
     }
     Ok(())
 }

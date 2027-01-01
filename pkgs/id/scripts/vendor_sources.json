@@ -17,9 +17,7 @@
       "discovery": {
         "mode": "manifest-json",
         "manifestPath": "programs.json",
-        "includePatterns": [
-          "roms/*.ch8"
-        ],
+        "includePatterns": ["roms/*.ch8"],
         "excludePatterns": [],
         "inventoryPath": "pkgs/id/apps/chip8/cartridges/inventory.json"
       }
@@ -45,10 +43,7 @@
           "examples/zig/main.zig",
           "examples/curlywas/*.cwa"
         ],
-        "excludePatterns": [
-          "examples/include/**",
-          "examples/curlywas/tunnel.cwa"
-        ]
+        "excludePatterns": ["examples/include/**", "examples/curlywas/tunnel.cwa"]
       }
     },
     {
@@ -74,10 +69,7 @@
           "demos/bunny/*.py",
           "templates/nim/**/*.tic"
         ],
-        "excludePatterns": [
-          "demos/wasm/src/tic80.zig",
-          "demos/bunny/wasmmark/src/tic80.zig"
-        ]
+        "excludePatterns": ["demos/wasm/src/tic80.zig", "demos/bunny/wasmmark/src/tic80.zig"]
       }
     },
     {
@@ -94,13 +86,8 @@
       "licenseEvidence": "kitao/pyxel LICENSE grants MIT License for engine and bundled example games.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "python/pyxel/examples/[0-9][0-9]_*.py"
-        ],
-        "excludePatterns": [
-          "python/pyxel/examples/cube/tools/**",
-          "python/tests/**"
-        ]
+        "includePatterns": ["python/pyxel/examples/[0-9][0-9]_*.py"],
+        "excludePatterns": ["python/pyxel/examples/cube/tools/**", "python/tests/**"]
       }
     },
     {
@@ -117,13 +104,8 @@
       "licenseEvidence": "LIKO-12/LIKO-12 LICENSE grants MIT License across DiskOS and demo cartridges.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "src/OS/DiskOS/Demos/*.lk12"
-        ],
-        "excludePatterns": [
-          "src/BIOS/Splash/*.lk12",
-          "src/OS/DiskOS/APIS/*.lua"
-        ]
+        "includePatterns": ["src/OS/DiskOS/Demos/*.lk12"],
+        "excludePatterns": ["src/BIOS/Splash/*.lk12", "src/OS/DiskOS/APIS/*.lua"]
       }
     },
     {
@@ -140,13 +122,8 @@
       "licenseEvidence": "timoinutilis/lowres-nx LICENSE grants Zlib License for core and bundled .nx programs.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "programs/*.nx",
-          "programs test/*.nx"
-        ],
-        "excludePatterns": [
-          "platform/**"
-        ]
+        "includePatterns": ["programs/*.nx", "programs test/*.nx"],
+        "excludePatterns": ["platform/**"]
       }
     },
     {
@@ -163,17 +140,8 @@
       "licenseEvidence": "vircon32/ConsoleSoftware License.md licenses source code under BSD-3-Clause and assets under CC-BY-4.0.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "Games/*/Make.sh",
-          "GameDemos/*/Make.sh",
-          "TechnicalDemos/*/bin/*.v32"
-        ],
-        "excludePatterns": [
-          "Bios/**",
-          "Libraries/**",
-          "TestPrograms/**",
-          "Tutorials/**"
-        ]
+        "includePatterns": ["Games/*/Make.sh", "GameDemos/*/Make.sh", "TechnicalDemos/*/bin/*.v32"],
+        "excludePatterns": ["Bios/**", "Libraries/**", "TestPrograms/**", "Tutorials/**"]
       }
     },
     {
@@ -190,13 +158,8 @@
       "licenseEvidence": "DragonMinded/libdragon LICENSE.md dedicates the SDK and N64 example cartridges under The Unlicense.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "examples/*/Makefile"
-        ],
-        "excludePatterns": [
-          "examples/Makefile",
-          "examples/overlays/*/**"
-        ]
+        "includePatterns": ["examples/*/Makefile"],
+        "excludePatterns": ["examples/Makefile", "examples/overlays/*/**"]
       }
     },
     {
@@ -213,12 +176,8 @@
       "licenseEvidence": "Lameguy64/PSn00bSDK LICENSE.md uses MPL-2.0 (weak-mpl2; corresponding source available at pinned commit).",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "examples/*/*/CMakeLists.txt"
-        ],
-        "excludePatterns": [
-          "examples/CMakeLists.txt"
-        ]
+        "includePatterns": ["examples/*/*/CMakeLists.txt"],
+        "excludePatterns": ["examples/CMakeLists.txt"]
       }
     },
     {
@@ -235,14 +194,8 @@
       "licenseEvidence": "Stephane-D/SGDK license.txt grants MIT License for SDK and sample Genesis ROMs (trademarked samples excluded).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "sample/**/out/release/rom.bin"
-        ],
-        "excludePatterns": [
-          "project/template/**",
-          "tools/**",
-          "sample/linkcable/pacman/**"
-        ]
+        "includePatterns": ["sample/**/out/release/rom.bin"],
+        "excludePatterns": ["project/template/**", "tools/**", "sample/linkcable/pacman/**"]
       }
     },
     {
@@ -329,13 +282,8 @@
       "licenseEvidence": "aduros/wasm4 LICENSE.txt grants ISC License for the WASM-4 runtime and official gallery carts (trademarked clones excluded).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "site/static/carts/*.wasm"
-        ],
-        "excludePatterns": [
-          "site/static/carts/*pong*.wasm",
-          "site/static/carts/*invaders*.wasm"
-        ]
+        "includePatterns": ["site/static/carts/*.wasm"],
+        "excludePatterns": ["site/static/carts/*pong*.wasm", "site/static/carts/*invaders*.wasm"]
       }
     },
     {
@@ -352,9 +300,7 @@
       "licenseEvidence": "paiv/uxn-ios license file grants MIT License across the repository and bundled Uxn ROMs.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "roms/**/*.rom"
-        ],
+        "includePatterns": ["roms/**/*.rom"],
         "excludePatterns": []
       }
     },
@@ -372,9 +318,7 @@
       "licenseEvidence": "asiekierka/uxnds LICENSE grants MIT License for uxnds and bundled Uxn ROMs.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "uxn/*.rom"
-        ],
+        "includePatterns": ["uxn/*.rom"],
         "excludePatterns": []
       }
     },
@@ -392,9 +336,7 @@
       "licenseEvidence": "origedit/worm LICENSE grants MIT License for the Uxn Worm ROM.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "worm.rom"
-        ],
+        "includePatterns": ["worm.rom"],
         "excludePatterns": []
       }
     },
@@ -412,9 +354,7 @@
       "licenseEvidence": "bbogdan-ov/dreloc.rom LICENSE grants MIT License for the Uxn dreloc ROM.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "output.rom"
-        ],
+        "includePatterns": ["output.rom"],
         "excludePatterns": []
       }
     },
@@ -432,14 +372,8 @@
       "licenseEvidence": "Liquidream/scumm-8 LICENSE.txt grants MIT License for the PICO-8 SCUMM-8 engine and demo games.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "games/**/*.p8",
-          "dist/game.p8"
-        ],
-        "excludePatterns": [
-          "dist/template.p8",
-          "src/**"
-        ]
+        "includePatterns": ["games/**/*.p8", "dist/game.p8"],
+        "excludePatterns": ["dist/template.p8", "src/**"]
       }
     },
     {
@@ -456,10 +390,7 @@
       "licenseEvidence": "0xcafed00d/tac08 LICENSE grants MIT License for tac08 and its PICO-8 carts and test carts.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "cart.p8",
-          "tests/*.p8"
-        ],
+        "includePatterns": ["cart.p8", "tests/*.p8"],
         "excludePatterns": []
       }
     },
@@ -477,9 +408,7 @@
       "licenseEvidence": "Enichan/Pico8Platformer LICENSE grants MIT License for the PICO-8 platformer cart.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "platformer.p8"
-        ],
+        "includePatterns": ["platformer.p8"],
         "excludePatterns": []
       }
     },
@@ -497,9 +426,7 @@
       "licenseEvidence": "jesstelford/pecs LICENSE.txt grants MIT License for PECS and example PICO-8 carts.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "example/*.p8"
-        ],
+        "includePatterns": ["example/*.p8"],
         "excludePatterns": []
       }
     },
@@ -517,9 +444,7 @@
       "licenseEvidence": "wojciech-graj/Wolf-80 LICENSE grants MIT License for the TIC-80 raycaster cart.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "wolf-80.tic"
-        ],
+        "includePatterns": ["wolf-80.tic"],
         "excludePatterns": []
       }
     },
@@ -537,9 +462,7 @@
       "licenseEvidence": "Crutiatix/TICuare LICENSE grants MIT License for TICuare example TIC-80 carts.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "examples/*.tic"
-        ],
+        "includePatterns": ["examples/*.tic"],
         "excludePatterns": []
       }
     },
@@ -557,9 +480,7 @@
       "licenseEvidence": "mthaier/LogicGatesSim_TIC-80 LICENSE grants MIT License for the TIC-80 logic gates simulator cart.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "LGS.tic"
-        ],
+        "includePatterns": ["LGS.tic"],
         "excludePatterns": []
       }
     },
@@ -577,9 +498,7 @@
       "licenseEvidence": "historicalsource/zork1 LICENSE grants MIT License for Zork I source and compiled Z-Machine story file.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "COMPILED/zork1.z3"
-        ],
+        "includePatterns": ["COMPILED/zork1.z3"],
         "excludePatterns": []
       }
     },
@@ -597,9 +516,7 @@
       "licenseEvidence": "historicalsource/zork2 LICENSE grants MIT License for Zork II source and compiled Z-Machine story file.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "COMPILED/zork2.z3"
-        ],
+        "includePatterns": ["COMPILED/zork2.z3"],
         "excludePatterns": []
       }
     },
@@ -617,9 +534,7 @@
       "licenseEvidence": "historicalsource/zork3 LICENSE grants MIT License for Zork III source and compiled Z-Machine story file.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "COMPILED/zork3.z3"
-        ],
+        "includePatterns": ["COMPILED/zork3.z3"],
         "excludePatterns": []
       }
     },
@@ -637,9 +552,7 @@
       "licenseEvidence": "erkyrath/quixe LICENSE grants MIT License for Quixe and the Glulxercise story file.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "stories/glulxercise.ulx"
-        ],
+        "includePatterns": ["stories/glulxercise.ulx"],
         "excludePatterns": []
       }
     },
@@ -657,9 +570,7 @@
       "licenseEvidence": "statico/the-archive-public LICENSE grants MIT License for the Glulx interactive fiction story.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "the-archive.inform/Source/story.ni"
-        ],
+        "includePatterns": ["the-archive.inform/Source/story.ni"],
         "excludePatterns": []
       }
     },
@@ -677,9 +588,7 @@
       "licenseEvidence": "asiekierka/reconstruction-of-zzt LICENSE.TXT grants MIT License for the open-source Reconstruction of ZZT and DEMO.ZZT.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "RES/DEMO.ZZT"
-        ],
+        "includePatterns": ["RES/DEMO.ZZT"],
         "excludePatterns": []
       }
     },
@@ -719,9 +628,7 @@
       "licenseEvidence": "xram64/falling-nes LICENSE grants MIT License for the Falling NES homebrew ROM.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "falling.nes"
-        ],
+        "includePatterns": ["falling.nes"],
         "excludePatterns": []
       }
     },
@@ -739,9 +646,7 @@
       "licenseEvidence": "tommitytom/RetroPlug LICENSE grants MIT License for RetroPlug and bundled bliptoaster NES ROMs.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "resources/roms/bliptoaster-*.nes"
-        ],
+        "includePatterns": ["resources/roms/bliptoaster-*.nes"],
         "excludePatterns": []
       }
     },
@@ -759,9 +664,7 @@
       "licenseEvidence": "gbdev/rgbds LICENSE grants MIT License for RGBDS and its Game Boy test ROMs.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "test/**/*.gb"
-        ],
+        "includePatterns": ["test/**/*.gb"],
         "excludePatterns": []
       }
     },
@@ -779,10 +682,7 @@
       "licenseEvidence": "akatsuki105/worldwide LICENSE grants MIT License for worldwide and its GB/GBC test ROM suites.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "test/gb-test-roms/**/*.gb",
-          "test/mooneye-gb/**/*.gb"
-        ],
+        "includePatterns": ["test/gb-test-roms/**/*.gb", "test/mooneye-gb/**/*.gb"],
         "excludePatterns": []
       }
     },
@@ -800,10 +700,7 @@
       "licenseEvidence": "GValiente/butano LICENSE grants Zlib License for Butano GBA engine, games, and examples.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "games/*/Makefile",
-          "examples/*/Makefile"
-        ],
+        "includePatterns": ["games/*/Makefile", "examples/*/Makefile"],
         "excludePatterns": []
       }
     },
@@ -821,9 +718,7 @@
       "licenseEvidence": "jsmolka/gba-tests LICENSE grants MIT License for the GBA hardware test ROM suite.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "*/*.gba"
-        ],
+        "includePatterns": ["*/*.gba"],
         "excludePatterns": []
       }
     },
@@ -841,12 +736,8 @@
       "licenseEvidence": "k0b3n4irb/opensnes LICENSE grants MIT License for OpenSNES SDK and SNES example projects.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "examples/*/*/Makefile"
-        ],
-        "excludePatterns": [
-          "examples/Makefile"
-        ]
+        "includePatterns": ["examples/*/*/Makefile"],
+        "excludePatterns": ["examples/Makefile"]
       }
     },
     {
@@ -863,10 +754,7 @@
       "licenseEvidence": "Flipphone22/snes-homebrew LICENSE grants MIT License for SNES homebrew ROMs.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "**/*.sfc",
-          "**/*.smc"
-        ],
+        "includePatterns": ["**/*.sfc", "**/*.smc"],
         "excludePatterns": []
       }
     },
@@ -884,9 +772,7 @@
       "licenseEvidence": "donno2048/snake LICENSE grants MIT License for the 8086 DOS Snake .COM game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "demo/snake.com"
-        ],
+        "includePatterns": ["demo/snake.com"],
         "excludePatterns": []
       }
     },
@@ -904,9 +790,7 @@
       "licenseEvidence": "icebreaker/floppybird LICENSE grants MIT License for the 8086 DOS FloppyBird .COM game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "build/flpybird.com"
-        ],
+        "includePatterns": ["build/flpybird.com"],
         "excludePatterns": []
       }
     },
@@ -924,9 +808,7 @@
       "licenseEvidence": "Kazuhito00/pyxel-pymunk-web-test LICENSE grants MIT License for the Pyxel Pymunk .pyxapp cartridge.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "*.pyxapp"
-        ],
+        "includePatterns": ["*.pyxapp"],
         "excludePatterns": []
       }
     },
@@ -944,9 +826,7 @@
       "licenseEvidence": "MakerClassCZ/picogame-makecode LICENSE grants MIT License for 11 MakeCode Arcade fixture games.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "tests/fixtures/*/pxt.json"
-        ],
+        "includePatterns": ["tests/fixtures/*/pxt.json"],
         "excludePatterns": []
       }
     },
@@ -964,9 +844,7 @@
       "licenseEvidence": "raimonizard/makecode-arcade-scapetheshark LICENSE grants MIT License for the MakeCode Arcade game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "main.ts"
-        ],
+        "includePatterns": ["main.ts"],
         "excludePatterns": []
       }
     },
@@ -984,9 +862,7 @@
       "licenseEvidence": "raimonizard/makecode-arcade-salvem-el-bosc LICENSE grants MIT License for the MakeCode Arcade game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "main.ts"
-        ],
+        "includePatterns": ["main.ts"],
         "excludePatterns": []
       }
     },
@@ -1004,9 +880,7 @@
       "licenseEvidence": "marceld23/StarPilots LICENSE grants MIT License for the MakeCode Arcade StarPilots space shooter.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "game/pxt.json"
-        ],
+        "includePatterns": ["game/pxt.json"],
         "excludePatterns": []
       }
     },
@@ -1024,9 +898,7 @@
       "licenseEvidence": "nanochess/bootRogue LICENSE grants BSD-2-Clause License for the 8086 DOS bootRogue .COM roguelike.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "rogue.com"
-        ],
+        "includePatterns": ["rogue.com"],
         "excludePatterns": []
       }
     },
@@ -1044,9 +916,7 @@
       "licenseEvidence": "nanochess/bricks LICENSE grants BSD-2-Clause License for the 8086 DOS Bricks .COM game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "bricks.com"
-        ],
+        "includePatterns": ["bricks.com"],
         "excludePatterns": []
       }
     },
@@ -1064,10 +934,7 @@
       "licenseEvidence": "nanochess/bootle LICENSE grants BSD-2-Clause License for the 8086 DOS Bootle .COM word games.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "bootle.com",
-          "bootle2.com"
-        ],
+        "includePatterns": ["bootle.com", "bootle2.com"],
         "excludePatterns": []
       }
     },
@@ -1085,9 +952,7 @@
       "licenseEvidence": "nanochess/lights LICENSE grants BSD-2-Clause License for the 8086 DOS Follow-the-Lights .COM game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "lights.com"
-        ],
+        "includePatterns": ["lights.com"],
         "excludePatterns": []
       }
     },
@@ -1105,9 +970,7 @@
       "licenseEvidence": "nanochess/bootBASIC LICENSE grants BSD-2-Clause License for the 8086 DOS 512-byte BASIC .COM interpreter.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "basic.com"
-        ],
+        "includePatterns": ["basic.com"],
         "excludePatterns": []
       }
     },
@@ -1125,9 +988,7 @@
       "licenseEvidence": "nanochess/heart LICENSE grants BSD-2-Clause License for the 8086 DOS Heart graphics demo .COM.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "heart.com"
-        ],
+        "includePatterns": ["heart.com"],
         "excludePatterns": []
       }
     },
@@ -1145,9 +1006,7 @@
       "licenseEvidence": "nanochess/pi LICENSE grants BSD-2-Clause License for the 8088 DOS Pi calculator .COM.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "pi.com"
-        ],
+        "includePatterns": ["pi.com"],
         "excludePatterns": []
       }
     },
@@ -1165,10 +1024,7 @@
       "licenseEvidence": "nanochess/bootOS LICENSE grants BSD-2-Clause License for 8086 assembly games (counter, mine, snake, sokoban).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "counter.asm",
-          "patch/*.asm"
-        ],
+        "includePatterns": ["counter.asm", "patch/*.asm"],
         "excludePatterns": []
       }
     },
@@ -1186,9 +1042,7 @@
       "licenseEvidence": "crocidb/retro2048 LICENSE.md grants MIT License for the 8086 DOS 2048 assembly game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "main.asm"
-        ],
+        "includePatterns": ["main.asm"],
         "excludePatterns": []
       }
     },
@@ -1206,9 +1060,7 @@
       "licenseEvidence": "0xAX/BootLife LICENSE grants ISC License for the 8086 Conway's Game of Life assembly program.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "life.asm"
-        ],
+        "includePatterns": ["life.asm"],
         "excludePatterns": []
       }
     },
@@ -1226,9 +1078,7 @@
       "licenseEvidence": "io12/BootMine LICENSE grants MIT License for the 8086 Minesweeper assembly game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "mine.asm"
-        ],
+        "includePatterns": ["mine.asm"],
         "excludePatterns": []
       }
     },
@@ -1246,9 +1096,7 @@
       "licenseEvidence": "darkvoxels/battlesnakes LICENSE grants MIT License for the 8086 2-player snake assembly game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "battlesnakes.asm"
-        ],
+        "includePatterns": ["battlesnakes.asm"],
         "excludePatterns": []
       }
     },
@@ -1266,9 +1114,7 @@
       "licenseEvidence": "antonijn/dos-game-suite-8086 COPYING grants ISC License for the 8086 DOS snake assembly game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "snake.asm"
-        ],
+        "includePatterns": ["snake.asm"],
         "excludePatterns": []
       }
     },
@@ -1286,12 +1132,8 @@
       "licenseEvidence": "dzutrinh/TMGDL LICENSE grants MIT License for DOS games 2048, GOL, and T3 (GAMES/TETRIS excluded).",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "GAMES/*/MAKEFILE"
-        ],
-        "excludePatterns": [
-          "GAMES/TETRIS/**"
-        ]
+        "includePatterns": ["GAMES/*/MAKEFILE"],
+        "excludePatterns": ["GAMES/TETRIS/**"]
       }
     },
     {
@@ -1308,9 +1150,7 @@
       "licenseEvidence": "statico/glulxe-httpd LICENSE grants MIT License for the bundled Glulx story.ulx cartridge.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "story.ulx"
-        ],
+        "includePatterns": ["story.ulx"],
         "excludePatterns": []
       }
     },
@@ -1328,10 +1168,7 @@
       "licenseEvidence": "ChicagoDave/fyrevm-dotnet COPYRIGHT grants MIT License for FyreVM and its bundled .ulx stories.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "FyreChannels/StoryFiles/*.ulx",
-          "WinFyre/WinFyre/Games/*.ulx"
-        ],
+        "includePatterns": ["FyreChannels/StoryFiles/*.ulx", "WinFyre/WinFyre/Games/*.ulx"],
         "excludePatterns": []
       }
     },
@@ -1349,9 +1186,7 @@
       "licenseEvidence": "curiousdannii/if-decompiler LICENSE grants MIT License for tests/advent.ulx (duplicate glulxercise.ulx excluded).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "tests/advent.ulx"
-        ],
+        "includePatterns": ["tests/advent.ulx"],
         "excludePatterns": []
       }
     },
@@ -1369,9 +1204,7 @@
       "licenseEvidence": "MarkoSokser/Inform7-Jigsaw-game LICENSE grants MIT License for the Saw Escape Room .gblorb story.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "Jigsaw_game_relese/Saw Escape Room.materials/Release/Saw Escape Room.gblorb"
-        ],
+        "includePatterns": ["Jigsaw_game_relese/Saw Escape Room.materials/Release/Saw Escape Room.gblorb"],
         "excludePatterns": []
       }
     },
@@ -1389,9 +1222,7 @@
       "licenseEvidence": "dhakajack/dragon LICENSE grants MIT License for the Inform 7 Dragon interactive fiction source.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "dragon.inform/Source/story.ni"
-        ],
+        "includePatterns": ["dragon.inform/Source/story.ni"],
         "excludePatterns": []
       }
     },
@@ -1409,9 +1240,7 @@
       "licenseEvidence": "shreerammodi/isaac-2 LICENSE grants BSD-3-Clause License for the Inform 7 ISAAC 2 mystery source.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "ISAAC 2.inform/Source/story.ni"
-        ],
+        "includePatterns": ["ISAAC 2.inform/Source/story.ni"],
         "excludePatterns": []
       }
     },
@@ -1429,9 +1258,7 @@
       "licenseEvidence": "schef/if_a_tic_tac_story LICENSE dedicates the PunyInform .z3 story to the public domain under Unlicense.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "releases/*.z3"
-        ],
+        "includePatterns": ["releases/*.z3"],
         "excludePatterns": []
       }
     },
@@ -1449,9 +1276,7 @@
       "licenseEvidence": "fredrikr/madman LICENSE grants MIT License for the Madman .z3 Z-Machine story.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "playable_game_files/*.z3"
-        ],
+        "includePatterns": ["playable_game_files/*.z3"],
         "excludePatterns": []
       }
     },
@@ -1469,9 +1294,7 @@
       "licenseEvidence": "Morph-eris/inform-6-roshambo LICENSE grants MIT License for the Roshambo .z5 Z-Machine story.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "roshambo.z5"
-        ],
+        "includePatterns": ["roshambo.z5"],
         "excludePatterns": []
       }
     },
@@ -1489,9 +1312,7 @@
       "licenseEvidence": "daneelcayce/parallax LICENSE grants MIT License for the Parallax .z5 Z-Machine story.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "parallax.z5"
-        ],
+        "includePatterns": ["parallax.z5"],
         "excludePatterns": []
       }
     },
@@ -1509,9 +1330,7 @@
       "licenseEvidence": "GamerMechanic1981/virtual-infocom LICENSE grants MIT License for the test-chamber.z5 Z-Machine story.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "test-chamber.z5"
-        ],
+        "includePatterns": ["test-chamber.z5"],
         "excludePatterns": []
       }
     },
@@ -1529,10 +1348,7 @@
       "licenseEvidence": "johanberntsson/PunyInform LICENSE grants MIT License for PunyInform cloak.inf and howto/*.inf examples.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "cloak.inf",
-          "howto/*.inf"
-        ],
+        "includePatterns": ["cloak.inf", "howto/*.inf"],
         "excludePatterns": []
       }
     },
@@ -1550,9 +1366,7 @@
       "licenseEvidence": "tslanina/Starblaze LICENSE grants MIT License for the Starblaze .uw8 256-byte intro.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "starblaze.uw8"
-        ],
+        "includePatterns": ["starblaze.uw8"],
         "excludePatterns": []
       }
     },
@@ -1570,9 +1384,7 @@
       "licenseEvidence": "teadrinker/microw8-c-example LICENSE grants BSD-3-Clause License for the MicroW8 C cartridge example.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "example-project/cart.c"
-        ],
+        "includePatterns": ["example-project/cart.c"],
         "excludePatterns": []
       }
     },
@@ -1590,9 +1402,7 @@
       "licenseEvidence": "thedavesims/microw8-c-example LICENSE dedicates the MicroW8 C starter cartridge under Unlicense.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "src/main.c"
-        ],
+        "includePatterns": ["src/main.c"],
         "excludePatterns": []
       }
     },
@@ -1610,9 +1420,7 @@
       "licenseEvidence": "inmatarian/freezzt LICENSE grants MIT License for the original acidtest.zzt world.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "holding/acidtest.zzt"
-        ],
+        "includePatterns": ["holding/acidtest.zzt"],
         "excludePatterns": []
       }
     },
@@ -1630,9 +1438,7 @@
       "licenseEvidence": "rlannon/NES_GalaxyPatrol LICENSE.md grants MIT License for the Galaxy Patrol .nes ROM.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "galaxypatrol.nes"
-        ],
+        "includePatterns": ["galaxypatrol.nes"],
         "excludePatterns": []
       }
     },
@@ -1650,9 +1456,7 @@
       "licenseEvidence": "grjasis/truco86 LICENSE grants MIT License for the Truco 86 .nes card game ROM.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "web/truco86.nes"
-        ],
+        "includePatterns": ["web/truco86.nes"],
         "excludePatterns": []
       }
     },
@@ -1670,9 +1474,7 @@
       "licenseEvidence": "jonathanpeppers/dotnes LICENSE grants MIT License for bundled .nes test ROMs.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "src/dotnes.tests/Data/*.nes"
-        ],
+        "includePatterns": ["src/dotnes.tests/Data/*.nes"],
         "excludePatterns": []
       }
     },
@@ -1690,9 +1492,7 @@
       "licenseEvidence": "gregkrsak/first_nes LICENSE dedicates the 6502 NES starter project under Unlicense.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "Makefile"
-        ],
+        "includePatterns": ["Makefile"],
         "excludePatterns": []
       }
     },
@@ -1710,9 +1510,7 @@
       "licenseEvidence": "hundredrabbits/Donsol LICENSE.txt grants MIT License for the 6502 Famicom/NES Donsol card roguelike.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "src/cart.asm"
-        ],
+        "includePatterns": ["src/cart.asm"],
         "excludePatterns": []
       }
     },
@@ -1730,9 +1528,7 @@
       "licenseEvidence": "wendelscardua/stallar LICENSE grants MIT License for the Stallar NES homebrew game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "Makefile"
-        ],
+        "includePatterns": ["Makefile"],
         "excludePatterns": []
       }
     },
@@ -1750,9 +1546,7 @@
       "licenseEvidence": "wendelscardua/file-fixers LICENSE grants MIT License for the File Fixers NES RPG homebrew.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "Makefile"
-        ],
+        "includePatterns": ["Makefile"],
         "excludePatterns": []
       }
     },
@@ -1770,9 +1564,7 @@
       "licenseEvidence": "wendelscardua/sweet-dreams-nonogram LICENSE grants MIT License for the Sweet Dreams Nonogram NES homebrew.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "Makefile"
-        ],
+        "includePatterns": ["Makefile"],
         "excludePatterns": []
       }
     },
@@ -1790,9 +1582,7 @@
       "licenseEvidence": "nesdoug/01_Hello License.txt grants MIT License (Doug Fraker) for BUILD/hello.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/hello.nes"
-        ],
+        "includePatterns": ["BUILD/hello.nes"],
         "excludePatterns": []
       }
     },
@@ -1810,9 +1600,7 @@
       "licenseEvidence": "nesdoug/02_Hello2 License.txt grants MIT License (Doug Fraker) for BUILD/hello2.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/hello2.nes"
-        ],
+        "includePatterns": ["BUILD/hello2.nes"],
         "excludePatterns": []
       }
     },
@@ -1830,9 +1618,7 @@
       "licenseEvidence": "nesdoug/03_Hello3 License.txt grants MIT License (Doug Fraker) for BUILD/hello3.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/hello3.nes"
-        ],
+        "includePatterns": ["BUILD/hello3.nes"],
         "excludePatterns": []
       }
     },
@@ -1850,9 +1636,7 @@
       "licenseEvidence": "nesdoug/04_FullBG License.txt grants MIT License (Doug Fraker) for BUILD/fullBG.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/fullBG.nes"
-        ],
+        "includePatterns": ["BUILD/fullBG.nes"],
         "excludePatterns": []
       }
     },
@@ -1870,9 +1654,7 @@
       "licenseEvidence": "nesdoug/05_Fade License.txt grants MIT License (Doug Fraker) for BUILD/fade.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/fade.nes"
-        ],
+        "includePatterns": ["BUILD/fade.nes"],
         "excludePatterns": []
       }
     },
@@ -1890,9 +1672,7 @@
       "licenseEvidence": "nesdoug/06_Color License.txt grants MIT License (Doug Fraker) for BUILD/color.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/color.nes"
-        ],
+        "includePatterns": ["BUILD/color.nes"],
         "excludePatterns": []
       }
     },
@@ -1910,9 +1690,7 @@
       "licenseEvidence": "nesdoug/07_Sprites License.txt grants MIT License (Doug Fraker) for BUILD/Sprites.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/Sprites.nes"
-        ],
+        "includePatterns": ["BUILD/Sprites.nes"],
         "excludePatterns": []
       }
     },
@@ -1930,9 +1708,7 @@
       "licenseEvidence": "nesdoug/08_Pads License.txt grants MIT License (Doug Fraker) for BUILD/Pads.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/Pads.nes"
-        ],
+        "includePatterns": ["BUILD/Pads.nes"],
         "excludePatterns": []
       }
     },
@@ -1950,9 +1726,7 @@
       "licenseEvidence": "nesdoug/09_BG_Collide License.txt grants MIT License (Doug Fraker) for BUILD/collide.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/collide.nes"
-        ],
+        "includePatterns": ["BUILD/collide.nes"],
         "excludePatterns": []
       }
     },
@@ -1970,9 +1744,7 @@
       "licenseEvidence": "nesdoug/10_Scroll_H License.txt grants MIT License (Doug Fraker) for BUILD/scroll_h.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/scroll_h.nes"
-        ],
+        "includePatterns": ["BUILD/scroll_h.nes"],
         "excludePatterns": []
       }
     },
@@ -1990,9 +1762,7 @@
       "licenseEvidence": "nesdoug/11_Scroll_V License.txt grants MIT License (Doug Fraker) for BUILD/scroll_v.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/scroll_v.nes"
-        ],
+        "includePatterns": ["BUILD/scroll_v.nes"],
         "excludePatterns": []
       }
     },
@@ -2010,9 +1780,7 @@
       "licenseEvidence": "nesdoug/12_Break License.txt grants MIT License (Doug Fraker) for BUILD/breaky.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/breaky.nes"
-        ],
+        "includePatterns": ["BUILD/breaky.nes"],
         "excludePatterns": []
       }
     },
@@ -2030,9 +1798,7 @@
       "licenseEvidence": "nesdoug/13_Metatiles License.txt grants MIT License (Doug Fraker) for BUILD/metatiles.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/metatiles.nes"
-        ],
+        "includePatterns": ["BUILD/metatiles.nes"],
         "excludePatterns": []
       }
     },
@@ -2050,9 +1816,7 @@
       "licenseEvidence": "nesdoug/13_Metatiles256 License.txt grants MIT License (Doug Fraker) for BUILD/metatiles256.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/metatiles256.nes"
-        ],
+        "includePatterns": ["BUILD/metatiles256.nes"],
         "excludePatterns": []
       }
     },
@@ -2070,9 +1834,7 @@
       "licenseEvidence": "nesdoug/14_Metatiles2 License.txt grants MIT License (Doug Fraker) for BUILD/metatiles2.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/metatiles2.nes"
-        ],
+        "includePatterns": ["BUILD/metatiles2.nes"],
         "excludePatterns": []
       }
     },
@@ -2090,9 +1852,7 @@
       "licenseEvidence": "nesdoug/15_Scroll_R License.txt grants MIT License (Doug Fraker) for BUILD/scroll_r.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/scroll_r.nes"
-        ],
+        "includePatterns": ["BUILD/scroll_r.nes"],
         "excludePatterns": []
       }
     },
@@ -2110,9 +1870,7 @@
       "licenseEvidence": "nesdoug/16_Scroll_Up License.txt grants MIT License (Doug Fraker) for BUILD/scroll_up.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/scroll_up.nes"
-        ],
+        "includePatterns": ["BUILD/scroll_up.nes"],
         "excludePatterns": []
       }
     },
@@ -2130,9 +1888,7 @@
       "licenseEvidence": "nesdoug/17_Platformer License.txt grants MIT License (Doug Fraker) for BUILD/platformer.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/platformer.nes"
-        ],
+        "includePatterns": ["BUILD/platformer.nes"],
         "excludePatterns": []
       }
     },
@@ -2150,9 +1906,7 @@
       "licenseEvidence": "nesdoug/18_Music License.txt grants MIT License (Doug Fraker) for BUILD/platformer2.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/platformer2.nes"
-        ],
+        "includePatterns": ["BUILD/platformer2.nes"],
         "excludePatterns": []
       }
     },
@@ -2170,9 +1924,7 @@
       "licenseEvidence": "nesdoug/19_SFX License.txt grants MIT License (Doug Fraker) for BUILD/platformer3.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/platformer3.nes"
-        ],
+        "includePatterns": ["BUILD/platformer3.nes"],
         "excludePatterns": []
       }
     },
@@ -2190,9 +1942,7 @@
       "licenseEvidence": "nesdoug/20_DPCM License.txt grants MIT License (Doug Fraker) for BUILD/platformer4.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/platformer4.nes"
-        ],
+        "includePatterns": ["BUILD/platformer4.nes"],
         "excludePatterns": []
       }
     },
@@ -2210,9 +1960,7 @@
       "licenseEvidence": "nesdoug/21_Sprite_Zero License.txt grants MIT License (Doug Fraker) for BUILD/sprite_zero.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/sprite_zero.nes"
-        ],
+        "includePatterns": ["BUILD/sprite_zero.nes"],
         "excludePatterns": []
       }
     },
@@ -2230,9 +1978,7 @@
       "licenseEvidence": "nesdoug/22_XY_Split License.txt grants MIT License (Doug Fraker) for BUILD/xy_split.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/xy_split.nes"
-        ],
+        "includePatterns": ["BUILD/xy_split.nes"],
         "excludePatterns": []
       }
     },
@@ -2250,9 +1996,7 @@
       "licenseEvidence": "nesdoug/23_Random License.txt grants MIT License (Doug Fraker) for BUILD/Random.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/Random.nes"
-        ],
+        "includePatterns": ["BUILD/Random.nes"],
         "excludePatterns": []
       }
     },
@@ -2270,9 +2014,7 @@
       "licenseEvidence": "nesdoug/24_Mappers License.txt grants MIT License (Doug Fraker) for BUILD/mappers.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/mappers.nes"
-        ],
+        "includePatterns": ["BUILD/mappers.nes"],
         "excludePatterns": []
       }
     },
@@ -2290,9 +2032,7 @@
       "licenseEvidence": "nesdoug/25_Platform5 License.txt grants MIT License (Doug Fraker) for BUILD/platformer5.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/platformer5.nes"
-        ],
+        "includePatterns": ["BUILD/platformer5.nes"],
         "excludePatterns": []
       }
     },
@@ -2310,9 +2050,7 @@
       "licenseEvidence": "nesdoug/26_Full_Game License.txt grants MIT License (Doug Fraker) for BUILD/full_game.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/full_game.nes"
-        ],
+        "includePatterns": ["BUILD/full_game.nes"],
         "excludePatterns": []
       }
     },
@@ -2330,9 +2068,7 @@
       "licenseEvidence": "nesdoug/28_Zapper License.txt grants MIT License (Doug Fraker) for BUILD/Zapper.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/Zapper.nes"
-        ],
+        "includePatterns": ["BUILD/Zapper.nes"],
         "excludePatterns": []
       }
     },
@@ -2350,9 +2086,7 @@
       "licenseEvidence": "nesdoug/29_Powerpad License.txt grants MIT License (Doug Fraker) for BUILD/PowerTest.nes.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "BUILD/PowerTest.nes"
-        ],
+        "includePatterns": ["BUILD/PowerTest.nes"],
         "excludePatterns": []
       }
     },
@@ -2370,9 +2104,7 @@
       "licenseEvidence": "bbbbbr/gbtoolsid LICENSE dedicates 80 open-source Game Boy toolchain fingerprint .gb ROMs under Unlicense.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "test/*.gb"
-        ],
+        "includePatterns": ["test/*.gb"],
         "excludePatterns": []
       }
     },
@@ -2390,9 +2122,7 @@
       "licenseEvidence": "wyattferguson/gameoflife-gb LICENSE grants MIT License for the Game Boy Game of Life .gb ROM.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "gameoflife.gb"
-        ],
+        "includePatterns": ["gameoflife.gb"],
         "excludePatterns": []
       }
     },
@@ -2410,9 +2140,7 @@
       "licenseEvidence": "SimonLarsen/tobutobugirl LICENSE grants MIT License for the Tobu Tobu Girl Game Boy arcade platformer.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "Makefile"
-        ],
+        "includePatterns": ["Makefile"],
         "excludePatterns": []
       }
     },
@@ -2430,9 +2158,7 @@
       "licenseEvidence": "gbdev/gb-asm-tutorial LICENSE grants MIT License for the Galactic Armada Game Boy space shooter.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "galactic-armada/Makefile"
-        ],
+        "includePatterns": ["galactic-armada/Makefile"],
         "excludePatterns": []
       }
     },
@@ -2450,9 +2176,7 @@
       "licenseEvidence": "mattcurrie/dmg-acid2 LICENSE grants MIT License for the DMG-ACID2 Game Boy PPU test.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "Makefile"
-        ],
+        "includePatterns": ["Makefile"],
         "excludePatterns": []
       }
     },
@@ -2470,9 +2194,7 @@
       "licenseEvidence": "steph4n-gh/starfall-salvage LICENSE grants MIT License for the Starfall Salvage .gbc game ROM.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "release/player-v1.2/Starfall-Salvage-1.2.gbc"
-        ],
+        "includePatterns": ["release/player-v1.2/Starfall-Salvage-1.2.gbc"],
         "excludePatterns": []
       }
     },
@@ -2490,9 +2212,7 @@
       "licenseEvidence": "boyuchengz/archers-arcade LICENSE grants MIT License for the Archers Arcade .gbc game ROM.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "dist/ArchersArcade-v3.2.gbc"
-        ],
+        "includePatterns": ["dist/ArchersArcade-v3.2.gbc"],
         "excludePatterns": []
       }
     },
@@ -2510,9 +2230,7 @@
       "licenseEvidence": "SimonLarsen/tobutobugirl-dx LICENSE grants MIT License for the Tobu Tobu Girl DX GBC platformer.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "Makefile"
-        ],
+        "includePatterns": ["Makefile"],
         "excludePatterns": []
       }
     },
@@ -2530,9 +2248,7 @@
       "licenseEvidence": "mattcurrie/cgb-acid2 LICENSE grants MIT License for the CGB-ACID2 Game Boy Color PPU test.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "Makefile"
-        ],
+        "includePatterns": ["Makefile"],
         "excludePatterns": []
       }
     },
@@ -2550,9 +2266,7 @@
       "licenseEvidence": "mattcurrie/cgb-acid-hell LICENSE grants MIT License for the CGB-ACID-HELL mid-scanline PPU test.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "Makefile"
-        ],
+        "includePatterns": ["Makefile"],
         "excludePatterns": []
       }
     },
@@ -2570,9 +2284,7 @@
       "licenseEvidence": "afska/gba-link-connection LICENSE grants MIT License for 19 GBA link example projects.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "examples/*/Makefile"
-        ],
+        "includePatterns": ["examples/*/Makefile"],
         "excludePatterns": []
       }
     },
@@ -2590,9 +2302,7 @@
       "licenseEvidence": "copyrat90/sym_merged LICENSE grants MIT License for the Sym Merged GBA puzzle platformer.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "Makefile"
-        ],
+        "includePatterns": ["Makefile"],
         "excludePatterns": []
       }
     },
@@ -2610,9 +2320,7 @@
       "licenseEvidence": "evanbowman/blind-jump-portable LICENSE grants MIT License for the Blind Jump GBA action-adventure game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "build/CMakeLists.txt"
-        ],
+        "includePatterns": ["build/CMakeLists.txt"],
         "excludePatterns": []
       }
     },
@@ -2630,9 +2338,7 @@
       "licenseEvidence": "evanbowman/skyland-gba LICENSE uses MPL-2.0 (weak-mpl2; corresponding source available at pinned commit).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "build/CMakeLists.txt"
-        ],
+        "includePatterns": ["build/CMakeLists.txt"],
         "excludePatterns": []
       }
     },
@@ -2650,9 +2356,7 @@
       "licenseEvidence": "alekmaul/pvsneslib LICENSE grants MIT License for 68 clean leaf SNES example projects (container Makefiles and Mario/Capcom/Konami examples excluded).",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "snes-examples/*/**/Makefile"
-        ],
+        "includePatterns": ["snes-examples/*/**/Makefile"],
         "excludePatterns": [
           "snes-examples/Makefile",
           "snes-examples/audio/Makefile",
@@ -2690,9 +2394,7 @@
       "licenseEvidence": "Optiroc/libSFX LICENSE grants MIT License for 10 SNES Mode7/SFX example projects.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "examples/*/Makefile"
-        ],
+        "includePatterns": ["examples/*/Makefile"],
         "excludePatterns": []
       }
     },
@@ -2710,9 +2412,7 @@
       "licenseEvidence": "Krokodyl/bsdemo-mpack LICENSE grants MIT License for the bs-demo-mpack.sfc SNES ROM.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "bs-demo-mpack.sfc"
-        ],
+        "includePatterns": ["bs-demo-mpack.sfc"],
         "excludePatterns": []
       }
     },
@@ -2730,9 +2430,7 @@
       "licenseEvidence": "donth77/snes-homebrew LICENSE grants MIT License (and CC0 art) for original SNES homebrew demos.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "*/Makefile"
-        ],
+        "includePatterns": ["*/Makefile"],
         "excludePatterns": []
       }
     },
@@ -2750,13 +2448,8 @@
       "licenseEvidence": "andwn/marsdev LICENSE grants MIT License for 6 Mega Drive / SGDK examples (examples/md-sonic excluded).",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "examples/md-*/Makefile",
-          "examples/sgdk-*/Makefile"
-        ],
-        "excludePatterns": [
-          "examples/md-sonic/**"
-        ]
+        "includePatterns": ["examples/md-*/Makefile", "examples/sgdk-*/Makefile"],
+        "excludePatterns": ["examples/md-sonic/**"]
       }
     },
     {
@@ -2773,9 +2466,7 @@
       "licenseEvidence": "radioation/SGDK_Scrolling LICENSE grants MIT License for 18 SGDK scrolling and rotation demos.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "**/src/main.c"
-        ],
+        "includePatterns": ["**/src/main.c"],
         "excludePatterns": []
       }
     },
@@ -2793,11 +2484,7 @@
       "licenseEvidence": "radioation/SGDKRocks LICENSE grants MIT License for 17 SGDK sprite, joypad, and background examples.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "0*/**/src/main.c",
-          "10_*/**/src/main.c",
-          "11_*/**/src/main.c"
-        ],
+        "includePatterns": ["0*/**/src/main.c", "10_*/**/src/main.c", "11_*/**/src/main.c"],
         "excludePatterns": []
       }
     },
@@ -2815,9 +2502,7 @@
       "licenseEvidence": "realbrucest/Mega-Car-Wars LICENSE grants MIT License for the isometric Genesis Mega Car Wars racing game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "main.c"
-        ],
+        "includePatterns": ["main.c"],
         "excludePatterns": []
       }
     },
@@ -2835,9 +2520,7 @@
       "licenseEvidence": "Logan-Campbell/Tetrade LICENSE grants MIT License for the PS1 Tetrade falling-blocks homebrew.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "CMakeLists.txt"
-        ],
+        "includePatterns": ["CMakeLists.txt"],
         "excludePatterns": []
       }
     },
@@ -2855,9 +2538,7 @@
       "licenseEvidence": "FSMaker77/ControlDiagPSX LICENSE grants MIT License for the PS1 DualShock diagnostic homebrew.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "CMakeLists.txt"
-        ],
+        "includePatterns": ["CMakeLists.txt"],
         "excludePatterns": []
       }
     },
@@ -2875,9 +2556,7 @@
       "licenseEvidence": "angelitomg/DesktoPSI LICENSE grants MIT License for the DesktoPSI PlayStation 1 desktop environment.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "CMakeLists.txt"
-        ],
+        "includePatterns": ["CMakeLists.txt"],
         "excludePatterns": []
       }
     },
@@ -2895,9 +2574,7 @@
       "licenseEvidence": "luksamuk/psxgame LICENSE.txt uses MPL-2.0 (weak-mpl2; corresponding source available at pinned commit).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "CMakeLists.txt"
-        ],
+        "includePatterns": ["CMakeLists.txt"],
         "excludePatterns": []
       }
     },
@@ -2915,9 +2592,7 @@
       "licenseEvidence": "vrgl117-games/minesweeper-N64 LICENSE dedicates the minesweeper-64.z64 N64 ROM under Unlicense.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "minesweeper-64.z64"
-        ],
+        "includePatterns": ["minesweeper-64.z64"],
         "excludePatterns": []
       }
     },
@@ -2935,9 +2610,7 @@
       "licenseEvidence": "meeq/JoypadTest-N64 LICENSE.md dedicates 9 N64 controller/accessory test .z64 ROMs under Unlicense.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "*.z64"
-        ],
+        "includePatterns": ["*.z64"],
         "excludePatterns": []
       }
     },
@@ -2955,9 +2628,7 @@
       "licenseEvidence": "meeq/SaveTest-N64 LICENSE.md dedicates savetest.z64 under Unlicense.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "savetest.z64"
-        ],
+        "includePatterns": ["savetest.z64"],
         "excludePatterns": []
       }
     },
@@ -2975,9 +2646,7 @@
       "licenseEvidence": "meeq/KeyboardTest-N64 LICENSE.md dedicates keyboardtest.z64 under Unlicense.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "keyboardtest.z64"
-        ],
+        "includePatterns": ["keyboardtest.z64"],
         "excludePatterns": []
       }
     },
@@ -2995,9 +2664,7 @@
       "licenseEvidence": "Scottcjn/legend-of-elya-n64 LICENSE grants MIT License for the Legend of Elya N64 .z64 RPG ROMs.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "*.z64"
-        ],
+        "includePatterns": ["*.z64"],
         "excludePatterns": []
       }
     },
@@ -3015,9 +2682,7 @@
       "licenseEvidence": "dmang-dev/hash-bench-n64 LICENSE grants MIT License for the hash-bench-n64.z64 MIPS3 benchmark ROM.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "hash-bench-n64.z64"
-        ],
+        "includePatterns": ["hash-bench-n64.z64"],
         "excludePatterns": []
       }
     },
@@ -3035,13 +2700,8 @@
       "licenseEvidence": "n64brew/realitydevkit LICENSE.md dedicates 35 N64 homebrew example projects under Unlicense.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "examples/*/Makefile"
-        ],
-        "excludePatterns": [
-          "examples/Makefile",
-          "examples/overlays/**"
-        ]
+        "includePatterns": ["examples/*/Makefile"],
+        "excludePatterns": ["examples/Makefile", "examples/overlays/**"]
       }
     },
     {
@@ -3058,9 +2718,7 @@
       "licenseEvidence": "TimTheEnchanter/Vircon32---Rockfield LICENSE grants MIT License for the Rockfield.v32 vector arcade ROM.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "Rockfield.v32"
-        ],
+        "includePatterns": ["Rockfield.v32"],
         "excludePatterns": []
       }
     },
@@ -3078,9 +2736,7 @@
       "licenseEvidence": "joyrider3774/worm_vircon32 LICENSE grants MIT License for the Vircon32 Worm game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "Worm.xml"
-        ],
+        "includePatterns": ["Worm.xml"],
         "excludePatterns": []
       }
     },
@@ -3098,9 +2754,7 @@
       "licenseEvidence": "joyrider3774/sokoban_vircon32 LICENSE grants MIT License for the Vircon32 Vircoban puzzle game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "Vircoban.xml"
-        ],
+        "includePatterns": ["Vircoban.xml"],
         "excludePatterns": []
       }
     },
@@ -3118,9 +2772,7 @@
       "licenseEvidence": "joyrider3774/mazethingie_vircon32 LICENSE grants MIT License for the Vircon32 Mazethingie game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "Mazethingie.xml"
-        ],
+        "includePatterns": ["Mazethingie.xml"],
         "excludePatterns": []
       }
     },
@@ -3138,9 +2790,7 @@
       "licenseEvidence": "joyrider3774/rubido_vircon32 LICENSE grants MIT License for the Vircon32 Rubido peg solitaire game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "Rubido.xml"
-        ],
+        "includePatterns": ["Rubido.xml"],
         "excludePatterns": []
       }
     },
@@ -3158,9 +2808,7 @@
       "licenseEvidence": "chiguire/sapper LICENSE grants MIT License for the Sapper .lk12 minesweeper cartridge.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "sapper.lk12"
-        ],
+        "includePatterns": ["sapper.lk12"],
         "excludePatterns": []
       }
     },
@@ -3178,9 +2826,7 @@
       "licenseEvidence": "nukeop/liko-12-demos LICENSE grants MIT License for 6 LIKO-12 demoscene .lk12 cartridges.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "*.lk12"
-        ],
+        "includePatterns": ["*.lk12"],
         "excludePatterns": []
       }
     },
@@ -3198,9 +2844,7 @@
       "licenseEvidence": "ears99/Liko12Projects LICENSE grants MIT License for breakout.lk12 and roguelike.lk12.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "Carts/*.lk12"
-        ],
+        "includePatterns": ["Carts/*.lk12"],
         "excludePatterns": []
       }
     },
@@ -3218,9 +2862,7 @@
       "licenseEvidence": "Rami-Sabbagh/LIKO-12-Private-Projects LICENSE grants MIT License for 31 original LIKO-12 .lk12 cartridges.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "**/*.lk12"
-        ],
+        "includePatterns": ["**/*.lk12"],
         "excludePatterns": []
       }
     },
@@ -3238,15 +2880,8 @@
       "licenseEvidence": "Jeanmilost/LowResNX LICENSE grants MIT License for 10 original .nx demos/games (FinalFantasy, Arkanoid, Centipede, Cybernoid excluded).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "**/*.nx"
-        ],
-        "excludePatterns": [
-          "**/FinalFantasy*/**",
-          "**/Arkanoid/**",
-          "**/Centipede/**",
-          "**/Cybernoid/**"
-        ]
+        "includePatterns": ["**/*.nx"],
+        "excludePatterns": ["**/FinalFantasy*/**", "**/Arkanoid/**", "**/Centipede/**", "**/Cybernoid/**"]
       }
     },
     {
@@ -3263,9 +2898,7 @@
       "licenseEvidence": "moechofe/lowresnx-poink LICENSE grants Zlib License for Poink and Poink Editor .nx programs.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "src/*.nx"
-        ],
+        "includePatterns": ["src/*.nx"],
         "excludePatterns": []
       }
     },
@@ -3283,9 +2916,7 @@
       "licenseEvidence": "insanum/lowres_nx_tictactoe LICENSE grants MIT License for the TicTacToe.nx LowRes NX game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "TicTacToe.nx"
-        ],
+        "includePatterns": ["TicTacToe.nx"],
         "excludePatterns": []
       }
     },
@@ -3303,9 +2934,7 @@
       "licenseEvidence": "waffflezz/PySandBlocks LICENSE grants MIT License for the PySandBlocks.pyxapp falling-sand puzzle.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "PySandBlocks.pyxapp"
-        ],
+        "includePatterns": ["PySandBlocks.pyxapp"],
         "excludePatterns": []
       }
     },
@@ -3323,9 +2952,7 @@
       "licenseEvidence": "KonstantinKlepikov/kektris LICENSE grants MIT License for the kektris.pyxapp block puzzle.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "example/kektris.pyxapp"
-        ],
+        "includePatterns": ["example/kektris.pyxapp"],
         "excludePatterns": []
       }
     },
@@ -3343,9 +2970,7 @@
       "licenseEvidence": "tacyan/PyBulletDragon LICENSE grants MIT License for the PyBulletDragon.pyxapp shmup.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "PyBulletDragon.pyxapp"
-        ],
+        "includePatterns": ["PyBulletDragon.pyxapp"],
         "excludePatterns": []
       }
     },
@@ -3363,9 +2988,7 @@
       "licenseEvidence": "Kazuhito00/Qiita-AdventCalendar-20241214-Pyxel LICENSE grants MIT License for 2 Pyxel .pyxapp builds.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "**/*.pyxapp"
-        ],
+        "includePatterns": ["**/*.pyxapp"],
         "excludePatterns": []
       }
     },
@@ -3383,9 +3006,7 @@
       "licenseEvidence": "karaage0703/pyxel-examples LICENSE grants MIT License for 9 standalone Pyxel .py games/visualizers.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "0*/*.py"
-        ],
+        "includePatterns": ["0*/*.py"],
         "excludePatterns": []
       }
     },
@@ -3403,13 +3024,8 @@
       "licenseEvidence": "timfi/pyxel_games LICENSE dedicates 5 Pyxel games under Unlicense (helper modules excluded).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "src/*.py"
-        ],
-        "excludePatterns": [
-          "src/__main__.py",
-          "src/base_app.py"
-        ]
+        "includePatterns": ["src/*.py"],
+        "excludePatterns": ["src/__main__.py", "src/base_app.py"]
       }
     },
     {
@@ -3426,9 +3042,7 @@
       "licenseEvidence": "danmacnaughtan/pyxel-raycast LICENSE dedicates the Pyxel raycaster main.py under Unlicense.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "main.py"
-        ],
+        "includePatterns": ["main.py"],
         "excludePatterns": []
       }
     },
@@ -3446,9 +3060,7 @@
       "licenseEvidence": "RobLoach/Bunnymark-TIC80 LICENSE.txt grants MIT License for the bunnymark.tic benchmark cartridge.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "bunnymark.tic"
-        ],
+        "includePatterns": ["bunnymark.tic"],
         "excludePatterns": []
       }
     },
@@ -3466,9 +3078,7 @@
       "licenseEvidence": "lincerely/gecko LICENSE.txt grants MIT License for the Gecko IK locomotion game.tic cartridge.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "game.tic"
-        ],
+        "includePatterns": ["game.tic"],
         "excludePatterns": []
       }
     },
@@ -3486,9 +3096,7 @@
       "licenseEvidence": "grahambates/terrain-spotting LICENSE grants MIT License for the terrain-spotting.tic 256-byte intro.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "terrain-spotting.tic"
-        ],
+        "includePatterns": ["terrain-spotting.tic"],
         "excludePatterns": []
       }
     },
@@ -3506,9 +3114,7 @@
       "licenseEvidence": "cxong/GrowQuickly LICENSE grants MIT License for the GrowQuickly Lua TIC-80 farming game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "grow.lua"
-        ],
+        "includePatterns": ["grow.lua"],
         "excludePatterns": []
       }
     },
@@ -3526,9 +3132,7 @@
       "licenseEvidence": "wimpysworld/antsy-alien-attack-pico LICENSE grants MIT License for the Antsy Alien Attack main.p8 shooter.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "main.p8"
-        ],
+        "includePatterns": ["main.p8"],
         "excludePatterns": []
       }
     },
@@ -3546,9 +3150,7 @@
       "licenseEvidence": "yocto-8/yocto-8 LICENSE.md grants MIT License for 34 PICO-8 compliance and demo .p8 cartridges.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "src/tests/roms/**/*.p8"
-        ],
+        "includePatterns": ["src/tests/roms/**/*.p8"],
         "excludePatterns": []
       }
     },
@@ -3566,9 +3168,7 @@
       "licenseEvidence": "thisismypassport/shrinko8 LICENSE grants MIT License for 38 PICO-8 test_input/*.p8 cartridges.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "test_input/*.p8"
-        ],
+        "includePatterns": ["test_input/*.p8"],
         "excludePatterns": []
       }
     },
@@ -3586,12 +3186,8 @@
       "licenseEvidence": "dansanderson/picotool LICENSE grants MIT License for 4 PICO-8 testdata .p8 cartridges (empty.p8 excluded).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "tests/testdata/*.p8"
-        ],
-        "excludePatterns": [
-          "tests/testdata/empty.p8"
-        ]
+        "includePatterns": ["tests/testdata/*.p8"],
+        "excludePatterns": ["tests/testdata/empty.p8"]
       }
     },
     {
@@ -3608,11 +3204,7 @@
       "licenseEvidence": "picolove/picolove LICENCE.md grants Zlib License for editor.p8, nocart.p8, and test/patching.p8.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "editor.p8",
-          "nocart.p8",
-          "test/patching.p8"
-        ],
+        "includePatterns": ["editor.p8", "nocart.p8", "test/patching.p8"],
         "excludePatterns": []
       }
     },
@@ -3630,11 +3222,7 @@
       "licenseEvidence": "UxnTalOS/talos LICENSE.md grants MIT License for 18 ASCII-named prebuilt Uxn .rom binaries (non-ASCII demo excluded).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "etc/roms/*.rom",
-          "etc/src/demos/tac-toe-tic/*.rom",
-          "rom/talos.rom"
-        ],
+        "includePatterns": ["etc/roms/*.rom", "etc/src/demos/tac-toe-tic/*.rom", "rom/talos.rom"],
         "excludePatterns": []
       }
     },
@@ -3652,9 +3240,7 @@
       "licenseEvidence": "lynn/shanghai LICENSE grants MIT License for the Uxn Shanghai Mahjong solitaire shanghai.tal source.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "shanghai.tal"
-        ],
+        "includePatterns": ["shanghai.tal"],
         "excludePatterns": []
       }
     },
@@ -3672,9 +3258,7 @@
       "licenseEvidence": "lynn/uxn-harp LICENSE grants MIT License for the Uxn Autoharp harp.tal source.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "harp.tal"
-        ],
+        "includePatterns": ["harp.tal"],
         "excludePatterns": []
       }
     },
@@ -3692,9 +3276,7 @@
       "licenseEvidence": "gardenappl/svitlyna LICENSE grants MIT License for the Uxn Svitlyna image viewer svitlyna.tal source.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "svitlyna.tal"
-        ],
+        "includePatterns": ["svitlyna.tal"],
         "excludePatterns": []
       }
     },
@@ -3712,10 +3294,7 @@
       "licenseEvidence": "remko/uxn.wasm LICENSE.txt grants MIT License for 6 Uxn .tal benchmarks and opcode tests.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "src/benchmarks/*.tal",
-          "src/tests/*.tal"
-        ],
+        "includePatterns": ["src/benchmarks/*.tal", "src/tests/*.tal"],
         "excludePatterns": []
       }
     },
@@ -3733,9 +3312,7 @@
       "licenseEvidence": "twoXes/gr0 LICENSE grants MIT License for the gr0 prebuilt cart.wasm (not in aduros/wasm4).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "gr0/build/cart.wasm"
-        ],
+        "includePatterns": ["gr0/build/cart.wasm"],
         "excludePatterns": []
       }
     },
@@ -3753,9 +3330,7 @@
       "licenseEvidence": "kirinokirino/space-delivery LICENSE grants MIT License for space_delivery.wasm (not in aduros/wasm4).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "space_delivery.wasm"
-        ],
+        "includePatterns": ["space_delivery.wasm"],
         "excludePatterns": []
       }
     },
@@ -3773,9 +3348,7 @@
       "licenseEvidence": "corax89/chip8-test-rom LICENSE grants MIT License for the canonical test_opcode.ch8 CHIP-8 test ROM.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "test_opcode.ch8"
-        ],
+        "includePatterns": ["test_opcode.ch8"],
         "excludePatterns": []
       }
     },
@@ -3793,9 +3366,7 @@
       "licenseEvidence": "gulrak/cadmium LICENSE grants MIT License for chromatophore-hp48-draw.ch8 (excludes xochip-sound-test which uses CC-BY-NC-4.0 fonts).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "test-roms/bin/chromatophore-hp48-draw.ch8"
-        ],
+        "includePatterns": ["test-roms/bin/chromatophore-hp48-draw.ch8"],
         "excludePatterns": []
       }
     },
@@ -3813,11 +3384,7 @@
       "licenseEvidence": "JohnEarnest/Octo LICENSE.txt grants MIT License for 37 original Octo .8o examples and tests (tribute/adaptation demos excluded).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "examples/*.8o",
-          "examples/demos/*.8o",
-          "examples/tests/*.8o"
-        ],
+        "includePatterns": ["examples/*.8o", "examples/demos/*.8o", "examples/tests/*.8o"],
         "excludePatterns": [
           "examples/eaty.8o",
           "examples/f8z.8o",
@@ -3841,9 +3408,7 @@
       "licenseEvidence": "NinjaWeedle/MegaChip8 LICENSE grants MIT License for MegaChip/Super-CHIP test ROMs.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "roms/*.ch8"
-        ],
+        "includePatterns": ["roms/*.ch8"],
         "excludePatterns": []
       }
     },
@@ -3861,10 +3426,7 @@
       "licenseEvidence": "metteo/chip8-test-rom LICENSE grants Apache-2.0 License for SCTEST.CH8 and chip8-test-rom.ch8.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "SCTEST.CH8",
-          "chip8-test-rom.ch8"
-        ],
+        "includePatterns": ["SCTEST.CH8", "chip8-test-rom.ch8"],
         "excludePatterns": []
       }
     },
@@ -3882,12 +3444,8 @@
       "licenseEvidence": "StaiLee/Emu8 LICENSE grants MIT License for bundled CHIP-8/Super-CHIP ROMs (trademarked Tetris excluded).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "roms8/*.ch8"
-        ],
-        "excludePatterns": [
-          "roms8/*Tetris*"
-        ]
+        "includePatterns": ["roms8/*.ch8"],
+        "excludePatterns": ["roms8/*Tetris*"]
       }
     },
     {
@@ -3904,12 +3462,8 @@
       "licenseEvidence": "microsoft/pxt-arcade LICENSE grants MIT License for official MakeCode Arcade example games (ping-pong excluded).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "docs/examples/*.md"
-        ],
-        "excludePatterns": [
-          "docs/examples/ping-pong.md"
-        ]
+        "includePatterns": ["docs/examples/*.md"],
+        "excludePatterns": ["docs/examples/ping-pong.md"]
       }
     },
     {
@@ -3926,9 +3480,7 @@
       "licenseEvidence": "AqeeAqee/pxt-raycasting LICENSE grants MIT License for the MakeCode Arcade 3D raycasting project.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "pxt.json"
-        ],
+        "includePatterns": ["pxt.json"],
         "excludePatterns": []
       }
     },
@@ -3946,9 +3498,7 @@
       "licenseEvidence": "microsoft/pxt-kickoff LICENSE grants MIT License for the MakeCode Arcade Kickoff game.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "pxt.json"
-        ],
+        "includePatterns": ["pxt.json"],
         "excludePatterns": []
       }
     },
@@ -3966,9 +3516,7 @@
       "licenseEvidence": "robo-technical-group/pxt-arcade-war LICENSE grants MIT License for the MakeCode Arcade War card game.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "pxt.json"
-        ],
+        "includePatterns": ["pxt.json"],
         "excludePatterns": []
       }
     },
@@ -3986,12 +3534,7 @@
       "licenseEvidence": "pcsx-redux/nugget LICENSE grants MIT License for PlayStation 1 homebrew examples and monitor tests.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "examples/*/Makefile",
-          "monitor/tests/*/Makefile",
-          "crc32/Makefile",
-          "modplayer/Makefile"
-        ],
+        "includePatterns": ["examples/*/Makefile", "monitor/tests/*/Makefile", "crc32/Makefile", "modplayer/Makefile"],
         "excludePatterns": []
       }
     },
@@ -4009,9 +3552,7 @@
       "licenseEvidence": "psxsplash/psxsplash LICENSE grants MIT License for the PSX homebrew project.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "Makefile"
-        ],
+        "includePatterns": ["Makefile"],
         "excludePatterns": []
       }
     },
@@ -4029,9 +3570,7 @@
       "licenseEvidence": "Patt-00/Food-Invaders LICENSE grants MIT License for the 8086 DOS assembly arcade game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "src/main.asm"
-        ],
+        "includePatterns": ["src/main.asm"],
         "excludePatterns": []
       }
     },
@@ -4049,9 +3588,7 @@
       "licenseEvidence": "timohaa/thetris LICENSE grants MIT License for the 16-bit DOS assembly block-stacking game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "src/MAIN.ASM"
-        ],
+        "includePatterns": ["src/MAIN.ASM"],
         "excludePatterns": []
       }
     },
@@ -4069,9 +3606,7 @@
       "licenseEvidence": "C0000374/Python LICENSE grants MIT License for the DOS 16-bit PYTHON.COM game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "PYTHON.COM"
-        ],
+        "includePatterns": ["PYTHON.COM"],
         "excludePatterns": []
       }
     },
@@ -4089,9 +3624,7 @@
       "licenseEvidence": "dannyso16/pynasour LICENSE grants MIT License for the Pyxel runner game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "pynasour/main.py"
-        ],
+        "includePatterns": ["pynasour/main.py"],
         "excludePatterns": []
       }
     },
@@ -4109,9 +3642,7 @@
       "licenseEvidence": "helpcomputer/vortexion LICENSE grants MIT License for the Pyxel Vortexion shoot-em-up game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "src/game.py"
-        ],
+        "includePatterns": ["src/game.py"],
         "excludePatterns": []
       }
     },
@@ -4129,9 +3660,7 @@
       "licenseEvidence": "kfurtak1024/bansoko LICENSE grants MIT License for the Pyxel Bansoko puzzle game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "bansoko/__main__.py"
-        ],
+        "includePatterns": ["bansoko/__main__.py"],
         "excludePatterns": []
       }
     },
@@ -4149,9 +3678,7 @@
       "licenseEvidence": "Mota-Link/untangle-rs LICENSE grants MIT License for the prebuilt WASM-4 untangle.wasm cartridge.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "site/untangle.wasm"
-        ],
+        "includePatterns": ["site/untangle.wasm"],
         "excludePatterns": []
       }
     },
@@ -4169,9 +3696,7 @@
       "licenseEvidence": "peterhellberg/w4-2048 LICENSE grants MIT License for the WASM-4 2048 game project.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "Makefile"
-        ],
+        "includePatterns": ["Makefile"],
         "excludePatterns": []
       }
     },
@@ -4189,9 +3714,7 @@
       "licenseEvidence": "ronynn/helper-of-humanity LICENSE grants MIT License for the TIC-80 Lua game.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "humanity-helper.lua"
-        ],
+        "includePatterns": ["humanity-helper.lua"],
         "excludePatterns": []
       }
     },
@@ -4209,9 +3732,7 @@
       "licenseEvidence": "dhakajack/trfv LICENSE grants MIT License for the Inform 7 Glulx interactive fiction story.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "trfv.inform/Source/story.ni"
-        ],
+        "includePatterns": ["trfv.inform/Source/story.ni"],
         "excludePatterns": []
       }
     },
@@ -4523,10 +4044,7 @@
       "licenseEvidence": "I7-Examples/Zork LICENSE and story.ni header grant MIT License (Copyright 2008 Dean Menezes).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "docs/Zork.gblorb",
-          "Zork.inform/Source/story.ni"
-        ],
+        "includePatterns": ["docs/Zork.gblorb", "Zork.inform/Source/story.ni"],
         "excludePatterns": []
       }
     },
@@ -4544,9 +4062,7 @@
       "licenseEvidence": "islemaster/hitotoki LICENSE grants MIT License (Copyright 2016 Bradley Buchanan).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "Hitotoki.inform/Source/story.ni"
-        ],
+        "includePatterns": ["Hitotoki.inform/Source/story.ni"],
         "excludePatterns": []
       }
     },
@@ -4564,10 +4080,7 @@
       "licenseEvidence": "SimonChris/AndroidIF LICENSE grants MIT License (Copyright 2015 Jimmy Maher and Simon Christiansen).",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "app/src/main/assets/story.ulx",
-          "Inform Source/story.ni"
-        ],
+        "includePatterns": ["app/src/main/assets/story.ulx", "Inform Source/story.ni"],
         "excludePatterns": []
       }
     },

@@ -28,8 +28,7 @@ fn author_from_u8(b: u8) -> AuthorKey {
 }
 
 fn make_doc(bytes: &[u8]) -> Result<DocumentRef, TestCaseError> {
-    DocumentRef::for_bytes("text/markdown", bytes)
-        .map_err(|e| TestCaseError::fail(e.to_string()))
+    DocumentRef::for_bytes("text/markdown", bytes).map_err(|e| TestCaseError::fail(e.to_string()))
 }
 
 fn make_create(id: u8, body: &[u8]) -> Result<AppliedNote, TestCaseError> {

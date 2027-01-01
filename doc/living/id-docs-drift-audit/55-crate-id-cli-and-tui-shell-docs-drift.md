@@ -1,16 +1,16 @@
 # ID Docs Drift Audit -- Slice 55: Crates `id-cli` and `id-tui-shell` Module Docs
 
-- **Snapshot commit**: `bcf01ef50f2a67ee254184ef9a7c91f345189057`
-- **Generated (UTC)**: `2026-12-29T07:19:00Z`
+- **Snapshot commit**: `90b89e9a1be79e314a4ab07a712a6cc479f181d2` (initial snapshot `bcf01ef50f2a67ee254184ef9a7c91f345189057`)
+- **Generated (UTC)**: `2027-01-01T07:45:00Z` (originally `2026-12-29T07:19:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`a8cf337cee`, 2026-12-31 UTC):** Re-audited statically against `a8cf337ceef4ae34e1debab4d51f5a15c5d281ef` (`compiled_by_producer: false`). `pkgs/id/crates/id-cli/src/lib.rs` continues to declare `18` file-backed `pub mod ...;` modules (all 18 documented in lines `1-7`) **plus** `3` inline compatibility `pub mod` shims (`blob_gate` at `:25`, `groups` at `:39`, `local_events` at `:44`) = **21** `pub mod` declarations (matching `pkgs/id/book/library/crates.md:5`). Tightened `CT-02` `id-cli/Cargo.toml` line span to `:10-28,35-48` (`id-worlds` sits at `:48` after optional `axum`/`:46` and `redb`/`:47`) and `CT-04` re-export span to `:25-95`; `id-tui-shell` (`11` `pub mod` items) and all claims hold (**7 holds | 0 drifted | 0 unverifiable**).
+> **Status update (`90b89e9a1b`, 2027-01-01 UTC):** Re-audited statically against `90b89e9a1be79e314a4ab07a712a6cc479f181d2` (`compiled_by_producer: false`). `pkgs/id/crates/id-cli/src/lib.rs` continues to declare `18` file-backed `pub mod ...;` modules (all 18 documented in lines `1-7`) **plus** `3` inline compatibility `pub mod` shims (`blob_gate` at `:25`, `groups` at `:39`, `local_events` at `:44`) = **21** `pub mod` declarations, with all `12` workspace `id-*` dependencies (`Cargo.toml:10-28,35-48`) and both binaries (`id-discover`, `id-replay`) verified; `id-tui-shell` (`11` `pub mod` items including `world-mux`-gated `world_mux`, `capability-statement.json`) and all 7 claims hold (**7 holds | 0 drifted | 0 unverifiable**). Aligned header snapshot metadata and `id-cli/Cargo.toml` coverage span (`:1-48`).
 
 ## Coverage Statement
 
 - **Audited docs**:
-  - `pkgs/id/crates/id-cli/Cargo.toml:1-46` (features and workspace dependencies)
+  - `pkgs/id/crates/id-cli/Cargo.toml:1-48` (features and workspace dependencies)
   - `pkgs/id/crates/id-cli/src/lib.rs:1-16` (crate module docs and dependency contract)
   - `pkgs/id/crates/id-tui-shell/Cargo.toml:1-43` (header comment, features, dependencies)
   - `pkgs/id/crates/id-tui-shell/src/lib.rs:1-23` (crate module docs and F13.1 shell capability statement)
@@ -43,4 +43,5 @@ python3 scripts/docs-check/check_books.py --book id --strict-no-baseline
 - [`id-cli/src/lib.rs`](../../../pkgs/id/crates/id-cli/src/lib.rs) and [`id-tui-shell/src/lib.rs`](../../../pkgs/id/crates/id-tui-shell/src/lib.rs)
 - [`crates.md`](../../../pkgs/id/book/library/crates.md)
 - [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
-- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
+- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 3 retired Jules schedule L722–L731 verified at `01c84174f865`: 0 active/orphaned Jules schedule files; Surface 4 GitHub Actions schedules L732–L841 verified 95/96 matched with 0 cron mismatches, with [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) `17 7 * * *` unregistered while the registry is locked)
+- Scheduled drift/docs verification workflows: [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC) and [`.github/workflows/code-book-docs.yml`](../../../.github/workflows/code-book-docs.yml) (`17 7 * * *` UTC)

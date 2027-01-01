@@ -59,6 +59,18 @@ can reach the gate naming no current catalog entry.
   pins `uncertified_used_set`: an uncertified empty `discovered_used`
   set is not treated as certified empty and is refused.
 
+## Fixture catalog & oracle schema ([`fixtures.json`](fixtures.json))
+
+- **Top-level parameters:** `catalog_version = "2026-11"` and `standard_surface = ["RocCap", "records.read", "chat.say", "time.now", "players", "random.u64"]` (6 entries).
+- **Per-case fields:** `case`, `matrix`, `import`, `platform`, `world_requested`, `require_checked`, `discovered_used`, `discovered_used_certified`, `manifests`, and `expected` (`outcome`: `"accepted"` or `"refused"` with `failures: [{"subreason", "excess"}]`).
+- **Pinned outcomes across the 12 cases:** `3` accepted (`pure-positive`, `standard-positive`, `url-declared-only-allowed`) and `9` refused covering `6` distinct subreasons:
+  - `not_on_platform`: `standard-negative-not-on-platform` (`["RocCap", "records.read"]`), `transitive-negative-not-on-platform` (`["chat.say"]`), `net-negative` (`["net.connect"]`).
+  - `not_requested`: `standard-negative-not-requested` (`["chat.say"]`).
+  - `unknown_requirement`: `scratch-fs-negative` (`["fs.read"]`), `host-read-negative` (`["fs.host_read"]`).
+  - `unverified_provenance`: `url-declared-only-refused` (`["records.read"]`).
+  - `declaration_mismatch`: `declaration-mismatch` (`["time.now"]`).
+  - `uncertified_used_set`: `uncertified-empty-used-set` (`[]`).
+
 ## Host ABI & Platform Contract
 
 - Enforces package-import capability admission upstream of guest instantiation

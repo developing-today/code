@@ -1,6 +1,6 @@
 -- Managed private MCPX clients live in the PM_AUTH_DB, separate from Surface C.
 -- Lifecycle entries are appended atomically with the state change.
-CREATE TABLE pm_mcpx_client (
+CREATE TABLE IF NOT EXISTS pm_mcpx_client (
   client_id TEXT PRIMARY KEY NOT NULL,
   owner_account TEXT NOT NULL,
   owner_binding TEXT NOT NULL,
@@ -12,9 +12,9 @@ CREATE TABLE pm_mcpx_client (
   expires_at INTEGER NOT NULL CHECK (expires_at > created_at),
   revoked_at INTEGER
 );
-CREATE INDEX pm_mcpx_client_owner_idx ON pm_mcpx_client(owner_account, owner_binding, client_id);
+CREATE INDEX IF NOT EXISTS pm_mcpx_client_owner_idx ON pm_mcpx_client(owner_account, owner_binding, client_id);
 
-CREATE TABLE pm_mcpx_client_audit (
+CREATE TABLE IF NOT EXISTS pm_mcpx_client_audit (
   seq INTEGER PRIMARY KEY,
   client_id TEXT NOT NULL REFERENCES pm_mcpx_client(client_id),
   revision INTEGER NOT NULL,
@@ -23,14 +23,14 @@ CREATE TABLE pm_mcpx_client_audit (
   alias TEXT,
   outcome TEXT CHECK (outcome IN ('allowed', 'denied', 'failed'))
 );
-CREATE INDEX pm_mcpx_client_audit_idx ON pm_mcpx_client_audit(client_id, seq);
+CREATE INDEX IF NOT EXISTS pm_mcpx_client_audit_idx ON pm_mcpx_client_audit(client_id, seq);
 
-CREATE TRIGGER pm_mcpx_client_create_audit AFTER INSERT ON pm_mcpx_client BEGIN
+CREATE TRIGGER IF NOT EXISTS pm_mcpx_client_create_audit AFTER INSERT ON pm_mcpx_client BEGIN
   INSERT INTO pm_mcpx_client_audit(client_id, revision, kind, at)
   VALUES (NEW.client_id, NEW.revision, 'created', NEW.changed_at);
 END;
 
-CREATE TRIGGER pm_mcpx_client_update_audit AFTER UPDATE ON pm_mcpx_client BEGIN
+CREATE TRIGGER IF NOT EXISTS pm_mcpx_client_update_audit AFTER UPDATE ON pm_mcpx_client BEGIN
   INSERT INTO pm_mcpx_client_audit(client_id, revision, kind, at)
   VALUES (NEW.client_id, NEW.revision,
     CASE WHEN NEW.revoked_at IS NOT NULL THEN 'revoked'
