@@ -84,3 +84,17 @@ Recurring CI verification covering the `summit-dice` Roc Plaza dice app (`pkgs/i
 
 - [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
 - [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
+
+### Records JSON Schema & Persistence Anchors (`game/Game.roc:937-950`, `L969-980`, `L999-1035`)
+
+`records` (`game/Game.roc:937-950`) emits 29 top-level keys (`snapshot` at `L969-980`, `restore` at `L999-1035`):
+
+| Field                                                                      | Type            | Description                                                                                                      |
+| -------------------------------------------------------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `peaks`, `steps`, `pitches`, `ropes`, `score`                              | number          | Climber peaks, kept steps, pitches used, remaining ropes, and total score                                        |
+| `route`, `weather`                                                         | string          | Active alpine route (`Sheltered`/`Glacier`/`Ridge`) and weather front (`Clear`/`Gusty`/`Blizzard`)               |
+| `stamina`, `camps`, `camp_steps`, `slips`, `avalanches`                    | number          | Remaining stamina, base camps taken, locked camp steps, slip count, and avalanche count                          |
+| `gear_caches`, `route_bonus`, `gear_bonus`, `lost_steps`, `altitude_m`     | number          | Glacier caches, route/gear bonus totals, lost steps, and derived altitude in meters                              |
+| `rival_steps`, `rival_peaks`, `rival_camp`, `rival_score`, `rival_outcome` | number / string | AI rival progress, camp height, score, and phase                                                                 |
+| `level`, `notice`, `debt`, `hints`, `grade`, `verdict`                     | number / string | Expedition level (`1..=9`), active notice code, rematch/hint debt, hint count, `S`–`F` grade, and points verdict |
+| `app_result`                                                               | object          | `{ app_id: "summit-dice", result_kind: "completion", players: ["climber"], score, outcome, summary }` (`L948`)   |

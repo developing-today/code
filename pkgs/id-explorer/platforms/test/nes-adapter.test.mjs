@@ -1062,7 +1062,7 @@ test("PBT: seeded randomized iNES 1.0 / NES 2.0 ROM validation matches Zig nes_l
     } else {
       // Structured iNES 1.0 / NES 2.0 header exercising mappers, flags, exp-mult, truncation
       const isNes2 = mode === 2;
-      const mappers = [0, 2, 3, 1, 4, 7, 256, 512];
+      const mappers = [0, 1, 2, 3, 4, 7, 11, 66, 99, 256, 512];
       const mapper = mappers[nextRand() % mappers.length];
       const prgBanks = nextRand() % 5; // 0..4
       const chrBanks = nextRand() % 4; // 0..3
@@ -1990,4 +1990,280 @@ test("R3 regressions: Proxy/getter SHA-256 TOCTOU, multi-read NaN bypass, null-p
   const goodUtf8Custom = Uint8Array.from([...hdr, ...wasmSec(0, [3, 0xe2, 0x9c, 0x93]), ...validMem]);
   assert.equal(validateNesCoreWasm(goodUtf8Custom).ok, true);
 });
+
+// Helper: emit 6502 instructions to serially write a 5-bit value to an MMC1 register address.
+function emitMmc1Write(out, addr, val5) {
+  for (let bit = 0; bit < 5; bit += 1) {
+    out.push(0xa9, (val5 >> bit) & 1); // LDA #bit
+    out.push(0x8d, addr & 0xff, (addr >> 8) & 0xff); // STA addr
+  }
+}
+
+test("Mapper 1 (MMC1 / SxROM): 5-bit serial shift, PRG/CHR banking, mirroring, PRG-RAM & save/load", () => {
+  // Oracle: NES Mapper 1 (MMC1) hardware spec — serial 5-bit shift register, bit-7 reset,
+  //         PRG modes (fix-last / fix-first / 32K), 4K CHR banking, 1-screen/V/H mirroring, PRG-RAM enable.
+  const b0 = new Uint8Array(16384).fill(0x10);
+  const b1 = new Uint8Array(16384).fill(0x21);
+  const b2 = new Uint8Array(16384).fill(0x32);
+  const b3 = new Uint8Array(16384).fill(0xea);
+
+  // Build 4x 4 KiB CHR banks (2x 8 KiB) tagged with 0xA0, 0xB1, 0xC2, 0xD3
+  const chr0 = new Uint8Array(8192);
+  chr0.fill(0xa0, 0, 4096);
+  chr0.fill(0xb1, 4096, 8192);
+  const chr1 = new Uint8Array(8192);
+  chr1.fill(0xc2, 0, 4096);
+  chr1.fill(0xd3, 4096, 8192);
+
+  const prog = [];
+  // 1. Write 0x80 to reset shift register and ensure PRG mode 3 (fix last at $C000)
+  prog.push(0xa9, 0x80, 0x8d, 0x00, 0x80);
+  // 2. Write Control ($8000) = 0x1C (4K CHR mode bit4=1, PRG mode 3 bits2..3=3, 1-screen lower bits0..1=0)
+  emitMmc1Write(prog, 0x8000, 0x1c);
+  // 3. Write PRG ($E000) = 0x01 (bank 1 at $8000, PRG-RAM enabled bit4=0)
+  emitMmc1Write(prog, 0xe000, 0x01);
+  // Read $8000 -> should be 0x21 -> store at $00
+  prog.push(0xad, 0x00, 0x80, 0x85, 0x00);
+  // 4. Write PRG ($E000) = 0x02 -> $8000 should be 0x32 -> store at $01
+  emitMmc1Write(prog, 0xe000, 0x02);
+  prog.push(0xad, 0x00, 0x80, 0x85, 0x01);
+  // 5. Write CHR0 ($A000) = 2 (0xC2), CHR1 ($C000) = 3 (0xD3)
+  emitMmc1Write(prog, 0xa000, 2);
+  emitMmc1Write(prog, 0xc000, 3);
+  // Read PPU $0000 -> $02, PPU $1000 -> $03
+  prog.push(0xa9, 0x00, 0x8d, 0x06, 0x20, 0x8d, 0x06, 0x20);
+  prog.push(0xad, 0x07, 0x20, 0xad, 0x07, 0x20, 0x85, 0x02);
+  prog.push(0xa9, 0x10, 0x8d, 0x06, 0x20, 0xa9, 0x00, 0x8d, 0x06, 0x20);
+  prog.push(0xad, 0x07, 0x20, 0xad, 0x07, 0x20, 0x85, 0x03);
+  // 6. Test 1-screen lower mirroring: write 0x5A to $2000, read $2400 -> must equal 0x5A -> store at $04
+  prog.push(0xa9, 0x20, 0x8d, 0x06, 0x20, 0xa9, 0x00, 0x8d, 0x06, 0x20);
+  prog.push(0xa9, 0x5a, 0x8d, 0x07, 0x20);
+  prog.push(0xa9, 0x24, 0x8d, 0x06, 0x20, 0xa9, 0x00, 0x8d, 0x06, 0x20);
+  prog.push(0xad, 0x07, 0x20, 0xad, 0x07, 0x20, 0x85, 0x04);
+  // 7. Test PRG-RAM at $6000: write 0x7E, read back -> store at $05
+  prog.push(0xa9, 0x7e, 0x8d, 0x00, 0x60, 0xad, 0x00, 0x60, 0x85, 0x05);
+  // Infinite loop at current PC
+  const loopAddr = 0xc000 + prog.length;
+  prog.push(0x4c, loopAddr & 0xff, (loopAddr >> 8) & 0xff);
+  b3.set(prog, 0);
+
+  const rom = makeTestRom({ prgBanks: [b0, b1, b2, b3], chrBanks: [chr0, chr1], mapper: 1, battery: true });
+  assert.equal(validateNesRom(rom).ok, true);
+  const adapter = createNesAdapter({ wasmBytes: CORE_WASM });
+  assert.equal(adapter.load(rom, { cartId: "nes/mmc1-test" }).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+
+  assert.equal(adapter.readMemory(0x00, 1)[0], 0x21, "MMC1 PRG bank 1 at $8000");
+  assert.equal(adapter.readMemory(0x01, 1)[0], 0x32, "MMC1 PRG bank 2 at $8000");
+  assert.equal(adapter.readMemory(0x02, 1)[0], 0xc2, "MMC1 4K CHR0 bank 2");
+  assert.equal(adapter.readMemory(0x03, 1)[0], 0xd3, "MMC1 4K CHR1 bank 3");
+  assert.equal(adapter.readMemory(0x04, 1)[0], 0x5a, "MMC1 1-screen lower mirroring ($2400 aliases $2000)");
+  assert.equal(adapter.readMemory(0x05, 1)[0], 0x7e, "MMC1 8 KiB PRG-RAM read/write at $6000");
+  assert.equal(adapter.readMemory(0x8000, 1)[0], 0x32, "MMC1 bank 2 still active at $8000");
+
+  // Save/load state roundtrip preserves active MMC1 bank registers!
+  const snap = adapter.snapshot();
+  assert.equal(snap.ok, true);
+  assert.equal(adapter.resetSameRom({ preserveSram: false }).ok, true);
+  assert.equal(adapter.readMemory(0x8000, 1)[0], 0x10, "After reset MMC1 $8000 returns to bank 0");
+  assert.equal(adapter.restore(snap.envelope).ok, true);
+  assert.equal(adapter.readMemory(0x8000, 1)[0], 0x32, "Restore recovers MMC1 PRG bank 2");
+  assert.equal(adapter.getSram()[0], 0x7e, "Restore recovers MMC1 PRG-RAM");
+});
+
+test("Mapper 4 (MMC3 / TxROM): PRG/CHR banking, CHR A12 inversion, scanline IRQ firing & save/load", () => {
+  // Oracle: NES Mapper 4 (MMC3) hardware spec — 8 KiB PRG slots (R6/R7 + mode bit 6),
+  //         2K+1K CHR slots (R0..R5 + A12 inv bit 7), mirroring ($A000), PRG-RAM protect ($A001),
+  //         and scanline IRQ counter ($C000/$C001/$E000/$E001) asserting CPU IRQ vector ($FFFE).
+  // 4x 16 KiB PRG = 8x 8 KiB banks (0..7). Banks 6 ($C000) and 7 ($E000) are fixed in PRG mode 0.
+  const prg0 = new Uint8Array(16384);
+  prg0.fill(0x11, 0, 8192);     // 8K bank 0
+  prg0.fill(0x22, 8192, 16384); // 8K bank 1
+  const prg1 = new Uint8Array(16384);
+  prg1.fill(0x33, 0, 8192);     // 8K bank 2
+  prg1.fill(0x44, 8192, 16384); // 8K bank 3
+  const prg2 = new Uint8Array(16384);
+  prg2.fill(0x55, 0, 8192);     // 8K bank 4
+  prg2.fill(0x66, 8192, 16384); // 8K bank 5
+  const prg3 = new Uint8Array(16384).fill(0xea); // 8K bank 6 at 0..8191 ($C000), bank 7 at 8192..16383 ($E000)
+
+  // 2x 8 KiB CHR = 16x 1 KiB CHR banks, each filled with (0x90 + bankIdx)
+  const chr0 = new Uint8Array(8192);
+  const chr1 = new Uint8Array(8192);
+  for (let b = 0; b < 8; b += 1) {
+    chr0.fill(0x90 + b, b * 1024, (b + 1) * 1024);
+    chr1.fill(0x98 + b, b * 1024, (b + 1) * 1024);
+  }
+
+  // Code runs at $E000 (8K bank 7 -> offset 8192 in prg3)
+  const prog = [];
+  // Select R6 = 3 ($8000 -> bank 3 = 0x44), R7 = 4 ($A000 -> bank 4 = 0x55)
+  prog.push(0xa9, 0x06, 0x8d, 0x00, 0x80, 0xa9, 0x03, 0x8d, 0x01, 0x80);
+  prog.push(0xa9, 0x07, 0x8d, 0x00, 0x80, 0xa9, 0x04, 0x8d, 0x01, 0x80);
+  prog.push(0xad, 0x00, 0x80, 0x85, 0x00); // $00 = 0x44
+  prog.push(0xad, 0x00, 0xa0, 0x85, 0x01); // $01 = 0x55
+  // Toggle PRG mode bit 6 ($8000 = 0x46, R6 = 2): $C000 should now read bank 2 (0x33)!
+  prog.push(0xa9, 0x46, 0x8d, 0x00, 0x80, 0xa9, 0x02, 0x8d, 0x01, 0x80);
+  prog.push(0xad, 0x00, 0xc0, 0x85, 0x02); // $02 = 0x33
+  // CHR banking: R0 = 6 (2K bank 6,7 at $0000/$0400), R2 = 11 (1K bank 11 at $1000)
+  prog.push(0xa9, 0x00, 0x8d, 0x00, 0x80, 0xa9, 0x06, 0x8d, 0x01, 0x80);
+  prog.push(0xa9, 0x02, 0x8d, 0x00, 0x80, 0xa9, 0x0b, 0x8d, 0x01, 0x80);
+  // Read PPU $0000 -> $03 (0x96), PPU $1000 -> $04 (0x9B)
+  prog.push(0xa9, 0x00, 0x8d, 0x06, 0x20, 0x8d, 0x06, 0x20);
+  prog.push(0xad, 0x07, 0x20, 0xad, 0x07, 0x20, 0x85, 0x03);
+  prog.push(0xa9, 0x10, 0x8d, 0x06, 0x20, 0xa9, 0x00, 0x8d, 0x06, 0x20);
+  prog.push(0xad, 0x07, 0x20, 0xad, 0x07, 0x20, 0x85, 0x04);
+  // Enable rendering (PPUMASK = 0x08 so MMC3 scanline counter clocks!), set IRQ latch = 19, reload, enable, CLI
+  prog.push(0xa9, 0x00, 0x85, 0x10); // IRQ counter at $10 = 0
+  prog.push(0xa9, 0x08, 0x8d, 0x01, 0x20); // PPUMASK = show BG
+  prog.push(0xa9, 0x13, 0x8d, 0x00, 0xc0); // IRQ latch = 19 (fires every 20 scanlines -> ~12/frame!)
+  prog.push(0x8d, 0x01, 0xc0);             // IRQ reload
+  prog.push(0x8d, 0x01, 0xe0);             // IRQ enable
+  prog.push(0x58);                         // CLI (unmask CPU IRQ)
+  const idleAddr = 0xe000 + prog.length;
+  prog.push(0x4c, idleAddr & 0xff, (idleAddr >> 8) & 0xff); // JMP idle
+  prg3.set(prog, 8192);
+
+  // IRQ handler at $E200 (offset 8192 + 0x200): INC $10; STA $E000 (ack); STA $E001 (re-enable); RTI
+  const irqHandler = Uint8Array.from([
+    0xe6, 0x10,       // INC $10
+    0x8d, 0x00, 0xe0, // STA $E000 (disable & acknowledge IRQ)
+    0x8d, 0x01, 0xe0, // STA $E001 (re-enable IRQ)
+    0x40,             // RTI
+  ]);
+  prg3.set(irqHandler, 8192 + 0x200);
+
+  const rom = makeTestRom({
+    prgBanks: [prg0, prg1, prg2, prg3],
+    chrBanks: [chr0, chr1],
+    mapper: 4,
+    resetAddr: 0xe000,
+    irqAddr: 0xe200,
+    nmiAddr: 0xe200,
+  });
+  assert.equal(validateNesRom(rom).ok, true);
+  const adapter = createNesAdapter({ wasmBytes: CORE_WASM });
+  assert.equal(adapter.load(rom, { cartId: "nes/mmc3-test" }).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+
+  assert.equal(adapter.readMemory(0x00, 1)[0], 0x44, "MMC3 R6=3 at $8000");
+  assert.equal(adapter.readMemory(0x01, 1)[0], 0x55, "MMC3 R7=4 at $A000");
+  assert.equal(adapter.readMemory(0x02, 1)[0], 0x33, "MMC3 PRG mode 1 maps R6=2 at $C000");
+  assert.equal(adapter.readMemory(0x03, 1)[0], 0x96, "MMC3 R0=6 2K CHR bank at $0000");
+  assert.equal(adapter.readMemory(0x04, 1)[0], 0x9b, "MMC3 R2=11 1K CHR bank at $1000");
+  const irqCount1 = adapter.readMemory(0x10, 1)[0];
+  assert.ok(irqCount1 >= 10 && irqCount1 <= 13, `expected ~12 MMC3 scanline IRQs in frame 1, got ${irqCount1}`);
+
+  // Save/load state roundtrip preserves MMC3 banks & scanline IRQ progression deterministically
+  const snap = adapter.snapshot();
+  assert.equal(snap.ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+  const irqCount2 = adapter.readMemory(0x10, 1)[0];
+  assert.ok(irqCount2 > irqCount1, `MMC3 IRQs must keep firing across frames (${irqCount1} -> ${irqCount2})`);
+  assert.equal(adapter.restore(snap.envelope).ok, true);
+  assert.equal(adapter.readMemory(0x10, 1)[0], irqCount1, "Restore resets IRQ counter to snapshot");
+  assert.equal(adapter.runFrame().ok, true);
+  assert.equal(adapter.readMemory(0x10, 1)[0], irqCount2, "Re-running from snapshot matches exact IRQ count");
+});
+
+test("Mappers 7 (AxROM), 11 (Color Dreams), 66 (GxROM) & Mapper 99 fail-closed rejection", () => {
+  // Oracle: AxROM 32K PRG + 1-screen mirroring; Color Dreams & GxROM 32K PRG + 8K CHR; Mapper 99 rejected.
+  const setVectors = (bankHi, resetAddr = 0xc000) => {
+    bankHi[16384 - 6] = resetAddr & 0xff;
+    bankHi[16384 - 5] = (resetAddr >> 8) & 0xff;
+    bankHi[16384 - 4] = resetAddr & 0xff;
+    bankHi[16384 - 3] = (resetAddr >> 8) & 0xff;
+    bankHi[16384 - 2] = resetAddr & 0xff;
+    bankHi[16384 - 1] = (resetAddr >> 8) & 0xff;
+  };
+  const appendSelfLoop = (code, base = 0xc000) => {
+    const addr = base + code.length;
+    return Uint8Array.from([...code, 0x4c, addr & 0xff, (addr >> 8) & 0xff]);
+  };
+
+  // --- Mapper 7 (AxROM): 2x 32 KiB PRG banks (4x 16 KiB) + CHR-RAM ---
+  const axBank0Lo = new Uint8Array(16384).fill(0xea);
+  const axBank0Hi = new Uint8Array(16384).fill(0xea);
+  const axBank1Lo = new Uint8Array(16384).fill(0x71);
+  const axBank1Hi = new Uint8Array(16384).fill(0xea);
+  // Put identical stub at $C000 in both 32K banks so switching bank mid-code continues seamlessly
+  const axCode = appendSelfLoop([
+    0xa9, 0x20, 0x8d, 0x06, 0x20, 0xa9, 0x00, 0x8d, 0x06, 0x20, 0xa9, 0xaa, 0x8d, 0x07, 0x20, // NT0[0] = 0xAA
+    0xa9, 0x11, 0x8d, 0x00, 0x80, // select PRG bank 1 + 1-screen upper (bit 4 = 1)
+    0xad, 0x00, 0x80, 0x85, 0x00, // $00 = $8000 (bank 1 = 0x71)
+    0xa9, 0x20, 0x8d, 0x06, 0x20, 0xa9, 0x00, 0x8d, 0x06, 0x20,
+    0xad, 0x07, 0x20, 0xad, 0x07, 0x20, 0x85, 0x01, // $01 = NT upper[0] (must be 0x00, not 0xAA!)
+  ]);
+  axBank0Hi.set(axCode, 0);
+  axBank1Hi.set(axCode, 0);
+  setVectors(axBank0Hi, 0xc000);
+  setVectors(axBank1Hi, 0xc000);
+  const axRom = makeTestRom({ prgBanks: [axBank0Lo, axBank0Hi, axBank1Lo, axBank1Hi], mapper: 7 });
+  const ad7 = createNesAdapter({ wasmBytes: CORE_WASM });
+  assert.equal(ad7.load(axRom).ok, true);
+  assert.equal(ad7.runFrame().ok, true);
+  assert.equal(ad7.readMemory(0x00, 1)[0], 0x71, "AxROM switched to 32K PRG bank 1");
+  assert.equal(ad7.readMemory(0x01, 1)[0], 0x00, "AxROM bit 4 switched 1-screen nametable to upper page");
+
+  // Save/load state roundtrip for AxROM
+  const axSnap = ad7.snapshot();
+  assert.equal(axSnap.ok, true);
+  assert.equal(ad7.resetSameRom().ok, true);
+  assert.equal(ad7.readMemory(0x8000, 1)[0], 0xea, "AxROM reset returns to bank 0");
+  assert.equal(ad7.restore(axSnap.envelope).ok, true);
+  assert.equal(ad7.readMemory(0x8000, 1)[0], 0x71, "AxROM restore recovers 32K bank 1");
+
+  // --- Mapper 11 (Color Dreams): PRG = val & 3, CHR = (val >> 4) & 0xF ---
+  const m11Lo0 = new Uint8Array(16384).fill(0x11);
+  const m11Hi0 = new Uint8Array(16384).fill(0xea);
+  const m11Lo1 = new Uint8Array(16384).fill(0x6b);
+  const m11Hi1 = new Uint8Array(16384).fill(0xea);
+  const m11Code = appendSelfLoop([
+    0xa9, 0x21, 0x8d, 0x00, 0x80, // PRG bank 1, CHR bank 2
+    0xad, 0x00, 0x80, 0x85, 0x00, // $00 = 0x6B
+    0xa9, 0x00, 0x8d, 0x06, 0x20, 0x8d, 0x06, 0x20,
+    0xad, 0x07, 0x20, 0xad, 0x07, 0x20, 0x85, 0x01, // $01 = CHR bank 2 (0xCC)
+  ]);
+  m11Hi0.set(m11Code, 0);
+  m11Hi1.set(m11Code, 0);
+  setVectors(m11Hi0, 0xc000);
+  setVectors(m11Hi1, 0xc000);
+  const c0 = new Uint8Array(8192).fill(0xaa);
+  const c1 = new Uint8Array(8192).fill(0xbb);
+  const c2 = new Uint8Array(8192).fill(0xcc);
+  const m11Rom = makeTestRom({ prgBanks: [m11Lo0, m11Hi0, m11Lo1, m11Hi1], chrBanks: [c0, c1, c2], mapper: 11 });
+  const ad11 = createNesAdapter({ wasmBytes: CORE_WASM });
+  assert.equal(ad11.load(m11Rom).ok, true);
+  assert.equal(ad11.runFrame().ok, true);
+  assert.equal(ad11.readMemory(0x00, 1)[0], 0x6b, "Mapper 11 PRG bank 1");
+  assert.equal(ad11.readMemory(0x01, 1)[0], 0xcc, "Mapper 11 CHR bank 2");
+
+  // --- Mapper 66 (GxROM): PRG = (val >> 4) & 3, CHR = val & 3 ---
+  const m66Hi0 = new Uint8Array(16384).fill(0xea);
+  const m66Hi1 = new Uint8Array(16384).fill(0xea);
+  const m66Code = appendSelfLoop([
+    0xa9, 0x12, 0x8d, 0x00, 0x80, // PRG bank 1, CHR bank 2
+    0xad, 0x00, 0x80, 0x85, 0x00, // $00 = 0x6B
+    0xa9, 0x00, 0x8d, 0x06, 0x20, 0x8d, 0x06, 0x20,
+    0xad, 0x07, 0x20, 0xad, 0x07, 0x20, 0x85, 0x01, // $01 = CHR bank 2 (0xCC)
+  ]);
+  m66Hi0.set(m66Code, 0);
+  m66Hi1.set(m66Code, 0);
+  setVectors(m66Hi0, 0xc000);
+  setVectors(m66Hi1, 0xc000);
+  const m66Rom = makeTestRom({ prgBanks: [m11Lo0, m66Hi0, m11Lo1, m66Hi1], chrBanks: [c0, c1, c2], mapper: 66 });
+  const ad66 = createNesAdapter({ wasmBytes: CORE_WASM });
+  assert.equal(ad66.load(m66Rom).ok, true);
+  assert.equal(ad66.runFrame().ok, true);
+  assert.equal(ad66.readMemory(0x00, 1)[0], 0x6b, "Mapper 66 PRG bank 1");
+  assert.equal(ad66.readMemory(0x01, 1)[0], 0xcc, "Mapper 66 CHR bank 2");
+
+  // --- Mapper 99 rejected fail-closed in JS & Zig ---
+  const m99Rom = makeTestRom({ mapper: 99 });
+  assert.equal(validateNesRom(m99Rom).code, "unsupported_mapper");
+  assert.equal(validateNesRom(readFixture("unsupported-mapper.nes")).code, "unsupported_mapper");
+  const ad99 = createNesAdapter({ wasmBytes: CORE_WASM });
+  assert.equal(ad99.load(m99Rom).code, "unsupported_mapper");
+});
+
 

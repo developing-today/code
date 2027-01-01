@@ -1,7 +1,6 @@
 import lib.RocNum
 import lib.RocCap
 import lib.RocText
-import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocList
@@ -746,10 +745,14 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Record.completion({
-    app_id: "tower-defense-grid", title: "Tower Defense", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: points(m),
-    fields: [{ name: "wave", value: m.wave }, { name: "lives", value: m.lives }, { name: "kills", value: m.kills }, { name: "gold", value: m.gold }, { name: "towers", value: List.len(m.towers) }, { name: "beats", value: m.beat }, { name: "campaign", value: m.campaign }, { name: "hints", value: m.hints }, { name: "debt", value: m.debt }],
-})
+records = |m| {
+    ar_lvl = level_name(m)
+    ar_pts = points(m).to_str()
+    ar_elig_json = if m.hints == 0 and m.debt == 0 and m.penalty == 0 { "true" } else { "false" }
+    ar_summary = "Tower Defense ${m.phase} on ${ar_lvl}, ${ar_pts} points"
+    ar_result = "{\"app_id\":\"tower-defense-grid\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${ar_pts},\"outcome\":\"${m.phase}\",\"leaderboard_eligible\":${ar_elig_json},\"level\":\"${ar_lvl}\",\"difficulty\":${m.difficulty.to_str()},\"wave\":${m.wave.to_str()},\"kills\":${m.kills.to_str()},\"ticks\":${m.beat.to_str()},\"hints\":${m.hints.to_str()},\"debt\":${m.debt.to_str()},\"summary\":\"${ar_summary}\"}"
+    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${ar_pts},\"p1\":${ar_pts},\"wave\":${m.wave.to_str()},\"lives\":${m.lives.to_str()},\"kills\":${m.kills.to_str()},\"gold\":${m.gold.to_str()},\"towers\":${List.len(m.towers).to_str()},\"beats\":${m.beat.to_str()},\"campaign\":${m.campaign.to_str()},\"hints\":${m.hints.to_str()},\"debt\":${m.debt.to_str()},\"app_result\":${ar_result}}"
+}
 
 ## ---- snapshot ------------------------------------------------------------------
 
@@ -1113,4 +1116,17 @@ expect {
     capped_debt.debt == 90 and capped_debt.gold == 25
         and points(indebted_win) == 335 and grade(indebted_win) == "D"
         and finished_reset.debt == 10 and finished_reset.penalty == 10 and finished_reset.gold == 20
+}
+
+expect {
+    ar_init_rec = records(init(0))
+    ar_won_rec = records(play(init(0), route_zero))
+    ar_hint_rec = records(play(init(0), "h"))
+    Str.contains(ar_init_rec, "\"app_result\"")
+    and Str.contains(ar_init_rec, "\"app_id\":\"tower-defense-grid\"")
+    and Str.contains(ar_init_rec, "\"result_kind\":\"completion\"")
+    and Str.contains(ar_init_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_init_rec, "\"leaderboard_eligible\":true")
+    and Str.contains(ar_won_rec, "\"outcome\":\"won\"")
+    and Str.contains(ar_hint_rec, "\"leaderboard_eligible\":false")
 }

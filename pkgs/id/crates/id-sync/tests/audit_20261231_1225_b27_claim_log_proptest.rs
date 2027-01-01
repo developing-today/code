@@ -6,6 +6,8 @@
 //! replies), duplicate-id idempotency/rejection without mutation, and
 //! [`ClaimLog::summary`] plus [`Evidence`] zero-reputation-delta invariants.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;

@@ -265,6 +265,12 @@ func downgrade(result any, version string) any {
 		m["content"] = downgradeContent(c, version)
 	}
 	if !Defines(version, FeatTitle) {
+		// InitializeResult.serverInfo.title arrived with the title
+		// feature. Keep the server identity for older peers, but send
+		// only the fields their revision defines.
+		if info, ok := m["serverInfo"].(map[string]any); ok {
+			delete(info, "title")
+		}
 		// ResourceContents._meta arrived with the rest of _meta, in
 		// 2025-06-18.
 		if list, ok := m["contents"].([]any); ok {

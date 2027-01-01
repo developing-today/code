@@ -1,7 +1,9 @@
 import { digestSecret } from "./agent-credentials.ts";
+import { authorizePmRoute } from "./authz-gate.ts";
 import type { BrowserOAuthD1Database, BrowserOAuthD1Statement } from "./browser-oauth-storage.ts";
 import type { ResolvedPrincipal } from "./front-door.ts";
 import { compileMcpxPolicy, type Catalog, type Policy } from "./mcpx-client-policy.ts";
+import { McpxClientHostConfigStore, normalizeHostConfig, type McpxClientHostConfig } from "./mcpx-host-config.ts";
 
 export const WARN_TTL_SECONDS = 30 * 86400;
 export const MAX_TTL_SECONDS = 365 * 86400;
@@ -49,6 +51,7 @@ export interface McpxClientView {
   revokedAt: number | null;
   policy: unknown;
   identity?: McpxClientIdentity;
+  hostConfig?: McpxClientHostConfig;
 }
 /** Only transport-authenticated token handling may pass this grant to the live check. */
 export interface ManagedGrant {
@@ -99,7 +102,10 @@ function validIdentityField(value: unknown, pattern: RegExp): value is string | 
   return value === null || (typeof value === "string" && pattern.test(value));
 }
 function validIdentityTimestamp(value: unknown): value is string | null {
-  return value === null || (typeof value === "string" && value.length > 0 && value.length <= 64 && !/[\x00-\x1f\x7f]/.test(value));
+  return (
+    value === null ||
+    (typeof value === "string" && value.length > 0 && value.length <= 64 && !/[\x00-\x1f\x7f]/.test(value))
+  );
 }
 export function normalizeMcpxIdentity(input: McpxClientIdentity | null): McpxClientIdentity | null | undefined {
   if (input === null) return null;
@@ -126,7 +132,7 @@ export function normalizeMcpxIdentity(input: McpxClientIdentity | null): McpxCli
     identity_created_at: input.identity_created_at,
   };
 }
-function view(row: StoredClient, identity?: McpxClientIdentity): McpxClientView {
+function view(row: StoredClient, identity?: McpxClientIdentity, hostConfig?: McpxClientHostConfig): McpxClientView {
   const base: McpxClientView = {
     clientId: row.client_id,
     revision: row.revision,
@@ -137,6 +143,7 @@ function view(row: StoredClient, identity?: McpxClientIdentity): McpxClientView 
     policy: JSON.parse(row.policy_json),
   };
   if (identity) base.identity = identity;
+  if (hostConfig) base.hostConfig = hostConfig;
   return base;
 }
 function validRevision(revision: number): boolean {
@@ -144,16 +151,20 @@ function validRevision(revision: number): boolean {
 }
 /** This class is not an HTTP handler. Only call management methods with an already verified live browser principal. */
 export class McpxClientRegistry {
+  private readonly hostConfigs: McpxClientHostConfigStore;
   constructor(
     private readonly db: BrowserOAuthD1Database,
     private readonly owner: McpxOwner,
     private readonly catalog: Catalog,
     private readonly now = () => Math.floor(Date.now() / 1000),
-  ) {}
+  ) {
+    this.hostConfigs = new McpxClientHostConfigStore(this.db, this.now);
+  }
   canManage(principal: ResolvedPrincipal): boolean {
     const o = this.owner;
     if (!(o.issuer && o.providerSub && o.accountId && o.bindingId)) return false;
     if (!principal.roles.includes("owner")) return false;
+    if (!authorizePmRoute(principal, "pm:mcpx:admin", principal.bindingId).allowed) return false;
     if (o.accountId !== principal.accountId || o.bindingId !== principal.bindingId) return false;
     if (o.issuer === principal.issuer && o.providerSub === principal.providerSub) return true;
     // Cloudflare Access is a distinct auth method and issuer from Google Sign-In.
@@ -199,9 +210,11 @@ export class McpxClientRegistry {
     const text = JSON.stringify(raw);
     return new TextEncoder().encode(text).length <= MAX_POLICY_BYTES ? text : null;
   }
-  async create(principal: ResolvedPrincipal, rawPolicy: unknown, ttlSeconds = 86400) {
+  async create(principal: ResolvedPrincipal, rawPolicy: unknown, ttlSeconds = 86400, rawHostConfig?: unknown) {
     if (!this.canManage(principal) || !Number.isSafeInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > MAX_TTL)
       return null;
+    const hostConfig = rawHostConfig === undefined ? undefined : normalizeHostConfig(rawHostConfig);
+    if (rawHostConfig !== undefined && !hostConfig) return null;
     const policy = this.policy(rawPolicy);
     if (!policy) return null;
     const timestamp = this.now();
@@ -222,14 +235,20 @@ export class McpxClientRegistry {
       timestamp + ttlSeconds,
     );
     if (!row) throw new Error("MCPX client not created");
-    return { client: view(row), secret: once };
+    if (hostConfig) {
+      await this.hostConfigs.set(row.client_id, hostConfig);
+    }
+    return { client: view(row, undefined, hostConfig ?? undefined), secret: once };
   }
   async get(principal: ResolvedPrincipal, clientId: string): Promise<McpxClientView | null> {
     if (!this.canManage(principal) || !CLIENT_ID.test(clientId)) return null;
     const [row] = await this.read(clientId);
     if (!row) return null;
-    const identities = await this.readIdentityMap([row.client_id]);
-    return view(row, identities.get(row.client_id));
+    const [identities, hostConfig] = await Promise.all([
+      this.readIdentityMap([row.client_id]),
+      this.hostConfigs.get(row.client_id),
+    ]);
+    return view(row, identities.get(row.client_id), hostConfig ?? undefined);
   }
   async list(principal: ResolvedPrincipal, after = ""): Promise<McpxClientView[] | null> {
     if (!this.canManage(principal) || (after !== "" && !CLIENT_ID.test(after))) return null;
@@ -241,8 +260,9 @@ export class McpxClientRegistry {
       this.owner.bindingId,
       after,
     );
-    const identities = await this.readIdentityMap(rows.map((r) => r.client_id));
-    return rows.map((row) => view(row, identities.get(row.client_id)));
+    const ids = rows.map((r) => r.client_id);
+    const [identities, hostConfigs] = await Promise.all([this.readIdentityMap(ids), this.hostConfigs.getMany(ids)]);
+    return rows.map((row) => view(row, identities.get(row.client_id), hostConfigs.get(row.client_id)));
   }
   /** Bind or clear public ID Launchpad metadata only. Never stores raw private keys. */
   async setIdentity(
@@ -255,12 +275,10 @@ export class McpxClientRegistry {
     if (normalized === undefined) return null;
     const [row] = await this.read(clientId);
     if (!row) return null;
+    const existingHostConfig = (await this.hostConfigs.get(clientId)) ?? undefined;
     if (normalized === null) {
-      await this.all(
-        "DELETE FROM pm_mcpx_client_identity WHERE client_id=?",
-        clientId,
-      );
-      return view(row);
+      await this.all("DELETE FROM pm_mcpx_client_identity WHERE client_id=?", clientId);
+      return view(row, undefined, existingHostConfig);
     }
     const updatedAt = new Date(this.now() * 1000).toISOString();
     await this.all(
@@ -280,7 +298,22 @@ export class McpxClientRegistry {
       normalized.identity_created_at,
       updatedAt,
     );
-    return view(row, normalized);
+    return view(row, normalized, existingHostConfig);
+  }
+  /** Bind or update host enrollment configuration (`allowAsHost`, capabilities, pools). */
+  async setHostConfig(
+    principal: ResolvedPrincipal,
+    clientId: string,
+    rawHostConfig: unknown,
+  ): Promise<McpxClientView | null> {
+    if (!this.canManage(principal) || !CLIENT_ID.test(clientId)) return null;
+    const normalized = normalizeHostConfig(rawHostConfig);
+    if (!normalized) return null;
+    const [row] = await this.read(clientId);
+    if (!row) return null;
+    await this.hostConfigs.set(clientId, normalized);
+    const identities = await this.readIdentityMap([row.client_id]);
+    return view(row, identities.get(row.client_id), normalized);
   }
   private async update(
     principal: ResolvedPrincipal,
@@ -345,10 +378,26 @@ export class McpxClientRegistry {
     );
     return row ? { client: view(row) } : null;
   }
-  async replacePolicy(principal: ResolvedPrincipal, clientId: string, revision: number, rawPolicy: unknown) {
+  async replacePolicy(
+    principal: ResolvedPrincipal,
+    clientId: string,
+    revision: number,
+    rawPolicy: unknown,
+    rawHostConfig?: unknown,
+  ) {
     if (!this.canManage(principal)) return null;
+    const hostConfig = rawHostConfig === undefined ? undefined : normalizeHostConfig(rawHostConfig);
+    if (rawHostConfig !== undefined && !hostConfig) return null;
     const policy = this.policy(rawPolicy);
-    return policy ? this.update(principal, clientId, revision, "policy_json", policy) : null;
+    if (!policy) return null;
+    const updated = await this.update(principal, clientId, revision, "policy_json", policy);
+    if (!updated) return null;
+    if (hostConfig) {
+      await this.hostConfigs.set(clientId, hostConfig);
+      return { ...updated, hostConfig };
+    }
+    const existingHostConfig = await this.hostConfigs.get(clientId);
+    return existingHostConfig ? { ...updated, hostConfig: existingHostConfig } : updated;
   }
   async revoke(principal: ResolvedPrincipal, clientId: string, revision: number) {
     return this.update(principal, clientId, revision, "revoked_at", this.now());

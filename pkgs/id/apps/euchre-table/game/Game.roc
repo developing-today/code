@@ -3,6 +3,7 @@
 # suits within each pair share a colour. Zero marks a vacated slot.
 import lib.RocText
 import kit.Tape
+import cards.Cards
 
 Model : {
     seed : U64, humans : U64, difficulty : U64, journal : Str,
@@ -102,14 +103,7 @@ swap_in = |cards, i, card| match List.set(cards, i, card) {
 shuffle : U64 -> List(U64)
 shuffle = |seed| {
     deck = List.map_with_index(List.repeat("", 24), |_slot, i| i + 4)
-    shuffled = List.fold(deck, { pile: deck, rng: seed }, |prev, n| {
-        i = 27 - n
-        rng = (prev.rng * 48271 + 31) % 2147483647
-        j = rng % (i + 1)
-        swapped = swap_in(swap_in(prev.pile, i, at(prev.pile, j)), j, at(prev.pile, i))
-        { pile: swapped, rng: rng }
-    })
-    shuffled.pile
+    Cards.midway_offset_shuffle(deck, seed)
 }
 
 suit : U64 -> Str
@@ -1117,3 +1111,6 @@ expect {
     and init(0).pile != init(1).pile and init(0).up != init(1).up
     and init(0).pile != init(7919).pile
 }
+
+expect shuffle(0) == [21, 6, 20, 4, 27, 25, 8, 15, 17, 26, 16, 13, 5, 9, 24, 18, 19, 23, 14, 7, 12, 22, 10, 11]
+expect shuffle(63) == [13, 25, 18, 7, 26, 22, 8, 9, 12, 10, 27, 21, 5, 11, 16, 15, 17, 24, 4, 23, 19, 14, 6, 20]

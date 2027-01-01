@@ -12,7 +12,7 @@ format_version = 1
 kind = "cartridge-machine"
 roc_app_platform = false
 name = "microw8"
-display_name = "MicroW8 fantasy console"
+display_name = "MicroW8"
 version = 1
 epoch = 1
 provenance = "host-attested-catalogue"
@@ -23,7 +23,7 @@ companions = []
 upstream_name = "MicroW8"
 tier = "cartridge-runtime"
 guest_format = "MicroW8 WebAssembly / compressed cartridge (.wasm, .uw8)"
-scope = "Clean-room MicroW8 cart ABI (320x240 8bpp, 256 KiB memory cap / 4 WASM pages, anti-bomb .uw8 validation, allowlisted env math/gfx helpers, audio omitted). Runs MicroW8 cartridges only; not an ID/Roc app platform."
+scope = "Clean-room MicroW8 cart ABI (320x240 8bpp, 256 KiB memory cap / 4 WASM pages, anti-bomb .uw8 validation, allowlisted env math/gfx helpers, optional snd(i32)->f32 44.1 kHz PCM synthesis). Runs MicroW8 cartridges only; not an ID/Roc app platform."
 
 [components.display]
 kind = "framebuffer"
@@ -50,6 +50,9 @@ players = 1
 buttons_per_pad = 8
 button_names = ["up", "down", "left", "right", "a", "b", "x", "y"]
 
+[components.audio]
+kind = "pcm"
+
 [capabilities]
 required = [
   "display.framebuffer",
@@ -57,6 +60,7 @@ required = [
   "program.cartridge",
 ]
 optional = [
+  "audio.pcm",
   "input.pointer",
 ]
 

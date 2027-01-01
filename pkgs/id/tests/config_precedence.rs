@@ -3,6 +3,17 @@
 //! The independent oracle applies the documented layer order by hand and
 //! checks that the resolver agrees while preserving authority and resource
 //! ceilings.
+//!
+//! # ABI.md Drift Audit (`2027-01-01T06:21:12Z`)
+//!
+//! Audited against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` at base `8e0e8d1928f575c4fc1c6cf846b5eb3d935ca9da`.
+//!
+//! - **Surface**: Pure Rust `id` reference-oracle test suite for `id_config` layer precedence;
+//!   defines no `extern "C"`, `#[no_mangle]`, `roc_fx_*`, or `roc_alloc` FFI symbols.
+//! - **Drift Status**: Zero ABI drift detected; no Roc host/guest calling-convention boundary is
+//!   crossed by this test module.
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 

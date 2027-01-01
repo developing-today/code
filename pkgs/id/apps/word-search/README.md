@@ -48,6 +48,18 @@ entrypoints only expose that shared implementation.
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/word-search-web.wasm"`
 - **Capabilities & tests:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at [`game/Game.roc`](game/Game.roc) lines `259-260`, and 29 inline `expect` checks in [`game/Game.roc`](game/Game.roc))
 
+### Manifest (`app.toml`) Audit
+
+| Field                                     | Declared in `app.toml`                                                                                                | Source & Contract Verification                                                                                                                           |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.id` / `name` / `version`             | `word-search` / `Word Search` / `0.1.0`                                                                               | Matches `app_id` in `records()` ([`game/Game.roc`](game/Game.roc) `L264`, `L277`; `29` inline `expect` checks)                                           |
+| `app.primary_genre` / `genres`            | `puzzle` / `["puzzle", "logic"]`                                                                                      | Matches puzzle catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`)                                                                               |
+| `program.kind` / `source`                 | `roc-world` / `program/`                                                                                              | [`program/main.roc`](program/main.roc) (`L8`) exposes `Game.program` (`game/Game.roc:26-36`)                                                             |
+| `interfaces.web`                          | `mode = "adapter"`, `route = "/word-search"`                                                                          | [`web/main.roc`](web/main.roc) (`L8`) exposes `Game.program`; builds `web/word-search-web.wasm`                                                          |
+| `platforms.supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L8`) exposes `Game.stdio_program` (`game/Game.roc:37-42`); standalone build scripts in `program/`, `web/`, `stdio/` |
+| `platforms.default_surface` / `line_mode` | `text` / `true`                                                                                                       | Text-first line-oriented command interface in `game/Game.roc`                                                                                            |
+| `platforms.purity` / `permissions`        | `pure` / `[]` (`app.toml:22-23`)                                                                                      | Matches `wants = \|_model\| "{}"` in [`game/Game.roc`](game/Game.roc) (`L259-260`)                                                                       |
+
 ## Host ABI & Platform Contracts
 
 - **World ([`program/main.roc`](program/main.roc)):** binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`Game.program` at `game/Game.roc:36`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).

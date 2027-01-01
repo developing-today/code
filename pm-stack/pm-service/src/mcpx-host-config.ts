@@ -3,6 +3,8 @@
 // `pm_mcpx_client` rows remain 100% backwards compatible.
 
 import type { BrowserOAuthD1Database, BrowserOAuthD1Statement } from "./browser-oauth-storage.ts";
+import { MCPX_ADMIN_CATALOG } from "./mcpx-client-configuration.ts";
+import { compileMcpxPolicy, MCPX_POLICY_LIMITS } from "./mcpx-client-policy.ts";
 
 export interface McpxClientHostConfig {
   allowAsHost: boolean;
@@ -45,14 +47,36 @@ function sanitizeList(raw: unknown, max: number): string[] | null {
   return [...out];
 }
 
+function parseOptionalBoolean(obj: Record<string, unknown>, camel: string, snake: string): boolean | null {
+  const camelVal = obj[camel];
+  const snakeVal = obj[snake];
+  if (camelVal !== undefined && typeof camelVal !== "boolean") return null;
+  if (snakeVal !== undefined && typeof snakeVal !== "boolean") return null;
+  if (camelVal !== undefined && snakeVal !== undefined && camelVal !== snakeVal) return null;
+  return (camelVal ?? snakeVal ?? false) as boolean;
+}
+
 export function normalizeHostConfig(raw: unknown): McpxClientHostConfig | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
-  const allowAsHost = obj.allowAsHost === true || obj.allow_as_host === true;
-  const disallowExtra = obj.disallowExtraCapabilities === true || obj.disallow_extra_capabilities === true;
-  const expectedCapabilities = sanitizeList(obj.expectedCapabilities ?? obj.expected_capabilities, 32);
-  const autoPools = sanitizeList(obj.autoPools ?? obj.auto_pools, 16);
+  const allowAsHost = parseOptionalBoolean(obj, "allowAsHost", "allow_as_host");
+  const disallowExtra = parseOptionalBoolean(obj, "disallowExtraCapabilities", "disallow_extra_capabilities");
+  if (allowAsHost === null || disallowExtra === null) return null;
+  const rawExpected = obj.expectedCapabilities !== undefined ? obj.expectedCapabilities : obj.expected_capabilities;
+  const rawAutoPools = obj.autoPools !== undefined ? obj.autoPools : obj.auto_pools;
+  const expectedCapabilities = sanitizeList(rawExpected, 32);
+  const autoPools = sanitizeList(rawAutoPools, 16);
   if (expectedCapabilities === null || autoPools === null) return null;
+  if (
+    obj.expectedCapabilities !== undefined &&
+    obj.expected_capabilities !== undefined &&
+    sanitizeList(obj.expected_capabilities, 32) === null
+  ) {
+    return null;
+  }
+  if (obj.autoPools !== undefined && obj.auto_pools !== undefined && sanitizeList(obj.auto_pools, 16) === null) {
+    return null;
+  }
   return {
     allowAsHost,
     expectedCapabilities,
@@ -85,7 +109,8 @@ export class McpxClientHostConfigStore {
 
   private ready(): Promise<void> {
     this.readyPromise ??= (async () => {
-      const stmt = this.db.prepare(HOST_CONFIG_DDL) as BrowserOAuthD1Statement;
+      const prepared = this.db.prepare(HOST_CONFIG_DDL);
+      const stmt = (typeof prepared.bind === "function" ? prepared.bind() : prepared) as BrowserOAuthD1Statement;
       await stmt.all();
     })();
     return this.readyPromise;
@@ -185,11 +210,51 @@ export async function mintManagedClientFromShortlink(
   const clientId = "mcpx_" + crypto.randomUUID().replace(/-/g, "");
   const clientSecret = mintClientSecret();
   const digest = await sha256Hex(clientSecret);
-  const policyJson = JSON.stringify({
-    name: link.label.slice(0, 120) || "shortlink-client",
-    scopes: link.scopes.length ? link.scopes : ["mcpx"],
-    aliases: [],
-  });
+
+  const requestedScopes = new Set(
+    (link.scopes ?? [])
+      .filter((s): s is string => typeof s === "string")
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+  const aliases: Array<{ name: string; tool: string; params: Record<string, { kind: "forward" }> }> = [];
+  const usedScopes = new Set<string>();
+  for (const [tool, entry] of MCPX_ADMIN_CATALOG.entries()) {
+    if (entry.scopes.length > 0 && entry.scopes.every((s) => requestedScopes.has(s))) {
+      if (aliases.length >= MCPX_POLICY_LIMITS.maxAliases) break;
+      const params: Record<string, { kind: "forward" }> = {};
+      for (const p of entry.params) {
+        params[p] = { kind: "forward" };
+      }
+      aliases.push({ name: tool, tool, params });
+      for (const s of entry.scopes) usedScopes.add(s);
+    }
+  }
+  if (aliases.length === 0) {
+    const bridgeEntry = MCPX_ADMIN_CATALOG.get("mcpx.bridge");
+    const bridgeParams: Record<string, { kind: "forward" }> = {};
+    for (const p of bridgeEntry?.params ?? ["ns"]) {
+      bridgeParams[p] = { kind: "forward" };
+    }
+    aliases.push({ name: "mcpx.bridge", tool: "mcpx.bridge", params: bridgeParams });
+    usedScopes.add("mcpx");
+  }
+
+  const sanitizedName =
+    (link.label ?? "")
+      .replace(/[\x00-\x1f\x7f]/g, "")
+      .trim()
+      .slice(0, 120) || "shortlink-client";
+  const policyObj = {
+    name: sanitizedName,
+    scopes: [...usedScopes],
+    aliases,
+  };
+  if (compileMcpxPolicy(policyObj, MCPX_ADMIN_CATALOG) === null) {
+    throw new Error("Shortlink managed client policy failed compilation");
+  }
+  const policyJson = JSON.stringify(policyObj);
+
   const ttlSeconds = Math.max(3600, Math.min(link.expiresAt - now, 365 * 86400));
   const insert = db
     .prepare(
@@ -197,8 +262,49 @@ export async function mintManagedClientFromShortlink(
         (client_id, owner_account, owner_binding, policy_json, secret_digest, revision, created_at, changed_at, expires_at)
        VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`,
     )
-    .bind(clientId, link.ownerAccount, link.ownerBinding, policyJson, digest, now, now, now + ttlSeconds) as BrowserOAuthD1Statement;
-  await insert.all();
+    .bind(
+      clientId,
+      link.ownerAccount,
+      link.ownerBinding,
+      policyJson,
+      digest,
+      now,
+      now,
+      now + ttlSeconds,
+    ) as BrowserOAuthD1Statement;
+  const insertRes = await insert.all();
+  if (insertRes.success !== true) {
+    throw new Error("Shortlink managed client insert failed");
+  }
+
+  // Ensure exactly one 'created' audit row exists both when D1 trigger
+  // `pm_mcpx_client_create_audit` is present and in triggerless schemas,
+  // failing closed if `pm_mcpx_client_audit` is unavailable.
+  try {
+    const auditInsert = db
+      .prepare(
+        `INSERT INTO pm_mcpx_client_audit (client_id, revision, kind, at)
+         SELECT ?, 1, 'created', ?
+         WHERE NOT EXISTS (
+           SELECT 1 FROM pm_mcpx_client_audit WHERE client_id = ? AND revision = 1 AND kind = 'created'
+         )`,
+      )
+      .bind(clientId, now, clientId) as BrowserOAuthD1Statement;
+    const auditRes = await auditInsert.all();
+    if (auditRes.success !== true) {
+      throw new Error("Shortlink managed client audit write failed");
+    }
+  } catch (err) {
+    try {
+      const cleanup = db
+        .prepare("DELETE FROM pm_mcpx_client WHERE client_id = ?")
+        .bind(clientId) as BrowserOAuthD1Statement;
+      await cleanup.all();
+    } catch {
+      // Best-effort rollback on triggerless schemas.
+    }
+    throw err;
+  }
 
   if (link.kind === "host") {
     const hostStore = new McpxClientHostConfigStore(db, () => now);

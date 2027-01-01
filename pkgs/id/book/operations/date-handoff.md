@@ -84,6 +84,8 @@ calendar transfer.
 The local Meeting Planner service is declared in [`pkgs/id/apps/meeting-planner/app.toml`](../../apps/meeting-planner/app.toml) as `kind = "local-service"` (`source = "planner.py"`, `platforms.supported = []`), exposing direct web route `/meeting-planner` (with handoff review at `/meeting-planner/handoff`) and CLI subcommands `plan`, `calendar`, `draft`, `portable`, `review`, `prune-expired`, `serve`, and `arcade` in [`planner.py`](../../apps/meeting-planner/planner.py) against the repository fixture [`calendar-date-selection.v1.json`](../../contract/examples/calendar-date-selection.v1.json).
 
 - Capability negotiation and wants protocol: [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
-- Roc world host/guest ABI contract: [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+- Plaza Host ABI v1 (`16` `plaza_*` exports + linear `memory`, `plaza_abi_version() -> 1`, paired startup getters `plaza_compiler_dialect_version() -> 1` (`roc-v1`) and `plaza_state_codec_version() -> 1` (`utf8-text-v1`)): [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+- Web Wasm ABI v1 (`14` `web_*` exports + linear `memory`, `web_abi_version() -> 1`, `12` required + `2` optional diagnostic exports `web_error_ptr`/`web_error_len`): [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)
+- Native `x64musl` and `arm64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`): [`pkgs/id/examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
 - Scheduled workflow registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
-- ID CI gate (`41 8 * * *` UTC daily + `workflow_dispatch`): [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+- ID CI gates: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily + `workflow_dispatch`, `5`-`60` min per-job timeouts) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily + `workflow_dispatch`)

@@ -181,6 +181,15 @@ proptest! {
         let coalesced = debouncer.take();
         prop_assert_eq!(coalesced, event_count);
         prop_assert!(!debouncer.is_pending());
+        // The first event starts a burst. Only subsequent events fold into it.
+        prop_assert_eq!(debouncer.total_coalesced(), event_count - 1);
+        prop_assert_eq!(debouncer.take(), 0);
+
+        let next_ms = last_ms + window_ms + 1;
+        debouncer.note_event(next_ms);
+        prop_assert_eq!(debouncer.total_coalesced(), event_count - 1);
+        debouncer.note_event(next_ms + 1);
+        prop_assert_eq!(debouncer.take(), 2);
         prop_assert_eq!(debouncer.total_coalesced(), event_count);
     }
 

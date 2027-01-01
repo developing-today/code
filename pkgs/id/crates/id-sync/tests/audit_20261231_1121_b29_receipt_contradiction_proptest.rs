@@ -7,6 +7,8 @@
 //! B27 [`ClaimLog`] (zero reputation delta and statement size caps), and
 //! [`ContradictionCounter`] deduplication, expiry, pruning, and thresholds.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use ed25519_dalek::{Signer, SigningKey};
 use id_sync::federation::slices::b05_signer_binding::BindingRegistry;
 use id_sync::federation::slices::b19_signed_receipt::{

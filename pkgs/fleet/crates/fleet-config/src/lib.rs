@@ -622,6 +622,12 @@ pub const DEFAULT_SECRETS_TOKEN_FILE: &str = "tools/secrets-broker-token";
 /// cloudflare_door_url` does not name another door.
 pub const DEFAULT_SECRETS_DOOR_URL: &str = "https://fleet-hosted.developing-today.workers.dev";
 
+/// Standard seat path for the Cloudflare secrets-door service token.
+/// Provisioning writes the door-scoped token here; when the file
+/// exists, the door leg joins the chain without per-seat config
+/// (#36355: Cloudflare is the primary broker, not an opt-in extra).
+pub const DEFAULT_SECRETS_DOOR_TOKEN_FILE: &str = ".config/fleet/secrets-door-token";
+
 /// The default per-attempt ceiling, in seconds, on one Cloudflare
 /// secrets-door exchange (#19391). Measured seat-to-Cloudflare
 /// latency ran 14-25s+ (2026-12-02), so the historical compiled-in
@@ -773,17 +779,21 @@ pub struct SecretsConfig {
     /// Base URL of the Cloudflare secrets door (#17181): the
     /// fleet-hosted Worker's `/v1/secrets/lookup` door (#17180).
     /// Unset is the compiled-in fleet-hosted Worker URL
-    /// ([`DEFAULT_SECRETS_DOOR_URL`]); the door leg joins the
-    /// resolution chain only when `cloudflare_door_token_file`
-    /// is also set.
+    /// ([`DEFAULT_SECRETS_DOOR_URL`]).
     pub cloudflare_door_url: Option<String>,
+    /// Whether the Cloudflare secrets-door leg joins the chain.
+    /// Unset/true is the default (#36355): the door is the primary
+    /// broker leg ahead of the laptop. `false` is the explicit
+    /// opt-out for a seat that must not use the hosted tier.
+    pub cloudflare_door_enabled: Option<bool>,
     /// Path of the door-scoped service-token file for the
     /// Cloudflare secrets door (#17181). Unlike the broker token
     /// file above (named per request, never opened by fleet), the
     /// door has no broker to read a file for us: fleet-secrets
     /// reads this file itself and sends the value as the door's
     /// Bearer token, in memory only, never logged or persisted.
-    /// Setting it is what inserts the door leg into the chain.
+    /// Unset uses [`DEFAULT_SECRETS_DOOR_TOKEN_FILE`] when that
+    /// standard provisioned file exists.
     pub cloudflare_door_token_file: Option<String>,
     /// Per-attempt ceiling, in seconds, on one Cloudflare
     /// secrets-door exchange (#19391): connect + write + read for
@@ -2362,17 +2372,35 @@ impl Config {
     }
 
     /// The Cloudflare secrets door's service-token *file path*
-    /// (#17181), resolved under $HOME like the broker token file,
-    /// or `None` when the door leg is not configured — the chain
-    /// inserts the door source only for `Some`. The file's
-    /// contents are the door-scoped service token; fleet-secrets
-    /// reads them at resolve time (see
+    /// (#17181, #36355), resolved under $HOME like the broker token
+    /// file. An explicit `[secrets] cloudflare_door_token_file`
+    /// wins; otherwise the standard provisioned path
+    /// ([`DEFAULT_SECRETS_DOOR_TOKEN_FILE`]) joins by default when
+    /// it exists, so a provisioned seat gets the Cloudflare primary
+    /// broker leg without per-seat config. `[secrets]
+    /// cloudflare_door_enabled = false` is the explicit opt-out.
+    /// The file's contents are the door-scoped service token;
+    /// fleet-secrets reads them at resolve time (see
     /// [`Config::secrets_cloudflare_door_url`]).
     pub fn secrets_cloudflare_door_token_file(&self) -> Option<PathBuf> {
-        self.secrets
-            .cloudflare_door_token_file
-            .as_deref()
-            .map(resolve_under_home)
+        self.secrets_cloudflare_door_token_file_from(&home_dir())
+    }
+
+    /// Pure core of [`Config::secrets_cloudflare_door_token_file`],
+    /// split out so the default-path and opt-out rules are testable
+    /// without touching the real home directory.
+    pub fn secrets_cloudflare_door_token_file_from(
+        &self,
+        home: &std::path::Path,
+    ) -> Option<PathBuf> {
+        if self.secrets.cloudflare_door_enabled == Some(false) {
+            return None;
+        }
+        if let Some(path) = self.secrets.cloudflare_door_token_file.as_deref() {
+            return Some(resolve_under(home, &PathBuf::from(path)));
+        }
+        let standard = home.join(DEFAULT_SECRETS_DOOR_TOKEN_FILE);
+        standard.is_file().then_some(standard)
     }
 
     /// The per-attempt ceiling, in seconds, on one Cloudflare
@@ -2627,6 +2655,34 @@ mod tests {
         let (_dir, path) = write_temp("[secrets]\ncloudflare_door_timeout_secs = 0\n");
         let err = Config::load_from(&path).unwrap_err().to_string();
         assert!(err.contains("cloudflare_door_timeout_secs"), "{err}");
+    }
+
+    #[test]
+    fn cloudflare_door_token_file_defaults_to_standard_path_and_opts_out() {
+        // Oracle (#36355): a provisioned seat (standard token file
+        // present) gets the Cloudflare door leg with no config; an
+        // explicit path wins; enabled=false is the only opt-out.
+        let dir = tempfile_dir::Dir::new();
+        let home = dir.path().to_path_buf();
+        let cfg = Config::default();
+        assert_eq!(cfg.secrets_cloudflare_door_token_file_from(&home), None);
+        let standard = home.join(DEFAULT_SECRETS_DOOR_TOKEN_FILE);
+        std::fs::create_dir_all(standard.parent().unwrap()).unwrap();
+        std::fs::write(&standard, "test").unwrap();
+        assert_eq!(
+            cfg.secrets_cloudflare_door_token_file_from(&home),
+            Some(standard)
+        );
+        let (_d, path) =
+            write_temp("[secrets]\ncloudflare_door_token_file = \"elsewhere/token\"\n");
+        let cfg = Config::load_from(&path).unwrap();
+        assert_eq!(
+            cfg.secrets_cloudflare_door_token_file_from(&home),
+            Some(home.join("elsewhere/token"))
+        );
+        let (_d, path) = write_temp("[secrets]\ncloudflare_door_enabled = false\n");
+        let cfg = Config::load_from(&path).unwrap();
+        assert_eq!(cfg.secrets_cloudflare_door_token_file_from(&home), None);
     }
 
     fn write_temp(contents: &str) -> (tempfile_dir::Dir, PathBuf) {

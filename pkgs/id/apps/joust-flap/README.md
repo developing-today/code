@@ -44,3 +44,13 @@ node test-web.mjs
 - **Web Wasm ABI v1 (`web/main.roc`, `roc-web-wasm`):** Targets [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`web_*`, v1) via [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) with `program = Game.program`. `web/build.sh` delegates to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh) producing `web/joust-flap-web.wasm`, matching `app.toml` `wasm_bundle`.
 - **Native stdio (`stdio/main.roc`, `roc-stdio`):** Targets the native `x64musl` 3-callback stdio platform in [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`roc_init`, `roc_update`, `roc_view`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)) with `program = Inspect.stdio(Game.program)` via [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc). `stdio/build.sh` delegates to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
 - **Capability & `wants` protocol:** Impure guest (`purity = "impure"`, `permissions = ["time.tick"]` in `app.toml`); `wants` at `game/Game.roc:481` delegates to `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 150)` (`time.tick:150` while a run is active and unpaused) under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md). `snapshot`/`restore` (`game/Game.roc:619`–`636`) encode `JF1`/`JF2`/`JF3` `utf8-text-v1` checkpoints.
+
+## Manifest Drift Audit
+
+- **Audit timestamp:** `2027-01-01T15:17:43Z` (`2027-01-01T09:17:43-06:00`)
+- **Base commit:** `52da781aba13df523821cee80aabba60da4c92a2`
+- **Executor model:** `Gemini` (runtime exposes only the generic model name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-01T15:17:43Z|2027-01-01T09:17:43-06:00`
+- **Manifest status:** 0 code/manifest drift across `app.toml`, `game/Game.roc`, and this `README.md`.
+- **Verified manifest fields:** `id = "joust-flap"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action", "platform"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/joust-flap"`), `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/joust-flap-web.wasm"`, `purity = "impure"`, `permissions = ["time.tick"]`.
+- **Static source verification:** 39 inline `expect` declarations in `game/Game.roc`; `wants` at lines `480-481` matches `wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 150)`. Not compiled by producer (`compiled_by_producer: false`).

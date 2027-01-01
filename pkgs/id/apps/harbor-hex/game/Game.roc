@@ -630,7 +630,17 @@ records = |model| {
     cpu_json = if model.cpu { "true" } else { "false" }
     forfeited_json = if model.forfeited { "true" } else { "false" }
     danger_json = if model.result == "" and opp_can_win(model, other(model.turn)) { "true" } else { "false" }
-    "{\"app_id\":\"harbor-hex\",\"moves\":${model.ply_count.to_str()},\"turn\":\"${model.turn}\",\"result\":\"${model.result}\",\"mode\":\"${mode_name}\",\"cpu\":${cpu_json},\"wins_x\":${live_wins(model, "X").to_str()},\"wins_o\":${live_wins(model, "O").to_str()},\"draws\":${live_draws(model).to_str()},\"route_x\":${dist_json(route_distance(model, "X"))},\"route_o\":${dist_json(route_distance(model, "O"))},\"danger\":${danger_json},\"round\":${model.round_no.to_str()},\"starter\":\"${model.starter}\",\"hints_used\":${model.hints_used.to_str()},\"hints_left\":${hints_left(model).to_str()},\"undos\":${model.undos.to_str()},\"grade\":\"${grade_label(model)}\",\"hint_debt\":${model.hint_debt.to_str()},\"forfeited\":${forfeited_json},\"score\":${score_points(model).to_str()}}"
+    ar_score = score_points(model)
+    ar_wins_x = live_wins(model, "X")
+    ar_wins_o = live_wins(model, "O")
+    ar_draws = live_draws(model)
+    ar_outcome = if model.result == "" { "in_progress" } else if model.result == "draw" { "draw" } else if model.result == "X" { "x_wins" } else { "o_wins" }
+    ar_eligible = model.hints_used == 0 and model.hint_debt == 0 and model.undos == 0 and !model.forfeited
+    ar_elig_json = if ar_eligible { "true" } else { "false" }
+    ar_opp_label = if model.cpu { "CPU" } else { "O" }
+    ar_summary = "Harbor Hex round ${model.round_no.to_str()} ${ar_outcome} (${ar_score.to_str()} pts)"
+    ar_json = "{\"app_id\":\"harbor-hex\",\"result_kind\":\"match\",\"players\":[\"X\",\"${ar_opp_label}\"],\"score\":${ar_score.to_str()},\"outcome\":\"${ar_outcome}\",\"leaderboard_eligible\":${ar_elig_json},\"round\":${model.round_no.to_str()},\"moves\":${model.ply_count.to_str()},\"wins_x\":${ar_wins_x.to_str()},\"wins_o\":${ar_wins_o.to_str()},\"draws\":${ar_draws.to_str()},\"summary\":\"${ar_summary}\"}"
+    "{\"app_id\":\"harbor-hex\",\"moves\":${model.ply_count.to_str()},\"turn\":\"${model.turn}\",\"result\":\"${model.result}\",\"mode\":\"${mode_name}\",\"cpu\":${cpu_json},\"wins_x\":${ar_wins_x.to_str()},\"wins_o\":${ar_wins_o.to_str()},\"draws\":${ar_draws.to_str()},\"route_x\":${dist_json(route_distance(model, "X"))},\"route_o\":${dist_json(route_distance(model, "O"))},\"danger\":${danger_json},\"round\":${model.round_no.to_str()},\"starter\":\"${model.starter}\",\"hints_used\":${model.hints_used.to_str()},\"hints_left\":${hints_left(model).to_str()},\"undos\":${model.undos.to_str()},\"grade\":\"${grade_label(model)}\",\"hint_debt\":${model.hint_debt.to_str()},\"forfeited\":${forfeited_json},\"score\":${ar_score.to_str()},\"app_result\":${ar_json}}"
 }
 
 dist_json : U64 -> Str
@@ -1669,4 +1679,17 @@ expect {
         and Str.contains(view(won), "GRADE: S")
         and Str.contains(records(won), "\"score\":100")
         and Str.contains(records(initial), "\"forfeited\":false")
+}
+
+expect {
+    ar_init_rec = records(initial)
+    ar_won_rec = records(restore("HH1;1 q;2 s;5 q;3 s;10 q;4 s;15 q;6 s;19 q"))
+    ar_hint_rec = records(update(initial, 1, "hint"))
+    Str.contains(ar_init_rec, "\"app_result\"")
+    and Str.contains(ar_init_rec, "\"app_id\":\"harbor-hex\"")
+    and Str.contains(ar_init_rec, "\"result_kind\":\"match\"")
+    and Str.contains(ar_init_rec, "\"outcome\":\"in_progress\"")
+    and Str.contains(ar_init_rec, "\"leaderboard_eligible\":true")
+    and Str.contains(ar_won_rec, "\"outcome\":\"x_wins\"")
+    and Str.contains(ar_hint_rec, "\"leaderboard_eligible\":false")
 }

@@ -91,11 +91,7 @@ export function evaluateWatchAgainstTelemetry(
   }
 
   const watched = telemetry.watched_processes ?? [];
-  const allProcs = [
-    ...(telemetry.top_cpu ?? []),
-    ...(telemetry.top_memory ?? []),
-    ...(telemetry.top_disk ?? []),
-  ];
+  const allProcs = [...(telemetry.top_cpu ?? []), ...(telemetry.top_memory ?? []), ...(telemetry.top_disk ?? [])];
 
   const matchByPid = (pid: number): { alive: boolean; pname: string | null } => {
     const w = watched.find((item) => item.pid === pid);
@@ -327,7 +323,13 @@ export async function resolveHostSession(
     }
 
     // 1c. Watched PID / pname invalidation check (skip if just failed over to a brand new host unless explicitly requested).
-    const telemetry = await telemetryStore.latest(host!.host_id);
+    // Telemetry outage degrades the watch to unverified, never blocks exec.
+    let telemetry: Awaited<ReturnType<typeof telemetryStore.latest>>;
+    try {
+      telemetry = await telemetryStore.latest(host!.host_id);
+    } catch {
+      telemetry = null;
+    }
     const watch = failedOver
       ? { checked: false, valid: null, detail: "watch skipped after explicit failover to a new host" }
       : evaluateWatchAgainstTelemetry(session.watch_pid, session.watch_pname, session.watch_mode, telemetry);
@@ -340,8 +342,7 @@ export async function resolveHostSession(
         status: 409,
         error: "session_watch_invalidated",
         message: `Session '${sid}' watch check failed on host '${host!.host_id}': ${watch.detail}`,
-        remediation:
-          "Pass allow_invalidated_watch: true to execute anyway, or omit session_id to open a new session.",
+        remediation: "Pass allow_invalidated_watch: true to execute anyway, or omit session_id to open a new session.",
         details: {
           session_id: sid,
           host_id: host!.host_id,
@@ -468,9 +469,6 @@ export async function resolveHostSession(
   };
 }
 
-export async function recordHostSessionEvent(
-  store: HostsStore,
-  event: HostSessionEvent,
-): Promise<HostSessionEvent> {
+export async function recordHostSessionEvent(store: HostsStore, event: HostSessionEvent): Promise<HostSessionEvent> {
   return store.appendSessionEvent(event);
 }

@@ -1,3 +1,7 @@
+//! ABI.md drift-audit note (2027-01-01): pure Rust host-side integration test.
+//! Verifies `id_core::membership::gate::admit` missing-dependency wait behavior
+//! only; defines no `wasm32` `web_*` exports, `plaza_*` guest ABI v1 symbols,
+//! or `roc_init`/`roc_update`/`roc_view` native stdio callbacks.
 //! Integration tests pinning `id_core::membership::gate::admit` returning
 //! `Admission::Wait` for missing dependencies and taking precedence over
 //! group-existence checks.

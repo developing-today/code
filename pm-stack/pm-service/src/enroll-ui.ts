@@ -5,6 +5,7 @@
 //   - Manual client+host creation & browser OAuth instructions
 // ZERO innerHTML, ZERO localStorage/sessionStorage/indexedDB.
 
+import { authorizePmRoute } from "./authz-gate.ts";
 import type { ResolvedPrincipal } from "./front-door.ts";
 import type { McpxClientRegistry } from "./mcpx-client-registry.ts";
 import { cspHeaders, generatePageNonce } from "./qr-svg.ts";
@@ -18,7 +19,11 @@ export function renderEnrollPage(
   expectedOrigin: string,
 ): Response {
   const url = new URL(req.url);
-  if (url.origin !== expectedOrigin || !registry.canManage(principal)) {
+  if (
+    url.origin !== expectedOrigin ||
+    !authorizePmRoute(principal, "pm:mcpx:admin", principal.bindingId).allowed ||
+    !registry.canManage(principal)
+  ) {
     return new Response('{"error":"forbidden"}', {
       status: 403,
       headers: { "content-type": "application/json", "cache-control": "no-store" },

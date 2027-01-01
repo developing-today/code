@@ -21,6 +21,8 @@ nix build .#id-docs
 
 The flake output uses the default `siteUrl` of `/`. The Pages deploy overrides it with `/code/id/` — the id book's path inside the repository's project site. mdBook needs the real hosting path, or its generated 404 page points assets at the domain root.
 
+Both builds check that the search index exists and is smaller than 10,000,000 bytes. Search results link directly to headings through level three. Unit term frequencies use the JSON number `1`, which has the same value as `1.0` and saves two bytes per occurrence. For mdBook 0.5.4 the ID build pins `elasticlunr-rs` to 3.1.0 so a term in a paragraph does not also count as a match in the breadcrumb trail. When updating mdBook, compare the generated search documents and try searches for terms in the onboarding, reference and research chapters before removing this override.
+
 ## The two workflows
 
 ### `id-docs.yml` — build only
@@ -91,6 +93,6 @@ A later DNS step — choosing a hostname, adding its DNS records, and configurin
 - Book configuration and Nix build: [`pkgs/id/book.toml`](../../book.toml), [`pkgs/id/docs.nix`](../../docs.nix), [`.github/workflows/id-docs.yml`](../../../../.github/workflows/id-docs.yml), and [`.github/workflows/mcpx-docs.yml`](../../../../.github/workflows/mcpx-docs.yml)
 - Capability negotiation and wants protocol: [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
 - Plaza Host ABI v1 contract (`16` `plaza_*` exports + linear `memory`, `plaza_abi_version() -> 1`, paired startup getters `plaza_compiler_dialect_version() -> 1` (`roc-v1`) and `plaza_state_codec_version() -> 1` (`utf8-text-v1`)): [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
-- Web Wasm ABI v1 (`14` `web_*` exports + linear `memory`, `web_abi_version() -> 1`, `12` required + `2` optional diagnostic exports `web_error_ptr`/`web_error_len`) and native `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`): [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`pkgs/id/examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+- Web Wasm ABI v1 (`14` `web_*` exports + linear `memory`, `web_abi_version() -> 1`, `12` required + `2` optional diagnostic exports `web_error_ptr`/`web_error_len`) and native `x64musl` and `arm64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`): [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`pkgs/id/examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
 - Scheduled workflow registry and CI gates: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md), [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily + `workflow_dispatch`, `5`-`60` minute per-job timeouts), and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily + `workflow_dispatch`)
 - Patch-series exchange: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)

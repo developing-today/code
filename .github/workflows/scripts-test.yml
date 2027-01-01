@@ -1239,6 +1239,8 @@ jobs:
           python3 scripts/ci_tiering_guard.py
           python3 scripts/atlas_serve_shard_guard.py
           python3 scripts/adapter_conformance_guard.py
+      - name: Run pm-dispatch-queue retry classification tests (#36630)
+        run: bash .github/actions/pm-dispatch-queue/test-post-task.sh
       - name: Run org-run/pm-dispatch/agents-bolt CI guard tests (#30376 #6992 #28781 lane-LG)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_org_run_producer_guard.py' -v
@@ -3254,6 +3256,10 @@ jobs:
         run: |
           test -f scripts/fleet/ci-silence/test_check_silence.py
           python3 -I -m unittest discover -s scripts/fleet/ci-silence -p 'test_check_silence.py' -v
+      - name: Run fleet ci-watch-reconcile tests (#36621)
+        run: |
+          test -f scripts/fleet/ci-watch-reconcile/test_reconcile.py
+          python3 -I -m unittest discover -s scripts/fleet/ci-watch-reconcile -p 'test_reconcile.py' -v
       - name: Run fleet conductor-silence checker tests (#17716)
         run: |
           test -f scripts/fleet/conductor-silence/test_check_conductor.py

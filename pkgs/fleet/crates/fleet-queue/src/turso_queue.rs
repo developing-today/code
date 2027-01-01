@@ -1003,11 +1003,228 @@ mod tests {
         assert_eq!(out["ok"], true, "{out}");
         assert_eq!(out["row"]["id"], 4242, "{out}");
         assert_eq!(out["row"]["status"], "done", "{out}");
+        // Oracle (#13091 + #35326): serialized dedupe runs inside a
+        // BEGIN IMMEDIATE stream with exactly one SELECT on dedupe_key
+        // followed by COMMIT, and zero INSERT INTO tasks statements.
         let bodies = captured.lock().unwrap();
-        assert_eq!(bodies.len(), 1, "only the dedupe read may run: {bodies:?}");
+        assert_eq!(
+            bodies.len(),
+            3,
+            "expected BEGIN IMMEDIATE, single dedupe SELECT, and COMMIT: {bodies:?}"
+        );
+        assert!(
+            bodies[0].contains("BEGIN IMMEDIATE"),
+            "first pipeline request opens the write transaction: {bodies:?}"
+        );
+        assert!(
+            bodies[1].contains("SELECT") && bodies[1].contains("dedupe_key = ?"),
+            "second pipeline request performs the single dedupe read: {bodies:?}"
+        );
+        assert!(
+            bodies[2].contains("COMMIT"),
+            "third pipeline request commits the read-only dedupe stream: {bodies:?}"
+        );
         assert!(
             !bodies.iter().any(|b| b.contains("INSERT INTO tasks")),
             "no new task may be filed: {bodies:?}"
+        );
+    }
+
+    fn pipeline_sqls(body: &str) -> Vec<String> {
+        let parsed: Value = serde_json::from_str(body).expect("valid pipeline JSON");
+        parsed["requests"]
+            .as_array()
+            .expect("requests array")
+            .iter()
+            .filter(|req| req["type"] == "execute")
+            .map(|req| req["stmt"]["sql"].as_str().unwrap_or("").to_string())
+            .collect()
+    }
+
+    #[test]
+    fn stream_helpers_omit_nested_transactions_only_when_in_stream() {
+        // Oracle (SQLite transaction-nesting invariant): standalone calls
+        // (`!t.in_stream()`) to `event()`, `seed_task_links()`, and
+        // `sync_task_deps()` must wrap their multi-statement writes in
+        // `BEGIN IMMEDIATE` ... `COMMIT`, whereas calls on an open Hrana
+        // stream (`t.in_stream()`) must emit only the inner DML statements
+        // and zero nested `BEGIN IMMEDIATE` / `COMMIT` statements.
+        let (url, captured) = stub_pipeline_routed_13091(vec![]);
+        let backend = TursoBackend::new(url, "test".to_string(), ureq::agent());
+        let link_row = json!({
+            "created_at": "2026-12-31T00:00:00Z",
+            "payload": {
+                "repo": "developing-today/code",
+                "issue": {"number": 35326},
+            },
+        });
+        let dep = json!({
+            "kind": "issue",
+            "repo": "developing-today/code",
+            "number": 35326,
+            "state": "open",
+        });
+
+        assert!(
+            !backend.in_stream(),
+            "fresh backend is outside a stream transaction"
+        );
+
+        let before = captured.lock().unwrap().len();
+        event(&backend, Some("worker"), Some(7), "enqueued", &json!({}))
+            .expect("standalone event succeeds");
+        let event_sqls = pipeline_sqls(&captured.lock().unwrap()[before]);
+        assert_eq!(
+            event_sqls.len(),
+            4,
+            "standalone event batch: {event_sqls:?}"
+        );
+        assert_eq!(event_sqls[0], "BEGIN IMMEDIATE");
+        assert!(event_sqls[1].starts_with("INSERT INTO events"));
+        assert!(event_sqls[2].starts_with("INSERT OR IGNORE INTO task_history"));
+        assert_eq!(event_sqls[3], "COMMIT");
+
+        let before = captured.lock().unwrap().len();
+        seed_task_links(&backend, 7, &link_row, "worker")
+            .expect("standalone seed_task_links succeeds");
+        let link_sqls = pipeline_sqls(&captured.lock().unwrap()[before]);
+        assert_eq!(
+            link_sqls.len(),
+            3,
+            "standalone seed_task_links batch: {link_sqls:?}"
+        );
+        assert_eq!(link_sqls[0], "BEGIN IMMEDIATE");
+        assert!(link_sqls[1].starts_with("INSERT OR IGNORE INTO queue_links"));
+        assert_eq!(link_sqls[2], "COMMIT");
+
+        let before = captured.lock().unwrap().len();
+        sync_task_deps(
+            &backend,
+            7,
+            "block-1",
+            std::slice::from_ref(&dep),
+            "2026-12-31T00:00:00Z",
+            "test",
+        )
+        .expect("standalone sync_task_deps succeeds");
+        let dep_sqls = pipeline_sqls(&captured.lock().unwrap()[before]);
+        assert_eq!(
+            dep_sqls.len(),
+            3,
+            "standalone sync_task_deps batch: {dep_sqls:?}"
+        );
+        assert_eq!(dep_sqls[0], "BEGIN IMMEDIATE");
+        assert!(dep_sqls[1].starts_with("INSERT INTO task_deps"));
+        assert_eq!(dep_sqls[2], "COMMIT");
+
+        let tx = backend.begin_stream().expect("open stream");
+        assert!(tx.in_stream(), "stream handle reports in_stream() == true");
+
+        let before = captured.lock().unwrap().len();
+        event(&tx, Some("worker"), Some(7), "enqueued", &json!({}))
+            .expect("in-stream event succeeds");
+        let in_stream_event_sqls = pipeline_sqls(&captured.lock().unwrap()[before]);
+        assert_eq!(
+            in_stream_event_sqls.len(),
+            2,
+            "in-stream event omits BEGIN/COMMIT: {in_stream_event_sqls:?}"
+        );
+        assert!(in_stream_event_sqls[0].starts_with("INSERT INTO events"));
+        assert!(in_stream_event_sqls[1].starts_with("INSERT OR IGNORE INTO task_history"));
+        assert!(
+            !in_stream_event_sqls
+                .iter()
+                .any(|s| s.contains("BEGIN") || s.contains("COMMIT")),
+            "in-stream event must not emit BEGIN/COMMIT: {in_stream_event_sqls:?}"
+        );
+
+        let before = captured.lock().unwrap().len();
+        seed_task_links(&tx, 7, &link_row, "worker").expect("in-stream seed_task_links succeeds");
+        let in_stream_link_sqls = pipeline_sqls(&captured.lock().unwrap()[before]);
+        assert_eq!(
+            in_stream_link_sqls.len(),
+            1,
+            "in-stream seed_task_links omits BEGIN/COMMIT: {in_stream_link_sqls:?}"
+        );
+        assert!(in_stream_link_sqls[0].starts_with("INSERT OR IGNORE INTO queue_links"));
+        assert!(
+            !in_stream_link_sqls
+                .iter()
+                .any(|s| s.contains("BEGIN") || s.contains("COMMIT")),
+            "in-stream seed_task_links must not emit BEGIN/COMMIT: {in_stream_link_sqls:?}"
+        );
+
+        let before = captured.lock().unwrap().len();
+        sync_task_deps(
+            &tx,
+            7,
+            "block-1",
+            std::slice::from_ref(&dep),
+            "2026-12-31T00:00:00Z",
+            "test",
+        )
+        .expect("in-stream sync_task_deps succeeds");
+        let in_stream_dep_sqls = pipeline_sqls(&captured.lock().unwrap()[before]);
+        assert_eq!(
+            in_stream_dep_sqls.len(),
+            1,
+            "in-stream sync_task_deps omits BEGIN/COMMIT: {in_stream_dep_sqls:?}"
+        );
+        assert!(in_stream_dep_sqls[0].starts_with("INSERT INTO task_deps"));
+        assert!(
+            !in_stream_dep_sqls
+                .iter()
+                .any(|s| s.contains("BEGIN") || s.contains("COMMIT")),
+            "in-stream sync_task_deps must not emit BEGIN/COMMIT: {in_stream_dep_sqls:?}"
+        );
+
+        let before = captured.lock().unwrap().len();
+        tx.end_stream(true).expect("commit outer stream");
+        let end_sqls = pipeline_sqls(&captured.lock().unwrap()[before]);
+        assert_eq!(end_sqls, vec!["COMMIT".to_string()]);
+    }
+
+    #[test]
+    fn enqueue_preserves_underlying_error_when_rollback_fails() {
+        // Oracle (error-preservation invariant): when a SQL statement fails
+        // inside `verb_enqueue`'s stream transaction and the cleanup
+        // `ROLLBACK` also returns an error ("cannot rollback - no
+        // transaction is active"), `verb_enqueue` must surface the original
+        // work error and must never mask it with the rollback error.
+        let insert_err = json!({"results": [
+            {"type": "error", "error": {"message": "simulated enqueue write error"}}
+        ]})
+        .to_string();
+        let rollback_err = json!({"results": [
+            {"type": "error", "error": {"message": "cannot rollback - no transaction is active"}},
+            {"type": "ok", "response": {"type": "close"}}
+        ]})
+        .to_string();
+        let (url, captured) = stub_pipeline_routed_13091(vec![
+            ("dedupe_key = ?", task_select_reply_13091(vec![])),
+            ("status IN (", task_select_reply_13091(vec![])),
+            ("status = 'done'", task_select_reply_13091(vec![])),
+            ("INSERT INTO tasks", insert_err),
+            ("ROLLBACK", rollback_err),
+        ]);
+        let backend = TursoBackend::new(url, "test".to_string(), ureq::agent());
+        let req = json!({"queue": "repo-health-code-pilot", "packet": packet_13091(10283)});
+        let out = verb_enqueue(&backend, &req);
+        assert_eq!(out["ok"], false, "{out}");
+        assert_eq!(out["exit"], 4, "{out}");
+        let err = out["error"].as_str().unwrap_or("");
+        assert!(
+            err.contains("simulated enqueue write error"),
+            "underlying work error must be preserved: {out}"
+        );
+        assert!(
+            !err.contains("cannot rollback"),
+            "rollback error must never mask the underlying work error: {out}"
+        );
+        let bodies = captured.lock().unwrap();
+        assert!(
+            bodies.iter().any(|b| b.contains("ROLLBACK")),
+            "failed stream work must still attempt ROLLBACK: {bodies:?}"
         );
     }
 

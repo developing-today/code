@@ -115,3 +115,13 @@ This app targets the three canonical Roc platform bindings documented in [`roc-w
 - **Web WASM adapter (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) exporting `Game.program` (`game/Game.roc:63-73`) for `roc-web-wasm` (`route = "/tangram"`, `mode = "adapter"`, `wasm_bundle = "web/tangram-web.wasm"`).
 - **Stdio host (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) exporting `Game.stdio_program` (`game/Game.roc:74-79`) for `roc-stdio` line-mode terminals driven by [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` share the same text surface).
 - **Capabilities & purity**: `app.toml:22-23` declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc:935-936` (`wants = |_model| "{}"`; no host capability requests) per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+
+## Manifest Drift Audit
+
+- **Audit timestamp:** `2027-01-01T16:21:59Z` (`2027-01-01T10:21:59-06:00`)
+- **Base commit:** `ff902bcb0a818d2a952c8e611d06f28dddc0c4eb`
+- **Executor model:** `Gemini` (runtime exposes only the generic model name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-01T16:21:59Z|2027-01-01T10:21:59-06:00`
+- **Manifest status:** 0 code/manifest drift across `app.toml`, `game/Game.roc`, and this `README.md`.
+- **Verified manifest fields:** `id = "tangram"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/tangram"`), `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/tangram-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Static source verification:** 25 inline `expect` declarations in `game/Game.roc`; `wants` at lines `936` matches `wants = |_model| "{}"`. Not compiled by producer (`compiled_by_producer: false`).

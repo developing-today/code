@@ -368,7 +368,7 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     const initJson = (await initRes.json()) as {
       result: { serverInfo: { name: string }; capabilities: { tools: unknown } };
     };
-    expect(initJson.result.serverInfo.name).toBe("mcpx");
+    expect(initJson.result.serverInfo.name).toBe("developing-today-mcp");
     expect(initJson.result.capabilities.tools).toBeTruthy();
 
     const pingRes = await worker.fetch(mcpPost({ jsonrpc: "2.0", id: 2, method: "ping" }, rawToken), env);
@@ -399,7 +399,9 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
         env,
       );
       expect(init.status).toBe(200);
-      expect(await init.json()).toMatchObject({ result: { serverInfo: { name: "mcpx" } } });
+      expect(await init.json()).toMatchObject({
+        result: { serverInfo: { name: "developing-today-mcp", title: "Developing MCP" } },
+      });
       const notification = await worker.fetch(
         mcpPost({ jsonrpc: "2.0", method: "notifications/initialized" }, token),
         env,
