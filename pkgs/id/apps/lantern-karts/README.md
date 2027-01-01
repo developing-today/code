@@ -47,11 +47,11 @@ Supports both compact legacy `K1`/`K2` replay snapshots (default Circuit 1 races
 
 `records : Model -> Str` ([`game/Game.roc`](game/Game.roc) `L1138-1192`) emits 22 top-level JSON keys:
 
-| Group | Exact JSON Keys & Types (`game/Game.roc:1138-1192`) |
-| --- | --- |
+| Group                | Exact JSON Keys & Types (`game/Game.roc:1138-1192`)                                                                                                                                                                                                                                                                                                             |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Race & scoring state | `a` (number), `b` (number), `score` (number), `best_score` (number), `circuit` (number), `stage` (number, mirrors `circuit`), `rival` (string), `paused` (boolean), `help` (boolean), `phase` (string, `"paused"` or winner/status), `cup_wins` (number), `hint_debt` (number), `attempts` (number), `forfeited` (boolean), `grade` (string), `drafts` (number) |
-| Audio & scene | `audio_cues` (string[]), `cues` (string[]), `mml` (string), `music` object (`theme: "synthwave"`, `boss`: boolean `final_lap and circuit == 3`, `intensity`: number, `mml`: string), `scene` (declarative 11×10 scrolling dual-track scene) |
-| `app_result` object | `app_id` (`"lantern-karts"`), `result_kind` (`"match"`), `players` (`["A", "B"]`), `outcome` (string), `summary` (`"<result> after A <a>/72, B <b>/72 on <circuit>"`) |
+| Audio & scene        | `audio_cues` (string[]), `cues` (string[]), `mml` (string), `music` object (`theme: "synthwave"`, `boss`: boolean `final_lap and circuit == 3`, `intensity`: number, `mml`: string), `scene` (declarative 11×10 scrolling dual-track scene)                                                                                                                     |
+| `app_result` object  | `app_id` (`"lantern-karts"`), `result_kind` (`"match"`), `players` (`["A", "B"]`), `outcome` (string), `summary` (`"<result> after A <a>/72, B <b>/72 on <circuit>"`)                                                                                                                                                                                           |
 
 ## Build and test
 

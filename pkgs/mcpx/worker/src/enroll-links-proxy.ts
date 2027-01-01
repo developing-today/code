@@ -75,7 +75,8 @@ export async function handleEnrollLinkProxy(
   return new Response(request.method === "HEAD" ? null : res.body, {
     status: res.status || 200,
     headers: {
-      "content-type": res.contentType ?? (format === "sh" ? "text/x-shellscript; charset=utf-8" : "text/html; charset=utf-8"),
+      "content-type":
+        res.contentType ?? (format === "sh" ? "text/x-shellscript; charset=utf-8" : "text/html; charset=utf-8"),
       "cache-control": "no-store",
     },
   });

@@ -15,7 +15,12 @@ NOW = dt.datetime(2026, 12, 31, tzinfo=dt.timezone.utc)
 
 class PlanTest(unittest.TestCase):
     def setUp(self):
-        self.run = {"id": 7, "conclusion": "success", "head_sha": BASE, "created_at": "2026-12-30T00:00:00Z"}
+        self.run = {
+            "id": 7,
+            "conclusion": "success",
+            "head_sha": BASE,
+            "created_at": "2026-12-30T00:00:00Z",
+        }
         self.jobs = [{"name": n, "conclusion": "success"} for n in module["REQUIRED"]]
         self.diff = {
             "status": "ahead",
@@ -36,7 +41,10 @@ class PlanTest(unittest.TestCase):
         return plan("schedule", HEAD, NOW, self.read)[0]
 
     def test_backstops_require_no_history(self):
-        for event, now in (("workflow_dispatch", NOW), ("schedule", NOW + dt.timedelta(days=3))):
+        for event, now in (
+            ("workflow_dispatch", NOW),
+            ("schedule", NOW + dt.timedelta(days=3)),
+        ):
             self.assertTrue(plan(event, HEAD, now, self.fail)[0])
 
     def test_unchanged_and_docs_only(self):

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { importRepoModule, oracleName, repoPath } from "../helpers/env.mjs";
-import { ALL_20_SYSTEMS } from "../helpers/systems.mjs";
+import { ALL_SYSTEM_IDS } from "../helpers/systems.mjs";
 
 const PLAT = "pkgs/id-explorer/platforms";
 
@@ -144,7 +144,7 @@ test(
   oracleName("ORA-SWI-ATOMIC", "parseConsoleRoute/buildSystemRoute/buildCartRoute reject traversal, encodings, case and oversize input; golden routes stay stable"),
   async () => {
     const { parseConsoleRoute, buildSystemRoute, buildCartRoute } = await importRepoModule(`${PLAT}/console-switcher.mjs`);
-    for (const id of ALL_20_SYSTEMS) {
+    for (const id of ALL_SYSTEM_IDS) {
       const route = buildSystemRoute(id);
       assert.equal(route, `/try/system/${id}/`);
       const p = parseConsoleRoute(route);
@@ -185,7 +185,7 @@ test(
     const { BUILTIN_SYSTEMS, validateSystemDescriptor, defaultRegistry } = await importRepoModule(`${PLAT}/system-registry.mjs`);
     assert.equal(BUILTIN_SYSTEMS.length >= 20, true);
     const ids = BUILTIN_SYSTEMS.map((s) => s.systemId);
-    for (const id of ALL_20_SYSTEMS) assert.ok(ids.includes(id), `golden systemId ${id} must persist`);
+    for (const id of ALL_SYSTEM_IDS) assert.ok(ids.includes(id), `golden systemId ${id} must persist`);
     for (const s of BUILTIN_SYSTEMS) {
       assert.equal(s.runtimeKind, "cartridge-machine", `${s.systemId}`);
       assert.equal(s.rocAppPlatform, false);

@@ -7,8 +7,7 @@
 //! Refs #31813
 
 use id_caps::world_caps::{
-    CapError, LocationReading, LocationSource, loc_watch_reading_event,
-    loc_watch_revocation_event,
+    CapError, LocationReading, LocationSource, loc_watch_reading_event, loc_watch_revocation_event,
 };
 use serde_json::Value;
 
@@ -25,9 +24,30 @@ fn parse_json_object(raw: &str) -> Result<serde_json::Map<String, Value>, String
 fn loc_watch_reading_event_emits_exact_six_keys_for_all_four_sources() -> Result<(), String> {
     let sources: [(LocationSource, &str, f64, f64, f64, u64); 4] = [
         (LocationSource::Gnss, "gnss", 44.576_1, -91.225_4, 4.5, 120),
-        (LocationSource::Network, "network", -33.868_8, 151.209_3, 45.0, 850),
-        (LocationSource::Ip, "ip", 51.507_4, -0.127_8, 5_000.0, 12_000),
-        (LocationSource::CallerSupplied, "caller_supplied", 0.0, 0.0, 0.0, 0),
+        (
+            LocationSource::Network,
+            "network",
+            -33.868_8,
+            151.209_3,
+            45.0,
+            850,
+        ),
+        (
+            LocationSource::Ip,
+            "ip",
+            51.507_4,
+            -0.127_8,
+            5_000.0,
+            12_000,
+        ),
+        (
+            LocationSource::CallerSupplied,
+            "caller_supplied",
+            0.0,
+            0.0,
+            0.0,
+            0,
+        ),
     ];
 
     for (source, expected_wire, lat, lon, accuracy_m, fix_age_ms) in sources {

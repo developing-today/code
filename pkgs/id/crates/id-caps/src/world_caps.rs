@@ -2544,7 +2544,7 @@ mod tests {
     fn test_provider_registry_matches_the_legacy_catalog_and_carries_manifests() {
         // #31852 and Epic #31813 M7 append these host requests in declaration
         // order. Pin the names independently of the registry and its default ceiling.
-        const CONSOLE_REQUESTS: [&str; 27] = [
+        const CONSOLE_REQUESTS: [&str; 34] = [
             "display.framebuffer",
             "input.gamepad",
             "input.keypad",
@@ -2572,6 +2572,13 @@ mod tests {
             "storage.memory-card",
             "storage.snapshot",
             "storage.sram",
+            "audio.pcm",
+            "program.com",
+            "program.mz-exe",
+            "program.snes",
+            "program.genesis",
+            "program.psx",
+            "program.z64",
         ];
         let entry_names = PROVIDER_REGISTRY.ordered_names();
         // The registry assembles the production catalog plus any

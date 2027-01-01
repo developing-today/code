@@ -2,7 +2,7 @@
 
 _Track F of the ID research fan-out ([#18437](https://github.com/developing-today/code/issues/18437)), written 2026-12-03 against `main` at `2f0d59e976` plus the Track A chapter branch. The commissioning prompt is [`doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md). Code observations name files under `pkgs/id/` and were read at that revision; nothing here was built or run. Where a statement is an inference rather than a reading, it says so._
 
-> **Terminology update (2026-12-31, #32083).** This chapter records the 2026-12-03 proposals. The [current catalog](../../platforms/fantasy-console/README.md) groups 25 systems under 23 cartridge machine declarations and 22 adapters. Each machine runs a specified guest format with its own limits. #21467 requires a measured majority of eligible Roc apps and documented exclusions for ID/Roc platform status.
+> **Terminology update (2026-12-31, #32083).** This chapter records the 2026-12-03 proposals. The [current catalog](../../platforms/fantasy-console/README.md) groups 25 systems under 23 cartridge machine declarations and 22 adapters. Each machine runs a specified guest format with its own limits. The `id-platform-conformance` gate (#21467) requires a measured majority of eligible Roc apps and documented exclusions for ID/Roc platform status.
 
 ## The answer first
 

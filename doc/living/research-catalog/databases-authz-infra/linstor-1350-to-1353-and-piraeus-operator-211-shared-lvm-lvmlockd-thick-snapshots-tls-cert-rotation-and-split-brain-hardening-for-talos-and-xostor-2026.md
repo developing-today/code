@@ -28,13 +28,13 @@ Between August and late 2026, **`linstor-server` `1.35.0`–`1.35.3`** and the *
 
 Traditionally, LINSTOR assumed local node-private LVM/ZFS pools replicated over DRBD. When operators layered LINSTOR over shared SAN/NVMe-oF/iSCSI LUNs (or hybrid shared-LVM + DRBD topologies), several subtle failure modes occurred. `linstor-server 1.35.0`–`1.35.3` and Piraeus Operator address them directly:
 
-| Failure Mode (Pre-`1.35`) | Root Cause | `1.35.x` + Piraeus Operator Fix |
-| :--- | :--- | :--- |
-| **Shared VG metadata corruption on simultaneous boot** | Satellites probed block-device properties by creating a temporary LV (an unserialized VG metadata write). | Satellites now read block-device properties directly from the pool's physical volume (PV) without writing a temporary LV. |
-| **Split-brain on deleting an `INACTIVE` shared copy** | Deleting an `INACTIVE` copy ran `del-peer`/`forget-peer` against the shared DRBD node ID still used by the `ACTIVE` Primary. | Satellite skips peer removal when the node ID is still held by the active copy; controller counts shared copies as one peer slot and prevents node-ID collisions. |
-| **Stuck `DRBD_DELETE` / `INACTIVATING` after controller restart** | Interrupted `"prepare deletion"` or deactivation left orphaned backing volumes or permanently wedged state. | Controller automatically resumes interrupted deletion once all nodes reconnect; `toggle-disk` into an already-used shared pool is rejected while in use instead of half-applying. |
-| **Snapshot rollback / `make-available` failures on inactive shared pools** | Rollback failed when another node held an inactive copy; `make-available` failed with `"No active resource found"` after clean consumer shutdown. | Snapshots register on all participating nodes; inactive non-participating copies are not recreated on rollback; `make-available` activates cleanly reusing shared data. |
-| **Thin DRBD replica falsely marked `UpToDate`** | Newly added thin DRBD replicas could report `UpToDate` prematurely. | Later-created thin DRBD replicas now explicitly resync from the initial replica rather than claiming `UpToDate`. |
+| Failure Mode (Pre-`1.35`)                                                  | Root Cause                                                                                                                                        | `1.35.x` + Piraeus Operator Fix                                                                                                                                                   |
+| :------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Shared VG metadata corruption on simultaneous boot**                     | Satellites probed block-device properties by creating a temporary LV (an unserialized VG metadata write).                                         | Satellites now read block-device properties directly from the pool's physical volume (PV) without writing a temporary LV.                                                         |
+| **Split-brain on deleting an `INACTIVE` shared copy**                      | Deleting an `INACTIVE` copy ran `del-peer`/`forget-peer` against the shared DRBD node ID still used by the `ACTIVE` Primary.                      | Satellite skips peer removal when the node ID is still held by the active copy; controller counts shared copies as one peer slot and prevents node-ID collisions.                 |
+| **Stuck `DRBD_DELETE` / `INACTIVATING` after controller restart**          | Interrupted `"prepare deletion"` or deactivation left orphaned backing volumes or permanently wedged state.                                       | Controller automatically resumes interrupted deletion once all nodes reconnect; `toggle-disk` into an already-used shared pool is rejected while in use instead of half-applying. |
+| **Snapshot rollback / `make-available` failures on inactive shared pools** | Rollback failed when another node held an inactive copy; `make-available` failed with `"No active resource found"` after clean consumer shutdown. | Snapshots register on all participating nodes; inactive non-participating copies are not recreated on rollback; `make-available` activates cleanly reusing shared data.           |
+| **Thin DRBD replica falsely marked `UpToDate`**                            | Newly added thin DRBD replicas could report `UpToDate` prematurely.                                                                               | Later-created thin DRBD replicas now explicitly resync from the initial replica rather than claiming `UpToDate`.                                                                  |
 
 On Kubernetes, Piraeus Operator exposes this cleanly via `lvmPool.sharedSpace` and `lvmPool.externalLocking` (e.g., `lvmlockd`), alongside **Pod anti-affinity spreading** across nodes by default for faster failover and a watchdog that restarts the `drbd-reactor` container if its metrics endpoint stops responding.
 
@@ -44,13 +44,13 @@ On Kubernetes, Piraeus Operator exposes this cleanly via `lvmPool.sharedSpace` a
 
 `linstor-server 1.35.0` added snapshot support for standard (thick) `LVM` storage pools (`create`, `delete`, `restore` into a new resource, and `rollback`). Operators choosing storage pool types on Talos Linux or XCP-ng should weigh the exact trade-offs:
 
-| Capability | Thick `LVM` (`1.35.0+`) | `LVM_THIN` | `ZFS` / `ZFS_THIN` |
-| :--- | :--- | :--- | :--- |
-| **Snapshot Space Reservation** | Reserves **100% of origin size** per snapshot | Copy-on-write (delta only) | Copy-on-write (delta only) |
-| **Online Volume Resize with Snapshots** | **Unsupported** (LVM limitation) | Supported | Supported |
-| **S3 / LINSTOR Backup Shipping** | **Unsupported** | Supported | Supported |
-| **Atomic Cleanup (`truncate` / auto-RD delete)** | Supported (`1.35.0+`) | Supported | Supported |
-| **Best Fit** | Predictable zero-overcommit SAN/shared LUNs | Default Kubernetes/Talos CSI & XCP-ng XOSTOR | Checksummed local NVMe pools (homelab/fleet) |
+| Capability                                       | Thick `LVM` (`1.35.0+`)                       | `LVM_THIN`                                   | `ZFS` / `ZFS_THIN`                           |
+| :----------------------------------------------- | :-------------------------------------------- | :------------------------------------------- | :------------------------------------------- |
+| **Snapshot Space Reservation**                   | Reserves **100% of origin size** per snapshot | Copy-on-write (delta only)                   | Copy-on-write (delta only)                   |
+| **Online Volume Resize with Snapshots**          | **Unsupported** (LVM limitation)              | Supported                                    | Supported                                    |
+| **S3 / LINSTOR Backup Shipping**                 | **Unsupported**                               | Supported                                    | Supported                                    |
+| **Atomic Cleanup (`truncate` / auto-RD delete)** | Supported (`1.35.0+`)                         | Supported                                    | Supported                                    |
+| **Best Fit**                                     | Predictable zero-overcommit SAN/shared LUNs   | Default Kubernetes/Talos CSI & XCP-ng XOSTOR | Checksummed local NVMe pools (homelab/fleet) |
 
 Also fixed in `1.35.0`: snapshotting an IO-suspended volume (e.g., LUKS-encrypted volumes during suspend) no longer stalls on device rescans opening suspended devices.
 

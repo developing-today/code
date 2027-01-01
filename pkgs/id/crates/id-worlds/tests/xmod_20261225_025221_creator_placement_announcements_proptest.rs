@@ -219,6 +219,24 @@ proptest! {
         let subject = AnnouncementSubject::World { world_id };
 
         let mut log = AnnouncementLog::new();
+        // All-space notices fail validation before publication or delivery.
+        let blank = " ".repeat(message.len());
+        let rejected = log.schedule(
+            subject.clone(),
+            &blank,
+            due_at_ms,
+            &subjects,
+            scheduled_at_ms,
+            None,
+        );
+        prop_assert!(matches!(
+            rejected,
+            Err(AnnouncementError::Malformed(reason)) if reason == "the notice text is empty"
+        ));
+        prop_assert!(log.is_empty());
+        prop_assert!(log.lines().is_empty());
+        let message = if message.trim().is_empty() { "notice".to_owned() } else { message };
+
         let id_first = match log.schedule(
             subject.clone(),
             &message,

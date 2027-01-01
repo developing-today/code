@@ -6,6 +6,9 @@ const lua = @import("lua_subset");
 
 const WIDTH: i32 = 192;
 const HEIGHT: i32 = 128;
+// Character cell dimensions used by both print and the DiskOS query.
+const FONT_WIDTH = 4;
+const FONT_HEIGHT = 6;
 const FB_PIXELS: usize = 192 * 128;
 const STORAGE_BYTES: usize = 4096;
 const MAX_ROM_BYTES: usize = 1_048_576;
@@ -36,7 +39,7 @@ const Vm = lua.Engine(.{
     .strict_finite_math = true,
     .error_on_div_zero = true,
     .lexical_closures = false,
-    .multi_return = false,
+    .multi_return = true,
     .check_forbidden_globals = true,
 });
 
@@ -146,6 +149,8 @@ const HostFn = struct {
     const SFX: u32 = lua.NativeId.HOST_BASE + 15;
     const SAVE_DATA: u32 = lua.NativeId.HOST_BASE + 16;
     const LOAD_DATA: u32 = lua.NativeId.HOST_BASE + 17;
+    const SCREEN_SIZE: u32 = lua.NativeId.HOST_BASE + 18;
+    const FONT_SIZE: u32 = lua.NativeId.HOST_BASE + 19;
 };
 
 const AudioEvent = extern struct {
@@ -438,6 +443,16 @@ fn hostCall(_: ?*anyopaque, v: *Vm, nid: u32, args: []const lua.Value) Vm.ExecEr
             try drawLineColor(nx1, ny1, nx2, ny2, c);
             return lua.MultiVal.one(lua.Value.nil);
         },
+        HostFn.SCREEN_SIZE, HostFn.FONT_SIZE => {
+            // These are the guest's fixed dimensions, independent of the
+            // presenter's device, zoom or installed fonts.
+            try v.chargeFuel(2);
+            const screen = nid == HostFn.SCREEN_SIZE;
+            var dims = lua.MultiVal{ .len = 2 };
+            dims.vals[0] = lua.Value.fromNum(@floatFromInt(if (screen) WIDTH else FONT_WIDTH));
+            dims.vals[1] = lua.Value.fromNum(@floatFromInt(if (screen) HEIGHT else FONT_HEIGHT));
+            return dims;
+        },
         HostFn.PRINT => {
             const nx = if (args.len >= 2 and args[1].tag != .nil) try v.toNum(args[1]) else 0.0;
             const ny = if (args.len >= 3 and args[2].tag != .nil) try v.toNum(args[2]) else 0.0;
@@ -452,7 +467,7 @@ fn hostCall(_: ?*anyopaque, v: *Vm, nid: u32, args: []const lua.Value) Vm.ExecEr
                 for (str) |ch| {
                     if (ch == '\n') {
                         cx = start_x;
-                        cy += 6;
+                        cy += FONT_HEIGHT;
                         continue;
                     }
                     var code: u8 = ch;
@@ -460,7 +475,7 @@ fn hostCall(_: ?*anyopaque, v: *Vm, nid: u32, args: []const lua.Value) Vm.ExecEr
                     const gidx: usize = if (code >= 0x20 and code <= 0x5f) code - 0x20 else 0;
                     const glyph = FONT_4X6[gidx];
                     var ry: i32 = 0;
-                    while (ry < 6) : (ry += 1) {
+                    while (ry < FONT_HEIGHT) : (ry += 1) {
                         const row = glyph[@intCast(ry)];
                         var rx: i32 = 0;
                         while (rx < 3) : (rx += 1) {
@@ -469,7 +484,7 @@ fn hostCall(_: ?*anyopaque, v: *Vm, nid: u32, args: []const lua.Value) Vm.ExecEr
                             }
                         }
                     }
-                    cx += 4;
+                    cx += FONT_WIDTH;
                 }
             }
             return lua.MultiVal.one(lua.Value.nil);
@@ -606,6 +621,8 @@ fn registerDiskOsBuiltins() Vm.ExecError!void {
     try vm.setGlobal("circfill", lua.Value.fromNative(HostFn.CIRCLEFILL));
     try vm.setGlobal("line", lua.Value.fromNative(HostFn.LINE));
     try vm.setGlobal("print", lua.Value.fromNative(HostFn.PRINT));
+    try vm.setGlobal("screenSize", lua.Value.fromNative(HostFn.SCREEN_SIZE));
+    try vm.setGlobal("fontSize", lua.Value.fromNative(HostFn.FONT_SIZE));
     try vm.setGlobal("spr", lua.Value.fromNative(HostFn.SPR));
     try vm.setGlobal("pal", lua.Value.fromNative(HostFn.PAL));
     try vm.setGlobal("palt", lua.Value.fromNative(HostFn.PALT));
@@ -636,7 +653,28 @@ fn hexNibble(c: u8) ?u8 {
     return null;
 }
 
-fn parseSpritesheet(data: []const u8) bool {
+// Only these complete, uncompressed DiskGame headers carry C:none as
+// protocol syntax. A C: field in ordinary metadata is still a drive path.
+fn isDiskGame(header: []const u8) bool {
+    return std.mem.eql(u8, header, "LK12;OSData;DiskOS;DiskGame;V2;192x128;C:none;CLvl:0;") or
+        std.mem.eql(u8, header, "LK12;OSData;DiskOS;DiskGame;V3;192x128;C:none;CLvl:0;") or
+        std.mem.eql(u8, header, "LK12;OSData;DiskOS;DiskGame;V4;API_2;192x128;C:none;CLvl:0;");
+}
+
+// The 24 by 16 sheet has one hexadecimal byte per 8x8 sprite. Validate
+// this separate plane even though drawing reads only the pixel indices.
+fn validSpriteFlags(line: []const u8) bool {
+    if (line.len < 768 or line.len > 1152 or line[0] != ';') return false;
+    var fields = std.mem.splitScalar(u8, line[1..], ';');
+    for (0..384) |_| {
+        const field = fields.next() orelse return false;
+        if (field.len == 0 or field.len > 2) return false;
+        for (field) |ch| if (hexNibble(ch) == null) return false;
+    }
+    return fields.next() == null;
+}
+
+fn parseSpritesheet(data: []const u8, disk_game: bool) bool {
     sprite_w = 0;
     sprite_h = 0;
     var lines_buf: [MAX_SPR_DIM + 2][]const u8 = undefined;
@@ -650,7 +688,18 @@ fn parseSpritesheet(data: []const u8) bool {
         lines_buf[line_count] = line;
         line_count += 1;
     }
-    if (line_count == 0) return true;
+    if (line_count == 0) return !disk_game;
+    if (disk_game) {
+        if (!std.mem.eql(u8, lines_buf[0], "LK12;GPUIMG;192x128;") or line_count != 130) return false;
+        if (!validSpriteFlags(lines_buf[129])) return false;
+        for (lines_buf[1..129], 0..) |row, y| {
+            if (row.len != 192) return false;
+            for (row, 0..) |ch, x| sprites[y * 192 + x] = hexNibble(ch) orelse return false;
+        }
+        sprite_w = 192;
+        sprite_h = 128;
+        return true;
+    }
 
     var start_idx: usize = 0;
     var decl_w: usize = 0;
@@ -761,21 +810,24 @@ pub export fn liko12_load_rom(len: u32) u32 {
         last_error = ERR_INVALID_MAGIC;
         return ERR_INVALID_MAGIC;
     }
-    // Check header key=val fields for path traversal
-    var h_it = std.mem.splitScalar(u8, header, ';');
-    _ = h_it.next();
-    _ = h_it.next();
-    while (h_it.next()) |seg| {
-        if (seg.len == 0) continue;
-        if (std.mem.indexOfScalar(u8, seg, '=')) |eq| {
-            const val = seg[eq + 1 ..];
-            if (hasUnsafePath(val)) {
+    const disk_game = isDiskGame(header);
+    if (!disk_game) {
+        var h_it = std.mem.splitScalar(u8, header, ';');
+        _ = h_it.next();
+        _ = h_it.next();
+        while (h_it.next()) |seg| {
+            const unsafe = if (std.mem.indexOfScalar(u8, seg, '=')) |eq|
+                hasUnsafePath(std.mem.trim(u8, seg[0..eq], " ")) or hasUnsafePath(std.mem.trim(u8, seg[eq + 1 ..], " "))
+            else
+                hasUnsafePath(std.mem.trim(u8, seg, " "));
+            if (unsafe) {
                 last_error = ERR_PATH_TRAVERSAL;
                 return ERR_PATH_TRAVERSAL;
             }
-        } else if (hasUnsafePath(seg)) {
-            last_error = ERR_PATH_TRAVERSAL;
-            return ERR_PATH_TRAVERSAL;
+        }
+        if (std.mem.startsWith(u8, header, "LK12;OSData;DiskOS;DiskGame;")) {
+            last_error = ERR_INVALID_MAGIC;
+            return ERR_INVALID_MAGIC;
         }
     }
 
@@ -878,8 +930,9 @@ pub export fn liko12_load_rom(len: u32) u32 {
     frame_dirty = true;
     last_error = 0;
 
-    if (has_spr and spr_end > spr_start) {
-        if (!parseSpritesheet(raw[spr_start..spr_end])) {
+    if (has_spr) {
+        const sheet = if (spr_end > spr_start) raw[spr_start..spr_end] else raw[0..0];
+        if (!parseSpritesheet(sheet, disk_game)) {
             last_error = ERR_INVALID_SPRITESHEET;
             return ERR_INVALID_SPRITESHEET;
         }

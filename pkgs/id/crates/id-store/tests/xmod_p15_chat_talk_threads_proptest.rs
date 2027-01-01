@@ -13,7 +13,7 @@
 
 use ed25519_dalek::SigningKey;
 use id_store::chat::{
-    CHAT_MESSAGE_KIND, ChatLink, ChatLinkKind, ChatMessage, ChatRateConfig, MAX_HINT_BYTES,
+    CHAT_MESSAGE_KIND, ChatError, ChatLink, ChatLinkKind, ChatMessage, ChatRateConfig, MAX_HINT_BYTES,
     SendRate, is_chat_message_kind,
 };
 use id_store::chat_anchor::{
@@ -69,8 +69,15 @@ proptest! {
         tampered[idx] ^= 0x55;
         prop_assert!(link.verify_blob(&tampered).is_err());
 
-        let msg = ChatMessage::new(&text, vec![link]).unwrap();
-        prop_assert!(msg.check().is_ok());
+        if text.trim().is_empty() {
+            prop_assert!(matches!(
+                ChatMessage::new(&text, vec![link]),
+                Err(ChatError::Text(_))
+            ));
+        } else {
+            let msg = ChatMessage::new(&text, vec![link]).unwrap();
+            prop_assert!(msg.check().is_ok());
+        }
 
         let bad_link = ChatLink {
             kind: ChatLinkKind::Blob,

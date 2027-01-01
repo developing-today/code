@@ -22,10 +22,7 @@ export const ALL_CANONICAL_SCOPE_SET: ReadonlySet<string> = new Set<string>(ALL_
  * `tenant:` strings. Rejects `tenant:*` unless `allowWildcardTenant` is
  * explicitly true (owner/admin cross-tenant grants only).
  */
-export function isValidCanonicalScopeOrTenant(
-  scope: string,
-  options?: { allowWildcardTenant?: boolean },
-): boolean {
+export function isValidCanonicalScopeOrTenant(scope: string, options?: { allowWildcardTenant?: boolean }): boolean {
   if (!scope || /\s/.test(scope) || scope.includes("..") || scope === "*") {
     return false;
   }
@@ -119,7 +116,8 @@ export const UPSTREAM_REGISTRY: readonly UpstreamRegistryEntry[] = [
       "fleet:cert",
       "fleet:remote",
     ],
-    description: "Hosted Fleet MCP backend (repos, issues, PRs, queue, backlog, tests, secrets metadata, KV, feed, dispatch, orgs, deploy, cert, remote).",
+    description:
+      "Hosted Fleet MCP backend (repos, issues, PRs, queue, backlog, tests, secrets metadata, KV, feed, dispatch, orgs, deploy, cert, remote).",
     requiredEnv: ["FLEET_HOSTED_SERVICE_TOKEN"],
   },
   {
@@ -127,7 +125,8 @@ export const UPSTREAM_REGISTRY: readonly UpstreamRegistryEntry[] = [
     prefix: "host.",
     kind: "native-adapter",
     scopes: ["hosts:read", "hosts:write", "hosts:exec", "hosts:admin"],
-    description: "Multi-host control plane (hosts, capabilities, 4 transports, self-tests, telemetry, sticky sessions, Desktop Commander).",
+    description:
+      "Multi-host control plane (hosts, capabilities, 4 transports, self-tests, telemetry, sticky sessions, Desktop Commander).",
     requiredEnv: ["FLEET_HOSTED_SERVICE_TOKEN"],
   },
   {
@@ -167,7 +166,8 @@ export const UPSTREAM_REGISTRY: readonly UpstreamRegistryEntry[] = [
     prefix: "cf.",
     kind: "native-adapter",
     scopes: ["cf:read", "cf:write"],
-    description: "Cloudflare API v4 adapter (accounts, zones, DNS, workers, versions, deployments, KV, D1, R2, queues).",
+    description:
+      "Cloudflare API v4 adapter (accounts, zones, DNS, workers, versions, deployments, KV, D1, R2, queues).",
     requiredEnv: ["CF_API_TOKEN"],
   },
   {

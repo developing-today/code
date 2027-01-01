@@ -9,12 +9,7 @@ export const DEFAULT_PROXY_TIMEOUT_MS = 10_000;
 export const MAX_PROXY_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024; // 2 MiB
 
-const STRIPPED_HEADER_EXACT = new Set([
-  "authorization",
-  "cookie",
-  "host",
-  "content-length",
-]);
+const STRIPPED_HEADER_EXACT = new Set(["authorization", "cookie", "host", "content-length"]);
 
 export interface UpstreamProxyConfig {
   /** Base URL of the upstream MCP server (e.g. "https://atlas-search.example.workers.dev"). */
@@ -65,10 +60,7 @@ function shouldStripHeader(name: string): boolean {
   return false;
 }
 
-export function buildUpstreamHeaders(
-  callerHeaders?: HeadersInit,
-  authHeaders?: Record<string, string>,
-): Headers {
+export function buildUpstreamHeaders(callerHeaders?: HeadersInit, authHeaders?: Record<string, string>): Headers {
   const out = new Headers();
   if (callerHeaders) {
     const incoming = new Headers(callerHeaders);
@@ -109,7 +101,10 @@ export function unprefixToolName(prefix: string, name: string): string {
   return name.startsWith(prefix) ? name.slice(prefix.length) : name;
 }
 
-export async function readBoundedText(response: Response, maxBytes: number): Promise<{ ok: true; text: string } | { ok: false }> {
+export async function readBoundedText(
+  response: Response,
+  maxBytes: number,
+): Promise<{ ok: true; text: string } | { ok: false }> {
   const body = response.body;
   if (!body) return { ok: true, text: "" };
   const reader = body.getReader();
@@ -182,8 +177,7 @@ async function sendUpstreamRpc(
   payload: Record<string, unknown>,
   callerHeaders?: HeadersInit,
 ): Promise<
-  | { ok: true; message: Record<string, unknown> }
-  | { ok: false; status: number; error: string; message: string }
+  { ok: true; message: Record<string, unknown> } | { ok: false; status: number; error: string; message: string }
 > {
   const url = resolveMcpEndpointUrl(config.baseUrl, config.mcpPath);
   if (!url) {
@@ -197,10 +191,7 @@ async function sendUpstreamRpc(
 
   const injectedSecrets = extractHeaderSecrets(config.authHeaders);
   const extraSecrets = [...(config.extraSecrets ?? []), ...injectedSecrets];
-  const timeoutMs = Math.min(
-    Math.max(config.timeoutMs ?? DEFAULT_PROXY_TIMEOUT_MS, 100),
-    MAX_PROXY_TIMEOUT_MS,
-  );
+  const timeoutMs = Math.min(Math.max(config.timeoutMs ?? DEFAULT_PROXY_TIMEOUT_MS, 100), MAX_PROXY_TIMEOUT_MS);
   const maxBytes = config.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
   const fetchFn = config.fetchImpl ?? fetch;
 

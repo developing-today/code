@@ -196,7 +196,10 @@ test("oracle: MCPX_ADMIN_CATALOG is the single source of truth for rendered UI C
   const presetsFn = presetsMatch![0] + "\nreturn presets;";
   const presets = new Function("CATALOG_TOOLS", presetsFn)(uiTools) as Record<
     string,
-    { scopes: string[]; tools: Record<string, { enabled: boolean; alias: string; repo?: string; limit?: number; states?: string[] }> }
+    {
+      scopes: string[];
+      tools: Record<string, { enabled: boolean; alias: string; repo?: string; limit?: number; states?: string[] }>;
+    }
   >;
 
   for (const [presetName, preset] of Object.entries(presets)) {
@@ -212,7 +215,10 @@ test("oracle: MCPX_ADMIN_CATALOG is the single source of truth for rendered UI C
       }
       return { name: cfg.alias, tool, params };
     });
-    const compiled = compileMcpxPolicy({ name: `Preset ${presetName}`, scopes: preset.scopes, aliases }, MCPX_ADMIN_CATALOG);
+    const compiled = compileMcpxPolicy(
+      { name: `Preset ${presetName}`, scopes: preset.scopes, aliases },
+      MCPX_ADMIN_CATALOG,
+    );
     expect(compiled, `preset ${presetName} failed compileMcpxPolicy`).not.toBeNull();
   }
 });
@@ -251,7 +257,7 @@ test("create failures are loud and bootstrap caps pair exact grant tools (#36257
   expect(script).toContain("error_description");
   expect(script).toContain("nothing was created");
   expect(script).toContain('el("one-time").scrollIntoView');
-  expect(script).toContain('status.scrollIntoView');
+  expect(script).toContain("status.scrollIntoView");
   // Exact grant-pair capabilities are added unconditionally (no else-if),
   // and host/pool/agent/pm scopes map to capabilities too.
   expect(script).toContain('if (scopeList.includes("launchpad:catalog:read")) caps.push("launchpad.catalog.search");');

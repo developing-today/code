@@ -80,21 +80,36 @@ def door_request(door_url: str, token: str, method: str, path: str, body=None):
             fh.write(json.dumps(body))
             body_path = fh.name
         try:
-            cmd = ["curl", "-fsS", "-K", "-", "-X", method, "--data-binary", f"@{body_path}", url]
+            cmd = [
+                "curl",
+                "-fsS",
+                "-K",
+                "-",
+                "-X",
+                method,
+                "--data-binary",
+                f"@{body_path}",
+                url,
+            ]
             proc = subprocess.run(
                 cmd, input=cfg, capture_output=True, text=True, timeout=180
             )
         finally:
             os.unlink(body_path)
     else:
-        proc = subprocess.run(cmd, input=cfg, capture_output=True, text=True, timeout=180)
+        proc = subprocess.run(
+            cmd, input=cfg, capture_output=True, text=True, timeout=180
+        )
     if proc.returncode != 0:
         raise SystemExit(f"door {method} {path} failed: curl exit {proc.returncode}")
     return json.loads(proc.stdout)
 
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dry-run", action="store_true", help="read and report, post nothing")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="read and report, post nothing"
+    )
     args = parser.parse_args()
 
     bws_token = os.environ.get("BWS_ACCESS_TOKEN", "")
@@ -120,7 +135,9 @@ def main() -> int:
         return 1
     raw = json.loads(proc.stdout)
     entries, skipped = select_syncable(raw)
-    print(f"vault entries: {len(raw)}; syncable: {len(entries)}; skipped: {len(skipped)}")
+    print(
+        f"vault entries: {len(raw)}; syncable: {len(entries)}; skipped: {len(skipped)}"
+    )
     for name in skipped:
         print(f"skipped (unsyncable name/value): {name}")
     if len(entries) < MIN_SYNCABLE:
@@ -133,7 +150,9 @@ def main() -> int:
         print("dry-run: nothing posted")
         return 0
 
-    answer = door_request(door_url, door_token, "POST", "/v1/secrets/sync-managed", {"entries": entries})
+    answer = door_request(
+        door_url, door_token, "POST", "/v1/secrets/sync-managed", {"entries": entries}
+    )
     print(
         "managed sync: "
         f"written={len(answer.get('written', []))} "
