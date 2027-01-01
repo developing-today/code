@@ -53,10 +53,10 @@
 name = "mcpx"
 main = "src/index.ts"
 compatibility_date = "2025-09-15"
+workers_dev = false
 
 [observability]
 enabled = true
-workers_dev = false
 
 [vars]
 BRIDGE_BASE = "https://mcpx-link.security.cab"

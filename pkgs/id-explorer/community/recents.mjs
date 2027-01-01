@@ -16,7 +16,8 @@ export function appPath(url) {
   if (!["http:", "https:"].includes(url.protocol) || hasOverride(url.searchParams)) return null;
   const path = url.pathname;
   if (routes.has(path) || /^\/try\/services\/[a-z0-9][a-z0-9-]{0,79}\/$/.test(path)) return path;
-  const field = path === "/try/player/" ? "app" : path === "/try/platforms/" ? "id" : null;
+  const preview = path === "/try/runtimes/v1/" || path === "/try/platforms/";
+  const field = path === "/try/player/" ? "app" : preview ? "id" : null;
   if (!field) return null;
   const ids = url.searchParams.getAll(field);
   return ids.length === 1 && slug.test(ids[0]) ? path+"?"+field+"="+ids[0] : null;

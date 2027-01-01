@@ -422,153 +422,101 @@ in
                 timeout=READINESS_PROBE_DEADLINE_SECONDS,
             )
 
-    # ── Helper: copy test runner to writable dir and run Playwright ────────
-    # The e2eTestRunner is a read-only nix store path; Playwright needs to
-    # write test-results/ and playwright-report/ in the working directory.
-    # Each run uses a unique directory (/tmp/e2e-{run_id}) to avoid conflicts
-    # when the same client runs multiple sequential Playwright invocations.
-    #
-    # NOTE (#229): playwright.config.ts isolates browsers, not spec files.
-    # Running all specs against one shared ephemeral server lets earlier specs
-    # populate /files and push later alphabetically named files past page 1
-    # (DEFAULT_PER_PAGE = 50). Match flake.nix (test-e2e) and justfile
-    # (test-e2e*) by restarting the ephemeral server unit before each spec
-    # file and invoking Playwright with that single spec.
-    def run_playwright(client, server, unit, port, project, base_url_var, base_url, run_id):
-        import shlex
+    # All commands for a client share the NixOS driver's shell connection.
+    # Start the two isolated Playwright processes *inside* that VM so no
+    # Python threads read or write the same driver socket concurrently.
+    import shlex
 
-        work_dir = f"/tmp/e2e-{run_id}"
-        client.succeed(f"cp -r {E2E_RUNNER} {work_dir} && chmod -R u+w {work_dir}")
-        spec_output = client.succeed(f"cd {work_dir} && ls -1 tests/*.spec.ts")
-        specs = [line.strip() for line in spec_output.splitlines() if line.strip()]
-        assert specs, f"[id-playwright-e2e] {run_id}: no spec files found in {work_dir}/tests"
-
-        failed_specs = []
-        for idx, spec in enumerate(specs, start=1):
-            print(
-                f"[id-playwright-e2e] {run_id} [{idx}/{len(specs)}]: "
-                f"restarting {unit} on {server.name} before {spec}",
-                flush=True,
-            )
-            server.succeed(f"systemctl restart {unit}")
-            server.wait_for_unit(unit)
-            server.wait_for_open_port(port)
-            wait_for_cross_vm_server(client, server, f"{base_url}/", unit)
-
-            quoted_spec = shlex.quote(spec)
-            status, output = client.execute(
-                f"cd {work_dir} && "
-                f"rm -rf test-results && "
-                f"PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 "
-                f"PLAYWRIGHT_BROWSERS_PATH={BROWSERS} "
-                f"PLAYWRIGHT_VM_TEST=1 "
-                f"{base_url_var}={base_url} "
-                f"node node_modules/@playwright/test/cli.js test "
-                f"--project={project} {quoted_spec} 2>&1",
-            )
-            if status != 0:
-                failed_specs.append((spec, status))
-                print(
-                    f"--- [id-playwright-e2e] {run_id} failed spec: {spec} (exit {status}) ---\n"
-                    f"{output}\n"
-                    f"--- end {spec} ---",
-                    flush=True,
-                )
-                ctx_files = client.execute(
-                    f"find {work_dir}/test-results -name 'error-context.md' -type f | sort",
-                    check_return=False,
-                )[1].strip()
-                for ctx in ctx_files.splitlines():
-                    ctx = ctx.strip()
-                    if not ctx:
-                        continue
-                    ctx_body = client.execute(
-                        f"cat {shlex.quote(ctx)}", check_return=False
-                    )[1]
-                    print(
-                        f"--- [id-playwright-e2e] {run_id} error-context: {ctx} ---\n"
-                        f"{ctx_body}\n"
-                        f"--- end {ctx} ---",
-                        flush=True,
-                    )
-            else:
-                print(
-                    f"[id-playwright-e2e] {run_id} [{idx}/{len(specs)}]: {spec} passed",
-                    flush=True,
-                )
-
-        if failed_specs:
-            summary = ", ".join(f"{spec} (exit {code})" for spec, code in failed_specs)
-            raise AssertionError(
-                f"[id-playwright-e2e] {run_id} failed {len(failed_specs)}/{len(specs)} "
-                f"spec(s): {summary}"
-            )
-
-    # ── Run Chromium tests against both server instances ───────────────────
-    ${if includeChromium then ''
-    run_playwright(
-        chromium_client, chromium_server, "id-primary.service", 4173, "chromium",
-        "CHROMIUM_BASE_URL", "http://chromium_server:4173",
-        "chromium-primary"
-    )
-    run_playwright(
-        chromium_client, chromium_server, "id-secondary.service", 4175, "chromium",
-        "CHROMIUM_BASE_URL", "http://chromium_server:4175",
-        "chromium-secondary"
-    )
-    '' else ""}
-
-    # ── Run Firefox tests against both server instances ────────────────────
-    ${if includeFirefox then ''
-    run_playwright(
-        firefox_client, firefox_server, "id-primary.service", 4174, "firefox",
-        "FIREFOX_BASE_URL", "http://firefox_server:4174",
-        "firefox-primary"
-    )
-    run_playwright(
-        firefox_client, firefox_server, "id-secondary.service", 4176, "firefox",
-        "FIREFOX_BASE_URL", "http://firefox_server:4176",
-        "firefox-secondary"
-    )
-    '' else ""}
-
-    # ── Signed world surface (#19744) ──────────────────────────────────────
-    # The five world-surface cases (screen grid, keypress, paste, records
-    # cursor, resize) run from each browser VM against the signed fixture
-    # services above, through the normal verified-release review and
-    # accept-once step the spec drives. One invocation per fixture service
-    # keeps each signed world fresh, as the signed config requires. The
-    # lobby runs above are unchanged; this is not file/iroh equivalence.
-    def run_signed_playwright(client, project, base_url, run_id):
-        work_dir = f"/tmp/e2e-signed-{run_id}"
-        client.succeed(
-            f"cp -r {E2E_RUNNER} {work_dir} && "
-            f"chmod -R u+w {work_dir} && "
-            f"cd {work_dir} && "
-            f"PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 "
-            f"PLAYWRIGHT_BROWSERS_PATH={BROWSERS} "
-            f"PLAYWRIGHT_VM_TEST=1 "
-            f"ID_SIGNED_WORLD_BASE_URL={base_url} "
-            f"node node_modules/@playwright/test/cli.js test "
-            f"--config signed-world.config.ts --project={project} "
-            f"signed-world/world-surface.spec.ts 2>&1"
+    def run_pair(client, commands):
+        primary, secondary = commands
+        pair = (
+            f"({primary}) </dev/null >/tmp/e2e-primary.log 2>&1 & p=$!; "
+            f"({secondary}) </dev/null >/tmp/e2e-secondary.log 2>&1 & s=$!; "
+            "a=0; b=0; wait \"$p\" || a=$?; wait \"$s\" || b=$?; "
+            "printf '%s %s\\n' \"$a\" \"$b\""
         )
+        result = client.succeed(f"bash -c {shlex.quote(pair)}")
+        a, b = map(int, result.split())
+        return a, b
+
+    def run_suites(client, server, project, lobby_ports, signed_ports):
+        # Oracle: a failure in one child cannot hide or cancel its peer.
+        assert run_pair(client, ["exit 17", "exit 23"]) == (17, 23)
+        labels = ["primary", "secondary"]
+        work = {}
+        for label in labels:
+            for kind in ["lobby", "signed"]:
+                path = f"/tmp/e2e-{kind}-{project}-{label}"
+                client.succeed(f"cp -r {E2E_RUNNER} {path} && chmod -R u+w {path}")
+                work[kind, label] = path
+        specs = client.succeed(
+            f"cd {work['lobby', 'primary']} && ls -1 tests/*.spec.ts"
+        ).splitlines()
+        assert specs, f"[id-playwright-e2e] no {project} specs"
+        failures = []
+
+        def play(kind, spec, environments):
+            commands = []
+            for label, env in zip(labels, environments, strict=True):
+                commands.append(
+                    f"cd {work[kind, label]} && rm -rf test-results && "
+                    f"PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 "
+                    f"PLAYWRIGHT_BROWSERS_PATH={BROWSERS} "
+                    f"PLAYWRIGHT_VM_TEST=1 {env} "
+                    f"node node_modules/@playwright/test/cli.js test "
+                    f"--fail-on-flaky-tests --project={project} {spec}"
+                )
+            statuses = run_pair(client, commands)
+            for label, status in zip(labels, statuses, strict=True):
+                run_id = f"{kind}-{project}-{label}"
+                print(f"[id-playwright-e2e] {run_id} {spec} exit {status}", flush=True)
+                if status == 0:
+                    # Record the actual count and wall time from each child.
+                    # A recovered retry is a failure, not a clean pass.
+                    summary = client.succeed(f"tail -n 2 /tmp/e2e-{label}.log")
+                    print(f"[id-playwright-e2e] {run_id} {summary.strip()}", flush=True)
+                    continue
+                failures.append(f"{run_id} {spec} (exit {status})")
+                output = client.succeed(f"cat /tmp/e2e-{label}.log")
+                print(f"--- {run_id} failed spec: {spec} ---\n{output}", flush=True)
+                contexts = client.execute(
+                    f"find {work[kind, label]}/test-results -name 'error-context.md' -type f | sort",
+                    check_return=False,
+                )[1]
+                for ctx in contexts.splitlines():
+                    details = client.execute(f"cat {shlex.quote(ctx)}", check_return=False)[1]
+                    print(f"--- {run_id} error-context: {ctx} ---\n{details}", flush=True)
+
+        # #229: lobby data persists between specs. Restart both ephemeral
+        # services, then finish both clients before the next restart.
+        for idx, spec in enumerate(specs, start=1):
+            print(f"[id-playwright-e2e] {project} [{idx}/{len(specs)}] {spec}", flush=True)
+            server.succeed("systemctl restart id-primary.service id-secondary.service")
+            environments = []
+            for label, port in zip(labels, lobby_ports, strict=True):
+                unit = f"id-{label}.service"
+                url = f"http://{project}_server:{port}"
+                server.wait_for_unit(unit)
+                server.wait_for_open_port(port)
+                wait_for_cross_vm_server(client, server, f"{url}/", unit)
+                environments.append(f"{project.upper()}_BASE_URL={url}")
+            play("lobby", shlex.quote(spec), environments)
+
+        # Each signed service receives one fresh, isolated suite via its
+        # own secure loopback proxy. Neither shares the lobby state.
+        play(
+            "signed",
+            "--config signed-world.config.ts signed-world/world-surface.spec.ts",
+            [f"ID_SIGNED_WORLD_BASE_URL=http://127.0.0.1:{port}" for port in signed_ports],
+        )
+        if failures:
+            raise AssertionError("[id-playwright-e2e] failed: " + ", ".join(failures))
 
     ${if includeChromium then ''
-    run_signed_playwright(
-        chromium_client, "chromium", "http://127.0.0.1:4183", "chromium-primary"
-    )
-    run_signed_playwright(
-        chromium_client, "chromium", "http://127.0.0.1:4185", "chromium-secondary"
-    )
+    run_suites(chromium_client, chromium_server, "chromium", [4173, 4175], [4183, 4185])
     '' else ""}
     ${if includeFirefox then ''
-    run_signed_playwright(
-        firefox_client, "firefox", "http://127.0.0.1:4184", "firefox-primary"
-    )
-    run_signed_playwright(
-        firefox_client, "firefox", "http://127.0.0.1:4186", "firefox-secondary"
-    )
+    run_suites(firefox_client, firefox_server, "firefox", [4174, 4176], [4184, 4186])
     '' else ""}
   '';
 }
