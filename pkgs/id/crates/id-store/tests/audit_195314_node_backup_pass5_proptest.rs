@@ -25,7 +25,9 @@ const AUDIT_TABLE: TableDefinition<'_, &str, &[u8]> = TableDefinition::new("audi
 
 fn create_sample_redb(path: &Path, entries: &[(String, Vec<u8>)]) -> Result<(), TestCaseError> {
     let db = Database::create(path).map_err(|e| TestCaseError::fail(e.to_string()))?;
-    let write_txn = db.begin_write().map_err(|e| TestCaseError::fail(e.to_string()))?;
+    let write_txn = db
+        .begin_write()
+        .map_err(|e| TestCaseError::fail(e.to_string()))?;
     {
         let mut table = write_txn
             .open_table(AUDIT_TABLE)
