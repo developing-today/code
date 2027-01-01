@@ -318,3 +318,104 @@ test("createStdioVmHost fails fast without hanging or leaking /tmp/vmbench-host-
   }
 });
 
+
+function withTestHost(program, exercise, readTimeoutMs = 5000) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vm-bridge-lines-"));
+  const script = path.join(dir, "fake.cjs");
+  const before = listVmbenchHostDirs();
+  let host;
+  try {
+    fs.writeFileSync(
+      script,
+      `#!${process.execPath}
+const fs = require("node:fs");
+function reply(text) {
+  const bytes = Buffer.from(text);
+  let sent = 0;
+  while (sent < bytes.length) sent += fs.writeSync(1, bytes, sent, bytes.length - sent);
+}
+function request() {
+  const buf = Buffer.alloc(4096);
+  let total = 0;
+  for (;;) {
+    const n = fs.readSync(0, buf);
+    if (!n) process.exit(1);
+    total += n;
+    if (buf[n - 1] === 10) return total - 1;
+  }
+}
+function wait(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
+reply("READY chip8\\r\\n");
+${program}
+`,
+      { mode: 0o700 },
+    );
+    host = createStdioVmHost(script, { readTimeoutMs });
+    exercise(host);
+  } finally {
+    host?.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+    assert.deepEqual(listVmbenchHostDirs(), before, "fixture leaked a host directory");
+  }
+}
+
+test("stdio bridge preserves fragmented UTF-8 and large replies without leaking stale bytes", () => {
+  // A code point straddles 64 KiB. A short line follows the largest allowed
+  // reply, so scanning the old newline would incorrectly terminate it.
+  withTestHost(
+    String.raw`
+      request(); reply("a".repeat(65535) + "⋆end\r\n");
+      request(); reply("b".repeat(1024 * 1024) + "\n");
+      request(); reply("short"); wait(10); reply("er\r\n");
+      const n = request(); reply(n + "\n");
+      request(); reply("ERR invalid_snapshot\n");
+      request(); reply("BYE\n");
+    `,
+    (host) => {
+      assert.equal(host.banner, "READY chip8");
+      assert.equal(host.records(), "a".repeat(65535) + "⋆end");
+      assert.equal(host.snapshot(), "b".repeat(1024 * 1024));
+      assert.equal(host.dispatch("help"), "shorter");
+      assert.equal(host.dispatch("x".repeat(1024 * 1024)), "1048576");
+      assert.throws(() => host.restore("bad"), /restore refused: ERR invalid_snapshot/);
+    },
+  );
+});
+
+test("stdio bridge rejects adjacent replies, oversized lines and EOF after partial data", () => {
+  // With a single outstanding command, extra bytes must never be interpreted
+  // as the reply to a future request. A failed stream cannot be reused.
+  for (const [body, error] of [
+    [String.raw`reply("first\nsecond\n");`, /unexpected data after chip8-stdio reply/],
+    [`reply("x".repeat(1024 * 1024 + 1));`, /reply exceeds maximum length/],
+    [`reply("partial");`, /closed its output unexpectedly/],
+  ]) {
+    withTestHost(`request(); ${body}`, (host) => {
+      assert.throws(() => host.records(), error);
+      assert.throws(() => host.snapshot(), /already closed/);
+    });
+  }
+  for (const request of ["multiple\ncommands", "é".repeat(524289)]) {
+    withTestHost("request();", (host) => {
+      assert.throws(() => host.dispatch(request), /invalid chip8-stdio input line/);
+    });
+  }
+});
+
+test("stdio bridge bounds partial replies and writes to stalled readers", () => {
+  // Even continuous fragments must not reset the original timeout.
+  for (const [body, command, error] of [
+    [`request(); for (let i = 0; i < 350; i++) { reply("x"); wait(10); }`, "records", /timed out waiting/],
+    [`wait(3500);`, "x".repeat(1024 * 1024), /timed out writing/],
+  ]) {
+    withTestHost(
+      body,
+      (host) => {
+        const start = performance.now();
+        assert.throws(() => host.dispatch(command), error);
+        assert.ok(performance.now() - start < 3000, "stalled child held parent past deadline");
+      },
+      1000,
+    );
+  }
+});
