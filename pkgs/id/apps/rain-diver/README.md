@@ -68,17 +68,18 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
 ### Manifest (`app.toml`) Audit
 
 Line-by-line verification of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc), [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), platform entrypoints, and `build-midway.sh` wrappers:
 
-| Manifest Field | Declared Value | Source / Build Verification | Status |
-| :--- | :--- | :--- | :--- |
-| `[app].id` / `name` / `version` | `"rain-diver"` / `"Rain Diver"` / `"0.1.0"` | Matches `app_id` `"rain-diver"` in `records` (`game/Game.roc:945`) and README title | Aligned |
-| `[app].primary_genre` / `genres` | `"arcade"` / `["arcade", "action"]` | Matches arcade/action dive loop in `game/Game.roc` | Aligned |
-| `[program].kind` / `source` | `"roc-world"` / `"program/"` | `program/main.roc:2,10` binds `roc-world` platform to `Game.program` (`game/Game.roc:66`) | Aligned |
-| `[interfaces.web]` | `mode = "adapter"`, `route = "/rain-diver"` | Matches web adapter mount and `web/main.roc:2,10` (`Game.program`) | Aligned |
-| `[platforms].supported` | `["roc-world", "roc-web-wasm", "roc-stdio"]` | `program/`, `web/`, and `stdio/` (`stdio/main.roc:19` wraps `Inspect.stdio(Game.program)`) all present via `build-midway.sh` | Aligned |
-| `[platforms].default_surface` / `line_mode` | `"text"` / `true` | Text view with verbatim `Buttons:` row and line/key command input | Aligned |
-| `[platforms].wasm_bundle` | `"web/rain-diver-web.wasm"` | Built by `web/build.sh` delegating to `pkgs/id/scripts/build-midway.sh` | Aligned |
-| `[platforms].purity` / `permissions` | `"impure"` / `["time.tick"]` | Matches `wants` (`game/Game.roc:707-713`) subscribing to `time.tick:<ms>` while active (`WANTS_PROTOCOL.md:46,267`); 44 inline `expect` checks | Aligned |
+| Manifest Field                              | Declared Value                               | Source / Build Verification                                                                                                                    | Status  |
+| :------------------------------------------ | :------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------- | :------ |
+| `[app].id` / `name` / `version`             | `"rain-diver"` / `"Rain Diver"` / `"0.1.0"`  | Matches `app_id` `"rain-diver"` in `records` (`game/Game.roc:945`) and README title                                                            | Aligned |
+| `[app].primary_genre` / `genres`            | `"arcade"` / `["arcade", "action"]`          | Matches arcade/action dive loop in `game/Game.roc`                                                                                             | Aligned |
+| `[program].kind` / `source`                 | `"roc-world"` / `"program/"`                 | `program/main.roc:2,10` binds `roc-world` platform to `Game.program` (`game/Game.roc:66`)                                                      | Aligned |
+| `[interfaces.web]`                          | `mode = "adapter"`, `route = "/rain-diver"`  | Matches web adapter mount and `web/main.roc:2,10` (`Game.program`)                                                                             | Aligned |
+| `[platforms].supported`                     | `["roc-world", "roc-web-wasm", "roc-stdio"]` | `program/`, `web/`, and `stdio/` (`stdio/main.roc:19` wraps `Inspect.stdio(Game.program)`) all present via `build-midway.sh`                   | Aligned |
+| `[platforms].default_surface` / `line_mode` | `"text"` / `true`                            | Text view with verbatim `Buttons:` row and line/key command input                                                                              | Aligned |
+| `[platforms].wasm_bundle`                   | `"web/rain-diver-web.wasm"`                  | Built by `web/build.sh` delegating to `pkgs/id/scripts/build-midway.sh`                                                                        | Aligned |
+| `[platforms].purity` / `permissions`        | `"impure"` / `["time.tick"]`                 | Matches `wants` (`game/Game.roc:707-713`) subscribing to `time.tick:<ms>` while active (`WANTS_PROTOCOL.md:46,267`); 44 inline `expect` checks | Aligned |
