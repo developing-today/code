@@ -600,6 +600,11 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
                 missingControls: controlIds.filter((sel) => !document.querySelector(sel)),
                 diagPresent: Boolean(diag),
                 diagText: diag?.textContent || "",
+                phases: Object.fromEntries(
+                  [...(diag?.querySelectorAll("dt") ?? [])]
+                    .filter((dt) => dt.textContent.startsWith("Remote "))
+                    .map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]),
+                ),
               };
             });
 
@@ -648,10 +653,21 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
             );
             assertCondition(
               /VM Performance Diagnostics/.test(dom.diagText) &&
-                /Remote State/i.test(dom.diagText) &&
-                /unknown/i.test(dom.diagText),
-              `${url}: diagnostics panel missing expected headings/unknown remote state`,
+                ["measured", "unknown"].includes(dom.phases["Remote State"]),
+              `${url}: diagnostics panel missing an explicit remote state`,
             );
+            const measured = dom.phases["Remote State"] === "measured";
+            const release = dom.phases["Remote Release"];
+            assertCondition(
+              release === "unknown" || (measured && /^[a-f0-9]{40}$/i.test(release)),
+              `${url}: missing or inconsistent remote release`,
+            );
+            for (const label of ["Remote Worker", "Remote DO", "Remote D1", "Remote Queue", "Remote Network (estimated)"]) {
+              const value = dom.phases[label];
+              const valid = measured && /^\d+(?:\.\d+)? ms$/.test(value);
+              const unavailable = value === "unknown" && (!measured || label !== "Remote Worker");
+              assertCondition(valid || unavailable, `${url}: missing or inconsistent ${label}: ${value}`);
+            }
             for (const marker of FORBIDDEN_PRIVACY_MARKERS) {
               assertCondition(
                 !dom.diagText.includes(marker),
