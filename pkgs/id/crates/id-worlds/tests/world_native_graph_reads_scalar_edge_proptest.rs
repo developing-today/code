@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 const VALID_BUILD_SHA256: &str =
     "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
 
-fn valid_limits() -> Limits {
+const fn valid_limits() -> Limits {
     Limits {
         object: 1 << 20,
         in_flight: 1 << 20,
@@ -125,7 +125,8 @@ proptest! {
                 if let Ok(v) = parsed {
                     prop_assert_eq!(v["ok"].as_bool(), Some(true));
                     prop_assert_eq!(v["id"].as_str(), Some(req_id.as_str()));
-                    prop_assert_eq!(v["value"]["ref"].as_str(), Some(cid(&payload).as_str()));
+                    let expected_ref = cid(&payload);
+                    prop_assert_eq!(v["value"]["ref"].as_str(), Some(expected_ref.as_str()));
                 }
             }
 
@@ -238,10 +239,11 @@ proptest! {
         };
 
         let fetch_calls = AtomicUsize::new(0);
+        let fetch_calls_ref = &fetch_calls;
         let mut reader = ScalarReader::new("big-1", &object_id);
-        let res = scalar::read(&mut reader, &tight_grant, |_obj, _size| {
-            fetch_calls.fetch_add(1, Ordering::Relaxed);
-            Ok(Some(payload.clone()))
+        let res = scalar::read(&mut reader, &tight_grant, move |_obj, _size| {
+            fetch_calls_ref.fetch_add(1, Ordering::Relaxed);
+            Ok(Some(payload))
         });
         prop_assert!(res.is_ok(), "oversize object should yield replayable refusal");
         prop_assert_eq!(fetch_calls.load(Ordering::Relaxed), 0);

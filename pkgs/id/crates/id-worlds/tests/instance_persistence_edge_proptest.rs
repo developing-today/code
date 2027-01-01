@@ -71,7 +71,7 @@ proptest! {
 
     #[test]
     fn validate_hosted_backup_url_accepts_https_and_loopback_http(
-        host in "[a-z][a-z0-9-]{1,12}\.[a-z]{2,6}",
+        host in r"[a-z][a-z0-9-]{1,12}\.[a-z]{2,6}",
         path_seg in "[a-z0-9_-]{1,12}",
         port in 1024u16..65000u16,
     ) {
@@ -95,7 +95,7 @@ proptest! {
 
     #[test]
     fn validate_hosted_backup_url_rejects_credentials_queries_fragments_and_bad_schemes(
-        host in "[a-z][a-z0-9-]{1,12}\.[a-z]{2,6}",
+        host in r"[a-z][a-z0-9-]{1,12}\.[a-z]{2,6}",
         token in "[a-z0-9]{1,8}",
     ) {
         let bad_urls = [
@@ -104,7 +104,7 @@ proptest! {
             format!("https://user:pass@{host}/backup"),
             format!("https://{host}/backup?k={token}"),
             format!("https://{host}/backup#{token}"),
-            format!("https://{host}\backup"),
+            format!(r"https://{host}\backup"),
             format!("ftp://{host}/backup"),
             format!("file:///{token}"),
         ];

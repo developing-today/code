@@ -50,7 +50,12 @@ proptest! {
         // NAWS subnegotiation: IAC SB OPT_NAWS <w_hi> <w_lo> <h_hi> <h_lo> IAC SE
         // Escape any 0xFF byte inside NAWS payload as IAC IAC per RFC 854.
         wire.extend_from_slice(&[IAC, SB, OPT_NAWS]);
-        for b in [width.to_be_bytes()[0], width.to_be_bytes()[1], height.to_be_bytes()[0], height.to_be_bytes()[1]] {
+        for b in [
+            width.to_be_bytes()[0],
+            width.to_be_bytes()[1],
+            height.to_be_bytes()[0],
+            height.to_be_bytes()[1],
+        ] {
             wire.push(b);
             if b == IAC {
                 wire.push(IAC);
@@ -70,8 +75,9 @@ proptest! {
         let mut state = TelnetClientState::default();
         let out = parse_iac_stream(&wire, &mut state);
 
-        prop_assert_eq!(state.width, width);
-        prop_assert_eq!(state.height, height);
+        // Production clamps NAWS dimensions to 240x100 (world_telnet.rs).
+        prop_assert_eq!(state.width, width.min(240));
+        prop_assert_eq!(state.height, height.min(100));
         prop_assert_eq!(state.ttype.as_deref(), Some(ttype.as_str()));
 
         let mut expected = payload;

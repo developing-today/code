@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use id_core::portable_graph::cid;
+use id_core::portable_graph::{cid, digest};
 use id_worlds::world_native::graph_pages::{Grant, Journal, Session, Snapshot};
 use id_worlds::world_native::graph_reads::Limits;
 use proptest::prelude::*;
@@ -15,7 +15,7 @@ use proptest::prelude::*;
 const VALID_BUILD_SHA256: &str =
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-fn valid_limits() -> Limits {
+const fn valid_limits() -> Limits {
     Limits {
         object: 1 << 20,
         in_flight: 64 << 10,
@@ -73,7 +73,7 @@ proptest! {
 
         if let (Ok(snap_a), Ok(snap_b)) = (first, second) {
             prop_assert_eq!(snap_a.reference(), snap_b.reference());
-            prop_assert!(snap_a.reference().starts_with("sha256:"));
+            prop_assert!(digest(snap_a.reference()).is_ok());
         }
 
         if let Some(over_limit) = items.len().checked_sub(1) {

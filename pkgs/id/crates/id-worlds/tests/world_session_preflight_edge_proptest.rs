@@ -35,8 +35,8 @@ proptest! {
             let m1 = svc.preflight_manifest(&world_id).await?;
             let m2 = svc.preflight_manifest(&world_id).await?;
             Ok::<(String, String, String, String), anyhow::Error>((
-                m1.manifest_digest_hex(),
-                m2.manifest_digest_hex(),
+                m1.manifest_digest_hex().to_owned(),
+                m2.manifest_digest_hex().to_owned(),
                 m1.etag(),
                 m2.etag(),
             ))
@@ -69,10 +69,11 @@ proptest! {
             let svc = WorldService::new(WorldHandle::spawn(core), Some("admin-secret".to_owned()));
             let manifest = svc.preflight_manifest(&world_id).await?;
             let json_str = serde_json::to_string(&manifest)?;
-            let parsed = WorldPreflightManifest::from_canonical_json(&json_str, &PROVIDER_REGISTRY)?;
+            let parsed =
+                WorldPreflightManifest::from_canonical_json(&json_str, &PROVIDER_REGISTRY)?;
             Ok::<(String, String, String, String, String), anyhow::Error>((
-                manifest.manifest_digest_hex(),
-                parsed.manifest_digest_hex(),
+                manifest.manifest_digest_hex().to_owned(),
+                parsed.manifest_digest_hex().to_owned(),
                 manifest.etag(),
                 parsed.etag(),
                 json_str,
@@ -107,8 +108,8 @@ proptest! {
             let ma = svc.preflight_manifest(&id_a).await?;
             let mb = svc.preflight_manifest(&id_b).await?;
             Ok::<(String, String, String, String), anyhow::Error>((
-                ma.manifest_digest_hex(),
-                mb.manifest_digest_hex(),
+                ma.manifest_digest_hex().to_owned(),
+                mb.manifest_digest_hex().to_owned(),
                 ma.etag(),
                 mb.etag(),
             ))

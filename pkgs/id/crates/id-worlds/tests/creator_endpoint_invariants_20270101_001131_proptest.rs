@@ -35,7 +35,7 @@ proptest! {
         prop_assert!(created.is_ok());
         if let Ok(list) = created {
             prop_assert_eq!(list.schema_version, OPT_OUT_SCHEMA_VERSION);
-            prop_assert_eq!(list.author, valid_author);
+            prop_assert_eq!(&list.author, &valid_author);
             prop_assert!(list.worlds.is_empty());
         }
 

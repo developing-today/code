@@ -1,6 +1,9 @@
 //! Property-based edge-case tests for `id_worlds::sandbox`
 //! `GuestCall`, `CallMetrics`, `RuntimeProfile`, and `StrictPins` invariants.
 
+#![cfg(feature = "sandbox-exec")]
+#![allow(missing_docs)]
+
 use std::collections::BTreeSet;
 
 use id_worlds::sandbox::{CallMetrics, CallStats, GuestCall, RuntimeProfile, StrictPins};
