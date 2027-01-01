@@ -20,6 +20,28 @@ HERE = Path(__file__).resolve().parent
 
 
 class AtlasReleaseTests(unittest.TestCase):
+    def test_android_workflows_match_release_gradle(self):
+        # All three jobs apply the same Android plugin. A stale Gradle fails
+        # during configuration before any APK, compile check or test runs.
+        release = (HERE / "build-release.sh").read_text()
+        distributions = re.findall(
+            r"^url=https://services\.gradle\.org/distributions/gradle-([\d.]+)-bin\.zip$",
+            release, re.MULTILINE,
+        )
+        self.assertEqual(len(distributions), 1)
+        version = distributions[0]
+        digests = re.findall(r'^echo "([0-9a-f]{64})  \$stage/gradle\.zip" \| sha256sum -c -$', release, re.MULTILINE)
+        self.assertEqual(len(digests), 1)
+        workflows = HERE.parents[3] / ".github/workflows"
+        for name in ("ci-gated-drive-patch", "id-launchpad-android-tests", "id-launchpad-atlas-emulator-check"):
+            with self.subTest(workflow=name):
+                lines = [line.strip() for line in (workflows / (name + ".yml")).read_text().splitlines()]
+                self.assertIn(f"url=https://services.gradle.org/distributions/gradle-{version}-bin.zip", lines)
+                self.assertIn(f'echo "{digests[0]}  $stage/gradle.zip" | sha256sum -c -', lines)
+                self.assertTrue(any(line.startswith(f'"$stage/gradle-{version}/bin/gradle" ') for line in lines))
+                self.assertTrue(any(line.startswith(f"key: gradle-id-launchpad-{version}-" + "${{ hashFiles(")
+                                    for line in lines))
+
     def test_workflow_only_selects_the_reader(self):
         workflow = (HERE.parents[3] / ".github/workflows/id-explorer-deploy.yml").read_text()
         self.assertIn("LAUNCHPAD_ATLAS_SEARCH_ENABLED: ${{ vars.LAUNCHPAD_ATLAS_SEARCH_ENABLED || 'false' }}", workflow)
