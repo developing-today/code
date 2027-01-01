@@ -2440,3 +2440,63 @@ Residual risk: none of the seven suites has executed yet (compile blocked
 verify-1), and own-path clippy remains unobserved until a verify run gets
 past the id-grants baseline; oracles were left exactly as authored apart
 from the adaptations above.
+
+## Round 40 fix round 2 — set fix12b40-id-store-2 (PR #36609)
+
+Verify-2 run 53158215169: 4/7 green (tag_claims, instance_persistence,
+event_rows, search); red `audit_103602_thread_resolution_pass6_proptest`,
+`audit_array_query_20270101_133557_proptest`,
+`audit_stream_subscribe_20270101_092926_proptest` (`TEST_RC=101` each);
+`CLIPPY_RC_id-store=101` on the id-grants baseline (#35382, 6 errors)
+before clippy reached id-store test targets. Test-side fixes only; no
+production changes, no public API widening, no assertion weakened.
+
+- **thread_resolution**: `project_threads_is_order_independent_and_duplicate_idempotent`
+  failed, minimal `ids=[36,36], authors=[1,1]`. Root cause is the test
+  generator, not production: it built two *different* events (a Proposal
+  at idx 0, a Resolution at idx 1) sharing one id, then asserted order
+  independence. Production `project_threads`
+  (`pkgs/id/crates/id-store/src/thread_resolution.rs:614-616`) promises
+  independence from order and *duplicate deliveries* (identical records);
+  dedup is first-wins by id (`by_id.entry(...).or_insert(record)`,
+  :623-626), so a conflicting same-id pair legitimately resolves to
+  whichever arrived first — forward kept the proposal, reversed kept the
+  resolution. Fix: generate ids as `prop::collection::btree_set(1..=40,
+  1..12)` (distinct event ids); duplicate-delivery idempotence is still
+  exercised by replaying the identical event/edit vecs, and all
+  forward/backward/duplicated equality and sortedness assertions stand.
+- **array_query**: `mac_authentication_precedes_context_and_snapshot_checks`
+  failed with "expected continuation cursor", minimal one unique row
+  (empty address/payload). Root cause: `unique_rows_strategy(2, 12)`
+  generated 2..=12 *pairs* then deduplicated by address, so the unique
+  row count could shrink to 1; a 1-row first page at `max_items=1` is
+  complete, not truncated, and carries no cursor — production
+  `CursorPager::page` sets `truncated` only when a further matching row
+  exists (`pkgs/id/crates/id-store/src/array_query.rs:447-450`) and
+  issues `next_cursor` only for a non-terminal (truncated) page
+  (:466-480). Fix in the helper: after dedup, pad with synthetic unique
+  addresses (`ArrayAddress::new`, `pkgs/id/crates/id-core/src/array_address.rs:44-48`;
+  uniqueness keyed on `encode()`, :118) until `min_len` unique rows
+  exist, so `min_len` is a floor on unique rows for every caller. The
+  MAC-precedence, tamper, context, expiry, and malformed-cursor
+  assertions are unchanged.
+- **stream_subscribe**: compile error `expected ';', found
+  'prop_assert_eq'` at :510 — the round-40 loop-yield rewrite
+  (`let saw_terminal = loop { ... break page.terminal(); }`) omitted the
+  terminating semicolon. Added it; assertions unchanged. Oracle:
+  `StreamSubscription::poll`
+  (`pkgs/id/crates/id-store/src/stream_subscribe.rs:593`) delivers chunks
+  then the terminal outcome on the non-truncated page (:644-661), which
+  is what the loop collects.
+
+Clippy hardening (own paths unreached behind the #35382 baseline): added
+the sibling audit-proptest crate-level
+`#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]`
+to the array_query and stream_subscribe files and `missing_docs` to
+thread_resolution's existing allow. No local cargo run per lane rules;
+compile/runtime/clippy proof is the parent's verify dispatch. Residual
+risk: stream_subscribe has still never executed (compile blocked both
+verifies), so a masked runtime oracle error there would surface next
+verify; its oracles were re-checked against `stream_subscribe.rs`
+(subscribe/resume :434-520, refresh :555-586, poll :593-677,
+resolve_target :693-708) and align as authored.

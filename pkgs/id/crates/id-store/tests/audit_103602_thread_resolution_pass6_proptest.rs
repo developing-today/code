@@ -4,7 +4,7 @@
 //! duplicate-delivery idempotence, proposal lifecycle precedence, visibility
 //! isolation (`visible_to`), and editor base-standing classification (`review`).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::waiting::AuthorKey;
 use id_store::chat::{ChatLink, ChatLinkKind};
@@ -93,7 +93,10 @@ proptest! {
 
     #[test]
     fn project_threads_is_order_independent_and_duplicate_idempotent(
-        ids in prop::collection::vec(1_u8..=40, 1..12),
+        // Distinct ids: duplicate *delivery* (below) replays identical
+        // records, whereas two different events sharing one id are a
+        // conflicting-id input whose first delivery wins by design.
+        ids in prop::collection::btree_set(1_u8..=40, 1..12),
         authors in prop::collection::vec(1_u8..=4, 1..12),
     ) {
         let thread = h(1);

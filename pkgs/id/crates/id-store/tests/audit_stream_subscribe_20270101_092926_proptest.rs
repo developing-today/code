@@ -9,6 +9,8 @@
 //!
 //! Refs #10282, #9123, #10246, #10274, #9083, #4405
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use ed25519_dalek::SigningKey;
 use id_store::canonical_cbor::Value;
 use id_store::id_shape::{ContentId, HashProfile};
@@ -507,7 +509,7 @@ proptest! {
                 break page.terminal();
             }
             prop_assert!(page.truncated());
-        }
+        };
 
         prop_assert_eq!(seen_chunks, chunk_count);
         prop_assert_eq!(saw_terminal, Some(TerminalOutcome::Completed { final_id }));

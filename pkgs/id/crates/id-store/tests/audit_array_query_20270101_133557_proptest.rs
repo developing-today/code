@@ -10,6 +10,8 @@
 //! - `MAX_CURSOR_LEN` enforcement on both issuing (`CursorEncode`) and accepting paths
 //! - `CancelFlag` clone aliasing and `InvalidMaxItems` precedence
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
@@ -37,13 +39,26 @@ fn unique_rows_strategy(min_len: usize, max_len: usize) -> impl Strategy<Value =
         ),
         min_len..=max_len,
     )
-    .prop_map(|pairs| {
+    .prop_map(move |pairs| {
         let mut seen = BTreeSet::new();
-        pairs
+        let mut rows: Vec<QueryRow> = pairs
             .into_iter()
             .filter(|(addr, _)| seen.insert(addr.encode()))
             .map(|(addr, payload)| QueryRow::new(addr, payload))
-            .collect()
+            .collect();
+        // Deduplication can shrink the row count below `min_len` (e.g. two
+        // generated pairs with one address leave a single row, whose first
+        // page is complete and carries no continuation cursor). Pad with
+        // synthetic unique addresses so `min_len` is a floor on unique rows.
+        let mut pad = 0_u16;
+        while rows.len() < min_len {
+            let addr = ArrayAddress::new(vec![Some(pad.to_be_bytes().to_vec())]);
+            if seen.insert(addr.encode()) {
+                rows.push(QueryRow::new(addr, Vec::new()));
+            }
+            pad = pad.saturating_add(1);
+        }
+        rows
     })
 }
 
