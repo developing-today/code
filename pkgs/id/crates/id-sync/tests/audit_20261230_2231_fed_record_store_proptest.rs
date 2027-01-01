@@ -1,3 +1,10 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::missing_panics_doc,
+    missing_docs
+)]
 //! Property-based tests for `id_sync::federation::record_store` canonical binary
 //! codecs: `encode_envelope`/`decode_envelope`, `VersionRecord::encode`/`decode`,
 //! and `encode_stored_report`/`decode_stored_report`, including truncation,
@@ -32,10 +39,10 @@ fn arb_ingress_path() -> impl Strategy<Value = IngressPath> {
 
 fn arb_valid_envelope() -> impl Strategy<Value = Envelope> {
     (
-        "[a-z0-9_\-]{0,24}",
+        r"[a-z0-9_\-]{0,24}",
         any::<[u8; 32]>(),
         prop::option::of(arb_sig64()),
-        "[a-z0-9:/_\-]{0,24}",
+        r"[a-z0-9:/_\-]{0,24}",
         prop::collection::vec(any::<u8>(), 0..=64),
         any::<[u8; 32]>(),
         any::<u64>(),
@@ -63,11 +70,11 @@ fn arb_version_ref() -> impl Strategy<Value = VersionRef> {
         any::<[u8; 32]>(),
         prop::collection::vec(any::<[u8; 32]>(), 0..=3),
         prop::option::of(any::<[u8; 32]>()),
-        "[a-z0-9_\-]{1,16}",
+        r"[a-z0-9_\-]{1,16}",
         any::<[u8; 32]>(),
         arb_ingress_path(),
-        "[a-z0-9_\-]{0,16}",
-        "[a-z0-9:/_\-]{1,16}",
+        r"[a-z0-9_\-]{0,16}",
+        r"[a-z0-9:/_\-]{1,16}",
         any::<u64>(),
         any::<[u8; 32]>(),
         any::<u64>(),
@@ -117,7 +124,7 @@ fn arb_stored_report() -> impl Strategy<Value = StoredReport> {
         any::<[u8; 32]>(),
         prop::collection::vec(arb_version_ref(), 0..=3),
         prop::collection::vec(any::<[u8; 32]>(), 0..=3),
-        prop::collection::vec("[a-z0-9:/_\-]{1,16}", 0..=3),
+        prop::collection::vec(r"[a-z0-9:/_\-]{1,16}", 0..=3),
         any::<[u8; 32]>(),
         any::<u64>(),
         any::<u64>(),
@@ -191,7 +198,7 @@ proptest! {
     fn version_record_roundtrip_and_corruption_rejected(
         envelope in arb_valid_envelope(),
         path in arb_ingress_path(),
-        source in "[a-z0-9_\-]{0,24}",
+        source in r"[a-z0-9_\-]{0,24}",
         admitted_at in any::<u64>(),
         trailing in any::<u8>(),
     ) {

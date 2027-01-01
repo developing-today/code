@@ -1,3 +1,10 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::missing_panics_doc,
+    missing_docs
+)]
 //! Property-based tests for `id_sync::admission` (`SyncAdmission` carrier gate,
 //! B02 revocation enforcement for author keys, envelope keys, and presenting peers,
 //! durable construction, and `BridgeBatchAdmission` binding/topic invariants).
@@ -383,7 +390,8 @@ proptest! {
             Arc::new(AllowAllReauthorizer),
             Arc::new(Mutex::new(RevocationRegistry::new())),
         );
-        prop_assert!(format!("{admission:?}").contains("SyncAdmission"));
+        let dbg_admission = format!("{admission:?}");
+        prop_assert!(dbg_admission.contains("SyncAdmission"));
 
         let (_store_dir, mut store) = open_temp_store()?;
         let event = build_chain_event(seed)?;

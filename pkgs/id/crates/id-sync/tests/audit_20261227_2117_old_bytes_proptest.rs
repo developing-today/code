@@ -1,3 +1,10 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::missing_panics_doc,
+    missing_docs
+)]
 //! Property-based tests for [`id_sync::old_bytes`] import contract invariants.
 //!
 //! Covers legacy signed artifact verification, BLAKE3 digest and original-byte
@@ -42,7 +49,8 @@ proptest! {
         };
 
         prop_assert_eq!(record.profile(), RecordProfile::LegacyArtifactJson);
-        prop_assert_eq!(record.digest(), blake3::hash(&bytes).as_bytes());
+        let digest = blake3::hash(&bytes);
+        prop_assert_eq!(record.digest(), digest.as_bytes());
         prop_assert_eq!(record.original(), bytes.as_slice());
 
         let Ok(derived) = record.derive("audit-len/v1", |profile, raw| {

@@ -1,4 +1,10 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::missing_panics_doc,
+    missing_docs
+)]
 //! Property-based audit tests for `id_sync::announcement_relay`.
 //!
 //! Run 187 (`Gemini`, `2026-12-29T23:23:58Z`, seed `64333f0f4a1ba727`).
@@ -101,7 +107,7 @@ proptest! {
     #[test]
     fn relay_sinks_normalizes_and_deduplicates_hosts(
         use_https in any::<bool>(),
-        host in "[a-z][a-z0-9-]{1,10}\.[a-z]{2,5}",
+        host in r"[a-z][a-z0-9-]{1,10}\.[a-z]{2,5}",
         path in "[a-z0-9_-]{1,8}",
         slashes in 0usize..=4usize,
     ) {
@@ -118,11 +124,15 @@ proptest! {
         prop_assert!(RelaySinks::new([url, upper_dup]).is_err());
 
         // Malformed URLs with query, fragment, userinfo, or dot-segments must be rejected.
-        prop_assert!(RelaySinks::new([format!("{scheme}://{host}/{path}?q=1")]).is_err());
-        prop_assert!(RelaySinks::new([format!("{scheme}://{host}/{path}#frag")]).is_err());
-        prop_assert!(RelaySinks::new([format!("{scheme}://user@{host}/{path}")]).is_err());
-        prop_assert!(RelaySinks::new([format!("{scheme}://{host}/../{path}")]).is_err());
-        prop_assert!(RelaySinks::new([format!("ftp://{host}/{path}")]).is_err());
+        prop_assert!(RelaySinks::new([format!("{}://{}/{}?q=1", scheme, host, path)]).is_err());
+        prop_assert!(RelaySinks::new([format!("{}://{}/{}#frag", scheme, host, path)]).is_err());
+        prop_assert!(
+            RelaySinks::new([format!("{}://user@{}/{}", scheme, host, path)]).is_err()
+        );
+        prop_assert!(
+            RelaySinks::new([format!("{}://{}/../{}", scheme, host, path)]).is_err()
+        );
+        prop_assert!(RelaySinks::new([format!("ftp://{}/{}", host, path)]).is_err());
     }
 
     #[test]
@@ -197,6 +207,9 @@ proptest! {
         let empty_rep = rt.block_on(empty.publish(&mut relays, &world_key, &item_new));
         prop_assert!(!empty_rep.succeeded());
         prop_assert!(!empty_rep.contested());
-        prop_assert!(rt.block_on(empty.fetch(&mut relays, &world_key, base_sec + delta_sec + 10)).is_err());
+        prop_assert!(
+            rt.block_on(empty.fetch(&mut relays, &world_key, base_sec + delta_sec + 10))
+                .is_err()
+        );
     }
 }

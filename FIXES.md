@@ -3913,3 +3913,71 @@ Residual risk: the suite has never executed (compile blocked verify-1)
 and own-path clippy remains unobserved until a verify run gets past the
 id-grants baseline; compile/runtime proof is the parent's verify
 dispatch.
+
+## Drive fix-forward lane B round 44 — set fix12b44-id-sync-2 (PR #36827)
+
+Verify-1 run 53215959151 POISON: stripped-escape gate (#31894) failed on
+`xmod_r125_b05_signer_binding_proptest.rs:144`, zero markers. That series
+(`id-sync-audit-r125-b05-signer-binding-proptest-v3`) is carved/blocked in
+set-results.json, its commit reverted off the branch, and it returns to the
+fix-forward pool. Verify-1b run 53217489144 then gave real markers for the
+remaining 6 stems: all `TEST_RC=101` (compile errors, tests never ran);
+`CLIPPY_RC_id-sync=101` on the id-grants baseline (#35382, 6 errors in
+`crates/id-grants/src/{lib,persist}.rs`) — clippy died there and never
+reached the own test files, so own-path clippy cleanliness is by audit
+against the crate lint set (pedantic/nursery warn, `-D warnings`) plus the
+sibling-suite allow header added to each file. Test-side fixes only; no
+production code, no API change, no assertion weakened.
+
+- **old_bytes** (`audit_20261227_2117_old_bytes_proptest.rs`): 1x E0716 —
+  `blake3::hash(&bytes).as_bytes()` temporary dropped while borrowed inside
+  `prop_assert_eq!`. Fix: bind `let digest = blake3::hash(&bytes);` first.
+  Oracle unchanged: production stores `digest: *blake3::hash(bytes)
+  .as_bytes()` and `digest()` returns `&[u8; 32]`
+  (`pkgs/id/crates/id-sync/src/old_bytes.rs:79-81,165-169`); `verify_record`
+  rejects oversize with `TooLarge` before profile dispatch (:135-143) and
+  maps legacy verify failure to `Unverified` (:146-150).
+- **fed_record_store** (`audit_20261230_2231_fed_record_store_proptest.rs`):
+  7x unknown escape `\-` in proptest regex strategies (plus 3 cascade
+  E0277/E0308 on the payload binding). Fix: raw strings `r"[a-z0-9_\-]..."`
+  preserving the exact regex character classes. Oracles unchanged:
+  `encode_envelope`/`decode_envelope` (:368/:394), `VersionRecord`
+  codec (:444), `encode_stored_report`/`decode_stored_report` (:480/:503)
+  and the report domain prefix `id-sync/record-store-report/v1` (:121) in
+  `pkgs/id/crates/id-sync/src/federation/record_store.rs`.
+- **bridge_http** (`audit_20261230_2327_bridge_http_proptest.rs`): 7x
+  unknown escape `\-` (plus cascade E0277/E0599/E0658). Fix: raw regex
+  strings, same character classes. Two oracle guards added, no assertion
+  weakened: header name assumed != `x-other` (the planted first header, so
+  first-match expectation is exact; `HttpResponse::header`
+  `pkgs/id/crates/id-sync/src/bridge_http.rs:88`), and record ids assumed
+  distinct because `b02_snapshot_wire` sorts stably by `record_id` only
+  (:440-441), so reversal invariance is exact only for distinct ids.
+  Bounds oracles re-checked: `B02_SNAPSHOT_MAX_TTL_MS` (:387),
+  `B02_SNAPSHOT_MAX_BYTES` (:397), `MAX_LOG_POLL`/`log_poll_max`
+  (:1425/:1433), `PullPosition::from(&Head)` (:304). Long lines wrapped.
+- **announcement_relay** (`audit_232358_announcement_relay_proptest.rs`):
+  1x unknown escape `\.` in the host regex (raw string fix, same class)
+  and 14x "no argument named scheme/host/path" — captured format args
+  inside `prop_assert!` cannot capture. Fix: positional
+  `format!("{}://{}/{}?q=1", scheme, host, path)` etc., identical URLs.
+  Oracles unchanged: `RelaySinks::new` trims trailing `/`, requires
+  http/https, rejects query/fragment/userinfo/dot-segments and
+  case-insensitive authority duplicates
+  (`pkgs/id/crates/id-sync/src/announcement_relay.rs:85-140`);
+  `succeeded`/`contested` truth table (:56-70); publish/fetch
+  (:153/:222).
+- **admission** (`xmod_r168_admission_proptest.rs`): 1x "no argument named
+  `admission`" — captured `{admission:?}` inside `prop_assert!`. Fix: bind
+  the Debug string first, same assertion. Oracles unchanged:
+  `SYNC_DOMAIN = "id/sync"` (`pkgs/id/crates/id-sync/src/admission.rs:122`,
+  carrier refusal :389), `BRIDGE_ADMISSION_DOMAIN = "id/bridge-batch"`
+  (:440), `binding_id`/`allows_topic` (:565/:571).
+- **b28_takeover_response** (`xmod_r168_b28_takeover_response_proptest.rs`):
+  1x invalid format string — struct-pattern braces in
+  `prop_assert!(matches!(exposure.status, RecordStatus::Quarantined
+  { .. }))`. Fix: bind `matches!` to a named bool first, same exact
+  variant assertion. Oracles unchanged: `Cause::server_hostile`
+  (`pkgs/id/crates/id-sync/src/federation/slices/b28_takeover_response.rs:92`),
+  `enroll_server` (:333), `decision` (:368), `declare` (:412),
+  `revalidate` (:556). Long lines wrapped.

@@ -1,3 +1,10 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::missing_panics_doc,
+    missing_docs
+)]
 //! Property-based tests for `id_sync::bridge_http`: `b02_snapshot_wire`
 //! canonical ordering and validation bounds, `log_poll_max` clamping and
 //! monotonicity, `HttpResponse::header` case-insensitive lookup, and
@@ -24,13 +31,13 @@ fn arb_reason() -> impl Strategy<Value = RevocationReason> {
 fn arb_subject() -> impl Strategy<Value = RevocationSubject> {
     prop_oneof![
         any::<[u8; 32]>().prop_map(RevocationSubject::Key),
-        "[a-z0-9_\-]{1,24}".prop_map(RevocationSubject::Peer),
+        r"[a-z0-9_\-]{1,24}".prop_map(RevocationSubject::Peer),
     ]
 }
 
 fn arb_valid_record() -> impl Strategy<Value = RevocationRecord> {
     (
-        "[a-z0-9_\-]{1,16}",
+        r"[a-z0-9_\-]{1,16}",
         arb_subject(),
         0u64..1_000_000,
         prop::option::of(1u64..1_000_000),
@@ -104,10 +111,11 @@ proptest! {
 
     #[test]
     fn http_response_header_case_insensitive_first_match(
-        raw_name in "[a-zA-Z][a-zA-Z0-9\-]{0,20}",
-        val1 in "[a-zA-Z0-9 _:/\-]{0,32}",
-        val2 in "[a-zA-Z0-9 _:/\-]{0,32}",
+        raw_name in r"[a-zA-Z][a-zA-Z0-9\-]{0,20}",
+        val1 in r"[a-zA-Z0-9 _:/\-]{0,32}",
+        val2 in r"[a-zA-Z0-9 _:/\-]{0,32}",
     ) {
+        prop_assume!(raw_name.to_ascii_lowercase() != "x-other");
         let upper = raw_name.to_ascii_uppercase();
         let lower = raw_name.to_ascii_lowercase();
         let resp = HttpResponse {
@@ -142,12 +150,17 @@ proptest! {
 
     #[test]
     fn b02_snapshot_wire_sorts_records_and_enforces_bounds(
-        binding_id in "[a-z0-9_\-]{1,24}",
+        binding_id in r"[a-z0-9_\-]{1,24}",
         records in prop::collection::vec(arb_valid_record(), 0..=8),
         sequence in 1u64..10_000,
         issued_at_ms in 0u64..10_000_000_000,
         ttl_ms in 1u64..=B02_SNAPSHOT_MAX_TTL_MS,
     ) {
+        // Canonical sort is by record_id only (stable), so reversal
+        // invariance needs distinct ids.
+        let mut ids: Vec<&str> = records.iter().map(|r| r.record_id.as_str()).collect();
+        ids.sort_unstable();
+        prop_assume!(ids.windows(2).all(|pair| pair[0] != pair[1]));
         let expires_at_ms = issued_at_ms + ttl_ms;
         let bytes = b02_snapshot_wire(&binding_id, &records, sequence, issued_at_ms, expires_at_ms)
             .map_err(|err| TestCaseError::fail(format!("valid b02_snapshot_wire failed: {err}")))?;
@@ -182,8 +195,13 @@ proptest! {
         }
 
         // Error paths: sequence 0, non-increasing expiry, and TTL > B02_SNAPSHOT_MAX_TTL_MS.
-        prop_assert!(b02_snapshot_wire(&binding_id, &records, 0, issued_at_ms, expires_at_ms).is_err());
-        prop_assert!(b02_snapshot_wire(&binding_id, &records, sequence, issued_at_ms, issued_at_ms).is_err());
+        prop_assert!(
+            b02_snapshot_wire(&binding_id, &records, 0, issued_at_ms, expires_at_ms).is_err()
+        );
+        prop_assert!(
+            b02_snapshot_wire(&binding_id, &records, sequence, issued_at_ms, issued_at_ms)
+                .is_err()
+        );
         prop_assert!(
             b02_snapshot_wire(
                 &binding_id,
@@ -198,7 +216,7 @@ proptest! {
 
     #[test]
     fn b02_snapshot_wire_rejects_inverted_interval(
-        binding_id in "[a-z0-9_\-]{1,16}",
+        binding_id in r"[a-z0-9_\-]{1,16}",
         subject in arb_subject(),
         reason in arb_reason(),
         effective_from in 1u64..1_000_000,

@@ -1,3 +1,10 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::missing_panics_doc,
+    missing_docs
+)]
 //! Property-based tests for `id_sync::federation::slices::b28_takeover_response`.
 //!
 //! Covers server enrollment and duplicate rejection, declaration validation error
@@ -146,10 +153,26 @@ proptest! {
         resp.rotate("srv-honest", k2, 5, 10)
             .map_err(|err| TestCaseError::fail(format!("rotate failed: {err:?}")))?;
 
-        resp.admit("rec-prior", obj_prior, k1, "srv-honest", prior_at, Some(claimed_backdate), b"p1".to_vec())
-            .map_err(|err| TestCaseError::fail(format!("admit prior failed: {err:?}")))?;
-        resp.admit("rec-suspect", obj_suspect, k1, "srv-honest", suspect_at, Some(0), b"p2".to_vec())
-            .map_err(|err| TestCaseError::fail(format!("admit suspect failed: {err:?}")))?;
+        resp.admit(
+            "rec-prior",
+            obj_prior,
+            k1,
+            "srv-honest",
+            prior_at,
+            Some(claimed_backdate),
+            b"p1".to_vec(),
+        )
+        .map_err(|err| TestCaseError::fail(format!("admit prior failed: {err:?}")))?;
+        resp.admit(
+            "rec-suspect",
+            obj_suspect,
+            k1,
+            "srv-honest",
+            suspect_at,
+            Some(0),
+            b"p2".to_vec(),
+        )
+        .map_err(|err| TestCaseError::fail(format!("admit suspect failed: {err:?}")))?;
         resp.admit("rec-clean", obj_clean, k2, "srv-honest", suspect_at, None, b"p3".to_vec())
             .map_err(|err| TestCaseError::fail(format!("admit clean failed: {err:?}")))?;
 
@@ -222,7 +245,14 @@ proptest! {
         k_other in any::<[u8; 32]>(),
         suspected_from in 10_u64..5_000_u64,
     ) {
-        prop_assume!(k1 != k2 && k1 != k_late && k2 != k_late && k_other != k1 && k_other != k2 && k_other != k_late);
+        prop_assume!(
+            k1 != k2
+                && k1 != k_late
+                && k2 != k_late
+                && k_other != k1
+                && k_other != k2
+                && k_other != k_late
+        );
 
         let mut resp = TakeoverResponder::new();
         resp.enroll_server("srv-hostile", k1, 0)
@@ -313,7 +343,8 @@ proptest! {
             .get("rec-backdated")
             .ok_or_else(|| TestCaseError::fail("missing rec-backdated in blast radius"))?;
         prop_assert_eq!(exposure.window, Window::Suspect);
-        prop_assert!(matches!(exposure.status, RecordStatus::Quarantined { .. }));
+        let quarantined = matches!(exposure.status, RecordStatus::Quarantined { .. });
+        prop_assert!(quarantined);
     }
 
     #[test]
