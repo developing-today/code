@@ -7,6 +7,8 @@
 //! - Seed: Gemini|2026-12-24T20:36:41Z|2026-12-24T14:36:41-06:00
 //! - Slice: cap_class × app_level × agent_quota_ledger
 
+#![allow(clippy::expect_used)]
+
 use std::collections::BTreeSet;
 
 use id_caps::agent_quota_ledger::{AgentQuotaLedger, QuotaLedgerStore, spend_by_role};
