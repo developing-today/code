@@ -216,27 +216,46 @@ if Path("Cargo.toml").is_file():
 docs = count - 1 if count <= len(weights) else 0
 print(f"docs:{docs}")
 lanes = min(count, len(weights))
-load = [0] * lanes
 # Expanded run 53114180740: a typical 16-target batch took 15-18 s.
-# Use one average selector per second for additional serial work.
-# Fleet 53118706711 measured 259.59 s in just the nine slowest cases
-# of loadgen_websocket. Its nextest group is intentionally single-threaded.
-typical = sum(weights.values()) // len(weights)
-if "loadgen_websocket" in names:
-    weights["loadgen_websocket"] += 260 * typical
+# First balance fixed work in units of one linked selector per second.
+# Assign one slot per lane before accounting for the remaining links.
+fixed = [0] * lanes
 if len(weights) >= 2 * count:
     # Runs 53090070858 and 53114180740: bins 7 s, docs 34-35 s.
-    # Bound reservations by spare minimum-cost links so small inventories
-    # still give each lane a test before the queue can run out.
-    spare = (len(weights) // count - 1) * unit
-    load[0] += min(7 * typical, spare)
-    load[docs] += min(35 * typical, spare)
-queue = [(cost, n) for n, cost in enumerate(load)]
+    spare = len(weights) // count - 1
+    fixed[0] += min(7, spare)
+    fixed[docs] += min(35, spare)
+serial = "loadgen_websocket"
+if serial in names:
+    # Fleet 53118706711 measured 259.59 s in just the nine slowest cases.
+    # This nextest group is intentionally single-threaded.
+    serial_lane = min(range(lanes), key=fixed.__getitem__)
+    fixed[serial_lane] += 260
+remaining = [1] * lanes
+queue = [(cost + 1, n) for n, cost in enumerate(fixed)]
 heapq.heapify(queue)
+for _ in range(len(weights) - lanes):
+    used, owner = heapq.heappop(queue)
+    remaining[owner] += 1
+    heapq.heappush(queue, (used + 1, owner))
+
+# Source size breaks ties within these quotas. Charging serial seconds
+# as source bytes alone lets the busy lane catch up on tiny inputs.
 selected = []
+typical = sum(weights.values()) // len(weights)
+load = [cost * typical for cost in fixed]
+if serial in names:
+    remaining[serial_lane] -= 1
+    load[serial_lane] += weights.pop(serial)
+    if shard == serial_lane:
+        selected.append(serial)
+queue = [(cost, n) for n, cost in enumerate(load) if remaining[n]]
+heapq.heapify(queue)
 for cost, name in sorted((-w, name) for name, w in weights.items()):
     used, owner = heapq.heappop(queue)
-    heapq.heappush(queue, (used - cost, owner))
+    remaining[owner] -= 1
+    if remaining[owner]:
+        heapq.heappush(queue, (used - cost, owner))
     if owner == shard:
         selected.append(name)
 for name in sorted(selected):

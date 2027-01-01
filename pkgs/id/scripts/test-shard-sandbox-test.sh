@@ -99,7 +99,7 @@ done
 grep -oE -- '--test=[a-z]+' "$CARGO_LOG" | cut -d= -f2 | sort >"$tmp/picked"
 diff -u "$tmp/targets" "$tmp/picked" || fail 'small partition dropped or repeated a target'
 
-# Measured work is in average selector units. With 300 equal-weight
+# Measured work is in average selector units. With 300 unequal
 # binaries and 302 units of extra work, each lane should cost 301.
 # The bins lane takes the serial group first (7 + 260 + 34), while
 # the docs lane takes the remaining links (35 + 266).
@@ -110,6 +110,10 @@ diff -u "$tmp/targets" "$tmp/picked" || fail 'small partition dropped or repeate
   mkdir -p "$tmp/timed/tests"
   cd "$tmp/timed"
   touch tests/loadgen_websocket.rs tests/case_{001..299}.rs
+  # Uneven sizes must not let the serial lane absorb extra tiny links.
+  for file in tests/case_{001..030}.rs; do
+    head -c 65536 /dev/zero >"$file"
+  done
   : >"$CARGO_LOG"
   for shard in 0 1; do
     bash "$script" "$shard" 2 >"$tmp/out"
