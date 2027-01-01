@@ -105,6 +105,12 @@ def parse_args(argv=None):
                            help="emit the generated conformance record (markdown) "
                                 "instead of the package list; not with --json")
 
+    snapshot = inventory.add_mutually_exclusive_group()
+    snapshot.add_argument("--catalog-json", action="store_true",
+                          help="emit the canonical checked-in extraction catalogue")
+    snapshot.add_argument("--check-catalog", action="store_true",
+                          help="fail if packages/packages_inventory.json differs from the source inventory")
+
     matrix = commands.add_parser("matrix", help="derive and verify 5-host compatibility matrix", allow_abbrev=False)
     matrix.add_argument("--app", action="append", default=[], type=nonempty_slug,
                         help="filter by exact lower-kebab-case app ID (repeatable)")

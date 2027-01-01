@@ -138,3 +138,15 @@ nix develop ./pkgs/id --command node pkgs/id/apps/wireguard-planner/test-web.mjs
 - **Capability protocol (`core/App.roc:53-54`)**: returns `wants = |_model| "{}"`
   per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching
   [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`, 40 inline `expect` checks).
+
+## Manifest (`app.toml`) Audit
+
+Audited line-by-line on `2027-01-01T16:14:50Z` / `2027-01-01T10:14:50-06:00` (base `a3293598e282ba9dd13809d6f7d022fb8618bfd9`, model `Gemini` generic runtime name, seed `Gemini|2027-01-01T16:14:50Z`):
+
+| Manifest section | Declared value (`app.toml`) | Verified source alignment |
+| --- | --- | --- |
+| `[app]` | `id = "wireguard-planner"`, `name = "WireGuard Peer & AllowedIPs Planner"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]` | Matches `records` (`core/App.roc:98-99`) and directory `pkgs/id/apps/wireguard-planner/`. |
+| `[program]` | `kind = "roc-world"`, `source = "program/"` | `program/main.roc:10` binds `App.program` (`core/App.roc:9-19`); `program/build.sh` emits `wireguard-planner.wasm`. |
+| `[interfaces.web]` | `mode = "adapter"`, `route = "/wireguard-planner"` | `web/main.roc:10` binds `App.program` with `wasm_bundle = "web/wireguard-planner-web.wasm"`; `web/build.sh` checks `wasm_size_budget`. |
+| `[platforms]` (targets) | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; `default_surface = "semantic"`; `line_mode = true` | `stdio/main.roc:10` binds `App.stdio_program` (`core/App.roc:21-26`); `stdio/build.sh` emits `wireguard-planner-stdio`. `core/App.roc` has 1,670 lines and 40 inline `expect` checks (`L1392-1661`). |
+| `[platforms]` (capabilities) | `purity = "pure"`, `permissions = []` | `wants = |_model| "{}"` (`core/App.roc:53-54`) matches zero runtime capability requests. |
