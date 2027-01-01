@@ -51,6 +51,8 @@ on:
       - "pkgs/id/android/launchpad/sign-apk.sh"
       - "pkgs/id/android/launchpad/fetch_signing_secrets.py"
       - "pkgs/id/android/launchpad/test_publish.py"
+      - "pkgs/id/android/launchpad/recover-browser.sh"
+      - "pkgs/id/android/launchpad/test_recover_browser.py"
       - "pkgs/id/android/launchpad/verify_offline.py"
       - "pkgs/id/android/launchpad/test_verify_offline.py"
       - "pkgs/id/contract/iroh-relay-ping-hosts.v1.json"
@@ -139,6 +141,7 @@ jobs:
         run: |
           python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_verify_offline.py'
           python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py'
+          python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_recover_browser.py'
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
