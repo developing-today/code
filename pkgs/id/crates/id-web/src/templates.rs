@@ -625,7 +625,7 @@ pub fn render_editor_mode(
     html.push_str("                </span>\n");
     html.push_str("            </span>\n");
     // Rename button
-    html.push_str("            <button class=\"btn btn-ghost btn-xs font-mono\" id=\"rename-btn\" title=\"Rename file\" aria-label=\"Rename file\" onclick=\"window.idApp?.renameFile?.()\">rename</button>\n");
+    html.push_str("            <button class=\"btn btn-ghost btn-xs font-mono\" id=\"rename-btn\" title=\"Rename file\" aria-label=\"Rename file\" onclick=\"window.idApp?.renameFile?.()\" disabled>rename</button>\n");
     // Copy button
     html.push_str("            <button class=\"btn btn-ghost btn-xs font-mono\" id=\"copy-btn\" title=\"Copy file\" aria-label=\"Copy file\" onclick=\"window.idApp?.copyFile?.()\">copy</button>\n");
     html.push_str("            <a href=\"/files\" data-nav>files</a>\n");
@@ -2282,8 +2282,9 @@ mod tests {
     fn test_render_editor_has_rename_button() {
         let html = render_editor("abc123", "test.md", "<p>hello</p>", "testhash123");
         assert!(
-            html.contains("id=\"rename-btn\""),
-            "editor should have rename button"
+            html.lines()
+                .any(|line| line.contains("id=\"rename-btn\"") && line.contains(" disabled>")),
+            "editor rename must wait for the initial collaboration view"
         );
         assert!(
             html.contains("renameFile"),

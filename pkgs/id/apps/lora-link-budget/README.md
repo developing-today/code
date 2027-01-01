@@ -90,3 +90,13 @@ each job from its prompt.
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Target bindings:** `program/main.roc` (`App.program` on `roc-world`), `web/main.roc` (`App.program` on `roc-web-wasm`), and `stdio/main.roc` (`App.stdio_program` on `roc-stdio`)
 - **Purity & host wants:** `purity = "pure"`, `permissions = []`; `core/App.roc:84-85` declares `wants = |_model| "{}"` under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (no host capability requests or runtime ABI drift)
+
+## Manifest Drift Audit
+
+- **Audit timestamp:** `2027-01-01T15:17:43Z` (`2027-01-01T09:17:43-06:00`)
+- **Base commit:** `52da781aba13df523821cee80aabba60da4c92a2`
+- **Executor model:** `Gemini` (runtime exposes only the generic model name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-01T15:17:43Z|2027-01-01T09:17:43-06:00`
+- **Manifest status:** 0 code/manifest drift across `app.toml`, `core/App.roc`, and this `README.md`.
+- **Verified manifest fields:** `id = "lora-link-budget"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/lora-link-budget"`), `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/lora-link-budget-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Static source verification:** 34 inline `expect` declarations in `core/App.roc`; `wants` at lines `84-85` matches `wants = |_model| "{}"`. Not compiled by producer (`compiled_by_producer: false`).
