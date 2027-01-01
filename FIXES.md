@@ -3959,8 +3959,11 @@ production code, no API change, no assertion weakened.
 - **announcement_relay** (`audit_232358_announcement_relay_proptest.rs`):
   1x unknown escape `\.` in the host regex (raw string fix, same class)
   and 14x "no argument named scheme/host/path" — captured format args
-  inside `prop_assert!` cannot capture. Fix: positional
-  `format!("{}://{}/{}?q=1", scheme, host, path)` etc., identical URLs.
+  inside `prop_assert!` cannot capture (verify-2 run 53218787870 proved
+  positional placeholders inside `prop_assert!` fail the same way, since
+  it stringifies its condition into a format string; the other 5 stems
+  went `TEST_RC=0` there). Fix: bind each malformed URL to a `let` first,
+  identical URLs and assertions.
   Oracles unchanged: `RelaySinks::new` trims trailing `/`, requires
   http/https, rejects query/fragment/userinfo/dot-segments and
   case-insensitive authority duplicates

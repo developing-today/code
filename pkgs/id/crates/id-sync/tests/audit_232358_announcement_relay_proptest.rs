@@ -124,15 +124,18 @@ proptest! {
         prop_assert!(RelaySinks::new([url, upper_dup]).is_err());
 
         // Malformed URLs with query, fragment, userinfo, or dot-segments must be rejected.
-        prop_assert!(RelaySinks::new([format!("{}://{}/{}?q=1", scheme, host, path)]).is_err());
-        prop_assert!(RelaySinks::new([format!("{}://{}/{}#frag", scheme, host, path)]).is_err());
-        prop_assert!(
-            RelaySinks::new([format!("{}://user@{}/{}", scheme, host, path)]).is_err()
-        );
-        prop_assert!(
-            RelaySinks::new([format!("{}://{}/../{}", scheme, host, path)]).is_err()
-        );
-        prop_assert!(RelaySinks::new([format!("ftp://{}/{}", host, path)]).is_err());
+        // (URLs bound first: prop_assert! stringifies its condition into a
+        // format string, so format! placeholders cannot live inside it.)
+        let query_url = format!("{scheme}://{host}/{path}?q=1");
+        let fragment_url = format!("{scheme}://{host}/{path}#frag");
+        let userinfo_url = format!("{scheme}://user@{host}/{path}");
+        let dot_segment_url = format!("{scheme}://{host}/../{path}");
+        let ftp_url = format!("ftp://{host}/{path}");
+        prop_assert!(RelaySinks::new([query_url]).is_err());
+        prop_assert!(RelaySinks::new([fragment_url]).is_err());
+        prop_assert!(RelaySinks::new([userinfo_url]).is_err());
+        prop_assert!(RelaySinks::new([dot_segment_url]).is_err());
+        prop_assert!(RelaySinks::new([ftp_url]).is_err());
     }
 
     #[test]
