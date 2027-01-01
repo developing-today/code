@@ -2514,7 +2514,10 @@ mod tests {
             r#"(global (export "__stack_high") i64 (i64.const 0))"#,
         ] {
             let err = compile(&abi_guest(export), SandboxLimits::default()).unwrap_err();
-            assert!(err.to_string().contains("invalid Roc stack global"), "{err}");
+            assert!(
+                err.to_string().contains("invalid Roc stack global"),
+                "{err}"
+            );
         }
         let partial = abi_guest(
             r#"(global (export "__stack_low") i32 (i32.const 0))
