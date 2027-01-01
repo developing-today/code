@@ -511,14 +511,17 @@ async function exercise(page, mf) {
     await field("name").fill(name);
     await field("description").fill("Round-trip a binary package");
     await field("version").fill("1.0");
+    await field("primaryGenre").selectOption("utility");
     await field("platforms").fill("Web");
     await field("release").setInputFiles({
       name: "large.bin", mimeType: "application/octet-stream", buffer: bytes,
     });
+    assert.deepEqual(await form.locator(":invalid").evaluateAll(fields=>fields.map(el=>el.name)),[]);
     await form.locator('button[type="submit"]').click();
     await page.locator("#title").filter({hasText: name}).waitFor();
     const item = (await catalog()).listings.find(x => x.name === name);
     assert.equal(item.namespace, actor.id);
+    assert.equal(item.primaryGenre,"utility");
     assert.equal(item.sha256, createHash("sha256").update(bytes).digest("hex"));
     const bucket = await mf.getR2Bucket("PACKAGES");
     const { objects } = await bucket.list();
@@ -533,7 +536,12 @@ async function exercise(page, mf) {
     assert.equal((await catalog()).library[0].id,item.id);
     await page.evaluate(()=>localStorage.clear());
     await page.reload();
+    // The static tabs precede the async catalog and its event handlers.
+    // A restored listing title alone cannot prove the Saved tab opened.
+    await signedIn(true);
+    await page.locator("#title").waitFor();
     await page.click('[data-tab=saved]');
+    await page.locator('[data-tab=saved][aria-pressed=true]').waitFor();
     await page.locator("#title").filter({hasText:name}).waitFor();
     await page.click('[data-shelf=published]');
     assert.equal(await page.locator("#cards button").count(),1);
@@ -597,10 +605,13 @@ async function exercise(page, mf) {
       assert.equal(await workspace.evaluate(node=>node.open),false);
       assert.equal(await workspace.locator("#status, #surface, #controls").count(),3);
       await workspace.getByText("On this device",{exact:true}).click();
-      const local = workspace.locator("#surface form");
+      const formId = room === "forum" ? "create_topic" : "send_chat";
+      const local = workspace.locator('#surface form[data-form-id="' + formId + '"]');
       if (room==="forum") await local.locator("[name=title]").fill("Local heading");
       await local.locator(room==="forum" ? "[name=body]" : "[name=text]").fill("Local only");
-      await page.locator(".sem-doc-actions button").first().click();
+      // The semantic player keeps the form submitter and removes duplicate
+      // toolbar actions. Its first remaining shortcut can open Channels.
+      await local.locator('button[type="submit"]').click();
       assert.match(await page.textContent("#records"),/Local only/);
       assert.ok(!publicPosts.some(post=>post.text.includes("Local only")));
       const body = room==="forum" ? "Long message ".repeat(400) : "Public hello";
@@ -891,7 +902,17 @@ async function exercise(page, mf) {
       await room.getByText("Account changed. Unsent drafts were cleared.").waitFor();
       assert.equal(await reply.count(),0);
       assert.notEqual(await author.textContent(),"You");
-      assert.equal(await author.getAttribute("title"),actor.id);
+      // The public alias replaces "You" for guests. Verify its actual
+      // account binding without requiring an ID disclosure in the tooltip.
+      const badge = room.locator("li .stamp .id-person");
+      await badge.getByText("Otter 32",{exact:true}).waitFor();
+      assert.equal(await badge.evaluate(async node=>{
+        const people = await import("/try/community/people.mjs");
+        return people.badgeOwner(node);
+      }),actor.id);
+      assert.equal(await badge.getAttribute("title"),"Otter 32");
+      assert.ok(!(await badge.innerText()).includes(actor.id.slice(-8)));
+      assert.equal(await author.getAttribute("title"),null);
       await page.bringToFront();
       await page.click("#account");
       await page.click("#login");
