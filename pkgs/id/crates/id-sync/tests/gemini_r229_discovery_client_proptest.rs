@@ -40,7 +40,7 @@ proptest! {
         prop_assert!(!hosted.is_invite_only());
         prop_assert_eq!(hosted.subscription_count(), 1);
         prop_assert!(hosted.is_subscribed(&curated_key));
-        prop_assert_eq!(hosted.subscribed_registries, vec![curated_key]);
+        prop_assert_eq!(&hosted.subscribed_registries, &vec![curated_key]);
         prop_assert!(!hosted.relay_required);
         prop_assert!(!hosted.facts_required);
         prop_assert!(hosted.allows_direct_connections());
@@ -134,7 +134,7 @@ proptest! {
             .with_relay_required(relay_required)
             .with_facts_required(facts_required);
 
-        prop_assert_eq!(configured.subscribed_registries, expected_regs);
+        prop_assert_eq!(&configured.subscribed_registries, &expected_regs);
         prop_assert_eq!(configured.relay_required, relay_required);
         prop_assert_eq!(configured.facts_required, facts_required);
         prop_assert_eq!(

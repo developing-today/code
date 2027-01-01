@@ -95,7 +95,7 @@ fn make_envelope(
             key: peer_key,
             suite: SUITE_ED25519.to_owned(),
             payload_id,
-            payload_length: payload.len() as u64,
+            payload_length: u64::try_from(payload.len()).unwrap_or(u64::MAX),
         },
         payload: payload.to_vec(),
         signature: [0_u8; 64],
@@ -192,7 +192,7 @@ proptest! {
 
         let event = sign(&author, 0, None, None, sample_chain_ext())
             .map_err(|err| TestCaseError::fail(format!("chain::sign failed: {err}")))?;
-        let payload = event.to_bytes();
+        let payload = event.bytes;
 
         let revoked_key = if revoke_author { author_pub } else { peer_pub };
         let mut registry = RevocationRegistry::new();

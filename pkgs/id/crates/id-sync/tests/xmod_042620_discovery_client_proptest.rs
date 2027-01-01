@@ -207,7 +207,8 @@ proptest! {
         prop_assert!(!hosted.is_invite_only());
         prop_assert_eq!(hosted.subscription_count(), 1);
         prop_assert!(hosted.is_subscribed(&curated));
-        prop_assert!(format!("{hosted:?}").contains("ClientDiscoveryConfig"));
+        let hosted_debug = format!("{hosted:?}");
+        prop_assert!(hosted_debug.contains("ClientDiscoveryConfig"));
     }
 
     #[test]

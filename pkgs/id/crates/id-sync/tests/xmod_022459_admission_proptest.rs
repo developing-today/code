@@ -304,7 +304,8 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("second admit failed: {err:?}")))?;
         match second {
             SyncAdmissionOutcome::Committed { ingest, .. } => {
-                prop_assert!(matches!(ingest, Ingest::Duplicate { .. }));
+                let is_duplicate = matches!(ingest, Ingest::Duplicate { .. });
+                prop_assert!(is_duplicate);
             }
             SyncAdmissionOutcome::AlreadyCommitted { .. } => {
                 return Err(TestCaseError::fail(

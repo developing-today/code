@@ -20,7 +20,7 @@
 use std::collections::BTreeMap;
 
 use id_sync::federation::slices::b16_fanout_budget::{
-    AllocError, BudgetError, ChildAllocator, Dimension, Grant, ReservationId, Scope, ScopedLedger,
+    AllocError, BudgetError, ChildAllocator, Dimension, Grant, Scope, ScopedLedger,
     Vector,
 };
 use id_sync::federation::slices::b20_request_identity::RequestId;
@@ -260,7 +260,7 @@ proptest! {
         prop_assert_eq!(ledger.reservation_count(), 0);
 
         // Unknown reservation error after prune
-        let unknown_id: ReservationId = res_id;
+        let unknown_id = res_id;
         prop_assert_eq!(ledger.close(&unknown_id), Err(BudgetError::Unknown));
     }
 
@@ -343,7 +343,7 @@ proptest! {
         };
         prop_assert_eq!(c1_grant.request_id, RequestId(req_id));
         prop_assert_eq!(c1_grant.deadline, deadline);
-        prop_assert_eq!(c1_grant.vector, c1_vec.clone());
+        prop_assert_eq!(&c1_grant.vector, &c1_vec);
 
         // Idempotent retry for same child succeeds; different vector returns ChildConflict
         prop_assert_eq!(alloc.allocate("child-1", c1_vec.clone(), now), Ok(c1_grant));

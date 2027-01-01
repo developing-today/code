@@ -88,46 +88,56 @@ proptest! {
 
         let put_ok = expect_ok(MetaResponse::Put { success: flag })
             .map_err(|err| TestCaseError::fail(format!("Put failed: {err}")))?;
-        prop_assert!(matches!(put_ok, MetaResponse::Put { success } if success == flag));
+        let put_ok_matches = matches!(put_ok, MetaResponse::Put { success } if success == flag);
+        prop_assert!(put_ok_matches);
 
         let get_ok = expect_ok(MetaResponse::Get { hash })
             .map_err(|err| TestCaseError::fail(format!("Get failed: {err}")))?;
-        prop_assert!(matches!(get_ok, MetaResponse::Get { hash: got } if got == hash));
+        let get_ok_matches = matches!(get_ok, MetaResponse::Get { hash: got } if got == hash);
+        prop_assert!(get_ok_matches);
 
         let del_ok = expect_ok(MetaResponse::Delete { success: flag })
             .map_err(|err| TestCaseError::fail(format!("Delete failed: {err}")))?;
-        prop_assert!(matches!(del_ok, MetaResponse::Delete { success } if success == flag));
+        let del_ok_matches = matches!(del_ok, MetaResponse::Delete { success } if success == flag);
+        prop_assert!(del_ok_matches);
 
         let ren_ok = expect_ok(MetaResponse::Rename { success: flag })
             .map_err(|err| TestCaseError::fail(format!("Rename failed: {err}")))?;
-        prop_assert!(matches!(ren_ok, MetaResponse::Rename { success } if success == flag));
+        let ren_ok_matches = matches!(ren_ok, MetaResponse::Rename { success } if success == flag);
+        prop_assert!(ren_ok_matches);
 
         let copy_ok = expect_ok(MetaResponse::Copy { success: flag })
             .map_err(|err| TestCaseError::fail(format!("Copy failed: {err}")))?;
-        prop_assert!(matches!(copy_ok, MetaResponse::Copy { success } if success == flag));
+        let copy_ok_matches = matches!(copy_ok, MetaResponse::Copy { success } if success == flag);
+        prop_assert!(copy_ok_matches);
 
         let set_tag_ok = expect_ok(MetaResponse::SetTag { success: flag })
             .map_err(|err| TestCaseError::fail(format!("SetTag failed: {err}")))?;
-        prop_assert!(matches!(set_tag_ok, MetaResponse::SetTag { success } if success == flag));
+        let set_tag_ok_matches = matches!(set_tag_ok, MetaResponse::SetTag { success } if success == flag);
+        prop_assert!(set_tag_ok_matches);
 
         let del_tag_ok = expect_ok(MetaResponse::DelTag { success: flag, deleted })
             .map_err(|err| TestCaseError::fail(format!("DelTag failed: {err}")))?;
-        prop_assert!(matches!(
+        let del_tag_ok_matches = matches!(
             del_tag_ok,
             MetaResponse::DelTag { success, deleted: d } if success == flag && d == deleted
-        ));
+        );
+        prop_assert!(del_tag_ok_matches);
 
         let mig_ok = expect_ok(MetaResponse::MigrateTags { migrated })
             .map_err(|err| TestCaseError::fail(format!("MigrateTags failed: {err}")))?;
-        prop_assert!(matches!(mig_ok, MetaResponse::MigrateTags { migrated: m } if m == migrated));
+        let mig_ok_matches = matches!(mig_ok, MetaResponse::MigrateTags { migrated: m } if m == migrated);
+        prop_assert!(mig_ok_matches);
 
         let pub_ok = expect_ok(MetaResponse::Published { warning: warning.clone() })
             .map_err(|err| TestCaseError::fail(format!("Published failed: {err}")))?;
-        prop_assert!(matches!(pub_ok, MetaResponse::Published { warning: w } if w == warning));
+        let pub_ok_matches = matches!(pub_ok, MetaResponse::Published { warning: w } if w == warning);
+        prop_assert!(pub_ok_matches);
 
         let unpub_ok = expect_ok(MetaResponse::Unpublished { success: flag })
             .map_err(|err| TestCaseError::fail(format!("Unpublished failed: {err}")))?;
-        prop_assert!(matches!(unpub_ok, MetaResponse::Unpublished { success } if success == flag));
+        let unpub_ok_matches = matches!(unpub_ok, MetaResponse::Unpublished { success } if success == flag);
+        prop_assert!(unpub_ok_matches);
 
         let err_res = expect_ok(MetaResponse::Error { message: err_msg.clone() });
         let actual_err = match err_res {
@@ -265,7 +275,8 @@ proptest! {
                 }
                 _ => return Err(TestCaseError::fail("mismatched decoded MetaRequest variant")),
             }
-            prop_assert!(matches!(got, MetaResponse::Put { success: s } if s == success));
+            let got_matches = matches!(got, MetaResponse::Put { success: s } if s == success);
+            prop_assert!(got_matches);
             Ok(())
         })?;
     }
@@ -318,7 +329,8 @@ proptest! {
                 Err(err) => err,
                 Ok(_) => return Err(TestCaseError::fail("trailing wire bytes must fail decode")),
             };
-            prop_assert!(format!("{err}").contains("decoding meta response"));
+            let err_text = format!("{err}");
+            prop_assert!(err_text.contains("decoding meta response"));
             Ok(())
         })?;
     }
