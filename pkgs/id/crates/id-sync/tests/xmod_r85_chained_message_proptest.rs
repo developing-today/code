@@ -6,6 +6,8 @@
 //!
 //! Refs #4406
 
+#![allow(clippy::expect_used)]
+
 use ed25519_dalek::SigningKey;
 use id_sync::chained_message::{
     CHAINED_MESSAGE_KIND, ChainedContent, ChainedEnvelope, DEFAULT_MAX_HOPS, DedupeSet, HopRecord,
