@@ -2,13 +2,10 @@
 # Run one COUNT-th slice of the integration tests (sandbox-safe: excludes
 # serve_tests requiring network). Usage: test-shard-sandbox.sh SHARD COUNT
 #
-# Test targets are globbed from tests/ at run time and dealt round-robin
-# across shards, so a new test target joins exactly one shard
-# automatically. The shards together cover every target test-sandbox
-# covers; shard 0 also runs the bin unit tests and the doc tests, which
-# the per-target shards skip. Lib unit tests stay in test-unit. The PR
-# gate runs 4 shards in parallel instead of the single serial
-# test/test-web pair (#869).
+# Assign heavier targets first, charging for both source size and the
+# fixed cost of linking each executable. All workers compute the same plan
+# from the checked-out tree. Bins and docs run once each on separate shards
+# where possible. Lib unit tests stay in test-unit (#869).
 set -euo pipefail
 
 usage() {
@@ -111,14 +108,54 @@ for ((i = 1; i < ${#targets[@]}; i++)); do
   fi
 done
 
+# Keep one link unit free on each auxiliary shard. When COUNT exceeds
+# the target set, keep the auxiliary work on the first nonempty shard.
+docs_shard=0
+if ((count <= ${#targets[@]})); then docs_shard=$((count - 1)); fi
+
+# Use the source as a stable estimate, not a claim about elapsed seconds.
+# We log timings below for comparing future runs. Bound the heap by actual
+# target count even when COUNT is the largest supported signed integer.
+assigned="$(
+  python3 -I - "$shard" "$count" "$docs_shard" "${targets[@]}" <<'PY'
+import heapq
+import sys
+from pathlib import Path
+
+shard, count, docs = map(int, sys.argv[1:4])
+names = sys.argv[4:]
+lanes = min(count, len(names))
+unit = 16 * 1024
+load = [0] * lanes
+if len(names) >= count + 2:
+    load[0] += unit
+    load[docs] += unit
+queue = [(cost, n) for n, cost in enumerate(load)]
+heapq.heapify(queue)
+
+
+def weight(name):
+    path = Path("tests") / (name + ".rs")
+    if not path.is_file():
+        path = Path("tests") / name / "main.rs"
+    return unit + path.stat().st_size
+
+
+selected = []
+for cost, name in sorted((-weight(name), name) for name in names):
+    used, owner = heapq.heappop(queue)
+    heapq.heappush(queue, (used - cost, owner))
+    if owner == shard:
+        selected.append(name)
+for name in sorted(selected):
+    print(name)
+PY
+)"
 args=()
-for i in "${!targets[@]}"; do
-  if [ $((i % count)) -eq "$shard" ]; then
-    # --test=<name> form: a dash-prefixed target file (tests/-foo.rs)
-    # must reach cargo as a target name, not be parsed as a flag.
-    args+=("--test=${targets[$i]}")
-  fi
-done
+while IFS= read -r target; do
+  # --test=<name> preserves dash-prefixed targets as names.
+  if [[ -n $target ]]; then args+=("--test=$target"); fi
+done <<<"$assigned"
 
 if ((${#args[@]} == 0)); then
   printf '%s: no test targets selected for shard %s/%s\n' \
@@ -143,6 +180,7 @@ if [[ -n ${NIX_BUILD_TOP:-} ]] && ((${#args[@]} > batch_size)); then
   fi
   for ((start = 0; start < ${#args[@]}; start += batch_size)); do
     batch=("${args[@]:start:batch_size}")
+    batch_start=$SECONDS
     echo "Running shard $shard/$count batch $((start / batch_size + 1)): ${batch[*]}"
     # Keep nextest's fail-fast=false contract across batch boundaries.
     # Preserve the first error even when all later targets pass.
@@ -162,16 +200,21 @@ if [[ -n ${NIX_BUILD_TOP:-} ]] && ((${#args[@]} > batch_size)); then
         fi
       done
     done
-    echo "Shard $shard/$count retired $retired test executables for ${#batch[@]} targets"
+    echo "Shard $shard/$count retired $retired test executables for ${#batch[@]} targets in $((SECONDS - batch_start))s"
   done
 else
   cargo nextest run --all-features "${args[@]}" -E 'not test(serve_tests)'
 fi
 
 if [ "$shard" -eq 0 ]; then
+  started=$SECONDS
   cargo nextest run --all-features --bins -E 'not test(serve_tests)'
-  # nextest does not run doc tests; keep them on cargo test so shard 0
-  # still covers exactly what it covered before (#6378).
+  echo "Shard $shard/$count bins took $((SECONDS - started))s"
+fi
+if [ "$shard" -eq "$docs_shard" ]; then
+  # nextest does not run doc tests (#6378).
+  started=$SECONDS
   cargo test --all-features --doc
+  echo "Shard $shard/$count docs took $((SECONDS - started))s"
 fi
 exit "$shard_status"

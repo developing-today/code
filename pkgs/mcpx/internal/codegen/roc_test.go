@@ -89,7 +89,7 @@ func TestRocModulePassesCompiler(t *testing.T) {
 	nss := []codegen.Namespace{{Name: "demo", Server: "demo-server", Tools: []codegen.Tool{{
 		Name: "say-hi", InputSchema: []byte(`{"type":"object","properties":{"name":{"type":"string"},"count":{"type":"integer"}}}`),
 	}}}}
-	main := "app [main!] { pf: platform \"https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst\", http: \"https://github.com/roc-lang/http/releases/download/1.0.0/6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS.tar.zst\" }\n\nimport Mcpx\n\nmain! = |_args| {\n    _ = Mcpx.demo_say_hi!({ name: \"hello\", count: 1 })\n    _ = Mcpx.demo_empty!({})\n    _ = Mcpx.demo_raw!({ payload: { nested: { flag: True, count: 1, text: \"x\" } } })\n    _ = Mcpx.generate!({ prompt: \"hi\" })\n    _ = Mcpx.generate!({ prompt: \"hi\", system: \"s\", model: \"summaries\", max_tokens: 64, stop: [\"END\"], timeout: \"20s\" })\n    Ok({})\n}\n"
+	main := "app [main!] { pf: platform \"https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst\", http: \"https://github.com/roc-lang/http/releases/download/1.0.0/6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS.tar.zst\" }\n\nimport Mcpx\n\nmain! = |_args| {\n    _ = Mcpx.demo_say_hi!({ name: \"hello\", count: 1 })\n    _ = Mcpx.demo_empty!({})\n    _ = Mcpx.demo_raw!({ payload: { nested: { flag: True, count: 1, text: \"x\" } } })\n    _ = Mcpx.generate!({ prompt: \"hi\" })\n    _ = Mcpx.generate!({ prompt: \"hi\", system: \"s\", model: \"summaries\", max_tokens: 64, stop: [\"END\"], timeout: \"20s\" })\n    Ok({})\n}\n"
 	nss[0].Tools = append(nss[0].Tools, codegen.Tool{Name: "empty", InputSchema: []byte(`{"type":"object"}`)}, codegen.Tool{Name: "raw", InputSchema: []byte(`{"type":"object","required":["payload"],"properties":{"payload":{"description":"any JSON value"}}}`)})
 	client := codegen.RocModule(nss, "http://127.0.0.1:1", "test-session")
 	if err := os.WriteFile(filepath.Join(dir, "Mcpx.roc"), []byte(client), 0o600); err != nil {
@@ -99,10 +99,10 @@ func TestRocModulePassesCompiler(t *testing.T) {
 	if err := os.WriteFile(app, []byte(main), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	platformURL := "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst"
+	platformURL := "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst"
 	cmd := exec.Command(roc, "check", app)
 	cache, _ := os.UserCacheDir()
-	localPlatform := filepath.Join(cache, "roc", "packages", "github.com", "roc-lang", "basic-cli", "releases", "download", "0.28.1", "7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr", "main.roc")
+	localPlatform := filepath.Join(cache, "roc", "packages", "github.com", "roc-lang", "basic-cli", "releases", "download", "0.29.0", "9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC", "main.roc")
 	if _, err := os.Stat(localPlatform); err == nil {
 		cmd = exec.Command(roc, "check", "--replace-dep", platformURL, localPlatform, app)
 	}

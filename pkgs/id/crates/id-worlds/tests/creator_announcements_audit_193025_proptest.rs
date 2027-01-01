@@ -472,7 +472,10 @@ fn test_boundary_exact_limits_and_grace_ms() {
         now_ms,
         None,
     );
-    assert!(matches!(err_empty_world, Err(AnnouncementError::Malformed(_))));
+    assert!(matches!(
+        err_empty_world,
+        Err(AnnouncementError::Malformed(_))
+    ));
 
     // Grace-window boundary on AnnouncementState::is_late().
     let on_time = AnnouncementState::Fired {
@@ -554,7 +557,10 @@ fn test_load_rejects_corrupted_sequence_id_lateness_and_duplicate_keys()
     };
     let l1 = serde_json::to_string(&sched_line)?;
     let l2 = serde_json::to_string(&bad_fired)?;
-    std::fs::write(dir3.path().join(ANNOUNCEMENTS_FILE), format!("{l1}\n{l2}\n"))?;
+    std::fs::write(
+        dir3.path().join(ANNOUNCEMENTS_FILE),
+        format!("{l1}\n{l2}\n"),
+    )?;
     assert!(matches!(
         AnnouncementLog::load(dir3.path()),
         Err(AnnouncementError::Malformed(_))
