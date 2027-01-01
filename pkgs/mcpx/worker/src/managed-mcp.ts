@@ -29,6 +29,7 @@ import {
 } from "./pm-mcp";
 import {
   FLEET_TOOL_REQUIRED_SCOPES,
+  MCP_SERVER_INSTRUCTIONS,
   MCP_TOOLS_CAPABILITY,
   handleFleetToolCall,
   negotiateProtocolVersion,
@@ -763,6 +764,7 @@ export async function handleManagedMcp(
         protocolVersion: negotiateProtocolVersion(params),
         capabilities: { tools: MCP_TOOLS_CAPABILITY },
         serverInfo: { name: "mcpx-managed", version: "1" },
+        instructions: MCP_SERVER_INSTRUCTIONS,
       });
     }
     if (method === "ping") return rpc(id, {});

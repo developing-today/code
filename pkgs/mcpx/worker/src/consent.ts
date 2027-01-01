@@ -18,6 +18,7 @@ import { ATLAS_TOOL_DEFINITIONS, ATLAS_TOOL_REQUIRED_SCOPES } from "./atlas-mcp"
 import { CF_TOOL_DEFINITIONS, CF_TOOL_REQUIRED_SCOPES } from "./cf-mcp";
 import { capabilityCovers, parseScopeSet } from "./filter";
 import { FLEET_TOOL_REQUIRED_SCOPES } from "./fleet-mcp";
+import { FLEET_TOOL_DESCRIPTIONS } from "./fleet-tool-descriptions";
 import { GIT_REPLICA_TOOL_DEFINITIONS, GIT_REPLICA_TOOL_REQUIRED_SCOPES } from "./git-replica-mcp";
 import { ID_NAV_TOOL, ID_TOOL_DEFINITIONS, ID_TOOL_REQUIRED_SCOPES } from "./id-mcp";
 import { LAUNCHPAD_CATALOG_TOOL, LAUNCHPAD_TOOL_DEFINITIONS, LAUNCHPAD_TOOL_REQUIRED_SCOPES } from "./launchpad-mcp";
@@ -143,7 +144,7 @@ function fleetTools(): ConsentTool[] {
       requiredScope,
       readOnly,
       level: levelFor(requiredScope, readOnly),
-      description: "",
+      description: FLEET_TOOL_DESCRIPTIONS[name] ?? "",
     };
   });
 }
