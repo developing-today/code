@@ -519,6 +519,12 @@ func parseSSERetry(value string) (d time.Duration, ok bool) {
 // provoked it rather than inferred from whoever else shares the session.
 func (t *HTTPTransport) readSSE(origin context.Context, r io.Reader, reqID json.RawMessage) (sseState, error) {
 	var st sseState
+	stopClose := context.AfterFunc(origin, func() {
+		if closer, ok := r.(io.Closer); ok {
+			_ = closer.Close()
+		}
+	})
+	defer stopClose()
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), maxLine)
 	var data strings.Builder
@@ -570,6 +576,9 @@ func (t *HTTPTransport) readSSE(origin context.Context, r io.Reader, reqID json.
 				st.retry = d
 			}
 		}
+	}
+	if err := origin.Err(); err != nil {
+		return st, err
 	}
 	flush()
 	return st, nil
@@ -732,7 +741,7 @@ func (t *HTTPTransport) listen() {
 				failures++
 			} else {
 				failures = 0
-				next, readErr := t.readSSE(context.TODO(), body, nil)
+				next, readErr := t.readSSE(ctx, body, nil)
 				_ = body.Close()
 				if readErr != nil {
 					t.reportError(readErr)
