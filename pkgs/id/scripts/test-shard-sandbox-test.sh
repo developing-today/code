@@ -104,6 +104,9 @@ diff -u "$tmp/targets" "$tmp/picked" || fail 'small partition dropped or repeate
 # The bins lane takes the serial group first (7 + 260 + 34), while
 # the docs lane takes the remaining links (35 + 266).
 (
+  # This recorder only checks assignment. The separate batch fixture
+  # below provides the JUnit reports expected in a Nix build.
+  unset NIX_BUILD_TOP
   mkdir -p "$tmp/timed/tests"
   cd "$tmp/timed"
   touch tests/loadgen_websocket.rs tests/case_{001..299}.rs
