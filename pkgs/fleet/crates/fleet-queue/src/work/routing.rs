@@ -208,8 +208,47 @@ pub enum ReplicaError {
     NotClaimable(String),
     /// The caller does not hold this task's lease.
     NotHeld(String),
+    /// A claim proposal used a snapshot older than its configured bound.
+    StaleSnapshot {
+        /// Age of the last complete snapshot, when its timestamp is trustworthy.
+        age_seconds: Option<u64>,
+        /// Maximum permitted snapshot age.
+        max_age_seconds: u64,
+    },
     /// The replica itself could not be reached.
     Unavailable(String),
+}
+
+/// Default freshness bound for the seat-side coordination snapshot (#36633).
+pub const DEFAULT_REPLICA_MAX_AGE_SECONDS: u64 = 6 * 60 * 60;
+
+/// Return the age of a snapshot, refusing snapshots over `max_age_seconds`.
+/// Missing snapshots are left to the caller's existing empty-snapshot behavior;
+/// a clock that moved behind the refresh time fails closed because its age is
+/// not trustworthy.
+pub(crate) fn snapshot_age(
+    now_unix: i64,
+    refreshed_unix: Option<i64>,
+    max_age_seconds: u64,
+) -> Result<Option<u64>, ReplicaError> {
+    let Some(refreshed_unix) = refreshed_unix else {
+        return Ok(None);
+    };
+    let Some(age_seconds) = now_unix.checked_sub(refreshed_unix).filter(|age| *age >= 0) else {
+        return Err(ReplicaError::StaleSnapshot {
+            age_seconds: None,
+            max_age_seconds,
+        });
+    };
+    let age_seconds = age_seconds as u64;
+    if age_seconds > max_age_seconds {
+        Err(ReplicaError::StaleSnapshot {
+            age_seconds: Some(age_seconds),
+            max_age_seconds,
+        })
+    } else {
+        Ok(Some(age_seconds))
+    }
 }
 
 /// The minimal interface a local coordination replica must satisfy so
@@ -284,7 +323,7 @@ pub trait CoordinationReplica {
 /// tests. `sync_up` reports every local claim as synced — a claim
 /// honored locally is honored globally — and consumes the injected
 /// cloud-side view after reporting it.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct MemoryReplica {
     now_unix: i64,
     claims: HashMap<i64, ReplicaClaim>,
@@ -292,6 +331,23 @@ pub struct MemoryReplica {
     checkpoints: HashMap<i64, String>,
     cloud_claims: HashMap<i64, (String, String)>,
     snapshot: HashMap<i64, ReplicaTask>,
+    snapshot_refreshed_unix: Option<i64>,
+    max_snapshot_age_seconds: u64,
+}
+
+impl Default for MemoryReplica {
+    fn default() -> Self {
+        Self {
+            now_unix: 0,
+            claims: HashMap::new(),
+            expiries: HashMap::new(),
+            checkpoints: HashMap::new(),
+            cloud_claims: HashMap::new(),
+            snapshot: HashMap::new(),
+            snapshot_refreshed_unix: None,
+            max_snapshot_age_seconds: DEFAULT_REPLICA_MAX_AGE_SECONDS,
+        }
+    }
 }
 
 impl MemoryReplica {
@@ -306,6 +362,12 @@ impl MemoryReplica {
     /// Move the fake clock; leases expire against this time.
     pub fn set_now(&mut self, now_unix: i64) {
         self.now_unix = now_unix;
+    }
+
+    /// Configure the maximum age allowed for a claim proposal from this
+    /// replica's snapshot. Zero permits only a snapshot refreshed this second.
+    pub fn set_max_snapshot_age_seconds(&mut self, max_age_seconds: u64) {
+        self.max_snapshot_age_seconds = max_age_seconds;
     }
 
     /// Record that the cloud holds `task_id` for (`worker`, `lane`)
@@ -338,6 +400,15 @@ impl MemoryReplica {
             ))),
         }
     }
+
+    fn ensure_snapshot_fresh(&self) -> Result<(), ReplicaError> {
+        snapshot_age(
+            self.now_unix,
+            self.snapshot_refreshed_unix,
+            self.max_snapshot_age_seconds,
+        )
+        .map(|_| ())
+    }
 }
 
 impl CoordinationReplica for MemoryReplica {
@@ -354,6 +425,7 @@ impl CoordinationReplica for MemoryReplica {
                 claim.worker
             )));
         }
+        self.ensure_snapshot_fresh()?;
         let claim = ReplicaClaim {
             task_id,
             worker: worker.to_string(),
@@ -391,6 +463,7 @@ impl CoordinationReplica for MemoryReplica {
 
     fn refresh_snapshot(&mut self, tasks: &[ReplicaTask]) -> Result<(), ReplicaError> {
         self.snapshot = tasks.iter().map(|t| (t.task_id, t.clone())).collect();
+        self.snapshot_refreshed_unix = Some(self.now_unix);
         Ok(())
     }
 
@@ -400,6 +473,7 @@ impl CoordinationReplica for MemoryReplica {
         lane: &str,
         lease_seconds: i64,
     ) -> Result<Option<ReplicaClaim>, ReplicaError> {
+        self.ensure_snapshot_fresh()?;
         // Only the single best candidate is claimed, so select it
         // in one pass instead of collecting and sorting them all:
         // `pick_key` is a total order (its last element is the
@@ -449,9 +523,9 @@ mod tests {
     use std::collections::HashMap;
 
     use super::{
-        CoordinationReplica, DbRoute, DoubleClaim, LegAvailability, MemoryReplica, Mode,
-        ROUTE_ORDER, ReconcileReport, ReplicaClaim, ReplicaError, ReplicaTask, mode_line,
-        route_for,
+        CoordinationReplica, DEFAULT_REPLICA_MAX_AGE_SECONDS, DbRoute, DoubleClaim,
+        LegAvailability, MemoryReplica, Mode, ROUTE_ORDER, ReconcileReport, ReplicaClaim,
+        ReplicaError, ReplicaTask, mode_line, route_for, snapshot_age,
     };
     use proptest::{prop_assert, prop_assert_eq, proptest};
 
@@ -690,6 +764,29 @@ mod tests {
     }
 
     proptest! {
+        #[test]
+        fn snapshot_age_gate_matches_the_strict_bound(
+            age_seconds in 0u64..=(DEFAULT_REPLICA_MAX_AGE_SECONDS * 2),
+            max_age_seconds in 0u64..=DEFAULT_REPLICA_MAX_AGE_SECONDS,
+        ) {
+            // Oracle: a snapshot is usable exactly through its configured
+            // age; only an age strictly greater than the bound is stale.
+            let refreshed_unix = 1_000i64;
+            let now_unix = refreshed_unix + age_seconds as i64;
+            let actual = snapshot_age(now_unix, Some(refreshed_unix), max_age_seconds);
+            if age_seconds > max_age_seconds {
+                prop_assert_eq!(
+                    actual,
+                    Err(ReplicaError::StaleSnapshot {
+                        age_seconds: Some(age_seconds),
+                        max_age_seconds,
+                    })
+                );
+            } else {
+                prop_assert_eq!(actual, Ok(Some(age_seconds)));
+            }
+        }
+
         #[test]
         fn memory_replica_matches_model_over_generated_sequences(
             ops in proptest::collection::vec(

@@ -33,7 +33,8 @@ use super::mode_report::{attach_mode_line, legs_store_down_replica};
 use super::support::parse_ts;
 use super::{call_result, list_rows, now_micros};
 use crate::work::routing::{
-    CoordinationReplica, DoubleClaim, ReconcileReport, ReplicaClaim, ReplicaError, ReplicaTask,
+    CoordinationReplica, DEFAULT_REPLICA_MAX_AGE_SECONDS, DoubleClaim, ReconcileReport,
+    ReplicaClaim, ReplicaError, ReplicaTask,
 };
 use crate::work::sqlite_replica::SqliteReplica;
 
@@ -42,6 +43,9 @@ use crate::work::sqlite_replica::SqliteReplica;
 /// disables the replica entirely (the client holds none).
 pub(super) const REPLICA_PATH_ENV: &str = "FLEET_QUEUE_REPLICA_PATH";
 pub(super) const REPLICA_ENV: &str = "FLEET_QUEUE_REPLICA";
+/// Maximum permitted age, in seconds, for the replica snapshot to propose a
+/// local claim. Invalid values fail closed with `status=stale`.
+pub(super) const REPLICA_MAX_AGE_ENV: &str = "FLEET_QUEUE_REPLICA_MAX_AGE_SECONDS";
 
 /// The default replica location under the resolved home: the
 /// fleet state directory, beside the other per-seat state files.
@@ -57,6 +61,15 @@ fn replica_disabled(value: Option<&str>) -> bool {
         value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
         Some("off" | "0" | "false" | "no")
     )
+}
+
+fn replica_max_age_from(value: Option<&str>) -> Result<u64, String> {
+    let Some(raw) = value else {
+        return Ok(DEFAULT_REPLICA_MAX_AGE_SECONDS);
+    };
+    raw.parse::<u64>().map_err(|_| {
+        format!("{REPLICA_MAX_AGE_ENV} must be a non-negative integer number of seconds")
+    })
 }
 
 /// Resolve the replica path from its inputs (kept pure so the
@@ -208,6 +221,24 @@ fn replica_error_json(verb: &str, msg: &str) -> Value {
     out
 }
 
+fn stale_snapshot_json(
+    age_seconds: Option<u64>,
+    max_age_seconds: Option<u64>,
+    error: Option<&str>,
+) -> Value {
+    let mut out = json!({
+        "status": "stale",
+        "age_seconds": age_seconds,
+        "max_age_seconds": max_age_seconds,
+        "via": "local-replica",
+    });
+    if let Some(error) = error {
+        out["error"] = json!(error);
+    }
+    attach_mode_line(&mut out, "claim", legs_store_down_replica());
+    out
+}
+
 /// Claim request keys whose semantics the replica cannot honor
 /// (#16874 Decision 1): batch shapes, the /claim-flow ledger
 /// steps (the bind path never reaches the replica — it sets
@@ -259,6 +290,13 @@ fn serve_claim_with(replica: &mut SqliteReplica, body: &Value) -> Option<(Value,
                 attach_mode_line(&mut out, "claim", legs_store_down_replica());
                 Some((out, NO_CLAIM_EXIT))
             }
+            Err(ReplicaError::StaleSnapshot {
+                age_seconds,
+                max_age_seconds,
+            }) => Some((
+                stale_snapshot_json(age_seconds, Some(max_age_seconds), None),
+                NO_CLAIM_EXIT,
+            )),
             Err(_) => None,
         },
         None => match replica.pick(&worker, &lane, lease_seconds) {
@@ -268,6 +306,13 @@ fn serve_claim_with(replica: &mut SqliteReplica, body: &Value) -> Option<(Value,
                 attach_mode_line(&mut out, "claim", legs_store_down_replica());
                 Some((out, NO_CLAIM_EXIT))
             }
+            Err(ReplicaError::StaleSnapshot {
+                age_seconds,
+                max_age_seconds,
+            }) => Some((
+                stale_snapshot_json(age_seconds, Some(max_age_seconds), None),
+                NO_CLAIM_EXIT,
+            )),
             Err(_) => None,
         },
     }
@@ -280,6 +325,14 @@ pub(super) fn serve_claim(body: &Value) -> Option<(Value, i32)> {
         return None;
     }
     let mut replica = open_client_replica(now_unix())?;
+    let configured_max_age = std::env::var(REPLICA_MAX_AGE_ENV).ok();
+    let max_age_seconds = match replica_max_age_from(configured_max_age.as_deref()) {
+        Ok(value) => value,
+        Err(error) => {
+            return Some((stale_snapshot_json(None, None, Some(&error)), NO_CLAIM_EXIT));
+        }
+    };
+    replica.set_max_snapshot_age_seconds(max_age_seconds);
     serve_claim_with(&mut replica, body)
 }
 
@@ -618,6 +671,17 @@ mod tests {
     }
 
     #[test]
+    fn replica_max_age_configuration_defaults_and_rejects_invalid_values() {
+        assert_eq!(
+            replica_max_age_from(None),
+            Ok(DEFAULT_REPLICA_MAX_AGE_SECONDS)
+        );
+        assert_eq!(replica_max_age_from(Some("90")), Ok(90));
+        assert!(replica_max_age_from(Some("six-hours")).is_err());
+        assert!(replica_max_age_from(Some("-1")).is_err());
+    }
+
+    #[test]
     fn row_mapping_carries_the_coordination_fields() {
         let row = json!({
             "id": 42,
@@ -747,8 +811,11 @@ mod tests {
         }
         assert_eq!(picked, vec![3, 2, 1]);
         // The store is durable: a fresh handle at a later clock
-        // still holds the claims and now finds the parked task due.
+        // still holds the claims and now finds the parked task due. This
+        // fixture advances a day to isolate the park-timer oracle from the
+        // default six-hour freshness gate.
         let mut reopened = open_replica_at(&path, 1_796_032_800).expect("replica reopens");
+        reopened.set_max_snapshot_age_seconds(24 * 60 * 60 + 1);
         let claim = reopened.pick("worker-a", "lane-x", 300).unwrap().unwrap();
         assert_eq!(claim.task_id, 4);
     }
@@ -794,6 +861,58 @@ mod tests {
         // The next pick follows the same order.
         let (out, code) = serve_claim_with(&mut replica, &body).expect("replica serves");
         assert_eq!((out["id"].as_i64(), code), (Some(2), 0));
+    }
+
+    #[test]
+    fn stale_snapshot_refuses_claim_and_reports_its_age() {
+        // Oracle (issue #36633, stale-mirror acceptance): after a
+        // persisted snapshot exceeds the six-hour default, both an
+        // unscoped pick and an exact by-id proposal return status=stale
+        // without recording a local claim. A fresh snapshot then restores
+        // the local claim path.
+        let tmp = TempDir::new("stale-snapshot");
+        let path = tmp.0.join("coordination-replica.sqlite3");
+        let tasks = [task(7, Some(1), 900)];
+        let mut seeded = SqliteReplica::open(&path, 1_000).unwrap();
+        seeded.refresh_snapshot(&tasks).unwrap();
+        drop(seeded);
+        let mut replica = SqliteReplica::open(&path, 1_000 + 6 * 60 * 60 + 1).unwrap();
+
+        let body = json!({"worker": "worker-a", "lane": "lane-x", "lease_seconds": 300});
+        let (out, code) = serve_claim_with(&mut replica, &body)
+            .expect("a stale snapshot is a handled refusal, not a fallback route");
+
+        assert_eq!(code, NO_CLAIM_EXIT);
+        assert_eq!(out["status"], json!("stale"));
+        assert_eq!(out["age_seconds"], json!(6 * 60 * 60 + 1));
+        assert_eq!(out["max_age_seconds"], json!(6 * 60 * 60));
+        assert!(replica.local_claims().unwrap().is_empty());
+
+        let by_id = json!({
+            "worker": "worker-a",
+            "lane": "lane-x",
+            "lease_seconds": 300,
+            "task_id": 7,
+        });
+        let (out, code) = serve_claim_with(&mut replica, &by_id).unwrap();
+        assert_eq!(code, NO_CLAIM_EXIT);
+        assert_eq!(out["status"], json!("stale"));
+        assert!(replica.local_claims().unwrap().is_empty());
+
+        replica.refresh_snapshot(&tasks).unwrap();
+        let (fresh, fresh_code) = serve_claim_with(&mut replica, &body).unwrap();
+        assert_eq!(fresh_code, 0);
+        assert_eq!(fresh["status"], json!("claimed"));
+        assert_eq!(fresh["id"], json!(7));
+
+        replica.set_max_snapshot_age_seconds(60);
+        replica.refresh_snapshot(&tasks).unwrap();
+        replica.set_now(1_000 + 6 * 60 * 60 + 1 + 61);
+        let (custom_stale, custom_code) = serve_claim_with(&mut replica, &body).unwrap();
+        assert_eq!(custom_code, NO_CLAIM_EXIT);
+        assert_eq!(custom_stale["status"], json!("stale"));
+        assert_eq!(custom_stale["age_seconds"], json!(61));
+        assert_eq!(custom_stale["max_age_seconds"], json!(60));
     }
 
     #[test]
