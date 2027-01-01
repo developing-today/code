@@ -886,3 +886,26 @@ test("recorded first-party ticks need current, explicit clock authority on every
   const withdrawn = { ...policy, grants, observe() { grants.clear(); } };
   await assert.rejects(verifyDemo(release, withdrawn, object.id, object.bytes), /capability|revoked/);
 });
+
+test("oracle: Roc stack metadata is checked in the original index space and never re-exported", async () => {
+  const stack = [["__stack_pointer", 3, 0], ["__stack_low", 3, 2], ["__stack_high", 3, 3]];
+  const guest = stackExports => buildSyntheticRocWasmBytes({}, { stackExports });
+  const bytes = guest(stack);
+  const rewritten = instrument(bytes, 1);
+  const names = module => WebAssembly.Module.exports(new WebAssembly.Module(module)).map(e => e.name);
+  assert.deepEqual(names(rewritten), names(instrument(original, 1)));
+  assert.deepEqual(names(bytes).slice(-3), stack.map(e => e[0]));
+  const app = await WebWasmApp.instantiate(bytes, 13n);
+  const result = await runIsolated({ ...await fixture(bytes), actions: [{ op: "view" }] }, host());
+  assert.equal(result.ok, true, result.reason);
+  assert.deepEqual(result.results, [app.view()]);
+  for (const invalid of [
+    stack.slice(1), [...stack, ["unrelated", 3, 1]],
+    [stack[0], ["__stack_low", 3, 1], stack[2]],
+    [["__stack_pointer", 0, 2], stack[1], stack[2]],
+  ]) {
+    const input = guest(invalid);
+    assert.equal(WebAssembly.validate(input), true);
+    assert.throws(() => instrument(input, 1), error => error.code === "abi");
+  }
+});

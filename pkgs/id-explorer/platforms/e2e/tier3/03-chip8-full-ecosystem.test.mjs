@@ -1,5 +1,5 @@
 // Tier 3 — Cross-Feature Pairwise Interactions: Full CHIP-8 Ecosystem (#31013, #31678, #31684, #31680).
-// Verifies 40-ROM manifest <-> catalog <-> parseConsoleRoute deep links, 4-way parity across
+// Verifies 76-ROM manifest <-> catalog <-> parseConsoleRoute deep links, 4-way parity across
 // inventory/manifest/notices/THIRD_PARTY_NOTICES, real .ch8 ROMs <-> validateChip8RomHex,
 // 3-profile descriptor <-> save-envelope isolation, and createChip8Console browse/select/fail-closed host.
 
@@ -20,7 +20,7 @@ const FORBIDDEN_LIC_RE = /(?:^|[-_.+\s(])(?:nc|(?:a|l)?gpl|sspl|busl)(?:$|[-_.+\
 test(
   oracleName(
     "ORA-CHIP8-31684",
-    "all 40 CC0 ROMs in manifest.json round-trip cleanly across createChip8Catalog, buildChip8DeepLink, parseConsoleRoute, and resolveDeepLink",
+    "all 76 CC0 ROMs in manifest.json round-trip cleanly across createChip8Catalog, buildChip8DeepLink, parseConsoleRoute, and resolveDeepLink",
   ),
   async () => {
     const {
@@ -38,8 +38,6 @@ test(
     const { defaultRegistry } = await importRepoModule(
       "pkgs/id-explorer/platforms/system-registry.mjs",
     );
-    const chip8System = defaultRegistry.get("chip8");
-    assert.ok(chip8System, "defaultRegistry must include chip8");
 
     const manifest = JSON.parse(
       readFileSync(repoPath("pkgs/id/apps/chip8/cartridges/manifest.json"), "utf8"),
@@ -47,10 +45,13 @@ test(
     const catalog = createChip8Catalog(manifest);
     const consoleCtrl = createChip8Console({ manifest });
     const entries = catalog.list();
-    assert.equal(entries.length, 40);
+    assert.equal(entries.length, 76);
 
     for (const cart of entries) {
-      const manifestCheck = validateCartridgeManifest(cart, chip8System);
+      assert.equal(cart.systemId, cart.profileId);
+      const system = defaultRegistry.get(cart.profileId);
+      assert.ok(system, cart.profileId);
+      const manifestCheck = validateCartridgeManifest(cart, system);
       assert.equal(
         manifestCheck.ok,
         true,
@@ -68,7 +69,7 @@ test(
       const parsed = parseConsoleRoute(url.pathname, url.search);
       assert.equal(parsed.ok, true, `parseConsoleRoute rejected ${link}: ${parsed.reason}`);
       assert.equal(parsed.value.kind, "cart");
-      assert.equal(parsed.value.systemId, "chip8");
+      assert.equal(parsed.value.systemId, cart.systemId);
       assert.equal(parsed.value.slug, slug);
       assert.equal(cart.sha256.startsWith(parsed.value.sha256Prefix), true);
 
@@ -76,6 +77,9 @@ test(
       assert.equal(resolved.ok, true, `resolveDeepLink failed for ${link}: ${resolved.code} ${resolved.reason}`);
       assert.equal(resolved.cartridge.cartridgeId, cart.cartridgeId);
       assert.equal(resolved.cartridge.sha256, cart.sha256);
+      const sibling = cart.systemId === "chip8" ? "xochip" : "chip8";
+      const wrongProfile = url.pathname.replace(`/system/${cart.systemId}/`, `/system/${sibling}/`);
+      assert.equal(consoleCtrl.resolveDeepLink(wrongProfile, url.search).ok, false);
     }
   },
 );
@@ -83,7 +87,7 @@ test(
 test(
   oracleName(
     "ORA-CHIP8-31678",
-    "4-way parity across inventory.json (104), manifest.json (40), notices/chip8-archive.json (40), and cartridges/THIRD_PARTY_NOTICES.md",
+    "4-way parity across inventory.json (104), manifest.json (76), notices/chip8-archive.json (76), and cartridges/THIRD_PARTY_NOTICES.md",
   ),
   () => {
     const inventory = JSON.parse(
@@ -106,9 +110,9 @@ test(
 
     const allowedBase = inventory.entries.filter((e) => e.verdict === "ALLOW_BASE_CHIP8");
     assert.equal(allowedBase.length, 40);
-    assert.equal(manifest.cartridges.length, 40);
-    assert.equal(archiveNotice.totalCartridges, 40);
-    assert.equal(archiveNotice.cartridges.length, 40);
+    assert.equal(manifest.cartridges.length, 76);
+    assert.equal(archiveNotice.totalCartridges, 76);
+    assert.equal(archiveNotice.cartridges.length, 76);
 
     // Every manifest/notice/inventory entry must share exact upstream revision and zero NC/GPL.
     assert.equal(manifest.upstreamRevision, inventory.upstreamRevision);
@@ -117,7 +121,15 @@ test(
     assert.equal(archiveNotice.noNC, true);
     assert.equal(archiveNotice.noGPL, true);
 
-    const allowedByUrl = new Map(allowedBase.map((e) => [e.upstreamUrl, e]));
+    const approved = new Map([
+      ["ALLOW_BASE_CHIP8", "chip8"],
+      ["ALLOW_AFTER_31680_SCHIP", "superchip"],
+      ["ALLOW_AFTER_31680_XOCHIP", "xochip"],
+    ]);
+    const allowedByUrl = new Map(
+      inventory.entries.filter((e) => approved.has(e.verdict)).map((e) => [e.upstreamUrl, e]),
+    );
+    assert.equal(allowedByUrl.size, 76);
     const noticeById = new Map(archiveNotice.cartridges.map((c) => [c.cartridgeId, c]));
 
     for (const cart of manifest.cartridges) {
@@ -126,7 +138,9 @@ test(
 
       // 1. Inventory parity (note: inventory cartridgeId may use underscore while manifest normalizes kebab slug; upstreamUrl is exact 1-to-1 key).
       const invEntry = allowedByUrl.get(cart.upstreamUrl);
-      assert.ok(invEntry, `manifest cartridge ${cart.cartridgeId} missing from ALLOW_BASE_CHIP8 in inventory.json`);
+      assert.ok(invEntry, `manifest cartridge ${cart.cartridgeId} missing from approved inventory`);
+      assert.equal(approved.get(invEntry.verdict), cart.profileId);
+      allowedByUrl.delete(cart.upstreamUrl);
       assert.equal(invEntry.sizeBytes, cart.sizeBytes, `sizeBytes mismatch vs inventory for ${cart.cartridgeId}`);
       assert.equal(invEntry.spdx, "CC0-1.0");
 
@@ -136,6 +150,8 @@ test(
       assert.equal(noticeEntry.sha256, cart.sha256, `sha256 mismatch vs chip8-archive.json for ${cart.cartridgeId}`);
       assert.equal(noticeEntry.sizeBytes, cart.sizeBytes, `sizeBytes mismatch vs chip8-archive.json for ${cart.cartridgeId}`);
       assert.equal(noticeEntry.spdx, "CC0-1.0");
+      assert.equal(noticeEntry.upstreamUrl, cart.upstreamUrl);
+      noticeById.delete(cart.cartridgeId);
 
       // 3. THIRD_PARTY_NOTICES.md parity.
       assert.ok(
@@ -147,6 +163,9 @@ test(
         `THIRD_PARTY_NOTICES.md missing sha256 '${cart.sha256}' for '${cart.cartridgeId}'`,
       );
     }
+
+    assert.equal(allowedByUrl.size, 0);
+    assert.equal(noticeById.size, 0);
 
     // Verify no NC or GPL license token appears in any shipped inventory/manifest/notice entry.
     for (const entry of inventory.entries) {
@@ -160,7 +179,7 @@ test(
 test(
   oracleName(
     "ORA-CHIP8-31013",
-    "player/commands.mjs validateChip8RomHex accepts hex-encoded real .ch8 ROMs (40 archive + base_smoke.ch8) and rejects malformed/oversized inputs",
+    "player/commands.mjs validateChip8RomHex accepts hex-encoded real .ch8 ROMs (76 archive + base_smoke.ch8) and rejects malformed/oversized inputs",
   ),
   async () => {
     const { validateChip8RomHex, CHIP8_MAX_ROM_BYTES } = await importRepoModule(
@@ -177,12 +196,14 @@ test(
         label: cart.cartridgeId,
         path: repoPath("pkgs/id/apps/chip8/cartridges/roms", file),
         expectedSize: cart.sizeBytes,
+        profile: cart.profileId,
       };
     });
     romPaths.push({
       label: "fixtures/base_smoke.ch8",
       path: repoPath("pkgs/id/apps/chip8/fixtures/base_smoke.ch8"),
       expectedSize: null,
+      profile: "chip8",
     });
 
     for (const item of romPaths) {
@@ -192,14 +213,19 @@ test(
         assert.equal(bytes.byteLength, item.expectedSize);
       }
       const hex = Buffer.from(bytes).toString("hex").toUpperCase();
-      const checked = validateChip8RomHex(hex);
+      const checked = validateChip8RomHex(hex, item.profile);
       assert.equal(checked.ok, true, `validateChip8RomHex rejected real ROM ${item.label}: ${checked.error}`);
       assert.equal(checked.bytes, bytes.byteLength);
       assert.equal(checked.hex, hex);
-      assert.equal(checked.command, `load ${hex}`);
+      if (item.profile === "chip8") assert.equal(checked.command, `load ${hex}`);
+      else assert.deepEqual(JSON.parse(checked.command), { kind: "LoadHex", profile: item.profile, hex });
     }
 
     // Fail-closed checks on oversized, odd-length, empty, and non-hex inputs.
+    assert.equal(validateChip8RomHex("00E0", "unknown").ok, false);
+    assert.equal(validateChip8RomHex("aa".repeat(3585), "superchip").ok, false);
+    assert.equal(validateChip8RomHex("aa".repeat(65024), "xochip").ok, true);
+    assert.equal(validateChip8RomHex("aa".repeat(65025), "xochip").ok, false);
     assert.equal(validateChip8RomHex("").ok, false);
     assert.equal(validateChip8RomHex("   \n\t ").ok, false);
     assert.equal(validateChip8RomHex("00E").ok, false);
@@ -308,7 +334,7 @@ test(
 test(
   oracleName(
     "ORA-CHIP8-31684",
-    "createChip8Console <-> 40-ROM catalog <-> chip8.mjs fail-closed host preserves catalog/selection state without auto-running",
+    "createChip8Console <-> 76-ROM catalog <-> chip8.mjs fail-closed host preserves catalog/selection state without auto-running",
   ),
   async () => {
     const { createChip8Console } = await importRepoModule(
@@ -347,8 +373,10 @@ test(
     // Explicit profile switching works cleanly and returns back to base chip8.
     assert.equal(ctrl.selectProfile("superchip").ok, true);
     assert.equal(ctrl.getConsoleState().profileId, "superchip");
+    assert.equal(ctrl.browse().length, 17);
     assert.equal(ctrl.selectProfile("xochip").ok, true);
     assert.equal(ctrl.getConsoleState().profileId, "xochip");
+    assert.equal(ctrl.browse().length, 19);
     assert.equal(ctrl.selectProfile("chip8").ok, true);
     assert.equal(ctrl.getConsoleState().profileId, "chip8");
 
@@ -371,7 +399,7 @@ test(
     assert.equal(after.insertedCart, null);
     assert.equal(after.running, false);
     assert.equal(after.highlightedCart.cartridgeId, target.cartridgeId);
-    assert.equal(ctrl.catalog.list().length, 40);
+    assert.equal(ctrl.catalog.list().length, 76);
     assert.equal(ctrl.saveStore.size(), 0);
   },
 );

@@ -98,11 +98,24 @@ function signatures(r) {
 }
 
 function abi(r, types, functions, out, fuel) {
-  const count = r.uint(), start = r.at, missing = new Set(required.keys());
+  const count = r.uint(), missing = new Set(required.keys());
+  // Current Roc/LLD emits these three globals around any app-specific
+  // globals. Verify the complete layout in the original index space, then
+  // keep all three private. They are not part of the guest web ABI.
+  const stack = new Map([
+    ["__stack_pointer", 0], ["__stack_low", fuel - 2], ["__stack_high", fuel - 1],
+  ]);
+  const kept = [];
   missing.add("memory");
-  check(count <= required.size + 3, "abi");
+  check(count <= required.size + diagnostics.size + 1 + stack.size, "abi");
   for (let n = 0; n < count; ++n) {
+    const start = r.at;
     const name = names.decode(r.vector()), kind = r.byte(), index = r.uint();
+    if (stack.has(name)) {
+      check(kind === 3 && fuel >= 3 && index === stack.get(name), "abi");
+      stack.delete(name);
+      continue;
+    }
     if (name === "memory") check(kind === 2 && index === 0, "abi");
     else {
       const expected = diagnostics.has(name) ? [[],[i]] : required.get(name);
@@ -111,9 +124,10 @@ function abi(r, types, functions, out, fuel) {
         list.length === actual[k].length && list.every((t, l) => t === actual[k][l])), "abi");
     }
     missing.delete(name);
+    kept.push(r.bytes.subarray(start, r.at));
   }
-  check(!missing.size, "abi");
-  out.put(u32(count + 2), r.bytes.subarray(start, r.at));
+  check(!missing.size && (stack.size === 0 || stack.size === 3), "abi");
+  out.put(u32(kept.length + 2), ...kept);
   for (const [name, index] of [["_id_fuel", fuel], ["_id_oom", fuel + 1]]) {
     out.vector(utf8.encode(name));
     out.put([3], u32(index));
