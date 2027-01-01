@@ -261,12 +261,18 @@ class CheckRegressionTests(unittest.TestCase):
             checked += len(rows)
         self.assertEqual((checked, len(profiles), len(engines)), (28, 25, 3))
 
-    def test_hosted_x86_8370c_references(self) -> None:
-        """Oracle: five early references, five independent repeats and 28 first measurements on the 8370C."""
+    def test_hosted_x86_8370c_and_9v45_references(self) -> None:
+        """Oracle: each model keeps its five early references and adds only 25 adapters and three engines."""
         baseline = load_baselines()
-        early = "53077266250"
-        model = "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
-        for run_id, revision, expected in ((early, "5cc60b0e", (4, 5, 0, 0)), ("53121235322", "f62cae21", (6, 33, 25, 3))):
+        intel = "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
+        amd = "AMD EPYC 9V45 96-Core Processor"
+        runs = [
+            ("53077266250", "5cc60b0e", intel, (4, 5, 0, 0)),
+            ("53121235322", "f62cae21", intel, (6, 33, 25, 3)),
+            ("53083185148", "0be4e9ab", amd, (4, 5, 0, 0)),
+            ("53127277452", "90cc609f", amd, (6, 33, 25, 3)),
+        ]
+        for run_id, revision, model, expected in runs:
             with self.subTest(run_id=run_id):
                 archive = HERE / "evidence" / "36101" / run_id / "x86_64"
                 files = sorted(archive.rglob("*.json"))
@@ -286,7 +292,11 @@ class CheckRegressionTests(unittest.TestCase):
                             profiles.add(row["workload"]["systemId"])
                         elif path.name == "vm-bench-x86_64-native.json":
                             engines.add(row["target"]["runtimeVersion"])
-                        first = run_id == early or path.name in {"adapters.json", "vm-bench-x86_64-native.json"}
+                        first = run_id in {"53077266250", "53083185148"} or path.name in {
+                            "adapters.json", "vm-bench-x86_64-native.json"
+                        }
+                        if row["workload"]["id"] == "adapter-wasm4":
+                            self.assertEqual(row["timings"]["fuelUsed"], 145)
                         self.assertEqual(baseline["results"].count(row), int(first))
                         other = copy.deepcopy(row)
                         other["environment"]["hardwareModel"] = "Intel(R) Xeon(R) 6975P-C"
@@ -297,6 +307,40 @@ class CheckRegressionTests(unittest.TestCase):
                     self.assertEqual(sum(n.startswith("OK:") for n in notes), len(rows), notes)
                     checked += len(rows)
                 self.assertEqual((len(files), checked, len(profiles), len(engines)), expected)
+
+    def test_historical_x86_builtin_and_roc_hosts(self) -> None:
+        """Oracle: four five-workload runs, with only the second 9V74 run held out for replay."""
+        baseline = load_baselines()
+        expected = {"chip8-micro-js", "wasm4-micro-wasm", "chip8-roc-host", "superchip-roc-host", "xochip-roc-host"}
+        epyc = "AMD EPYC 9V74 80-Core Processor"
+        runs = [
+            ("53076352901", "a50b4008", epyc),
+            ("53078217067", "a72f4fce", "INTEL(R) XEON(R) PLATINUM 8573C"),
+            ("53079705925", "5ad383d0", epyc),
+            ("53083185148", "0be4e9ab", "AMD EPYC 9V45 96-Core Processor"),
+        ]
+        for run, revision, model in runs:
+            with self.subTest(run=run):
+                files = sorted((HERE / "evidence" / "36101" / run / "x86_64").rglob("*.json"))
+                self.assertEqual(len(files), 4)
+                checked = []
+                for path in files:
+                    doc = json.loads(path.read_text(encoding="utf-8"))
+                    rows, _ = check_regression.unpack_document(doc, "archived")
+                    self.assertTrue(rows)
+                    for row in rows:
+                        self.assertEqual(row["environment"]["hardwareModel"], model)
+                        self.assertEqual(row["environment"]["gitRevision"], revision)
+                        self.assertEqual(row["environment"]["runnerVersion"], "node v24.24.0")
+                        self.assertEqual(row["target"]["isolation"], "isolated")
+                        self.assertEqual(row["workload"]["ticksExecuted"], 120)
+                        self.assertEqual(row["workload"]["ticksSkipped"], 0)
+                        self.assertEqual(baseline["results"].count(row), int(run != "53079705925"))
+                        checked.append(row["workload"]["id"])
+                    failures, notes = check_regression.evaluate_suite(doc, baseline, load_thresholds(), strict_budgets=True)
+                    self.assertEqual(failures, [])
+                    self.assertEqual(sum(n.startswith("OK:") for n in notes), len(rows), notes)
+                self.assertCountEqual(checked, expected)
 
     def test_hosted_epyc_references(self) -> None:
         """Oracle: all 33 pre-optimization AMD rows match exactly one reference each."""

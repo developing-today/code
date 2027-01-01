@@ -209,6 +209,172 @@ test("DiskOS size queries consume bounded fuel and do not enable arbitrary host 
   assert.equal(adapter.load(diskGame(gameHeaders[2], null, 'require("os")')).code, "forbidden_api");
 });
 
+test("DiskOS callbacks retain chunk locals across frames, save and restore", () => {
+  const bytes = diskGame(gameHeaders[2], null, [
+    "local w, h = screenSize()",
+    "local letters = 'ABC'",
+    "local n = 0",
+    "local pos = { x = w - 16, y = h - 7 }",
+    "local function advance(delta) n = n + delta end",
+    "function _update() advance(1) end",
+    "function _draw()",
+    "  clear(2)",
+    "  for i = 1, #letters do",
+    "    print(letters:sub(i,i),pos.x + (i-1)*4,pos.y,9)",
+    "  end",
+    "  point(n,h-1,15)",
+    "  save_data(0,n)",
+    "end",
+  ].join("\n"));
+  const a = createLiko12Adapter();
+  assert.equal(a.load(bytes).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  assert.equal(a.getStorage()[0], 1);
+  const first = a.getFrame().rgba.slice();
+  assert.deepEqual(pixelRgba(a.getFrame(), 1, 127), [222, 238, 214, 255]);
+  for (let i = 0; i < 3; i++) {
+    let drawn = false;
+    for (let y = 121; y < 127; y++) {
+      for (let x = 176 + i * 4; x < 179 + i * 4; x++) {
+        drawn ||= pixelRgba(a.getFrame(), x, y)[0] === 210;
+      }
+    }
+    assert.ok(drawn, "each letter must be rendered");
+  }
+  const saved = a.snapshot();
+  assert.equal(saved.ok, true);
+  assert.equal(a.runFrame().ok, true);
+  assert.equal(a.getStorage()[0], 2);
+  const second = a.getFrame().rgba.slice();
+  assert.notDeepEqual(first, second);
+  assert.equal(saved.envelope.stateVersion, 2);
+  const legacy = structuredClone(saved.envelope);
+  legacy.stateVersion = 1;
+  const state = legacy.payload.vmState;
+  assert.ok(state.userGlobals.some(([key]) => key.startsWith("@local:")));
+  state.userGlobals = state.userGlobals.filter(([key]) => !key.startsWith("@local:"));
+  assert.equal(a.restore(legacy).code, "unsupported_state_version");
+  assert.equal(a.getStorage()[0], 2);
+  assert.deepEqual(a.getFrame().rgba, second);
+  assert.equal(a.resetSameRom().ok, true);
+  assert.equal(a.restore(saved.envelope).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  assert.equal(a.getStorage()[0], 2);
+  assert.deepEqual(a.getFrame().rgba, second);
+});
+
+test("LIKO-12 refuses a short length or final string before UTF-8 fallback", t => {
+  // Retain the real guest and serialized state. Report a short final field
+  // to both JS readers, including a truncated UTF-8 sequence and an empty tail.
+  const getExports = Object.getOwnPropertyDescriptor(WebAssembly.Instance.prototype, "exports").get;
+  let drop = 0;
+  t.mock.getter(WebAssembly.Instance.prototype, "exports", function () {
+    const ex = getExports.call(this);
+    if (!ex.liko12_save_state) return ex;
+    return {
+      ...ex,
+      liko12_save_state() {
+        const size = ex.liko12_save_state();
+        const bytes = new Uint8Array(ex.memory.buffer, ex.liko12_get_state_ptr(), size);
+        assert.deepEqual([...bytes.slice(-6)], [2, 0, 0, 0, 0xc2, 0xa2]);
+        return size - drop;
+      },
+    };
+  });
+  const adapter = createLiko12Adapter();
+  assert.equal(adapter.load(diskGame(gameHeaders[2], null, "value = '\\xc2\\xa2'")).ok, true);
+  assert.equal(adapter.snapshot().ok, true);
+  for (drop of [1, 2, 3, 6]) {
+    const failed = adapter.snapshot();
+    assert.equal(failed.code, "snapshot_failed");
+    assert.equal(failed.reason, drop <= 2 ? "truncated LK12 string" : "truncated LK12 string length");
+    assert.equal(adapter.readVariable("value"), undefined);
+  }
+  drop = 0;
+  assert.equal(adapter.snapshot().ok, true);
+});
+
+test("DiskOS snapshots round-trip Lua hex escapes without accepting malformed source bytes", () => {
+  const adapter = createLiko12Adapter();
+  const program = [
+    "local raw = '\\xff\\x80'",
+    "local text = '\\xef\\xbb\\xbfready'",
+    "function _draw()",
+    "  if raw == '\\xff\\x80' and text == '\\xef\\xbb\\xbfready' then point(3,4,9) end",
+    "end",
+  ].join("\n");
+  const bytes = diskGame(gameHeaders[2], null, program);
+  assert.equal(adapter.load(bytes).ok, true);
+  const snap = adapter.snapshot();
+  assert.equal(snap.ok, true);
+  const raw = envelope => envelope.payload.vmState.userGlobals.find(([, v]) => v.t === "byteString")[1];
+  assert.equal(raw(snap.envelope).v, "/4A=");
+  assert.equal(adapter.resetSameRom().ok, true);
+  assert.equal(adapter.restore(snap.envelope).ok, true);
+  for (const invalid of ["@@@", "/4A", "QQ==", "A".repeat(65537)]) {
+    const malformed = structuredClone(snap.envelope);
+    raw(malformed).v = invalid;
+    assert.equal(adapter.restore(malformed).code, "invalid_payload");
+  }
+  assert.equal(adapter.runFrame().ok, true);
+  assert.deepEqual(pixelRgba(adapter.getFrame(), 3, 4), [210, 125, 44, 255]);
+  const bad = bytes.slice();
+  bad[bad.length - 2] = 0xff;
+  assert.equal(adapter.validate(bad).ok, false);
+});
+
+test("DiskOS saves retain captured library and drawing aliases with registered IDs only", () => {
+  const a = createLiko12Adapter();
+  const bytes = diskGame(gameHeaders[2], null, [
+    "local draw = point",
+    "local floor = math.floor",
+    "local step = 0",
+    "function _draw() step = step+1 draw(floor(step+1.5),5,9) end",
+  ].join("\n"));
+  assert.equal(a.load(bytes).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  const saved = a.snapshot();
+  assert.equal(saved.ok, true);
+  assert.equal(saved.envelope.payload.vmState.userGlobals.filter(([, value]) => value.t === "builtin").length, 2);
+  assert.equal(a.resetSameRom().ok, true);
+  assert.equal(a.restore(saved.envelope).ok, true);
+  for (const id of [0, 255, 256, -1, 1.5]) {
+    const invalid = structuredClone(saved.envelope);
+    invalid.payload.vmState.userGlobals.find(([, value]) => value.t === "builtin")[1].id = id;
+    assert.equal(a.restore(invalid).code, "invalid_payload");
+  }
+  assert.equal(a.runFrame().ok, true);
+  assert.deepEqual(pixelRgba(a.getFrame(), 3, 5), [210, 125, 44, 255]);
+});
+
+test("DiskOS top-level bindings follow declaration order and parameters shadow captured values", () => {
+  const a = createLiko12Adapter();
+  const code = [
+    "x = 7",
+    "function original() return x end",
+    "local x = x + 1",
+    "local function earlier() return x end",
+    "local x = x + 2",
+    "local function scalar(x) local y = x * 2 return y end",
+    "local function sum(i) if i == 0 then return 0 end return i + sum(i - 1) end",
+    "function _draw()",
+    "  local a,b = x, earlier()",
+    "  x,b = x + 1, b + 1",
+    "  do local x = 22 save_data(0,x) end",
+    "  save_data(1,original()) save_data(2,earlier()) save_data(3,scalar(6))",
+    "  save_data(4,x) save_data(5,sum(4)) save_data(6,a) save_data(7,b)",
+    "end",
+  ].join("\n");
+  assert.equal(a.load(diskGame(gameHeaders[1], null, code)).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  assert.deepEqual([...a.getStorage().slice(0, 8)], [22, 7, 8, 12, 11, 10, 10, 9]);
+  assert.equal(a.runFrame().ok, true);
+  assert.deepEqual([...a.getStorage().slice(0, 8)], [22, 7, 8, 12, 12, 10, 11, 9]);
+  assert.equal(a.load(diskGame(gameHeaders[1], null, "local s='A' s:unknown()")).code, "type_error");
+  assert.equal(a.load(diskGame(gameHeaders[1], null, "local x=1 x:sub(1,1)")).code, "runtime_error");
+  assert.equal(a.load(diskGame(gameHeaders[1], null, "local os={}")).code, "forbidden_api");
+});
+
 test("DiskGame syntax is narrowly recognized by the compiler, adapter and raw WASM core", () => {
   const adapter = createLiko12Adapter();
   const ex = new WebAssembly.Instance(new WebAssembly.Module(coreWasmBytes), {}).exports;

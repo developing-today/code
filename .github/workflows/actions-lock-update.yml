@@ -42,6 +42,8 @@ env:
   GH_REPO: ${{ github.repository }}
   RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
   DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+  ACTIONLINT_VERSION: "1.7.10"
+  ACTIONLINT_SHA256: "f4c76b71db5755a713e6055cbb0857ed07e103e028bda117817660ebadb4386f"
 
 jobs:
   update:
@@ -95,6 +97,25 @@ jobs:
 
       - name: Verify lockfile consistency
         run: python3 -I .github/scripts/actions-lock.py --check
+
+      - name: Install actionlint (pinned, checksum-verified)
+        if: steps.update.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$tarball"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
+          echo "ACTIONLINT_BIN=$RUNNER_TEMP/actionlint" >> "$GITHUB_ENV"
+
+      - name: Ensure PyYAML for action-metadata validation
+        if: steps.update.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          python3 -c 'import yaml' 2>/dev/null \
+            || python3 -m pip install --break-system-packages --quiet 'pyyaml>=6,<7' \
+            || python3 -m pip install --quiet 'pyyaml>=6,<7'
 
       - name: Validate workflows and actions
         if: steps.update.outputs.changed == 'true'

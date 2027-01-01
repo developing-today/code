@@ -295,6 +295,9 @@ jobs:
           key: roc-web-wasm-v2-shard-${{ matrix.shard }}-${{ steps.shard-hash.outputs.hash }}
       - if: steps.wasm-cache.outputs.cache-hit != 'true'
         uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          # These public builds use the standard Nix cache. No FlakeHub login.
+          determinate: false
       - name: Compile browser modules
         if: steps.wasm-cache.outputs.cache-hit != 'true'
         working-directory: pkgs/id-explorer
@@ -336,6 +339,9 @@ jobs:
         run: npm install --prefer-offline --no-audit --no-fund
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          # These public builds use the standard Nix cache. No FlakeHub login.
+          determinate: false
 
       - name: Cache the locked Brotli decoder crate downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6

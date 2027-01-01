@@ -1036,14 +1036,14 @@ export const BUILTIN_SYSTEMS = Object.freeze([
     compatibility: {
       upstreamName: "CHIP-8",
       tier: "cartridge-runtime",
-      guestFormat: "CHIP-8 bytecode ROM (.ch8)",
+      guestFormat: "CHIP-8 bytecode ROM (.ch8, .c8)",
       scope:
         "Pure Roc CHIP-8 bytecode VM (64x32 1bpp, 4 KiB RAM, 3584 B ROM cap). Runs CHIP-8 bytecode only; not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/chip8.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/chip8.mjs",
     status: "active",
-    extensions: [".ch8"],
+    extensions: [".ch8", ".c8"],
     limits: {
       maxRomBytes: 3584,
       maxMemoryBytes: 4096,
