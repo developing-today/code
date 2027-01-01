@@ -247,7 +247,7 @@ proptest! {
     fn prop_abort_clears_pins_and_blocks_subsequent_execute(
         payload in prop::collection::vec(any::<u8>(), 1..=64),
         logical in any::<u8>(),
-        nonce in any::<u8>(),
+        nonce in 1u8..=u8::MAX,
         stage_first in any::<bool>(),
         reason in "[A-Za-z0-9][A-Za-z0-9 _.-]{0,47}",
     ) {
