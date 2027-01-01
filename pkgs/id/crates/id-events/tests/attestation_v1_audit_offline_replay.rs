@@ -6,6 +6,8 @@
 //! `sign_audit_report` authorization gates, and deterministic `dependencies()`
 //! ordering (`Refs #2039`, `Refs #8794`).
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use id_events::attestation::v1::audit::{
     AUDIT_REPORT_KIND, AuditReport, AuditReportError, AuditScope, AuditVerdict, AuditorRole,
     CheckpointInterval, Plausibility, sign_audit_report,
