@@ -1018,6 +1018,54 @@ and own-path clippy remains unobserved until a verify run gets past the
 id-grants baseline; compile/runtime/clippy proof is the parent's verify
 dispatch.
 
+## Round 38 fix-forward lane B — set fix12b38-id-store-1 (PR #36128)
+
+Verify-1 run 53076363535: all three stems `TEST_RC=101`,
+`CLIPPY_RC_id-store=101`. Clippy segment contains only baseline
+`id-grants` (6 errors) and `id-core` (45 errors) paths — it failed in
+dependencies before reaching any `id-store` test target, so no own-path
+clippy errors were observed; own-path hardening below is static.
+Test-side fixes only; no production code, no public API change, no
+local cargo (rustfmt on the three edited files: clean).
+
+- **default_home_store** (`audit_005026_default_home_store_pass5_proptest.rs`):
+  E0382 borrow of moved `hex2` + 2× E0507 move out of `*author`/`*text`.
+  `prop_assert_eq!` now compares by reference (`&hex2` vs
+  `&hex::encode(..)`, `&q.author` vs `author`, `&q.text` vs `text`);
+  no clones, no assertion weakened. Oracles stand as written:
+  `put_scoped_hash` returns the hex BLAKE3 of the content and removes
+  same-alias superseded hashes in that scope only
+  (`pkgs/id/crates/id-store/src/default_home_store.rs:793-800,816-838`);
+  `add_qotd` ids are `q-{next_seq}` starting at 1 on a fresh seed
+  (`default_home_store.rs:563-570`).
+- **login_wire** (`audit_005026_login_wire_pass5_proptest.rs`):
+  2× E0599 invented `ChallengePurpose::UpdateBinding`/`RebindAccount`
+  + E0369 `LoginRequest: PartialEq` missing. The real variants are
+  `LoginAcceptance`, `DeviceEnrolment { device_key, scope }`,
+  `PasswordReplacement`
+  (`pkgs/id/crates/id-core/src/login_binding.rs:807-821`); the strategy
+  now generates all three, with a valid Ed25519 device key and
+  non-empty scope so `DeviceEnrolment` survives `from_wire`'s
+  `check()` (`login_binding.rs:839-862,1082-1128`). `LoginRequest`
+  derives only `Debug, Clone`
+  (`pkgs/id/crates/id-store/src/login_authorizer.rs:183-184`), so the
+  round-trip oracle is re-encode equality — canonical bytes equal
+  means requests equal — exactly production's own oracle at
+  `pkgs/id/crates/id-store/src/login_wire.rs:700-702`.
+- **tag_index** (`audit_005026_tag_index_pass5_proptest.rs`):
+  1× E0507 move of `bare_res[0].value` (`Option<String>`,
+  `pkgs/id/crates/id-store/src/tag_index.rs:28-41`) out of an indexed
+  `Vec<Entry>`; now compared by reference (`&bare_res[0].value` vs
+  `&None`). Bare-tag `None` vs empty-string distinction is the
+  `subject_name_value(.., None)` vs `Some("")` contract
+  (`tag_index.rs:108-132`).
+
+Clippy hardening (own path, unobserved in verify-1): added the sibling
+audit-proptest crate-level
+`#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]`
+(cf. `tests/audit_004808_chain_proptest.rs:5`) to all three files.
+Residual risk: suites have never executed (compile blocked verify-1);
+compile/runtime/clippy proof is the parent's verify dispatch.
 ## Round 38 fix-forward lane B — set fix12b38-id-sync-3 (PR #36127)
 
 Verify-1 run 53076364083: all three stems `TEST_RC=101` (compile, no test
