@@ -105,7 +105,7 @@
       "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
       "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "212d96067d0eab685ee2d762a0d6460cf274b1f6"
+      "lastDeployedCommit": "f1ae7e8edda29c86f94b679154db375f24b21fd6"
     },
     {
       "name": "github-ci",
@@ -170,7 +170,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "107a4706711e757a0b18f1a546065c49f43821c9"
+      "lastDeployedCommit": "e5ab49f6b44cbfb615730d85385f9c9e473b1f94"
     },
     {
       "name": "fleet-conductor-hosted",

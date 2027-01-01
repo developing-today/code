@@ -65,17 +65,18 @@ Recurring `pkgs/id` verification schedules are tracked in the repository
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
 - [id-check.yml](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md): flat `r3` Drive patch-series publication and verification protocol.
+
 ## Manifest (`app.toml`) Audit
 
 Line-by-line audit of `app.toml` against `core/App.roc`, `program/main.roc`, `web/main.roc`, `stdio/main.roc`, and `web/build.sh` at `54eb23d203afb11c34ea711ae79a85d5a04699fc` (`2027-01-01T06:10:07Z`): **zero drift**.
 
-| Manifest Field | Declared Value | Source Verification | Status |
-| --- | --- | --- | --- |
-| `[app].id` / `name` / `version` | `"base-encoding-inspect"` / `"Base Encoding Inspector"` / `"0.1.0"` | `core/App.roc:71` defines `app_id = "base-encoding-inspect"` | Match |
-| `[app].primary_genre` / `genres` | `"productivity"` / `["productivity", "dev-tool"]` | Matches encoding/decoding inspector and challenge mode in `core/App.roc` | Match |
-| `[program].kind` / `source` | `"roc-world"` / `"program/"` | `program/main.roc:10` binds `App.program` (`core/App.roc:11`, `L21` via `Panel.keep_status`) | Match |
-| `[interfaces.web].mode` / `route` | `"adapter"` / `"/base-encoding-inspect"` | `web/main.roc:10` binds `App.program`; route matches `app.id` | Match |
-| `[platforms].supported` | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10` (`App.stdio_program` at `core/App.roc:23`, `L28`) | Match |
-| `[platforms].default_surface` / `line_mode` | `"semantic"` / `true` | Semantic panel layout and line commands in `core/App.roc` (1,474 lines, 51 `expect` tests) | Match |
-| `[platforms].wasm_bundle` | `"web/base-encoding-inspect-web.wasm"` | `web/build.sh:16` builds `--output=base-encoding-inspect-web.wasm` in `web/` | Match |
-| `[platforms].purity` / `permissions` | `"pure"` / `[]` | `core/App.roc:78-79` `wants` returns `"{}"` (no host capabilities requested) | Match |
+| Manifest Field                              | Declared Value                                                                                                        | Source Verification                                                                                             | Status |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------ |
+| `[app].id` / `name` / `version`             | `"base-encoding-inspect"` / `"Base Encoding Inspector"` / `"0.1.0"`                                                   | `core/App.roc:71` defines `app_id = "base-encoding-inspect"`                                                    | Match  |
+| `[app].primary_genre` / `genres`            | `"productivity"` / `["productivity", "dev-tool"]`                                                                     | Matches encoding/decoding inspector and challenge mode in `core/App.roc`                                        | Match  |
+| `[program].kind` / `source`                 | `"roc-world"` / `"program/"`                                                                                          | `program/main.roc:10` binds `App.program` (`core/App.roc:11`, `L21` via `Panel.keep_status`)                    | Match  |
+| `[interfaces.web].mode` / `route`           | `"adapter"` / `"/base-encoding-inspect"`                                                                              | `web/main.roc:10` binds `App.program`; route matches `app.id`                                                   | Match  |
+| `[platforms].supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10` (`App.stdio_program` at `core/App.roc:23`, `L28`) | Match  |
+| `[platforms].default_surface` / `line_mode` | `"semantic"` / `true`                                                                                                 | Semantic panel layout and line commands in `core/App.roc` (1,474 lines, 51 `expect` tests)                      | Match  |
+| `[platforms].wasm_bundle`                   | `"web/base-encoding-inspect-web.wasm"`                                                                                | `web/build.sh:16` builds `--output=base-encoding-inspect-web.wasm` in `web/`                                    | Match  |
+| `[platforms].purity` / `permissions`        | `"pure"` / `[]`                                                                                                       | `core/App.roc:78-79` `wants` returns `"{}"` (no host capabilities requested)                                    | Match  |

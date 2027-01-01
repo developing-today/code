@@ -18,26 +18,30 @@ While **DRBD 9.2.x** (`9.2.21`) continues as the conservative bugfix branch, the
 
 ## 1. DRBD 9.2.x vs. DRBD 9.3.5 Feature & Behavior Matrix
 
-| Capability | DRBD 9.2.x (`9.2.21`) | DRBD 9.3.x (`9.3.5`, Nov 18, 2026) | Operational Trade-Off / Caveat |
-| :--- | :--- | :--- | :--- |
-| **Out-of-Sync Bitmap Granularity** | Fixed `4 KiB/bit` (25-year legacy default) | Tunable **`4 KiB`–`1 MiB/bit`**; mixed-granularity peers supported | Set **at metadata creation only**; changing an existing volume currently requires metadata recreation + full sync. |
-| **Standalone Bitmap Allocation** | Always allocated | Can be **omitted** for standalone devices | Saves RAM on single-replica LINSTOR volumes until a peer is attached. |
-| **Default Resync Mode** | Simultaneous live write replication + resync | **Resync without replication** (multi-pass bitmap clear, mirror enabled near completion) | Faster resync & lower I/O latency under heavy writes; legacy 9.2 mode remains opt-in via config. |
-| **Changed Block Tracking (CBT)** | Not present | Dedicated tracking bitmap slot (`cbt-start`, `cbt-flush`) | Feeds LINSTOR 1.36+ incremental DRBD backups without full-volume scans. |
-| **Resync Pacing & Deadlock Fixes** | Subset backported | Bounded backing-device resync queue, bounded bitmap write-out RAM, fixed opposite-direction `max-parallel-resyncs` & `WFBitMapT` hangs | Prevents resync traffic from starving primary database I/O on NVMe pools. |
+| Capability                         | DRBD 9.2.x (`9.2.21`)                        | DRBD 9.3.x (`9.3.5`, Nov 18, 2026)                                                                                                     | Operational Trade-Off / Caveat                                                                                     |
+| :--------------------------------- | :------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------- |
+| **Out-of-Sync Bitmap Granularity** | Fixed `4 KiB/bit` (25-year legacy default)   | Tunable **`4 KiB`–`1 MiB/bit`**; mixed-granularity peers supported                                                                     | Set **at metadata creation only**; changing an existing volume currently requires metadata recreation + full sync. |
+| **Standalone Bitmap Allocation**   | Always allocated                             | Can be **omitted** for standalone devices                                                                                              | Saves RAM on single-replica LINSTOR volumes until a peer is attached.                                              |
+| **Default Resync Mode**            | Simultaneous live write replication + resync | **Resync without replication** (multi-pass bitmap clear, mirror enabled near completion)                                               | Faster resync & lower I/O latency under heavy writes; legacy 9.2 mode remains opt-in via config.                   |
+| **Changed Block Tracking (CBT)**   | Not present                                  | Dedicated tracking bitmap slot (`cbt-start`, `cbt-flush`)                                                                              | Feeds LINSTOR 1.36+ incremental DRBD backups without full-volume scans.                                            |
+| **Resync Pacing & Deadlock Fixes** | Subset backported                            | Bounded backing-device resync queue, bounded bitmap write-out RAM, fixed opposite-direction `max-parallel-resyncs` & `WFBitMapT` hangs | Prevents resync traffic from starving primary database I/O on NVMe pools.                                          |
 
 ---
 
 ## 2. Deep Dive: DRBD 9.3.5 Mechanics & Failure Modes Fixed
 
 ### 2.1 Variable Bitmap Granularity (`4 KiB`–`1 MiB`)
+
 Historically, DRBD allocated 1 bit per `4 KiB` block per peer slot in kernel memory—meaning multi-terabyte volumes across multi-peer meshes consumed substantial pinned kernel RAM and triggered `P_PEERS_IN_SYNC` / bitmap write-out pressure on `>10 TiB` devices.
+
 - **How 9.3.x Solves It**: Operators can configure bitmap block sizes from `4 KiB` up to `1 MiB` (e.g., `64 KiB` or `1 MiB` for large VM disks or bulk object/Nix cache volumes), and DRBD 9.3 transparently exchanges bitmaps with peers configured at different granularities.
 - **Trade-Off**: Coarser granularity shrinks kernel RAM and bitmap metadata I/O, but marks a larger extent dirty per random `4 KiB` write (increasing resync transfer volume after brief peer disconnects on random-write OLTP databases). Keep `4 KiB`–`16 KiB` for PostgreSQL/etcd volumes and use `64 KiB`–`1 MiB` for large sequential/VM/backup volumes.
 - **Rolling Upgrade Caveat**: Upgrading a 3-node cluster from `9.2.x` to `9.3.5` works cleanly via rolling failover (arbitrator -> secondary -> primary, unloading/reloading the kernel module), **but existing volumes keep their `4 KiB` bitmap** unless metadata is recreated with a full sync.
 
 ### 2.2 Resync Without Replication (Default)
-Under heavy write workloads, DRBD 9.2's default behavior mirrored every live application write to the syncing peer *while* simultaneously streaming background resync blocks—creating double write pressure on the resync target and extending degraded windows.
+
+Under heavy write workloads, DRBD 9.2's default behavior mirrored every live application write to the syncing peer _while_ simultaneously streaming background resync blocks—creating double write pressure on the resync target and extending degraded windows.
+
 - DRBD 9.3 reverses this by running multiple background resync passes with live write mirroring **off**, clearing out-of-sync bits as it converges, and switching live write mirroring **on** only as the dirty set approaches zero.
 - **9.3.5 Hardening Highlights**:
   - **Bounded Resync Queue**: Caps queued resync requests at the backing device so foreground application I/O does not stall behind background resync traffic; logs explicitly when `max-buffers` or `c-max-rate` throttles a resync.

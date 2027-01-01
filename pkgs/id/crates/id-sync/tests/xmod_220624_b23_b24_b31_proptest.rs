@@ -289,7 +289,9 @@ proptest! {
                 prop_assert_eq!(verdict, Decision::Deny(DenyReason::NotGrantedByClass));
             }
             Operation::QueryRelay => {
-                let expected = if relay_granted {
+                let expected = if class == PeerClass::AcceptSignedFrom {
+                    Decision::Deny(DenyReason::ClassForbids)
+                } else if relay_granted {
                     Decision::Allow
                 } else {
                     Decision::Deny(DenyReason::NotGrantedByClass)

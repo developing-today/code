@@ -44,22 +44,22 @@ RFC 10065 defines the YANG 1.1 module `ietf-ucl-acl`:
 
 Sections 6 and 7 register a new RADIUS extended attribute (RFC 6929) to bind authenticated sessions to endpoint group IDs:
 
-| Field | Specification |
-| :--- | :--- |
-| Attribute Name | `User-Access-Group-ID` |
-| Type | `241.12` (Extended-Type-1, RFC 6929) |
-| Data Type | `string` (RFC 8044) |
-| Length | `4..67` octets (`1` Type + `1` Length + `1` Extended-Type + `1..64` Group ID) |
+| Field          | Specification                                                                 |
+| :------------- | :---------------------------------------------------------------------------- |
+| Attribute Name | `User-Access-Group-ID`                                                        |
+| Type           | `241.12` (Extended-Type-1, RFC 6929)                                          |
+| Data Type      | `string` (RFC 8044)                                                           |
+| Length         | `4..67` octets (`1` Type + `1` Length + `1` Extended-Type + `1..64` Group ID) |
 
 ### 3.1 Packet Type Applicability (Table 4)
 
-| RADIUS Packet Type | Count | Normative Semantics |
-| :--- | :--- | :--- |
-| `Access-Request` | `0+` | Optional hint from NAS to RADIUS server only |
-| `Access-Accept` | `0+` | Authoritative group assignment; multiple instances encode multi-group membership |
-| `Accounting-Request` | `0+` | NAS enforcement acknowledgment / session audit |
-| `CoA-Request` | `0+` | Dynamic Change-of-Authorization group update |
-| `Access-Reject`, `Access-Challenge`, `CoA-ACK`, `CoA-NACK`, other | `0` | MUST NOT appear |
+| RADIUS Packet Type                                                | Count | Normative Semantics                                                              |
+| :---------------------------------------------------------------- | :---- | :------------------------------------------------------------------------------- |
+| `Access-Request`                                                  | `0+`  | Optional hint from NAS to RADIUS server only                                     |
+| `Access-Accept`                                                   | `0+`  | Authoritative group assignment; multiple instances encode multi-group membership |
+| `Accounting-Request`                                              | `0+`  | NAS enforcement acknowledgment / session audit                                   |
+| `CoA-Request`                                                     | `0+`  | Dynamic Change-of-Authorization group update                                     |
+| `Access-Reject`, `Access-Challenge`, `CoA-ACK`, `CoA-NACK`, other | `0`   | MUST NOT appear                                                                  |
 
 ## 4. Security and Operational Considerations
 

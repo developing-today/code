@@ -83,7 +83,8 @@ export async function privateMailRoute(request: Request, publicHost: string, sta
   if (path !== mailPath && path !== panel) return null;
   try {
     if (publicHost !== host) return refuse();
-    if (path === panel) return request.url === origin + panel && request.method === "GET" ? mailPanelScript() : refuse();
+    if (path === panel)
+      return request.url === origin + panel && request.method === "GET" ? mailPanelScript() : refuse();
     if (!permitted(request)) return refuse();
     return await accepted(await state());
   } catch {
@@ -106,9 +107,14 @@ export async function mailNotifications(
     if (!body) return refuse();
     const who = await owner();
     if (
-      !who.email?.trim() || who.certName || !token(who.sub) || !token(who.via) ||
-      /^(loopback|tailscale-serve|mtls)$/i.test(who.via) || abort.signal.aborted
-    ) return refuse();
+      !who.email?.trim() ||
+      who.certName ||
+      !token(who.sub) ||
+      !token(who.via) ||
+      /^(loopback|tailscale-serve|mtls)$/i.test(who.via) ||
+      abort.signal.aborted
+    )
+      return refuse();
     const reply = await notices.service.fetch(
       new Request("https://mail-review.internal" + mailPath, {
         method: "POST",

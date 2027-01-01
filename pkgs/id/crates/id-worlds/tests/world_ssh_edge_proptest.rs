@@ -34,8 +34,7 @@ proptest! {
         let copied = opts;
         prop_assert_eq!(opts, copied);
         prop_assert_eq!(opts == default_opts, !kitty_keyboard);
-        let opts_debug = format!("{opts:?}");
-        prop_assert!(!opts_debug.is_empty());
+        prop_assert!(!format!("{opts:?}").is_empty(), "serve options need a debug representation");
     }
 
     /// `SshTunnelProtocol::with_port` and `SshTunnelProtocol::deferred`
@@ -55,8 +54,7 @@ proptest! {
         prop_assert_eq!(cell.get().copied(), Some(first_port));
         prop_assert_eq!(cell.set(second_port), Err(second_port));
         prop_assert_eq!(cell.get().copied(), Some(first_port));
-        let deferred_debug = format!("{deferred:?}");
-        prop_assert!(!deferred_debug.is_empty());
+        prop_assert!(!format!("{deferred:?}").is_empty(), "deferred protocol needs a debug representation");
     }
 
     /// `load_or_create_host_key` creates an Ed25519 key on first use, yields a

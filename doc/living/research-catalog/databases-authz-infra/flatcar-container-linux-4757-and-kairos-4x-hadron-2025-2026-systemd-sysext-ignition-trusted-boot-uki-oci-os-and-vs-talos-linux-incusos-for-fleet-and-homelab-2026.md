@@ -29,27 +29,31 @@ Both **Flatcar Container Linux** (CNCF Incubating since August 2, 2024) and **Ka
 ## 2. Architecture, Provisioning & Update Mechanics
 
 ### 2.1 Flatcar Container Linux: Heritage, Ignition & `systemd-sysext`
+
 Forked by Kinvolk in March 2018 to carry on CoreOS Container Linux after its May 2020 EOL ([Flatcar & Fedora CoreOS History](https://safeguard.sh/resources/blog/flatcar-container-linux-and-fedora-coreos-release-history-channels-automatic-updates-and-support)), Flatcar ships a minimal Gentoo-built read-only `/usr` partition paired with an A/B update scheme (`update_engine` talking to Omaha or self-hosted Nebraska) and first-boot declarative provisioning via **Butane → Ignition**.
+
 - **`systemd-sysext` Migration**: Flatcar replaced legacy `torcx` with `systemd-sysext`, delivering optional components—including **NVIDIA GPU drivers** since Alpha `4344.0.0`—as composable squashfs/erofs overlay images mounted onto `/usr` rather than host package installs ([Flatcar Updates](https://bsky.app/profile/flatcar.org)).
 - **Minimal Attack Surface**: Flatcar's stripped kernel config left it unaffected by Copy Fail (`CVE-2026-31431`), and its aggressive Stable/Beta cadence keeps `containerd` on `2.3.5`/`2.4.x` (well clear of the `containerd 1.7`/`2.0` EOL cliff, though LTS `4081.3.12` still ships `1.7.21`).
 
 ### 2.2 Kairos `4.x` & Hadron: OCI-Image OS & Trusted Boot UKIs
+
 Kairos treats the entire host OS as an **OCI container image** transformed via `kairos-init` and built into ISOs, cloud images, or UKIs via `osbuilder` / `AuroraBoot`. Upgrades pull a new OCI tag atomically into the passive A/B slot (`active` / `passive` / `recovery`).
+
 - **Trusted Boot Architecture** ([Kairos v4.9.3 Trusted Boot](https://kairos.io/docs/v4.9.3/architecture/trustedboot/)): Designed for SENA (Secure Edge Native Architecture), `systemd-boot` loads a single **Unified Kernel Image (UKI)** directly from the EFI partition with no second-stage pivot. `AuroraBoot` generates the signing keys and TPM PCR policy keypair used by `initrd` to decrypt `/oem` and `/usr/local` while keeping `/etc` ephemeral and `/usr` read-only.
 - **Signed `sysext` Enforcement**: Under Trusted Boot, Kairos cryptographically verifies `systemd-sysext` images against the same DB key/cert used for the UKI and silently ignores unsigned or mismatched extensions ([Kairos Trusted Boot Firmware Sysext](https://kairos.io/docs/v4.9.3/examples/trusted-boot-firmware-sysext/)).
 
 ## 3. Comparative Matrix: Flatcar vs. Kairos (`4.x`/Hadron) vs. Talos Linux vs. IncusOS
 
-| Dimension | Flatcar Container Linux (`4757.2.6`) | Kairos `4.x` / Hadron (`v4.9.3`) | Talos Linux (`1.14`–`1.15`) | IncusOS (2026) |
-| :--- | :--- | :--- | :--- | :--- |
-| **OS Artifact Model** | Read-only `/usr` A/B partitions (Omaha/Nebraska) | **OCI container image** A/B + optional UKI / RAM boot | SquashFS in RAM, zero-shell gRPC appliance | Immutable hypervisor OS for Incus/LXC/VMs |
-| **Shell / SSH / `systemd`** | Yes (`systemd` + SSH + Ignition) | Yes (`systemd` + cloud-config + optional SSH) | **No** (no SSH, no shell, <50 binaries, gRPC API) | API-managed (minimal host) |
-| **Extension Model** | `systemd-sysext` (no built-in SBOM/key coupling) | `systemd-sysext` (**DB-key signed under Trusted Boot**) + Hadron OCI layers | Release-coupled System Extensions (**ephemeral kmod signing key**) | Incus storage/network drivers (LINSTOR/OVN) |
-| **Kernel / Module Security** | Minimal kernel; standard module loading | Hadron hardening baseline; full FDE+TPM UKI Trusted Boot | KSPP kernel + **mandatory kernel module signing** + `baseline` PSA | Hypervisor-focused isolation |
-| **Kubernetes Bundling** | External (kubeadm/CAPI/sysext) | Optional `k3s`/`k0s` delivered as `sysext` | Native upstream K8s control plane & kubelet | Runs K8s inside VMs/containers |
-| **Best Fit** | Self-managed K8s needing SSH/Ignition/standard Linux ops (e.g., Adobe 20k+ nodes) | Disconnected/untrusted edge, BYO-distro compliance, OCI-native OS pipelines | Primary bare-metal/homelab K8s (`fleet`, `cozystack`, `LINSTOR`) | Mixed VM + system-container hypervisor |
+| Dimension                    | Flatcar Container Linux (`4757.2.6`)                                              | Kairos `4.x` / Hadron (`v4.9.3`)                                            | Talos Linux (`1.14`–`1.15`)                                        | IncusOS (2026)                              |
+| :--------------------------- | :-------------------------------------------------------------------------------- | :-------------------------------------------------------------------------- | :----------------------------------------------------------------- | :------------------------------------------ |
+| **OS Artifact Model**        | Read-only `/usr` A/B partitions (Omaha/Nebraska)                                  | **OCI container image** A/B + optional UKI / RAM boot                       | SquashFS in RAM, zero-shell gRPC appliance                         | Immutable hypervisor OS for Incus/LXC/VMs   |
+| **Shell / SSH / `systemd`**  | Yes (`systemd` + SSH + Ignition)                                                  | Yes (`systemd` + cloud-config + optional SSH)                               | **No** (no SSH, no shell, <50 binaries, gRPC API)                  | API-managed (minimal host)                  |
+| **Extension Model**          | `systemd-sysext` (no built-in SBOM/key coupling)                                  | `systemd-sysext` (**DB-key signed under Trusted Boot**) + Hadron OCI layers | Release-coupled System Extensions (**ephemeral kmod signing key**) | Incus storage/network drivers (LINSTOR/OVN) |
+| **Kernel / Module Security** | Minimal kernel; standard module loading                                           | Hadron hardening baseline; full FDE+TPM UKI Trusted Boot                    | KSPP kernel + **mandatory kernel module signing** + `baseline` PSA | Hypervisor-focused isolation                |
+| **Kubernetes Bundling**      | External (kubeadm/CAPI/sysext)                                                    | Optional `k3s`/`k0s` delivered as `sysext`                                  | Native upstream K8s control plane & kubelet                        | Runs K8s inside VMs/containers              |
+| **Best Fit**                 | Self-managed K8s needing SSH/Ignition/standard Linux ops (e.g., Adobe 20k+ nodes) | Disconnected/untrusted edge, BYO-distro compliance, OCI-native OS pipelines | Primary bare-metal/homelab K8s (`fleet`, `cozystack`, `LINSTOR`)   | Mixed VM + system-container hypervisor      |
 
-*Evidence classification*: Flatcar versions, component pins, and CA bundle changes are verified from [flatcar.org/releases](https://www.flatcar.org/releases). Kairos `v4.0`–`v4.9.3` Hadron, in-memory boot, MaaS, and Trusted Boot UKI/`sysext` signing details are verified from [kairos.io](https://kairos.io/docs/v4.9.3/architecture/trustedboot/). Talos KSPP/ephemeral-key comparison points come from [Sidero Labs' security analysis](https://www.siderolabs.com/blog/which-linux-distro-is-the-most-secure-for-kubernetes) (vendor perspective; note that Kairos's DB-signed Trusted Boot `sysext` closes much of the runtime-extension trust gap Sidero critiques in Flatcar).
+_Evidence classification_: Flatcar versions, component pins, and CA bundle changes are verified from [flatcar.org/releases](https://www.flatcar.org/releases). Kairos `v4.0`–`v4.9.3` Hadron, in-memory boot, MaaS, and Trusted Boot UKI/`sysext` signing details are verified from [kairos.io](https://kairos.io/docs/v4.9.3/architecture/trustedboot/). Talos KSPP/ephemeral-key comparison points come from [Sidero Labs' security analysis](https://www.siderolabs.com/blog/which-linux-distro-is-the-most-secure-for-kubernetes) (vendor perspective; note that Kairos's DB-signed Trusted Boot `sysext` closes much of the runtime-extension trust gap Sidero critiques in Flatcar).
 
 ## 4. Failure Modes, Gotchas & Platform Boundaries
 

@@ -121,7 +121,9 @@ proptest! {
                 prop_assert_eq!(verdict, Decision::Deny(DenyReason::NotGrantedByClass));
             }
             Operation::QueryRelay => {
-                if relay_granted {
+                if class == PeerClass::AcceptSignedFrom {
+                    prop_assert_eq!(verdict, Decision::Deny(DenyReason::ClassForbids));
+                } else if relay_granted {
                     prop_assert_eq!(verdict, Decision::Allow);
                 } else {
                     prop_assert_eq!(verdict, Decision::Deny(DenyReason::NotGrantedByClass));
@@ -201,7 +203,7 @@ proptest! {
             // Confirm B31 explicitly authorizes QueryRelay before issuing a grant.
             let relay_policy = PeerPolicy {
                 peer_id: format!("relay-{idx}"),
-                class: PeerClass::AcceptSignedFrom,
+                class: PeerClass::SendOnly,
                 operations: BTreeSet::new(),
                 relay_granted: true,
                 scope: "fed".to_owned(),

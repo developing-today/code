@@ -5,9 +5,7 @@
 //!
 //! Refs #31813
 
-use id_caps::world_caps::{
-    CapError, MAX_EVENT_BYTES, result_event, subscription_refused_event,
-};
+use id_caps::world_caps::{CapError, MAX_EVENT_BYTES, result_event, subscription_refused_event};
 use serde_json::{Value, json};
 
 fn parse_json_object(raw: &str) -> Result<serde_json::Map<String, Value>, String> {
@@ -131,10 +129,7 @@ fn subscription_refused_event_omits_max_event_bytes_fallback_for_oversized_reaso
         assert!(raw.len() > MAX_EVENT_BYTES);
 
         let obj = parse_json_object(&raw)?;
-        assert_eq!(
-            obj.get("cap").and_then(Value::as_str),
-            Some("subscription")
-        );
+        assert_eq!(obj.get("cap").and_then(Value::as_str), Some("subscription"));
         assert_eq!(obj.get("spec").and_then(Value::as_str), Some(spec));
         assert_eq!(obj.get("ok").and_then(Value::as_bool), Some(false));
         assert_eq!(
@@ -205,7 +200,10 @@ fn result_event_oversized_id_still_emits_result_too_large_shape() -> Result<(), 
 
     let obj = parse_json_object(&raw)?;
     assert_eq!(obj.get("cap").and_then(Value::as_str), Some("result"));
-    assert_eq!(obj.get("id").and_then(Value::as_str), Some(long_id.as_str()));
+    assert_eq!(
+        obj.get("id").and_then(Value::as_str),
+        Some(long_id.as_str())
+    );
     assert_eq!(obj.get("ok").and_then(Value::as_bool), Some(false));
     assert_eq!(
         obj.get("error").and_then(Value::as_str),

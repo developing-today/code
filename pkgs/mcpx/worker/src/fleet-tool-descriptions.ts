@@ -10,16 +10,23 @@
 // as "…" here.
 
 export const FLEET_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
-  "fleet.enrollment.status": "Report agent identity, granted scopes/repos, GitHub rate-limit budget, git replica freshness, and read-only mirror mode.",
+  "fleet.enrollment.status":
+    "Report agent identity, granted scopes/repos, GitHub rate-limit budget, git replica freshness, and read-only mirror mode.",
   "fleet.replica.repos": "List published read-only replica repositories and freshness status from git.security.cab.",
-  "fleet.repo.branches.list": "List repository branches (paginated, ETag-cached, read-only mirror fallback on GitHub outage).",
+  "fleet.repo.branches.list":
+    "List repository branches (paginated, ETag-cached, read-only mirror fallback on GitHub outage).",
   "fleet.repo.pulls.list": "List pull requests (paginated, ETag-cached, read-only mirror fallback on GitHub outage).",
-  "fleet.repo.pulls.get": "Get full pull request details including head/base SHA, draft, merged, mergeable, and labels.",
-  "fleet.repo.pulls.diff": "Get bounded pull request diff summary (changed files list, additions, deletions, file count).",
-  "fleet.repo.pulls.comments.list": "List pull request review comments (paginated, read-only mirror fallback on GitHub outage).",
+  "fleet.repo.pulls.get":
+    "Get full pull request details including head/base SHA, draft, merged, mergeable, and labels.",
+  "fleet.repo.pulls.diff":
+    "Get bounded pull request diff summary (changed files list, additions, deletions, file count).",
+  "fleet.repo.pulls.comments.list":
+    "List pull request review comments (paginated, read-only mirror fallback on GitHub outage).",
   "fleet.repo.pulls.reviews.list": "List pull request reviews (paginated, read-only mirror fallback on GitHub outage).",
-  "fleet.repo.checks.list": "List check runs and combined commit statuses for a commit ref/SHA (supports source=auto|github|mirror when pull_number is given).",
-  "fleet.repo.issues.get": "Get the current GitHub issue by repository and number, including its body, state, and labels.",
+  "fleet.repo.checks.list":
+    "List check runs and combined commit statuses for a commit ref/SHA (supports source=auto|github|mirror when pull_number is given).",
+  "fleet.repo.issues.get":
+    "Get the current GitHub issue by repository and number, including its body, state, and labels.",
   "fleet.repo.issues.list": "List repository issues (paginated, ETag-cached).",
   "fleet.repo.issues.comments.list": "List comments on an issue or pull request (paginated, ETag-cached).",
   "fleet.repo.issues.graph": "Get issue parent, sub-issues, blocked-by, and blocking dependency graph.",
@@ -35,35 +42,50 @@ export const FLEET_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "fleet.repo.releases.list": "List releases for a repository.",
   "fleet.repo.tags.list": "List Git tags for a repository.",
   "fleet.github.search": "Search GitHub issues/PRs or code.",
-  "fleet.github.rate_limit": "Return full GitHub App pool rate-limit status across core, search, and graphql resources.",
+  "fleet.github.rate_limit":
+    "Return full GitHub App pool rate-limit status across core, search, and graphql resources.",
   "fleet.query": "Run a structured metadata query against the Fleet Metadata store.",
   "fleet.sessions.resolve": "Resolve a Fleet session record owned by the authenticated caller.",
-  "fleet.sessions.resume": "Resume an open hosted Fleet session owned by the authenticated caller (mirrors POST /v1/sessions/resume).",
+  "fleet.sessions.resume":
+    "Resume an open hosted Fleet session owned by the authenticated caller (mirrors POST /v1/sessions/resume).",
   "fleet.ingestion.backfill.runs": "List recorded metadata backfill runs (mirrors GET /v1/ingestion/backfill/runs).",
-  "fleet.ingestion.divergence": "Run a metadata divergence report across configured or requested repositories (mirrors POST /v1/ingestion/divergence).",
-  "fleet.repo.branch.create": "Create a feature branch from an existing commit SHA through the hosted GitHub App pool (refuses main/master; idempotency_key required).",
-  "fleet.repo.file.put": "Create or update a file on a feature branch through the hosted GitHub App pool (refuses main/master; idempotency_key required).",
-  "fleet.repo.commit.create": "Create a multi-file commit (up to 100 files, UTF-8 or base64, executable/symlink modes, optional branch creation and author) via the Git Data API using the hosted GitHub App pool (refuses main/master; idempotency_key required).",
-  "fleet.repo.commits.push": "Push a chain of 1 to 20 commits atomically to a non-default branch (optionally creating the branch from a base ref/SHA) using the hosted GitHub App pool (refuses main/master; idempotency_key required).",
-  "fleet.repo.patch.apply": "Apply a unified diff, single `git format-patch` mbox, or multi-patch series onto a non-default branch (tracks file overlays across commits; supports dry_run and create_branch_from; refuses main/master; idempotency_key required).",
-  "fleet.repo.git.push": "Push a base64-encoded `git bundle` (v2/v3) or raw Git packfile + ref updates via Smart HTTP `git-receive-pack` using the hosted GitHub App pool (max 12 MiB decoded; refuses main/master; idempotency_key required).",
-  "fleet.repo.branch.delete": "Delete a feature branch through the hosted GitHub App pool (refuses main/master; idempotency_key required).",
+  "fleet.ingestion.divergence":
+    "Run a metadata divergence report across configured or requested repositories (mirrors POST /v1/ingestion/divergence).",
+  "fleet.repo.branch.create":
+    "Create a feature branch from an existing commit SHA through the hosted GitHub App pool (refuses main/master; idempotency_key required).",
+  "fleet.repo.file.put":
+    "Create or update a file on a feature branch through the hosted GitHub App pool (refuses main/master; idempotency_key required).",
+  "fleet.repo.commit.create":
+    "Create a multi-file commit (up to 100 files, UTF-8 or base64, executable/symlink modes, optional branch creation and author) via the Git Data API using the hosted GitHub App pool (refuses main/master; idempotency_key required).",
+  "fleet.repo.commits.push":
+    "Push a chain of 1 to 20 commits atomically to a non-default branch (optionally creating the branch from a base ref/SHA) using the hosted GitHub App pool (refuses main/master; idempotency_key required).",
+  "fleet.repo.patch.apply":
+    "Apply a unified diff, single `git format-patch` mbox, or multi-patch series onto a non-default branch (tracks file overlays across commits; supports dry_run and create_branch_from; refuses main/master; idempotency_key required).",
+  "fleet.repo.git.push":
+    "Push a base64-encoded `git bundle` (v2/v3) or raw Git packfile + ref updates via Smart HTTP `git-receive-pack` using the hosted GitHub App pool (max 12 MiB decoded; refuses main/master; idempotency_key required).",
+  "fleet.repo.branch.delete":
+    "Delete a feature branch through the hosted GitHub App pool (refuses main/master; idempotency_key required).",
   "fleet.pr.create": "Create a pull request through the hosted GitHub App rotation (idempotency_key required).",
   "fleet.pr.update": "Update a pull request title, body, or open/closed state (idempotency_key required).",
   "fleet.pr.comment": "Post a comment on a pull request (idempotency_key required).",
   "fleet.pr.review": "Submit a pull request review guarded by expected_head_sha (idempotency_key required).",
-  "fleet.pr.merge": "Merge a pull request with expected_head_sha guard, refusing protected labels (\u2026), with post-write readback. idempotency_key required.",
+  "fleet.pr.merge":
+    "Merge a pull request with expected_head_sha guard, refusing protected labels (\u2026), with post-write readback. idempotency_key required.",
   "fleet.issue.create": "Create a GitHub issue through the hosted credential pool (idempotency_key required).",
   "fleet.issue.update": "Update a GitHub issue with optional expected_state guard (idempotency_key required).",
   "fleet.issue.comment": "Post a comment on a GitHub issue (idempotency_key required).",
-  "fleet.issue.labels.update": "Add or remove labels on a GitHub issue/PR (refuses removing protected labels \u2026 without fleet:github:admin; idempotency_key required).",
+  "fleet.issue.labels.update":
+    "Add or remove labels on a GitHub issue/PR (refuses removing protected labels \u2026 without fleet:github:admin; idempotency_key required).",
   "fleet.issue.assignees.set": "Set assignees on a GitHub issue/PR (idempotency_key required).",
-  "fleet.repo.milestones.create": "Create a repository milestone (requires fleet:github:admin; idempotency_key required).",
+  "fleet.repo.milestones.create":
+    "Create a repository milestone (requires fleet:github:admin; idempotency_key required).",
   "fleet.queue.enqueue": "Enqueue a repo-task/v1 packet into the durable Fleet D1 queue (idempotency_key required).",
-  "fleet.queue.claim": "Claim a task from the durable Fleet D1 queue for an authorized repository (idempotency_key required).",
+  "fleet.queue.claim":
+    "Claim a task from the durable Fleet D1 queue for an authorized repository (idempotency_key required).",
   "fleet.queue.status": "Get queue health summary or single task status from the durable Fleet D1 queue.",
   "fleet.queue.readback": "Read back a task by task_id or list tasks in a queue from the durable Fleet D1 queue.",
-  "fleet.queue.verb": "Execute a Fleet Queue verb against the durable queue store. Safe operational verbs require fleet:queue; admin/repair/cancel/reprioritize verbs require fleet:queue:admin.",
+  "fleet.queue.verb":
+    "Execute a Fleet Queue verb against the durable queue store. Safe operational verbs require fleet:queue; admin/repair/cancel/reprioritize verbs require fleet:queue:admin.",
   "fleet.queue.list": "List tasks in the durable Fleet Queue.",
   "fleet.queue.show": "Show a single Fleet Queue task by task_id.",
   "fleet.queue.health": "Return Fleet Queue health metrics.",
@@ -89,26 +111,41 @@ export const FLEET_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "fleet.queue.unblock": "Unblock a Fleet Queue task (idempotency_key required).",
   "fleet.queue.fail": "Mark a Fleet Queue task failed (idempotency_key required).",
   "fleet.queue.complete": "Mark a Fleet Queue task complete (idempotency_key required).",
-  "fleet.sessions.open": "Open a hosted Fleet session record owned by the authenticated caller (mirrors POST /v1/sessions).",
-  "fleet.sessions.close": "Close an open hosted Fleet session owned by the authenticated caller (mirrors POST /v1/sessions/close).",
+  "fleet.sessions.open":
+    "Open a hosted Fleet session record owned by the authenticated caller (mirrors POST /v1/sessions).",
+  "fleet.sessions.close":
+    "Close an open hosted Fleet session owned by the authenticated caller (mirrors POST /v1/sessions/close).",
   "fleet.queue.cancel": "Cancel a Fleet Queue task (requires fleet:queue:admin; idempotency_key required).",
-  "fleet.queue.revive": "Revive a failed/cancelled Fleet Queue task (requires fleet:queue:admin; idempotency_key required).",
-  "fleet.queue.reprioritize": "Change a Fleet Queue task priority (requires fleet:queue:admin; idempotency_key required).",
+  "fleet.queue.revive":
+    "Revive a failed/cancelled Fleet Queue task (requires fleet:queue:admin; idempotency_key required).",
+  "fleet.queue.reprioritize":
+    "Change a Fleet Queue task priority (requires fleet:queue:admin; idempotency_key required).",
   "fleet.queue.repair": "Run Fleet Queue repair verb (requires fleet:queue:admin; idempotency_key required).",
-  "fleet.queue.lane": "Inspect or update Fleet Queue lane state (requires fleet:queue:admin; idempotency_key required).",
-  "fleet.sync.queue_github": "Run a hosted Fleet queue-github flow sync (requires fleet:queue:admin; idempotency_key required).",
+  "fleet.queue.lane":
+    "Inspect or update Fleet Queue lane state (requires fleet:queue:admin; idempotency_key required).",
+  "fleet.sync.queue_github":
+    "Run a hosted Fleet queue-github flow sync (requires fleet:queue:admin; idempotency_key required).",
   "fleet.sync.project": "Run a hosted Fleet project-reconcile sync (mirrors POST /v1/sync/project).",
-  "fleet.ingestion.sweep": "Run an ingestion sweep across configured or requested repositories (mirrors POST /v1/ingestion/sweep).",
-  "fleet.ingestion.backfill": "Run a metadata backfill across configured or requested repositories (mirrors POST /v1/ingestion/backfill).",
-  "fleet.secrets.list": "List stored secret names and count from the Fleet Secrets Door (metadata only; never returns values).",
-  "fleet.secrets.exists": "Check whether a named secret exists in the Fleet Secrets Door (metadata only; never returns values).",
-  "fleet.secrets.sync_status": "Inspect Fleet Secrets Door configuration and stored secret metadata (names/count only; never returns values).",
-  "fleet.secrets.sync": "Write or rotate named secrets in the Fleet Secrets Door (write-only; returns written names only, never echoes values).",
+  "fleet.ingestion.sweep":
+    "Run an ingestion sweep across configured or requested repositories (mirrors POST /v1/ingestion/sweep).",
+  "fleet.ingestion.backfill":
+    "Run a metadata backfill across configured or requested repositories (mirrors POST /v1/ingestion/backfill).",
+  "fleet.secrets.list":
+    "List stored secret names and count from the Fleet Secrets Door (metadata only; never returns values).",
+  "fleet.secrets.exists":
+    "Check whether a named secret exists in the Fleet Secrets Door (metadata only; never returns values).",
+  "fleet.secrets.sync_status":
+    "Inspect Fleet Secrets Door configuration and stored secret metadata (names/count only; never returns values).",
+  "fleet.secrets.sync":
+    "Write or rotate named secrets in the Fleet Secrets Door (write-only; returns written names only, never echoes values).",
   "fleet.oidc.grants.list": "List all static and dynamic GitHub Actions OIDC grants managed by the Fleet Secrets Door.",
-  "fleet.oidc.grants.upsert": "Create or update a dynamic GitHub Actions OIDC grant (supports org wildcards owner/*, repo, workflow, ref, events, mode read/write/mcp, secret names, scopes, and mapped MCP tools).",
+  "fleet.oidc.grants.upsert":
+    "Create or update a dynamic GitHub Actions OIDC grant (supports org wildcards owner/*, repo, workflow, ref, events, mode read/write/mcp, secret names, scopes, and mapped MCP tools).",
   "fleet.oidc.grants.delete": "Delete a dynamic GitHub Actions OIDC grant by id.",
-  "fleet.workflow.dispatch": "Dispatch any repository GitHub Actions workflow by filename through the hosted GitHub App pool (idempotency_key required).",
-  "fleet.test.dispatch": "Dispatch a typed test profile (\u2026) or allowlisted workflow (\u2026). Returns real run_id/job_ids/head_sha or run_pending=true. idempotency_key required.",
+  "fleet.workflow.dispatch":
+    "Dispatch any repository GitHub Actions workflow by filename through the hosted GitHub App pool (idempotency_key required).",
+  "fleet.test.dispatch":
+    "Dispatch a typed test profile (\u2026) or allowlisted workflow (\u2026). Returns real run_id/job_ids/head_sha or run_pending=true. idempotency_key required.",
   "fleet.test.status": "Fetch workflow run status, conclusion, head SHA, branch, and timestamps.",
   "fleet.test.logs": "Fetch a bounded, secret-redacted summary of workflow run logs/jobs.",
   "fleet.test.artifacts.list": "List workflow run CI artifact metadata (no download tokens or raw URLs).",
@@ -118,9 +155,11 @@ export const FLEET_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "fleet.actions.runs.cancel": "Cancel a GitHub Actions workflow run (idempotency_key required).",
   "fleet.decisions.sets.list": "List decision sets from the Fleet Decisions Door.",
   "fleet.decisions.sets.get": "Get a single decision set by set_id from the Fleet Decisions Door.",
-  "fleet.decisions.sets.create": "Create or refresh a decision set via the Fleet Decisions Door (mirrors POST /v1/decisions/sets).",
+  "fleet.decisions.sets.create":
+    "Create or refresh a decision set via the Fleet Decisions Door (mirrors POST /v1/decisions/sets).",
   "fleet.decisions.sets.retire": "Retire a decision set by set_id (mirrors POST /v1/decisions/sets/:setId/retire).",
-  "fleet.decisions.import": "Import a decision set record or chunked part via the Fleet Decisions Door (mirrors POST /v1/decisions/import).",
+  "fleet.decisions.import":
+    "Import a decision set record or chunked part via the Fleet Decisions Door (mirrors POST /v1/decisions/import).",
   "fleet.decisions.draft.get": "Fetch a decision set draft by set_id (mirrors GET /v1/decisions/sets/:setId/draft).",
   "fleet.decisions.draft.put": "Save a decision set draft by set_id (mirrors PUT /v1/decisions/sets/:setId/draft).",
   "fleet.decisions.drafts.list": "List decision drafts from the Fleet Decisions Door.",
@@ -144,12 +183,19 @@ export const FLEET_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "host.capability.set": "Configure a single capability on a host (enabled, poolable, expected).",
   "host.delete": "Remove a host from the registry and all pools.",
   "host.selftest": "Run an independent capability self-test against a host over its configured transport.",
-  "host.configure": "Push remote configuration or repair command to a host via Cloudflare Tunnel, Tailscale relay, SSH relay, or Desktop Commander.",
+  "host.configure":
+    "Push remote configuration or repair command to a host via Cloudflare Tunnel, Tailscale relay, SSH relay, or Desktop Commander.",
   "host.telemetry.get": "Get the latest telemetry snapshot for a host (from external telemetry DB, never D1/R2).",
   "host.telemetry.history": "Get recent telemetry samples for a host.",
   "host.telemetry.ingest": "Ingest a host telemetry snapshot into the configured external telemetry store.",
   "host.exec": "Execute a command on a direct host or pool with sticky session affinity and watch checks.",
   "host.commander.call": "Invoke any Desktop Commander MCP tool on a host or pool with sticky session affinity.",
+  "host.local_mcp.servers":
+    "List the local MCP servers configured on a host (for example the laptop's stdio servers). Needs that host awake; hosted tools work while it sleeps.",
+  "host.local_mcp.search":
+    "Search the tools of a host's local MCP servers by name or description. Needs that host awake.",
+  "host.local_mcp.call":
+    "Call one tool on a host's local MCP server (server + tool + arguments). Runs on that host, so it must be awake; arguments are checked, never raw shell.",
   "host.session.list": "List sticky host/pool sessions.",
   "host.session.history": "Inspect request and machine history for a sticky session_id.",
   "host.session.close": "Close an active sticky host/pool session.",

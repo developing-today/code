@@ -90,11 +90,11 @@ land hint-exhausted or lost rather than being destroyed.
 
 `records : Model -> Str` ([`game/Game.roc`](game/Game.roc) `L922-957`) emits 21 top-level JSON keys (the solution is never included):
 
-| Group | Exact JSON Keys & Types (`game/Game.roc:922-957`) |
-| --- | --- |
-| Deal & board state | `app_id` (`"killer-sudoku"`), `seed` (number), `level` (string), `givens` (string[9]), `cage_of` (number[]), `cage_sums` (number[]), `cells` (string[9]), `notes` (string[]), `selected` (number), `conflicts` (number[]) |
-| Progress & scoring | `mistakes` (number), `mistake_limit` (number), `hints` (number), `hints_left` (number), `score` (number), `moves` (number), `won` (boolean), `lost` (boolean), `grade` (string), `notice` (string) |
-| `app_result` object | `app_id` (`"killer-sudoku"`), `result_kind` (`"completion"`), `players` (`["player"]`), `outcome` (`"won" | "lost" | "in_progress"`), `summary` (`"<level> grade <grade> in <moves> moves, <mistakes> mistakes, <hints> hints, score <score>"`) |
+| Group               | Exact JSON Keys & Types (`game/Game.roc:922-957`)                                                                                                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Deal & board state  | `app_id` (`"killer-sudoku"`), `seed` (number), `level` (string), `givens` (string[9]), `cage_of` (number[]), `cage_sums` (number[]), `cells` (string[9]), `notes` (string[]), `selected` (number), `conflicts` (number[]) |
+| Progress & scoring  | `mistakes` (number), `mistake_limit` (number), `hints` (number), `hints_left` (number), `score` (number), `moves` (number), `won` (boolean), `lost` (boolean), `grade` (string), `notice` (string)                        |
+| `app_result` object | `app_id` (`"killer-sudoku"`), `result_kind` (`"completion"`), `players` (`["player"]`), `outcome` (`"won"                                                                                                                 | "lost" | "in_progress"`), `summary` (`"<level> grade <grade> in <moves> moves, <mistakes> mistakes, <hints> hints, score <score>"`) |
 
 ## Build and test
 

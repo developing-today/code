@@ -28,13 +28,19 @@ def partition():
     # renamed probe is a hard failure, not permission to drop a suite.
     commands = {}
     source = Path("internal/e2e/plugin_test.go").read_text()
-    for name, body in re.findall(r"^func (Test\w+)\(t \*testing.T\) \{(.*?)^\}", source, re.M | re.S):
-        for target in re.findall(r'^\s*cmd := exec.Command\(bun, "test", "([^"]+)"\)', body, re.M):
+    for name, body in re.findall(
+        r"^func (Test\w+)\(t \*testing.T\) \{(.*?)^\}", source, re.M | re.S
+    ):
+        for target in re.findall(
+            r'^\s*cmd := exec.Command\(bun, "test", "([^"]+)"\)', body, re.M
+        ):
             if target in commands:
                 raise SystemExit(f"duplicate plugin probe for {target}")
             commands[target] = name
     if "plugin/core/" not in commands or len(commands) != 10:
-        raise SystemExit(f"expected one live core suite and nine V2 probes, found {commands}")
+        raise SystemExit(
+            f"expected one live core suite and nine V2 probes, found {commands}"
+        )
     probes = set(commands) - {"plugin/core/"}
     if probes - required or not (v2 - probes):
         raise SystemExit(f"invalid plugin probe partition: {commands}")
@@ -46,7 +52,9 @@ def check_probes(commands, results):
     with results.open() as events:
         for line in events:
             event = json.loads(line)
-            if event.get("Action") == "pass" and event.get("Package", "").endswith("/internal/e2e"):
+            if event.get("Action") == "pass" and event.get("Package", "").endswith(
+                "/internal/e2e"
+            ):
                 passed.add(event.get("Test"))
     for target, name in commands.items():
         if name not in passed:

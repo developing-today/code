@@ -8,9 +8,10 @@
 
 ## Executive Summary
 
-On **August 13, 2025**, NIST finalized **Special Publication 800-232**, *Ascon-Based Lightweight Cryptography Standards for Constrained Devices*, standardizing four permutation-based primitives built on a single 320-bit sponge construction: **`Ascon-AEAD128`**, **`Ascon-Hash256`**, **`Ascon-XOF128`**, and **`Ascon-CXOF128`** ([NIST CSRC SP 800-232](https://csrc.nist.gov/pubs/sp/800/232/final), [NIST SP 800-232 PDF](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-232.pdf)). Designed by Christoph Dobraunig, Maria Eichlseder, Florian Mendel, and Martin Schläffer (originally a CAESAR portfolio winner and selected by NIST in February 2023), Ascon provides an **online, single-pass, inverse-free** authenticated cipher and hash/XOF suite tailored for resource-constrained microcontrollers, IoT/IIoT sensors, and RFID/BLE/LoRa links where AES hardware acceleration is absent or code-size/RAM budgets are tight ([Ascon Specification — TU Graz](https://ascon.isec.tugraz.at/specification.html), [Ascon — Wikipedia](https://en.wikipedia.org/wiki/Ascon_(cipher))).
+On **August 13, 2025**, NIST finalized **Special Publication 800-232**, _Ascon-Based Lightweight Cryptography Standards for Constrained Devices_, standardizing four permutation-based primitives built on a single 320-bit sponge construction: **`Ascon-AEAD128`**, **`Ascon-Hash256`**, **`Ascon-XOF128`**, and **`Ascon-CXOF128`** ([NIST CSRC SP 800-232](https://csrc.nist.gov/pubs/sp/800/232/final), [NIST SP 800-232 PDF](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-232.pdf)). Designed by Christoph Dobraunig, Maria Eichlseder, Florian Mendel, and Martin Schläffer (originally a CAESAR portfolio winner and selected by NIST in February 2023), Ascon provides an **online, single-pass, inverse-free** authenticated cipher and hash/XOF suite tailored for resource-constrained microcontrollers, IoT/IIoT sensors, and RFID/BLE/LoRa links where AES hardware acceleration is absent or code-size/RAM budgets are tight ([Ascon Specification — TU Graz](https://ascon.isec.tugraz.at/specification.html), [Ascon — Wikipedia](<https://en.wikipedia.org/wiki/Ascon_(cipher)>)).
 
 Two 2025–2026 developments matter immediately for engineering teams:
+
 1. **Wire-breaking incompatibility with Ascon v1.2**: NIST SP 800-232 switches byte ordering from **big-endian to little-endian**, updates **initial values (IVs)** for extensibility, standardizes **128-bit block rate (`r = 128`)** for `Ascon-AEAD128`, adds optional **tag truncation** and **nonce masking**, and introduces **`Ascon-CXOF128`**. Any older library still implementing the submitted Ascon v1.2 candidate produces incompatible test vectors and ciphertexts ([ascon/ascon_collection](https://github.com/ascon/ascon_collection), [NIST SP 800-232 PDF](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-232.pdf)).
 2. **Active IETF COSE/JOSE wire registration (`2026`)**: **`draft-ochkas-cose-ascon-05`** (October 26, 2026) maps `Ascon-AEAD128` (128-bit and 64-bit tags recommended; 32-bit filter-only), `Ascon-Hash256`, and `Ascon-MAC` into COSE (`RFC 9052`), enabling standardized compact CBOR-encrypted payloads for constrained devices ([IETF draft-ochkas-cose-ascon-05](https://www.ietf.org/archive/id/draft-ochkas-cose-ascon-05.html)).
 
@@ -19,19 +20,21 @@ For `developing-today/code`, the boundary is crisp: **keep BLAKE3/Bao** (see [BL
 ## Architecture & Standardized Primitives
 
 ### 1. Unified 320-Bit Sponge Permutation
+
 All four SP 800-232 algorithms share one 320-bit permutation (five 64-bit words: `x0..x4`) composed of round-constant addition, a 5-bit bitsliced substitution layer (S-box with algebraic degree 2, friendly to side-channel masking), and a linear diffusion layer of word rotations/XORs ([NIST SP 800-232 PDF](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-232.pdf), [Ascon Specification](https://ascon.isec.tugraz.at/specification.html)).
+
 - **Inverse-free**: Decryption uses the exact same forward permutation as encryption, avoiding separate inverse S-box/round logic in flash or ASIC gates.
 - **Online & single-pass**: Each ciphertext block depends only on the key, nonce, associated data, and preceding plaintext blocks, enabling streaming without buffering full messages in RAM.
 - **Extensibility**: SP 800-232 defines round constants for up to **16 rounds** to support future standardized extensions ([NIST SP 800-232 PDF](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-232.pdf)).
 
 ### 2. The Four NIST SP 800-232 Algorithms
 
-| Primitive | Key / Nonce / Tag | Rate / Rounds | Security Strength | Primary Role |
-|---|---|---|---|---|
-| **`Ascon-AEAD128`** | 128-bit key, 128-bit nonce, 128-bit tag (optional truncation `32 <= λ <= 128`; `< 64` discouraged) | `r = 128` bits; `a = 12` outer, `b = 8` inner rounds | 128-bit (single-key) | Constrained authenticated encryption with associated data (duplex mode); supports optional **nonce masking** |
-| **`Ascon-Hash256`** | 256-bit fixed digest | Sponge hash | 128-bit collision & preimage | General lightweight hashing without SHA-2/SHA-3 code footprint |
-| **`Ascon-XOF128`** | Variable-length output | Sponge XOF | Up to 128-bit | Key derivation, PRNG expansion, commitment schemes |
-| **`Ascon-CXOF128`** | Variable-length output + user customization string | Customized sponge XOF | Up to 128-bit | Built-in **domain separation** when hashing/deriving across distinct protocol contexts |
+| Primitive           | Key / Nonce / Tag                                                                                  | Rate / Rounds                                        | Security Strength            | Primary Role                                                                                                 |
+| ------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **`Ascon-AEAD128`** | 128-bit key, 128-bit nonce, 128-bit tag (optional truncation `32 <= λ <= 128`; `< 64` discouraged) | `r = 128` bits; `a = 12` outer, `b = 8` inner rounds | 128-bit (single-key)         | Constrained authenticated encryption with associated data (duplex mode); supports optional **nonce masking** |
+| **`Ascon-Hash256`** | 256-bit fixed digest                                                                               | Sponge hash                                          | 128-bit collision & preimage | General lightweight hashing without SHA-2/SHA-3 code footprint                                               |
+| **`Ascon-XOF128`**  | Variable-length output                                                                             | Sponge XOF                                           | Up to 128-bit                | Key derivation, PRNG expansion, commitment schemes                                                           |
+| **`Ascon-CXOF128`** | Variable-length output + user customization string                                                 | Customized sponge XOF                                | Up to 128-bit                | Built-in **domain separation** when hashing/deriving across distinct protocol contexts                       |
 
 Sources: [NIST SP 800-232 PDF](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-232.pdf), [IETF draft-ochkas-cose-ascon-03](https://www.ietf.org/archive/id/draft-ochkas-cose-ascon-03.html), [IETF draft-ochkas-cose-ascon-05](https://www.ietf.org/archive/id/draft-ochkas-cose-ascon-05.html).
 
@@ -57,13 +60,13 @@ Sources: [NIST SP 800-232 PDF](https://nvlpubs.nist.gov/nistpubs/SpecialPublicat
 
 ## Comparison: Ascon (SP 800-232) vs. BLAKE3, ChaCha20-Poly1305 & AES-GCM
 
-| Dimension | NIST SP 800-232 Ascon | BLAKE3 + Bao ([catalog](./bab-and-william3-vs-blake3-bao-tree-verified-streaming-2026.md)) | ChaCha20-Poly1305 / XChaCha20 | AES-256-GCM |
-|---|---|---|---|---|
-| **Primitive Scope** | Unified AEAD + Hash + XOF + CXOF (one 320-bit permutation) | Parallel Merkle-tree Hash + MAC + KDF + XOF (no AEAD) | AEAD only (needs separate hash/KDF) | AEAD only (needs separate hash/KDF) |
-| **Serial vs. Parallel** | Serial sponge (single-pass, tiny state: 40 bytes) | Tree-parallel (SIMD AVX2/AVX-512/NEON) | Stream-parallel (SIMD) | Block-parallel (AES-NI / ARMv8-Crypto) |
-| **Constrained MCU Footprint** | **Best** (tiny flash/RAM, inverse-free, 64-bit/32-bit bitsliced, masking-friendly) | Good hash, still needs separate AEAD | Moderate (larger state than Ascon, no hash) | Poor without hardware AES peripheral; software AES vulnerable to cache-timing |
-| **Server / Android / Wasm Throughput** | Modest (serial, no hardware ISA instructions yet) | **Best** for large-blob hashing & verified streaming | Fast in software/Wasm/ARM | **Best** on AES-NI / ARMv8-Crypto / WebCrypto |
-| **Protocol / Standard Fit** | COSE (`draft-ochkas-cose-ascon`), constrained IoT/MCU framing | Iroh blobs, content addressing, verified streaming | WireGuard, Noise, TLS 1.3, QUIC | TLS 1.3, QUIC, HTTP/3, WebCrypto |
+| Dimension                              | NIST SP 800-232 Ascon                                                              | BLAKE3 + Bao ([catalog](./bab-and-william3-vs-blake3-bao-tree-verified-streaming-2026.md)) | ChaCha20-Poly1305 / XChaCha20               | AES-256-GCM                                                                   |
+| -------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------- | ----------------------------------------------------------------------------- |
+| **Primitive Scope**                    | Unified AEAD + Hash + XOF + CXOF (one 320-bit permutation)                         | Parallel Merkle-tree Hash + MAC + KDF + XOF (no AEAD)                                      | AEAD only (needs separate hash/KDF)         | AEAD only (needs separate hash/KDF)                                           |
+| **Serial vs. Parallel**                | Serial sponge (single-pass, tiny state: 40 bytes)                                  | Tree-parallel (SIMD AVX2/AVX-512/NEON)                                                     | Stream-parallel (SIMD)                      | Block-parallel (AES-NI / ARMv8-Crypto)                                        |
+| **Constrained MCU Footprint**          | **Best** (tiny flash/RAM, inverse-free, 64-bit/32-bit bitsliced, masking-friendly) | Good hash, still needs separate AEAD                                                       | Moderate (larger state than Ascon, no hash) | Poor without hardware AES peripheral; software AES vulnerable to cache-timing |
+| **Server / Android / Wasm Throughput** | Modest (serial, no hardware ISA instructions yet)                                  | **Best** for large-blob hashing & verified streaming                                       | Fast in software/Wasm/ARM                   | **Best** on AES-NI / ARMv8-Crypto / WebCrypto                                 |
+| **Protocol / Standard Fit**            | COSE (`draft-ochkas-cose-ascon`), constrained IoT/MCU framing                      | Iroh blobs, content addressing, verified streaming                                         | WireGuard, Noise, TLS 1.3, QUIC             | TLS 1.3, QUIC, HTTP/3, WebCrypto                                              |
 
 ## Cross-Platform, Wasm, Android & `developing-today/code` Relevance
 
@@ -87,4 +90,4 @@ Sources: [NIST SP 800-232 PDF](https://nvlpubs.nist.gov/nistpubs/SpecialPublicat
 - [IETF `draft-ochkas-cose-ascon-05` — Ascon-AEAD128 and Ascon-Hash256 for COSE (Oct 2026)](https://www.ietf.org/archive/id/draft-ochkas-cose-ascon-05.html)
 - [IETF `draft-ochkas-cose-ascon-03` — Ascon-AEAD128 for COSE and JOSE (Mar 2026)](https://www.ietf.org/archive/id/draft-ochkas-cose-ascon-03.html)
 - [MDPI Information (Jan 2026) — AES-GCM Packet-Preparation Latency on ESP32 IIoT Pipelines](https://www.mdpi.com/2078-2489/17/1/33)
-- [Ascon (cipher) — Wikipedia](https://en.wikipedia.org/wiki/Ascon_(cipher))
+- [Ascon (cipher) — Wikipedia](<https://en.wikipedia.org/wiki/Ascon_(cipher)>)

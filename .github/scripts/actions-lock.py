@@ -102,7 +102,9 @@ def default_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-def _validate_non_empty_option(parser: argparse.ArgumentParser, flag: str, value: str) -> str:
+def _validate_non_empty_option(
+    parser: argparse.ArgumentParser, flag: str, value: str
+) -> str:
     if not value or value.startswith("-") or "\n" in value or "\r" in value:
         parser.error(f"invalid value for {flag}: {value!r}")
     return value
@@ -115,9 +117,17 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         allow_abbrev=False,
     )
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--check", action="store_true", help="verify workflow pins match lockfile")
-    mode.add_argument("--write", action="store_true", help="write lockfile from repo state (offline)")
-    mode.add_argument("--update", action="store_true", help="update lockfile and workflows from GitHub API")
+    mode.add_argument(
+        "--check", action="store_true", help="verify workflow pins match lockfile"
+    )
+    mode.add_argument(
+        "--write", action="store_true", help="write lockfile from repo state (offline)"
+    )
+    mode.add_argument(
+        "--update",
+        action="store_true",
+        help="update lockfile and workflows from GitHub API",
+    )
 
     parser.add_argument(
         "--root",
@@ -196,7 +206,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     for raw in args.only:
         val = _validate_non_empty_option(parser, "--only", raw)
         if not REPO_RE.match(val):
-            parser.error(f"invalid action repository for --only: {val!r} (expected owner/repo)")
+            parser.error(
+                f"invalid action repository for --only: {val!r} (expected owner/repo)"
+            )
         normalized_only.append(val)
     args.only = normalized_only
 
@@ -247,10 +259,14 @@ def scan_uses(
     excluded_prefixes: list[str] | None = None,
     excluded_actions: list[str] | None = None,
 ) -> tuple[list[Path], list[UsesOccurrence]]:
-    prefixes = list(DEFAULT_EXCLUDED_PREFIXES if excluded_prefixes is None else excluded_prefixes)
+    prefixes = list(
+        DEFAULT_EXCLUDED_PREFIXES if excluded_prefixes is None else excluded_prefixes
+    )
     if "docker://" not in prefixes:
         prefixes.append("docker://")
-    excluded = set(DEFAULT_EXCLUDED_ACTIONS if excluded_actions is None else excluded_actions)
+    excluded = set(
+        DEFAULT_EXCLUDED_ACTIONS if excluded_actions is None else excluded_actions
+    )
 
     files = discover_yaml_files(root)
     occurrences: list[UsesOccurrence] = []
@@ -448,7 +464,9 @@ def _prune_pending_pins(
         acts = item.get("actions", [])
         if not isinstance(rel_file, str) or not isinstance(acts, list):
             continue
-        remaining = sorted(a for a in acts if isinstance(a, str) and (rel_file, a) in floating_pairs)
+        remaining = sorted(
+            a for a in acts if isinstance(a, str) and (rel_file, a) in floating_pairs
+        )
         if remaining:
             entry = dict(item)
             entry["actions"] = remaining
@@ -465,7 +483,9 @@ def write_lock(
     if lock_path.is_file():
         existing = load_lockfile(lock_path)
 
-    excluded_prefixes = list(existing.get("excluded_prefixes", DEFAULT_EXCLUDED_PREFIXES))
+    excluded_prefixes = list(
+        existing.get("excluded_prefixes", DEFAULT_EXCLUDED_PREFIXES)
+    )
     excluded_actions = list(existing.get("excluded_actions", DEFAULT_EXCLUDED_ACTIONS))
     existing_actions: dict[str, Any] = existing.get("actions", {})
     existing_pending_raw = existing.get("pending_pins", [])
@@ -515,7 +535,11 @@ def write_lock(
         if action in shas_by_action:
             sha = next(iter(shas_by_action[action]))
             uses_count = counts_by_action[action]
-        elif isinstance(prev, dict) and isinstance(prev.get("sha"), str) and SHA_RE.match(prev["sha"]):
+        elif (
+            isinstance(prev, dict)
+            and isinstance(prev.get("sha"), str)
+            and SHA_RE.match(prev["sha"])
+        ):
             sha = prev["sha"]
             uses_count = 0
         else:
@@ -597,7 +621,11 @@ def resolve_latest_release(
     tag: str | None = None
     try:
         rel = api_get(f"repos/{action}/releases/latest")
-        if isinstance(rel, dict) and isinstance(rel.get("tag_name"), str) and rel["tag_name"]:
+        if (
+            isinstance(rel, dict)
+            and isinstance(rel.get("tag_name"), str)
+            and rel["tag_name"]
+        ):
             tag = rel["tag_name"]
     except RuntimeError:
         tag = None
@@ -631,7 +659,9 @@ def resolve_latest_release(
         return tag, commit_sha
     if obj_type == "commit":
         return tag, obj_sha
-    raise RuntimeError(f"unsupported git ref object type {obj_type!r} for {action}@{tag}")
+    raise RuntimeError(
+        f"unsupported git ref object type {obj_type!r} for {action}@{tag}"
+    )
 
 
 def rewrite_workflow_pins(
@@ -685,7 +715,9 @@ def rewrite_workflow_pins(
             new_sha, new_tag = updates[action]
             quote = m.group("quote")
             comment_part = f" # {new_tag}" if new_tag else ""
-            new_body = f"{m.group('prefix')}{quote}{full_path}@{new_sha}{quote}{comment_part}"
+            new_body = (
+                f"{m.group('prefix')}{quote}{full_path}@{new_sha}{quote}{comment_part}"
+            )
             if new_body != body:
                 changed_here = True
                 lines_changed += 1
@@ -708,7 +740,9 @@ def update_lock(
 ) -> dict[str, Any]:
     lock_data = load_lockfile(lock_path)
     original_lock_json = format_lock_json(lock_data)
-    excluded_prefixes = list(lock_data.get("excluded_prefixes", DEFAULT_EXCLUDED_PREFIXES))
+    excluded_prefixes = list(
+        lock_data.get("excluded_prefixes", DEFAULT_EXCLUDED_PREFIXES)
+    )
     excluded_actions = list(lock_data.get("excluded_actions", DEFAULT_EXCLUDED_ACTIONS))
     actions = lock_data["actions"]
 

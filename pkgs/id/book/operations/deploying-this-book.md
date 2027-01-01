@@ -21,6 +21,8 @@ nix build .#id-docs
 
 The flake output uses the default `siteUrl` of `/`. The Pages deploy overrides it with `/code/id/` — the id book's path inside the repository's project site. mdBook needs the real hosting path, or its generated 404 page points assets at the domain root.
 
+Both builds check that the search index exists and is smaller than 10,000,000 bytes. Search results link directly to headings through level three. Unit term frequencies use the JSON number `1`, which has the same value as `1.0` and saves two bytes per occurrence. For mdBook 0.5.4 the ID build pins `elasticlunr-rs` to 3.1.0 so a term in a paragraph does not also count as a match in the breadcrumb trail. When updating mdBook, compare the generated search documents and try searches for terms in the onboarding, reference and research chapters before removing this override.
+
 ## The two workflows
 
 ### `id-docs.yml` — build only

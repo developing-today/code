@@ -40,12 +40,7 @@ import {
   verifyEd25519Signature,
   type IdKeyVaultEnv,
 } from "./id-key-vault";
-import {
-  buildCanonicalLinkPack,
-  graphDigest,
-  isCanonicalId,
-  unpackGraphMetadata,
-} from "./id-graph-pack";
+import { buildCanonicalLinkPack, graphDigest, isCanonicalId, unpackGraphMetadata } from "./id-graph-pack";
 import { resolveFleetUpstream, type FleetHostedEnv } from "./fleet-mcp";
 import {
   scrubSecrets,
@@ -183,7 +178,8 @@ export const ID_TOOL_DEFINITIONS: ReadonlyArray<AdapterToolDefinition> = [
   },
   {
     name: "id.graph.discovery",
-    description: "Fetch ID graph discovery metadata (rooms, feeds, replays, formats, endpoints) from /.well-known/id-graph.",
+    description:
+      "Fetch ID graph discovery metadata (rooms, feeds, replays, formats, endpoints) from /.well-known/id-graph.",
     inputSchema: {
       type: "object",
       properties: {},
@@ -193,7 +189,8 @@ export const ID_TOOL_DEFINITIONS: ReadonlyArray<AdapterToolDefinition> = [
   },
   {
     name: "id.graph.search",
-    description: "Search the hosted ID graph (/try/graph/api?q=...) with optional room, limit, cursor, sort, scope, and excludeKinds filters.",
+    description:
+      "Search the hosted ID graph (/try/graph/api?q=...) with optional room, limit, cursor, sort, scope, and excludeKinds filters.",
     inputSchema: {
       type: "object",
       properties: {
@@ -254,8 +251,7 @@ export const ID_TOOL_DEFINITIONS: ReadonlyArray<AdapterToolDefinition> = [
   },
   {
     name: "id.graph.feed",
-    description:
-      "Read a public or authenticated personal ('mine') ID graph feed (/try/graph/api?feed=...).",
+    description: "Read a public or authenticated personal ('mine') ID graph feed (/try/graph/api?feed=...).",
     inputSchema: {
       type: "object",
       properties: {
@@ -531,7 +527,12 @@ export const ID_TOOL_DEFINITIONS: ReadonlyArray<AdapterToolDefinition> = [
         },
         target: { type: "string", minLength: 1, maxLength: 256 },
         category: { type: "string", minLength: 1, maxLength: 64 },
-        replyTo: { type: "string", minLength: 36, maxLength: 36, description: "Parent circle message lowercase UUIDv4." },
+        replyTo: {
+          type: "string",
+          minLength: 36,
+          maxLength: 36,
+          description: "Parent circle message lowercase UUIDv4.",
+        },
         quote: { type: "string", minLength: 36, maxLength: 36, description: "Quoted circle message lowercase UUIDv4." },
         image: { type: "string", minLength: 36, maxLength: 36, description: "Attached circle media lowercase UUIDv4." },
       },
@@ -663,7 +664,10 @@ function decodeBase64Strict(raw: string, maxDecodedBytes: number): Uint8Array | 
 function decodeBase64UrlToHex64Bytes(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed || !/^[A-Za-z0-9_-]+={0,2}$/u.test(trimmed)) return null;
-  const padded = trimmed.replaceAll("-", "+").replaceAll("_", "/").padEnd(Math.ceil(trimmed.length / 4) * 4, "=");
+  const padded = trimmed
+    .replaceAll("-", "+")
+    .replaceAll("_", "/")
+    .padEnd(Math.ceil(trimmed.length / 4) * 4, "=");
   const bytes = decodeBase64Strict(padded, 64);
   if (!bytes || bytes.byteLength !== 64) return null;
   let hex = "";
@@ -879,21 +883,14 @@ export async function callIdNav(
   }
 }
 
-function scrubIdSecrets(
-  text: string,
-  env: IdAdapterEnv,
-  extraSecrets: readonly (string | undefined)[] = [],
-): string {
+function scrubIdSecrets(text: string, env: IdAdapterEnv, extraSecrets: readonly (string | undefined)[] = []): string {
   const combinedExtras = [
     env.ID_KEY_VAULT_KEK,
     env.ID_NAV_SERVICE_TOKEN,
     env.FLEET_HOSTED_SERVICE_TOKEN,
     ...extraSecrets,
   ];
-  return scrubVaultSecrets(
-    scrubSecrets(text, env as Record<string, unknown>, combinedExtras),
-    combinedExtras,
-  );
+  return scrubVaultSecrets(scrubSecrets(text, env as Record<string, unknown>, combinedExtras), combinedExtras);
 }
 
 async function launchpadJsonRequest(
@@ -966,7 +963,10 @@ async function requireLaunchpadSession(
   clientId: string,
   env: IdAdapterEnv,
   fetchFn: FetchFn,
-): Promise<{ ok: true; session: { cookie: string; public_id: string; origin: string } } | { ok: false; result: AdapterCallResult }> {
+): Promise<
+  | { ok: true; session: { cookie: string; public_id: string; origin: string } }
+  | { ok: false; result: AdapterCallResult }
+> {
   if (!env.OAUTH_KV || !env.ID_KEY_VAULT_KEK) {
     return {
       ok: false,
@@ -1009,7 +1009,13 @@ function resolveOriginSafe(env: IdAdapterEnv): { ok: true; origin: string } | { 
   }
 }
 
-function extractNavTargets(data: unknown, outNodes: Set<string>, outEdges: Map<string, unknown>, currentId: string, op: string): string[] {
+function extractNavTargets(
+  data: unknown,
+  outNodes: Set<string>,
+  outEdges: Map<string, unknown>,
+  currentId: string,
+  op: string,
+): string[] {
   const discovered: string[] = [];
   const pushNode = (candidate: unknown) => {
     if (typeof candidate === "string" && candidate.trim() && candidate.length <= MAX_ID_LENGTH) {
@@ -1169,13 +1175,7 @@ export async function handleIdToolCall(
     }
     const orig = resolveOriginSafe(adapterEnv);
     if (!orig.ok) return orig.result;
-    return launchpadJsonRequest(
-      `${orig.origin}/.well-known/id-graph`,
-      { method: "GET" },
-      adapterEnv,
-      [],
-      fetchFn,
-    );
+    return launchpadJsonRequest(`${orig.origin}/.well-known/id-graph`, { method: "GET" }, adapterEnv, [], fetchFn);
   }
 
   // 4. id.graph.search
@@ -1238,7 +1238,12 @@ export async function handleIdToolCall(
       ) {
         csv = (args["excludeKinds"] as string[]).map((k) => k.trim()).join(",");
       } else {
-        return { ok: false, status: 400, error: "invalid_args", message: "excludeKinds must be a CSV string or string array." };
+        return {
+          ok: false,
+          status: 400,
+          error: "invalid_args",
+          message: "excludeKinds must be a CSV string or string array.",
+        };
       }
       if (csv.length > 256 || CONTROL_CHAR_RE.test(csv)) {
         return { ok: false, status: 400, error: "invalid_args", message: "excludeKinds is invalid or too long." };
@@ -1296,7 +1301,12 @@ export async function handleIdToolCall(
           args["limit"] < 1 ||
           args["limit"] > MAX_LIMIT
         ) {
-          return { ok: false, status: 400, error: "invalid_args", message: "limit must be an integer between 1 and 50." };
+          return {
+            ok: false,
+            status: 400,
+            error: "invalid_args",
+            message: "limit must be an integer between 1 and 50.",
+          };
         }
         url.searchParams.set("limit", String(args["limit"]));
       }
@@ -1386,7 +1396,12 @@ export async function handleIdToolCall(
       return { ok: false, status: 400, error: "invalid_args", message: "before and after are mutually exclusive." };
     }
     if (args["room"] !== undefined && feed !== "room") {
-      return { ok: false, status: 400, error: "invalid_args", message: 'room parameter is only valid when feed="room".' };
+      return {
+        ok: false,
+        status: 400,
+        error: "invalid_args",
+        message: 'room parameter is only valid when feed="room".',
+      };
     }
     if (feed === "room") {
       if (typeof args["room"] !== "string" || !ROOM_RE.test(args["room"])) {
@@ -1401,7 +1416,10 @@ export async function handleIdToolCall(
         message: 'target parameter is only valid when feed="target" or feed="mine".',
       };
     }
-    if (feed === "target" && (typeof args["target"] !== "string" || !args["target"].trim() || args["target"].length > 256)) {
+    if (
+      feed === "target" &&
+      (typeof args["target"] !== "string" || !args["target"].trim() || args["target"].length > 256)
+    ) {
       return { ok: false, status: 400, error: "invalid_args", message: 'target is required when feed="target".' };
     }
 
@@ -1508,7 +1526,12 @@ export async function handleIdToolCall(
     }
     const rawId = args["id"];
     if (typeof rawId !== "string" || !rawId.trim() || rawId.length > MAX_ID_LENGTH) {
-      return { ok: false, status: 400, error: "invalid_args", message: "id must be a non-empty string (<= 128 chars)." };
+      return {
+        ok: false,
+        status: 400,
+        error: "invalid_args",
+        message: "id must be a non-empty string (<= 128 chars).",
+      };
     }
     const rootId = rawId.trim();
     const backendReq = args["backend"] === undefined ? "auto" : args["backend"];
@@ -1521,7 +1544,12 @@ export async function handleIdToolCall(
     }
     const maxDepth = args["max_depth"] === undefined ? 2 : args["max_depth"];
     if (typeof maxDepth !== "number" || !Number.isInteger(maxDepth) || maxDepth < 1 || maxDepth > 4) {
-      return { ok: false, status: 400, error: "invalid_args", message: "max_depth must be an integer between 1 and 4." };
+      return {
+        ok: false,
+        status: 400,
+        error: "invalid_args",
+        message: "max_depth must be an integer between 1 and 4.",
+      };
     }
     const limit = args["limit"] === undefined ? 20 : args["limit"];
     if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
@@ -1794,7 +1822,12 @@ export async function handleIdToolCall(
     const url = new URL(`${orig.origin}/try/graph/api`);
     url.searchParams.set("blob", args["id"]);
     if (hasRange) {
-      if (typeof args["range"] !== "string" || !args["range"].trim() || args["range"].length > 64 || CONTROL_CHAR_RE.test(args["range"])) {
+      if (
+        typeof args["range"] !== "string" ||
+        !args["range"].trim() ||
+        args["range"].length > 64 ||
+        CONTROL_CHAR_RE.test(args["range"])
+      ) {
         return { ok: false, status: 400, error: "invalid_args", message: "range must be a valid byte range string." };
       }
       url.searchParams.set("range", args["range"].trim());
@@ -1903,7 +1936,12 @@ export async function handleIdToolCall(
   if (toolName === "id.publications.list") {
     const allowed = new Set<string>(PUBLICATIONS_LIST_KEYS);
     if (hasUnknownKeys(args, allowed)) {
-      return { ok: false, status: 400, error: "invalid_args", message: "Unexpected argument for id.publications.list." };
+      return {
+        ok: false,
+        status: 400,
+        error: "invalid_args",
+        message: "Unexpected argument for id.publications.list.",
+      };
     }
     const orig = resolveOriginSafe(adapterEnv);
     if (!orig.ok) return orig.result;
@@ -1946,7 +1984,12 @@ export async function handleIdToolCall(
   if (toolName === "id.replays.inventory") {
     const allowed = new Set(["cursor", "includeUntrusted"]);
     if (hasUnknownKeys(args, allowed)) {
-      return { ok: false, status: 400, error: "invalid_args", message: "Unexpected argument for id.replays.inventory." };
+      return {
+        ok: false,
+        status: 400,
+        error: "invalid_args",
+        message: "Unexpected argument for id.replays.inventory.",
+      };
     }
     const orig = resolveOriginSafe(adapterEnv);
     if (!orig.ok) return orig.result;
@@ -2036,7 +2079,8 @@ export async function handleIdToolCall(
           ok: false,
           status: 503,
           error: "id_vault_unconfigured",
-          message: "Verifying against caller identity requires OAUTH_KV and ID_KEY_VAULT_KEK (or supply public_hex/public_id).",
+          message:
+            "Verifying against caller identity requires OAUTH_KV and ID_KEY_VAULT_KEK (or supply public_hex/public_id).",
         };
       }
       try {
@@ -2135,7 +2179,12 @@ export async function handleIdToolCall(
         };
       }
       if (args["room"] !== undefined && args["room"] !== "connections") {
-        return { ok: false, status: 400, error: "invalid_args", message: 'Binary graph packs must use room="connections".' };
+        return {
+          ok: false,
+          status: 400,
+          error: "invalid_args",
+          message: 'Binary graph packs must use room="connections".',
+        };
       }
       if (typeof args["pack_base64"] !== "string") {
         return { ok: false, status: 400, error: "invalid_args", message: "pack_base64 must be a base64 string." };
@@ -2335,7 +2384,9 @@ export async function handleIdToolCall(
     if (!sess.ok) return sess.result;
     const secrets = [sess.session.cookie, adapterEnv.ID_KEY_VAULT_KEK];
 
-    const fetchDescriptor = async (targetId: string): Promise<{ ok: true; obj: unknown } | { ok: false; result: AdapterCallResult }> => {
+    const fetchDescriptor = async (
+      targetId: string,
+    ): Promise<{ ok: true; obj: unknown } | { ok: false; result: AdapterCallResult }> => {
       const url = new URL(`${sess.session.origin}/try/graph/api`);
       url.searchParams.set("id", targetId);
       const res = await launchpadJsonRequest(
@@ -2404,7 +2455,8 @@ export async function handleIdToolCall(
       fetchFn,
     );
     if (!postRes.ok) return postRes;
-    const upstreamId = record(postRes.data) && typeof postRes.data["id"] === "string" ? postRes.data["id"] : packed.rootId;
+    const upstreamId =
+      record(postRes.data) && typeof postRes.data["id"] === "string" ? postRes.data["id"] : packed.rootId;
     return {
       ok: true,
       data: {
@@ -2472,9 +2524,23 @@ export async function handleIdToolCall(
       return { ok: false, status: 400, error: "invalid_args", message: "Invalid room for id.blob.put." };
     }
     const mediaType =
-      args["media_type"] === undefined ? (hasText ? "text/plain; charset=utf-8" : "application/octet-stream") : args["media_type"];
-    if (typeof mediaType !== "string" || !mediaType.trim() || mediaType.length > 128 || CONTROL_CHAR_RE.test(mediaType)) {
-      return { ok: false, status: 400, error: "invalid_args", message: "media_type must be 1..128 printable characters." };
+      args["media_type"] === undefined
+        ? hasText
+          ? "text/plain; charset=utf-8"
+          : "application/octet-stream"
+        : args["media_type"];
+    if (
+      typeof mediaType !== "string" ||
+      !mediaType.trim() ||
+      mediaType.length > 128 ||
+      CONTROL_CHAR_RE.test(mediaType)
+    ) {
+      return {
+        ok: false,
+        status: 400,
+        error: "invalid_args",
+        message: "media_type must be 1..128 printable characters.",
+      };
     }
     const label = args["label"] === undefined ? "id.blob/v1" : args["label"];
     if (typeof label !== "string" || !label.trim() || label.length > 256 || CONTROL_CHAR_RE.test(label)) {
@@ -2531,7 +2597,8 @@ export async function handleIdToolCall(
       fetchFn,
     );
     if (!initRes.ok) return initRes;
-    const uploadId = record(initRes.data) && typeof initRes.data["uploadId"] === "string" ? initRes.data["uploadId"] : "";
+    const uploadId =
+      record(initRes.data) && typeof initRes.data["uploadId"] === "string" ? initRes.data["uploadId"] : "";
     const effectiveChunkBytes =
       record(initRes.data) && typeof initRes.data["chunkBytes"] === "number" && initRes.data["chunkBytes"] >= 1024
         ? initRes.data["chunkBytes"]
@@ -2610,7 +2677,12 @@ export async function handleIdToolCall(
       "commit",
     ]);
     if (hasUnknownKeys(args, allowed)) {
-      return { ok: false, status: 400, error: "invalid_args", message: "Unexpected argument for id.publications.publish." };
+      return {
+        ok: false,
+        status: 400,
+        error: "invalid_args",
+        message: "Unexpected argument for id.publications.publish.",
+      };
     }
     if (!record(args["listing"])) {
       return { ok: false, status: 400, error: "invalid_args", message: "listing must be a JSON object." };
@@ -2796,7 +2868,12 @@ export async function handleIdToolCall(
   if (toolName === "id.circles.membership") {
     const allowed = new Set(["op", "circle", "member"]);
     if (hasUnknownKeys(args, allowed)) {
-      return { ok: false, status: 400, error: "invalid_args", message: "Unexpected argument for id.circles.membership." };
+      return {
+        ok: false,
+        status: 400,
+        error: "invalid_args",
+        message: "Unexpected argument for id.circles.membership.",
+      };
     }
     const op = args["op"];
     const circle = args["circle"];
@@ -2814,9 +2891,7 @@ export async function handleIdToolCall(
     const sess = await requireLaunchpadSession(context.clientId, adapterEnv, fetchFn);
     if (!sess.ok) return sess.result;
 
-    const bodyBytes = UTF8_ENC.encode(
-      JSON.stringify({ op, viewer: sess.session.public_id, circle, member }),
-    );
+    const bodyBytes = UTF8_ENC.encode(JSON.stringify({ op, viewer: sess.session.public_id, circle, member }));
     return launchpadJsonRequest(
       `${sess.session.origin}/try/community/circles`,
       {
@@ -2867,7 +2942,12 @@ export async function handleIdToolCall(
     const cmdArgs: string[] = [];
     if (args["args"] !== undefined) {
       if (!Array.isArray(args["args"]) || args["args"].length > 64) {
-        return { ok: false, status: 400, error: "invalid_args", message: "args must be an array of at most 64 strings." };
+        return {
+          ok: false,
+          status: 400,
+          error: "invalid_args",
+          message: "args must be an array of at most 64 strings.",
+        };
       }
       for (const item of args["args"]) {
         if (typeof item !== "string" || item.length > 1024 || CONTROL_CHAR_RE.test(item)) {
@@ -2952,9 +3032,7 @@ export async function handleIdToolCall(
         ...(context.oidcClaims ? { oidc_claims: context.oidcClaims } : {}),
       },
     };
-    const executeFleetFetch: FetchFn = adapterEnv.FLEET_HOSTED
-      ? (url, init) => upstream.fetcher(url, init)
-      : fetchFn;
+    const executeFleetFetch: FetchFn = adapterEnv.FLEET_HOSTED ? (url, init) => upstream.fetcher(url, init) : fetchFn;
 
     return launchpadJsonRequest(
       `${upstream.baseUrl}/v1/mcp/tools/call`,

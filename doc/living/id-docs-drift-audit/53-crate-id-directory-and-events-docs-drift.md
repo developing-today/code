@@ -1,11 +1,11 @@
 # ID Docs Drift Audit -- Slice 53: Crates `id-directory` and `id-events` Module Docs
 
-- **Snapshot commit**: `5e18816f727d0e8f2af43d467df324941a924d5a` (initial snapshot `5fcf846e23eb504d43f5d20c0ae797739c33fb94`)
-- **Generated (UTC)**: `2027-01-01T06:27:00Z` (originally `2026-12-29T06:44:00Z`)
+- **Snapshot commit**: `d47bdc503cb7898befe17bd4d65613ba256efd69` (initial snapshot `5fcf846e23eb504d43f5d20c0ae797739c33fb94`)
+- **Generated (UTC)**: `2027-01-01T09:06:00Z` (originally `2026-12-29T06:44:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`5e18816f72`, 2027-01-01 UTC):** Re-audited statically against `5e18816f727d0e8f2af43d467df324941a924d5a` (`compiled_by_producer: false`). `DE-01` drift persists (`pkgs/id/crates/id-directory/Cargo.toml:9-15` header comment still omits `id-grants`, while `Cargo.toml:26-32` declares all 5 workspace `id-*` dependencies); `id-directory` (`17` `pub mod` at `src/lib.rs:27-43`) and `id-events` (`15` `pub mod` at `src/lib.rs:39-53`, `pub use id_core::port;` at `:37`) continue to hold verbatim. Live tallies remain **7 holds | 1 drifted | 0 unverifiable**.
+> **Status update (`d47bdc503cb7`, 2027-01-01 UTC):** Re-audited statically against `d47bdc503cb7898befe17bd4d65613ba256efd69` (`compiled_by_producer: false`). `DE-01` drift persists (`pkgs/id/crates/id-directory/Cargo.toml:9-15` header comment still omits `id-grants`, while `Cargo.toml:26-32` declares all 5 workspace `id-*` dependencies); `id-directory` (`17` `pub mod` at `src/lib.rs:27-43`) and `id-events` (`15` `pub mod` at `src/lib.rs:39-53`, `pub use id_core::port;` at `:37`) continue to hold verbatim. Live tallies remain **7 holds | 1 drifted | 0 unverifiable**.
 
 ## Coverage Statement
 
@@ -45,5 +45,5 @@ python3 scripts/docs-check/check_books.py --book id --strict-no-baseline
 - [`id-directory/Cargo.toml`](../../../pkgs/id/crates/id-directory/Cargo.toml) and [`id-directory/src/lib.rs`](../../../pkgs/id/crates/id-directory/src/lib.rs)
 - [`id-events/src/lib.rs`](../../../pkgs/id/crates/id-events/src/lib.rs)
 - [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
-- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 3 retired Jules schedule L722–L731 verified at `01c84174f865`: 0 active/orphaned Jules schedule files; Surface 4 GitHub Actions schedules L732–L841 verified 95/96 matched with 0 cron mismatches, with [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) `17 7 * * *` unregistered while the registry is locked)
+- [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 GitHub Actions schedules re-verified at `d47bdc503cb7`: `98/98` scheduled workflows matched across `193` workflows with `0` unregistered; [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) `17 7 * * *` is now registered)
 - Scheduled drift/docs verification workflows: [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC) and [`.github/workflows/code-book-docs.yml`](../../../.github/workflows/code-book-docs.yml) (`17 7 * * *` UTC)

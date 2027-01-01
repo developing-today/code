@@ -122,7 +122,9 @@ class IdNavAutoReleaseContractTest(unittest.TestCase):
     def test_cf_is_exactly_pinned_to_the_installed_lock_entry(self):
         # Oracle: npm ci must install the exact CLI exercised by release-cli.test.ts.
         pin = json.loads(PACKAGE.read_text())["devDependencies"]["cf"]
-        packages = json.loads(PACKAGE.with_name("package-lock.json").read_text())["packages"]
+        packages = json.loads(PACKAGE.with_name("package-lock.json").read_text())[
+            "packages"
+        ]
         self.assertRegex(pin, r"^[0-9]+\.[0-9]+\.[0-9]+$")
         self.assertEqual(packages[""]["devDependencies"]["cf"], pin)
         self.assertEqual(packages["node_modules/cf"]["version"], pin)

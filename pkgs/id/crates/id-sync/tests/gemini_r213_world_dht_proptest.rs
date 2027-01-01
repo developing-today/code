@@ -153,7 +153,7 @@ proptest! {
     }
 
     #[test]
-    fn network_new_rejects_empty_seeds_or_indexes_and_zero_ports(
+    fn network_new_allows_default_seeds_but_checks_explicit_seeds_and_ports(
         ip_a in 1u8..254,
         ip_b in 1u8..254,
         port in 1024u16..65000,
@@ -162,7 +162,10 @@ proptest! {
         let valid_idx = SocketAddrV4::new(Ipv4Addr::new(10, 0, ip_b, 2), port);
         let zero_port = SocketAddrV4::new(Ipv4Addr::new(10, 0, ip_a, 3), 0);
 
-        prop_assert!(Network::new(Vec::new(), vec![valid_idx]).is_err());
+        // Default bootstrap can use a supplied index. Explicit seeds require one.
+        prop_assert!(Network::new(Vec::new(), Vec::new()).is_ok());
+        prop_assert!(Network::new(Vec::new(), vec![valid_idx]).is_ok());
+        prop_assert!(Network::new(Vec::new(), vec![zero_port]).is_err());
         prop_assert!(Network::new(vec![valid_seed], Vec::new()).is_err());
         prop_assert!(Network::new(vec![zero_port], vec![valid_idx]).is_err());
         prop_assert!(Network::new(vec![valid_seed], vec![zero_port]).is_err());

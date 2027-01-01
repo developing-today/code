@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { assertAdapterContract, validateDiagnostics } from "../adapter-contract.mjs";
+import { validateCartridgeArtifact } from "../cartridge-compiler.mjs";
 import { validateCartridgeManifest } from "../cartridge-manifest.mjs";
 import { sha256Hex } from "../sha256.mjs";
 import { validateSystemDescriptor } from "../system-registry.mjs";
@@ -117,6 +118,162 @@ test("scout.lk12 parses DiskOS sections, renders 192x128 framebuffer, handles in
   assert.equal(adapter.resetSameRom().ok, true);
   assert.equal(adapter.runFrame().ok, true);
   assert.deepEqual(pixelRgba(adapter.getFrame(), 43, 51), [0x59, 0x7d, 0xce, 255]);
+});
+
+const gameHeaders = [
+  "LK12;OSData;DiskOS;DiskGame;V2;192x128;C:none;CLvl:0;",
+  "LK12;OSData;DiskOS;DiskGame;V3;192x128;C:none;CLvl:0;",
+  "LK12;OSData;DiskOS;DiskGame;V4;API_2;192x128;C:none;CLvl:0;",
+];
+const gpuImage = [
+  "LK12;GPUIMG;192x128;",
+  "9" + "0".repeat(191),
+  ...Array(126).fill("0".repeat(192)),
+  "0".repeat(191) + "f",
+  ";0".repeat(383) + ";fF",
+];
+function diskGame(header, sheet, code = "function _draw() clear(2) spr(0,40,48) end", eol = "\n") {
+  const lines = [header, "___luacode___", code];
+  if (sheet) lines.push("___spritesheet___", ...sheet);
+  return new TextEncoder().encode(lines.join(eol) + eol);
+}
+
+test("DiskOS V2/V3/V4 keep the original digest and render an embedded GPUIMG in WASM", () => {
+  for (const [i, header] of gameHeaders.entries()) {
+    const adapter = createLiko12Adapter();
+    const bytes = diskGame(header, gpuImage, undefined, i === 1 ? "\r\n" : "\n");
+    const digest = sha256Hex(bytes);
+    const parsed = parseLk12Disk(bytes);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.spriteW, 192);
+    assert.equal(parsed.spriteH, 128);
+    assert.equal(parsed.sprites[0], 9);
+    assert.equal(parsed.sprites.at(-1), 15);
+    assert.equal(parsed.spriteFlags.length, 384);
+    assert.equal(parsed.spriteFlags[0], 0);
+    assert.equal(parsed.spriteFlags.at(-1), 255);
+    assert.equal(validateCartridgeArtifact("liko12", bytes).digest, digest);
+    assert.equal(adapter.validate(bytes).digest, digest);
+    assert.equal(adapter.load(bytes).ok, true);
+    assert.equal(adapter.runFrame().frameCount, 1);
+    assert.equal(adapter.getDiagnostics().guestHash, digest);
+    assert.ok(adapter.getDiagnostics().fuelUsed > 0);
+    assert.deepEqual(pixelRgba(adapter.getFrame(), 40, 48), [0xd2, 0x7d, 0x2c, 255]);
+    assert.deepEqual(pixelRgba(adapter.getFrame(), 41, 48), [0x30, 0x34, 0x6d, 255]);
+    assert.equal(adapter.resetSameRom().ok, true);
+    assert.equal(adapter.runFrame().frameCount, 1);
+    assert.deepEqual(pixelRgba(adapter.getFrame(), 40, 48), [0xd2, 0x7d, 0x2c, 255]);
+  }
+});
+
+test("DiskOS screenSize and fontSize expose only VM dimensions and preserve Lua multiple results", () => {
+  const bytes = diskGame(gameHeaders[2], null, [
+    "function dimensions() return screenSize() end",
+    "w,h = dimensions()",
+    "function _draw()",
+    "  local fw,fh = fontSize()",
+    "  local first,second = (screenSize())",
+    "  clear(2)",
+    "  if second == nil and first == w then point(w-1,h-1,15) end",
+    "  point(fw,fh,9)",
+    "  save_data(0,w)",
+    "  save_data(1,h)",
+    "  save_data(2,fw)",
+    "  save_data(3,fh)",
+    "end",
+  ].join("\n"));
+  const adapter = createLiko12Adapter();
+  assert.equal(adapter.validate(bytes).ok, true);
+  assert.equal(adapter.load(bytes).ok, true);
+  assert.equal(adapter.runFrame().frameCount, 1);
+  assert.deepEqual([...adapter.getStorage().slice(0, 4)], [192, 128, 4, 6]);
+  assert.deepEqual(pixelRgba(adapter.getFrame(), 191, 127), [0xde, 0xee, 0xd6, 255]);
+  assert.deepEqual(pixelRgba(adapter.getFrame(), 4, 6), [0xd2, 0x7d, 0x2c, 255]);
+  const saved = adapter.snapshot();
+  assert.equal(saved.ok, true);
+  assert.equal(adapter.resetSameRom().ok, true);
+  assert.equal(adapter.restore(saved.envelope).ok, true);
+  assert.equal(adapter.runFrame().frameCount, 2);
+  assert.deepEqual([...adapter.getStorage().slice(0, 4)], [192, 128, 4, 6]);
+});
+
+test("DiskOS size queries consume bounded fuel and do not enable arbitrary host lookups", () => {
+  const adapter = createLiko12Adapter({ maxFuelPerFrame: 500 });
+  for (const name of ["screenSize", "fontSize"]) {
+    const loop = "function _draw() while true do local x,y = " + name + "() end end";
+    assert.equal(adapter.load(diskGame(gameHeaders[1], null, loop)).ok, true);
+    assert.equal(adapter.runFrame().code, "fuel_exhausted");
+    assert.ok(adapter.getDiagnostics().fuelUsed <= 500);
+  }
+  assert.equal(adapter.load(diskGame(gameHeaders[2], null, "deviceSize()")).code, "type_error");
+  assert.equal(adapter.load(diskGame(gameHeaders[2], null, 'require("os")')).code, "forbidden_api");
+});
+
+test("DiskGame syntax is narrowly recognized by the compiler, adapter and raw WASM core", () => {
+  const adapter = createLiko12Adapter();
+  const ex = new WebAssembly.Instance(new WebAssembly.Module(coreWasmBytes), {}).exports;
+  const header = gameHeaders[2];
+  assert.equal(adapter.load(scoutBytes).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+  const prior = adapter.getDiagnostics().guestHash;
+  const reject = (bytes, code, rc) => {
+    assert.equal(parseLk12Disk(bytes).code, code);
+    assert.equal(validateCartridgeArtifact("liko12", bytes).code, code);
+    assert.equal(adapter.validate(bytes).code, code);
+    assert.equal(adapter.load(bytes).code, code);
+    ex.liko12_reset();
+    new Uint8Array(ex.memory.buffer, ex.liko12_get_rom_ptr(), bytes.length).set(bytes);
+    assert.equal(ex.liko12_load_rom(bytes.length), rc);
+    assert.equal(adapter.getDiagnostics().guestHash, prior);
+    assert.equal(adapter.getDiagnostics().frameCount, 1);
+  };
+  for (const bad of [
+    "LK12;OSGame;C:none;",
+    "LK12;OSData;name=C:none;",
+    "LK12;OSGame;C:fake=1;",
+    header + "extra=../save;",
+    header + "C:none;",
+    header.replace("V4", "V5"),
+    header.replace("API_2", "API_3"),
+    header.replace("192x128", "256x128"),
+    header.replace("C:none", "C:gzip"),
+    header.replace("C:none", "C:folder"),
+    header.replace("CLvl:0", "CLvl:1"),
+  ]) reject(diskGame(bad), "path_traversal", 104);
+  reject(diskGame(header.replace("C:none;CLvl:0;", "")), "invalid_magic", 100);
+  reject(diskGame(header, gpuImage, undefined, "\r"), "path_traversal", 104);
+  reject(diskGame("\ufeff" + header, gpuImage), "invalid_magic", 100);
+  reject(diskGame("LK12;OSGame;name=\tbad;"), "path_traversal", 104);
+  reject(diskGame(header, null, "clear(2)\n___invalid.name___"), "invalid_section", 105);
+  reject(diskGame(header, null, "clear(2)\n___" + "a".repeat(65) + "___"), "invalid_section", 105);
+  for (const bad of [
+    [],
+    ["LK12;GPUIMG;192x127;", ...gpuImage.slice(1)],
+    ["192x128", ...gpuImage.slice(1)],
+    [gpuImage[0], gpuImage[1] + "\u00a0", ...gpuImage.slice(2)],
+    [...gpuImage.slice(0, -1), gpuImage.at(-1) + "\u00a0"],
+    gpuImage.slice(0, -1),
+    [...gpuImage, gpuImage[1]],
+    [...gpuImage.slice(0, -1), ";0".repeat(383)],
+    [...gpuImage.slice(0, -1), ";0".repeat(385)],
+    [...gpuImage.slice(0, -1), ";0".repeat(383) + ";100"],
+    [...gpuImage.slice(0, -1), ";0".repeat(383) + ";0x"],
+    [...gpuImage.slice(0, -1), ";0".repeat(383) + ";gg"],
+    [...gpuImage.slice(0, -1), ";0".repeat(384).slice(0, -1)],
+    [...gpuImage.slice(0, -2), "0".repeat(191), gpuImage.at(-1)],
+    [...gpuImage.slice(0, -2), "0".repeat(193), gpuImage.at(-1)],
+    [...gpuImage.slice(0, -2), "0".repeat(191) + "z", gpuImage.at(-1)],
+  ]) reject(diskGame(header, bad), "invalid_spritesheet", 109);
+});
+
+test("DiskGame disks without sheets still enforce sandbox, bytecode and execution fuel", () => {
+  const adapter = createLiko12Adapter({ maxFuelPerFrame: 500 });
+  const make = (code) => diskGame(gameHeaders[0], null, code);
+  assert.equal(adapter.load(make('require("ffi")')).code, "forbidden_api");
+  assert.equal(adapter.load(make("\x1bLua")).code, "bytecode_forbidden");
+  assert.equal(adapter.load(make("function _draw() while true do end end")).ok, true);
+  assert.equal(adapter.runFrame().code, "fuel_exhausted");
+  assert.equal(adapter.getDiagnostics().frameCount, 0);
 });
 
 test("LIKO-12 rejects hostile/corrupt disks and preserves prior cart atomically (oracle: .lk12 parser & sandbox contract)", () => {

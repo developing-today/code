@@ -35,7 +35,10 @@ class MessageBridgeReleaseContractTest(unittest.TestCase):
             ("bad", "bad", "rollback-id", None),
             (sha, stale, "rollback-id", None),
         ]:
-            with self.subTest(public=public, alias=alias, rollback=rollback), tempfile.TemporaryDirectory() as tmp:
+            with (
+                self.subTest(public=public, alias=alias, rollback=rollback),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
                 output = Path(tmp) / "output"
                 output.touch()
                 mock = r"""
@@ -55,13 +58,25 @@ curl() {
 }
 """
                 result = subprocess.run(
-                    ["bash", "-c", mock + script], capture_output=True, text=True,
-                    env=dict(os.environ, GITHUB_SHA=sha, PUBLIC=public, ALIAS=alias,
-                             STALE=stale, ROLLBACK_VERSION=rollback, GITHUB_OUTPUT=str(output),
-                             GITHUB_STEP_SUMMARY=str(Path(tmp) / "summary")),
+                    ["bash", "-c", mock + script],
+                    capture_output=True,
+                    text=True,
+                    env=dict(
+                        os.environ,
+                        GITHUB_SHA=sha,
+                        PUBLIC=public,
+                        ALIAS=alias,
+                        STALE=stale,
+                        ROLLBACK_VERSION=rollback,
+                        GITHUB_OUTPUT=str(output),
+                        GITHUB_STEP_SUMMARY=str(Path(tmp) / "summary"),
+                    ),
                 )
                 self.assertEqual(result.returncode == 0, bool(expected), result.stderr)
-                self.assertEqual(output.read_text(), f"deployed_commit={expected}\n" if expected else "")
+                self.assertEqual(
+                    output.read_text(),
+                    f"deployed_commit={expected}\n" if expected else "",
+                )
 
     def test_candidate_stays_at_zero_until_commit_and_token_gate_passes(self):
         source = DEPLOY.read_text()

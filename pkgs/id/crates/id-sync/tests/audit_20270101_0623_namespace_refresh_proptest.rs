@@ -24,10 +24,7 @@ enum SfOp {
 }
 
 fn sf_op_strategy() -> impl Strategy<Value = SfOp> {
-    prop_oneof![
-        (0u8..6).prop_map(SfOp::Join),
-        (0u8..6).prop_map(SfOp::Land),
-    ]
+    prop_oneof![(0u8..6).prop_map(SfOp::Join), (0u8..6).prop_map(SfOp::Land),]
 }
 
 fn bindings_strategy() -> impl Strategy<Value = BTreeMap<String, Vec<u8>>> {
