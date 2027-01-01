@@ -79,6 +79,8 @@ exit "$STATUS"
   write("built/try/player/apps/chip8-web.wasm");
   total = 0;
   assert.equal(run(0), 1, "an empty suite cannot pass");
+  total = "1 incomplete";
+  assert.equal(run(0), 1, "reject a malformed count even with zero skips");
   total = 1;
   assert.equal(run(1), 1);
   assert.equal(run(0, 7), 7);
