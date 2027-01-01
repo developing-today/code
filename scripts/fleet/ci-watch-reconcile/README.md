@@ -37,14 +37,14 @@ closing it, and a returning breakage files a fresh one.
 
 Everything else is left alone deliberately:
 
-| verdict           | meaning                                                                                                               |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `still-red`       | a newer run exists and is not green, or the green streak is too short                                                 |
-| `no-newer-run`    | the cited run is the newest completed run; nothing proves recovery                                                    |
-| `unverified-name` | the cited run is not in the fetch window (renamed workflow, or a Dependabot update title that names no repo workflow) |
-| `unparsed-title`  | not the watch's filing format; not ours to touch                                                                      |
-| `protected-label` | carries `main-broken`, `dispatch/remediate`, or a human hold                                                          |
-| `probe-error`     | a `gh` read failed; the pass carries on                                                                               |
+| verdict           | meaning                                                                                    |
+| ----------------- | ------------------------------------------------------------------------------------------ |
+| `still-red`       | a newer run exists and is not green, or the green streak is too short                      |
+| `no-newer-run`    | the cited run is the newest completed run; nothing proves recovery                         |
+| `unverified-name` | the cited run is not in the fetch window, or the title does not map to one active workflow |
+| `unparsed-title`  | not the watch's filing format; not ours to touch                                           |
+| `protected-label` | carries `main-broken`, `dispatch/remediate`, or a human hold                               |
+| `probe-error`     | a `gh` read failed; the pass carries on                                                    |
 
 ## Usage
 
@@ -74,6 +74,11 @@ python3 -I reconcile.py --fixture fixture.json
 
 Exit status is 0 unless an `--apply` write failed (then 1).
 
+Dependabot update titles name the package-manager job (for example,
+`npm_and_yarn in /pkgs/id/nav-worker for ws - Update #1840454386`), not the
+workflow. The reconciler resolves that title shape to the active
+`Dependabot Updates` workflow and verifies the cited run against its history.
+
 ## Wiring
 
 This probe is safe to run standalone on any cadence. The intended wiring
@@ -89,7 +94,7 @@ the trackers the previous pass filed for it.
 python3 -I -m unittest discover -s scripts/fleet/ci-watch-reconcile -p 'test_reconcile.py' -v
 ```
 
-16 cases, all naming their oracle: the fleet's one-tracker-per-live-breakage
+26 cases, all naming their oracle: the fleet's one-tracker-per-live-breakage
 contract. Each verdict row of the table above has at least one case, plus
 the CLI contract (unknown flag is a usage error, fixture mode never
 writes, `--report` shape).
