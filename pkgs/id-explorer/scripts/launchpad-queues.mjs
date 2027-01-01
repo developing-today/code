@@ -3,6 +3,9 @@
 // resource, pull or inspect customer messages, purge a queue, or deploy code.
 const names = ["id-super-jobs", "id-super-jobs-dlq"];
 const worker = "id-launchpad";
+// Both plans include up to 10,000 queues. Never request an increase.
+// https://developers.cloudflare.com/queues/platform/limits/
+const includedQueues = 10000;
 
 export function parseOperation(args) {
   const valid = ["inventory", "provision"].includes(args[0]);
@@ -70,16 +73,19 @@ export async function operate(operation, api) {
   parseOperation([operation]);
   const queues = await Promise.all(names.map(name => inspect(api, name)));
   for (const { name, state } of queues) console.log(name, state);
-  if (operation === "inventory") return;
   const missing = queues.filter(q => q.state === "missing");
-  if (queues.some(q => q.state === "bound") && !queues.every(q => q.state === "bound")) {
-    throw new Error("Mixed binding state, refusing to provision");
-  }
-  if (!missing.length) return;
   const { result_info } = await api("/queues?per_page=1");
   const total = result_info?.total_count;
-  if (!Number.isSafeInteger(total) || total < 0 || total + missing.length > 10000) {
+  if (!Number.isSafeInteger(total) || total < 0 || total < queues.length - missing.length || total + missing.length > includedQueues) {
     throw new Error("Cannot establish queue capacity");
+  }
+  console.log("Launchpad queue plan", {
+    current: total, included: includedQueues, remaining: includedQueues - total,
+    required: missing.length, projected: total + missing.length,
+  });
+  if (operation === "inventory") return;
+  if (queues.some(q => q.state === "bound") && !queues.every(q => q.state === "bound")) {
+    throw new Error("Mixed binding state, refusing to provision");
   }
   for (const { name } of missing) {
     const created = await api("/queues", { queue_name: name });

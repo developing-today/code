@@ -92,3 +92,15 @@ test("oracle: non-2xx and provider errors never echo the response body or retry"
     assert.equal(calls, 1);
   }
 });
+
+test("oracle: inventory checks provider headroom without writing even at the included queue limit", async () => {
+  for (const total of [9998, 9999, 10000]) {
+    const { api, writes, reads } = plan(0, (path, result) => {
+      if (path === "/queues?per_page=1") result.result_info = { total_count: total };
+    });
+    if (total === 9998) await operate("inventory", api);
+    else await assert.rejects(operate("inventory", api), /capacity/);
+    assert.ok(reads.includes("/queues?per_page=1"));
+    assert.deepEqual(writes, []);
+  }
+});
