@@ -79,6 +79,60 @@
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
+      "id": "id.rust.id-store-postgres.integration",
+      "paths": [
+        "pkgs/id/crates/id-store-postgres/tests/postgres_profile_20261231_1554z.rs",
+        "pkgs/id/crates/id-store-postgres/tests/postgres_profile_contract_0752z.rs",
+        "pkgs/id/crates/id-store-postgres/tests/store_postgres_contract_0550z.rs",
+        "pkgs/id/crates/id-store-postgres/tests/store_postgres_profile_1346z.rs",
+        "pkgs/id/crates/id-store-postgres/tests/store_postgres_profile_1416z.rs",
+        "pkgs/id/crates/id-store-postgres/tests/store_postgres_profile_20261229_1713z.rs"
+      ],
+      "invocation": "cd pkgs/id && cargo test --locked -p id-store-postgres --tests",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "native-formats / Run PostgreSQL profile contracts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
+      "id": "id.nav-worker.package-tests",
+      "paths": [
+        "pkgs/id/nav-worker/test/parity.test.ts",
+        "pkgs/id/nav-worker/test/payload.test.ts",
+        "pkgs/id/nav-worker/test/release-cli.test.ts",
+        "pkgs/id/nav-worker/test/worker.test.ts"
+      ],
+      "invocation": "cd pkgs/id/nav-worker && npm test",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "source-contracts / Test the navigation Worker without publishing",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
+      "id": "id.scripts.roc-and-artifact-contracts",
+      "paths": [
+        "pkgs/id/scripts/test_check_roc_zero_dependencies.py",
+        "pkgs/id/scripts/test_generate_roc_validators_manifest.py",
+        "pkgs/id/scripts/test_reconcile_roc_arcade_catalog.py",
+        "pkgs/id/scripts/test_roc_graph_attach.py",
+        "pkgs/id/scripts/test_shared_cargo_artifacts.py"
+      ],
+      "invocation": "python3 pkgs/id/scripts/test_check_roc_zero_dependencies.py -v && python3 pkgs/id/scripts/test_generate_roc_validators_manifest.py -v && python3 pkgs/id/scripts/test_reconcile_roc_arcade_catalog.py -v && python3 pkgs/id/scripts/test_roc_graph_attach.py -v && python3 pkgs/id/scripts/test_shared_cargo_artifacts.py -v",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "source-contracts / Test Roc catalogs, dependencies, graph and shared Cargo artifacts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
       "id": "id.hosted-worker.package-tests",
       "paths": [
         "pkgs/id/hosted-worker/test/*.test.ts",
@@ -257,13 +311,53 @@
       "related_issues": [34294]
     },
     {
+      "id": "id.benchmarks.vm.vendored",
+      "paths": ["pkgs/id/benchmarks/vm/vendored-probe.test.mjs"],
+      "invocation": "node --test pkgs/id/benchmarks/vm/vendored-probe.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/vm-bench.yml",
+        "job_step": "vendored / Test inventory integrity and worker isolation",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [36101]
+    },
+    {
+      "id": "id.benchmarks.vm.roc-presenter",
+      "paths": ["pkgs/id/benchmarks/vm/roc-presenter.test.mjs"],
+      "invocation": "node --test pkgs/id/benchmarks/vm/roc-presenter.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "web-wasm / Measure five ordinary Roc guests in the real Chromium renderer",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [36101]
+    },
+    {
+      "id": "id.benchmarks.vm.adapters",
+      "paths": ["pkgs/id/benchmarks/vm/measure-adapters.test.mjs"],
+      "invocation": "node --test pkgs/id/benchmarks/vm/measure-adapters.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/vm-bench.yml",
+        "job_step": "vm-bench / Measure every registered adapter and profile in Node",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [36101]
+    },
+    {
       "id": "id.benchmarks.vm.node",
       "paths": [
-        "pkgs/id/benchmarks/vm/run_vm_bench.test.mjs",
         "pkgs/id/benchmarks/vm/host-bridge.test.mjs",
-        "pkgs/id/benchmarks/vm/native-compare/run_native_compare.test.mjs"
+        "pkgs/id/benchmarks/vm/native-compare/run_native_compare.test.mjs",
+        "pkgs/id/benchmarks/vm/resources.test.mjs",
+        "pkgs/id/benchmarks/vm/run_vm_bench.test.mjs"
       ],
-      "invocation": "node --test pkgs/id/benchmarks/vm/run_vm_bench.test.mjs pkgs/id/benchmarks/vm/host-bridge.test.mjs pkgs/id/benchmarks/vm/native-compare/run_native_compare.test.mjs",
+      "invocation": "node --test pkgs/id/benchmarks/vm/resources.test.mjs pkgs/id/benchmarks/vm/run_vm_bench.test.mjs pkgs/id/benchmarks/vm/native-compare/run_native_compare.test.mjs && node --test pkgs/id/benchmarks/vm/host-bridge.test.mjs",
       "venue": {
         "workflow": ".github/workflows/vm-bench.yml",
         "job_step": "vm-bench-arm64 / Run VM benchmark and native-compare unit tests (ARM64)",
@@ -271,7 +365,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "The ARM64 job includes native-compare as well as the VM runner and host bridge.",
+      "notes": "Both architectures run host-bridge.test.mjs in .github/actions/vm-bench-stdio with the compiled CHIP-8 binary. ARM64 also runs native-compare.",
       "related_issues": [34294]
     },
     {
@@ -290,22 +384,34 @@
     },
     {
       "id": "id.rust.id-import-local.integration",
-      "paths": ["pkgs/id/crates/id-import-local/tests/manifest_intake_0009z.rs"],
-      "invocation": "cd pkgs/id && cargo test --locked -p id-import-local --test manifest_intake_0009z",
+      "paths": [
+        "pkgs/id/crates/id-import-local/tests/import_local_filing_1050z.rs",
+        "pkgs/id/crates/id-import-local/tests/import_local_scale_0354z.rs",
+        "pkgs/id/crates/id-import-local/tests/manifest_intake_0009z.rs"
+      ],
+      "invocation": "cd pkgs/id && cargo test --locked -p id-import-local --tests",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "native-formats / Run local intake manifest tests",
+        "job_step": "native-formats / Run local intake tests",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
       "related_issues": [34626, 6188],
-      "notes": "The root integration shards do not enumerate this member's tests. Manual dispatch selects the manifest target explicitly."
+      "notes": "Select all local intake integration targets, including filing and scale contracts."
     },
     {
       "id": "id.rust.pcap-vectors",
       "paths": [
         "pkgs/id/crates/id-pcap/tests/conformance_vectors.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_cloud_archive_bounds_2342z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_cloud_obs_0257z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_cloud_observability_2358z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_commitment_bounds_1255z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_commitments_observability_2201z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_merkle_archive_20261229_1702z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_merkle_integrity_0959z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_observability_0543z.rs",
         "pkgs/id/crates/id-pcap/tests/pcap_observability_1342z.rs",
         "pkgs/id/crates/id-pcap/tests/pcap_observability_1509z.rs",
         "pkgs/id/crates/id-pcap/tests/pcap_observability_1558z.rs",
@@ -329,14 +435,32 @@
       "paths": [
         "pkgs/id/crates/id-wire/tests/thin_codec_bounds_0502z.rs",
         "pkgs/id/crates/id-wire/tests/thin_codec_contract_1707z.rs",
+        "pkgs/id/crates/id-wire/tests/thin_codec_contract_20261229_2019z.rs",
+        "pkgs/id/crates/id-wire/tests/thin_codec_standards_2312z.rs",
         "pkgs/id/crates/id-wire/tests/thin_frame_edge_0207z.rs",
+        "pkgs/id/crates/id-wire/tests/thin_golden_bounds_1750z.rs",
+        "pkgs/id/crates/id-wire/tests/thin_wire_codec_20261230_0001z.rs",
+        "pkgs/id/crates/id-wire/tests/thin_wire_codec_bounds_1108z.rs",
+        "pkgs/id/crates/id-wire/tests/thin_wire_codec_parity_1931z.rs",
         "pkgs/id/crates/id-wire/tests/wire_bounds_2056z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_cloud_perf_2358z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_codec_0523z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_codec_parity_0818z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_codec_standards_1708z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_codec_standards_20261229_1829z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_codec_standards_20261231_1518z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_core_0514z.rs",
         "pkgs/id/crates/id-wire/tests/wire_core_contract_1216z.rs",
         "pkgs/id/crates/id-wire/tests/wire_framing_0952z.rs",
         "pkgs/id/crates/id-wire/tests/wire_perf_hardening_1342z.rs",
         "pkgs/id/crates/id-wire/tests/wire_protocol_contract_1118z.rs",
         "pkgs/id/crates/id-wire/tests/wire_standards_1618z.rs",
-        "pkgs/id/crates/id-wire/tests/wire_standards_1808z.rs"
+        "pkgs/id/crates/id-wire/tests/wire_standards_1808z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_thin_codec_1227z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_thin_codec_1447z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_thin_frame_1501z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_thin_parity_0119z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_thin_standards_0127z.rs"
       ],
       "invocation": "cd pkgs/id && cargo test --locked -p id-wire -p id-pcap --tests",
       "venue": {
@@ -1620,11 +1744,19 @@
       "id": "id.rust.id-hw-shell.integration",
       "paths": [
         "pkgs/id/crates/id-hw-shell/tests/capability_error_0329z.rs",
-        "pkgs/id/crates/id-hw-shell/tests/live_wake.rs",
         "pkgs/id/crates/id-hw-shell/tests/hw_shell_contract.rs",
         "pkgs/id/crates/id-hw-shell/tests/hw_shell_contract_1142z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/hw_shell_contract_fold_0829z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/hw_shell_parity_0243z.rs",
         "pkgs/id/crates/id-hw-shell/tests/hw_shell_parity_1245z.rs",
-        "pkgs/id/crates/id-hw-shell/tests/hw_shell_parity_1530z.rs"
+        "pkgs/id/crates/id-hw-shell/tests/hw_shell_parity_1530z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/hw_thin_profile_1105z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/hw_thin_profile_20261229_1741z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/live_wake.rs",
+        "pkgs/id/crates/id-hw-shell/tests/thin_profile_0440z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/thin_profile_1622z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/thin_profile_20261231_1623z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/thin_profile_parity_1835z.rs"
       ],
       "invocation": "nix build ./pkgs/id#checks.x86_64-linux.test-hw-shell --no-link -L",
       "venue": {
@@ -4782,17 +4914,35 @@
     {
       "id": "mcpx.worker",
       "paths": [
+        "pkgs/mcpx/worker/test/admin-enroll.test.ts",
+        "pkgs/mcpx/worker/test/atlas-mcp.test.ts",
+        "pkgs/mcpx/worker/test/authz-adapter.test.ts",
         "pkgs/mcpx/worker/test/bootstrap-rpc.test.ts",
+        "pkgs/mcpx/worker/test/cf-mcp.test.ts",
+        "pkgs/mcpx/worker/test/command-log.test.ts",
+        "pkgs/mcpx/worker/test/device-auth.test.ts",
         "pkgs/mcpx/worker/test/filter.test.ts",
         "pkgs/mcpx/worker/test/fleet-mcp.test.ts",
+        "pkgs/mcpx/worker/test/fleet-parity.test.ts",
+        "pkgs/mcpx/worker/test/git-http.test.ts",
+        "pkgs/mcpx/worker/test/git-replica-mcp.test.ts",
+        "pkgs/mcpx/worker/test/id-key-vault.test.ts",
         "pkgs/mcpx/worker/test/id-mcp.test.ts",
+        "pkgs/mcpx/worker/test/id-parity.test.ts",
         "pkgs/mcpx/worker/test/launchpad-mcp.test.ts",
         "pkgs/mcpx/worker/test/m4-hardening.test.ts",
         "pkgs/mcpx/worker/test/managed-mcp.test.ts",
+        "pkgs/mcpx/worker/test/oauth-host-enroll.test.ts",
         "pkgs/mcpx/worker/test/oauth-m4.test.ts",
         "pkgs/mcpx/worker/test/oauth.test.ts",
+        "pkgs/mcpx/worker/test/oidc-exchange.test.ts",
+        "pkgs/mcpx/worker/test/pair-grants.test.ts",
+        "pkgs/mcpx/worker/test/pm-mcp.test.ts",
         "pkgs/mcpx/worker/test/promote.test.ts",
         "pkgs/mcpx/worker/test/proxy.test.ts",
+        "pkgs/mcpx/worker/test/turso-mcp.test.ts",
+        "pkgs/mcpx/worker/test/unified-adapters.test.ts",
+        "pkgs/mcpx/worker/test/upstream-proxy.test.ts",
         "pkgs/mcpx/worker/test/version.test.ts"
       ],
       "invocation": "cd pkgs/mcpx/worker && npm test",
@@ -4800,7 +4950,7 @@
         "workflow": ".github/workflows/mcpx-worker-tests.yml",
         "job_step": "test / Run Worker tests",
         "state": "active",
-        "dispatchable": false
+        "dispatchable": true
       },
       "status": "mapped",
       "notes": "The Worker Vitest configuration includes test/**/*.test.ts. The release-version suite has its own row."
