@@ -13,6 +13,8 @@ const reviewed = new Set([
   "pairs-parlor", "pyramid-sun", "orchard-eights", "crest-tricks", "shutter-nine",
   "binairo", "tents-and-trees", "shikaku", "mirror-market", "window-tax", "lantern-logic",
   "centipede-trail", "river-crossing", "bridge-builder",
+  "rune-caverns", "burrow-bell", "volt-vault", "comet-rally", "tide-merge", "pipe-puzzle",
+  "ribbon-rush", "paper-comet", "cairn", "tide-lines", "delta-works", "tidal-abbey",
 ]);
 const hex = /^[a-f0-9]{64}$/;
 
