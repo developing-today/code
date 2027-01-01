@@ -1,3 +1,13 @@
+//! ABI.md boundary audit (Run 249, `2027-01-01T14:23:10Z` / `2027-01-01T08:23:10-0600`).
+//!
+//! This Rust property-based test exercises `id_sync::discovery_client` purely on
+//! the native host side and does not expose or invoke any Wasm32 guest exports
+//! (`plaza_*` in `pkgs/id/examples/roc-world/ABI.md` or `web_*` in
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`), nor the 3-callback native stdio ABI
+//! (`roc_init`, `roc_update`, `roc_view` in `pkgs/id/examples/roc-stdio/platform.roc`).
+//!
+//! Audit result: no ABI signature, layout, ownership, or error-code drift found.
+
 //! Integration property-based tests for [`id_sync::discovery_client`].
 //!
 //! Audited slice: `pkgs/id/crates/id-sync/src/discovery_client.rs` (Run 81, `#14`).

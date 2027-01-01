@@ -86,3 +86,15 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
 - [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` exchange contract for manifest drift series.
+
+## Manifest (`app.toml`) Audit
+
+Audited line-by-line on `2027-01-01T15:03:07Z` / `2027-01-01T09:03:07-06:00` (base `2da4429b767b694e5d86818ab4bb768b87b82342`, model `Gemini` generic runtime name, seed `Gemini|2027-01-01T15:03:07Z`):
+
+| Manifest section | Declared value (`app.toml`) | Verified source alignment |
+| --- | --- | --- |
+| `[app]` | `id = "euchre-table"`, `name = "Euchre Table"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]` | Matches `records` (`game/Game.roc:633-634+`) and directory `pkgs/id/apps/euchre-table/`. |
+| `[program]` | `kind = "roc-world"`, `source = "program/"` | `program/main.roc:10` binds `Game.program` (`game/Game.roc:20-30`); `program/build.sh` delegates to `../../scripts/build-midway.sh`. |
+| `[interfaces.web]` | `mode = "adapter"`, `route = "/euchre-table"` | `web/main.roc:15` binds `Game.program` with `wasm_bundle = "web/euchre-table-web.wasm"`; `web/build.sh` delegates to `../../scripts/build-midway.sh`. |
+| `[platforms]` (targets) | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; `default_surface = "text"`; `line_mode = true` | `stdio/main.roc:12` binds `Inspect.stdio(Game.program)`; `stdio/build.sh` delegates to `../../scripts/build-midway.sh`. `game/Game.roc` has 1,119 lines and 33 inline `expect` checks (`L751-1108`). |
+| `[platforms]` (capabilities) | `purity = "pure"`, `permissions = []` | `wants = |_m| "{}"` (`game/Game.roc:630-631`) matches zero runtime capability requests. |

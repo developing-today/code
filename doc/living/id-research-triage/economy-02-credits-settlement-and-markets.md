@@ -89,3 +89,7 @@
 - **Acceptance criteria**:
   1. Enforce per-(replica,issuer,asset,epoch) offline allowances and explicit provisional/queued receipt states.
   2. Implement pending-hold void/capture flows for refundable grants on anchored currencies.
+
+## 3. Fleet Schedule Registry Cross-Reference
+
+Cloudflare Worker cron triggers and scheduled CI workflows for `developing-today/code` are catalogued in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 7 — Cloudflare Worker cron triggers, L937–L969, `17` entries; Surface 4 — GitHub Actions schedules, L732–L844). At snapshot `a3293598e282ba9dd13809d6f7d022fb8618bfd9` (`2027-01-01T16:10:59Z`), Surface 4 matched `98/98` scheduled workflows across `193` workflow files in `.github/workflows/` with zero missing entries. No economy, registry, or Worker cron files were modified by this doc-only cross-reference.

@@ -14,6 +14,32 @@ Monthly := {}.{
     Next := [On(Recurrence.Date), None].{}
     Failure := [InvalidDate, ReversedWindow, InvalidInterval, InvalidLimit, InvalidEnding, TooManyExclusions].{}
 
+    PositionFailure := [InvalidMonth, NoWeekdays, InvalidPositions].{}
+
+    ## Select BYSETPOS-style positions within one civil month after filtering
+    ## to the given weekdays. Positions are one-based, negative from the end;
+    ## repeated/overlapping positions yield one chronological date. Outside
+    ## the candidate set does not select a date. This is not RRULE expansion.
+    weekday_positions : U64, U64, List(Recurrence.Weekday), List(I64) -> Try(List(Recurrence.Date), PositionFailure)
+    weekday_positions = |year, month, weekdays, positions| {
+        if !Recurrence.is_valid_date({ year, month, day: 1 }) {
+            Err(PositionFailure.InvalidMonth)
+        } else if List.is_empty(weekdays) {
+            Err(PositionFailure.NoWeekdays)
+        } else if List.is_empty(positions) or List.len(positions) > 366 or
+            List.any(positions, |pos| pos == 0 or pos < -366 or pos > 366) {
+            Err(PositionFailure.InvalidPositions)
+        } else {
+            days = List.map_with_index(List.repeat(0.U8, 31), |_, i| { year, month, day: i + 1 })
+            candidates = List.keep_if(days, |date| Recurrence.occurs_on(date, Recurrence.Rule.Weekly(weekdays)))
+            n = U64.to_i64_wrap(List.len(candidates))
+            indexed = List.map_with_index(candidates, |date, i| { date, index: U64.to_i64_wrap(i) })
+            selected = List.keep_if(indexed, |item| List.any(positions, |pos|
+                pos == item.index + 1 or pos == item.index - n))
+            Ok(List.map(selected, |item| item.date))
+        }
+    }
+
     ## Inclusive preview window. Step on the original DTSTART month lattice:
     ## clamping February to its last day never changes the original anchor.
     ## Skipped short months do not consume COUNT; excluded valid dates do.
