@@ -65,20 +65,20 @@ This app targets the `id` host ABI contracts and exposes three thin platform wra
 
 Line-by-line parity check against `pkgs/id/apps/concrete-gravel-calc/app.toml`, `core/App.roc` (1200 lines, 52 inline `expect` tests), `program/main.roc`, `web/main.roc`, `stdio/main.roc`, and `web/build.sh` (audited at `origin/main` `dcc9fa030bf2`):
 
-| Manifest Key | Declared Value (`app.toml`) | Verified Source / Contract | Status |
-| --- | --- | --- | --- |
-| `[app].id` | `"concrete-gravel-calc"` | `core/App.roc:145` (`app_id = "concrete-gravel-calc"`) | Match |
-| `[app].name` | `"Concrete & Gravel Volume"` | `README.md` title | Match |
-| `[app].version` | `"0.1.0"` | Initial release manifest version | Match |
-| `[app].primary_genre` | `"calculator"` | Concrete and gravel volume/bag estimator | Match |
-| `[app].genres` | `["calculator", "everyday-tool"]` | Everyday estimation tool with 8-pour arcade campaign | Match |
-| `[program].kind` | `"roc-world"` | `program/main.roc:10` binds `App.program` (`core/App.roc:9-19`) | Match |
-| `[program].source` | `"program/"` | `program/main.roc` and `program/build.sh` present | Match |
-| `[interfaces.web].mode` | `"adapter"` | `web/main.roc:10` binds `App.program` to `roc-web-wasm` | Match |
-| `[interfaces.web].route` | `"/concrete-gravel-calc"` | Canonical adapter route matching `app.id` | Match |
-| `[platforms].supported` | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10` (`App.stdio_program` at `core/App.roc:21-26`) | Match |
-| `[platforms].default_surface` | `"semantic"` | Semantic layout surface with state-aware `Buttons:` row | Match |
-| `[platforms].line_mode` | `true` | Single-line commands (`slab`/`footing`/`post`/`gravel`/`play`) | Match |
-| `[platforms].wasm_bundle` | `"web/concrete-gravel-calc-web.wasm"` | `web/build.sh:16` outputs `--output=concrete-gravel-calc-web.wasm` | Match |
-| `[platforms].purity` | `"pure"` | `wants` returns `"{}"` unconditionally (`core/App.roc:33-34`) | Match |
-| `[platforms].permissions` | `[]` | Zero host capabilities or subscriptions requested in `wants` | Match |
+| Manifest Key                  | Declared Value (`app.toml`)                                                                                           | Verified Source / Contract                                                                                  | Status |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------ |
+| `[app].id`                    | `"concrete-gravel-calc"`                                                                                              | `core/App.roc:145` (`app_id = "concrete-gravel-calc"`)                                                      | Match  |
+| `[app].name`                  | `"Concrete & Gravel Volume"`                                                                                          | `README.md` title                                                                                           | Match  |
+| `[app].version`               | `"0.1.0"`                                                                                                             | Initial release manifest version                                                                            | Match  |
+| `[app].primary_genre`         | `"calculator"`                                                                                                        | Concrete and gravel volume/bag estimator                                                                    | Match  |
+| `[app].genres`                | `["calculator", "everyday-tool"]`                                                                                     | Everyday estimation tool with 8-pour arcade campaign                                                        | Match  |
+| `[program].kind`              | `"roc-world"`                                                                                                         | `program/main.roc:10` binds `App.program` (`core/App.roc:9-19`)                                             | Match  |
+| `[program].source`            | `"program/"`                                                                                                          | `program/main.roc` and `program/build.sh` present                                                           | Match  |
+| `[interfaces.web].mode`       | `"adapter"`                                                                                                           | `web/main.roc:10` binds `App.program` to `roc-web-wasm`                                                     | Match  |
+| `[interfaces.web].route`      | `"/concrete-gravel-calc"`                                                                                             | Canonical adapter route matching `app.id`                                                                   | Match  |
+| `[platforms].supported`       | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10` (`App.stdio_program` at `core/App.roc:21-26`) | Match  |
+| `[platforms].default_surface` | `"semantic"`                                                                                                          | Semantic layout surface with state-aware `Buttons:` row                                                     | Match  |
+| `[platforms].line_mode`       | `true`                                                                                                                | Single-line commands (`slab`/`footing`/`post`/`gravel`/`play`)                                              | Match  |
+| `[platforms].wasm_bundle`     | `"web/concrete-gravel-calc-web.wasm"`                                                                                 | `web/build.sh:16` outputs `--output=concrete-gravel-calc-web.wasm`                                          | Match  |
+| `[platforms].purity`          | `"pure"`                                                                                                              | `wants` returns `"{}"` unconditionally (`core/App.roc:33-34`)                                               | Match  |
+| `[platforms].permissions`     | `[]`                                                                                                                  | Zero host capabilities or subscriptions requested in `wants`                                                | Match  |

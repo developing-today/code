@@ -95,6 +95,43 @@ func TestToolResultIDMustPairWithAnEarlierToolUse(t *testing.T) {
 	}
 }
 
+func TestSamplingToolBalance(t *testing.T) {
+	// SMP-06 oracle: the next user turn must exhaust the preceding set
+	// of calls exactly once. Return order is independent of call order.
+	const use = `{"type":"tool_use","name":"get","input":{},"id":"`
+	const result = `{"type":"tool_result","toolUseId":"`
+	const a, b = use + `a"}`, use + `b"}`
+	const ra, rb = result + `a"}`, result + `b"}`
+	const text = `{"type":"text","text":"done"}`
+	assistant := func(blocks string) string { return `{"role":"assistant","content":[` + blocks + `]}` }
+	user := func(blocks string) string { return `{"role":"user","content":[` + blocks + `]}` }
+	const pair = a + "," + b
+	for _, tc := range []struct {
+		name string
+		body string
+		ok   bool
+	}{
+		{"parallel", assistant(pair) + "," + user(rb+","+ra), true},
+		{"text with calls", assistant(text+","+a) + "," + user(ra), true},
+		{"two turns", assistant(a) + "," + user(ra) + "," + assistant(b) + "," + user(rb), true},
+		{"missing all", assistant(pair), false},
+		{"missing one", assistant(pair) + "," + user(ra), false},
+		{"late", assistant(a) + "," + user(text) + "," + user(ra), false},
+		{"duplicate use", assistant(a+","+a) + "," + user(ra), false},
+		{"duplicate result", assistant(pair) + "," + user(ra+","+ra), false},
+		{"stale", assistant(a) + "," + user(ra) + "," + user(ra), false},
+		{"wrong role", assistant(a) + "," + assistant(ra), false},
+		{"user call", user(a) + "," + user(ra), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := req(t, `{"messages":[`+tc.body+`]}`, true)
+			if (err == nil) != tc.ok {
+				t.Fatalf("accepted = %v, want %v, error %v", err == nil, tc.ok, err)
+			}
+		})
+	}
+}
+
 func TestSamplingResultMustCarryRoleAndModel(t *testing.T) {
 	if err := res(t, `{"content":{"type":"text","text":"hi"},"model":"m"}`, true, false); err == nil {
 		t.Fatal("a result with no role was accepted")
