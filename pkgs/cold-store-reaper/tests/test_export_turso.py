@@ -271,6 +271,29 @@ class TestExportTursoArgv(unittest.TestCase):
                 return lines
         self.fail("no dump invocation recorded by the stub curl")
 
+    def test_backup_reference_reuse_is_explicitly_opt_in(self):
+        result = self.run_script(env={**self.env, "TURSO_BACKUP_REUSE_UNCHANGED": "0"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = (self.capture / "cold-store.log").read_text().splitlines()
+        self.assertEqual(argv[:2], ["put-backup", "turso"])
+        self.assertNotIn("--reuse-unchanged", argv)
+
+    def test_backup_reference_reuse_passes_flag_to_writer(self):
+        result = self.run_script(env={**self.env, "TURSO_BACKUP_REUSE_UNCHANGED": "1"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = (self.capture / "cold-store.log").read_text().splitlines()
+        self.assertEqual(argv[:2], ["put-backup", "turso"])
+        self.assertEqual(argv[-1], "--reuse-unchanged")
+
+    def test_invalid_backup_reference_setting_fails_before_network(self):
+        result = self.run_script(
+            env={**self.env, "TURSO_BACKUP_REUSE_UNCHANGED": "yes"}
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("TURSO_BACKUP_REUSE_UNCHANGED must be 0 or 1", result.stderr)
+        self.assertFalse((self.capture / "count").exists())
+        self.assertFalse((self.capture / "cold-store.log").exists())
+
     def test_dump_uses_default_max_time_and_three_spaced_retries(self):
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
