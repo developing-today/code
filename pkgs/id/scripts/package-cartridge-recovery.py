@@ -3,6 +3,7 @@
 
 Usage: package-cartridge-recovery.py STAGED-HTML NEW-ARCHIVE.zip
 Inputs are trusted local release outputs. The checked-in capture is read only.
+#3352: two positional paths, no flags. Parse both before loading the verifier.
 """
 from hashlib import sha256
 import json
@@ -13,20 +14,20 @@ import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).parents[1]
 CAPTURE = ROOT / "preservation/fixtures/offline-recovery-v1"
 NOTICES = ROOT.parent / "id-explorer/platforms/notices"
-VERIFY = runpy.run_path(str(ROOT / "scripts/preservation-fixture.py"))["verify_fixture"]
 
 
-def checked(path):
-    report = VERIFY(path)
+def checked(path, verify):
+    report = verify(path)
     if not report["ok"]:
         raise ValueError(report["errors"])
 
 
 def package(page, destination):
-    checked(CAPTURE)
+    verify = runpy.run_path(str(ROOT / "scripts/preservation-fixture.py"))["verify_fixture"]
+    checked(CAPTURE, verify)
     data = page.read_bytes()
     if not 0 < len(data) <= 25 * 1024 * 1024 or not data.startswith(b"<!doctype html>"):
         raise ValueError("missing or invalid recovery HTML")
@@ -74,7 +75,7 @@ def package(page, destination):
             "Pick a system, pause, save, step and restore. The save slot belongs to this tab."
         )
         manifest_path.write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8")
-        checked(root)
+        checked(root, verify)
         # Do not carry machine-local paths, timestamps or filesystem owners.
         with ZipFile(destination, "x") as archive:
             for path in sorted(root.rglob("*")):
@@ -85,12 +86,17 @@ def package(page, destination):
 
 
 def main(argv):
-    if len(argv) != 2 or any(not value or value.startswith("-") for value in argv):
-        print(__doc__, file=sys.stderr)
+    for index, value in enumerate(argv):
+        if index >= 2 or not value or value.startswith("-"):
+            print(f"Invalid argument {value!r}\n{__doc__}", file=sys.stderr)
+            return 2
+    if len(argv) < 2:
+        name = ("STAGED-HTML", "NEW-ARCHIVE.zip")[len(argv)]
+        print(f"Missing argument {name}\n{__doc__}", file=sys.stderr)
         return 2
     page, destination = map(Path, argv)
     if destination.suffix != ".zip":
-        print(__doc__, file=sys.stderr)
+        print(f"Expected a .zip destination, got {argv[1]!r}\n{__doc__}", file=sys.stderr)
         return 2
     try:
         package(page, destination)
