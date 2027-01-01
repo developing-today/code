@@ -1,4 +1,5 @@
 import test from "node:test";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 
 import {
@@ -11,6 +12,53 @@ import {
   defaultRegistry,
   validateSystemDescriptor,
 } from "../system-registry.mjs";
+
+test("registry matches every cartridge declaration and its audio capability (#32083)", () => {
+  // Parse TOML with the same Python stdlib parser as check_declarations.py.
+  const declarations = JSON.parse(
+    execFileSync(
+      "python3",
+      [
+        "-I",
+        "-c",
+        `import json, pathlib, tomllib
+root = pathlib.Path("pkgs/id/platforms/fantasy-console")
+print(json.dumps({str(path): tomllib.loads(path.read_text(encoding="utf-8"))
+                  for path in root.glob("*.toml") if path.name != "minimal-profile.toml"}))`,
+      ],
+      { cwd: new URL("../../../../", import.meta.url), encoding: "utf8" }
+    )
+  );
+  assert.equal(Object.keys(declarations).length, 23);
+  const represented = new Set();
+  for (const system of BUILTIN_SYSTEMS) {
+    const { declarationPath, systemId } = system;
+    const decl = declarations[declarationPath];
+    assert.ok(decl, systemId);
+    assert.equal(decl.kind, system.runtimeKind, systemId);
+    assert.equal(decl.roc_app_platform, system.rocAppPlatform, systemId);
+    assert.equal(decl.compatibility.tier, system.compatibility.tier, systemId);
+    if (systemId === "superchip" || systemId === "xochip") {
+      assert.equal(decl.name, "chip-8");
+      assert.ok(decl.compatibility.scope.includes(system.displayName));
+      continue;
+    }
+    represented.add(declarationPath);
+    const legacyNames = { chip8: "chip-8", wasm4: "wasm-4", tic80: "tic-80", pico8: "pico-8" };
+    assert.equal(decl.name, legacyNames[systemId] ?? systemId);
+    assert.equal(decl.display_name, system.displayName);
+    assert.equal(decl.compatibility.upstream_name, system.compatibility.upstreamName);
+    const audio = decl.components.audio?.kind ?? "none";
+    assert.equal(audio === "beeper" ? "beep" : audio, system.capabilities.audio, systemId);
+    if (audio === "pcm") assert.ok(decl.capabilities.optional.includes("audio.pcm"), systemId);
+    // CHIP-8 describes all three profiles and the additional .c8 extension.
+    if (systemId !== "chip8") {
+      assert.equal(decl.compatibility.scope, system.compatibility.scope, systemId);
+      assert.equal(decl.compatibility.guest_format, system.compatibility.guestFormat, systemId);
+    }
+  }
+  assert.deepEqual(represented, new Set(Object.keys(declarations)));
+});
 
 function sampleDescriptor(overrides = {}) {
   return {
