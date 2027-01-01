@@ -150,6 +150,12 @@ export const FLEET_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "host.telemetry.ingest": "Ingest a host telemetry snapshot into the configured external telemetry store.",
   "host.exec": "Execute a command on a direct host or pool with sticky session affinity and watch checks.",
   "host.commander.call": "Invoke any Desktop Commander MCP tool on a host or pool with sticky session affinity.",
+  "host.local_mcp.servers":
+    "List the local MCP servers configured on a host (for example the laptop's stdio servers). Needs that host awake; hosted tools work while it sleeps.",
+  "host.local_mcp.search":
+    "Search the tools of a host's local MCP servers by name or description. Needs that host awake.",
+  "host.local_mcp.call":
+    "Call one tool on a host's local MCP server (server + tool + arguments). Runs on that host, so it must be awake; arguments are checked, never raw shell.",
   "host.session.list": "List sticky host/pool sessions.",
   "host.session.history": "Inspect request and machine history for a sticky session_id.",
   "host.session.close": "Close an active sticky host/pool session.",
