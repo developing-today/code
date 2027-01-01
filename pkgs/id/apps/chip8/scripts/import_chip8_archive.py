@@ -458,6 +458,9 @@ def validate_inventory(inventory: object) -> list[str]:
             max_bytes = MAX_ROM_BYTES_BY_PROFILE[profile]
             if isinstance(size, int) and size > max_bytes:
                 errors.append(f"{eid}: {profile} ROM exceeds {max_bytes} bytes ({size})")
+            rate = entry.get("tickrate")
+            if rate is not None and (type(rate) is not int or not 1 <= rate <= 10000):
+                errors.append(f"{eid}: invalid archive tickrate")
             desc = entry.get("description")
             if not isinstance(desc, str) or not desc.strip():
                 errors.append(f"{eid}: {verdict} entry must have non-empty original description")
@@ -937,6 +940,10 @@ def build_artifacts(inventory: dict, roms_dir: Path, cc0_text: str) -> tuple[dic
                 "upstreamUrl": record["upstreamUrl"],
                 "vendorUrl": record["vendorUrl"],
                 "vendorRevision": record["vendorRevision"],
+                "description": record["description"],
+                "keyMap": record["keyMap"],
+                "quirks": record["quirks"],
+                "tickrate": entry.get("tickrate"),
             }
         )
 
@@ -1209,7 +1216,14 @@ def cmd_verify(
                 m = manifest_by_cid.get(ncid)
                 if not m:
                     continue
-                for field in ("title", "creator", "spdx", "sha256", "sizeBytes", "upstreamUrl"):
+                source = inv_by_id.get(extract_upstream_id(m.get("upstreamUrl")), {})
+                rate = source.get("tickrate")
+                if "tickrate" not in n or type(n["tickrate"]) is not type(rate) or n["tickrate"] != rate:
+                    errors.append(f"chip8-archive.json {ncid} field mismatch: tickrate")
+                for field in (
+                    "title", "creator", "spdx", "sha256", "sizeBytes", "upstreamUrl",
+                    "systemId", "profileId", "description", "keyMap", "quirks",
+                ):
                     if n.get(field) != m.get(field):
                         errors.append(f"chip8-archive.json {ncid} field mismatch: {field}")
             if len(notice_list) != len(manifest_by_cid) or seen_notice_cids != set(

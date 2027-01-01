@@ -5,6 +5,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  chip8FrameBudget,
+  filterUnifiedCatalog,
+  matchesChip8Profile,
+  runFrameWithBreakpoints,
+  tickChip8Once,
   decodeScreenJsonToRgba,
   formatRuntimeClassification,
   resolveChip8RomUrl,
@@ -464,4 +469,52 @@ test("system.mjs formatRuntimeClassification renders honest cartridge-machine ba
     standalone.scope,
     "Not an ID/Roc app platform (promotion requires #21467 conformance).",
   );
+});
+
+test("each CHIP-8 cabinet selects only its approved profile and can find the creator (#31684)", () => {
+  const { cartridges } = JSON.parse(
+    fs.readFileSync(path.join(platformsDir, "notices/chip8-archive.json"), "utf8"),
+  );
+  for (const [systemId, count] of [["chip8", 40], ["superchip", 17], ["xochip", 19]]) {
+    const rows = filterUnifiedCatalog({ systemId, builtIn: cartridges });
+    assert.equal(rows.length, count);
+    assert.ok(rows.every((row) => matchesChip8Profile(row, systemId) && row.profileId === systemId));
+    assert.equal(filterUnifiedCatalog({ scope: "all", systemId, builtIn: cartridges }).length, 76);
+    const hits = filterUnifiedCatalog({ systemId, builtIn: cartridges, query: rows[0].creator });
+    assert.ok(hits.some((row) => row.cartridgeId === rows[0].cartridgeId));
+  }
+  const wrong = { systemId: "chip8", cartridgeId: "chip8/bad", profileId: "xochip" };
+  assert.equal(matchesChip8Profile(wrong, "chip8"), false);
+  assert.equal(matchesChip8Profile(wrong, "xochip"), false);
+  assert.equal(matchesChip8Profile({ systemId: "chip8" }, "chip8"), false);
+  assert.equal(matchesChip8Profile({ systemId: "xochip", isVendored: true }, "xochip"), true);
+  assert.equal(matchesChip8Profile({ systemId: "unknown", profileId: "unknown" }, "unknown"), false);
+});
+
+test("CHIP-8 instruction budgets and independent timer edges with breakpoints (#31684)", () => {
+  const sys = { systemId: "chip8", capabilities: { stepMode: "instruction" } };
+  const profile = { defaultTickrate: 10 };
+  assert.equal(chip8FrameBudget({ tickrate: 10000 }, profile), 1000);
+  assert.equal(chip8FrameBudget({ tickrate: null }, profile), 10);
+  assert.equal(chip8FrameBudget({ tickrate: 7 }, profile), 7);
+  const calls = [];
+  const adapter = {
+    getRecords: () => ({ tickrate: 3 }),
+    step(n) { calls.push(["step", n]); return { ok: true }; },
+    tickTimer(n) { calls.push(["tick", n]); return { ok: true }; },
+  };
+  const controller = {
+    breakpoints: { list: () => [0x200] },
+    checkBreakpointHit: () => ({ hit: false }),
+  };
+  runFrameWithBreakpoints(adapter, sys, controller);
+  assert.deepEqual(calls, [["step", 1], ["step", 1], ["step", 1], ["tick", 1]]);
+  calls.length = 0;
+  controller.checkBreakpointHit = () => ({ hit: true });
+  assert.equal(runFrameWithBreakpoints(adapter, sys, controller).bpHit.hit, true);
+  assert.deepEqual(calls, [["step", 1]]);
+  assert.equal(tickChip8Once(adapter, sys, true).ok, false);
+  assert.equal(tickChip8Once(adapter, { systemId: "wasm4" }, false).ok, false);
+  assert.equal(tickChip8Once(adapter, sys, false).ok, true);
+  assert.deepEqual(calls, [["step", 1], ["tick", 1]]);
 });

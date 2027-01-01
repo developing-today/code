@@ -1177,3 +1177,24 @@ button:disabled {
 }
 
 
+
+#chip8-deck {
+  margin: 0.75rem 0;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+}
+
+#chip8-choice {
+  display: block;
+  margin-top: 0.25rem;
+  width: 100%;
+  max-width: 100%;
+}
+
+#chip8-state,
+#chip8-preview {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
