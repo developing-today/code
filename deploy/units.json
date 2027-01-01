@@ -37,6 +37,8 @@
     "ci.worker-release": {
       "globs": [
         ".github/workflows/cf-worker-versions-release.yml",
+        ".github/workflows/id-nav-auto-release.yml",
+        ".github/workflows/pm-search-door-deploy.yml",
         ".github/scripts/cf-worker-version-release.sh",
         ".github/scripts/record-worker-deploy.sh"
       ],
