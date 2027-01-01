@@ -149,7 +149,7 @@ Round 3 began at 52a50a0b with 47 numbered rows and X.1–139. At [d8bcc0c5](htt
 |11.2b|Roc test parallelism|in progress|#34371, #36332|[Fleet](https://github.com/dezren39/fleet/actions/runs/53095876249) passed host checks, Roc libraries and two examples. Recheck on full ID.|
 |11.2c|Shared web build|in progress|#35279|Main flake.nix uses idWebNoCheck at six sites. [run 53088240966] ran all eight heavy jobs. Firefox still red.|
 |11.2d|Rust shard balance|in progress|#36117, #36335, #36349|All 4 original shards green on [run 53090070858]. Shard 3 docs 35 s. Verify measured balance and extended membership in #36335.|
-|11.2e|Integration runner reuse|in progress|#36125, #36338|[run 53088240966] job 164407247983 passed the integrated VM check in 33.88 s for the VM script. Shared root rebuilt separately, see X.151.|
+|11.2e|Integration runner reuse|in progress|#36125, #36338|[run 53088240966] VM script 33.88s, runner imported g87kb1kp/target.tar.zst. Check reuse by both consumers under #36338.|
 |11.2f|Playwright server parallelism|in progress|#36107, #36319, #36321|[run 53088240966] passed Chromium and failed Firefox. Retest [run 53096145095].|
 |11.3|Cache keys and remaining installs|in progress|#36104, #36114, #36136, #36144|Include web and Roc source inputs|
 |11.4|Both warmups|in progress|#36104, #36114|Verify cache consumed downstream|
@@ -159,10 +159,10 @@ Round 3 began at 52a50a0b with 47 numbered rows and X.1–139. At [d8bcc0c5](htt
 |15.1|Remaining main lints|in progress|#35296, #36118–#36121, #36318, #36320, #36325|[run 53090070858] lint and clippy still failed. See X.53, X.99, X.141 and X.162.|
 |16.1|Artifact-backed file cache|proof ready|#35781|[run 53090070858] job 164401088088 uploaded artifact 18382757380. 164408632779 copied g87kb1kp from file:// and decompressed that exact derivation.|
 |17.1|M1 code and Roc fixes|in progress|#36014, #36103|Roc compiler and sandbox metadata change are on main. Byte parity for all Nix hosts remains X.111.|
-|17.2|Crane vendor directory|in progress|#35808, #36125|Shared checkCargoVendorDir via craneLib.vendorCargoDeps, packages and check sandbox. Integration runner still has separate import on main.|
+|17.2|Crane vendor directory|proof ready|#35808, #36125|#35808 and #36125 use vendorCargoDeps in checks and integration. [run 53088240966] and [run 53090070858] imported the shared artifacts.|
 |17.3|Trim artifacts, MNC, matrix fanout|in progress|#36114, #36156, #36189, #36192|Check all residual consumers|
-|17.4|Fast linker in raw Cargo jobs|in progress|#36114|All five plus Nix|
-|17.5|Avoid unneeded web assets and Roc host|in progress|#36125|Preserve real embed coverage|
+|17.4|Fast linker in raw Cargo jobs|in progress|#36114|[run 53090070858] jobs 164399655355, 164399655295, 164399655358, 164399655347 and 164399655314 passed with LLD 23.1.1 probes and target-specific flags. Confirm main.|
+|17.5|Avoid unneeded web assets and Roc host|in progress|#36125|[run 53090070858] job 164408632779 crate integration passed without the web bundle. [run 53088240966] real VM bundle test passed. Need cargo-check and clippy on main.|
 |17.6|Nightly warmup and cache upload|proof ready|#36104, #36189, #36231, #36239|Merged. [run 53085394010] warmup job 164384960510 published artifact 18381746550, 270,511,745 bytes. Seven eligible consumers used that artifact and the eighth used Crane alone. Verify main end to end.|
 |17.7|M3 MCPX split|audited|#36138, #36140, #36157|[run 53079099068] tested disjoint unit and E2E lists plus both race jobs. Skips tracked at X.108 and X.109.|
 |17.8|M3 container build batching and cache|audited|#36135|[run 53077020984](https://github.com/developing-today/code/actions/runs/53077020984) confirmed build. Main [run 53078275629](https://github.com/developing-today/code/actions/runs/53078275629) passed both jobs including GHCR upload and provenance / SBOM attestations.|
@@ -399,3 +399,4 @@ Round 3 began at 52a50a0b with 47 numbered rows and X.1–139. At [d8bcc0c5](htt
 - 2027-01-01 UTC · Merged [#36215](https://github.com/developing-today/code/pull/36215) at [e7a39d57](https://github.com/developing-today/code/commit/e7a39d57c9f18870d329c96e238c07fce8ae13e9). Onto #36114. [Fleet](https://github.com/developing-today-forks/fleet/actions/runs/53099677037) classifier, matrix, direct and schedule guards pass on combined revision.
 - 2027-01-01 UTC · Merged [#36378](https://github.com/developing-today/code/pull/36378) at [be81c08d](https://github.com/developing-today/code/commit/be81c08df8085c75e6eba9bfeba351096c9ba514). Onto #36273. [Fleet](https://github.com/dezren39/fleet/actions/runs/53100479178/job/164432272795) checked active placement and removed-filter failure.
 - 2027-01-01 UTC · Merged [#36273](https://github.com/developing-today/code/pull/36273) at [99522132](https://github.com/developing-today/code/commit/995221323a6f33fa58c0c91d98f2cb529b7ebc93). Main. [run 53091816154] 9/9 active checks including full nightly stress. [Fleet](https://github.com/dezren39/fleet/actions/runs/53100479178) passed active lint contract and its negative control.
+- 2027-01-01 UTC · Merged [#36125](https://github.com/developing-today/code/pull/36125) at [2723fc9e](https://github.com/developing-today/code/commit/2723fc9ecec3b1d3fe192214683c3e09fbd95422). Main. [run 53088240966] job 164407247983 imported Crane target.tar.zst and passed VM integration. [run 53090070858] job 164408632779 passed crate integration. Verified matching runner and all three consumers. Rerun full main checks.
