@@ -66,6 +66,15 @@ jobs:
           bash .github/scripts/check-fleet-lock.test.sh
           bash .github/scripts/check-fleet-lock.sh
 
+      # Scope cleanup to disposable GitHub runners. Keep the Nix store,
+      # the checkout and container layers intact.
+      - name: Make room for the four release builds
+        if: runner.environment == 'github-hosted'
+        run: |
+          df -h /
+          sudo rm -rf -- /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
           # Set this on the installer. Hosted Nix ignores the untrusted
@@ -76,10 +85,21 @@ jobs:
       - name: Build the four fleet variant outputs
         id: build
         run: |
+          # Avoid several full LTO builds at once. Report capacity even
+          # if the hosted runner stops in the middle of a compilation.
+          python3 -u - >&2 <<'PY' &
+          import subprocess, time
+          while True:
+              subprocess.run(["df", "-h", "/"], check=True)
+              subprocess.run(["free", "-h"], check=True)
+              time.sleep(120)
+          PY
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || :' EXIT
           # Keep the bounded retry (#14859) and reuse the local store.
           # Process substitution hides a nonzero nix exit from mapfile.
           for attempt in 1 2 3; do
-            if paths=$(nix build --no-link --print-out-paths \
+            if paths=$(nix build --max-jobs 2 --print-build-logs --no-link --print-out-paths \
               .#fleet .#fleet-serve .#fleet-connect .#fleet-connect-static)
             then
               mapfile -t outs <<< "$paths"
