@@ -33,6 +33,16 @@ test("oracle: validation branches can build without publishing images or releasi
   assert.ok(!workflow.includes("npm install --no-save --no-audit --no-fund playwright-core@"));
 });
 
+test("oracle: public browser shards and asset assembly use the standard Nix cache", () => {
+  for (const name of ["browser-modules", "apps"]) {
+    const job = workflow.split("\n  " + name + ":\n")[1].split(/\n  [a-z-]+:\n/)[0];
+    const installers = job.split("\n      - ").filter(step => step.includes("DeterminateSystems/nix-installer-action@"));
+    assert.equal(installers.length, 1, name);
+    assert.match(installers[0], /^          determinate: false$/m, name);
+    assert.doesNotMatch(installers[0], /^ +flakehub: true/m, name);
+  }
+});
+
 test("oracle: the staged browser gate fails on absent assets, skipped cases or runner failure", t => {
   const apps = workflow.split("\n  apps:\n")[1].split("\n  publish:\n")[0];
   const stage = apps.indexOf("ID_BROWSER_SHARDS=1 bash build-starter.sh");
