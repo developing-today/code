@@ -40,10 +40,10 @@ let
     };
   };
 
-  # Loopback HTTP/WebSocket proxy on each client VM so browsers load the signed
+  # Loopback HTTP/WebSocket proxy for the worker and signed suites. Load the signed
   # world from http://127.0.0.1:<port> (a W3C Secure Context with crypto.subtle)
   # while keeping the server's strict --allowed-host and Origin checks intact.
-  signedLoopbackProxy =
+  loopbackProxy =
     pkgs: port: targetHost:
     let
       proxyScript = pkgs.writeText "signed-world-loopback-proxy.js" ''
@@ -132,7 +132,7 @@ let
       '';
     in
     {
-      description = "Loopback secure-context proxy for signed world test fixture";
+      description = "Loopback secure-context proxy for ID browser tests";
       wantedBy = [ "multi-user.target" ];
       serviceConfig = {
         ExecStart = "${pkgs.nodejs}/bin/node ${proxyScript} ${toString port} ${targetHost}";
@@ -216,8 +216,10 @@ in
             pkgs.curl
           ];
 
-          systemd.services.signed-world-loopback-primary = signedLoopbackProxy pkgs 4183 "chromium_server";
-          systemd.services.signed-world-loopback-secondary = signedLoopbackProxy pkgs 4185 "chromium_server";
+          systemd.services.worker-loopback-primary = loopbackProxy pkgs 4173 "chromium_server";
+          systemd.services.worker-loopback-secondary = loopbackProxy pkgs 4175 "chromium_server";
+          systemd.services.signed-world-loopback-primary = loopbackProxy pkgs 4183 "chromium_server";
+          systemd.services.signed-world-loopback-secondary = loopbackProxy pkgs 4185 "chromium_server";
 
           # Chromium needs resources for rendering
           virtualisation.memorySize = 4096;
@@ -273,8 +275,10 @@ in
             pkgs.curl
           ];
 
-          systemd.services.signed-world-loopback-primary = signedLoopbackProxy pkgs 4184 "firefox_server";
-          systemd.services.signed-world-loopback-secondary = signedLoopbackProxy pkgs 4186 "firefox_server";
+          systemd.services.worker-loopback-primary = loopbackProxy pkgs 4174 "firefox_server";
+          systemd.services.worker-loopback-secondary = loopbackProxy pkgs 4176 "firefox_server";
+          systemd.services.signed-world-loopback-primary = loopbackProxy pkgs 4184 "firefox_server";
+          systemd.services.signed-world-loopback-secondary = loopbackProxy pkgs 4186 "firefox_server";
 
           # Firefox needs resources for rendering
           virtualisation.memorySize = 4096;
@@ -287,6 +291,7 @@ in
   testScript = ''
     E2E_RUNNER = "${e2eTestRunner}"
     BROWSERS = "${playwrightBrowsers}"
+    ID_BIN = "${idPackage}/bin/id"
 
     # ── Wait for all server instances ──────────────────────────────────────
     start_all()
@@ -499,7 +504,18 @@ in
                 server.wait_for_unit(unit)
                 server.wait_for_open_port(port)
                 wait_for_cross_vm_server(client, server, f"{url}/", unit)
-                environments.append(f"{project.upper()}_BASE_URL={url}")
+                # The offline suites stop their own client-local servers.
+                # Use separate port ranges in each concurrently running copy.
+                # The worker activation case also needs a secure origin for
+                # its regular lobby. Forward it to the same remote instance.
+                extra = ""
+                if spec in ("tests/offline-drafts.spec.ts", "tests/offline-service-worker.spec.ts"):
+                    base = 4300 if label == "primary" else 4400
+                    extra = f"ID_E2E_BIN={ID_BIN} TEST_PORT={base} "
+                if spec == "tests/offline-service-worker.spec.ts":
+                    url = f"http://127.0.0.1:{port}"
+                    wait_for_cross_vm_server(client, server, f"{url}/", unit)
+                environments.append(f"{extra}{project.upper()}_BASE_URL={url}")
             play("lobby", shlex.quote(spec), environments)
 
         # Each signed service receives one fresh, isolated suite via its
