@@ -3485,3 +3485,58 @@ run gets past the id-grants baseline (#35382, untouched per lane scope);
 oracles were re-checked by reading production as cited above but not
 executed locally per lane rules. Compile/runtime/clippy proof is the
 parent's verify dispatch.
+
+## Round 42 fix-forward lane — set fix12b42-id-sync-2 (PR #36745)
+
+Verify-1: `TEST_RC_id-sync_audit_20270101_1829_registry_query_proptest=101`
+(7 compile errors, tests never ran), `CLIPPY_RC_id-sync=101` on the
+id-grants baseline (6 errors: `redundant_feature_names`,
+`missing_const_for_fn` persist.rs:57,63, `nonminimal_bool`
+lib.rs:540,623 — untouched by this branch, whose diff vs main is only
+the test file; clippy stopped in the dependency and never reached this
+suite, so own-path clippy was audited by hand). Test-side fixes only;
+no production code, no public API change, no assertion weakened or
+dropped, no local cargo run (CI-first).
+
+- **registry_query** (`audit_20270101_1829_registry_query_proptest.rs`):
+  4× "there is no argument named `seq`/`published_at`/`copy_age`/`bound`"
+  (test :24-27): captured format args (`format!("seq {seq}")`) cannot be
+  resolved when the format string is expanded from the `prop_assert!`
+  macro. Bound each `rendered.contains(...)` verdict to a named bool
+  first, then asserted the bool; needles identical. Oracle alignment:
+  `StaleList` Display renders `registry list seq {} published at {} is
+  {}s old, older than the {}s announcement lifetime it contains; ...`
+  from `list.seq`/`list.published_at`/`list.copy_age`/`bound`
+  (`pkgs/id/crates/id-sync/src/registry_query.rs:184-192`), with
+  `StaleList { list: ListFreshness, bound: u64 }`
+  (registry_query.rs:176-182) and `ListFreshness` `Clone, Copy`
+  (registry_query.rs:158-159) — exactly the four substrings asserted.
+  3× E0382 borrow of moved value `listed`/`delisted`/`silent`
+  (test :71-72): `Standing` derives `Clone, Debug, PartialEq, Eq` but
+  not `Copy` (registry_query.rs:53-54), because `Delisted.reason` is a
+  `String` (registry_query.rs:65-69), so
+  `prop_assert_eq!(listed.clone(), listed)` moved each value before the
+  distinctness checks. Fixed by cloning both sides of the reflexivity
+  assertions (and `listed` in the `Listed != Silent` check), keeping
+  every value live; variant-distinctness oracle unchanged (`Listed`
+  registry_query.rs:56, `Delisted` :65, `Silent` :75). The
+  `RowFreshness`/`ListFreshness` equality proptest was already aligned:
+  both derive `Clone, Copy, Debug, PartialEq, Eq`
+  (registry_query.rs:90-91 and :158-159), unchanged.
+
+Clippy hardening (own path unobserved, see above): added the
+sibling-suite crate-level allow (`clippy::unwrap_used`,
+`clippy::expect_used`, `clippy::panic`, `missing_docs` — the crate
+denies unwrap/expect/panic and warns `missing_docs` / pedantic /
+nursery, `pkgs/id/crates/id-sync/Cargo.toml` `[lints.clippy]` /
+`[lints.rust]`, and verify clippy uses `-D warnings`), plus
+`clippy::clone_on_copy` for the deliberate `row.clone()` /
+`list.clone()` on the `Copy` freshness types above. No other own-path
+lint pattern found by hand audit.
+
+Residual risk: the suite has not executed yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run
+gets past the id-grants baseline (untouched per lane scope); oracles
+were re-checked by reading production as cited above but not executed
+locally per lane rules. Compile/runtime/clippy proof is the parent's
+verify dispatch.
