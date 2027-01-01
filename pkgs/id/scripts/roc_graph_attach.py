@@ -187,6 +187,8 @@ def scan_app(app_dir: Path, wasm_dir: Path | None, sbom_dir: Path | None,
     if not receipt_path.exists() and not receipt_path.is_symlink():
         receipt_path = app_dir / "provenance.json"
     if receipt_path.exists() or receipt_path.is_symlink():
+        if receipt_path.is_symlink() or not receipt_path.is_file():
+            raise ValueError(f"{app_id}: provenance receipt must be a regular file")
         # A receipt is evidence only for the selected release bytes, not
         # for a different local build. Reuse the schema validator, then
         # bind the source and final artifact to this scan before attesting.

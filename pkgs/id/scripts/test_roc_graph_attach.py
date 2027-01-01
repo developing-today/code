@@ -119,6 +119,10 @@ class RocGraphAttachTests(unittest.TestCase):
             receipt.write_text('{"schema":3,"schema":3}')
             with self.assertRaisesRegex(ValueError, "duplicate field"):
                 tool.scan_app(app, release, None, "0.0.1-test", None)
+            receipt.unlink()
+            receipt.mkdir()
+            with self.assertRaisesRegex(ValueError, "regular file"):
+                tool.scan_app(app, release, None, "0.0.1-test", None)
 
     def test_strict_3352_argument_contract(self):
         # Oracle: unknown flags and empty paths exit 2 before touching files.
