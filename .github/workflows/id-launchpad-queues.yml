@@ -1,0 +1,44 @@
+name: Launchpad queue inventory and provisioning
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Inventory is read-only. Provision creates only missing Launchpad queues."
+        type: choice
+        required: true
+        default: inventory
+        options:
+          - inventory
+          - provision
+
+permissions:
+  contents: read
+
+jobs:
+  queues:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: id-launchpad-public-publisher
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Validate the queue plan
+        working-directory: pkgs/id-explorer
+        run: node --test test/launchpad-queues.test.mjs
+      - name: Apply the selected operation
+        working-directory: pkgs/id-explorer
+        env:
+          OPERATION: ${{ inputs.operation }}
+          CONTAINERS_TOKEN: ${{ secrets.CLOUDFLARE_CONTAINERS_TOKEN }}
+          SHARED_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/launchpad-queues.mjs "$OPERATION"
