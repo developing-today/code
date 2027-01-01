@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -457,6 +458,156 @@ class TestWriteAndUpdateLock(unittest.TestCase):
             lock_out = json.loads(lock_path.read_text(encoding="utf-8"))
             self.assertEqual(lock_out["actions"]["actions/checkout"]["uses_count"], 2)
             self.assertNotIn("pending_pins", lock_out)
+
+
+def _extract_workflow_env_var(workflow_text: str, key: str) -> str | None:
+    in_env = False
+    pattern = re.compile(rf'^\s{{2}}{re.escape(key)}:\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s#]+))')
+    for line in workflow_text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if re.match(r"^env:\s*(?:#.*)?$", line):
+            in_env = True
+            continue
+        if in_env:
+            if not line.startswith((" ", "\t")):
+                break
+            m = pattern.match(line)
+            if m:
+                return m.group(1) or m.group(2) or m.group(3)
+    return None
+
+
+def _parse_workflow_steps(workflow_text: str) -> list[dict[str, str]]:
+    """Extract step blocks (`name`, `if`, `body`) from a single-job workflow."""
+    steps: list[dict[str, str]] = []
+    in_steps = False
+    current_lines: list[str] = []
+
+    def _flush() -> None:
+        if not current_lines:
+            return
+        body = "\n".join(current_lines)
+        name_m = re.search(r"^\s*-\s*name:\s*(.+?)\s*$", current_lines[0])
+        name = name_m.group(1).strip().strip("'\"") if name_m else ""
+        if_val = ""
+        for idx, raw in enumerate(current_lines[1:], start=1):
+            m_if = re.match(r"^\s+if:\s*(.*)$", raw)
+            if m_if:
+                val = m_if.group(1).strip()
+                if val in (">-", ">", "|-", "|"):
+                    folded: list[str] = []
+                    for cont in current_lines[idx + 1 :]:
+                        if re.match(r"^\s{10,}\S", cont):
+                            folded.append(cont.strip())
+                        else:
+                            break
+                    if_val = " ".join(folded)
+                else:
+                    if_val = val
+                break
+        steps.append({"name": name, "if": if_val, "body": body})
+
+    for line in workflow_text.splitlines():
+        if re.match(r"^\s*#", line):
+            continue
+        if re.match(r"^\s{4}steps:\s*$", line):
+            in_steps = True
+            continue
+        if in_steps:
+            if re.match(r"^\S", line) or re.match(r"^\s{2}[A-Za-z0-9_-]+:\s*$", line):
+                break
+            if re.match(r"^\s{6}-\s+", line):
+                _flush()
+                current_lines = [line]
+            elif current_lines:
+                current_lines.append(line)
+    _flush()
+    return steps
+
+
+class TestActionsLockUpdateWorkflowContract(unittest.TestCase):
+    def test_workflow_installs_pinned_actionlint_and_pyyaml_before_check_workflows(self) -> None:
+        """Oracle: cross-workflow invariant — actions-lock-update.yml must pin the same actionlint version/SHA-256 as workflow-lint.yml, verify checksum, export ACTIONLINT_BIN, and ensure PyYAML before running check-workflows.sh."""
+        repo_root = actions_lock.default_root()
+        lint_wf = (repo_root / ".github" / "workflows" / "workflow-lint.yml").read_text(
+            encoding="utf-8"
+        )
+        lock_wf = (repo_root / ".github" / "workflows" / "actions-lock-update.yml").read_text(
+            encoding="utf-8"
+        )
+
+        expected_version = _extract_workflow_env_var(lint_wf, "ACTIONLINT_VERSION")
+        expected_sha256 = _extract_workflow_env_var(lint_wf, "ACTIONLINT_SHA256")
+        self.assertIsNotNone(expected_version, "workflow-lint.yml missing ACTIONLINT_VERSION")
+        self.assertIsNotNone(expected_sha256, "workflow-lint.yml missing ACTIONLINT_SHA256")
+        self.assertRegex(expected_sha256 or "", r"^[0-9a-f]{64}$")
+
+        actual_version = _extract_workflow_env_var(lock_wf, "ACTIONLINT_VERSION")
+        actual_sha256 = _extract_workflow_env_var(lock_wf, "ACTIONLINT_SHA256")
+        self.assertEqual(actual_version, expected_version)
+        self.assertEqual(actual_sha256, expected_sha256)
+
+        steps = _parse_workflow_steps(lock_wf)
+        install_indices = [
+            idx
+            for idx, step in enumerate(steps)
+            if "ACTIONLINT_BIN=$RUNNER_TEMP/actionlint" in step["body"]
+            and '>> "$GITHUB_ENV"' in step["body"]
+            and "sha256sum -c -" in step["body"]
+            and "tar -xzf" in step["body"]
+            and "ACTIONLINT_VERSION" in step["body"]
+            and "ACTIONLINT_SHA256" in step["body"]
+            and "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/"
+            in step["body"]
+        ]
+        pyyaml_indices = [
+            idx
+            for idx, step in enumerate(steps)
+            if "import yaml" in step["body"] and "pyyaml>=6,<7" in step["body"]
+        ]
+        validate_indices = [
+            idx
+            for idx, step in enumerate(steps)
+            if "bash .github/scripts/check-workflows.sh" in step["body"]
+        ]
+
+        self.assertEqual(
+            len(install_indices),
+            1,
+            "actions-lock-update.yml must have exactly one checksum-verified actionlint install step",
+        )
+        self.assertEqual(
+            len(pyyaml_indices),
+            1,
+            "actions-lock-update.yml must have exactly one PyYAML setup step for action-metadata validation",
+        )
+        self.assertEqual(
+            len(validate_indices),
+            1,
+            "actions-lock-update.yml must have exactly one check-workflows.sh validation step",
+        )
+
+        install_idx = install_indices[0]
+        pyyaml_idx = pyyaml_indices[0]
+        validate_idx = validate_indices[0]
+
+        self.assertLess(
+            install_idx,
+            validate_idx,
+            "actionlint must be installed before check-workflows.sh runs",
+        )
+        self.assertLess(
+            pyyaml_idx,
+            validate_idx,
+            "PyYAML must be ensured before check-workflows.sh runs",
+        )
+
+        validate_if = steps[validate_idx]["if"]
+        self.assertEqual(validate_if, "steps.update.outputs.changed == 'true'")
+        self.assertIn(steps[install_idx]["if"], ("", validate_if))
+        self.assertIn(steps[pyyaml_idx]["if"], ("", validate_if))
 
 
 if __name__ == "__main__":

@@ -68,15 +68,14 @@ import {
 import {
   capUnits,
   cfg,
+  getServerWiring,
   promptsStore,
   promptAttachmentsStore,
-  promptEnqueuer,
   tryQueueOutageAction,
   roadmapAnnotationsStore,
   actionsStore,
   commentsStore,
   eventsStore,
-  reportRecordsLocation,
   identityRegistryStore,
   breakGlassTokenStore,
   recordStreamEvent,
@@ -107,8 +106,9 @@ function unavailablePage(title: string, fragment: string, active: string): Respo
 
 export async function handleReportsRead(req: Request, path: string): Promise<Response> {
   try {
-    const records = await readReportRecords(reportRecordsLocation);
-    const snapshots = await readReportSnapshots(reportRecordsLocation);
+    const location = getServerWiring().reportRecordsLocation;
+    const records = await readReportRecords(location);
+    const snapshots = await readReportSnapshots(location);
     const current = selectCurrentReportRecords(records);
     if (path === "/api/v1/reports") {
       const url = new URL(req.url);
@@ -190,7 +190,7 @@ export async function handleSpacesTimelineRead(
     );
   }
   try {
-    const records = await readReportRecords(reportRecordsLocation);
+    const records = await readReportRecords(getServerWiring().reportRecordsLocation);
     const current = selectCurrentReportRecords(records);
     const view = buildTimelineView(current, new Date().toISOString());
     if (path === "/api/timeline.json") return json(view);
@@ -240,7 +240,7 @@ export async function handleReportWriteRoutes(req: Request, path: string): Promi
     }
     let records;
     try {
-      records = await readReportRecords(reportRecordsLocation);
+      records = await readReportRecords(getServerWiring().reportRecordsLocation);
     } catch {
       return json({ error: "report records unavailable" }, 503);
     }
@@ -281,7 +281,7 @@ export async function handleReportWriteRoutes(req: Request, path: string): Promi
     }
     try {
       const result = await appendReportBlockConflictResolution(
-        reportRecordsLocation,
+        getServerWiring().reportRecordsLocation,
         storedRecord,
         blockId,
         comparison,
@@ -351,9 +351,10 @@ export async function handleReportWriteRoutes(req: Request, path: string): Promi
       }
       source = { id: candidate.id, uri: candidate.uri, observedAt: candidate.observedAt };
     }
+    const location = getServerWiring().reportRecordsLocation;
     let records;
     try {
-      records = await readReportRecords(reportRecordsLocation);
+      records = await readReportRecords(location);
     } catch {
       return json({ error: "report records unavailable" }, 503);
     }
@@ -361,7 +362,7 @@ export async function handleReportWriteRoutes(req: Request, path: string): Promi
     if (!current) return json({ error: "unknown report record" }, 404);
     try {
       const result = await appendReportLateUpdate(
-        reportRecordsLocation,
+        location,
         current,
         operation as ReportLateUpdateOperation,
         { id: blockId, text, relatedAt },
@@ -623,7 +624,7 @@ export async function handleWriteRoutes(
       // #10032 S1 (design §3.5/§5): every mode hands the stored
       // submission to the fleet queue as a kind: prompt task when a queue
       // is configured; a failed enqueue marks the record failed.
-      const record = await enqueuePrompt(promptsStore, stored, promptEnqueuer);
+      const record = await enqueuePrompt(promptsStore, stored, getServerWiring().promptEnqueuer);
       // #10033 S3 (design §3.5/§3.7): a sync-block submission waits
       // in-band for the answer and returns it in the response body,
       // bounded by the configured timeout. Async returns the record

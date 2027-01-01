@@ -31,7 +31,7 @@ import {
 } from "./notifications.ts";
 import { readJsonBody } from "./request-body.ts";
 import type { Source } from "./source.ts";
-import { cfg, eventsStore, source } from "./server-wiring.ts";
+import { cfg, eventsStore } from "./server-wiring.ts";
 import { json, html } from "./server-respond.ts";
 import { needsDrewAnswerUrl, decisionsPageUrl, logDecisionEvents } from "./server-pages.ts";
 

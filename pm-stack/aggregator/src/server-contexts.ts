@@ -679,14 +679,20 @@ export function invalidateConflictRulingViews(): void {
 // and refreshes behind it — and the kick below starts that refresh
 // at notice time, so an accepted revision becomes visible one
 // assembly later without any request paying for the rebuild.
-freshnessStore.onNotice(() => {
-  overviewContextCache.invalidate();
-  todayContextCache.invalidate();
-  attentionContextCache.invalidate();
-  attentionCensusContextCache.invalidate();
-  void overviewContext().catch(() => {});
-  void todayContext().catch(() => {});
-});
+let freshnessHandlersRegistered = false;
+
+export function registerContextFreshnessHandlers(): void {
+  if (freshnessHandlersRegistered) return;
+  freshnessHandlersRegistered = true;
+  freshnessStore.onNotice(() => {
+    overviewContextCache.invalidate();
+    todayContextCache.invalidate();
+    attentionContextCache.invalidate();
+    attentionCensusContextCache.invalidate();
+    void overviewContext().catch(() => {});
+    void todayContext().catch(() => {});
+  });
+}
 
 /** The live-source half of the /program assembly (#1046 + #1121): the
  *  items closure for the program refs, the Project pool, the roadmap,
