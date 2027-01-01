@@ -129,7 +129,7 @@ export function parseLk12Disk(inputBytes) {
     if (rawSheet || diskGame) {
       const sheetLines = rawSheet.split("\n").map((l) => l.trim()).filter(Boolean);
       let startIdx = 0;
-      const dimMatch = sheetLines[0].match(/^(\d+)x(\d+)$/i);
+      const dimMatch = sheetLines[0]?.match(/^(\d+)x(\d+)$/i);
       if (diskGame) {
         if (sheetLines[0] !== "LK12;GPUIMG;192x128;" || sheetLines.length !== 129) {
           return { ok: false, code: "invalid_spritesheet", reason: "expected DiskGame 192x128 GPUIMG" };
