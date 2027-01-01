@@ -52,7 +52,7 @@ test("SNES descriptor, Contract #3 factory parity, and cartridge manifest validi
   assert.deepEqual(SNES_SYSTEM_DESCRIPTOR.extensions, [".sfc", ".smc"]);
   assert.equal(SNES_SYSTEM_DESCRIPTOR.cabinetRoute, "/try/system/snes/");
   assert.equal(SNES_SYSTEM_DESCRIPTOR.license.spdx, "MIT");
-  assert.equal(SNES_SYSTEM_DESCRIPTOR.license.upstreamUrl, "https://github.com/angelo-wf/LakeSnes");
+  assert.equal(SNES_SYSTEM_DESCRIPTOR.license.upstreamUrl, "https://github.com/angelo-wf/LakeSnes/tree/9db90b86e46a377609305e298dd92d71cd1d4c8a");
   assert.equal(SNES_SYSTEM_DESCRIPTOR.license.revision, "9db90b86e46a377609305e298dd92d71cd1d4c8a");
   assert.equal(SNES_SYSTEM_DESCRIPTOR.license.noticesPath, "pkgs/id-explorer/platforms/notices/snes.json");
 

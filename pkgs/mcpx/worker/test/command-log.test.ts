@@ -70,21 +70,22 @@ test("recordCommands hands metadata-only entries to the binding", async () => {
       },
     },
   } as never;
+  const rawBody = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 7,
+    method: "tools/call",
+    params: { name: "fleet.status", arguments: { secret: "never recorded" } },
+  });
   const request = new Request("https://mcpx.security.cab/mcp", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 7,
-      method: "tools/call",
-      params: { name: "fleet.status", arguments: { secret: "never recorded" } },
-    }),
+    body: rawBody,
   });
   const response = new Response(JSON.stringify({ jsonrpc: "2.0", id: 7, error: { code: -32004, message: "no" } }), {
     status: 200,
     headers: { "content-type": "application/json" },
   });
-  await recordCommands(request, response, env, Date.now());
+  await recordCommands(request, rawBody, response, env, Date.now());
   expect(sent).toHaveLength(1);
   expect(sent[0][0]).toMatchObject({
     who: "Not signed in",
@@ -105,9 +106,12 @@ test("recordCommands never throws when the binding fails", async () => {
       },
     },
   } as never;
+  const rawBody = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" });
   const request = new Request("https://mcpx.security.cab/mcp", {
     method: "POST",
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    body: rawBody,
   });
-  await expect(recordCommands(request, new Response("{}", { status: 200 }), env, Date.now())).resolves.toBeUndefined();
+  await expect(
+    recordCommands(request, rawBody, new Response("{}", { status: 200 }), env, Date.now()),
+  ).resolves.toBeUndefined();
 });

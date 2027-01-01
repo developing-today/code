@@ -45,7 +45,10 @@ fn file_vs_memory_storage_descriptor_guarantees_and_restart_semantics() -> TestR
     assert!(file_desc.guarantees.durable);
     assert!(!file_desc.guarantees.atomic_outbox);
     assert!(!file_desc.guarantees.exactly_once);
-    assert_eq!(file_desc.limits.max_message_bytes, Some(DEFAULT_MAX_MSG_SIZE));
+    assert_eq!(
+        file_desc.limits.max_message_bytes,
+        Some(DEFAULT_MAX_MSG_SIZE)
+    );
 
     let s1 = file_stream.append(&make_envelope("op-1", Some("k-1")), b"alpha")?;
     let s2 = file_stream.append(&make_envelope("op-2", Some("k-2")), b"beta")?;
@@ -176,7 +179,10 @@ fn dedup_window_boundary_exact_expiry_republish_and_zero_window_negotiation() ->
     let s1 = stream.append(&make_envelope("a", Some("key-a")), b"v1")?;
     stream.advance_clock(249);
     // Still inside window: 0 + 250 > 249.
-    assert_eq!(stream.append(&make_envelope("a-dup", Some("key-a")), b"v1")?, s1);
+    assert_eq!(
+        stream.append(&make_envelope("a-dup", Some("key-a")), b"v1")?,
+        s1
+    );
 
     // Exactly at window boundary: 0 + 250 <= 250 -> expires and appends a new sequence.
     stream.advance_clock(1);
@@ -192,7 +198,10 @@ fn dedup_window_boundary_exact_expiry_republish_and_zero_window_negotiation() ->
 
     // File restart rebuilds dedup only from retained records (s3, s4), so key-a is forgotten.
     stream.restart();
-    assert_eq!(stream.append(&make_envelope("b-dup", Some("key-b")), b"v3")?, s3);
+    assert_eq!(
+        stream.append(&make_envelope("b-dup", Some("key-b")), b"v3")?,
+        s3
+    );
     let s5 = stream.append(&make_envelope("a-post-restart", Some("key-a")), b"v5")?;
     assert_eq!(s5, StreamOffset(5));
 
@@ -200,7 +209,11 @@ fn dedup_window_boundary_exact_expiry_republish_and_zero_window_negotiation() ->
     let mut no_dedup_cfg = StreamConfig::new("no-dedup", "nodedup.>");
     no_dedup_cfg.duplicate_window_ms = 0;
     let no_dedup = NatsStream::new(no_dedup_cfg, "tenant:cloud-perf");
-    assert!(!no_dedup.descriptor().advertises(CapabilityId::IDEMPOTENT_APPEND));
+    assert!(
+        !no_dedup
+            .descriptor()
+            .advertises(CapabilityId::IDEMPOTENT_APPEND)
+    );
     let req = OperationRequest {
         required_capabilities: vec![CapabilityId::IDEMPOTENT_APPEND],
         protocol_version: PORT_CONTRACT_VERSION,
