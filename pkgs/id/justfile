@@ -308,7 +308,7 @@ alias test-lib := test-unit
 # Keep the explicit selectors aligned with id.rust.crate-integration.
 [group('test')]
 test-crate-integration:
-    cargo nextest run --all-features -p id-caps -p id-cli -p id-core -p id-store -p id-web --test roc_import_policy --test aliases --test probe_petname_load --test store_traits --test web_router_security
+    cargo nextest run --all-features -p id-caps -p id-cli -p id-core -p id-store -p id-web --test mcp_bridge_surface --test roc_import_policy --test aliases --test probe_petname_load --test store_traits --test web_router_security
 
 # Run the id-native-shell unit + contract transcript tests (#5582): non-default workspace member, so the default-member test recipes never run it.
 [group('test')]
