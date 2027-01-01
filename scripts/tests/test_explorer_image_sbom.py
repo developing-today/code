@@ -16,6 +16,30 @@ DIGEST = "sha256:" + "a" * 64
 
 
 class ExplorerSbom(unittest.TestCase):
+    def test_sbom_attestations_use_pinned_action_for_both_subjects(self):
+        # Oracle: both subjects bind the generated SBOM through the exact
+        # locked action, preserving the previous wrapper's header limit.
+        lock = json.loads((ROOT / ".github/actions-lock.json").read_text())
+        pin = lock["actions"]["actions/attest"]["sha"]
+        steps = {step.get("id"): step for step in ACTION["runs"]["steps"]}
+        for mode, subjects in {
+            "path": {"subject-path": "${{ steps.generate.outputs.subject-paths }}"},
+            "digest": {
+                "subject-name": "${{ inputs.subject-name }}",
+                "subject-digest": "${{ inputs.subject-digest }}",
+            },
+        }.items():
+            with self.subTest(mode=mode):
+                step = steps[f"attest-sbom-{mode}"]
+                self.assertEqual(step["uses"], f"actions/attest@{pin}")
+                self.assertEqual(step["if"], f"steps.validate.outputs.mode == '{mode}'")
+                self.assertEqual(step["env"]["NODE_OPTIONS"], "--max-http-header-size=32768")
+                self.assertEqual(step["with"], {
+                    **subjects,
+                    "sbom-path": "${{ steps.generate.outputs.attest-sbom-path }}",
+                    "push-to-registry": "${{ inputs.push-to-registry }}",
+                })
+
     def generate(self, size, target="docker:example/image@" + DIGEST):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

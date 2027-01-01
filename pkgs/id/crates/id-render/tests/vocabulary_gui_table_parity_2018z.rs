@@ -134,11 +134,6 @@ fn missing_states_preserves_table_order_and_ignores_extra_states() {
         missing_states("preference", &["error", "hover", "extra-custom"]),
         vec!["default", "focus", "active", "disabled"]
     );
-    assert!(
-        missing_states("embed-slot", &["disabled", "default", "focus", "hover"]).is_empty()
-    );
-    assert_eq!(
-        missing_states("unknown-kind", &[]),
-        vec!["default"]
-    );
+    assert!(missing_states("embed-slot", &["disabled", "default", "focus", "hover"]).is_empty());
+    assert_eq!(missing_states("unknown-kind", &[]), vec!["default"]);
 }
