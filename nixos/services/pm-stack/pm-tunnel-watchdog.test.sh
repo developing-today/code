@@ -285,18 +285,8 @@ check "two failures do not restart" "0" "$(restarts)"
 run_watchdog
 check "three dispatch failures restart exactly once" "--user restart pm-tunnel.service" "$(cat "$RESTART_LOG")"
 check "restart resets counter" "0" "$(counter)"
-check "dispatch probe runs once per cycle" "3" "$(grep -c '^dispatch
-  echo "pm-tunnel-watchdog.test.sh: $failures check(s) failed" >&2
-  exit 1
-fi
-echo "pm-tunnel-watchdog.test.sh: all checks passed"
- "$EDGE_LOG")"
-check "dispatch probe never uses broker headers or curl defaults" "0" "$(grep -c '^unsafe
-  echo "pm-tunnel-watchdog.test.sh: $failures check(s) failed" >&2
-  exit 1
-fi
-echo "pm-tunnel-watchdog.test.sh: all checks passed"
- "$EDGE_LOG")"
+check "dispatch probe runs once per cycle" "3" "$(grep -cxF 'dispatch' "$EDGE_LOG")"
+check "dispatch probe never uses broker headers or curl defaults" "0" "$(grep -cxF 'unsafe' "$EDGE_LOG")"
 
 # 12. A single failed cycle counts once even if both ingress checks
 #     fail. Any subsequent healthy cycle clears the failure.
@@ -308,7 +298,7 @@ echo 200 >"$EDGE_MODE_FILE"
 echo "healthy:200" >"$DISPATCH_MODE_FILE"
 run_watchdog
 check "dispatch recovers before threshold" "0" "$(counter)"
-for sample in "error code: 1016:530" "error code: 1033:502" "redirect:302" "timeout:000"; do
+for sample in "error code: 10330:530" "error code: 1016:530" "error code: 1033:502" "redirect:302" "timeout:000"; do
   echo "$sample" >"$DISPATCH_MODE_FILE"
   run_watchdog
   check "no tunnel restart evidence in $sample" "0" "$(counter)"
@@ -322,12 +312,7 @@ render "" "pm-dispatch.socket"
 run_watchdog
 render "https://queue-broker.example.test/healthz" "pm-aggregator.socket"
 run_watchdog
-check "disabled dispatch probe makes no request" "0" "$(grep -c '^dispatch
-  echo "pm-tunnel-watchdog.test.sh: $failures check(s) failed" >&2
-  exit 1
-fi
-echo "pm-tunnel-watchdog.test.sh: all checks passed"
- "$EDGE_LOG")"
+check "disabled dispatch probe makes no request" "0" "$(grep -cxF 'dispatch' "$EDGE_LOG")"
 check "disabled dispatch probe never counts" "0" "$(counter)"
 
 if [[ $failures -gt 0 ]]; then

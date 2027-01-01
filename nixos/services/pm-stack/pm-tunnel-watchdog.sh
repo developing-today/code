@@ -1,7 +1,7 @@
 # pm-tunnel-watchdog — restart pm-tunnel when its edge connections stay
 # down (#6992) or stay registered but unroutable (#18494).
 #
-# Up to three signals, both counted toward one consecutive-failure counter:
+# Up to three signals, counted toward one consecutive-failure counter:
 #
 #   1. cloudflared's own /ready (200 = at least one registered edge
 #      connection). pm-tunnel can stay process-alive with no live edge
@@ -97,7 +97,7 @@ case " $originSockets " in
     response=$(@curl@ -q -sS -m 10 --max-filesize 16384 -w ':%{http_code}' \
       https://dispatch.security.cab/health 2>/dev/null) || response=""
     case "$response" in
-    *"error code: 1033"*":530")
+    *"error code: 1033"[!0-9]*":530"|*"error code: 1033:530")
       failed="${failed:+$failed and }dispatch edge (HTTP 530, Cloudflare 1033)"
       ;;
     esac
