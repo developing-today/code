@@ -1,6 +1,8 @@
 # CHIP-8 Bytecode VM
 
-A platform-agnostic Roc CHIP-8 virtual machine and debugger with 4 KB memory, built-in hex fontset (`0x050..0x09F`), 16 general-purpose registers `V0..VF`, 16-level call stack, 64x32 XOR sprite framebuffer, and clean halt diagnostics (`invalid_opcode`, `stack_overflow`, `stack_underflow`).
+One Roc virtual machine runs three cartridge profiles. Base CHIP-8 uses 4 KiB of RAM and a 64×32 display. Super-CHIP adds 128×64 graphics and RPL flags. XO-CHIP has 64 KiB of RAM and two display planes. The [compatibility table](#compatibility-profiles-31680) lists exact limits, instruction behavior and save versions.
+
+All three profiles share a hex font at `0x050..0x09F`, registers `V0..VF`, a 16-entry call stack and a debugger. An invalid opcode or stack fault halts execution with a diagnostic. The [cartridge library](#cartridge-library-31678) contains 76 approved CC0 images across the three profiles.
 
 - Pure VM logic: `game/Game.roc` (`purity = "pure"`, `permissions = []`)
 - `roc-world` target: `program/main.roc`
@@ -8,7 +10,9 @@ A platform-agnostic Roc CHIP-8 virtual machine and debugger with 4 KB memory, bu
 - `roc-stdio` line target: `stdio/main.roc`
 - Line-mode gateway targets (`line_mode = true`, `default_surface = "screen"`): `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
-A debugger can advance the delay and sound timers independently of instructions with `{"kind":"Tick","count":N}` (elapsed 60 Hz ticks; omitted count means one) or the `tick` line command (one tick). Timer values stop at zero. The VM has no implicit wall clock; adapters can supply elapsed ticks without changing instruction-step timing.
+The host supplies the 60 Hz clock. `{"kind":"Tick","count":N}` advances the delay and sound timers by up to 600 ticks. The `tick` line command or an omitted count advances them by one. Both timers stop at zero and neither command advances the program counter. `Step` executes up to 10,000 instructions independently of the timers.
+
+`resume` enables host-paced `runframe` commands. Each frame runs at most 1,000 instructions and advances the timers once. `pause` and `stop` suppress automatic frames. The legacy `run` command requests a single 60-instruction burst and one timer tick. Outside a challenge, `reset` and `restart` return to the inserted image at `0x200` with the original seed and profile. `eject` clears the image.
 
 ## Manifest & Accessibility
 
@@ -39,7 +43,7 @@ nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --c
 - `program/build.sh` builds, optimizes (`wasm-opt -Os --all-features`), strips, and validates `program/chip8.wasm` (`--target=wasm32 --wasm-memory=8454144`).
 - `web/build.sh` builds, optimizes, strips, validates, and checks `wasm_size_budget` on `web/chip8-web.wasm` (`--target=wasm32 --wasm-memory=8454144`).
 - `stdio/build.sh` builds `stdio/chip8-stdio` (`ROC_STDIO_TARGET=x64musl` by default or `ROC_STDIO_TARGET=arm64musl` for native Linux ARM64); `stdio/main.roc` exposes line commands `help`/`?`, `records`/`regs`/`state`, `snapshot`, `restore <json>`, `quit`/`exit`, and VM input lines.
-- `python3 scripts/smoke_chip8_roms.py` runs every manifest ROM and the three clean fixtures through `stdio/chip8-stdio`. It checks the declared profile, digest, save version, snapshot restoration, deterministic reset and eject. A bounded startup test does not establish playability of an entire game.
+- `python3 scripts/smoke_chip8_roms.py` runs every manifest ROM and all three original fixtures through `stdio/chip8-stdio`. It checks the profile, digest, independent timer ticks, snapshot restoration, deterministic reset and ejection. The [VM benchmark workflow](../../../../.github/workflows/vm-bench.yml) runs these checks on x86_64 and ARM64. The default 120-step smoke window measures startup only.
 
 ### Host ABI & Platform Contracts
 
@@ -50,7 +54,7 @@ nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --c
 
 ## Arcade cartridges
 
-No ROM file needed: `demo 1` (keypad digit — press `key <0-f>`, `keyup <0-f>` releases), `demo 2` (counting digit) or `demo 3` (bouncing block); `next` cycles cartridges. `run` executes a 60-instruction frame burst plus one timer tick, `step` one instruction. Records carry `demo_name`, `arcade_score` (lit pixels × 10 + cycles), the goal and the button row `[Demo demo] [Next next] [Run run] [Step step] [Tick tick] [Reset reset]`.
+The three built-in demos are separate from the archive. Choose `demo 1` (keypad digit), `demo 2` (counting digit) or `demo 3` (bouncing block). Use `key <0-f>` and `keyup <0-f>` to press and release a key. `next` cycles the demos. Records include `demo_name`, `arcade_score` (lit pixels × 10 + cycles), the goal and the button row `[Demo demo] [Next next] [Run run] [Step step] [Tick tick] [Reset reset]`.
 
 ## Cartridge Library (`#31678`)
 
@@ -94,7 +98,7 @@ The single `game/Game.roc` VM executes three immutable, explicitly selected comp
 
 ### Original Clean Test Fixtures
 
-`fixtures/` contains three original hand-assembled binaries verified live through `chip8-stdio` by `scripts/smoke_chip8_roms.py`:
+`scripts/smoke_chip8_roms.py` checks three original hand-assembled fixtures through the native `chip8-stdio` host.
 
 - `fixtures/base_smoke.ch8` (`chip8`): font load, draw, collision, register math, loop.
 - `fixtures/schip_hires_smoke.ch8` (`superchip`): `00FF`, `FX30`, `DXY0`, `00CN`/`00FB`/`00FC`, `FX75`/`FX85`, `BNNN` `Vx` quirk, `00FD` exit.
@@ -102,7 +106,7 @@ The single `game/Game.roc` VM executes three immutable, explicitly selected comp
 
 ## Score-attack challenge
 
-`challenge` starts a 6-round score-attack across the three cartridges. Targets are checked only at `step` / `run` / JSON `Step` / `answer` boundaries, never mid-burst, so a 60-step `run` can overshoot a target window; steps spent count against the round budget.
+`challenge` starts a 6-round score-attack across the three cartridges. The VM checks targets after `step`, `run`, `runframe`, their JSON equivalents and `answer`. A 60-step `run` can overshoot a target window. Every step counts against the round budget.
 
 | Round | Cartridge      | Target                                   | Budget | One way through                           |
 | ----- | -------------- | ---------------------------------------- | ------ | ----------------------------------------- |
