@@ -1,6 +1,8 @@
 //! Cross-module property-based tests for `membrane`, `portal`, and `parcel`
 //! OCapN boundary, transitive revocation, and strict attenuation invariants.
 
+#![allow(clippy::expect_used)]
+
 use std::collections::BTreeSet;
 
 use id_caps::membrane::{Boundary, HandleId, Membrane, MembraneError};
