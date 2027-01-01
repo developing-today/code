@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/mcpserver"
+	"github.com/developing-today/code/pkgs/mcpx/internal/mcpspec"
 )
 
 func handle(t *testing.T, s *mcpserver.Server, method string, params any) map[string]any {
@@ -51,6 +52,44 @@ func errCode(m map[string]any) int {
 	}
 	c, _ := e["code"].(float64)
 	return int(c)
+}
+
+func TestInitializeServerInfoTitleMatchesRevisionSchema(t *testing.T) {
+	// Oracle: the official strict MCP schema for each negotiated revision.
+	for _, tc := range []struct {
+		rev       string
+		wantTitle bool
+	}{
+		{rev: "2024-11-05", wantTitle: false},
+		{rev: "2025-03-26", wantTitle: false},
+		{rev: "2025-06-18", wantTitle: true},
+	} {
+		t.Run(tc.rev, func(t *testing.T) {
+			s := mcpserver.New(newBackend(), "mcpx", "test")
+			resp := s.HandleOn(context.Background(), s.Detached(), mcpserver.Request(1, "initialize", map[string]any{
+				"protocolVersion": tc.rev,
+				"capabilities":    map[string]any{},
+				"clientInfo":      map[string]any{"name": "schema-oracle", "version": "1"},
+			}))
+			b := []byte(protoJSON(t, resp))
+			if err := mcpspec.ValidateServerMessageStrict(tc.rev, b, "initialize"); err != nil {
+				t.Fatalf("initialize response violates %s schema: %v\n%s", tc.rev, err, b)
+			}
+			var doc struct {
+				Result struct {
+					ServerInfo struct {
+						Title string `json:"title"`
+					} `json:"serverInfo"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal(b, &doc); err != nil {
+				t.Fatal(err)
+			}
+			if got := doc.Result.ServerInfo.Title != ""; got != tc.wantTitle {
+				t.Errorf("serverInfo.title present=%t, want %t", got, tc.wantTitle)
+			}
+		})
+	}
 }
 
 // ---- 2026-07-28: discover, caching, per-request _meta ----
