@@ -58,7 +58,10 @@ fn non_interactive_and_unknown_kinds_fall_back_to_default_states() {
         "unknown-kind",
         "",
     ] {
-        assert!(!is_interactive_kind(kind), "{kind} should not be interactive");
+        assert!(
+            !is_interactive_kind(kind),
+            "{kind} should not be interactive"
+        );
         assert_eq!(state_set(kind), DEFAULT_STATES);
     }
 }

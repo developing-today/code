@@ -75,8 +75,7 @@ fn scope_or_and_serde_reject_unknown_fields() {
     assert_eq!(without_scope.scope_or(Some("all")), Some("all"));
     assert_eq!(without_scope.scope_or(None), None);
 
-    let unknown = serde_json::from_str::<FanoutRemote>(
-        r#"{"peer_id":"peer-a","priority":1,"extra":true}"#,
-    );
+    let unknown =
+        serde_json::from_str::<FanoutRemote>(r#"{"peer_id":"peer-a","priority":1,"extra":true}"#);
     assert!(unknown.is_err());
 }

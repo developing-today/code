@@ -6,9 +6,7 @@ use id_android_remote::documents::{
     MAX_DOCUMENT_CHARS, MAX_DOCUMENT_NAMES, MAX_NAME_BYTES, document_frame, document_text,
     documents_frame, documents_page,
 };
-use id_android_remote::records::{
-    MAX_PREFIX_BYTES, MAX_RECORD_ROWS, records_frame, records_page,
-};
+use id_android_remote::records::{MAX_PREFIX_BYTES, MAX_RECORD_ROWS, records_frame, records_page};
 use serde_json::{Map, Value, json};
 
 #[test]
@@ -98,15 +96,30 @@ fn records_page_reports_hidden_overflow_and_rejects_malformed_frames() -> Result
     assert_eq!(page.rows[0].key, "rec/0000");
 
     assert!(records_page(&json!({"type": "records", "records": {}}), None).is_err());
-    assert!(records_page(&json!({"type": "records", "sequence": -1, "records": {}}), None).is_err());
-    assert!(records_page(&json!({"type": "records", "sequence": 1, "records": []}), None).is_err());
+    assert!(
+        records_page(
+            &json!({"type": "records", "sequence": -1, "records": {}}),
+            None
+        )
+        .is_err()
+    );
+    assert!(
+        records_page(
+            &json!({"type": "records", "sequence": 1, "records": []}),
+            None
+        )
+        .is_err()
+    );
     Ok(())
 }
 
 #[test]
 fn documents_and_document_frames_validate_inputs() -> Result<()> {
     let list_bare = documents_frame("cap-2", Some(""), Some("  "))?;
-    assert_eq!(list_bare, json!({"type": "documents", "capability": "cap-2"}));
+    assert_eq!(
+        list_bare,
+        json!({"type": "documents", "capability": "cap-2"})
+    );
 
     let list_paged = documents_frame("cap-2", Some(" notes/ "), Some(" notes/a.md "))?;
     assert_eq!(list_paged["prefix"], json!("notes/"));

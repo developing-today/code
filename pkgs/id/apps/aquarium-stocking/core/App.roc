@@ -1042,22 +1042,7 @@ load_named_preset = |model, key| {
 }
 
 handle_history : Model, List(Str) -> Model
-handle_history = |model, words| {
-    if List.len(words) == 1 {
-        recent = Workspace.recent_entries(model.workspace)
-        msg = if List.is_empty(recent) {
-            "History is empty."
-        } else {
-            rows = List.map(recent, |e| "#${e.seq.to_str()} ${e.label} -> ${e.summary}")
-            "History (newest first): ${Str.join_with(rows, "; ")}"
-        }
-        { ..model, ok: Bool.True, message: msg }
-    } else if List.len(words) == 2 and Commands.arg(words, 1) == "clear" {
-        { ..model, workspace: Workspace.clear_history(model.workspace), ok: Bool.True, message: "History cleared." }
-    } else {
-        { ..model, ok: Bool.False, message: "Use history or history clear." }
-    }
-}
+handle_history = |model, words| WorkspaceLine.history_with_row(model, words, |e| "#${e.seq.to_str()} ${e.label} -> ${e.summary}")
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
@@ -1071,58 +1056,13 @@ handle_pin = |model, words| {
 }
 
 handle_undo : Model, List(Str) -> Model
-handle_undo = |model, words| {
-    if List.len(words) != 1 {
-        { ..model, ok: Bool.False, message: "Use undo with no arguments." }
-    } else {
-        match Workspace.undo(model.workspace) {
-            Err(NothingToUndo) => { ..model, ok: Bool.False, message: "Nothing to undo." }
-            Ok(next_ws) => match apply_domain_only({ ..model, workspace: next_ws }, next_ws.active.input) {
-                Ok(restored) => {
-                    msg = if next_ws.active.input == "" { "Undone to initial state." } else { "Undone to ${next_ws.active.input}." }
-                    { ..restored, workspace: next_ws, ok: Bool.True, message: msg }
-                }
-                Err(BadState) => { ..model, ok: Bool.False, message: "Could not restore previous state." }
-            }
-        }
-    }
-}
+handle_undo = |model, words| WorkspaceLine.undo(model, words, apply_domain_only)
 
 handle_redo : Model, List(Str) -> Model
-handle_redo = |model, words| {
-    if List.len(words) != 1 {
-        { ..model, ok: Bool.False, message: "Use redo with no arguments." }
-    } else {
-        match Workspace.redo(model.workspace) {
-            Err(NothingToRedo) => { ..model, ok: Bool.False, message: "Nothing to redo." }
-            Ok(next_ws) => match apply_domain_only({ ..model, workspace: next_ws }, next_ws.active.input) {
-                Ok(restored) => {
-                    msg = if next_ws.active.input == "" { "Redone to initial state." } else { "Redone to ${next_ws.active.input}." }
-                    { ..restored, workspace: next_ws, ok: Bool.True, message: msg }
-                }
-                Err(BadState) => { ..model, ok: Bool.False, message: "Could not restore next state." }
-            }
-        }
-    }
-}
+handle_redo = |model, words| WorkspaceLine.redo(model, words, apply_domain_only)
 
 handle_export : Model, List(Str) -> Model
-handle_export = |model, words| {
-    fmt = Commands.arg(words, 1)
-    if List.len(words) != 2 {
-        { ..model, ok: Bool.False, message: "Use export csv, export md, export json, or export graph." }
-    } else if fmt == "csv" {
-        { ..model, ok: Bool.True, message: Workspace.to_csv(model.workspace) }
-    } else if fmt == "md" {
-        { ..model, ok: Bool.True, message: Workspace.to_markdown(model.workspace) }
-    } else if fmt == "json" {
-        { ..model, ok: Bool.True, message: Workspace.to_json(model.workspace) }
-    } else if fmt == "graph" {
-        { ..model, ok: Bool.True, message: Workspace.to_graph_records(model.workspace, app_id) }
-    } else {
-        { ..model, ok: Bool.False, message: "Use export csv, export md, export json, or export graph." }
-    }
-}
+handle_export = |model, words| WorkspaceLine.export(model, words, app_id)
 
 format_slot : Str, Workspace.Slot -> Str
 format_slot = |label, slot| match slot {

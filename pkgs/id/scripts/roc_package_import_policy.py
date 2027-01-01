@@ -11,7 +11,8 @@ requires the designated pure SDKs; callers can require additional packages.
 Each package also gets a capability tier (#26112): ``zero-dependency`` for
 documented pure packages, ``pure`` for undocumented packages with no external
 imports, ``platform`` when a dependency reaches a platform root
-(``world``/``pf``/``platform``), and ``external`` for any other dependency.
+(``world``/``pf``/``platform`` or a known in-tree platform path), and
+``external`` for any other dependency.
 The tier is reported, and a caller can pin it per package with
 ``--require-tier PACKAGE=TIER`` (repeatable): a missing package or a
 tier mismatch is a violation, so a package silently gaining a platform
@@ -45,6 +46,16 @@ IMPORT = re.compile(r'(?m)^[ \t]*import[ \t]+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*|""
 ALIAS = re.compile(r"\b([a-zA-Z_]\w*)\s*:")
 NON_SOURCE = frozenset({"test", "tests", "dist", "target", "build"})
 PLATFORM_ROOTS = frozenset({"world", "pf", "platform"})
+PLATFORM_PATHS = frozenset({
+    "../../examples/roc-world/package.roc",
+    "../../examples/roc-world/platform.roc",
+    "../../examples/roc-web-wasm/package.roc",
+    "../../examples/roc-web-wasm/platform.roc",
+    "../../examples/roc-stdio/package.roc",
+    "../../examples/roc-stdio/platform.roc",
+})
+PLATFORM_ALIAS_MARKER = " (known platform path)"
+LITERAL_PATH = re.compile(r'\s*"([^"\n]*)"')
 TIERS = ("zero-dependency", "pure", "platform", "external")
 DEPENDENCY_ROOT = re.compile(r"(?:package alias |import )([A-Za-z_]\w*)")
 
@@ -87,7 +98,17 @@ def inspect_packages(root):
         )
         label = "zero-dependency" if documented else "unclassified"
         dependencies = []
-        aliases = ALIAS.findall(header.group(2))
+        alias_matches = list(ALIAS.finditer(header.group(2)))
+        aliases = [match.group(1) for match in alias_matches]
+        # The masked header locates real declarations; read only the
+        # corresponding literal path from the original source. Alias names
+        # are presentation choices, not evidence of the actual dependency.
+        platform_aliases = set()
+        raw_header = source[header.start(2):header.end(2)]
+        for match in alias_matches:
+            literal = LITERAL_PATH.match(raw_header, match.end())
+            if literal and literal.group(1) in PLATFORM_PATHS:
+                platform_aliases.add(match.group(1))
         if header.group(2).strip() and not aliases:
             aliases = ["<unparsed package dependency>"]
         kit_base = set()
@@ -95,7 +116,8 @@ def inspect_packages(root):
             kit_base = set(KIT_BASE_ALIAS.findall(source[header.start(2):header.end(2)]))
         for alias in aliases:
             if alias not in kit_base:
-                dependencies.append(f"{manifest.name}: package alias {alias}")
+                marker = PLATFORM_ALIAS_MARKER if alias in platform_aliases and alias not in PLATFORM_ROOTS else ""
+                dependencies.append(f"{manifest.name}: package alias {alias}{marker}")
         for path in sorted(folder.rglob("*.roc")):
             rel = path.relative_to(folder)
             if any(part.startswith(".") or part in NON_SOURCE for part in rel.parts[:-1]):
@@ -163,7 +185,7 @@ def package_tier(label, dependencies):
         return "pure"
     roots = {match.group(1) for item in dependencies
              for match in [DEPENDENCY_ROOT.search(item)] if match}
-    if roots & PLATFORM_ROOTS:
+    if roots & PLATFORM_ROOTS or any(item.endswith(PLATFORM_ALIAS_MARKER) for item in dependencies):
         return "platform"
     return "external"
 

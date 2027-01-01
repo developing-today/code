@@ -294,9 +294,8 @@ proptest! {
 fn registration_and_lookup_error_boundaries() {
     let sk = SigningKey::from_bytes(&[7u8; 32]);
     let key = sk.verifying_key().to_bytes();
-    let mut router = MultiNodeSessionRouter::new(CrossHostTrustStore::new(
-        CrossHostTrustPolicy::default(),
-    ));
+    let mut router =
+        MultiNodeSessionRouter::new(CrossHostTrustStore::new(CrossHostTrustPolicy::default()));
 
     for bad_world in ["", "   "] {
         assert_eq!(
@@ -365,9 +364,8 @@ fn registration_and_lookup_error_boundaries() {
 fn reattach_new_token_retains_prior_token_ownership_and_resets_resume_count() {
     let sk = SigningKey::from_bytes(&[11u8; 32]);
     let key = sk.verifying_key().to_bytes();
-    let mut router = MultiNodeSessionRouter::new(CrossHostTrustStore::new(
-        CrossHostTrustPolicy::default(),
-    ));
+    let mut router =
+        MultiNodeSessionRouter::new(CrossHostTrustStore::new(CrossHostTrustPolicy::default()));
     router
         .register_world_authority("world-a", key, true, https_policy())
         .unwrap();
