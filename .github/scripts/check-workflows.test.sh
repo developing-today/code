@@ -429,10 +429,21 @@ EOF
       expect_fail "invalid concurrency $edit"
       grep -q "invalid concurrency queue" "$TMP/out"
     done
-    sed 's/queue: max/queue: max\n      unrelated: true/' "$TMP/queues-good.yml" >"$target"
-    run_check "$target"
-    expect_fail "unknown sibling key in queue-enabled workflow"
-    grep -q 'unexpected key "unrelated"' "$TMP/out"
+    for workflow in pm-dispatch daily-codebase-ideation id-explorer-deploy id-launchpad-queues; do
+      target=".github/workflows/$workflow.yml"
+      cp "$TMP/queues-good.yml" "$target"
+      run_check "$target"
+      expect_pass "$workflow queue exception"
+      grep -q "checked 2 concurrency queue(s)" "$TMP/out"
+      sed 's/queue: max/queue: max\n      unrelated: true/' "$TMP/queues-good.yml" >"$target"
+      run_check "$target"
+      expect_fail "$workflow unrelated concurrency key"
+      grep -q 'unexpected key "unrelated"' "$TMP/out"
+      sed 's/echo checked/echo ${{ invalid-context.value }}/' "$TMP/queues-good.yml" >"$target"
+      run_check "$target"
+      expect_fail "$workflow invalid expression"
+      grep -q 'invalid-context' "$TMP/out"
+    done
   )
 fi
 

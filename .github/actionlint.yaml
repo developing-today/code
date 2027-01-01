@@ -7,23 +7,21 @@
 # 2026-11-03). Ignore ONLY that message, only on the files that use the
 # key. check-workflows.sh validates these queues and their cancellation
 # settings separately. Keep all other syntax diagnostics enabled.
+# Each ignore entry must be a scalar regex. actionlint reads a mapping
+# as the empty regex and would suppress every diagnostic in that file.
 paths:
   .github/workflows/pm-dispatch.yml:
     ignore:
-      - message: 'unexpected key "queue" for "concurrency" section'
-        kind: syntax-check
+      - '^unexpected key "queue" for "concurrency" section[.] expected one of "cancel-in-progress", "group"$'
   .github/workflows/daily-codebase-ideation.yml:
     ignore:
-      - message: 'unexpected key "queue" for "concurrency" section'
-        kind: syntax-check
+      - '^unexpected key "queue" for "concurrency" section[.] expected one of "cancel-in-progress", "group"$'
   .github/workflows/id-explorer-deploy.yml:
     ignore:
-      - message: 'unexpected key "queue" for "concurrency" section'
-        kind: syntax-check
+      - '^unexpected key "queue" for "concurrency" section[.] expected one of "cancel-in-progress", "group"$'
   .github/workflows/id-launchpad-queues.yml:
     ignore:
-      - message: 'unexpected key "queue" for "concurrency" section'
-        kind: syntax-check
+      - '^unexpected key "queue" for "concurrency" section[.] expected one of "cancel-in-progress", "group"$'
 
 # Self-hosted runner labels used by this repo's workflows. bws-freshness
 # runs its live check on the laptop runner that carries this label (#18218).

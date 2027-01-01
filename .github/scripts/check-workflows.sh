@@ -326,11 +326,16 @@ def check_queue(scope):
     return 1
 
 
-rule = {"kind": "syntax-check", "message": 'unexpected key "queue" for "concurrency" section'}
+rule = '^unexpected key "queue" for "concurrency" section[.] expected one of "cancel-in-progress", "group"$'
 for name, settings in yaml.load(config, Loader=UniqueLoader)["paths"].items():
     file = Path(name)
-    if rule not in settings.get("ignore", []) or file.resolve() not in files:
+    patterns = settings.get("ignore", [])
+    if any(not isinstance(pattern, str) or not pattern.strip() for pattern in patterns):
+        sys.exit(f"{file}: actionlint ignores must be nonempty scalar expressions")
+    if rule not in patterns or file.resolve() not in files:
         continue
+    if patterns != [rule]:
+        sys.exit(f"{file}: unexpected extra actionlint exception for a queue workflow")
     try:
         workflow = yaml.load(file.read_text(), Loader=UniqueLoader)
         count = check_queue(workflow)
