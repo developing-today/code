@@ -76,20 +76,20 @@ Build outputs (`program/calc-units-fx.wasm`, `web/calc-units-fx-web.wasm`, and `
 
 Line-by-line parity check against `pkgs/id/apps/calc-units-fx/app.toml`, `core/App.roc` (2543 lines, 128 inline `expect` tests), `program/main.roc`, `web/main.roc`, `stdio/main.roc`, and `web/build.sh` (audited at `origin/main` `7de87a496888`):
 
-| Manifest Key | Declared Value (`app.toml`) | Verified Source / Contract | Status |
-| --- | --- | --- | --- |
-| `[app].id` | `"calc-units-fx"` | `core/App.roc:1709` (`app_id = "calc-units-fx"` in `records`) | Match |
-| `[app].name` | `"Units and currency"` | `README.md` title | Match |
-| `[app].version` | `"0.1.0"` | Initial release manifest version | Match |
-| `[app].primary_genre` | `"calculator"` | Starter Conformance Library calculator family (#21551) | Match |
-| `[app].genres` | `["calculator", "everyday-tool"]` | Unit arithmetic and offline FX converter | Match |
-| `[program].kind` | `"roc-world"` | `program/main.roc:10` binds `App.program` (`core/App.roc:153-163`) | Match |
-| `[program].source` | `"program/"` | `program/main.roc` and `program/build.sh` present | Match |
-| `[interfaces.web].mode` | `"adapter"` | `web/main.roc:10` binds `App.program` to `roc-web-wasm` | Match |
-| `[interfaces.web].route` | `"/calc-units-fx"` | Canonical adapter route matching `app.id` | Match |
-| `[platforms].supported` | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10` (`App.stdio_program` at `core/App.roc:165-170`) | Match |
-| `[platforms].default_surface` | `"semantic"` | Semantic layout surface with state-aware actions | Match |
-| `[platforms].line_mode` | `true` | Line-command expression and challenge protocol | Match |
-| `[platforms].wasm_bundle` | `"web/calc-units-fx-web.wasm"` | `web/build.sh:15` outputs `--output=calc-units-fx-web.wasm` | Match |
-| `[platforms].purity` | `"pure"` | `wants` returns `"{}"` unconditionally (`core/App.roc:1745-1746`) | Match |
-| `[platforms].permissions` | `[]` | L1 offline ECB rates only; zero runtime capability requests | Match |
+| Manifest Key                  | Declared Value (`app.toml`)                                                                                           | Verified Source / Contract                                                                                    | Status |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------ |
+| `[app].id`                    | `"calc-units-fx"`                                                                                                     | `core/App.roc:1709` (`app_id = "calc-units-fx"` in `records`)                                                 | Match  |
+| `[app].name`                  | `"Units and currency"`                                                                                                | `README.md` title                                                                                             | Match  |
+| `[app].version`               | `"0.1.0"`                                                                                                             | Initial release manifest version                                                                              | Match  |
+| `[app].primary_genre`         | `"calculator"`                                                                                                        | Starter Conformance Library calculator family (#21551)                                                        | Match  |
+| `[app].genres`                | `["calculator", "everyday-tool"]`                                                                                     | Unit arithmetic and offline FX converter                                                                      | Match  |
+| `[program].kind`              | `"roc-world"`                                                                                                         | `program/main.roc:10` binds `App.program` (`core/App.roc:153-163`)                                            | Match  |
+| `[program].source`            | `"program/"`                                                                                                          | `program/main.roc` and `program/build.sh` present                                                             | Match  |
+| `[interfaces.web].mode`       | `"adapter"`                                                                                                           | `web/main.roc:10` binds `App.program` to `roc-web-wasm`                                                       | Match  |
+| `[interfaces.web].route`      | `"/calc-units-fx"`                                                                                                    | Canonical adapter route matching `app.id`                                                                     | Match  |
+| `[platforms].supported`       | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10` (`App.stdio_program` at `core/App.roc:165-170`) | Match  |
+| `[platforms].default_surface` | `"semantic"`                                                                                                          | Semantic layout surface with state-aware actions                                                              | Match  |
+| `[platforms].line_mode`       | `true`                                                                                                                | Line-command expression and challenge protocol                                                                | Match  |
+| `[platforms].wasm_bundle`     | `"web/calc-units-fx-web.wasm"`                                                                                        | `web/build.sh:15` outputs `--output=calc-units-fx-web.wasm`                                                   | Match  |
+| `[platforms].purity`          | `"pure"`                                                                                                              | `wants` returns `"{}"` unconditionally (`core/App.roc:1745-1746`)                                             | Match  |
+| `[platforms].permissions`     | `[]`                                                                                                                  | L1 offline ECB rates only; zero runtime capability requests                                                   | Match  |
