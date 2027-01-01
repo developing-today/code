@@ -441,11 +441,19 @@ function sendCommands(list) {
 const drawClub = game?.family ? clubBoard(id,sendKeys) : null;
 const drawTiles = game && makeTiles(sendKeys);
 let illustrated = true, guided = true;
+const kartActions = new Map([
+  ["circuit","Change circuit"], ["rival","Change rival"], ["hint","Hint (−10 A points, +1 debt)"],
+  ["help","Help"], ["resume","Resume"], ["next","Next circuit"], ["quit","Quit (forfeit)"],
+]);
 const dockyardActions = new Map([["solo", "Solo"], ["launch", "Launch"], ["next", "Next"]]);
 const orchardActions = {
   a:"left", w:"up", s:"down", d:"right", x:"pane-x", z:"pane-z", p:"pair", h:"hint",
 };
-const pad = id === "euchre-table" ? {
+const pad = id === "ice-crown" ? {
+  ...game,
+  hint: game.hint+" Hint selects a slide and Auto plays it. Each costs 8 grade points. Undo costs 5. Reset after play costs 10.",
+  keys: [...game.keys, ["h","Hint −8"], ["b","Auto −8"], ["c","CPU"], ["z","Undo −5"], ["next","Rematch"]],
+} : id === "euchre-table" ? {
   ...game,
   hint: game.hint+" Auto and Hint each spend one assist. Using an assist or Undo caps your grade at B.",
   keys: [...game.keys, ["c","CPU (free)"], ["b","Auto (1 assist)"], ["h","Hint (1 assist)"],
@@ -455,6 +463,10 @@ const pad = id === "euchre-table" ? {
   hint: "Move the cursor with arrows or WASD. Place a pane with X or Z. Each hint raises the grade bar by 2. Concede forfeits the match.",
   keys: [...game.keys.slice(0,4), ["x","Place →"], ["z","Place ↓"], ["p","Pair"], ["cpu","CPU"],
     ["h","Hint"], ["concede","Concede"], ["next","Next"]],
+} : id === "lantern-karts" ? {
+  ...game,
+  hint: game.hint+" Start with A fast or B fast. Any input for the CPU kart takes it over. Hint debt affects grade and survives reset.",
+  keys: [...game.keys, ...kartActions],
 } : id === "dockyard-dash" ? {
   ...game,
   hint: "Solo races the CPU. Launch starts two-player. A uses WASD and X, B uses IJKL and M.",
@@ -1393,6 +1405,18 @@ function syncOrchardControls(view) {
 
 // Only expose actions advertised for this seat. Roc owns the budgets,
 // including the free dismissal of a hint after the last assist is spent.
+function syncIceControls(view) {
+  const legal = new Set(view.match(/^Buttons: (.+)$/m)?.[1].split(/\s+/));
+  const actions = {a:"left", d:"right", x:"play", u:"humans", v:"level", h:"hint", b:"auto", c:"cpu", z:"undo"};
+  for (const button of keyPad.querySelectorAll("button[data-key]")) {
+    const key = button.dataset.key;
+    button.hidden = !legal.has(actions[key] ?? key);
+    if (key === "reset") button.textContent = legal.has("undo") ? "Reset −10" : "Reset";
+    if (key === "next") delete button.dataset.bind;
+    button.setAttribute("aria-label", button.textContent);
+  }
+}
+
 function syncEuchreControls(view) {
   const row = view.match(/^Buttons: (.*)$/m)?.[1] ?? "";
   const { assists, undos } = app.records();
@@ -1426,6 +1450,17 @@ function syncWildfireControls(view) {
   for (const [key,label] of pad.keys) {
     const button = keyPad.querySelector(`[data-key="${key}"]`);
     if (button) button.hidden = !row.includes(`[${key === "h" ? "Hint" : label}]`);
+  }
+}
+
+// Either kart can take over from the CPU. Follow the guest for boost,
+// hint and race availability, including after a restored pause.
+function syncKartControls(view) {
+  const row = view.split("\n").find(line => line.startsWith("Buttons:")) ?? "";
+  for (const button of keyPad.querySelectorAll("button[data-key]")) {
+    const key = button.dataset.key;
+    button.hidden = !row.includes(`[${key}]`);
+    if (key === "help") button.textContent = row.includes("[esc]") ? "Close help" : "Help";
   }
 }
 
@@ -1727,6 +1762,8 @@ function controls(kind) {
   }
   $("keys").classList.toggle("lane-pads", id==="rhythm-lanes");
   if (id === "dockyard-dash") syncDockyardControls(viewText);
+  if (id === "ice-crown") syncIceControls(viewText);
+  if (id === "lantern-karts") syncKartControls(viewText);
   if (id === "euchre-table") syncEuchreControls(viewText);
   if (id === "faultline") syncFaultlineControls(viewText);
   if (id === "wildfire-spread") syncWildfireControls(viewText);
@@ -2200,6 +2237,12 @@ function input(text,repeating=false,computerSeat) {
       if (key === "c" && !confirm("Concede this match? You will lose and incur 10 points of debt.")) return;
     }
   }
+  if (id === "lantern-karts") {
+    const key = gameKey(text);
+    if (text === "quit" && !confirm("Forfeit this race and receive grade F?")) return;
+    if ((key === "reset" || key === "r") && app.view().includes("[quit]") &&
+        !confirm("Reset this race? You will lose progress and incur an attempt penalty.")) return;
+  }
   if (pair?.input(text) || table?.busy()) return;
   if (id==="tunnel-digger" && awaitingStart && !["restart","reset"].includes(text)) $("pause").click();
   playerAudio?.onInput(text, {
@@ -2226,12 +2269,17 @@ function input(text,repeating=false,computerSeat) {
     }
     join();
     if (game) {
-      const key = id === "dockyard-dash" && dockyardActions.has(text) ? text
+      const key = id === "lantern-karts" && (kartActions.has(text) || text === "esc") ? text
+        : id === "dockyard-dash" && dockyardActions.has(text) ? text
         : id === "crank-castle" && Object.hasOwn(castleActions,text) ? text
         : id==="glass-orchard" && (text === "cpu" || text === "concede" || /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text))
         ? text : id === "loomdeep" && /^[FMBGSPCJH?NOVD]{12}$/i.test(text)
           ? text.toUpperCase() : id === "loomdeep" && /^slot (?:[0-9]|1[01])$/.test(text)
             ? text : id==="cave-copter" && (text==="thrust-on" || text==="thrust-off") ? text : gameKey(text);
+      if (id === "ice-crown" && key === "b") {
+        if (/^Buttons: .*\bauto\b/m.test(app.view())) moveGuest(player,key);
+        return;
+      }
       // Euchre meters human Auto as an assist and caps the match grade.
       // Never let a late Auto activation step the next CPU seat instead.
       if (id === "euchre-table" && key === "b") {
@@ -2817,6 +2865,8 @@ function drawPlayer(preserve, steering) {
   surface.dataset.kind = kind;
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
   if (id === "dockyard-dash") syncDockyardControls(view);
+  if (id === "ice-crown") syncIceControls(view);
+  if (id === "lantern-karts") syncKartControls(view);
   if (id === "euchre-table") syncEuchreControls(view);
   if (id === "faultline") syncFaultlineControls(view);
   if (id === "wildfire-spread") syncWildfireControls(view);
@@ -4727,6 +4777,16 @@ surface.onkeydown = e=>{
     const deck = surface.querySelector(".puzzle-deck");
     if (deck) {
       deck.onkeydown?.(e);
+      return;
+    }
+  }
+  if (id === "lantern-karts") {
+    if (e.repeat && /^[rt]$/i.test(e.key)) return;
+    const command = e.key === "Escape" ? "esc" : e.key === "?" ? "help"
+      : e.key === "Enter" && app.view().includes("[next]") ? "next" : null;
+    if (command) {
+      e.preventDefault();
+      if (!e.repeat) input(command);
       return;
     }
   }

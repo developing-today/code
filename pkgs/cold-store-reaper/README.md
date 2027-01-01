@@ -438,4 +438,8 @@ behavior unless explicitly configured with
 `TURSO_BACKUP_REUSE_UNCHANGED=1` in their environment. Mesh-only exports
 continue producing local validated artifacts without filing Drive references.
 Keep the setting off on any host that cannot guarantee the single-manifest
-and reader/pruner compatibility requirements above.
+and reader/pruner compatibility requirements above. The AMD host alone opts
+in via `services.laptop-backups.coldStoreNightly.reuseUnchangedTurso`; the
+refreshed-main launcher refuses a stale or external writer in reference
+mode. After creating references, keep every restore reader/pruner compatible
+even if future uploads are switched back to ordinary physical copies.

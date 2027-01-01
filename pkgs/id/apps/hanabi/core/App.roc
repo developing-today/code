@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import rng.Rng
+import hidden.HiddenView
 import lib.RocText
 import lib.RocList
 
@@ -797,12 +798,28 @@ seen_text = |c| {
 
 ## The lines one viewer may see: every hand but its own, and its own as hints.
 projection : Model, Str -> List(Str)
-projection = |model, viewer| List.map_with_index(model.hands, |hand, i| {
-    name = seat_name(i)
-    cards = if name == viewer { List.map(hand, known_text) } else { List.map(hand, seen_text) }
-    whose = if name == viewer { " (you)" } else { "" }
-    "${name}${whose}: ${Str.join_with(cards, " ")}"
-})
+projection = |model, viewer| {
+    seat_count = List.len(model.hands)
+    seat = seat_index(viewer) ?? seat_count
+    own_hints = if seat < seat_count { List.map(hand_at(model, seat), known_text) } else { [] }
+    # The local spectator's all-hands view is an explicit game rule, not
+    # the fallback for an invalid or out-of-range seat. The typed projection
+    # removes the unhinted private card values before formatting.
+    projected = if viewer == "spectator" {
+        HiddenView.by_visibility(0, List.repeat(Bool.True, seat_count), model.hands)
+    } else {
+        HiddenView.others_only(seat, model.hands)
+    }
+    List.map_with_index(projected, |hand, i| {
+        name = seat_name(i)
+        cards = match hand {
+            Visible(values) => List.map(values, seen_text)
+            Redacted(count) => if i == seat { own_hints } else { List.repeat("??", count) }
+        }
+        whose = if i == seat { " (you)" } else { "" }
+        "${name}${whose}: ${Str.join_with(cards, " ")}"
+    })
+}
 
 fireworks_line : Model -> Str
 fireworks_line = |model| Str.join_with(List.map_with_index(model.stacks, |s, i| "${List.get(colour_letters, i) ?? "?"}${U64.to_str(s)}"), " ")
@@ -1108,6 +1125,23 @@ expect {
     and line_at(theirs, 1) == "p2 (you): ?? ?? ?? ?? ??"
     and Str.starts_with(line_at(theirs, 0), "p1: ${card_text(card_in(start, 0, 0))} ")
     and !(Str.contains(line_at(projection(start, "spectator"), 0), "?"))
+}
+
+# The inverse projection exposes a known colour but not its unknown
+# number. Distinct private card values with identical hint marks produce
+# the same own-seat view; a different seated viewer intentionally sees
+# the difference. An invalid viewer never acquires spectator visibility.
+expect {
+    original = hand_at(start, 0)
+    a = put_hand(start, 0, List.prepend(List.drop_first(original, 1), { card: 0, color_known: Bool.True, number_known: Bool.False }))
+    b = put_hand(start, 0, List.prepend(List.drop_first(original, 1), { card: 3, color_known: Bool.True, number_known: Bool.False }))
+    projection(a, "p1") == projection(b, "p1")
+    and Str.starts_with(line_at(projection(a, "p1"), 0), "p1 (you): R? ")
+    and projection(a, "p2") != projection(b, "p2")
+    and projection(a, "spectator") != projection(b, "spectator")
+    and projection(a, "p5") == ["p1: ?? ?? ?? ?? ??", "p2: ?? ?? ?? ?? ??"]
+    and projection(b, "invalid") == projection(a, "p5")
+    and records(a) == records(b)
 }
 
 # A hint costs a clue, marks every matching card, and passes the turn.
