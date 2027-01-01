@@ -718,13 +718,13 @@ jobs:
           SOURCE_CONTRACTS_RESULT: ${{ needs.source-contracts.result }}
           RUN_SOURCE_CONTRACTS: ${{ needs.guard.outputs.run_source_contracts }}
           NATIVE_FORMATS_RESULT: ${{ needs.native-formats.result }}
-          RUN_NATIVE_FORMATS: ${{ github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_native_formats == 'true' }}
+          RUN_NATIVE_FORMATS: ${{ needs.guard.outputs.run_native_formats == 'true' }}
           FIRMWARE_HOST_RESULT: ${{ needs.firmware-host.result }}
-          RUN_FIRMWARE_HOST: ${{ github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_firmware_host == 'true' }}
+          RUN_FIRMWARE_HOST: ${{ needs.guard.outputs.run_firmware_host == 'true' }}
           ATLAS_NOTES_HOSTS_RESULT: ${{ needs.atlas-notes-hosts.result }}
-          RUN_ATLAS_NOTES_HOSTS: ${{ github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_atlas_notes_hosts == 'true' }}
+          RUN_ATLAS_NOTES_HOSTS: ${{ needs.guard.outputs.run_atlas_notes_hosts == 'true' }}
           APP_BROWSERS_RESULT: ${{ needs.app-browsers.result }}
-          RUN_APP_BROWSERS: ${{ github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_app_browsers == 'true' }}
+          RUN_APP_BROWSERS: ${{ needs.guard.outputs.run_app_browsers == 'true' }}
           GUARD_RESULT: ${{ needs.guard.result }}
           PREFLIGHT_RESULT: ${{ needs.preflight.result }}
           NO_WORLD_RESULT: ${{ needs.no-world.result }}
@@ -822,6 +822,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
+          cache: npm
+          cache-dependency-path: pkgs/id/nav-worker/package-lock.json
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
@@ -836,6 +838,19 @@ jobs:
           python3 -I pkgs/id/scripts/test_check_licenses.py -v
           python3 -I pkgs/id/scripts/test_roc_app_ux_conformance.py -v
           python3 -I pkgs/id/scripts/test_roc_package_modules.py -v
+      - name: Test Roc catalogs, dependencies, graph and shared Cargo artifacts
+        run: |
+          python3 pkgs/id/scripts/test_check_roc_zero_dependencies.py -v
+          python3 pkgs/id/scripts/test_generate_roc_validators_manifest.py -v
+          python3 pkgs/id/scripts/test_reconcile_roc_arcade_catalog.py -v
+          python3 pkgs/id/scripts/test_roc_graph_attach.py -v
+          python3 pkgs/id/scripts/test_shared_cargo_artifacts.py -v
+      - name: Test the navigation Worker without publishing
+        working-directory: pkgs/id/nav-worker
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm test
       - name: Test collaboration graph schema
         run: |
           # Match the test's inline dependency metadata.
@@ -843,11 +858,11 @@ jobs:
           "$RUNNER_TEMP/collab-graph/bin/python3" -m pip install 'jsonschema==4.25.1'
           "$RUNNER_TEMP/collab-graph/bin/python3" -I pkgs/id/web/src/test-fixtures/test_collab_graph_schema.py -v
 
-  # Dispatch-only coverage outside the regular Cargo and Playwright checks.
-  # Keep nightly costs unchanged.
+  # The classifier decides whether direct jobs are needed on both event
+  # types. An idle schedule still selects none. Sunday runs full coverage.
   native-formats:
     needs: [guard]
-    if: github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_native_formats == 'true'
+    if: needs.guard.outputs.run_native_formats == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -867,13 +882,16 @@ jobs:
       - name: Run ID wire and capture contract tests
         working-directory: pkgs/id
         run: cargo test --locked -p id-wire -p id-pcap --tests
-      - name: Run local intake manifest tests
+      - name: Run local intake tests
         working-directory: pkgs/id
-        run: cargo test --locked -p id-import-local --test manifest_intake_0009z
+        run: cargo test --locked -p id-import-local --tests
+      - name: Run PostgreSQL profile contracts
+        working-directory: pkgs/id
+        run: cargo test --locked -p id-store-postgres --tests
 
   firmware-host:
     needs: [guard]
-    if: github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_firmware_host == 'true'
+    if: needs.guard.outputs.run_firmware_host == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -894,7 +912,7 @@ jobs:
 
   atlas-notes-hosts:
     needs: [guard]
-    if: github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_atlas_notes_hosts == 'true'
+    if: needs.guard.outputs.run_atlas_notes_hosts == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -928,7 +946,7 @@ jobs:
 
   app-browsers:
     needs: [guard]
-    if: github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_app_browsers == 'true'
+    if: needs.guard.outputs.run_app_browsers == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

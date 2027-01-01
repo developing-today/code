@@ -483,4 +483,93 @@ and d["run_e2e"] is True
 and "unreadable" in d["reason"]
 '
 
+# 26. Catalog metadata alone is a source contract. Both shell checks also
+#     consume the packaged cartridge closure, including the Genesis .md ROM.
+for path in pkgs/id-explorer/src/packaged.json pkgs/id-explorer/platforms/test/system-registry.test.mjs; do
+  out="$(printf '%s\n' "$path" | run_json --files-stdin)"
+  assert_py "sibling-source-only-$path" "$out" '
+d["run_source_contracts"] is True
+and d["run_lint_and_static"] is True
+and d["run_warmup"] is False
+'
+done
+for path in pkgs/id-explorer/platforms/adapters/chip8.mjs \
+  pkgs/id-explorer/platforms/notices/THIRD_PARTY_NOTICES.md \
+  pkgs/id-explorer/platforms/fixtures/genesis/homebrew.md \
+  pkgs/id-explorer/src/board-specs.mjs pkgs/id-explorer/store/icon.svg \
+  pkgs/id-explorer/system/system.mjs; do
+  out="$(printf '%s\n' "$path" | run_json --files-stdin)"
+  assert_py "sibling-source-contracts-$path" "$out" '
+d["run_source_contracts"] is True
+and d["run_lint_and_static"] is True
+and d["run_warmup"] is True
+and set(d["matrix_checks"]) == {"test-native-shell", "test-tui-shell"}
+'
+  out="$(printf '%s\n' "$path" | python3 "$classifier" --mode id-e2e-nightly --json --files-stdin)"
+  assert_py "sibling-nightly-$path" "$out" 'd["run_e2e"] is True'
+done
+
+# Oracle: each path in the packaged runtime file list independently selects
+# both presenter suites. This activates when the shell packaging is present.
+python3 -I -B - "$classifier" <<'PY'
+import runpy
+import sys
+from pathlib import Path
+
+script = Path(sys.argv[1])
+api = runpy.run_path(str(script))
+inventory = script.parents[2] / "pkgs/id/cartridges/assets.txt"
+if inventory.exists():
+    checks = api["compute_canonical_matrix"](api["load_all_checks"](api["default_all_checks_path"]()))
+    entries = inventory.read_text(encoding="utf-8").splitlines()
+    if not entries:
+        raise SystemExit("empty shell asset inventory")
+    for entry in entries:
+        paths = ["pkgs/id-explorer/" + entry]
+        plan = api["classify_id_check"](paths, checks)
+        if not {"test-native-shell", "test-tui-shell"}.issubset(plan["matrix_checks"]):
+            raise SystemExit(f"shell checks missing for {entry}")
+        if not api["classify_id_e2e_nightly"](paths)["run_e2e"]:
+            raise SystemExit(f"nightly checks missing for {entry}")
+    print(f"verified both shell checks and nightly for {len(entries)} assets")
+PY
+
+# 27. Missing rename sources and unknown change kinds must not hide
+#     a deleted ID input behind an unrelated destination.
+for kind in copied renamed unexpected; do
+  printf '{"status":"ahead","files":[{"filename":"outside.txt","status":"%s"}]}' "$kind" >"$scratch/unsafe.json"
+  out="$(run_json --compare-json "$scratch/unsafe.json")"
+  assert_py "unsafe-comparison-$kind" "$out" 'd["mode"] == "full" and len(d["matrix_checks"]) == 23'
+  out="$(python3 "$classifier" --mode id-e2e-nightly --json --compare-json "$scratch/unsafe.json")"
+  assert_py "unsafe-comparison-nightly-$kind" "$out" 'd["mode"] == "full" and d["run_e2e"] is True'
+done
+printf '{"status":"identical","files":[{"filename":"outside.txt"}]}' >"$scratch/contradiction.json"
+out="$(run_json --compare-json "$scratch/contradiction.json")"
+assert_py "inconsistent-comparison" "$out" 'd["mode"] == "full"'
+
+for crate in id-store-postgres id-import-local; do
+  out="$(printf 'pkgs/id/crates/%s/tests/contract.rs\n' "$crate" | run_json --files-stdin)"
+  assert_py "native-contracts-$crate" "$out" 'd["run_native_formats"] is True'
+done
+
+# 28. A selected direct job must run on either event and its result must
+#     gate the aggregate. The classifier, not the event name, is the oracle.
+python3 - "$script_dir/../workflows/id-check.yml" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+workflow = Path(sys.argv[1]).read_text()
+for name in ("native-formats", "firmware-host", "atlas-notes-hosts", "app-browsers"):
+    flag = name.replace("-", "_")
+    block = workflow.split(f"\n  {name}:\n", 1)[1]
+    block = re.split(r"\n  [\w-]+:\n", block, maxsplit=1)[0]
+    condition = f"needs.guard.outputs.run_{flag} == 'true'"
+    if "    if: " + condition not in block.splitlines():
+        raise SystemExit(f"{name} is not gated by the classifier on both events")
+    expected = "RUN_" + flag.upper() + ": " + "$" + "{{ " + condition + " }}"
+    if expected not in (line.strip() for line in workflow.splitlines()):
+        raise SystemExit(f"{name} not required in the aggregate")
+PY
+
 echo "id-changed-checks.test.sh: all cases passed"
