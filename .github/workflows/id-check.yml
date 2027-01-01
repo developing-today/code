@@ -673,13 +673,13 @@ jobs:
           SOURCE_CONTRACTS_RESULT: ${{ needs.source-contracts.result }}
           RUN_SOURCE_CONTRACTS: ${{ needs.guard.outputs.run_source_contracts }}
           NATIVE_FORMATS_RESULT: ${{ needs.native-formats.result }}
-          RUN_NATIVE_FORMATS: ${{ github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_native_formats == 'true' }}
+          RUN_NATIVE_FORMATS: ${{ needs.guard.outputs.run_native_formats == 'true' }}
           FIRMWARE_HOST_RESULT: ${{ needs.firmware-host.result }}
-          RUN_FIRMWARE_HOST: ${{ github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_firmware_host == 'true' }}
+          RUN_FIRMWARE_HOST: ${{ needs.guard.outputs.run_firmware_host == 'true' }}
           ATLAS_NOTES_HOSTS_RESULT: ${{ needs.atlas-notes-hosts.result }}
-          RUN_ATLAS_NOTES_HOSTS: ${{ github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_atlas_notes_hosts == 'true' }}
+          RUN_ATLAS_NOTES_HOSTS: ${{ needs.guard.outputs.run_atlas_notes_hosts == 'true' }}
           APP_BROWSERS_RESULT: ${{ needs.app-browsers.result }}
-          RUN_APP_BROWSERS: ${{ github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_app_browsers == 'true' }}
+          RUN_APP_BROWSERS: ${{ needs.guard.outputs.run_app_browsers == 'true' }}
           GUARD_RESULT: ${{ needs.guard.result }}
           PREFLIGHT_RESULT: ${{ needs.preflight.result }}
           NO_WORLD_RESULT: ${{ needs.no-world.result }}
@@ -798,11 +798,11 @@ jobs:
           "$RUNNER_TEMP/collab-graph/bin/python3" -m pip install 'jsonschema==4.25.1'
           "$RUNNER_TEMP/collab-graph/bin/python3" -I pkgs/id/web/src/test-fixtures/test_collab_graph_schema.py -v
 
-  # Dispatch-only coverage outside the regular Cargo and Playwright checks.
-  # Keep nightly costs unchanged.
+  # The classifier decides whether direct jobs are needed on both event
+  # types. An idle schedule still selects none. Sunday runs full coverage.
   native-formats:
     needs: [guard]
-    if: github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_native_formats == 'true'
+    if: needs.guard.outputs.run_native_formats == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -828,7 +828,7 @@ jobs:
 
   firmware-host:
     needs: [guard]
-    if: github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_firmware_host == 'true'
+    if: needs.guard.outputs.run_firmware_host == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -849,7 +849,7 @@ jobs:
 
   atlas-notes-hosts:
     needs: [guard]
-    if: github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_atlas_notes_hosts == 'true'
+    if: needs.guard.outputs.run_atlas_notes_hosts == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -883,7 +883,7 @@ jobs:
 
   app-browsers:
     needs: [guard]
-    if: github.event_name == 'workflow_dispatch' && needs.guard.outputs.run_app_browsers == 'true'
+    if: needs.guard.outputs.run_app_browsers == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

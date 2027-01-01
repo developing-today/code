@@ -483,4 +483,52 @@ and d["run_e2e"] is True
 and "unreadable" in d["reason"]
 '
 
+# 26. Source contracts import the sibling machine registry, catalog and
+#     notices. They do not need the shared Cargo warmup on their own.
+for path in pkgs/id-explorer/platforms/adapters/chip8.mjs \
+  pkgs/id-explorer/platforms/notices/THIRD_PARTY_NOTICES.md \
+  pkgs/id-explorer/src/packaged.json pkgs/id-explorer/system/system.mjs; do
+  out="$(printf '%s\n' "$path" | run_json --files-stdin)"
+  assert_py "sibling-source-contracts-$path" "$out" '
+d["run_source_contracts"] is True
+and d["run_lint_and_static"] is True
+and d["run_warmup"] is False
+'
+  out="$(printf '%s\n' "$path" | python3 "$classifier" --mode id-e2e-nightly --json --files-stdin)"
+  assert_py "sibling-nightly-$path" "$out" 'd["run_e2e"] is True'
+done
+
+# 27. Missing rename sources and unknown change kinds must not hide
+#     a deleted ID input behind an unrelated destination.
+for kind in copied renamed unexpected; do
+  printf '{"status":"ahead","files":[{"filename":"outside.txt","status":"%s"}]}' "$kind" >"$scratch/unsafe.json"
+  out="$(run_json --compare-json "$scratch/unsafe.json")"
+  assert_py "unsafe-comparison-$kind" "$out" 'd["mode"] == "full" and len(d["matrix_checks"]) == 23'
+  out="$(python3 "$classifier" --mode id-e2e-nightly --json --compare-json "$scratch/unsafe.json")"
+  assert_py "unsafe-comparison-nightly-$kind" "$out" 'd["mode"] == "full" and d["run_e2e"] is True'
+done
+printf '{"status":"identical","files":[{"filename":"outside.txt"}]}' >"$scratch/contradiction.json"
+out="$(run_json --compare-json "$scratch/contradiction.json")"
+assert_py "inconsistent-comparison" "$out" 'd["mode"] == "full"'
+
+# 28. A selected direct job must run on either event and its result must
+#     gate the aggregate. The classifier, not the event name, is the oracle.
+python3 - "$script_dir/../workflows/id-check.yml" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+workflow = Path(sys.argv[1]).read_text()
+for name in ("native-formats", "firmware-host", "atlas-notes-hosts", "app-browsers"):
+    flag = name.replace("-", "_")
+    block = workflow.split(f"\n  {name}:\n", 1)[1]
+    block = re.split(r"\n  [\w-]+:\n", block, maxsplit=1)[0]
+    condition = f"needs.guard.outputs.run_{flag} == 'true'"
+    if "    if: " + condition not in block.splitlines():
+        raise SystemExit(f"{name} is not gated by the classifier on both events")
+    expected = "RUN_" + flag.upper() + ": " + "$" + "{{ " + condition + " }}"
+    if expected not in (line.strip() for line in workflow.splitlines()):
+        raise SystemExit(f"{name} not required in the aggregate")
+PY
+
 echo "id-changed-checks.test.sh: all cases passed"

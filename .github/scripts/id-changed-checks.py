@@ -460,6 +460,9 @@ def load_changed_files_from_compare_json(path: Path) -> tuple[list[str] | None, 
             f"compare JSON has {len(files)} files (>={COMPARE_API_TRUNCATION_LIMIT}, API truncation limit); fail-closed to full",
         )
 
+    if status == "identical" and files:
+        return None, "identical comparison includes file changes; fail-closed to full"
+
     paths: list[str] = []
     seen: set[str] = set()
     for idx, entry in enumerate(files):
@@ -476,7 +479,13 @@ def load_changed_files_from_compare_json(path: Path) -> tuple[list[str] | None, 
             seen.add(norm)
             paths.append(norm)
 
+        kind = entry.get("status")
+        if kind is not None and kind not in ("added", "modified", "removed", "changed", "renamed", "copied", "unchanged"):
+            return None, f"compare JSON files[{idx}] has unknown change type; fail-closed to full"
         prev = entry.get("previous_filename")
+        if kind in ("renamed", "copied") and prev is None:
+            # The source could be the only ID path in the entire comparison.
+            return None, f"compare JSON files[{idx}] missing previous_filename; fail-closed to full"
         if prev is not None:
             if not isinstance(prev, str) or not prev.strip():
                 return (
@@ -614,9 +623,20 @@ def classify_id_check(
             selected_matrix.add("roc-test")
             continue
 
+        # The source-contracts job imports these adapters directly. Treat
+        # the canonical system definitions and bundled notices as inputs
+        # even when no files in pkgs/id changed.
+        if path.startswith(("pkgs/id-explorer/platforms/", "pkgs/id-explorer/system/")):
+            categories.add("cartridge-contracts")
+            run_source_contracts = True
+            run_lint_and_static = True
+            continue
+
         # 2. Sibling id-explorer modules imported by test-web-unit.
         if path.startswith(ID_EXPLORER_WEB_PREFIXES):
             categories.add("id-explorer-web")
+            if path.startswith("pkgs/id-explorer/src/"):
+                run_source_contracts = True
             run_lint_and_static = True
             continue
 
@@ -839,7 +859,9 @@ def classify_id_e2e_nightly(paths: list[str]) -> dict[str, Any]:
                 "changed_files_count": len(paths),
                 "run_e2e": True,
             }
-        if path.startswith("pkgs/id-explorer/") and not path.endswith(".md"):
+        if path.startswith("pkgs/id-explorer/") and (
+            not path.endswith(".md") or path.startswith("pkgs/id-explorer/platforms/notices/")
+        ):
             return {
                 "mode": "filtered",
                 "reason": f"relevant pkgs/id-explorer code changed: {path}",
