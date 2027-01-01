@@ -1106,9 +1106,9 @@ export const CONSENT_SECURITY_HEADERS: Record<string, string> = {
 
 export function authorizeErrorPage(status: number, message: string): Response {
   const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>mcpx — authorization</title></head>
+<html lang="en"><head><meta charset="utf-8"><title>Developing MCP — authorization</title></head>
 <body style="font-family: system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1rem;">
-<h1>mcpx</h1>
+<h1>Developing MCP</h1>
 <p>${escapeHtml(message)}</p>
 </body></html>`;
   return new Response(html, { status, headers: CONSENT_SECURITY_HEADERS });
@@ -1199,9 +1199,9 @@ function renderConsentPage(
   const consentHtml = renderConsentHtml(consentOffer(pending.scope, pending.capabilities), level);
 
   const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>mcpx — authorize</title></head>
+<html lang="en"><head><meta charset="utf-8"><title>Developing MCP — authorize</title></head>
 <body style="font-family: system-ui, sans-serif; max-width: 38rem; margin: 3rem auto; padding: 0 1rem;">
-<h1>mcpx</h1>
+<h1>Developing MCP</h1>
 <p><strong>${escapeHtml(clientLabel)}</strong> is requesting OAuth authorization via
 <code>${escapeHtml(redirectHost)}</code>.</p>
 ${warningHtml}

@@ -763,7 +763,7 @@ export async function handleManagedMcp(
       return rpc(id, {
         protocolVersion: negotiateProtocolVersion(params),
         capabilities: { tools: MCP_TOOLS_CAPABILITY },
-        serverInfo: { name: "mcpx-managed", version: "1" },
+        serverInfo: { name: "developing-today-mcp", title: "Developing MCP", version: "1" },
         instructions: MCP_SERVER_INSTRUCTIONS,
       });
     }
