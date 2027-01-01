@@ -1,11 +1,11 @@
 # ID Docs Drift Audit — Slice 30: Research Part 10 (Starter Catalogue, Store, Surface Coverage, Tokens)
 
-- **Snapshot commit**: `a50b4008451fe3a546f9d844d3752f12407415e4` (prior snapshot `590a9d300b7e0bda1cc2e72360ba8bed124df4a0`)
-- **Generated (UTC)**: `2027-01-01T02:36:00Z` (prior `2026-12-31T00:00:00Z`)
+- **Snapshot commit**: `b3de690f3d896ca035870ac89f0bf37370a66e40` (prior snapshot `a50b4008451fe3a546f9d844d3752f12407415e4`)
+- **Generated (UTC)**: `2027-01-01T14:06:00Z` (prior `2027-01-01T02:36:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`a50b400845`, 2027-01-01 UTC):** Re-audited statically against `a50b4008451fe3a546f9d844d3752f12407415e4` (`compiled_by_producer: false`). `pkgs/id/apps/` (`RS10-01`) has grown from `382` to **393** immediate-child `pkgs/id/apps/*/app.toml` manifests. `pkgs/id/book/research/surface-coverage.md:22` still carries the `92c41d8f` status update noting live `shell-contract.v1.json` revision `30` (`103` frames: `56` client, `47` server, `4` transports) while preserving the Nov 23 table (`RS10-04`), and still cites `38` workspace packages (`32` crates under `crates/`) vs. live `pkgs/id/Cargo.toml:23-62` (**39** packages / **38** `workspace.members` / **33** crates including `crates/id-store-postgres` at line `30`; `RS10-03`). `RS10-02` (`port-v1.json` 25 vectors + IndexedDB files) and `RS10-05` (`id-currency-registry` at `Cargo.toml:36`) hold; reconciled shifted doc line anchors (`store.md:21,32,36-37`, `tokens.md:20`). Live tallies remain **3 holds | 2 drifted | 0 unverifiable**.
+> **Status update (`b3de690f3d`, 2027-01-01 UTC):** Re-audited statically against `b3de690f3d896ca035870ac89f0bf37370a66e40` (`compiled_by_producer: false`). `pkgs/id/apps/` (`RS10-01`) holds **393** immediate-child `pkgs/id/apps/*/app.toml` manifests. `pkgs/id/book/research/surface-coverage.md:22` still carries the `92c41d8f` status update noting live `shell-contract.v1.json` revision `30` (`103` frames: `56` client, `47` server, `4` transports) while preserving the Nov 23 table (`RS10-04`), and still cites `38` workspace packages (`32` crates under `crates/`) vs. live `pkgs/id/Cargo.toml:23-62` (**39** packages / **38** `workspace.members` / **33** crates including `crates/id-store-postgres` at line `30`; `RS10-03`). `RS10-02` (`port-v1.json` 25 vectors + IndexedDB files) and `RS10-05` (`id-currency-registry` at `Cargo.toml:36`) hold. Live tallies remain **3 holds | 2 drifted | 0 unverifiable**. Updated Surface 4 schedule-registry cross-reference to **98/98** registered across `193` workflows (`.github/workflows/id-mark-assets.yml` registered at `doc/fleet-schedule-registry.md:843`).
 
 ## Coverage Statement
 
@@ -37,7 +37,7 @@ test -f pkgs/id/browser/src/indexeddb_store.ts && test -f pkgs/id/browser/test/i
 
 ## Fleet Schedule & Drift-Governance Cross-References
 
-- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Fields contract L54–L65 per `#4988`; Surface 4 GitHub Actions schedules L732–L841 verified 95/96 matched across 190 `.github/workflows/*.yml` files at `2b300d9031e4` (`.github/workflows/id-mark-assets.yml` pending registry addition)).
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Fields contract L54–L65 per `#4988`; Surface 4 GitHub Actions schedules L732+ verified **98/98** matched across `193` `.github/workflows/` files at `b3de690f3d89`, including [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) at L843; `.github/workflows/pm-scheduled.yml` is reusable `workflow_call`-only).
 - **Scheduled drift & docs verification workflows**: [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`), [`.github/workflows/id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, cron `17 7 * * *`, `workflow_dispatch`).
 - **Related living specifications & audited chapter**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`surface-coverage.md`](../../../pkgs/id/book/research/surface-coverage.md), [`shell-contract.v1.json`](../../../pkgs/id/contract/shell-contract.v1.json).
 - **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../patch-series-exchange.md).
