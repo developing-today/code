@@ -351,6 +351,11 @@ test(
         );
         const url = `${server.origin}/try/system/chip8/cart/base-smoke/?sha256=96c546d1ecc5`;
         await page.goto(url, { waitUntil: "domcontentloaded" });
+        page.on("console",msg => console.log("BROWSER console",msg.text().slice(0,200)));
+        page.on("pageerror",err => console.log("BROWSER error",err.stack));
+        page.on("response",response=>{ if(!response.ok()) console.log("BROWSER HTTP", response.status(),response.url()) });
+        await page.waitForTimeout(1300);
+        console.log("BROWSER", await page.locator("#console-status,#chip8-state").allTextContents(), errors);
         const state = page.locator("#chip8-state");
         await page.waitForFunction(() => document.querySelector("#chip8-state")?.textContent.includes("Cycles "));
         await page.click("#btn-pause");
