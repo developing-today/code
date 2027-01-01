@@ -3,6 +3,16 @@
 //! Covers rate-limit term boundary validation and default policy soundness,
 //! default registry ceiling audit invariants and purity ceilings, and storage
 //! backend/durability parsing round-trips plus fail-closed TOML binding checks.
+//!
+//! ABI.md drift audit (Run 20270101-081820, base e64b7e93899b):
+//! Pure Rust `id-caps` property-based test suite for `abuse_terms`,
+//! `ceiling_audit`, and `storage_binding`; no `extern "C"`, `#[no_mangle]`,
+//! or Roc host/WASM linear-memory FFI surface is exercised or exposed here.
+//! Verified against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` (0 ABI drift; Refs #20792, #20785).
 
 use std::collections::{BTreeMap, BTreeSet};
 
