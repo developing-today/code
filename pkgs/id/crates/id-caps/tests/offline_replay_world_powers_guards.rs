@@ -4,6 +4,8 @@
 //! legacy role-to-power implication boundaries, and reserved `MUTED_TAG` power
 //! isolation.
 
+#![allow(clippy::expect_used)]
+
 use id_caps::world_powers::{MUTED_TAG, WorldPowers, power_to_change_tag};
 use id_caps::world_scopes::WorldScopes;
 
