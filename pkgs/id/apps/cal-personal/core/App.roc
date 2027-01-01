@@ -3806,3 +3806,30 @@ expect {
         starts(model) == [early, late]
     })
 }
+
+# RFC 5545 yearly DATE recurrence: missing Feb 29s are not valid instances,
+# and EXDATE removes a valid occurrence without extending COUNT. Check the
+# actual iCalendar parser, snapshot and canonical export, not only commands.
+expect {
+    invite = |except| "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//ID conformance//EN\r\nBEGIN:VEVENT\r\nUID:leap-day@example.invalid\r\nDTSTAMP:20240101T000000Z\r\nDTSTART;VALUE=DATE:20240229\r\nRRULE:FREQ=YEARLY;COUNT=3\r\n${except}SUMMARY:Leap day\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    plain = invite("")
+    base = update(init(0), 1, "import ${plain}")
+    exclude = "EXDATE;VALUE=DATE:20280229\r\n"
+    with_exclusion = invite(exclude)
+    filtered = update(init(0), 1, "import ${with_exclusion}")
+    stored = restore(snapshot(filtered))
+    canonical = export_ics(stored.events)
+    again = update(init(0), 1, "import ${canonical}")
+    from = day_number(2024, 1, 1)
+    through = day_number(2040, 1, 1)
+    starts = |model| day_starts(model, "leap-day@example.invalid", from, through)
+    base.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and filtered.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and starts(base) == ["2024-02-29", "2028-02-29", "2032-02-29"]
+    and Str.contains(canonical, "RRULE:FREQ=YEARLY;COUNT=3\r\n")
+    and Str.contains(canonical, exclude)
+    and export_ics(again.events) == canonical
+    and List.all([filtered, stored, again], |model| {
+        starts(model) == ["2024-02-29", "2032-02-29"]
+    })
+}

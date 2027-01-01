@@ -75,3 +75,8 @@ UPDATE lanes SET queue = '*';
 - Edited: the 14 designated lane tasks in ~/.config/openchamber/projects/path_L2hvbWUvdXNlcg.json (2 of 3) + path_L2hvbWUvdXNlci9naXQvY29kZQ.json (12 of 24). Each gained adapter item 9 (ONE-QUEUE DESIGNATION) + an unscoped §1 claim command (`--filter 'repo = code'` / `'repo != code'` / none); gate + lane-identity wording aligned. Backups: *.bak-onequeue-20261111T033637Z. Deep-diff verified: only those 14 prompts changed.
 - Landed POST-deploy (broker restarted 21:25:16 CST on the #8438 build; registry all `*`), so no interim inconsistency. Pickup proven at the 21:40 CST fire, no OC restart.
 - Task 14835 left parked as the record. Open item for Drew: OC's "Queue lane (scheduled) - nix" task (8d133595) still exists/enabled/firing against the deleted broker registration — left untouched, disposition his call.
+
+## Related
+
+- Canonical schedule inventory: [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md).
+- Patch-series exchange contract: [doc/living/patch-series-exchange.md](./patch-series-exchange.md).
