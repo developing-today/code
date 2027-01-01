@@ -368,7 +368,11 @@
           '';
         };
         stageRocWasmHost = ''
-          install -Dm644 "${rocWasmHost}/host.wasm" examples/roc-world/targets/wasm32/host.wasm
+          # rocWasmHost builds only examples/roc-world. Its sibling mirror
+          # cannot see the other platforms until the whole tree is staged.
+          for platform in world html gopher gemini telnet ssh; do
+            install -Dm644 "${rocWasmHost}/host.wasm" "examples/roc-$platform/targets/wasm32/host.wasm"
+          done
         '';
 
         # Pre-built integration test binary for NixOS VM tests.
@@ -1201,6 +1205,18 @@
                     WASM_TOOLS=${pkgs.wasm-tools}/bin/wasm-tools \
                     WASM_OPT=${pkgs.binaryen}/bin/wasm-opt \
                     bash scripts/rebuild-roc-examples.sh
+
+                  # Oracle: each local platform links its real demo against
+                  # the common host and emits a valid WebAssembly module.
+                  for platform in html gopher gemini telnet ssh; do
+                    (
+                      cd "examples/roc-$platform"
+                      cmp targets/wasm32/host.wasm "${rocWasmHost}/host.wasm"
+                      ${rocCompiler}/bin/roc build demo.roc --target=wasm32 \
+                        --wasm-memory=8454144 --output="$TMPDIR/$platform.wasm"
+                      ${pkgs.wasm-tools}/bin/wasm-tools validate "$TMPDIR/$platform.wasm"
+                    )
+                  done
                 '';
               };
               doc = mkCheckCargoOnly "doc" "doc";
