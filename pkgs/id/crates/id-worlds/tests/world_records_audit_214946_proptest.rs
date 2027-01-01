@@ -170,8 +170,7 @@ fn test_program_publish_facts_fails_loudly_when_valid_and_corrupt_coexist() -> R
         true,
     )?;
     let mut records = Records::new();
-    record_fact(&mut records, &valid_fact)
-        .map_err(|err| format!("record_fact failed: {err:#}"))?;
+    record_fact(&mut records, &valid_fact).map_err(|err| format!("record_fact failed: {err:#}"))?;
 
     let corrupt_key = format!("{RECORD_KEY_PREFIX}corrupt-entry");
     records.insert(corrupt_key.clone(), json!({"state": "published"}));

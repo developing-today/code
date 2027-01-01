@@ -22,14 +22,8 @@ fn sign_legacy_json(
     title: &str,
 ) -> Result<Vec<u8>, TestCaseError> {
     let key = SigningKey::from_bytes(key_seed);
-    let artifact = SignedArtifact::sign(
-        &key,
-        seq,
-        "",
-        kind,
-        serde_json::json!({ "title": title }),
-    )
-    .map_err(|e| TestCaseError::fail(format!("SignedArtifact::sign failed: {e}")))?;
+    let artifact = SignedArtifact::sign(&key, seq, "", kind, serde_json::json!({ "title": title }))
+        .map_err(|e| TestCaseError::fail(format!("SignedArtifact::sign failed: {e}")))?;
     serde_json::to_vec(&artifact)
         .map_err(|e| TestCaseError::fail(format!("serde_json::to_vec failed: {e}")))
 }

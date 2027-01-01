@@ -14,13 +14,21 @@ fn registry_ref_round_trips_all_variants_and_introspection() {
     let cases = [
         ("builtin", "builtin", true, None),
         ("server:node-01", "server", false, Some("node-01")),
-        ("handle:org.example/team", "handle", false, Some("org.example/team")),
+        (
+            "handle:org.example/team",
+            "handle",
+            false,
+            Some("org.example/team"),
+        ),
         ("server:a:b:c", "server", false, Some("a:b:c")),
     ];
 
     for (raw, expected_kind, expected_builtin, expected_id) in cases {
         let parsed = RegistryRef::parse(raw);
-        assert!(parsed.is_ok(), "expected valid ref for {raw:?}, got {parsed:?}");
+        assert!(
+            parsed.is_ok(),
+            "expected valid ref for {raw:?}, got {parsed:?}"
+        );
         if let Ok(r) = parsed {
             assert_eq!(r.kind(), expected_kind);
             assert_eq!(r.is_builtin(), expected_builtin);

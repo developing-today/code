@@ -35,9 +35,7 @@ fn backoff_schedule_and_drop_classification() {
             "screen patch did not apply to the held screen",
         ),
     ] {
-        let err = Err::<(), _>(anyhow!("transport io"))
-            .context(variant)
-            .err();
+        let err = Err::<(), _>(anyhow!("transport io")).context(variant).err();
         assert!(err.is_some());
         if let Some(e) = err {
             assert!(is_session_drop(&e));
@@ -56,12 +54,9 @@ fn backoff_schedule_and_drop_classification() {
 async fn resume_with_backoff_empty_success_and_exhaustion() {
     // Empty budget fails immediately without invoking callbacks.
     let mut empty_attempts = Vec::new();
-    let empty_res = resume_with_backoff::<(), _, _>(
-        &[],
-        |n| empty_attempts.push(n),
-        |_n| async { Ok(()) },
-    )
-    .await;
+    let empty_res =
+        resume_with_backoff::<(), _, _>(&[], |n| empty_attempts.push(n), |_n| async { Ok(()) })
+            .await;
     assert!(empty_attempts.is_empty());
     assert_eq!(
         empty_res,
@@ -73,13 +68,17 @@ async fn resume_with_backoff_empty_success_and_exhaustion() {
 
     // Succeeds on attempt 2 and stops before attempt 3.
     let mut seen = Vec::new();
-    let ok_res = resume_with_backoff(&RESUME_BACKOFF, |n| seen.push(n), |attempt| async move {
-        if attempt == 2 {
-            Ok("joined")
-        } else {
-            Err(anyhow!("transient #{attempt}"))
-        }
-    })
+    let ok_res = resume_with_backoff(
+        &RESUME_BACKOFF,
+        |n| seen.push(n),
+        |attempt| async move {
+            if attempt == 2 {
+                Ok("joined")
+            } else {
+                Err(anyhow!("transient #{attempt}"))
+            }
+        },
+    )
     .await;
     assert_eq!(ok_res, Ok("joined"));
     assert_eq!(seen, vec![1, 2]);
@@ -102,5 +101,9 @@ async fn resume_with_backoff_empty_success_and_exhaustion() {
     };
     assert_eq!(exhausted.attempts, 3);
     assert!(exhausted.last_error.contains("boom #3"));
-    assert!(exhausted.to_string().contains("3 reconnect attempts failed"));
+    assert!(
+        exhausted
+            .to_string()
+            .contains("3 reconnect attempts failed")
+    );
 }
