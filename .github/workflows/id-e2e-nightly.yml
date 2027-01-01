@@ -546,7 +546,6 @@ jobs:
           CHECK_NAME: ${{ matrix.check }}
         run: |
           set -euo pipefail
-          START_EPOCH=$(date +%s)
           PHASE_FILE="$RUNNER_TEMP/nightly-phase"
           echo "$CHECK_NAME" > "$PHASE_FILE"
           # setsid + process-group kill: a plain kill of the loop would
@@ -561,7 +560,7 @@ jobs:
           WATCHDOG=$!
           trap '
             kill -TERM -- "-$WATCHDOG" 2>/dev/null || true
-            echo "Check ${CHECK_NAME} elapsed seconds: $(($(date +%s) - START_EPOCH))" >> "$GITHUB_STEP_SUMMARY"
+            echo "Check ${CHECK_NAME} elapsed seconds: ${SECONDS}" >> "$GITHUB_STEP_SUMMARY"
           ' EXIT
 
           nix build "./pkgs/id#checks.x86_64-linux.${CHECK_NAME}" --no-link -L 2>&1 | tee flake-check.log
