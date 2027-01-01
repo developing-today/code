@@ -500,7 +500,8 @@ fn cli_text_goldens_match_python() {
 //
 // Since #34290, search --shards serves vectors from scan shards,
 // details from tier content stores and FTS from tier keyword stores.
-// Oracle: the Python envelopes still match for this fixture corpus.
+// The single-store Python oracle needs one tier-interleave adjustment
+// for the ceiling that admits both internal and secret keyword hits.
 
 /// Split the fixture corpus into tiered core shards: shareable ->
 /// public, personal/local-only -> internal (two shards), secret-bearing
@@ -574,6 +575,30 @@ fn build_shard_dir(db: &Path, tag: &str) -> PathBuf {
     dir
 }
 
+/// The Python fixture ranks the four FTS hits in one index: [1, 8, 5, 6].
+/// At the secret ceiling the internal store contributes [1, 8, 6], the
+/// secret store [5], and public has no hits. Interleaving by store rank
+/// (#34290) gives [1, 5, 8, 6]. Preserve all Python vector ranks, text
+/// and metadata. Compute expected RRF independently of the CLI, including
+/// its chunk-id tie break, without consulting any actual search result.
+fn expect_tier_interleave(want: &mut Json) {
+    let hits = want["results"].as_array_mut().unwrap();
+    for (rank, id) in [1, 5, 8, 6].into_iter().enumerate() {
+        let hit = hits.iter_mut().find(|h| h["chunk_id"] == id).unwrap();
+        let vector = hit["rank_sources"]["vector"].as_u64().unwrap();
+        hit["rank_sources"]["fts"] = Json::from(rank + 1);
+        let score = 1.0 / (11 + rank) as f64 + 1.0 / (10 + vector) as f64;
+        hit["score"] = Json::from((score * 1e6).round() / 1e6);
+    }
+    hits.sort_by(|a, b| {
+        b["score"]
+            .as_f64()
+            .unwrap()
+            .total_cmp(&a["score"].as_f64().unwrap())
+            .then_with(|| a["chunk_id"].as_i64().cmp(&b["chunk_id"].as_i64()))
+    });
+}
+
 #[test]
 fn cli_shard_fanout_matches_python_vector_results() {
     let db = build_fixture_db("shards");
@@ -633,10 +658,13 @@ fn cli_shard_fanout_matches_python_vector_results() {
         }
         let mut want = canonical_sensitivity(&case["envelope"]);
         want.as_object_mut().unwrap().remove("notes");
+        if name == "hybrid_secret_ceiling" {
+            expect_tier_interleave(&mut want);
+        }
         assert_eq!(
             got,
             want,
-            "case {name} differs from the Python envelope under shard fan-out\ncli: {}",
+            "case {name} differs from the expected envelope under shard fan-out\ncli: {}",
             serde_json::to_string_pretty(&got).unwrap()
         );
     }
