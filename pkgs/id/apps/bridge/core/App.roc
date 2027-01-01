@@ -6,6 +6,7 @@ import rng.Rng
 import lib.RocText
 import lib.RocList
 import hash.Sha256
+import hidden.HiddenView
 
 ## Bridge deal foundation for the hidden-information starter suite (#21455).
 ## A seed and hand number determine one 52-card deal; views reveal a hand only
@@ -625,14 +626,14 @@ projection = |m| table_lines(m, ["[bid pass] [hint] [cpu] [next] [help]"])
 
 table_lines : Model, List(Str) -> List(Str)
 table_lines = |m, controls| {
-    own = seat_index(m.viewer)
+    hands = projected_hands(m)
     before_reveal = [
         "Bridge hand ${U64.to_str(m.hand_no)}",
         "viewer ${m.viewer}",
-        "north: ${visible_hand(m, 0, own)}",
-        "east: ${visible_hand(m, 1, own)}",
-        "south: ${visible_hand(m, 2, own)}",
-        "west: ${visible_hand(m, 3, own)}",
+        "north: ${visible_hand(hands, 0)}",
+        "east: ${visible_hand(hands, 1)}",
+        "south: ${visible_hand(hands, 2)}",
+        "west: ${visible_hand(hands, 3)}",
         "auction: ${auction_text(m)}",
         "auction turn: ${seat_name(m.auction_turn)}",
         "declarer: ${if m.declarer < 4 { seat_name(m.declarer) } else { "-" }}",
@@ -713,14 +714,27 @@ contract_line = |m| {
     }
 }
 
-visible_hand : Model, U64, U64 -> Str
-visible_hand = |m, seat, own| {
-    hand = List.get(m.hands, seat) ?? []
-    if own == seat or (m.dummy_visible and m.declarer < 4 and seat == (m.declarer + 2) % 4) {
-        cards_text(hand)
+## Only the bound seat and the dummy after its opening lead are visible.
+## A spectator has no own hand, but can see the same public dummy. An
+## invalid seat is not implicitly a spectator. The shared typed rows
+## retain counts without passing hidden cards to the formatter.
+projected_hands : Model -> List(HiddenView.Hand(U64))
+projected_hands = |m| {
+    own = seat_index(m.viewer)
+    if own >= 4 and m.viewer != "spectator" {
+        HiddenView.concealed(m.hands)
     } else {
-        "${U64.to_str(List.len(hand))} cards"
+        flags = List.map(RocList.indices(4), |seat|
+            own == seat or (m.dummy_visible and m.declarer < 4 and seat == (m.declarer + 2) % 4))
+        bound = if own < 4 { own } else { 0 }
+        HiddenView.by_visibility(bound, flags, m.hands)
     }
+}
+
+visible_hand : List(HiddenView.Hand(U64)), U64 -> Str
+visible_hand = |hands, seat| match (List.get(hands, seat) ?? Redacted(0)) {
+    Visible(cards) => cards_text(cards)
+    Redacted(count) => "${U64.to_str(count)} cards"
 }
 
 auction_text : Model -> Str
@@ -958,6 +972,22 @@ expect {
     and !Str.contains(n, cards_text(List.get(m.hands, 1) ?? []))
     and Str.contains(e, cards_text(List.get(m.hands, 1) ?? []))
     and m.commitment != ""
+}
+
+# Swapping hidden cards between opponents preserves the count and visible
+# hand projection, including when the dummy is public; opening that same
+# opponent's own view distinguishes the two deals. No commitment or
+# gameplay changes are needed for this isolated projection witness.
+expect {
+    a = { ..init(17), viewer: "n", declarer: 0, hands: [[0, 1], [2, 3], [4, 5], [6, 7]] }
+    b = { ..a, hands: [[0, 1], [2, 6], [4, 5], [3, 7]] }
+    open_a = { ..a, dummy_visible: Bool.True }
+    open_b = { ..b, dummy_visible: Bool.True }
+    projection(a) == projection(b)
+    and projection(open_a) == projection(open_b)
+    and projection({ ..a, viewer: "e" }) != projection({ ..b, viewer: "e" })
+    and List.map(RocList.indices(4), |i| visible_hand(projected_hands({ ..open_a, viewer: "spectator" }), i)) == ["2 cards", "2 cards", cards_text([4, 5]), "2 cards"]
+    and List.map(RocList.indices(4), |i| visible_hand(projected_hands({ ..open_a, viewer: "invalid" }), i)) == ["2 cards", "2 cards", "2 cards", "2 cards"]
 }
 
 ## Golden deal: seed 17, hand 1 is the same 52-card order it was before the

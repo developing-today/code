@@ -46,17 +46,18 @@ Cards := {}.{
     ## legacy offset RNG for each descending position, including zero.
     ## Only the order changes, not the caller's card representation.
     midway_teaching_shuffle : List(U64), U64 -> List(U64)
-    midway_teaching_shuffle = |cards, seed| {
-        if seed == 0 {
-            cards
-        } else {
-            order = List.map_with_index(cards, |_v, i| List.len(cards) - 1 - i)
-            dealt = List.fold(order, { deck: cards, state: seed }, |prev, i| {
-                next = Rng.midway_card_step(prev.state)
-                { deck: swap(prev.deck, i, next % (i + 1)), state: next }
-            })
-            dealt.deck
-        }
+    midway_teaching_shuffle = |cards, seed| if seed == 0 { cards } else { midway_offset_shuffle(cards, seed) }
+
+    ## The same descending +31 stream without a teaching-seed exception.
+    ## Euchre's zero seed is shuffled as usual, including the last draw.
+    midway_offset_shuffle : List(U64), U64 -> List(U64)
+    midway_offset_shuffle = |cards, seed| {
+        order = List.map_with_index(cards, |_v, i| List.len(cards) - 1 - i)
+        dealt = List.fold(order, { deck: cards, state: seed }, |prev, i| {
+            next = Rng.midway_card_step(prev.state)
+            { deck: swap(prev.deck, i, next % (i + 1)), state: next }
+        })
+        dealt.deck
     }
 
     ## Midway's balanced Park-Miller descending shuffle. Advance even at

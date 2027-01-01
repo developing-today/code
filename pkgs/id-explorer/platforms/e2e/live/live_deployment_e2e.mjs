@@ -369,6 +369,40 @@ async function inspectVersion(baseUrl, timeoutMs, expectedSha) {
   return { url, status: resp.status, version: verifyVersion(version, expectedSha) };
 }
 
+// A runtime preview pins its source link with an asynchronous /version
+// fetch. Browser networkidle and the guest ready marker are not a barrier
+// for that request: a later navigation can abort it. Observe the exact GET
+// before navigating, consume the full body, and validate the revision.
+// Keep requestfailed/HTTP/page/console monitoring strict.
+export async function openRuntimePreview(page, url, baseUrl, timeoutMs, expectedSha) {
+  const versionUrl = baseUrl + "/version";
+  const revision = page.waitForRequest(
+    request => request.url() === versionUrl && request.method() === "GET",
+    { timeout: timeoutMs },
+  ).then(async request => {
+    const response = await request.response();
+    assertCondition(response, `${url}: GET /version failed: ${request.failure()?.errorText || "no response"}`);
+    assertCondition(response.status() === 200,
+      "Preview GET /version returned HTTP " + response.status());
+    const { version } = await response.json();
+    verifyVersion(version, expectedSha);
+  });
+  // Request.response() and body reads have no timeout of their own.
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${url}: GET /version timed out`)), timeoutMs);
+  });
+  try {
+    const [, navigation] = await Promise.all([
+      Promise.race([revision, deadline]),
+      page.goto(url, { waitUntil: "networkidle", timeout: timeoutMs }),
+    ]);
+    return navigation;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // A genuine, uncached public request. Do not retain any catalog, personal
 // records, response bodies, cookies or opaque infrastructure timing fields.
 export function checkPhaseProbe({ phase, status, header, transferSize, workerStart, toFirstByteMs }, sha) {
@@ -643,7 +677,7 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expe
             // 3b. Cartridge machine previews: chip-8 & wasm-4
             for (const machineId of ["chip-8", "wasm-4"]) {
               const url = `${baseUrl}${route}?id=${machineId}`;
-              const resp = await page.goto(url, { waitUntil: "networkidle", timeout: timeoutMs });
+              const resp = await openRuntimePreview(page, url, baseUrl, timeoutMs, expectedSha || liveVersion);
               assertCondition(resp && resp.status() === 200, `${url}: HTTP ${resp?.status()}`);
               await page.waitForSelector(`body[data-ready="${machineId}"]`, { timeout: timeoutMs });
               const cls = await page.$eval("#classification", (el) => ({
@@ -671,7 +705,7 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expe
 
             // 3c. Genuine ID/Roc app platform negative control: roc-world
             const rocUrl = `${baseUrl}${route}?id=roc-world`;
-            const rocResp = await page.goto(rocUrl, { waitUntil: "networkidle", timeout: timeoutMs });
+            const rocResp = await openRuntimePreview(page, rocUrl, baseUrl, timeoutMs, expectedSha || liveVersion);
             assertCondition(rocResp && rocResp.status() === 200, `${rocUrl}: HTTP ${rocResp?.status()}`);
             await page.waitForSelector('body[data-ready="roc-world"]', { timeout: timeoutMs });
             const rocCls = await page.$eval("#classification", (el) => ({

@@ -417,3 +417,29 @@ CI runs these suites — plus the worker local proof (`npm test` in
 (#1427; see [`.github/ci-policy.md`](../../.github/ci-policy.md) and
 [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md),
 Surface 4). The command above remains the way to run them locally.
+
+### Opt-in Turso dated backup references
+
+`cold-store put-backup turso FILE --reuse-unchanged` seeds a verified
+physical backup with pinned payload and compressed-content metadata, then
+creates a dated Drive shortcut only when the new payload's exact SHA-256
+and size match the last verified backup. A changed or unpinned payload is
+uploaded normally. Restore checks the pinned compressed content identity.
+Each logical date is retained independently; pruning a shortcut records
+zero physical bytes reclaimed. Normal calls do not create references.
+
+Only enable this option after all readers and retention tooling are updated.
+All writers and pruners for the folder must use the same local manifest
+directory: the local retention lock coordinates concurrent processes, not
+independent hosts. Do not run a legacy pruner or another host against the
+same folder. Failed or ambiguous reference verification stops without
+claiming freshness. Scheduled exporters keep the existing physical-upload
+behavior unless explicitly configured with
+`TURSO_BACKUP_REUSE_UNCHANGED=1` in their environment. Mesh-only exports
+continue producing local validated artifacts without filing Drive references.
+Keep the setting off on any host that cannot guarantee the single-manifest
+and reader/pruner compatibility requirements above. The AMD host alone opts
+in via `services.laptop-backups.coldStoreNightly.reuseUnchangedTurso`; the
+refreshed-main launcher refuses a stale or external writer in reference
+mode. After creating references, keep every restore reader/pruner compatible
+even if future uploads are switched back to ordinary physical copies.
