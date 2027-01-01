@@ -7,10 +7,11 @@ the gate over the real catalog.
 """
 
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
-from roc_app_packaging_parity import APPS_DIR, UNBUILT, app_errors, check, main
+from roc_app_packaging_parity import APPS_DIR, app_errors, check, main
 
 FULL = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini",
         "roc-telnet", "roc-ssh"]
@@ -74,12 +75,46 @@ class PackagingParity(unittest.TestCase):
             "unbuilt: declares roc-world but has no program/build.sh",
         ])
 
-    def test_unbuilt_list_is_current(self):
-        # Each listed target still has its entry point and still has no
-        # build script; one that builds again comes off the list (#32247).
-        for app_id, folder in sorted(UNBUILT):
-            self.assertTrue((APPS_DIR / app_id / folder / "main.roc").is_file(), (app_id, folder))
-            self.assertFalse((APPS_DIR / app_id / folder / "build.sh").is_file(), (app_id, folder))
+    def test_guildhall_world_has_no_exception(self):
+        # Oracle: the previously excluded world follows every other app's rule.
+        app_id = "guildhall-frontier"
+        folder = self.app(app_id, manifest(app_id, FULL))
+        (folder / "program" / "build.sh").unlink()
+        self.assertEqual(app_errors(folder), [
+            f"{app_id}: declares roc-world but has no program/build.sh",
+        ])
+
+    def test_world_shard_requires_fresh_output_for_each_entry(self):
+        # Oracle: the selected app must produce its own nonempty module on
+        # this invocation. Unselected and non-world apps need no build.
+        host = self.root / "examples" / "roc-world"
+        (host / "targets" / "wasm32").mkdir(parents=True)
+        (host / "targets" / "wasm32" / "host.wasm").touch()
+        script = host / "build-programs.sh"
+        script.write_bytes((APPS_DIR.parent / "examples" / "roc-world" / script.name).read_bytes())
+        (self.root / "apps" / "notes").mkdir(parents=True)
+        for app in ("first", "second"):
+            target = self.root / "apps" / app / "program"
+            target.mkdir(parents=True)
+            (target / "main.roc").touch()
+        target = self.root / "apps" / "second" / "program"
+        step = target / "build.sh"
+        wasm = target / "second.wasm"
+        for body, expected in (
+            (None, 1),
+            ("exit 1", 1),
+            ("exit 0", 1),
+            ('touch "$(dirname "$0")/second.wasm"', 1),
+            ('echo built > "$(dirname "$0")/second.wasm"', 0),
+        ):
+            with self.subTest(body=body):
+                wasm.write_text("stale", encoding="utf-8")
+                if body is not None:
+                    step.write_text(body, encoding="utf-8")
+                result = subprocess.run(
+                    ["bash", str(script), "--shard", "1/2"], capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
 
     def test_line_surfaces_need_the_world_program(self):
         supported = [item for item in FULL if item != "roc-world"]

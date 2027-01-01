@@ -63,7 +63,10 @@ fn sensor_caps_are_immune_to_wildcard_and_grant_on_use() {
     for cap in sensor_caps {
         assert!(!ledger.is_granted(cap));
         assert!(!ledger.effective().contains(cap));
-        assert_eq!(ledger.decide(cap), Decision::Deny(CapError::consent_required()));
+        assert_eq!(
+            ledger.decide(cap),
+            Decision::Deny(CapError::consent_required())
+        );
         assert!(!ledger.granted().contains(cap));
     }
 
@@ -105,7 +108,10 @@ fn seven_step_decide_for_precedence_and_unknown_usage_bucket() {
         Decision::Deny(CapError::unknown())
     );
     assert_eq!(
-        ledger.usage().get(UNKNOWN_CAP_USAGE_KEY).map(|u| (u.allowed, u.denied)),
+        ledger
+            .usage()
+            .get(UNKNOWN_CAP_USAGE_KEY)
+            .map(|u| (u.allowed, u.denied)),
         Some((0, 2))
     );
     assert!(ledger.usage().get("guest.invented.a").is_none());
@@ -135,7 +141,10 @@ fn seven_step_decide_for_precedence_and_unknown_usage_bucket() {
     // Step 4: Explicitly granted & allowed with actor_permits=true -> Allow.
     assert_eq!(ledger.decide_for("time.now", true), Decision::Allow);
     assert_eq!(
-        ledger.usage().get("time.now").map(|u| (u.allowed, u.denied)),
+        ledger
+            .usage()
+            .get("time.now")
+            .map(|u| (u.allowed, u.denied)),
         Some((1, 1))
     );
 

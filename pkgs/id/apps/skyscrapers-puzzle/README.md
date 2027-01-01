@@ -47,7 +47,7 @@ puzzle is over. A whole game can be played from the Buttons row alone.
 Unknown commands answer `ERROR: …` and understood-but-refused commands
 (given cell, same height, `next` before solving, no hints left, moves after
 the puzzle is over, …) answer `NOTICE: …`; either way nothing but the
-message changes — grid, score, history and snapshot are exactly as before.
+message changes — grid, score, history, and the replay body (`snapshot_body`) are unchanged, while `snapshot` persists the updated `"message"` field.
 Non-click pointer traffic is ignored silently.
 
 ## Campaign, score and grade
@@ -83,20 +83,15 @@ number.
 
 ## State and records
 
-`records()` reports the level, campaign total, streak and wins/losses, the four
-lines of clues, the given cells, the current values and pencil marks, the
-selected cell, the filled, conflict and clue counts, moves and hints used and
-left, the score, the grade once won or lost (null before that) and the projected
-grade, whether it is won or lost, the board and a hash. The solution, the seed
-and the puzzle number never appear in the records or the view; the score is
-derived from the public grid, the clues and the hint count.
+`records : Model -> Str` ([`game/Game.roc`](game/Game.roc) `L822-866`) emits 31 top-level JSON keys (the solution, seed, and puzzle number never appear in records or the view; the score is derived from the public grid, clues, and hint count):
 
-A snapshot holds the seed, every accepted command and the hash. Restoring
-replays the commands (rebuilding the campaign additively) and refuses the
-snapshot when the replay hash does not match. The hash covers hints, moves,
-level, streak, wins, losses and total as well as the grid, so editing the
-history to refund a hint or a loss is refused; legacy snapshots taken before
-the campaign fields existed still restore through the old grid-only digest.
+| Group | Exact JSON Keys & Types (`game/Game.roc:822-866`) |
+| --- | --- |
+| Campaign & clues | `app_id` (`"skyscrapers-puzzle"`), `level` (number), `total` (number), `streak` (number), `wins` (number), `losses` (number), `top` (string), `bottom` (string), `left` (string), `right` (string), `givens` (string[]) |
+| Grid & counters | `values` (string), `notes` (string[]), `selected` (string or `null`), `filled` (number), `conflicts` (number), `clues_off` (number), `moves` (number), `moves_left` (number), `score` (number), `hints` (number), `hints_left` (number), `grade` (string or `null`), `projected_grade` (string), `won` (boolean), `lost` (boolean), `message` (string), `board` (string), `hash` (string), `history_length` (number) |
+| `app_result` object | `app_id` (`"skyscrapers-puzzle"`), `result_kind` (`"puzzle"`), `players` (`["player"]`), `outcome` (`"won" | "lost" | "in_progress"`), `summary` (`"level <level>: <filled> of 25 cells, <moves> moves, grade <grade>"`) |
+
+`snapshot` (`game/Game.roc:890-891`) wraps `snapshot_body(model)` (seed, every accepted command, and hash) with `HistorySave.with_note(..., "message", model.message)` so the current message is persisted, and `restore` (`L893-894`) preserves it via `HistorySave.keep_note(...)`. Restoring replays the commands (rebuilding the campaign additively) and refuses the snapshot when the replay hash does not match. The hash covers hints, moves, level, streak, wins, losses, and total as well as the grid, so editing the history to refund a hint or a loss is refused; legacy snapshots taken before the campaign fields existed still restore through the old grid-only digest.
 
 ## Host ABI & Platform Contracts
 
@@ -106,7 +101,7 @@ Declared in `app.toml` and `game/Game.roc`:
 - **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/skyscrapers-puzzle"`)
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/skyscrapers-puzzle-web.wasm"`
-- **Source & WANTS contract:** `purity = "pure"`, `permissions = []`; `game/Game.roc` (33 inline `expect` checks) defines `wants = |_model| "{}"` at `game/Game.roc:790`, conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Source & WANTS contract:** `purity = "pure"`, `permissions = []`; `game/Game.roc` (33 inline `expect` checks) defines `wants = |_model| "{}"` at `game/Game.roc:789-790`, conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Host adapters:**
   - `program/main.roc` (`roc-world`): binds `Game.program`
   - `web/main.roc` (`roc-web-wasm`, bundle `web/skyscrapers-puzzle-web.wasm`): binds `Game.program`
@@ -145,6 +140,6 @@ Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game
 
 - **Identity & routing:** `id = "skyscrapers-puzzle"`, `name = "Skyscrapers"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/skyscrapers-puzzle"`.
 - **Platforms & purity:** `supported` lists all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/skyscrapers-puzzle-web.wasm"`, `purity = "pure"`, `permissions = []`.
-- **Source anchors:** `Game.program` (`game/Game.roc:68-78`), `Game.stdio_program` (`79-84`), `layout` (`786-787`), `wants = |_model| "{}"` (`789-790`), `records` (`822-823`), `snapshot` (`890-891`), `restore` (`893-894`), and `33` inline `expect` checks.
+- **Source anchors:** `Game.program` (`game/Game.roc:68-78`), `Game.stdio_program` (`79-84`), `layout` (`786-787`), `wants = |_model| "{}"` (`789-790`), `records` (`822-866`), `snapshot` (`890-891`), `restore` (`893-894`), and `33` inline `expect` checks.
 - **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app skyscrapers-puzzle` alongside the `roc check` and `roc test` commands above.
 - **Audit Anchor:** `80265d82966c` (`origin/main`) — re-verified `tomllib.load`, `game/Game.roc` (1157 lines, 33 inline `expect` assertions at `L960-1152`), and entrypoints `program/main.roc:L8` (`Game.program`), `web/main.roc:L8` (`Game.program`), and `stdio/main.roc:L8` (`Game.stdio_program`); zero code-level manifest drift detected (static producer audit; `compiled_by_producer: false`).

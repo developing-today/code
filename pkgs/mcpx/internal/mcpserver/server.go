@@ -743,7 +743,7 @@ func schema(s string) json.RawMessage {
 
 // Instructions are sent at initialize, where a server explains what its
 // schemas cannot.
-const Instructions = `mcpx runs MCP servers and exposes them through a few tools rather than many.
+const Instructions = `Developing MCP runs MCP servers and exposes them through a few tools rather than many.
 
 Start with mcpx_namespaces. It is small and starts nothing.
 
@@ -784,6 +784,12 @@ func (s *Server) HandleOn(ctx context.Context, c *Conn, req request) *response {
 	// including one run later as a task -- knows which client it serves.
 	ctx = withIdentity(ctx, c.identityFor(req.Params))
 	resp := s.handle(ctx, c, req)
+	if req.Method == "initialize" && resp != nil && resp.Error == nil {
+		// The peer version before initialize is only the safe default.
+		// The handshake response itself must use the version it just
+		// agreed with the client when spelling version-gated fields.
+		peer.Version = negotiate(req.Params)
+	}
 	if resp == nil || resp.Error != nil {
 		if resp != nil && resp.Error != nil && !resp.Error.relayed {
 			// An error mcpx minted itself, anywhere in the dispatch
@@ -869,7 +875,10 @@ func (s *Server) envelope(req request, result any) any {
 // the modern _meta alike: name and version, plus the process instance
 // identity when one is set (#1877).
 func (s *Server) serverInfo() map[string]any {
-	info := map[string]any{"name": s.name, "version": s.version}
+	// Title is the user/model-facing name (Drew, 2027-01-01:
+	// "Developing MCP"); name stays the protocol identity the
+	// self-connection guard matches on (#1877).
+	info := map[string]any{"name": s.name, "title": "Developing MCP", "version": s.version}
 	if s.Instance != "" {
 		info["instance"] = s.Instance
 	}

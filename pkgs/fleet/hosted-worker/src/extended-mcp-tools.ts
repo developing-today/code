@@ -339,7 +339,7 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
   },
   {
     name: "pool.delete",
-    description: "Delete a host pool.",
+    description: "Delete a host pool by pool_id.",
     requiredScope: "pools:write",
     mutating: true,
     inputSchema: { type: "object", properties: { pool_id: { type: "string" } }, required: ["pool_id"], additionalProperties: false },
@@ -604,9 +604,24 @@ export async function callExtendedHostPoolAgentTool(
     case "host.get": {
       const host = await store.findHostByName(String(args.host ?? ""));
       if (!host) throw new FailClosed(404, "host_not_found", `host '${String(args.host)}' not found`);
+      // Telemetry is decoration on the host record: an outage returns
+      // the record with telemetry null, never a 502 (live 2027-01-01).
+      let snapshot: Awaited<ReturnType<typeof telemetry.latest>> = null;
+      let telemetryError: string | undefined;
+      try {
+        snapshot = await telemetry.latest(host.host_id);
+      } catch (err) {
+        telemetryError = err instanceof Error ? err.message : "telemetry_unavailable";
+      }
       return {
         status: 200,
-        body: { ok: true, host, telemetry: await telemetry.latest(host.host_id), telemetry_backend: telemetry.backend },
+        body: {
+          ok: true,
+          host,
+          telemetry: snapshot,
+          telemetry_backend: telemetry.backend,
+          ...(telemetryError ? { telemetry_error: telemetryError } : {}),
+        },
       };
     }
     case "host.create":
@@ -698,23 +713,49 @@ export async function callExtendedHostPoolAgentTool(
     }
     case "host.telemetry.get": {
       const id = String(args.host ?? "");
-      return {
-        status: 200,
-        body: { ok: true, host_id: id, telemetry_backend: telemetry.backend, telemetry: await telemetry.latest(id) },
-      };
+      try {
+        return {
+          status: 200,
+          body: { ok: true, host_id: id, telemetry_backend: telemetry.backend, telemetry: await telemetry.latest(id) },
+        };
+      } catch (err) {
+        return {
+          status: 503,
+          body: {
+            ok: false,
+            error: "telemetry_unavailable",
+            message: `Telemetry backend (${telemetry.backend}) could not be read: ${err instanceof Error ? err.message : "unknown error"}`,
+            host_id: id,
+            telemetry_backend: telemetry.backend,
+          },
+        };
+      }
     }
     case "host.telemetry.history": {
       const id = String(args.host ?? "");
       const limit = typeof args.limit === "number" ? args.limit : 20;
-      return {
-        status: 200,
-        body: {
-          ok: true,
-          host_id: id,
-          telemetry_backend: telemetry.backend,
-          samples: await telemetry.history(id, limit),
-        },
-      };
+      try {
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            host_id: id,
+            telemetry_backend: telemetry.backend,
+            samples: await telemetry.history(id, limit),
+          },
+        };
+      } catch (err) {
+        return {
+          status: 503,
+          body: {
+            ok: false,
+            error: "telemetry_unavailable",
+            message: `Telemetry backend (${telemetry.backend}) could not be read: ${err instanceof Error ? err.message : "unknown error"}`,
+            host_id: id,
+            telemetry_backend: telemetry.backend,
+          },
+        };
+      }
     }
     case "host.telemetry.ingest": {
       const id = String(args.host ?? "");

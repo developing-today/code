@@ -95,7 +95,8 @@ fn dispatch_apps_search_driver_doc_and_unknown_selector_sanitization() {
     assert!(search.contains("0Match: NoTe\t/doc/1\texample.org\t70\r\n"));
     assert!(search.ends_with(".\r\n"));
 
-    let app_resp = registry.dispatch_selector("/apps/notes/item/42\tfilter=open", "example.org", 70);
+    let app_resp =
+        registry.dispatch_selector("/apps/notes/item/42\tfilter=open", "example.org", 70);
     assert!(app_resp.starts_with("inotes\tfake\t(NULL)\t0\r\n"));
     assert!(app_resp.contains("iselector=/item/42\tfake\t(NULL)\t0\r\n"));
     assert!(app_resp.contains("iquery=filter=open\tfake\t(NULL)\t0\r\n"));

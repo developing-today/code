@@ -534,6 +534,7 @@ export function buildSyntheticRocWasmBytes(extraRecords = {}, fixture = {}) {
     ["web_out_len", 0x00, 13],
     ["web_error_ptr", 0x00, 14],
     ["web_error_len", 0x00, 15],
+    ...(fixture.stackExports ?? []),
   ];
 
   const typeSec = section(1, [
@@ -558,6 +559,11 @@ export function buildSyntheticRocWasmBytes(extraRecords = {}, fixture = {}) {
     ...(fixture.importTable ? section(2, [1, 1, 97, 1, 98, 1, 0x70, 0, 1]) : []),
     ...funcSec,
     ...memSec,
+    ...(fixture.stackExports ? section(6, [
+      4, 0x7f, 1, ...i32c(65536), OP.end,
+      0x7f, 1, ...i32c(42), OP.end, // app-specific global
+      0x7f, 0, ...i32c(0), OP.end, 0x7f, 0, ...i32c(65536), OP.end,
+    ]) : []),
     ...exportSec,
     ...codeSec,
     ...dataSec,

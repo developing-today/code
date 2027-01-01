@@ -774,6 +774,8 @@ id hosted sync --url https://id.example --binding <HEX> [--direction <push|pull|
 
 Prints `sync pushed=<N> pulled=<N> accepted=<N> duplicate=<N> refused=<N> pending=<N>`, or pretty-printed JSON with `--json`. If any events are refused, exits `1` with `sync: <N> event(s) were refused` after printing the summary.
 
+An invalid `--direction` exits with status `1` and prints ``invalid --direction `<value>`; expected push|pull|both``. A wrong key or binding returns the instance's error. If `push`, `pull`, or `sync` refuses any event, it prints the summary and exits with status `1` so scripts can detect a partial transfer.
+
 ### `hosted custody`
 
 Inspects local-first and hosted verbatim custody states (`saved`, `pending`, `accepted`, `retained-until`, `refused`) from the local coordinator state without loading `--key-file` or contacting the network.
@@ -793,8 +795,6 @@ id hosted export --url https://id.example --binding <HEX> --out <DIR>
 ```
 
 Prints `export objects=<N> blobs=<N> watermark=<N> pages=<N> out=<DIR>`, or one JSON object with `--json`. Fails, exit `1`, if `--out` already holds an `objects.json`, or if the store keeps changing.
-
-Failures: a wrong key or binding fails with the instance's error; an invalid `--direction` fails with `invalid --direction `<value>`; expected push|pull|both`, exit `1`; any refused event in `push`, `pull`, or `sync` fails the command, exit `1`, after the summary prints, so a script never mistakes a partial transfer for a complete one.
 
 ## `id`
 

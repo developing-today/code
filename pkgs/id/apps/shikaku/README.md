@@ -39,7 +39,7 @@ Declared in `app.toml`:
 
 Build and verification commands (from `pkgs/id/`):
 
-- `roc test apps/shikaku/game/main.roc` — runs the 23 inline `expect` tests in `game/Game.roc`.
+- `roc test apps/shikaku/game/main.roc` — runs the 24 inline `expect` tests in `game/Game.roc`.
 - `apps/shikaku/program/build.sh` — builds the `roc-world` target (delegates to `scripts/build-midway.sh`; rejects arguments with exit 2).
 - `apps/shikaku/web/build.sh` — builds `web/shikaku-web.wasm` (delegates to `scripts/build-midway.sh`; rejects arguments with exit 2).
 - `node apps/shikaku/test-web.mjs` — verifies `web/shikaku-web.wasm` (winning route, replay, checkpoint resume, tampered-snapshot rejection, and completion records).
@@ -54,4 +54,4 @@ Build and verification commands (from `pkgs/id/`):
   - `stdio/main.roc` binds `Inspect.stdio(Game.program)` via `id-midway-kit` to `../../../examples/roc-stdio/platform.roc`, driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig).
 - **Manifest & capability parity (`app.toml` vs `game/Game.roc`):**
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
-  - `purity = "pure"` and `permissions = []` match `wants` (`game/Game.roc:334-335`, `wants = |_m| "{}"`), with zero runtime capability requests and 23 inline `expect` checks in `game/Game.roc`.
+  - `purity = "pure"` and `permissions = []` match `wants` (`game/Game.roc:334-335`, `wants = |_m| "{}"`), with zero runtime capability requests and 24 inline `expect` checks in `game/Game.roc`.

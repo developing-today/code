@@ -1,13 +1,16 @@
 import { expect, test } from "@playwright/test";
 
+// One server persists across Playwright retries. Each attempt must create
+// its own files so a previous attempt cannot turn setup into a duplicate.
 for (const width of [320, 1280]) {
   test.describe(`File batches at ${width}px`, () => {
     test.use({ viewport: { width, height: 760 }, hasTouch: width === 320 });
 
     // Oracle: two real writes survive a third-party tag event. Both the
     // rendered rows and a fresh read of the server's tag store must agree.
-    test("live updates preserve selection and the batch tags both files", async ({ page, request }) => {
-      const names = [`travel-${width}-one.md`, `travel-${width}-two.md`];
+    test("live updates preserve selection and the batch tags both files", async ({ page, request }, testInfo) => {
+      const prefix = `travel-${width}-${testInfo.repeatEachIndex}-${testInfo.retry}`;
+      const names = [`${prefix}-one.md`, `${prefix}-two.md`];
       for (const name of names) {
         expect((await request.post("/api/new", { data: { name } })).ok()).toBe(true);
       }
@@ -37,8 +40,9 @@ for (const width of [320, 1280]) {
 
     // The file list and search are live. Only the destination responses
     // are scripted so one conflict followed by success is deterministic.
-    test("keeps only an unconfirmed file selected for a manual retry", async ({ page, request }) => {
-      const names = [`delivery-${width}-one.md`, `delivery-${width}-two.md`];
+    test("keeps only an unconfirmed file selected for a manual retry", async ({ page, request }, testInfo) => {
+      const prefix = `delivery-${width}-${testInfo.repeatEachIndex}-${testInfo.retry}`;
+      const names = [`${prefix}-one.md`, `${prefix}-two.md`];
       const dest = "a".repeat(64);
       const requests: string[] = [];
       for (const name of names) {
@@ -74,8 +78,22 @@ for (const width of [320, 1280]) {
       }
       await expect(page.locator("#bulk-count")).toHaveText("2 selected");
       const send = page.getByRole("button", { name: "Send selected files to server" });
+      if (width === 320) {
+        // Moving the navigation out of flow during scrolling used to shift
+        // the Send target between pointer down and pointer up.
+        const header = page.locator("#main-header");
+        const documentTop = () => send.evaluate((button) => button.getBoundingClientRect().top + window.scrollY);
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await expect(header).not.toHaveClass(/floating/);
+        const initial = await documentTop();
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await expect(header).toHaveClass(/floating/);
+        expect(Math.abs((await documentTop()) - initial)).toBeLessThanOrEqual(1);
+      }
       await send.click();
       await expect(page.locator("#bulk-status")).toContainText("64-character");
+      await expect(page.locator("#bulk-send-dest")).toBeFocused();
+      expect(requests).toEqual([]);
       await page.locator("#bulk-send-dest").fill(dest);
       await send.click();
       await expect(page.locator("#bulk-status")).toContainText("Delivered 1 of 2. 1 unconfirmed.");

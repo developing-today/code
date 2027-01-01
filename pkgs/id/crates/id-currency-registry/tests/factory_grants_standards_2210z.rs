@@ -108,28 +108,16 @@ fn factory_ensure_currency_accounts_recovers_idempotently_after_transient_error(
         ..RecordingCluster::default()
     };
 
-    let err = Factory::ensure_currency_accounts(
-        &mut cluster,
-        &currency,
-        "lp-primary",
-        &["buy", "sell"],
-    );
+    let err =
+        Factory::ensure_currency_accounts(&mut cluster, &currency, "lp-primary", &["buy", "sell"]);
     assert!(matches!(err, Err(FactoryError::Cluster(_))));
     assert_eq!(cluster.created.len(), 2);
 
     cluster.fail_on_call = None;
-    let accounts = Factory::ensure_currency_accounts(
-        &mut cluster,
-        &currency,
-        "lp-primary",
-        &["buy", "sell"],
-    )?;
-    let repeat = Factory::ensure_currency_accounts(
-        &mut cluster,
-        &currency,
-        "lp-primary",
-        &["buy", "sell"],
-    )?;
+    let accounts =
+        Factory::ensure_currency_accounts(&mut cluster, &currency, "lp-primary", &["buy", "sell"])?;
+    let repeat =
+        Factory::ensure_currency_accounts(&mut cluster, &currency, "lp-primary", &["buy", "sell"])?;
     assert_eq!(accounts, repeat);
     assert_eq!(cluster.created.len(), 5);
     assert_eq!(accounts.all_account_ids().len(), 5);
@@ -264,7 +252,13 @@ fn grant_service_idempotent_register_partial_refund_vest_and_late_clawback()
     );
 
     // Late refund claws back posted balance cleanly when holder has funds.
-    let settled = svc.refund_late(reissued.id, 600, pool_id, holder_id, reissued.window_ends_at + 20)?;
+    let settled = svc.refund_late(
+        reissued.id,
+        600,
+        pool_id,
+        holder_id,
+        reissued.window_ends_at + 20,
+    )?;
     assert_eq!(settled.state, GrantState::ClawbackSettled);
     assert_eq!(svc.ledger().credits_posted(holder_id), 0);
     assert_eq!(svc.grants_for_user("user-42").len(), 2);

@@ -289,7 +289,9 @@ class VerifyRehostClonesTests(unittest.TestCase):
         # /pulls/<N>/{comments,reviews,checks}, records verify_mode_used, and fails
         # closed on corrupt headers, stale API, missing body, or unavailable manifests.
         head = "a" * 40
-        valid_pack_body = b"0008NAK\nPACK" + struct.pack(">II", 2, 17) + (b"\x00" * 1024)
+        valid_pack_body = (
+            b"0008NAK\nPACK" + struct.pack(">II", 2, 17) + (b"\x00" * 1024)
+        )
         state = {
             "upload_pack_status": 200,
             "upload_pack_ct": "application/x-git-upload-pack-result",
@@ -301,6 +303,8 @@ class VerifyRehostClonesTests(unittest.TestCase):
             "meta_completeness": "complete",
             "meta_stale": False,
             "upload_pack_hits": 0,
+            "api_headers": [],
+            "deny_api": False,
         }
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -317,6 +321,14 @@ class VerifyRehostClonesTests(unittest.TestCase):
                     pass
 
             def do_GET(self):
+                state["api_headers"].append(
+                    (self.headers.get("User-Agent"), self.headers.get("Accept"))
+                )
+                if state["deny_api"]:
+                    self.send_response(403)
+                    self.end_headers()
+                    self.wfile.write(b"policy denied")
+                    return
                 if self.path == "/api/v1/developing-today/code/status":
                     payload = {
                         "ok": True,
@@ -467,13 +479,40 @@ class VerifyRehostClonesTests(unittest.TestCase):
             )
             self.assertEqual(vs["results"][0]["pulls_meta_api_checked_numbers"], [42])
 
+            # Oracle: real requests identify the verifier across status, pulls
+            # and metadata. An explicit denial stays visible after one request.
+            self.assertGreaterEqual(len(state["api_headers"]), 5)
+            self.assertEqual(
+                set(state["api_headers"]),
+                {("fleet-verify-rehost-clones/1.0", "application/json")},
+            )
+            calls = len(state["api_headers"])
+            state["deny_api"] = True
+            try:
+                with self.assertRaisesRegex(RuntimeError, "HTTP 403: policy denied"):
+                    verify_rehost_clones.verify_api_status(
+                        base_url, "developing-today/code", exp[0], exp[1]
+                    )
+            finally:
+                state["deny_api"] = False
+            self.assertEqual(len(state["api_headers"]), calls + 1)
+
             # Negative tests on upload-pack probe (fail-closed)
             bad_cases = [
                 ("bad content-type", {"upload_pack_ct": "text/plain"}),
                 ("in-band ERR", {"upload_pack_body": b"0015ERR object missing\n"}),
-                ("bad PACK magic", {"upload_pack_body": b"0008NAK\nNOPE" + struct.pack(">II", 2, 1)}),
-                ("bad pack version", {"upload_pack_body": b"0008NAK\nPACK" + struct.pack(">II", 99, 1)}),
-                ("zero objects", {"upload_pack_body": b"0008NAK\nPACK" + struct.pack(">II", 2, 0)}),
+                (
+                    "bad PACK magic",
+                    {"upload_pack_body": b"0008NAK\nNOPE" + struct.pack(">II", 2, 1)},
+                ),
+                (
+                    "bad pack version",
+                    {"upload_pack_body": b"0008NAK\nPACK" + struct.pack(">II", 99, 1)},
+                ),
+                (
+                    "zero objects",
+                    {"upload_pack_body": b"0008NAK\nPACK" + struct.pack(">II", 2, 0)},
+                ),
                 ("truncated", {"upload_pack_body": b"0008NAK\nPA"}),
             ]
             for label, overrides in bad_cases:
@@ -503,7 +542,9 @@ class VerifyRehostClonesTests(unittest.TestCase):
                 state["pulls_body_available"] = False
                 state["pulls_body"] = None
                 try:
-                    with self.assertRaisesRegex(RuntimeError, "missing body/body_available"):
+                    with self.assertRaisesRegex(
+                        RuntimeError, "missing body/body_available"
+                    ):
                         verify_rehost_clones.verify_api_pulls(
                             base_url,
                             "developing-today/code",
@@ -573,7 +614,9 @@ class VerifyRehostClonesTests(unittest.TestCase):
             adv = (
                 pkt("# service=git-upload-pack\n")
                 + b"0000"
-                + pkt(f"{gen2} HEAD\x00ofs-delta symref=HEAD:refs/heads/main agent=test/1\n")
+                + pkt(
+                    f"{gen2} HEAD\x00ofs-delta symref=HEAD:refs/heads/main agent=test/1\n"
+                )
                 + pkt(f"{gen2} refs/heads/main\n")
                 + b"0000"
             )
@@ -705,8 +748,18 @@ class VerifyRehostClonesTests(unittest.TestCase):
                 ["--root", root, "--unexpected"],
                 ["--root", root, "--verify-mode", "bogus"],
                 ["--root", root, "--large-pack-threshold-bytes", "0"],
-                ["--root", root, "--publish-summary", os.path.join(parent, "missing.json")],
-                ["--root", root, "--pulls-meta-dir", os.path.join(parent, "missing-dir")],
+                [
+                    "--root",
+                    root,
+                    "--publish-summary",
+                    os.path.join(parent, "missing.json"),
+                ],
+                [
+                    "--root",
+                    root,
+                    "--pulls-meta-dir",
+                    os.path.join(parent, "missing-dir"),
+                ],
             ]
             for argv in bad_argvs:
                 with self.subTest(argv=argv):
@@ -718,7 +771,9 @@ class VerifyRehostClonesTests(unittest.TestCase):
                     self.assertFalse(os.path.exists(root))
                     git.assert_not_called()
 
-    def test_verify_api_pulls_rejects_source_unavailable_and_respects_publish_summary(self):
+    def test_verify_api_pulls_rejects_source_unavailable_and_respects_publish_summary(
+        self,
+    ):
         # Oracle (Reviewer B2 + Challenger BLOCKING-2 + Minor #2):
         # 1. verify_api_pulls MUST reject source="unavailable" even when all local
         #    PRs have body=None.
@@ -790,7 +845,14 @@ class VerifyRehostClonesTests(unittest.TestCase):
             verify_rehost_clones.verify_api_pulls(
                 base_url,
                 "org/repo",
-                [{"number": 1, "head_repo": "org/repo", "visibility": "public", "body": None}],
+                [
+                    {
+                        "number": 1,
+                        "head_repo": "org/repo",
+                        "visibility": "public",
+                        "body": None,
+                    }
+                ],
             )
 
         # 2. Local pulls-meta-dir has BOTH 42.json and unpublished deleted-fork 999.json:
@@ -799,14 +861,19 @@ class VerifyRehostClonesTests(unittest.TestCase):
             local_meta = os.path.join(tmp, "org", "repo", "pulls-meta")
             os.makedirs(local_meta, exist_ok=True)
             for num in (42, 999):
-                with open(os.path.join(local_meta, f"{num}.json"), "w", encoding="utf-8") as fh:
+                with open(
+                    os.path.join(local_meta, f"{num}.json"), "w", encoding="utf-8"
+                ) as fh:
                     json.dump({"number": num, "visibility": "public"}, fh)
 
             sampled = verify_rehost_clones.verify_api_pulls_meta(
                 base_url,
                 "org/repo",
                 tmp,
-                publish_summary={"repo": "org/repo", "pulls_meta_exported_numbers": [42]},
+                publish_summary={
+                    "repo": "org/repo",
+                    "pulls_meta_exported_numbers": [42],
+                },
             )
             self.assertEqual(sampled, [42])
             self.assertFalse(any("/999/" in p for p in state["queried_meta_paths"]))
@@ -832,7 +899,14 @@ class VerifyRehostClonesTests(unittest.TestCase):
             doc = verify_rehost_clones.verify_api_pulls(
                 base_url,
                 "org/repo",
-                [{"number": 42, "head_repo": "org/repo", "visibility": "public", "body": "secret"}],
+                [
+                    {
+                        "number": 42,
+                        "head_repo": "org/repo",
+                        "visibility": "public",
+                        "body": "secret",
+                    }
+                ],
                 publish_summary=purge_summary,
             )
             self.assertEqual(doc["source"], "unavailable")
@@ -849,7 +923,14 @@ class VerifyRehostClonesTests(unittest.TestCase):
                 verify_rehost_clones.verify_api_pulls(
                     base_url,
                     "org/repo",
-                    [{"number": 42, "head_repo": "org/repo", "visibility": "public", "body": "secret"}],
+                    [
+                        {
+                            "number": 42,
+                            "head_repo": "org/repo",
+                            "visibility": "public",
+                            "body": "secret",
+                        }
+                    ],
                     publish_summary=purge_summary,
                 )
 
