@@ -797,6 +797,26 @@ mod tests {
     }
 
     #[test]
+    fn stale_snapshot_refuses_claim_and_reports_its_age() {
+        // Oracle (issue #36633, stale-mirror acceptance): the same
+        // deterministic snapshot is claimable while fresh, but once
+        // it exceeds the six-hour default the client returns an
+        // explicit stale status and records no local claim.
+        let (_tmp, mut replica) = seeded_replica("stale-snapshot", &[task(7, Some(1), 900)]);
+        replica.set_now(1_000 + 6 * 60 * 60 + 1);
+
+        let body = json!({"worker": "worker-a", "lane": "lane-x", "lease_seconds": 300});
+        let (out, code) = serve_claim_with(&mut replica, &body)
+            .expect("a stale snapshot is a handled refusal, not a fallback route");
+
+        assert_eq!(code, NO_CLAIM_EXIT);
+        assert_eq!(out["status"], json!("stale"));
+        assert_eq!(out["age_seconds"], json!(6 * 60 * 60 + 1));
+        assert_eq!(out["max_age_seconds"], json!(6 * 60 * 60));
+        assert!(replica.local_claims().unwrap().is_empty());
+    }
+
+    #[test]
     fn serve_claim_by_id_is_exact_and_a_held_task_is_a_no_claim() {
         // Oracle (#16874 Decision 1): the by-id (dispatch) shape
         // claims exactly the named task even when the pick order
