@@ -19,6 +19,7 @@ import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   assertDescriptorForSystem,
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
 } from "../system-registry.mjs";
 
@@ -77,12 +78,7 @@ export const PSX_SYSTEM_DESCRIPTOR = deepFreeze({
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/allkern/psxe",
-    revision: "8459c63ed78c703f46e3c51daa65a2fdf96d02e6",
-    noticesPath: "pkgs/id-explorer/platforms/notices/psx.json",
-  },
+  license: defaultRegistry.get("psx").license,
   cabinetRoute: "/try/system/psx/",
 });
 
