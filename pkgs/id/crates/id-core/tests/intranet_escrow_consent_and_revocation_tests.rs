@@ -1,3 +1,9 @@
+//! ABI.md drift-audit note (2027-01-01): pure Rust host-side integration test.
+//! Verifies `id_core::intranet::{Assertion, ConsentModel, Escrow, EscrowError,
+//! EscrowPolicy, PrivacyRule}` and `id_core::boundary::AssuranceLevel` only;
+//! defines no `wasm32` `web_*` exports, `plaza_*` guest ABI v1 symbols, or
+//! `roc_init`/`roc_update`/`roc_view` native stdio callbacks.
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
