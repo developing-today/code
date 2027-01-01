@@ -44,7 +44,7 @@ if [[ ${#apps[@]} -eq 0 ]]; then
   while IFS= read -r app; do
     if ((position % count == index)) && [[ -f apps/$app/test-web.mjs ]]; then apps+=("$app"); fi
     position=$((position + 1))
-  done < <(find apps -mindepth 2 -maxdepth 2 -path 'apps/*/web' -type d | awk -F/ '{print $2}' | LC_ALL=C sort)
+  done < <(find apps -mindepth 3 -maxdepth 3 -path 'apps/*/web/main.roc' -type f | awk -F/ '{print $2}' | LC_ALL=C sort)
 fi
 if [[ ${#apps[@]} -eq 0 ]]; then
   echo "web tests: no app in this selection has a test-web.mjs"
@@ -58,13 +58,13 @@ for app in "${apps[@]}"; do
 done
 
 if ((build)); then
-  bash examples/roc-web-wasm/build-apps.sh "${apps[@]}" || true
+  bash examples/roc-web-wasm/build-apps.sh "${apps[@]}"
 fi
 
 passed=0
 failed=()
 for app in "${apps[@]}"; do
-  if [[ ! -f "apps/$app/web/$app-web.wasm" ]]; then
+  if [[ ! -s "apps/$app/web/$app-web.wasm" ]]; then
     echo "FAIL $app: apps/$app/web/$app-web.wasm was not built"
     failed+=("$app")
   elif out=$(node "apps/$app/test-web.mjs" 2>&1); then

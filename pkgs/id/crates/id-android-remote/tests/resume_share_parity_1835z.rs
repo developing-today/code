@@ -46,7 +46,8 @@ fn session_dropped_variants_and_resumable_classification() -> Result<(), String>
 }
 
 #[tokio::test(start_paused = true)]
-async fn resume_with_backoff_succeeds_on_third_attempt_and_exhausts_cleanly() -> Result<(), String> {
+async fn resume_with_backoff_succeeds_on_third_attempt_and_exhausts_cleanly() -> Result<(), String>
+{
     assert_eq!(
         RESUME_BACKOFF,
         [
@@ -98,12 +99,9 @@ async fn resume_with_backoff_succeeds_on_third_attempt_and_exhausts_cleanly() ->
         "relay dropped and 2 reconnect attempts failed: relay timeout #2"
     );
 
-    let empty = resume_with_backoff::<(), _, _>(
-        &[],
-        |_| {},
-        |_| async { Err(anyhow!("never called")) },
-    )
-    .await;
+    let empty =
+        resume_with_backoff::<(), _, _>(&[], |_| {}, |_| async { Err(anyhow!("never called")) })
+            .await;
     let Err(empty_err) = empty else {
         return Err("expected ResumeExhausted for empty backoff budget".to_owned());
     };
@@ -139,7 +137,9 @@ fn share_frame_validates_kinds_friend_name_bounds_and_expiry_overflow() -> Resul
     let max_hours_frame = share_frame(ShareKind::Watch, "Grace", MAX_SHARE_HOURS, 0)
         .map_err(|e| format!("max hours share_frame failed: {e}"))?;
     assert_eq!(
-        max_hours_frame.get("expires_at").and_then(serde_json::Value::as_u64),
+        max_hours_frame
+            .get("expires_at")
+            .and_then(serde_json::Value::as_u64),
         Some(MAX_SHARE_HOURS * 3_600_000)
     );
 
@@ -147,7 +147,15 @@ fn share_frame_validates_kinds_friend_name_bounds_and_expiry_overflow() -> Resul
     assert!(share_frame(ShareKind::Watch, "   ", 1, 0).is_err());
     assert!(share_frame(ShareKind::Watch, "line1\nline2", 1, 0).is_err());
     assert!(share_frame(ShareKind::Watch, "tab\there", 1, 0).is_err());
-    assert!(share_frame(ShareKind::Watch, &"z".repeat(MAX_FRIEND_NAME_CHARS + 1), 1, 0).is_err());
+    assert!(
+        share_frame(
+            ShareKind::Watch,
+            &"z".repeat(MAX_FRIEND_NAME_CHARS + 1),
+            1,
+            0
+        )
+        .is_err()
+    );
     assert!(share_frame(ShareKind::Play, "Ada", 0, 0).is_err());
     assert!(share_frame(ShareKind::Play, "Ada", MAX_SHARE_HOURS + 1, 0).is_err());
     assert!(share_frame(ShareKind::Play, "Ada", 1, u64::MAX).is_err());
@@ -161,8 +169,8 @@ fn shared_capability_parses_invite_and_rejects_malformed_replies() -> Result<(),
         "capability": "cap-secret-token",
         "display_name": "Grace Hopper",
     });
-    let parsed = shared_capability(&valid)
-        .map_err(|e| format!("valid invite failed to parse: {e}"))?;
+    let parsed =
+        shared_capability(&valid).map_err(|e| format!("valid invite failed to parse: {e}"))?;
     assert_eq!(
         parsed,
         SharedCapability {
@@ -171,8 +179,14 @@ fn shared_capability_parses_invite_and_rejects_malformed_replies() -> Result<(),
         }
     );
 
-    assert!(shared_capability(&json!({"type": "hello", "capability": "c", "display_name": "x"})).is_err());
-    assert!(shared_capability(&json!({"type": "invite", "capability": "", "display_name": "x"})).is_err());
+    assert!(
+        shared_capability(&json!({"type": "hello", "capability": "c", "display_name": "x"}))
+            .is_err()
+    );
+    assert!(
+        shared_capability(&json!({"type": "invite", "capability": "", "display_name": "x"}))
+            .is_err()
+    );
     assert!(shared_capability(&json!({"type": "invite", "display_name": "x"})).is_err());
     assert!(shared_capability(&json!({"type": "invite", "capability": "c"})).is_err());
     Ok(())

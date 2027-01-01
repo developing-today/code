@@ -381,7 +381,7 @@ export async function runBenchmarkSuite(opts, resources = []) {
   verifyRunner(opts);
   let workloads = [];
   if (opts.adapter !== null) {
-    workloads = [await loadAdapterWorkload(opts.adapter)];
+    workloads = [await loadAdapterWorkload(opts.adapter, opts.adapterDescriptor)];
   } else {
     const builtins = getBuiltinWorkloads();
     if (opts.workload === "all") {
