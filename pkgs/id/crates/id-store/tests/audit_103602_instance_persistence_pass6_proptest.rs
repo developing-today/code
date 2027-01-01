@@ -55,12 +55,13 @@ proptest! {
             0,
             now_ms,
         );
-        prop_assert!(matches!(
+        let zero_stale = matches!(
             zero_err,
             Err(GamePersistenceStoreError::Contract(
                 GamePersistenceError::StaleWriteEpoch { presented: 0, active: 1 }
             ))
-        ));
+        );
+        prop_assert!(zero_stale);
 
         let created = store
             .create_instance(&inst_id, "app-1", "world-1", ephemeral_policy(), epoch, now_ms)
@@ -115,12 +116,13 @@ proptest! {
             1_005,
             Some(1),
         );
-        prop_assert!(matches!(
+        let stale_rejected = matches!(
             stale,
             Err(GamePersistenceStoreError::Contract(
                 GamePersistenceError::StaleWriteEpoch { .. }
             ))
-        ));
+        );
+        prop_assert!(stale_rejected);
 
         let mut last_seq = 0_u64;
         for (idx, body) in payloads.iter().enumerate() {
@@ -146,7 +148,7 @@ proptest! {
         }
 
         let latest = store.latest_autosave(&inst_id).unwrap().unwrap();
-        prop_assert_eq!(latest.seq, last_seq);
+        prop_assert_eq!(latest.0.seq, last_seq);
 
         // Snapshot export -> fresh store import preserves full state.
         let snapshot = store.export_snapshot().unwrap();
@@ -163,7 +165,8 @@ proptest! {
         if let Some((_, bytes)) = tampered.blobs_hex.iter_mut().next() {
             bytes.push(0xFF);
             let bad = restored.import_snapshot(&tampered);
-            prop_assert!(matches!(bad, Err(GamePersistenceStoreError::CorruptBlob { .. })));
+            let corrupt = matches!(bad, Err(GamePersistenceStoreError::CorruptBlob { .. }));
+            prop_assert!(corrupt);
         }
     }
 }

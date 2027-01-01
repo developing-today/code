@@ -21,7 +21,7 @@ use std::ops::Bound;
 use id_store::event_rows::{EventWriteTransaction, RowRead, RowWrite, with_write_transaction};
 use id_store::event_types::StoreError;
 use proptest::prelude::*;
-use redb::Database;
+use redb::{Database, ReadableDatabase as _};
 use tempfile::TempDir;
 
 const KV_TABLE: &str = "audit_kv";
@@ -330,10 +330,10 @@ proptest! {
                 .map_err(|err| TestCaseError::fail(format!("put failed: {err}")))?;
             model.insert(k.clone(), v.clone());
         }
-        prop_assert!(wtx
+        let wtx_zero_page = wtx
             .scan_page(KV_TABLE, None, 0)
-            .map_err(|err| TestCaseError::fail(format!("wtx scan_page(0) failed: {err}")))?
-            .is_empty());
+            .map_err(|err| TestCaseError::fail(format!("wtx scan_page(0) failed: {err}")))?;
+        prop_assert!(wtx_zero_page.is_empty());
         let wtx_all = wtx
             .scan_all(KV_TABLE)
             .map_err(|err| TestCaseError::fail(format!("wtx.scan_all failed: {err}")))?;
@@ -345,10 +345,10 @@ proptest! {
         let mut rtx = db
             .begin_read()
             .map_err(|err| TestCaseError::fail(format!("begin_read failed: {err}")))?;
-        prop_assert!(rtx
+        let rtx_zero_page = rtx
             .scan_page(KV_TABLE, None, 0)
-            .map_err(|err| TestCaseError::fail(format!("rtx scan_page(0) failed: {err}")))?
-            .is_empty());
+            .map_err(|err| TestCaseError::fail(format!("rtx scan_page(0) failed: {err}")))?;
+        prop_assert!(rtx_zero_page.is_empty());
         let mut paged = Vec::new();
         let mut after: Option<Vec<u8>> = None;
         loop {
@@ -402,10 +402,10 @@ proptest! {
                     .map_err(|err| TestCaseError::fail(format!("ref multi_put failed: {err}")))?;
                 mm_model.insert(v.clone());
             }
-            prop_assert!(tx_ref
+            let ref_zero_page = tx_ref
                 .scan_page(KV_TABLE, None, 0)
-                .map_err(|err| TestCaseError::fail(format!("ref scan_page(0) failed: {err}")))?
-                .is_empty());
+                .map_err(|err| TestCaseError::fail(format!("ref scan_page(0) failed: {err}")))?;
+            prop_assert!(ref_zero_page.is_empty());
             let ref_all = tx_ref
                 .scan_all(KV_TABLE)
                 .map_err(|err| TestCaseError::fail(format!("ref scan_all failed: {err}")))?;

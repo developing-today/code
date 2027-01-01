@@ -81,10 +81,11 @@ proptest! {
         let ev = ThreadEvent::Resolution(no_action);
         prop_assert!(is_thread_event_kind(ev.kind()));
         prop_assert!(check_thread_event(CHAT_RESOLUTION_KIND, &ev).is_ok());
-        prop_assert!(matches!(
+        let kind_mismatch = matches!(
             check_thread_event(CHAT_PROPOSAL_KIND, &ev),
             Err(ThreadEventError::KindMismatch { .. })
-        ));
+        );
+        prop_assert!(kind_mismatch);
         prop_assert!(is_thread_event_kind(CHAT_PROPOSAL_REJECTION_KIND));
         prop_assert!(is_thread_event_kind(CHAT_PROPOSAL_WITHDRAWAL_KIND));
         prop_assert!(!is_thread_event_kind("chat.message.v1"));

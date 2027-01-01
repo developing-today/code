@@ -214,7 +214,7 @@ fn build_unique_claims(specs: &[ClaimSpec]) -> Vec<Claim> {
         let scope = if spec.shared {
             TagScope::Shared
         } else {
-            TagScope::Private
+            TagScope::Local
         };
         out.push(Claim {
             id,

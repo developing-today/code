@@ -105,10 +105,11 @@ proptest! {
         prop_assert_eq!(clear_res.is_ok(), clear_valid);
 
         // Kind mismatch check
-        prop_assert!(matches!(
+        let kind_mismatch = matches!(
             check_op(CLEAR_KIND, &set_op),
             Err(TagError::KindMismatch { .. })
-        ));
+        );
+        prop_assert!(kind_mismatch);
     }
 
     #[test]

@@ -336,10 +336,11 @@ proptest! {
             true,
             ahead_cursor,
         );
-        prop_assert!(matches!(
+        let cursor_ahead = matches!(
             err_ahead,
             Err(SubscribeError::CursorAhead { head }) if head == head_u64
-        ));
+        );
+        prop_assert!(cursor_ahead);
         if let Err(err) = err_ahead {
             prop_assert_eq!(err.class(), "cursor_ahead");
         }
@@ -353,10 +354,11 @@ proptest! {
             true,
             StreamCursor::genesis(),
         );
-        prop_assert!(matches!(
+        let cursor_expired = matches!(
             err_expired,
             Err(SubscribeError::CursorExpired { retained_from }) if retained_from == floor_u64
-        ));
+        );
+        prop_assert!(cursor_expired);
         if let Err(err) = err_expired {
             prop_assert_eq!(err.class(), "cursor_expired");
         }
@@ -380,10 +382,11 @@ proptest! {
             true,
             mismatch_cursor,
         );
-        prop_assert!(matches!(
+        let cursor_mismatch = matches!(
             err_mismatch,
             Err(SubscribeError::CursorMismatch { sequence }) if sequence == floor_u64
-        ));
+        );
+        prop_assert!(cursor_mismatch);
         if let Err(err) = err_mismatch {
             prop_assert_eq!(err.class(), "cursor_mismatch");
         }
@@ -440,15 +443,17 @@ proptest! {
             .get(prune_floor..)
             .ok_or_else(|| TestCaseError::fail("pruned_slice out of bounds"))?;
         let exp_err = sub.refresh(&lifecycle, pruned_slice, prune_floor_u64);
-        prop_assert!(matches!(
+        let refresh_expired = matches!(
             exp_err,
             Err(SubscribeError::CursorExpired { retained_from }) if retained_from == prune_floor_u64
-        ));
+        );
+        prop_assert!(refresh_expired);
         prop_assert!(sub.is_expired());
-        prop_assert!(matches!(
+        let poll_expired = matches!(
             sub.poll(1, true),
             Err(SubscribeError::CursorExpired { retained_from }) if retained_from == prune_floor_u64
-        ));
+        );
+        prop_assert!(poll_expired);
     }
 
     #[test]
@@ -491,17 +496,15 @@ proptest! {
         );
 
         let mut seen_chunks = 0usize;
-        let mut saw_terminal = None;
-        loop {
+        let saw_terminal = loop {
             let page = sub
                 .poll(page_size, true)
                 .map_err(|err| TestCaseError::fail(format!("poll failed: {err}")))?;
             seen_chunks += page.chunk_count();
             if page.is_terminal() {
-                saw_terminal = page.terminal();
                 prop_assert!(!page.truncated());
                 prop_assert!(!page.has_heartbeat());
-                break;
+                break page.terminal();
             }
             prop_assert!(page.truncated());
         }

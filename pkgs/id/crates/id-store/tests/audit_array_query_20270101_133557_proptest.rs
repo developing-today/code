@@ -180,7 +180,8 @@ proptest! {
                 *slot = byte;
             }
         }
-        prop_assert_eq!(&decoded, snapshot.token().as_bytes());
+        let token = snapshot.token();
+        prop_assert_eq!(&decoded, token.as_bytes());
 
         // Reversed input order must yield identical rows and token.
         let mut reversed = rows.clone();
