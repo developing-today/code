@@ -18,7 +18,10 @@ fn all_eleven_lock_error_variants_match_stable_refusal_codes() {
         (LockError::TooManyNodes, "lock.too_many_nodes"),
         (LockError::BadName, "lock.bad_name"),
         (LockError::BadKey("xyz".into()), "lock.bad_key"),
-        (LockError::UnknownScope("bogus".into()), "lock.unknown_scope"),
+        (
+            LockError::UnknownScope("bogus".into()),
+            "lock.unknown_scope",
+        ),
         (
             LockError::NegatedPresentedFact,
             "lock.negated_presented_fact",
