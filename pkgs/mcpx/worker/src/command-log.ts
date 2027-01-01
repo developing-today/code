@@ -110,13 +110,17 @@ export function rpcErrorsInBody(rawBody: string): Map<string, number> {
 }
 
 /**
- * Note the commands in `request` once `response` is known. The
- * caller passes a clone for reading the body; the original request
- * and response pass through untouched. Returns a promise the caller
- * hands to waitUntil; it never rejects.
+ * Note the commands in `rawBody` once `response` is known. The
+ * caller reads the body from a clone BEFORE the answer is sent —
+ * the runtime refuses request-stream reads after that ("Can't read
+ * from request stream after response has been sent", seen in
+ * production 2027-01-01). `request` is only consulted for its
+ * headers (who sent it). Returns a promise the caller hands to
+ * waitUntil; it never rejects.
  */
 export async function recordCommands(
   request: Request,
+  rawBody: string,
   response: Response,
   env: OAuthEnv & { MACHINE_BEARER?: string; PM_MANAGED_AUTHORITY?: CommandLogBinding },
   startedAt: number,
@@ -128,7 +132,6 @@ export async function recordCommands(
       return;
     }
     if (request.method !== "POST") return;
-    const rawBody = await request.text();
     const commands = commandsInBody(rawBody);
     if (commands.length === 0) return;
     const who = await whoSent(request, env);

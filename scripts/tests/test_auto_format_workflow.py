@@ -246,6 +246,67 @@ class AutoFormatWorkflowTest(unittest.TestCase):
                 ).stdout
             return result, nix_args, recorded_sha, head, pushed_tree, pushed_head
 
+    def test_only_changed_manifest_readmes_use_the_id_formatter(self):
+        # Oracle: the second invocation must target exactly the changed
+        # app README. Only its output may be pushed before recording HEAD.
+        readme = "pkgs/id/apps/arc-sling/README.md"
+        base = {
+            "pkgs/id/apps/arc-sling/app.toml": "[app]\n",
+            "pkgs/id/apps/untouched/app.toml": "[app]\n",
+            "pkgs/id/apps/untouched/README.md": "unchanged   \n",
+        }
+        files = {
+            readme: "format   \n",
+            "pkgs/id/apps/no-manifest/README.md": "unchanged   \n",
+            "pkgs/id/apps/arc-sling/cartridges/THIRD_PARTY_NOTICES.md": "bytes   \n",
+            "pkgs/id/vendor/dependency/README.md": "bytes   \n",
+        }
+        result, args, recorded, head, tree, pushed = self._run_scheduled_pass(
+            files,
+            base_files=base,
+            last_success_sha="base",
+            formatter_script=(
+                'if [ "$1" = shell ]; then\n'
+                '  for path in "$@"; do\n'
+                '    case "$path" in */README.md) sed -i "s/[[:blank:]]*$//" "$path";; esac\n'
+                "  done\n"
+                "fi\n"
+            ),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            args[args.index("shell") :],
+            [
+                "shell",
+                "--inputs-from",
+                "./pkgs/id",
+                "nixpkgs#prettier",
+                "--command",
+                "prettier",
+                "--no-config",
+                "--ignore-path",
+                "pkgs/id/.prettierignore",
+                "--write",
+                readme,
+            ],
+        )
+        self.assertEqual(tree, {**base, **files, readme: "format\n"})
+        self.assertNotEqual(pushed, head)
+        self.assertEqual(recorded, pushed)
+
+    def test_id_formatter_failure_never_advances_checkpoint(self):
+        # Oracle: no push and no successful watermark after a formatter error.
+        result, _, recorded, head, _, pushed = self._run_scheduled_pass(
+            {
+                "pkgs/id/apps/cells/app.toml": "[app]\n",
+                "pkgs/id/apps/cells/README.md": "format   \n",
+            },
+            formatter_script='if [ "$1" = shell ]; then exit 41; fi',
+        )
+        self.assertEqual(result.returncode, 41, result.stderr)
+        self.assertEqual(pushed, head)
+        self.assertIsNone(recorded)
+
     def test_deleted_final_path_does_not_abort_scheduled_filter(self):
         result, nix_args, _, _, _, _ = self._run_scheduled_pass(
             {"a-existing": "keep\n", "z-deleted": "delete\n"},
