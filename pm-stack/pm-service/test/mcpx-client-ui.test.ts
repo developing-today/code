@@ -74,7 +74,7 @@ test("the owner page is no-store, nonce bound, and has a parseable secret-handli
 
   // Verify showBootstrapSecret formats unix epoch seconds rather than rendering a raw number.
   const secretNode = { textContent: "" };
-  const oneTimeNode = { hidden: true };
+  const oneTimeNode = { hidden: true, scrollIntoView() {} };
   const copyNode = {
     focused: false,
     focus() {
