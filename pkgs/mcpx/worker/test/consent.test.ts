@@ -147,6 +147,47 @@ describe("consent selection equals tools/list", () => {
   });
 });
 
+describe("level completeness per namespace", () => {
+  it("full pre-ticks every offered tool in every namespace, atlas included", () => {
+    const offer = consentOffer(ALL_SCOPES, []);
+    const full = defaultSelection(offer, "full");
+    const namespaces = new Set(offer.tools.map((t) => t.namespace));
+    expect(namespaces.has("atlas")).toBe(true);
+    for (const namespace of namespaces) {
+      const offered = offer.tools.filter((t) => t.namespace === namespace);
+      const ticked = offered.filter((t) => full.has(t.name));
+      expect(ticked.length, `namespace ${namespace}`).toBe(offered.length);
+    }
+    // The reported case: atlas admin tools are full-only, so Standard
+    // leaves them unchecked and Full must check every one.
+    const atlasTools = offer.tools.filter((t) => t.namespace === "atlas");
+    expect(atlasTools.length).toBeGreaterThan(1);
+    const standard = defaultSelection(offer, "standard");
+    expect(atlasTools.some((t) => !standard.has(t.name))).toBe(true);
+    expect(atlasTools.every((t) => full.has(t.name))).toBe(true);
+    const html = renderConsentHtml(offer, "full");
+    for (const tool of atlasTools) {
+      expect(html).toMatch(new RegExp(`value="${tool.name.replaceAll(".", "\\.")}"[^>]*checked`));
+    }
+    expect(html).toContain(`Atlas search</strong> — ${atlasTools.length} of ${atlasTools.length} tools ticked`);
+  });
+
+  it("unrequested namespaces are named as not included, with missing scopes", () => {
+    const offer = consentOffer("mcpx cf:read", []);
+    expect(offer.tools.some((t) => t.namespace === "atlas")).toBe(false);
+    expect(offer.notOffered.some((t) => t.namespace === "atlas")).toBe(true);
+    const html = renderConsentHtml(offer, "full");
+    expect(html).toContain("Not included — this client didn't ask for these");
+    expect(html).toContain("Atlas search");
+    expect(html).toContain("<code>atlas:read</code>");
+    expect(html).toContain("<code>atlas:admin</code>");
+    expect(html).toContain("No consent level, including Full, includes them");
+    // Full still checks everything that was offered.
+    const full = defaultSelection(offer, "full");
+    expect(full.size).toBe(offer.tools.length);
+  });
+});
+
 describe("consent page render", () => {
   it("shows levels with definitions, grouped counts, and per-tool checkboxes", () => {
     const html = renderConsentHtml(consentOffer(ALL_SCOPES, []));

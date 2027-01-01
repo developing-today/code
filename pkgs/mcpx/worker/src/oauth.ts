@@ -1,7 +1,7 @@
 import { LAUNCHPAD_CATALOG_SCOPE, LAUNCHPAD_CATALOG_TOOL } from "./launchpad-mcp";
 import { ID_NAV_SCOPE, ID_NAV_TOOL } from "./id-mcp";
 import { DEVICE_GRANT_TYPE, deviceTokenExchange } from "./device-auth";
-import { consentOffer, grantFromSelection, renderConsentHtml, type ConsentLevel } from "./consent";
+import { consentOffer, defaultSelection, grantFromSelection, renderConsentHtml, type ConsentLevel } from "./consent";
 
 // OAuth 2.1 authorization-server front for the mcpx
 // Worker (#13657). Hosted MCP clients (Claude, ChatGPT) connect to
@@ -1371,8 +1371,23 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
   // rows in the list, so ticking one grants both halves together.
   if (form.get("consent_v") === "2") {
     const offer = consentOffer(pending.scope, pending.capabilities);
+    // Choosing a level different from the one the page was rendered
+    // with and pressing Approve applies that level. Without this,
+    // picking Full then Approve silently submitted the Standard
+    // pre-ticks (atlas admin tools left unchecked) because the
+    // re-tick only happened on the separate Apply-level submit.
+    const chosenLevelRaw = form.get("consent_level");
+    const chosenLevel: ConsentLevel | null =
+      chosenLevelRaw === "readonly" || chosenLevelRaw === "standard" || chosenLevelRaw === "full"
+        ? chosenLevelRaw
+        : null;
+    const appliedLevel = form.get("consent_applied_level");
+    const tools =
+      chosenLevel !== null && chosenLevel !== appliedLevel
+        ? [...defaultSelection(offer, chosenLevel)]
+        : form.getAll("consent_tool").filter((v): v is string => typeof v === "string");
     const grant = grantFromSelection(offer, {
-      tools: form.getAll("consent_tool").filter((v): v is string => typeof v === "string"),
+      tools,
       extraCapabilities: form.getAll("consent_cap").filter((v): v is string => typeof v === "string"),
       orphanScopes: form.getAll("consent_scope").filter((v): v is string => typeof v === "string"),
     });

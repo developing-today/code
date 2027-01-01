@@ -967,6 +967,39 @@ describe("private Launchpad catalog enrollment and routing", () => {
     expect(auth.ok && auth.token.capabilities).toEqual(["cf.zones.list"]);
   });
 
+  it("consent v2: choosing Full then Approve applies Full (atlas checked) without Apply-level", async () => {
+    const { env } = makeTestEnv();
+    stubFetch();
+    // Page renders at Standard (applied level standard, atlas admin
+    // tools unchecked); the owner picks Full and presses Approve
+    // directly. The grant must be the Full selection, not the
+    // Standard ticks the form happened to carry.
+    const { tokenRes, html } = await authorizeAndExchange(
+      env,
+      { scope: "mcpx atlas:read atlas:admin" },
+      {},
+      "M4 Test Client",
+      {
+        consent_v: "2",
+        consent_applied_level: "standard",
+        consent_level: "full",
+        consent_tool: "atlas.search",
+      },
+    );
+    expect(html).toContain('name="consent_applied_level" value="standard"');
+    expect(tokenRes.status).toBe(200);
+    const body = (await tokenRes.json()) as { access_token: string; scope: string };
+    expect(body.scope).toContain("atlas:read");
+    expect(body.scope).toContain("atlas:admin");
+    const auth = await authenticateAccessToken(mcpPost("/mcp", body.access_token), env);
+    expect(auth.ok).toBe(true);
+    if (auth.ok) {
+      expect(auth.token.capabilities).toContain("atlas.search");
+      expect(auth.token.capabilities).toContain("atlas.cache.purge");
+      expect(auth.token.capabilities).toContain("atlas.retained.promote");
+    }
+  });
+
   it("preserves mixed bridge and Fleet discovery and permanently drops the owner grant on refresh downscope", async () => {
     const { env } = makeTestEnv();
     env.FLEET_HOSTED_BASE = "https://fleet-hosted.developing-today.workers.dev";
