@@ -1313,6 +1313,8 @@ records = |model| {
     ops = current_ops(model)
     fields = [
         { key: "app_id", value: RocJson.String("cal-shared") },
+        { key: "tzdb_version", value: RocJson.String(PinnedZone.tzdb_version) },
+        { key: "tzdb_profile", value: RocJson.String("pinned-current-rule-subset") },
         { key: "replica", value: RocJson.String(model.current) },
         { key: "viewer", value: RocJson.String(model.viewer) },
         { key: "replicas", value: RocJson.Number(U64.to_str(List.len(model.replicas))) },
@@ -2295,4 +2297,13 @@ expect {
     a = run(init(0), ["add-ixdtf first 2026-11-01T01:30:00-04:00[America/New_York] 30 First", "add-ixdtf second 2026-11-01T01:30:00-05:00[America/New_York] 30 Second", "grant bob edit", "as bob", "sync alice bob", "move-ixdtf second 2026-11-02T09:15:00+05:45[Asia/Kathmandu] 45", "syncall"])
     b = run(init(0), ["add first 2026-11-01 05:30 30 First", "add second 2026-11-01 06:30 30 Second", "grant bob edit", "as bob", "sync alice bob", "move second 2026-11-02 03:30 45", "syncall"])
     snapshot(a) == snapshot(b) and snapshot(restore(snapshot(a))) == snapshot(a)
+}
+
+# Runtime rules receipt is additive, not provenance for old saved events.
+expect {
+    m = init(0)
+    r = records(m)
+    Str.contains(r, "\"tzdb_version\":\"2025b\"")
+    and Str.contains(r, "\"tzdb_profile\":\"pinned-current-rule-subset\"")
+    and records(restore(snapshot(m))) == r
 }
