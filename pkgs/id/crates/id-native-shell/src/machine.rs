@@ -101,7 +101,11 @@ fn play(
             KeyCode::Backspace => buttons.push("Backspace".into()),
             _ => {
                 if let Some(text) = &key.text {
-                    buttons.extend(text.chars().filter(|c| !c.is_control()).map(|c| c.to_string()));
+                    buttons.extend(
+                        text.chars()
+                            .filter(|c| !c.is_control())
+                            .map(|c| c.to_string()),
+                    );
                 }
             }
         }
