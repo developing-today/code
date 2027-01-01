@@ -95,9 +95,9 @@ const options = {
 // Cut one browser delivery before it reaches workerd or after workerd has
 // committed the reply. The page never receives a successful response in
 // either case. Read the database independently through the guest API.
-async function interruptReply(page, panel, phase) {
+async function interruptReply(page, panel, phase, disconnect = false) {
   const message = "Test interruption " + phase;
-  await page.evaluate(({phase,message}) => {
+  await page.evaluate(({phase,message,disconnect}) => {
     const send = window.fetch.bind(window);
     window.fetch = async (url, init) => {
       if (init?.method !== "POST" || new URL(url, location.href).pathname !== "/try/graph/api")
@@ -109,12 +109,16 @@ async function interruptReply(page, panel, phase) {
         if (!response.ok) return response;
         await response.json();
       }
-      throw new TypeError(message);
+      // Gateway errors retain a retryable draft. A transport failure
+      // instead moves this text reply into the account-scoped outbox.
+      if (disconnect) throw new TypeError(message);
+      return Response.json({error:message}, {status:503});
     };
-  }, {phase,message});
+  }, {phase,message,disconnect});
   await panel.getByText("Reply publicly").click();
-  await panel.getByText(message, {exact:true}).waitFor();
-  assert.equal(await panel.locator(".public-composer textarea").inputValue(), "See you there");
+  const notice = disconnect ? "Offline — queued post to retry automatically when online." : message;
+  await panel.getByText(notice, {exact:true}).waitFor();
+  assert.equal(await panel.locator(".public-composer textarea").inputValue(), disconnect ? "" : "See you there");
   return page.evaluate(() => window.interruptedReply);
 }
 
@@ -927,6 +931,32 @@ async function exercise(page, mf) {
     } finally {
       await chatTab.close();
     }
+    // Drop the connection after a real commit. The automatic retry must
+    // keep the exact delivery identity, even when the reply already exists.
+    await page.goto(social+"irc&room=weekly");
+    await panel.getByRole("button",{name:"Reply",exact:true}).click();
+    await panel.locator(".public-composer textarea").fill("See you there");
+    const sent = publicPosts.length;
+    const interrupted = await interruptReply(page,panel,"after commit",true);
+    const outbox = () => page.evaluate(()=>JSON.parse(localStorage.getItem("id.launchpad.outbox.v1") || "[]"));
+    const queued = await outbox();
+    assert.equal(queued.length,1);
+    assert.equal(queued[0].kind,"public");
+    assert.equal(queued[0].room,"weekly");
+    assert.equal(queued[0].viewer,actor.id);
+    assert.deepEqual(queued[0].payload,interrupted);
+    assert.deepEqual(publicPosts.slice(sent),[interrupted]);
+    const replies = () => graphPage(mf,{room:"weekly",thread:interrupted.replyTo});
+    const saved = (await replies()).items;
+    assert.equal(saved.length,1);
+    assert.equal(saved[0].text,"See you there");
+    await panel.getByText("Refresh",{exact:true}).click();
+    await panel.getByText("Posted publicly.",{exact:true}).waitFor();
+    assert.deepEqual(publicPosts.slice(sent),[interrupted,interrupted]);
+    assert.deepEqual(publicViewers.slice(sent),[actor.id,actor.id]);
+    assert.deepEqual(await outbox(),[]);
+    assert.deepEqual((await replies()).items.map(row=>row.id),[saved[0].id]);
+    console.log("Verified an interrupted public reply drains from the outbox without a duplicate");
     nextScenario();
     // Create a second resident credential last. Chromium's virtual
     // authenticator automatically picks a credential, while the earlier
