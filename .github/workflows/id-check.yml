@@ -554,9 +554,9 @@ jobs:
         id: cargo-artifacts-cache
         with:
           path: ${{ runner.temp }}/cargo-nix-cache
-          key: id-check-cargo-nix-cache-v4-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/nix/**') }}-${{ hashFiles('pkgs/id/web/**', 'pkgs/id/web/src/**', 'pkgs/id/examples/roc-world/**', 'pkgs/id/browser/src/indexeddb_store.ts', 'pkgs/id/contract/shell-contract.v1.json', 'pkgs/id/crates/id-web/src/templates.rs') }}
+          key: id-check-cargo-nix-cache-v4-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/examples/*/Cargo.toml', 'pkgs/id/firmware/Cargo.toml', 'pkgs/id/.cargo/config.toml', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/nix-common.nix', 'pkgs/id/nix/**') }}-${{ hashFiles('pkgs/id/web/**', 'pkgs/id/web/src/**', 'pkgs/id/examples/roc-world/**', 'pkgs/id/browser/src/indexeddb_store.ts', 'pkgs/id/contract/shell-contract.v1.json', 'pkgs/id/crates/id-web/src/templates.rs') }}
           restore-keys: |
-            id-check-cargo-nix-cache-v4-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/nix/**') }}-
+            id-check-cargo-nix-cache-v4-${{ hashFiles('pkgs/id/Cargo.lock', 'pkgs/id/Cargo.toml', 'pkgs/id/crates/*/Cargo.toml', 'pkgs/id/examples/*/Cargo.toml', 'pkgs/id/firmware/Cargo.toml', 'pkgs/id/.cargo/config.toml', 'pkgs/id/rust-toolchain.toml', 'pkgs/id/flake.lock', 'pkgs/id/flake.nix', 'pkgs/id/nix-common.nix', 'pkgs/id/nix/**') }}-
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
           extra-conf: |
