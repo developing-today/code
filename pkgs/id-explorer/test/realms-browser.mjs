@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { releaseHost } from "./staged-launchpad-worker.mjs";
 import { chromium } from "playwright-core";
+import { miniflareBrowserArgs } from "./miniflare-browser.mjs";
 import { playHollow } from "./hollow-play.mjs";
 
 if (process.argv.length !== 2) throw new Error("Usage: node test/realms-browser.mjs");
@@ -571,15 +572,14 @@ const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(o
 let browser;
 try {
   // Real HTTPS requests preserve File bodies and Set-Cookie processing.
-  // Trust the local Miniflare certificate only in this disposable context.
-  const {port} = await mf.ready;
+  const args = await miniflareBrowserArgs(await mf.ready);
   await verify(mf);
   enrolling = false;
   browser = await chromium.launch({
     executablePath: process.env.CHROME_BIN,
-    args: ["--no-proxy-server", "--host-resolver-rules=MAP id.test 127.0.0.1:" + port + ", MAP * ~NOTFOUND"],
+    args,
   });
-  const profile = () => browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: "block"});
+  const profile = () => browser.newContext({serviceWorkers: "block"});
   const context = await profile();
   await playHollow(browser,context,origin);
   await lantern(await context.newPage());
