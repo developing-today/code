@@ -1,3 +1,7 @@
+//! ABI.md drift-audit note (2027-01-01): pure Rust host-side property test.
+//! Verifies `id_sync::federation::slices::b32_ingest_gate` only; defines no
+//! `wasm32` `web_*` exports, `plaza_*` guest ABI v1 symbols, or
+//! `roc_init`/`roc_update`/`roc_view` native stdio callbacks.
 //! Property-based tests for `id_sync::federation::slices::b32_ingest_gate` (Refs #10233).
 //!
 //! Covers `FreshnessWindow` saturating boundary semantics, `Envelope::preimage` domain prefix and
