@@ -1,5 +1,17 @@
 //! Property-based tests for `id_sync::admission` (`BridgeBatchAdmission`
 //! binding/topic invariants, durable construction, and domain separation constants).
+//!
+//! # ABI.md Drift Audit (`2027-01-01T02:08:43Z`)
+//!
+//! Audited against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` at base `9103e0d1851311df003b27945ef827588749e5ec`.
+//!
+//! - **Surface**: Pure Rust `id-sync` property-based test suite for `BridgeBatchAdmission`
+//!   binding/topic invariants; defines no `extern "C"`, `#[no_mangle]`, `roc_fx_*`, or
+//!   `roc_alloc` FFI symbols.
+//! - **Drift Status**: Zero ABI drift detected; no Roc host/guest calling-convention boundary is
+//!   crossed by this test module.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
