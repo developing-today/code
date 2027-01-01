@@ -15,8 +15,8 @@ fn public_hex(seed: u8) -> String {
 }
 
 #[test]
-fn log_merge_is_commutative_associative_and_idempotent_with_convergent_apply()
--> Result<(), String> {
+fn log_merge_is_commutative_associative_and_idempotent_with_convergent_apply() -> Result<(), String>
+{
     let k1 = signing_key(11);
     let k2 = signing_key(22);
     let k3 = signing_key(33);
@@ -34,10 +34,7 @@ fn log_merge_is_commutative_associative_and_idempotent_with_convergent_apply()
         )
         .map_err(|err| err.to_string())?;
     let r2 = log_a
-        .append(
-            &k1,
-            DirectoryEntry::AccountVerified { id: public_hex(11) },
-        )
+        .append(&k1, DirectoryEntry::AccountVerified { id: public_hex(11) })
         .map_err(|err| err.to_string())?;
     assert_eq!(log_a.len(), 2);
     assert_eq!(log_a.highest_lamport(), 2);
@@ -111,10 +108,7 @@ fn jsonl_roundtrip_and_crash_truncated_or_modified_lines_are_classified() -> Res
         )
         .map_err(|err| err.to_string())?;
     let rec2 = log
-        .append(
-            &k1,
-            DirectoryEntry::AccountVerified { id: public_hex(44) },
-        )
+        .append(&k1, DirectoryEntry::AccountVerified { id: public_hex(44) })
         .map_err(|err| err.to_string())?;
 
     let encoded = to_jsonl(&log).map_err(|err| err.to_string())?;
@@ -139,7 +133,10 @@ fn jsonl_roundtrip_and_crash_truncated_or_modified_lines_are_classified() -> Res
     assert_eq!(loaded.skipped[0].line, 2);
     assert!(matches!(loaded.skipped[0].reason, SkipReason::Malformed(_)));
     assert_eq!(loaded.skipped[1].line, 3);
-    assert!(matches!(loaded.skipped[1].reason, SkipReason::Unverified(_)));
+    assert!(matches!(
+        loaded.skipped[1].reason,
+        SkipReason::Unverified(_)
+    ));
     assert_eq!(loaded.skipped[2].line, 4);
     assert_eq!(loaded.skipped[2].reason, SkipReason::Truncated);
 

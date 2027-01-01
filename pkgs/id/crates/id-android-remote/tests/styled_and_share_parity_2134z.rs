@@ -161,7 +161,13 @@ fn shared_capability_decodes_invite_and_rejects_incomplete_frames() {
         );
     }
 
-    assert!(shared_capability(&json!({"type": "view", "capability": "c", "display_name": "Sam"})).is_err());
-    assert!(shared_capability(&json!({"type": "invite", "capability": "", "display_name": "Sam"})).is_err());
+    assert!(
+        shared_capability(&json!({"type": "view", "capability": "c", "display_name": "Sam"}))
+            .is_err()
+    );
+    assert!(
+        shared_capability(&json!({"type": "invite", "capability": "", "display_name": "Sam"}))
+            .is_err()
+    );
     assert!(shared_capability(&json!({"type": "invite", "capability": "c"})).is_err());
 }

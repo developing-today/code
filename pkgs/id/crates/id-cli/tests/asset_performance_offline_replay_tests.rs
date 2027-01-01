@@ -131,9 +131,8 @@ fn offline_replay_measured_asset_cost_serde_rejects_unknown_fields_and_keeps_non
     assert_eq!(partial.audio_sources, None);
     assert_eq!(partial.complexity, None);
 
-    let unknown = serde_json::from_str::<MeasuredAssetCost>(
-        r#"{"blob_bytes": 256, "extra_field": 1}"#,
-    );
+    let unknown =
+        serde_json::from_str::<MeasuredAssetCost>(r#"{"blob_bytes": 256, "extra_field": 1}"#);
     assert!(unknown.is_err());
     Ok(())
 }
@@ -260,14 +259,16 @@ fn offline_replay_choose_declared_asset_unknown_slot_and_missing_primary_observa
     let app = parse_app_manifest(&sample_manifest_toml(), "replay-fixture")?;
     let empty = BTreeMap::new();
 
-    assert_eq!(choose_declared_asset(&app, "nonexistent", None, &empty), None);
+    assert_eq!(
+        choose_declared_asset(&app, "nonexistent", None, &empty),
+        None
+    );
     assert_eq!(choose_declared_asset(&app, "primary", None, &empty), None);
     Ok(())
 }
 
 #[test]
-fn offline_replay_choose_declared_asset_applies_independent_slot_and_shell_cutoffs() -> Result<()>
-{
+fn offline_replay_choose_declared_asset_applies_independent_slot_and_shell_cutoffs() -> Result<()> {
     let app = parse_app_manifest(&sample_manifest_toml(), "replay-fixture")?;
     let cost = |blob_bytes| MeasuredAssetCost {
         blob_bytes: Some(blob_bytes),

@@ -6,16 +6,16 @@
 //! handling, escaped `SiteMetadata::render_head`, disallowed URL rejection, and
 //! fail-closed `AnonymousAccess` spectator read-only enforcement.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use axum::body::{to_bytes, Body};
-use axum::http::{header, Method, Request, StatusCode};
+use axum::body::{Body, to_bytes};
+use axum::http::{Method, Request, StatusCode, header};
 use id_platform_html::site_equivalents::{
     AnonymousAccess, AnonymousError, GuestAction, MetadataError, SiteMetadata,
 };
 use id_platform_html::{
-    html_platform_router, render_view_to_html, HtmlAppDriver, HtmlPlatformState,
+    HtmlAppDriver, HtmlPlatformState, html_platform_router, render_view_to_html,
 };
 use tower::ServiceExt as _;
 

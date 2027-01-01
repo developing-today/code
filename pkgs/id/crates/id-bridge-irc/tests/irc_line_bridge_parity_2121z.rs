@@ -78,10 +78,7 @@ fn channel_and_nick_length_and_character_bounds_are_enforced() {
 
 #[test]
 fn ircv3_tag_escaping_and_wire_roundtrip_preserve_fields() {
-    assert_eq!(
-        escape_tag_value("a;b c\\d\re\nf"),
-        r"a\:b\sc\\d\re\nf"
-    );
+    assert_eq!(escape_tag_value("a;b c\\d\re\nf"), r"a\:b\sc\\d\re\nf");
 
     let mut tags = BTreeMap::new();
     tags.insert("msgid".to_owned(), "id;42 two\\three\r\nfour".to_owned());

@@ -43,7 +43,8 @@ fn build_two_phase_archive() -> Result<Archive, PcapError> {
     blobs.insert(blob_cid(&plan_bytes), plan_bytes.clone());
 
     let dep_cid = compute_dep_closure_cid(&[])?;
-    let out_cid = compute_output_bundle_cid(&[], &blob_cid(&records_bytes), &blob_cid(&plan_bytes))?;
+    let out_cid =
+        compute_output_bundle_cid(&[], &blob_cid(&records_bytes), &blob_cid(&plan_bytes))?;
 
     let mut phases = Vec::new();
     let mut prev = genesis.clone();
@@ -195,9 +196,15 @@ fn telemetry_error_codes_and_enum_wire_helpers_are_stable() {
         "limit_exceeded"
     );
 
-    assert_eq!(RedactionMode::PublicReplayable.as_str(), "public_replayable");
+    assert_eq!(
+        RedactionMode::PublicReplayable.as_str(),
+        "public_replayable"
+    );
     assert!(!RedactionMode::PublicReplayable.is_scoped());
-    assert_eq!(RedactionMode::ScopedReplayable.as_str(), "scoped_replayable");
+    assert_eq!(
+        RedactionMode::ScopedReplayable.as_str(),
+        "scoped_replayable"
+    );
     assert!(RedactionMode::ScopedReplayable.is_scoped());
 
     assert_eq!(Visibility::Public.as_str(), "public");
@@ -249,7 +256,10 @@ fn archive_roundtrip_graph_object_and_structural_guards() {
             ));
         }
 
-        assert!(matches!(read_archive(b"wrong-magic-prefix-000000000000000000000000000"), Err(PcapError::BadMagic)));
+        assert!(matches!(
+            read_archive(b"wrong-magic-prefix-000000000000000000000000000"),
+            Err(PcapError::BadMagic)
+        ));
 
         let mut over_ceiling = archive.clone();
         over_ceiling.manifest.max_phases = MAX_PHASES_CEILING + 1;
