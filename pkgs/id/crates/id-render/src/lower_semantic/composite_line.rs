@@ -19,8 +19,8 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use super::protocols::{lower_gemini_node, lower_gopher_node};
 use super::composite::{active_tab, dialog_hidden, is_disabled, term_preference, title_or};
+use super::protocols::{lower_gemini_node, lower_gopher_node};
 use super::{
     SemanticDocNode, sanitize_gemtext_plain_line, sanitize_gopher_field, sanitize_route_segment,
     strip_ansi_and_ctrl,
@@ -52,7 +52,11 @@ fn numbered_tabs(children: &[SemanticDocNode]) -> Vec<String> {
 
 /// A route under `base` for one action or input name.
 fn route(base: &str, segment: &str, name: &str) -> String {
-    format!("{}/{segment}/{}", base.trim_end_matches('/'), sanitize_route_segment(name))
+    format!(
+        "{}/{segment}/{}",
+        base.trim_end_matches('/'),
+        sanitize_route_segment(name)
+    )
 }
 
 /// Keep explicit tab actions alongside the numbered, readable panels.
@@ -60,7 +64,9 @@ fn tab_action(attrs: &BTreeMap<String, String>, base: &str) -> Option<(String, S
     if is_disabled(attrs) {
         return None;
     }
-    let action = attrs.get("action").filter(|value| !value.trim().is_empty())?;
+    let action = attrs
+        .get("action")
+        .filter(|value| !value.trim().is_empty())?;
     let marker = if active_tab(attrs) { " *" } else { "" };
     let label = format!("[Tab{marker}] {}", title_or(attrs, "Tab"));
     Some((route(base, "action", action), label))
@@ -116,11 +122,7 @@ pub(super) fn lower_gopher_composite(
                 let suffix = if disabled { " (disabled)" } else { "" };
                 info(out, &format!("< {label} >{suffix}"));
             } else {
-                let selector = route(
-                    base_selector,
-                    "action",
-                    &sanitize_gopher_field(action),
-                );
+                let selector = route(base_selector, "action", &sanitize_gopher_field(action));
                 let _ = write!(
                     out,
                     "1{}\t{selector}\t{host}\t{port}\r\n",
@@ -230,7 +232,11 @@ pub(super) fn lower_gemini_composite(
         }
     };
     let heading = |body: &mut String, level: &str, fallback: &str| {
-        let _ = writeln!(body, "{level} {}", strip_ansi_and_ctrl(title_or(attrs, fallback)));
+        let _ = writeln!(
+            body,
+            "{level} {}",
+            strip_ansi_and_ctrl(title_or(attrs, fallback))
+        );
     };
     match kind {
         "dialog" => {
@@ -335,7 +341,9 @@ pub(super) fn lower_gemini_composite(
 #[cfg(test)]
 mod tests {
     use super::super::composite::COMPOSITE_KINDS;
-    use super::super::{GopherLowerOptions, SemanticDoc, lower_semantic_gemini, lower_semantic_gopher};
+    use super::super::{
+        GopherLowerOptions, SemanticDoc, lower_semantic_gemini, lower_semantic_gopher,
+    };
     use super::*;
 
     fn el(

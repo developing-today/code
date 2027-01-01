@@ -77,7 +77,7 @@ jobs:
               echo "::warning::could not update AUTO_FORMAT_LAST_SUCCESS_SHA; the next run will re-check this range."
             fi
           }
-          changed_file="$(mktemp)"
+          changed_file="$(mktemp --suffix=.json)"
           trap 'rm -f "$changed_file"' EXIT
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -136,8 +136,13 @@ jobs:
               fi
             done
             if ((${#id_readmes[@]})); then
+              # The ID check reads pkgs/id/.editorconfig, including the
+              # Markdown line width. --no-config also skips EditorConfig.
+              # Reuse the consumed path list as an explicit empty config:
+              # keep EditorConfig without loading repository JS plugins.
+              printf '{}\n' > "$changed_file"
               nix shell --inputs-from ./pkgs/id nixpkgs#prettier --command \
-                prettier --no-config --ignore-path pkgs/id/.prettierignore --write "${id_readmes[@]}"
+                prettier --config "$changed_file" --ignore-path pkgs/id/.prettierignore --write "${id_readmes[@]}"
             fi
             if ((${#id_tests[@]})); then
               # Use the exact ID CI toolchain. Formatting stdin avoids following

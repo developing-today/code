@@ -1779,6 +1779,20 @@ fn lower_term_node(
                     lower_term_node(child, depth + 1, opts, links, out_lines);
                 }
             }
+            "status-bar" => {
+                let mut t = String::new();
+                if let Some(title) = attr_non_empty(attrs, "title") {
+                    t.push_str(&strip_ansi_and_ctrl(title));
+                    t.push_str(": ");
+                }
+                flatten_text(node, &mut t);
+                let trimmed = t.trim();
+                out_lines.push(if opts.ansi {
+                    format!("{pad}\x1b[7m Status: {trimmed} \x1b[0m")
+                } else {
+                    format!("{pad}[Status] {trimmed}")
+                });
+            }
             "divider" => {
                 out_lines.push(format!("{pad}---"));
             }
@@ -2339,7 +2353,12 @@ mod tests {
         ] {
             assert_eq!(escape_html(&format!("a{ch}b")), "ab", "U+{:04X}", ch as u32);
             // The terminal/Gopher/Gemini stripper must agree (#22028).
-            assert_eq!(strip_ansi_and_ctrl(&format!("a{ch}b")), "ab", "U+{:04X}", ch as u32);
+            assert_eq!(
+                strip_ansi_and_ctrl(&format!("a{ch}b")),
+                "ab",
+                "U+{:04X}",
+                ch as u32
+            );
         }
         // Ordinary directional text (Hebrew letters) is not a control and
         // must pass through untouched.

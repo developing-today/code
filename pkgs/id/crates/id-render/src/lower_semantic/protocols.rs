@@ -254,7 +254,14 @@ pub(super) fn lower_gopher_node(
             }
             composite_kind if composite::COMPOSITE_KINDS.contains(&composite_kind) => {
                 composite_line::lower_gopher_composite(
-                    composite_kind, attrs, text.as_deref(), children, base_selector, host, port, out,
+                    composite_kind,
+                    attrs,
+                    text.as_deref(),
+                    children,
+                    base_selector,
+                    host,
+                    port,
+                    out,
                 );
             }
             "alert" => {
@@ -539,7 +546,13 @@ pub(super) fn lower_gemini_node(
             }
             composite_kind if composite::COMPOSITE_KINDS.contains(&composite_kind) => {
                 composite_line::lower_gemini_composite(
-                    composite_kind, attrs, text.as_deref(), children, clean_base, body, prompts,
+                    composite_kind,
+                    attrs,
+                    text.as_deref(),
+                    children,
+                    clean_base,
+                    body,
+                    prompts,
                 );
             }
             "alert" => {
