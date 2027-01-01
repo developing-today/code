@@ -1,5 +1,7 @@
 //! Property-based tests for `id_sync::envelope_net` `Reply` codec and ALPN.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use id_sync::envelope_net::{ENVELOPE_ALPN, Reply};
 use proptest::prelude::*;
 
@@ -21,15 +23,18 @@ proptest! {
         let json = serde_json::to_string(&reply).map_err(|e| TestCaseError::fail(e.to_string()))?;
         let value: serde_json::Value =
             serde_json::from_str(&json).map_err(|e| TestCaseError::fail(e.to_string()))?;
-        prop_assert_eq!(value.get("status").and_then(serde_json::Value::as_str), Some(expected_tag));
+        prop_assert_eq!(
+            value.get("status").and_then(serde_json::Value::as_str),
+            Some(expected_tag)
+        );
 
         let decoded: Reply =
             serde_json::from_str(&json).map_err(|e| TestCaseError::fail(e.to_string()))?;
-        prop_assert!(if is_applied {
-            matches!(decoded, Reply::Applied)
-        } else {
-            matches!(decoded, Reply::Duplicate)
-        });
+        let decoded_is_expected = matches!(
+            (is_applied, &decoded),
+            (true, Reply::Applied) | (false, Reply::Duplicate)
+        );
+        prop_assert!(decoded_is_expected);
     }
 
     #[test]
@@ -51,7 +56,10 @@ proptest! {
         let json = serde_json::to_string(&reply).map_err(|e| TestCaseError::fail(e.to_string()))?;
         let value: serde_json::Value =
             serde_json::from_str(&json).map_err(|e| TestCaseError::fail(e.to_string()))?;
-        prop_assert_eq!(value.get("status").and_then(serde_json::Value::as_str), Some(expected_tag));
+        prop_assert_eq!(
+            value.get("status").and_then(serde_json::Value::as_str),
+            Some(expected_tag)
+        );
 
         let decoded: Reply =
             serde_json::from_str(&json).map_err(|e| TestCaseError::fail(e.to_string()))?;

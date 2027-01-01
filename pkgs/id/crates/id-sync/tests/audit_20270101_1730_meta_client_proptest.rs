@@ -1,5 +1,7 @@
 //! Property-based tests for `id_sync::meta_client` helpers and constants.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use id_sync::meta_client::{
     capped_response_error, expect_ok, MAX_RESPONSE_BYTES, META_RESPONSE_TIMEOUT,
 };
@@ -36,16 +38,20 @@ proptest! {
         hash_opt in prop::option::of(any::<[u8; 32]>()),
     ) {
         let put = expect_ok(MetaResponse::Put { success });
-        prop_assert!(matches!(put, Ok(MetaResponse::Put { success: s }) if s == success));
+        let put_ok = matches!(put, Ok(MetaResponse::Put { success: s }) if s == success);
+        prop_assert!(put_ok);
 
         let del = expect_ok(MetaResponse::Delete { success });
-        prop_assert!(matches!(del, Ok(MetaResponse::Delete { success: s }) if s == success));
+        let del_ok = matches!(del, Ok(MetaResponse::Delete { success: s }) if s == success);
+        prop_assert!(del_ok);
 
         let ren = expect_ok(MetaResponse::Rename { success });
-        prop_assert!(matches!(ren, Ok(MetaResponse::Rename { success: s }) if s == success));
+        let ren_ok = matches!(ren, Ok(MetaResponse::Rename { success: s }) if s == success);
+        prop_assert!(ren_ok);
 
         let hash = hash_opt.map(Hash::from_bytes);
         let get = expect_ok(MetaResponse::Get { hash });
-        prop_assert!(matches!(get, Ok(MetaResponse::Get { hash: h }) if h == hash));
+        let get_ok = matches!(get, Ok(MetaResponse::Get { hash: h }) if h == hash);
+        prop_assert!(get_ok);
     }
 }

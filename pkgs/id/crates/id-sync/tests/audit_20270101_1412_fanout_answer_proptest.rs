@@ -1,5 +1,7 @@
 //! Property-based tests for `id_sync::fanout_answer` invariants.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
 use std::collections::BTreeSet;
 
 use id_sync::fanout_answer::{
@@ -39,7 +41,9 @@ fn peer_id_strategy() -> impl Strategy<Value = String> {
 
 proptest! {
     #[test]
-    fn hop_status_classification_is_mutually_exclusive_and_exhaustive(status in hop_status_strategy()) {
+    fn hop_status_classification_is_mutually_exclusive_and_exhaustive(
+        status in hop_status_strategy(),
+    ) {
         let answer = status.is_answer();
         let policy = status.is_policy_exclusion();
         let partial = status.leaves_partial();
@@ -47,8 +51,10 @@ proptest! {
         let count = u8::from(answer) + u8::from(policy) + u8::from(partial);
         prop_assert_eq!(count, 1);
 
-        let encoded = serde_json::to_string(&status).map_err(|e| TestCaseError::fail(e.to_string()))?;
-        let decoded: HopStatus = serde_json::from_str(&encoded).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let encoded =
+            serde_json::to_string(&status).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let decoded: HopStatus =
+            serde_json::from_str(&encoded).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert_eq!(decoded, status);
     }
 
@@ -85,7 +91,8 @@ proptest! {
         status in non_answer_status_strategy(),
     ) {
         prop_assume!(peer != missing);
-        let mut collector: FanoutCollector<String> = FanoutCollector::new(local_peer, Vec::new(), 0, deadline);
+        let mut collector: FanoutCollector<String> =
+            FanoutCollector::new(local_peer, Vec::new(), 0, deadline);
         prop_assert_eq!(collector.plan(&peer, vec!["me".to_owned(), peer.clone()]), Ok(()));
         prop_assert_eq!(
             collector.plan(&peer, vec!["me".to_owned(), peer.clone()]),
@@ -111,7 +118,8 @@ proptest! {
         at in any::<u64>(),
         answer_status in prop_oneof![Just(HopStatus::Answered), Just(HopStatus::Empty)],
     ) {
-        let mut collector: FanoutCollector<String> = FanoutCollector::new(local_peer, Vec::new(), 0, 100);
+        let mut collector: FanoutCollector<String> =
+            FanoutCollector::new(local_peer, Vec::new(), 0, 100);
         prop_assert_eq!(collector.plan(&peer, vec![peer.clone()]), Ok(()));
         prop_assert_eq!(
             collector.record_status(&peer, answer_status, at),
@@ -133,7 +141,13 @@ proptest! {
         let mut collector = FanoutCollector::new(local_peer, Vec::new(), 0, deadline);
         prop_assert_eq!(collector.plan(&peer, vec![peer.clone()]), Ok(()));
         prop_assert_eq!(
-            collector.record_answer(&peer, results, "sig-late".to_owned(), Some("digest".to_owned()), at),
+            collector.record_answer(
+                &peer,
+                results,
+                "sig-late".to_owned(),
+                Some("digest".to_owned()),
+                at,
+            ),
             Ok(())
         );
         prop_assert_eq!(collector.recorded_count(), 1);
@@ -146,8 +160,8 @@ proptest! {
         prop_assert_eq!(answer.unanswered_peers, vec![peer.clone()]);
         prop_assert_eq!(answer.provenance.len(), 2);
         prop_assert_eq!(answer.provenance[1].status, HopStatus::Timeout);
-        prop_assert_eq!(answer.provenance[1].responder_signature, None);
-        prop_assert_eq!(answer.provenance[1].receipt_digest, None);
+        prop_assert_eq!(&answer.provenance[1].responder_signature, &None);
+        prop_assert_eq!(&answer.provenance[1].receipt_digest, &None);
         prop_assert_eq!(answer.provenance[1].generated_at, deadline);
     }
 
@@ -170,8 +184,10 @@ proptest! {
         }
         prop_assume!(!peers.is_empty());
 
-        let mut collector_full: FanoutCollector<String> = FanoutCollector::new(local_peer.clone(), local_items.clone(), 0, deadline);
-        let mut collector_limit: FanoutCollector<String> = FanoutCollector::new(local_peer, local_items, 0, deadline);
+        let mut collector_full: FanoutCollector<String> =
+            FanoutCollector::new(local_peer.clone(), local_items.clone(), 0, deadline);
+        let mut collector_limit: FanoutCollector<String> =
+            FanoutCollector::new(local_peer, local_items, 0, deadline);
 
         let mut expected_recorded = 0_usize;
         let mut expected_partial_recorded = 0_usize;
@@ -182,8 +198,14 @@ proptest! {
             prop_assert_eq!(collector_limit.plan(peer, vec![peer.clone()]), Ok(()));
             if *record_now {
                 expected_recorded = expected_recorded.saturating_add(1);
-                prop_assert_eq!(collector_full.record_status(peer, *status, deadline.saturating_sub(1)), Ok(()));
-                prop_assert_eq!(collector_limit.record_status(peer, *status, deadline.saturating_sub(1)), Ok(()));
+                prop_assert_eq!(
+                    collector_full.record_status(peer, *status, deadline.saturating_sub(1)),
+                    Ok(())
+                );
+                prop_assert_eq!(
+                    collector_limit.record_status(peer, *status, deadline.saturating_sub(1)),
+                    Ok(())
+                );
                 if status.leaves_partial() {
                     expected_partial_recorded = expected_partial_recorded.saturating_add(1);
                     expected_partial_full = expected_partial_full.saturating_add(1);
