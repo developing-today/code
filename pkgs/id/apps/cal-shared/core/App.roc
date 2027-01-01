@@ -1923,12 +1923,12 @@ expect {
             commands = List.map(occurrences, |o| "add series-${U64.to_str(o.recurrence_id)} ${fmt_minute(o.start)} ${U64.to_str(o.duration)} ${o.summary}")
             model = run(init(0), List.concat(commands, ["grant bob freebusy", "grant carol details", "as bob", "sync alice bob", "as alice", "syncall", "range 2024-01-31 62", "freebusy bob"]))
             busy = freebusy_ics(model, "bob")
-            visible = window_view(model, "carol")
+            seen_entries = window_view(model, "carol")
             expected = "FREEBUSY:20240201T140000Z/20240201T144500Z\r\nFREEBUSY:20240329T130000Z/20240329T133000Z\r\nEND:VFREEBUSY"
             List.map(occurrences, |o| o.recurrence_id) == [jan, feb, mar]
-            and List.len(visible) == 3
-            and List.any(visible, |v| v.entry.uid == "series-${U64.to_str(jan)}" and v.entry.start == feb and v.entry.title == "Moved")
-            and List.any(visible, |v| v.entry.uid == "series-${U64.to_str(feb)}" and v.entry.start == feb and v.entry.title == "Original")
+            and List.len(seen_entries) == 3
+            and List.any(seen_entries, |v| v.entry.uid == "series-${U64.to_str(jan)}" and v.entry.start == feb and v.entry.title == "Moved")
+            and List.any(seen_entries, |v| v.entry.uid == "series-${U64.to_str(feb)}" and v.entry.start == feb and v.entry.title == "Original")
             and Str.contains(busy, expected)
             and !Str.contains(busy, "series-")
             and !Str.contains(busy, "Moved")
