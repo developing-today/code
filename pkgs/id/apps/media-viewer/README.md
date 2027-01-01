@@ -99,3 +99,16 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/media-viewer/stdio/build.sh
 - **Scheduled `pkgs/id` workflows:**
   - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
   - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)
+
+## Manifest Drift Audit
+
+Audited at base `64b6f0b5b7613e24d73da6c3c1af359d9e4597ec` (run `20270101-205715z`, model `Gemini`, `2027-01-01T20:57:15Z` / `2027-01-01T14:57:15-06:00`, seed `Gemini|2027-01-01T20:57:15Z|2027-01-01T14:57:15-06:00`):
+
+- **Manifest:** `app.toml` parses cleanly (`tomllib`).
+- **Identity:** `id = "media-viewer"`, `name = "Media Viewer"`, `version = "0.1.0"`.
+- **Classification:** `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`.
+- **Program & Interface:** `program.kind = "roc-world"`, `program.source = "program/"`, `interfaces.web.mode = "adapter"`, `interfaces.web.route = "/media-viewer"`.
+- **Platforms:** 8 declared (`roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/media-viewer-web.wasm"`.
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`.
+- **Source Verification (`core/App.roc`):** `wants = |_model| "{}"` (lines 155-155); **22** inline `expect` blocks.
+- **Drift Result:** **0 code/manifest drift** detected between `app.toml` and `core/App.roc`.
