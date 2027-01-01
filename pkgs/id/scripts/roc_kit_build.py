@@ -2,11 +2,14 @@
 import base64
 from contextlib import ExitStack, contextmanager
 import os
+import json
 import re
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+
+from roc_wasm_provenance import compiler_identity, digest
 
 
 def data_module(content):
@@ -143,18 +146,27 @@ def build(root, args, hosts):
     if args.target == "all" and args.output and (args.output.is_symlink() or not args.output.is_dir()):
         raise ValueError("--target all requires an existing output directory, not a link or file")
     outputs = {target: output_path(app, target, args, hosts) for target in targets}
+    receipts = {target: dest.with_name(dest.name + ".provenance.json")
+                for target, dest in outputs.items()}
+    for receipt in receipts.values():
+        if os.path.lexists(receipt):
+            if receipt.is_symlink() or not receipt.is_file():
+                raise ValueError(f"provenance output must be a regular file: {receipt}")
+            if not args.replace:
+                raise ValueError(f"{receipt} already exists. Use --replace to rebuild or choose --output.")
     if getattr(args, "dry_run", False):
         for target, dest in outputs.items():
             print(f"[dry-run] would build {target} at {dest.absolute()}")
+            print(f"[dry-run] would record provenance at {receipts[target].absolute()}")
         return
     roc = shutil.which(os.environ.get("ROC", "roc"))
     tag = (root / "nix/roc-version").read_text().strip()
     if not roc:
         raise ValueError(f"Roc {tag} is missing. Build in the pinned ID environment or set ROC.")
     roc = str(Path(roc).absolute())
-    actual = subprocess.run([roc, "version"], text=True, capture_output=True, check=True).stdout.strip()
-    if actual != f"Roc compiler version {tag}":
-        raise ValueError(f"expected Roc {tag}, got {actual!r}. Check ROC or the ID environment.")
+    identity = compiler_identity(Path(roc), tag)
+    core = app / "core/main.roc"
+    core_digest = digest(core)
     zig = shutil.which(os.environ.get("ZIG", "zig"))
     if not zig:
         raise ValueError("Zig is missing. Use the ID toolchain or set ZIG.")
@@ -164,15 +176,20 @@ def build(root, args, hosts):
         directory.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         staged = []
+        checked_sources = {core: core_digest}
         for target, dest in outputs.items():
             adapter = "web" if target == "room" else target
             source = app / adapter
+            entry = source / "main.roc"
+            entry_digest = digest(entry)
+            checked_sources[entry] = entry_digest
             subprocess.run(["bash", "build-host.sh"], cwd=root / "examples" / hosts[adapter],
                            env=dict(os.environ, ZIG=str(Path(zig).absolute())), check=True)
             artifact = Path(tmp).absolute() / ("native" if adapter == "stdio" else f"{adapter}.wasm")
             flags = ["--target=x64musl", "--no-cache"] if adapter == "stdio" else ["--target=wasm32", "--wasm-memory=8454144"]
             subprocess.run([roc, "build", "main.roc", *flags, f"--output={artifact}"],
                            cwd=source, check=True)
+            guest_digest = digest(artifact)
             if target == "room":
                 from roc_kit_room import room_archive
                 artifact = room_archive(root, source, artifact, live_page(root, source, artifact))
@@ -182,6 +199,23 @@ def build(root, args, hosts):
                 artifact = artifact.with_suffix(".html")
                 artifact.write_text(html, encoding="utf-8")
             staged.append((artifact, dest))
+            receipt = Path(tmp) / f"{target}.provenance.json"
+            record = {
+                "schema": "id.roc.kit-build/v1",
+                "target": target,
+                "compiler": identity,
+                "source": {"entry": f"{adapter}/main.roc", "sha256": entry_digest,
+                           "coreSha256": core_digest},
+                "guestSha256": guest_digest,
+                "artifact": {"name": dest.name, "sha256": digest(artifact)},
+            }
+            receipt.write_text(json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+            staged.append((receipt, receipts[target]))
+        if digest(Path(roc)) != identity["entrypoint_sha256"]:
+            raise ValueError("Roc compiler entrypoint changed during kit build")
+        if any(digest(path) != expected for path, expected in checked_sources.items()):
+            raise ValueError("Roc source entry changed during kit build")
         publish(directory, staged, args.replace)
     for target, dest in outputs.items():
         print(f"Built {target} at {dest.absolute()}")
+        print(f"Provenance: {receipts[target].absolute()}")

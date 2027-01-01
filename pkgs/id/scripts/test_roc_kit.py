@@ -2,6 +2,7 @@
 import base64
 from contextlib import ExitStack
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -126,7 +127,13 @@ elif sys.argv[1] == "build":
         self.assertFalse((self.root / "tests").exists())
         self.build(*flags, status=0)
         self.assertEqual((self.root / "tests").read_text(), "test\n")
-        self.assertEqual({p.name for p in folder.iterdir()}, {"pad", "pad.html", "pad.wasm", "keep"})
+        names = {"pad", "pad.html", "pad.wasm"}
+        self.assertEqual({p.name for p in folder.iterdir()}, names | {n + ".provenance.json" for n in names} | {"keep"})
+        for name in names:
+            record = json.loads((folder / (name + ".provenance.json")).read_text())
+            self.assertEqual(record["compiler"]["entrypoint_sha256"], hashlib.sha256((self.root / "roc").read_bytes()).hexdigest())
+            self.assertEqual(record["artifact"], {"name": name, "sha256": hashlib.sha256((folder / name).read_bytes()).hexdigest()})
+            self.assertEqual(record["source"]["sha256"], hashlib.sha256((self.root / "pad" / record["source"]["entry"]).read_bytes()).hexdigest())
         self.assertIn("data:text/javascript", (folder / "pad.html").read_text())
         self.assertEqual((folder / "pad").read_text(), "stdio")
         self.assertEqual((folder / "pad.wasm").read_text(), "program")
@@ -191,12 +198,25 @@ elif sys.argv[1] == "build":
             for job in jobs:
                 _, error = job.communicate(timeout=15)
                 self.assertEqual(job.returncode, 0, error)
-        self.assertEqual({p.name for p in folder.iterdir()}, names)
+        self.assertEqual({p.name for p in folder.iterdir()}, names | {n + ".provenance.json" for n in names})
+        for name in names:
+            record = json.loads((folder / (name + ".provenance.json")).read_text())
+            self.assertEqual(record["artifact"]["sha256"], hashlib.sha256((folder / name).read_bytes()).hexdigest())
         winner = (folder / "pad").read_text()
         self.assertIn(winner, {str(job.pid) for job in jobs})
         self.assertEqual((folder / "pad.wasm").read_text(), winner)
         encoded = base64.b64encode(winner.encode()).decode()
         self.assertIn(f'atob("{encoded}")', (folder / "pad.html").read_text())
+
+    def test_receipt_collision_refuses_before_build(self):
+        self.cli("new", "pad")
+        self.fake_toolchain()
+        folder = self.root / "out"
+        folder.mkdir()
+        (folder / "pad.html.provenance.json").mkdir()
+        self.assertIn("regular file", self.build("--target", "web", "--output", "out/pad.html", "--replace"))
+        self.assertFalse((self.root / "tests").exists())
+        self.assertFalse((folder / "pad.html").exists())
 
     def test_failed_rebuild_preserves_output(self):
         # Oracle: a partial compiler write never replaces an existing executable.
