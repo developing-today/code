@@ -1,13 +1,13 @@
 # ID Docs-vs-Code Drift Audit: Slice 49 (`id-import-atproto` crate module docs)
 
 - **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
-- **Batch:** `20792-b16` (Series 1; re-audited in `b234`, `b246`)
-- **Base SHA:** `999ebc68330133ca146e50a4df6c660a954f17f3` (initial snapshot `41e314654146ddb834029316caa54f0bf3dd3119`)
-- **Re-audited (UTC):** `2027-01-01T11:11:00Z` (`compiled_by_producer: false`, statically audited only)
+- **Batch:** `20792-b16` (Series 1; re-audited in `b234`, `b246`, `b254`)
+- **Base SHA:** `e8c9fe53beb97732ff30a169357490b91c633703` (initial snapshot `41e314654146ddb834029316caa54f0bf3dd3119`)
+- **Re-audited (UTC):** `2027-01-01T13:31:00Z` (`compiled_by_producer: false`, statically audited only)
 - **Audited crate:** [`pkgs/id/crates/id-import-atproto/Cargo.toml`](../../../pkgs/id/crates/id-import-atproto/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-import-atproto/src/lib.rs), [`src/main.rs`](../../../pkgs/id/crates/id-import-atproto/src/main.rs) (`src/*.rs`)
 - **Summary:** 8 claims checked -- 8 holds, 0 drifted, 0 unverifiable.
 
-> **Status update (`999ebc683301`, 2027-01-01 UTC):** Re-audited statically against `999ebc68330133ca146e50a4df6c660a954f17f3` (`compiled_by_producer: false`). All 8 claims continue to **hold** verbatim (`id-import-atproto` remains a leaf crate with zero `id-*` dependencies, CLI binary at `src/main.rs`, 16 `pub mod` exports, and all documented Slices 1-5 symbols present).
+> **Status update (`e8c9fe53be`, 2027-01-01 UTC):** Re-audited statically against `e8c9fe53beb97732ff30a169357490b91c633703` (`compiled_by_producer: false`). All 8 claims continue to **hold** verbatim (`id-import-atproto` remains a leaf crate with zero `id-*` dependencies, CLI binary at `src/main.rs`, 16 `pub mod` exports, and all documented Slices 1-5 symbols present).
 
 ## Claim Table
 
@@ -24,7 +24,7 @@
 
 ## Drifts to Follow Up
 
-None. All 8 checked claims in `id-import-atproto` hold against `HEAD` at `999ebc68330133ca146e50a4df6c660a954f17f3`.
+None. All 8 checked claims in `id-import-atproto` hold against `HEAD` at `e8c9fe53beb97732ff30a169357490b91c633703`.
 
 ## Related Living Specifications
 
