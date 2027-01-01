@@ -797,8 +797,11 @@ async function exercise(page, mf) {
     // room settings. Both social surfaces replay the same first roll.
     const deal = social+"shutter-nine&seed=2718";
     await page.goto(deal+"&room=weekly&extra=omit");
+    await page.locator('body[data-state="ready"]').waitFor();
+    const opening = await page.textContent("#records");
     await page.click('#keys [data-key="x"]');
     const roll = await page.textContent("#records");
+    assert.notEqual(roll,opening,"the sender made a move before sharing");
     const discussion = page.locator("[data-public-room]");
     await page.getByRole("button",{name:"Options",exact:true}).click();
     await page.locator('#cabinet-tools[aria-expanded="true"]').waitFor();
@@ -821,9 +824,21 @@ async function exercise(page, mf) {
       assert.equal(await play.getAttribute("href"),deal);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     }
-    await page.goto(deal);
-    await page.click('#keys [data-key="x"]');
-    assert.equal(await page.textContent("#records"),roll);
+    // The publisher autosaves under the deal seed. A recipient has an
+    // independent session and must see the opening, never the saved move.
+    const recipient = await page.context().browser().newPage({
+      ignoreHTTPSErrors:true, serviceWorkers:"block",
+    });
+    try {
+      recipient.on("pageerror", err => errors.push(err.message));
+      await recipient.goto(deal);
+      await recipient.locator('body[data-state="ready"]').waitFor();
+      assert.equal(await recipient.textContent("#records"),opening);
+      await recipient.click('#keys [data-key="x"]');
+      assert.equal(await recipient.textContent("#records"),roll);
+    } finally {
+      await recipient.close();
+    }
     assert.equal(publicPosts.length,7);
     console.log("Verified explicit public challenge and reproducible first roll");
 
