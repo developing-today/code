@@ -162,6 +162,7 @@ import {
 } from "./pm-mcp";
 
 import { handleManagedMcp, managedBearer } from "./managed-mcp";
+import { recordCommands } from "./command-log";
 import {
   approveDeviceCodeRecord,
   denyDeviceCodeRecord,
@@ -618,8 +619,7 @@ export function versionAnswer(env: Env): { ok: true; service: string; version: s
   return { ok: true, service: "mcpx", version: version || "unknown" };
 }
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+async function handleFetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
 
@@ -1455,6 +1455,24 @@ export default {
     }
     const batchStatus = statuses.every((s) => s === statuses[0]) ? statuses[0] : 200;
     return json(responses, batchStatus, { "cache-control": "no-store" });
+}
+
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const startedAt = Date.now();
+    const path = new URL(request.url).pathname;
+    // Note every command that comes into MCP (#36123) for the PM
+    // Console's Live view. Clones are read after the answer is on
+    // its way; the command itself is never delayed or gated by it.
+    const isMcpDoor = request.method === "POST" && (path === "/mcp" || path === "/");
+    const requestClone = isMcpDoor ? request.clone() : null;
+    const response = await handleFetch(request, env);
+    if (requestClone) {
+      const recording = recordCommands(requestClone, response.clone(), env, startedAt);
+      if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(recording);
+      else void recording;
+    }
+    return response;
   },
 };
 
