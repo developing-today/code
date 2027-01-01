@@ -83,7 +83,7 @@ proptest! {
         prop_assert!(matches!(
             overflow,
             Err(PoolError::PoolSaturated { app_id: ref err_app }) if err_app == &app_id
-        ));
+        ), "assertion failed");
     }
 
     #[test]

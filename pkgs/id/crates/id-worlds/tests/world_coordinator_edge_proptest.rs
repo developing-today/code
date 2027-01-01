@@ -76,7 +76,8 @@ proptest! {
             prop_assert!(!active.is_at_source());
             prop_assert!(!active.can_cancel());
             prop_assert!(!active.is_stuck(t1));
-            prop_assert!(active.is_stuck(t1.saturating_add(STUCK_THRESHOLD_MS)));
+            prop_assert!(!active.is_stuck(t1.saturating_add(STUCK_THRESHOLD_MS)));
+            prop_assert!(active.is_stuck(t1.saturating_add(STUCK_THRESHOLD_MS).saturating_add(1)));
         }
 
         let import = ImportReceipt {

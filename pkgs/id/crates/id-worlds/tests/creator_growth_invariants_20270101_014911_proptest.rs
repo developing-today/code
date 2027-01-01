@@ -85,7 +85,7 @@ proptest! {
 
         let view = builder.finish();
         prop_assert_eq!(view.schema_version, GROWTH_SCHEMA_VERSION);
-        prop_assert_eq!(view.author, author);
+        prop_assert_eq!(&view.author, &author);
         prop_assert_eq!(view.built_at_ms, built_at_ms);
         prop_assert_eq!(view.worlds.len(), 1);
         prop_assert!(view.world(&world_id).is_some());
@@ -209,7 +209,7 @@ proptest! {
         prop_assert!(matches!(
             builder.add_world(&world_id, Cursor::new(b"")),
             Err(GrowthError::MissingHeader { .. })
-        ));
+        ), "assertion failed");
 
         // Wrong world_id -> WrongWorld
         let other_world = format!("{world_id}-other");
@@ -217,14 +217,14 @@ proptest! {
         prop_assert!(matches!(
             builder.add_world(&world_id, Cursor::new(wrong_world_journal.as_bytes())),
             Err(GrowthError::WrongWorld { ref found, .. }) if found == &other_world
-        ));
+        ), "assertion failed");
 
         // Unsupported version -> UnsupportedJournalVersion
         let bad_ver_journal = header_line(&world_id, bad_version);
         prop_assert!(matches!(
             builder.add_world(&world_id, Cursor::new(bad_ver_journal.as_bytes())),
             Err(GrowthError::UnsupportedJournalVersion { version, .. }) if version == bad_version
-        ));
+        ), "assertion failed");
 
         // Builder remains unchanged after all rejected worlds.
         prop_assert!(builder.finish().worlds.is_empty());

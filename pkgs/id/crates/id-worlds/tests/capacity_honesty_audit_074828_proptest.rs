@@ -207,13 +207,13 @@ proptest! {
         let Some(fan_out) = report.dimension(CapacityDimension::FanOut).and_then(|d| d.measured()) else {
             return Err(TestCaseError::fail("expected measured FanOut"));
         };
-        prop_assert!(matches!(fan_out.trend, Some(Trend::Rising { .. })));
+        prop_assert!(matches!(fan_out.trend, Some(Trend::Rising { .. })), "assertion failed");
         prop_assert!(fan_out.eta_secs.is_some());
 
         let Some(members) = report.dimension(CapacityDimension::Members).and_then(|d| d.measured()) else {
             return Err(TestCaseError::fail("expected measured Members"));
         };
-        prop_assert!(matches!(members.trend, Some(Trend::Falling { .. })));
+        prop_assert!(matches!(members.trend, Some(Trend::Falling { .. })), "assertion failed");
         prop_assert_eq!(members.eta_secs, None);
     }
 }

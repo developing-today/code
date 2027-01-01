@@ -54,7 +54,7 @@ proptest! {
     fn decode_hex_rejects_odd_lengths_and_non_hex_characters(
         bytes in proptest::collection::vec(any::<u8>(), 0..=128),
         extra_nibble in prop::sample::select(vec!['0', '5', '9', 'a', 'f', 'A', 'F']),
-        bad_char in "[g-zG-Z!@#$%^&*()_+=\-]",
+        bad_char in "[g-zG-Z!@#$%^&*()_+=\\-]",
     ) {
         let base = encode_hex(&bytes);
 
@@ -71,7 +71,7 @@ proptest! {
 
     #[test]
     fn decode_hex_enforces_exact_max_frame_bytes_boundary(fill_byte in any::<u8>()) {
-        prop_assert_eq!(decode_hex(""), Some(Vec::new()));
+        prop_assert_eq!(decode_hex(""), Some(Vec::<u8>::new()));
 
         let pair = encode_hex(&[fill_byte]);
         let exact = pair.repeat(MAX_FRAME_BYTES);

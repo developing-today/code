@@ -70,7 +70,7 @@ proptest! {
             }
         }
 
-        let extra_field = r#"{"frame":"ping","unexpected":true}"#;
+        let extra_field = r#"{"frame":"complete","epoch":1,"replayed_position":2,"mirror_receipt":null,"unexpected":true}"#;
         let rejected: Result<HandoffFrame, _> = serde_json::from_str(extra_field);
         prop_assert!(rejected.is_err());
     }

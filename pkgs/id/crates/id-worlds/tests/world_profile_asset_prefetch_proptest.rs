@@ -141,7 +141,7 @@ proptest! {
             tracker.apply_replica(wrong_room),
             Err(WorldProfileError::RoomMismatch { ref expected, ref got })
                 if expected == &room_a && got == &room_b
-        ));
+        ), "assertion failed");
 
         let good_snap = RichReplicaEnvelope::new(
             room_a.clone(),
@@ -180,7 +180,7 @@ proptest! {
                 err,
                 WorldProfileError::EpochRegression { current, got }
                     if current == epoch && got == lower_epoch
-            ));
+            ), "assertion failed");
         } else {
             return Err(TestCaseError::fail("epoch regression unexpectedly succeeded"));
         }

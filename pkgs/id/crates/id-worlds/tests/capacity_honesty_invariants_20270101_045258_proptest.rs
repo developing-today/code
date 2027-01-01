@@ -55,7 +55,7 @@ proptest! {
                 reason: UnavailableReason::NoCap,
                 measured_at_unix: None,
             }
-        ));
+        ), "assertion failed");
 
         // No samples in window always reports Unavailable(NoSamples).
         if curve.cap > 0 {
@@ -68,7 +68,7 @@ proptest! {
                     reason: UnavailableReason::NoSamples,
                     measured_at_unix: None,
                 }
-            ));
+            ), "assertion failed");
         }
 
         let res = forecast(&curve, now, &thresholds);

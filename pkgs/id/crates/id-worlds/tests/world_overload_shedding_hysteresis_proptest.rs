@@ -154,8 +154,8 @@ proptest! {
             HostCapacitySnapshot::default()
         };
         let report = controller.observe(&hotness_report(band, samples), &host);
-        prop_assert_eq!(controller.report(), report);
         prop_assert_eq!(controller.report_ref(), &report);
+        prop_assert_eq!(&controller.report(), &report);
 
         let Ok(json) = serde_json::to_string(&report) else {
             return Err(TestCaseError::fail("OverloadReport serialization failed"));

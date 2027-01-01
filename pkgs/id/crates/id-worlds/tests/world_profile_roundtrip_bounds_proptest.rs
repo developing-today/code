@@ -63,8 +63,8 @@ proptest! {
             prop_assert!(delta.is_ok());
             if let Ok(env) = delta {
                 let err = tracker.apply_replica(env);
-                prop_assert_eq!(err, Err(WorldProfileError::NoSnapshot));
-                if let Err(e) = err {
+                prop_assert_eq!(&err, &Err(WorldProfileError::NoSnapshot));
+                if let Err(e) = &err {
                     prop_assert_eq!(e.code(), "no_snapshot");
                     prop_assert!(e.is_sequence_or_epoch_error());
                     prop_assert!(!e.is_asset_cache_error());
@@ -212,10 +212,10 @@ proptest! {
             let changed = make_asset(&asset_id, digest_b, true);
             let conflict = tracker.register_asset(changed);
             prop_assert_eq!(
-                conflict,
-                Err(WorldProfileError::ImmutableAssetConflict(asset_id))
+                &conflict,
+                &Err(WorldProfileError::ImmutableAssetConflict(asset_id))
             );
-            if let Err(e) = conflict {
+            if let Err(e) = &conflict {
                 prop_assert!(e.is_asset_cache_error());
                 prop_assert!(!e.is_sequence_or_epoch_error());
                 prop_assert_eq!(e.code(), "immutable_asset_conflict");

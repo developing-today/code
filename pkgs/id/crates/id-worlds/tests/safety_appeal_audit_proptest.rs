@@ -39,9 +39,9 @@ proptest! {
         let Ok(verified) = signed.verify() else {
             return Err(TestCaseError::fail("freshly signed appeal must verify"));
         };
-        prop_assert_eq!(verified.appellant, expected_appellant);
-        prop_assert_eq!(verified.action_hash, action_hash);
-        prop_assert_eq!(verified.detail, detail);
+        prop_assert_eq!(&verified.appellant, &expected_appellant);
+        prop_assert_eq!(&verified.action_hash, &action_hash);
+        prop_assert_eq!(&verified.detail, &detail);
         prop_assert_eq!(verified.filed_at_ms, filed_at_ms);
 
         // AppealFact::appeal succeeds with matching id and rejects mismatched id.

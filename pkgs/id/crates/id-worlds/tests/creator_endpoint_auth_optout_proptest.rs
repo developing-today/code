@@ -193,7 +193,7 @@ proptest! {
             prop_assert!(matches!(
                 serve(&dashboard, Some(&wrong_role_other), &list),
                 Err(EndpointError::WrongRole { role }) if role == non_author_role
-            ));
+            ), "assertion failed");
 
             // 4. Valid different author + Author role -> NotAuthor.
             let other_author_caller = CallerAuth {
@@ -298,7 +298,7 @@ proptest! {
                         prop_assert_eq!(res.err().map(|e| e.to_string()), missing_msg.clone());
                         prop_assert!(v.world(&world.world_id).is_none());
                     } else {
-                        prop_assert_eq!(res.ok().as_ref(), Some(world));
+                        prop_assert_eq!(res.ok(), Some(world));
                         prop_assert_eq!(v.world(&world.world_id), Some(world));
                     }
                 }
@@ -360,11 +360,13 @@ proptest! {
                                 "schema_version".to_owned(),
                                 serde_json::Value::from(wrong_version),
                             );
-                            let bad_ver_str = serde_json::to_string(&val);
-                            if let Ok(s) = bad_ver_str {
-                                prop_assert_eq!(EndpointView::from_json(&s), None);
-                            }
+                        }
+                        let bad_ver_str = serde_json::to_string(&val);
+                        if let Ok(s) = bad_ver_str {
+                            prop_assert_eq!(EndpointView::from_json(&s), None);
+                        }
 
+                        if let Some(obj) = val.as_object_mut() {
                             obj.insert(
                                 "schema_version".to_owned(),
                                 serde_json::Value::from(ENDPOINT_SCHEMA_VERSION),
@@ -373,10 +375,10 @@ proptest! {
                                 "unexpected_field".to_owned(),
                                 serde_json::Value::from(true),
                             );
-                            let extra_str = serde_json::to_string(&val);
-                            if let Ok(s) = extra_str {
-                                prop_assert_eq!(EndpointView::from_json(&s), None);
-                            }
+                        }
+                        let extra_str = serde_json::to_string(&val);
+                        if let Ok(s) = extra_str {
+                            prop_assert_eq!(EndpointView::from_json(&s), None);
                         }
                     }
                 }

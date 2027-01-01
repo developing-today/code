@@ -113,7 +113,7 @@ proptest! {
         });
 
         // Same-cell move emits nothing.
-        prop_assert!(gestures.handle(TouchInput::Move { pointer_id, x: x0, y: y0 }).is_empty());
+        prop_assert!(gestures.handle(TouchInput::Move { pointer_id, x: x0, y: y0 }).is_empty(), "assertion failed");
 
         // Different-cell move emits drag_move.
         let x1 = x0.saturating_add(dx);
@@ -188,21 +188,21 @@ proptest! {
         prop_assert!(matches!(
             &pinch[0],
             AndroidGestureOutput::Refused { gesture: "pinch", reason } if reason == "gesture_not_in_subset"
-        ));
+        ), "assertion failed");
 
         let hover = gestures.handle(TouchInput::StylusHover { x, y });
         prop_assert_eq!(hover.len(), 1);
         prop_assert!(matches!(
             &hover[0],
             AndroidGestureOutput::Refused { reason, .. } if reason == "hover_unsupported"
-        ));
+        ), "assertion failed");
 
         let sec = gestures.handle(TouchInput::SecondaryDown { x, y });
         prop_assert_eq!(sec.len(), 1);
         prop_assert!(matches!(
             &sec[0],
             AndroidGestureOutput::Refused { reason, .. } if reason == "no_secondary_button"
-        ));
+        ), "assertion failed");
 
         // Pan always emits a scroll frame on primary pointer 0.
         let pan = gestures.handle(TouchInput::Pan { x, y, dx, dy });

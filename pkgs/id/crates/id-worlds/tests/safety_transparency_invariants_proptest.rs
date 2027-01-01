@@ -131,7 +131,7 @@ proptest! {
         };
         let expected_total = u64::try_from(count).unwrap_or(u64::MAX);
         prop_assert_eq!(view.schema_version, TRANSPARENCY_SCHEMA_VERSION);
-        prop_assert_eq!(view.world_id, world_id);
+        prop_assert_eq!(&view.world_id, &world_id);
         prop_assert!(!view.journal_torn_tail);
         prop_assert_eq!(view.world_actions.total, expected_total);
         prop_assert_eq!(view.world_actions.entries.len(), count.min(max_entries));
@@ -162,7 +162,7 @@ proptest! {
             limits: ViewLimits::default(),
         };
         let result = replay(Cursor::new(bytes), &closures, &req, &AllowOnly("owner"));
-        prop_assert!(matches!(result, Err(TransparencyError::WrongWorld { found }) if found == actual_world));
+        prop_assert!(matches!(result, Err(TransparencyError::WrongWorld { found }) if found == actual_world), "assertion failed");
     }
 
     #[test]
@@ -184,6 +184,6 @@ proptest! {
             limits: ViewLimits::default(),
         };
         let result = replay(Cursor::new(bytes), &closures, &req, &AllowOnly("owner"));
-        prop_assert!(matches!(result, Err(TransparencyError::UnsupportedJournalVersion { version }) if version == bad_version));
+        prop_assert!(matches!(result, Err(TransparencyError::UnsupportedJournalVersion { version }) if version == bad_version), "assertion failed");
     }
 }

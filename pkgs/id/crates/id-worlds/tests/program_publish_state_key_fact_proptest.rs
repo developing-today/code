@@ -74,7 +74,8 @@ proptest! {
         let parts: Vec<&str> = rest.split('/').collect();
         prop_assert_eq!(parts.len(), 4);
         prop_assert_eq!(parts[0], program.author.as_str());
-        prop_assert_eq!(parts[2], program.version.to_string().as_str());
+        let version_str = program.version.to_string();
+        prop_assert_eq!(parts[2], version_str.as_str());
         prop_assert_eq!(parts[3], program.content_hash.as_str());
         prop_assert!(!parts[1].contains('/'));
     }

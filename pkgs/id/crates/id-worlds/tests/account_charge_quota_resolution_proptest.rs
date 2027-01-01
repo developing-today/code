@@ -50,9 +50,10 @@ proptest! {
         }
 
         // Unknown top-level field or unknown mode must be rejected.
-        prop_assert!(WorldAccountRegistry::from_json_str(r#"{"worlds":{},"extra":1}"#).is_err());
+        prop_assert!(WorldAccountRegistry::from_json_str(r#"{"worlds":{},"extra":1}"#).is_err(), "assertion failed");
         prop_assert!(
-            WorldAccountRegistry::from_json_str(r#"{"worlds":{"w1":{"mode":"invalid"}}}"#).is_err()
+            WorldAccountRegistry::from_json_str(r#"{"worlds":{"w1":{"mode":"invalid"}}}"#).is_err(),
+            "assertion failed"
         );
     }
 
@@ -77,8 +78,8 @@ proptest! {
                 Some(ref c) => prop_assert_eq!(res.ok().as_deref(), Some(c.as_str())),
                 None => prop_assert!(matches!(
                     res,
-                    Err(ChargeResolutionError::CreatorNotRecorded { ref world: w }) if w == &world
-                )),
+                    Err(ChargeResolutionError::CreatorNotRecorded { world: ref w }) if w == &world
+                ), "assertion failed"),
             }
         } else {
             let expected = caller.as_deref().unwrap_or(&world);
