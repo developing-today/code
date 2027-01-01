@@ -12,7 +12,17 @@ use id_store::instance_persistence::{GamePersistenceStore, GamePersistenceStoreE
 use proptest::prelude::*;
 
 fn arb_id() -> impl Strategy<Value = String> {
-    "[a-z0-9._-]{1,24}"
+    // Production identifiers must not be "." or contain ".."
+    // (`validate_identifier` in id-core game_persistence); every other
+    // string over this alphabet/length is valid, so filter exactly those.
+    "[a-z0-9._-]{1,24}".prop_filter("valid identifier: not \".\" and no \"..\"", |id| {
+        id != "." && !id.contains("..")
+    })
+}
+
+fn arb_actor() -> impl Strategy<Value = [u8; 32]> {
+    // Production requires a non-zero actor/pinned_by key.
+    any::<[u8; 32]>().prop_filter("non-zero actor key", |actor| *actor != [0_u8; 32])
 }
 
 const fn ephemeral_policy() -> InstancePersistencePolicy {
@@ -89,7 +99,7 @@ proptest! {
         app_id in arb_id(),
         world_id in arb_id(),
         payload in prop::collection::vec(any::<u8>(), 1..128),
-        actor in any::<[u8; 32]>(),
+        actor in arb_actor(),
     ) {
         let src = GamePersistenceStore::in_memory()
             .map_err(|err| TestCaseError::fail(format!("src in_memory failed: {err}")))?;
@@ -135,7 +145,7 @@ proptest! {
         inst_id in arb_id(),
         reason_pin in arb_id(),
         reason_demote in arb_id(),
-        actor in any::<[u8; 32]>(),
+        actor in arb_actor(),
     ) {
         let store = GamePersistenceStore::in_memory()
             .map_err(|err| TestCaseError::fail(format!("in_memory failed: {err}")))?;

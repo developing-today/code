@@ -1436,3 +1436,47 @@ Residual risk: this stem has still never executed (compile-blocked at
 verify-1 and verify-2) and own-path clippy remains unobserved until a
 verify run clears the id-grants baseline; runtime/clippy proof is the
 parent's verify dispatch.
+
+## Round 39 fix round 3 — set fix12b39-id-store-1 (PR #36439)
+
+Verify-3 run 53128402377: 5/6 stems green; red stem
+`audit_025551_instance_persistence_pass5_proptest` `TEST_RC=101` on its
+first execution (compile fixed in round 2). All 3 tests failed in
+`create_instance` with `invalid field ...: invalid identifier` —
+minimal inputs `app_id = ".."`, `world_id = ".."`, `inst_id = ".."`.
+Clippy own-paths empty (id-grants baseline #35382 untouched).
+Test-side fix only; no production change, no assertion weakened,
+no local cargo run.
+
+Root cause: generator/oracle error, not production. `arb_id()` drew
+from `"[a-z0-9._-]{1,24}"`, which includes `"."` and strings containing
+`".."`, but production `validate_identifier`
+(`pkgs/id/crates/id-core/src/game_persistence.rs:159-171`) requires
+`1..=MAX_IDENTIFIER_BYTES` (128, :21), ASCII `[A-Za-z0-9._:-]`, not
+`"."`, and no `".."` substring; its own unit test pins `"."`/`".."`/
+`"a..b"` as rejects (:1362-1390). `create_instance` validates all
+three ids up front
+(`pkgs/id/crates/id-store/src/instance_persistence/store.rs:330-332`),
+so any such draw failed before the asserted behaviour ran. Fix:
+`arb_id()` now `prop_filter`s exactly `id != "." && !id.contains("..")`
+— every other string over the authored alphabet/length already
+satisfies production validation, so the valid-input domain is
+preserved in full (including `"-"`, dotted ids without `".."`,, and
+single characters, all production-valid per :159-171).
+
+Latent same-class hardening while here: `actor in any::<[u8; 32]>()`
+could draw the all-zero key, which production rejects —
+`PinnedPermanent` validation requires non-zero `pinned_by`
+(`game_persistence.rs:364-372`) and `PolicyTransitionRecord::new`
+requires non-zero `actor` (:432-434), both exercised by the snapshot
+and policy tests. New `arb_actor()` filters exactly the zero key.
+The `reason_pin`/`reason_demote` draws from `arb_id()` remain valid
+audit reasons under `validate_reason` (:174-182: non-empty after
+trim, <=256 bytes, control-free — the filtered alphabet guarantees
+all three).
+
+Residual risk: own-path clippy remains as observed in verify-3
+(empty); runtime proof beyond the generator fix is the parent's
+verify dispatch. Remaining oracles (stale-epoch fencing, snapshot
+round-trip, demotion gating/history) were re-checked against
+production in round 39 / fix round 2 and are unchanged.
