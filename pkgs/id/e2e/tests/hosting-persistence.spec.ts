@@ -1,7 +1,10 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("LAN hosting, pool scaling, auto-save, replay, pinning & IDBUNDLE/2 backups", () => {
-  test("full browser workflow on /hosting-console with zero console/page errors", async ({ page, request }, testInfo) => {
+  test("full browser workflow on /hosting-console with zero console/page errors", async ({
+    page,
+    request,
+  }, testInfo) => {
     // Both Firefox clients run the eight stages concurrently in one VM.
     // Keep one browser session across reloading, pinning and restoring.
     // Bound any stalled UI action more tightly than the full journey.

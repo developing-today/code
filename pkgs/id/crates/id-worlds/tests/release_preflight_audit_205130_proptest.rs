@@ -336,7 +336,11 @@ fn test_empty_manifest_and_missing_trust_decision_refused() -> Result<(), String
     let err_empty = verify_active_release(&hash, Some(&ModuleProvenance::Bundle(empty_manifest)))
         .err()
         .ok_or_else(|| "expected refusal when release_manifest is empty".to_owned())?;
-    assert!(err_empty.reason().starts_with("the release does not verify"));
+    assert!(
+        err_empty
+            .reason()
+            .starts_with("the release does not verify")
+    );
 
     Ok(())
 }
