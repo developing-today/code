@@ -241,7 +241,7 @@ function crc32(bytes, start, end) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function validatePngContainer(bytes) {
+function validatePngContainer(bytes, maxRomBytes) {
   if (bytes.length < 8 + 12 + 13) return { ok: false, code: "invalid_png", reason: "truncated PNG container" };
   let off = 8;
   let sawIhdr = false;
@@ -335,7 +335,7 @@ function validatePngContainer(bytes) {
     };
   }
   if (ihdrWidth === 160 && ihdrHeight === 205 && ihdrBitDepth === 8 && ihdrColorType === 6 && bytes[28] === 0) {
-    return decodeP8Image(bytes, chunks, totalIdat);
+    return decodeP8Image(bytes, chunks, totalIdat, maxRomBytes);
   }
   return {
     ok: false,
@@ -344,7 +344,7 @@ function validatePngContainer(bytes) {
   };
 }
 
-function decodeP8Image(bytes, chunks, size) {
+function decodeP8Image(bytes, chunks, size, maxRomBytes) {
   const unsupported = reason => ({ ok: false, code: "unsupported_p8_png", reason });
   const invalid = reason => ({ ok: false, code: "invalid_png", reason });
   const packed = new Uint8Array(size);
@@ -416,7 +416,7 @@ function decodeP8Image(bytes, chunks, size) {
   lines.push("__map__");
   section(0x2000, 0x3000, 128, false);
   const coreBytes = _utf8Enc.encode(lines.join("\n") + "\n");
-  const parsed = parseP8Cartridge(coreBytes);
+  const parsed = parseP8Cartridge(coreBytes, { maxRomBytes });
   if (!parsed.ok) return parsed;
   return { ...parsed, coreBytes, digest: sha256Hex(bytes), sizeBytes: bytes.length };
 }
@@ -473,7 +473,7 @@ export function parseP8Cartridge(rawInput, { maxRomBytes = MAX_ROM_BYTES } = {})
   if (!bytes) return { ok: false, code: "invalid_input", reason: "cartridge must be a Uint8Array or ArrayBuffer" };
   if (bytes.length === 0) return { ok: false, code: "empty_cartridge", reason: "PICO-8 cartridge is empty" };
   if (bytes.length > maxRomBytes) return { ok: false, code: "rom_too_large", reason: `PICO-8 cartridge exceeds ${maxRomBytes} bytes` };
-  if (isPngSignature(bytes)) return validatePngContainer(bytes);
+  if (isPngSignature(bytes)) return validatePngContainer(bytes, maxRomBytes);
 
   const text = _utf8Dec.decode(bytes).replace(/^\uFEFF/, "");
   const lines = text.split(/\r?\n/);

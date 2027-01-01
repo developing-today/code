@@ -597,7 +597,9 @@ function imageCart(lua, { badFilter = false, badChecksum = false, audio = false 
   payload.write(lua, 0x4300, "ascii");
   payload[0x8000] = 41;
   payload[0] = 0x23;
+  payload[0x1000] = 0xac;
   payload[0x2000] = 6;
+  payload[0x3000] = 0x24;
   if (audio) payload[0x3200] = 1;
   const pixels = Buffer.alloc(payload.length * 4);
   let noise = 71;
@@ -634,7 +636,10 @@ test("PICO-8 image cart retains PNG identity across loading, playback and reset"
   const digest = sha256Hex(png);
   const parsed = parseP8Cartridge(png);
   assert.equal(parsed.ok, true, parsed.reason);
+  assert.deepEqual(Array.from(parsed.sprites.subarray(0, 2)), [3, 2]);
+  assert.equal(parsed.flags[0], 0x24);
   assert.equal(parsed.map[0], 6);
+  assert.equal(parsed.map[32 * 128], 0xac);
   const a = createPico8Adapter(), b = createPico8Adapter();
   assert.equal(a.load(encodeP8(code)).ok, true);
   assert.equal(a.runFrame().ok, true);
