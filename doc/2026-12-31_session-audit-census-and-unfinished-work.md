@@ -258,7 +258,7 @@ Round 3 began at 52a50a0b with 47 numbered rows and X.1–139. At [d8bcc0c5](htt
 |X.85|Offline bundle misclassifies diagnostic text|audited|#36218|Diagnostic wording normalized before esbuild, external imports, dynamic imports and closing script tags still rejected. [run 53089154641].|
 |X.86|Scheduled checks and rename coverage|proof ready|#36215|[Fleet](https://github.com/developing-today-forks/fleet/actions/runs/53099677037) checked schedule parity and rename fallback. Full-run selection pending.|
 |X.87|New unformatted app tables|audited|#36217|All six files at 42e39a52 match the files checked in [run 53084238826]. Job 164392239082 reported a separate archive README only.|
-|X.88|Unregistered suites fail workflow lint|in progress|#36224, #36303, #36304, #36305|[run 53098834318] 72 missing test paths in registry. Confirmed all 72 present on 0645a573. Combined [run 53090443344] passed. Rerun on main.|
+|X.88|Unregistered suites fail workflow lint|in progress|#36224, #36303, #36304, #36305|[run 53098834318] 72 missing test paths in registry. Confirmed all 72 present on 0645a573. Combined [run 53090443344](https://github.com/developing-today/code/actions/runs/53090443344) passed. Rerun on main.|
 |X.89|Watchdog shell test counters|audited|#36173|Job 164384818821 on [run 53085380165] reported all pm-tunnel-watchdog shell checks passed. Live ingress unverified.|
 |X.90|VM validation branch missing archived x86 evidence|in progress|#36133|2026-12-31 · Job 164378354701 lost reference data on [run 53083455856](https://github.com/developing-today/code/actions/runs/53083455856). Rebuilt with all 11 archived blobs on [run 53084224221](https://github.com/developing-today/code/actions/runs/53084224221).|
 |X.91|Cartridge validation masks loader error codes|audited|#36219, #36227|Both startup rejection oracles passed on [run 53084837703](https://github.com/developing-today/code/actions/runs/53084837703). Two reviews including exact integrated file and log comparison.|
@@ -323,7 +323,7 @@ Round 3 began at 52a50a0b with 47 numbered rows and X.1–139. At [d8bcc0c5](htt
 |X.150|Public profile assertion expects visible hex|in progress|#36329|2026-12-31 · Public browser assumed hex ID while profile hides it by default. Verify signed-in profile on [run 53095078320].|
 |X.151|Crane roots built independently by two consumers|in progress|#36125, #36338|[run 53096145095] job 164425134953 shared Crane root fzgli0iw archived 5.44 to 1.15 GiB. Confirm both consumers.|
 |X.152|Default-member integration test coverage|in progress|#36335, #36341, #36345|[Partition](https://github.com/developing-today-forks/fleet/actions/runs/53096771918) 8,667 unique targets. [First timing run](https://github.com/developing-today-forks/fleet/actions/runs/53095597010) failed, need logs and actual time.|
-|X.153|Nix dependency cache key ignores shared inputs|proof ready|#36336, #36338, #36344|[Fleet](https://github.com/developing-today-forks/fleet/actions/runs/53097451900) passed seven cross-workflow checks and actionlint. Land matching prefixes together and verify actual imports.|
+|X.153|Nix dependency cache key ignores shared inputs|proof ready|#36336, #36338, #36344, #36114|[Fleet](https://github.com/developing-today-forks/fleet/actions/runs/53097451900) seven contract tests and actionlint. Verify v4 keys and cache use on full main.|
 |X.154|ZZT ARM64 p95 regression|proof ready|#36337, #36343|[run 53098490007] three jobs green. ZZT p95 ARM 0.451066 versus 0.503131 ms, x86 0.444869 versus 0.671222. [Cross-core](https://github.com/dezren39/fleet/actions/runs/53098177261) 1200 ticks. Ship with historical module.|
 |X.155|Android handoff entry timeout|proof ready|#36329|[run 53096333299] confirmed Android handoff, separate session and challenge expiry. Not a device measurement.|
 |X.156|Realms registration timeout|proof ready|#36317|[run 53096333299] job 164419053092 passed staged Realms mobile, player isolation and capacity. X.172 still blocks complete release.|
@@ -381,7 +381,6 @@ Round 3 began at 52a50a0b with 47 numbered rows and X.1–139. At [d8bcc0c5](htt
 [run 53082132875]: https://github.com/developing-today/code/actions/runs/53082132875
 [run 53088560192]: https://github.com/developing-today/code/actions/runs/53088560192
 [run 53098834318]: https://github.com/developing-today/code/actions/runs/53098834318
-[run 53090443344]: https://github.com/developing-today/code/actions/runs/53090443344
 [run 53085380165]: https://github.com/developing-today/code/actions/runs/53085380165
 [run 53090105314]: https://github.com/developing-today/code/actions/runs/53090105314
 [run 53095078320]: https://github.com/developing-today/code/actions/runs/53095078320
@@ -394,9 +393,8 @@ Round 3 began at 52a50a0b with 47 numbered rows and X.1–139. At [d8bcc0c5](htt
 
 ### Merge and review log
 
-[All earlier merges, reviews and archive links](https://github.com/developing-today/code/blob/2931709d57eef271a491d78668e61197bc5b29ab/doc/2026-12-31_session-audit-census-and-unfinished-work.md#merge-and-review-log)
-- 2027-01-01 UTC · Merged [#36224](https://github.com/developing-today/code/pull/36224) at [d4ac6264](https://github.com/developing-today/code/commit/d4ac62648408d5c55bcf4fca6b71f2b3b175cff1). Onto #36215. [run 53090443344] passed combined lint. All 72 missing test paths from [run 53098834318] present, no exceptions.
-- 2027-01-01 UTC · Merged [#36215](https://github.com/developing-today/code/pull/36215) at [e7a39d57](https://github.com/developing-today/code/commit/e7a39d57c9f18870d329c96e238c07fce8ae13e9). Onto #36114. [Fleet](https://github.com/developing-today-forks/fleet/actions/runs/53099677037) classifier, matrix, direct and schedule guards pass on combined revision.
+[All earlier merges, reviews and archive links](https://github.com/developing-today/code/blob/6f4a5029a3f267d948a386b31d6ddd366231b772/doc/2026-12-31_session-audit-census-and-unfinished-work.md#merge-and-review-log)
 - 2027-01-01 UTC · Merged [#36378](https://github.com/developing-today/code/pull/36378) at [be81c08d](https://github.com/developing-today/code/commit/be81c08df8085c75e6eba9bfeba351096c9ba514). Onto #36273. [Fleet](https://github.com/dezren39/fleet/actions/runs/53100479178/job/164432272795) checked active placement and removed-filter failure.
 - 2027-01-01 UTC · Merged [#36273](https://github.com/developing-today/code/pull/36273) at [99522132](https://github.com/developing-today/code/commit/995221323a6f33fa58c0c91d98f2cb529b7ebc93). Main. [run 53091816154] 9/9 active checks including full nightly stress. [Fleet](https://github.com/dezren39/fleet/actions/runs/53100479178) passed active lint contract and its negative control.
 - 2027-01-01 UTC · Merged [#36125](https://github.com/developing-today/code/pull/36125) at [2723fc9e](https://github.com/developing-today/code/commit/2723fc9ecec3b1d3fe192214683c3e09fbd95422). Main. [run 53088240966] job 164407247983 imported Crane target.tar.zst and passed VM integration. [run 53090070858] job 164408632779 passed crate integration. Verified matching runner and all three consumers. Rerun full main checks.
+- 2027-01-01 UTC · Merged [#36338](https://github.com/developing-today/code/pull/36338) at [2da4ab52](https://github.com/developing-today/code/commit/2da4ab5203e0e45a9707915a77ed491f8ca64642). Main. [Fleet](https://github.com/developing-today-forks/fleet/actions/runs/53097451900) seven cache and watchdog checks plus actionlint. [run 53096145095] shared job passed on earlier preparation code. Full downstream reuse pending.
