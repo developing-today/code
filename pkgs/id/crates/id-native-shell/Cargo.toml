@@ -33,6 +33,7 @@ bevy = { version = "0.19", default-features = false, features = [
   "bevy_render",
   "bevy_text",
   "bevy_ui",
+  "bevy_ui_render",
   "bevy_window",
   "bevy_winit",
   "default_font",

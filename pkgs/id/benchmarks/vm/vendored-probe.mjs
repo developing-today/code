@@ -102,6 +102,22 @@ export function frameOutcome(frame) {
   return { status: "executed", frameCount: frame.frameCount };
 }
 
+// WASM-4 meters start and update independently. Preserve both readings,
+// including a rejected start, so budget exhaustion is distinguishable
+// from a module validation error or a successful frame.
+export function withWasm4Fuel(outcome, loaded, frame) {
+  const fuelLimit = defaultRegistry.get("wasm4").limits.maxFuelPerFrame;
+  const stage = loaded.ok ? "update" : "load";
+  const fuelUsed = (loaded.ok ? frame : loaded)?.fuelUsed;
+  const startFuelUsed = loaded.fuelUsed;
+  const valid = (value) => Number.isSafeInteger(value) && value >= 0 && value <= fuelLimit;
+  if (!valid(startFuelUsed) || !valid(fuelUsed) ||
+      (outcome.code === "fuel_exhausted" && fuelUsed !== fuelLimit)) {
+    return { status: "error", code: "invalid_fuel_reading", stage };
+  }
+  return { ...outcome, stage, fuelLimit, startFuelUsed, fuelUsed };
+}
+
 async function execute({ systemId, cartridgeId, profileId, bytes }) {
   const core = GUEST_WASM_SYSTEMS.includes(systemId) ? { ok: true } : await resolveVmCoreModule(systemId);
   if (!core.ok) return { status: "error", code: core.status };
@@ -112,9 +128,15 @@ async function execute({ systemId, cartridgeId, profileId, bytes }) {
   const verified = adapter.validate(bytes, meta);
   if (!verified?.ok) return { status: "rejected", stage: "validate", code: verified?.code || "invalid" };
   const loaded = await adapter.load(bytes, meta);
-  if (!loaded?.ok) return { status: "rejected", stage: "load", code: loaded?.code || "load_failed" };
+  if (!loaded?.ok) {
+    const outcome = { status: "rejected", stage: "load", code: loaded?.code || "load_failed" };
+    return systemId === "wasm4" && loaded?.code === "fuel_exhausted"
+      ? withWasm4Fuel(outcome, loaded) : outcome;
+  }
   adapter.resume?.();
-  return frameOutcome(stepSingleFrame(adapter));
+  const frame = stepSingleFrame(adapter);
+  const outcome = frameOutcome(frame);
+  return systemId === "wasm4" ? withWasm4Fuel(outcome, loaded, frame) : outcome;
 }
 
 export function isolated(input, timeoutMs = 6000) {

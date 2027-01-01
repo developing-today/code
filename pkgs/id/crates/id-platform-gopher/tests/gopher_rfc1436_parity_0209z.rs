@@ -36,7 +36,10 @@ fn dot_stuff_and_unstuff_preserve_leading_dots_tabs_and_crlf_invariants() {
     assert!(stuffed.contains("col1\tcol2\r\n"));
 
     let expected_unstuffed = "Header\n.single\n..double\n...triple\ncol1\tcol2\nstrip[31mctrl";
-    assert_eq!(unstuff_gopher_text(&stuffed).as_deref(), Some(expected_unstuffed));
+    assert_eq!(
+        unstuff_gopher_text(&stuffed).as_deref(),
+        Some(expected_unstuffed)
+    );
 
     assert_eq!(unstuff_gopher_text("missing terminator\r\n"), None);
     assert_eq!(unstuff_gopher_text("only-dot-no-crlf."), None);
