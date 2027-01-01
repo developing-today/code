@@ -77,6 +77,16 @@ distinct colour per seat, an inverted cursor, a free-cell count, and a
 scoreboard line per seat. SSH and the browser render the same validated cell
 grid; the guest never emits escape sequences or markup.
 
+## Callback & Wire Contracts
+
+Verified line-by-line against [`main.roc`](main.roc):
+
+- **`init` / `update`** ([`main.roc`](main.roc):24-63, 141-210): `init` ignores `_seed` and allocates a `16`×`8` `RocGrid` filled with `'.'` (byte `46`) and empty `seats` (`max_seats = 8`, marks `A`–`H`). `update` enforces `pid == 0` for JSON presence events (`event == "joined"` / `"left"`, sanitizing `participant.name` to up to 16 ASCII `[0-9A-Za-z_-]` bytes) and parses non-zero `pid` input via `Key.parse` (auto-seating unnamed acting players as `"p<pid>"`).
+- **`view` / `layout`** ([`main.roc`](main.roc):65-109): `view` renders via `Screen.render_rows_json(24, 19, rows)` (24 columns × 19 rows: boxed 16×8 grid with lowercase `a`–`h` cursor overlays, `free=<n> [hjkl/space]` status line, and per-seat `<mark> <name> <cells> <online|away>` lines); `layout` delegates identically to `view` regardless of `_width` and `_height`.
+- **`records`** ([`main.roc`](main.roc):111-115, 268-272): emits compact JSON `{"width":16,"height":8,"cells":"<128-char grid>","seats":[...]}` where each seat object has `{"mark":"<A-H>","name":"<str>","cells":<U64>,"online":<bool>,"x":<U64>,"y":<U64>}`.
+- **`wants`** ([`main.roc`](main.roc):118-119): emits `{"v":1,"subscribe":["players"],"requests":[]}`.
+- **`snapshot` / `restore`** ([`main.roc`](main.roc):121-137): `utf8-text-v1` newline-delimited checkpoint — line 0 is the 128-byte grid cell string (`'.'` for empty), followed by one seat `name` per line; `restore` recreates up to `8` seats (`A`–`H`) with `pid: 0`, `x: 0`, `y: 0`, and `online: Bool.False`.
+
 ## Host ABI & Platform Contract
 
 - Targets the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports plus `memory`:
