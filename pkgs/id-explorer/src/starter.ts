@@ -18,7 +18,7 @@ interface VendoredCartridgeRecord {
 const vendoredCartridgesById = new Map<string, VendoredCartridgeRecord>();
 {
   const rawList = Array.isArray((vendoredCartridgesIndex as { cartridges?: unknown })?.cartridges)
-    ? ((vendoredCartridgesIndex as { cartridges: VendoredCartridgeRecord[] }).cartridges)
+    ? (vendoredCartridgesIndex as { cartridges: VendoredCartridgeRecord[] }).cartridges
     : Array.isArray(vendoredCartridgesIndex)
       ? (vendoredCartridgesIndex as VendoredCartridgeRecord[])
       : [];
@@ -170,10 +170,7 @@ async function readBoundedBodyBytes(
   return { ok: true, bytes: new Uint8Array(ab) };
 }
 
-export async function handleSystemRomProxy(
-  request: Request,
-  fetchImpl: typeof fetch = fetch,
-): Promise<Response> {
+export async function handleSystemRomProxy(request: Request, fetchImpl: typeof fetch = fetch): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
   }
@@ -323,8 +320,8 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   }
   const app = appPath(url);
   const catalogPath = app?.replace(/^\/try\/platforms\/\?id=/, "/try/runtimes/v1/?id=");
-  const recordable = catalogPath &&
-    (!/^\/try\/(player|services|platforms|runtimes)\//.test(catalogPath) || launches.has(catalogPath));
+  const recordable =
+    catalogPath && (!/^\/try\/(player|services|platforms|runtimes)\//.test(catalogPath) || launches.has(catalogPath));
   url.search = "";
   const store = url.pathname.startsWith("/try/store/");
   const superPage = url.pathname === "/try/super/" || url.pathname === "/try/super/index.html";
