@@ -47,17 +47,42 @@ async function signedCredential(nonce,azp) {
   return input+"."+Buffer.from(sig).toString("base64url");
 }
 
+// Browser scenarios share the same real catalog and independent signed
+// sessions, but do not all happen in one admission window. Only the test
+// driver advances this clock, after a complete scenario (never mid-challenge).
+let elapsedMs = 0;
+function nextScenario() { elapsedMs += 181000; }
+const clock = `
+  import worker from "./public.mjs";
+  export * from "./public.mjs";
+  const wall = Date.now.bind(Date);
+  let elapsed = 0;
+  Date.now = () => wall() + elapsed;
+  export default {
+    ...worker,
+    async fetch(request, env, ctx) {
+      if (new URL(request.url).pathname === "/try/store/auth") {
+        elapsed = await (await env.TEST_CLOCK.fetch("https://clock.invalid/")).json();
+      }
+      return worker.fetch(request, env, ctx);
+    },
+  };
+`;
+
 const options = {
   host: "127.0.0.1", port: 0, https: true, cf: {},
   workers: [{
     name: "launchpad",
-    modules: [{type: "ESModule", path: "public.mjs", contents: outputFiles[0].text}],
+    modules: [
+      {type: "ESModule", path: "clock.mjs", contents: clock},
+      {type: "ESModule", path: "public.mjs", contents: outputFiles[0].text},
+    ],
     compatibilityDate: "2026-10-01",
     compatibilityFlags: ["nodejs_compat"],
     bindings: { GOOGLE_CLIENT_ID:"123456789-demo.apps.googleusercontent.com",
       GOOGLE_ANDROID_CLIENT_ID:"123456789-android.apps.googleusercontent.com" },
     durableObjects: {STORE: {className: "PublicLaunchpad", useSQLite: true}},
-    serviceBindings: {STARTER: assets},
+    serviceBindings: {STARTER: assets, TEST_CLOCK: () => Response.json(elapsedMs)},
     outboundService(req) {
       if (req.url!=="https://www.googleapis.com/oauth2/v3/certs") return new Response(null,{status:403});
       return Response.json({keys:[jwk]},{headers:{"Cache-Control":"public, max-age=300"}});
@@ -320,12 +345,15 @@ async function exercise(page, mf) {
     });
     try {
       const app=await androidContext.newPage();
-      await app.goto(home+"?account=1");
+      // Account opens the automatically signed-in device profile. Use the
+      // public Sign in route to pair an unsigned WebView with this browser.
+      await app.goto(home+"?signin=1");
       await app.click("#android-begin");
       const code=await app.textContent("#android-code");
       const href=await app.getAttribute("#android-open","href");
       assert.match(href,/^\/try\/store\/\?android=[0-9a-f]{64}$/);
       assert.equal(await app.locator("#google").count(),0);
+      assert.equal(await app.evaluate(async()=>(await (await fetch("/try/player/profile")).json()).id),null);
       const tab=await page.context().newPage();
       await tab.goto(new URL(href,origin).href);
       await tab.fill("#android-pin",code);
@@ -418,10 +446,20 @@ async function exercise(page, mf) {
     for (const game of ["chess","fleet-five","honey-run","garden","midway"]) {
       await page.goto(origin+"/try/player/?app="+game);
       const card=page.locator(".player-card");
-      await card.locator("summary").waitFor();
-      await page.waitForSelector('.player-card[data-account="launchpad"]');
-      await card.locator("summary").click();
-      assert.ok((await card.innerText()).includes(actor.id.slice(-6)),game+" sign-in");
+      // Direct play hides the profile until the user opens Options.
+      // The immutable profile link identifies the signed-in viewer even
+      // when the account ID is hidden by the default display preference.
+      await page.locator('.player-card[data-account="launchpad"]').waitFor({state:"attached"});
+      const summary = card.locator("summary");
+      if (!await summary.isVisible()) await page.click("#cabinet-tools");
+      await summary.click();
+      const link = card.getByRole("link", {name:"Profile & linked accounts", exact:true});
+      const profileUrl = new URL(await link.getAttribute("href"), origin);
+      assert.equal(profileUrl.origin,origin);
+      assert.equal(profileUrl.pathname,"/try/community/");
+      assert.equal(profileUrl.searchParams.get("id"),actor.id,game+" sign-in");
+      assert.ok(!(await summary.innerText()).includes("#"+actor.id.slice(-8)),game+" hides IDs by default");
+      assert.ok((await summary.innerText()).includes(await card.locator("input").inputValue()),game+" shows profile name");
       if(game==="chess"){
         await page.waitForSelector('body[data-state="ready"]');
         const metrics = await page.locator("#vm-diagnostics-mount").evaluate(el =>
@@ -502,6 +540,7 @@ async function exercise(page, mf) {
     await page.click('[data-shelf=updates]');
     await page.getByText("No saved releases have changed.").waitFor();
 
+    nextScenario();
     // Oracle: signing out clears the session and the same passkey brings
     // back exactly the original namespace, release and write access.
     await page.click("#account");
@@ -852,7 +891,17 @@ async function exercise(page, mf) {
       await room.getByText("Account changed. Unsent drafts were cleared.").waitFor();
       assert.equal(await reply.count(),0);
       assert.notEqual(await author.textContent(),"You");
-      assert.equal(await author.getAttribute("title"),actor.id);
+      // The public alias replaces "You" for guests. Verify its actual
+      // account binding without requiring an ID disclosure in the tooltip.
+      const badge = room.locator("li .stamp .id-person");
+      await badge.getByText("Otter 32",{exact:true}).waitFor();
+      assert.equal(await badge.evaluate(async node=>{
+        const people = await import("/try/community/people.mjs");
+        return people.badgeOwner(node);
+      }),actor.id);
+      assert.equal(await badge.getAttribute("title"),"Otter 32");
+      assert.ok(!(await badge.innerText()).includes(actor.id.slice(-8)));
+      assert.equal(await author.getAttribute("title"),null);
       await page.bringToFront();
       await page.click("#account");
       await page.click("#login");
@@ -867,12 +916,13 @@ async function exercise(page, mf) {
     } finally {
       await chatTab.close();
     }
+    nextScenario();
     // Create a second resident credential last. Chromium's virtual
     // authenticator automatically picks a credential, while the earlier
     // chat checks need the original author on every returning sign-in.
     // Oracle: two verified passkeys keep separate libraries and can be
     // switched only after an explicit linking confirmation.
-    await page.goto(home+"?account=1");
+    await page.goto(home+"?account=1&manage=1");
     await page.click("#link-id");
     await page.click("#login");
     await page.getByText("2 · Prove your other ID").waitFor();
@@ -923,7 +973,10 @@ try {
   const context = await browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: "block"});
   await androidBrowser(browser);
   await androidGoogle(browser,await nativeReturn(browser));
-  if(!googleOnly)await exercise(await context.newPage(), mf);
+  if (!googleOnly) {
+    nextScenario();
+    await exercise(await context.newPage(), mf);
+  }
 } finally {
   await browser?.close();
   await mf.dispose();
