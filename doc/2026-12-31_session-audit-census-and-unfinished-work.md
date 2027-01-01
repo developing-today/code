@@ -126,22 +126,22 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |1.2|CHIP-8 controls, browse and timers|in progress|—|#31684|
 |1.3|Super-CHIP and XO-CHIP across Roc, Zig and snapshots|in progress|—|#31680|
 |1.4|76 CC0 carts, exclusions, provenance, smoke and README|in progress|#36150, #36155, #36164|#31678|
-|1.5|All system/game cabinets, fidelity, vendored tests and audio|in progress|#36153, #36160, #36164|#31695–#31719 plus five systems|
+|1.5|All system/game cabinets, fidelity, vendored tests and audio|in progress|#36153, #36160, #36164, #36186|[run 53079705925](https://github.com/developing-today/code/actions/runs/53079705925) exercised registry and supported profiles. Vendored scope and exclusions being checked on [run 53081039339](https://github.com/developing-today/code/actions/runs/53081039339).|
 |1.6|Notices and attribution, first use and every artifact|in progress|#36154, #36155, #36160|Web, APK, Native, TUI, offline|
-|1.7|25 machine IDs and five surfaces|in progress|#36154, #36158, #36167, #36170|Android APK validation [run 53080249484](https://github.com/developing-today/code/actions/runs/53080249484). Native/TUI shared host in #36181. Verify packaged and offline behavior on all 25 systems.|
+|1.7|25 machine IDs and five surfaces|in progress|#36154, #36158, #36167, #36170, #36181, #36188, #36191|[run 53080249484](https://github.com/developing-today/code/actions/runs/53080249484) on d4307045 green. Both APKs packaged 219 assets, 25 routes exercised from release in Chromium. Physical WebView and other surface evidence pending.|
 |1.8a|Strict VM gate, both architectures and bridge|audited|#36102, #36108|#36108 full [run 53075761273](https://github.com/developing-today/code/actions/runs/53075761273) and main [run 53076352901](https://github.com/developing-today/code/actions/runs/53076352901) passed both. Two independent log checks, zero skipped tests. X.32 covers hardware comparability.|
-|1.8b|Runtimes, presenters, all profiles, physical targets|in progress|#36133 (hosted), #36184 (Pulley)|#32784 three physical targets BLOCKED. CI archives #36133 include 12 records. Missing presenters, Pulley and additional machines.|
+|1.8b|Runtimes, presenters, all profiles, physical targets|in progress|#36133 (hosted), #36184 (Pulley)|#32784 three physical targets BLOCKED. 12 records from #36133. Pulley and vendored gates in [run 53081039339](https://github.com/developing-today/code/actions/runs/53081039339).|
 |1.8c|Ordinary Roc performance and diagnostics|in progress|#36161|player/player.mjs 2838–2869 and 4368–4383 update only CHIP-8.|
 |1.8d|Hosted timing split|in progress|#36172, #36174|20 baseline records still unknown. system/system.mjs 2044 needs actual observations.|
 |1.8e|Resource trends|in progress|#36146 (Node)|[run 53077854892](https://github.com/developing-today/code/actions/runs/53077854892) both CI archives verified. Two reviewers confirmed CPU samples on both architectures. No battery or thermal sensor on either host. Need physical and native samples.|
-|1.9|Deploy and live E2E|in progress|#36126, #36132, #36134, #36136, #36141, #36144, #36149, #36176, #36185|[run 53077836237](https://github.com/developing-today/code/actions/runs/53077836237) passed all eight compilation shards then refused 392 browser modules in staging. See X.59. No release.|
+|1.9|Deploy and live E2E|in progress|#36126, #36132, #36134, #36136, #36141, #36144, #36149, #36176, #36185|[run 53077836237](https://github.com/developing-today/code/actions/runs/53077836237) passed 8 compilation shards then refused 392 browser modules. [run 53079866936](https://github.com/developing-today/code/actions/runs/53079866936) passed candidate including 3,804 Node tests. Rehearsal with #36185 in [run 53081060487](https://github.com/developing-today/code/actions/runs/53081060487). No publication.|
 |1.10|Epic checklist, child links and stale triage|in progress|—|#31813 tracks 21 closed issues. Verified states before marking closure and clearing triage on 21 children and epic. Acceptance remains open.|
 |2.1|Declaration and promotion guard|in progress|#36153|#32083, #21467|
 |2.2|Names, catalogs, title, docs and compatible routes|in progress|#36170, #36171, #36177|Preserve saved IDs|
-|2.3|Measured general Roc compatibility|in progress|#36159, #36180|Report numerator, denominator, exclusions|
+|2.3|Measured general Roc compatibility|in progress|#36159, #36180|Full four-way catalog and compatibility checks started, [run 53081108033](https://github.com/developing-today/code/actions/runs/53081108033).|
 |10.1|Remove bare flake check|in progress|—|#34328|
-|10.2|Full inventory and drift checks|in progress|#36109|Original 47 + 8|
-|10.3|CI policy, smoke and release contracts|in progress|—|Require all scripts|
+|10.2|Full inventory and drift checks|in progress|#36109|Job 164355471369 verified 47 PR + 8 heavy checks and 14 exclusions including six aggregates.|
+|10.3|CI policy, smoke and release contracts|in progress|—|Job 164355471369 covered classifier, snapshot, matrix, inventory and crash checks. Verify remaining scripts via workflow-lint and id-smoke.|
 |11.1|All checks including nightly|in progress|—|First full [run 53076329409](https://github.com/developing-today/code/actions/runs/53076329409) failed the notice generator and three formatter derivations. Full re[run 53078544405](https://github.com/developing-today/code/actions/runs/53078544405) has generator changes. Later fixes still require another full run.|
 |11.2a|Static batching|in progress|—|#34370|
 |11.2b|Roc test parallelism|in progress|—|#34371|
@@ -151,7 +151,7 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |11.2f|Playwright server parallelism|in progress|#36107|Measure both suites|
 |11.3|Cache keys and remaining installs|in progress|#36104, #36114, #36136, #36144|Include web and Roc source inputs|
 |11.4|Both warmups|in progress|#36104, #36114|Verify cache consumed downstream|
-|11.5|Preinstalled CI image|in progress|#36139 (image)|Image built and tested offline on [run 53077198287](https://github.com/developing-today/code/actions/runs/53077198287). Main publication [run 53078518746](https://github.com/developing-today/code/actions/runs/53078518746) requested. Digest and consumption pending.|
+|11.5|Preinstalled CI image|in progress|#36139, #36187|Offline [run 53077198287](https://github.com/developing-today/code/actions/runs/53077198287). Main [run 53078518746](https://github.com/developing-today/code/actions/runs/53078518746) verified GHCR publish and attestation of ghcr.io/developing-today/id-ci@sha256:c164ca0e9d84b4343c441098f36043ed1512756f9f29cd1eed28b7430ede27cf. Pinned consumer pending.|
 |13.1|Duplicate tests and artifact transfers|in progress|#36114, #36140, #36157|MCPX and Rust examples|
 |14.1|Shared Crane artifacts|in progress|—|#35296|
 |15.1|Remaining main lints|in progress|#36118–#36121|#35296|
@@ -161,10 +161,10 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |17.3|Trim artifacts, MNC, matrix fanout|in progress|#36114, #36156|Check all residual consumers|
 |17.4|Fast linker in raw Cargo jobs|in progress|#36114|All five plus Nix|
 |17.5|Avoid unneeded web assets and Roc host|in progress|#36125|Preserve real embed coverage|
-|17.6|Nightly warmup and cache upload|in progress|#36104|[run 53075396394](https://github.com/developing-today/code/actions/runs/53075396394) job 164352616757 finished after the former timeout, copied 1,197 paths and published 270,533,416 bytes (artifact 18376883467), digest matched API. Confirm all eight heavy consumers.|
+|17.6|Nightly warmup and cache upload|in progress|#36104, #36189|[run 53075396394](https://github.com/developing-today/code/actions/runs/53075396394) job 164352616757 finished after the former timeout, copied 1,197 paths and published 270,533,416 bytes (artifact 18376883467), digest matched API. Confirm all eight heavy consumers. Cache read proven on job 164366793363, 282 residual throttles. Recheck [run 53081090824](https://github.com/developing-today/code/actions/runs/53081090824).|
 |17.7|M3 MCPX split|in progress|#36138, #36140, #36157|[run 53077227034](https://github.com/developing-today/code/actions/runs/53077227034) failed the unit guard. Retrying the same stress seed with all jobs on [run 53079099068](https://github.com/developing-today/code/actions/runs/53079099068).|
 |17.8|M3 container build batching and cache|audited|#36135|[run 53077020984](https://github.com/developing-today/code/actions/runs/53077020984) confirmed build. Main [run 53078275629](https://github.com/developing-today/code/actions/runs/53078275629) passed both jobs including GHCR upload and provenance / SBOM attestations.|
-|17.9|M3 Nix idle gate|in progress|#36143|[run 53077913226](https://github.com/developing-today/code/actions/runs/53077913226) on #36143.|
+|17.9|M3 Nix idle gate|proof ready|#36143|[run 53077913226](https://github.com/developing-today/code/actions/runs/53077913226) all four green, failure handler skipped. Checking idle path.|
 |17.10|M3 deploy, Fleet and scripts|in progress|#36105 (npm)|Scripts [run 53075446890](https://github.com/developing-today/code/actions/runs/53075446890) green on both Python versions. Deploy [run 53034634509](https://github.com/developing-today/code/actions/runs/53034634509) and Fleet [run 53038680501](https://github.com/developing-today/code/actions/runs/53038680501) remain failed.|
 |17.11|M3 PM stack and Roc game|in progress|#36014, #36112, #36148, #36028|Roc [run 53075927155](https://github.com/developing-today/code/actions/runs/53075927155) passed 21 jobs. PM fixture [run 53077896435](https://github.com/developing-today/code/actions/runs/53077896435) passed all four jobs, including 4,860 aggregator tests. Sibling wiring repair #36028 on [run 53079725999](https://github.com/developing-today/code/actions/runs/53079725999).|
 |17.12|Path filter fallback and coverage|in progress|—|Both ID workflows|
@@ -197,7 +197,7 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |X.26|ID warmup and heavy list checks|in progress|#36109, #36114|2026-12-31 · invalid cache can pass, incidental check strings satisfy raw guard.|
 |X.27|MCPX macOS stress|in progress|#36138, #36140|2026-12-31 · scheduled [run 52954583871](https://github.com/developing-today/code/actions/runs/52954583871) failed race/shuffle/repeat despite push successes.|
 |X.28|Fleet Rust checks|in progress|#36005|2026-12-31 · [run 53078561746](https://github.com/developing-today/code/actions/runs/53078561746) after #36005 exposed a new UTC date failure, X.51.|
-|X.29|GitHub backup tests and hosted publisher|in progress|#36003 (regex only)|2026-12-31 · #36003 fixed test whitespace. [run 53035599806](https://github.com/developing-today/code/actions/runs/53035599806) all 38 files green. [run 53037771626](https://github.com/developing-today/code/actions/runs/53037771626) verified rehost clone. Mirror and Drive unresolved.|
+|X.29|GitHub backup tests and hosted publisher|in progress|#36003, #36190|2026-12-31 · #36003 fixed test whitespace. [run 53035599806](https://github.com/developing-today/code/actions/runs/53035599806) all 38 files green. [run 53037771626](https://github.com/developing-today/code/actions/runs/53037771626) verified rehost clone. Mirror and Drive unresolved. Multi-GB archive replay tests [run 53081077544](https://github.com/developing-today/code/actions/runs/53081077544).|
 |X.30|Missing Prettier in research checks|audited|#36131|2026-12-31 · [run 53075781449](https://github.com/developing-today/code/actions/runs/53075781449) skipped renderer test. [run 53076969185](https://github.com/developing-today/code/actions/runs/53076969185) reran all 154 + 9 on each of 3.12 and 3.14, zero skips.|
 |X.31|One x86 CHIP-8 deadline miss|in progress|—|2026-12-31 · [run 53075761273](https://github.com/developing-today/code/actions/runs/53075761273) reached 40.37 ms on one frame. Track separately from tick count.|
 |X.32|Hosted VM comparability|in progress|—|2026-12-31 · [run 53076352901](https://github.com/developing-today/code/actions/runs/53076352901) reports 2 x86 and 4 ARM INCOMPARABLE rows. No proof of equivalent host for relative changes.|
@@ -236,6 +236,8 @@ Queue coverage note — Active direct assignment, umbrella only. No duplicate wo
 |X.65|APK test Java level|in progress|#36158|2026-12-31 · [run 53079691245](https://github.com/developing-today/code/actions/runs/53079691245) failed because Files.readString is unavailable. Retrying [run 53080249484](https://github.com/developing-today/code/actions/runs/53080249484).|
 |X.66|Catalog matrix completeness|in progress|#36180|2026-12-31 · reviewer identified count substitution on 1/1 report. Require the original four partition names and indices.|
 |X.67|Atlas SQLite fixture type|in progress|#36165|2026-12-31 · [run 53079075510](https://github.com/developing-today/code/actions/runs/53079075510) rejected usize conversion in the new fixture. Retrying [run 53080301135](https://github.com/developing-today/code/actions/runs/53080301135).|
+|X.68|PM console stale branch test|not started|—|2026-12-31 · #36028 passed aggregator but test in turso-admin.test.ts failed on legacy workflow path in [run 53079725999](https://github.com/developing-today/code/actions/runs/53079725999).|
+|X.69|Archive branch transfer exceeds single mirror push|not started|—|2026-12-31 · #36190 tests safe replay with bounded, non-forced increments.|
 
 ### Merge and review log
 
