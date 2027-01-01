@@ -70,7 +70,10 @@ fn dispatch_request_enforces_gemini_url_guardrails_and_builtin_routes() {
     assert_eq!(root.status, 20);
     assert_eq!(root.meta, "text/gemini");
     assert!(root.body.contains("# id Gemini Platform"));
-    assert!(root.body.contains("Standalone app surface - not a world session"));
+    assert!(
+        root.body
+            .contains("Standalone app surface - not a world session")
+    );
 
     let input_prompt = registry.dispatch_request("gemini://localhost/input");
     assert_eq!(input_prompt.status, 10);
@@ -85,11 +88,34 @@ fn dispatch_request_enforces_gemini_url_guardrails_and_builtin_routes() {
     assert!(secret_filled.body.contains("redacted"));
     assert!(!secret_filled.body.contains("top-secret"));
 
-    assert_eq!(registry.dispatch_request("gemini://localhost/redirect").status, 30);
-    assert_eq!(registry.dispatch_request("gemini://localhost/loop").status, 30);
-    assert_eq!(registry.dispatch_request("gemini://localhost/temp-fail").status, 40);
-    assert_eq!(registry.dispatch_request("gemini://localhost/missing").status, 51);
-    assert_eq!(registry.dispatch_request("gemini://localhost/cert-required").status, 60);
+    assert_eq!(
+        registry
+            .dispatch_request("gemini://localhost/redirect")
+            .status,
+        30
+    );
+    assert_eq!(
+        registry.dispatch_request("gemini://localhost/loop").status,
+        30
+    );
+    assert_eq!(
+        registry
+            .dispatch_request("gemini://localhost/temp-fail")
+            .status,
+        40
+    );
+    assert_eq!(
+        registry
+            .dispatch_request("gemini://localhost/missing")
+            .status,
+        51
+    );
+    assert_eq!(
+        registry
+            .dispatch_request("gemini://localhost/cert-required")
+            .status,
+        60
+    );
 }
 
 #[test]

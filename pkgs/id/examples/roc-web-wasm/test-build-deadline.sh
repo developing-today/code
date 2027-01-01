@@ -46,7 +46,8 @@ if run; then exit 1; fi
 if ID_WEB_BUILD_SECONDS=0 run; then exit 1; fi
 # Parallel builds: a failure leaves the other apps staged and is reported.
 other="$root/apps/other/web"
-mkdir -p "$other"
+mkdir -p "$other" "$root/apps/direct/web"
+touch "$app/main.roc" "$other/main.roc" "$root/apps/direct/web/index.html"
 echo 'sleep 1; echo ok > sample-web.wasm' >"$app/build.sh"
 echo 'sleep 1; exit 3' >"$other/build.sh"
 export ID_WEB_BUILD_SECONDS=30
@@ -95,4 +96,19 @@ echo ok > sample-web.wasm
 EOS
 GITHUB_ACTIONS=true bash "$web/build-apps.sh" sample >"$root/warn.log" 2>&1
 grep -q '^::warning::WASM size budget warning: sample is 5 bytes' "$root/warn.log"
+# Missing scripts, empty bundles, and old bundles must not satisfy the gate.
+rm "$other/build.sh"
+if bash "$web/build-apps.sh" --shard 0/2 >"$root/missing.log" 2>&1; then exit 1; fi
+grep -q 'Missing other/web/build.sh' "$root/missing.log"
+echo 'touch other-web.wasm' >"$other/build.sh"
+if bash "$web/build-apps.sh" --shard 0/2 >"$root/empty.log" 2>&1; then exit 1; fi
+mkdir -p "$web/test"
+cp "$(dirname "$0")/test/web-contract.mjs" "$web/test/"
+echo 'export class WebWasmApp {}' >"$web/web/runtime.mjs"
+touch "$web/web/app.mjs"
+rm -f "$app/sample-web.wasm" "$other/other-web.wasm"
+if node "$web/test/web-contract.mjs" --shard 1/2 >"$root/absent.log"; then exit 1; fi
+grep -qx 'MISSING sample' "$root/absent.log"
+node "$web/test/web-contract.mjs" --report >"$root/report.log"
+grep -qx 'web contract: 0 passed, 0 failed, 2 without a built bundle' "$root/report.log"
 echo "Catalog deadline checks passed"

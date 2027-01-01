@@ -1,0 +1,2283 @@
+{
+  "schema": "id.vm-bench-suite/v1",
+  "schemaVersion": 1,
+  "generatedAtUtc": "2027-01-01T06:01:56.322Z",
+  "results": [
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-wasm4",
+        "systemId": "wasm4",
+        "profileId": "wasm4-v1",
+        "fixtureDigest": "sha256:f5bfd2be3af8450a633270f98960bde11e80627fe113b26d590e7f8ccfccb560",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:24db636d15c53e79ab6021e241ab106a83d78375eaa80506e6fca41432174815",
+        "actualFinalDigest": "sha256:24db636d15c53e79ab6021e241ab106a83d78375eaa80506e6fca41432174815",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "wasm4",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:f5bfd2be3af8450a633270f98960bde11e80627fe113b26d590e7f8ccfccb560",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:56Z"
+      },
+      "timings": {
+        "coldLaunchMs": 3.314983,
+        "validateMs": 0.62155,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.10199,
+        "warmFrameP95Ms": 0.356876,
+        "warmFrameP99Ms": 0.778854,
+        "warmFrameMaxMs": 2.73796,
+        "guestMs": 0.064354,
+        "guestP95Ms": 0.162904,
+        "abiMs": 0.001859,
+        "renderMs": 0.100014,
+        "snapshotMs": 3.916024,
+        "restoreMs": 0.518782,
+        "inputToVisibleMs": 0.167334,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 65536,
+        "fuelUsed": 145,
+        "fuelLimit": 1000000,
+        "artifactBytes": 722,
+        "firstPlayableMs": 6.052943,
+        "cpuWallRatio": 1.9536133590102835
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.47137,
+        0.303987,
+        0.18737
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-chip8",
+        "systemId": "chip8",
+        "profileId": "chip8",
+        "fixtureDigest": "sha256:96c546d1ecc50776a5634562392eb94fec3f1cad888a124103b54fc3f83d44dc",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:70a82ee85554e4c6c0c461fbac911c7c02b6ffe982c3055da0bbabe184f80f2d",
+        "actualFinalDigest": "sha256:70a82ee85554e4c6c0c461fbac911c7c02b6ffe982c3055da0bbabe184f80f2d",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "chip8-roc",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:96c546d1ecc50776a5634562392eb94fec3f1cad888a124103b54fc3f83d44dc",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:56Z"
+      },
+      "timings": {
+        "coldLaunchMs": 0.621286,
+        "validateMs": 0.09828,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.02127,
+        "warmFrameP95Ms": 0.043081,
+        "warmFrameP99Ms": 0.104745,
+        "warmFrameMaxMs": 0.919076,
+        "guestMs": 0.013471,
+        "guestP95Ms": 0.018074,
+        "abiMs": 0.004944,
+        "renderMs": 0.006258,
+        "snapshotMs": 17.229424,
+        "restoreMs": 7.406882,
+        "inputToVisibleMs": 0.025462,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 4096,
+        "fuelUsed": 0,
+        "fuelLimit": 1000,
+        "artifactBytes": 24,
+        "firstPlayableMs": 1.540362,
+        "cpuWallRatio": 1.8814031238455977
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.061835,
+        0.035386,
+        0.021079
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-superchip",
+        "systemId": "superchip",
+        "profileId": "superchip",
+        "fixtureDigest": "sha256:236e2e031ed020703f256e0a67f82488acab7815477857ab90e232928d0a52c4",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:dcd71c1adc5b39decbffe76f9ffa06f54e109b5dd7e4279f1f6e87f60316610f",
+        "actualFinalDigest": "sha256:dcd71c1adc5b39decbffe76f9ffa06f54e109b5dd7e4279f1f6e87f60316610f",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "chip8-roc",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:236e2e031ed020703f256e0a67f82488acab7815477857ab90e232928d0a52c4",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:56Z"
+      },
+      "timings": {
+        "coldLaunchMs": 0.149232,
+        "validateMs": 0.036802,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.314236,
+        "warmFrameP95Ms": 0.483292,
+        "warmFrameP99Ms": 0.640475,
+        "warmFrameMaxMs": 0.814971,
+        "guestMs": 0.312593,
+        "guestP95Ms": 0.452845,
+        "abiMs": 0.003188,
+        "renderMs": 0.009293,
+        "snapshotMs": 7.12869,
+        "restoreMs": 3.210057,
+        "inputToVisibleMs": 0.325646,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 4096,
+        "fuelUsed": 0,
+        "fuelLimit": 1000,
+        "artifactBytes": 64,
+        "firstPlayableMs": 0.955066,
+        "cpuWallRatio": 1.0995315902011247
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.581205,
+        0.334505,
+        0.351245
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-xochip",
+        "systemId": "xochip",
+        "profileId": "xochip",
+        "fixtureDigest": "sha256:ddb438fde099c682ba34022286db39b13911db28a2a38d4dfa9be550e87d7762",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:2c9b672c9b41fe0b73a4d291193cdd349ca8c28a02eb804af97223e6960ebaf7",
+        "actualFinalDigest": "sha256:2c9b672c9b41fe0b73a4d291193cdd349ca8c28a02eb804af97223e6960ebaf7",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "chip8-roc",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:ddb438fde099c682ba34022286db39b13911db28a2a38d4dfa9be550e87d7762",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:56Z"
+      },
+      "timings": {
+        "coldLaunchMs": 0.132972,
+        "validateMs": 0.011502,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.017383,
+        "warmFrameP95Ms": 0.039303,
+        "warmFrameP99Ms": 0.100167,
+        "warmFrameMaxMs": 0.209531,
+        "guestMs": 0.007866,
+        "guestP95Ms": 0.011882,
+        "abiMs": 0.003104,
+        "renderMs": 0.007343,
+        "snapshotMs": 7.349462,
+        "restoreMs": 2.360819,
+        "inputToVisibleMs": 0.018747,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 65536,
+        "fuelUsed": 0,
+        "fuelLimit": 1000,
+        "artifactBytes": 46,
+        "firstPlayableMs": 0.342503,
+        "cpuWallRatio": 1.101336046451177
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.02698,
+        0.044463,
+        0.027211
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-tic80",
+        "systemId": "tic80",
+        "profileId": "tic80-v1",
+        "fixtureDigest": "sha256:671c947fb2a4f6dc76c691844abd0ef315b246e925b3e08cedb3c95e1d85d2b4",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:dbf3cfc010c09b982e32b01623b5b7f20b5a89f11f1665d758801737f322d578",
+        "actualFinalDigest": "sha256:dbf3cfc010c09b982e32b01623b5b7f20b5a89f11f1665d758801737f322d578",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "tic80-lua-subset",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:671c947fb2a4f6dc76c691844abd0ef315b246e925b3e08cedb3c95e1d85d2b4",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:56Z"
+      },
+      "timings": {
+        "coldLaunchMs": 8.114443,
+        "validateMs": 5.013957,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.08048,
+        "warmFrameP95Ms": 0.16598,
+        "warmFrameP99Ms": 0.266216,
+        "warmFrameMaxMs": 1.290068,
+        "guestMs": 0.040795,
+        "guestP95Ms": 0.078567,
+        "abiMs": 0.001313,
+        "renderMs": 0.061957,
+        "snapshotMs": 11.005134,
+        "restoreMs": 1.711387,
+        "inputToVisibleMs": 0.104775,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 98304,
+        "fuelUsed": 446,
+        "fuelLimit": 250000,
+        "artifactBytes": 50417,
+        "firstPlayableMs": 9.404511,
+        "cpuWallRatio": 1.8145910488725054
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.198831,
+        0.120164,
+        0.099486
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-uxn",
+        "systemId": "uxn",
+        "profileId": "uxn-varvara-v1",
+        "fixtureDigest": "sha256:f5beef74c1d68c8cc460bed4cec7a784a82852f4221382535096e31a9c1092f6",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:8a827a68e90133a8d46eb575aed9dbb45169b6e8fdb1199fcebe3b4f2a35bea9",
+        "actualFinalDigest": "sha256:8a827a68e90133a8d46eb575aed9dbb45169b6e8fdb1199fcebe3b4f2a35bea9",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "uxn",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:f5beef74c1d68c8cc460bed4cec7a784a82852f4221382535096e31a9c1092f6",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:56Z"
+      },
+      "timings": {
+        "coldLaunchMs": 0.880957,
+        "validateMs": 0.040646,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.066755,
+        "warmFrameP95Ms": 0.125033,
+        "warmFrameP99Ms": 0.180737,
+        "warmFrameMaxMs": 0.756432,
+        "guestMs": 0.00723,
+        "guestP95Ms": 0.011541,
+        "abiMs": 0.000747,
+        "renderMs": 0.06901,
+        "snapshotMs": 1.539539,
+        "restoreMs": 4.603497,
+        "inputToVisibleMs": 0.077491,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 66304,
+        "fuelUsed": 87,
+        "fuelLimit": 200000,
+        "artifactBytes": 264,
+        "firstPlayableMs": 1.637389,
+        "cpuWallRatio": 1.1612471030606462
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.13915,
+        0.075601,
+        0.086461
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-zmachine",
+        "systemId": "zmachine",
+        "profileId": "zmachine-v3-v5-v8",
+        "fixtureDigest": "sha256:db8c6c64b30be7fc3c9b0882cba6827a7c12710816e8df29e7ba8e9e3ffb6e65",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:5ae5cc976e1c2a3ca0cdf984fd7f6435f37058eeb1210a615c4c9389535b00dc",
+        "actualFinalDigest": "sha256:5ae5cc976e1c2a3ca0cdf984fd7f6435f37058eeb1210a615c4c9389535b00dc",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "zmachine",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:db8c6c64b30be7fc3c9b0882cba6827a7c12710816e8df29e7ba8e9e3ffb6e65",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:57Z"
+      },
+      "timings": {
+        "coldLaunchMs": 0.739066,
+        "validateMs": 0.07674,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.061815,
+        "warmFrameP95Ms": 0.097853,
+        "warmFrameP99Ms": 0.249706,
+        "warmFrameMaxMs": 1.333749,
+        "guestMs": 0.007837,
+        "guestP95Ms": 0.01076,
+        "abiMs": 0.000526,
+        "renderMs": 0.06448,
+        "snapshotMs": 0.630871,
+        "restoreMs": 0.554735,
+        "inputToVisibleMs": 0.073412,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 1116,
+        "fuelUsed": 13,
+        "fuelLimit": 100000,
+        "artifactBytes": 1116,
+        "firstPlayableMs": 2.072815,
+        "cpuWallRatio": 1.378358862232693
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "turn",
+        "targetFrameMs": 250,
+        "maxGuestP95Ms": 150,
+        "maxActionLatencyMs": 250,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.222445,
+        0.084869,
+        0.099446
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-glulx",
+        "systemId": "glulx",
+        "profileId": "glulx-v3",
+        "fixtureDigest": "sha256:0595a66550a750282f416ccc4838e3a5abd316c3a546ae4609bde2a2cb69fdc8",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:33b1a5230d6f62afd1ceb7a9bc7c809d36399be763a6e1afdfc7a394ffa04565",
+        "actualFinalDigest": "sha256:33b1a5230d6f62afd1ceb7a9bc7c809d36399be763a6e1afdfc7a394ffa04565",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "glulx",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:0595a66550a750282f416ccc4838e3a5abd316c3a546ae4609bde2a2cb69fdc8",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:57Z"
+      },
+      "timings": {
+        "coldLaunchMs": 0.906809,
+        "validateMs": 0.098224,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.076062,
+        "warmFrameP95Ms": 0.138207,
+        "warmFrameP99Ms": 0.330026,
+        "warmFrameMaxMs": 1.646944,
+        "guestMs": 0.014844,
+        "guestP95Ms": 0.018574,
+        "abiMs": 0.000706,
+        "renderMs": 0.07908,
+        "snapshotMs": 1.717766,
+        "restoreMs": 0.565799,
+        "inputToVisibleMs": 0.095333,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 5376,
+        "fuelUsed": 14,
+        "fuelLimit": 100000,
+        "artifactBytes": 1280,
+        "firstPlayableMs": 2.278749,
+        "cpuWallRatio": 1.8082120557098773
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "turn",
+        "targetFrameMs": 250,
+        "maxGuestP95Ms": 150,
+        "maxActionLatencyMs": 250,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.189273,
+        0.08096,
+        0.169155
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-pico8",
+        "systemId": "pico8",
+        "profileId": "pico8-v1",
+        "fixtureDigest": "sha256:029f725e0889f1cba4438e7fc3365847fc9b1ec1aa14ce2be4fb5abb76fe3871",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:aaab3fcb394dd007d7e3254a7b1cf13289b83b8dfce31bd10a60d276f7695171",
+        "actualFinalDigest": "sha256:aaab3fcb394dd007d7e3254a7b1cf13289b83b8dfce31bd10a60d276f7695171",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "pico8-lua-subset",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:029f725e0889f1cba4438e7fc3365847fc9b1ec1aa14ce2be4fb5abb76fe3871",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:57Z"
+      },
+      "timings": {
+        "coldLaunchMs": 9.047928,
+        "validateMs": 4.64409,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.047098,
+        "warmFrameP95Ms": 0.172622,
+        "warmFrameP99Ms": 0.219008,
+        "warmFrameMaxMs": 0.830179,
+        "guestMs": 0.035887,
+        "guestP95Ms": 0.077384,
+        "abiMs": 0.000917,
+        "renderMs": 0.047285,
+        "snapshotMs": 3.554229,
+        "restoreMs": 3.401204,
+        "inputToVisibleMs": 0.084668,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 32768,
+        "fuelUsed": 171,
+        "fuelLimit": 250000,
+        "artifactBytes": 2403,
+        "firstPlayableMs": 9.878107,
+        "cpuWallRatio": 2.229787354422802
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "30hz",
+        "targetFrameMs": 33.3,
+        "maxGuestP95Ms": 20,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.204532,
+        0.073908,
+        0.072105
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-microw8",
+        "systemId": "microw8",
+        "profileId": "microw8-v1",
+        "fixtureDigest": "sha256:78472c84ae31fdba28db4bf595d7e332cbf6a0d9d8f6dda372c42f757a9f67bd",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:8adf5d7513b67aee5d977c96fb0099e9571d76d37714f0eac9d3d20da808afce",
+        "actualFinalDigest": "sha256:8adf5d7513b67aee5d977c96fb0099e9571d76d37714f0eac9d3d20da808afce",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "microw8",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:78472c84ae31fdba28db4bf595d7e332cbf6a0d9d8f6dda372c42f757a9f67bd",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:57Z"
+      },
+      "timings": {
+        "coldLaunchMs": 0.939243,
+        "validateMs": 0.314253,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.572429,
+        "warmFrameP95Ms": 0.691551,
+        "warmFrameP99Ms": 1.422365,
+        "warmFrameMaxMs": 5.267479,
+        "guestMs": 0.127822,
+        "guestP95Ms": 0.143578,
+        "abiMs": 0.000557,
+        "renderMs": 0.482751,
+        "snapshotMs": 0.440496,
+        "restoreMs": 0.608018,
+        "inputToVisibleMs": 0.61166,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 262144,
+        "fuelUsed": 0,
+        "fuelLimit": 1000000,
+        "artifactBytes": 579,
+        "firstPlayableMs": 6.206722,
+        "cpuWallRatio": 1.0698302081409354
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.998343,
+        0.594188,
+        0.659902
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-pyxel",
+        "systemId": "pyxel",
+        "profileId": "pyxel-subset-v1",
+        "fixtureDigest": "sha256:0a23562e75732976dfecff05e3ba95894b6bfa2e30e7690b04e039f17c27ccb3",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:41698e127d3a923acfd12d3a9ec42973c20a3ed167139a407cc88636c04ab1a3",
+        "actualFinalDigest": "sha256:41698e127d3a923acfd12d3a9ec42973c20a3ed167139a407cc88636c04ab1a3",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "pyxel-ast-subset",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:0a23562e75732976dfecff05e3ba95894b6bfa2e30e7690b04e039f17c27ccb3",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:57Z"
+      },
+      "timings": {
+        "coldLaunchMs": 9.323672,
+        "validateMs": 3.282542,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.071002,
+        "warmFrameP95Ms": 0.145061,
+        "warmFrameP99Ms": 0.236491,
+        "warmFrameMaxMs": 3.748085,
+        "guestMs": 0.029739,
+        "guestP95Ms": 0.038091,
+        "abiMs": 0.003366,
+        "renderMs": 0.06364,
+        "snapshotMs": 1.493574,
+        "restoreMs": 2.639619,
+        "inputToVisibleMs": 0.097413,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 23296,
+        "fuelUsed": 429,
+        "fuelLimit": 250000,
+        "artifactBytes": 620,
+        "firstPlayableMs": 10.56036,
+        "cpuWallRatio": 2.240838951223178
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "30hz",
+        "targetFrameMs": 33.3,
+        "maxGuestP95Ms": 20,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.166972,
+        0.113361,
+        0.089447
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-vircon32",
+        "systemId": "vircon32",
+        "profileId": "vircon32-v1",
+        "fixtureDigest": "sha256:10d3222d134f5d0ff5115e744e4d2e6da895ba783b4bbe2a479b3e059e5a084f",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:071343a91d2c9f00c065293f0efa013c18ad2c615497212cb3cba3347c3d73c2",
+        "actualFinalDigest": "sha256:071343a91d2c9f00c065293f0efa013c18ad2c615497212cb3cba3347c3d73c2",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "vircon32-cleanroom-cpu",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:10d3222d134f5d0ff5115e744e4d2e6da895ba783b4bbe2a479b3e059e5a084f",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:57Z"
+      },
+      "timings": {
+        "coldLaunchMs": 2.199625,
+        "validateMs": 0.251309,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.103443,
+        "warmFrameP95Ms": 0.567119,
+        "warmFrameP99Ms": 0.92168,
+        "warmFrameMaxMs": 2.132209,
+        "guestMs": 0.037341,
+        "guestP95Ms": 0.053249,
+        "abiMs": 0.001013,
+        "renderMs": 0.171744,
+        "snapshotMs": 3.142231,
+        "restoreMs": 3.397771,
+        "inputToVisibleMs": 0.210803,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 1114848,
+        "fuelUsed": 31486,
+        "fuelLimit": 200000,
+        "artifactBytes": 1128,
+        "firstPlayableMs": 3.094345,
+        "cpuWallRatio": 1.5802680989860374
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.63234,
+        0.404575,
+        0.392051
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-liko12",
+        "systemId": "liko12",
+        "profileId": "liko12-diskos-v1",
+        "fixtureDigest": "sha256:97af0c7dc390e0899dc3bc44a636c3ddeda62f6dc5ffd644f543b2f5f63f16d3",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:f66619aeaa6d828ad0c59eb629284d40647237dcde321437779962200220b203",
+        "actualFinalDigest": "sha256:f66619aeaa6d828ad0c59eb629284d40647237dcde321437779962200220b203",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "liko12-lua-subset",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:97af0c7dc390e0899dc3bc44a636c3ddeda62f6dc5ffd644f543b2f5f63f16d3",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:57Z"
+      },
+      "timings": {
+        "coldLaunchMs": 8.852052,
+        "validateMs": 5.133694,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.09672,
+        "warmFrameP95Ms": 0.207217,
+        "warmFrameP99Ms": 0.393294,
+        "warmFrameMaxMs": 1.552808,
+        "guestMs": 0.023764,
+        "guestP95Ms": 0.038943,
+        "abiMs": 0.011441,
+        "renderMs": 0.084472,
+        "snapshotMs": 4.676691,
+        "restoreMs": 1.739186,
+        "inputToVisibleMs": 0.120413,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 28672,
+        "fuelUsed": 503,
+        "fuelLimit": 250000,
+        "artifactBytes": 742,
+        "firstPlayableMs": 10.13185,
+        "cpuWallRatio": 2.2770511528181134
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.226963,
+        0.142255,
+        0.120044
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-zzt",
+        "systemId": "zzt",
+        "profileId": "zzt-classic-v1",
+        "fixtureDigest": "sha256:def791c8ee2603265935c9e1234d6b57d13ba970ae300906fd491f695ae7ecea",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:f39edbfb07be3dbdf0698cacd9f30a5ead0d91d7546344bf80467cc558b5e1a9",
+        "actualFinalDigest": "sha256:f39edbfb07be3dbdf0698cacd9f30a5ead0d91d7546344bf80467cc558b5e1a9",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "zzt-oop-cleanroom",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:def791c8ee2603265935c9e1234d6b57d13ba970ae300906fd491f695ae7ecea",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:57Z"
+      },
+      "timings": {
+        "coldLaunchMs": 2.932189,
+        "validateMs": 0.361658,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.224098,
+        "warmFrameP95Ms": 0.751593,
+        "warmFrameP99Ms": 1.659346,
+        "warmFrameMaxMs": 2.334977,
+        "guestMs": 0.002955,
+        "guestP95Ms": 0.002335,
+        "abiMs": 0.001097,
+        "renderMs": 0.345184,
+        "snapshotMs": 0.302872,
+        "restoreMs": 0.567092,
+        "inputToVisibleMs": 0.349947,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 6000,
+        "fuelUsed": 17,
+        "fuelLimit": 10000,
+        "artifactBytes": 1432,
+        "firstPlayableMs": 4.591535,
+        "cpuWallRatio": 1.516266468527531
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "turn",
+        "targetFrameMs": 250,
+        "maxGuestP95Ms": 150,
+        "maxActionLatencyMs": 250,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.758235,
+        0.623915,
+        0.750941
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-makecode-arcade",
+        "systemId": "makecode-arcade",
+        "profileId": "pxt-arcade-subset-v1",
+        "fixtureDigest": "sha256:dcf65928715da3eaaba1762b31d24fcd8442dd39850526b7e466ea8f04366a14",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:f9c85c33232d9fd64f6ee1d784120f497c443250f58103855ca7da2f312e86ac",
+        "actualFinalDigest": "sha256:f9c85c33232d9fd64f6ee1d784120f497c443250f58103855ca7da2f312e86ac",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "arcade-sim-cleanroom",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:dcf65928715da3eaaba1762b31d24fcd8442dd39850526b7e466ea8f04366a14",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:58Z"
+      },
+      "timings": {
+        "coldLaunchMs": 4.261606,
+        "validateMs": 1.244683,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.056535,
+        "warmFrameP95Ms": 0.098915,
+        "warmFrameP99Ms": 0.209541,
+        "warmFrameMaxMs": 1.558008,
+        "guestMs": 0.008916,
+        "guestP95Ms": 0.010028,
+        "abiMs": 0.001049,
+        "renderMs": 0.057963,
+        "snapshotMs": 1.283472,
+        "restoreMs": 0.88253,
+        "inputToVisibleMs": 0.068526,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 19344,
+        "fuelUsed": 1265,
+        "fuelLimit": 50000,
+        "artifactBytes": 3271,
+        "firstPlayableMs": 5.819614,
+        "cpuWallRatio": 1.9190831492716174
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "30hz",
+        "targetFrameMs": 33.3,
+        "maxGuestP95Ms": 20,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.105957,
+        0.102491,
+        0.09125
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-lowres-nx",
+        "systemId": "lowres-nx",
+        "profileId": "lowres-nx-basic-v1",
+        "fixtureDigest": "sha256:481dfc573671e580f00f2e3141ccb0c10869c612f8b87ffdd23a61f7f1542375",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:5e5b0e660c14cd535c6545ba0fc32a08cc37b3179c84ad02ab40d27f982a0ee4",
+        "actualFinalDigest": "sha256:5e5b0e660c14cd535c6545ba0fc32a08cc37b3179c84ad02ab40d27f982a0ee4",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "lowres-nx-basic",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:481dfc573671e580f00f2e3141ccb0c10869c612f8b87ffdd23a61f7f1542375",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:58Z"
+      },
+      "timings": {
+        "coldLaunchMs": 5.189885,
+        "validateMs": 1.406044,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.063429,
+        "warmFrameP95Ms": 0.123831,
+        "warmFrameP99Ms": 0.138148,
+        "warmFrameMaxMs": 1.851736,
+        "guestMs": 0.017962,
+        "guestP95Ms": 0.027842,
+        "abiMs": 0.001141,
+        "renderMs": 0.064518,
+        "snapshotMs": 1.948246,
+        "restoreMs": 1.676335,
+        "inputToVisibleMs": 0.084165,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 24624,
+        "fuelUsed": 552,
+        "fuelLimit": 250000,
+        "artifactBytes": 702,
+        "firstPlayableMs": 7.041621,
+        "cpuWallRatio": 1.9132638833125573
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.131195,
+        0.113812,
+        0.090308
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-nes",
+        "systemId": "nes",
+        "profileId": "ntsc-nrom-homebrew",
+        "fixtureDigest": "sha256:15e99f4765d4c7653c77dfc231ac5e8ecfa192aff5a6d308229fb498b9042bf7",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:a865a9623c54bd09e393ddb93ccd3ff0605387bea66643d9948ca10e142e9cf9",
+        "actualFinalDigest": "sha256:a865a9623c54bd09e393ddb93ccd3ff0605387bea66643d9948ca10e142e9cf9",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "nes-6502-wasm",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:15e99f4765d4c7653c77dfc231ac5e8ecfa192aff5a6d308229fb498b9042bf7",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:58Z"
+      },
+      "timings": {
+        "coldLaunchMs": 1.833727,
+        "validateMs": 0.338658,
+        "compileMs": 0,
+        "warmFrameP50Ms": 2.264075,
+        "warmFrameP95Ms": 2.347812,
+        "warmFrameP99Ms": 3.264062,
+        "warmFrameMaxMs": 4.389732,
+        "guestMs": 2.180042,
+        "guestP95Ms": 2.22889,
+        "abiMs": 0.006717,
+        "renderMs": 0.070364,
+        "snapshotMs": 1.179875,
+        "restoreMs": 1.308068,
+        "inputToVisibleMs": 2.257996,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 2097152,
+        "fuelUsed": 29783,
+        "fuelLimit": 60000,
+        "artifactBytes": 24592,
+        "firstPlayableMs": 6.092064,
+        "cpuWallRatio": 1.070077497767827
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        2.362611,
+        2.300353,
+        2.351208
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-gb",
+        "systemId": "gb",
+        "profileId": "dmg-homebrew",
+        "fixtureDigest": "sha256:78b7f0cf3159d52e51a755544690bdcf0b3c340cb4323e7dcb86275cfa522ce1",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:d7bf7f382b5c910eff6c06a546e9df58dd712e57eb1d22f974160e20647bc015",
+        "actualFinalDigest": "sha256:d7bf7f382b5c910eff6c06a546e9df58dd712e57eb1d22f974160e20647bc015",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "gb-sm83-wasm",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:78b7f0cf3159d52e51a755544690bdcf0b3c340cb4323e7dcb86275cfa522ce1",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:59Z"
+      },
+      "timings": {
+        "coldLaunchMs": 3.959683,
+        "validateMs": 0.669032,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.661364,
+        "warmFrameP95Ms": 0.744259,
+        "warmFrameP99Ms": 1.213765,
+        "warmFrameMaxMs": 3.338858,
+        "guestMs": 0.644053,
+        "guestP95Ms": 0.691811,
+        "abiMs": 0.001292,
+        "renderMs": 0.033752,
+        "snapshotMs": 0.789747,
+        "restoreMs": 3.241269,
+        "inputToVisibleMs": 0.679616,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 4194304,
+        "fuelUsed": 70224,
+        "fuelLimit": 100000,
+        "artifactBytes": 65536,
+        "firstPlayableMs": 4.627649,
+        "cpuWallRatio": 1.137545250650756
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.836451,
+        0.744259,
+        0.670832
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-gbc",
+        "systemId": "gbc",
+        "profileId": "cgb-homebrew",
+        "fixtureDigest": "sha256:8b4f0beb2d42b444937f075999914579cd7ea4bd137f233d40b23d3989401978",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:b735f2e1e1f6f047d9680b2b76550d413041ba4020e0a141fafba437fe0b2253",
+        "actualFinalDigest": "sha256:b735f2e1e1f6f047d9680b2b76550d413041ba4020e0a141fafba437fe0b2253",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "gb-sm83-wasm",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:8b4f0beb2d42b444937f075999914579cd7ea4bd137f233d40b23d3989401978",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:59Z"
+      },
+      "timings": {
+        "coldLaunchMs": 3.123008,
+        "validateMs": 0.547448,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.757003,
+        "warmFrameP95Ms": 0.825941,
+        "warmFrameP99Ms": 1.204998,
+        "warmFrameMaxMs": 3.367875,
+        "guestMs": 0.739322,
+        "guestP95Ms": 0.770818,
+        "abiMs": 0.00078,
+        "renderMs": 0.041751,
+        "snapshotMs": 0.741404,
+        "restoreMs": 1.423009,
+        "inputToVisibleMs": 0.782408,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 4194304,
+        "fuelUsed": 70224,
+        "fuelLimit": 200000,
+        "artifactBytes": 65536,
+        "firstPlayableMs": 3.94916,
+        "cpuWallRatio": 1.0305808750815952
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.815832,
+        0.772762,
+        1.169633
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-gba",
+        "systemId": "gba",
+        "profileId": "gba-hle-homebrew",
+        "fixtureDigest": "sha256:1b6aa4ba5f63b87ff2fd122293ec3507fe00a658c6b8e49ab5e0b54650626c74",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:7f06eb8928bc9aafe573bfd8e308793f5b26388a749d9eca8aad541b7b21e48c",
+        "actualFinalDigest": "sha256:7f06eb8928bc9aafe573bfd8e308793f5b26388a749d9eca8aad541b7b21e48c",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "gba-arm7tdmi-wasm",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:1b6aa4ba5f63b87ff2fd122293ec3507fe00a658c6b8e49ab5e0b54650626c74",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:59Z"
+      },
+      "timings": {
+        "coldLaunchMs": 2.012262,
+        "validateMs": 0.297027,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.314968,
+        "warmFrameP95Ms": 0.374398,
+        "warmFrameP99Ms": 1.135359,
+        "warmFrameMaxMs": 3.995767,
+        "guestMs": 0.302475,
+        "guestP95Ms": 0.324516,
+        "abiMs": 0.000846,
+        "renderMs": 0.045346,
+        "snapshotMs": 1.538855,
+        "restoreMs": 2.375236,
+        "inputToVisibleMs": 0.349316,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 4194304,
+        "fuelUsed": 8862,
+        "fuelLimit": 400000,
+        "artifactBytes": 868,
+        "firstPlayableMs": 6.008029,
+        "cpuWallRatio": 1.233503738827651
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.760649,
+        0.34846,
+        0.35892
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-dos",
+        "systemId": "dos",
+        "profileId": "dos-homebrew",
+        "fixtureDigest": "sha256:a446fe06835fe1e9f2f33b0cc542d370f64807aa0046ea30e3cce3fc385e9f1d",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:6176da1060ecc0acda4e985c50b8a5183543d9c11ed22fa724688c9a1ae72c23",
+        "actualFinalDigest": "sha256:6176da1060ecc0acda4e985c50b8a5183543d9c11ed22fa724688c9a1ae72c23",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "dos-8086-wasm",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:a446fe06835fe1e9f2f33b0cc542d370f64807aa0046ea30e3cce3fc385e9f1d",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:01:59Z"
+      },
+      "timings": {
+        "coldLaunchMs": 3.352901,
+        "validateMs": 0.096002,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.449399,
+        "warmFrameP95Ms": 0.737847,
+        "warmFrameP99Ms": 0.922732,
+        "warmFrameMaxMs": 2.684189,
+        "guestMs": 0.439129,
+        "guestP95Ms": 0.655984,
+        "abiMs": 0.00068,
+        "renderMs": 0.049209,
+        "snapshotMs": 2.418921,
+        "restoreMs": 21.559647,
+        "inputToVisibleMs": 0.489602,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 4194304,
+        "fuelUsed": 6222,
+        "fuelLimit": 200000,
+        "artifactBytes": 252,
+        "firstPlayableMs": 6.03709,
+        "cpuWallRatio": 1.289905123089148
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.830961,
+        0.501376,
+        0.473895
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-snes",
+        "systemId": "snes",
+        "profileId": "snes-homebrew",
+        "fixtureDigest": "sha256:6c1a3c26cc11972f3a67e82421fa1e23fd19c9806cd89f475706f773959d9d63",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:6bdf2feaff1e288df6fbf13d7b67fc77a5fc00e19747fb491f17423e57478fe2",
+        "actualFinalDigest": "sha256:6bdf2feaff1e288df6fbf13d7b67fc77a5fc00e19747fb491f17423e57478fe2",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "snes-65816-wasm",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:6c1a3c26cc11972f3a67e82421fa1e23fd19c9806cd89f475706f773959d9d63",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:02:00Z"
+      },
+      "timings": {
+        "coldLaunchMs": 2.058258,
+        "validateMs": 0.38187,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.856939,
+        "warmFrameP95Ms": 0.955363,
+        "warmFrameP99Ms": 1.225377,
+        "warmFrameMaxMs": 3.486286,
+        "guestMs": 0.848256,
+        "guestP95Ms": 0.896793,
+        "abiMs": 0.000633,
+        "renderMs": 0.03912,
+        "snapshotMs": 8.866646,
+        "restoreMs": 4.361703,
+        "inputToVisibleMs": 0.888676,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 4194304,
+        "fuelUsed": 7844,
+        "fuelLimit": 200000,
+        "artifactBytes": 32768,
+        "firstPlayableMs": 5.544544,
+        "cpuWallRatio": 1.1332674198076025
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.960703,
+        0.942529,
+        0.979978
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-genesis",
+        "systemId": "genesis",
+        "profileId": "genesis-homebrew",
+        "fixtureDigest": "sha256:29de582b5a8bb449fc90faa8bf36a697a13dce0a3c7c9c8c5f482fcc98a40872",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:b79826a8236ffe8be7021208bc62d370ecd2149bcbc931450e94368ae3a8f48c",
+        "actualFinalDigest": "sha256:b79826a8236ffe8be7021208bc62d370ecd2149bcbc931450e94368ae3a8f48c",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "genesis-m68k-wasm",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:29de582b5a8bb449fc90faa8bf36a697a13dce0a3c7c9c8c5f482fcc98a40872",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:02:00Z"
+      },
+      "timings": {
+        "coldLaunchMs": 2.362175,
+        "validateMs": 0.109401,
+        "compileMs": 0,
+        "warmFrameP50Ms": 1.509046,
+        "warmFrameP95Ms": 1.700553,
+        "warmFrameP99Ms": 4.084853,
+        "warmFrameMaxMs": 7.013929,
+        "guestMs": 1.461789,
+        "guestP95Ms": 1.514132,
+        "abiMs": 0.001054,
+        "renderMs": 0.10597,
+        "snapshotMs": 2.692822,
+        "restoreMs": 5.846584,
+        "inputToVisibleMs": 1.56954,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 4194304,
+        "fuelUsed": 31872,
+        "fuelLimit": 200000,
+        "artifactBytes": 1072,
+        "firstPlayableMs": 7.23049,
+        "cpuWallRatio": 1.1088064276308558
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        2.323406,
+        1.609093,
+        1.488858
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-psx",
+        "systemId": "psx",
+        "profileId": "psx-homebrew",
+        "fixtureDigest": "sha256:3c0e74378b22ffe78d6aa6ae5b619e76a818374f5a0ce1aca91ebef0ab2c6214",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:9331eabf58d37a65f83fb9401870639b47e2dc4e8cded8791912b623a982017c",
+        "actualFinalDigest": "sha256:9331eabf58d37a65f83fb9401870639b47e2dc4e8cded8791912b623a982017c",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "psx-r3000a-wasm",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:3c0e74378b22ffe78d6aa6ae5b619e76a818374f5a0ce1aca91ebef0ab2c6214",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:02:01Z"
+      },
+      "timings": {
+        "coldLaunchMs": 4.104199,
+        "validateMs": 0.328202,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.420585,
+        "warmFrameP95Ms": 0.65876,
+        "warmFrameP99Ms": 1.47908,
+        "warmFrameMaxMs": 3.951414,
+        "guestMs": 0.421346,
+        "guestP95Ms": 0.585352,
+        "abiMs": 0.001051,
+        "renderMs": 0.066924,
+        "snapshotMs": 5.7194,
+        "restoreMs": 10.101563,
+        "inputToVisibleMs": 0.489987,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 10485760,
+        "fuelUsed": 8556,
+        "fuelLimit": 250000,
+        "artifactBytes": 2612,
+        "firstPlayableMs": 6.674224,
+        "cpuWallRatio": 1.2607085053140987
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.961945,
+        0.620678,
+        0.465499
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    },
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-n64",
+        "systemId": "n64",
+        "profileId": "n64-homebrew",
+        "fixtureDigest": "sha256:eae5eb86d6dc7d2a6a0c6c33854599f8fa5447c8beaea3834e528edc6541d099",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:026b81ae38666ac79cc223be5e23a23c0f89c8e4b99e683f75748d3e09c7047d",
+        "actualFinalDigest": "sha256:026b81ae38666ac79cc223be5e23a23c0f89c8e4b99e683f75748d3e09c7047d",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "n64-r4300i-wasm",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:eae5eb86d6dc7d2a6a0c6c33854599f8fa5447c8beaea3834e528edc6541d099",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "AMD EPYC 7763 64-Core Processor",
+        "cpuCount": 4,
+        "memoryBytes": 16759398400,
+        "osKernel": "Linux 7.0.0-1024-azure x64",
+        "runnerVersion": "node v24.24.0",
+        "gitRevision": "faa5c1f9",
+        "startTimeUtc": "2027-01-01T06:02:01Z"
+      },
+      "timings": {
+        "coldLaunchMs": 6.981235,
+        "validateMs": 0.226005,
+        "compileMs": 0,
+        "warmFrameP50Ms": 4.826798,
+        "warmFrameP95Ms": 5.457504,
+        "warmFrameP99Ms": 7.363873,
+        "warmFrameMaxMs": 12.093388,
+        "guestMs": 4.847867,
+        "guestP95Ms": 5.380571,
+        "abiMs": 0.001461,
+        "renderMs": 0.086716,
+        "snapshotMs": 8.292689,
+        "restoreMs": 6.423024,
+        "inputToVisibleMs": 4.937088,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 12582912,
+        "fuelUsed": 300000,
+        "fuelLimit": 300000,
+        "artifactBytes": 8192,
+        "firstPlayableMs": 19.074623,
+        "cpuWallRatio": 1.0435486590263894
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        5.136396,
+        5.497679,
+        5.247783
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    }
+  ],
+  "physicalPending": [
+    {
+      "targetId": "android-webview-midrange",
+      "tier": "android-webview",
+      "isolation": "physical",
+      "status": "physical-pending",
+      "reason": "Physical midrange Android WebView device not attached in devbox CI; never extrapolated from emulator.",
+      "measured": null
+    },
+    {
+      "targetId": "android-webview-lowend",
+      "tier": "android-webview",
+      "isolation": "physical",
+      "status": "physical-pending",
+      "reason": "Physical low-end Android WebView device not attached in devbox CI; never extrapolated from emulator.",
+      "measured": null
+    },
+    {
+      "targetId": "desktop-arm64",
+      "tier": "native",
+      "isolation": "physical",
+      "status": "physical-pending",
+      "reason": "Physical arm64 desktop runner not available in x86_64 devbox; awaiting arm64 runner evidence.",
+      "measured": null
+    }
+  ]
+}

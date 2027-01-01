@@ -90,7 +90,7 @@ const FRAME_ALLOWED_KEYS = new Set([
   "stateHash",
   "snapshot",
 ]);
-const VALID_EVENT_KINDS = new Set(["keyDown", "keyUp", "setInput", "inputDelta", "sendText", "step", "pause", "resume"]);
+const VALID_EVENT_KINDS = new Set(["keyDown", "keyUp", "setInput", "inputDelta", "sendText", "step", "tickTimer", "pause", "resume"]);
 const CHIP8_FAMILY_SYSTEMS = Object.freeze(new Set(["chip8", "superchip", "xochip"]));
 const TURN_BASED_SEND_TEXT_SYSTEMS = Object.freeze(
   new Set(["zmachine", "zmachine-v3-v5-v8", "glulx", "glulx-v3"]),
@@ -621,6 +621,7 @@ function getCoreBodyForHash(rec) {
     schema: rec.schema,
     systemId: rec.systemId,
     profileId: rec.profileId,
+    ...(rec.chip8Tickrate !== undefined ? { chip8Tickrate: rec.chip8Tickrate } : {}),
     cartridgeId: rec.cartridgeId,
     cartridgeSha256: rec.cartridgeSha256,
     coreWasmSha256: rec.coreWasmSha256 ?? null,
@@ -737,6 +738,11 @@ export function validateVmReplayRecording(
     }
 
     const isChip8Rec = isChip8System(snap.systemId) || isChip8System(snap.profileId);
+    const chip8Timing = isChip8System(snap.systemId) && isChip8System(snap.profileId);
+    if (snap.chip8Tickrate !== undefined && (!chip8Timing ||
+        !Number.isInteger(snap.chip8Tickrate) || snap.chip8Tickrate < 1 || snap.chip8Tickrate > 1000)) {
+      return { ok: false, code: "invalid_tickrate", reason: "CHIP-8 tickrate must be an integer in 1..1000" };
+    }
     const isTurnBasedSendText =
       TURN_BASED_SEND_TEXT_SYSTEMS.has(snap.systemId) ||
       TURN_BASED_SEND_TEXT_SYSTEMS.has(snap.profileId);
@@ -812,7 +818,10 @@ export function validateVmReplayRecording(
           return { ok: false, code: "invalid_event_payload", reason: `events[${i}].delta must be a non-empty plain object` };
         }
         cleanEvents.push({ frame: ev.frame, kind: "inputDelta", delta: cloneSafeJson(ev.delta) });
-      } else if (ev.kind === "step") {
+      } else if (ev.kind === "step" || ev.kind === "tickTimer") {
+        if (ev.kind === "tickTimer" && !chip8Timing) {
+          return { ok: false, code: "unsupported_timer_event", reason: "Timer ticks require a CHIP-8 profile" };
+        }
         if (isNonInstructionStepRec) {
           return {
             ok: false,
@@ -822,8 +831,9 @@ export function validateVmReplayRecording(
         }
         let stepCount = 1;
         if (ev.count !== undefined) {
-          if (!Number.isSafeInteger(ev.count) || ev.count < 1 || ev.count > 10_000) {
-            return { ok: false, code: "invalid_event_payload", reason: `events[${i}].count must be an integer in 1..10000` };
+          const maxCount = ev.kind === "tickTimer" ? 600 : 10_000;
+          if (!Number.isSafeInteger(ev.count) || ev.count < 1 || ev.count > maxCount) {
+            return { ok: false, code: "invalid_event_payload", reason: `events[${i}].count must be an integer in 1..${maxCount}` };
           }
           stepCount = ev.count;
         }
@@ -835,7 +845,7 @@ export function validateVmReplayRecording(
             reason: `recording total instruction steps (${totalSteps}) exceed budget (${stepCap})`,
           };
         }
-        cleanEvents.push(stepCount === 1 ? { frame: ev.frame, kind: "step" } : { frame: ev.frame, kind: "step", count: stepCount });
+        cleanEvents.push({ frame: ev.frame, kind: ev.kind, ...(stepCount === 1 ? {} : { count: stepCount }) });
       } else if (ev.kind === "pause" || ev.kind === "resume") {
         cleanEvents.push({ frame: ev.frame, kind: ev.kind });
       }
@@ -920,6 +930,7 @@ export function validateVmReplayRecording(
       schema: VM_REPLAY_SCHEMA,
       systemId: snap.systemId,
       profileId: snap.profileId,
+      ...(snap.chip8Tickrate !== undefined ? { chip8Tickrate: snap.chip8Tickrate } : {}),
       cartridgeId,
       cartridgeSha256: snap.cartridgeSha256,
       coreWasmSha256,
@@ -1025,6 +1036,15 @@ function applyInputEventToAdapter(adapter, ev, inputStateBox, opts = {}) {
     if (typeof adapter.sendText === "function") {
       adapter.sendText(textToSend);
     }
+  } else if (ev.kind === "tickTimer") {
+    if (!isChip8Family || typeof adapter.tickTimer !== "function") {
+      return { ok: false, code: "unsupported_timer_event", reason: "Replay adapter has no CHIP-8 timer" };
+    }
+    const count = ev.count ?? 1;
+    const result = adapter.tickTimer(count);
+    if (result?.ok !== true || result.ticked !== count) {
+      return { ok: false, code: "timer_event_failed", reason: "CHIP-8 timer tick count mismatch" };
+    }
   } else if (ev.kind === "step" && typeof adapter.step === "function") {
     const count = ev.count ?? 1;
     for (let s = 0; s < count; s++) {
@@ -1129,6 +1149,8 @@ export function createRecordedAdapter(
   let firstFrameExecuted = false;
   let startedPaused = false;
   let replayPausedState = false;
+  let chip8Tickrate;
+  let activeProfileId = baseProfileId;
   const isOneShotInput = baseSystemId === "zzt";
   const isEdgeTriggeredKeyDown = baseSystemId === "uxn";
   const isChip8Family =
@@ -1182,7 +1204,7 @@ export function createRecordedAdapter(
     try {
       resolvedWatch = resolveAutoWatchDescriptor({
         systemId: baseSystemId,
-        profileId: baseProfileId,
+        profileId: activeProfileId,
         cartridgeSha256: activeCartridgeSha256,
         cartridgeId: activeCartridgeId,
         watchDescriptor,
@@ -1583,7 +1605,8 @@ export function createRecordedAdapter(
     const core = {
       schema: VM_REPLAY_SCHEMA,
       systemId: baseSystemId,
-      profileId: baseProfileId,
+      profileId: activeProfileId,
+      ...(chip8Tickrate !== undefined ? { chip8Tickrate } : {}),
       cartridgeId: activeCartridgeId || `${baseSystemId}/custom`,
       cartridgeSha256: activeCartridgeSha256 || "0".repeat(64),
       coreWasmSha256: cleanCoreWasmSha256,
@@ -1950,6 +1973,12 @@ export function createRecordedAdapter(
             ? Boolean(mergedMeta.enableTelemetry)
             : Boolean(enableTelemetry || metaQuirkTel);
       telemetryExplicitlyDisabled = explicitDisable;
+      // A shared CHIP-8 adapter can change profile on each accepted load.
+      // A rejected load must leave the previous recording untouched.
+      activeProfileId = isChip8Family && isChip8System(res.profileId) ? res.profileId : baseProfileId;
+      // Existing v1 recordings without an explicit cartridge rate keep their original hash.
+      chip8Tickrate = isChip8Family && mergedMeta?.tickrate !== undefined &&
+        Number.isInteger(res.tickrate) ? res.tickrate : undefined;
       resetRecordingSession({ sha256: digest, cartId, telemetryEnabled: telOn });
     }
     return res;
@@ -2370,38 +2399,41 @@ export function createRecordedAdapter(
     };
   }
 
-  if (typeof adapter.step === "function") {
-    wrapped.step = (...args) => {
+  // Both operations run while paused on CHIP-8. Preserve their distinction,
+  // order and pause edges, including trailing events with no following frame.
+  for (const kind of ["step", "tickTimer"]) {
+    const timer = kind === "tickTimer";
+    if ((timer && !isChip8Family) || typeof adapter[kind] !== "function") continue;
+    wrapped[kind] = (...args) => {
       const preDiag =
         active && typeof adapter.getDiagnostics === "function" ? adapter.getDiagnostics() : null;
       const prePaused = preDiag?.paused === true;
       const preInstructionStep = preDiag?.instructionStep === true;
-      const willNeedResume =
-        active &&
-        preInstructionStep &&
-        !prePaused &&
-        (isScrubbed
-          ? currentFrame > 0 && pausedStateAtFrame(currentFrame) === true
-          : firstFrameExecuted && replayPausedState === true);
-      const neededSlots = willNeedResume ? 2 : 1;
+      const previousPause = isScrubbed
+        ? currentFrame > 0 ? pausedStateAtFrame(currentFrame) : null
+        : firstFrameExecuted ? replayPausedState : null;
+      const toggle = active && preInstructionStep && previousPause !== null &&
+        previousPause !== prePaused && (isChip8Family || !prePaused);
+      const neededSlots = toggle ? 2 : 1;
       const preCapEndState =
         active && preInstructionStep ? capturePreCapEndStateIfAtCap(neededSlots) : null;
-      const res = adapter.step(...args);
+      const res = adapter[kind](...args);
       const didStep = Boolean(res && res.ok && res.ran !== false);
       if (active && didStep) {
         const diag = typeof adapter.getDiagnostics === "function" ? adapter.getDiagnostics() : null;
         if (diag?.instructionStep === true) {
-          const delta =
-            Number.isSafeInteger(res.stepped) && res.stepped > 0 ? Math.min(res.stepped, 10_000) : 1;
+          const count = timer ? res.ticked : res.stepped;
+          const maxCount = timer ? 600 : 10_000;
+          const delta = Number.isSafeInteger(count) && count > 0 ? Math.min(count, maxCount) : 1;
           const prev = !isScrubbed && events.length > 0 ? events[events.length - 1] : null;
           const canCoalesce = Boolean(
             !isScrubbed &&
-              !willNeedResume &&
+              !toggle &&
               recordedFrameCount < frameCap &&
               prev &&
-              prev.kind === "step" &&
+              prev.kind === kind &&
               prev.frame === recordedFrameCount &&
-              (prev.count ?? 1) + delta <= 10_000,
+              (prev.count ?? 1) + delta <= maxCount,
           );
           if (!canCoalesce && (preCapEndState !== null || isAtInputCap(neededSlots))) {
             if (isScrubbed) truncateRecordingToCurrentFrame();
@@ -2409,23 +2441,19 @@ export function createRecordedAdapter(
             return res;
           }
           if (isScrubbed) truncateRecordingToCurrentFrame();
-          if (firstFrameExecuted && replayPausedState === true && !prePaused) {
-            pushEvent({ frame: recordedFrameCount, kind: "resume" });
+          if (toggle) {
+            pushEvent({ frame: recordedFrameCount, kind: prePaused ? "pause" : "resume" });
             if (!active) return res;
-            replayPausedState = false;
-          } else if (!firstFrameExecuted && !prePaused) {
+            replayPausedState = prePaused;
+          } else if (!firstFrameExecuted && (isChip8Family || !prePaused)) {
             firstFrameExecuted = true;
-            startedPaused = false;
-            replayPausedState = false;
+            startedPaused = prePaused;
+            replayPausedState = prePaused;
           }
           if (canCoalesce) {
             prev.count = (prev.count ?? 1) + delta;
           } else {
-            pushEvent(
-              delta === 1
-                ? { frame: recordedFrameCount, kind: "step" }
-                : { frame: recordedFrameCount, kind: "step", count: delta },
-            );
+            pushEvent({ frame: recordedFrameCount, kind, ...(delta === 1 ? {} : { count: delta }) });
           }
         }
         pendingFrameDirty = true;
@@ -2713,6 +2741,8 @@ export function replayVmRecording({
   const meta = {
     ...(loadMeta && typeof loadMeta === "object" ? loadMeta : {}),
     cartId: rec.cartridgeId,
+    ...(isChip8System(rec.systemId) && isChip8System(rec.profileId) ? { profileId: rec.profileId } : {}),
+    ...(rec.chip8Tickrate !== undefined ? { tickrate: rec.chip8Tickrate } : {}),
     ...(coreWasmBytes ? { coreWasmBytes } : {}),
     ...(coreWasmModule ? { coreWasmModule } : {}),
     enableTelemetry: effectiveTelemetry,
@@ -2727,6 +2757,9 @@ export function replayVmRecording({
       loadRes?.code || "load_failed",
       loadRes?.reason || "adapter failed to load ROM for replay",
     );
+  }
+  if (rec.chip8Tickrate !== undefined && loadRes.tickrate !== rec.chip8Tickrate) {
+    return fail("tickrate_mismatch", "adapter did not restore the recorded CHIP-8 instruction budget");
   }
 
   // Synchronize initial pause state to match recorded startPaused (paused-on-load adapters like CHIP-8)
@@ -2905,7 +2938,7 @@ export function replayVmRecording({
           checkpointsVerified,
         });
       }
-      if (ev.kind === "step") {
+      if (ev.kind === "step" || ev.kind === "tickTimer") {
         const stepCount = ev.count ?? 1;
         if (totalStepsExecuted + stepCount > maxTotalSteps) {
           return fail(
@@ -2987,7 +3020,7 @@ export function replayVmRecording({
         checkpointsVerified,
       });
     }
-    if (ev.kind === "step") {
+    if (ev.kind === "step" || ev.kind === "tickTimer") {
       const stepCount = ev.count ?? 1;
       if (totalStepsExecuted + stepCount > maxTotalSteps) {
         return fail(
@@ -3211,6 +3244,7 @@ export function encodeVmReplayToRunFrames(
     vmReplayCodecVersion: RUN_FRAMES_CODEC_VERSION,
     systemId: rec.systemId,
     profileId: rec.profileId,
+    ...(rec.chip8Tickrate !== undefined ? { chip8Tickrate: rec.chip8Tickrate } : {}),
     cartridgeId: rec.cartridgeId,
     cartridgeSha256: rec.cartridgeSha256,
     coreWasmSha256: rec.coreWasmSha256,
@@ -3342,7 +3376,7 @@ export function encodeVmReplayToRunFrames(
           payload.input = cloneSafeJson(ev.input);
         } else if (ev.kind === "inputDelta") {
           payload.delta = cloneSafeJson(ev.delta);
-        } else if (ev.kind === "step") {
+        } else if (ev.kind === "step" || ev.kind === "tickTimer") {
           payload.count = ev.count ?? 1;
         }
         frames.push({
@@ -3645,15 +3679,15 @@ export function decodeRunFramesToVmReplay(header, frames) {
           throw makeCodedError("invalid_input_frame", `frames[${i}] unexpected payload keys for inputDelta`);
         }
         events.push({ frame: curVmFrame, kind: "inputDelta", delta: f.payload.delta });
-      } else if (vmKind === "step") {
+      } else if (vmKind === "step" || vmKind === "tickTimer") {
         if (pKeys.length > 3 || (pKeys.length === 3 && !Object.hasOwn(f.payload, "count"))) {
           throw makeCodedError("invalid_input_frame", `frames[${i}] unexpected payload keys for step`);
         }
         if (Object.hasOwn(f.payload, "count") && f.payload.count !== undefined) {
           const count = f.payload.count;
-          events.push(count === 1 ? { frame: curVmFrame, kind: "step" } : { frame: curVmFrame, kind: "step", count });
+          events.push(count === 1 ? { frame: curVmFrame, kind: vmKind } : { frame: curVmFrame, kind: vmKind, count });
         } else {
-          events.push({ frame: curVmFrame, kind: "step" });
+          events.push({ frame: curVmFrame, kind: vmKind });
         }
       } else if (vmKind === "pause" || vmKind === "resume") {
         if (pKeys.length !== 2) {
@@ -3683,6 +3717,7 @@ export function decodeRunFramesToVmReplay(header, frames) {
     schema: VM_REPLAY_SCHEMA,
     systemId: s.systemId,
     profileId: s.profileId,
+    ...(s.chip8Tickrate !== undefined ? { chip8Tickrate: s.chip8Tickrate } : {}),
     cartridgeId: s.cartridgeId,
     cartridgeSha256: s.cartridgeSha256,
     coreWasmSha256: s.coreWasmSha256 ?? null,
