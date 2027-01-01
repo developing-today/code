@@ -43,12 +43,12 @@ Inputs queue three deep between beats so quick steering plays smoothly instead o
 
 `records : Model -> Str` ([`game/Game.roc`](game/Game.roc) `L905-955`) is JSON-encoded with `RocJson` and emits 21 top-level keys:
 
-| Group | Exact JSON Keys & Types (`game/Game.roc:905-955`) |
-| --- | --- |
+| Group                    | Exact JSON Keys & Types (`game/Game.roc:905-955`)                                                                                                                                                                                                                                      |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Dive & progression state | `depth` (number), `gusts` (number), `ticks` (number), `score` (number), `stage` (number), `wave` (number), `difficulty` (number), `combo` (number), `loop` (number), `hints` (number), `hint_debt` (number), `mercy` (number), `grade` (string), `notice` (string), `paused` (boolean) |
-| Audio & cues | `cues` (string[]), `audio_cues` (string[]), `mml` (string), `music` object (`theme: "arcade"`, `boss`: boolean `stage >= 3`, `intensity`: number, `mml`: string) |
-| Declarative scene | `scene` (`theme: "tide"` 9×9 windowed shaft tilemap, diver entity, updrafts, bells/relics, pendulums, wisp AI, rising floodwater & lightning beams, and burst particles compatible with `scene-canvas.mjs`) |
-| `app_result` object | `app_id` (`"rain-diver"`), `result_kind` (`"completion"`), `players` (`["diver"]`), `outcome` (string `m.phase`), `score` (number), `summary` (`"Depth <d> S<stage>, <phase>"`) |
+| Audio & cues             | `cues` (string[]), `audio_cues` (string[]), `mml` (string), `music` object (`theme: "arcade"`, `boss`: boolean `stage >= 3`, `intensity`: number, `mml`: string)                                                                                                                       |
+| Declarative scene        | `scene` (`theme: "tide"` 9×9 windowed shaft tilemap, diver entity, updrafts, bells/relics, pendulums, wisp AI, rising floodwater & lightning beams, and burst particles compatible with `scene-canvas.mjs`)                                                                            |
+| `app_result` object      | `app_id` (`"rain-diver"`), `result_kind` (`"completion"`), `players` (`["diver"]`), `outcome` (string `m.phase`), `score` (number), `summary` (`"Depth <d> S<stage>, <phase>"`)                                                                                                        |
 
 Cue arrays emit event tags from `start`, `dive`, `gust`, `collect`, `bell`, `combo`, `cushion`, `wave`, `win`, `loss`, `pause`, `resume`, `help`, `hint`.
 
