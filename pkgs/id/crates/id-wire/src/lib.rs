@@ -1086,7 +1086,7 @@ mod tests {
         })
     }
 
-    /// Oracle: arbitrary byte slices either decode or return an error; panic is failure.
+    // Oracle: arbitrary byte slices either decode or return an error; panic is failure.
     proptest! {
         #[test]
         fn oracle_untrusted_bytes_never_panic(bytes in prop::collection::vec(any::<u8>(), 0..=1100)) {
@@ -1095,7 +1095,7 @@ mod tests {
         }
     }
 
-    /// Oracle: generated valid model values are preserved by encode then decode.
+    // Oracle: generated valid model values are preserved by encode then decode.
     proptest! {
         #[test]
         fn oracle_generated_messages_roundtrip(message in message_strategy()) {
@@ -1111,7 +1111,7 @@ mod tests {
         }
     }
 
-    /// Oracle: a valid canonical encoding consumes all bytes, so any non-empty suffix is rejected.
+    // Oracle: a valid canonical encoding consumes all bytes, so any non-empty suffix is rejected.
     proptest! {
         #[test]
         fn oracle_trailing_bytes_are_rejected(message in message_strategy(), suffix in prop::collection::vec(any::<u8>(), 1..=16)) {
@@ -1132,7 +1132,7 @@ mod tests {
         }
     }
 
-    /// Oracle: canonical varints decode to their input; extending their final byte with a zero group is non-canonical.
+    // Oracle: canonical varints decode to their input; extending their final byte with a zero group is non-canonical.
     proptest! {
         #[test]
         fn oracle_varint_canonicality_matches_encoded_value(value in 0_u64..=(u64::MAX >> 7)) {
@@ -1150,7 +1150,7 @@ mod tests {
         }
     }
 
-    /// Oracle: length prefixes describe the whole room-id body; short prefixes trail and long prefixes truncate.
+    // Oracle: length prefixes describe the whole room-id body; short prefixes trail and long prefixes truncate.
     proptest! {
         #[test]
         fn oracle_room_length_prefix_must_match_body(room_id in room_strategy(), declare_longer in any::<bool>()) {
