@@ -1,5 +1,5 @@
 //! Contract tests for `WANTS_PROTOCOL.md` Section 4 (`## 4. Production Catalog`):
-//! exact 90-entry `PRODUCTION_CATALOG_ENTRIES` split (77 runtime + 13 `PlatformModule`s),
+//! exact 97-entry `PRODUCTION_CATALOG_ENTRIES` split (84 runtime + 13 `PlatformModule`s),
 //! exact 36-entry `default_ceiling_names()` partition, and `CLIENT_CATALOG_ENTRIES`
 //! namespace, scope, ceiling, and response-bound invariants.
 
@@ -14,8 +14,8 @@ use id_caps::world_caps::{
 
 #[test]
 fn production_catalog_has_90_entries_77_runtime_and_13_platform_modules() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 90);
-    assert_eq!(CATALOG.len(), 90);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
+    assert_eq!(CATALOG.len(), 97);
 
     let platform_modules: Vec<&str> = PRODUCTION_CATALOG_ENTRIES
         .iter()
@@ -28,7 +28,7 @@ fn production_catalog_has_90_entries_77_runtime_and_13_platform_modules() {
         .iter()
         .filter(|m| m.kind != ProviderKind::PlatformModule)
         .count();
-    assert_eq!(runtime_count, 77);
+    assert_eq!(runtime_count, 84);
 
     let slice_28_to_40: Vec<&str> = PRODUCTION_CATALOG_ENTRIES[28..=40]
         .iter()
@@ -135,7 +135,7 @@ fn client_catalog_segment_namespace_scope_and_registry_assembly() {
         assert!(PROVIDER_REGISTRY.get(entry.name).is_some());
     }
 
-    let assembled_client_slice = &CATALOG_ENTRIES[90..92];
+    let assembled_client_slice = &CATALOG_ENTRIES[97..99];
     assert_eq!(assembled_client_slice[0].name, "client.file.read");
     assert_eq!(assembled_client_slice[1].name, "client.notify");
 }
