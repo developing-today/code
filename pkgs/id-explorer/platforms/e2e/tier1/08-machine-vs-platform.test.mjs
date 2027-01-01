@@ -564,6 +564,7 @@ async function startIssue32083ExplorerServer(root, launchpadWasmBytes) {
   const harnessIdExamplesRoot = path.resolve(HARNESS_REPO_ROOT, "pkgs/id/examples");
   const harnessBuiltPlatformsRoot = path.resolve(HARNESS_REPO_ROOT, "pkgs/id-explorer/built/try/platforms");
 
+  const { leagueResponse } = await importRepoModule("pkgs/id-explorer/src/league.mjs");
   const { storeActor, storeResponse } = await importRepoModule("pkgs/id-explorer/src/store.mjs");
   const { catalogDb } = await importRepoModule("pkgs/id-explorer/test/catalog-db.mjs");
 
@@ -631,8 +632,9 @@ async function startIssue32083ExplorerServer(root, launchpadWasmBytes) {
         const url = new URL(rawUrl, "http://127.0.0.1");
         const pathname = decodeURIComponent(url.pathname);
 
-        // Live Store API backed by real src/store.mjs + pure :memory: SQLite catalogDb().
-        if (pathname === "/try/store/api") {
+        // Both Store and cabinet pages request standings on initial display.
+        // Exercise the real handlers on the same isolated SQLite catalog.
+        if (pathname === "/try/store/api" || pathname === "/try/league/api") {
           const chunks = [];
           for await (const chunk of req) chunks.push(chunk);
           const body = chunks.length ? Buffer.concat(chunks) : undefined;
@@ -645,7 +647,9 @@ async function startIssue32083ExplorerServer(root, launchpadWasmBytes) {
             headers,
             body: req.method === "GET" || req.method === "HEAD" ? undefined : body,
           });
-          const apiRes = await storeResponse(webReq, db, actor);
+          const apiRes = pathname === "/try/league/api"
+            ? await leagueResponse(webReq, db, actor, () => true)
+            : await storeResponse(webReq, db, actor);
           const resHeaders = { "Cache-Control": "no-store" };
           for (const [k, v] of apiRes.headers.entries()) resHeaders[k] = v;
           res.writeHead(apiRes.status, resHeaders);
