@@ -38,7 +38,7 @@ Recurring ID documentation, check, and drift-census jobs adjacent to this docs-v
 
 ## Current-main verification and living-spec pointers
 
-Verified at `4e1d3019317e8c3f9c0dd6c246b36ee9f69f7633` (2026-12-31 UTC, `compiled_by_producer: false` / `statically_audited_only`):
+Verified at `ec042b14d97c025783371193764b5caa283357b8` (2026-12-31 UTC, `compiled_by_producer: false` / `statically_audited_only`):
 
 - **Holding research & evidence artifacts (`8` holds | `0` drifted | `0` unverifiable)**: [`pkgs/id/crates/id-native-shell/src/form.rs`](../../../pkgs/id/crates/id-native-shell/src/form.rs) holds at `652` lines, [`pkgs/id/scripts/proposal_readback.py`](../../../pkgs/id/scripts/proposal_readback.py) holds at `189` lines, [`proposal-review-2026-12-12.csv`](../../../pkgs/id/book/research/evidence/proposal-review-2026-12-12.csv) holds at `64` data rows (`65` lines including header), and [`proposal-reconciliation-2026-12-13.csv`](../../../pkgs/id/book/research/evidence/proposal-reconciliation-2026-12-13.csv) holds at `65` data rows (`66` lines including header).
 - **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).

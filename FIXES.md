@@ -393,3 +393,192 @@ lines in the retention test to rustfmt shape.
 Residual risk: the suite has never executed (compile blocked verify-1) and
 own-path clippy remains unobserved until a verify run gets past the id-grants
 baseline; compile/runtime proof is the parent's verify dispatch.
+
+## Round 36 fix-forward lane B — set fix12b36-id-store-1 (PR #36059)
+
+Verify-1 run 53052364883:
+`TEST_RC_id-store_audit_215947_ordered_cache_pass5_proptest=101`, single
+compile error at test :25 — "there is no argument named `cache`", with
+rustc's note that `format_args!` cannot capture variables when the format
+string is expanded from a macro (the error originates in `prop_assert`'s
+expansion). Clippy stopped on the id-grants baseline (#35382) before
+reaching this file, so own-path clippy was audited by hand. Test-side fix
+only; no production code, no public API change, no assertion weakened, no
+local cargo run (CI-first).
+
+Root cause: `prop_assert!(format!("{cache:?}").contains("OrderedCache"))`
+nests a captured-identifier format string inside `prop_assert!`, which
+re-expands its argument through `concat!`/`format_args!`; macro-expanded
+format strings cannot capture surrounding variables, so `{cache:?}` has no
+argument to bind. Fixed by hoisting the formatting out of the macro —
+`let debug = format!("{cache:?}"); prop_assert!(debug.contains("OrderedCache"));`
+— same exact oracle. The `Debug` impl being asserted is
+`pkgs/id/crates/id-store/src/ordered_cache.rs:27-33`
+(`debug_struct("OrderedCache")` with the `budget` field, non-exhaustive),
+so the rendered string contains `OrderedCache` as asserted.
+
+Oracle alignment re-checked against production for the whole suite:
+`open` creates both tables and never evicts on a smaller budget
+(`ordered_cache.rs:44-52`); `get` returns `None` for absent rows (:55-61);
+`put` counts logical key+value bytes, evicts unkept FIFO candidates only
+when over budget/row cap, and returns the evicted count (:85-145), so the
+within-budget roundtrip evicts 0 and the kept-rows scenario (budget =
+kept + one unkept row, equal-sized old/new rows) evicts exactly the old
+row; kept rows accept an identical-bytes overwrite with `Ok(0)` and reject
+different bytes (:96-101); `get_binary` strips the `0` tag, rejects other
+tags and any length other than the exact expected payload (:71-80);
+`keep` rejects an empty selection and rolls back atomically when a later
+key is missing because the write transaction is dropped uncommitted
+(:149-166); `remove` refuses a kept row without `explicit` and releases it
+with `explicit=true` (:169-182); keys must be non-empty and ≤4096 bytes
+(`checked`, :36-39), so `""` and the 4097-byte key are rejected by
+`get`/`put`/`remove` alike. Budget arithmetic in the binary test cannot
+evict (worst case ≈313 of 4096 bytes), so no assertion depends on eviction
+there.
+
+Latent-error / clippy hand audit of the whole file (rustc reported only the
+one error, but clippy never reached the target): the other two captured
+format strings (`"{key}-json"`, `"{present_key}-missing"`) sit in plain
+code, not inside a macro, so capture is legal there; no other
+`prop_assert!` argument contains a format string or braces; every
+`prop_assert_eq!` side is owned or `Copy`; both `.clone()`s (`value`,
+`payload`) feed later assertions; no `unwrap`/`expect`/`panic`, no casts
+(`u64::try_from(...).unwrap_or(u64::MAX)` only). Hardening while here:
+rewrapped the one >100-column comment line in the atomic-keep test.
+
+Residual risk: the suite has never executed (compile blocked verify-1) and
+own-path clippy remains unobserved until a verify run gets past the
+id-grants baseline; compile/runtime proof is the parent's verify dispatch.
+## Round 36 fix-forward lane B — set fix12b36-id-sync-3 (PR #36056)
+
+Verify-1 run 53052365246: all three stems `TEST_RC=101` (compile only, no
+test ran); clippy stopped in the id-grants baseline (#35382) before reaching
+these files, so own-path clippy was audited by hand against the crate lint
+set (pedantic/nursery warn, `-D warnings`). Test-side fixes only; no
+production code, no public API widening, no assertion weakened, no local
+cargo run.
+
+- **discovery_client** (`gemini_r219_discovery_client_proptest.rs`): 1×
+  E0382 use of moved `self_host` — `prop_assert_eq!(self_host, …)` moved the
+  non-`Copy` config (`ClientDiscoveryConfig` derives `Clone` only,
+  `pkgs/id/crates/id-sync/src/discovery_client.rs:39`) before the field
+  assertions. Now compares references
+  (`&self_host` vs `&ClientDiscoveryConfig::default()`;
+  `fresh_self_host()` is `Self::default()` at discovery_client.rs:55-57).
+- **meta_client** (`xmod_202609_meta_client_proptest.rs`): 2× "no argument
+  named `err`" — `prop_assert!` stringifies its condition into a format
+  string, so the captured `{err}` inside `format!("{err}")` cannot capture.
+  Hoisted `err.to_string()` into `rendered` at both trailing-byte sites;
+  oracle unchanged (`decode_meta_exact` refuses trailing bytes with that
+  wording, `pkgs/id/crates/id-sync/src/protocol.rs:519-527`).
+- **admission** (`xmod_220256_admission_proptest.rs`): 13 errors.
+  - 6× invalid format string: struct-pattern braces (`EnvelopeError::Field
+    { field: …, .. }`, `AdmissionRejection::Policy { .. }`) inside
+    `prop_assert!(matches!(…))`. The two `SyncAdmission` sites now bind the
+    `matches!` to a named bool first (domain check
+    `pkgs/id/crates/id-sync/src/admission.rs:388-396`, payload check
+    admission.rs:397-405); the four Bridge sites are replaced below.
+  - 3× E0308: `apply_revocation` returns `Result<Vec<String>,
+    RevocationError>` (affected record ids,
+    `pkgs/id/crates/id-sync/src/federation/slices/b02_key_revocation.rs:490-493`),
+    not `Result<()>`. Bound as `affected_*` and asserted empty (no accepted
+    records exist to sweep), strengthening the original oracle. Revocation
+    problem strings re-checked against admission.rs:415-441.
+  - 4× E0624: `VerifiedBridgeBatchReceipt::after_authenticated_transport`
+    is `pub(crate)` by design — the receipt is documented "Unforgeable
+    (outside this crate)" (`pkgs/id/crates/id-sync/src/bridge.rs:264-289`) —
+    so it was not widened. Public-API equivalent: the two Bridge tests now
+    drive a public `BridgeDialer::sync` session over a scripted
+    authenticated `BridgeTransport` (challenge / empty HELLO / two all-skip
+    range flights / one `TAG_BATCH` frame). The dialer mints the receipt
+    internally for the exact received bytes and presents it to
+    `BridgeBatchAdmission::admit` under topic `ws` (bridge.rs:801-820),
+    the same path a live session takes. Mismatched binding (dialer
+    `other_binding` vs adapter `binding_id`, valid encoded batch) asserts
+    the exact gate refusal "Bridge peer receipt, binding, or topic is not
+    authorized" (admission.rs:588-594) plus an empty store; malformed wire
+    batch under matching binding asserts session failure plus an empty
+    store (the dialer decodes the batch before admission, bridge.rs:802,
+    so the admission `Malformed` branch at admission.rs:595-606 is only
+    reachable in-crate). A bad topic or a receipt bound to other bytes
+    cannot be presented through the public surface at all; those refusals
+    are pinned via `allows_topic` (admission.rs:568-572, allow-list built
+    at admission.rs:546-550) and `body_hash_hex` digest/length inequality
+    (receipt digest basis, bridge.rs:261-263,284-289), and remain covered
+    directly by the in-crate admission/bridge tests — the established
+    pattern of `tests/admission_proptests.rs` and
+    `tests/gemini_r213_admission_proptest.rs`.
+
+Residual risk: none of the three suites has executed yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run gets
+past the id-grants baseline; the scripted-session frame sequence was
+derived by reading `BridgeDialer::run_session` (bridge.rs:667-830), not
+executed locally per lane rules.
+## Round 36 fix-forward lane B — set fix12b36-id-sync-2 (PR #36055)
+
+Verify-1 run 53052364611: all four stems `TEST_RC=101` (compile, no test
+ran) — `audit_20261231_2018_b08_sync_scope_proptest` 2 errors (invalid format
+string at test :232, E0382 partial move of `plan` at :305),
+`audit_20261231_2018_b09_anti_entropy_proptest` 1× E0382 (`second`, :176),
+`audit_20261231_2126_b17_query_grants_proptest` 2× E0382 (`gp` :208,
+`relay_pks` :237), `audit_212758_transfer_proptest` 1 error (no argument
+named `receipt`, :81). `CLIPPY_RC_id-sync=101` on the id-grants baseline
+(#35382) before clippy reached these targets, so own-path clippy was audited
+by hand. Test-side fixes only; no production code, no public API change, no
+assertion weakened, no local cargo run (CI-first).
+
+Root causes and fixes:
+- `prop_assert!` with no message stringifies its condition into the failure
+  format string, so the closure braces in b08 :232 broke it, and the captured
+  `format!("{receipt:?}")` inside `prop_assert!` in transfer :81 could not
+  capture through the macro. Hoisted both into named bindings
+  (`tenant_boundary_divergence`, `receipt_debug`) and asserted those — same
+  exact predicates.
+- `prop_assert_eq!` evaluates its operands by value, so comparing a
+  `Vec` field moved it out of the parent (`plan.push_tombstones`,
+  `second.forward.offer.refused_by_remote`, `gp.relays` + `relay_pks`).
+  Switched those three comparisons to slice equality
+  (`.as_slice()` vs `&[…]` / `relay_pks.as_slice()`) — identical exact
+  oracles, no clone, no allocation, parents stay usable for the following
+  `pending_transfer_count()` / `diverged_object_count()` / `can_forward()`
+  and `relay_pks` loop assertions.
+- Latent masked error (transfer): `prop_assert_eq!(receipt.clone(), receipt)`
+  moved `receipt`, and the following format assertion that used it again was
+  the very line the format error masked — fixing only the capture would have
+  surfaced an E0382. The hoisted `receipt_debug` assertion now runs before
+  the clone-equality, which is the last use of `receipt`.
+
+Oracle alignment (production citations):
+- b08: a remote tombstone retires local content only when the local record
+  is inside the link's bounds; otherwise divergence is
+  `excluded.divergence_kind()` (`b08_sync_scope.rs:697-707`), i.e.
+  `TenantBoundary` for the cross-tenant record. `ExchangePlan::push_tombstones`
+  is `Vec<String>` (:498) and `pending_transfer_count(&self)` sums the five
+  transfer vectors (:535-541), so exactly `["tomb-00"]` ⇒ count 1.
+- b09: `Offer::refused_by_remote` is `Vec<EventId>`
+  (`b09_anti_entropy.rs:424`), populated when `remote_refused` contains the
+  event (:366-368) instead of re-offering it; `diverged_object_count(&self)`
+  is `self.divergence.len()` (:509-511).
+- b17: `GrantPath::relays` is `Vec<PeerKey>` (`b17_query_grants.rs:381-383`),
+  built as the grants' `relay_id`s in order (:460), and
+  `can_forward(&self)` is `remaining_hops > 0` (:404-406).
+- transfer: `TransferReceipt` derives `Debug, Clone, PartialEq, Eq`
+  (`transfer.rs:72-73`), so the Debug rendering is non-empty and the
+  clone-equality oracle is exact.
+
+Clippy hardening from the hand audit (pedantic+nursery warn, `-D warnings`,
+crates/id-sync/Cargo.toml `[lints.clippy]`): the three b09
+`offer.withheld` comparisons also moved to slice equality (same
+`useless_vec` exposure as the error sites), and the two `as` casts
+(`i as u64` in b08, `(max_hops - 1) as usize` in b17) became
+`try_from(...).unwrap()` (both files already allow `unwrap_used`; values are
+bounded by the strategies, so semantics are unchanged). Remaining clones in
+all four files feed later assertions; no other `prop_assert!` brace/format
+hazards, no other move-then-borrow sites (rustc type-checked the rest of
+b09/b17 and reported only the errors above; b08's remaining sites were
+checked the same way).
+
+Residual risk: none of the four suites has executed yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run gets
+past the id-grants baseline; compile/runtime/clippy proof is the parent's
+verify dispatch.
