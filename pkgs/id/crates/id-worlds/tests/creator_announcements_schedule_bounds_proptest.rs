@@ -83,6 +83,23 @@ proptest! {
         let mut log = AnnouncementLog::new();
         prop_assert!(log.is_empty());
 
+        // Blank text is malformed before publication is considered. Keep
+        // the rest of the lifecycle checks on a well-formed message.
+        let blank = " ".repeat(message.len());
+        prop_assert!(matches!(
+            log.schedule(
+                AnnouncementSubject::World { world_id: other_world.clone() },
+                &blank,
+                due_at_ms,
+                &worlds,
+                now_ms,
+                None,
+            ),
+            Err(AnnouncementError::Malformed(reason)) if reason == "the notice text is empty"
+        ), "expected Malformed for blank message");
+        prop_assert!(log.is_empty());
+        let message = if message.trim().is_empty() { "notice".to_owned() } else { message };
+
         // Oversized message rejected.
         let big_msg = "m".repeat(MAX_MESSAGE_BYTES + 1);
         prop_assert!(matches!(
