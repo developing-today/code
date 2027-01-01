@@ -37,7 +37,7 @@ roc test pkgs/id/apps/combo-forge/game/main.roc
 
 ### Manifest (`app.toml`) & Wants Protocol Audit
 
-Verified line-by-line at `08ae1f80aa2c` against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (0 code drift):
+Verified line-by-line on `2027-01-01T20:02:41Z` (`2027-01-01T14:02:41-06:00`, `base_sha` `e5eca3d741`, producer `Gemini`, seed `Gemini|2027-01-01T20:02:41Z`) against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc) (673 lines, 6 col-0 `expect` checks at `L629-668`, `program` `L42-52`, `stdio_program` `L54-59`, `wants` `L531-532`, `records` `L534-569`, `app_id` `L539,558`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10`), build wrappers (`program/build.sh:10`, `web/build.sh:10`, `stdio/build.sh:10`), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (0 code drift):
 
 | Field / Contract     | Manifest (`app.toml`)                                                                                       | Implementation Evidence                                                                                                                              |
 | -------------------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
