@@ -103,3 +103,11 @@ FunDSP bridges compile-time zero-cost DSP and runtime graph mutation through two
 6. [CodeToAudio / Walzer Third-Party Notices](https://codetoaudio.com/walzer/0.2/engine/THIRD_PARTY_NOTICES.txt) — Production Rust/WASM deployment of `fundsp 0.23.0`.
 7. [`superduper-dsp` (`github.com/fortunto2/superduper-dsp`)](https://github.com/fortunto2/superduper-dsp/blob/main/CLAUDE.md) — Production CLAP audio plugins built on `fundsp 0.23`.
 8. [The Rust How-to Book — Multimedia: Audio](https://john-cd.com/rust_howto/categories/multimedia_audio/index.html) — Ecosystem layering of `cpal`/`rodio` (device I/O) with `fundsp`/`dasp`/`rubato` (DSP and resampling).
+
+## Living Roc Host ABI Cross-Reference
+
+Pure-Rust `no_std`/Wasm audio DSP and sequencer integrations for ROC Arcade cartridges under `pkgs/id/` run over host platforms implementing the living Roc host ABI contracts audited at `e4feac179104`:
+
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
+- **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
+- **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../../../pkgs/id/examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view` on `x64musl` and `arm64musl`).
