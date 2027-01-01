@@ -34,3 +34,10 @@ RFC 9750 defines the deployment architecture surrounding the MLS protocol (RFC 9
 2. Guard External Join recovery against malicious DS `GroupInfo` downgrade attacks.
 3. Enforce deterministic, versioned client-side ACL policies across all clients when using encrypted `PrivateMessage` handshakes.
 4. Include an application-layer signed monotonic counter or nonce in payload or `authenticated_data` to mitigate Section 8.6 same-epoch insider replay.
+
+## Fleet Schedule Registry Cross-Reference
+
+- Registry: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (canonical inventory of scheduled jobs and verification commands; audited at `base_sha` `e6b22780c3ffe178a497f8c2624412f7d1be7dff` during run `20270101-201439z`).
+- Seeded slice `#1`: `## Verification` (L66-L297, `sha256[:12]=0b9b2f0e7400`) under seed `Gemini|2027-01-01T20:14:39Z`.
+- Surface 4 parity check (L732-L844): `98/98` `on.schedule` workflows matched across `193` workflow files (`missing=[]`, `extra=['github-backup-archive.yml', 'pm-console-edge-deploy.yml', 'workflow-lint.yml']`).
+- Scope note: Strictly additive doc cross-reference tying MLS KeyPackage/DS hygiene documentation to the fleet schedule registry verification contract (`Refs #8805`, `Refs #20785`, `Refs #21513`).
