@@ -208,8 +208,10 @@ test("ZZT beacon_hall.zzt runs OOP @Guide, dual renders 640x400 RGBA + 80x25 tex
 });
 
 test("ZZT frame and VRAM snapshots preserve exact core pixels across movement, restore and eject", () => {
-  // Oracle: drive a separate instance of the same import-free core directly.
-  const raw = new WebAssembly.Instance(new WebAssembly.Module(coreWasmBytes), {}).exports;
+  // Compare against the deployed full-screen renderer, independently of
+  // the incremental cell cache and adapter's frame-copy implementation.
+  const old = fs.readFileSync(path.resolve(here, "../../src/historical/zzt-5452a1a5.wasm"));
+  const raw = new WebAssembly.Instance(new WebAssembly.Module(old), {}).exports;
   new Uint8Array(raw.memory.buffer, raw.zzt_get_rom_ptr(), beaconHall.length).set(beaconHall);
   assert.equal(raw.zzt_load_rom(beaconHall.length), 0);
   const adapter = makeAdapter();
@@ -226,6 +228,7 @@ test("ZZT frame and VRAM snapshots preserve exact core pixels across movement, r
     const expected = new Uint8Array(raw.memory.buffer, raw.zzt_get_fb_ptr(), ZZT_WIDTH * ZZT_HEIGHT * 4);
     adapter.setInput({ dir });
     assert.equal(adapter.runFrame().ok, true);
+    adapter.getTextScreen(); // Debugger reads must not consume pending repaint work.
     const { rgba } = adapter.getFrame();
     const { pixels } = adapter.getVramSnapshot();
     assert.equal(rgba.buffer.byteLength, expected.length);
@@ -242,6 +245,8 @@ test("ZZT frame and VRAM snapshots preserve exact core pixels across movement, r
   assert.ok(changed);
   assert.equal(adapter.restore(saved.envelope).ok, true);
   assert.deepEqual(adapter.getVramSnapshot().pixels, original);
+  assert.equal(adapter.resetSameRom().ok, true);
+  assert.deepEqual(adapter.getFrame().rgba, original);
   adapter.eject();
   assert.equal(adapter.getVramSnapshot().pixels.length, 0);
   assert.deepEqual(adapter.getFrame().rgba, new Uint8Array(ZZT_WIDTH * ZZT_HEIGHT * 4));
