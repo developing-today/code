@@ -715,3 +715,56 @@ Residual risk: neither suite has executed yet (compile blocked verify-1)
 and own-path clippy remains unobserved until a verify run gets past the
 id-grants baseline; oracles were aligned by reading production, not by
 local execution.
+## Round 37 fix-forward lane B — set fix12b37-id-worlds-1 (PR #36083)
+
+Verify-1 run 53065168678: `TEST_RC_id-worlds_world_replication_edge_proptest=101`
+(single compile error, no test ran), `CLIPPY_RC_id-worlds=101` stopped in
+dependency `id-grants` (lib) on the pre-existing baseline (#35382:
+redundant `test-support` feature name, `missing_const_for_fn` persist.rs:57,63,
+`nonminimal_bool` lib.rs:540,623) — clippy never reached this test file, so
+own-path clippy was audited by hand. Test-side fix only; no production or
+API change, no assertion weakened, no local cargo run.
+
+Root cause: `error[E0382]: borrow of moved value: joined` at
+`pkgs/id/crates/id-worlds/tests/world_replication_edge_proptest.rs:107` —
+`prop_assert_eq!(reassembled, joined)` (test :104) moved the `Vec<u8>`, and
+the following `joined.strip_suffix(b"\n")` then borrowed it. Fixed by
+comparing slices, `prop_assert_eq!(reassembled.as_slice(),
+joined.as_slice())` — the same exact byte-equality oracle, no clone, and
+`joined` stays live for the malformed-payload check. Clippy hardening from
+the hand audit (pedantic+nursery warn, `-D warnings`,
+crates/id-worlds/Cargo.toml `[lints.clippy]`): the last-use `raw.clone()`
+feeding `flipped` (test :142) became a move (`let mut flipped = raw;`),
+avoiding `redundant_clone`; the earlier `raw.clone()` for `no_nl` is
+load-bearing (`raw` feeds both digest assertions after it). No
+`unwrap`/`expect`/`panic`, casts, constant assertions, or struct-pattern
+`prop_assert!` format-string hazards in the file (the two `matches!` sites
+use the tuple variant `Err(ReplicationError::MalformedPayload)`).
+
+Oracle alignment re-checked against current production (all in
+`pkgs/id/crates/id-worlds/src/world/replication.rs`, unchanged as authored):
+base cursor is ordinal 0 with a digest seeded by domain/world/source/
+header-version (:159-170), `is_base` is `ordinal == 0` (:141-143), and
+`entries_ahead_of` is `checked_sub` on ordinals (:148-150), so the
+domain-separation, `Some(count)`, and trailing-`None` oracles hold;
+`advance_cursor` is length-prefixed and increments ordinal by one
+(:176-190), so the two-step vs concatenated one-step split chains
+differently at ordinals 2 vs 1; the cursor serde round-trip matches the
+derived `Serialize`/`Deserialize` on `ReplicationCursor` (:127-135).
+`split_entry_payload` returns `Ok(vec![])` for empty input, refuses a
+non-newline-terminated payload with `MalformedPayload`, and otherwise
+chunks only at newline boundaries within `MAX_REPLICATION_PAYLOAD_BYTES`
+(256 KiB, :116) preserving exact concatenation (:225-253) — the generated
+lines (≤15 × ≤64 bytes) sit far below the bound, so the non-empty,
+newline-terminated, within-bound, reassembles-exactly oracles hold.
+`chain_payload` returns the cursor unchanged for an empty payload and
+`MalformedPayload` for a non-newline-terminated one (:554-566);
+`frame_digest`/`payload_digest` are deterministic domain-separated BLAKE3
+(:205-210, :537-542), so a flipped byte changes both; `Snapshot`/`Tail`
+carry journal entries, neither is a sidecar chunk, and `Tail` is not
+terminal (:293-308).
+
+Residual risk: the suite has never executed (compile blocked verify-1)
+and own-path clippy remains unobserved until a verify run gets past the
+id-grants baseline; compile/runtime/clippy proof is the parent's verify
+dispatch.
