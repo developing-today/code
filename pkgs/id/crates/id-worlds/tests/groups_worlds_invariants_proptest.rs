@@ -3,7 +3,7 @@
 //! Covers [`Isolation::as_str`], [`Markers`] fail-closed defaults, and
 //! [`Worlds::empty`] invariants across arbitrary world names and actors.
 
-use id_worlds::groups::{Key, Role};
+use id_worlds::groups::Role;
 use id_worlds::groups::worlds::{Isolation, Markers, Worlds};
 use proptest::prelude::*;
 
@@ -28,10 +28,21 @@ proptest! {
         key_bytes in any::<[u8; 32]>(),
     ) {
         let worlds = Worlds::empty();
-        let actor = Key(key_bytes);
+        // `Key` is a plain `[u8; 32]` alias and `Role` has no `Member`
+        // variant: the scopes run Pull < Read < Write < Manage < Admin,
+        // so fail-closed means every scope is refused.
+        let actor = key_bytes;
         prop_assert!(worlds.projection(&world).is_none());
-        prop_assert!(!worlds.may_act(&world, actor, Role::Member));
-        prop_assert!(!worlds.holds_here(&world, actor, Role::Member));
+        for scope in [
+            Role::Pull,
+            Role::Read,
+            Role::Write,
+            Role::Manage,
+            Role::Admin,
+        ] {
+            prop_assert!(!worlds.may_act(&world, actor, scope));
+            prop_assert!(!worlds.holds_here(&world, actor, scope));
+        }
         prop_assert!(worlds.authority(&world, &[actor]).is_empty());
         prop_assert_eq!(worlds.markers(&world), Markers::default());
     }

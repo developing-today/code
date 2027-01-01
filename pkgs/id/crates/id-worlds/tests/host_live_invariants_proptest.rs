@@ -1,9 +1,10 @@
-//! Property-based invariant tests for [`id_worlds::host::live`].
+//! Property-based invariant tests for the host live ceilings re-exported
+//! at [`id_worlds::host`] (the `live` submodule itself is private).
 //!
 //! Covers [`HostCeilings::host`], [`HOST_KEY_NAME`], and
 //! [`WorldRunLimits::resolve`] with default [`RuntimeLimits`].
 
-use id_worlds::host::live::{HOST_KEY_NAME, HostCeilings, WorldRunLimits};
+use id_worlds::host::{HOST_KEY_NAME, HostCeilings, WorldRunLimits};
 use id_worlds::world_limits::RuntimeLimits;
 use proptest::prelude::*;
 

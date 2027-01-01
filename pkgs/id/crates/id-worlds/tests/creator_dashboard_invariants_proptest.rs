@@ -4,6 +4,8 @@
 //! totals, `to_json`/`from_json` round-trip fidelity, and `world()` lookup on
 //! absent world identifiers.
 
+use std::fmt::Write as _;
+
 use id_worlds::creator_dashboard::{
     AuthorDashboard, DASHBOARD_SCHEMA_VERSION, DashboardBuilder, DashboardError,
 };
@@ -12,7 +14,7 @@ use proptest::prelude::*;
 fn to_hex_lower(bytes: &[u8; 32]) -> String {
     let mut out = String::with_capacity(64);
     for byte in bytes {
-        out.push_str(&format!("{byte:02x}"));
+        let _ = write!(out, "{byte:02x}");
     }
     out
 }
@@ -32,8 +34,9 @@ proptest! {
         bytes in any::<[u8; 32]>(),
         built_at_ms in any::<u64>(),
     ) {
-        let upper = to_hex_lower(&bytes).to_ascii_uppercase();
-        if upper != to_hex_lower(&bytes) {
+        let lower = to_hex_lower(&bytes);
+        let upper = lower.to_ascii_uppercase();
+        if upper != lower {
             prop_assert!(matches!(
                 DashboardBuilder::new(&upper, built_at_ms),
                 Err(DashboardError::Author),
@@ -66,7 +69,7 @@ proptest! {
 
     #[test]
     fn from_json_rejects_malformed_inputs(
-        garbage in "[^\{\[]{1,48}",
+        garbage in r"[^\{\[]{1,48}",
     ) {
         prop_assert_eq!(AuthorDashboard::from_json(&garbage), None);
     }

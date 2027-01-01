@@ -1,10 +1,11 @@
-//! Property-based invariant tests for [`id_worlds::world::coordinator`].
+//! Property-based invariant tests for the coordinator re-exported at
+//! [`id_worlds::world`] (the `coordinator` submodule itself is private).
 //!
 //! Covers [`Coordinator`] initial state, `register_owner` tracking,
 //! `start_handoff` / `cancel` round-trip lifecycle, duplicate-entity
 //! handoff refusal, and [`STUCK_THRESHOLD_MS`] positivity.
 
-use id_worlds::world::coordinator::{Coordinator, CoordinatorError, STUCK_THRESHOLD_MS};
+use id_worlds::world::{Coordinator, CoordinatorError, STUCK_THRESHOLD_MS};
 use proptest::prelude::*;
 
 proptest! {
@@ -77,7 +78,7 @@ proptest! {
             prop_assert!(!active.is_stuck(requested_at));
         }
 
-        let canceled = coord.cancel(&handoff_id, "cancelled-by-test");
+        let canceled = coord.cancel(&handoff_id, "cancelled-by-test", false);
         prop_assert!(canceled.is_ok());
         prop_assert!(coord.active_handoff(&entity).is_none());
         prop_assert!(coord.register_owner(&entity, &target, owner_epoch.wrapping_add(1)).is_ok());

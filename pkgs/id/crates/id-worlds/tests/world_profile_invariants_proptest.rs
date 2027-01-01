@@ -4,11 +4,22 @@
 //! [`RichReplicaTracker`] initial state, room-ID preservation, asset-cache
 //! accounting, and `should_interpolate_step` monotonicity.
 
-use id_worlds::world_profile::{
-    MAX_CACHED_ASSETS, MAX_RETAINED_DELTAS, RichReplicaTracker,
-};
-use id_worlds::world_rich::{InterpolationCadence, SyncState};
+use id_sync::profile_negotiation::SyncState;
+use id_sync::rich_profile::InterpolationCadence;
+use id_worlds::world_profile::{MAX_CACHED_ASSETS, MAX_RETAINED_DELTAS, RichReplicaTracker};
 use proptest::prelude::*;
+
+/// A cadence inside the validated ranges (target 30..=60 Hz, tick > 0,
+/// extrapolation <= 500 ms, jitter buffer 1..=16); `InterpolationCadence`
+/// has no `Default` impl.
+fn valid_cadence() -> InterpolationCadence {
+    InterpolationCadence {
+        target_hz: 60,
+        tick_rate_hz: 60,
+        max_extrapolation_ms: 100,
+        jitter_buffer_frames: 2,
+    }
+}
 
 proptest! {
     #[test]
@@ -23,7 +34,7 @@ proptest! {
         lookup in "[a-z0-9_-]{1,12}",
     ) {
         let room_id = format!("room-{suffix}");
-        let cadence = InterpolationCadence::default();
+        let cadence = valid_cadence();
         let created = RichReplicaTracker::new(room_id.clone(), cadence);
         prop_assert!(created.is_ok());
         if let Ok(tracker) = created {
@@ -52,7 +63,7 @@ proptest! {
     fn tracker_interpolation_step_is_true_at_or_above_interval(
         extra_ms in 0.0_f64..1000.0_f64,
     ) {
-        let cadence = InterpolationCadence::default();
+        let cadence = valid_cadence();
         let created = RichReplicaTracker::new("room-step".to_owned(), cadence);
         prop_assert!(created.is_ok());
         if let Ok(tracker) = created {

@@ -3130,3 +3130,123 @@ Residual risk: the suite has not executed yet (compile blocked
 verify-1) and own-path clippy remains unobserved until a verify run
 gets past the id-grants baseline (#35382, untouched per lane scope);
 compile/runtime/clippy proof is the parent's verify dispatch.
+
+## Round 41 fix-forward lane B — set fix12b41-id-worlds-1 (PR #36710)
+
+Verify-1 run 53183007741: all five stems `TEST_RC=101` (compile failures, no
+test ran); `CLIPPY_RC_id-worlds=101` stopped in dependency `id-grants` (lib)
+on the pre-existing baseline (#35382: `redundant_feature_names`,
+`missing_const_for_fn` persist.rs:57,63, `nonminimal_bool` lib.rs:540,623) —
+not fixed here per lane scope, and clippy never reached these test files, so
+own-path clippy was audited by hand against the crate lint set
+(pedantic/nursery warn, `-D warnings`, `crates/id-worlds/Cargo.toml:180-181`).
+Test-side fixes only; no production or API change, no assertion weakened
+(one strengthened, below), no local cargo run (rustfmt `--check` on the five
+files: clean).
+
+### creator_dashboard_invariants_proptest.rs (3 errors)
+
+- `garbage in "[^\{\[]{1,48}"`: `\{` / `\[` are not Rust string escapes
+  (unknown-character-escape ×2, plus the cascading E0277 `str` size error).
+  Made it a raw string, `r"[^\{\[]{1,48}"`, so the regex still excludes `{`
+  and `[`. Oracle unchanged and aligned: `AuthorDashboard::from_json`
+  (`crates/id-worlds/src/creator_dashboard.rs:479-485`) parses JSON and
+  requires a top-level `schema_version`, which no input without `{`/`[`
+  can supply, so `None` is the production truth. Author validation oracle
+  re-checked: `DashboardBuilder::new` (creator_dashboard.rs:235-242)
+  refuses anything `parse_hex::<32>` rejects (non-64-char, non-hex, or
+  uppercase), and `finish(None)` on an empty builder yields
+  `DASHBOARD_SCHEMA_VERSION` with zeroed totals (creator_dashboard.rs:289,
+  312-331), round-tripping through `to_json`/`from_json`
+  (creator_dashboard.rs:470-514).
+- Clippy hardening: `out.push_str(&format!("{byte:02x}"))` →
+  `write!(out, "{byte:02x}")` (`format_push_string` is warn at
+  Cargo.toml:198; same form as landed
+  `creator_dashboard_audit_233803_proptest.rs:18`), and the uppercase test
+  now binds `lower` once instead of recomputing `to_hex_lower(&bytes)`.
+
+### groups_worlds_invariants_proptest.rs (3 errors)
+
+- E0423 `Key(key_bytes)`: `Key` is a plain type alias,
+  `pub type Key = [u8; 32]` (`crates/id-events/src/groups/mod.rs:71`),
+  re-exported at `id_worlds::groups` (`crates/id-worlds/src/groups/mod.rs:16-19`)
+  — there is no tuple constructor. The actor is now `key_bytes` directly,
+  and the unused `Key` import is dropped.
+- E0599 `Role::Member` ×2: `Role` has no `Member` variant; the scopes are
+  `Pull < Read < Write < Manage < Admin`
+  (`crates/id-events/src/groups/mod.rs:76-87`). Strengthened rather than
+  renamed: the empty-worlds test now asserts `!may_act` and `!holds_here`
+  for **every** scope, which is the fail-closed contract of
+  `Worlds::empty` / `may_act` / `holds_here`
+  (`crates/id-worlds/src/groups/worlds.rs:85-92,117-140`); `projection`
+  is `None` (worlds.rs:110-112), `authority` empty (worlds.rs:169-184),
+  and `markers` the isolated/no-cross-write default
+  (worlds.rs:42-46,67-72,190-192) — all unchanged.
+
+### host_live_invariants_proptest.rs (3× E0603)
+
+- `id_worlds::host::live` is private (`mod live;`,
+  `crates/id-worlds/src/host.rs:55`); `HOST_KEY_NAME`, `HostCeilings`, and
+  `WorldRunLimits` are re-exported at `id_worlds::host`
+  (host.rs:58-61). Import and doc link now use the public path. Oracles
+  re-checked: `HOST_KEY_NAME = "host.key"`
+  (`crates/id-worlds/src/host/live.rs:516`), `HostCeilings::host()`
+  (live.rs:187-191) over `WorldLimits::default()`
+  (`crates/id-worlds/src/world/mod.rs:258-278`, all asserted fields > 0)
+  and `RuntimeLimits::default()` total memory
+  (`crates/id-caps/src/world_limits.rs:519-532`), and
+  `WorldRunLimits::resolve(None, hard)` (live.rs:126-147) carries the
+  hard native/total bounds through unchanged.
+
+### world_coordinator_invariants_proptest.rs (3× E0603 + 1 masked)
+
+- `id_worlds::world::coordinator` is private (`mod coordinator;`,
+  `crates/id-worlds/src/world/mod.rs:37`); `Coordinator`,
+  `CoordinatorError`, and `STUCK_THRESHOLD_MS` are re-exported at
+  `id_worlds::world` (world/mod.rs:85-89). Import and doc link now use
+  the public path.
+- Masked behind the import error: `coord.cancel(&handoff_id, reason)`
+  was missing the third argument. Production signature is
+  `cancel(&mut self, handoff_id, reason, source_export_exists: bool)`
+  (`crates/id-worlds/src/world/coordinator.rs:899-904`), and cancellation
+  is refused when `source_export_exists` is true (coordinator.rs:908-912);
+  the test's handoff was only started, never dispatched, so it now passes
+  `false` — the caller's proof that no export exists. Remaining oracles
+  re-checked: fresh `Coordinator::new` is empty with the given epoch
+  (coordinator.rs:390-405), `register_owner` records region/epoch and is
+  refused with `InvalidTransition` while a handoff is active
+  (coordinator.rs:601-622), `start_handoff` requires a known owner and a
+  different target region (coordinator.rs:665-695), a just-started
+  handoff `can_cancel()`s, has age 0 at `requested_at`, and is never
+  stuck before export (coordinator.rs:185-216), and
+  `STUCK_THRESHOLD_MS = 60_000` (coordinator.rs:30).
+
+### world_profile_invariants_proptest.rs (1× E0432 + 1 masked)
+
+- E0432 `id_worlds::world_rich` does not exist. Production itself imports
+  these types from id-sync (`crates/id-worlds/src/world_profile.rs:7-12`):
+  `SyncState` from `id_sync::profile_negotiation` (variant `Stale` at
+  `crates/id-sync/src/profile_negotiation.rs:236-243`) and
+  `InterpolationCadence` from `id_sync::rich_profile`
+  (`crates/id-sync/src/rich_profile.rs:77-87`). The test now imports from
+  the same paths production uses (id-sync is already a dev-dependency,
+  `crates/id-worlds/Cargo.toml:155`; cf. landed
+  `world_profile_audit_004653_proptest.rs:3-6`).
+- Masked behind the import error: `InterpolationCadence::default()` does
+  not exist — the struct derives no `Default` and has no manual impl
+  (rich_profile.rs:77-87). Added a `valid_cadence()` helper (60/60 Hz,
+  100 ms extrapolation, jitter 2) inside the validated ranges of
+  `InterpolationCadence::validate` (rich_profile.rs:91-117: target
+  30..=60, tick > 0, extrapolation ≤ 500, jitter 1..=16), the same form
+  as the landed audit suite. Oracles re-checked:
+  `RichReplicaTracker::new` starts stale/empty at epoch/seq 0 with a zero
+  digest (world_profile.rs:143-170), `remaining_asset_slots` starts at
+  `MAX_CACHED_ASSETS` (world_profile.rs:16,271-273), and
+  `should_interpolate_step` is `elapsed >= frame_interval_ms`
+  (world_profile.rs:451-453; interval at rich_profile.rs:120-122), so
+  `interval + extra` (extra ≥ 0) is always true and `0.0` always false.
+
+Residual risk: none of the five suites has executed yet (compile blocked
+verify-1) and own-path clippy remains unobserved until a verify run gets
+past the id-grants baseline (#35382, untouched per lane scope);
+compile/runtime/clippy proof is the parent's verify dispatch.
