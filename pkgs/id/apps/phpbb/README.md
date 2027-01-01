@@ -63,22 +63,22 @@ Launch with seed `18446744073709551615` (U64 max) to use seed-zero rules without
 
 Line-by-line parity check against `pkgs/id/apps/phpbb/app.toml`, `core/App.roc` (1868 lines, 21 inline `expect` tests), `program/main.roc`, `web/main.roc`, `stdio/main.roc`, and `web/build.sh` (audited at `origin/main` `dcc9fa030bf2`):
 
-| Manifest Key | Declared Value (`app.toml`) | Verified Source / Contract | Status |
-| --- | --- | --- | --- |
-| `[app].id` | `"phpbb"` | `core/App.roc:1285` (`"app_id":"phpbb"` in `records`) | Match |
-| `[app].name` | `"Forums"` | Forums & bulletin board app | Match |
-| `[app].version` | `"0.1.0"` | Initial release manifest version | Match |
-| `[app].primary_genre` | `"social"` | Shared boards, topics, threaded replies, and polls | Match |
-| `[app].genres` | `["social", "collaboration"]` | Collaborative multi-surface forums | Match |
-| `[program].kind` | `"roc-world"` | `program/main.roc:10` binds `App.program` (`core/App.roc:126-136`) | Match |
-| `[program].source` | `"program/"` | `program/main.roc` and `program/build.sh` present | Match |
-| `[interfaces.web].mode` | `"adapter"` | `web/main.roc:10` binds `App.program` to `roc-web-wasm` | Match |
-| `[interfaces.web].route` | `"/phpbb"` | Canonical adapter route matching `app.id` | Match |
-| `[platforms].supported` | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10` (`App.stdio_program` at `core/App.roc:138-143`) | Match |
-| `[platforms].default_surface` | `"semantic"` | Semantic JSON v1 (`Ui.render_json`) and state-aware `Buttons:` row | Match |
-| `[platforms].line_mode` | `true` | Line-command board/topic/moderation/challenge protocol | Match |
-| `[platforms].wasm_bundle` | `"web/phpbb-web.wasm"` | `web/build.sh:9` outputs `--output=phpbb-web.wasm` | Match |
-| `[platforms].purity` | `"impure"` | `wants` (`core/App.roc:1268-1274`) subscribes to `["boards"]` when not `local_only` | Match |
-| `[platforms].permissions` | `["boards", "stream.post"]` | `wants` (`core/App.roc:1273`) subscribes to `"boards"` with `requests: []`; `"stream.post"` is never requested at runtime | Discrepancy (see note) |
+| Manifest Key                  | Declared Value (`app.toml`)                                                                                           | Verified Source / Contract                                                                                                | Status                 |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `[app].id`                    | `"phpbb"`                                                                                                             | `core/App.roc:1285` (`"app_id":"phpbb"` in `records`)                                                                     | Match                  |
+| `[app].name`                  | `"Forums"`                                                                                                            | Forums & bulletin board app                                                                                               | Match                  |
+| `[app].version`               | `"0.1.0"`                                                                                                             | Initial release manifest version                                                                                          | Match                  |
+| `[app].primary_genre`         | `"social"`                                                                                                            | Shared boards, topics, threaded replies, and polls                                                                        | Match                  |
+| `[app].genres`                | `["social", "collaboration"]`                                                                                         | Collaborative multi-surface forums                                                                                        | Match                  |
+| `[program].kind`              | `"roc-world"`                                                                                                         | `program/main.roc:10` binds `App.program` (`core/App.roc:126-136`)                                                        | Match                  |
+| `[program].source`            | `"program/"`                                                                                                          | `program/main.roc` and `program/build.sh` present                                                                         | Match                  |
+| `[interfaces.web].mode`       | `"adapter"`                                                                                                           | `web/main.roc:10` binds `App.program` to `roc-web-wasm`                                                                   | Match                  |
+| `[interfaces.web].route`      | `"/phpbb"`                                                                                                            | Canonical adapter route matching `app.id`                                                                                 | Match                  |
+| `[platforms].supported`       | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10` (`App.stdio_program` at `core/App.roc:138-143`)             | Match                  |
+| `[platforms].default_surface` | `"semantic"`                                                                                                          | Semantic JSON v1 (`Ui.render_json`) and state-aware `Buttons:` row                                                        | Match                  |
+| `[platforms].line_mode`       | `true`                                                                                                                | Line-command board/topic/moderation/challenge protocol                                                                    | Match                  |
+| `[platforms].wasm_bundle`     | `"web/phpbb-web.wasm"`                                                                                                | `web/build.sh:9` outputs `--output=phpbb-web.wasm`                                                                        | Match                  |
+| `[platforms].purity`          | `"impure"`                                                                                                            | `wants` (`core/App.roc:1268-1274`) subscribes to `["boards"]` when not `local_only`                                       | Match                  |
+| `[platforms].permissions`     | `["boards", "stream.post"]`                                                                                           | `wants` (`core/App.roc:1273`) subscribes to `"boards"` with `requests: []`; `"stream.post"` is never requested at runtime | Discrepancy (see note) |
 
 **Discrepancy note**: `app.toml` declares `permissions = ["boards", "stream.post"]`, while `core/App.roc:1268-1274` only subscribes to `["boards"]` with `requests: []` (or `subscribe: []` when `model.local_only` is true) and never emits `"stream.post"` capability requests. Tracked for maintainer reconciliation.

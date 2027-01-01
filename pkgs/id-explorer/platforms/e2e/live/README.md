@@ -16,6 +16,7 @@ LIVE_BASE_URL=https://id-launchpad.developing-today.workers.dev \
 
 node pkgs/id-explorer/platforms/e2e/live/live_deployment_e2e.mjs \
   --base-url https://id-launchpad.developing-today.workers.dev \
+  --expected-sha "$(git rev-parse HEAD)" \
   --json /tmp/live-e2e-report.json
 
 # Run offline #3352 CLI contract unit tests
@@ -24,8 +25,12 @@ node --test pkgs/id-explorer/platforms/e2e/live/test_live_deployment_e2e_cli.tes
 
 ## What It Verifies
 
-1. **`GET /version`** returns HTTP 200 JSON with a fresh deployed git commit SHA (rejects stale `7d4ac7130`).
+1. **`GET /version`** returns the complete 40-character deployment SHA before and after the browser checks. Pass `--expected-sha` to require that specific revision.
 2. **`/try/store/`** renders distinct `Platforms` and `Cartridge machines` tabs with honest `#32083` classification and zero uncaught page errors, console errors, or HTTP >= 400 responses.
 3. **`/try/super/`** renders `canvas#world`, `header#hud`, and menu links to `/try/system/wasm4/` and `/try/store/` with zero errors and no generic platform labels.
-4. **`/try/platforms/`** (bare, `?id=chip-8`, `?id=wasm-4`, and `?id=roc-world` negative control) enforces the `#32083` separation between `cartridge-machine` runtimes and genuine `id-roc-platform` entries.
-5. **System cabinets** (`/try/system/chip8/`, `/try/system/wasm4/`, `/try/system/nes/`, `/try/system/gba/`, `/try/system/pico8/`) return HTTP 200, boot to `data-state="ready"`, render all 20 switcher entries and execution controls, exercise `#btn-step`, display honest `#32083` cartridge-machine classification, and mount the privacy-safe `VM Performance Diagnostics` panel with zero JS/WASM/CSP or HTTP >= 400 errors.
+4. **`/try/runtimes/v1/`** and the saved-link alias **`/try/platforms/`** (bare, `?id=chip-8`, `?id=wasm-4`, and `?id=roc-world` negative control) enforce the `#32083` separation between `cartridge-machine` runtimes and genuine `id-roc-platform` entries.
+5. **System cabinets** open all 25 registered profiles independently. The heading, profile, selected item and current link must match. Each cabinet must present its first-use notice, license text, real catalog choices, supported status, runtime classification and diagnostics while the test pauses, saves, observes one redraw on Step and verifies that Restore redraws the same pixels. Hosted diagnostics must identify this release.
+6. **Full notices** must match the complete checked-in third-party notices file byte for byte. Every profile must show the correct family attribution, SPDX identifier and the complete embedded CC0 license.
+7. **Anonymous timing probes** read the catalog actor and the D1 run list without cookies. The browser must receive the release ID and fresh Worker, actor, catalog round-trip and D1 timings. Time to first byte minus Worker duration estimates the transport overhead. A negative residual is unknown. These phases can overlap. Queue timing belongs to the asynchronous consumer.
+
+The full report contains 32 checks. A successful run requires all 32, no skipped checks and one consistent revision throughout.

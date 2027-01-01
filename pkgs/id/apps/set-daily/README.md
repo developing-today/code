@@ -89,32 +89,32 @@ Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.r
 
 Verified against `records : Model -> Str` (`core/App.roc:601-633`), `snapshot : Model -> Str` (`core/App.roc:641-655`), and `restore : Str -> Model` (`core/App.roc:659-708`) in [`core/App.roc`](core/App.roc):
 
-| JSON path | Type | Description / Source |
-| --- | --- | --- |
-| `app_id` | `string` | Constant `"set-daily"` (`core/App.roc:603`). |
-| `puzzle` | `number` | Active deal seed (`1..1000000`, `model.seed`). |
-| `cards` | `string[]` | Twelve dealt card descriptions (`card_lines(model)`). |
-| `found` | `string[]` | Found set triples formatted via `triple_text`. |
-| `sets_total` | `number` | Constant `6` (`set_count`). |
-| `hints` | `number` | Hints spent on the current puzzle (`model.hints`). |
-| `misses` | `number` | Wrong set claims (strikes) on the current puzzle (`model.misses`). |
-| `score` | `number` | Current puzzle score (`score(model)`). |
-| `solved` | `boolean` | Whether all 6 sets are found (`solved(model)`). |
-| `journal` | `string[]` | Canonicalized command history (`model.journal`). |
-| `steps` | `number` | Command step counter (`model.steps`). |
-| `last_msg` | `string` | Latest status or `ERROR:` message (`model.last_msg`). |
-| `level` | `number` | Current difficulty level (`model.level`). |
-| `total` | `number` | Cumulative banked score across solved seeds (`model.total`). |
-| `strikes_left` | `number` | Remaining strikes before loss (`strikes_left(model)`). |
-| `hints_left` | `number` | Remaining hints for this puzzle (`hints_left(model)`). |
-| `lost` | `boolean` | Whether the puzzle ended in a loss (`model.lost`). |
-| `app_result.app_id` | `string` | Constant `"set-daily"` (`core/App.roc:623`). |
-| `app_result.result_kind` | `string` | Constant `"score"` (`core/App.roc:624`). |
-| `app_result.players` | `string[]` | Constant `["p1"]` (`core/App.roc:625`). |
-| `app_result.score` | `number` | Mirrors `score(model)`. |
-| `app_result.total` | `number` | Mirrors `model.total`. |
-| `app_result.level` | `number` | Mirrors `model.level`. |
-| `app_result.outcome` | `string` | `"solved"`, `"lost"`, or `"in_progress"`. |
-| `app_result.summary` | `string` | `"<found> of 6 sets found with <hints> hints and <misses> strikes at level <level>, total <total>"`. |
+| JSON path                | Type       | Description / Source                                                                                 |
+| ------------------------ | ---------- | ---------------------------------------------------------------------------------------------------- |
+| `app_id`                 | `string`   | Constant `"set-daily"` (`core/App.roc:603`).                                                         |
+| `puzzle`                 | `number`   | Active deal seed (`1..1000000`, `model.seed`).                                                       |
+| `cards`                  | `string[]` | Twelve dealt card descriptions (`card_lines(model)`).                                                |
+| `found`                  | `string[]` | Found set triples formatted via `triple_text`.                                                       |
+| `sets_total`             | `number`   | Constant `6` (`set_count`).                                                                          |
+| `hints`                  | `number`   | Hints spent on the current puzzle (`model.hints`).                                                   |
+| `misses`                 | `number`   | Wrong set claims (strikes) on the current puzzle (`model.misses`).                                   |
+| `score`                  | `number`   | Current puzzle score (`score(model)`).                                                               |
+| `solved`                 | `boolean`  | Whether all 6 sets are found (`solved(model)`).                                                      |
+| `journal`                | `string[]` | Canonicalized command history (`model.journal`).                                                     |
+| `steps`                  | `number`   | Command step counter (`model.steps`).                                                                |
+| `last_msg`               | `string`   | Latest status or `ERROR:` message (`model.last_msg`).                                                |
+| `level`                  | `number`   | Current difficulty level (`model.level`).                                                            |
+| `total`                  | `number`   | Cumulative banked score across solved seeds (`model.total`).                                         |
+| `strikes_left`           | `number`   | Remaining strikes before loss (`strikes_left(model)`).                                               |
+| `hints_left`             | `number`   | Remaining hints for this puzzle (`hints_left(model)`).                                               |
+| `lost`                   | `boolean`  | Whether the puzzle ended in a loss (`model.lost`).                                                   |
+| `app_result.app_id`      | `string`   | Constant `"set-daily"` (`core/App.roc:623`).                                                         |
+| `app_result.result_kind` | `string`   | Constant `"score"` (`core/App.roc:624`).                                                             |
+| `app_result.players`     | `string[]` | Constant `["p1"]` (`core/App.roc:625`).                                                              |
+| `app_result.score`       | `number`   | Mirrors `score(model)`.                                                                              |
+| `app_result.total`       | `number`   | Mirrors `model.total`.                                                                               |
+| `app_result.level`       | `number`   | Mirrors `model.level`.                                                                               |
+| `app_result.outcome`     | `string`   | `"solved"`, `"lost"`, or `"in_progress"`.                                                            |
+| `app_result.summary`     | `string`   | `"<found> of 6 sets found with <hints> hints and <misses> strikes at level <level>, total <total>"`. |
 
 - **Checkpoints (`SETDAILY1` JSON)**: `snapshot` (`core/App.roc:641-655`) encodes 12 keys (`v`, `seed`, `found`, `hints`, `misses`, `journal`, `steps`, `last_msg`, `level`, `total`, `banked`, `lost`); `restore` (`core/App.roc:659-708`) re-deals the seed, validates distinct legal sets, and upgrades legacy snapshots without additive keys.

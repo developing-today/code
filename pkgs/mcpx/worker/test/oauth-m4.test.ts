@@ -166,6 +166,7 @@ async function authorizeAndExchange(
   extraParams: Record<string, string> = {},
   tokenExtra: Record<string, string> = {},
   clientName = "M4 Test Client",
+  decisionExtra: Record<string, string> = {},
 ) {
   const clientId = await registerClient(env, clientName);
   const { verifier, challenge } = await pkcePair();
@@ -189,7 +190,7 @@ async function authorizeAndExchange(
         "cf-access-jwt-assertion": jwt,
         "content-type": "application/x-www-form-urlencoded",
       },
-      body: new URLSearchParams({ nonce: nonce!, decision: "approve" }).toString(),
+      body: new URLSearchParams({ nonce: nonce!, decision: "approve", ...decisionExtra }).toString(),
     }),
     env,
   );
@@ -874,12 +875,14 @@ describe("private Launchpad catalog enrollment and routing", () => {
     expect(new Headers(catalogCalls[0]?.headers).has("cookie")).toBe(false);
   });
 
-  it("rejects a partial approval request and does not upgrade legacy or unmarked tokens", async () => {
+  it("offers a partial approval request as a consent choice and does not upgrade legacy or unmarked tokens", async () => {
     const { env, kv } = makeTestEnv();
     const { catalogCalls, bridgeCalls } = stubFetch();
     const clientId = await registerClient(env);
     const pkce = await pkcePair();
     const jwt = await accessJwt();
+    // Standard OAuth clients request scopes only (no capabilities param):
+    // the consent page must offer the exact pair as a choice, not 400.
     for (const extra of [
       { scope: LAUNCHPAD_CATALOG_SCOPE, capabilities: "" },
       { scope: "mcpx", capabilities: LAUNCHPAD_CATALOG_TOOL },
@@ -891,8 +894,34 @@ describe("private Launchpad catalog enrollment and routing", () => {
         }),
         env,
       );
-      expect(page.status).toBe(400);
+      expect(page.status).toBe(200);
+      // Consent v2: the pair is an ordinary tickable tool row.
+      expect(await page.text()).toContain('name="consent_tool" value="' + LAUNCHPAD_CATALOG_TOOL + '"');
     }
+    // Approving with the choice ticked completes the pair and mints the
+    // owner grant; this is the Claude-connect path.
+    const { tokenRes } = await authorizeAndExchange(env, { scope: "mcpx " + LAUNCHPAD_CATALOG_SCOPE });
+    // authorizeAndExchange posts no choice field: a partial pair fails
+    // closed (stripped), so no owner grant is minted.
+    expect(tokenRes.status).toBe(200);
+    const stripped = (await tokenRes.json()) as { access_token: string; scope: string };
+    expect(stripped.scope).not.toContain(LAUNCHPAD_CATALOG_SCOPE);
+    const strippedAuth = await authenticateAccessToken(mcpPost("/mcp", stripped.access_token), env);
+    expect(strippedAuth.ok && strippedAuth.token.launchpad_owner_grant).toBeUndefined();
+    // Ticking the choice completes the pair: owner grant minted.
+    const ticked = await authorizeAndExchange(
+      env,
+      { scope: "mcpx " + LAUNCHPAD_CATALOG_SCOPE },
+      {},
+      "M4 Test Client",
+      { include_launchpad_catalog: "yes" },
+    );
+    expect(ticked.tokenRes.status).toBe(200);
+    const tickedBody = (await ticked.tokenRes.json()) as { access_token: string; scope: string };
+    expect(tickedBody.scope).toContain(LAUNCHPAD_CATALOG_SCOPE);
+    const tickedAuth = await authenticateAccessToken(mcpPost("/mcp", tickedBody.access_token), env);
+    expect(tickedAuth.ok && tickedAuth.token.launchpad_owner_grant).toBe(true);
+    expect(tickedAuth.ok && tickedAuth.token.capabilities).toContain(LAUNCHPAD_CATALOG_TOOL);
     const noOwnerToken = "fixture-unmarked-launchpad-access";
     const now = Math.floor(Date.now() / 1000);
     await kv.put(
@@ -917,6 +946,58 @@ describe("private Launchpad catalog enrollment and routing", () => {
     expect((await worker.fetch(mcpPost("/mcp", "not-a-token", call), env)).status).toBe(401);
     expect(catalogCalls).toHaveLength(0);
     expect(bridgeCalls).toHaveLength(0);
+  });
+
+  it("consent v2: ticked tools are exactly the grant (scope derived, unticked dropped)", async () => {
+    const { env } = makeTestEnv();
+    stubFetch();
+    const { tokenRes, html } = await authorizeAndExchange(
+      env,
+      { scope: "mcpx cf:read cf:write" },
+      {},
+      "M4 Test Client",
+      { consent_v: "2", consent_tool: "cf.zones.list" },
+    );
+    expect(html).toContain("Consent level");
+    expect(html).toContain('name="consent_tool" value="cf.zones.list"');
+    expect(tokenRes.status).toBe(200);
+    const body = (await tokenRes.json()) as { access_token: string; scope: string };
+    expect(body.scope).toBe("cf:read");
+    const auth = await authenticateAccessToken(mcpPost("/mcp", body.access_token), env);
+    expect(auth.ok && auth.token.capabilities).toEqual(["cf.zones.list"]);
+  });
+
+  it("consent v2: choosing Full then Approve applies Full (atlas checked) without Apply-level", async () => {
+    const { env } = makeTestEnv();
+    stubFetch();
+    // Page renders at Standard (applied level standard, atlas admin
+    // tools unchecked); the owner picks Full and presses Approve
+    // directly. The grant must be the Full selection, not the
+    // Standard ticks the form happened to carry.
+    const { tokenRes, html } = await authorizeAndExchange(
+      env,
+      { scope: "mcpx atlas:read atlas:admin" },
+      {},
+      "M4 Test Client",
+      {
+        consent_v: "2",
+        consent_applied_level: "standard",
+        consent_level: "full",
+        consent_tool: "atlas.search",
+      },
+    );
+    expect(html).toContain('name="consent_applied_level" value="standard"');
+    expect(tokenRes.status).toBe(200);
+    const body = (await tokenRes.json()) as { access_token: string; scope: string };
+    expect(body.scope).toContain("atlas:read");
+    expect(body.scope).toContain("atlas:admin");
+    const auth = await authenticateAccessToken(mcpPost("/mcp", body.access_token), env);
+    expect(auth.ok).toBe(true);
+    if (auth.ok) {
+      expect(auth.token.capabilities).toContain("atlas.search");
+      expect(auth.token.capabilities).toContain("atlas.cache.purge");
+      expect(auth.token.capabilities).toContain("atlas.retained.promote");
+    }
   });
 
   it("preserves mixed bridge and Fleet discovery and permanently drops the owner grant on refresh downscope", async () => {
@@ -1007,7 +1088,8 @@ describe("private Launchpad catalog enrollment and routing", () => {
 // catalog grant above. Oracle: the id-mcp.ts grant contract — a token may
 // carry id_owner_grant only when the owner explicitly approved the exact
 // pair (scope id:nav:read + capability id.nav) through the Access-verified
-// /authorize flow or an owner bootstrap mint; partial pairs are refused,
+// /authorize flow (explicit consent checkbox for partial pairs) or an
+// owner bootstrap mint; partial pairs never mint without that choice,
 // and a refresh that drops the pair drops the grant.
 describe("private id.nav owner grant enrollment (#32882)", () => {
   it("oracle(id grant): mints id_owner_grant for the explicitly approved exact pair", async () => {
@@ -1024,7 +1106,7 @@ describe("private id.nav owner grant enrollment (#32882)", () => {
     expect(auth.ok && auth.token.launchpad_owner_grant).toBeUndefined();
   });
 
-  it("oracle(id grant): rejects partial id.nav approval requests", async () => {
+  it("oracle(id grant): partial id.nav requests become a consent choice, stripped without a tick", async () => {
     const { env } = makeTestEnv();
     stubFetch();
     const clientId = await registerClient(env);
@@ -1041,8 +1123,15 @@ describe("private id.nav owner grant enrollment (#32882)", () => {
         }),
         env,
       );
-      expect(page.status).toBe(400);
+      expect(page.status).toBe(200);
+      expect(await page.text()).toContain('name="consent_tool" value="id.nav"');
     }
+    const { tokenRes } = await authorizeAndExchange(env, { scope: "mcpx " + ID_NAV_SCOPE });
+    expect(tokenRes.status).toBe(200);
+    const stripped = (await tokenRes.json()) as { access_token: string; scope: string };
+    expect(stripped.scope).not.toContain(ID_NAV_SCOPE);
+    const auth = await authenticateAccessToken(mcpPost("/mcp", stripped.access_token), env);
+    expect(auth.ok && auth.token.id_owner_grant).toBeUndefined();
   });
 
   it("oracle(id grant): drops the grant when a refresh downscopes away from the pair", async () => {

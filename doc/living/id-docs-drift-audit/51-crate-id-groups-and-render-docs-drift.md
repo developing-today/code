@@ -1,15 +1,15 @@
 # ID Docs-vs-Code Drift Audit: Slice 51 (`id-groups` and `id-render` crate module docs)
 
 - **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
-- **Batch:** `20792-b16` (Series 3; re-audited in `b235`)
-- **Base SHA:** `19fb77cc32ffff53e292d35e0d2389910a15a9d8` (initial snapshot `41e314654146ddb834029316caa54f0bf3dd3119`)
-- **Re-audited (UTC):** `2026-12-31T18:38:00Z` (`compiled_by_producer: false`, statically audited only)
+- **Batch:** `20792-b16` (Series 3; re-audited in `b235`, `b247`)
+- **Base SHA:** `5e18816f727d0e8f2af43d467df324941a924d5a` (initial snapshot `41e314654146ddb834029316caa54f0bf3dd3119`)
+- **Re-audited (UTC):** `2027-01-01T06:27:00Z` (`compiled_by_producer: false`, statically audited only)
 - **Audited crates:**
   - [`pkgs/id/crates/id-groups/Cargo.toml`](../../../pkgs/id/crates/id-groups/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-groups/src/lib.rs), [`src/blob_gate.rs`](../../../pkgs/id/crates/id-groups/src/blob_gate.rs)
   - [`pkgs/id/crates/id-render/Cargo.toml`](../../../pkgs/id/crates/id-render/Cargo.toml), [`src/lib.rs`](../../../pkgs/id/crates/id-render/src/lib.rs) (`src/*.rs`)
 - **Summary:** 9 claims checked -- 9 holds, 0 drifted, 0 unverifiable.
 
-> **Status update (`19fb77cc32`, 2026-12-31 UTC):** Re-audited statically against `19fb77cc32ffff53e292d35e0d2389910a15a9d8` (`compiled_by_producer: false`). All 9 claims continue to **hold** verbatim (`id-groups` depends on `id-core`/`id-events`/`id-store` and exports `blob_gate`, `encryption`, `groups`; `id-render` keeps zero `id-*` workspace dependencies, optional `accesskit-preview`, all 5 pipeline stages, all 5 data tables, and all documented `semantic_v2`/`translatability`/`tooling`/`accesskit_preview` symbols).
+> **Status update (`5e18816f72`, 2027-01-01 UTC):** Re-audited statically against `5e18816f727d0e8f2af43d467df324941a924d5a` (`compiled_by_producer: false`). All 9 claims continue to **hold** verbatim (`id-groups` depends on `id-core`/`id-events`/`id-store` and exports `blob_gate`, `encryption`, `groups`; `id-render` keeps zero `id-*` workspace dependencies, optional `accesskit-preview`, all 5 pipeline stages, all 5 data tables, and all documented `semantic_v2`/`translatability`/`tooling`/`accesskit_preview` symbols).
 
 ## Claim Table
 
@@ -27,7 +27,7 @@
 
 ## Drifts to Follow Up
 
-None. All 9 checked claims across `id-groups` and `id-render` hold against `HEAD` at `19fb77cc32ffff53e292d35e0d2389910a15a9d8`.
+None. All 9 checked claims across `id-groups` and `id-render` hold against `HEAD` at `5e18816f727d0e8f2af43d467df324941a924d5a`.
 
 ## Related Living Specifications
 
