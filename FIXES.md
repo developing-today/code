@@ -2420,3 +2420,33 @@ No local cargo/rustfmt on this seat; compile/runtime/clippy proof is the
 parent lane's verify dispatch. Residual risk: issuer/search/notes stems have
 not executed yet (compile-blocked in verify-1), so a runtime oracle error
 behind the compile errors would surface only on re-verify.
+
+## Round 40 fix round 2 — set fix12b40-id-store-1 (PR #36608)
+
+Verify-2 run 53158164927: 3/4 stems green; `audit_075733_issuer_rotation_pass5_proptest`
+`TEST_RC=101` (compile, 2× E0382), `CLIPPY_RC_id-store=101` stopped in dependency
+`id-grants` on the pre-existing baseline (#35382: redundant `test-support` feature
+name, `missing_const_for_fn` persist.rs:57,63, `nonminimal_bool` lib.rs:540,623)
+before reaching the id-store test target — the only own-path diagnostic is the same
+E0382 pair from the test compile. Test-side fix only; no production change, no
+assertion weakened, no local cargo run.
+
+Root cause: `prop_assert_eq!(chain_fwd.status, ChainStatus::Settled)` (test :69)
+and `prop_assert_eq!(resolved.status, ChainStatus::Settled)` (test :151) moved
+`status` out of the chain, and the following `active_generation()` calls (:71, :152)
+then borrowed the partially moved value. `ChainStatus` derives only
+`Clone, Debug, PartialEq, Eq` — not `Copy`, since the `Conflicted` variant carries
+`Vec<Hash>` candidates (`pkgs/id/crates/id-store/src/issuer_rotation.rs:504-520`);
+`status` is a field of `GenerationChain` (`issuer_rotation.rs:545`) and
+`active_generation(&self)` borrows the whole chain (`issuer_rotation.rs:551-553`).
+Fixed by comparing references on both sides
+(`prop_assert_eq!(&chain_fwd.status, &ChainStatus::Settled)`, likewise `resolved`) —
+the same exact `Settled` oracle, no clone, and both chains stay live for the
+`active_generation` / `active_key` / `recoveries` / `voided_transitions` assertions
+that follow. The neighbouring `matches!(conflicted.status, ChainStatus::Conflicted
+{ generation: 1, ref candidates } …)` binds by reference and does not move, which is
+why rustc reported exactly these two errors and type-checked the rest of the file.
+
+Residual risk: this stem has still never executed (compile blocked verify-1 and
+verify-2), and own-path clippy remains unobserved until a verify run gets past the
+id-grants baseline; compile/runtime/clippy proof is the parent's verify dispatch.

@@ -66,7 +66,7 @@ proptest! {
         let chain_rev = fold_rotation_chain(&root_id, &currency_id, None, &reversed);
 
         prop_assert_eq!(&chain_fwd, &chain_rev);
-        prop_assert_eq!(chain_fwd.status, ChainStatus::Settled);
+        prop_assert_eq!(&chain_fwd.status, &ChainStatus::Settled);
         let expected_gens = u64::try_from(keys.len().saturating_sub(1)).unwrap_or(0);
         prop_assert_eq!(chain_fwd.active_generation(), expected_gens);
         prop_assert_eq!(chain_fwd.active_key(), &issuer_id(&keys[keys.len() - 1]));
@@ -148,7 +148,7 @@ proptest! {
         resolved_inputs.push((rec_id, ev_rec, recovery));
         let resolved =
             fold_rotation_chain(&root_id, &currency_id, Some(&commitment), &resolved_inputs);
-        prop_assert_eq!(resolved.status, ChainStatus::Settled);
+        prop_assert_eq!(&resolved.status, &ChainStatus::Settled);
         prop_assert_eq!(resolved.active_generation(), 1);
         prop_assert_eq!(resolved.active_key(), &issuer_id(&rec_succ));
         prop_assert_eq!(resolved.recoveries.len(), 1);
