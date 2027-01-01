@@ -17,7 +17,7 @@ import lib.RocText
 ## - RFC 5545 `.ics` import and export: `VEVENT` with `UID`, `DTSTART`
 ##   (date, floating or UTC date-time), `DTEND` or `DURATION`, `SUMMARY`,
 ##   `RRULE` (`FREQ` daily to yearly, `INTERVAL`, `COUNT`, `UNTIL`, weekly
-##   `BYDAY`) and `EXDATE`. Lines are unfolded on import and folded at 75
+##   `BYDAY`), bounded `RDATE` and `EXDATE`. Lines are unfolded on import and folded at 75
 ##   octets on export; text escapes round-trip.
 ## - Alarms: `alarm <uid> <minutes>` sets one reminder that many minutes
 ##   before each instance, carried as a `VALARM` with a relative `TRIGGER`.
@@ -52,6 +52,7 @@ Event : {
     until : U64,
     byday : List(U64),
     exdates : List(U64),
+    rdates : List(U64),
     has_alarm : Bool,
     lead : U64,
     tzid : Str,
@@ -111,6 +112,7 @@ Draft : {
     start_zone : Str,
     end_zone : Str,
     ex_raw : List({ minute : U64, zone : Str }),
+    r_raw : List(Stamp),
 }
 
 Rule : {
@@ -813,6 +815,7 @@ add_event = |model, start, duration, all_day, title| {
         until: 0,
         byday: [],
         exdates: [],
+        rdates: [],
         has_alarm: Bool.False,
         lead: 0,
         tzid: "",
@@ -1634,6 +1637,7 @@ empty_draft = {
     start_zone: "",
     end_zone: "",
     ex_raw: [],
+    r_raw: [],
 }
 
 ## Split on LF and drop a trailing CR from each physical line.
@@ -1795,14 +1799,25 @@ apply_property = |draft, prop| {
             }
         }
         "RRULE" => { ..draft, rrule: prop.value }
-        # RDATE adds occurrences outside the RRULE expansion this slice
-        # models. Admitting the event without them would silently
-        # truncate the schedule (and could replace a stored series with
-        # an incomplete one), so the whole event is skipped and counted
-        # with the stable reason `rdate` (#22399). The guard is on the
-        # property's presence, so DATE and DATE-TIME values, with or
-        # without parameters and comma-separated, are all covered.
-        "RDATE" => note_problem(draft, "rdate")
+        # Explicit dates are separate from RRULE COUNT/UNTIL. Reject an
+        # entire event if any value is unrepresentable at minute precision.
+        "RDATE" => {
+            values = split_bytes(Str.to_utf8(prop.value), 44)
+            kind = upper_str(param_value(prop, "VALUE"))
+            if (kind != "" and kind != "DATE" and kind != "DATE-TIME") or List.len(values) + List.len(draft.r_raw) > 512 {
+                note_problem(draft, "rdate")
+            } else {
+                List.fold(values, draft, |d, value| {
+                    stamp = parse_stamp({ name: "RDATE", params: prop.params, value: RocText.text_of(value) })
+                    exact_minute = stamp.all_day or (RocText.byte_at(value, 13) == 48 and RocText.byte_at(value, 14) == 48)
+                    if stamp.ok and exact_minute and stamp.all_day == (kind == "DATE") and (param_value(prop, "TZID") == "" or (!stamp.all_day and List.len(value) == 15)) {
+                        { ..d, r_raw: List.append(d.r_raw, stamp) }
+                    } else {
+                        note_problem(d, "rdate")
+                    }
+                })
+            }
+        }
         # An override instance shares its master's UID, so admitting it
         # would replace the whole series. It is skipped and counted instead.
         "RECURRENCE-ID" => note_problem(draft, "recurrence_id")
@@ -1959,6 +1974,11 @@ admit_draft = |tally, draft| {
         "no_dtstart"
     } else if draft.start_zone != "" and civil_from_days(draft.start / minutes_per_day).year < zone_since(draft.start_zone) {
         "tzid_history:${draft.start_zone}"
+    } else if List.any(draft.r_raw, |x| x.all_day != draft.all_day or x.zone != draft.start_zone or (x.zone != "" and (civil_from_days(x.minute / minutes_per_day).year < zone_since(x.zone) or !wall_time_exists(x.zone, x.minute)))) {
+        # A different clock can lose an explicit instant in a repeated hour
+        # when converted to the event clock. Refuse until exact representation
+        # is available, rather than silently change the recurrence set.
+        "rdate"
     } else if !rule.ok {
         rule.problem
     } else if rule.freq != "WEEKLY" and !List.is_empty(rule.byday) {
@@ -2011,6 +2031,7 @@ admit_draft = |tally, draft| {
             exdates: List.fold(draft.ex_raw, draft.exdates, |acc, x| {
                 insert_sorted_unique(acc, if x.zone == zone { x.minute } else { to_local(zone, to_utc(x.zone, x.minute)) })
             }),
+            rdates: List.fold(draft.r_raw, [], |acc, x| insert_sorted_unique(acc, x.minute)),
             has_alarm: draft.has_alarm,
             lead: draft.lead,
             tzid: zone,
@@ -2152,6 +2173,15 @@ event_lines = |e| {
         "DURATION:PT${U64.to_str(e.duration)}M"
     }
     rule_lines = if e.freq == "" { [] } else { ["RRULE:${rrule_value(e)}"] }
+    rdate_lines = if List.is_empty(e.rdates) {
+        []
+    } else if e.all_day {
+        ["RDATE;VALUE=DATE:${Str.join_with(List.map(e.rdates, |x| fmt_ics_date(x / minutes_per_day)), ",")}"]
+    } else if e.tzid != "" {
+        ["RDATE;TZID=${e.tzid}:${Str.join_with(List.map(e.rdates, fmt_local_stamp), ",")}"]
+    } else {
+        ["RDATE:${Str.join_with(List.map(e.rdates, fmt_ics_stamp), ",")}"]
+    }
     exdate_lines = if List.is_empty(e.exdates) {
         []
     } else if e.all_day {
@@ -2164,7 +2194,7 @@ event_lines = |e| {
     List.concat(
         List.concat(
             ["BEGIN:VEVENT", "UID:${escape_text(e.uid)}", "DTSTAMP:${fmt_ics_stamp(to_utc(e.tzid, e.start))}", start_line, duration_line],
-            List.concat(rule_lines, exdate_lines),
+            List.concat(List.concat(rule_lines, rdate_lines), exdate_lines),
         ),
         List.concat(["SUMMARY:${escape_text(e.summary)}"], List.append(alarm_lines(e), "END:VEVENT")),
     )
@@ -2216,6 +2246,7 @@ rule_text = |rule| rrule_value({
     until: rule.until,
     byday: rule.byday,
     exdates: [],
+    rdates: [],
     has_alarm: Bool.False,
     lead: 0,
     tzid: "",
@@ -2274,7 +2305,16 @@ occurrences = |e, from, to| {
     } else {
         local_from = if from > minutes_per_day { from - minutes_per_day } else { 0 }
         starts = List.map(wall_occurrences(e, local_from, to + minutes_per_day), |m| to_utc(e.tzid, m))
-        List.keep_if(starts, |m| m >= from and m < to)
+        visible = List.keep_if(starts, |m| m >= from and m < to)
+        if List.is_empty(e.rdates) {
+            visible
+        } else {
+            # An explicit DTSTART in the spring gap can share an instant
+            # with an explicit valid RDATE. Apply exclusions at the actual
+            # instant too, and never present that instant twice.
+            excluded = List.map(e.exdates, |m| to_utc(e.tzid, m))
+            List.fold(visible, [], |acc, m| if List.any(excluded, |x| x == m) { acc } else { insert_sorted_unique(acc, m) })
+        }
     }
 }
 
@@ -2285,7 +2325,14 @@ occurrences = |e, from, to| {
 wall_occurrences : Event, U64, U64 -> List(U64)
 wall_occurrences = |e, from, to| {
     k0 = first_period(e, from)
-    expand_loop(e, from, to, k0, k0 + 50000, 0, [])
+    generated = expand_loop(e, from, to, k0, k0 + 50000, 0, [])
+    List.fold(e.rdates, generated, |acc, c| {
+        if c >= from and c < to and !List.any(e.exdates, |x| x == c) {
+            insert_sorted_unique(acc, c)
+        } else {
+            acc
+        }
+    })
 }
 
 ## A period index at or before the first one that can reach `from`, so a
@@ -2648,7 +2695,7 @@ records = |model| {
 ## The events travel as their own `.ics` export, so a restore is an import.
 snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(RocJson.Object(List.concat([
-    { key: "v", value: RocJson.String("CAL1") },
+    { key: "v", value: RocJson.String(if List.any(model.events, |e| !List.is_empty(e.rdates)) { "CAL2" } else { "CAL1" }) },
     { key: "ics", value: RocJson.String(export_ics(model.events)) },
     { key: "next_id", value: RocJson.Number(U64.to_str(model.next_id)) },
     { key: "month", value: RocJson.Number(U64.to_str(model.month)) },
@@ -2704,7 +2751,8 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if RocJson.get_string_or(obj, "v", "") != "CAL1" {
+        version = RocJson.get_string_or(obj, "v", "")
+        if version != "CAL1" and version != "CAL2" {
             init(0)
         } else {
             base = init(0)
@@ -3095,28 +3143,65 @@ expect {
     and List.map(m.events, |e| e.summary) == ["Lunch with team"]
 }
 
-# An RDATE-bearing event is skipped whole with the stable reason `rdate`:
-# its extra occurrences are unsupported here, so it must never report as
-# an unqualified successful single-occurrence import (#22399; oracle:
-# RFC 5545 recurrence-set semantics, or explicit whole-event rejection
-# with truthful accounting).
+# Explicit dates are independent of the rule's COUNT and are deduplicated
+# against both DTSTART and generated entries; EXDATE applies to the union.
 expect {
-    ics = "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Calendar regression fixture//EN\nBEGIN:VEVENT\nUID:rdate-example\nDTSTAMP:20261201T000000Z\nDTSTART:20261207T090000Z\nDURATION:PT30M\nSUMMARY:Appointment\nRDATE:20261209T090000Z\nEND:VEVENT\nEND:VCALENDAR"
+    ics = "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Calendar regression fixture//EN\nBEGIN:VEVENT\nUID:rdate-example\nDTSTAMP:20261201T000000Z\nDTSTART:20261207T090000Z\nDURATION:PT30M\nRRULE:FREQ=DAILY;COUNT=2\nSUMMARY:Appointment\nRDATE:20261207T090000Z,20261209T090000Z,\n 20261211T090000Z\nRDATE:20261208T090000Z,20261211T090000Z\nEXDATE:20261208T090000Z,20261209T090000Z\nEND:VEVENT\nEND:VCALENDAR"
     m = update(init(0), 1, "import ${ics}")
-    m.last_msg == "IMPORTED added=0 replaced=0 skipped=1 reasons=rdate"
-    and List.is_empty(m.events)
+    restored = restore(snapshot(m))
+    canonical = export_ics(m.events)
+    again = update(init(0), 1, "import ${canonical}")
+    m.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and day_starts(m, "rdate-example", day_number(2026, 12, 1), day_number(2027, 1, 1)) == ["2026-12-07", "2026-12-11"]
+    and restored.events == m.events
+    and again.events == m.events
+    and export_ics(again.events) == canonical
+    and Str.contains(snapshot(m), "\"CAL2\"")
 }
 
-# DATE and comma-separated RDATE forms are guarded the same way, and an
-# RDATE-bearing reimport leaves an existing event with the same UID
-# unchanged and does not count as a replacement.
+# DATE extras can precede DTSTART and are bounded by the requested window.
+expect {
+    ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:all-day\nDTSTART;VALUE=DATE:20261207\nRDATE;VALUE=DATE:20261201,20261210,20261210\nEXDATE;VALUE=DATE:20261207\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    m.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and day_starts(m, "all-day", day_number(2026, 12, 1), day_number(2026, 12, 10)) == ["2026-12-01"]
+    and day_starts(restore(snapshot(m)), "all-day", day_number(2026, 12, 1), day_number(2027, 1, 1)) == ["2026-12-01", "2026-12-10"]
+}
+
+# An incompatible date type or unsupported period cannot overwrite a
+# previously admitted event with a partial schedule.
 expect {
     plain = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:rdate-example\nDTSTART:20261207T090000Z\nDURATION:PT30M\nSUMMARY:Appointment\nEND:VEVENT\nEND:VCALENDAR"
-    dated = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:rdate-example\nDTSTART:20261207T090000Z\nDURATION:PT30M\nSUMMARY:Appointment\nRDATE;VALUE=DATE:20261209,20261210\nEND:VEVENT\nBEGIN:VEVENT\nUID:other\nDTSTART:20261207T090000Z\nRDATE:20261209T090000Z,20261210T090000Z\nEND:VEVENT\nEND:VCALENDAR"
+    bad = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:rdate-example\nDTSTART:20261207T090000Z\nRDATE;VALUE=DATE:20261209,20261210\nEND:VEVENT\nBEGIN:VEVENT\nUID:period\nDTSTART:20261207T090000Z\nRDATE;VALUE=PERIOD:20261209T090000Z/PT1H\nEND:VEVENT\nEND:VCALENDAR"
     m1 = update(init(0), 1, "import ${plain}")
-    m2 = update(m1, 1, "import ${dated}")
+    m2 = update(m1, 1, "import ${bad}")
     m2.last_msg == "IMPORTED added=0 replaced=0 skipped=2 reasons=rdate"
-    and List.map(m2.events, |e| e.summary) == ["Appointment"]
+    and m2.events == m1.events
+    and Str.contains(snapshot(m1), "\"CAL1\"")
+}
+
+# Same-zone explicit dates preserve wall time across the DST change.
+expect {
+    ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:zone-extra\nDTSTART;TZID=America/New_York:20260307T090000\nRRULE:FREQ=DAILY;COUNT=1\nRDATE;TZID=America/New_York:20260308T090000,20260309T090000\nEXDATE;TZID=America/New_York:20260308T090000\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    restored = restore(snapshot(m))
+    e = List.first(restored.events) ?? init_event
+    m.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and restored.events == m.events
+    and occurrences(e, local_at(2026, 3, 7, 0, 0), local_at(2026, 3, 10, 0, 0)) == [local_at(2026, 3, 7, 14, 0), local_at(2026, 3, 9, 13, 0)]
+}
+
+# Unsupported explicit clocks and nonrepresentable seconds fail whole-event
+# admission; a duplicate-filled input cannot evade the raw value cap.
+expect {
+    wrap = |line| "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:bad-extra\nDTSTART;TZID=America/New_York:20260307T090000\n${line}\nEND:VEVENT\nEND:VCALENDAR"
+    too_many = Str.join_with(List.repeat("20260309T090000", 513), ",")
+    bad = ["RDATE:20260308T130000Z", "RDATE;TZID=America/New_York:20260308T023000", "RDATE;TZID=America/New_York:20260309T090030", "RDATE;TZID=America/New_York:20260309T090000,", "RDATE;TZID=America/New_York:${too_many}"]
+    List.all(bad, |line| {
+        m = update(init(0), 1, "import ${wrap(line)}")
+        m.last_msg == "IMPORTED added=0 replaced=0 skipped=1 reasons=rdate"
+        and List.is_empty(m.events)
+    })
 }
 
 # A supported RRULE/EXDATE control event still imports normally.
@@ -3474,6 +3559,7 @@ init_event = {
     until: 0,
     byday: [],
     exdates: [],
+    rdates: [],
     has_alarm: Bool.False,
     lead: 0,
     tzid: "",
