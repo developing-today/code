@@ -94,7 +94,11 @@ fn all_cartridges_draw_credited_terminal_frames() -> Result<()> {
         let mut terminal = Terminal::new(TestBackend::new(160, 40))?;
         terminal.draw(|frame| draw(frame, &game))?;
         let buffer = terminal.backend().buffer();
-        let row = |y: u16| (0..160).map(|x| buffer[(x, y)].symbol()).collect::<String>();
+        let row = |y: u16| {
+            (0..160)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        };
         let header = (0..3).map(row).collect::<String>();
         assert!(header.contains("--cartridge-notices"));
         assert!(row(38).contains("Paused · Saved"));

@@ -157,7 +157,9 @@ fn all_cartridges_mount_the_live_texture_and_caption() -> Result<()> {
         assert_eq!(visible.len(), 1);
         let handle = visible[0].image.clone();
         let assets = world.resource::<Assets<Image>>();
-        let texture = assets.get(&handle).context("missing presented cartridge image")?;
+        let texture = assets
+            .get(&handle)
+            .context("missing presented cartridge image")?;
         assert_eq!(texture.data.as_deref(), Some(pixels.as_slice()));
         let mut texts = world.query::<&Text>();
         assert!(texts.iter(world).any(|text| text.0 == title));
