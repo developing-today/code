@@ -3913,3 +3913,31 @@ Residual risk: the suite has never executed (compile blocked verify-1)
 and own-path clippy remains unobserved until a verify run gets past the
 id-grants baseline; compile/runtime proof is the parent's verify
 dispatch.
+
+## Round 44 fix-forward lane B — set fix12b44-id-sync-1 (PR #36826)
+
+Verify-1 run 53215904738: 1 stem `audit_123916_pio_proptest`
+`TEST_RC=101` (compile error, tests never ran); clippy `CLIPPY_RC=101`
+on the id-grants baseline (#35382) plus the same test compile error as
+the only own path. Test-side fix only; no production change, no
+assertion weakened.
+
+- **audit_123916_pio_proptest.rs:17**: 2x "unknown character escape:
+  `-`" — the proptest regex strategies `"[a-z0-9_\-/]{0,24}"` used a
+  backslash escape Rust string literals do not allow. Fix: move the
+  hyphen to the end of the character class, `"[a-z0-9_/-]{0,24}"`,
+  where it is literal — identical generated alphabet (lowercase,
+  digits, `_`, `/`, `-`, length 0..=24) for both `Interest` fields
+  (`pkgs/id/crates/id-sync/src/pio.rs:56-61`).
+- Oracle audit against production (`pio.rs`), unchanged: `read_cap_hash`
+  length-prefixes capability bytes under a domain separator (:72-78);
+  `bind_hash` length-prefixes namespace/topic and mixes the cap hash
+  (:84-93), so distinct field splits / cap hashes do not collide;
+  `overlap` filters announcements to the queried epoch, then sorts and
+  dedups (:124-141), matching the sorted/symmetric/intersection and
+  stale-epoch assertions; `reconcile` counts the root fingerprint
+  round, prunes equal-fingerprint ranges, lists ranges at/below
+  `leaf_size`, and caps prefix depth at 256 bits (:233-268), matching
+  exact symmetric difference, one round for identical sets, leaf-size
+  monotonicity, and the 255-bit shared-prefix case;
+  `Fingerprint::EMPTY` is count 0 / zero xor (:158-162).
