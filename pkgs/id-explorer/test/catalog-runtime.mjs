@@ -19,8 +19,8 @@ export async function checkLaunch(root, entry) {
   if (page.pathname === "/try/player/") {
     assert.deepEqual(page.searchParams.getAll("app"), [id], "wrong player target");
   }
-  if (page.pathname === "/try/platforms/") {
-    assert.deepEqual(page.searchParams.getAll("id"), [id], "wrong platform target");
+  if (page.pathname === "/try/runtimes/v1/" || page.pathname === "/try/platforms/") {
+    assert.deepEqual(page.searchParams.getAll("id"), [id], "wrong runtime preview target");
   }
   if (page.pathname === "/try/" && page.hash) {
     assert.equal(page.hash, "#" + id, "wrong Everyday tool");

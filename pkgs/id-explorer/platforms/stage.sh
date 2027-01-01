@@ -12,6 +12,9 @@ dest="$(realpath "$dest")"
 examples="$(realpath ../id/examples)"
 source "$examples/roc-toolchain.sh"
 cp platforms/{index.html,platform.css,platform.mjs,profiles.mjs} "$dest/"
+# The original preview URL remains a stable alias. Share the module and assets.
+mkdir -p -- "$1/runtimes/v1"
+cp platforms/index.html "$1/runtimes/v1/"
 for lang in roc rust zig; do
   cp "$examples/$lang-counter/counter.wasm" "$dest/$lang-counter.wasm"
 done

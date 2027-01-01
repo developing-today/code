@@ -216,7 +216,8 @@ async function startExplorerTestServer({ publicStore = false, mountPalette = fal
         return;
       }
 
-      const rawRel = pathname.slice("/try/".length).replace(/\/+/g, "/").replace(/^\/+/, "");
+      const previewPath = pathname === "/try/runtimes/v1/" ? "/try/platforms/" : pathname;
+      const rawRel = previewPath.slice("/try/".length).replace(/\/+/g, "/").replace(/^\/+/, "");
       const relFile = rawRel === "" ? "index.html" : rawRel.endsWith("/") ? `${rawRel}index.html` : rawRel;
 
       // Virtualized roc-web-wasm helper files used by Store / System consoles.
@@ -541,27 +542,29 @@ test(
       ["roc-iced", /Desktop preview/i, "fixture-subset", "false", /Single-app desktop preview.*Not an ID\/Roc app platform/i],
       ["roc-world", /Local session/i, "id-roc-platform", "true", /^ID\/Roc app platform/i],
     ]) {
-      await page.goto(`${server.origin}/try/platforms/?id=${id}`, { waitUntil: "networkidle" });
-      await page.waitForFunction((expectedId) => document.body.dataset.ready === expectedId, id, {
-        timeout: 15000,
-      });
-      await collectCsp(`/try/platforms/?id=${id}`);
-      assert.match(await page.locator("#target").innerText(), expectedTargetRe, id);
-      assert.equal(await page.locator("#classification").getAttribute("data-runtime-kind"), expectedRuntimeKind, id);
-      assert.equal(await page.locator("#classification").getAttribute("data-roc-app-platform"), expectedRoc, id);
-      const clsText = await page.locator("#classification").innerText();
-      assert.match(clsText, expectedClsRe, id);
-      if (expectedRoc === "false") {
-        assert.equal(
-          (clsText.match(/not an id\/roc app/gi) || []).length,
-          1,
-          `${id} platform preview repeated non-platform wording: ${clsText}`,
-        );
-      }
-      if (id === "chip-8") {
-        assert.equal(await page.locator('#actions a[href="/try/system/chip8/"]').count(), 1);
-      } else if (id === "wasm-4") {
-        assert.equal(await page.locator('#actions a[href="/try/system/wasm4/"]').count(), 1);
+      for (const route of ["/try/runtimes/v1/", "/try/platforms/"]) {
+        await page.goto(`${server.origin}${route}?id=${id}`, { waitUntil: "networkidle" });
+        await page.waitForFunction((expectedId) => document.body.dataset.ready === expectedId, id, {
+          timeout: 15000,
+        });
+        await collectCsp(`${route}?id=${id}`);
+        assert.match(await page.locator("#target").innerText(), expectedTargetRe, id);
+        assert.equal(await page.locator("#classification").getAttribute("data-runtime-kind"), expectedRuntimeKind, id);
+        assert.equal(await page.locator("#classification").getAttribute("data-roc-app-platform"), expectedRoc, id);
+        const clsText = await page.locator("#classification").innerText();
+        assert.match(clsText, expectedClsRe, id);
+        if (expectedRoc === "false") {
+          assert.equal(
+            (clsText.match(/not an id\/roc app/gi) || []).length,
+            1,
+            `${id} platform preview repeated non-platform wording: ${clsText}`,
+          );
+        }
+        if (id === "chip-8") {
+          assert.equal(await page.locator('#actions a[href="/try/system/chip8/"]').count(), 1);
+        } else if (id === "wasm-4") {
+          assert.equal(await page.locator('#actions a[href="/try/system/wasm4/"]').count(), 1);
+        }
       }
     }
 
